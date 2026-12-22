@@ -1,6 +1,7 @@
 #include "exec/report.h"
 
 #include "exec/cmdline.h"
+#include "exec/sys.h"
 
 namespace uc::exec {
 
@@ -107,6 +108,67 @@ void put_timing_summary(Text* text, const Graph& graph) {
     put(text, " s\n");
 }
 
+// `value` tenths as a number with one decimal: 317 -> "31.7".
+static void put_tenths(Text* text, u64 value) {
+    put_u64(text, value / 10);
+    put_char(text, '.');
+    put_char(text, static_cast<char>('0' + value % 10));
+}
+
+void put_parallelism(Text* text, const RunOptions& options, u32 actions) {
+    CpuCores cores = cpu_cores();
+    put(text, "ucc-build: CPU ");
+    if (cores.physical != 0) {
+        put_u64(text, cores.physical);
+        put(text, " physical cores, ");
+    }
+    put_u64(text, cores.logical);
+    put(text, " logical cores");
+    u64 memory = physical_memory_bytes();
+    if (memory != 0) {
+        put(text, ", memory ");
+        put_tenths(text, (memory * 10 + gigabytes(1) / 2) / gigabytes(1));
+        put(text, " GB");
+    }
+    put_char(text, '\n');
+
+    u32 jobs = run_job_count(options, actions);
+    u32 asked = options.jobs ? options.jobs : default_job_count();
+    const char* why = options.jobs ? "as --jobs asks" : cores.physical != 0 ? "one per physical core" : "one per logical core";
+    put(text, "ucc-build: running up to ");
+    put_u64(text, jobs);
+    put(text, jobs == 1 ? " action at once, " : " actions at once, ");
+    if (jobs == asked) {
+        put(text, why);
+    } else {
+        put(text, jobs == actions ? "one per action of this build (" : "the most it runs (");
+        put_u64(text, asked);
+        put(text, " otherwise, ");
+        put(text, why);
+        put_char(text, ')');
+    }
+    u32 max_jobs = run_max_job_count(options, actions);
+    if (max_jobs > jobs) {
+        put(text, ", and up to ");
+        put_u64(text, max_jobs);
+        put(text, " while the CPU is less than ");
+        put_u64(text, options.cpu_target_percent ? options.cpu_target_percent : kDefaultCpuTargetPercent);
+        put(text, "% busy");
+    }
+    if (options.remote.take_slot && options.remote.run && options.remote.slots != 0) {
+        put(text, ", and up to ");
+        put_u64(text, min_of(options.remote.slots, kMaxRemoteJobs));
+        put(text, " more on Unreal Build Accelerator agents");
+    }
+    u32 memory_limit = options.memory_limit_percent ? options.memory_limit_percent : kDefaultMemoryLimitPercent;
+    if (memory_limit < 100) {
+        put(text, "; no new action starts while ");
+        put_u64(text, memory_limit);
+        put(text, "% or more of memory is in use");
+    }
+    put_char(text, '\n');
+}
+
 void put_run_summary(Text* text, const RunSummary& summary) {
     put(text, "ucc-build: ");
     put_u64(text, summary.succeeded);
@@ -120,7 +182,19 @@ void put_run_summary(Text* text, const RunSummary& summary) {
     put_seconds(text, summary.cpu_ns);
     put(text, " CPU s, ");
     put_u64(text, summary.jobs);
-    put(text, " jobs)\n");
+    put(text, " jobs");
+    if (summary.peak_jobs > summary.jobs) {
+        put(text, ", raised to ");
+        put_u64(text, summary.peak_jobs);
+    }
+    if (summary.wall_ns != 0 && summary.peak_running != 0) {
+        put(text, ", ");
+        put_tenths(text, (summary.busy_ns * 10 + summary.wall_ns / 2) / summary.wall_ns);
+        put(text, " running on average, ");
+        put_u64(text, summary.peak_running);
+        put(text, " at most");
+    }
+    put(text, ")\n");
     if (summary.memory_holds != 0) {
         put(text, "ucc-build: held actions back ");
         put_u64(text, summary.memory_holds);
@@ -153,7 +227,85 @@ static const char* state_name(ActionState state) {
     }
 }
 
-void put_report_json(Text* text, const Graph& graph, const Slice<ActionResult>* results, const RunSummary* summary) {
+// <file>.ucc.prof (ucc::kCcProfileSuffix), NUL-terminated, in `arena`.
+static Str profile_path(Arena* arena, Str file) {
+    Text path = {};
+    text_init(&path, arena);
+    put(&path, file);
+    put(&path, ".ucc.prof");
+    put_char(&path, '\0');
+    return Str{path.chars.data, path.chars.count - 1};
+}
+
+void profile_forget(Arena* scratch, const Graph& graph) {
+    for (u32 i = 0; i < graph.actions.count; ++i) {
+        const Action& a = graph.actions[i];
+        if (a.kind != ActionKind::Compile) continue;
+        for (u32 f = a.outputs.first, end = f + a.outputs.count; f < end; ++f) {
+            Temp temp = temp_begin(scratch);
+            file_delete(scratch, profile_path(scratch, graph_str(&graph, graph.files[f])));
+            temp_end(temp);
+        }
+    }
+}
+
+// Whether `line` can go into the report as it is: one JSON object on one line, of printable
+// characters, its strings closed. (A record cut short by a crash is dropped, not repaired.)
+static bool record_line_ok(Str line) {
+    if (line.len < 2 || line.data[0] != '{' || line.data[line.len - 1] != '}') return false;
+    bool in_string = false;
+    for (u64 i = 0; i < line.len; ++i) {
+        char c = line.data[i];
+        if (static_cast<u8>(c) < 0x20) return false;
+        if (in_string && c == '\\') {
+            ++i;
+        } else if (c == '"') {
+            in_string = !in_string;
+        }
+    }
+    return !in_string;
+}
+
+u32 profile_gather(Arena* arena, const Graph& graph, Slice<Str>* records) {
+    u32 n = graph.actions.count;
+    Str* out = push_array<Str>(arena, n);
+    u32 found = 0;
+    for (u32 i = 0; i < n; ++i) {
+        out[i] = Str{};
+        const Action& a = graph.actions[i];
+        if (a.kind != ActionKind::Compile) continue;
+        for (u32 f = a.outputs.first, end = f + a.outputs.count; f < end; ++f) {
+            Str path = profile_path(arena, graph_str(&graph, graph.files[f]));
+            Str raw = {};
+            if (!file_read(arena, path, &raw)) continue;
+            file_delete(arena, path);
+            // The lines that are whole records, each followed by a comma but the last.
+            Text kept = {};
+            text_init(&kept, arena);
+            for (u64 at = 0; at < raw.len;) {
+                u64 end_of_line = at;
+                while (end_of_line < raw.len && raw.data[end_of_line] != '\n') ++end_of_line;
+                Str line = Str{raw.data + at, end_of_line - at};
+                if (line.len != 0 && line.data[line.len - 1] == '\r') --line.len;
+                if (record_line_ok(line)) {
+                    if (kept.chars.count != 0) put_char(&kept, ',');
+                    put(&kept, line);
+                }
+                at = end_of_line + 1;
+            }
+            if (kept.chars.count != 0) {
+                out[i] = text_str(&kept);
+                ++found;
+                break;
+            }
+        }
+    }
+    *records = Slice<Str>{out, n};
+    return found;
+}
+
+void put_report_json(Text* text, const Graph& graph, const Slice<ActionResult>* results, const RunSummary* summary,
+                     const Slice<Str>* records) {
     u32 n = graph.actions.count;
     put(text, "{\n");
     put_key(text, "actions");
@@ -186,6 +338,18 @@ void put_report_json(Text* text, const Graph& graph, const Slice<ActionResult>* 
         put(text, ",");
         put_key(text, "memory_holds");
         put_u64(text, summary->memory_holds);
+        put(text, ",");
+        put_key(text, "max_jobs");
+        put_u64(text, summary->max_jobs);
+        put(text, ",");
+        put_key(text, "peak_jobs");
+        put_u64(text, summary->peak_jobs);
+        put(text, ",");
+        put_key(text, "job_raises");
+        put_u64(text, summary->raises);
+        put(text, ",");
+        put_key(text, "job_lowers");
+        put_u64(text, summary->lowers);
         put(text, ",");
         put_key(text, "wall_ms");
         put_u64(text, summary->wall_ns / 1000000);
@@ -320,6 +484,18 @@ void put_report_json(Text* text, const Graph& graph, const Slice<ActionResult>* 
                 put_key(text, "cpu_ms");
                 put_u64(text, result.cpu_ns / 1000000);
             }
+        }
+        if (records && (*records)[i].len != 0) {
+            // The compile's phase records as it wrote them (docs/profiling.md), and the object
+            // they are of: the action's first output.
+            put(text, ",");
+            put_key(text, "object");
+            put_json(text, action.outputs.count ? graph_str(&graph, graph.files[action.outputs.first]) : Str{});
+            put(text, ",");
+            put_key(text, "profile");
+            put(text, "[");
+            put(text, (*records)[i]);
+            put(text, "]");
         }
         put(text, "}");
     }

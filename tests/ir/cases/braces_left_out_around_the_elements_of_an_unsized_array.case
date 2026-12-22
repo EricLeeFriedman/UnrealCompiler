@@ -1,0 +1,9 @@
+struct A { unsigned a; };
+struct P { int x; int y; };
+int run() {
+    A x[] = {4, 8, 12, 18};
+    P p[] = {1, 2, 3, 4, 5};
+    if (sizeof(x) != 4 * sizeof(A) || sizeof(p) != 3 * sizeof(P)) return 0;
+    if (x[3].a != 18 || p[1].y != 4 || p[2].x != 5 || p[2].y != 0) return 0;
+    return 7;
+}

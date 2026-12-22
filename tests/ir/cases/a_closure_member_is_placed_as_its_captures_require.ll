@@ -45,7 +45,7 @@ L0:
   %t5 = getelementptr inbounds i8, ptr %m0, i64 16
   %t6 = call ptr @"??0Style@@QEAA@AEBU0@@Z"(ptr %t5, ptr %v30)
   call void @llvm.memcpy.p0.p0.i64(ptr align 16 %v32, ptr align 16 %m0, i64 32, i1 false)
-  %t7 = call ptr @"??0?$Instance@V<lambda_1>@?0??run@@YAHXZ@@@QEAA@$$QEAV<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %v33, ptr %v32)
+  %t7 = call ptr @"??0?$Instance@V<lambda_1>@?1??run@@YAHXZ@@@QEAA@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %v33, ptr %v32)
   store i32 0, ptr %v34, align 4
   %t8 = sext i32 48 to i64
   %t9 = icmp eq i64 64, %t8
@@ -165,7 +165,7 @@ L0:
 
 $"??0Style@@QEAA@AEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$Instance@V<lambda_1>@?0??run@@YAHXZ@@@QEAA@$$QEAV<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local ptr @"??0?$Instance@V<lambda_1>@?1??run@@YAHXZ@@@QEAA@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v27 = alloca ptr, align 8
@@ -184,7 +184,7 @@ L0:
   ret ptr %t7
 }
 
-$"??0?$Instance@V<lambda_1>@?0??run@@YAHXZ@@@QEAA@$$QEAV<lambda_1>@?0??run@@YAHXZ@@Z" = comdat any
+$"??0?$Instance@V<lambda_1>@?1??run@@YAHXZ@@@QEAA@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

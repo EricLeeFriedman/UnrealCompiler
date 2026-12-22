@@ -1,0 +1,11 @@
+int run() {
+    typedef int Row[3];
+    int n = 2;
+    Row* p = new Row[n]();
+    int r = 0;
+    for (int i = 0; i < n; ++i) for (int j = 0; j < 3; ++j) r += p[i][j];
+    p[1][2] = 9;
+    r += p[1][2];
+    delete[] p;
+    return r;
+}

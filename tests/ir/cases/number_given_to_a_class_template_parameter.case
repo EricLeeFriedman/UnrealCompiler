@@ -1,0 +1,16 @@
+// "B<42>" for "template <A a>": the object A's constructor makes of the number is the argument.
+struct A {
+    int i;
+    constexpr A(int n) : i(n) {}
+};
+template <A a>
+struct B {
+    static constexpr int i = a.i;
+};
+template <int X>
+int twice() {
+    return B<X>::i * 2;
+}
+int run() {
+    return B<42>::i + twice<5>();
+}

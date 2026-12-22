@@ -601,7 +601,9 @@ needed it is not laid out: a wrong answer would pick the wrong specialization.
 a vfptr are laid out first, the vfptr and vbptr are put in after the fields and push them back, a
 class whose virtual functions all override a base's shares that base's vfptr, virtual bases come
 last with a vtordisp in front where the class has a user-declared constructor or destructor and
-overrides a virtual base's function, an empty base adds no size, bit-fields share a unit only
+overrides a virtual base's function (vtordisp mode 1, the default; in mode 2 every virtual base
+with a vfptr gets one, and in mode 0 the class adds none: `#pragma vtordisp` sets the mode, and where no
+pragma is in force `/vd0`, `/vd1` or `/vd2` does), an empty base adds no size, bit-fields share a unit only
 with bit-fields of the same size, `#pragma pack` and /Zp cap field alignment, and
 `__declspec(align)` and `alignas` set a required alignment that packing cannot lower, including
 in the Microsoft position before the class-key (`MS_ALIGN(16) struct X`). An `alignas` whose
@@ -1078,6 +1080,63 @@ bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.
 
+### Diagnostics
+
+Sema reports an error only where the program is surely wrong. `sema_report(s, tok, severity,
+code)` adds a `SemaDiag` (token, severity, `DiagCode`) to `Sema::diags`, once for each token and
+code, at most 256. The list is empty, and costs nothing, unless something is reported. The text
+of a code is our own wording (`sema_diag_text`); the conformance harness compares lines and
+severity, not wording. Where sema cannot tell, it says nothing: a type that depends on a template
+parameter and a template pattern that was never instantiated are not reported, and a name that
+does not resolve is reported (as an undeclared identifier or an unknown type name) only when no
+declaration anywhere in the translation unit has that name, so no scope, base class or namespace
+could supply it. A translation unit that is or imports a C++20 module is not judged for such
+names, since what a module exports is not read.
+
+`ucc-frontend --check` types every expression of every body, as `--types` does, and prints sema's diagnostics after the
+parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in the `errors` figure
+of its job line. The clang `-verify` conformance run uses it.
+
+Warnings are off by default, so an engine build prints none. clang-cl style flags turn them on,
+in a compile through `ucc.exe` and in `ucc-frontend` alike: `-W<name>`, `-Wno-<name>`, and the
+groups `-Wall` (unused variables and labels, printf formats), `-Wextra` (those and unused
+parameters), `-Wunused` (unused variables, labels and values) and `-Weverything`. `/W0` to `/W4`
+change nothing yet. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
+compiler's own include directory, and so the MSVC STL), or included by a relative name from such a
+header, gets no warnings, as in clang; errors there are still reported. The warnings so far:
+
+- **`-Wunused-variable`**: a local variable of scalar, enum or pointer type that is never used
+  (not in templates, lambdas or classes).
+- **`-Wunused-parameter`**: a named parameter of a defined function (templates included) that is
+  never used; not a pack, or a parameter with attributes. `#pragma unused(a, b)` marks parameters
+  as used.
+- **`-Wunused-label`**: a label that no `goto` names.
+- **`-Wformat`**: a printf-family call (or a function declared `format(printf, n, m)`) whose
+  literal format has more or fewer conversions than arguments, or an argument whose type does
+  not fit its conversion; for scanf-family calls, the count and a non-pointer argument.
+- **`-Wignored-attributes`**: a function-only attribute (`leaf`, `noduplicate`, `returns_twice`,
+  `no_stack_protector`, `noinline`, `force_align_arg_pointer`, `malloc`) written on a variable.
+  Part of `-Weverything` only; the clang-verify harness passes it, as clang has it on by default.
+- **`-Wunused-value`** (also under `-Wunused` and `-Weverything`): in C only, an expression
+  statement made of names, literals and operators with no effect (`x + 1;`, `a ? : b;`,
+  `(T *)0;`); not a volatile object, a call, an assignment, an increment or a cast to `void`.
+  The clang-verify harness passes it, as clang has it on by default.
+- **`-Wimplicit-fallthrough`**: a case label reached by running on from the case before it;
+  `[[fallthrough]]` stops it. Not part of `-Wall` or `-Wextra`, as in clang.
+- **`-Wdeprecated-copy`** and its `-with-dtor`, `-with-user-provided-copy` and
+  `-with-user-provided-dtor` forms (all under `-Wdeprecated`): a copy made by the implicit copy
+  constructor of a class that declares a copy assignment operator or a destructor.
+- **`-Wdeprecated-declarations`** (also under `-Wdeprecated`): a use by name of a function or
+  variable marked `[[deprecated]]`, `__attribute__((deprecated))` or `__declspec(deprecated)`,
+  outside a deprecated function. `#pragma clang diagnostic` / `#pragma GCC diagnostic`
+  `push`, `pop`, `ignored` and `warning`, and MSVC's `#pragma warning(push | pop | disable |
+  default : 4996)`, turn it off and on in a region. Members, types and enumerators are not
+  covered yet.
+
+One check is an error rather than a warning, as in clang: a list initializer of a number
+(`T x{e}`, `T x = {e}`, an array's elements) that narrows a variable, parameter or member of a
+wider or other type. `-Wno-c++11-narrowing` or `-Wno-narrowing` turns it off.
+
 ### Mangled names
 
 `sema_mangle.cpp` writes the name a function or a variable has in an object file, the Microsoft
@@ -1265,8 +1324,6 @@ clang does and ours leaves out, so the two numbers say little yet.
   answered.
 - **Constexpr functions** beyond returns, ifs and local integer constants, overloaded ones, and
   floating-point constants are not evaluated.
-- **`#pragma vtordisp`, `/vd`, `__single_inheritance` and `#pragma pointers_to_members`** are not
-  followed: the defaults are assumed.
 - **Lambdas'** closure classes are not laid out, and their conversions are not judged.
 - **Expressions** that depend on a template's parameters, lambdas themselves, and calls and
   operators that a function template with a parameter pack could take have no type (above).
@@ -2315,9 +2372,15 @@ table and "AA", that calls whatever the object's table has there; every object f
 needs it defines it. "(p->*m)(args)" and "(o.*m)(args)" call through the pointer, on the part
 of the object that is the pointer's class. "p->*m" of a member function is typed only where
 it is called, and is ill-formed anywhere else, so a template that asks for it as a value is
-not chosen. Pointers to members of classes with several bases, and to data members, are not
-generated yet. In names such a type is "P8" the class, "E", how "this" is qualified, and the
+not chosen. In names such a type is "P8" the class, "E", how "this" is qualified, and the
 function.
+
+Pointers to members take the four forms of the Microsoft ABI, by the inheritance model of the
+class, with clang-cl's sizes and layouts: single, multiple, virtual (a class with a virtual
+base, found through the object's vbtable) and unspecified (a class that is only declared).
+`__single_inheritance`, `__multiple_inheritance` and `__virtual_inheritance` after `struct`,
+`class` or `union` set a class's model, and `#pragma pointers_to_members` sets it for the
+classes declared after it. A member pointer of a virtual base works on a derived object.
 
 A function that takes any number of arguments is defined with them; reading them is not
 generated yet.

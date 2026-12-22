@@ -364,7 +364,9 @@ static void test_cc_args(Arena* arena) {
     cc = read({"/c", "a.cpp", "/Foa.obj", "/Zp", "/Zl"});
     CHECK(cc.not_ours == nullptr && cc.pack == 1 && cc.default_libs.count == 0);
     cc = read({"/c", "a.cpp", "/Foa.obj"});
-    CHECK(cc.pack == 0 && same_list(cc.default_libs, {"libcmt", "oldnames"}));
+    CHECK(cc.pack == 0 && cc.vtordisp == 0 && same_list(cc.default_libs, {"libcmt", "oldnames"}));
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/vd2"}).vtordisp == 3);
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "-vd0"}).vtordisp == 1);
     CHECK(read({"/c", "pch.cpp", "/Ycpch.h", "/Fopch.obj"}).not_ours != nullptr);
     // C: a .c file, or /TC; /TP makes a .c file C++, and the last of the two counts.
     cc = read({"/c", "a.c", "/Foa.obj"});

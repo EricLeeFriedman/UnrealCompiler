@@ -1,0 +1,18 @@
+struct _GUID {
+  unsigned int Data1;
+  unsigned short Data2;
+  unsigned short Data3;
+  unsigned char Data4[8];
+};
+struct __declspec(uuid("{12345678-9ABC-DEF0-1234-56789ABCDEF0}")) IFirst {};
+struct __declspec(uuid("{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}")) ISecond {};
+template <const _GUID* Id> struct ByPointer {
+  const _GUID* get() const { return Id; }
+  int first() const { return static_cast<int>(Id->Data1 & 0xFF); }
+};
+template <const _GUID* Id> int free_by_pointer() { return static_cast<int>(Id->Data2); }
+int run() {
+  ByPointer<&__uuidof(IFirst)> a;
+  ByPointer<&__uuidof(ISecond)> b;
+  return a.first() + b.first() + free_by_pointer<&__uuidof(ISecond)>() + (a.get() != b.get());
+}

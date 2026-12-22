@@ -1,0 +1,30 @@
+// "Fmt.Size" of a template parameter object of a class type (UE 5.9's TStringLiteral in
+// UE_LOGFMT's format check): the static member, whatever the object holds.
+typedef unsigned long long SIZE_T;
+template <typename CharType, SIZE_T N>
+struct TStringLiteral {
+    CharType Data[N]{};
+    constexpr static SIZE_T Size = N - 1;
+    constexpr TStringLiteral(const CharType (&Str)[N]) {
+        for (SIZE_T Index = 0; Index < N; ++Index) Data[Index] = Str[Index];
+    }
+};
+template <typename CharType, SIZE_T N>
+TStringLiteral(const CharType (&)[N]) -> TStringLiteral<CharType, N>;
+struct S { static constexpr int Size = 3; int x; };
+template <S F> consteval int size_of() { return F.Size; }
+template <TStringLiteral Fmt> consteval SIZE_T length() { return Fmt.Size; }
+template <TStringLiteral Fmt> consteval SIZE_T braces() {
+    SIZE_T n = 0;
+    for (SIZE_T i = 0; i < Fmt.Size; ++i) n += Fmt.Data[i] == '{';
+    return n;
+}
+template <int V> constexpr int Value() { return V; }
+// (Through the object's own static member, deduced from the parameter: "constexpr static
+// TStringLiteral Name = Literal;".)
+template <TStringLiteral L> struct Named { constexpr static TStringLiteral Name = L; constexpr static auto Copy = L; };
+int run() {
+    return Value<size_of<S{1}>()>() + Value<length<TStringLiteral{"abcd {x} {y}"}>()>() * 10 +
+           Value<braces<TStringLiteral{u8"a {x} {y}"}>()>() * 1000 + Value<Named<TStringLiteral{"XY"}>::Name.Size>() * 10000 +
+           Value<Named<TStringLiteral{"XYZ"}>::Copy.Data[2]>() * 100000;
+}

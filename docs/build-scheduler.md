@@ -52,12 +52,21 @@ usual. A one-file change through the engine's own Build.bat:
 
 ```
 Using ucc-build executor to run 5 action(s)
-ucc-build: 5 succeeded, 0 failed, 0 skipped in 8.246 s (8.609 CPU s, 5 jobs)
+ucc-build: CPU 14 physical cores, 20 logical cores, memory 31.7 GB
+ucc-build: running up to 5 actions at once, one per action of this build (14 otherwise, one per physical core); no new action starts while 90% or more of memory is in use
+...
+ucc-build: 5 succeeded, 0 failed, 0 skipped in 8.246 s (8.609 CPU s, 5 jobs, 1.6 running on average, 5 at most)
 Total time in ucc-build executor: 8.50 seconds
 ```
 
 The first and last lines are UBT's own: it names the executor it picked, and `UccBuildExecutor`
-gives its name as `ucc-build`.
+gives its name as `ucc-build`. The two lines after it say what UBT's own executors say before
+they start (UBA's `CPU 14 physical cores, 20 logical cores`, the local executor's `Executing up
+to 14 processes, one per physical core`): the machine's cores and memory, how many actions run at
+once and why (one per physical core by default, `--jobs` when given, never more than the build
+has actions), how far the [adaptive job count](#adaptive-job-count) may raise that, how many more go to Horde agents when the build is distributed, and the memory
+brake. The summary says how many actions ran at once on average (their wall times added up, over
+the build's) and at the most. `--quiet` leaves out the two lines before the run.
 
 Environment variables: `UCC_BUILD_DISABLE=1` gives a build UBT's own executor again (the
 benchmark and `compare_with_ubt.py` set it for UBT's runs), `UCC_FRONTEND=0` runs every compile
@@ -88,8 +97,10 @@ ucc-build ubt --report report.json -- engine\Engine\Binaries\DotNET\UnrealBuildT
 lists, runs the actions and exits with 0 if all succeeded, 1 if an action failed, 2 for a usage
 or load error, or UBT's own exit code if planning failed.
 
-Options: `--jobs <n>` (default one per physical core), `--stop-on-error`, `--report <file>`,
-`--history <file>`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--server <exe>`,
+Options: `--jobs <n>` (default one per physical core, raised while the CPU has idle time; a number
+fixes it), `--max-jobs <n>` and `--cpu-target <percent>` ([adaptive job count](#adaptive-job-count)),
+`--stop-on-error`, `--report <file>`,
+`--history <file>`, `--profile`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--server <exe>`,
 `--frontend <ucc-shim>` ([packaging.md](packaging.md#how-it-fits-together)), `--quiet`, and for
 `ubt` `--keep-actions` and `--actions <file>`.
 
@@ -130,7 +141,10 @@ below are from the non-unity plan; loading and analysing its 92 MB file takes 0.
 `--report` writes all of this as JSON, with each action's start time, wall time and CPU time
 after a run. CPU time covers the processes a tool starts as well as the tool (clang-cl does a
 PCH's work in a child). `tools/ubt/build_report.py` turns the file into a summary: time by kind
-of action, each PCH, the costliest groups and the slowest actions.
+of action, each PCH, the costliest groups and the slowest actions. With `--profile`, the report
+also has where each compile of our frontend spent its time, and `tools/profile/profile_build.py`
+ranks the build by phase, module and file and can sample every process of it at once
+([profiling.md](profiling.md)).
 
 ## Running
 
@@ -274,6 +288,22 @@ through UBA's file system, as it reads the headers, and takes it as a compile he
 declares the header's classes (`pch_debug_info`). `pch_image = 0` in `ucc.cfg`, or
 `UCC_NO_PCH_IMAGE=1`, writes no image, and compiles read the header as text.
 
+An image is only good for the build of `ucc.exe` that made it, and UBT does not know of it: after
+the package is upgraded, UBT keeps every PCH that is up to date, and the image beside it is the
+old build's. So the `.pch` also lists the create's own arguments (`arg` lines, usually just its
+response file), and the image is made again from them, with the same stamp, by the headers as
+they are now (UBT would have compiled the PCH again if they had changed). Before a build starts,
+ucc-build runs `<our clang-cl> --ucc-pch-image <pch>` for each PCH the build's compiles use and
+that no action of the build makes, as many at once as it runs actions; the build's first lines
+and its summary say how many images another build made and whether each was made again
+(`ucc-build: precompiled header images: 13 made by another build of ucc and made again`). A
+compile that still finds one (a build through UBT's own executor) makes it again itself, while
+the others that need it wait on a lock file beside it (`<name>.pch.img.lock`). A `.pch` written
+before the arguments were listed is taken to be UBT's, whose create's response file is beside it
+(`X.h.pch`, `X.h.obj.rsp`). An image that cannot be made again is deleted, said once, and its
+compiles read the header. Under UBA (an agent) none is made again: what it wrote would go back to
+the build machine, which ucc-build has already seen to.
+
 clang's driver reads `X.h.pch` whenever it force-includes `X.h`, and it cannot read ours. So when
 a compile that force-includes such a header goes to clang-cl after all (our frontend gave up on
 it, or `UCC_FRONTEND=0`), the shim passes every forced include to clang itself, in the same order
@@ -365,8 +395,33 @@ The PCH debug info change below does not apply: cl has no equivalent argument.
 
 More jobs than cores: the clang build (PCH debug info shared, order from earlier times) on 20
 job slots, one per logical processor of the 14-core machine, took 3,167 s against 3,394 s on 14,
-7% less. The memory brake held actions back once. One run, so the default stays at one job per
-physical core, as UBT's; pass `--jobs` (or `UCC_BUILD_ARGS=--jobs 20`) to use more.
+7% less. The memory brake held actions back once. That is what the adaptive job count below
+looks for on its own.
+
+## Adaptive job count
+
+One job per physical core leaves CPU time unused: on a 12-core, 24-thread machine a build of a
+real-world UE project on 12 jobs kept the CPU about 65% busy, because actions also wait on files,
+and processes take time to start and end. So without `--jobs`, one per physical core is a floor,
+and `ucc-build` starts more actions while the CPU has idle time:
+
+- It reads the whole machine's CPU use (`GetSystemTimes`) every 500 ms, while an action is ready
+  and every slot is taken, and smooths it (half the last reading, half the new one).
+- While the CPU is less than 100% busy (`--cpu-target`), it opens one more slot, at most one a
+  second so an action just started shows in the reading before the next. The ceiling is two per
+  logical core (`--max-jobs`).
+- While memory in use is within 10 points of the memory brake (80% by default) it opens none, and
+  closes one each reading until it is back at the floor. A running action is never paused or
+  stopped; a closed slot only means the next action waits.
+- An action whose peak memory in an earlier build (`--history`, now also measured for actions run
+  on this machine) is more than is free short of that margin starts only within the floor.
+
+Other programs' CPU use counts too, so a build on a machine someone is using climbs less, and
+actions run at below-normal priority as before. The summary says how far it went, for example
+`12 jobs, raised to 22`, and `--report` has `max_jobs`, `peak_jobs`, `job_raises` and
+`job_lowers`. `--jobs <n>` without `--max-jobs` gives the fixed count of before (the benchmarks
+pass `--jobs`), and so does any `--max-jobs` no higher than `--jobs`. Which actions run, and their
+commands, do not change: only when the next one starts.
 
 ## PCH debug info
 
@@ -497,9 +552,11 @@ output path, so it names the same action in every later export.
   compiles run the command UBT wrote.
 - Without `--history`, costs are a fixed one second per action and priority is chain length.
   The history keeps the last time seen, not an average, and never drops old entries.
-- The job count is fixed apart from the memory brake, which reacts to memory already in use
-  and does not predict what an action will need. UBT's action weights are not used (they are
-  all 1 in the export).
+- The memory brake reacts to memory already in use. The adaptive job count predicts an action's
+  memory only from its peak in an earlier build (`--history`); without one, it relies on the
+  brake's margin. UBT's action weights are not used (they are all 1 in the export).
+- The adaptive job count reads the CPU use of the whole machine; it has no input or
+  foreground-window check for a person using it.
 - ISPC and resource compiles count as compiles in the totals. They form their own groups.
 - Group keys are hashes for one run, not stable names across runs.
 - UBT writes the action file in place of running the build, so steps it does after the actions

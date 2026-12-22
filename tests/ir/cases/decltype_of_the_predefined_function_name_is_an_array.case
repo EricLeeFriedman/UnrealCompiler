@@ -1,0 +1,9 @@
+template <class T> struct is_ref { static const int v = 0; };
+template <class T> struct is_ref<T&> { static const int v = 1; };
+template <class T> struct holder;
+template <unsigned long N> struct holder<const char[N]> { static const int size = N; };
+
+int by_value() { return holder<decltype(__func__)>::size; }
+int not_a_reference() { return is_ref<decltype(__func__)>::v; }
+
+int run() { return by_value() * 10 + not_a_reference(); }

@@ -1,0 +1,3 @@
+__stdcall int add(int a, int b) { return a + b; }
+__cdecl int twice(int a) { return add(a, a); }
+int run() { return twice(add(1, 2)); }

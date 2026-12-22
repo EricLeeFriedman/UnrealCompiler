@@ -1,0 +1,11 @@
+// "int& r(x)" binds through "explicit operator int&()": direct-initialization uses explicit
+// conversion functions whose result binds the reference. A function template's "operator T()"
+// makes a value, which binds no "int&".
+template <class T> struct ExplicitTo { explicit operator T() const; };
+struct Deduced { template <class T> explicit operator T() const; };
+int run() {
+    return (__is_constructible(int&, ExplicitTo<int&>) ? 1 : 0) + (__is_constructible(int const&, ExplicitTo<int&>) ? 10 : 0) +
+           (__is_constructible(int&&, ExplicitTo<int&&>) ? 100 : 0) + (__is_constructible(int&, Deduced) ? 1000 : 0) +
+           (__is_constructible(int&, ExplicitTo<int>) ? 10000 : 0) +
+           (__is_constructible(int&, ExplicitTo<int const&>) ? 100000 : 0) + (__is_constructible(int&&, ExplicitTo<int&>) ? 1000000 : 0);
+}

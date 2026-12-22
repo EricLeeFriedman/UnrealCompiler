@@ -17,6 +17,7 @@
 // skipped for the next, so what a build uses is never a surprise.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -29,7 +30,7 @@ namespace UnrealBuildTool
 	static class UccPackage
 	{
 		/// <summary>The package format this engine change reads (ucc-package.txt's "format").</summary>
-		public const int Format = 4;
+		public const int Format = 5;
 
 		/// <summary>
 		/// The package to use, or null. `why` names the package and its version, or says why there is none.
@@ -94,6 +95,27 @@ namespace UnrealBuildTool
 
 		/// <summary>The compiler UBT runs for Compiler=Ucc: bin/ucc.exe in the toolchain folder.</summary>
 		public static FileReference CompilerFile(DirectoryReference toolChain) => FileReference.Combine(toolChain, "bin", CompilerFileName);
+
+		static readonly ConcurrentDictionary<DirectoryReference, string> PackageVersions = new ConcurrentDictionary<DirectoryReference, string>();
+
+		/// <summary>
+		/// The compiler version UBT records for each Compiler=Ucc compile (VCCompileAction.CompilerVersion,
+		/// part of the action's CommandVersion): `clangVersion`, the version ucc.exe's file reports, which is
+		/// clang's whatever the package, then the version of the package `compiler` (its bin/ucc.exe) is in.
+		/// UBT recompiles an object whose recorded version differs, so moving to another package recompiles
+		/// what the old one compiled, as moving to another MSVC does.
+		/// </summary>
+		public static string CompileVersion(string clangVersion, FileReference compiler)
+		{
+			// <package>/Win64/toolchain/bin/ucc.exe
+			DirectoryReference? package = compiler.Directory.ParentDirectory?.ParentDirectory?.ParentDirectory;
+			if (package == null)
+			{
+				return clangVersion;
+			}
+			string version = PackageVersions.GetOrAdd(package, folder => { Check(folder, out string named); return named; });
+			return $"{clangVersion} ucc {version}";
+		}
 
 		/// <summary>
 		/// Whether `target` builds with Compiler=Ucc, decided the way WindowsTargetRules.Compiler is

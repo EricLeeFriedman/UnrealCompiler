@@ -21,7 +21,7 @@ namespace uc {
 constexpr u8 kConvertAny = 0;
 constexpr u8 kConvertPointers = 1;
 constexpr u8 kConvertNumbers = 2;
-static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst);
+static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst, bool* by_closure = nullptr);
 
 static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure, bool standard_only);
 
@@ -62,6 +62,12 @@ struct Conv {
     bool second_to_bool;
     u8 second_depth;     // derived-to-base after it: how many classes up, 0 if none
     bool second_to_void;
+    // A promotion of an enum with a fixed underlying type to that type itself, which is better
+    // than its promotion to what the underlying type promotes to (DR 1601).
+    bool promotes_to_underlying;
+    // A list in braces made an array of this many elements (255 at most): of two such conversions
+    // of the same rank, the one to the smaller array is better, [over.ics.rank]/3.1.
+    u8 list_array_count;
 };
 UC_ASSERT_PLAIN_DATA(Conv);
 
@@ -84,10 +90,18 @@ void note_user_function(Conv* c, u32 fn, const Conv& after) {
     c->second_to_void = after.to_void;
 }
 
+// Whether two conversions through a constructor or a conversion function are both told which
+// one, so that alike (compare_conv 0) they are certainly neither better: by different functions,
+// or by one conversion function template made for different types, FVariant's "template <class T>
+// operator T()" to a "const FName&" and to a "const FString&" ([over.ics.rank]/3.3).
+static bool told_user(const Conv& a, const Conv& b) { return a.rank == Rank::User && b.rank == Rank::User && a.user_fn != 0 && b.user_fn != 0; }
+
 // -1 if `a` is the better conversion, 1 if `b` is, 0 if neither.
 int compare_conv(const Conv& a, const Conv& b) {
     if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
     if (a.to_initializer_list != b.to_initializer_list) return a.to_initializer_list ? -1 : 1;
+    if (a.list_array_count != 0 && b.list_array_count != 0 && a.list_array_count != b.list_array_count) return a.list_array_count < b.list_array_count ? -1 : 1;
+    if (a.rank == Rank::Promotion && a.promotes_to_underlying != b.promotes_to_underlying) return a.promotes_to_underlying ? -1 : 1;
     // (Through a constructor or a conversion function: what it makes is a value, which an
     // rvalue reference takes before an lvalue reference does. That is the move constructor
     // before the copy constructor for "T x = y" where y's class converts itself to T.)
@@ -443,16 +457,6 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 continue;
             }
             if (has_keyword(s, x, Kw::explicit_)) continue;
-            // (One whose requires-clause does not hold is none of the instance's: the iterator's
-            // "It(It<!C>) requires C" of a non-const one.)
-            if (has_trailing_requires(s, x)) {
-                int holds = trailing_clause_holds(s, x, of_env);
-                if (holds == 0) continue;
-                if (holds < 0) {
-                    unknown = true;
-                    continue;
-                }
-            }
             QualType type = decl_type(s, x, of_env);
             if (type == 0 || is_unresolved(s, type)) {
                 unknown = true;
@@ -472,6 +476,18 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 continue;
             }
             if (ft.c == 0 || needed > 1) continue;
+            // (One whose requires-clause does not hold is none of the instance's: the iterator's
+            // "It(It<!C>) requires C" of a non-const one. Asked only of one that takes one
+            // argument: TTuple's "TTuple() requires (std::is_default_constructible_v<Types> && ...)"
+            // takes none, whatever its clause says.)
+            if (has_trailing_requires(s, x)) {
+                int holds = trailing_clause_holds(s, x, of_env);
+                if (holds == 0) continue;
+                if (holds < 0) {
+                    unknown = true;
+                    continue;
+                }
+            }
             QualType first = s->type_lists.data[ft.b];
             if (base_self != 0) {
                 const Type ft0 = canonical_type(s, first);
@@ -508,9 +524,9 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
 // Whether an object of class `from` can be made into `to` by one of its conversion functions,
 // its bases' included.
 // The conversion function that converts, where it is the only one: *pick_fn (0 if none was
-// told, ~0u once two or a template may), and the conversion after it in *pick.
+// told, ~0u once two may, or a template that may not), and the conversion after it in *pick.
 void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u32 depth, bool* any, bool* unknown, u32* pick_fn, Conv* pick,
-                          QualType* pick_target) {
+                          QualType* pick_target, u8 category = 0, u32 object_quals = 0) {
     const Parser* p = s->p;
     if (depth > 16) {
         *unknown = true;
@@ -557,17 +573,45 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
             int fits = !contextual && d.target != 0 && has_keyword(s, d.target, Kw::explicit_) ? 0 : deduce_conversion(s, x, env, wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? wanted.a : to, &made);
             if (fits < 0) *unknown = true;
             if (fits == 1) *any = true;
-            if (fits != 0 && pick_fn != nullptr) *pick_fn = ~0u;
+            if (fits != 0 && pick_fn != nullptr) {
+                // (The only one, made for the type wanted: that template, nothing converted after
+                // it. Made for two types, FVariant's "operator T()" to an FName and to an FString,
+                // it is two functions, which tell two conversions apart no better.)
+                bool only = fits == 1 && *pick_fn == 0;
+                *pick_fn = only ? x : ~0u;
+                if (only) *pick = conv_of(Rank::Exact);
+                if (only) *pick_target = 0;
+            }
             continue;
         }
         // ("explicit(condition)" as the condition is in the class: "explicit(false)" converts.)
         int is_explicit = contextual ? 0 : explicit_in(s, x, env);
         if (is_explicit < 0) *unknown = true;
         if (is_explicit != 0) continue;
+        // ("operator bool() const requires (Select != 0)": a function whose clause does not hold
+        // is no candidate.)
+        if (has_trailing_requires(s, x) && trailing_clause_holds(s, x, env) == 0) continue;
         QualType target = conversion_target(s, x, env);
         if (target == 0 || is_unresolved(s, target)) {
             *unknown = true;
             continue;
+        }
+        if (category != 0) {
+            // (A function declared "&&" is no candidate for an lvalue, one declared "&" none for an rvalue,
+            // [over.match.funcs]/5: "operator It() &&" of a class an lvalue of which is converted.)
+            QualType declared = decl_type(s, x, env);
+            const Type dt = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
+            if (dt.kind == TypeKind::Function && (((dt.flags & kTypeRefRValue) && category == kLvalue) || ((dt.flags & kTypeRefLValue) && category != kLvalue))) continue;
+        }
+        if (object_quals != 0 && !has_explicit_object_param(p, x)) {
+            // (A function that is not const is no candidate for a const object, nor one that is not volatile for a volatile
+            // one, [over.match.funcs]/4: "const C" to int, of "operator int()" without const.)
+            QualType declared = decl_type(s, x, env);
+            const Type dt = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
+            if (dt.kind == TypeKind::Function) {
+                u32 have = ((dt.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((dt.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u);
+                if ((object_quals & ~have) != 0) continue;
+            }
         }
         // (An rvalue reference wanted: a function that returns an lvalue reference is no candidate,
         // [over.match.ref]/1.1, "const int&&" from a class with "operator int&()".)
@@ -594,12 +638,96 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
     }
     for (u32 i = 0; i < count; ++i) {
         BaseSpec b = bases[i];
-        conversion_functions(s, Entity{b.decl, b.inst}, to, contextual, depth + 1, any, unknown, pick_fn, pick, pick_target);
+        if (b.decl == 0) {
+            // A lambda's closure: a conversion to a pointer to its function where it captures
+            // nothing, which makes no class ("struct proxy : Continuation" to function2's
+            // function) and no other pointer.
+            const Type wanted = canonical_type(s, to);
+            const Type plain = wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? canonical_type(s, wanted.a) : wanted;
+            const Type cc = canonical_type(s, b.inst);
+            if (plain.kind == TypeKind::Record || cc.kind != TypeKind::Closure || !tok_is(s, p->nodes.data[cc.a].tok + 1, Tok::RSquare)) continue;
+            int to_bool = closure_converts(s, b.inst, to);
+            if (plain.kind == TypeKind::Builtin && plain.builtin == Builtin::Bool && to_bool != -1) {
+                // (To bool: by its conversion to a pointer to its function, if it is no template.)
+                if (to_bool == 1) {
+                    *any = true;
+                    if (pick_fn != nullptr) *pick_fn = ~0u;
+                }
+                continue;
+            }
+            *unknown = true;
+            continue;
+        }
+        conversion_functions(s, Entity{b.decl, b.inst}, to, contextual, depth + 1, any, unknown, pick_fn, pick, pick_target, category, object_quals);
     }
 }
 
 // `arg` to a type that is not a reference, its top-level qualifiers aside.
 }  // namespace
+
+// Whether a lambda is generic, a template: "auto" parameters or "[]<class T>". 1 if it is, 0 if
+// not, -1 if its parameters are not known yet. (`env` the instance its parameters are read in.)
+int lambda_generic(Sema* s, u32 lambda, u32 env) {
+    const Parser* p = s->p;
+    const Node& ln = p->nodes.data[lambda];
+    u32 written_less = skip_group(s, ln.tok, p->toks.count);
+    if (written_less < p->toks.count && tok_is(s, written_less, Tok::Less)) return 1;
+    u32 count = 0;
+    for (u32 param = ln.ref; param != 0 && count < ln.op; param = p->decls.data[param].next, ++count) {
+        QualType declared = expr_decl_type(s, param, env);
+        if (declared != 0 && !is_unresolved(s, declared)) continue;
+        const DeclSyntax* sx = syntax_or_null(s, param);
+        bool generic = false;
+        for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && !generic; ++tok) generic = kw_at(s, tok) == Kw::auto_;
+        if (!generic) return -1;
+        return 1;
+    }
+    return 0;
+}
+
+// Whether a lambda's closure type converts to `to`, a number or a pointer: 1 if it does, 0 if
+// not, -1 if that is not known. One that captures nothing converts to a pointer to its function,
+// which is never null; a generic one's conversion is a template, which deduces nothing for bool.
+int closure_converts(Sema* s, QualType closure, QualType to) {
+    const Type cc = canonical_type(s, closure);
+    const Type t = canonical_type(s, to);
+    if (cc.kind != TypeKind::Closure) return -1;
+    if (!tok_is(s, s->p->nodes.data[cc.a].tok + 1, Tok::RSquare)) return 0;  // (one that captures has none)
+    if (t.kind == TypeKind::Builtin && t.builtin == Builtin::Bool) {
+        int generic = lambda_generic(s, cc.a, cc.d);
+        return generic == 1 ? 0 : generic == 0 ? 1 : -1;
+    }
+    // (To a pointer to a function, which one: its own or a template's instance; to "void*", as
+    // MSVC converts a pointer to a function. To any other number or pointer, none.)
+    if (t.kind == TypeKind::Pointer) {
+        const Type pointee = canonical_type(s, t.a);
+        if (pointee.kind == TypeKind::Function || (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void)) return -1;
+    }
+    return 0;
+}
+
+// Whether an object of class `cls` converts to `to`, a number or a pointer, by the conversion
+// of a lambda's closure it derives from (function2's "bool(std::declval<T>())" of continuable's
+// "struct proxy_continuable : Continuation"): 1 if it does, 0 if no base of it is such a closure
+// that converts, -1 if that is not known.
+int closure_base_converts(Sema* s, QualType cls, QualType to, u32 depth) {
+    const Type c = canonical_type(s, cls);
+    if (c.kind != TypeKind::Record || depth > 16) return -1;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return -1;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return -1;
+    int answer = 0;
+    for (u32 i = 0; i < count && answer != 1; ++i) {
+        int here = bases[i].decl != 0 ? closure_base_converts(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, depth + 1)
+                                       : closure_converts(s, bases[i].inst, to);
+        if (here != 0) answer = here;
+    }
+    return answer;
+}
 
 // The function type a lambda's closure type converts to a pointer to: its function's, for a
 // lambda that captures nothing and whose result and parameters are known (no pack). 0 if not.
@@ -625,6 +753,16 @@ QualType closure_function_type(Sema* s, QualType closure) {
 
 namespace {
 
+// Whether function type `from` is `to` made not to throw: a pointer to it converts to one to `to`,
+// [conv.fctptr].
+bool noexcept_dropped(Sema* s, QualType from, QualType to) {
+    const Type f = type_of(s, canonical(s, from));
+    const Type t = type_of(s, canonical(s, to));
+    if (f.kind != TypeKind::Function || t.kind != TypeKind::Function || !(f.flags & kTypeNoexcept) || (t.flags & kTypeNoexcept)) return false;
+    if ((f.flags | t.flags) & kTypeUnresolvedPart) return false;
+    return canonical(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~kTypeNoexcept))) == (canonical(s, to) & ~kQualMask);
+}
+
 Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType to, Type t, bool contextual);
 
 Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextual, u32 depth) {
@@ -641,6 +779,12 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         f = type_of(s, from);
     }
     if (from == to) {
+        // (A class made from an lvalue, or a const one, by the copy its members delete: "T(const T&) = default" of
+        // a class holding a reference to an rvalue is not there to make it, so it is not converted to.)
+        if (f.kind == TypeKind::Record && (arg.category == kLvalue || (qt_quals(canonical(s, arg.type)) & kQualConst)) && arg.category != kPrvalue &&
+            class_copy_deleted_by_members(s, f.a, f.d)) {
+            return conv_of(Rank::None);
+        }
         Conv c = conv_of(Rank::Exact);
         c.perfect = true;
         return c;
@@ -658,6 +802,18 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             return conv_of(Rank::None);
         }
         if (may && !tok_is(s, s->p->nodes.data[f.a].tok + 1, Tok::RSquare)) return conv_of(Rank::None);
+        if (may && t.kind == TypeKind::Builtin) {
+            // To bool: by its conversion to a pointer to its function, which a generic lambda's
+            // template deduces nothing for.
+            int generic = lambda_generic(s, f.a, f.d);
+            if (generic == 1) return conv_of(Rank::None);
+            if (generic == 0) {
+                Conv c = conv_of(Rank::User);
+                c.second_rank = Rank::Conversion;
+                c.second_to_bool = true;
+                return c;
+            }
+        }
         if (may && t.kind == TypeKind::Pointer && type_of(s, canonical(s, t.a)).kind == TypeKind::Function) {
             // To a pointer to a function: one that captures nothing and is not generic, whose
             // function has that type exactly, converts (through its conversion function); one
@@ -694,7 +850,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         Rank by_constructor = constructor_conversion(s, arg, t, depth);
         bool any = by_constructor == Rank::User;
         bool unknown = by_constructor == Rank::Unknown;
-        if (f.kind == TypeKind::Record) conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr);
+        if (f.kind == TypeKind::Record) conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr, arg.category, qt_quals(canonical(s, arg.type)));
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
         return made;
@@ -707,7 +863,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         u32 pick_fn = 0;
         Conv pick = {};
         QualType pick_target = 0;
-        conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target);
+        conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, arg.category, qt_quals(canonical(s, arg.type)));
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
         if (made.rank == Rank::User && pick_fn != 0 && pick_fn != ~0u) {
@@ -737,6 +893,12 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             return c.rank == Rank::None || c.rank == Rank::Unknown ? conv_of(Rank::Conversion) : c;
         }
     }
+    // (A complex number from a real or another complex one, and a real one from a complex one, as
+    // GCC takes them in C++: a conversion, so "f(1)" prefers "f(double)" to "f(_Complex int)".)
+    if ((t.kind == TypeKind::Complex && (is_number(f) || f.kind == TypeKind::Enum || f.kind == TypeKind::Complex)) || (f.kind == TypeKind::Complex && is_number(t))) {
+        // (To a complex number from a real one, worse than any standard conversion.)
+        return conv_of(t.kind == TypeKind::Complex && f.kind != TypeKind::Complex ? Rank::User : Rank::Conversion);
+    }
     return convert_value_cxx(s, arg, from, f, to, t, contextual);
 }
 
@@ -763,15 +925,18 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             Expr plain = arg;
             plain.type = from;
             Builtin promoted = expr_promoted(s, plain);
+            bool to_underlying = false;
             bool promotes = promoted == t.builtin && !(f.kind == TypeKind::Builtin && f.builtin == t.builtin) && !is_floating_builtin(promoted);
             if (f.kind == TypeKind::Builtin && f.builtin == Builtin::Float && t.builtin == Builtin::Double) promotes = true;
             if (from_unscoped && !promotes) {
                 // An enum with a fixed underlying type also promotes to that type.
                 u32 def = tag_definition(s, f.a);
                 QualType under = decl_type(s, def != 0 ? def : f.a, f.d);
-                if (under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to) promotes = true;
+                if (under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to) promotes = to_underlying = true;
             }
-            return conv_of(promotes ? Rank::Promotion : Rank::Conversion);
+            Conv result = conv_of(promotes ? Rank::Promotion : Rank::Conversion);
+            result.promotes_to_underlying = to_underlying;
+            return result;
         }
         case TypeKind::Enum: return conv_of(Rank::None);  // only from itself
         case TypeKind::Pointer: {
@@ -784,7 +949,8 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             const Type fpt = type_of(s, fp);
             const Type tpt = type_of(s, tp);
             if ((fp & ~kQualMask) == (tp & ~kQualMask)) {
-                if (!adds) return conv_of(Rank::None);
+                // A narrow string literal also converts to "char*", ranked below the const one.
+                if (!adds) return conv_of(arg.is_string && !(tq & kQualConst) && fq == kQualConst ? Rank::Conversion : Rank::None);
                 Conv c = conv_of(Rank::Exact);
                 c.qualifies = true;
                 c.pointee_told = true;
@@ -838,12 +1004,71 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 c.qualifies = true;
                 return c;
             }
-            // Pointers to functions of different types: none. (noexcept is no part of a function
-            // type here, so they differ in more than that.)
+            // A pointer to a function that does not throw converts to one to the same function that
+            // may ([conv.fctptr]); the other way, not.
+            if (noexcept_dropped(s, fp, tp)) {
+                // (A conversion, so the pointer that needs none is the better one.)
+                Conv c = conv_of(Rank::Exact);
+                c.qualifies = true;
+                return c;
+            }
+            // Pointers to functions of different types: none.
             if (fpt.kind == TypeKind::Function && tpt.kind == TypeKind::Function && !(fpt.flags & kTypeUnresolvedPart) && !(tpt.flags & kTypeUnresolvedPart)) {
                 return conv_of(Rank::None);
             }
-            // Pointers to arrays that differ: not judged.
+            if (fpt.kind == TypeKind::Array && tpt.kind == TypeKind::Array && !(fpt.flags & kTypeUnresolvedPart) && !(tpt.flags & kTypeUnresolvedPart)) {
+                // Pointers to arrays of one element type that only gains qualifiers, of the same
+                // bound or to one of unknown bound: a qualification conversion ([conv.qual]),
+                // "int (*)[3]" to "const int (*)[3]" or to "const int (*)[]", and further in,
+                // "int* (*)[]" to "const int* const (*)[]".
+                QualType x = fp;
+                QualType y = tp;
+                bool ok = true;
+                bool all_const = true;
+                bool gained = false;
+                bool known = true;
+                for (u32 level = 0; level < 16 && ok && known; ++level) {
+                    const Type tx = type_of(s, x);
+                    const Type ty = type_of(s, y);
+                    if (tx.kind == TypeKind::Array && ty.kind == TypeKind::Array) {
+                        if ((tx.flags | ty.flags) & kTypeUnresolvedPart) known = false;
+                        bool from_open = (tx.flags & kTypeIncomplete) != 0;
+                        bool to_open = (ty.flags & kTypeIncomplete) != 0;
+                        if (from_open && !to_open) ok = false;
+                        if (!from_open && !to_open && tx.b != ty.b) ok = false;
+                        if (!from_open && to_open) gained = true;
+                        x = canonical(s, tx.a);
+                        y = canonical(s, ty.a);
+                        continue;
+                    }
+                    u32 qx = qt_quals(x);
+                    u32 qy = qt_quals(y);
+                    if ((qx | qy) != qy) ok = false;
+                    if (qx != qy) {
+                        gained = true;
+                        if (!all_const) ok = false;
+                    }
+                    if (!(qy & kQualConst)) all_const = false;
+                    if (tx.kind == TypeKind::Pointer && ty.kind == TypeKind::Pointer) {
+                        x = canonical(s, tx.a);
+                        y = canonical(s, ty.a);
+                        continue;
+                    }
+                    if ((x & ~kQualMask) != (y & ~kQualMask)) {
+                        bool simple = tx.kind == ty.kind && (tx.kind == TypeKind::Builtin || tx.kind == TypeKind::Record || tx.kind == TypeKind::Enum);
+                        if (!simple) known = false;
+                        ok = false;
+                    }
+                    break;
+                }
+                if (known) {
+                    if (!ok) return conv_of(Rank::None);
+                    Conv c = conv_of(Rank::Exact);
+                    c.qualifies = gained;
+                    return c;
+                }
+            }
+            // Pointers to arrays that differ otherwise, and to functions: not judged.
             if (fpt.kind == tpt.kind && (fpt.kind == TypeKind::Function || fpt.kind == TypeKind::Array)) {
                 return conv_of(Rank::Unknown);
             }
@@ -857,8 +1082,54 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             // "int (W::*)()".)
             QualType fm = canonical(s, f.a);
             QualType tm = canonical(s, t.a);
+            bool deep_gained = false;
             if (is_unresolved(s, fm) || is_unresolved(s, tm) || is_unresolved(s, f.b) || is_unresolved(s, t.b)) return conv_of(Rank::Unknown);
-            if ((fm & ~kQualMask) != (tm & ~kQualMask) || (qt_quals(fm) | qt_quals(tm)) != qt_quals(tm)) return conv_of(Rank::None);
+            if ((fm & ~kQualMask) != (tm & ~kQualMask) && !noexcept_dropped(s, fm, tm)) {
+                // (A member of a member pointer, "int A::* A::*" to "int const A::* const A::*": the
+                // qualifiers go in at each level, which is not worked out here.)
+                TypeKind fk = canonical_type(s, fm).kind;
+                TypeKind tk = canonical_type(s, tm).kind;
+                bool deeper = (fk == TypeKind::MemberPointer || fk == TypeKind::Pointer) && fk == tk;
+                if (!deeper) return conv_of(Rank::None);
+                // ([conv.qual]: a qualifier added at one level needs "const" at every level before it, down to the member's type.)
+                QualType x = fm;
+                QualType y = tm;
+                bool all_const = true;
+                bool gained = false;
+                for (u32 level = 0; level < 16; ++level) {
+                    const Type tx = type_of(s, x);
+                    const Type ty = type_of(s, y);
+                    if (((tx.flags | ty.flags) & kTypeUnresolvedPart) || is_unresolved(s, x) || is_unresolved(s, y)) return conv_of(Rank::Unknown);
+                    u32 qx = qt_quals(x);
+                    u32 qy = qt_quals(y);
+                    if ((qx | qy) != qy) return conv_of(Rank::None);
+                    if (qx != qy) {
+                        gained = true;
+                        if (!all_const) return conv_of(Rank::None);
+                    }
+                    if (!(qy & kQualConst)) all_const = false;
+                    if (tx.kind == TypeKind::Pointer && ty.kind == TypeKind::Pointer) {
+                        x = canonical(s, tx.a);
+                        y = canonical(s, ty.a);
+                        continue;
+                    }
+                    if (tx.kind == TypeKind::MemberPointer && ty.kind == TypeKind::MemberPointer) {
+                        if (is_unresolved(s, tx.b) || is_unresolved(s, ty.b)) return conv_of(Rank::Unknown);
+                        if (canonical(s, tx.b) != canonical(s, ty.b)) return conv_of(Rank::None);
+                        x = canonical(s, tx.a);
+                        y = canonical(s, ty.a);
+                        continue;
+                    }
+                    if ((x & ~kQualMask) != (y & ~kQualMask)) {
+                        bool simple = tx.kind == ty.kind && (tx.kind == TypeKind::Builtin || tx.kind == TypeKind::Record || tx.kind == TypeKind::Enum);
+                        return conv_of(simple ? Rank::None : Rank::Unknown);
+                    }
+                    break;
+                }
+                // (The class at the outer level may be a derived one: that is judged below, as for one level.)
+                deep_gained = gained;
+            }
+            if ((qt_quals(fm) | qt_quals(tm)) != qt_quals(tm)) return conv_of(Rank::None);
             const Type fc = canonical_type(s, f.b);
             const Type tc = canonical_type(s, t.b);
             if (fc.kind != TypeKind::Record || tc.kind != TypeKind::Record) return conv_of(Rank::Unknown);
@@ -870,7 +1141,7 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 c = conv_of(Rank::Conversion);
                 c.depth = static_cast<u8>(min_of(d, 255));
             }
-            c.qualifies = qt_quals(fm) != qt_quals(tm);
+            c.qualifies = qt_quals(fm) != qt_quals(tm) || deep_gained;
             return c;
         }
         case TypeKind::Array:
@@ -892,11 +1163,13 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
 
 // The implicit conversion sequence from `arg` to a parameter of type `to`.
 Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextual, u32 depth) {
+    if (arg.address_set == kUnsettledSet) return conv_of(Rank::Exact);
     if (arg.address_set != 0 && to != 0 && !is_unresolved(s, to)) {
         // "&f" of function templates: to a pointer to a function, or to a member, of a type
         // one of them deduces, exactly; to nothing else.
         const Type tc = canonical_type(s, to);
-        QualType function = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer ? canonical(s, tc.a) & ~kQualMask : 0;
+        // (Or to a reference to a function, [over.over]: "x * f" of "operator*(X, int (&)(int))".)
+        QualType function = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::LValueRef ? canonical(s, tc.a) & ~kQualMask : 0;
         u32 decl = 0;
         u32 inst = 0;
         if (function == 0 || type_of(s, function).kind != TypeKind::Function) return conv_of(Rank::None);
@@ -966,7 +1239,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
                 u32 pick_fn = 0;
                 Conv pick = {};
                 QualType pick_target = 0;
-                conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target);
+                conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, arg.category);
                 if (unknown) return conv_of(Rank::Unknown);
                 if (any) {
                     Conv through = conv_of(Rank::User);
@@ -994,7 +1267,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             u32 pick_fn = 0;
             Conv pick = {};
             QualType pick_target = 0;
-            conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target);
+            conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, arg.category);
             if (any && !unknown) note_user_function(&c, pick_fn, pick);
         }
         return c;
@@ -1014,7 +1287,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         Rank by_constructor = constructor_conversion(s, arg, tt, depth);
         bool any = by_constructor == Rank::User;
         bool unknown = by_constructor == Rank::Unknown;
-        conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr);
+        conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr, arg.category);
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
         made.is_ref = true;
@@ -1027,7 +1300,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         // lvalue reference ([over.match.ref]/1.1), "const int&&" from a class with "operator int&()".
         bool any = false;
         bool unknown = false;
-        conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr);
+        conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr, arg.category);
         if (!any && !unknown) return conv_of(Rank::None);
     }
     Conv c = convert_value(s, arg, target, user_ok, contextual, depth);
@@ -1275,6 +1548,18 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             c.rref = tc.kind == TypeKind::RValueRef;
             return c;
         }
+        if (arg.list_count == 0 && target_kind == TypeKind::Array && type_of(s, target).b != 0 && arg.designated == 0 && !(type_of(s, target).flags & kTypeIncomplete)) {
+            // "{}" to an array of a known bound: each element made from nothing.
+            const QualType element = canonical(s, type_of(s, target).a);
+            const Type et = canonical_type(s, element);
+            if (!is_unresolved(s, element) && (et.kind == TypeKind::Builtin || et.kind == TypeKind::Pointer || et.kind == TypeKind::Enum)) {
+                Conv c = conv_of(Rank::Exact);
+                c.is_ref = is_ref;
+                c.rref = tc.kind == TypeKind::RValueRef;
+                c.list_array_count = static_cast<u8>(min_of<u64>(type_of(s, target).b, 255));
+                return c;
+            }
+        }
         if (arg.list_count == 1 && arg.list_nested >= 3 && arg.list_nested < 255 &&
             (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer || target_kind == TypeKind::Enum)) {
             // (A list holding a list of several, "{{a, b}}": nothing that is not a class or an
@@ -1295,6 +1580,12 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     Conv c = convert(s, element, target, false, false, 0);
                     if (!c.to_bool && c.rank != Rank::Unknown && c.rank != Rank::None) return c;
                 }
+                // (An integer literal fits any integer type but bool, so it does not narrow either:
+                // "{1}" given a "size_type", beside a std::initializer_list.)
+                if (arg.list_literal && builtin_is_integer(type_of(s, target).builtin) && type_of(s, target).builtin != Builtin::Bool) {
+                    Conv c = convert(s, element, target, false, false, 0);
+                    if (!c.to_bool && c.rank != Rank::Unknown && c.rank != Rank::None) return c;
+                }
                 // (A pointer makes no number but a bool: "uint64" given {StaticStruct()}.)
                 TypeKind from_kind = canonical_type(s, arg.type).kind;
                 if ((from_kind == TypeKind::Pointer || from_kind == TypeKind::MemberPointer) && type_of(s, target).builtin != Builtin::Bool) return conv_of(Rank::None);
@@ -1312,7 +1603,16 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                         QualType made = conversion_target(s, fn, fn_inst);
                         const Type mc = made != 0 && !is_unresolved(s, made) ? type_of(s, made) : Type{};
                         QualType plain = mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef ? canonical(s, mc.a) : made != 0 ? canonical(s, made) : 0;
-                        if (plain != 0 && (plain & ~kQualMask) == (target & ~kQualMask)) {
+                        // (Or another integer type that holds every value of the one it makes, which
+                        // does not narrow either, [dcl.init.list]/7.4: "size_type" given {Variant}
+                        // of a class with an "operator bool", beside a std::initializer_list<Variant>.)
+                        const Type pc = plain != 0 ? type_of(s, plain) : Type{};
+                        const Type tt = type_of(s, target);
+                        bool integers = pc.kind == TypeKind::Builtin && builtin_is_integer(pc.builtin) && builtin_is_integer(tt.builtin) && tt.builtin != Builtin::Bool;
+                        bool holds = integers && (pc.builtin == Builtin::Bool ||
+                                                  (builtin_is_signed(pc.builtin) == builtin_is_signed(tt.builtin) && builtin_size(tt.builtin) >= builtin_size(pc.builtin)) ||
+                                                  (!builtin_is_signed(pc.builtin) && builtin_is_signed(tt.builtin) && builtin_size(tt.builtin) > builtin_size(pc.builtin)));
+                        if (plain != 0 && ((plain & ~kQualMask) == (target & ~kQualMask) || holds)) {
                             Conv c = convert(s, element, target, true, false, 0);
                             if (c.rank == Rank::User) return c;
                         }
@@ -1367,6 +1667,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 Conv c = conv_of(Rank::Exact);
                 c.is_ref = is_ref;
                 c.rref = tc.kind == TypeKind::RValueRef;
+                c.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
                 return c;
             }
             const Type from_elem = canonical_type(s, arg.type);
@@ -1388,6 +1689,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (c.rank != Rank::Unknown && c.rank != Rank::None) {
                     c.is_ref = is_ref;
                     c.rref = tc.kind == TypeKind::RValueRef;
+                    c.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
                 }
                 return c;
             }
@@ -1437,6 +1739,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 Conv made = conv_of(worst);
                 made.is_ref = is_ref;
                 made.rref = tc.kind == TypeKind::RValueRef;
+                made.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
                 return made;
             }
         }
@@ -1601,9 +1904,11 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (constructors_for(s, target, elements, arg.list_count, false, true, true).kind == Overload::None) return conv_of(Rank::None);
             }
         }
-        if (!to_list && arg.list_count == 0 && constructors_for(s, target, nullptr, 0, false, true, true).kind == Overload::None) {
+        if (!to_list && arg.list_count == 0 && constructors_for(s, target, nullptr, 0, true, true, true).kind == Overload::None) {
             // (No initializer: not for a class that nothing makes from "{}", one with no default
-            // constructor, "FChaosDDFrameWriter({})" by its copy constructor.)
+            // constructor, "FChaosDDFrameWriter({})" by its copy constructor. An argument is
+            // copy-list-initialized: a default constructor that is explicit makes no conversion,
+            // "in_place_t" given "{}" beside "_Uty&&" of std::expected.)
             return conv_of(Rank::None);
         }
         if (!to_list && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
@@ -1660,13 +1965,14 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.function = (bits >> 31 & 1) != 0;
         c.pointee_told = (bits >> 32 & 1) != 0;
         c.pointee_quals = static_cast<u8>((bits >> 33) & kQualMask);
+        c.promotes_to_underlying = (bits >> 40 & 1) != 0;
         return c;
     }
     Conv c = convert(s, arg, to, true, false, 0);
     if (c.user_fn != 0) return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
                (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30) |
-               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 33);
+               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 33) | (u64{c.promotes_to_underlying} << 40);
     s->conversions[arg.category].put(key, bits);
     return c;
 }
@@ -1707,6 +2013,7 @@ struct Set {
     Entity using_class;  // while using_depth is not 0: the class the outermost one is in, if in a class
     u32 before;        // a token: what is declared from it on is not found by unqualified lookup; 0 for no limit
     u32 directives_at; // an operator's token, where `before` is 0: the using-directives of blocks open there count
+    bool shifted;      // the explicit object function being added is given its object as its first argument
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
     bool overflow;     // more candidates than are looked at: nothing is decided
@@ -1747,6 +2054,16 @@ bool is_static_member(Sema* s, u32 fn) {
     if (name == kNameOperatorNew || name == kNameOperatorNewArray || name == kNameOperatorDelete || name == kNameOperatorDeleteArray) return true;
     const DeclSyntax* sx = syntax_or_null(s, fn);
     return sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
+}
+
+// Whether function `fn` is declared with an explicit object parameter, "f(this S self)": the
+// same type as a static member's of the same parameters, and not a redeclaration of it.
+bool has_explicit_object_param(const Parser* p, u32 fn) {
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Param || p->scopes.data[p->decls.data[c].scope].owner != fn) continue;
+        return (p->decls.data[c].reserved & kParamExplicitObject) != 0;
+    }
+    return false;
 }
 
 namespace {
@@ -1978,6 +2295,30 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         return;
     }
     c.decl = fn;
+    // "obj.f(args)" of a function declared "f(this Self&& self, ...)": the object is its first
+    // argument, which is not judged here: the call is not known.
+    bool explicit_object = false;
+    for (u32 child = p->decls.data[fn].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind != DeclKind::Param || p->scopes.data[p->decls.data[child].scope].owner != fn) continue;
+        explicit_object = (p->decls.data[child].reserved & kParamExplicitObject) != 0;
+        break;
+    }
+    if (explicit_object && !set->shifted && object != nullptr && object->type != 0 && argc < kMaxArgs) {
+        // The object is the first argument, converted to the "this" parameter, which is the
+        // function's first: the call is of a function that takes it as any other argument.
+        Expr shifted[kMaxArgs];  // plain-data-ok: filled below, up to argc + 1
+        shifted[0] = *object;
+        for (u32 i = 0; i < argc; ++i) shifted[i + 1] = args[i];
+        u32 before = set->list.count;
+        set->shifted = true;
+        add_candidate(set, decl, inst, nullptr, shifted, argc + 1, reversed);
+        set->shifted = false;
+        if (set->list.count > before) set->list.data[before].has_object = true;
+        return;
+    }
+    // (Named by its class, "S::f(s, 1)", it has no object to take as its first argument: no call, as
+    // for any member that is not static.)
+    if (explicit_object && !set->shifted) return;
     bool deduced = false;
     if (c.is_template) {
         // First what is cheap to see: a parameter that could not take its argument whatever
@@ -2115,11 +2456,12 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     }
     // A parameter pack of the class's own, "R operator()(Params... params)" in an instance: the
     // function's type has one parameter for each of the pack's, and takes exactly that many.
-    if (pack && (!c.is_template || deduced) && !variadic && argc != ft.c) {
+    // (The parameters after it may have defaults, "f(int a, T... b, int c = 1)": the pack's elements are each given, and not the defaulted ones.)
+    if (pack && (!c.is_template || deduced) && !variadic && (argc > ft.c || ft.c < declared || argc < needed + (ft.c - declared))) {
         return;
     }
     // The object a member function is called on.
-    bool takes_object = is_member_function(s, fn) && !is_static_member(s, fn) && p->decls.data[fn].name != kNameConstructor;
+    bool takes_object = !explicit_object && is_member_function(s, fn) && !is_static_member(s, fn) && p->decls.data[fn].name != kNameConstructor;
     if (takes_object && (object == nullptr || object->type == 0)) {
         // No object, "FChannel::Toggle(Name, b)" outside the class: a contrived one, which is
         // not judged here; but an argument the function cannot take still rules it out (beside
@@ -2217,6 +2559,9 @@ static bool friend_class_encloses(Sema* s, u32 decl, u32 tok) {
 // the same type, and its default arguments may be on either declaration, so the one with the
 // fewest required parameters is kept.
 // `friend_defs` are the definitions of the classes whose friends are found.
+static u32 qualifier_scope(Sema* s, u32 name_tok);
+static void add_reached_candidates(Set* set, u32 qualifier, u32 done, u32 name, const Expr* args, u32 argc);
+
 void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed, bool friends_too,
                           const u32* friend_defs, u32 friend_def_count) {
     Sema* s = set->s;
@@ -2294,7 +2639,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                         const Candidate& c = set->list.data[k];
                         if (c.is_template || p->decls.data[c.decl].kind != DeclKind::Function) continue;
                         QualType other = expr_decl_type(s, c.decl, c.inst);
-                        have = other != 0 && canonical(s, other) == canonical(s, type);
+                        have = other != 0 && type_without_noexcept(s, other) == type_without_noexcept(s, type);
                     }
                     if (!have) add_candidate(set, x, of, object, args, argc, reversed);
                 }
@@ -2313,7 +2658,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 QualType other = expr_decl_type(s, have.decl, have.inst);
                 // (Not one with another requires-clause: another function, "B& operator=(const B&)
                 // requires copyable<T> && trivial<T> = default;" beside one that copies by hand.)
-                if (other != 0 && canonical(s, other) == canonical(s, type) && same_trailing_clause(s, x, have.decl)) again = true;
+                if (other != 0 && type_without_noexcept(s, other) == type_without_noexcept(s, type) && same_trailing_clause(s, x, have.decl) && has_explicit_object_param(p, x) == has_explicit_object_param(p, have.decl)) again = true;
             }
             if (again) continue;
         }
@@ -2400,6 +2745,11 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 bool in_class = p->scopes.data[scope].kind == ScopeKind::Class;
                 add_scope_candidates(set, found, found_inst, object, args, argc, reversed, in_class || friends_too, in_class ? nullptr : friend_defs,
                                      in_class ? 0 : friend_def_count);
+                // ("using foo::f;" names the functions of that name that "foo" reaches too.)
+                if (!in_class && d.target != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace) {
+                    u32 qualifier = qualifier_scope(s, d.tok);
+                    if (qualifier != 0) add_reached_candidates(set, qualifier, p->decls.data[found].scope, d.name, args, argc);
+                }
                 --set->using_depth;
                 if (p->scopes.data[scope].kind == ScopeKind::Class) {
                     for (u32 i = before; i < set->list.count; ++i) set->list.data[i].inherited = true;
@@ -2429,7 +2779,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             if (c.is_template && (own.tmpl == 0 || own.inst == 0 || !same_template_params(s, own.tmpl, c.tmpl))) continue;
             QualType other = expr_decl_type(s, own.decl, own.inst);
             const Type of = other != 0 && !is_unresolved(s, other) ? canonical_type(s, other) : Type{};
-            if (of.kind != TypeKind::Function || of.c != ft.c || of.flags != ft.flags) continue;
+            if (of.kind != TypeKind::Function || of.c != ft.c || (of.flags ^ ft.flags) & ~kTypeNoexcept) continue;
             hidden = true;
             for (u32 a = 0; a < ft.c && hidden; ++a) hidden = canonical(s, s->type_lists.data[ft.b + a]) == canonical(s, s->type_lists.data[of.b + a]);
         }
@@ -2458,6 +2808,65 @@ void linked_scopes(const Parser* p, u32 scope, u32* out, u32* count, u32 cap, bo
     }
 }
 
+// The scope of the namespace a name is qualified with, "foo" for the name at `name_tok` in
+// "foo::f" (through a namespace alias), 0 if it is not qualified by a namespace.
+static u32 qualifier_scope(Sema* s, u32 name_tok) {
+    const Parser* p = s->p;
+    if (name_tok < 2 || !tok_is(s, name_tok - 1, Tok::ColonColon)) return 0;
+    u32 d = p->tok_ref.data[name_tok - 2];
+    for (u32 steps = 0; d != 0 && steps < 4 && p->decls.data[d].kind == DeclKind::NamespaceAlias; ++steps) d = p->decls.data[d].target;
+    return d != 0 && p->decls.data[d].kind == DeclKind::Namespace ? p->decls.data[d].own_scope : 0;
+}
+
+// The functions named `name` in the namespaces that the namespace at `qualifier` reaches by
+// using-directives and inline namespaces, beside those in the scope `done`: qualified lookup
+// follows them ([namespace.qual]/2), so "foo::f" finds the functions of "using namespace foo1;"
+// and "using foo::f;" brings them in too.
+static void add_reached_candidates(Set* set, u32 qualifier, u32 done, u32 name, const Expr* args, u32 argc) {
+    const Parser* p = set->s->p;
+    u32 level[32] = {};
+    u32 level_count = 0;
+    linked_scopes(p, qualifier, level, &level_count, 32, false);
+    for (u32 i = 0; i < level_count; ++i) {
+        if (level[i] == done) continue;
+        const u32* found = p->names.find((u64{level[i]} << 32) | name);
+        if (found != nullptr && *found != 0) add_scope_candidates(set, *found, 0, nullptr, args, argc, false, false, nullptr, 0);
+    }
+}
+
+// For unqualified lookup at namespace `level`: `scope` and the namespaces its using-directives
+// and inline and unnamed namespaces bring in that are inside `level`, appended to `out`. One a
+// using-directive names that is not inside `level` is as if declared in the nearest namespace
+// around both ([namespace.udir]/2): appended to `later`, with that namespace's scope as `inst`.
+// ("using namespace BlueprintDslTest;" in namespace Scope, beside Scope's unnamed namespace's
+// PrintOf: BlueprintDslTest::PrintOf is as if global, hidden by the unnamed one's.)
+static void nearby_scopes(const Parser* p, u32 level, u32 scope, u32* out, u32* count, u32 cap, Entity* later, u32* later_count, u32 later_cap, u32 before) {
+    for (u32 i = 0; i < *count; ++i) {
+        if (out[i] == scope) return;
+    }
+    if (*count == cap) return;
+    out[(*count)++] = scope;
+    for (u32 l = p->scopes.data[scope].first_link; l != 0; l = p->links.data[l].next) {
+        u32 linked = p->links.data[l].scope;
+        if (p->scopes.data[linked].kind != ScopeKind::Namespace) continue;
+        // (A using-directive written after the call does not count for it.)
+        if (before != 0 && p->links.data[l].tok >= before) continue;
+        u32 around = level;
+        for (; around != 0; around = p->scopes.data[around].parent) {
+            u32 in = linked;
+            while (in != 0 && in != around) in = p->scopes.data[in].parent;
+            if (in == around) break;
+        }
+        if (around == level || around == 0) {
+            nearby_scopes(p, level, linked, out, count, cap, later, later_count, later_cap, before);
+            continue;
+        }
+        bool known = false;
+        for (u32 i = 0; i < *later_count && !known; ++i) known = later[i].decl == linked;
+        if (!known && *later_count < later_cap) later[(*later_count)++] = Entity{linked, around};
+    }
+}
+
 // The classes and namespaces argument-dependent lookup looks in for an argument of type `type`.
 // (Eigen's expressions reach past 64 classes: a product of blocks of blocks, each with its
 // chain of bases, and those of each template argument.)
@@ -2473,6 +2882,19 @@ struct Associated {
 };
 
 void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base);
+
+// Whether the template arguments of class `cls`'s instance are its own: not a member class's of
+// a class template's instance, whose instance is the one it is written in ("Outer<test::T>::Inner"
+// has no argument of namespace test to find an operator in).
+bool has_own_template_args(Sema* s, Entity cls) {
+    const Parser* p = s->p;
+    if (cls.inst == 0) return false;
+    const Inst& in = s->insts.data[cls.inst];
+    if (in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) return true;
+    if (p->scopes.data[p->decls.data[cls.decl].scope].kind != ScopeKind::Class) return true;
+    return tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, cls.decl);
+}
+
 
 void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
     if (type == 0 || depth > 64) return;
@@ -2544,7 +2966,7 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
     for (u32 i = 0; i < a->class_count; ++i) {
         if (a->classes[i].decl != cls.decl || a->classes[i].inst != cls.inst) continue;
         // (Found first as a base, and now as the type of an argument: its arguments too.)
-        if (!base && !a->with_args[i] && cls.inst != 0 && depth <= 64) {
+        if (!base && !a->with_args[i] && has_own_template_args(s, cls) && depth <= 64) {
             a->with_args[i] = true;
             associate_template_args(s, a, cls.inst, depth);
         }
@@ -2572,7 +2994,7 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
         }
     }
     // The arguments of a template's specialization.
-    if (cls.inst != 0 && !base) associate_template_args(s, a, cls.inst, depth);
+    if (!base && has_own_template_args(s, cls)) associate_template_args(s, a, cls.inst, depth);
     // Its bases.
     u32 def = 0;
     u32 env = 0;
@@ -2602,12 +3024,15 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
         !decl_is_dependent(s, p->scopes.data[outer].owner)) {
         associate_class(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0}, depth + 1, false);
     }
-    // (A class written inside a class template, in an instance of it: that instance.)
+    // (A class written inside a class template, in an instance of it: that instance, as a class
+    // and its namespace but not its template arguments: those are associated with the class
+    // that is a specialization itself, "ranges::filter_view<test::R>::_Iterator" finds nothing in
+    // namespace test.)
     if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst != 0) {
         const Inst& in = s->insts.data[cls.inst];
         u32 owner = p->scopes.data[outer].owner;
         if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate && (in.pattern == owner || tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, owner))) {
-            associate_class(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst}, depth + 1, false);
+            associate_class(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst}, depth + 1, true);
         }
     }
 }
@@ -2642,6 +3067,33 @@ static u32 block_directives(Sema* s, u32 from, u32 before, u32* out, u32 cap) {
     return count;
 }
 
+// The declarations named by the using-declarations of operator `name` written in function `from`'s
+// body before token `before`, in a block still open there ("using N::operator<<; os << value;"),
+// appended to `out`: how many.
+static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, u32* out, u32 cap) {
+    const Parser* p = s->p;
+    if (s->local_operator_usings == 0) {
+        s->local_operator_usings = 1;
+        for (u32 x = 1; x < p->decls.count && s->local_operator_usings == 1; ++x) {
+            const Decl& d = p->decls.data[x];
+            if (d.kind == DeclKind::UsingDecl && (d.flags & kDeclLocal) && d.name >= kNameSpecial && d.target != 0) s->local_operator_usings = 2;
+        }
+    }
+    if (s->local_operator_usings != 2 || from == 0 || before == 0 || name < kNameSpecial) return 0;
+    u32 count = 0;
+    for (u32 c = p->decls.data[from].first_child; c != 0 && count < cap; c = p->decls.data[c].next) {
+        const Decl& d = p->decls.data[c];
+        if (d.kind != DeclKind::UsingDecl || d.name != name || d.target == 0 || d.tok >= before || !(d.flags & kDeclLocal)) continue;
+        int depth = 0;
+        for (u32 tok = d.tok; tok < before && depth >= 0; ++tok) {
+            if (tok_is(s, tok, Tok::LBrace)) ++depth;
+            if (tok_is(s, tok, Tok::RBrace)) --depth;
+        }
+        if (depth >= 0) out[count++] = d.target;
+    }
+    return count;
+}
+
 void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u32 argc, bool reversed) {
     Sema* s = set->s;
     const Parser* p = s->p;
@@ -2653,6 +3105,9 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     assoc.scope_count = 0;
     assoc.unknown = false;
     for (u32 i = 0; i < argc; ++i) associate_type(s, &assoc, args[i].type, 0);
+    // (An overloaded name given as an argument brings in the namespaces of every function it names.)
+    for (u32 i = 0; i < s->adl_extra_count; ++i) associate_type(s, &assoc, s->adl_extra[i], 0);
+    s->adl_extra_count = 0;
     if (assoc.unknown) set->overflow = true;
     set->friend_classes = assoc.classes;
     u32 seen[96] = {};
@@ -2661,11 +3116,28 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     u32 local_count = block_directives(s, from, set->before != 0 ? set->before : set->directives_at, local, 16);
     // Unqualified lookup: of what is declared before the call, where that is known.
     set->phase = set->before != 0 ? 1 : 0;
-    for (u32 sc = from != 0 ? p->decls.data[from].scope : 0; sc != 0; sc = p->scopes.data[sc].parent) {
+    // (Not for an instance's calls: the directives written before the point it is made at count there.)
+    const u32 limit = set->adl_all ? 0 : set->before;
+    Entity later[16] = {};  // `decl` a namespace's scope, `inst` the scope of the namespace its names are looked up in
+    u32 later_count = 0;
+    // A using-declaration of the operator in the function's body: unqualified lookup finds what it
+    // names in the block and goes no further, so the namespaces' own declarations are hidden.
+    u32 named[8] = {};
+    u32 named_count = block_operator_usings(s, from, set->before != 0 ? set->before : set->directives_at, name, named, 8);
+    for (u32 i = 0; i < named_count; ++i) {
+        if (p->decls.data[named[i]].kind == DeclKind::UsingDecl) continue;
+        add_scope_candidates(set, named[i], 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
+    }
+    for (u32 sc = named_count == 0 && from != 0 ? p->decls.data[from].scope : 0; sc != 0; sc = p->scopes.data[sc].parent) {
         if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
         u32 level[32] = {};
         u32 level_count = 0;
-        linked_scopes(p, sc, level, &level_count, 32, false);
+        nearby_scopes(p, sc, sc, level, &level_count, 32, later, &later_count, 16, limit);
+        // (And those of namespaces a using-directive further in names, which are as if declared
+        // here, the nearest namespace around both.)
+        for (u32 i = 0; i < later_count; ++i) {
+            if (later[i].inst == sc) nearby_scopes(p, sc, later[i].decl, level, &level_count, 32, later, &later_count, 16, limit);
+        }
         // (A using-directive in the function's body: the namespace's names are as if declared
         // in the nearest namespace around both the function and it.)
         for (u32 i = 0; i < local_count; ++i) {
@@ -3051,6 +3523,12 @@ OverloadResult choose(Set* set) {
                 if (beats_maybes) beats_maybes = compare_candidates(s, c, best_case) < 0;
             }
         }
+        // (Not a function declared "= delete" with a maybe in play: the catch-all "void operator()(auto&&) const = delete;"
+        // is beaten by a constrained template whose constraints are not yet known, the more constrained of the two.)
+        if (beats_maybes && maybe != 0 && c.decl != 0) {
+            const DeclSyntax* cx = syntax_or_null(s, c.decl);
+            if (cx != nullptr && (cx->extra & kSyntaxDeleted)) beats_maybes = false;
+        }
         if (beats_maybes && c.result != 0) {
             out.kind = Overload::Chosen;
             out.why = kWhyNone;
@@ -3113,18 +3591,29 @@ OverloadResult choose(Set* set) {
                           a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.decl != 0 && b.decl != 0 && a.conv_count == b.conv_count && a.conv_count != 0;
         for (u32 i = 0; i < a.conv_count && plain_pair; ++i) {
             Rank rank = a.conv[i].rank;
-            plain_pair = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && compare_conv(a.conv[i], b.conv[i]) == 0;
+            plain_pair = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || told_user(a.conv[i], b.conv[i])) &&
+                         compare_conv(a.conv[i], b.conv[i]) == 0;
         }
         if (plain_pair) out.surely_ambiguous = true;
     }
     if (maybe == 0 && viable > 1 && !out.surely_ambiguous) {
+        // (One argument that two of them take through one conversion function template, made
+        // for a different type for each, nothing converted after it: no other conversion of that
+        // argument by a constructor or conversion function can beat those, FVariant's "operator
+        // T()" to GetTypeHash's FName, FString and the rest, [over.ics.rank]/3.3.)
+        u32 made_alike = 0;
+        for (const Candidate& c : set->list) {
+            if (c.state != kViable || c.conv_count != 1 || c.conv[0].rank != Rank::User || c.conv[0].user_fn == 0) continue;
+            if (s->p->decls.data[c.conv[0].user_fn].kind == DeclKind::FunctionTemplate && c.conv[0].second_rank == Rank::Exact) ++made_alike;
+        }
         out.surely_ambiguous = true;
         for (const Candidate& c : set->list) {
             if (c.state != kViable) continue;
             if (c.is_template || c.tmpl != 0 || c.reversed || c.implicit != kImplicitNone || c.inherited || c.decl == 0) out.surely_ambiguous = false;
             for (u32 i = 0; i < c.conv_count; ++i) {
                 Rank rank = c.conv[i].rank;
-                if (rank != Rank::Exact && rank != Rank::Promotion && rank != Rank::Conversion) out.surely_ambiguous = false;
+                bool user_told = rank == Rank::User && (c.conv[i].user_fn != 0 || made_alike >= 2);
+                if (rank != Rank::Exact && rank != Rank::Promotion && rank != Rank::Conversion && !user_told) out.surely_ambiguous = false;
             }
         }
     }
@@ -3278,6 +3767,9 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     u32 local[16] = {};
     u32 local_count = block_directives(s, function, operator_at, local, 16);
     for (u32 i = 0; i < local_count; ++i) key = hash_u64(key ^ (u64{local[i]} << 24) ^ 0xD6E8FEB86659FD93ull);
+    u32 using_named[8] = {};
+    u32 using_count = block_operator_usings(s, function, operator_at, name, using_named, 8);
+    for (u32 i = 0; i < using_count; ++i) key = hash_u64(key ^ (u64{using_named[i]} << 20) ^ 0x7C0F3A5B91D2E864ull);
     for (u32 i = 0; i < count; ++i) {
         u64 operand = (u64{canonical(s, operands[i].type)} << 16) | (u64{operands[i].bit_width} << 4) | (u64{operands[i].category} << 1) | u64{operands[i].is_null};
         key = hash_u64(key ^ operand ^ (u64{i} << 60));
@@ -3296,7 +3788,7 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     Set set = {};
     set.s = s;
     set.list.init(&s->scratch, 32);
-    set.directives_at = local_count != 0 ? operator_at : 0;
+    set.directives_at = local_count != 0 || using_count != 0 ? operator_at : 0;
     bool members_only = name == kNameOperatorCall || name == kNameOperatorSubscript || name == kNameOperatorTok + static_cast<u32>(Tok::Equal) ||
                         name == kNameOperatorTok + static_cast<u32>(Tok::Arrow);
     add_member_candidates(&set, name, &operands[0], operands + 1, count - 1, false);
@@ -3366,12 +3858,23 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         if ((set.declared == 0 || also) && !set.overflow && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
             add_scope_candidates(&set, named, 0, nullptr, args, argc, false, false, nullptr, 0);
         }
+        // (A using-declaration in the function, "using bar::f;", names what "bar" reaches too.)
+        u32 using_tok = s->lookup_name_tok;
+        s->lookup_name_tok = 0;
+        if (using_tok != 0 && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
+            u32 qualifier = qualifier_scope(s, using_tok);
+            if (qualifier != 0) add_reached_candidates(&set, qualifier, p->decls.data[named].scope, name, args, argc);
+        }
     } else {
         // A member, or a qualified name: the declarations where lookup found it. A friend
         // declared in a namespace is not found by a qualified name.
         bool is_member = first != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Class;
         add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
-        if (first != 0 && !is_member && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
+        u32 qualifier = s->lookup_name_tok != 0 ? qualifier_scope(s, s->lookup_name_tok) : 0;
+        s->lookup_name_tok = 0;
+        if (first != 0 && !is_member && qualifier != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
+            add_reached_candidates(&set, qualifier, p->decls.data[first].scope, p->decls.data[first].name, args, argc);
+        } else if (first != 0 && !is_member && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
             // The functions of that name in the namespace's inline namespaces are its own too:
             // "std::hypot" with "hypot(double, double, double)" declared in std and the
             // two-argument ones in the inline namespace that "using ::hypot;" is in.
@@ -3800,7 +4303,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 const Candidate& have = set.list.data[i];
                 if (have.is_template || have.decl == 0) continue;
                 QualType other = decl_type(s, have.decl, env);
-                if (other != 0 && canonical(s, other) == canonical(s, type) && same_trailing_clause(s, x, have.decl)) again = true;
+                if (other != 0 && type_without_noexcept(s, other) == type_without_noexcept(s, type) && same_trailing_clause(s, x, have.decl)) again = true;
             }
         }
         if (!again) add_candidate(&set, x, env, nullptr, args, argc, false);
@@ -3847,7 +4350,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                     const Candidate& have = set.list.data[i];
                     if (have.is_template || have.decl == 0) continue;
                     QualType other = decl_type(s, have.decl, have.inst);
-                    if (other != 0 && canonical(s, other) == canonical(s, type)) again = true;
+                    if (other != 0 && type_without_noexcept(s, other) == type_without_noexcept(s, type)) again = true;
                 }
             }
             if (again) continue;
@@ -3977,6 +4480,13 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         out.worst = 1;
         out.value = expr_of_declared(s, nothing, false);
     }
+    if (out.kind == Overload::None) {
+        // (Not where an argument is of a class: its conversion function to the class, or to what a constructor takes,
+        // is not a candidate here, "FBox(Element.Bounds)" of a Bounds that converts to an FBox.)
+        bool class_argument = false;
+        for (u32 i = 0; i < argc; ++i) class_argument = class_argument || canonical_type(s, args[i].type).kind == TypeKind::Record;
+        out.surely_none = any_declared && !inherits && !copy_init && !braces && !class_argument;
+    }
     if (out.kind == Overload::None && !sure) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);
     return out;
@@ -4038,7 +4548,7 @@ static bool converts_to_some_scalar(Sema* s, u32 tmpl, u32 parent) {
     return false;
 }
 
-static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst) {
+static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst, bool* by_closure) {
     const Parser* p = s->p;
     TypeKind category = canonical_type(s, object).kind;
     bool rvalue = category == TypeKind::RValueRef;
@@ -4060,6 +4570,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     bool to_bool_const = false;
     bool several = false;
     bool templates = false;
+    bool closure = false;  // a base is a lambda's closure that may convert
     u32 own = 0;
     u32 own_inst = 0;
     QualType own_type = 0;
@@ -4125,7 +4636,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             const Type ft = canonical_type(s, type);
             if (ft.kind != TypeKind::Function) return -1;
             if (is_const && !(ft.flags & kTypeConst)) continue;
-            if (rvalue && (ft.flags & kTypeRefLValue) && !(ft.flags & kTypeConst)) continue;
+            if (rvalue && (ft.flags & kTypeRefLValue) && (!(ft.flags & kTypeConst) || (ft.flags & kTypeVolatile))) continue;
             if (lvalue && (ft.flags & kTypeRefRValue)) continue;
             // (Nor one whose requires-clause does not hold: view_interface's "operator bool()
             // const requires _Can_empty<const _Derived>" of a view that is empty only unconst.)
@@ -4182,9 +4693,21 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
         u32 base_count = 0;
         if (!class_bases(s, def, env, &bases, &base_count, &why)) return -1;
         for (u32 i = 0; i < base_count; ++i) {
+            if (bases[i].decl == 0) {
+                // A lambda's closure: one that captures nothing converts to a pointer to a
+                // function, which of them is for the target to say; one that captures has none.
+                const Type cc = canonical_type(s, bases[i].inst);
+                if (cc.kind != TypeKind::Closure || tok_is(s, p->nodes.data[cc.a].tok + 1, Tok::RSquare)) closure = true;
+                continue;
+            }
             if (count == 32) return -1;
             stack[count++] = Entity{bases[i].decl, bases[i].inst};
         }
+    }
+    if (closure) {
+        // (Not known here: what it converts to is for the target to say, closure_base_converts.)
+        if (by_closure != nullptr) *by_closure = chosen == 0 && !templates;
+        return -1;
     }
     if (explicit_too && to_bool != 0) {
         *fn = to_bool;
@@ -4208,6 +4731,15 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     *fn = chosen;
     *inst = chosen_inst;
     return 1;
+}
+
+int class_scalar_conversion_to(Sema* s, const Expr& object, QualType to) {
+    u32 fn = 0;
+    u32 inst = 0;
+    bool by_closure = false;
+    int found = scalar_conversion(s, type_reference(s, object.type, object.category != kLvalue), true, kConvertAny, &fn, &inst, &by_closure);
+    if (found == -1 && by_closure) return closure_base_converts(s, object.type, to, 0);
+    return found;
 }
 
 int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out) {
@@ -4258,6 +4790,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
     QualType wanted = canonical(s, to) & ~kQualMask;
     u32 chosen = 0;
+    u32 deleted = 0;
     bool chosen_rvalue = false;
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
@@ -4275,7 +4808,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
                 // holds the qualifier.)
                 QualType made_type = decl_type(s, d.target, made);
                 u32 made_flags = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type).flags : 0;
-                if (rvalue && (made_flags & kTypeRefLValue) && !(made_flags & kTypeConst)) continue;
+                if (rvalue && (made_flags & kTypeRefLValue) && (!(made_flags & kTypeConst) || (made_flags & kTypeVolatile))) continue;
                 if (lvalue && (made_flags & kTypeRefRValue)) continue;
                 *inst = made;
                 return d.target;
@@ -4296,9 +4829,17 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
         // "operator T() &" not at all; for an lvalue, not "operator T() &&".)
         QualType type = decl_type(s, x, env);
         u32 flags = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).flags : 0;
-        if (rvalue && (flags & kTypeRefLValue) && !(flags & kTypeConst)) continue;
+        if (rvalue && (flags & kTypeRefLValue) && (!(flags & kTypeConst) || (flags & kTypeVolatile))) continue;
         if (lvalue && (flags & kTypeRefRValue)) continue;
         bool by_rvalue = (flags & kTypeRefRValue) != 0;
+        // (A deleted one only where nothing else is: with the object's category not given, of
+        // "operator T() const&" and "operator T() const&& = delete" the first, which is the one
+        // a program that compiles calls.)
+        const DeclSyntax* syntax = syntax_or_null(s, x);
+        if (syntax != nullptr && (syntax->extra & kSyntaxDeleted)) {
+            if (deleted == 0) deleted = x;
+            continue;
+        }
         // (Declared again, in the class and where it is defined: the latest stands for it.)
         if (chosen == 0 || (rvalue && !chosen_rvalue && by_rvalue)) {
             chosen = x;
@@ -4306,13 +4847,14 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
         }
     }
     *inst = env;
+    if (chosen == 0) chosen = deleted;
     if (chosen != 0) return chosen;
     // (Or a base's: "struct TAuto : TID<T> {}" converts as TID<T> does.)
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
     if (!class_bases(s, def, env, &bases, &base_count, &why)) return 0;
     for (u32 i = 0; i < base_count; ++i) {
-        if (bases[i].decl == def) continue;
+        if (bases[i].decl == def || bases[i].decl == 0) continue;  // (a lambda's closure: to a pointer to a function only)
         u32 base_inst = 0;
         QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst);
         u32 found_in_base = class_conversion_to(s, rvalue || lvalue ? type_reference(s, base, rvalue) : base, to, &base_inst, explicit_too);
@@ -4328,7 +4870,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
 // from `to` (Eigen's sparse evaluator, "operator const Derived&() const", bound to a
 // "const SparseCompressedBase<Derived>&"): one const-qualified for a const object, else the
 // one that is not, if the class has it. 0 if there is none.
-u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst) {
+static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, bool by_value, u32* inst) {
     const Parser* p = s->p;
     const Type fc = canonical_type(s, from);
     const Type tc = canonical_type(s, to);
@@ -4349,10 +4891,11 @@ u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_cons
         if (type == 0 || target == 0 || is_unresolved(s, type) || is_unresolved(s, target)) continue;
         const Type ft = canonical_type(s, type);
         const Type rt = canonical_type(s, target);
-        if (ft.kind != TypeKind::Function || (rt.kind != TypeKind::LValueRef && rt.kind != TypeKind::RValueRef)) continue;
+        // (A reference to a class derived from `to`, or with `by_value` the class itself returned.)
+        if (ft.kind != TypeKind::Function || (by_value ? rt.kind != TypeKind::Record : (rt.kind != TypeKind::LValueRef && rt.kind != TypeKind::RValueRef))) continue;
         bool is_const = (ft.flags & kTypeConst) != 0;
         if (from_const && !is_const) continue;
-        const Type held = canonical_type(s, rt.a);
+        const Type held = by_value ? rt : canonical_type(s, rt.a);
         bool derived = false;
         if (held.kind != TypeKind::Record || !is_base_of(s, Entity{tc.a, tc.d}, Entity{held.a, held.d}, &derived, &why, 0) || !derived) continue;
         // (Declared again where it is defined: the latest stands for it.)
@@ -4369,7 +4912,7 @@ u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_cons
     for (u32 i = 0; i < base_count; ++i) {
         if (bases[i].decl == def) continue;
         u32 base_inst = 0;
-        u32 in_base = class_conversion_to_base(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, from_const, &base_inst);
+        u32 in_base = conversion_to_base(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, from_const, by_value, &base_inst);
         if (in_base != 0) {
             *inst = base_inst;
             return in_base;
@@ -4377,6 +4920,11 @@ u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_cons
     }
     return 0;
 }
+
+u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst) { return conversion_to_base(s, from, to, from_const, false, inst); }
+
+// The conversion function of `from` that returns an object of a class derived from `to`, by value.
+u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst) { return conversion_to_base(s, from, to, from_const, true, inst); }
 
 QualType conversion_target(Sema* s, u32 fn, u32 inst) {
     u32 tok = s->p->decls.data[fn].tok;
@@ -4386,6 +4934,12 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst) {
     u32 limit = sx != nullptr && sx->decl_end > end ? sx->decl_end : end;
     while (end < limit && !tok_is(s, end, Tok::LParen)) {
         u32 after = tok_is(s, end, Tok::Less) ? skip_template_args(s, end) : 0;
+        // ("operator __attribute__((vector_size(16))) short ()": the attribute's parentheses
+        // are part of the type.)
+        if (after == 0 && (kw_at(s, end) == Kw::attribute || kw_at(s, end) == Kw::declspec || kw_at(s, end) == Kw::decltype_) && tok_is(s, end + 1, Tok::LParen)) {
+            u32 close = skip_group(s, end + 1, limit);
+            after = close > end + 1 ? close : 0;
+        }
         end = after != 0 ? after : end + 1;
     }
     if (end >= limit) return 0;

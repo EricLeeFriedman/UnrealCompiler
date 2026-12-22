@@ -1,0 +1,10 @@
+int g = 3;
+const int& cr = g;
+int twice(int v) { return v * 2; }
+int run() {
+  int a = auto(g);
+  decltype(auto(cr)) b = 4;
+  auto c = auto{g} + auto(cr);
+  const char* s = auto("hi");
+  return a + b + c + twice(auto(g)) + (s[0] == 'h');
+}

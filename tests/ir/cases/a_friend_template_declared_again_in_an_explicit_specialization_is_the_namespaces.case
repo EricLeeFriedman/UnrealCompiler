@@ -1,0 +1,19 @@
+// From UAF on UE 5.9: "template <class ValueType, class ConstructArgsType> friend
+// TBoundValueMap<ValueType>* MakeBoundValueMap(const ConstructArgsType&);" declared again in the
+// explicit specialization TBoundValueMap<FBoneTransformAnimationAttribute>, whose own members call
+// it: the namespace's template, defined there, so its instance is generated here.
+namespace N {
+struct Args { int n; };
+template <class V> struct Map { V v; template <class ValueType, class A> friend Map<ValueType>* Make(const A& a); };
+template <class ValueType, class A> Map<ValueType>* Make(const A& a);
+template <class ValueType, class A> inline Map<ValueType>* Make(const A& a) { static Map<ValueType> m; m.v = a.n; return &m; }
+template <> struct Map<double> {
+    using ValueType = double;
+    double v;
+    struct CArgs : Args { int k; };
+    Map<double>* Copy() const;
+    template <class ValueType, class A> friend Map<ValueType>* Make(const A& a);
+};
+inline Map<double>* Map<double>::Copy() const { CArgs c; c.n = 7; c.k = 0; return Make<double>(c); }
+}
+int run() { N::Map<double> m = {1.0}; return (int)m.Copy()->v + N::Make<int>(N::Args{3})->v; }

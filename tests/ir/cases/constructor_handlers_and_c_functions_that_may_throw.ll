@@ -287,8 +287,8 @@ L0:
   %t5 = mul i64 %t4, 4
   %t6 = getelementptr inbounds i8, ptr @"?ended@@3PAHA", i64 %t5
   store i32 %t1, ptr %t6, align 4
-  br label %L1
-L1:
+  br label %L2
+L2:
   %t7 = load ptr, ptr %this.addr, align 8
   ret void
 }

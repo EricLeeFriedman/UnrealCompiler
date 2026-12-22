@@ -1,0 +1,3 @@
+struct FSample { int x; int y; };
+float GWorldScale = 1.5f;
+FSample GSelectedSample = {4, 5};

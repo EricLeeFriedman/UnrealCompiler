@@ -1,0 +1,20 @@
+struct C {
+  int v; int w;
+  int f() { auto l = [*this]() { return v + w; }; v = 100; return l(); }
+  int g() { auto l = [*this]() mutable { v += 1; return v; }; int a = l(); return a * 1000 + v; }
+};
+template <class T> struct TC { T v; T f() { auto l = [*this]() { return v; }; v = T(5); return l(); } };
+
+struct D {
+  int v; char c; long long q;
+  // The copy sits among the captures where it is written.
+  int order(int x) {
+    auto before = [x, *this]() { return v + x; };
+    auto after = [*this, x]() { return v + x; };
+    auto alone = [*this]() { return v; };
+    q = 3;
+    return static_cast<int>(sizeof(before) * 10000 + sizeof(after) * 100 + sizeof(alone)) + before() + after() + alone();
+  }
+};
+
+int run() { C c{1, 2}; c.v = 1; D d{}; return c.f() * 100000 + c.g() + TC<int>{7}.f() + d.order(1); }

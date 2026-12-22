@@ -1,0 +1,21 @@
+static int same(const char* a, const char* b) {
+  while (*a && *a == *b) { ++a; ++b; }
+  return *a == *b;
+}
+struct S {
+  static void tag(int* out);
+  int get(const char* key, S& other) const;
+  virtual int v();
+};
+void S::tag(int* out) { *out = same(__PRETTY_FUNCTION__, "static void S::tag(int *)"); }
+int S::v() { return same(__PRETTY_FUNCTION__, "virtual int S::v()"); }
+int S::get(const char* key, S& other) const { return same(__PRETTY_FUNCTION__, "int S::get(const char *, S &) const"); }
+namespace N {
+  unsigned long long measure(double d) { return same(__PRETTY_FUNCTION__, "unsigned long long N::measure(double)"); }
+}
+int run() {
+  int a = 0;
+  S::tag(&a);
+  S s = {};
+  return a * 1000 + s.v() * 100 + s.get("k", s) * 10 + N::measure(1.0);
+}

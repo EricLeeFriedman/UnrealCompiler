@@ -1,0 +1,10 @@
+struct U;
+int use(int (U::*p)(int), int U::*q) { return p == 0 && q == 0; }
+int (U::*give())(int) { return 0; }
+int U::*give_data() { return 0; }
+int (U::*gp)(int);
+int U::*gq = 0;
+int run() {
+    int (U::*r)(int) = give();
+    return use(0, 0) + use(give(), give_data()) * 10 + (r == 0) * 100 + (gp == 0) * 1000 + (gq == 0) * 10000;
+}

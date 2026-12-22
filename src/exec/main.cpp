@@ -15,6 +15,7 @@
 #include "exec/cmdline.h"
 #include "exec/graph.h"
 #include "exec/history.h"
+#include "exec/pch_images.h"
 #include "exec/report.h"
 #include "exec/run.h"
 #include "exec/sys.h"
@@ -38,7 +39,11 @@ static const char kUsage[] =
     "      Describe the actions without running them.\n"
     "\n"
     "options:\n"
-    "  --jobs <n>         actions to run at once (default: one per physical core)\n"
+    "  --jobs <n>         actions to run at once (default: one per physical core, and more while\n"
+    "                     the CPU has idle time; a number here fixes the count unless --max-jobs)\n"
+    "  --max-jobs <n>     start more actions while the CPU has idle time, up to n (default: two per\n"
+    "                     logical core; no more than --jobs turns this off)\n"
+    "  --cpu-target <p>   start more while the CPU is less than p% busy (default 100)\n"
     "  --memory-limit <p> start nothing new while p% of memory is in use (default 90, 100 = never hold)\n"
     "  --stop-on-error    start nothing new after the first failure\n"
     "  --no-pch-debug-info  run PCH compiles exactly as UBT wrote them\n"
@@ -48,6 +53,8 @@ static const char kUsage[] =
     "  --frontend <shim>  clang-cl compiles go to this ucc-shim, which compiles C++ files with our\n"
     "                     frontend and passes the rest to the build's clang-cl\n"
     "  --report <file>    write groups, PCHs and per-action timings as JSON\n"
+    "  --profile          with --report: our frontend's compiles record where their time went\n"
+    "                     (preprocess, parse, sema and IR, LLVM, ...) in the report (docs/profiling.md)\n"
     "  --history <file>   schedule by the action times in this file, and add this run's to it\n"
     "  --quiet            print only failures and the summary\n"
     "  --uba <dir>        run as an Unreal Build Accelerator host with the UbaHost.dll in <dir>\n"
@@ -76,6 +83,7 @@ struct Options {
     bool keep_actions;
     bool no_pch_debug_info;
     bool share_inline;
+    bool profile;
     Slice<Str> ubt;  // the UBT executable and its arguments
 };
 
@@ -107,6 +115,11 @@ static bool parse_options(Slice<Str> args, Options* options) {
             break;
         } else if (str_eq(arg, str_lit("--jobs")) && has_value) {
             if (!parse_u32(args[++i], &options->run.jobs)) return false;
+        } else if (str_eq(arg, str_lit("--max-jobs")) && has_value) {
+            if (!parse_u32(args[++i], &options->run.max_jobs) || options->run.max_jobs == 0) return false;
+        } else if (str_eq(arg, str_lit("--cpu-target")) && has_value) {
+            u32* target = &options->run.cpu_target_percent;
+            if (!parse_u32(args[++i], target) || *target == 0 || *target > 100) return false;
         } else if (str_eq(arg, str_lit("--memory-limit")) && has_value) {
             if (!parse_u32(args[++i], &options->run.memory_limit_percent) || options->run.memory_limit_percent == 0)
                 return false;
@@ -140,6 +153,8 @@ static bool parse_options(Slice<Str> args, Options* options) {
             options->run.stop_on_error = true;
         } else if (str_eq(arg, str_lit("--no-pch-debug-info"))) {
             options->no_pch_debug_info = true;
+        } else if (str_eq(arg, str_lit("--profile"))) {
+            options->profile = true;
         } else if (str_eq(arg, str_lit("--share-inline"))) {
             options->share_inline = true;
         } else if (str_eq(arg, str_lit("--quiet"))) {
@@ -156,6 +171,7 @@ static bool parse_options(Slice<Str> args, Options* options) {
     bool uba_settings = options->uba.horde || options->uba.agents.len || options->uba.max_remote || options->uba.port ||
                         options->uba.root_dir.len || options->uba.crypto.len || options->uba.control;
     if (uba_settings && options->uba.binaries_dir.len == 0) return false;
+    if (options->profile && options->report_path.len == 0) return false;  // the records go into the report
     return is_ubt ? options->ubt.count != 0 : options->actions_path.len != 0;
 }
 
@@ -283,6 +299,7 @@ static int build(Arena* arena, const Options& options, Str path) {
 
     Slice<ActionResult> results = {};
     RunSummary summary = {};
+    Slice<Str> records = {};
     bool ok = true;
     if (run && graph->actions.count != 0) {
         // UBT's own environment changes (PATH for the toolchain, among others) reach the tools
@@ -310,12 +327,25 @@ static int build(Arena* arena, const Options& options, Str path) {
             print(text_str(&text));
             text.chars.clear();
         }
+        if (options.profile) {
+            // Inherited by every compile, through the compile server too (it runs a compile with
+            // the environment of whoever sent it).
+            env_set(arena, str_lit("UCC_PROFILE"), str_lit("1"));
+            profile_forget(arena, *graph);
+        }
         keep_system_awake();
         ActionRunner runner = {};
         if (!spawner_init(&runner.spawner)) {
             errf("ucc-build: could not prepare to start processes\n");
             return 2;
         }
+        // Images of the PCHs this build uses that another build of ucc made: made again first,
+        // and said, since UBT kept those PCHs (exec/pch_images.h).
+        PchImages images = pch_images_refresh(arena, &runner.spawner, *graph, our_compilers(arena, graph, options.frontend_shim),
+                                              run_job_count(options.run, graph->actions.count));
+        put_pch_images_summary(&text, images);
+        print(text_str(&text));
+        text.chars.clear();
         CompileServer server = {};
         if (options.server_exe.len != 0) {
             // The shim's pipe, so builds through ucc-build and through the shim share one server.
@@ -338,12 +368,18 @@ static int build(Arena* arena, const Options& options, Str path) {
                 errf("ucc-build: building on this machine only\n");
             }
         }
+        if (!options.run.quiet) {
+            put_parallelism(&text, run_options, graph->actions.count);
+            print(text_str(&text));
+            text.chars.clear();
+        }
         if (uba) {
             ok = run_graph(graph, run_options, uba_run_local, &uba_local, &results, &summary);
         } else {
             ok = run_graph(graph, run_options, run_action, &runner, &results, &summary);
         }
         put_run_summary(&text, summary);
+        put_pch_images_summary(&text, images);
         if (uba) {
             UbaStats stats = uba_stop(uba, !options.run.quiet);
             put(&text, "ucc-build: Unreal Build Accelerator: ");
@@ -355,6 +391,13 @@ static int build(Arena* arena, const Options& options, Str path) {
                 put(&text, ", ");
                 put_u64(&text, stats.given_back);
                 put(&text, " given back unfinished and run here");
+                if (stats.memory_kills != 0) {
+                    put(&text, " (");
+                    put_u64(&text, stats.memory_kills);
+                    put(&text, " killed for memory; compiles were last sent with ");
+                    put_u64(&text, stats.mb_per_weight);
+                    put(&text, " MB per agent core)");
+                }
             }
             if (stats.failed != 0) {
                 put(&text, ", ");
@@ -374,6 +417,14 @@ static int build(Arena* arena, const Options& options, Str path) {
             }
             put_char(&text, '\n');
         }
+        if (options.profile) {
+            u32 recorded = profile_gather(arena, *graph, &records);
+            put(&text, "ucc-build: profile: phase records of ");
+            put_u64(&text, recorded);
+            put(&text, " compiles in ");
+            put(&text, options.report_path);
+            put(&text, " (tools/profile/profile_build.py report turns it into a ranked report)\n");
+        }
         print(text_str(&text));
         text.chars.clear();
         if (options.history_path.len != 0) {
@@ -386,7 +437,7 @@ static int build(Arena* arena, const Options& options, Str path) {
 
     if (options.report_path.len != 0) {
         bool ran = results.count != 0;
-        put_report_json(&text, *graph, ran ? &results : nullptr, ran ? &summary : nullptr);
+        put_report_json(&text, *graph, ran ? &results : nullptr, ran ? &summary : nullptr, records.count ? &records : nullptr);
         if (!file_write(arena, options.report_path, text_str(&text)))
             errf("ucc-build: cannot write %s\n", push_str(arena, options.report_path).data);
     }

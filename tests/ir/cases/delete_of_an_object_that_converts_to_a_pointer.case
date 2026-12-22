@@ -1,0 +1,14 @@
+int count;
+struct Context { ~Context() { count += 3; } };
+template <class T> struct smart_pointer {
+    T* p;
+    operator T*() const { return p; }
+    operator bool() const { return true; }
+    operator bool() { return true; }
+};
+
+int run() {
+    smart_pointer<Context> sp = { new Context };
+    delete sp;
+    return count + 4;
+}

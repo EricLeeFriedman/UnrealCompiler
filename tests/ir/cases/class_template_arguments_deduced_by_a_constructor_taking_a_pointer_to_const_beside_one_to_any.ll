@@ -20,7 +20,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v60, ptr align 8 %m0, i64 16, i1 false)
   %t3 = load ptr, ptr %v56, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v60, i64 16, i1 false)
-  %t4 = call zeroext i1 @"??$Dispatch@V<lambda_1>@?0??assign@@YA_NAEAUBox@@PEBUBag@@PEAH@Z@@Box@@QEBA?A_TV<lambda_1>@?0??assign@@YA_NAEAU0@PEBUBag@@PEAH@Z@@Z"(ptr %t3, ptr %m1)
+  %t4 = call zeroext i1 @"??$Dispatch@V<lambda_1>@?1??assign@@YA_NAEAUBox@@PEBUBag@@PEAH@Z@@Box@@QEBA?A_TV<lambda_1>@?1??assign@@YA_NAEAU0@PEBUBag@@PEAH@Z@@Z"(ptr %t3, ptr %m1)
   ret i1 %t4
 }
 
@@ -151,7 +151,7 @@ L3:
   ret i1 true
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$Dispatch@V<lambda_1>@?0??assign@@YA_NAEAUBox@@PEBUBag@@PEAH@Z@@Box@@QEBA?A_TV<lambda_1>@?0??assign@@YA_NAEAU0@PEBUBag@@PEAH@Z@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local zeroext i1 @"??$Dispatch@V<lambda_1>@?1??assign@@YA_NAEAUBox@@PEBUBag@@PEAH@Z@@Box@@QEBA?A_TV<lambda_1>@?1??assign@@YA_NAEAU0@PEBUBag@@PEAH@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v53 = alloca ptr, align 8
@@ -178,7 +178,7 @@ L1:
   unreachable
 }
 
-$"??$Dispatch@V<lambda_1>@?0??assign@@YA_NAEAUBox@@PEBUBag@@PEAH@Z@@Box@@QEBA?A_TV<lambda_1>@?0??assign@@YA_NAEAU0@PEBUBag@@PEAH@Z@@Z" = comdat any
+$"??$Dispatch@V<lambda_1>@?1??assign@@YA_NAEAUBox@@PEBUBag@@PEAH@Z@@Box@@QEBA?A_TV<lambda_1>@?1??assign@@YA_NAEAU0@PEBUBag@@PEAH@Z@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"?Mem@Bag@@QEBAPEBEXZ"(ptr %this) comdat {
 L0:

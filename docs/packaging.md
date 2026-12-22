@@ -56,7 +56,7 @@ error that no Ucc toolchain was found.
 
 ```
 UnrealCompiler/
-  ucc-package.txt                 format = 3, version, commit, built, llvm
+  ucc-package.txt                 format = 5, version, commit, built, llvm
   README.md
   Win64/ucc-build.exe             the build scheduler
   Win64/ucc-server.exe            the compile server (optional)
@@ -117,7 +117,7 @@ project. Checks: the host is Windows, `ucc-package.txt` has a known format, and 
 ## The engine change
 
 UBT has no extension point for compilers or executors, so this edits it. `install_ucc.py` adds
-seventeen lines, each ending `// UnrealCompiler: ucc`, to eight files, and copies two C# files to
+eighteen lines, each ending `// UnrealCompiler: ucc`, to nine files, and copies two C# files to
 `Engine\Restricted\UnrealCompiler\Source\Programs\UnrealBuildTool\`, which UBT's project
 compiles with its own sources. [ubt-compiler-ucc.md](ubt-compiler-ucc.md) lists every edit and
 how to carry it to a new engine version. `install-ucc.ps1 -Check` says whether everything is in

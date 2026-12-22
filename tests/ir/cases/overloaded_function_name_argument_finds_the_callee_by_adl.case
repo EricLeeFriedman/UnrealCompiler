@@ -1,0 +1,12 @@
+namespace N1 {
+struct X { };
+int h(int (*f)(void*)) { return f(nullptr); }
+}
+int g(void*) { return 7; }
+long g(N1::X) { return 9; }
+
+int by_address() { return h(&g); }
+int by_name() { return h(g); }
+int parenthesized() { return h((&g)); }
+
+int run() { return by_address() + by_name() + parenthesized(); }

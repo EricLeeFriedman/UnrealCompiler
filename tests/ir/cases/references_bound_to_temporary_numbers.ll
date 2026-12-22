@@ -102,7 +102,7 @@ L0:
   store i64 %t30, ptr %m5, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m6, ptr align 1 %m7, i64 1, i1 false)
   %t31 = load i8, ptr %m6, align 1
-  %t32 = call i32 @"??$lower@UGap@@V<lambda_1>@?0??go@@YAHXZ@@@YAHPEBUGap@@HAEB_KV<lambda_1>@?0??go@@YAHXZ@@Z"(ptr %v37, i32 5, ptr %m5, i8 %t31)
+  %t32 = call i32 @"??$lower@UGap@@V<lambda_1>@?1??go@@YAHXZ@@@YAHPEBUGap@@HAEB_KV<lambda_1>@?1??go@@YAHXZ@@Z"(ptr %v37, i32 5, ptr %m5, i8 %t31)
   %t33 = mul nsw i32 %t32, 10
   %t34 = add nsw i32 %t29, %t33
   %t35 = load ptr, ptr %v38, align 8
@@ -197,7 +197,7 @@ L3:
 
 $"??$lower@UGap@@P6A_KAEBU1@@Z@@YAHPEBUGap@@HAEB_KP6A_KAEBU0@@Z@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$lower@UGap@@V<lambda_1>@?0??go@@YAHXZ@@@YAHPEBUGap@@HAEB_KV<lambda_1>@?0??go@@YAHXZ@@Z"(ptr %a0, i32 %a1, ptr %a2, i8 %a3) comdat {
+define linkonce_odr dso_local i32 @"??$lower@UGap@@V<lambda_1>@?1??go@@YAHXZ@@@YAHPEBUGap@@HAEB_KV<lambda_1>@?1??go@@YAHXZ@@Z"(ptr %a0, i32 %a1, ptr %a2, i8 %a3) comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
   %v25 = alloca ptr, align 8
@@ -237,7 +237,7 @@ L2:
   %t12 = sext i32 %t11 to i64
   %t13 = mul i64 %t12, 16
   %t14 = getelementptr inbounds i8, ptr %t10, i64 %t13
-  %t15 = call i64 @"??$Invoke@AEAV<lambda_1>@?0??go@@YAHXZ@AEBUGap@@@@YA_KAEAV<lambda_1>@?0??go@@YAHXZ@AEBUGap@@@Z"(ptr %v28, ptr %t14)
+  %t15 = call i64 @"??$Invoke@AEAV<lambda_1>@?1??go@@YAHXZ@AEBUGap@@@@YA_KAEAV<lambda_1>@?1??go@@YAHXZ@AEBUGap@@@Z"(ptr %v28, ptr %t14)
   store i64 %t15, ptr %m0, align 8
   store ptr %m0, ptr %v35, align 8
   %t16 = load ptr, ptr %v35, align 8
@@ -263,7 +263,7 @@ L3:
   ret i32 %t26
 }
 
-$"??$lower@UGap@@V<lambda_1>@?0??go@@YAHXZ@@@YAHPEBUGap@@HAEB_KV<lambda_1>@?0??go@@YAHXZ@@Z" = comdat any
+$"??$lower@UGap@@V<lambda_1>@?1??go@@YAHXZ@@@YAHPEBUGap@@HAEB_KV<lambda_1>@?1??go@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local i64 @"??$Invoke@AEAP6A_KAEBUGap@@@ZAEBU1@@@YA_KAEAP6A_KAEBUGap@@@Z0@Z"(ptr %a0, ptr %a1) comdat {
 L0:
@@ -280,7 +280,7 @@ L0:
 
 $"??$Invoke@AEAP6A_KAEBUGap@@@ZAEBU1@@@YA_KAEAP6A_KAEBUGap@@@Z0@Z" = comdat any
 
-define linkonce_odr dso_local i64 @"??$Invoke@AEAV<lambda_1>@?0??go@@YAHXZ@AEBUGap@@@@YA_KAEAV<lambda_1>@?0??go@@YAHXZ@AEBUGap@@@Z"(ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local i64 @"??$Invoke@AEAV<lambda_1>@?1??go@@YAHXZ@AEBUGap@@@@YA_KAEAV<lambda_1>@?1??go@@YAHXZ@AEBUGap@@@Z"(ptr %a0, ptr %a1) comdat {
 L0:
   %v13 = alloca ptr, align 8
   %v46 = alloca ptr, align 8
@@ -292,7 +292,7 @@ L0:
   ret i64 %t2
 }
 
-$"??$Invoke@AEAV<lambda_1>@?0??go@@YAHXZ@AEBUGap@@@@YA_KAEAV<lambda_1>@?0??go@@YAHXZ@AEBUGap@@@Z" = comdat any
+$"??$Invoke@AEAV<lambda_1>@?1??go@@YAHXZ@AEBUGap@@@@YA_KAEAV<lambda_1>@?1??go@@YAHXZ@AEBUGap@@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

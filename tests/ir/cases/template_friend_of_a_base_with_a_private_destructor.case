@@ -1,0 +1,20 @@
+template <class A, class B> class Base {
+  template <class T1, class T2> friend struct Pair;
+  Base() = default;
+  ~Base() = default;
+  Base(const Base&) = default;
+};
+template <class A, class B> struct Pair : public Base<A, B> {
+  A first;
+  B second;
+  constexpr Pair(const Pair&) = default;
+  constexpr Pair(Pair&&) = default;
+  Pair(A a, B b) : first(a), second(b) {}
+};
+struct G;
+int run() {
+  int a = __is_constructible(Pair<int, G*>, Pair<int, G*>&&) ? 1 : 0;
+  int b = __is_constructible(Pair<int, int>, const Pair<int, int>&) ? 10 : 0;
+  Pair<int, int> p(3, 4);
+  return a + b + p.first + p.second;
+}

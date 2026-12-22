@@ -1,0 +1,18 @@
+struct A { A() = default; A(A&&) = delete; };
+struct C { C(C&&) = delete; };
+struct D { D(const D&) = delete; };
+struct M { M& operator=(M&&) = delete; };
+struct M2 { M2& operator=(M2&&) = delete; M2& operator=(const M2&) = default; };
+struct P { P() = default; P(P&&) = default; P& operator=(P&&) = default; };
+int run() {
+    int r = 0;
+    r += __is_constructible(A, A) ? 1 : 0;
+    r += __is_constructible(C, C&&) ? 2 : 0;
+    r += __is_constructible(D, D) ? 4 : 0;
+    r += __is_assignable(M&, M) ? 8 : 0;
+    r += __is_assignable(M2&, M2) ? 16 : 0;
+    r += __is_assignable(M2&, M2&) ? 32 : 0;
+    r += __is_constructible(P, P) ? 64 : 0;
+    r += __is_assignable(P&, P) ? 128 : 0;
+    return r;
+}

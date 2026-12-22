@@ -55,7 +55,6 @@ struct Server {
     Worker* workers;
     u32 worker_count;
     Stats stats;
-    u32 workers_running;  // atomic
 };
 
 // Zero-filled arena memory is a live Server and a live Worker: nothing is constructed, and
@@ -173,7 +172,6 @@ static void handle_connection(Worker* w) {
 
 static void worker_main(void* arg) {
     Worker* w = static_cast<Worker*>(arg);
-    atomic_add(&w->server->workers_running, 1);
     for (;;) {
         Accept accepted = os_accept(&w->io);
         if (accepted == Accept::Shutdown) break;
@@ -274,9 +272,7 @@ static int run_server(Arena* arena, OsStr endpoint_name, u32 requested_workers) 
         }
     }
 
-    // Thread startup may allocate (the C runtime's per-thread data, a sanitizer's bookkeeping), so
-    // the heap is sealed only once every worker has reached its own code.
-    while (atomic_load(&server->workers_running) < count) os_sleep_ms(1);
+    // os_thread_start returns once a thread is past the runtime's start-up, which may allocate.
     heap_seal();  // from here on, any heap allocation is a bug
 
     for (u32 i = 0; i < count; ++i) os_thread_join(&server->workers[i].thread);

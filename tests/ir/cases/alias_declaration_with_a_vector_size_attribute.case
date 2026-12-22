@@ -1,0 +1,17 @@
+using global_vector_type  __attribute__((vector_size(16))) = float;
+template <class T> struct A { using type = T; };
+template <typename Val> struct S {
+    using vector_type __attribute__((vector_size(16))) = typename A<Val>::type;
+    typedef Val vector_type2 __attribute__((vector_size(16)));
+    int pr_size() { return sizeof(vector_type); }
+    int pr_size2() { return sizeof(vector_type2); }
+};
+int run() {
+  if (sizeof (global_vector_type) != 16) return 1;
+  if (sizeof (S<float>::vector_type) != 16) return 2;
+  if (sizeof (S<float>::vector_type2) != 16) return 3;
+  S<float> x;
+  if (x.pr_size() != 16) return 4;
+  if (x.pr_size2() != 16) return 5;
+  return 7;
+}

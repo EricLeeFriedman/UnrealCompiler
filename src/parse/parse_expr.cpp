@@ -30,9 +30,12 @@ bool is_builtin_type_keyword(Kw k) {
         case Kw::int32:
         case Kw::int64:
         case Kw::int128:
+        case Kw::int128_t:
+        case Kw::uint128_t:
         case Kw::float128:
         case Kw::float16:
         case Kw::complex_:
+        case Kw::bitint:
         case Kw::bf16: return true;
         default: return false;
     }
@@ -109,6 +112,19 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
 bool template_args_then_scope(Parser* p) {
     Mark mark = look_begin(p);
     bool ok = parse_template_args(p) && (at(p, Tok::ColonColon) || at_ident(p) || (p->no_greater > 0 && (at(p, Tok::Comma) || angles_closed(cur(p)) != 0)));
+    look_end(p, mark);
+    return ok;
+}
+
+// "a.x<int>;": arguments after a member's name that end the expression, or are followed by an
+// operator (a name before a comparison "a.x < b > ;" would have nothing to compare with).
+bool guess_member_variable_template_args(Parser* p) {
+    Mark mark = look_begin(p);
+    // (Or an operator or another separator after them, "a.x<int> + 4", "a.x<T> && b": the member
+    // is a template of that name, which the declarations say some class has.)
+    bool ok = parse_template_args(p) && (at(p, Tok::Semi) || at(p, Tok::RParen) || at(p, Tok::Comma) || at(p, Tok::RSquare) || at(p, Tok::RBrace) ||
+                                         at(p, Tok::Question) || at(p, Tok::Colon) || at(p, Tok::AmpAmp) || at(p, Tok::PipePipe) || at(p, Tok::EqualEqual) ||
+                                         at(p, Tok::ExclaimEqual) || at(p, Tok::Plus) || at(p, Tok::Minus) || at(p, Tok::Star) || at(p, Tok::Slash));
     look_end(p, mark);
     return ok;
 }
@@ -197,6 +213,10 @@ static bool member_surely_not_template(Parser* p, u32 member, u32 name) {
         // (Not a class template's instance whose arguments name parameters: a specialization of
         // it may declare anything.)
         if (lk == DeclKind::ClassTemplate && args_depend(p, last_tok + 1, sx.spec_end)) return false;
+        // (Nor one of a template that is specialized: "TBoundValueMap<FBoneTransformAnimationAttribute>",
+        // whose specialization declares "template <class T> T* GetData()" where the template
+        // declares a function.)
+        if (lk == DeclKind::ClassTemplate && (p->decls.data[last].reserved & kTemplateSpecialized)) return false;
         u32 scope = class_scope_of(p, last);
         if (scope == 0) return false;
         u32 found = lookup_local(p, scope, name);
@@ -418,12 +438,15 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             if (!qualified && decl != 0 && (at(p, Tok::ColonColon) || (mode & kNameNamespace))) {
                 // Before "::" only a namespace, a type or a template is meant: a function or a
                 // variable of that name nearer by is passed over ("DebugDraw::Shapes()" inside
-                // a member function that is itself named DebugDraw).
+                // a member function that is itself named DebugDraw), and so is a template's
+                // value parameter (fmt's "align == align::left" of "template <align::type
+                // align>").
                 u32 saved_scope = p->scope;
                 for (u32 steps = 0; steps < 16 && decl != 0; ++steps) {
                     DeclKind found_kind = p->decls.data[decl].kind;
                     bool is_value = found_kind == DeclKind::Function || found_kind == DeclKind::FunctionTemplate || found_kind == DeclKind::Var ||
-                                    found_kind == DeclKind::Field || found_kind == DeclKind::Param || found_kind == DeclKind::Enumerator;
+                                    found_kind == DeclKind::Field || found_kind == DeclKind::Param || found_kind == DeclKind::Enumerator ||
+                                    found_kind == DeclKind::TemplateValueParam;
                     if (!is_value) break;
                     // (Past the scope it was found from: a member of a base is found from the
                     // derived class, whose namespace comes next, "Inputs::MonoIn" in a class
@@ -476,6 +499,13 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             }
         }
 
+        // "c.A<int>::f()": the object's class is not looked into here, but the class template
+        // before the "::" is a name of the context, which semantic analysis reads the qualifier from.
+        if (dependent && !qualified && (mode & kNameMember) && at(p, Tok::Less) && template_args_then_scope(p)) {
+            u32 found = lookup_unqualified(p, name);
+            if (classify(p, found) == NameKind::ClassTemplate) p->tok_ref.data[out->name_tok] = found;
+        }
+
         // Is it the name of the class it is looked up in: a constructor's name?
         bool names_class = qualified && previous_name == name;
         if (decl != 0) {
@@ -521,7 +551,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                     } else if (!(mode & kNameNoGuess) && !((mode & kNameMember) && member_surely_not_template(p, p->member_object, name)) &&
                                (p->template_names.contains(name) ||
                                 (kind == NameKind::Unknown && (p->class_depth != 0 || (!qualified && !(mode & kNameMember))))) &&
-                               guess_template_args(p)) {
+                               (guess_template_args(p) || ((mode & kNameMember) && p->template_names.contains(name) && guess_member_variable_template_args(p)))) {
                         // A template declared somewhere, a member the class declares further
                         // down, or a name nothing declares yet: a function template that is
                         // found when the call is instantiated.
@@ -690,6 +720,13 @@ bool paren_is_cast(Parser* p) {
                 break;
             default: ok = false; break;
         }
+        // ("(S ())()" is a call of what "(S ())" makes, and "(T())++" a postfix increment: an operand
+        // that no expression begins with is none, and the parentheses held an expression.)
+        if (ok && tk(p) == Tok::LParen && peek(p).kind == Tok::RParen) ok = false;
+        if (ok && (tk(p) == Tok::PlusPlus || tk(p) == Tok::MinusMinus)) {
+            Tok after = p->pos + 1 < p->toks.count ? p->toks.data[p->pos + 1].kind : Tok::None;
+            if (after == Tok::Semi || after == Tok::RParen || after == Tok::Comma) ok = false;
+        }
     }
     look_end(p, mark);
     return ok;
@@ -793,6 +830,10 @@ bool parse_new(Parser* p) {
     if (ok) {
         if (at(p, Tok::LParen)) {
             u32 init = node_new(p, NodeKind::ParenInit, p->pos);
+            // "new char[]()": an array of no written bound, which empty parentheses give none.
+            if (!typed && p->tentative == 0 && p->pos >= 2 && p->toks.data[p->pos - 1].kind == Tok::RSquare && p->toks.data[p->pos - 2].kind == Tok::LSquare && peek(p).kind == Tok::RParen) {
+                fail(p, "cannot determine allocated array size from initializer");
+            }
             bump(p);
             ok = parse_expression_list(p, Tok::RParen);
             if (ok) {
@@ -854,7 +895,19 @@ bool parse_primary(Parser* p) {
         case Tok::Utf16StringLiteral:
         case Tok::Utf32StringLiteral: {
             u32 made = node_new(p, NodeKind::String, p->pos);
-            while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) bump(p);
+            Str suffix = {};
+            while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) {
+                if ((cur(p).flags & kTokHasUdSuffix) && p->tentative == 0) {
+                    // (Adjacent literals with user-defined suffixes must all have the same one.)
+                    Str text = pp_spelling(p->pp, &p->arena, cur(p));
+                    u64 quote = text.len;
+                    while (quote > 0 && text.data[quote - 1] != '"') --quote;
+                    Str mine = quote > 0 ? Str{text.data + quote, text.len - quote} : Str{};
+                    if (mine.len != 0 && suffix.len != 0 && !str_eq(mine, suffix)) fail(p, "differing user-defined suffixes in string literal concatenation");
+                    if (mine.len != 0) suffix = mine;
+                }
+                bump(p);
+            }
             if (made != 0) p->nodes.data[made].extra = p->pos;
             p->node = made;
             return true;
@@ -1013,6 +1066,8 @@ bool parse_primary(Parser* p) {
                 bump(p);
                 NameInfo n = {};
                 if (!parse_name(p, &n, kNameAfterDependent)) return false;
+                // "decltype(x)::B{42}": a value made of the class the name names.
+                if (at(p, Tok::LBrace)) return parse_functional_cast_tail(p, node_type(p, decltype_tok));
                 u32 made = node_new(p, NodeKind::Name, n.name_tok);
                 if (made != 0) p->nodes.data[made].extra = first;
                 p->node = made;
@@ -1071,6 +1126,7 @@ bool parse_primary(Parser* p) {
                 }
                 eat(p, Tok::Ellipsis);
                 if (!eat(p, Tok::Comma)) break;
+                if (at(p, Tok::RParen)) ok = fail(p, "expected an expression after ','");  // ("__array_extent(int, )")
             }
             nest_end(p, saved);
             p->node = made;
@@ -1143,6 +1199,13 @@ bool parse_primary(Parser* p) {
         default: break;
     }
     if (is_builtin_type_keyword(kw_of(t))) {
+        bool bit_precise = false;
+        for (u32 q = p->pos; q < p->toks.count && is_builtin_type_keyword(kw_of(p->toks.data[q])); ++q) bit_precise = bit_precise || kw_of(p->toks.data[q]) == Kw::bitint;
+        if (bit_precise) {
+            // "_BitInt(8){5}": the type, whose width is written in parentheses, then the arguments.
+            if (!parse_type_id(p, DeclCtx::TypeId)) return false;
+            return parse_functional_cast_tail(p, node_type(p, first));
+        }
         while (is_builtin_type_keyword(kw(p))) bump(p);
         return parse_functional_cast_tail(p, node_type(p, first));
     }
@@ -1315,9 +1378,25 @@ bool parse_prefixed(Parser* p, NodeKind kind) {
 // sizeof and alignof, after the keyword: a type in parentheses or an expression.
 bool parse_size_operand(Parser* p, u32 made) {
     bool ok = true;
+    bool compound_literal = false;
     if (at(p, Tok::LParen) && paren_holds_type(p)) {
+        // ("sizeof (struct s){ 1, 2 }": GNU's, the size of a compound literal, an expression.)
+        Mark mark = look_begin(p);
+        bump(p);
+        bool typed = parse_type_in_parens(p, DeclCtx::TypeId);
+        compound_literal = typed && at(p, Tok::LBrace);
+        look_end(p, mark);
+    }
+    if (at(p, Tok::LParen) && !compound_literal && paren_holds_type(p)) {
         bump(p);
         ok = parse_type_in_parens(p, DeclCtx::TypeId);
+    } else if (p->tentative == 0 && is_builtin_type_keyword(kw_of(cur(p)))) {
+        // "sizeof int": reported, and read as the type, as clang does.
+        fail(p, made != 0 && p->nodes.data[made].kind == NodeKind::Alignof ? "expected parentheses around type name in alignof expression"
+                                                                          : "expected parentheses around type name in sizeof expression");
+        u32 first = p->pos;
+        ok = parse_type_id(p, DeclCtx::TypeId);
+        p->node = ok ? node_type(p, first) : 0;
     } else {
         ok = parse_cast_expression(p);
     }
@@ -1462,7 +1541,7 @@ bool parse_lambda(Parser* p) {
             }
         }
         if (at(p, Tok::Star)) bump(p);  // *this
-        eat(p, Tok::Ellipsis);
+        bool pack = eat(p, Tok::Ellipsis);  // ("[...xs = args]": an init-capture pack)
         if (at_kw(p, Kw::this_)) {
             bump(p);
         } else if (at_ident(p)) {
@@ -1475,7 +1554,7 @@ bool parse_lambda(Parser* p) {
             if (at(p, Tok::Equal) || at(p, Tok::LBrace) || at(p, Tok::LParen)) {
                 // An init-capture declares a variable, which its own initializer does not see:
                 // "[x = x + 1]" reads the x around the lambda. It is named once that is read.
-                u32 var = declare_unnamed(p, DeclKind::Var, name, name_tok, p->scope, 0);
+                u32 var = declare_unnamed(p, DeclKind::Var, name, name_tok, p->scope, pack ? kDeclPack : 0);
                 u32 saved_parent = p->parent;
                 ChildList* saved_orphans = p->orphans;
                 if (var != 0) {
@@ -1663,7 +1742,17 @@ bool parse_requires_expression(Parser* p) {
         u32 first_tok = 0;
         u32 end_tok = 0;
         u32 constraint_tok = 0;
-        if (at_kw(p, Kw::typename_)) {
+        bool type_requirement = at_kw(p, Kw::typename_);
+        if (type_requirement) {
+            // "typename T::type();" is an expression (a functional cast), not a type requirement.
+            Mark mark = look_begin(p);
+            bump(p);
+            NameInfo probe = {};
+            bool named = parse_name(p, &probe, kNameWantType);
+            type_requirement = !(named && (at(p, Tok::LParen) || at(p, Tok::LBrace)));
+            look_end(p, mark);
+        }
+        if (type_requirement) {
             form = 1;
             bump(p);
             first_tok = p->pos;
@@ -1723,14 +1812,29 @@ bool parse_conditional_tail(Parser* p) {
     u32 saved = nest_begin(p);
     bool ok = parse_expression(p);
     nest_end(p, saved);
-    node_add(p, made, p->node);
-    ok = ok && expect(p, Tok::Colon, "expected ':' in a conditional expression") && parse_assignment_expression(p);
+    // (A middle operand that did not parse, "1 ? {} : 0", left no node of its own: not the
+    // conditional added to itself.)
+    if (!ok) {
+        p->node = made;
+        return false;
+    }
+    u32 middle = p->node;
+    node_add(p, made, middle);
+    ok = expect(p, Tok::Colon, "expected ':' in a conditional expression") && parse_assignment_expression(p);
+    if (!ok && (p->node == made || p->node == middle)) {
+        p->node = made;
+        return false;
+    }
     node_add(p, made, p->node);
     p->node = made;
     return ok;
 }
 
 }  // namespace
+
+bool parse_unary_expression(Parser* p) {
+    return parse_cast_expression(p);
+}
 
 // The clause's expression is kept in Parser::requires_clauses, by the "requires" token.
 bool parse_requires_clause(Parser* p) {
@@ -1781,7 +1885,8 @@ bool parse_assignment_expression(Parser* p) {
             default: break;
         }
         bool ok = parse_assignment_expression(p);
-        node_add(p, made, p->node);
+        // (An operand that did not parse left no node of its own: not one to add.)
+        if (ok) node_add(p, made, p->node);
         p->node = made;
         return ok;
     }
@@ -1789,7 +1894,7 @@ bool parse_assignment_expression(Parser* p) {
         u32 made = node_new(p, NodeKind::CoYield, p->pos);
         bump(p);
         bool ok = parse_initializer_clause(p);
-        node_add(p, made, p->node);
+        if (ok) node_add(p, made, p->node);
         p->node = made;
         return ok;
     }
@@ -1801,6 +1906,12 @@ bool parse_assignment_expression(Parser* p) {
         u32 op_tok = p->pos;
         bump(p);
         bool ok = parse_initializer_clause(p);
+        // (A right side that did not parse, "k = ...", left no node of its own: the left again
+        // would be the same node twice in one list.)
+        if (!ok) {
+            p->node = left;
+            return false;
+        }
         p->node = node_binary(p, NodeKind::Assign, op_tok, left, p->node);
         return ok;
     }
@@ -1827,6 +1938,30 @@ bool parse_initializer_clause(Parser* p) {
     return parse_assignment_expression(p);
 }
 
+// Whether the designators ahead, ".a.b", ".a[1]", "[2].x", are a chain of more than one followed
+// by '='.
+static bool designator_chain_ahead(Parser* p) {
+    Mark mark = look_begin(p);
+    u32 count = 0;
+    bool ok = true;
+    while (ok && (at(p, Tok::LSquare) || (at(p, Tok::Period) && is_ident(peek(p))))) {
+        if (at(p, Tok::Period)) {
+            bump(p);
+            bump(p);
+        } else {
+            bump(p);
+            ok = parse_constant_expression(p);
+            // (GNU's range, "[1 ... 4]".)
+            if (ok && eat(p, Tok::Ellipsis)) ok = parse_constant_expression(p);
+            ok = ok && eat(p, Tok::RSquare);
+        }
+        ++count;
+    }
+    bool chain = ok && count > 1 && at(p, Tok::Equal);
+    look_end(p, mark);
+    return chain;
+}
+
 bool parse_braced_init_list(Parser* p) {
     u32 made = node_new(p, NodeKind::InitList, p->pos);
     if (!expect(p, Tok::LBrace, "expected '{'")) return false;
@@ -1835,7 +1970,11 @@ bool parse_braced_init_list(Parser* p) {
     while (ok && !at(p, Tok::RBrace)) {
         // Designators: .name = value, .name{value}, [index] = value.
         u32 designator = 0;
-        if (p->lang_c && (at(p, Tok::LSquare) || (at(p, Tok::Period) && is_ident(peek(p))))) {
+        // (C++ has no chain of designators, but clang takes one as an extension, ".a.b = 1" and
+        // "[2].x = 3", which is read as C reads it.)
+        bool chained = !p->lang_c && (at(p, Tok::LSquare) || (at(p, Tok::Period) && is_ident(peek(p)))) && designator_chain_ahead(p);
+        if (chained) p->cxx_designator_chains = true;
+        if ((p->lang_c || chained) && (at(p, Tok::LSquare) || (at(p, Tok::Period) && is_ident(peek(p))))) {
             // C's designations: a chain of them, ".a.b[2] = value", and GNU's ranges,
             // "[first ... last] = value". Each designator after the first is the last child of
             // the one before it, and the value the last child of the last (see c_init.cpp).
@@ -1876,7 +2015,7 @@ bool parse_braced_init_list(Parser* p) {
             designator = node_new(p, NodeKind::Designator, p->pos);
             bump(p);
             if (at(p, Tok::Equal)) bump(p);
-        } else if (p->lang_c && at_ident(p) && peek(p).kind == Tok::Colon) {
+        } else if (at_ident(p) && peek(p).kind == Tok::Colon) {
             // GNU's old form "member: value", as ".member = value".
             designator = node_new(p, NodeKind::Designator, p->pos);
             bump(p);

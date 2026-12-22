@@ -1,0 +1,14 @@
+typedef long long v256di __attribute__((vector_size(256 * sizeof(long long))));
+typedef double v256df __attribute__((vector_size(256 * sizeof(double))));
+typedef signed char v128qi __attribute__((vector_size(128)));
+int run() {
+    union U1 { v256di v; long long a[256]; } u1;
+    union U2 { v256df v; double a[256]; } u2;
+    for (int i = 0; i < 256; ++i) u1.a[i] = i * 3 - 100;
+    u2.v = __builtin_convertvector(u1.v, v256df);
+    for (int i = 0; i < 256; ++i)
+        if (u2.a[i] != (double)(i * 3 - 100)) return 0;
+    v128qi q = {};
+    q[5] = 3;
+    return q[5] + q[6] + 4;
+}

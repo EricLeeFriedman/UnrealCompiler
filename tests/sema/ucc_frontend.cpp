@@ -1,7 +1,7 @@
 // Test tool: preprocesses, parses and analyses translation units and writes the layout of their
 // records in clang's -fdump-record-layouts-complete format, for tools/sema/compare_layouts.py.
 //
-//   ucc-frontend --jobs <list> [--passes <n>] [--trace <file>] [--types | --mangle | --ir [--no-debug-info]]
+//   ucc-frontend --jobs <list> [--passes <n>] [--trace <file>] [--types | --mangle | --ir [--no-debug-info] | --check]
 //       <list> names one job per line: "<job file>\t<output file>" (see tests/pp/pp_job.h).
 //       All jobs run in one session. Prints one line of timing and counts per job, then totals.
 //       With --trace, <file> gets a line for each record that could not be laid out, saying
@@ -69,6 +69,7 @@ int main(int argc, char** argv) {
     bool pch_obj = false;           // the prefix's exported functions are in its own object
     u32 prefix_includes = 0;        // --prefix-includes: the prefix is the first n forced includes
     bool share = false;             // with --ir, write <output file>.share (--share-index)
+    u32 warnings = 0;               // -W flags: the sema warnings that are on
     bool pch_types = false;         // --pch-types: the first forced include's classes are declared only
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
@@ -81,6 +82,8 @@ int main(int argc, char** argv) {
             mangle = true;
         } else if (strcmp(argv[i], "--ir") == 0) {
             ir = true;
+        } else if (strcmp(argv[i], "--check") == 0) {
+            types = true;  // (types every expression of every body, as --types does, for the errors sema reports)
         } else if (strcmp(argv[i], "--no-debug-info") == 0) {
             ir_options.no_debug_info = true;  // (--ir writes the module without debug information)
         } else if (strcmp(argv[i], "--vtables") == 0) {
@@ -103,6 +106,8 @@ int main(int argc, char** argv) {
             deps_path = argv[++i];
         } else if (strcmp(argv[i], "--trace") == 0 && i + 1 < argc) {
             trace_path = argv[++i];
+        } else if (argv[i][0] == '-' && argv[i][1] == 'W') {
+            warnings = sema_apply_warning_flag(warnings, str_from_cstr(argv[i]));
         } else {
             list_path = nullptr;
             break;
@@ -209,6 +214,7 @@ int main(int argc, char** argv) {
             SemaOptions options = {};
             options.default_pack = job.pack;
             options.mark_defaulted_values = 1;
+            options.warnings = warnings;
             sema_begin(&sema, &parser, options);
             IrOptions object_options = ir_options;
             object_options.prefix_decls = parser.decls.count;
@@ -301,6 +307,7 @@ int main(int argc, char** argv) {
             options.default_pack = job.pack;
             if (trace_path != nullptr && last) options.trace = &trace_arena;
             options.mark_defaulted_values = types ? 0 : 1;
+            options.warnings = warnings;
             sema_begin(&sema, &parser, options);
             double analyse_seconds = seconds_since(t1);
             arena_reset(&out_arena);
@@ -330,7 +337,7 @@ int main(int argc, char** argv) {
             // Where the time went: the preprocessor's share of parse, and sema_begin's of sema (the
             // rest of sema is the output, which with --ir is the module and the analysis it asks for).
             printf(" pp %.4f begin %.4f", pp_seconds, analyse_seconds);
-            printf(" errors %u\n", parser.error_count + pp.error_count);
+            printf(" errors %u\n", parser.error_count + pp.error_count + sema.error_count);
             // (Where they are: the preprocessor's, as many as it kept; the first few of the parser's.)
             for (u32 i = 0; i < pp.diags.count; ++i) {
                 Str file = str_lit("?");
@@ -338,11 +345,15 @@ int main(int argc, char** argv) {
                 pp_presumed(&pp, pp.diags.data[i].loc, &file, &line);
                 printf("  error %.*s(%u): %.*s\n", static_cast<int>(file.len), file.data, line, static_cast<int>(pp.diags.data[i].message.len), pp.diags.data[i].message.data);
             }
-            for (u32 i = 0; i < parser.diags.count && i < 4; ++i) {
+            for (u32 i = 0; i < parser.diags.count && i < 32; ++i) {
                 Str file = {};
                 u32 line = 0;
                 u32 tok = parser.diags.data[i].tok;
-                parse_token_place(&parser, tok, &file, &line);
+                // (clang reports a missing punctuator just after the token before it, which can be on the
+                // line above.)
+                const char* msg = parser.diags.data[i].message;
+                bool after_previous = tok > 0 && strncmp(msg, "expected '", 10) == 0 && strchr(";)],(", msg[10]) != nullptr && msg[11] == '\'';
+                parse_token_place(&parser, after_previous ? tok - 1 : tok, &file, &line);
                 printf("  error %.*s(%u): %s, at:", static_cast<int>(file.len), file.data, line, parser.diags.data[i].message);
                 // (The tokens around it, as macros made them.)
                 for (u32 k = tok >= 6 ? tok - 6 : 0; k < tok + 4 && k < parser.toks.count; ++k) {
@@ -350,6 +361,13 @@ int main(int argc, char** argv) {
                     printf(k == tok ? " [%.*s]" : " %.*s", static_cast<int>(spelled.len), spelled.data);
                 }
                 printf("\n");
+            }
+            for (u32 i = 0; i < sema.diags.count; ++i) {
+                Str file = {};
+                u32 line = 0;
+                parse_token_place(&parser, sema.diags.data[i].tok, &file, &line);
+                printf("  %s %.*s(%u): %s\n", sema.diags.data[i].severity == static_cast<u8>(DiagSeverity::Error) ? "error" : "warning",
+                       static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(sema.diags.data[i].code)));
             }
             if (!ok || pp.error_count != 0) failed = 1;
             char out_path[1024] = {};

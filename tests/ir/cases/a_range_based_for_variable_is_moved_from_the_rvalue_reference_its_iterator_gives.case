@@ -1,0 +1,20 @@
+// "for (auto v : r)" where "*it" gives "V&&" (generator<V&&>'s iterator): the variable is moved
+// from what it refers to, not copied; with "V&" it is copied.
+struct V { int n; V(int k) : n(k) {} V(const V& o) : n(o.n) {} V(V&& o) : n(o.n) { o.n = 0; } };
+struct Plain { int n; };
+V store(7);
+V kept(5);
+Plain plain = {3};
+struct It { int i; V&& operator*() const { return static_cast<V&&>(store); } It& operator++() { ++i; return *this; } bool operator==(const It& o) const { return i == o.i; } };
+struct R { It begin() { return {0}; } It end() { return {1}; } };
+struct LIt { int i; V& operator*() const { return kept; } LIt& operator++() { ++i; return *this; } bool operator==(const LIt& o) const { return i == o.i; } };
+struct LR { LIt begin() { return {0}; } LIt end() { return {2}; } };
+struct PIt { int i; Plain&& operator*() const { return static_cast<Plain&&>(plain); } PIt& operator++() { ++i; return *this; } bool operator==(const PIt& o) const { return i == o.i; } };
+struct PR { PIt begin() { return {0}; } PIt end() { return {1}; } };
+int run() {
+  int got = 0;
+  for (auto v : R{}) got += v.n;
+  for (const auto v : LR{}) got += v.n * 10;
+  for (auto p : PR{}) got += p.n * 100;
+  return got * 10 + store.n + kept.n * 10000;
+}

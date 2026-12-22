@@ -73,8 +73,8 @@ COMPONENTS = {
     "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir"]),
     # Our own backend (docs/backend.md): the IR, its reader, printer and verifier.
     "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp")], ["base"]),
-    "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "report.cpp",
-                                             "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
+    "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "pch_images.cpp",
+                                             "report.cpp", "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
                   ["server_core", "base"]),
 }
 
@@ -488,6 +488,7 @@ def tests(bin_dir, info, out):
     t["sema.unit"] = ([b("uc_sema_tests")], {})
     t["sema.pch"] = ([py, str(REPO / "tests/sema/pch_test/pch_test.py"), b("ucc-frontend"), str(out / "tests" / "pch")],
                      {"skip": "SKIPPED:"})
+    t["sema.diag"] = ([py, str(REPO / "tests/sema/diag_test.py"), b("ucc-frontend")], {})
     t["exec.unit"] = ([b("uc_exec_test")], {})
     t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build"),
                              "--ucc-server", b("ucc-server")], {})
@@ -500,6 +501,8 @@ def tests(bin_dir, info, out):
                                   {"env": {"UCC_TEST_SERVER": b("ucc-server"), "UCC_TEST_SHIM": b("ucc-shim"),
                                            "UCC_TEST_COMPILER": b("ucc_fake_compiler"),
                                            "UCC_TEST_FRONTEND": b("ucc-frontend"), "UCC_TEST_BUILD": b("ucc-build")}})
+    t["profile.tool"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/profile"), "-v"],
+                         {"env": {"UCC_TEST_SHIM": b("ucc-shim"), "UCC_TEST_BUILD": b("ucc-build")}})
     t["package.layout"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/package"), "-v"], {})
     t["backend.unit"] = ([b("uc_backend_tests")], {})
     t["backend.roundtrip"] = ([py, str(REPO / "tests/backend/roundtrip_test.py"), b("ucc-backend"), str(out / "tests" / "backend_roundtrip")], {})

@@ -1,0 +1,23 @@
+// A class with a reference to an rvalue has no copy: not by the one it is given, not by one it
+// defaults, not through a base. Made from a const rvalue (which only the copy takes) a by-value
+// parameter of that class is not there (libc++'s tuple<T&&>).
+struct Item { Item() {} template <class T> explicit Item(T) {} };
+struct R { Item&& r; };
+template <class T> struct Leaf {
+  T v;
+  Leaf(const Leaf&) = default;
+  Leaf(Leaf&&) = default;
+};
+struct Derived : Leaf<Item&&> {};
+
+int run() {
+  int n = 0;
+  if (!__is_constructible(R, const R&)) n += 1;
+  if (__is_constructible(R, R&&)) n += 2;
+  if (!__is_constructible(Leaf<Item&&>, const Leaf<Item&&>&)) n += 4;
+  if (!__is_constructible(Derived, const Derived&)) n += 8;
+  if (__is_constructible(Derived, Derived&&)) n += 16;
+  if (!__is_constructible(Item, const R&&)) n += 32;
+  if (__is_constructible(Item, R&&)) n += 64;
+  return n;
+}

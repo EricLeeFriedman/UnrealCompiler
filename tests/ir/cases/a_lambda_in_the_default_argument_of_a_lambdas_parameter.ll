@@ -51,9 +51,9 @@ L0:
   %t0 = load i32, ptr %v31, align 4
   store i32 %t0, ptr %m0, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v33, ptr align 4 %m0, i64 4, i1 false)
-  %t1 = call ptr @"??$?0V<lambda_2>@?0??f@@YAHH@Z@@?$Ref@$$A6A_NH@Z@@QEAA@$$QEAV<lambda_2>@?0??f@@YAHH@Z@@Z"(ptr %m1, ptr %m2)
+  %t1 = call ptr @"??$?0V<lambda_2>@?1??f@@YAHH@Z@@?$Ref@$$A6A_NH@Z@@QEAA@$$QEAV<lambda_2>@?1??f@@YAHH@Z@@Z"(ptr %m1, ptr %m2)
   %t2 = call i32 @"lambda.0"(ptr %v33, i32 1, ptr %m1)
-  %t3 = call ptr @"??$?0V<lambda_2>@?0??f@@YAHH@Z@@?$Ref@$$A6A_NH@Z@@QEAA@$$QEAV<lambda_2>@?0??f@@YAHH@Z@@Z"(ptr %m3, ptr %m4)
+  %t3 = call ptr @"??$?0V<lambda_2>@?1??f@@YAHH@Z@@?$Ref@$$A6A_NH@Z@@QEAA@$$QEAV<lambda_2>@?1??f@@YAHH@Z@@Z"(ptr %m3, ptr %m4)
   %t4 = call i32 @"lambda.0"(ptr %v33, i32 5, ptr %m3)
   %t5 = mul nsw i32 %t4, 10
   %t6 = add nsw i32 %t2, %t5
@@ -96,7 +96,7 @@ L0:
   ret i1 %t2
 }
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_2>@?0??f@@YAHH@Z@@?$Ref@$$A6A_NH@Z@@QEAA@$$QEAV<lambda_2>@?0??f@@YAHH@Z@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local ptr @"??$?0V<lambda_2>@?1??f@@YAHH@Z@@?$Ref@$$A6A_NH@Z@@QEAA@$$QEAV<lambda_2>@?1??f@@YAHH@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
   %this.addr = alloca ptr, align 8
@@ -113,7 +113,7 @@ L0:
   ret ptr %t4
 }
 
-$"??$?0V<lambda_2>@?0??f@@YAHH@Z@@?$Ref@$$A6A_NH@Z@@QEAA@$$QEAV<lambda_2>@?0??f@@YAHH@Z@@Z" = comdat any
+$"??$?0V<lambda_2>@?1??f@@YAHH@Z@@?$Ref@$$A6A_NH@Z@@QEAA@$$QEAV<lambda_2>@?1??f@@YAHH@Z@@Z" = comdat any
 
 define internal zeroext i1 @"lambda.2.invoke"(ptr %a0, i32 %a1) {
 L0:

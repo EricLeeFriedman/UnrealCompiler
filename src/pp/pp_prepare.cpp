@@ -43,6 +43,53 @@ Dir directive_kind(u32 ident) {
     }
 }
 
+// An identifier written with universal character names, "\\u00FCber", as its UTF-8 spelling, "über",
+// which is the one name both are: the spelling written into `out`, or `spelling` if it has none.
+Str ucn_identifier(Str spelling, char* out, u32 capacity) {
+    bool has = false;
+    for (u64 i = 0; i < spelling.len && !has; ++i) has = spelling.data[i] == '\\';
+    if (!has) return spelling;
+    u32 at = 0;
+    for (u64 i = 0; i < spelling.len;) {
+        u32 cp = static_cast<u8>(spelling.data[i]);
+        u32 used = 1;
+        if (spelling.data[i] == '\\' && i + 1 < spelling.len && (spelling.data[i + 1] == 'u' || spelling.data[i + 1] == 'U')) {
+            u32 digits = spelling.data[i + 1] == 'u' ? 4 : 8;
+            u32 v = 0;
+            bool ok = i + 2 + digits <= spelling.len;
+            for (u32 k = 0; k < digits && ok; ++k) {
+                char c = spelling.data[i + 2 + k];
+                u32 d = c >= '0' && c <= '9' ? static_cast<u32>(c - '0') : c >= 'a' && c <= 'f' ? static_cast<u32>(c - 'a') + 10 : c >= 'A' && c <= 'F' ? static_cast<u32>(c - 'A') + 10 : 16u;
+                ok = d < 16;
+                v = v << 4 | d;
+            }
+            if (ok) {
+                cp = v;
+                used = 2 + digits;
+            }
+        }
+        u32 need = used > 1 ? (cp < 0x80 ? 1u : cp < 0x800 ? 2u : cp < 0x10000 ? 3u : 4u) : 1u;
+        if (at + need > capacity) return spelling;
+        if (used == 1 || cp < 0x80) {
+            out[at++] = static_cast<char>(cp);
+        } else if (cp < 0x800) {
+            out[at++] = static_cast<char>(0xC0 | cp >> 6);
+            out[at++] = static_cast<char>(0x80 | (cp & 0x3F));
+        } else if (cp < 0x10000) {
+            out[at++] = static_cast<char>(0xE0 | cp >> 12);
+            out[at++] = static_cast<char>(0x80 | (cp >> 6 & 0x3F));
+            out[at++] = static_cast<char>(0x80 | (cp & 0x3F));
+        } else {
+            out[at++] = static_cast<char>(0xF0 | cp >> 18);
+            out[at++] = static_cast<char>(0x80 | (cp >> 12 & 0x3F));
+            out[at++] = static_cast<char>(0x80 | (cp >> 6 & 0x3F));
+            out[at++] = static_cast<char>(0x80 | (cp & 0x3F));
+        }
+        i += used;
+    }
+    return Str{out, at};
+}
+
 // Lexes `text` and converts the tokens to the preprocessor's form, interning identifiers.
 void make_tokens(PpSession* session, Arena* tables, Str text, PpFile* file) {
     session->lex_tokens.clear();
@@ -66,7 +113,8 @@ void make_tokens(PpSession* session, Arena* tables, Str text, PpFile* file) {
                 // its raw spelling: it is still one distinct name, just not the right one.
                 if (raw[i].length <= sizeof(cleaned)) spelling = {cleaned, token_spelling(cleaned, text, raw[i])};
             }
-            token.ident = strtab_intern(&session->idents, spelling).value;
+            char names[256];
+            token.ident = strtab_intern(&session->idents, ucn_identifier(spelling, names, sizeof names)).value;
         }
         tokens[i] = token;
     }

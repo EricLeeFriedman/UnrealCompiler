@@ -1,0 +1,24 @@
+struct Meow {
+    int state = 0;
+    Meow() = default;
+    Meow(Meow&) : state(1) {}
+    Meow(const Meow&) : state(2) {}
+    Meow(Meow&&) : state(3) {}
+    Meow(const Meow&&) : state(4) {}
+};
+
+struct Holder {
+    int tag;
+    Meow meow;
+    Holder() : tag(0) {}
+    Holder(Holder&&) = default;
+    Holder(const Holder&) = default;
+};
+
+int run() {
+    Holder a;
+    Holder moved(static_cast<Holder&&>(a));
+    const Holder& c = a;
+    Holder copied(c);
+    return moved.meow.state * 10 + copied.meow.state;
+}

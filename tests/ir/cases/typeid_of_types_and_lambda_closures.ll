@@ -24,7 +24,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v21, ptr align 1 %m0, i64 1, i1 false)
   store ptr @"??_R0?AUA@@@8", ptr %v23, align 8
   store ptr @"??_R0?AUA@@@8", ptr %v24, align 8
-  %t0 = call ptr @"??$info@V<lambda_1>@?0??check@@YAHXZ@@@YAAEBVtype_info@@XZ"()
+  %t0 = call ptr @"??$info@V<lambda_1>@?1??check@@YAHXZ@@@YAAEBVtype_info@@XZ"()
   store ptr %t0, ptr %v25, align 8
   %t1 = load ptr, ptr %v23, align 8
   %t2 = load ptr, ptr %v24, align 8
@@ -62,12 +62,12 @@ L9:
 
 $"?check@@YAHXZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??$info@V<lambda_1>@?0??check@@YAHXZ@@@YAAEBVtype_info@@XZ"() comdat {
+define linkonce_odr dso_local ptr @"??$info@V<lambda_1>@?1??check@@YAHXZ@@@YAAEBVtype_info@@XZ"() comdat {
 L0:
-  ret ptr @"??_R0?AV<lambda_1>@?0??check@@YAHXZ@@8"
+  ret ptr @"??_R0?AV<lambda_1>@?1??check@@YAHXZ@@8"
 }
 
-$"??$info@V<lambda_1>@?0??check@@YAHXZ@@@YAAEBVtype_info@@XZ" = comdat any
+$"??$info@V<lambda_1>@?1??check@@YAHXZ@@@YAAEBVtype_info@@XZ" = comdat any
 
 define linkonce_odr dso_local ptr @"??$info@H@@YAAEBVtype_info@@XZ"() comdat {
 L0:
@@ -86,9 +86,9 @@ $"??_R0H@8" = comdat any
 
 @"??_R0H@8" = linkonce_odr global { ptr, ptr, [3 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [3 x i8] c".H\00" }, comdat
 
-$"??_R0?AV<lambda_1>@?0??check@@YAHXZ@@8" = comdat any
+$"??_R0?AV<lambda_1>@?1??check@@YAHXZ@@8" = comdat any
 
-@"??_R0?AV<lambda_1>@?0??check@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [33 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [33 x i8] c".?AV<lambda_1>@?0??check@@YAHXZ@\00" }, comdat
+@"??_R0?AV<lambda_1>@?1??check@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [33 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [33 x i8] c".?AV<lambda_1>@?1??check@@YAHXZ@\00" }, comdat
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

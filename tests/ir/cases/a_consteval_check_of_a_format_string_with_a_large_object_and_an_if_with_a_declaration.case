@@ -1,0 +1,67 @@
+// UE 5.9's UE_LOGFMT checks its format string at compile time ("FmtSan"): consteval functions
+// that make objects of over 2,000 cells and test "if constexpr (const SIZE_T Len = Fmt.Size)".
+typedef unsigned long long SIZE_T;
+typedef unsigned short uint16;
+template <typename CharType, SIZE_T N>
+struct TStringLiteral {
+    CharType Data[N]{};
+    constexpr static SIZE_T Size = N - 1;
+    constexpr TStringLiteral(const CharType (&Str)[N]) {
+        for (SIZE_T Index = 0; Index < N; ++Index) Data[Index] = Str[Index];
+    }
+};
+template <typename CharType, SIZE_T N>
+TStringLiteral(const CharType (&)[N]) -> TStringLiteral<CharType, N>;
+enum class EStatus : uint16 { Ok, Unmatched, Empty, TooLong };
+struct FFields {
+    EStatus Status = EStatus::Ok;
+    uint16 Count = 0;
+    uint16 Offsets[32] = {};
+    char Buffer[2048] = {};
+};
+template <TStringLiteral Fmt>
+consteval FFields Parse() {
+    FFields Fields;
+    const auto Fail = [&Fields](EStatus Status) -> FFields& {
+        Fields.Status = Status;
+        return Fields;
+    };
+    if constexpr (const SIZE_T Len = Fmt.Size) {
+        for (SIZE_T Index = 0; Index < Len; ++Index) {
+            if (Fmt.Data[Index] != '{') continue;
+            if (Index + 1 < Len && Fmt.Data[Index + 1] == '}') return Fail(EStatus::Empty);
+            Fields.Offsets[Fields.Count] = static_cast<uint16>(Index);
+            Fields.Buffer[Fields.Count] = Fmt.Data[Index + 1];
+            ++Fields.Count;
+        }
+    } else {
+        return Fail(EStatus::TooLong);
+    }
+    return Fields;
+}
+template <TStringLiteral Fmt>
+struct TValidate {
+    consteval static EStatus Validate() {
+        constexpr FFields Fields = Parse<Fmt>();
+        if constexpr (Fields.Status != EStatus::Ok) return Fields.Status;
+        return Fields.Count == 2 && Fields.Buffer[1] == 'y' ? EStatus::Ok : EStatus::Unmatched;
+    }
+};
+template <EStatus S> constexpr int Assert() { return static_cast<int>(S); }
+// (In generated code too: the variable is made before the branch taken, which reads it.)
+template <int N> int pick() {
+    if constexpr (const int Half = N / 2) {
+        return Half * 3;
+    } else {
+        return -1;
+    }
+}
+int consteval_if(int x) {
+    int r = 0;
+    if (const int y = x - 1) r = y * 2;
+    return r;
+}
+int run() {
+    return Assert<TValidate<TStringLiteral{u8"a {x} b {y}"}>::Validate()>() + Assert<TValidate<TStringLiteral{"{}"}>::Validate()>() * 10 +
+           Assert<TValidate<TStringLiteral{""}>::Validate()>() * 100 + pick<7>() * 1000 + pick<1>() * 100000 + consteval_if(4);
+}

@@ -1,0 +1,11 @@
+// A function template's parameters after a parameter pack that is given explicitly may have defaults:
+// the pack's elements are each given, and the defaulted ones are not.
+template <typename... T>
+int f2(int a, T... b, int c = 10) { return a + c + static_cast<int>(sizeof...(T)); }
+
+template <typename... T>
+int f3(int a = 1, T... b, int c = 100) { return a + c + static_cast<int>(sizeof...(T)); }
+
+int run() {
+  return f2<>(1) + f2<>(1, 2) + f3<>() + f3<>(5) + f3<>(5, 6);
+}

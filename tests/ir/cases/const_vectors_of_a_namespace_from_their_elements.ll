@@ -7,9 +7,9 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v16 = alloca <4 x float>, align 1
-  %v17 = alloca <4 x float>, align 1
-  %v18 = alloca <2 x i64>, align 1
+  %v16 = alloca <4 x float>, align 16
+  %v17 = alloca <4 x float>, align 16
+  %v18 = alloca <2 x i64>, align 16
   store <4 x float> zeroinitializer, ptr %v16, align 1
   store float 0x3FF0000000000000, ptr %v16, align 4
   %t0 = getelementptr inbounds i8, ptr %v16, i64 4

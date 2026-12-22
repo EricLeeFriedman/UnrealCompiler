@@ -1,0 +1,66 @@
+// A coroutine's frame is allocated by its promise's operator new where it has one: given the
+// size and the parameters (an allocator they name), else the size alone; and freed by its
+// operator delete, with the size where it takes it. A member's and a lambda's are given the
+// object first.
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> {
+  void* p = nullptr;
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  void* address() const noexcept { return p; }
+  void resume() const { __builtin_coro_resume(p); }
+  bool done() const { return __builtin_coro_done(p); }
+  void destroy() const { __builtin_coro_destroy(p); }
+};
+template <class P> struct coroutine_handle {
+  void* p = nullptr;
+  static coroutine_handle from_promise(P& pr) noexcept { coroutine_handle h; h.p = __builtin_coro_promise(&pr, alignof(P), true); return h; }
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  operator coroutine_handle<>() const noexcept { return coroutine_handle<>::from_address(p); }
+  P& promise() const { return *static_cast<P*>(__builtin_coro_promise(p, alignof(P), false)); }
+  void resume() const { __builtin_coro_resume(p); }
+  bool done() const { return __builtin_coro_done(p); }
+  void destroy() const { __builtin_coro_destroy(p); }
+};
+struct suspend_always { bool await_ready() const noexcept { return false; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+struct suspend_never { bool await_ready() const noexcept { return true; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+}
+void* operator new(unsigned long long, void* p) noexcept;
+struct Arena { char bytes[4096]; unsigned long long used = 0; int allocations = 0; };
+struct Tag {};
+int counted = 0;
+int freed = 0;
+unsigned char pool[8192];
+unsigned long long pool_used = 0;
+void* volatile escaped = nullptr;  // (so that -O2 does not elide the frames' allocation, as it may)
+struct Gen {
+  struct promise_type {
+    int value = 0;
+    static void* operator new(unsigned long long n, Tag, Arena& a, int) { ++a.allocations; void* p = a.bytes + a.used; a.used += (n + 15) & ~15ull; return p; }
+    template <class Self> static void* operator new(unsigned long long n, const Self&, Tag, Arena& a, int) { a.allocations += 10; void* p = a.bytes + a.used; a.used += (n + 15) & ~15ull; return p; }
+    static void* operator new(unsigned long long n) { ++counted; void* p = pool + pool_used; pool_used += (n + 15) & ~15ull; return p; }
+    static void operator delete(void*, unsigned long long n) { freed += n != 0 ? 1 : 0; }
+    Gen get_return_object() { return Gen{std::coroutine_handle<promise_type>::from_promise(*this)}; }
+    std::suspend_always initial_suspend() noexcept { return {}; }
+    std::suspend_always final_suspend() noexcept { return {}; }
+    std::suspend_always yield_value(int v) noexcept { value = v; return {}; }
+    void return_void() noexcept {}
+    void unhandled_exception() {}
+  };
+  std::coroutine_handle<promise_type> h;
+  int sum() { escaped = &h; int s = 0; for (h.resume(); !h.done(); h.resume()) s += h.promise().value; h.destroy(); return s; }
+};
+Gen with_arena(Tag, Arena&, int n) { for (int i = 0; i < n; ++i) co_yield i; }
+Gen plain(int n) { for (int i = 0; i < n; ++i) co_yield i * 2; }
+struct Holder { int base = 100; Gen go(Tag, Arena&, int n) { for (int i = 0; i < n; ++i) co_yield base + i; } };
+int run() {
+  Arena a;
+  int total = with_arena(Tag{}, a, 4).sum();
+  total += plain(3).sum();
+  Holder h;
+  total += h.go(Tag{}, a, 2).sum();
+  auto l = [k = 5](Tag, Arena&, int n) -> Gen { for (int i = 0; i < n; ++i) co_yield k; };
+  total += l(Tag{}, a, 3).sum();
+  return total * 1000 + a.allocations * 10 + counted + freed * 100000;
+}

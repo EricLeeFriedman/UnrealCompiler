@@ -1,0 +1,15 @@
+struct F {
+    int n;
+    F(int a) { n = a; }
+    F(int a, int b) { n = a + b; }
+    F operator()(int a) const { F r(n + a); return r; }
+    F operator()(int a, int b) const { F r(n + a + b); return r; }
+};
+int run() {
+    int i = 1;
+    int (j)(2);
+    F(i)(1)(2);
+    F(i)(1, 2)(3);
+    F(i, j)(1)(2);
+    return i + j + 4;
+}

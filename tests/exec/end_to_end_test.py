@@ -131,6 +131,21 @@ class EndToEnd(unittest.TestCase):
     def tearDown(self):
         self._temp.cleanup()
 
+    def test_reports_parallelism(self):
+        b = Build(self.root)
+        b.add(["write", self.root / "a.txt", "A"], status="a")
+        b.add(["write", self.root / "b.txt", "B"], status="b")
+        result = ucc_build("run", b.write(), "--jobs", "8", "--memory-limit", "100")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # No more slots than actions, and no memory brake to mention.
+        self.assertIn("ucc-build: running up to 2 actions at once, one per action of this build (8 otherwise, as --jobs asks)\n",
+                      result.stdout.replace("\r\n", "\n"))
+        result = ucc_build("run", b.write(), "--jobs", "1")
+        self.assertIn("ucc-build: running up to 1 action at once, as --jobs asks; no new action starts while 90% or more of memory is in use",
+                      result.stdout)
+        result = ucc_build("run", b.write(), "--quiet")
+        self.assertNotIn("running up to", result.stdout)
+
     def test_runs_in_dependency_order(self):
         b = Build(self.root)
         # Listed last-first, so file order alone would fail.
@@ -145,6 +160,10 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("ucc-build: 3 succeeded, 0 failed, 0 skipped", result.stdout)
         self.assertIn("/3] Test a\nwrote a.txt\n", result.stdout.replace("\r\n", "\n"))
         self.assertIn("[3/3] Test all", result.stdout)
+        # The machine and how much of it the run uses, as UBT's own executors report it.
+        self.assertRegex(result.stdout, r"ucc-build: CPU (\d+ physical cores, )?\d+ logical cores")
+        self.assertIn("ucc-build: running up to 3 actions at once, as --jobs asks", result.stdout)
+        self.assertRegex(result.stdout, r"\(\d+\.\d+ CPU s, 3 jobs, \d+\.\d running on average, [1-3] at most\)")
 
         data = json.loads(report.read_text(encoding="utf-8"))
         self.assertEqual(data["actions"], 3)
@@ -256,15 +275,17 @@ class EndToEnd(unittest.TestCase):
     def test_runs_in_parallel(self):
         b = Build(self.root)
         for i in range(4):
-            b.add(["sleep", "0.5", self.root / f"s{i}.txt"], show_status=False)
+            b.add(["sleep", "2", self.root / f"s{i}.txt"], show_status=False)
         report = self.root / "report.json"
         result = ucc_build("run", b.write(), "--jobs", "4", "--report", report)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         run = json.loads(report.read_text(encoding="utf-8"))["run"]
         self.assertEqual(run["peak_running"], 4)
         self.assertEqual(run["jobs"], 4)
-        # Four half-second sleeps one after another would take two seconds.
-        self.assertLess(run["wall_ms"], 1900)
+        # Four two-second sleeps one after another would take eight seconds. The margin
+        # covers starting the helper processes on a busy CI machine, which has taken
+        # nearly three seconds on Windows runners.
+        self.assertLess(run["wall_ms"], 6000)
 
     def test_creates_output_directories(self):
         b = Build(self.root)

@@ -185,21 +185,28 @@ Slice<Str> program_args(Arena* arena, int argc, char** argv) {
     return Slice<Str>{args, count};
 }
 
-u32 default_job_count() {
-    // One per physical core. Each core is one variable-size record.
+CpuCores cpu_cores() {
+    // One variable-size record per physical core.
     alignas(8) static u8 buffer[64 * 1024];
     DWORD size = sizeof(buffer);
-    u32 cores = 0;
+    CpuCores cores = {};
     if (GetLogicalProcessorInformationEx(RelationProcessorCore,
                                          reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer), &size)) {
         for (DWORD at = 0; at < size;) {
             auto* info = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer + at);
             if (info->Size == 0) break;
-            ++cores;
+            ++cores.physical;
             at += info->Size;
         }
     }
-    return cores ? cores : ucc::os_cpu_count();
+    cores.logical = ucc::os_cpu_count();
+    return cores;
+}
+
+u64 physical_memory_bytes() {
+    MEMORYSTATUSEX status = {};
+    status.dwLength = sizeof(status);
+    return GlobalMemoryStatusEx(&status) ? status.ullTotalPhys : 0;
 }
 
 // ---------------------------------------------------------------- locking
@@ -220,6 +227,17 @@ u32 memory_load_percent() {
     MEMORYSTATUSEX status = {};
     status.dwLength = sizeof(status);
     return GlobalMemoryStatusEx(&status) ? status.dwMemoryLoad : 0;
+}
+
+static u64 filetime_u64(const FILETIME& t) { return (static_cast<u64>(t.dwHighDateTime) << 32) | t.dwLowDateTime; }
+
+bool cpu_times(CpuTimes* times) {
+    FILETIME idle = {}, kernel = {}, user = {};
+    if (!GetSystemTimes(&idle, &kernel, &user)) return false;
+    // Kernel time includes the idle time.
+    times->total = filetime_u64(kernel) + filetime_u64(user);
+    times->busy = times->total - filetime_u64(idle);
+    return true;
 }
 
 // ---------------------------------------------------------------- child processes
@@ -426,6 +444,11 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
                                                 sizeof(totals), nullptr)) {
         // Both count 100 ns ticks.
         result.cpu_ns = static_cast<u64>(totals.TotalUserTime.QuadPart + totals.TotalKernelTime.QuadPart) * 100;
+        // Committed memory at its most, of the process and those it started; the scheduler
+        // keeps it in the history to tell whether the action fits next time.
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {};
+        if (QueryInformationJobObject(accounting, JobObjectExtendedLimitInformation, &limits, sizeof(limits), nullptr))
+            result.peak_bytes = limits.PeakJobMemoryUsed;
     } else if (GetProcessTimes(process.hProcess, &created_at, &exited_at, &kernel, &user)) {
         u64 ticks = ((static_cast<u64>(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime) +
                     ((static_cast<u64>(user.dwHighDateTime) << 32) | user.dwLowDateTime);

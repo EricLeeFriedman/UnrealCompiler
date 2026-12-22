@@ -9,6 +9,7 @@
 #endif
 #include <windows.h>
 
+#include "base/atomic.h"
 #include "server/cc_args.h"
 #include "server/os.h"
 
@@ -178,12 +179,15 @@ void os_write_stderr(Bytes text) { write_std(STD_ERROR_HANDLE, text); }
 struct ThreadStart {
     void (*entry)(void*);
     void* arg;
+    u32 running;  // atomic: the new thread has reached its own code
 };
 static ThreadStart g_thread_starts[1024];
 static u32 g_thread_start_count;
 
 static DWORD WINAPI thread_thunk(LPVOID p) {
     ThreadStart* start = static_cast<ThreadStart*>(p);
+    atomic_store(&start->running, 1u);
+    atomic_notify_all(&start->running);
     start->entry(start->arg);
     return 0;
 }
@@ -195,6 +199,9 @@ bool os_thread_start(OsThread* thread, void (*entry)(void*), void* arg) {
     DWORD id = 0;
     HANDLE handle = CreateThread(nullptr, 256 * 1024, thread_thunk, start, 0, &id);
     if (!handle) return false;
+    // A thread's start-up in the runtime (a sanitizer's bookkeeping, the C runtime's per-thread
+    // data) may allocate. Waiting it out here lets a caller seal the heap as soon as this returns.
+    while (atomic_load(&start->running) == 0) atomic_wait(&start->running, 0u);
     thread->handle = handle;
     thread->id = id;
     return true;
@@ -523,6 +530,22 @@ bool os_replace_file(OsStr from, OsStr to) { return MoveFileExW(from.ptr, to.ptr
 void os_delete_file(OsStr path) { DeleteFileW(path.ptr); }
 
 void os_make_dir(OsStr path) { CreateDirectoryW(path.ptr, nullptr); }
+
+u64 os_lock_file(OsStr path) {
+    HANDLE file = CreateFileW(path.ptr, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    OVERLAPPED at = {};
+    if (!LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &at)) {
+        CloseHandle(file);
+        return 0;
+    }
+    return reinterpret_cast<u64>(file);
+}
+
+void os_unlock_file(u64 lock) {
+    if (lock != 0) CloseHandle(reinterpret_cast<HANDLE>(lock));
+}
 
 OsStr os_null_device(Arena* arena) { return os_from_cstr(arena, "NUL"); }
 

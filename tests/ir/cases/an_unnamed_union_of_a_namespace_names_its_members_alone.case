@@ -1,0 +1,19 @@
+static union {
+  int i;
+  float f;
+};
+namespace {
+union {
+  long long big;
+  char bytes[8];
+};
+}  // namespace
+int* where() { return &i; }
+int run() {
+  i = 7;
+  big = 0;
+  bytes[1] = 2;
+  int* p = where();
+  *p += 1;
+  return i + static_cast<int>(big);
+}

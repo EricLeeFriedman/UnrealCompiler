@@ -27,16 +27,16 @@ namespace uc {
     X(typename_, "typename") X(union_, "union") X(unsigned_, "unsigned") X(using_, "using") X(virtual_, "virtual") \
     X(void_, "void") X(volatile_, "volatile") X(wchar_t_, "wchar_t") X(while_, "while") \
     /* Microsoft and GNU */ \
-    X(int8, "__int8") X(int16, "__int16") X(int32, "__int32") X(int64, "__int64") X(int128, "__int128") \
-    X(float128, "__float128") X(float16, "_Float16") X(complex_, "_Complex") X(bf16, "__bf16") X(declspec, "__declspec") X(attribute, "__attribute__") \
+    X(int8, "__int8") X(int16, "__int16") X(int32, "__int32") X(int64, "__int64") X(int128, "__int128") X(int128_t, "__int128_t") X(uint128_t, "__uint128_t") \
+    X(float128, "__float128") X(float16, "_Float16") X(complex_, "_Complex") X(bitint, "_BitInt") X(bf16, "__bf16") X(declspec, "__declspec") X(attribute, "__attribute__") \
     X(cdecl_, "__cdecl") X(stdcall_, "__stdcall") X(fastcall_, "__fastcall") X(thiscall_, "__thiscall") \
-    X(vectorcall_, "__vectorcall") X(forceinline, "__forceinline") X(ptr32, "__ptr32") X(ptr64, "__ptr64") \
+    X(vectorcall_, "__vectorcall") X(regcall_, "__regcall") X(pascal_, "__pascal") X(forceinline, "__forceinline") X(ptr32, "__ptr32") X(ptr64, "__ptr64") \
     X(sptr, "__sptr") X(uptr, "__uptr") X(w64, "__w64") X(unaligned, "__unaligned") X(restrict_, "__restrict") \
     X(seh_try, "__try") X(seh_except, "__except") X(seh_finally, "__finally") X(seh_leave, "__leave") \
     X(extension, "__extension__") X(typeof_, "__typeof__") X(uuidof, "__uuidof") X(interface_, "__interface") \
     X(super, "__super") X(if_exists, "__if_exists") X(if_not_exists, "__if_not_exists") X(noop, "__noop") \
     X(single_inheritance, "__single_inheritance") X(multiple_inheritance, "__multiple_inheritance") \
-    X(virtual_inheritance, "__virtual_inheritance") X(underlying_type, "__underlying_type") \
+    X(virtual_inheritance, "__virtual_inheritance") X(underlying_type, "__underlying_type") X(type_transform, "__add_lvalue_reference") \
     X(builtin_offsetof, "__builtin_offsetof") X(builtin_va_arg, "__builtin_va_arg") \
     X(builtin_bit_cast, "__builtin_bit_cast") X(builtin_choose_expr, "__builtin_choose_expr") \
     X(builtin_types_compatible_p, "__builtin_types_compatible_p") X(thread, "__thread") \
@@ -46,14 +46,15 @@ namespace uc {
 
 // X("other spelling", name)
 #define UC_KEYWORD_ALIASES(X) \
-    X("__alignof", alignof_) X("__alignof__", alignof_) X("_Alignof", alignof_) X("__builtin_alignof", alignof_) \
+    X("_ExtInt", bitint) X("__alignof", alignof_) X("__alignof__", alignof_) X("_Alignof", alignof_) X("__builtin_alignof", alignof_) \
     X("_Alignas", alignas_) X("__asm", asm_) X("_asm", asm_) X("__asm__", asm_) X("__attribute", attribute) \
     X("_cdecl", cdecl_) X("_stdcall", stdcall_) X("_fastcall", fastcall_) X("_thiscall", thiscall_) \
-    X("_vectorcall", vectorcall_) X("__inline", inline_) X("__inline__", inline_) X("_inline", inline_) \
+    X("_vectorcall", vectorcall_) X("_pascal", pascal_) X("__inline", inline_) X("__inline__", inline_) X("_inline", inline_) \
     X("__restrict__", restrict_) X("__const", const_) X("__const__", const_) X("__volatile", volatile_) \
-    X("__volatile__", volatile_) X("__signed", signed_) X("__signed__", signed_) X("__typeof", typeof_) \
+    X("__volatile__", volatile_) X("__signed", signed_) X("__signed__", signed_) X("__typeof", typeof_) X("__typeof_unqual", typeof_) X("__typeof_unqual__", typeof_) \
+    X("__add_rvalue_reference", type_transform) X("__add_pointer", type_transform) X("__remove_cv", type_transform) X("__remove_const", type_transform) X("__remove_volatile", type_transform) X("__remove_cvref", type_transform) X("__remove_reference", type_transform) X("__remove_reference_t", type_transform) X("__remove_pointer", type_transform) X("__remove_extent", type_transform) X("__remove_all_extents", type_transform) X("__decay", type_transform) X("__make_signed", type_transform) X("__make_unsigned", type_transform) \
     X("__decltype", decltype_) X("__auto_type", auto_) X("_Static_assert", static_assert_) X("_Thread_local", thread_local_) \
-    X("__wchar_t", wchar_t_) X("_Bool", bool_) X("__nullptr", nullptr_) X("__char8_t", char8_t_) \
+    X("__private_extern__", extern_) X("__wchar_t", wchar_t_) X("_Bool", bool_) X("__nullptr", nullptr_) X("__char8_t", char8_t_) \
     X("_int8", int8) X("_int16", int16) X("_int32", int32) X("_int64", int64) X("_uuidof", uuidof) \
     X("_declspec", declspec) X("__FUNCSIG__", func_name) X("__FUNCDNAME__", func_name) \
     X("__PRETTY_FUNCTION__", func_name) X("__func__", func_name) X("L__FUNCTION__", func_name) \
@@ -83,9 +84,9 @@ namespace uc {
     X("__has_trivial_move_constructor") X("__has_unique_object_representations") \
     X("__has_virtual_destructor") X("__array_rank") X("__array_extent") \
     X("__reference_binds_to_temporary") X("__reference_constructs_from_temporary") \
-    X("__reference_converts_from_temporary") X("__is_invocable") X("__is_implicit_lifetime") \
+    X("__reference_converts_from_temporary") X("__is_implicit_lifetime") \
     X("__is_trivially_copy_assignable") X("__builtin_is_implicit_lifetime") X("__is_swappable_with") \
-    X("__is_nothrow_swappable_with") X("__is_virtual_base_of") X("__is_deducible")
+    X("__is_nothrow_swappable_with") X("__is_virtual_base_of") X("__builtin_is_virtual_base_of") X("__is_deducible")
 
 // Identifiers that mean something only in one place ("final" after a class name). They stay
 // identifiers; the parser compares ids. X(name, "spelling")
@@ -98,8 +99,9 @@ namespace uc {
     X(and_eq_, "and_eq") X(or_eq_, "or_eq") X(xor_eq_, "xor_eq") X(c_, "C") X(nsconst, "__NSConstantString") \
     X(func, "__func__") X(likely, "likely") X(unlikely, "unlikely") \
     X(pack, "pack") X(push, "push") X(pop, "pop") \
+    X(unused_pragma, "unused") X(ptm, "pointers_to_members") X(full_generality, "full_generality") X(best_case, "best_case") X(single_inh, "single_inheritance") X(multiple_inh, "multiple_inheritance") X(virtual_inh, "virtual_inheritance") \
     X(vtordisp, "vtordisp") X(on, "on") X(off, "off") X(comment, "comment") X(lib, "lib") X(linker, "linker") X(detect_mismatch, "detect_mismatch") \
-    X(restrict_word, "restrict") X(typeof_word, "typeof") X(vector_size, "vector_size") X(vector_size_, "__vector_size__")
+    X(restrict_word, "restrict") X(typeof_word, "typeof") X(typeof_unqual_word, "typeof_unqual") X(vector_size, "vector_size") X(vector_size_, "__vector_size__")
 
 #define UC_KEYWORD_ENUM(name, spelling) name,
 enum class Kw : u8 {

@@ -1,0 +1,5 @@
+// "M& operator=(M)" is a copy assignment: a class with a move constructor and it is assigned
+// from an rvalue, through the move constructor (std::generator, which ranges::swap asks about).
+struct M { M(M&&) noexcept; M& operator=(M) noexcept; int* p; };
+struct D { D(const D&); D& operator=(D) noexcept; int* p; };
+int run() { return (__is_assignable(M&, M&&) ? 1 : 0) + (__is_assignable(M&, M) ? 10 : 0) + (__is_assignable(D&, D&&) ? 100 : 0) + (__is_constructible(M, M&&) ? 1000 : 0); }

@@ -68,7 +68,7 @@ L0:
   %t4 = call i32 @"lambda.1"(ptr %v29, i32 3)
   %t5 = mul nsw i32 %t4, 100
   %t6 = add nsw i32 %t3, %t5
-  %t7 = call i32 @"??$apply@V<lambda_3>@?0??run@@YAHXZ@@@YAHAEBV<lambda_3>@?0??run@@YAHXZ@H@Z"(ptr %v31, i32 1)
+  %t7 = call i32 @"??$apply@V<lambda_3>@?1??run@@YAHXZ@@@YAHAEBV<lambda_3>@?1??run@@YAHXZ@H@Z"(ptr %v31, i32 1)
   %t8 = mul nsw i32 %t7, 10000
   %t9 = add nsw i32 %t6, %t8
   call void @"??1Counted@@QEAA@XZ"(ptr %v31)
@@ -110,7 +110,7 @@ L0:
 
 $"??0Counted@@QEAA@AEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$apply@V<lambda_3>@?0??run@@YAHXZ@@@YAHAEBV<lambda_3>@?0??run@@YAHXZ@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"??$apply@V<lambda_3>@?1??run@@YAHXZ@@@YAHAEBV<lambda_3>@?1??run@@YAHXZ@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v20 = alloca ptr, align 8
   %v21 = alloca i32, align 4
@@ -122,7 +122,7 @@ L0:
   ret i32 %t2
 }
 
-$"??$apply@V<lambda_3>@?0??run@@YAHXZ@@@YAHAEBV<lambda_3>@?0??run@@YAHXZ@H@Z" = comdat any
+$"??$apply@V<lambda_3>@?1??run@@YAHXZ@@@YAHAEBV<lambda_3>@?1??run@@YAHXZ@H@Z" = comdat any
 
 define linkonce_odr dso_local void @"??1Counted@@QEAA@XZ"(ptr %this) comdat {
 L0:

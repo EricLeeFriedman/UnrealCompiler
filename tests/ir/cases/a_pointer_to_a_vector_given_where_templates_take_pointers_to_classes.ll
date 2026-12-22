@@ -4,11 +4,11 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v42 = alloca [8 x float], align 4
-  %v43 = alloca [2 x <4 x float>], align 1
+  %v43 = alloca [2 x <4 x float>], align 16
   %v44 = alloca ptr, align 8
-  %v45 = alloca <4 x float>, align 1
+  %v45 = alloca <4 x float>, align 16
   %v46 = alloca [16 x i8], align 4
-  %v47 = alloca <4 x float>, align 1
+  %v47 = alloca <4 x float>, align 16
   call void @llvm.memset.p0.i64(ptr align 4 %v42, i8 0, i64 32, i1 false)
   %t0 = sitofp i32 1 to float
   store float %t0, ptr %v42, align 4
@@ -83,7 +83,7 @@ L0:
 define linkonce_odr dso_local <4 x float> @"?Load@@YA?AT__m128@@PEBM@Z"(ptr %a0) comdat {
 L0:
   %v28 = alloca ptr, align 8
-  %v30 = alloca <4 x float>, align 1
+  %v30 = alloca <4 x float>, align 16
   store ptr %a0, ptr %v28, align 8
   %t0 = load ptr, ptr %v28, align 8
   %t1 = sext i32 0 to i64

@@ -1,0 +1,13 @@
+// C89's implicit int on a parameter written with a storage class or a qualifier alone, as agrep declares one:
+// "prep(unsigned char* p, register m)" has an int parameter m.
+static int add(int a, register m) {
+    return a + m;
+}
+
+static int twice(const n) {
+    return n * 2;
+}
+
+int run(void) {
+    return add(3, 4) + twice(5);
+}

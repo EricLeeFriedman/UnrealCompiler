@@ -1,0 +1,12 @@
+// "C<V>" of a "template <class...> class C" given "set<int>" of a template whose second parameter
+// has a default: C is set and V is int, as "set<int>" is what "C<V>" makes.
+template <class U> struct X {};
+template <class T, class U = void> struct set { T t; };
+
+template <class V, template <class...> class C> int bar(const X<C<V>> &) { return sizeof(V); }
+
+int run() {
+    X<set<int>> a;
+    X<set<char, void>> b;
+    return bar(a) * 10 + bar(b);
+}

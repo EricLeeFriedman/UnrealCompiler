@@ -19,7 +19,7 @@ L0:
 
 define internal i32 @"lambda.1"(ptr %closure) {
 L0:
-  %t0 = call i32 @"?Use@@YAHPEBUFStaticEnsureRecord@@@Z"(ptr @"?ENSURE_Static@?1???R<lambda_1>@?0???R1?0??Check@Detector@@QEAAHXZ@QEBA?A?<auto>@@XZ@QEBA?A?4@XZ@4UFStaticEnsureRecord@@B")
+  %t0 = call i32 @"?Use@@YAHPEBUFStaticEnsureRecord@@@Z"(ptr @"?ENSURE_Static@?1???R<lambda_1>@?1???R1?1??Check@Detector@@QEAAHXZ@QEBA@XZ@QEBA@XZ@4UFStaticEnsureRecord@@B")
   ret i32 %t0
 }
 
@@ -176,9 +176,9 @@ L3:
 
 @.str.4 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
 
-$"?ENSURE_Static@?1???R<lambda_1>@?0???R1?0??Check@Detector@@QEAAHXZ@QEBA?A?<auto>@@XZ@QEBA?A?4@XZ@4UFStaticEnsureRecord@@B" = comdat any
+$"?ENSURE_Static@?1???R<lambda_1>@?1???R1?1??Check@Detector@@QEAAHXZ@QEBA@XZ@QEBA@XZ@4UFStaticEnsureRecord@@B" = comdat any
 
-@"?ENSURE_Static@?1???R<lambda_1>@?0???R1?0??Check@Detector@@QEAAHXZ@QEBA?A?<auto>@@XZ@QEBA?A?4@XZ@4UFStaticEnsureRecord@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, [8 x i8] }> <{ ptr @.str.0, ptr @.str.1, ptr @.str.2, [8 x i8] c"\12\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?ENSURE_Static@?1???R<lambda_1>@?1???R1?1??Check@Detector@@QEAAHXZ@QEBA@XZ@QEBA@XZ@4UFStaticEnsureRecord@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, [8 x i8] }> <{ ptr @.str.0, ptr @.str.1, ptr @.str.2, [8 x i8] c"\12\00\00\00\00\00\00\00" }>, comdat, align 8
 
 $"?R@?1??Free@@YAHXZ@4UFStaticEnsureRecord@@B" = comdat any
 

@@ -242,6 +242,7 @@ void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, 
     const Parser* p = s->p;
     u32 name = p->decls.data[fn.decl].name;
     for (u32 i = 0; i < count; ++i) {
+        if (bases[i].decl == 0) continue;  // (a lambda's closure: no virtual functions)
         u32 base = 0;
         u32 base_inst = 0;
         if (!class_pattern(s, bases[i].decl, bases[i].inst, &base, &base_inst, &why)) {
@@ -323,7 +324,7 @@ u32 pack_at(const Sema* s, u32 tok) {
     return lo == 0 ? 0 : packs.data[lo - 1].value;
 }
 
-// #pragma vtordisp from token `tok` on: 0, 1 (the default) or 2.
+// #pragma vtordisp from token `tok` on: 0, 1 or 2 (the default: /vd's, else 1).
 u32 vtordisp_mode_at(const Sema* s, u32 tok) {
     const Array<PackChange>& changes = s->p->vtordisps;
     u32 lo = 0;
@@ -337,6 +338,7 @@ u32 vtordisp_mode_at(const Sema* s, u32 tok) {
         }
     }
     u32 value = lo == 0 ? 0 : changes.data[lo - 1].value;
+    if (value == 0) value = s->options.vtordisp;
     return value == 0 ? 1 : value - 1;
 }
 
@@ -925,6 +927,12 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     Why align_why = Why::None;
     u32 own_align = read_align_attributes(s, sx->spec_first, sx->spec_end, env, nullptr, &align_why);
     own_align = max_of(own_align, read_align_attributes(s, leading_attributes(s, sx->spec_first), sx->spec_first, env, nullptr, &align_why));
+    // (GNU attributes after the closing brace, "struct C { char c; } __attribute__((aligned(8)));": the class's too.)
+    if (sx->decl_end != 0) {
+        u32 after = sx->decl_end;
+        while (after < s->p->toks.count && kw_at(s, after) == Kw::attribute) after = skip_attribute(s, after, s->p->toks.count);
+        if (after > sx->decl_end) own_align = max_of(own_align, read_align_attributes(s, sx->decl_end, after, env, nullptr, &align_why));
+    }
     if (align_why != Why::None) {
         if (s->options.trace != nullptr) trace_not_laid_out(s, def, inst, 0, align_why);
         *why = align_why;
@@ -1280,8 +1288,17 @@ bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, W
     BaseSpec list[64];  // plain-data-ok: read_bases fills `n`
     u32 n = 0;
     Why reason = Why::None;
+    const u32 cuts = s->depth_cuts;
     bool ok = read_bases(s, def, inst, list, 64, &n, &reason);
     DeclInfo* info = info_of(s, def, inst);
+    if (!ok && cut_short(s, cuts)) {
+        // (Cut short by the limit on judged operands: not recorded, asked again from a shallower depth.)
+        info->state = static_cast<u16>(info->state & ~kInfoBasesBusy);
+        *out = s->base_specs.data;
+        *count = 0;
+        *why = reason == Why::None ? Why::Syntax : reason;
+        return false;
+    }
     info->first_base = s->base_specs.count;
     info->base_count = ok ? n : 0;
     if (ok && n != 0) s->base_specs.append(list, n);
@@ -1307,6 +1324,7 @@ bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u3
     u32 count = 0;
     if (!class_bases(s, def, env, &bases, &count, why)) return false;
     for (u32 i = 0; i < count; ++i) {
+        if (bases[i].decl == 0) continue;  // (a lambda's closure: no class is its base, nor is it one)
         if (!is_base_of(s, base, Entity{bases[i].decl, bases[i].inst}, result, why, depth + 1)) return false;
         if (*result) return true;
     }
@@ -1329,6 +1347,7 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why) {
     info->state |= kInfoLayoutBusy;
     RecordLayout layout = {};
     Why reason = Why::None;
+    const u32 cuts = s->depth_cuts;
     bool ok = build(s, def, env, class_decl, &layout, &reason);
     info = info_of(s, def, env);
     info->state = static_cast<u16>((info->state & ~kInfoLayoutBusy) | kInfoLayoutDone);
@@ -1336,7 +1355,8 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why) {
         info->why = reason == Why::None ? Why::Syntax : reason;
         *why = info->why;
         // (A closure the generator has not laid out yet: asked again, it may be known.)
-        if (reason == Why::Closure) info->state = static_cast<u16>(info->state & ~kInfoLayoutDone);
+        // (Or one the limit on judged operands cut short.)
+        if (reason == Why::Closure || cut_short(s, cuts)) info->state = static_cast<u16>(info->state & ~kInfoLayoutDone);
         return nullptr;
     }
     info->layout = s->layouts.push(layout) + 1;

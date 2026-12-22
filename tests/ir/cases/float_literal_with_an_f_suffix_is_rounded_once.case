@@ -1,0 +1,7 @@
+// 7.038531e-26f: rounding it through a double gives the float above the nearest one.
+int run() {
+    float f = 7.038531e-26f;
+    union { float f; unsigned u; } x;
+    x.f = f;
+    return x.u == 0x15ae43fdu ? 1 : 0;
+}

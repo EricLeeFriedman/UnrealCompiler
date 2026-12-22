@@ -1,0 +1,10 @@
+struct Pad { char c; int i; };
+int run() {
+    int r = 0;
+    r += __has_unique_object_representations(int[]) ? 1 : 0;
+    r += __has_unique_object_representations(int[][3]) ? 2 : 0;
+    r += __has_unique_object_representations(Pad[]) ? 4 : 0;
+    r += __has_unique_object_representations(float[]) ? 8 : 0;
+    r += __has_unique_object_representations(int[3]) ? 16 : 0;
+    return r;
+}

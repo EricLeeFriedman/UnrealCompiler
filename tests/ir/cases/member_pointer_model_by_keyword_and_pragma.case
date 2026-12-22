@@ -1,0 +1,26 @@
+struct __single_inheritance F { int a; void f(); };
+struct E0 { int a; void f(); };
+struct E2 { int z; };
+struct __multiple_inheritance E : E0, E2 { };
+struct V1 { int v; };
+struct __virtual_inheritance H : virtual V1 { int a; void f(); };
+void (F::*pf)();
+void (E::*pe)();
+void (H::*ph)();
+#pragma pointers_to_members(full_generality, multiple_inheritance)
+struct M { int a; int b; };
+struct MInc;
+int M::*pm;
+int (MInc::*pmi)(int);
+#pragma pointers_to_members(full_generality)
+struct G { int a; void f(); };
+struct GInc;
+void (G::*pg)();
+int GInc::*pgi;
+#pragma pointers_to_members(best_case)
+struct B { int a; void f(); };
+void (B::*pb)();
+int run() {
+    return sizeof(pf) * 1 + sizeof(pe) * 100 + sizeof(ph) * 10000 + sizeof(pm) * 7 + sizeof(pmi) * 1000000 +
+           sizeof(pg) * 3 + sizeof(pgi) * 11 + sizeof(pb) * 13;
+}

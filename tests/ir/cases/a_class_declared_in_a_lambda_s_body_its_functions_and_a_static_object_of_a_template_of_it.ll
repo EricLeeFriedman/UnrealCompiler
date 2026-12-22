@@ -15,11 +15,11 @@ L1:
   br i1 %t5, label %L2, label %L3
 L2:
   %v35 = getelementptr inbounds i8, ptr @"static.35.0", i64 0
-  %t6 = call ptr @"??0?$Stat@UFS@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@XZ@@@QEAA@XZ"(ptr %v35)
+  %t6 = call ptr @"??0?$Stat@UFS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@@@QEAA@XZ"(ptr %v35)
   call void @_Init_thread_footer(ptr @"static.35.0.guard")
   br label %L3
 L3:
-  %t7 = call i32 @"?Get@?$Inner@UFS@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@XZ@$00@@QEAAHXZ"(ptr @"static.35.0")
+  %t7 = call i32 @"?Get@?$Inner@UFS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@$00@@QEAAHXZ"(ptr @"static.35.0")
   ret i32 %t7
 }
 
@@ -39,7 +39,7 @@ L0:
   ret i32 %t0
 }
 
-define linkonce_odr dso_local ptr @"??0?$Stat@UFS@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@XZ@@@QEAA@XZ"(ptr %this) comdat {
+define linkonce_odr dso_local ptr @"??0?$Stat@UFS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -47,14 +47,14 @@ L0:
   store i32 0, ptr %t0, align 4
   %t1 = load ptr, ptr %this.addr, align 8
   %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = call i32 @"?Get@?$Inner@UFS@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@XZ@$00@@QEAAHXZ"(ptr %t2)
+  %t3 = call i32 @"?Get@?$Inner@UFS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@$00@@QEAAHXZ"(ptr %t2)
   %t4 = load ptr, ptr %this.addr, align 8
   ret ptr %t4
 }
 
-$"??0?$Stat@UFS@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@XZ@@@QEAA@XZ" = comdat any
+$"??0?$Stat@UFS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local i32 @"?Get@?$Inner@UFS@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@XZ@$00@@QEAAHXZ"(ptr %this) comdat {
+define linkonce_odr dso_local i32 @"?Get@?$Inner@UFS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@$00@@QEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -64,7 +64,7 @@ L0:
   %t3 = xor i1 %t2, true
   br i1 %t3, label %L1, label %L2
 L1:
-  %t4 = call ptr @"?Name@FS@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@XZ@SAPEBDXZ"()
+  %t4 = call ptr @"?Name@FS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@SAPEBDXZ"()
   %t5 = sext i32 0 to i64
   %t6 = getelementptr inbounds i8, ptr %t4, i64 %t5
   %t7 = load i8, ptr %t6, align 1
@@ -78,14 +78,14 @@ L2:
   ret i32 %t11
 }
 
-$"?Get@?$Inner@UFS@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@XZ@$00@@QEAAHXZ" = comdat any
+$"?Get@?$Inner@UFS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@$00@@QEAAHXZ" = comdat any
 
-define linkonce_odr dso_local ptr @"?Name@FS@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@XZ@SAPEBDXZ"() comdat {
+define linkonce_odr dso_local ptr @"?Name@FS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@SAPEBDXZ"() comdat {
 L0:
   ret ptr @.str.0
 }
 
-$"?Name@FS@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@XZ@SAPEBDXZ" = comdat any
+$"?Name@FS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@SAPEBDXZ" = comdat any
 
 @_Init_thread_epoch = external thread_local global i32, align 4
 

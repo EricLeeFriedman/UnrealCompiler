@@ -1,0 +1,15 @@
+struct V { int v; V() : v(10) {} };
+struct A : virtual V { int f(int x) { return x + v + d; } int d; A() : d(4) {} };
+struct Holder { int (A::*p)(int); int A::*q; };
+int A::*gq = &A::d;
+int (A::*gp)(int) = &A::f;
+int (A::*gn)(int) = 0;
+int use(A& a, int (A::*p)(int), int A::*q) { return (a.*p)(1) + a.*q; }
+int (A::*get())(int) { return &A::f; }
+int A::*getd() { return &A::d; }
+int run() {
+    A a;
+    Holder h = { &A::f, &A::d };
+    Holder g = h;
+    return use(a, &A::f, &A::d) + (a.*get())(2) + a.*getd() + (a.*gp)(3) + a.*gq + (gn == 0) + (a.*g.p)(4) + a.*g.q;
+}

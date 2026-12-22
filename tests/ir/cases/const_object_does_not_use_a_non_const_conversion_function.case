@@ -1,0 +1,13 @@
+template <class T> struct NonConst { operator T() noexcept; };
+struct Both { operator int() const { return 7; } operator long(); };
+template <class T> constexpr bool conv(T) { return true; }
+int pick(const Both& b) { return b; }
+int run() {
+    int r = 0;
+    r += __is_convertible_to(NonConst<int>, int) ? 1 : 0;
+    r += __is_convertible_to(const NonConst<int>, int) ? 2 : 0;
+    r += __is_convertible_to(const Both, int) ? 4 : 0;
+    r += __is_convertible_to(const Both&, long) ? 8 : 0;
+    r += __is_convertible_to(Both, long) ? 16 : 0;
+    return r;
+}

@@ -16,15 +16,17 @@
 #pragma once
 
 #include "parse/parse.h"
+#include "sema/warnings.h"
 
 namespace uc {
 
 // ---- types ----------------------------------------------------------------------------------
 
-// A type with its cv-qualifiers: the index of the Type << 3 | the qualifiers. 0 is no type.
+// A type with its qualifiers (const, volatile, restrict and C11's _Atomic): the index of the Type << 4 | the
+// qualifiers. 0 is no type.
 using QualType = u32;
-enum : u32 { kQualConst = 1, kQualVolatile = 2, kQualRestrict = 4, kQualMask = 7 };
-inline u32 qt_index(QualType t) { return t >> 3; }
+enum : u32 { kQualConst = 1, kQualVolatile = 2, kQualRestrict = 4, kQualAtomic = 8, kQualMask = 15 };
+inline u32 qt_index(QualType t) { return t >> 4; }
 inline u32 qt_quals(QualType t) { return t & kQualMask; }
 
 enum class TypeKind : u8 {
@@ -61,6 +63,7 @@ enum class TypeKind : u8 {
 enum class Builtin : u8 {
     None, Void, Bool, Char, SChar, UChar, WChar, Char8, Char16, Char32, Short, UShort, Int, UInt, Long, ULong,
     LongLong, ULongLong, Int128, UInt128, Float16, Float, Double, LongDouble, Float128, BFloat16, NullPtr,
+    BitInt, UBitInt,  // C23's _BitInt(N): the width is the Type's `a`
 };
 
 enum : u16 {
@@ -71,6 +74,8 @@ enum : u16 {
     kTypeRefLValue = 1 << 4,   // Function: &
     kTypeRefRValue = 1 << 5,   // Function: &&
     kTypeNoProto = 1 << 6,     // Function: written with no parameter list at all (never in C++)
+    kTypeNoexcept = 1 << 8,    // Function: noexcept, noexcept(true), throw() (part of the type from C++17)
+    kTypeNoexceptParam = 1 << 9,  // Function: noexcept(E) of a template value parameter E (d), whose value is not known
     kTypeVariable = 1 << 7,    // Array, in C: a variable-length array, b the node of its bound, which is
                                //   evaluated where it is declared
     kTypeUnresolvedPart = 1 << 15,  // an Unresolved type, or a parameter without an argument, is part of it
@@ -159,6 +164,11 @@ enum : u8 {
                        // pointer ("template <auto& E>" given "perm4", "template <int* P>" given "&x"):
                        // `value` its declaration | its instance << 32, and `type` the variable's type
                        // (for a reference) or the pointer's
+    kArgUuid = 8,      // ... the address of the GUID a class is declared with, "&__uuidof(C)": `value` the
+                       // class's declaration, and `type` a pointer to "const _GUID"
+    kArgBraced = 7,    // ... a list in braces, "X<{1, 2}>", for a parameter of class type: `value` its node |
+                       // its instance << 32; the object its constructor makes of the elements, once the
+                       // parameter's type is known, is a kArgObject
 };
 struct TArg {
     ArgKind kind;
@@ -378,6 +388,7 @@ UC_ASSERT_PLAIN_DATA(SemaStats);
 
 struct SemaOptions {
     u32 default_pack;  // /Zp: the maximum field alignment when no #pragma pack says otherwise, 0 for none
+    u32 vtordisp;      // /vd<n>: the vtordisp mode where no #pragma vtordisp says otherwise, plus 1; 0 for 1
     Arena* trace;      // if set, each record that cannot be laid out adds a line here saying what stopped it
     // How sema_print_layouts prints a specialization's value argument that equals its parameter's
     // default: clang prints it or not depending on which mention of the specialization it saw
@@ -385,7 +396,9 @@ struct SemaOptions {
     // clang's rule but not always clang's order. 1: printed between "`[" and "]`", for a
     // comparison that accepts both.
     u32 mark_defaulted_values;
+    u32 warnings;  // the kWarn bits of the warnings that are on: none unless -W flags turn them on
 };
+
 
 // A value of a constant expression (sema_const.cpp).
 enum : u32 { kValuePersist = 0x80000000u };
@@ -432,13 +445,15 @@ UC_ASSERT_PLAIN_DATA(PackSub);
 
 // The types the "auto" parameters of the lambdas around a lambda had where its expression was
 // typed: what its body is typed with wherever its class is called (Sema::closure_binds).
+constexpr u32 kMaxAutoBound = 16;  // the "auto" parameters of the lambdas around one that are bound at once
+
 struct ClosureBind {
     u32 lambda;
     u32 inst;
     u32 count;
-    u32 params[8];
-    QualType types[8];
-    u64 variants[8];
+    u32 params[kMaxAutoBound];
+    QualType types[kMaxAutoBound];
+    u64 variants[kMaxAutoBound];
     u64 variant;
     u32 pack_at;  // written in "pattern...": the element it is made for, + 1 (each its own class)
 };
@@ -459,11 +474,106 @@ struct IncompleteClass {
 UC_ASSERT_PLAIN_DATA(IncompleteClass);
 constexpr u32 kMaxIncomplete = 16;
 
+// A diagnostic sema is certain of: the token it is about, how severe, and which one (its text is
+// sema_diag_text's). Reported only where the program is surely wrong; where sema cannot tell it
+// says nothing, as for everything else it does not follow.
+enum class DiagSeverity : u8 { None, Error, Warning };
+enum class DiagCode : u16 {
+    None,
+    NoMatchingFunction,
+    UndeclaredIdentifier,
+    UnknownTypeName,
+    AmbiguousCall,
+    NoMatchingConstructor,
+    InvalidConversion,
+    NoMember,
+    MemberInTwoBases,
+    BitFieldTooWide,
+    ConstexprNotConstant,
+    JumpOutsideLoop,
+    CaseOutsideSwitch,
+    UndeclaredLabel,
+    LabelRedefined,
+    InlineNotOnFunction,
+    VoidParameterNamed,
+    CDefaultArgument,
+    VirtualConstructor,
+    VirtualMemberTemplate,
+    AllocationFunctionNoParameter,
+    EnumUnderlyingNotIntegral,
+    UnusedExpressionResult,
+    StaticMemberReinitialized,
+    MemberNotAccessible,
+    UsingNamespaceDeclaration,
+    ReturnWithoutValue,
+    OperatorAsParameterName,
+    NonStaticMemberTemplate,
+    ThreadLocalNotGlobal,
+    MultipleDefaults,
+    IncompleteObject,
+    UnusedVariable,
+    UnusedLabel,
+    UnusedParameter,
+    DeprecatedDeclaration,
+    FormatMissingArguments,
+    FormatExtraArguments,
+    FormatArgumentType,
+    DeprecatedCopy,
+    ImplicitFallthrough,
+    IncompleteType,
+    MemberWithoutObject,
+    MemberInitializerName,
+    ThisOutsideMember,
+    LocalOfEnclosingFunction,
+    ReferenceWithoutInitializer,
+    StaticMemberInLocalClass,
+    TemplateInLocalClass,
+    FriendDefinedInLocalClass,
+    QualifiedFriendDefinition,
+    VirtualInUnion,
+    DeletedFunction,
+    AbstractClassObject,
+    InvalidOperands,
+    AssignToConst,
+    NegativeArraySize,
+    ClassRedefined,
+    UnionMembersInitialized,
+    NarrowingConversion,
+    DeclaresNothing,
+    TypedefConflicting,
+    InlineInBlock,
+    JumpBypassesVariable,
+    DefaultArgumentUsesParameter,
+    DecrementOfBool,
+    StringTooLong,
+    OperatorNeedsClassParameter,
+    TypedefRedefined,
+    AnonymousBitFieldInit,
+    FunctionRedefined,
+    VariableRedefined,
+    EnumeratorRedefined,
+    LocalRedefined,
+    VariableConflicting,
+    FunctionConflicting,
+    FunctionWithoutType,
+    FunctionOnlyAttribute,
+    IgnoredFunctionAttribute,
+    Count,
+};
+struct SemaDiag {
+    u32 tok;
+    u8 severity;  // DiagSeverity
+    u16 code;     // DiagCode
+};
+UC_ASSERT_PLAIN_DATA(SemaDiag);
+
 struct Sema {
     Parser* p;
     SemaOptions options;
     Arena arena;
     Arena scratch;                // for what lives during one call; nothing in `arena` grows into it
+    bool print_limited;           // a type's name is being printed: print_budget more types in it, then nothing
+    u32 print_budget;
     // These tables each have an arena of their own, so they grow in place and a reference to one
     // of their elements stays good while more are made.
     Arena type_arena;
@@ -527,6 +637,7 @@ struct Sema {
     // these (deduced_return).
     Entity returns_deducing[kMaxReturnsDeducing];
     u32 returns_deducing_count;
+    u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
     HashMap<u64, u32> outside_defs;     // a class's scope << 32 | a name to the latest function or function
@@ -545,6 +656,8 @@ struct Sema {
     Array<Entity> instantiated_here;    // the instances of class and function templates (`inst`) this translation
     bool instantiated_here_built;       //   unit explicitly instantiates, "template struct X<int>;" (`decl` that
                                         //   declaration), not extern. Filled the first time one is asked about.
+    Array<u32> extern_instances;        // the instances of class templates an "extern template struct X<int>;"
+    bool extern_instances_built;        //   declares. Filled the first time one is asked about.
     Array<Entity> imported_members;     // the members of class template instances (`decl` the definition, `inst`)
     bool imported_members_built;        //   an explicit instantiation of the member, extern or not, declares
                                         //   "__declspec(dllimport)": "extern template CORE_API void
@@ -567,6 +680,8 @@ struct Sema {
                                         //   requires_member_models said of them, + 1
     u32 lookup_also;                    // for the next resolve_call: functions a using-declaration inside the
                                         //   calling function names, candidates beside what lookup finds
+    u32 lookup_name_tok;                // for the next resolve_call: the token of a qualified callee's name, whose
+                                        //   namespace's using-directives qualified lookup follows. 0: none
     u32 lookup_before;                  // for the next resolve_call: the call's token; functions declared
                                         //   after it are not found by unqualified lookup. 0: no limit
     IncompleteClass incomplete[kMaxIncomplete];  // while type aliases written in classes are read: those
@@ -574,7 +689,11 @@ struct Sema {
     u32 operator_tok;                   // for the next resolve_operator: the operator's token, for the
                                         //   using-directives of the blocks open there. 0: none counted
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
+    QualType adl_extra[8];              // for the next unqualified call's lookup: more types whose namespaces are looked in too (the
+    u32 adl_extra_count;                //   function types of an overloaded name given as an argument), taken and cleared by it
     bool contrived_object;              // a call with no object, "T::f(x)" where there is no "this": a member function that takes one fits it as any
+    u8 local_operator_usings;           // whether any using-declaration of an operator is written in a block: 0 not known yet,
+                                        // 1 none, 2 some
     u8 local_directives;                // whether any using-directive is written in a block: 0 not known yet,
                                         //   1 none, 2 some
     u32 deducing_fn;                    // the function whose result is being worked out from its body, its
@@ -594,16 +713,22 @@ struct Sema {
                                         //   that are just its parameters are read as those parameters (deduce_class_arguments)
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
                                         //   the functions they name are not wanted as bodies
+    u32 cut_retries;                    // how many failures were not recorded for that (limited by kMaxCutRetries)
+    u32 depth_cuts;                     // how many times the limit on that nesting cut an operand short
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and
                                          //   << 32 the Lambda whose body it is in, if any
     HashMap<u64, u64> deductions;       // a hash of a function template and a call's argument types to what
                                         //   deduce_call made of them: instance << 2 | its result + 1
+    HashMap<u64, u32> assignable_members;  // a class, its instance and how it is assigned (members_assignable) to what its
+                                           //   members' assignments answered: Answer + 1, or 4 while it is being worked out
     HashMap<u64, u32> deduction_insts;  // function template << 32 | the instance it is a member of, to an
                                         //   instance with none of the template's own arguments (deduce_call)
     HashMap<u32, u32> spec_insts; // an explicit specialization's class to its instance
     HashMap<u32, u32> function_spec_insts;  // a function template's explicit specialization to the instance it
                                             //   is (specialized_template), or 0 if that is not known
     HashMap<u32, u32> inst_specs; // an instance to the explicit specialization that declares it, or 0
+    HashMap<u32, u32> spec_last;  // a class template to the last explicit specialization of it seen defined at namespace scope
+    HashMap<u32, u32> spec_prev;  // that specialization to the one defined before it
     HashMap<u32, u64> spec_args;  // a specialization at namespace scope to its own arguments: first << 32 | count
     Array<Entity> completed;      // classes in an instance whose definition was needed, in order
     Array<PackSub> pack_subs;
@@ -628,6 +753,15 @@ struct Sema {
     Array<u8> expr_info;          // the value category, and 4 for a null pointer constant
     Array<u8> expr_bits;          // a bit-field's width + 1
     SemaStats stats;
+    Array<SemaDiag> diags;        // what sema_report was given: empty unless the program is wrong
+    u32 error_count;              // the errors among them
+    HashMap<u32, u32> declared_first;  // the first token any declaration of a name is at (built with declared_names)
+    HashMap<u32, u32> declared_names;  // every name some declaration has, by identifier: built the first time a name is
+    u32 open_records[64];            // the records init_fields is making now, to stop one that makes itself
+    u32 open_record_count;
+    u32 open_made[64];               // the classes construct is making now, likewise
+    u32 open_made_count;
+    bool declared_names_built;         //   asked about (sema_name_is_declared)
 };
 UC_ASSERT_PLAIN_DATA(Sema);
 
@@ -635,6 +769,18 @@ bool sema_init(Sema* s);
 void sema_destroy(Sema* s);
 // Starts on a parsed translation unit; what an earlier one left is dropped.
 void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
+// Records that the program has diagnostic `code` at token `tok`. One for each (token, code); at
+// most kMaxDiags in all. The tokens are in the parser's table; parse_token_place gives the line.
+void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
+// Whether any declaration in the program has the name `ident` (an identifier), in any scope.
+bool sema_name_is_declared(Sema* s, u32 ident);
+// Like it, but false for a name that only variables and parameters of blocks and functions have (the parser
+// looked those up by scope, so a use it left unresolved is outside them).
+bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident);
+// Whether every declaration of the name is after token `tok` (and there is one): not found where `tok` is used.
+bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok);
+// Our own wording for a diagnostic.
+const char* sema_diag_text(DiagCode code);
 
 // The type of a declaration (Var, Field, Function, Typedef, Param, Class, Enum), or 0.
 QualType sema_decl_type(Sema* s, u32 decl);

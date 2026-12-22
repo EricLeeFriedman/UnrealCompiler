@@ -1,0 +1,10 @@
+static int sum(const int* v, int n) {
+  int t = 0;
+  for (int i = 0; i < n; ++i) t += v[i];
+  return t;
+}
+int run() {
+  int a = sum((const int[]){1, 2, 3}, 3);
+  int b = ((const int[]){4, 5, 6})[2];
+  return a * 10 + b;
+}

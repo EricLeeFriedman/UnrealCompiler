@@ -1,0 +1,15 @@
+struct U;
+int run() {
+    int (U::*p)(int) = 0;
+    int U::*q = 0;
+    int (U::*r)(int) = p;
+    int U::*t = q;
+    int n = 0;
+    if (p == 0) n += 1;
+    if (q == 0) n += 2;
+    if (!r) n += 4;
+    if (t) n += 100;
+    if (p == r) n += 8;
+    if (q != t) n += 200;
+    return n;
+}

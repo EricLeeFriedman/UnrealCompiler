@@ -32,6 +32,7 @@ enum ContextWord : u32 {
 struct KeywordTable {
     u8* kw_of;   // by identifier id below `limit`: the Kw, or 0
     u8* c_kw_of; // the same in C
+    u8* c23_kw_of; // the same in C23, where true, false, nullptr, bool, thread_local, alignas, alignof and typeof_unqual are keywords
     u8* tok_of;  // by identifier id below `limit`: the operator an alternative token stands for, or 0
     u32 limit;
     u32 words[kWordCount];  // the identifier ids of UC_CONTEXT_WORDS
@@ -250,6 +251,11 @@ enum : u8 {
 // Scope::reserved of a lambda's parameter scope.
 inline constexpr u16 kScopeOfLambda = 2;
 inline constexpr u16 kScopeOfRequires = 3;  // the parameters of a requires-expression
+// Scope::reserved of a Block opened by an if, switch, while, for or catch: its declarations and those of its
+// substatement's outermost block are one region.
+inline constexpr u16 kScopeOfStatement = 4;
+// Scope::reserved of a Block made for the substatement of one of those that is not a block: its own region.
+inline constexpr u16 kScopeOfSubstatement = 5;
 
 struct Scope {
     ScopeKind kind;
@@ -266,6 +272,8 @@ UC_ASSERT_PLAIN_DATA(Scope);
 struct ScopeLink {
     u32 scope;
     u32 next;
+    u32 tok;  // the token the parser was at when the link was made: a using-directive's names count from there on
+    u32 dependent;  // a base named with template arguments that depend on a template parameter: not looked in by an unqualified name, [temp.dep]
 };
 UC_ASSERT_PLAIN_DATA(ScopeLink);
 
@@ -274,6 +282,14 @@ struct ParseDiag {
     const char* message;
 };
 UC_ASSERT_PLAIN_DATA(ParseDiag);
+
+// A static_assert's condition, kept for semantic analysis to type: the expression and the scope the
+// declaration is in.
+struct StaticAssertNote {
+    u32 node;
+    u32 scope;
+};
+UC_ASSERT_PLAIN_DATA(StaticAssertNote);
 
 struct ParseStats {
     u64 tokens;
@@ -354,6 +370,11 @@ enum : u32 {
     kSyntaxStatic = 1 << 3,
     kSyntaxDefaulted = 1 << 4, // "= default"
     kSyntaxDeleted = 1 << 5,   // "= delete"
+    kSyntaxModelSingle = 1u << 24,    // Class: written "__single_inheritance", "__multiple_inheritance" or
+    kSyntaxModelMultiple = 2u << 24,  //   "__virtual_inheritance" (MSVC): the model of its member pointers
+    kSyntaxModelVirtual = 3u << 24,
+    kSyntaxModelMask = 3u << 24,
+    kSyntaxNoType = 1u << 30,  // Function: written with no type, and no constructor, destructor or conversion
 };
 
 // Decl::reserved of a Function, FunctionTemplate, Var or Field, in its high bits: the access it
@@ -369,15 +390,25 @@ inline constexpr u8 kDeclCLinkage = 1 << 6;
 // which instance this translation unit defines, made as it would be anyway.
 inline constexpr u8 kFunctionInstantiation = 1 << 7;
 
+// Decl::reserved of a Param: the object parameter of a member function, "this Self&& self".
+inline constexpr u8 kParamExplicitObject = 1;
+
 // Decl::reserved of a Class: an unnamed struct or union that is a member object of the class
 // it is written in ("union { int a; float b; };").
 inline constexpr u8 kClassAnonymousMember = 1;
 // ... an unnamed struct or union that is a local object of the block it is written in: its
 // members are named alone, as the object's.
 inline constexpr u8 kClassAnonymousLocal = 1 << 1;
+// ... an unnamed union that is an object of a namespace ("static union { int i; };"): its members are
+// named alone, as the object's.
+inline constexpr u8 kClassAnonymousGlobal = 1 << 2;
 // ... an explicit instantiation, "template class X<int>;" or "extern template class X<int>;":
 // it names X<int>, made as it would be anyway, and specializes nothing.
 inline constexpr u8 kClassInstantiation = 1 << 7;
+
+// Decl::reserved of a ClassTemplate: a specialization of it, explicit or partial, is declared,
+// which may declare members the template does not.
+inline constexpr u8 kTemplateSpecialized = 1;
 
 // In Parser::closers, for a template argument list: its ">" was split off a ">>" or ">=", so the
 // token before the one it names is the last of the arguments, not the closer.
@@ -449,6 +480,7 @@ struct Parser {
     Array<u32> closer_log;          // template argument lists' "<" first given a closer during a
                                     //   tentative parse (dropped from `closers` when it is ended)
     Array<ParseDiag> diags;
+    Array<StaticAssertNote> static_asserts;
     Array<u32> guesses;             // the first tokens a guess was made at, for looking into them
     // For semantic analysis:
     Array<u32> tok_ref;             // by token: the declaration lookup found for a name there; at a
@@ -461,6 +493,7 @@ struct Parser {
     HashMap<u32, u32> targ_nodes;   // a template argument that is an expression: its first token to
                                     //   its Node (0 if it was only parsed while looking ahead)
     HashMap<u32, u32> requires_clauses;  // a requires-clause's "requires" token to its expression's Node
+    bool cxx_designator_chains;     // a C++ list has a chain of designators, ".a.b = 1" (a clang extension)
     HashMap<u32, u32> decltypes;    // a decl-specifier's "decltype" token to its operand's Node
     HashMap<u32, u32> knr_lists;    // in C, an identifier list's "(" to the function it declares,
                                     //   "f(a, b) int a; char* b; {...}": its parameters' types are theirs
@@ -470,7 +503,16 @@ struct Parser {
     Array<PackChange> packs;        // #pragma pack, in token order
     u32 pack_value;                 // the value #pragma pack leaves after the tokens taken so far,
     u32 pack_depth;                 //   and how many pushes are open (parser_append)
+    Array<PackChange> ptms;         // #pragma pointers_to_members, in token order: the model + 1 it forces
+                                    //   on the classes after it (0: best_case, the class's own)
     Array<PackChange> vtordisps;    // #pragma vtordisp, in token order: its mode + 1
+    Array<u32> pragma_unused;       // the identifiers named by #pragma unused(a, b)
+    Array<PackChange> diag_changes; // #pragma clang/GCC diagnostic and MSVC warning, in token order: the warnings turned off
+                                    //   after it (bit 0: -Wdeprecated-declarations, C4996)
+    u32 diag_off;                   // the same after the tokens taken so far, and what pushes kept
+    u32 diag_depth;
+    u32 diag_stack[32];
+    u32 ptm_value;                  // what the last #pragma pointers_to_members leaves (ptms' values)
     u32 vtordisp_value;             // the mode + 1 it leaves after the tokens taken so far (0: the
                                     //   default, 1), and the values pushes kept
     u32 vtordisp_depth;
@@ -486,17 +528,21 @@ struct Parser {
     u32 tentative;      // > 0: looking ahead; nothing is declared and errors only fail the attempt
     u32 c_linkage;      // > 0: inside extern "C" (in C, everywhere)
     bool lang_c;        // the translation unit is C (PpOptions::lang_c)
+    bool c23;           // C, and __STDC_VERSION__ is C23's or later: its keywords are on
     u32 class_depth;    // classes being defined around the current token
     u32 template_depth; // template parameter lists around the current token
+    u8 module_unit;     // after "module M;": 1 for an implementation unit, 2 for "export module M;", 0 before any
     u32 no_greater;     // > 0: a top-level '>' ends the expression (inside template arguments)
     u32 member_object;  // the Node of the object a member's name after "." or "->" is being read for, or 0
     u32 targ_type;      // > 0: reading a template argument as a type-id, where a qualified name
                         // that depends on template parameters is no type without "typename"
     u32 stamp;
     u32 error_count;
+    u32 pretended_semi;  // where a missing ';' was last taken as there, + 1: a second one there is an error that stops
     u32 global_decl;    // the translation unit
     u32 explicit_instantiation;  // > 0: inside "template declaration" without <...>
     u32 node;           // what the last expression or statement parsed made; 0 while looking ahead
+    bool lookup_skip_dependent;  // the lookup under way is an unqualified name's: it does not enter a dependent base
     bool lookup_dependent;  // the last failed lookup passed a dependent base
     ParseStats stats;
 };
@@ -546,5 +592,7 @@ Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annot
 
 // "file:line" of a token, for messages.
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);
+// The warnings #pragma diagnostic / #pragma warning have turned off at token `tok` (bit 0: -Wdeprecated-declarations).
+u32 parse_warnings_off_at(const Parser* p, u32 tok);
 
 }  // namespace uc

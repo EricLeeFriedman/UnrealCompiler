@@ -1,0 +1,18 @@
+// A class template whose parameter is a reference to a function, given the function: the class
+// is named with it, and a function template deduces it from the class.
+int seen = 0;
+void note(int *p) { seen += *p; }
+
+template <class T, void (&F)(T *)> struct Hook {
+    void call(T *p) { F(p); }
+};
+
+template <class T, void (&F)(T *)> void fire(Hook<T, F> &h, T *p) { h.call(p); }
+
+int run() {
+    Hook<int, note> h;
+    int v = 5;
+    fire(h, &v);
+    h.call(&v);
+    return seen;
+}

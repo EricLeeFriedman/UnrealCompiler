@@ -1,0 +1,19 @@
+// A lambda that captures the elements of a function's parameter pack by copy with
+// "[...xs = args]", and calls a function with them.
+int sum() { return 0; }
+template <typename... Rest> int sum(int first, Rest... rest) { return first + sum(rest...); }
+
+template <typename... Args> int total(Args... args) {
+    auto add = [...xs = args] { return sum(xs...); };
+    return add();
+}
+
+template <typename... Args> int total_by_reference(Args &&...args) {
+    auto add = [... xs = args]() mutable { return sum(xs...) + sizeof...(xs); };
+    return add();
+}
+
+int run() {
+    int three = 3;
+    return total() + total(1) * 10 + total(1, 2, three) * 100 + total_by_reference(three, 4) * 1000;
+}

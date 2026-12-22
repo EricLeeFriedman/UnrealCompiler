@@ -1,0 +1,10 @@
+struct N { N* next; int v; };
+int count(N* c) { int k = 0; for (; c != __null; c = c->next) ++k; return k; }
+int is_null(N* c) { return c == __null; }
+int run() {
+  N c = {__null, 3};
+  N b = {&c, 2};
+  N* none = __null;
+  long long zero = __null;
+  return count(&b) * 100 + is_null(none) * 10 + is_null(&b) + (int)zero;
+}

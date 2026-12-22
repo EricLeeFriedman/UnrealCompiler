@@ -36,7 +36,7 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-FORMAT = 4  # UccPackage.Format: change both together
+FORMAT = 5  # UccPackage.Format: change both together
 LLVM_MAJOR = "20"  # the LLVM our IR text is written for
 ENGINE_FILES = ["tools/engine/install-ucc.ps1", "tools/engine/install_ucc.py",
                 "tools/engine/ubt/UccPackage.cs", "tools/engine/ubt/UccBuildExecutor.cs"]

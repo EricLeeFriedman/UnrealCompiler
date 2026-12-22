@@ -1,0 +1,7 @@
+template <class T> constexpr int lt() { return requires(T a, T b) { a < b; } ? 1 : 0; }
+template <class T> constexpr int ge() { return requires(T a, T b) { a >= b; } ? 1 : 0; }
+template <class T> constexpr int eq() { return requires(T a, T b) { a == b; } ? 1 : 0; }
+using N = decltype(nullptr);
+int run() {
+  return lt<N>() * 1000 + ge<N>() * 100 + eq<N>() * 10 + lt<int*>();
+}

@@ -1,0 +1,13 @@
+typedef int Fn(int);
+Fn twice;
+struct Y {
+  typedef int* Ptr();
+  static Ptr make;
+  static int call() { return make() == 0; }
+};
+int twice(int x) { return 2 * x; }
+int* Y::make() { return 0; }
+int run() {
+  Y y;
+  return twice(2) * 10 + Y::call();
+}

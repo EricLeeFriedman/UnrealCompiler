@@ -372,29 +372,29 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v91 = alloca <4 x float>, align 1
-  %v92 = alloca <4 x float>, align 1
-  %v93 = alloca <2 x double>, align 1
-  %v94 = alloca <2 x double>, align 1
-  %v95 = alloca <4 x i32>, align 1
-  %v96 = alloca <4 x i32>, align 1
-  %v97 = alloca <4 x i32>, align 1
-  %v98 = alloca <4 x i32>, align 1
-  %v99 = alloca <8 x i16>, align 1
-  %v100 = alloca <8 x i16>, align 1
-  %v101 = alloca <4 x float>, align 1
-  %v102 = alloca <16 x i8>, align 1
-  %v103 = alloca <8 x i16>, align 1
-  %v104 = alloca <2 x double>, align 1
-  %v105 = alloca <2 x double>, align 1
-  %v106 = alloca <4 x float>, align 1
-  %v107 = alloca <2 x double>, align 1
+  %v91 = alloca <4 x float>, align 16
+  %v92 = alloca <4 x float>, align 16
+  %v93 = alloca <2 x double>, align 16
+  %v94 = alloca <2 x double>, align 16
+  %v95 = alloca <4 x i32>, align 16
+  %v96 = alloca <4 x i32>, align 16
+  %v97 = alloca <4 x i32>, align 16
+  %v98 = alloca <4 x i32>, align 16
+  %v99 = alloca <8 x i16>, align 16
+  %v100 = alloca <8 x i16>, align 16
+  %v101 = alloca <4 x float>, align 16
+  %v102 = alloca <16 x i8>, align 16
+  %v103 = alloca <8 x i16>, align 16
+  %v104 = alloca <2 x double>, align 16
+  %v105 = alloca <2 x double>, align 16
+  %v106 = alloca <4 x float>, align 16
+  %v107 = alloca <2 x double>, align 16
   %v108 = alloca <2 x float>, align 1
   %v109 = alloca <2 x i32>, align 1
-  %v110 = alloca <2 x double>, align 1
-  %v111 = alloca <4 x float>, align 1
-  %v112 = alloca <2 x double>, align 1
-  %v113 = alloca <2 x double>, align 1
+  %v110 = alloca <2 x double>, align 16
+  %v111 = alloca <4 x float>, align 16
+  %v112 = alloca <2 x double>, align 16
+  %v113 = alloca <2 x double>, align 16
   %v114 = alloca i32, align 4
   store <4 x float> zeroinitializer, ptr %v91, align 1
   store float 0x3FF8000000000000, ptr %v91, align 4

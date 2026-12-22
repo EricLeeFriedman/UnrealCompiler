@@ -1,0 +1,11 @@
+template<typename T> concept C = __is_class(T);
+int called = 0;
+template<typename T> struct S1 {
+    void g2() requires C<T>;
+    void g2() requires (!C<T>);
+};
+template<typename T> void S1<T>::g2() requires C<T> { called = 1; }
+template<typename T> void S1<T>::g2() requires (!C<T>) { called = 2; }
+struct X {};
+int run() { S1<X> a; S1<int> b; a.g2(); int r = called; b.g2(); return (r == 1 && called == 2) ? 7 : 0; }
+

@@ -1,0 +1,59 @@
+void empty_spec() throw();
+void nothrow_attr() __attribute__((nothrow));
+void may_throw();
+void (*through_noexcept)() noexcept;
+void (*through_plain)();
+struct S {
+  void member() throw();
+  void other();
+  S operator-() throw();
+  S operator+();
+};
+void (S::*member_pointer)() throw();
+void (S::*other_pointer)();
+
+int run() {
+  S s;
+  int bits = 0;
+  bits |= noexcept(empty_spec()) << 0;
+  bits |= noexcept(nothrow_attr()) << 1;
+  bits |= noexcept(may_throw()) << 2;
+  bits |= noexcept(through_noexcept()) << 3;
+  bits |= noexcept(through_plain()) << 4;
+  bits |= noexcept((*through_noexcept)()) << 5;
+  bits |= noexcept(s.member()) << 6;
+  bits |= noexcept(-s) << 7;
+  bits |= noexcept(+s) << 8;
+  bits |= noexcept((s.*member_pointer)()) << 9;
+  bits |= noexcept((s.*other_pointer)()) << 10;
+  return bits;
+}
+
+struct NonConstCopy {
+  NonConstCopy(NonConstCopy &) = default;
+};
+int copies() {
+  int bits = 0;
+  bits |= __is_trivially_constructible(NonConstCopy, NonConstCopy &) << 0;
+  bits |= __is_trivially_constructible(NonConstCopy, NonConstCopy) << 1;
+  bits |= __is_trivially_constructible(NonConstCopy, const NonConstCopy &) << 2;
+  bits |= __is_trivially_constructible(NonConstCopy, NonConstCopy &&) << 3;
+  return bits;
+}
+
+struct Qualified {
+  int v;
+  int plain() { return __is_same(decltype(this), Qualified *); }
+  int vol() volatile { return __is_same(decltype(this), volatile Qualified *); }
+  int cv() const volatile { return __is_same(decltype(this), const volatile Qualified *); }
+  int in_lambda() const {
+    int bits = 0;
+    (void) [this, &bits]() { bits = __is_same(decltype((v)), const int &) | (__is_same(decltype(this), const Qualified *) << 1); }();
+    return bits;
+  }
+};
+int qualifiers() {
+  Qualified q;
+  volatile Qualified vq;
+  return q.plain() | (vq.vol() << 1) | (vq.cv() << 2) | (q.in_lambda() << 3);
+}

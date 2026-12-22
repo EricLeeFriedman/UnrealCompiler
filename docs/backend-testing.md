@@ -331,7 +331,10 @@ at `-O2`:
 - **Functions with inline assembly** are ours too; only the interpreter hands them to the reference.
 
 `tools/backend/compare_objects.py` compares the same objects with LLVM's: data bytes, relocations,
-sections and symbols are the same in every recorded module and C program that compiles.
+sections and symbols are the same in every recorded module and C program that compiles, but for five modules with
+coroutines, which LLVM's own passes name and place differently. Of 463 modules spread evenly over the UE compile suite,
+449 are the same as LLVM's too, exception tables included. The other 14 have clean-ups for calls behind a branch on a
+constant that is never taken, which LLVM leaves out: with those branches folded in the module, all 14 are the same.
 
 `tests/backend/eh_fuzz.py` makes C++ programs of nested try blocks, handlers, destructors and calls that
 throw, and compares what they print with LLVM's. Its first 3,000 programs found three faults that no
@@ -386,6 +389,17 @@ compiles each module with our backend and with clang at `-O0` and `-O2`, and rep
 - **Stack frames:** for every function that both objects have, the stack its prologue takes, read
   from `.xdata`: the distribution of ours over LLVM's and the functions where ours is largest.
 
+On 80 modules spread evenly over the UE compile suite (83 MB of text, 53,728 functions), on 2026-12-22:
+
+| | Ours | LLVM `-O0` | LLVM `-O2` |
+|---|---|---|---|
+| CPU, all modules | 0.62 s: 49% reading, 24% generating code, 5% the object, 22% writing the file | 7.7 s (12.5 times ours) | 26.1 s (42 times ours) |
+| the same with clang's start left out | | 11.2 times ours | 40.9 times ours |
+| code | 4.9 MB | 5.8 MB | 2.9 MB |
+| stack frames of the functions in both objects | | ours are 0.89 times LLVM's in total, median 1.00 | ours are 1.03 times, median 1.00 |
+
+These are the times of our code generator, which does not inline or optimize yet.
+
 Use large modules: on a small one, creating the object file is most of our time and the start of the process
 most of clang's. `UCC_KEEP_IR=1` leaves the modules of a real build beside its objects. In a real build, `ucc-build --profile` with `UCC_BACKEND=ours`
 gives the same steps for every compile ([profiling.md](profiling.md#the-phase-record)).
@@ -416,7 +430,7 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 | MSVC STL `tests/std` | the standard library Unreal builds against: Windows ABI, unwinding, threads, atomics | Windows | the tests the LLVM route passes (758 on 2026-12-22) | 751 | stage 4 |
 | Self-host | a 100,000-line program: stage 2 passes its tests, stages 2 and 3 give the same objects | Windows | 107 objects | 107 | stage 4 |
 | The UE compile suite, compiled | every construct of 23,080 modules, with no module handed to LLVM | Linux | 23,080 | 0 | stage 4 |
-| The UE compile suite, objects compared | symbols, COMDATs, relocations and data bytes against LLVM's object; frame sizes | Linux | 23,080 | 0 | stage 4 |
+| The UE compile suite, objects compared | symbols, COMDATs, relocations, data bytes and exception tables against LLVM's object; frame sizes | Linux | a sample of 463 | 449, and 14 but for code that never runs | stage 4 |
 | Editor automation tests in a hybrid build | Unreal itself, a module at a time | Windows desktop | `System.Core` 623, Smoke 426 | 0 | stage 5 |
 
 Speed of the code we make has its own target and benchmark programs: [backend/speed-benchmarks.md](backend/speed-benchmarks.md).

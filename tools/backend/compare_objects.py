@@ -13,7 +13,8 @@ section they go with), the bytes and relocations of every section that holds dat
 class, type, section, and value where it is an offset in data), the linker directives.
 
 Of the tables exceptions are handled by, what does not depend on where code is: for each function, its
-states and what is around each, its try blocks, what each handler catches, its filters.
+states and what is around each (whatever their numbers are), its try blocks, what each handler catches, its
+filters.
 
 What is not compared, as it follows from the code: the bytes and relocations of code, unwind
 tables (.pdata, .xdata) and the labels for them, functions that are always inlined, the constants code reads (__real@..., what stands before the variables in
@@ -299,6 +300,25 @@ def symbol_name(name):
     return re.sub(r"^(\.weak\..*\.default)(\..*)?$", r"\1", name, flags=re.S)
 
 
+def in_any_order(table):
+    """A function's C++ exception table without the numbers of its states: states that end in the same one may be
+    numbered in any order. A state is what is done when it ends, whether calls are in it, the try blocks it is
+    in or is a handler of, and the states inside it."""
+    if not table or table[0] != "__CxxFrameHandler3":
+        return table
+    handler, flags, around, caught, used = table
+    inside = collections.defaultdict(list)
+    for state, (outer, _) in enumerate(around):
+        inside[outer].append(state)
+
+    def tree(state):
+        blocks = sorted(("in" if low <= state <= high else "handler of", repr(each))
+                        for low, high, catch_high, each in caught if low <= state <= catch_high)
+        return (state >= 0 and around[state][1], state in used, blocks, sorted(tree(x) for x in inside[state]))
+    sys.setrecursionlimit(100000)
+    return handler, flags, tree(-1)
+
+
 class Comparison:
     def __init__(self, ours, theirs, stubs, optional=(), from_code=(), text=None):
         self.text = text
@@ -415,8 +435,10 @@ class Comparison:
         if a.size + shift != b.size:
             self.differ("section %s: %d bytes, LLVM %d", what, a.size, b.size - shift)
             return
-        ra = [(r[0],) + self.target(self.ours, a, r) for r in a.relocs]
-        rb = [(r[0] - shift,) + self.target(self.theirs, b, r) for r in b.relocs if r[0] >= shift]
+        # (Both may have tables of their code before the first variable.)
+        first = min((y.value for y in a.symbols), default=0) if shift else 0
+        ra = [(r[0],) + self.target(self.ours, a, r) for r in a.relocs if r[0] >= first]
+        rb = [(r[0] - shift,) + self.target(self.theirs, b, r) for r in b.relocs if r[0] - shift >= first]
         if ra != rb:
             for x in range(max(len(ra), len(rb))):
                 left, right = ra[x] if x < len(ra) else None, rb[x] if x < len(rb) else None
@@ -474,6 +496,8 @@ class Comparison:
             undefined = all(x[0] == "undefined" for x in (a or []) + (b or []))
             if undefined and (not a or not b) and self.from_library(name):
                 continue
+            if undefined and not b and name == "memcmp":   # (LLVM writes a short one in place, and ours is a call)
+                continue
             if not a and FUNCLET_NAMES.match(name):
                 continue
             self.differ("symbol %s: %s, LLVM %s", name, a or "none", b or "none")
@@ -511,7 +535,7 @@ def compare(ours, theirs, stubs=False, optional=(), from_code=(), text=None):
     if not stubs:
         x, y = handler_tables(a), handler_tables(b)
         for name in sorted(set(x) | set(y)):
-            if x.get(name) != y.get(name):
+            if x.get(name) != y.get(name) and in_any_order(x.get(name)) != in_any_order(y.get(name)):
                 result.differ("exceptions of %s: %r, LLVM %r", name, x.get(name), y.get(name))
     return result.differences, result.data_sections
 
@@ -522,7 +546,11 @@ def compare(ours, theirs, stubs=False, optional=(), from_code=(), text=None):
 def llvm_object(clang, module, work):
     """The path of LLVM's object for `module`, made unless it is there. None when LLVM refuses it."""
     with open(module, "rb") as f:
-        name = hashlib.sha256(f.read()).hexdigest()[:24]
+        text = f.read()
+    name = hashlib.sha256(text).hexdigest()[:24]
+    # (The passes of -O0 inline what is always inlined, and its exception states with it, which our backend
+    # does not. They also split coroutines, so a module that has one needs them.)
+    passes = [] if b"@llvm.coro." in text else ["-Xclang", "-disable-llvm-passes"]
     path = os.path.join(work, "llvm", name + ".obj")
     failed = path + ".failed"
     if os.path.exists(path):
@@ -531,7 +559,7 @@ def llvm_object(clang, module, work):
         temporary = "%s.%d.tmp" % (path, os.getpid())
         # (Some modules use instructions beyond the baseline without saying so.)
         for extra in ([], ["-march=x86-64-v3"]):
-            done = subprocess.run([clang, "--target=x86_64-pc-windows-msvc", "-c", "-O0", "-w", *extra, "-x", "ir", module, "-o", temporary],
+            done = subprocess.run([clang, "--target=x86_64-pc-windows-msvc", "-c", "-O0", *passes, "-w", *extra, "-x", "ir", module, "-o", temporary],
                                   capture_output=True, text=True, errors="replace")
             if done.returncode == 0:
                 os.replace(temporary, path)

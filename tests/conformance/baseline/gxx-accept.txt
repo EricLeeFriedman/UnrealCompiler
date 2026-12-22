@@ -2100,6 +2100,7 @@ cpp1z/noexcept-type5.C
 cpp1z/nontype-auto1.C
 cpp1z/nontype-auto10.C
 cpp1z/nontype-auto12.C
+cpp1z/nontype-auto13.C
 cpp1z/nontype-auto14.C
 cpp1z/nontype-auto15.C
 cpp1z/nontype-auto16.C
@@ -2431,6 +2432,7 @@ cpp2a/desig24.C
 cpp2a/desig26.C
 cpp2a/desig28.C
 cpp2a/desig9.C
+cpp2a/enum-conv2.C
 cpp2a/explicit14.C
 cpp2a/explicit15.C
 cpp2a/explicit19.C

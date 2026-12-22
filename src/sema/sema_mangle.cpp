@@ -126,6 +126,33 @@ Str unnamed_type_name(Sema* s, u32 cls) {
     return Str{text, static_cast<u64>(len)};
 }
 
+// The name cl.exe gives an enum with no name that a variable or a member is declared with after it,
+// "enum { A } g;" at namespace scope or in a class: "<unnamed-type-g>" (not the first
+// enumerator's). Empty if there is none.
+Str unnamed_enum_variable_name(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[cls];
+    if (d.name != 0 || d.kind != DeclKind::Enum || (d.flags & (kDeclTemplated | kDeclLocal))) return Str{};
+    for (u32 x = d.next, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].next, ++steps) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != DeclKind::Field && xd.kind != DeclKind::Var) continue;
+        if (xd.name == 0 || xd.name >= kNameSpecial) continue;
+        QualType type = decl_type(s, x, 0);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        Type tc = canonical_type(s, type);
+        while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);
+        if (tc.kind != TypeKind::Enum || tc.a != cls || tc.d != 0) continue;
+        Str var = ident_text(s, xd.name);
+        u64 length = 14 + var.len + 1;
+        char* text = static_cast<char*>(arena_push(&s->arena, length, 1));
+        std::memcpy(text, "<unnamed-type-", 14);
+        std::memcpy(text + 14, var.data, var.len);
+        text[14 + var.len] = '>';
+        return Str{text, length};
+    }
+    return Str{};
+}
+
 // The names of scope `sc` and those around it, innermost first, and the "@" that ends them.
 // `inst` is the instance they are read in: a class template among the scopes is then the
 // specialization that instance is of, named with its arguments. False for anything inside a
@@ -1559,6 +1586,12 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 u32 first = 0;
                 for (u32 e = def != 0 ? p->decls.data[def].first_child : 0; e != 0 && first == 0; e = p->decls.data[e].next) {
                     if (p->decls.data[e].kind == DeclKind::Enumerator && p->decls.data[e].name != 0 && p->decls.data[e].name < kNameSpecial) first = e;
+                }
+                Str by_variable = unnamed_enum_variable_name(s, c.a);
+                if (by_variable.len != 0) {
+                    put(m, str_lit("W4"));
+                    put_name(m, by_variable);
+                    return put_scope(m, c.a, c.d);
                 }
                 if (first == 0) return false;
                 Str enumerator = ident_text(s, p->decls.data[first].name);

@@ -12869,8 +12869,13 @@ static bool head_typer(Sema* s, u32 tok, u32 fn, Env env, Typer* out) {
         t.cls = scope.owner;
         t.cls_inst = cls_inst;
         // "f(...) const -> decltype(...)": the qualifier is between the parameters and the arrow.
-        for (u32 k = tok; k > d.tok && !tok_is(s, k, Tok::RParen); --k) {
-            if (kw_at(s, k) == Kw::const_) t.is_const = true;
+        // (Past a "noexcept(...)" between the qualifier and the clause: "const& noexcept(true) requires ...".)
+        if (sx != nullptr) {
+            t.is_const = const_after_parameters(s, sx->decl_first, tok);
+        } else {
+            for (u32 k = tok; k > d.tok && !tok_is(s, k, Tok::RParen); --k) {
+                if (kw_at(s, k) == Kw::const_) t.is_const = true;
+            }
         }
         const Inst* in = cls_inst != 0 ? &s->insts.data[cls_inst] : nullptr;
         if (in == nullptr) {

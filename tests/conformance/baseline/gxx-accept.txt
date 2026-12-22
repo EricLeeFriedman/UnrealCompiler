@@ -38,6 +38,7 @@ abi/empty30.C
 abi/guard2.C
 abi/guard3.C
 abi/lambda-capture1.C
+abi/lambda-tpl1-18.C
 abi/local1-a.cc
 abi/mangle21.C
 abi/no_unique_address2.C
@@ -1128,6 +1129,7 @@ cpp0x/pr58155.C
 cpp0x/pr58707.C
 cpp0x/pr59816.C
 cpp0x/pr60047.C
+cpp0x/pr60209.C
 cpp0x/pr60430.C
 cpp0x/pr63506-1.C
 cpp0x/pr63506-2.C
@@ -2451,6 +2453,7 @@ cpp2a/is-constant-evaluated6.C
 cpp2a/is-constant-evaluated7.C
 cpp2a/is-constant-evaluated9.C
 cpp2a/lambda-generic-ttp1.C
+cpp2a/lambda-generic-ttp2.C
 cpp2a/lambda-generic-variadic20.C
 cpp2a/lambda-generic11.C
 cpp2a/lambda-generic5.C
@@ -2940,6 +2943,8 @@ ext/vector27.C
 ext/vector29.C
 ext/vector3.C
 ext/vector31.C
+ext/vector32.C
+ext/vector32a.C
 ext/vector33.C
 ext/vector4.C
 ext/vector40.C
@@ -4824,6 +4829,7 @@ warn/Wmismatched-new-delete-3.C
 warn/Wmismatched-new-delete-4.C
 warn/Wmismatched-new-delete-6.C
 warn/Wmismatched-new-delete-7.C
+warn/Wmismatched-new-delete-8.C
 warn/Wmismatched-new-delete.C
 warn/Wmismatched-tags-10.C
 warn/Wmismatched-tags-11.C
@@ -4943,6 +4949,7 @@ warn/Wsequence-point-1.C
 warn/Wsequence-point-2.C
 warn/Wsequence-point-3.C
 warn/Wsequence-point-4.C
+warn/Wsequence-point-5.C
 warn/Wsequence-point-pr18050.C
 warn/Wshadow-10.C
 warn/Wshadow-11.C
@@ -5133,6 +5140,7 @@ warn/Wuse-after-free5.C
 warn/Wuseless-cast.C
 warn/Wuseless-cast2.C
 warn/Wuseless-cast3.C
+warn/Wvexing-parse.C
 warn/Wvexing-parse2.C
 warn/Wvexing-parse5.C
 warn/Wvexing-parse7.C

@@ -1,0 +1,12 @@
+template <int N>
+struct D {
+    int v __attribute__((vector_size(N * sizeof(int))));
+    int f1() { return this->v[N - 1]; }
+    int f2() { return v[N - 1]; }
+};
+int run() {
+    D<4> a = {{0, 1, 2, 3}};
+    D<8> b = {{0, 1, 2, 3, 4, 5, 6, 7}};
+    D<4> c = {{9}};
+    return a.f1() + a.f2() * 10 + b.f1() * 100 + b.f2() * 1000 + c.f1();
+}

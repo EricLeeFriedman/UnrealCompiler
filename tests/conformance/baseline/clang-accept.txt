@@ -100,6 +100,7 @@ CXX/expr/p9.cpp
 CXX/lex/lex.literal/lex.ccon/p1.cpp
 CXX/lex/lex.literal/lex.string/p4.cpp
 CXX/lex/lex.trigraph/p3.cpp
+CXX/module/basic/basic.link/module-declaration.cpp
 CXX/module/dcl.dcl/dcl.module/p5.cpp
 CXX/module/module.reach/p4/TransitiveImport.cpp
 CXX/module/module.unit/p7/t1.cpp
@@ -259,6 +260,7 @@ Sema/builtins-gnu-mode.c
 Sema/builtins-x86.cpp
 Sema/c2x-func-prototype.c
 Sema/c2x-warn-strict-prototypes.c
+Sema/calling-conv-complete-params.c
 Sema/check-increment.c
 Sema/complex-promotion.c
 Sema/const-ptr-int-ptr-cast.c
@@ -326,6 +328,7 @@ Sema/unroll-template-value-crash.cpp
 Sema/va_arg_x86_64.c
 Sema/varargs_unreachable.c
 Sema/warn-alloca.c
+Sema/warn-extern-main.c
 Sema/warn-gnu-designators.c
 Sema/warn-memset-bad-sizeof.c
 Sema/warn-missing-variable-declarations-register.c
@@ -348,6 +351,7 @@ SemaCXX/PR22637.cpp
 SemaCXX/PR23334.cpp
 SemaCXX/PR29152.cpp
 SemaCXX/PR35832.cpp
+SemaCXX/PR40395.cpp
 SemaCXX/PR41139.cpp
 SemaCXX/PR5086-ambig-resolution-enum.cpp
 SemaCXX/PR51712-large-array-constexpr-check-oom.cpp
@@ -483,6 +487,7 @@ SemaCXX/warn-static-const-float.cpp
 SemaCXX/warn-throw-out-noexcept-coro.cpp
 SemaCXX/warn-unsequenced-coro.cpp
 SemaCXX/warn-unused-private-field-delayed-template.cpp
+SemaCXX/zero-length-arrays.cpp
 SemaTemplate/PR25708.cpp
 SemaTemplate/PR77189.cpp
 SemaTemplate/ackermann.cpp
@@ -490,6 +495,7 @@ SemaTemplate/alias-church-numerals.cpp
 SemaTemplate/alias-template-template-param.cpp
 SemaTemplate/alignas.cpp
 SemaTemplate/argument-dependent-lookup.cpp
+SemaTemplate/array-redeclaration.cpp
 SemaTemplate/array-to-pointer-decay.cpp
 SemaTemplate/atomics.cpp
 SemaTemplate/concepts-GH53354.cpp
@@ -498,6 +504,7 @@ SemaTemplate/crash-unparsed-exception.cpp
 SemaTemplate/cxx17-inline-variables.cpp
 SemaTemplate/cxx2a-constraint-caching.cpp
 SemaTemplate/deduction-guide-partial-ordering.cpp
+SemaTemplate/default-arguments-cxx0x.cpp
 SemaTemplate/default-member-init.cpp
 SemaTemplate/defaulted.cpp
 SemaTemplate/deferred-concept-inst.cpp

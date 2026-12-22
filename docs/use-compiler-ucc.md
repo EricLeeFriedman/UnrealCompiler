@@ -154,4 +154,6 @@ Format 5 added that record, so an engine installed from an earlier package needs
 once more. Until then UBT does not use the new package, and its warning says why. (Before format 5, a new release
 recompiled nothing, and objects from the old compiler stayed in the build.)
 
-The package folder is a download, not source: don't add it to Perforce or git.
+The package folder is a download, not source: replace it whole, never merge a new release into an old
+folder. Check it in only so that other machines, UGS and Horde get it with the engine change; then
+submit each update as one change, with added and deleted files (`p4 reconcile`).

@@ -202,6 +202,17 @@ C_STD = {"89": None, "90": None, "99": "199901L", "9x": "199901L", "11": "201112
          "23": "202311L", "2x": "202311L", "2y": "202400L"}
 
 
+def run_defines(run):
+    """The #define lines for what a RUN line defines with -D: `-DX`, `-DX=v`, and `-DX="a b"` (the shell takes the quotes off)."""
+    out = ""
+    for m in re.finditer(r"""\s-D\s*([^\s=]+)(?:=("[^"]*"|'[^']*'|\S*))?""", run):
+        value = m.group(2)
+        if value is not None and len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        out += f"#define {m.group(1)} {value if value is not None else 1}\n"
+    return out
+
+
 def std_defines(run, cxx):
     """The `__cplusplus` or `__STDC_VERSION__` the RUN line's -std=<name> gives, as lines to add to
     the predefines (the defaults are C++20 and C17); nothing without a -std= we know."""
@@ -634,8 +645,7 @@ def run_verify_test(args, relative):
             for value in re.findall(r"-verify(?:=(\S+))?", run):
                 prefixes |= set(value.split(",")) if value else {"expected"}
             expected, elsewhere = expected_diagnostics(text, prefixes)
-            extra = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n"
-                            for m in re.finditer(r"\s-D\s*([^\s=]+)(?:=(\S*))?", run))
+            extra = run_defines(run)
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
             extra = std_defines(run, cxx) + extra
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
@@ -645,7 +655,7 @@ def run_verify_test(args, relative):
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
-            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
+            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
             rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True, warn_flags=warn_flags)
             if rc is None:
                 return "crash", out[-800:]
@@ -687,8 +697,7 @@ def run_accept_test(args, relative):
     try:
         for run in runs:
             cxx = bool(re.search(r"-x\s*c\+\+|-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
-            extra = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n"
-                            for m in re.finditer(r"\s-D\s*([^\s=]+)(?:=(\S*))?", run))
+            extra = run_defines(run)
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
             extra = std_defines(run, cxx) + extra
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
@@ -759,8 +768,7 @@ def run_valid_test(args, relative):
     try:
         for run in runs:
             cxx = bool(re.search(r"-x\s*c\+\+|-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
-            extra = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n"
-                            for m in re.finditer(r"\s-D\s*([^\s=]+)(?:=(\S*))?", run))
+            extra = run_defines(run)
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
             extra = std_defines(run, cxx) + extra
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))

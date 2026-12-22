@@ -24,6 +24,7 @@ struct Mangler {
     Sema* s;
     Arena* out;
     Str names[10];       // the names written so far, for back-references
+    u32 name_insts[10];  // of each, the template instance it is the name of (0: none), so one comes again without being written again
     u32 name_count;
     QualType types[10];  // the parameter types written so far that take more than one character
     u32 type_count;
@@ -51,7 +52,10 @@ void put_name(Mangler* m, Str name) {
             return;
         }
     }
-    if (m->name_count < 10) m->names[m->name_count++] = name;
+    if (m->name_count < 10) {
+        m->name_insts[m->name_count] = 0;
+        m->names[m->name_count++] = name;
+    }
     put(m, name);
     put(m, '@');
 }
@@ -712,6 +716,17 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 put_number(m, static_cast<i64>(arg.value));
                 return true;
             }
+            if (arg.reserved == kArgUuid) {
+                // The GUID of a class, "&__uuidof(C)": "$1" and the name of the constant clang-cl makes of it.
+                u8 g[16] = {};
+                if (!class_uuid(s, static_cast<u32>(arg.value), g)) return false;
+                put(m, str_lit("$1?"));
+                char text[96] = {};
+                int len = std::snprintf(text, sizeof text, "_GUID_%02x%02x%02x%02x_%02x%02x_%02x%02x_%02x%02x_%02x%02x%02x%02x%02x%02x@@3U__s_GUID@@B", g[0], g[1], g[2], g[3], g[4], g[5],
+                                        g[6], g[7], g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
+                for (int i = 0; i < len; ++i) put(m, text[i]);
+                return true;
+            }
             if (arg.reserved == kArgVariable) {
                 // A variable, or its address: "$1" and the variable's whole name. (For a pointer
                 // declared "auto", "$M" and its type first.)
@@ -856,6 +871,15 @@ const char* operator_code(u32 name);
 bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function) {
     Sema* s = m->s;
     const Inst in = s->insts.data[inst];
+    // (A class template's specialization already written here is its place again, without writing what it holds: one
+    // that holds itself ten times at each of ten levels is no ten billion names.)
+    if (!is_function && inst != 0) {
+        for (u32 i = 0; i < m->name_count; ++i) {
+            if (m->name_insts[i] != inst) continue;
+            put(m, static_cast<char>('0' + i));
+            return true;
+        }
+    }
     Mangler outer = *m;
     u64 start = m->out->pos;
     m->name_count = 0;
@@ -908,6 +932,7 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function) {
     m->auto_value = outer.auto_value;
     put(m, '@');
     std::memcpy(static_cast<void*>(m->names), outer.names, sizeof(outer.names));
+    std::memcpy(static_cast<void*>(m->name_insts), outer.name_insts, sizeof(outer.name_insts));
     std::memcpy(static_cast<void*>(m->types), outer.types, sizeof(outer.types));
     m->name_count = outer.name_count;
     m->type_count = outer.type_count;
@@ -921,7 +946,10 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function) {
             return true;
         }
     }
-    if (m->name_count < 10) m->names[m->name_count++] = whole;
+    if (m->name_count < 10) {
+        m->name_insts[m->name_count] = inst;
+        m->names[m->name_count++] = whole;
+    }
     return true;
 }
 
@@ -1770,7 +1798,10 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put(m, static_cast<char>('0' + i));
                 again = true;
             }
-            if (!again && m->name_count < 10) m->names[m->name_count++] = whole;
+            if (!again && m->name_count < 10) {
+                m->name_insts[m->name_count] = 0;
+                m->names[m->name_count++] = whole;
+            }
             put_name(m, str_lit("__clang"));
             put(m, '@');
             return true;
@@ -1793,7 +1824,10 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put(m, static_cast<char>('0' + i));
                 again = true;
             }
-            if (!again && m->name_count < 10) m->names[m->name_count++] = whole;
+            if (!again && m->name_count < 10) {
+                m->name_insts[m->name_count] = 0;
+                m->names[m->name_count++] = whole;
+            }
             put_name(m, str_lit("__clang"));
             put(m, '@');
             return true;

@@ -3565,10 +3565,14 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
         u64 element_size = 0;
         u32 element_align = 0;
         Why size_why = Why::None;
-        if (array.b == 0 || (array.flags & kTypeIncomplete) || !sema_size_align(s, element, &element_size, &element_align, &size_why) || element_size == 0) {
+        // (GNU's "T a[0]": no elements, so nothing to destroy.)
+        if (array.b == 0 && !(array.flags & kTypeIncomplete)) return;
+        if (array.b == 0 || (array.flags & kTypeIncomplete) || !sema_size_align(s, element, &element_size, &element_align, &size_why)) {
             fail(e, "an array of objects with destructors whose size is not known");
             return;
         }
+        // (An array of those arrays: still no elements.)
+        if (element_size == 0) return;
         if (array.b <= 4) {
             for (u32 i = array.b; i-- > 0 && e->why == nullptr;) destroy_object(e, offset_address(e, address, u64{i} * element_size), element, depth + 1);
             return;
@@ -3976,7 +3980,9 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                     element = canonical_type(s, element).a & ~kQualMask;
                 }
                 u64 each = count != 0 ? size / count : 0;
-                if (canonical_type(s, element).kind != TypeKind::Record || count == 0) {
+                // (An array of no elements has nothing to copy.)
+                if (count == 0) continue;
+                if (canonical_type(s, element).kind != TypeKind::Record) {
                     fail(e, "a copy of an array of objects that are not plain bytes");
                     return;
                 }
@@ -5015,12 +5021,21 @@ Val typeid_expr(Emit* e, u32 node) {
 
 // "__uuidof(T)": the GUID T's class is declared with, as clang-cl has it: a constant of the
 // module's own, one for the program, "_GUID_" and its digits in lower case.
+Val uuid_object(Emit* e, const u8* g);
 Val uuid_expr(Emit* e, u32 node) {
-    Module* m = e->m;
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a __uuidof or typeid with no type");
     u8 g[16] = {};
     if (!body_uuidof(&e->typer, node, g)) return fail(e, "a __uuidof of a class with no uuid declared");
+    Val v = uuid_object(e, g);
+    v.type = typed.type;
+    return v;
+}
+
+// The constant of the GUID `g`, as clang-cl has it: one of the module's own, "_GUID_" and its
+// digits in lower case; it is the object's address.
+Val uuid_object(Emit* e, const u8* g) {
+    Module* m = e->m;
     char* name = static_cast<char*>(arena_push(e->scratch, 48, 1));
     int len = std::snprintf(name, 48, "_GUID_%02x%02x%02x%02x_%02x%02x_%02x%02x_%02x%02x_%02x%02x%02x%02x%02x%02x", g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8],
                             g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
@@ -5042,7 +5057,6 @@ Val uuid_expr(Emit* e, u32 node) {
     int text_len = std::snprintf(text, 48, "@%.*s", S(guid));
     Val v = {};
     v.text = Str{text, static_cast<u64>(text_len)};
-    v.type = typed.type;
     v.is_lvalue = true;
     return v;
 }
@@ -5519,7 +5533,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
             }
         }
         // Declared nowhere else: this declaration is that variable's, named as the namespace's.
-        Str name = mangled(e, decl, 0);
+        // (In a template's instance, its type is the instance's.)
+        Str name = mangled(e, decl, e->inst);
+        if (name.len == 0 && e->inst != 0) name = mangled(e, decl, 0);
         if (name.len == 0) {
             fail(e, "a local variable that is extern, of a variable declared nowhere else");
             return Str{};
@@ -6010,6 +6026,33 @@ static bool find_member_through_unnamed(Sema* s, const RecordLayout* layout, u32
     return false;
 }
 
+// The default member initializers of an unnamed union or struct of a namespace, "static union { int i = 7; };",
+// written into `bytes` (zero where none is): only numbers and enumerations whose values are constants. False if
+// one is something else, which this does not make.
+static bool anonymous_member_defaults(Sema* s, const RecordLayout* layout, u64 base_bits, u8* bytes, u64 size, u32 depth) {
+    const Parser* p = s->p;
+    for (u32 k = 0; layout != nullptr && k < layout->field_count; ++k) {
+        u32 here = s->field_decls.data[layout->first_field + k];
+        const Decl& hd = p->decls.data[here];
+        u64 bits = base_bits + s->field_offsets.data[layout->first_field + k];
+        if (hd.kind == DeclKind::Class && hd.name == 0 && depth < 8) {
+            Why why = Why::None;
+            if (!anonymous_member_defaults(s, layout_of(s, here, layout->inst, &why), bits, bytes, size, depth + 1)) return false;
+            continue;
+        }
+        if (hd.kind != DeclKind::Field || hd.init == 0) continue;
+        QualType type = decl_type(s, here, layout->inst);
+        Scalar scalar = type == 0 || is_unresolved(s, type) ? Scalar{} : scalar_of(s, type);
+        if ((scalar.kind != kInt && scalar.kind != kBool) || bits % 8 != 0 || bits / 8 + scalar.bits / 8u > size || scalar.bits % 8u != 0 || is_reference(s, type)) return false;
+        Value value = {};
+        Why why = Why::None;
+        if (!eval_node(s, hd.init, Env{layout->inst, here}, &value, &why) || value.object != 0) return false;
+        const u32 width_bytes = scalar.bits / 8u;
+        for (u32 b = 0; b < width_bytes; ++b) bytes[bits / 8 + b] = static_cast<u8>(value.bits >> (8 * b));
+    }
+    return true;
+}
+
 Val rvalue_for(Emit* e, u32 node, QualType target) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -6482,6 +6525,17 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             QualType wanted = typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::MemberPointer ? typed.type : given.type;
             return member_function_value(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), wanted);
         }
+        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgUuid) {
+            // The address of a class's GUID, "&__uuidof(C)".
+            u8 g[16] = {};
+            if (!class_uuid(s, static_cast<u32>(given.value), g)) return fail(e, "a template's pointer parameter to a GUID of a class with no uuid declared");
+            Val guid = uuid_object(e, g);
+            if (e->why != nullptr) return guid;
+            guid.is_lvalue = false;
+            guid.type = canonical(s, given.type) & ~kQualMask;
+            guid.scalar = scalar_of(s, guid.type);
+            return guid;
+        }
         if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgVariable) {
             // A variable it refers to: that variable; its address, for a pointer.
             u32 saved_member = e->forced_member;
@@ -6547,8 +6601,24 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             if (!defined) {
                 e->m->anonymous_unions.push(local);
                 char* made = static_cast<char*>(arena_push(e->m->scratch, 160, 1));
-                int made_len = std::snprintf(made, 160, "@\"anonymous.union.%u\" = internal global [%llu x i8] zeroinitializer, align %u\n\n", local, static_cast<unsigned long long>(size), align);
-                e->m->static_definitions.push(Str{made, static_cast<u64>(made_len)});
+                // (With its members' default initializers, "static union { int i = 7; };": their constant bytes.)
+                u8* bytes = static_cast<u8*>(arena_push(e->scratch, size, 1));
+                std::memset(bytes, 0, size);
+                const RecordLayout* layout = layout_of(s, local, 0, &why);
+                if (!anonymous_member_defaults(s, layout, 0, bytes, size, 0)) return fail(e, "an unnamed union of a namespace whose default member initializer is not a constant number");
+                bool any = false;
+                for (u64 i = 0; i < size; ++i) any = any || bytes[i] != 0;
+                int made_len = 0;
+                if (!any) {
+                    made_len = std::snprintf(made, 160, "@\"anonymous.union.%u\" = internal global [%llu x i8] zeroinitializer, align %u\n\n", local, static_cast<unsigned long long>(size), align);
+                    e->m->static_definitions.push(Str{made, static_cast<u64>(made_len)});
+                } else {
+                    char* long_text = static_cast<char*>(arena_push(e->m->scratch, 128 + size * 3, 1));
+                    int at = std::snprintf(long_text, 128, "@\"anonymous.union.%u\" = internal global [%llu x i8] c\"", local, static_cast<unsigned long long>(size));
+                    for (u64 i = 0; i < size; ++i) at += std::snprintf(long_text + at, 4, "\\%02X", bytes[i]);
+                    at += std::snprintf(long_text + at, 40, "\", align %u\n\n", align);
+                    e->m->static_definitions.push(Str{long_text, static_cast<u64>(at)});
+                }
             }
             return field_of(e, Str{text, static_cast<u64>(len)}, whole, decl, typed.type, typed.bit_width);
         }
@@ -6905,7 +6975,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     defined_here = false;
                 }
                 bool reference_member = is_reference(s, declared);
-                Str member_name = placed && !defined_here && (!reference_member || outside != 0) ? mangled(e, decl, member_inst) : Str{};
+                Str member_name = placed && !defined_here && (!reference_member || outside != 0 || d.init == 0) ? mangled(e, decl, member_inst) : Str{};
                 if (member_name.len == 0) return fail(e, "a static member of a class template");
                 note_used(e->m, member_name, decl, member_inst, false);
                 if (reference_member) {

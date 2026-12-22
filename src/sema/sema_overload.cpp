@@ -1163,11 +1163,13 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
 
 // The implicit conversion sequence from `arg` to a parameter of type `to`.
 Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextual, u32 depth) {
+    if (arg.address_set == kUnsettledSet) return conv_of(Rank::Exact);
     if (arg.address_set != 0 && to != 0 && !is_unresolved(s, to)) {
         // "&f" of function templates: to a pointer to a function, or to a member, of a type
         // one of them deduces, exactly; to nothing else.
         const Type tc = canonical_type(s, to);
-        QualType function = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer ? canonical(s, tc.a) & ~kQualMask : 0;
+        // (Or to a reference to a function, [over.over]: "x * f" of "operator*(X, int (&)(int))".)
+        QualType function = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::LValueRef ? canonical(s, tc.a) & ~kQualMask : 0;
         u32 decl = 0;
         u32 inst = 0;
         if (function == 0 || type_of(s, function).kind != TypeKind::Function) return conv_of(Rank::None);
@@ -4932,6 +4934,12 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst) {
     u32 limit = sx != nullptr && sx->decl_end > end ? sx->decl_end : end;
     while (end < limit && !tok_is(s, end, Tok::LParen)) {
         u32 after = tok_is(s, end, Tok::Less) ? skip_template_args(s, end) : 0;
+        // ("operator __attribute__((vector_size(16))) short ()": the attribute's parentheses
+        // are part of the type.)
+        if (after == 0 && (kw_at(s, end) == Kw::attribute || kw_at(s, end) == Kw::declspec || kw_at(s, end) == Kw::decltype_) && tok_is(s, end + 1, Tok::LParen)) {
+            u32 close = skip_group(s, end + 1, limit);
+            after = close > end + 1 ? close : 0;
+        }
         end = after != 0 ? after : end + 1;
     }
     if (end >= limit) return 0;

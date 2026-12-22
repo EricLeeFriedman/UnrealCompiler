@@ -663,6 +663,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ImplicitFallthrough: return "a case label is reached by falling through from the statement before it";
         case DiagCode::UnusedLabel: return "unused label";
         case DiagCode::UnusedParameter: return "unused parameter";
+        case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
         case DiagCode::UnusedVariable: return "a local variable is never used";
         case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
@@ -812,7 +813,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
         s->builtin[b] = make(s, TypeKind::Builtin, static_cast<Builtin>(b), 0, 0, 0, 0, nullptr, 0, 0);
     }
     templates_begin(s);
-    if (p->lang_c) c_designated_inits(s);
+    if (p->lang_c || p->cxx_designator_chains) c_designated_inits(s);
 }
 
 const char* why_name(Why why) {

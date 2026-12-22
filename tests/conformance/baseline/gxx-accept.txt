@@ -2167,6 +2167,7 @@ cpp23/ext-floating6.C
 cpp23/lambda-attr1.C
 cpp23/lambda-specifiers2.C
 cpp23/lookup2.C
+cpp23/normalize6.C
 cpp23/static-operator-call1.C
 cpp23/static-operator-call3.C
 cpp23/static-operator-call6.C
@@ -2502,6 +2503,7 @@ cpp2a/nontype-class34.C
 cpp2a/nontype-class35.C
 cpp2a/nontype-class36.C
 cpp2a/nontype-class37.C
+cpp2a/nontype-class38.C
 cpp2a/nontype-class39.C
 cpp2a/nontype-class41.C
 cpp2a/nontype-class42.C
@@ -3144,6 +3146,7 @@ lookup/exception1.C
 lookup/extern-c-redecl2.C
 lookup/extern-c-redecl3.C
 lookup/extern-c-static1.C
+lookup/extern-redecl2.C
 lookup/forscope1.C
 lookup/friend1.C
 lookup/friend10.C
@@ -3228,6 +3231,7 @@ lookup/pr90754.C
 lookup/pr91826.C
 lookup/pr97877.C
 lookup/pr97905.C
+lookup/pr99030.C
 lookup/pr99039.C
 lookup/pr99116-2.C
 lookup/pretty1.C
@@ -3493,6 +3497,7 @@ pr64353.C
 pr65049.C
 pr65295.C
 pr66655_1.cc
+pr67876.C
 pr67989.C
 pr68449.C
 pr68770.C
@@ -4151,6 +4156,7 @@ template/qualttp9.C
 template/ref1.C
 template/ref10.C
 template/ref11.C
+template/ref2.C
 template/ref4.C
 template/ref6.C
 template/ref7.C
@@ -4168,6 +4174,7 @@ template/sfinae11.C
 template/sfinae12.C
 template/sfinae14.C
 template/sfinae16.C
+template/sfinae17.C
 template/sfinae18.C
 template/sfinae19.C
 template/sfinae21.C
@@ -4180,6 +4187,8 @@ template/sfinae28.C
 template/sfinae29.C
 template/sfinae31.C
 template/sfinae32.C
+template/sfinae32a.C
+template/sfinae33.C
 template/sfinae4.C
 template/sfinae5.C
 template/sfinae6_neg.C
@@ -4214,6 +4223,7 @@ template/spec3.C
 template/spec34.C
 template/spec5.C
 template/spec6.C
+template/spec7.C
 template/spec9.C
 template/static11.C
 template/static12.C
@@ -5094,6 +5104,7 @@ warn/Wunused-var-4.C
 warn/Wunused-var-5.C
 warn/Wunused-var-6.C
 warn/Wunused-var-7.C
+warn/Wunused-var-8.C
 warn/Wunused-var-9.C
 warn/Wunused-var30.C
 warn/Wuse-after-free2.C
@@ -5206,6 +5217,7 @@ warn/pr11159.C
 warn/pr11492.C
 warn/pr16302.C
 warn/pr18016.C
+warn/pr35602.C
 warn/pr35635.C
 warn/pr35711.C
 warn/pr36069.C

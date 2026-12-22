@@ -755,4 +755,9 @@ TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     CHECK_EQ(w, 0u);
     w = sema_apply_warning_flag(w, str_lit("-Wunused"));
     CHECK((w & kWarnUnusedVariable) != 0);
+    CHECK((w & kWarnDeprecatedDeclarations) == 0);
+    w = sema_apply_warning_flag(w, str_lit("-Wdeprecated"));
+    CHECK((w & kWarnDeprecatedDeclarations) != 0);
+    w = sema_apply_warning_flag(w, str_lit("-Wno-deprecated-declarations"));
+    CHECK((w & kWarnDeprecatedDeclarations) == 0);
 }

@@ -163,6 +163,8 @@ enum : u8 {
                        // pointer ("template <auto& E>" given "perm4", "template <int* P>" given "&x"):
                        // `value` its declaration | its instance << 32, and `type` the variable's type
                        // (for a reference) or the pointer's
+    kArgUuid = 8,      // ... the address of the GUID a class is declared with, "&__uuidof(C)": `value` the
+                       // class's declaration, and `type` a pointer to "const _GUID"
     kArgBraced = 7,    // ... a list in braces, "X<{1, 2}>", for a parameter of class type: `value` its node |
                        // its instance << 32; the object its constructor makes of the elements, once the
                        // parameter's type is known, is a kArgObject
@@ -511,6 +513,7 @@ enum class DiagCode : u16 {
     UnusedVariable,
     UnusedLabel,
     UnusedParameter,
+    DeprecatedDeclaration,
     FormatMissingArguments,
     FormatExtraArguments,
     FormatArgumentType,
@@ -568,6 +571,8 @@ struct Sema {
     SemaOptions options;
     Arena arena;
     Arena scratch;                // for what lives during one call; nothing in `arena` grows into it
+    bool print_limited;           // a type's name is being printed: print_budget more types in it, then nothing
+    u32 print_budget;
     // These tables each have an arena of their own, so they grow in place and a reference to one
     // of their elements stays good while more are made.
     Arena type_arena;

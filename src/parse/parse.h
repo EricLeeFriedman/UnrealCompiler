@@ -493,6 +493,7 @@ struct Parser {
     HashMap<u32, u32> targ_nodes;   // a template argument that is an expression: its first token to
                                     //   its Node (0 if it was only parsed while looking ahead)
     HashMap<u32, u32> requires_clauses;  // a requires-clause's "requires" token to its expression's Node
+    bool cxx_designator_chains;     // a C++ list has a chain of designators, ".a.b = 1" (a clang extension)
     HashMap<u32, u32> decltypes;    // a decl-specifier's "decltype" token to its operand's Node
     HashMap<u32, u32> knr_lists;    // in C, an identifier list's "(" to the function it declares,
                                     //   "f(a, b) int a; char* b; {...}": its parameters' types are theirs
@@ -506,6 +507,11 @@ struct Parser {
                                     //   on the classes after it (0: best_case, the class's own)
     Array<PackChange> vtordisps;    // #pragma vtordisp, in token order: its mode + 1
     Array<u32> pragma_unused;       // the identifiers named by #pragma unused(a, b)
+    Array<PackChange> diag_changes; // #pragma clang/GCC diagnostic and MSVC warning, in token order: the warnings turned off
+                                    //   after it (bit 0: -Wdeprecated-declarations, C4996)
+    u32 diag_off;                   // the same after the tokens taken so far, and what pushes kept
+    u32 diag_depth;
+    u32 diag_stack[32];
     u32 ptm_value;                  // what the last #pragma pointers_to_members leaves (ptms' values)
     u32 vtordisp_value;             // the mode + 1 it leaves after the tokens taken so far (0: the
                                     //   default, 1), and the values pushes kept
@@ -586,5 +592,7 @@ Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annot
 
 // "file:line" of a token, for messages.
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);
+// The warnings #pragma diagnostic / #pragma warning have turned off at token `tok` (bit 0: -Wdeprecated-declarations).
+u32 parse_warnings_off_at(const Parser* p, u32 tok);
 
 }  // namespace uc

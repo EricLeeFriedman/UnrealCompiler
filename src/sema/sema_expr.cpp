@@ -10261,7 +10261,18 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         // qualifiers of the more qualified of the two.
         u32 qa = qt_quals(ta);
         u32 qb = qt_quals(tb);
-        if ((ta & ~kQualMask) == (tb & ~kQualMask) && ((qa | qb) == qa || (qa | qb) == qb)) return prvalue(ta | tb);
+        if ((ta & ~kQualMask) == (tb & ~kQualMask) && ((qa | qb) == qa || (qa | qb) == qb)) {
+            // (A glvalue beside a prvalue is copied (or moved) to the result: a class with no such constructor, a move-only
+            // class's lvalue, makes it ill-formed, [expr.cond]/7, "std::common_reference_t<const M&, M>" is M, not const M.)
+            if ((a.category == kPrvalue) != (b.category == kPrvalue)) {
+                const Expr& glvalue = a.category == kPrvalue ? b : a;
+                if (class_constructible_from(s, ta & ~kQualMask, glvalue) == 0) {
+                    *invalid = true;
+                    return unknown();
+                }
+            }
+            return prvalue(ta | tb);
+        }
         // A class and something that is not one ("p ? p->name() : kNone", "c ? nullptr : x"):
         // a value of the class, if a constructor of it that is not explicit takes the other
         // and the class has no conversion function that could turn it into the other instead.
@@ -12501,7 +12512,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     return 0;
                 }
             }
-            if (type_expr(t, node, 0).type != 0) return 1;
+            Expr whole = type_expr(t, node, 0);
+            if (t->invalid) return 0;
+            if (whole.type != 0) return 1;
             u32 yes = p->nodes.data[n.first].next;
             u32 no = yes != 0 ? p->nodes.data[yes].next : 0;
             if (no == 0) return -1;

@@ -4879,10 +4879,10 @@ static bool member_access_denied(Typer* t, u32 member, u32 named_class) {
     Sema* s = t->s;
     const Parser* p = s->p;
     const Decl& m = p->decls.data[member];
-    if (m.kind != DeclKind::Field && m.kind != DeclKind::Var && m.kind != DeclKind::Function) return false;
+    if (m.kind != DeclKind::Field && m.kind != DeclKind::Var && m.kind != DeclKind::Function && m.kind != DeclKind::UsingDecl) return false;
     u8 access = m.reserved & kDeclAccessMask;
     if (access != kDeclPrivate && access != kDeclProtected) return false;
-    if (m.kind == DeclKind::Function && access != kDeclPrivate) return false;  // (a protected function: not looked into)
+    if ((m.kind == DeclKind::Function || m.kind == DeclKind::UsingDecl) && access != kDeclPrivate) return false;  // (a protected function: not looked into)
     if (m.scope == 0 || p->scopes.data[m.scope].kind != ScopeKind::Class) return false;
     u32 owner = p->scopes.data[m.scope].owner;
     if (owner == 0 || p->lang_c) return false;
@@ -7058,6 +7058,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         DeclKind kind = p->decls.data[found].kind;
         // "using Base::f;" in a class names the base's functions: overload resolution follows it.
         bool by_using = kind == DeclKind::UsingDecl && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class;
+        // (A private using-declaration, "private: using Base::f;", names its functions as private members of this class: not from
+        // outside it.)
+        if (by_using && t->judging && member_access_denied(t, found, 0)) t->invalid = true;
         if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate && !by_using && !beside) return call_object(t, node_key(t, node), n.first, argc, depth);
         // An unqualified call also looks in the namespaces of its arguments' types: with an
         // argument of class or enum type, another function may be found there.

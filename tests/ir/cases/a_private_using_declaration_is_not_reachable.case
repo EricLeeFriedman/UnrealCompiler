@@ -1,0 +1,20 @@
+struct B {
+    static constexpr bool f() { return true; }
+    static constexpr bool g() { return true; }
+    static constexpr int h(int) { return 1; }
+};
+struct D : B {
+private:
+    using B::f;
+    using B::h;
+};
+struct P : B {
+public:
+    using B::f;
+};
+template <class T> concept HasF = requires { T::f(); };
+template <class T> concept HasG = requires { T::g(); };
+template <class T> concept HasH = requires { T::h(1); };
+int run() {
+    return HasF<B> * 1 + HasF<D> * 10 + HasG<D> * 100 + HasH<D> * 1000 + HasF<P> * 10000;
+}

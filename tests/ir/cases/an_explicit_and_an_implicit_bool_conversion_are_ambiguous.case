@@ -1,0 +1,18 @@
+template <unsigned S> struct A {
+    operator bool() const requires (S != 0);
+    explicit operator bool() const requires (S < 2);
+};
+template <class T> concept CastsToBool = requires(T t) { static_cast<bool>(t); };
+struct E { explicit operator bool() const; };
+struct I { operator bool() const; };
+int run() {
+    int r = 0;
+    if (CastsToBool<A<0>>) r += 1;
+    if (CastsToBool<A<1>>) r += 10;
+    if (CastsToBool<A<2>>) r += 100;
+    if (__is_constructible(bool, A<1>)) r += 1000;
+    if (__is_constructible(bool, A<0>)) r += 2000;
+    if (__is_constructible(bool, E)) r += 10000;
+    if (__is_constructible(bool, I)) r += 100000;
+    return r;
+}

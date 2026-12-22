@@ -104,6 +104,28 @@ BACKEND_FLAGS = ["--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", "-O2", "-f
                  "-mno-incremental-linker-compatible"]
 
 
+# /arch levels as the processor clang-cl takes each for.
+ARCH_CPUS = {"avx": "-march=sandybridge", "avx2": "-march=haswell", "avx512": "-march=skylake-avx512"}
+
+
+def instruction_set_flags(args: List[str]) -> List[str]:
+    """The instruction sets a compile asks for, for its LLVM step, as the shim's route passes them
+    (src/server/cc_compile.cpp): its -m flags (UBT's -mwaitpkg, without which LLVM cannot select
+    the tpause of WindowsPlatformMisc.cpp's _tpause) and /arch. Not what -Xclang or -mllvm pass on."""
+    out: List[str] = []
+    for i, arg in enumerate(args):
+        if i and args[i - 1] in ("-Xclang", "-mllvm"):
+            continue
+        flag = None
+        if arg.startswith("-m") and arg != "-mllvm":
+            flag = arg
+        elif arg[:1] in ("/", "-") and arg[1:6].lower() == "arch:":
+            flag = ARCH_CPUS.get(arg[6:].lower())
+        if flag and flag not in BACKEND_FLAGS and flag not in out:
+            out.append(flag)
+    return out
+
+
 def is_our_compile(a: Dict[str, Any]) -> bool:
     """A clang-cl compile of one C++ or C file into an object, not a precompiled header's (/Yc)."""
     if a.get("Type") != "Compile" or "clang-cl" not in ntpath.basename(a.get("CommandPath", "")).lower():
@@ -401,7 +423,8 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, ucc_frontend: str, c
                       "ProducedItems": [str(ll)], "StatusDescription": a.get("StatusDescription", name) + " (frontend)",
                       "bIsClangCompiler": False, "bProducesImportLibrary": False})
         back = dict(a)
-        back.update({"CommandPath": clang, "CommandArguments": subprocess.list2cmdline([*BACKEND_FLAGS, "-c", "-x", "ir", str(ll), "-o", obj]),
+        sets = instruction_set_flags(clang_args.flatten(a["CommandArguments"], a["WorkingDirectory"]))
+        back.update({"CommandPath": clang, "CommandArguments": subprocess.list2cmdline([*BACKEND_FLAGS, *sets, "-c", "-x", "ir", str(ll), "-o", obj]),
                      "PrerequisiteActions": [next_id], "PrerequisiteItems": [str(ll)], "ProducedItems": [obj], "bIsClangCompiler": False})
         out += [front, back]
         ours.append({"name": name, "object": obj, "frontend": next_id, "backend": a["Id"], "original": a})
@@ -569,19 +592,20 @@ def cmd_build(args) -> int:
         summary = json.loads((work / "plan-summary.json").read_text(encoding="utf-8"))
         fronts = {o["frontend"] for o in summary["ours"]}
         by_id = {a["Id"]: i for i, a in enumerate(plan["Actions"])}
-        # A module left from the last round must not stand in for one this round failed to write.
-        for o in summary["ours"]:
-            incremental.remove(str(work / "ll" / f"{o['name']}.ll"))
-        front_plan = dict(plan)
-        front_plan["Actions"] = frontend_pass(plan["Actions"], fronts)
-        (work / "plan-frontend.json").write_text(json.dumps(front_plan), encoding="utf-8")
         front_report = work / "frontend-report.json"
         front_started = time.time()
-        front = subprocess.Popen([args.ucc_build, "run", "--jobs", str(args.jobs), *history_args(args), "--report", str(front_report),
-                                  str(work / "plan-frontend.json")])
-        killed = stop_slow_frontends(front, args.frontend_timeout)
-        if killed:
-            print(f"stopped {len(killed)} frontend runs over {args.frontend_timeout} s: {killed}")
+        if not args.reuse_modules:  # else the last frontend pass's modules and report stand
+            # A module left from the last round must not stand in for one this round failed to write.
+            for o in summary["ours"]:
+                incremental.remove(str(work / "ll" / f"{o['name']}.ll"))
+            front_plan = dict(plan)
+            front_plan["Actions"] = frontend_pass(plan["Actions"], fronts)
+            (work / "plan-frontend.json").write_text(json.dumps(front_plan), encoding="utf-8")
+            front = subprocess.Popen([args.ucc_build, "run", "--jobs", str(args.jobs), *history_args(args), "--report", str(front_report),
+                                      str(work / "plan-frontend.json")])
+            killed = stop_slow_frontends(front, args.frontend_timeout)
+            if killed:
+                print(f"stopped {len(killed)} frontend runs over {args.frontend_timeout} s: {killed}")
         front_wall = round(time.time() - front_started, 1)
         # A frontend that exited with errors may still have written a module, without the
         # functions it could not read: that compile goes back to clang-cl too.
@@ -716,6 +740,8 @@ def main() -> int:
     b.add_argument("--frontend-timeout", type=int, default=600, help="--fallback: seconds before a frontend run is stopped (0: never)")
     b.add_argument("--history", metavar="FILE",
                    help="ucc-build schedules by the action times in FILE and adds this run's (default: none, a first build)")
+    b.add_argument("--reuse-modules", action="store_true",
+                   help="with --incremental or --fallback: keep the last frontend pass's modules (the frontend did not change)")
     b.add_argument("--incremental", action="store_true",
                    help="skip the LLVM steps and links whose inputs are byte-identical to the last round's (incremental.py)")
     s_ = sub.add_parser("link-step", help="(run by ucc-build in a link's place under --incremental)")

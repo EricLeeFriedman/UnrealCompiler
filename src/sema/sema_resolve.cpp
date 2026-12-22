@@ -2774,7 +2774,7 @@ QualType decl_type(Sema* s, u32 decl, u32 inst) { return read_decl_type(s, decl,
 QualType decl_type_written(Sema* s, u32 decl) {
     if (decl == 0 || decl >= s->p->decls.count) return 0;
     DeclKind kind = s->p->decls.data[decl].kind;
-    bool has_declarator = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field || kind == DeclKind::Function;
+    bool has_declarator = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field || kind == DeclKind::Function || kind == DeclKind::TemplateValueParam;
     if (!has_declarator || !decl_is_dependent(s, decl)) return decl_type(s, decl, 0);
     if (const QualType* known = s->written_types.find(decl)) return *known;
     s->written_types.put(decl, type_unresolved(s, Why::Cycle, s->p->decls.data[decl].tok));

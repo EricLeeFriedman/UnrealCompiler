@@ -464,6 +464,8 @@ struct Emit {
     u32 goto_count;
     Str clean_at[128];     // the objects alive that have destructors to run, in the order they were made:
     QualType clean_type[128];  //   variables and parameters
+    Str clean_flag[128];       //   a temporary a reference extends that may not have been made: the byte that says (empty: always)
+    Str clean_held[128];       //   and where its address is kept, if that is an instruction's value
     Str clean_fn[128];         //   and for a variable with __attribute__((cleanup(f))): f's name, called with its address (its type 0)
     u32 clean_made_as[128];    //   and which of them all each is, counted from 1
     u32 clean_count;
@@ -2588,22 +2590,11 @@ Passing param_passing(const Module* m, Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Closure) return param_passing(s, type);
     const Type c = canonical_type(s, type);
     Passing pass = {};
-    // (The lambda's info is by the instance its body is typed in, which for one written in a
-    // constructor's member initializer may not be the one its closure type names: then the
-    // only info of that lambda.)
-    u32 exact = 0;
-    u32 by_node = 0;
-    u32 nodes = 0;
+    // (Of the instance the closure's type names: the same lambda in another instance may capture
+    // something else, as "[&Args...]" does of another pack.)
     for (u32 i = 0; i < m->lambdas.count; ++i) {
         const LambdaInfo& info = m->lambdas.data[i];
-        if (info.node != c.a || info.remote) continue;
-        if (info.inst == c.d && info.bind == c.b) exact = i + 1;
-        by_node = i + 1;
-        ++nodes;
-    }
-    u32 chosen = exact != 0 ? exact : nodes == 1 ? by_node : 0;
-    for (u32 i = chosen != 0 ? chosen - 1 : m->lambdas.count; i < m->lambdas.count; ++i) {
-        const LambdaInfo& info = m->lambdas.data[i];
+        if (info.node != c.a || info.inst != c.d || info.bind != c.b || info.remote) continue;
         pass.size = info.size;
         pass.align = info.align;
         // (One that holds objects is passed as such a class is: in a register where each
@@ -2636,7 +2627,7 @@ Passing result_passing(const Module* m, Sema* s, QualType type, bool with_this) 
     bool captures = with_this;
     for (u32 i = 0; i < m->lambdas.count && !captures; ++i) {
         const LambdaInfo& info = m->lambdas.data[i];
-        if (info.node == c.a && !info.remote) captures = info.capture_count != 0 || info.this_offset != kNoThis || info.pack_count != 0;
+        if (info.node == c.a && info.inst == c.d && info.bind == c.b && !info.remote) captures = info.capture_count != 0 || info.this_offset != kNoThis || info.pack_count != 0;
     }
     if (captures) {
         pass.how = kPassAddress;
@@ -4120,6 +4111,25 @@ void push_clean(Emit* e, Str address, QualType type) {
     e->clean_at[e->clean_count] = address;
     e->clean_made_as[e->clean_count] = ++e->clean_made;
     e->clean_fn[e->clean_count] = Str{};
+    e->clean_flag[e->clean_count] = Str{};
+    e->clean_held[e->clean_count] = Str{};
+    e->clean_type[e->clean_count++] = type;
+    eh_mark(e);
+}
+
+// Notes that the temporary at `address` (made only where `flag`'s byte says) is alive until its block is left, as a reference
+// that extends it keeps it: destroyed there only if it was made.
+void push_clean_flagged(Emit* e, Str address, QualType type, Str flag, Str held) {
+    if (e->why != nullptr || (!needs_destruction(e->s, type, 0) && closure_with_objects(e->m, e->s, type) == nullptr)) return;
+    if (e->clean_count == 128) {
+        fail(e, "this many objects with destructors alive at once");
+        return;
+    }
+    e->clean_at[e->clean_count] = address;
+    e->clean_made_as[e->clean_count] = ++e->clean_made;
+    e->clean_fn[e->clean_count] = Str{};
+    e->clean_flag[e->clean_count] = flag;
+    e->clean_held[e->clean_count] = held;
     e->clean_type[e->clean_count++] = type;
     eh_mark(e);
 }
@@ -4135,6 +4145,8 @@ void push_stack_restore(Emit* e, Str saved) {
     e->clean_at[e->clean_count] = saved;
     e->clean_made_as[e->clean_count] = ++e->clean_made;
     e->clean_fn[e->clean_count] = Str{};
+    e->clean_flag[e->clean_count] = Str{};
+    e->clean_held[e->clean_count] = Str{};
     e->clean_type[e->clean_count++] = 0;
 }
 
@@ -4149,6 +4161,8 @@ void push_cleanup_call(Emit* e, Str address, Str fn) {
     e->clean_at[e->clean_count] = address;
     e->clean_made_as[e->clean_count] = ++e->clean_made;
     e->clean_fn[e->clean_count] = fn;
+    e->clean_flag[e->clean_count] = Str{};
+    e->clean_held[e->clean_count] = Str{};
     e->clean_type[e->clean_count++] = 0;
 }
 
@@ -4187,6 +4201,29 @@ void push_temp(Emit* e, Str address, QualType type) {
     eh_mark(e);
 }
 
+// Destroys the object at `at` (its address kept in `held` if that is an instruction's value) if the byte `flag` says it was
+// made, and clears the byte.
+void destroy_if_made(Emit* e, Str at, Str held, Str flag, QualType type) {
+    ensure_block(e);
+    Str was = temp_name(e);
+    Str made = temp_name(e);
+    u32 yes = e->labels++;
+    u32 done = e->labels++;
+    putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(was), S(flag));
+    putf(e->out, "  %.*s = icmp ne i8 %.*s, 0\n", S(made), S(was));
+    branch_if(e, made, yes, done);
+    begin_block(e, yes);
+    if (held.len != 0) {
+        at = temp_name(e);
+        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(at), S(held));
+    }
+    destroy_object(e, at, type, 0);
+    ensure_block(e);
+    putf(e->out, "  store i8 0, ptr %.*s, align 1\n", S(flag));
+    branch(e, done);
+    begin_block(e, done);
+}
+
 // The end of an expression that is not part of another: its temporaries are destroyed, last
 // made first.
 void flush_temps(Emit* e) {
@@ -4198,26 +4235,8 @@ void flush_temps(Emit* e) {
             destroy_object(e, e->stacks.temp_at[e->temp_count], e->stacks.temp_type[e->temp_count], 0);
             continue;
         }
-        ensure_block(e);
-        Str was = temp_name(e);
-        Str made = temp_name(e);
-        u32 yes = e->labels++;
-        u32 done = e->labels++;
-        putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(was), S(flag));
-        putf(e->out, "  %.*s = icmp ne i8 %.*s, 0\n", S(made), S(was));
-        branch_if(e, made, yes, done);
-        begin_block(e, yes);
-        Str at = e->stacks.temp_at[e->temp_count];
-        Str held = e->stacks.temp_held[e->temp_count];
-        if (held.len != 0) {
-            at = temp_name(e);
-            putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(at), S(held));
-        }
-        destroy_object(e, at, e->stacks.temp_type[e->temp_count], 0);
-        ensure_block(e);
-        putf(e->out, "  store i8 0, ptr %.*s, align 1\n", S(flag));
-        branch(e, done);
-        begin_block(e, done);
+        destroy_if_made(e, e->stacks.temp_at[e->temp_count], e->stacks.temp_held[e->temp_count], flag, e->stacks.temp_type[e->temp_count]);
+        continue;
     }
     e->temp_count = e->temp_floor;
     eh_mark(e);
@@ -4232,6 +4251,12 @@ void params_destroyed_first_to_last(Emit* e, u32 from) {
         Str at = e->clean_at[lo];
         QualType type = e->clean_type[lo];
         Str fn = e->clean_fn[lo];
+        Str flag = e->clean_flag[lo];
+        Str held = e->clean_held[lo];
+        e->clean_flag[lo] = e->clean_flag[hi];
+        e->clean_held[lo] = e->clean_held[hi];
+        e->clean_flag[hi] = flag;
+        e->clean_held[hi] = held;
         e->clean_at[lo] = e->clean_at[hi];
         e->clean_type[lo] = e->clean_type[hi];
         e->clean_fn[lo] = e->clean_fn[hi];
@@ -4256,6 +4281,10 @@ void destroy_down_to(Emit* e, u32 down_to) {
             Str stack = temp_name(e);
             putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(stack), S(e->clean_at[i]));
             putf(e->out, "  call void @llvm.stackrestore.p0(ptr %.*s)\n", S(stack));
+            continue;
+        }
+        if (e->clean_flag[i].len != 0) {
+            destroy_if_made(e, e->clean_at[i], e->clean_held[i], e->clean_flag[i], e->clean_type[i]);
             continue;
         }
         destroy_object(e, e->clean_at[i], e->clean_type[i], 0);
@@ -19899,16 +19928,91 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             push_clean(e, kept_at, kept_type);
             return;
         }
-        // A temporary a reference is bound to lives as long as the reference.
-        for (u32 i = e->temp_floor; i < e->temp_count; ++i) {
-            if (e->stacks.temp_flag[i].len != 0) {
+        // A temporary a reference is bound to lives as long as the reference. (Where some were made
+        // where they may not be evaluated, "c ? A()[i] : B()", which of them the reference is into is
+        // known when it is bound: that one is kept, and the others end with the expression.)
+        bool any_flagged = false;
+        for (u32 i = e->temp_floor; i < e->temp_count; ++i) any_flagged = any_flagged || e->stacks.temp_flag[i].len != 0;
+        // ("a ?: b": a is evaluated once and what it makes is not extended, as clang does not see through that.)
+        bool elided = false;
+        {
+            u32 written = init;
+            while (written != 0 && p->nodes.data[written].kind == NodeKind::Paren) written = p->nodes.data[written].first;
+            if (written != 0 && p->nodes.data[written].kind == NodeKind::Conditional) {
+                u32 yes = p->nodes.data[p->nodes.data[written].first].next;
+                elided = yes != 0 && p->nodes.data[yes].next == 0;
+            }
+        }
+        for (u32 i = e->temp_floor; i < e->temp_count && e->why == nullptr; ++i) {
+            if (!any_flagged) {
+                push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
+                continue;
+            }
+            Str flag = e->stacks.temp_flag[i];
+            QualType made_type = e->stacks.temp_type[i];
+            if (!needs_destruction(s, made_type, 0) && closure_with_objects(e->m, s, made_type) == nullptr) continue;
+            u64 size = 0;
+            u32 align = 0;
+            Why size_why = Why::None;
+            if (!sema_size_align(s, made_type, &size, &align, &size_why)) {
                 fail(e, "a reference bound to a temporary that may not have been made");
                 return;
             }
-            push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
+            Str kept_flag = temp_slot(e, 1, 1);
+            if (e->why != nullptr) return;
+            e->slot_aligns[e->slot_count - 1] |= kSlotZeroed;
+            Str end_flag = temp_slot(e, 1, 1);
+            if (e->why != nullptr) return;
+            e->slot_aligns[e->slot_count - 1] |= kSlotZeroed;
+            ensure_block(e);
+            Str at = e->stacks.temp_at[i];
+            if (e->stacks.temp_held[i].len != 0) {
+                at = temp_name(e);
+                putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(at), S(e->stacks.temp_held[i]));
+            }
+            Str from_start = temp_name(e);
+            Str in_range = temp_name(e);
+            Str to = temp_name(e);
+            Str start = temp_name(e);
+            putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(to), S(bound));
+            putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(start), S(at));
+            putf(e->out, "  %.*s = sub i64 %.*s, %.*s\n", S(from_start), S(to), S(start));
+            putf(e->out, "  %.*s = icmp ult i64 %.*s, %llu\n", S(in_range), S(from_start), static_cast<unsigned long long>(size));
+            Str made = temp_name(e);
+            if (flag.len != 0) {
+                Str was = temp_name(e);
+                putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(was), S(flag));
+                putf(e->out, "  %.*s = icmp ne i8 %.*s, 0\n", S(made), S(was));
+            } else {
+                putf(e->out, "  %.*s = icmp eq i8 0, 0\n", S(made));
+            }
+            Str extends = temp_name(e);
+            Str not_in = temp_name(e);
+            Str at_end = temp_name(e);
+            Str extends_byte = temp_name(e);
+            Str at_end_byte = temp_name(e);
+            if (elided && flag.len == 0) {
+                putf(e->out, "  %.*s = and i1 %.*s, false\n", S(extends), S(made));
+                putf(e->out, "  %.*s = xor i1 false, true\n", S(not_in));
+            } else {
+                putf(e->out, "  %.*s = and i1 %.*s, %.*s\n", S(extends), S(made), S(in_range));
+                putf(e->out, "  %.*s = xor i1 %.*s, true\n", S(not_in), S(in_range));
+            }
+            putf(e->out, "  %.*s = and i1 %.*s, %.*s\n", S(at_end), S(made), S(not_in));
+            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(extends_byte), S(extends));
+            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(at_end_byte), S(at_end));
+            putf(e->out, "  store i8 %.*s, ptr %.*s, align 1\n", S(extends_byte), S(kept_flag));
+            putf(e->out, "  store i8 %.*s, ptr %.*s, align 1\n", S(at_end_byte), S(end_flag));
+            // (It ends with the expression if it is not the one kept; the flag that says it was made says that now.)
+            e->stacks.temp_flag[i] = end_flag;
+            push_clean_flagged(e, e->stacks.temp_at[i], made_type, kept_flag, e->stacks.temp_held[i]);
         }
-        e->temp_count = e->temp_floor;
         eh_mark(e);
+        if (any_flagged) {
+            flush_temps(e);
+        } else {
+            e->temp_count = e->temp_floor;
+        }
         return;
     }
     Scalar sc = scalar_of(s, type);
@@ -30214,7 +30318,7 @@ static u32 eh_target_now(Emit* e) {
         if (e->clean_eh_key[i] != e->clean_made_as[i] || e->clean_eh_in[i] != code) {
             e->clean_eh_key[i] = e->clean_made_as[i];
             e->clean_eh_in[i] = code;
-            e->clean_eh_out[i] = eh_node(e, e->clean_at[i], Str{}, Str{}, e->clean_type[i], r.pad, code);
+            e->clean_eh_out[i] = eh_node(e, e->clean_at[i], e->clean_flag[i], e->clean_held[i], e->clean_type[i], r.pad, code);
         }
         code = e->clean_eh_out[i];
     }

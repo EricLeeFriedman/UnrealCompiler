@@ -1,5 +1,5 @@
-// "new T(a, b)" in a requires-expression where no constructor takes the arguments is false, not an
-// error (std::construct_at's constraint).
+// "::new (p) T(a, b)" in a requires-expression where no constructor takes the arguments is false and
+// reports nothing (std::construct_at's constraint).
 using size_t = decltype(sizeof(0));
 inline void* operator new(size_t, void* p) noexcept { return p; }
 struct S { S(int, char); S(int); };

@@ -14,6 +14,8 @@
 //   3. Our frontend (preprocessor, parser, semantic analysis, IR) runs in this process.
 //   4. LLVM makes the object from the module at the build's optimisation (full_build.py's
 //      BACKEND_FLAGS: -O2), written where /Fo says. The module is <object>.ucc.ll until then.
+//      Or, with UCC_BACKEND=ours, our own backend (src/backend) does, in this process and from the
+//      module in memory: see "Our own backend" below.
 //   5. With /clang:-MF<file>, that file lists everything the compile read, as clang-cl's -MD
 //      does, for UBT's dependency checks.
 //
@@ -43,6 +45,15 @@
 // made. The first compile that finds such an image makes it again, from the arguments the .pch
 // lists, while the others wait for it (cc_refresh_pch_image); ucc-build does the same for every
 // PCH a build uses before it starts, and says so.
+//
+// Our own backend (docs/self-host.md, "Through our own backend"). CcSettings::backend says who
+// makes the object from our module. It comes from the compile's own environment (UCC_BACKEND), which
+// this process inherits: the compile server is not on this route, so what it was started with does
+// not matter. Nothing kept between compiles depends on it: the predefined macros and a precompiled
+// header's image are the same for both backends, and a split compile's module is too. The object is
+// the module's at -O0 whatever /O says, has no debug info, and has a zero time stamp, as LLVM's
+// here. A module our backend does not compile goes to LLVM whole, as if the switch were off, and
+// the compile's line in the frontend log says so and why; with kCcBackendOursOnly it is an error.
 #pragma once
 
 #include "server/cc_args.h"
@@ -59,6 +70,15 @@ enum : i32 {
     kCcIncomplete = 74,     // the module leaves something out ("; not generated")
     kCcLlvmFailed = 75,     // LLVM did not make the object
     kCcWriteFailed = 76,    // the module or the dependency file could not be written
+    kCcBackendRefused = 77, // our backend does not compile the module, and LLVM may not (kCcBackendOursOnly):
+                            // the one code after which clang-cl is not asked either
+};
+
+// Who makes the object from our frontend's module: CcSettings::backend.
+enum : u32 {
+    kCcBackendLlvm = 0,
+    kCcBackendOurs = 1,      // our backend, and LLVM for a module it does not compile
+    kCcBackendOursOnly = 2,  // our backend, or an error
 };
 
 // A compile split in two, so that the share step (cc_share.h) can run between its halves, over
@@ -87,8 +107,19 @@ struct CcSettings {
     bool verbose;         // a line of timings on stderr
     bool profile;         // a phase record in <object>.ucc.prof (UCC_PROFILE, docs/profiling.md)
     u32 stage;            // 0: the whole compile; kCcStageIr or kCcStageLlvm: one half of it
+    u32 backend;          // kCcBackend*
 };
 UC_ASSERT_PLAIN_DATA(CcSettings);
+
+// What our backend did for a compile (CcSettings::backend), for the log.
+struct CcBackendReport {
+    bool asked;  // it was given the module: all else is zero when not
+    bool ours;   // it made the object; else `why` says why not
+    bool no_debug_info;  // it made the object of a module with debug info, which it does not write
+    char why[384];
+    char function[1024];  // the function `why` is about, cut short if need be; empty when it is about none
+};
+UC_ASSERT_PLAIN_DATA(CcBackendReport);
 
 // The file beside the object that a compile with CcSettings::profile appends its phase record to.
 constexpr const char* kCcProfileSuffix = ".ucc.prof";
@@ -111,11 +142,12 @@ CcImageState cc_refresh_pch_image(Arena* arena, const CcSettings& settings, Str 
 
 // Compiles the clang-cl compile `args` (already split, before response files are expanded) in
 // this process. Returns 0 when the object, and the dependency file if one was asked for, are
-// written; otherwise one of the codes above.
-i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> args);
+// written; otherwise one of the codes above. `report` is filled in when settings.backend is set.
+i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> args, CcBackendReport* report);
 
 // The reason for an exit code of the --ucc-frontend process, for the log.
 const char* cc_exit_reason(i32 code);
+bool cc_exit_crashed(i32 code);  // none of the codes above
 
 // The flags full_build.py's LLVM step gives clang: the build's /Ox as -O2, and a zero time stamp
 // in the COFF header so that the same module always makes the same bytes.

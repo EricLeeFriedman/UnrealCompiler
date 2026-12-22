@@ -64,7 +64,7 @@ def for_older_clang(text, major):
 
 
 def default_ucc_backend():
-    found = os.environ.get("UCC_BACKEND")
+    found = os.environ.get("UCC_BACKEND_EXE")
     if found:
         return found
     for config in ("release", "relwithdebinfo", "debug", ""):

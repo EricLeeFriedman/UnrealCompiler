@@ -79,6 +79,11 @@ depends on the optimization level is judged the same way on both sides. Ours is 
 `ucc.exe` with the same command line and must run and exit 0 (or, for a `.compile.pass.cpp` test, compile). Tests
 built by their own scripts are not counted. CI runs it in two halves (`--shard`).
 
+**With our own backend** (`--backend ours`, Windows only). `singlesource-cxx`, `msvc-stl` and the C
+suites `torture` and `singlesource` can have our objects made by our backend instead of LLVM. The run
+is then the suite `<suite>.backend-ours`, with a baseline of its own:
+[backend-testing.md](backend-testing.md#on-windows).
+
 **libc++'s own tests** (`libcxx`). The `.pass.cpp` files of `libcxx/test/std` and `libcxx/test/libcxx`,
 each compiled by `ucc-frontend --check` against libc++'s headers (`tests/conformance/libcxx` holds the
 `__config_site` and assertion handler cmake would write): it passes when we report no error. The test's

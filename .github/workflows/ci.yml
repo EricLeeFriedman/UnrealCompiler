@@ -825,10 +825,217 @@ jobs:
             backend-*.json
             fuzz-work/failures
             fuzz-work/summary.json
+  # Our own backend on Windows (docs/backend-testing.md, "On Windows"): the self-build and the C++
+  # suites again, each with UCC_BACKEND=ours, so our backend makes the objects and LLVM only those
+  # of modules ours does not compile. Those are counted, with why, and are not passes. A suite
+  # with no baseline yet (tests/conformance/baseline/<suite>.backend-ours.txt) is only reported.
+  backend-self-host:
+    name: Backend self-host
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }} and its license
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
+          Get-ChildItem llvm/bin/clang-cl.exe, llvm/bin/lld-link.exe, llvm/lib/clang
+      - name: Stage 1 (clang-cl), stage 2 and stage 3 (our frontend and our backend)
+        shell: pwsh
+        run: python build.py selfhost --compiler "$PWD\llvm\bin\clang-cl.exe" --real-clang-cl "$PWD\llvm\bin\clang-cl.exe" --out build\selfhost --backend ours
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: backend-self-host-logs
+          path: |
+            build/selfhost/*/frontend.log
+            build/selfhost/differ/**
+            build/selfhost/*/obj/*.ucc.ll
+
+  backend-cxx-windows:
+    name: Backend C++ programs (Windows)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }}
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
+      - uses: actions/cache@v4
+        with:
+          path: conformance-cache
+          key: conformance-win-${{ hashFiles('tests/conformance/conformance.py') }}
+      - name: Build ucc.exe
+        shell: pwsh
+        run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
+      - name: Fetch the suites at their pinned commits
+        run: python tests/conformance/conformance.py fetch --cache conformance-cache
+      - name: llvm-test-suite SingleSource, C++
+        shell: pwsh
+        run: |
+          python tests/conformance/conformance.py run singlesource-cxx --backend ours --cache conformance-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out singlesource-cxx.json
+          python tests/conformance/conformance.py check singlesource-cxx.json
+      - name: What does not pass, and why
+        if: always()
+        run: python tests/conformance/conformance.py show singlesource-cxx.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-cxx-windows-results
+          path: "*.json"
+
+  backend-c-windows:
+    name: Backend C programs (Windows)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }}
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
+      - uses: actions/cache@v4
+        with:
+          path: conformance-cache
+          key: conformance-win-${{ hashFiles('tests/conformance/conformance.py') }}
+      - name: Build ucc.exe
+        shell: pwsh
+        run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
+      - name: Fetch the suites at their pinned commits
+        run: python tests/conformance/conformance.py fetch --cache conformance-cache
+      - name: GCC torture
+        if: always()
+        shell: pwsh
+        run: |
+          python tests/conformance/conformance.py run torture --backend ours --cache conformance-cache --ucc-frontend build\bin\ucc-frontend.exe --clang "$PWD\llvm\bin\clang.exe" --out torture.json
+          python tests/conformance/conformance.py check torture.json
+      - name: "GCC torture: what does not pass, and why"
+        if: always()
+        run: python tests/conformance/conformance.py show torture.json
+      - name: llvm-test-suite SingleSource, C
+        if: always()
+        shell: pwsh
+        run: |
+          python tests/conformance/conformance.py run singlesource --backend ours --cache conformance-cache --ucc-frontend build\bin\ucc-frontend.exe --clang "$PWD\llvm\bin\clang.exe" --out singlesource.json
+          python tests/conformance/conformance.py check singlesource.json
+      - name: "llvm-test-suite SingleSource, C: what does not pass, and why"
+        if: always()
+        run: python tests/conformance/conformance.py show singlesource.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-c-windows-results
+          path: "*.json"
+
+  backend-msvc-stl:
+    name: Backend MSVC STL tests (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["0/2", "1/2"]
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }}
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
+      - name: Build ucc.exe
+        shell: pwsh
+        run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
+      - name: Fetch the MSVC STL's tests for the runner's STL
+        run: python tests/conformance/conformance.py fetch-stl --cache stl-cache
+      - name: MSVC STL tests
+        shell: pwsh
+        run: |
+          python tests/conformance/conformance.py run msvc-stl --backend ours --shard "${{ matrix.shard }}" --cache stl-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out msvc-stl.json
+          python tests/conformance/conformance.py check msvc-stl.json
+      - name: What does not pass, and why
+        if: always()
+        run: python tests/conformance/conformance.py show msvc-stl.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-msvc-stl-results-${{ strategy.job-index }}
+          path: "*.json"
 
   passed:
     name: CI passed
-    needs: [changes, windows, linux, self-host, ubt, package, conformance, backend, conformance-windows, conformance-msvc-stl, backend-fuzz, backend-mixed, backend-interp, backend-ours]
+    needs: [changes, windows, linux, self-host, ubt, package, conformance, backend, conformance-windows, conformance-msvc-stl, backend-fuzz, backend-mixed, backend-interp, backend-ours, backend-self-host, backend-cxx-windows, backend-c-windows, backend-msvc-stl]
     if: always()
     runs-on: ubuntu-24.04
     steps:

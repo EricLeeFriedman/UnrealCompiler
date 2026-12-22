@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""UCC_BACKEND: who makes the object from our frontend's module (src/server/cc_compile.h).
+
+The shim compiles real C++ with our frontend and our backend. LLVM is the fake compiler, whose
+"objects" say that they are LLVM's, so the test needs no LLVM and sees at once who made what.
+On Linux x86-64 the object our backend makes is also loaded and run (ucc-objrun).
+
+    python backend_switch_test.py --server ucc-server --shim ucc-shim --compiler ucc_fake_compiler --objrun ucc-objrun
+"""
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+REPO = Path(__file__).resolve().parents[2]
+PREDEFINES = REPO / "tests/conformance/sysroot/predefines_cxx.h"
+FAILURE = 125  # the shim's own
+
+GOOD = '''#include "twice.h"
+extern "C" int printf(const char*, ...);
+int main() { Twice<int> t{21}; printf("answer %d\\n", t.get()); return t.get() - 42; }
+'''
+HEADER = "#pragma once\ntemplate <class T> struct Twice { T v; T get() { return v * 2; } };\n"
+# (Inline assembly with text in it: our backend has no assembler, so it stays refused.)
+REFUSED = '''int fine() { return 1; }
+int needs_llvm() { __asm__ volatile("pause; pause"); return 2; }
+'''
+
+
+class Test:
+    def __init__(self, args, root):
+        self.args, self.root, self.failures, self.checks = args, root, 0, 0
+        self.bin = root / "bin"
+        self.bin.mkdir()
+        self.shim = self.bin / ("clang-cl" + EXE)
+        shutil.copy2(args.shim, self.shim)
+        self.log = root / "frontend.log"
+        self.endpoint = r"\\.\pipe\ucc-test-%d-%s" % (os.getpid(), uuid.uuid4().hex[:8]) if WINDOWS else str(root / "s")
+        self.configure()
+
+    def configure(self, *settings):
+        (self.bin / "ucc.cfg").write_text("\n".join([
+            "real_compiler = %s" % self.args.compiler, "clang = %s" % self.args.compiler, "frontend = 1",
+            "frontend_log = %s" % self.log, "server = %s" % self.args.server, *settings]) + "\n", encoding="utf-8")
+
+    def check(self, ok, what):
+        self.checks += 1
+        if not ok:
+            self.failures += 1
+            print("  FAILED: " + what, flush=True)
+
+    def compile(self, folder, source, *flags, backend=None, **env):
+        """(exit code, stderr, the object or None, the log's lines as lists of fields)"""
+        work = self.root / folder
+        work.mkdir(exist_ok=True)
+        (work / "twice.h").write_text(HEADER, encoding="utf-8")
+        (work / "unit.cpp").write_text(source, encoding="utf-8")
+        if self.log.exists():
+            self.log.unlink()
+        e = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
+        e.update(UCC_ENDPOINT=self.endpoint, UCC_TEST_PREDEFINES=str(PREDEFINES), UCC_DISABLE="1")
+        if backend is not None:
+            e["UCC_BACKEND"] = backend
+        e.update(env)
+        flags = list(flags) or ["/O2"]
+        r = subprocess.run([str(self.shim), *(f for f in flags if f.startswith("--")), "/nologo", "/c", "/std:c++20", "unit.cpp", "/Founit.obj",
+                            *(f for f in flags if not f.startswith("--"))], cwd=str(work), env=e, capture_output=True, timeout=120)
+        obj = work / "unit.obj"
+        lines = self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
+        return r.returncode, r.stderr.decode(errors="replace"), obj.read_bytes() if obj.exists() else None, [l.split("\t") for l in lines]
+
+    def run(self):
+        ours = lambda o: o is not None and o[:2] == b"\x64\x86"
+        llvm = lambda o: o is not None and o.startswith(b"LLVM's object")
+
+        print("- off by default", flush=True)
+        for value in (None, "", "0", "llvm"):
+            code, err, obj, log = self.compile("off", GOOD, backend=value)
+            self.check(code == 0 and llvm(obj), "UCC_BACKEND %r: LLVM makes the object: %d %s" % (value, code, err))
+            self.check([l[0] for l in log] == ["ours"] and log[0][3] == "", "UCC_BACKEND %r: the log line is as ever: %s" % (value, log))
+
+        print("- ours", flush=True)
+        code, err, first, log = self.compile("ours", GOOD, "/O2", "/clang:-MD", "/clang:-MFunit.d", backend="ours")
+        self.check(code == 0 and ours(first), "our backend makes the object: %d %s" % (code, err))
+        self.check(first is not None and first[4:8] == bytes(4), "the object has no time stamp")
+        self.check(len(log) == 1 and log[0][0] == "ours" and log[0][2:] == ["unit.cpp", "backend: ours"], "the log says so: %s" % log)
+        left = sorted(p.name for p in (self.root / "ours").iterdir())
+        self.check(left == ["twice.h", "unit.cpp", "unit.d", "unit.obj"], "nothing else is left beside it: %s" % left)
+        depfile = (self.root / "ours" / "unit.d").read_text(encoding="utf-8")
+        self.check("unit.cpp" in depfile and "twice.h" in depfile, "the dependency file lists what was read: %s" % depfile)
+        code, _, again, _ = self.compile("ours", GOOD, "/Od", backend="ours")
+        self.check(code == 0 and again == first, "the same bytes again, whatever /O says")
+        if sys.platform.startswith("linux") and os.uname().machine == "x86_64":
+            r = subprocess.run([self.args.objrun, str(self.root / "ours" / "unit.obj")], capture_output=True, text=True, timeout=60)
+            self.check((r.returncode, r.stdout) == (0, "answer 42\n"), "the program runs: %d %r %r" % (r.returncode, r.stdout, r.stderr))
+
+        print("- a server started without the switch", flush=True)
+        # A compile that needs the server starts one with the environment it has: no UCC_BACKEND.
+        e = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
+        r = subprocess.run([str(self.shim), "--out", "server.obj"], cwd=str(self.root), env=dict(e, UCC_ENDPOINT=self.endpoint, UCC_REQUIRE_SERVER="1"),
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        self.check(r.returncode == 0, "the server is up: %d" % r.returncode)
+        code, err, obj, _ = self.compile("served", GOOD, backend="ours", UCC_DISABLE="0", UCC_REQUIRE_SERVER="1")
+        self.check(code == 0 and obj == first, "the compile's own setting holds: %d %s" % (code, err))
+        code, err, obj, _ = self.compile("served", GOOD, UCC_DISABLE="0", UCC_REQUIRE_SERVER="1")
+        self.check(code == 0 and llvm(obj), "and so does its absence: %d %s" % (code, err))
+
+        print("- a module our backend does not compile", flush=True)
+        _, _, plain, _ = self.compile("refused", REFUSED)
+        code, err, obj, log = self.compile("refused", REFUSED, backend="ours")
+        self.check(code == 0 and llvm(obj) and obj == plain, "LLVM makes the same object as with the switch off: %d %s" % (code, err))
+        self.check(err == "", "quietly: %r" % err)
+        self.check(len(log) == 1 and log[0][0] == "ours" and log[0][3].startswith("backend: LLVM: not generated: ") and "needs_llvm" in log[0][4],
+                   "the log says why, and in which function: %s" % log)
+        self.check(not (self.root / "refused" / "unit.obj.ucc.ll").exists(), "the module given to LLVM is deleted")
+        (self.root / "refused" / "unit.obj").unlink()
+        code, err, obj, log = self.compile("refused", REFUSED, backend="ours-only")
+        self.check(code == 1 and obj is None, "ours-only: it is an error: %d" % code)
+        self.check("unit.cpp" in err and "not generated" in err and "needs_llvm" in err, "which says why: %r" % err)
+        self.check(len(log) == 1 and log[0][0] == "error" and log[0][3].startswith("backend: not generated: "), "in the log too: %s" % log)
+        code, err, obj, log = self.compile("only", GOOD, backend="ours-only")
+        self.check(code == 0 and obj == first and log[0][3] == "backend: ours", "ours-only compiles what ours does: %d %s %s" % (code, err, log))
+
+        print("- a value that means nothing", flush=True)
+        code, err, obj, _ = self.compile("typo", GOOD, backend="our")
+        self.check(code == FAILURE and obj is None and "UCC_BACKEND" in err, "is an error: %d %r" % (code, err))
+
+        print("- a split compile", flush=True)
+        for source, what in ((GOOD, ours), (REFUSED, llvm)):
+            work = self.root / "split"
+            shutil.rmtree(work, ignore_errors=True)
+            code, err, obj, log = self.compile("split", source, "--ucc-stage=ir", backend="ours")
+            self.check(code == 0 and obj is None and (work / "unit.obj.ucc.ll").exists(), "the first half writes the module: %d %s" % (code, err))
+            self.check(len(log) == 1 and log[0][3] == "", "and its log line names no backend: %s" % log)
+            code, err, obj, log = self.compile("split", source, "--ucc-stage=llvm", backend="ours")
+            self.check(code == 0 and what(obj), "the second half makes the object: %d %s" % (code, err))
+            self.check(source != GOOD or obj == first, "the same as a compile that is not split")
+            self.check(len(log) == 1 and log[0][3].startswith("backend: "), "and the log says who: %s" % log)
+            self.check(not (work / "unit.obj.ucc.ll").exists() and not (work / "unit.obj.ucc.share").exists(), "the first half's files are deleted")
+
+        print("- a precompiled header", flush=True)
+        code, err, obj, log = self.compile("pch", '#include "twice.h"\n', "/Yctwice.h", "/Fptwice.h.pch", backend="ours")
+        self.check(code == 0 and ours(obj) and (self.root / "pch" / "twice.h.pch").exists(), "its object is ours: %d %s" % (code, err))
+        code, err, obj, log = self.compile("pch", GOOD, "/FItwice.h", "/Yutwice.h", "/Fptwice.h.pch", backend="ours")
+        self.check(code == 0 and ours(obj) and log[0][3] == "backend: ours", "so is that of a compile that uses it: %d %s %s" % (code, err, log))
+
+        print("- debug info", flush=True)
+        self.configure("frontend_debug_info = 1")
+        code, err, obj, log = self.compile("debug", GOOD, "/Z7", backend="ours")
+        self.check(code == 0 and ours(obj) and log[0][3] == "backend: ours (without the debug info)", "is left out, and the log says so: %d %s %s" % (code, err, log))
+        _, _, plain, _ = self.compile("debug", REFUSED, "/Z7", UCC_KEEP_IR="1")
+        module = (self.root / "debug" / "unit.obj.ucc.ll").read_bytes()
+        (self.root / "debug" / "unit.obj.ucc.ll").unlink()
+        self.compile("debug", REFUSED, "/Z7", backend="ours", UCC_KEEP_IR="1")
+        self.check((self.root / "debug" / "unit.obj.ucc.ll").read_bytes() == module and b"!DICompileUnit" in module, "LLVM gets the module with it")
+        self.configure()
+
+        print("- the phase record", flush=True)
+        self.compile("profile", GOOD, backend="ours", UCC_PROFILE="1")
+        self.compile("profile", REFUSED, backend="ours", UCC_PROFILE="1")
+        self.compile("profile", GOOD, UCC_PROFILE="1")
+        records = [json.loads(l) for l in (self.root / "profile" / "unit.obj.ucc.prof").read_text(encoding="utf-8").splitlines()]
+        records = [r for r in records if r["stage"] == "whole"]
+        self.check([r.get("backend") for r in records] == ["ours", "llvm", None], "says who made the object: %s" % records)
+        self.check(records[0]["backend_us"] > 0 and records[0]["llvm_us"] == 0 and records[0]["object_bytes"] == len(first), "with our backend's time: %s" % records[0])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    for name in ("server", "shim", "compiler", "objrun"):
+        parser.add_argument("--" + name, required=True, type=lambda p: str(Path(p).resolve()))
+    args = parser.parse_args()
+    root = Path(tempfile.mkdtemp(prefix="ucc-backend-switch-")).resolve()
+    test = Test(args, root)
+    try:
+        test.run()
+    finally:
+        subprocess.run([args.server, "--endpoint", test.endpoint, "--stop"], capture_output=True, timeout=60)
+        shutil.rmtree(root, ignore_errors=True)
+    print("%d/%d checks passed" % (test.checks - test.failures, test.checks))
+    return 1 if test.failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

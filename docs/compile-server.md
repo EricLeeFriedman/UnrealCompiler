@@ -100,6 +100,7 @@ Shim switches, as environment variables:
 | `UCC_DISABLE=1` | Skip the server; the shim runs the real compiler itself. |
 | `UCC_REQUIRE_SERVER=1` | Fail instead of falling back. The benchmark sets it so a fallback cannot pass as a server measurement. |
 | `UCC_ENDPOINT=<pipe>` | Use another pipe name. |
+| `UCC_BACKEND=ours` | Our own backend makes the objects of the compiles our frontend takes ([self-host.md](self-host.md#the-switch)). Read by the compile's own process, never by the server. |
 | `UCC_VERBOSE=1` | One line per compile on stderr, with timings. |
 
 ## PCH debug info
@@ -234,7 +235,8 @@ both modes.
 |---|---|
 | `ucc_protocol` | Wire format round trips, every header rejection, config parsing. |
 | `ucc_end_to_end` | Shim and server against a fake compiler: quoting, Unicode, environment, working directory, exit codes, large and merged output, 64 parallel compiles, cancel, fallbacks, stop. |
+| `ucc_backend_switch` | `UCC_BACKEND`: our frontend and backend for real, with the fake compiler as LLVM. |
 | `ucc_passthrough_check` | The checker itself, including timestamp-only and non-reproducible outputs. |
 
-The test sources are in `tests/server/`. All three run on Windows and Linux. The Linux build uses Unix sockets and `posix_spawn` behind the
+The test sources are in `tests/server/`. All of them run on Windows and Linux. The Linux build uses Unix sockets and `posix_spawn` behind the
 same interface (`src/server/os.h`), so the server and shim logic is exercised wherever CI runs.

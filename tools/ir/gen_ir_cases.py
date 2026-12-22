@@ -233,6 +233,8 @@ def linkages(text):
             kind = "shared"
         else:
             kind = "strong"
+        # (clang writes a byte that is not ASCII as "\\C3"; ours may write it as it is.)
+        name = re.sub(r"\\([0-9A-Fa-f]{2})", lambda x: bytes([int(x.group(1), 16)]).decode("latin-1"), name.encode("utf-8").decode("latin-1") if any(ord(ch) > 127 for ch in name) else name)
         found[name] = kind + ("+dllexport" if "dllexport" in words else "")
     return found
 

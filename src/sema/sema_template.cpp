@@ -477,7 +477,7 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 return false;
             }
             QualType type = value_param_type(s, tmpl, parent, param, bound, count);
-            if (in.reserved == kArgVariable) return variable_arg(s, tmpl, parent, param, bound, count, type, in, out, why);
+            if (in.reserved == kArgVariable || in.reserved == kArgUuid) return variable_arg(s, tmpl, parent, param, bound, count, type, in, out, why);
             if (in.reserved == kArgBraced) {
                 // A list in braces for a parameter of class type: the object its constructor makes of the elements.
                 TArg made = {};
@@ -3691,7 +3691,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             d.slots[i] = made;
             continue;
         }
-        if (written[i].reserved == kArgVariable && param_kind == DeclKind::TemplateValueParam) {
+        if ((written[i].reserved == kArgVariable || written[i].reserved == kArgUuid) && param_kind == DeclKind::TemplateValueParam) {
             // A variable: itself for a reference or a pointer, else its value.
             Why why = Why::None;
             if (!variable_arg(s, tmpl, parent, d.params[i], d.slots, i, value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i], &d.slots[i], &why)) return 0;
@@ -5242,6 +5242,29 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type = 
     return true;
 }
 
+// "&__uuidof(C)" of a class that has a GUID: as a kArgUuid argument. False if it is not that.
+bool uuid_arg(Sema* s, u32 node, Env env, TArg* out) {
+    const Parser* p = s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    if (p->nodes.data[node].kind != NodeKind::Unary || p->nodes.data[node].op != static_cast<u16>(Tok::Amp)) return false;
+    node = p->nodes.data[node].first;
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Typeid || kw_at(s, p->nodes.data[node].tok) != Kw::uuidof) return false;
+    u32 operand = p->nodes.data[node].first;
+    if (operand == 0 || p->nodes.data[operand].kind != NodeKind::Type) return false;
+    QualType type = read_type_id(s, p->nodes.data[operand].tok, p->nodes.data[operand].extra, env);
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return false;
+    u32 cls = canonical_type(s, type).a;
+    u8 guid[16] = {};
+    QualType guid_class = guid_type(s);
+    if (guid_class == 0 || !class_uuid(s, cls, guid)) return false;
+    *out = {};
+    out->kind = ArgKind::Value;
+    out->reserved = kArgUuid;
+    out->type = type_pointer(s, guid_class | kQualConst);
+    out->value = cls;
+    return true;
+}
+
 // One argument written in tokens [first, end).
 bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
     const Parser* p = s->p;
@@ -5262,7 +5285,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             const Node& passed = p->nodes.data[*node];
             TArg given = {};
             if (passed.kind == NodeKind::Name && passed.ref != 0 && p->decls.data[passed.ref].kind == DeclKind::TemplateValueParam && passed.extra == passed.tok &&
-                find_binding(s, env.inst, passed.ref, &given) && given.kind == ArgKind::Value && (given.reserved == kArgFunction || given.reserved == kArgMember || given.reserved == kArgVariable)) {
+                find_binding(s, env.inst, passed.ref, &given) && given.kind == ArgKind::Value && (given.reserved == kArgFunction || given.reserved == kArgMember || given.reserved == kArgVariable || given.reserved == kArgUuid)) {
                 *out = given;
                 return true;
             }
@@ -5290,6 +5313,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
         // A variable, for a parameter that is a reference or a pointer (convert_arg makes it its
         // value for one that is not).
         if (static_variable_arg(s, *node, env, out)) return true;
+        if (uuid_arg(s, *node, env, out)) return true;
         Value v = {};
         Why w = Why::None;
         bool evaluated = eval_node(s, *node, env, &v, &w);
@@ -5714,6 +5738,39 @@ QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 cou
     return result;
 }
 
+// For a member class template `tmpl` of a class template's instance `parent`: the template the
+// program writes for that instance alone, "template <> template <class U> struct A<int>::B
+// { ... };" (a ClassTemplate declared outside the class, whose qualifier names `parent`), with a
+// definition. 0 if there is none.
+static u32 member_class_template_specialization(Sema* s, u32 tmpl, u32 parent) {
+    const Parser* p = s->p;
+    if (parent == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate) return 0;
+    const Decl& primary = p->decls.data[tmpl];
+    if (primary.scope == 0 || p->scopes.data[primary.scope].kind != ScopeKind::Class) return 0;
+    for (u32 x = 1; x < p->decls.count; ++x) {
+        const Decl& xd = p->decls.data[x];
+        if (x == tmpl || xd.kind != DeclKind::ClassTemplate || xd.name != primary.name || xd.scope != primary.scope || xd.target == 0) continue;
+        if (xd.parent == p->scopes.data[xd.scope].owner || (xd.flags & (kDeclHidden | kDeclFriend)) || !(p->decls.data[xd.target].flags & kDeclDefinition)) continue;
+        // The qualifier is written between the "struct" and the name: "A<int>::".
+        u32 name = xd.tok;
+        if (name < 3 || !tok_is(s, name - 1, Tok::ColonColon)) continue;
+        u32 head = name - 1;
+        for (u32 back = 0; head > 0 && back < 64; ++back) {
+            Kw k = kw_at(s, head - 1);
+            if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) break;
+            --head;
+        }
+        if (head == 0 || head >= name - 1) continue;
+        QualType type = 0;
+        bool is_namespace = false;
+        Why why = Why::None;
+        if (!read_qualifier(s, head, name - 1, Env{0, x}, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) continue;
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::Record && c.d == parent) return x;
+    }
+    return 0;
+}
+
 bool inst_complete(Sema* s, u32 inst, Why* why) {
     const Parser* p = s->p;
     {
@@ -5764,6 +5821,10 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
         }
         first_bind = chosen.first_bind;
         bind_count = chosen.bind_count;
+    } else if (u32 own = member_class_template_specialization(s, copy.tmpl, copy.parent); own != 0) {
+        // A member class template the program defines for one instance of the class around it,
+        // "template <> template <class U> struct A<int>::B { ... }": that definition.
+        pattern = p->decls.data[own].target;
     } else if (ti->definition != 0) {
         pattern = p->decls.data[ti->definition].target;
     }

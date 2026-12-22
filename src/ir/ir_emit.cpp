@@ -286,6 +286,8 @@ struct Module {
     bool uses_memcpy;
     bool uses_stacksave;  // a variable-length array: llvm.stacksave and llvm.stackrestore
     bool uses_memset;
+    bool uses_atomic_load;   // __atomic_load and __atomic_store: an _Atomic object of a class that is not read in one instruction
+    bool uses_atomic_store;
     bool uses_purecall;
     bool rtti;                     // compiled with run-time type information (_CPPRTTI): tables have locators
     bool unwind;                   // compiled with C++ exceptions (/EHsc, which predefines _CPPUNWIND): an
@@ -1661,6 +1663,16 @@ Val constant(Emit* e, QualType type, u64 bits) {
 // Whether the object `lvalue` is volatile.
 static bool is_volatile(Emit* e, Val lvalue) { return lvalue.type != 0 && (qt_quals(canonical(e->s, lvalue.type)) & kQualVolatile) != 0; }
 
+// Whether the object `lvalue` is C11 atomic ("_Atomic int x").
+static bool is_atomic(Emit* e, Val lvalue) { return lvalue.type != 0 && (qt_quals(canonical(e->s, lvalue.type)) & kQualAtomic) != 0; }
+
+// Whether an atomic object of this kind is read and written with LLVM's atomic instructions: what
+// fits in a register, 8 bytes or fewer, as clang has them for x86_64 (a wider one calls the
+// atomic library, which is not made here).
+static bool atomic_scalar(Scalar sc) {
+    return (sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer || sc.kind == kFloat) && sc.bits <= 64;
+}
+
 // Whether a volatile object of this kind is read and written as an atomic acquire and release,
 // as clang-cl does by Microsoft's meaning of volatile: what fits in a register, 8 bytes or fewer.
 static bool ms_volatile_atomic(Scalar sc) {
@@ -1726,7 +1738,12 @@ Val load(Emit* e, Val lvalue) {
         return v;
     }
     Str loaded = temp_name(e);
-    if (is_volatile(e, lvalue)) {
+    if (is_atomic(e, lvalue)) {
+        // An _Atomic object is read as a sequentially consistent atomic load.
+        if (!atomic_scalar(lvalue.scalar)) return fail(e, "a read of an _Atomic object that is wider than 8 bytes or not a number");
+        putf(e->out, "  %.*s = load atomic%s %s, ptr %.*s seq_cst, align %u\n", S(loaded), is_volatile(e, lvalue) ? " volatile" : "", mem_type(lvalue.scalar), S(lvalue.text),
+             scalar_align(lvalue.scalar));
+    } else if (is_volatile(e, lvalue)) {
         // A volatile object is read each time as written, and with Microsoft's meaning (clang-cl's
         // /volatile:ms) as an acquire: nothing after it moves before it.
         bool atomic = ms_volatile_atomic(lvalue.scalar);
@@ -1761,6 +1778,21 @@ void store(Emit* e, Val v, Str address) {
 // the bytes that hold it are read, its bits replaced, and the bytes written back.
 void store_in(Emit* e, Val v, Val to) {
     if (e->why != nullptr) return;
+    if (to.bit_width == 0 && is_atomic(e, to)) {
+        // (An _Atomic object is written as a sequentially consistent atomic store.)
+        if (!atomic_scalar(v.scalar)) {
+            fail(e, "a write of an _Atomic object that is wider than 8 bytes or not a number");
+            return;
+        }
+        ensure_block(e);
+        Str text = v.text;
+        if (v.scalar.kind == kBool) {
+            text = temp_name(e);
+            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(text), S(v.text));
+        }
+        putf(e->out, "  store atomic%s %s %.*s, ptr %.*s seq_cst, align %u\n", is_volatile(e, to) ? " volatile" : "", mem_type(v.scalar), S(text), S(to.text), scalar_align(v.scalar));
+        return;
+    }
     if (to.bit_width == 0 && is_volatile(e, to)) {
         // (In a volatile object, written each time as written, and as a release: nothing before
         // it moves after it.)
@@ -5021,12 +5053,21 @@ Val typeid_expr(Emit* e, u32 node) {
 
 // "__uuidof(T)": the GUID T's class is declared with, as clang-cl has it: a constant of the
 // module's own, one for the program, "_GUID_" and its digits in lower case.
+Val uuid_object(Emit* e, const u8* g);
 Val uuid_expr(Emit* e, u32 node) {
-    Module* m = e->m;
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a __uuidof or typeid with no type");
     u8 g[16] = {};
     if (!body_uuidof(&e->typer, node, g)) return fail(e, "a __uuidof of a class with no uuid declared");
+    Val v = uuid_object(e, g);
+    v.type = typed.type;
+    return v;
+}
+
+// The constant of the GUID `g`, as clang-cl has it: one of the module's own, "_GUID_" and its
+// digits in lower case; it is the object's address.
+Val uuid_object(Emit* e, const u8* g) {
+    Module* m = e->m;
     char* name = static_cast<char*>(arena_push(e->scratch, 48, 1));
     int len = std::snprintf(name, 48, "_GUID_%02x%02x%02x%02x_%02x%02x_%02x%02x_%02x%02x_%02x%02x%02x%02x%02x%02x", g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8],
                             g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
@@ -5048,7 +5089,6 @@ Val uuid_expr(Emit* e, u32 node) {
     int text_len = std::snprintf(text, 48, "@%.*s", S(guid));
     Val v = {};
     v.text = Str{text, static_cast<u64>(text_len)};
-    v.type = typed.type;
     v.is_lvalue = true;
     return v;
 }
@@ -5525,7 +5565,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
             }
         }
         // Declared nowhere else: this declaration is that variable's, named as the namespace's.
-        Str name = mangled(e, decl, 0);
+        // (In a template's instance, its type is the instance's.)
+        Str name = mangled(e, decl, e->inst);
+        if (name.len == 0 && e->inst != 0) name = mangled(e, decl, 0);
         if (name.len == 0) {
             fail(e, "a local variable that is extern, of a variable declared nowhere else");
             return Str{};
@@ -6515,6 +6557,17 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             QualType wanted = typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::MemberPointer ? typed.type : given.type;
             return member_function_value(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), wanted);
         }
+        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgUuid) {
+            // The address of a class's GUID, "&__uuidof(C)".
+            u8 g[16] = {};
+            if (!class_uuid(s, static_cast<u32>(given.value), g)) return fail(e, "a template's pointer parameter to a GUID of a class with no uuid declared");
+            Val guid = uuid_object(e, g);
+            if (e->why != nullptr) return guid;
+            guid.is_lvalue = false;
+            guid.type = canonical(s, given.type) & ~kQualMask;
+            guid.scalar = scalar_of(s, guid.type);
+            return guid;
+        }
         if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgVariable) {
             // A variable it refers to: that variable; its address, for a pointer.
             u32 saved_member = e->forced_member;
@@ -6954,7 +7007,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     defined_here = false;
                 }
                 bool reference_member = is_reference(s, declared);
-                Str member_name = placed && !defined_here && (!reference_member || outside != 0) ? mangled(e, decl, member_inst) : Str{};
+                Str member_name = placed && !defined_here && (!reference_member || outside != 0 || d.init == 0) ? mangled(e, decl, member_inst) : Str{};
                 if (member_name.len == 0) return fail(e, "a static member of a class template");
                 note_used(e->m, member_name, decl, member_inst, false);
                 if (reference_member) {
@@ -8340,6 +8393,124 @@ static bool has_explicit_object(const Parser* p, u32 fn) {
     return false;
 }
 
+// An _Atomic object of a class, read or written whole: through a copy that is as large as the
+// object is (a power of two bytes, up to 16), by one atomic instruction where it is 1, 2, 4 or 8
+// bytes and by the library's __atomic_load and __atomic_store otherwise, as clang has it.
+// Returns the address of the copy, or an empty string with `e->why` set.
+static Str atomic_object_copy(Emit* e, Val object, bool write, Str from) {
+    Sema* s = e->s;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, object.type, &size, &align, &why) || size == 0 || size > 16) {
+        fail(e, "an _Atomic object of a class that is not of a size that is read in one operation");
+        return Str{};
+    }
+    Str copy = temp_slot(e, static_cast<u32>(size), align);
+    if (e->why != nullptr) return Str{};
+    ensure_block(e);
+    if (write) {
+        // (The copy is zero beyond the class's bytes, and what is written is it.)
+        e->m->uses_memset = true;
+        putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %llu, i1 false)\n", align, S(copy), static_cast<unsigned long long>(size));
+        e->m->uses_memcpy = true;
+        const RecordLayout* layout = plain_layout(s, object.type & ~kQualMask);
+        if (layout == nullptr) {
+            fail(e, "an _Atomic object of a class that is not plain bytes");
+            return Str{};
+        }
+        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", align, S(copy), address_align(e, from, layout->align), S(from),
+             layout->size);
+    }
+    if (size == 1 || size == 2 || size == 4 || size == 8) {
+        Str word = temp_name(e);
+        if (write) {
+            putf(e->out, "  %.*s = load i%llu, ptr %.*s, align %u\n", S(word), static_cast<unsigned long long>(size * 8), S(copy), align);
+            putf(e->out, "  store atomic i%llu %.*s, ptr %.*s seq_cst, align %u\n", static_cast<unsigned long long>(size * 8), S(word), S(object.text), align);
+        } else {
+            putf(e->out, "  %.*s = load atomic i%llu, ptr %.*s seq_cst, align %u\n", S(word), static_cast<unsigned long long>(size * 8), S(object.text), align);
+            putf(e->out, "  store i%llu %.*s, ptr %.*s, align %u\n", static_cast<unsigned long long>(size * 8), S(word), S(copy), align);
+        }
+    } else if (write) {
+        e->m->uses_atomic_store = true;
+        putf(e->out, "  call void @__atomic_store(i64 %llu, ptr %.*s, ptr %.*s, i32 5)\n", static_cast<unsigned long long>(size), S(object.text), S(copy));
+    } else {
+        e->m->uses_atomic_load = true;
+        putf(e->out, "  call void @__atomic_load(i64 %llu, ptr %.*s, ptr %.*s, i32 5)\n", static_cast<unsigned long long>(size), S(object.text), S(copy));
+    }
+    return copy;
+}
+
+// The read-modify-write of an _Atomic object `left` (a number or a pointer): `inner` applied to its
+// value and `right`, as clang has it: one atomicrmw where the operator is one of add, subtract,
+// and, or, xor on an integer, and otherwise a loop of a compare-exchange that tries again where
+// another thread changed the object between the read and the write. `*old` is the value read.
+// Returns false (with `e->why` set) where it is not of a kind done this way.
+static bool atomic_update(Emit* e, Val left, Tok inner, Val right, Val* old) {
+    Scalar sc = left.scalar;
+    if (!atomic_scalar(sc) || sc.kind == kBool) {
+        fail(e, "a read and write of an _Atomic object that is not a number or a pointer in one operation");
+        return false;
+    }
+    ensure_block(e);
+    const char* rmw = nullptr;
+    if (sc.kind == kInt) {
+        rmw = inner == Tok::Plus ? "add" : inner == Tok::Minus ? "sub" : inner == Tok::Amp ? "and" : inner == Tok::Pipe ? "or" : inner == Tok::Caret ? "xor" : nullptr;
+    }
+    const char* vol = is_volatile(e, left) ? " volatile" : "";
+    Val before = left;
+    before.is_lvalue = false;
+    before.type = left.type & ~kQualMask;
+    if (rmw != nullptr) {
+        Val operand = convert(e, right, left.type & ~kQualMask, false);
+        if (e->why != nullptr) return false;
+        before.text = temp_name(e);
+        putf(e->out, "  %.*s = atomicrmw%s %s ptr %.*s, %s %.*s seq_cst, align %u\n", S(before.text), vol, rmw, S(left.text), reg_type(sc), S(operand.text), scalar_align(sc));
+        *old = before;
+        return true;
+    }
+    const char* mem = sc.kind == kFloat ? (sc.bits == 32 ? "i32" : "i64") : mem_type(sc);
+    Str first = temp_name(e);
+    putf(e->out, "  %.*s = load atomic%s %s, ptr %.*s seq_cst, align %u\n", S(first), vol, mem, S(left.text), scalar_align(sc));
+    const u32 start = e->block;
+    const u32 loop = e->labels++;
+    const u32 done = e->labels++;
+    begin_block(e, loop);
+    Str current = temp_name(e);
+    Str seen = temp_name(e);
+    Val value = before;
+    value.text = sc.kind == kFloat ? temp_name(e) : current;
+    putf(e->out, "  %.*s = phi %s [ %.*s, %%L%u ], [ %.*s, %%L%u ]\n", S(current), mem, S(first), start, S(seen), loop);
+    if (sc.kind == kFloat) putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(value.text), mem, S(current), reg_type(sc));
+    Scalar made = {};
+    Val computed = {};
+    computed.text = binary_arithmetic(e, inner, value, right, &made);
+    computed.scalar = made;
+    if (e->why != nullptr) return false;
+    Val next = convert(e, computed, left.type & ~kQualMask, false);
+    if (e->why != nullptr) return false;
+    if (e->block != loop) {
+        fail(e, "a read and write of an _Atomic object whose new value takes more than one block");
+        return false;
+    }
+    Str want = current;
+    Str put = next.text;
+    if (sc.kind == kFloat) {
+        // (A float is exchanged as the integer of the same size.)
+        put = temp_name(e);
+        putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(put), reg_type(sc), S(next.text), mem);
+    }
+    Str pair = temp_name(e);
+    putf(e->out, "  %.*s = cmpxchg%s ptr %.*s, %s %.*s, %s %.*s seq_cst seq_cst, align %u\n", S(pair), vol, S(left.text), mem, S(want), mem, S(put), scalar_align(sc));
+    putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 0\n", S(seen), mem, S(pair));
+    Str ok = temp_name(e);
+    putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 1\n", S(ok), mem, S(pair));
+    branch_if(e, ok, done, loop);
+    begin_block(e, done);
+    *old = value;
+    return true;
+}
+
 Val assign_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -8459,6 +8630,10 @@ Val assign_expr(Emit* e, u32 node) {
                 if (part_at != 0) target.text = offset_address(e, target.text, part_at);
                 // (Moved from, by the members' own functions that move, where the class's
                 // operator= that moves is the one chosen.)
+                if (is_atomic(e, target)) {
+                    atomic_object_copy(e, target, true, made);
+                    return target;
+                }
                 e->moving = body_assignment_moves(&e->typer, node);
                 copy_bytes(e, target.text, made, plain_layout(s, to.type), true);
                 e->moving = false;
@@ -8497,6 +8672,15 @@ Val assign_expr(Emit* e, u32 node) {
             if (!from.is_lvalue || !left.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, left.type & ~kQualMask)) {
                 return fail(e, "an assignment of an object from something that is not one of its class");
             }
+            // (An _Atomic object of the class is read, or written, in one atomic operation.)
+            if (is_atomic(e, from)) {
+                from.text = atomic_object_copy(e, from, false, Str{});
+                if (e->why != nullptr) return Val{};
+            }
+            if (is_atomic(e, left)) {
+                atomic_object_copy(e, left, true, from.text);
+                return left;
+            }
             // (What is not an lvalue is moved, where the class is given an operator= that
             // moves: each member by its own function that moves, if it has one.)
             e->moving = body_assignment_moves(&e->typer, node);
@@ -8515,6 +8699,12 @@ Val assign_expr(Emit* e, u32 node) {
     } else {
         Tok inner = compound_operator(op);
         if (inner == Tok::Eof) return fail(e, "an assignment operator not generated yet");
+        if (left.bit_width == 0 && is_atomic(e, left)) {
+            // (An _Atomic object is read and written in one atomic operation.)
+            Val before = {};
+            atomic_update(e, left, inner, right, &before);
+            return left;
+        }
         Val current = load(e, left);
         Scalar made = {};
         Val computed = {};
@@ -8532,6 +8722,14 @@ Val increment(Emit* e, u32 operand, bool up, Val* old) {
     Val left = expr(e, operand);
     if (e->why != nullptr) return Val{};
     if (!left.is_lvalue) return fail(e, "an increment of this");
+    if (left.bit_width == 0 && is_atomic(e, left)) {
+        Val one = {};
+        one.text = left.scalar.kind == kFloat ? str_lit("1.0") : str_lit("1");
+        one.scalar = left.scalar.kind == kFloat ? left.scalar : Scalar{kInt, 32, true};
+        one.type = left.scalar.kind == kFloat ? (left.type & ~kQualMask) : type_builtin(e->s, Builtin::Int);
+        atomic_update(e, left, up ? Tok::Plus : Tok::Minus, one, old);
+        return left;
+    }
     Val current = load(e, left);
     if (e->why != nullptr) return Val{};
     *old = current;
@@ -23689,7 +23887,9 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         // reads the same here.)
         // (Generated where it is called: a default is typed in the lambda, for its template's
         // arguments, "[]<typename T>(TSubclassOf<T> C = T::StaticClass())".)
-        if (info->remote && !default_reads_alike(p, p->decls.data[param].init)) any_unalike = true;
+        // (Or where it is called from another instance than the one it is written in, "lam<int>()" of
+        // "template <class T> auto lam = [](int = fn<T>()) {};".)
+        if ((info->remote || info->inst != (e->typer.body_inst != 0 ? e->typer.env.inst : 0u)) && !default_reads_alike(p, p->decls.data[param].init)) any_unalike = true;
         args[argc++] = p->decls.data[param].init;
         ++defaults;
     }
@@ -25307,8 +25507,13 @@ static void emit_variable_here(Module* m, u32 var) {
             return;
         }
         const RecordLayout* layout = plain_layout(s, type);
-        putf(m->out, "@\"%.*s\" = %sglobal [%u x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, layout->size, comdat ? ", comdat" : "",
-             max_of(layout->align, sema_decl_align(s, var, 0)));
+        // (An _Atomic object is as large and as aligned as its type is, which is more than the class.)
+        u64 object_size = layout->size;
+        u32 object_align = layout->align;
+        Why why = Why::None;
+        if ((qt_quals(canonical(s, type)) & kQualAtomic) != 0) sema_size_align(s, type, &object_size, &object_align, &why);
+        putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(object_size), comdat ? ", comdat" : "",
+             max_of(object_align, sema_decl_align(s, var, 0)));
         return;
     }
     // (A static member's definition outside its class too, "const T C::Member = {...};".)
@@ -27348,7 +27553,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     bool object = canonical_type(s, held).kind == TypeKind::Record;
     // (A closure's size is where its lambda is laid out, below.)
     bool closure_object = closure.kind == TypeKind::Closure;
-    if (!closure_object && (!sema_size_align(s, held, &size, &align, &why) || size == 0 || (object && plain_layout(s, held) == nullptr))) {
+    if (!closure_object && (!sema_size_align(s, held | (canonical(s, type) & kQualAtomic), &size, &align, &why) || size == 0 || (object && plain_layout(s, held) == nullptr))) {
         m->failed_globals.push(var);
         return;
     }
@@ -31457,6 +31662,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     if (m->uses_memcpy) put(out, str_lit("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n\n"));
     if (m->uses_stacksave) put(out, str_lit("declare ptr @llvm.stacksave.p0()\n\ndeclare void @llvm.stackrestore.p0(ptr)\n\n"));
     if (m->uses_memset) put(out, str_lit("declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n\n"));
+    if (m->uses_atomic_load) put(out, str_lit("declare dso_local void @__atomic_load(i64, ptr, ptr, i32)\n\n"));
+    if (m->uses_atomic_store) put(out, str_lit("declare dso_local void @__atomic_store(i64, ptr, ptr, i32)\n\n"));
     // What is used and not defined here is declared.
     for (u32 i = 0; i < m->used.count; ++i) {
         const Used used = m->used.data[i];

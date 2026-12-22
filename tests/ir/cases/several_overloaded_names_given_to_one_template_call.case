@@ -1,0 +1,31 @@
+// Names of overloaded functions as arguments to one call: each is settled on its own, the one
+// of its functions that the template, with the other arguments, deduces from ([temp.deduct.call]/6).
+template <typename R, typename... Args>
+int pick(R (*a)(Args...), R (*b)(Args...), Args... args) {
+    return a(args...) + b(args...);
+}
+
+int twice(int x) { return x * 2; }
+float twice(float x) { return x * 3.0f; }
+int thrice(int x) { return x * 3; }
+float thrice(float x) { return x * 5.0f; }
+
+template <typename R, typename... Args>
+int four(R (*a)(Args...), R (*b)(Args...), R (*c)(Args...), R (*d)(Args...), Args... args) {
+    return a(args...) + b(args...) + c(args...) + d(args...);
+}
+
+char twice(char x) { return x * 2; }
+char thrice(char x) { return x * 3; }
+short twice(short x) { return x * 2; }
+short thrice(short x) { return x * 3; }
+
+int run() {
+    int a = 10;
+    float f = 2.0f;
+    int r = pick<int>(twice, thrice, a);
+    r += static_cast<int>(pick<float>(twice, thrice, f));
+    // Four names of four overloads each: each is settled on its own.
+    r += four<int>(twice, thrice, twice, thrice, a);
+    return r;
+}

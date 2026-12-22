@@ -36,7 +36,7 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
     u32* head = s->type_hash.find(key);
     if (head != nullptr) {
         for (u32 i = *head; i != 0; i = s->types.data[i].next) {
-            if (same_type(s, s->types.data[i], kind, builtin, flags, a, b, c, d, params, count)) return i << 3;
+            if (same_type(s, s->types.data[i], kind, builtin, flags, a, b, c, d, params, count)) return i << 4;
         }
     }
     Type t = {};
@@ -52,11 +52,14 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
         if (count != 0) s->type_lists.append(params, count);
     }
     t.next = head != nullptr ? *head : 0;
+    // (A type is named by its index shifted past the four qualifier bits: past 2^28 types the name
+    // would wrap and mean another type, a miscompile, so that is fatal.)
+    if (s->types.count >= (u32{1} << 28)) UC_FATAL("too many types: a type's index no longer fits beside its qualifier bits");
     u32 index = s->types.push(t);
     s->type_hash.put(key, index);
     ++s->stats.types;
     Type* made = &s->types.data[index];
-    made->canonical = canonical_of != 0 ? canonical_of : index << 3;
+    made->canonical = canonical_of != 0 ? canonical_of : index << 4;
     // Whether an unresolved type is part of it.
     bool unresolved = kind == TypeKind::Unresolved;
     switch (kind) {
@@ -77,7 +80,7 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
         default: break;
     }
     if (unresolved && kind != TypeKind::Unresolved) s->types.data[index].flags |= kTypeUnresolvedPart;
-    return index << 3;
+    return index << 4;
 }
 
 }  // namespace
@@ -414,7 +417,22 @@ u32 sema_decl_align(Sema* s, u32 var, u32 inst) {
     return align;
 }
 
+static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, Why* why);
+
+// What an object takes: an _Atomic one, as clang lays it out, is a power of two bytes up to 16,
+// and aligned to its whole size ("_Atomic(struct { char a, b, c; })" is 4 bytes, aligned to 4).
 bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
+    if (!size_align_unqualified(s, t, size, align, why)) return false;
+    if ((qt_quals(canonical(s, t)) & kQualAtomic) != 0 && *size != 0 && *size <= 16 && canonical_type(s, t).kind != TypeKind::Array) {
+        u64 rounded = 1;
+        while (rounded < *size) rounded <<= 1;
+        *size = rounded;
+        if (*align < rounded) *align = static_cast<u32>(rounded);
+    }
+    return true;
+}
+
+static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, Why* why) {
     const Type& ty = canonical_type(s, t);
     switch (ty.kind) {
         case TypeKind::Builtin:
@@ -813,7 +831,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
         s->builtin[b] = make(s, TypeKind::Builtin, static_cast<Builtin>(b), 0, 0, 0, 0, nullptr, 0, 0);
     }
     templates_begin(s);
-    if (p->lang_c) c_designated_inits(s);
+    if (p->lang_c || p->cxx_designator_chains) c_designated_inits(s);
 }
 
 const char* why_name(Why why) {

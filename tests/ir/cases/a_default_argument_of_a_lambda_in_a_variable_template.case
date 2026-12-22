@@ -1,0 +1,8 @@
+// A lambda written in a variable template takes its default argument in that instance:
+// "fn<T>()" is the call of the instance's own T where the lambda is called from elsewhere.
+template <class T> int fn() { return sizeof(T) * 10; }
+template <class T> auto lam = [](int x = fn<T>()) { return x + 1; };
+
+int run() {
+    return lam<char>() + lam<int>() + lam<int>(5);
+}

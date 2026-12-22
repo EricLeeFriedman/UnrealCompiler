@@ -23003,8 +23003,29 @@ void member_initializers(Emit* e, u32 fn) {
                 QualType meant = read_type_id(s, mi.tok, mi.extra, e->typer.env);
                 if (meant != 0 && !is_unresolved(s, meant) && canonical(s, meant) == canonical(s, base.inst)) init = child;
             }
-            if (init != 0) ++used;
+            // "Fs(fs)..." for the closures a pack is: the initializer, with the pack's element
+            // that names this closure.
+            PackUse each = {};
+            u32 element = 0;
+            bool of_pack = false;
+            for (u32 child = p->nodes.data[body].first; child != 0 && init == 0; child = p->nodes.data[child].next) {
+                const Node& mi = p->nodes.data[child];
+                if (mi.kind != NodeKind::MemInit || (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Field) || mi.extra != mi.tok + 1) continue;
+                if (!body_initializer_packs(&e->typer, child, &each) || each.count == 0) continue;
+                for (u32 k = 0; k < each.count && init == 0; ++k) {
+                    u32 before = body_pack_begin(&e->typer, each, k);
+                    QualType meant = read_type_id(s, mi.tok, mi.extra, e->typer.env);
+                    body_pack_end(&e->typer, each, before);
+                    if (meant != 0 && !is_unresolved(s, meant) && canonical(s, meant) == canonical(s, base.inst)) {
+                        init = child;
+                        element = k;
+                        of_pack = true;
+                    }
+                }
+            }
+            if (init != 0 && element == 0) ++used;  // (one for all of a pack's)
             bool empty = closure_is_empty(s, base.inst);
+            u32 pack_before = of_pack ? body_pack_begin(&e->typer, each, element) : 0;
             if (init != 0 && p->nodes.data[init].first != 0) {
                 e->part = true;
                 if (empty) {
@@ -23013,7 +23034,9 @@ void member_initializers(Emit* e, u32 fn) {
                     closure_into(e, init, offset_address(e, self, base.offset), base.inst);
                 }
                 flush_temps(e);
+                if (of_pack) body_pack_end(&e->typer, each, pack_before);
             } else if (!empty) {
+                if (of_pack) body_pack_end(&e->typer, each, pack_before);
                 fail(e, "a lambda's closure base made from nothing");
                 return;
             }

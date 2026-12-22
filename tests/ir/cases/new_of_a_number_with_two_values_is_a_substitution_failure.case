@@ -1,0 +1,8 @@
+// "new T(1, 2)" of a number is ill-formed, so in a function's parameter type it removes that
+// template from the candidates (PR c++/54542): the one with "..." is called.
+template <class T> int f(decltype(new T(1, 2)) *) { return 1; }
+template <class T> int f(...) { return 2; }
+
+struct two { two(int, int) {} };
+
+int run() { return f<int>(0) * 10 + f<two>(0); }

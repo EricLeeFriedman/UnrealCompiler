@@ -1908,7 +1908,7 @@ static Answer chosen_constructor(Sema* s, const OverloadResult& r, bool outside)
     const DeclSyntax* fx = syntax_or_null(s, r.decl);
     if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return Answer::No;
     u8 access = s->p->decls.data[r.decl].reserved & kDeclAccessMask;
-    if (access == kDeclPrivate || access == kDeclProtected) return outside ? Answer::No : Answer::Unknown;
+    if (access == kDeclPrivate || access == kDeclProtected) return outside ? Answer::No : s->access_inside != 0 ? Answer::Yes : Answer::Unknown;
     return Answer::Yes;
 }
 
@@ -2416,7 +2416,12 @@ int assignable_types(Sema* s, QualType target, QualType source) {
 int constructing_throws(Sema* s, const QualType* types, u32 count) {
     Value v = {};
     Why why = Why::None;
-    if (!trait_value(s, Trait::IsNothrowConstructible, types, count, &v, &why)) return -1;
+    // (A noexcept operand is written where its constructor may be reachable, a class's own or a friend's: "noexcept(It{t})"
+    // of a private constructor that zip_view befriends. Not told, then, of one that is not public.)
+    ++s->access_inside;
+    bool known = trait_value(s, Trait::IsNothrowConstructible, types, count, &v, &why);
+    --s->access_inside;
+    if (!known) return -1;
     return v.bits != 0 ? 0 : 1;
 }
 
@@ -2835,7 +2840,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 OverloadResult chosen = typed ? constructors_for(s, t0 & ~kQualMask, given, count - 1, false, false, true) : OverloadResult{};
                 // (None where every constructor was seen and none takes them, or the one chosen
                 // is deleted or not public: no.)
-                Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, true);
+                Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, s->access_inside == 0);
                 // (Two constructors that take them alike, surely: none is chosen.)
                 if (chosen.kind == Overload::Unknown && chosen.why == kWhyAmbiguous && chosen.surely_ambiguous) usable = Answer::No;
                 if (usable == Answer::Yes && by_value_copy_impossible(s, chosen, given, count - 1)) usable = Answer::No;
@@ -2875,7 +2880,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     OverloadResult chosen = given.type != 0 ? constructors_for(s, t0 & ~kQualMask, &given, 1, false, false, true) : OverloadResult{};
                     // (None where every constructor was seen and none takes it, or the one chosen
                     // is deleted or not public: no.)
-                    Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, true);
+                    Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, s->access_inside == 0);
                     // (Two constructors that take it alike, surely: none is chosen.)
                     if (chosen.kind == Overload::Unknown && chosen.why == kWhyAmbiguous && chosen.surely_ambiguous) usable = Answer::No;
                     // (An object of another class whose conversion function makes one, an explicit one

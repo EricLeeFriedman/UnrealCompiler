@@ -1,5 +1,5 @@
 // A parameter "Base<T>&" given a class derived from one specialization of Base, and from two: the
-// first deduces T, the second does not ([temp.deduct.call]/4.3); neither is an error to ask in a
+// first deduces T, the second does not ([temp.deduct.call]/4.3); neither reports anything when asked in a
 // requires-expression (MSVC STL range_adaptor_closure).
 template <class D> struct Base {};
 template <class T> T* derived_from(Base<T>&);

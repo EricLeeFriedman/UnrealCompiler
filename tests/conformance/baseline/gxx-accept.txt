@@ -1939,6 +1939,7 @@ cpp1z/class-deduction82.C
 cpp1z/class-deduction83.C
 cpp1z/class-deduction85.C
 cpp1z/class-deduction86.C
+cpp1z/class-deduction87.C
 cpp1z/class-deduction88.C
 cpp1z/class-deduction89.C
 cpp1z/class-deduction91.C
@@ -2058,6 +2059,7 @@ cpp1z/inline-var6.C
 cpp1z/inline-var7.C
 cpp1z/inline-var8.C
 cpp1z/lambda-__func__.C
+cpp1z/lambda-inherit1.C
 cpp1z/lambda-this3.C
 cpp1z/lambda-this4.C
 cpp1z/lambda-this6.C
@@ -2098,6 +2100,7 @@ cpp1z/noexcept-type5.C
 cpp1z/nontype-auto1.C
 cpp1z/nontype-auto10.C
 cpp1z/nontype-auto12.C
+cpp1z/nontype-auto13.C
 cpp1z/nontype-auto14.C
 cpp1z/nontype-auto15.C
 cpp1z/nontype-auto16.C

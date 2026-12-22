@@ -12290,6 +12290,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         const Type pointee = canonical_type(s, lc.a);
                         if (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) return 0;
                     }
+                    // ("++b", "b++" and "--b" of a bool in a requirement: ill-formed since C++17, "weakly_incrementable<bool>".)
+                    if (!two && lc.kind == TypeKind::Builtin && lc.builtin == Builtin::Bool && (op == Tok::PlusPlus || op == Tok::MinusMinus)) return 0;
                 }
             }
             if (e.type == 0 && n.kind == NodeKind::Subscript) {

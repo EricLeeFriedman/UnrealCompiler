@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""The object writer against LLVM: modules of tests/ir/cases become objects with a `ret` for every
+function (`ucc-backend object-stubs`), and what is not code in them must be what LLVM writes
+(tools/backend/compare_objects.py says what is compared). A few modules written here cover what our
+frontend's modules do not have.
+
+    objects_test.py <ucc-backend> <work dir> [--all]
+
+A sample of the cases, or every one with --all. LLVM is a clang of version 20 or later: $UCC_CLANG20,
+~/llvm20/bin/clang, or clang on PATH; without one the test is skipped.
+"""
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "tools" / "backend"))
+import compare_objects  # noqa: E402
+
+SAMPLE = 200
+
+# Modules whose difference is not the object writer's.
+KNOWN = {
+    "float16_arguments_and_arithmetic_in_c": "the reader takes `half 0x3FF0000000000000` for 0",
+}
+
+HEADER = '''target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+source_filename = "folder/a source file with a long name.cpp"
+'''
+
+MODULES = {
+    # Every linkage; what stands in for a weak symbol; aliases of each kind.
+    "linkage": '''
+@internal_zero = internal global i32 0
+@internal_empty = internal global {} zeroinitializer
+@external = global i32 7
+@external_empty = global {} zeroinitializer
+@weak_data = weak global i32 4
+@weak_zero = weak global i32 0
+@once = linkonce global i32 0
+@absent = extern_weak global i32
+@to_absent = global ptr @absent
+@to_weak = global ptr @weak_data
+@private_a = private constant [3 x i8] c"abc"
+@private_b = private constant [3 x i8] c"abd"
+@to_private = global [2 x ptr] [ptr @private_a, ptr getelementptr (i8, ptr @private_b, i64 1)]
+@common_a = common global i32 0, align 16
+@common_b = common global [3 x i64] zeroinitializer
+@inline_only = available_externally global i32 1
+@to_inline_only = global ptr @inline_only
+@imported = external dllimport global i32
+@to_imported = global ptr @imported
+@never_used = external global i32
+@"\\01no_prefix" = global i32 1
+@0 = internal global i32 6
+@to_unnamed = global ptr @0
+@alias_data = alias i32, ptr @external
+@alias_weak = weak alias i32, ptr @external
+@alias_internal = internal alias i32, ptr @external
+@alias_weak_function = weak alias void (), ptr @f
+@alias_of_weak = alias void (), ptr @weak_function
+@alias_weak_of_internal = weak alias i32, ptr @internal_zero
+@to_private_function = global ptr @private_function
+define void @f() {
+  ret void
+}
+define internal void @g() {
+  ret void
+}
+define private void @private_function() {
+  ret void
+}
+define weak void @weak_function() {
+  ret void
+}
+define void @aligned() align 64 {
+  ret void
+}
+declare extern_weak void @absent_function()
+declare void @never_called()
+''',
+    # COMDATs of every kind, what goes with them, a table whose name points into it.
+    "comdats": '''
+$any = comdat any
+$largest = comdat largest
+$single = comdat nodeduplicate
+$exact = comdat exactmatch
+$same = comdat samesize
+$table = comdat any
+$code = comdat any
+@any = linkonce_odr global ptr @f, comdat
+@largest = linkonce_odr global i32 1, comdat
+@single = global i32 4, comdat
+@exact = linkonce_odr constant i32 4, comdat
+@same = linkonce_odr global i32 0, comdat
+@with_any_1 = internal global i32 3, comdat($any)
+@with_any_2 = internal global i32 4, comdat($any)
+@with_any_3 = internal constant i32 4, comdat($any)
+@named = linkonce_odr constant i32 5, section ".mine", comdat($code)
+@table = alias ptr, getelementptr inbounds ({ [3 x ptr] }, ptr @storage, i32 0, i32 0, i32 1)
+@storage = private unnamed_addr constant { [3 x ptr] } { [3 x ptr] [ptr @f, ptr @code, ptr @undefined] }, comdat($table)
+@with_table = linkonce_odr thread_local global i32 0, comdat($table)
+define void @f() {
+  ret void
+}
+define linkonce_odr void @code() comdat {
+  ret void
+}
+define internal void @with_any_function() comdat($any) {
+  ret void
+}
+declare void @undefined()
+''',
+    # Sections by name, thread-local variables, alignment.
+    "sections": '''
+@a = global i32 0, section ".a_long_section_name"
+@b = constant i32 5, section ".a_long_section_name"
+@c = constant i32 5, section ".ro"
+@d = global i64 5, section ".packed", align 1
+@e = global i32 5, section ".packed", align 1
+@t1 = thread_local global i32 5
+@t2 = internal thread_local global i32 0
+@small = global { i8, i8 } { i8 1, i8 2 }
+@undefined_bytes = global { i8, i32 } undef
+@big = global [40 x i8] c"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@big_aligned = global [40 x i8] c"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", align 1
+@page = global i32 1, align 4096
+@zeros = internal constant [10 x i32] zeroinitializer
+@written_zeros = global [2 x i32] [i32 0, i32 0]
+@packed = global <{ i8, i64 }> <{ i8 1, i64 2 }>
+define void @f() section ".text$x" {
+  ret void
+}
+''',
+    # Addresses with arithmetic.
+    "addresses": '''
+@__ImageBase = external constant i8
+@data = global i32 7
+@text = private constant [3 x i8] c"abc"
+@before = constant i32 0
+@table = constant [4 x i32] [
+  i32 trunc (i64 sub (i64 ptrtoint (ptr @text to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32),
+  i32 trunc (i64 sub (i64 ptrtoint (ptr getelementptr (i8, ptr @data, i64 12) to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32),
+  i32 trunc (i64 sub (i64 ptrtoint (ptr @data to i64), i64 ptrtoint (ptr @table to i64)) to i32),
+  i32 trunc (i64 sub (i64 ptrtoint (ptr @before to i64), i64 ptrtoint (ptr @table to i64)) to i32)]
+@distance = constant i64 sub (i64 ptrtoint (ptr @before to i64), i64 ptrtoint (ptr @table to i64))
+@half_address = global i32 trunc (i64 ptrtoint (ptr @text to i64) to i32)
+@block = global ptr blockaddress(@f, %next)
+define void @f() {
+  br label %next
+next:
+  ret void
+}
+''',
+    # Initializers with priorities, what the linker is told.
+    "directives": '''
+$key = comdat any
+@llvm.global_ctors = appending global [6 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @f, ptr null }, { i32, ptr, ptr } { i32 200, ptr @f, ptr null }, { i32, ptr, ptr } { i32 400, ptr @f, ptr null }, { i32, ptr, ptr } { i32 5, ptr @f, ptr @key }, { i32, ptr, ptr } { i32 65535, ptr @g, ptr null }, { i32, ptr, ptr } { i32 65535, ptr @g, ptr @plain }]
+@llvm.global_dtors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 300, ptr @f, ptr null }, { i32, ptr, ptr } { i32 65535, ptr @f, ptr null }]
+@llvm.used = appending global [3 x ptr] [ptr @plain, ptr @"?quoted@@3HA", ptr @hidden_away], section "llvm.metadata"
+@llvm.compiler.used = appending global [1 x ptr] [ptr @hidden_away], section "llvm.metadata"
+@key = linkonce_odr global i32 1, comdat
+@plain = global i32 1
+@"?quoted@@3HA" = dllexport global i32 1
+@exported = dllexport global i32 0
+@hidden_away = internal global i32 1
+@exported_alias = dllexport alias i32, ptr @exported
+define dllexport void @"exported?"() {
+  ret void
+}
+define dllexport void @f() {
+  ret void
+}
+define internal void @g() {
+  ret void
+}
+!llvm.linker.options = !{!0, !1}
+!0 = !{!"/DEFAULTLIB:foo.lib"}
+!1 = !{!"/x", !"/y:\\22a b\\22"}
+''',
+}
+
+
+def many_sections():
+    """More sections than the older object format can number."""
+    count = 65300
+    return "".join(["$v%d = comdat any\n" % i for i in range(count)] +
+                   ["@v%d = linkonce_odr global ptr @v%d, comdat\n" % (i, i * 7 % count) for i in range(count)])
+
+
+def many_relocations():
+    """Sections around the 65,535 relocations a section's header can count."""
+    return "@x = external global i32\n" + "".join(
+        '@t%d = global [%d x ptr] [%s], section "s%d"\n' % (n, n, ", ".join(["ptr @x"] * n), n) for n in (65534, 65535, 65536))
+
+
+def find_clang():
+    for path in (os.environ.get("UCC_CLANG20"), os.path.expanduser("~/llvm20/bin/clang"), shutil.which("clang")):
+        if not path or not (os.path.exists(path) or shutil.which(path)):
+            continue
+        version = subprocess.run([path, "--version"], capture_output=True, text=True, errors="replace").stdout
+        found = re.search(r"clang version (\d+)", version)
+        if found and int(found.group(1)) >= 20:
+            return path
+    return None
+
+
+def main():
+    backend, work = sys.argv[1], pathlib.Path(sys.argv[2])
+    clang = find_clang()
+    if not clang:
+        print("SKIPPED: no clang of version 20 or later (set UCC_CLANG20)")
+        return 0
+    work.mkdir(parents=True, exist_ok=True)
+    cases = sorted((REPO / "tests/ir/cases").glob("*.ll"))
+    if not cases:
+        print("no modules in tests/ir/cases")
+        return 1
+    if "--all" not in sys.argv:
+        cases = cases[::max(1, len(cases) // SAMPLE)]
+    modules = [str(path) for path in cases if path.stem not in KNOWN]
+    made = dict(MODULES, many_sections=many_sections(), many_relocations=many_relocations())
+    for name, text in made.items():
+        path = work / (name + ".ll")
+        path.write_text(HEADER + text, encoding="utf-8", newline="\n")
+        modules.append(str(path))
+    results = compare_objects.compare_modules(modules, backend, clang, str(work))
+    # (A module this LLVM does not compile says nothing about ours.)
+    refused = [r for r in results if r[1] == "not compiled by LLVM"]
+    if refused:
+        print("%d modules LLVM does not compile, such as %s: %s" % (len(refused), refused[0][0], refused[0][2][0]))
+    good = compare_objects.report([r for r in results if r[1] != "not compiled by LLVM"])
+    return 0 if good and len(refused) * 10 < len(results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

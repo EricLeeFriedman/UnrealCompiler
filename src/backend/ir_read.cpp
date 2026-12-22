@@ -867,6 +867,19 @@ Operand parse_int_literal(Reader* r, TypeId type) {
 }
 
 // A floating-point literal: the bit pattern of a value of `type`.
+// The half nearest to `value` (which a module writes exactly, so no rounding is lost), as its bits.
+u64 half_of_double(double value) {
+    u64 bits = 0;
+    memcpy(&bits, &value, 8);
+    u64 sign = (bits >> 63) << 15, fraction = bits & ((u64{1} << 52) - 1);
+    i32 exponent = static_cast<i32>(bits >> 52 & 0x7FF) - 1023;
+    if (exponent == 1024) return sign | 0x7C00 | fraction >> 42;
+    if (exponent > 15) return sign | 0x7C00;
+    if (exponent < -24) return sign;
+    if (exponent < -14) return sign | (fraction | u64{1} << 52) >> (42 - 14 - exponent);
+    return sign | static_cast<u64>(exponent + 15) << 10 | fraction >> 42;
+}
+
 u64 parse_fp_bits(Reader* r, TypeId type) {
     bool is_float = r->m->types.data[type].kind == TY_FLOAT;
     double value = 0;
@@ -881,11 +894,11 @@ u64 parse_fp_bits(Reader* r, TypeId type) {
         }
         u64 bits = 0;
         while (hex_digit(*r->p) >= 0) bits = bits << 4 | static_cast<u64>(hex_digit(*r->p++));
-        if (!is_float) return bits;
+        if (half || (!is_float && type != T_HALF)) return bits;
+        // A float (or a half) written as the double of the same value. A NaN keeps its bits, the
+        // quiet one included: a conversion by the machine would set it.
+        if (is_float && (bits >> 52 & 0x7FF) == 0x7FF) return (bits >> 63) << 31 | 0x7F800000 | (bits >> 29 & 0x7FFFFF);
         memcpy(&value, &bits, 8);
-    } else if (type == T_HALF) {
-        fail(r, "a half that is not written as 0xH and its bits");
-        return 0;
     } else {
         char* end = nullptr;
         value = strtod(r->p, &end);
@@ -895,6 +908,7 @@ u64 parse_fp_bits(Reader* r, TypeId type) {
         }
         r->p = end;
     }
+    if (type == T_HALF) return half_of_double(value);
     if (is_float) {
         float narrow = static_cast<float>(value);
         u32 bits = 0;

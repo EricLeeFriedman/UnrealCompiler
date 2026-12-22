@@ -72,7 +72,8 @@ COMPONENTS = {
                                                  "os_win32.cpp", "protocol.cpp")], ["base"]),
     "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir"]),
     # Our own backend (docs/backend.md): the IR, its reader, printer and verifier.
-    "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp")], ["base"]),
+    "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp", "coff.cpp",
+                                              "object_stubs.cpp")], ["base"]),
     "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "pch_images.cpp",
                                              "report.cpp", "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
                   ["server_core", "base"]),
@@ -510,6 +511,8 @@ def tests(bin_dir, info, out):
     t["engine.install"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/engine"), "-p", "test_*.py", "-v"], {})
     t["backend.bisect"] = ([py, str(REPO / "tests/backend/bisect_test.py"), str(out / "tests" / "backend_bisect")],
                            {"skip": "SKIPPED:", "timeout": 300})
+    t["backend.objects"] = ([py, str(REPO / "tests/backend/objects_test.py"), b("ucc-backend"), str(out / "tests" / "backend_objects")],
+                            {"skip": "SKIPPED:", "timeout": 300})
     t["lint.no_heap"] = ([py, str(REPO / "tools/lint/check_no_heap.py"), str(REPO / "src")], {})
     t["lint.no_heap.self_test"] = ([py, str(REPO / "tools/lint/check_no_heap.py"), "--self-test"], {})
     t["lint.plain_data"] = ([py, str(REPO / "tools/lint/check_plain_data.py"), str(REPO / "src"), str(REPO / "tests")], {})

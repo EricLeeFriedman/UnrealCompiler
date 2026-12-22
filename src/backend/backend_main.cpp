@@ -6,6 +6,8 @@
 //   ucc-backend print <module.ll> -o <out.ll>    read a module and write it back as LLVM IR
 //   ucc-backend bench [--repeat N] <module.ll> ...
 //                                                read every module N times; print bytes per second
+//   ucc-backend object-stubs <module.ll> -o <out.obj> ...
+//                                                write the module's object with a `ret` for every function
 //
 // An argument @file stands for the paths in that file, one per line.
 //
@@ -15,6 +17,7 @@
 #include "backend/ir_print.h"
 #include "backend/ir_read.h"
 #include "backend/ir_verify.h"
+#include "backend/object_stubs.h"
 #include "base/thread_arenas.h"
 
 #include <chrono>
@@ -90,6 +93,7 @@ int main(int argc, char** argv) {
     }
     const char* command = argv[1];
     int status = 0;
+    if (strcmp(command, "object-stubs") == 0) return object_stubs_main(argc - 2, argv + 2, m, &files, &scratch);
     if (strcmp(command, "check") == 0 || strcmp(command, "print") == 0 || strcmp(command, "roundtrip") == 0) {
         bool print = strcmp(command, "print") == 0;
         bool roundtrip = strcmp(command, "roundtrip") == 0;

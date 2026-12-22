@@ -2467,6 +2467,26 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     return result;
 }
 
+bool class_arguments_not_deducible_from_nothing(Sema* s, u32 tmpl) {
+    const Parser* p = s->p;
+    const Decl& td = p->decls.data[tmpl];
+    if (td.kind != DeclKind::ClassTemplate) return false;
+    // (Any deduction guide in its scope: not followed.)
+    const u32* latest = p->names.find((u64{td.scope} << 32) | kNameDeductionGuide);
+    for (u32 g = latest != nullptr ? *latest : 0, steps = 0; g != 0 && steps < 4096; g = p->decls.data[g].prev_named, ++steps) {
+        if (p->decls.data[g].target == td.name) return false;
+    }
+    u32 params[kMaxParams] = {};
+    u32 count = template_params(s, tmpl, params, kMaxParams);
+    if (count == 0 || count >= kMaxParams) return false;
+    for (u32 i = 0; i < count; ++i) {
+        const Decl& pd = p->decls.data[params[i]];
+        if ((pd.kind == DeclKind::TemplateTypeParam || pd.kind == DeclKind::TemplateValueParam) && !(pd.flags & kDeclPack) && pd.init == 0) return true;
+        if (pd.kind != DeclKind::TemplateTypeParam && pd.kind != DeclKind::TemplateValueParam) return false;
+    }
+    return false;
+}
+
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok) {
     if (s->p->decls.data[tmpl].kind == DeclKind::AliasTemplate) return deduce_alias_arguments(s, tmpl, parent, args, argc, tok);
     return deduce_class_with(s, tmpl, parent, args, argc, tok, nullptr, 0);

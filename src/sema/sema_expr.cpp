@@ -5089,6 +5089,29 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
 }
 
 Expr member_expr(Typer* t, const Node& n, u32 depth) {
+    {
+        // "v.xy", "v.s01": some lanes of an ext_vector_type vector (a single one is its element).
+        Sema* sw = t->s;
+        const Parser* pw = sw->p;
+        if (!pw->lang_c || n.first == 0 || n.op != static_cast<u16>(Tok::Period)) goto not_swizzle;
+        {
+            Expr object = type_expr(t, n.first, 0);
+            if (object.type == 0 || is_unresolved(sw, object.type)) goto not_swizzle;
+            const Type vc = canonical_type(sw, object.type);
+            if (vc.kind != TypeKind::Vector || tok_at(sw, n.tok).kind != Tok::Identifier) goto not_swizzle;
+            u64 element_size = 0;
+            u32 element_align = 0;
+            Why size_why = Why::None;
+            if (!sema_size_align(sw, vc.a, &element_size, &element_align, &size_why) || element_size == 0) goto not_swizzle;
+            u32 picked[16] = {};
+            u32 count = 0;
+            if (!vector_swizzle_lanes(ident_text(sw, tok_at(sw, n.tok).ident), static_cast<u32>(vc.b / element_size), picked, &count)) goto not_swizzle;
+            if (count == 1) return prvalue(vc.a);
+            return prvalue(type_vector(sw, vc.a, static_cast<u32>(count * element_size)));
+        }
+    }
+not_swizzle:
+
     Sema* s = t->s;
     u32 decl = 0;
     u32 inst = 0;

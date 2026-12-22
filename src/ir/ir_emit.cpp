@@ -286,6 +286,8 @@ struct Module {
     bool uses_memcpy;
     bool uses_stacksave;  // a variable-length array: llvm.stacksave and llvm.stackrestore
     bool uses_memset;
+    bool uses_atomic_load;   // __atomic_load and __atomic_store: an _Atomic object of a class that is not read in one instruction
+    bool uses_atomic_store;
     bool uses_purecall;
     bool rtti;                     // compiled with run-time type information (_CPPRTTI): tables have locators
     bool unwind;                   // compiled with C++ exceptions (/EHsc, which predefines _CPPUNWIND): an
@@ -8391,6 +8393,54 @@ static bool has_explicit_object(const Parser* p, u32 fn) {
     return false;
 }
 
+// An _Atomic object of a class, read or written whole: through a copy that is as large as the
+// object is (a power of two bytes, up to 16), by one atomic instruction where it is 1, 2, 4 or 8
+// bytes and by the library's __atomic_load and __atomic_store otherwise, as clang has it.
+// Returns the address of the copy, or an empty string with `e->why` set.
+static Str atomic_object_copy(Emit* e, Val object, bool write, Str from) {
+    Sema* s = e->s;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, object.type, &size, &align, &why) || size == 0 || size > 16) {
+        fail(e, "an _Atomic object of a class that is not of a size that is read in one operation");
+        return Str{};
+    }
+    Str copy = temp_slot(e, static_cast<u32>(size), align);
+    if (e->why != nullptr) return Str{};
+    ensure_block(e);
+    if (write) {
+        // (The copy is zero beyond the class's bytes, and what is written is it.)
+        e->m->uses_memset = true;
+        putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %llu, i1 false)\n", align, S(copy), static_cast<unsigned long long>(size));
+        e->m->uses_memcpy = true;
+        const RecordLayout* layout = plain_layout(s, object.type & ~kQualMask);
+        if (layout == nullptr) {
+            fail(e, "an _Atomic object of a class that is not plain bytes");
+            return Str{};
+        }
+        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", align, S(copy), address_align(e, from, layout->align), S(from),
+             layout->size);
+    }
+    if (size == 1 || size == 2 || size == 4 || size == 8) {
+        Str word = temp_name(e);
+        if (write) {
+            putf(e->out, "  %.*s = load i%llu, ptr %.*s, align %u\n", S(word), static_cast<unsigned long long>(size * 8), S(copy), align);
+            putf(e->out, "  store atomic i%llu %.*s, ptr %.*s seq_cst, align %u\n", static_cast<unsigned long long>(size * 8), S(word), S(object.text), align);
+        } else {
+            putf(e->out, "  %.*s = load atomic i%llu, ptr %.*s seq_cst, align %u\n", S(word), static_cast<unsigned long long>(size * 8), S(object.text), align);
+            putf(e->out, "  store i%llu %.*s, ptr %.*s, align %u\n", static_cast<unsigned long long>(size * 8), S(word), S(copy), align);
+        }
+    } else if (write) {
+        e->m->uses_atomic_store = true;
+        putf(e->out, "  call void @__atomic_store(i64 %llu, ptr %.*s, ptr %.*s, i32 5)\n", static_cast<unsigned long long>(size), S(object.text), S(copy));
+    } else {
+        e->m->uses_atomic_load = true;
+        putf(e->out, "  call void @__atomic_load(i64 %llu, ptr %.*s, ptr %.*s, i32 5)\n", static_cast<unsigned long long>(size), S(object.text), S(copy));
+    }
+    return copy;
+}
+
 // The read-modify-write of an _Atomic object `left` (a number or a pointer): `inner` applied to its
 // value and `right`, as clang has it: one atomicrmw where the operator is one of add, subtract,
 // and, or, xor on an integer, and otherwise a loop of a compare-exchange that tries again where
@@ -8580,6 +8630,10 @@ Val assign_expr(Emit* e, u32 node) {
                 if (part_at != 0) target.text = offset_address(e, target.text, part_at);
                 // (Moved from, by the members' own functions that move, where the class's
                 // operator= that moves is the one chosen.)
+                if (is_atomic(e, target)) {
+                    atomic_object_copy(e, target, true, made);
+                    return target;
+                }
                 e->moving = body_assignment_moves(&e->typer, node);
                 copy_bytes(e, target.text, made, plain_layout(s, to.type), true);
                 e->moving = false;
@@ -8617,6 +8671,15 @@ Val assign_expr(Emit* e, u32 node) {
             }
             if (!from.is_lvalue || !left.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, left.type & ~kQualMask)) {
                 return fail(e, "an assignment of an object from something that is not one of its class");
+            }
+            // (An _Atomic object of the class is read, or written, in one atomic operation.)
+            if (is_atomic(e, from)) {
+                from.text = atomic_object_copy(e, from, false, Str{});
+                if (e->why != nullptr) return Val{};
+            }
+            if (is_atomic(e, left)) {
+                atomic_object_copy(e, left, true, from.text);
+                return left;
             }
             // (What is not an lvalue is moved, where the class is given an operator= that
             // moves: each member by its own function that moves, if it has one.)
@@ -25442,8 +25505,13 @@ static void emit_variable_here(Module* m, u32 var) {
             return;
         }
         const RecordLayout* layout = plain_layout(s, type);
-        putf(m->out, "@\"%.*s\" = %sglobal [%u x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, layout->size, comdat ? ", comdat" : "",
-             max_of(layout->align, sema_decl_align(s, var, 0)));
+        // (An _Atomic object is as large and as aligned as its type is, which is more than the class.)
+        u64 object_size = layout->size;
+        u32 object_align = layout->align;
+        Why why = Why::None;
+        if ((qt_quals(canonical(s, type)) & kQualAtomic) != 0) sema_size_align(s, type, &object_size, &object_align, &why);
+        putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(object_size), comdat ? ", comdat" : "",
+             max_of(object_align, sema_decl_align(s, var, 0)));
         return;
     }
     // (A static member's definition outside its class too, "const T C::Member = {...};".)
@@ -27483,7 +27551,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     bool object = canonical_type(s, held).kind == TypeKind::Record;
     // (A closure's size is where its lambda is laid out, below.)
     bool closure_object = closure.kind == TypeKind::Closure;
-    if (!closure_object && (!sema_size_align(s, held, &size, &align, &why) || size == 0 || (object && plain_layout(s, held) == nullptr))) {
+    if (!closure_object && (!sema_size_align(s, held | (canonical(s, type) & kQualAtomic), &size, &align, &why) || size == 0 || (object && plain_layout(s, held) == nullptr))) {
         m->failed_globals.push(var);
         return;
     }
@@ -31592,6 +31660,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     if (m->uses_memcpy) put(out, str_lit("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n\n"));
     if (m->uses_stacksave) put(out, str_lit("declare ptr @llvm.stacksave.p0()\n\ndeclare void @llvm.stackrestore.p0(ptr)\n\n"));
     if (m->uses_memset) put(out, str_lit("declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n\n"));
+    if (m->uses_atomic_load) put(out, str_lit("declare dso_local void @__atomic_load(i64, ptr, ptr, i32)\n\n"));
+    if (m->uses_atomic_store) put(out, str_lit("declare dso_local void @__atomic_store(i64, ptr, ptr, i32)\n\n"));
     // What is used and not defined here is declared.
     for (u32 i = 0; i < m->used.count; ++i) {
         const Used used = m->used.data[i];

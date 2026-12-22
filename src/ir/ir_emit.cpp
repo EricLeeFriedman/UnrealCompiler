@@ -915,6 +915,8 @@ bool is_reference(Sema* s, QualType type) {
     return kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
 }
 
+// How deep a chain of base classes or of members that are classes may be walked (a recursion on the stack: about 100 bytes a level).
+constexpr u32 kClassDepth = 1000;
 bool plain_class(Sema* s, const RecordLayout* layout, u32 depth);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 bool base_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset, u32 depth);
@@ -926,7 +928,7 @@ u32 slot_vtordisp(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& 
 
 // Whether objects of this type are plain bytes: a scalar, or an array or a plain class of them.
 bool plain_type(Sema* s, QualType type, u32 depth) {
-    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return !(c.flags & kTypeIncomplete) && plain_type(s, c.a, depth + 1);
     if (c.kind == TypeKind::Record) {
@@ -968,7 +970,7 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
     // its members may be laid out since.)
     u64 key = (u64{layout->inst} << 32) | layout->decl;
     if (s->plain_classes.find(key) != nullptr) return true;
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     if (layout->flags & kLayoutPolymorphic) {
         // Its tables known; and each function in a table that is not at the object's start
         // taking "this" where that table is (one that takes it elsewhere, an override of
@@ -1075,7 +1077,7 @@ bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth);
 
 // Whether objects of this type are copied by copying their bytes and ended by doing nothing.
 bool bytes_type(Sema* s, QualType type, u32 depth) {
-    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return bytes_type(s, c.a, depth + 1);
     if (c.kind == TypeKind::Closure) {
@@ -1092,7 +1094,7 @@ bool bytes_type(Sema* s, QualType type, u32 depth) {
 // that is "= default" is none), in it or in its bases and members.
 bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth) {
     const Parser* p = s->p;
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     // (One with virtual bases is made and copied by its special members, which find them.)
     if (layout->vbase_count != 0) return false;
     const RecordLayout copy = *layout;
@@ -1160,7 +1162,7 @@ static bool has_forwarding_constructor_template(Sema* s, const RecordLayout* lay
 // (A destructor does not count: a class of 8 bytes or less with one goes in a register too.)
 bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
     const Parser* p = s->p;
-    if (depth > 32 || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || layout->vbase_count != 0) return false;
+    if (depth > kClassDepth || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || layout->vbase_count != 0) return false;
     const RecordLayout copy = *layout;
     QualType self = type_record(s, tag_key(s, copy.name_decl != 0 ? copy.name_decl : copy.decl), copy.inst);
     bool copy_declared = false;
@@ -1225,7 +1227,7 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
 // The same of a member's type: a number, a pointer or a reference to an object is copied
 // trivially; a reference to something about to end deletes the copy.
 bool copy_trivial(Sema* s, QualType type, u32 depth) {
-    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return copy_trivial(s, c.a, depth + 1);
     if (c.kind == TypeKind::RValueRef) return false;
@@ -1240,7 +1242,7 @@ bool copy_trivial(Sema* s, QualType type, u32 depth) {
 // a base's.
 bool needs_destruction(Sema* s, QualType type, u32 depth) {
     const Parser* p = s->p;
-    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return needs_destruction(s, c.a, depth + 1);
     if (c.kind == TypeKind::Closure) {
@@ -1367,7 +1369,7 @@ bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 d
         *offset = 0;
         return true;
     }
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
@@ -1385,7 +1387,7 @@ bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 d
 // for each direct base, its own virtual bases, then the base itself if it is virtual. Each
 // class once, as its layout. False if the bases are not known or there are more than `cap`.
 bool collect_vbases(Sema* s, const RecordLayout* layout, const RecordLayout** out, u32* count, u32 cap, u32 depth) {
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
@@ -1419,7 +1421,7 @@ bool collect_vbases(Sema* s, const RecordLayout* layout, const RecordLayout** ou
 // numbers them: 0 is the vbptr's own place, then those of the base the vbptr is shared with,
 // then the rest in vbases() order. False if that cannot be told.
 bool vbtable_index(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u32* index, u32 depth) {
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     const RecordLayout* order[32] = {};
     u32 count = 0;
     if (layout->shared_vbptr_base.decl != 0) {
@@ -1471,7 +1473,7 @@ bool vbase_place(Sema* s, const RecordLayout* layout, u32 cls, const RecordLayou
 // `offset` bytes in.
 bool base_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset, u32 depth) {
     if (layout == target && offset == 0) return true;
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         if (base.offset > offset) continue;
@@ -1487,7 +1489,7 @@ bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* 
         *offset = 0;
         return true;
     }
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
@@ -2650,7 +2652,7 @@ Passing result_passing(const Module* m, Sema* s, QualType type, bool with_this) 
 // not taken away by a move, and whose bases and members are such.
 bool copy_assignment_simple(Sema* s, QualType type, u32 depth) {
     const Parser* p = s->p;
-    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
     if (qt_quals(canonical(s, type)) & kQualConst) return false;
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return copy_assignment_simple(s, c.a, depth + 1);
@@ -2938,7 +2940,7 @@ struct VbptrAt {
 UC_ASSERT_PLAIN_DATA(VbptrAt);
 
 static bool collect_vbptrs(Sema* s, const RecordLayout* layout, u64 at, Entity named, VbptrAt* out, u32* count, u32 depth) {
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     Entity self = Entity{layout->name_decl != 0 ? layout->name_decl : layout->decl, layout->inst};
     if (layout->flags & kLayoutVbptr) {
         u64 place = at + layout->vbptr_offset;
@@ -4907,6 +4909,42 @@ Val constant_object(Emit* e, u32 node, QualType type) {
     return v;
 }
 
+// The template parameter object `arg` is, of class `type`, as the module's own constant with the name MSVC gives it
+// ("??__N" and its value), one for every translation unit that uses it: the object's address is the same in all.
+// `node` is the name of the parameter, whose value is the object.
+Val parameter_object_global(Emit* e, u32 node, QualType type, const TArg& arg) {
+    Sema* s = e->s;
+    Module* m = e->m;
+    Value known = {};
+    Why why = Why::None;
+    u64 size = 0;
+    u32 align = 0;
+    if (!eval_node(s, node, e->typer.env, &known, &why) || !(known.object & kValuePersist) || known.type == 0) return Val{};
+    if ((canonical(s, known.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask) || !sema_size_align(s, type, &size, &align, &why) || size == 0 || size > (1u << 20)) return Val{};
+    u8* bytes = static_cast<u8*>(arena_push(e->scratch, size, 1));
+    if (!constant_object_bytes(s, known, bytes, size)) return Val{};
+    u64 name_at = arena_pos(e->scratch);
+    if (!sema_mangle_parameter_object(s, arg, e->scratch)) return Val{};
+    Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
+    u32 index = note_used(m, name, 0, 0, false);
+    if (!m->used.data[index].defined) {
+        m->used.data[index].defined = true;
+        u64 at = arena_pos(m->scratch);
+        putf(m->scratch, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local constant [%u x i8] c\"", S(name), S(name), static_cast<u32>(size));
+        for (u64 i = 0; i < size; ++i) putf(m->scratch, "\\%02X", bytes[i]);
+        putf(m->scratch, "\", comdat, align %u\n\n", align);
+        m->static_definitions.push(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
+    }
+    char* text = static_cast<char*>(arena_push(e->scratch, name.len + 4, 1));
+    int text_len = std::snprintf(text, name.len + 4, "@\"%.*s\"", S(name));
+    Val v = {};
+    v.text = Str{text, static_cast<u64>(text_len)};
+    v.type = type;
+    v.scalar = scalar_of(s, type);
+    v.is_lvalue = true;
+    return v;
+}
+
 Val string_literal(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -6598,9 +6636,28 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             return offset;
         }
     }
+    if (d.kind == DeclKind::TemplateValueParam && typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Pointer) {
+        // The address of the object of a class a parameter of the template around it is, "template <const W* P>" given "&X": the
+        // constant that holds its bytes.
+        TArg object = {};
+        const Type pointee = canonical_type(s, canonical_type(s, typed.type).a);
+        if (pointee.kind == TypeKind::Record && find_binding(s, e->typer.env.inst, decl, &object) && object.kind == ArgKind::Value && object.reserved == kArgParamObject) {
+            Val whole = parameter_object_global(e, node, canonical(s, canonical_type(s, typed.type).a), object);
+            if (whole.text.len == 0 && e->why == nullptr) return fail(e, "a template's object parameter whose value is not known");
+            if (e->why != nullptr) return whole;
+            whole.is_lvalue = false;
+            whole.type = canonical(s, typed.type) & ~kQualMask;
+            whole.scalar = scalar_of(s, whole.type);
+            return whole;
+        }
+    }
     if (d.kind == DeclKind::TemplateValueParam && typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Record) {
         // An object of a class, "template <TStaticArray A>": a constant with its bytes.
-        Val object = constant_object(e, node, typed.type);
+        // (One that is the template parameter object of a reference parameter has the name MSVC gives it.)
+        TArg bound = {};
+        Val object = find_binding(s, e->typer.env.inst, decl, &bound) && bound.kind == ArgKind::Value && bound.reserved == kArgParamObject
+                         ? parameter_object_global(e, node, typed.type, bound)
+                         : constant_object(e, node, typed.type);
         if (object.text.len != 0 || e->why != nullptr) return object;
         return fail(e, "a template's object parameter whose value is not known");
     }
@@ -12844,6 +12901,39 @@ bool own_allocation(Sema* s, QualType type, u32 name) {
     return lookup_in_class(s, c.a, c.d, name, &found, &inst, &why, 0) != Found::No;
 }
 
+// The class's own "operator delete[]" an array of its objects is freed by: the one that takes the
+// memory's size too where it has that, else the one that takes the pointer alone. (The forms that
+// are told an alignment are not looked for.) False if it has neither.
+bool own_array_deleter(Sema* s, QualType type, u32* fn, u32* fn_inst, bool* sized) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return false;
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    if (lookup_in_class(s, c.a, c.d, kNameOperatorDeleteArray, &found, &inst, &why, 0) != Found::Yes) return false;
+    const Decl& fd = p->decls.data[found];
+    const u32* latest = p->names.find((u64{fd.scope} << 32) | fd.name);
+    u32 plain = 0;
+    u32 with_size = 0;
+    for (u32 x = latest != nullptr ? *latest : found, steps = 0; x != 0 && steps < 32; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].scope != fd.scope || p->decls.data[x].kind != DeclKind::Function) continue;
+        QualType xt = decl_type(s, x, inst);
+        const Type xf = xt != 0 && !is_unresolved(s, xt) ? canonical_type(s, xt) : Type{};
+        if (xf.kind != TypeKind::Function || xf.c == 0 || canonical_type(s, s->type_lists.data[xf.b]).kind != TypeKind::Pointer) continue;
+        if (xf.c == 1) plain = x;
+        if (xf.c == 2) {
+            const Type second = canonical_type(s, s->type_lists.data[xf.b + 1]);
+            if (second.kind == TypeKind::Builtin && builtin_is_integer(second.builtin)) with_size = x;
+        }
+    }
+    if (with_size == 0 && plain == 0) return false;
+    *fn = with_size != 0 ? with_size : plain;
+    *fn_inst = inst;
+    *sized = with_size != 0;
+    return true;
+}
+
 // "new T", "new T(args)", "new T{args}", "new T[n]" and "new (p) T(args)". The memory is the
 // global operator new's, or for the last the pointer given (the form that allocates nothing,
 // "operator new(size_t, void*)"); then the object is made there.
@@ -13106,9 +13196,9 @@ Val new_expr(Emit* e, u32 node) {
     } else {
         u32 allocator = 0;
         u32 allocator_inst = 0;
-        if (own_allocation(s, made, bound != 0 ? kNameOperatorNewArray : kNameOperatorNew)) {
+        if (bound == 0 && own_allocation(s, made, kNameOperatorNew)) {
             // The class's own "operator new(size_t)": given the size, the memory is what it returns.
-            if (bound != 0 || !body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
+            if (!body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
                 return fail(e, "new of a class with its own operator new");
             }
             Val alignment = {};
@@ -13185,7 +13275,17 @@ Val new_expr(Emit* e, u32 node) {
                 putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(asked), S(bytes), cookie);
             }
             Str memory = temp_name(e);
-            if (align > 16) {
+            if (is_class && own_allocation(s, made, kNameOperatorNewArray)) {
+                // The class's own "operator new[](size_t)": given the size (and the cookie).
+                if (align > 16 || !body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
+                    return fail(e, "new of an array of a class with its own operator new[]");
+                }
+                e->leading = asked;
+                Val made_memory = emit_call(e, node, allocator, allocator_inst, 0, false, nullptr, 0, false);
+                if (e->why != nullptr) return Val{};
+                if (made_memory.scalar.kind != kPointer) return fail(e, "new of an array of a class with its own operator new[]");
+                memory = made_memory.text;
+            } else if (align > 16) {
                 putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_KW4align_val_t@std@@@Z\"(i64 %.*s, i64 %u)\n", S(memory), S(asked), align);
                 e->m->uses_new_array_aligned = true;
             } else {
@@ -13425,10 +13525,9 @@ Val delete_expr(Emit* e, u32 node) {
             // each is ended by that class's destructor and the memory freed here, as clang does.)
             if (is_array) by_table = false;
         }
-        if (!by_table && own_allocation(s, held, is_array ? kNameOperatorDeleteArray : kNameOperatorDelete)) {
+        if (!by_table && !is_array && own_allocation(s, held, kNameOperatorDelete)) {
             // The class's own operator delete: through the destructor "delete" calls, which
             // ends the object and calls it (the module defines that one for the class).
-            if (is_array) return fail(e, "delete of an array of a class with its own operator delete");
             Str deleter = deleter_name(e->m, held);
             if (deleter.len == 0) return fail(e, "delete of a class with its own operator delete");
             bool listed = false;
@@ -13453,6 +13552,12 @@ Val delete_expr(Emit* e, u32 node) {
             return v;
         }
     }
+    // (An array of a class with its own operator delete[]: freed by that.)
+    u32 deleter_fn = 0;
+    u32 deleter_inst = 0;
+    bool deleter_sized = false;
+    bool own_array = is_array && is_class && own_allocation(s, held, kNameOperatorDeleteArray);
+    if (own_array && (align > 16 || !own_array_deleter(s, held, &deleter_fn, &deleter_inst, &deleter_sized))) return fail(e, "delete of an array of a class with its own operator delete");
     Val pointer = through ? converted : rvalue(e, n.first);
     if (e->why != nullptr) return Val{};
     ensure_block(e);
@@ -13498,13 +13603,35 @@ Val delete_expr(Emit* e, u32 node) {
         Str total = temp_name(e);
         putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(length), static_cast<unsigned long long>(size));
         putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(total), S(bytes), cookie);
-        if (align > 16) {
+        if (own_array) {
+            Val given[2] = {};
+            given[0].text = memory;
+            given[0].type = type_pointer(s, type_builtin(s, Builtin::Void));
+            given[0].scalar = Scalar{kPointer, 64, false};
+            given[1].text = total;
+            given[1].type = type_builtin(s, Builtin::ULongLong);
+            given[1].scalar = scalar_of(s, given[1].type);
+            call_given(e, node, deleter_fn, deleter_inst, type_builtin(s, Builtin::Void), given, deleter_sized ? 2 : 1, Str{});
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+        } else if (align > 16) {
             putf(e->out, "  call void @\"??_V@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %.*s, i64 %u)\n", S(memory), S(total), align);
             e->m->uses_delete_array_sized_aligned = true;
         } else {
             putf(e->out, "  call void @\"??_V@YAXPEAX_K@Z\"(ptr %.*s, i64 %.*s)\n", S(memory), S(total));
             e->m->uses_delete_array_sized = true;
         }
+    } else if (is_array && own_array) {
+        Val given[2] = {};
+        given[0].text = pointer.text;
+        given[0].type = type_pointer(s, type_builtin(s, Builtin::Void));
+        given[0].scalar = Scalar{kPointer, 64, false};
+        given[1].text = number_text(e, size);
+        given[1].type = type_builtin(s, Builtin::ULongLong);
+        given[1].scalar = scalar_of(s, given[1].type);
+        call_given(e, node, deleter_fn, deleter_inst, type_builtin(s, Builtin::Void), given, deleter_sized ? 2 : 1, Str{});
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
     } else if (is_array) {
         if (align > 16) {
             putf(e->out, "  call void @\"??_V@YAXPEAXW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u)\n", S(pointer.text), align);
@@ -14289,6 +14416,30 @@ void end_static_member_temporary(Emit* e, Str place, QualType type) {
 
 void array_into(Emit* e, u32 list, Str to, QualType type) { array_items_into(e, e->s->p->nodes.data[list].first, to, type, false); }
 
+// A vector of `type` at `object` from the list `list`: zeros, then each element in its place.
+void vector_list_into(Emit* e, u32 list, Str object, QualType type) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Scalar vsc = scalar_of(s, type);
+    QualType element_type = canonical_type(s, type).a;
+    Scalar esc = scalar_of(s, element_type);
+    if (vsc.kind != kVector || (esc.kind != kInt && esc.kind != kFloat)) {
+        fail(e, "a vector of this type");
+        return;
+    }
+    ensure_block(e);
+    putf(e->out, "  store %s zeroinitializer, ptr %.*s, align %u\n", reg_type(vsc), S(object), scalar_align(vsc));
+    u32 index = 0;
+    for (u32 item = p->nodes.data[list].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++index) {
+        if (index >= vsc.lanes) {
+            fail(e, "a vector with more initializers than elements");
+            return;
+        }
+        Val value = convert(e, rvalue(e, item), element_type & ~kQualMask, false);
+        store(e, value, offset_address(e, object, u64{index} * (esc.bits / 8u)));
+    }
+}
+
 bool takes_elided(Emit* e, u32 item, QualType type);
 u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
 
@@ -14770,6 +14921,10 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                     return false;
                 }
                 next = array_items_into(e, from, address, field_type, true);
+                return true;
+            }
+            if (canonical_type(s, field_type).kind == TypeKind::Vector && p->nodes.data[from].kind == NodeKind::InitList) {
+                vector_list_into(e, from, address, field_type);
                 return true;
             }
             if (canonical_type(s, field_type).kind == TypeKind::Closure) {
@@ -19333,27 +19488,9 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     }
     if (canonical_type(s, type).kind == TypeKind::Vector && p->nodes.data[d.init].kind == NodeKind::InitList) {
         // A vector from a list: zeros, then each element in its place.
-        Scalar vsc = scalar_of(s, type);
-        QualType element_type = canonical_type(s, type).a;
-        Scalar esc = scalar_of(s, element_type);
-        if (vsc.kind != kVector || (esc.kind != kInt && esc.kind != kFloat)) {
-            fail(e, "a vector of this type");
-            return;
-        }
         char* vslot = static_cast<char*>(arena_push(e->scratch, 16, 1));
         int vlen = std::snprintf(vslot, 16, "%%v%u", decl);
-        Str object = Str{vslot, static_cast<u64>(vlen)};
-        ensure_block(e);
-        putf(e->out, "  store %s zeroinitializer, ptr %.*s, align %u\n", reg_type(vsc), S(object), scalar_align(vsc));
-        u32 index = 0;
-        for (u32 item = p->nodes.data[d.init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++index) {
-            if (index >= vsc.lanes) {
-                fail(e, "a vector with more initializers than elements");
-                return;
-            }
-            Val value = convert(e, rvalue(e, item), element_type & ~kQualMask, false);
-            store(e, value, offset_address(e, object, u64{index} * (esc.bits / 8u)));
-        }
+        vector_list_into(e, d.init, Str{vslot, static_cast<u64>(vlen)}, type);
         return;
     }
     // "T x = a", "T x(a)" and "T x{a}" are the same for these types; "T x{}" is zero.

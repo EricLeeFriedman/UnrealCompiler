@@ -439,6 +439,21 @@ static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* b
     return convert_arg(s, tmpl, parent, param, bound, count, value, out, why);
 }
 
+// The object that a parameter of class type is, given to a reference or a pointer parameter of type `type` that is
+// to a const of that class: the template parameter object, a kArgParamObject. False if `type` is not that.
+static bool parameter_object_arg(Sema* s, const TArg& in, QualType type, TArg* out) {
+    if (in.reserved != kArgObject || type == 0 || is_unresolved(s, type) || in.type == 0 || is_unresolved(s, in.type)) return false;
+    const Type pt = canonical_type(s, type);
+    if ((pt.kind != TypeKind::LValueRef && pt.kind != TypeKind::Pointer) || (canonical(s, pt.a) & ~kQualMask) != (canonical(s, in.type) & ~kQualMask) ||
+        (qt_quals(canonical(s, pt.a)) & kQualConst) == 0) {
+        return false;
+    }
+    *out = in;
+    out->reserved = kArgParamObject;
+    out->reserved2 = pt.kind == TypeKind::Pointer ? 1 : 0;
+    return true;
+}
+
 // How one argument fills one parameter. False with *why if it cannot.
 bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, const TArg& in, TArg* out, Why* why) {
     *out = in;
@@ -484,6 +499,7 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 *out = braced_object_arg(s, type, in, &made) ? made : dependent_arg(Why::Constant);
                 return true;
             }
+            if (in.reserved == kArgObject && parameter_object_arg(s, in, type, out)) return true;
             if (in.reserved == kArgObject && object_arg_converted(s, in, type, out)) return true;
             if (in.reserved == kArgObject) {
                 // An object for a parameter of class type: the class's object made from it.
@@ -3773,6 +3789,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
         }
         if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam &&
+            parameter_object_arg(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
+            continue;
+        }
+        if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam &&
             !object_arg_converted(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
             // An object for a parameter of class type: the class's object made from it.
             QualType record = class_param_type(s, d.params[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i], parent);
@@ -3847,7 +3867,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     if (mid_pack) {
         // ([temp.deduct.type]/10: a pack that is not last takes no part in deduction, and is empty
         // unless it is written: each argument is then for the parameter it stands in line with.)
-        if (written_count != 0 || from_target || ft.c != declared + 1 || pack_at >= declared) return -1;
+        // (Template arguments written for the parameters before its packs are no matter, "fk<int>(0)"
+        // of "template <class S, class... Es> void fk(Es..., int)": Es is empty.)
+        bool pack_written = false;
+        for (u32 k = 0; k < written_count && k < d.count; ++k) pack_written |= (p->decls.data[d.params[k]].flags & kDeclPack) != 0;
+        if (pack_written || from_target || ft.c != declared + 1 || pack_at >= declared) return -1;
         if (type_of(s, canonical(s, s->type_lists.data[ft.b + pack_at])).kind != TypeKind::PackExpansion) return -1;
         has_pack = false;
     } else if (has_pack && ft.c >= declared &&
@@ -5356,6 +5380,17 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 return true;
             }
         }
+        {
+            // "&X" of a parameter of class type: the object itself here, for a pointer parameter (convert_arg).
+            const Node& address = p->nodes.data[*node];
+            const Node& operand = address.kind == NodeKind::Unary && static_cast<Tok>(address.op) == Tok::Amp && address.first != 0 ? p->nodes.data[address.first] : address;
+            TArg given = {};
+            if (&operand != &address && operand.kind == NodeKind::Name && operand.ref != 0 && p->decls.data[operand.ref].kind == DeclKind::TemplateValueParam &&
+                operand.extra == operand.tok && find_binding(s, env.inst, operand.ref, &given) && given.kind == ArgKind::Value && given.reserved == kArgObject) {
+                *out = given;
+                return true;
+            }
+        }
         // "Tester::template Apply", a template the qualifier's class has: given where a template is wanted.
         if (end - first >= 3 && kw_at(s, end - 2) == Kw::template_) {
             u32 tmpl = 0;
@@ -5855,7 +5890,7 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
         }
         in->flags |= kInstBusy;
     }
-    if (s->depth > 100) return fail_inst(s, inst, Why::Cycle, why);
+    if (s->depth > 1000) return fail_inst(s, inst, Why::Cycle, why);
     const Inst copy = s->insts.data[inst];
     const TemplateInfo* ti = info_or_null(s, copy.tmpl);
     if (ti == nullptr) return fail_inst(s, inst, Why::Template, why);
@@ -6203,7 +6238,7 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
         Match chosen = {};
         Why reason = Why::None;
         ++s->depth;
-        Found found = s->depth > 100 ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &reason);
+        Found found = s->depth > 1000 ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &reason);
         --s->depth;
         if (found != Found::Yes) return fail_inst(s, inst, reason == Why::None ? Why::Template : reason, why);
         Inst* in = &s->insts.data[inst];
@@ -6254,7 +6289,7 @@ static u32 lookup_anonymous(const Parser* p, u32 def, u32 name, u32 depth) {
 
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth) {
     const Parser* p = s->p;
-    if (depth > 64) {
+    if (depth > 1000) {
         *why = Why::Cycle;
         return Found::Unknown;
     }

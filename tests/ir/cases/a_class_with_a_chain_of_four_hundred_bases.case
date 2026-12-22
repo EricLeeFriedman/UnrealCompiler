@@ -1,0 +1,13 @@
+struct B {
+    int i;
+};
+template <int S>
+class D : public D<S - 1> {};
+template <>
+class D<-1> : public B {};
+int run() {
+    D<400> d;
+    d.i = 40;
+    d.i = 42;
+    return d.i;
+}

@@ -1,0 +1,11 @@
+// "&f<1>" given to a pointer to a function: the template arguments not written are what the
+// pointer's type deduces ([over.over]).
+template <int n> struct R { char c[n]; };
+template <int n, int x> R<n> f(R<x>) { return R<n>(); }
+
+int run() {
+    R<1> (*p)(R<2>) = &f<1>;
+    R<1> (*q)(R<3>);
+    q = &f<1>;
+    return sizeof(p(R<2>())) * 10 + sizeof(q(R<3>()));
+}

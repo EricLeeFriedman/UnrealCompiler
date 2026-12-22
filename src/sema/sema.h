@@ -166,6 +166,9 @@ enum : u8 {
                        // (for a reference) or the pointer's
     kArgUuid = 8,      // ... the address of the GUID a class is declared with, "&__uuidof(C)": `value` the
                        // class's declaration, and `type` a pointer to "const _GUID"
+    kArgParamObject = 9,  // ... the object of a class that a parameter of class type is, as another template's reference or
+                          // pointer parameter has it ("template <const W& X>" given the "W X" of the template around it):
+                          // `value` is where it is in Sema::const_cells, `type` its class, `reserved2` 1 for a pointer
     kArgBraced = 7,    // ... a list in braces, "X<{1, 2}>", for a parameter of class type: `value` its node |
                        // its instance << 32; the object its constructor makes of the elements, once the
                        // parameter's type is known, is a kArgObject
@@ -893,6 +896,8 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out);
 // ...", deduced in the body), else 0. False if it has none here (a type not named yet).
 // With `lambda`, one declared in the body of the lambda at that node (in `fn`), named in its
 // call operator as clang names it: "?v@?1???R<lambda_1>@?0??f@@YAHXZ@QEBA?A?<auto>@@XZ@4HA".
+// The name of the template parameter object `arg` (a kArgParamObject) is, "??__N" and its value: written to `out`. False if not known.
+bool sema_mangle_parameter_object(Sema* s, const TArg& arg, Arena* out);
 bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out, u32 lambda = 0);
 // A line with sema_mangle's name for each function and variable of a namespace or a class that
 // it can name, of each class template's specialization that was instantiated, and of each

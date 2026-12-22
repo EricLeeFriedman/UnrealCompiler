@@ -1,0 +1,14 @@
+namespace std {
+template <class... T> struct common_type;
+template <class... T> using common_type_t = typename common_type<T...>::type;
+template <class A, class B> struct common_type<A, B> { using type = A; };
+}
+struct Box { int v; };
+struct Crate { int v; };
+namespace std {
+template <> struct common_type<Box, Crate> { using type = long; };
+}
+int run() {
+    // The alias must give the specialization's type, not that of "false ? Box : Crate".
+    return (int)sizeof(std::common_type_t<Box, Crate>) * 100 + (int)sizeof(std::common_type_t<int, int>);
+}

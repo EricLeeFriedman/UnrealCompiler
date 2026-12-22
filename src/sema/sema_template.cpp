@@ -5728,7 +5728,13 @@ static QualType common_type_alias(Sema* s, u32 tmpl, const TArg* args, u32 count
             types[n++] = list[k].type;
         }
     }
-    return n == 2 ? common_type_of(s, types[0], types[1]) : 0;
+    if (n != 2) return 0;
+    // (A class type can have its own common_type or basic_common_reference specialization, as pair and tuple do:
+    // those go through the headers.)
+    for (QualType t : types) {
+        if (canonical_type(s, t).kind == TypeKind::Record) return 0;
+    }
+    return common_type_of(s, types[0], types[1]);
 }
 
 // Whether the requires-clause of alias template `tmpl` is known not to hold for instance `inst`

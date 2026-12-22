@@ -218,7 +218,7 @@ handing the module to LLVM was run over GCC torture: 146 of the 1,483 counted te
 ## Our IR in the middle
 
 The candidates `printed-O0` and `printed-O2` read each module into the backend's own IR
-([backend/ir.md](backend/ir.md)), verify it, print it back as LLVM IR and hand that to LLVM. Against
+([backend/ir.md](backend/ir.md)), verify it, split its coroutines ([backend/coroutines.md](backend/coroutines.md)), print it back as LLVM IR and hand that to LLVM. Against
 LLVM `-O2` on the module itself (clang 20.1.8, 2026-12-22):
 
 | Suite | Counted | Pass |
@@ -320,11 +320,10 @@ at `-O2`:
 | `backend-torture`, our IR | 1,487 of 1,487 | 1,488 of 1,489 |
 | `backend-singlesource`, clang's IR | 233 of 233 | 232 of 232 |
 | `backend-singlesource`, our IR | 247 of 247 | 246 of 246 |
-| `backend-cases` | 1,903 of 1,911 | 1,901 of 1,909 |
+| `backend-cases` | 1,922 of 1,923 | 1,920 of 1,921 |
 
-- **The eight recorded modules that do not compile** are seven coroutines and one `__except` filter
-  that names its function's variables. Both came after the target below was set, and belong to
-  stage 4.
+- **The recorded module that does not compile** has an `__except` filter that names its function's variables. It
+  belongs to stage 4.
 - **The two mixed results that do not pass** are `921202-1.c`, the program described above that
   LLVM's own levels do not agree on when mixed.
 - **Not counted for `ours`, as for the interpreter:** programs LLVM's `-O0` and `-O2` disagree on. The
@@ -350,7 +349,7 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 
 | Suite | What it checks | Runs on | Counted | Ours | Due by |
 |---|---|---|---|---|---|
-| `backend-cases`: the modules recorded in `tests/ir/cases` | C++ as our frontend writes it: classes, virtual calls, lambdas, statics | Linux | 1,911 | 1,903 | stage 3; the other 8 in stage 4 |
+| `backend-cases`: the modules recorded in `tests/ir/cases` | C++ as our frontend writes it: classes, virtual calls, lambdas, statics | Linux | 1,923 | 1,922 | stage 3; the other one in stage 4 |
 | `backend-torture`, clang's IR | C code generation, with the frontend ruled out | Linux | 1,482 | 1,482 | stage 3 |
 | `backend-torture`, our IR | the same, on the IR of a real build | Linux | 1,487 | 1,487 | stage 3 |
 | `backend-singlesource`, clang's IR | larger C programs and benchmarks, output compared | Linux | 233 | 233 | stage 3 |

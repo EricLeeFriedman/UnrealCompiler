@@ -7,6 +7,9 @@ Every tests/backend/codegen/*.ll is a program that returns 0 when all is well. I
 interpreter first, which must agree that it is right, then compiled and run. (A module whose first
 line is "; not interpreted: <why>" has something the interpreter does not do.)
 
+Every module there and in tests/ir/cases that has a coroutine is also printed with its coroutines made into
+ordinary functions, which must be a module with nothing of them left in it.
+
 Then every module of tests/ir/cases is compiled, for the checks a debug or sanitizer build has in it:
 what is not generated yet is an error, but nothing may stop the program.
 """
@@ -43,6 +46,17 @@ def main():
     print(f"{len(modules) - failed} of {len(modules)} programs work")
     cases = sorted(glob.glob(os.path.join(HERE, "..", "ir", "cases", "*.ll")))
     obj = os.path.join(work, "case.obj")
+    split = os.path.join(work, "split.ll")
+    coroutines = [m for m in modules + cases if "@llvm.coro." in open(m, encoding="utf-8").read()]
+    for module in coroutines:
+        for command in ([backend, "print", "--split-coroutines", module, "-o", split], [backend, "roundtrip", split]):
+            r = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+            left = [] if r.returncode else [line for line in open(split, encoding="utf-8") if "call" in line and "@llvm.coro." in line or " presplitcoroutine" in line]
+            if r.returncode or left:
+                print(f"{os.path.basename(module)}: its coroutines, split: exit status {r.returncode}\n{r.stderr}{''.join(left)}")
+                failed += 1
+                break
+    print(f"{len(coroutines)} modules with coroutines")
 
     def stopped(batch):
         command = [backend, "compile", "--no-handlers"] + [a for module in batch for a in (module, "-o", obj)]
@@ -57,7 +71,7 @@ def main():
         for module, status, text in stopped(cases[start:start + 100]):
             print(f"{os.path.basename(module)}: compiling stopped: exit status {status}\n{text[:2000]}")
             failed += 1
-    return 1 if failed or not modules else 0
+    return 1 if failed or not modules or not coroutines else 0
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ parts are, what is not generated yet, and how it is tested.
 | `cg_asm.cpp`, `asm_text.cpp` | Inline assembly: its operands and registers; the assembler for its text |
 | `x64.h`, `x64.cpp` | The encoder: a function for each shape of instruction |
 | `coff.h`, `coff.cpp` | The object writer: sections, COMDATs, symbols, relocations, `.pdata` and `.xdata` |
+| `coro.h`, `coro.cpp` | Before all of it: coroutines made into ordinary functions ([coroutines.md](coroutines.md)) |
 | `compile.cpp` | The command: many modules in one run, each `module.ll -o object.obj` |
 
 ## What is not generated yet
@@ -28,7 +29,8 @@ written.
   Linux, where nothing unwinds; such an object must not be used on Windows. Unwind tables, which let
   an exception pass through a function, are always written.
 - **`llvm.eh.recoverfp` and `llvm.localescape`**, which `__except` filters use.
-- **Coroutines** (`llvm.coro.*`).
+- **Some forms of coroutine** that neither our frontend nor clang writes: see [coroutines.md](coroutines.md), which says how
+  the others are made into ordinary functions before this.
 - **Inline assembly that names an instruction the assembler does not know.** It knows both dialects
   and the integer, SSE to SSE4.2, AES, SHA and x87 instructions in the table of `asm_text.cpp`; the
   error names the one that is missing. Not there: VEX and EVEX forms, MMX, the address of a symbol

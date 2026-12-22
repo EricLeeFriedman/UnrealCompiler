@@ -39,6 +39,7 @@ int main() {
 
 #else
 
+#include "backend/coro.h"
 #include "backend/interp.h"
 #include "backend/ir_read.h"
 #include "backend/ir_verify.h"
@@ -577,6 +578,8 @@ u64 ir_read_modules() {
         }
         be::VerifyError verify_error = {};
         if (!be::ir_verify(&ir->module, &g.arena, &verify_error)) REFUSE("%s: not a valid module: %s", ir->path, verify_error.message);
+        be::CoroError coro_error = {};
+        if (!be::coro_lower(&ir->module, &g.arena, &coro_error)) REFUSE("%s: a coroutine that is not split: %s", ir->path, coro_error.message);
         symbols += ir->module.symbols.count;
         thunks += ir->module.functions.count - 1;
     }

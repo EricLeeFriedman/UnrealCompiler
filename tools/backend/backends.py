@@ -91,7 +91,7 @@ def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
         # Through our IR first: read by our reader, written back by our printer, then LLVM.
         printed = obj_path + ".printed.ll"
         try:
-            r = subprocess.run([default_ucc_backend(), "print", ll_path, "-o", printed], capture_output=True, stdin=subprocess.DEVNULL,
+            r = subprocess.run([default_ucc_backend(), "print", "--split-coroutines", ll_path, "-o", printed], capture_output=True, stdin=subprocess.DEVNULL,
                                encoding="utf-8", errors="replace", timeout=timeout)
         except (subprocess.TimeoutExpired, OSError) as e:
             return False, f"ucc-backend print: {e}"

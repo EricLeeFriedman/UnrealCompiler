@@ -2313,6 +2313,10 @@ bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst) {
     return (facts & kClassDeletedCopy) && !(facts & kClassUnknown) && implicit_copy_members(s, decl, inst) == Answer::No;
 }
 
+// Whether the copy constructor a class does not declare is certainly deleted (it declares a move and no copy, or
+// something it holds cannot be copied).
+bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst) { return implicit_copy_deleted(s, decl, inst); }
+
 int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {
     if (arg.type == 0 || is_unresolved(s, arg.type)) return -1;
     QualType given = arg.type;

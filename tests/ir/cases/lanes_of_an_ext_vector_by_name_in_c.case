@@ -1,0 +1,11 @@
+typedef float float4 __attribute__((ext_vector_type(4)));
+typedef float float2 __attribute__((ext_vector_type(2)));
+typedef float float8 __attribute__((ext_vector_type(8)));
+int run(void) {
+    float4 a = {1, 2, 3, 4};
+    float2 b = a.zw;
+    float4 c = a.wzyx;
+    float8 d = {1, 2, 3, 4, 5, 6, 7, 8};
+    float e = d.s5 + d.s70.y;
+    return (int)(b.x + b.y * 10 + c.x * 100 + c.w * 1000 + e);
+}

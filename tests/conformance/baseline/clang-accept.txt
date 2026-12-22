@@ -329,6 +329,7 @@ Sema/unnamed-bitfield-init.c
 Sema/unroll-template-value-crash.cpp
 Sema/va_arg_x86_64.c
 Sema/varargs_unreachable.c
+Sema/vector_swizzle_length.c
 Sema/warn-alloca.c
 Sema/warn-extern-main.c
 Sema/warn-gnu-designators.c

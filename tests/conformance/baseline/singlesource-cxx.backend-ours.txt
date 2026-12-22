@@ -9,6 +9,7 @@ Benchmarks/Misc-C++/Large/ray.cpp
 Benchmarks/Misc-C++/bigfib.cpp
 Benchmarks/Misc-C++/mandel-text.cpp
 Benchmarks/Misc-C++/oopack_v1p8.cpp
+Benchmarks/Misc-C++/stepanov_v1p2.cpp
 Benchmarks/Shootout-C++/EH/except.cpp
 Benchmarks/Shootout-C++/ackermann.cpp
 Benchmarks/Shootout-C++/ary.cpp

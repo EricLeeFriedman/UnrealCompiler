@@ -398,7 +398,8 @@ On 80 modules spread evenly over the UE compile suite (83 MB of text, 53,728 fun
 | code | 4.9 MB | 5.8 MB | 2.9 MB |
 | stack frames of the functions in both objects | | ours are 0.89 times LLVM's in total, median 1.00 | ours are 1.03 times, median 1.00 |
 
-These are the times of our code generator, which does not inline or optimize yet.
+These are the times of our code generator, which does not inline or optimize yet. No module is slow for its size: over the
+suite, compiling takes 9 ms for each MB of text in the median module and at most 12.4 ms (1,329 modules in a row, those over 0.5 MB).
 
 Use large modules: on a small one, creating the object file is most of our time and the start of the process
 most of clang's. `UCC_KEEP_IR=1` leaves the modules of a real build beside its objects. In a real build, `ucc-build --profile` with `UCC_BACKEND=ours`
@@ -426,10 +427,10 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 | Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | 1 hour, 7,889 modules the same | stage 3 |
 | `backend-singlesource-cxx`, clang's IR and ours | C++ programs with exceptions, against a small stand-in library | Linux | 97 and 96 | 97 and 96 | stage 4 |
 | `tests/backend/eh_fuzz.py`: random C++ programs that throw | order of clean-ups, which handler, the values handlers see | Linux | 3,000 programs with no difference | 3,000 (LLVM's own levels disagree on 1) | stage 4 |
-| llvm-test-suite `SingleSource`, C++ | exceptions, the C++ run time, the STL in use | Windows | 102 | 101; the other one ran past the time limit | stage 4 |
-| MSVC STL `tests/std` | the standard library Unreal builds against: Windows ABI, unwinding, threads, atomics | Windows | the tests the LLVM route passes (758 on 2026-12-22) | 751 | stage 4 |
+| llvm-test-suite `SingleSource`, C++ | exceptions, the C++ run time, the STL in use | Windows | 102 | 102 | stage 4 |
+| MSVC STL `tests/std` | the standard library Unreal builds against: Windows ABI, unwinding, threads, atomics | Windows | the tests the LLVM route passes (758 on 2026-12-22) | 758 | stage 4 |
 | Self-host | a 100,000-line program: stage 2 passes its tests, stages 2 and 3 give the same objects | Windows | 107 objects | 107 | stage 4 |
-| The UE compile suite, compiled | every construct of 23,080 modules, with no module handed to LLVM | Linux | 23,080 | 0 | stage 4 |
+| The UE compile suite, compiled | every construct of 23,080 modules, with no module handed to LLVM | Linux | 23,080 | 13,900 so far, none left to LLVM | stage 4 |
 | The UE compile suite, objects compared | symbols, COMDATs, relocations, data bytes and exception tables against LLVM's object; frame sizes | Linux | a sample of 463 | 449, and 14 but for code that never runs | stage 4 |
 | Editor automation tests in a hybrid build | Unreal itself, a module at a time | Windows desktop | `System.Core` 623, Smoke 426 | 0 | stage 5 |
 

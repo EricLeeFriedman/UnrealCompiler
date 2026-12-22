@@ -127,6 +127,7 @@ UnitTests/2006-12-07-Compare64BitConstant.c
 UnitTests/2006-12-11-LoadConstants.c
 UnitTests/2007-03-02-VaCopy.c
 UnitTests/2007-04-10-BitfieldTest.c
+UnitTests/2007-04-25-weak.c
 UnitTests/2008-07-13-InlineSetjmp.c
 UnitTests/2009-04-16-BitfieldInitialization.c
 UnitTests/2009-12-07-StructReturn.c
@@ -198,6 +199,7 @@ UnitTests/StructModifyTest.c
 UnitTests/TestLoop.c
 UnitTests/Threads/2010-12-08-tls.c
 UnitTests/Vector/build.c
+UnitTests/Vector/build2.c
 UnitTests/Vector/constpool.c
 UnitTests/Vector/divides.c
 UnitTests/Vector/multiplies.c

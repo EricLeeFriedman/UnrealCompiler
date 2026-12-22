@@ -1,0 +1,8 @@
+class Incomplete;
+void* take() { return nullptr; }
+int run() {
+    Incomplete* p = static_cast<Incomplete*>(take());
+    delete p;
+    delete[] p;
+    return 0;
+}

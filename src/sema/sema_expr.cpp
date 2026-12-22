@@ -12863,7 +12863,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             // unless that function's type is noexcept.)
             const u64* through = s->callees.find(node_key(t, node));
             if (through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) != 0) {
-                QualType called = QualType{static_cast<u32>(*through) << 3};
+                QualType called = QualType{static_cast<u32>(*through) << 4};
                 if (is_unresolved(s, called)) return -1;
                 if (!(canonical_type(s, called).flags & kTypeNoexcept)) return 1;
                 for (u32 a = n.first; a != 0; a = p->nodes.data[a].next) child(a);
@@ -12914,7 +12914,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             if (inst == ~0u) {
                 // (Its parameters' types for this call too, which say what making each from its
                 // argument does: none for a reference.)
-                QualType closure = static_cast<QualType>(static_cast<u32>(*s->callees.find(node_key(t, node))) << 3);
+                QualType closure = static_cast<QualType>(static_cast<u32>(*s->callees.find(node_key(t, node))) << 4);
                 int declared = lambda_noexcept(s, fn);
                 if (depth < 8) declared = lambda_noexcept_for_call(t, fn, node, closure, declared, &fn_type);
                 if (declared == 0) return 1;
@@ -14823,7 +14823,7 @@ static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
         u64 from = scratch->pos;
         std::memcpy(arena_push(scratch, 7, 1), " Call@(", 7);
         u64 at = scratch->pos;
-        sema_print_type(s, QualType{static_cast<u32>(*chosen) << 3} | ((*chosen >> 32) == 0xFFFFFFFBu ? u32{kQualConst} : 0u), scratch);
+        sema_print_type(s, QualType{static_cast<u32>(*chosen) << 4} | ((*chosen >> 32) == 0xFFFFFFFBu ? u32{kQualConst} : 0u), scratch);
         *static_cast<char*>(arena_push(scratch, 1, 1)) = ')';
         char* text = reinterpret_cast<char*>(scratch->base);
         for (u64 i = at; i < scratch->pos; ++i) {
@@ -14875,7 +14875,7 @@ static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
     u32 fn = static_cast<u32>(*chosen);
     u32 inst = static_cast<u32>(*chosen >> 32);
     // Called through a pointer to function: the low word is the function type.
-    QualType type = inst == 0xFFFFFFFCu ? QualType{fn << 3} : expr_decl_type(s, fn, inst);
+    QualType type = inst == 0xFFFFFFFCu ? QualType{fn << 4} : expr_decl_type(s, fn, inst);
     if (type == 0 || is_unresolved(s, type)) return str_lit(" Call@?");
     const Type ft = canonical_type(s, type);
     u32 argc = 0;
@@ -14921,7 +14921,7 @@ static void put_operator(Sema* s, Typer* t, u32 node, Arena* out) {
         // The assignment operator a class is given: the one that copies takes a const
         // reference to the class, the one that moves an rvalue reference.
         put_text(out, str_lit("$("));
-        sema_print_type(s, QualType{static_cast<u32>(*chosen) << 3} | ((*chosen >> 32) == 0xFFFFFFFBu ? u32{kQualConst} : 0u), out);
+        sema_print_type(s, QualType{static_cast<u32>(*chosen) << 4} | ((*chosen >> 32) == 0xFFFFFFFBu ? u32{kQualConst} : 0u), out);
         put_text(out, str_lit(")"));
         return;
     }
@@ -17452,7 +17452,7 @@ bool body_implicit_assignment(Typer* t, u32 node, QualType* cls) {
     if (t->s->p->nodes.data[node].kind != NodeKind::Call || type_expr(t, node, 0).type == 0) return false;
     const u64* chosen = t->s->callees.find(node_key(t, node));
     if (chosen == nullptr || ((*chosen >> 32) != 0xFFFFFFFBu && (*chosen >> 32) != 0xFFFFFFFAu)) return false;
-    *cls = QualType{static_cast<u32>(*chosen) << 3};
+    *cls = QualType{static_cast<u32>(*chosen) << 4};
     return true;
 }
 
@@ -17481,7 +17481,7 @@ QualType body_called_closure(Typer* t, u32 node) {
     if (type_expr(t, node, 0).type == 0) return 0;
     const u64* chosen = t->s->callees.find(node_key(t, node));
     if (chosen == nullptr || (*chosen >> 32) != 0xFFFFFFFDu) return 0;
-    return QualType{static_cast<u32>(*chosen) << 3};
+    return QualType{static_cast<u32>(*chosen) << 4};
 }
 
 bool body_operator_reversed(Typer* t, u32 node) {

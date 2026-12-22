@@ -1661,6 +1661,16 @@ Val constant(Emit* e, QualType type, u64 bits) {
 // Whether the object `lvalue` is volatile.
 static bool is_volatile(Emit* e, Val lvalue) { return lvalue.type != 0 && (qt_quals(canonical(e->s, lvalue.type)) & kQualVolatile) != 0; }
 
+// Whether the object `lvalue` is C11 atomic ("_Atomic int x").
+static bool is_atomic(Emit* e, Val lvalue) { return lvalue.type != 0 && (qt_quals(canonical(e->s, lvalue.type)) & kQualAtomic) != 0; }
+
+// Whether an atomic object of this kind is read and written with LLVM's atomic instructions: what
+// fits in a register, 8 bytes or fewer, as clang has them for x86_64 (a wider one calls the
+// atomic library, which is not made here).
+static bool atomic_scalar(Scalar sc) {
+    return (sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer || sc.kind == kFloat) && sc.bits <= 64;
+}
+
 // Whether a volatile object of this kind is read and written as an atomic acquire and release,
 // as clang-cl does by Microsoft's meaning of volatile: what fits in a register, 8 bytes or fewer.
 static bool ms_volatile_atomic(Scalar sc) {
@@ -1726,7 +1736,12 @@ Val load(Emit* e, Val lvalue) {
         return v;
     }
     Str loaded = temp_name(e);
-    if (is_volatile(e, lvalue)) {
+    if (is_atomic(e, lvalue)) {
+        // An _Atomic object is read as a sequentially consistent atomic load.
+        if (!atomic_scalar(lvalue.scalar)) return fail(e, "a read of an _Atomic object that is wider than 8 bytes or not a number");
+        putf(e->out, "  %.*s = load atomic%s %s, ptr %.*s seq_cst, align %u\n", S(loaded), is_volatile(e, lvalue) ? " volatile" : "", mem_type(lvalue.scalar), S(lvalue.text),
+             scalar_align(lvalue.scalar));
+    } else if (is_volatile(e, lvalue)) {
         // A volatile object is read each time as written, and with Microsoft's meaning (clang-cl's
         // /volatile:ms) as an acquire: nothing after it moves before it.
         bool atomic = ms_volatile_atomic(lvalue.scalar);
@@ -1761,6 +1776,21 @@ void store(Emit* e, Val v, Str address) {
 // the bytes that hold it are read, its bits replaced, and the bytes written back.
 void store_in(Emit* e, Val v, Val to) {
     if (e->why != nullptr) return;
+    if (to.bit_width == 0 && is_atomic(e, to)) {
+        // (An _Atomic object is written as a sequentially consistent atomic store.)
+        if (!atomic_scalar(v.scalar)) {
+            fail(e, "a write of an _Atomic object that is wider than 8 bytes or not a number");
+            return;
+        }
+        ensure_block(e);
+        Str text = v.text;
+        if (v.scalar.kind == kBool) {
+            text = temp_name(e);
+            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(text), S(v.text));
+        }
+        putf(e->out, "  store atomic%s %s %.*s, ptr %.*s seq_cst, align %u\n", is_volatile(e, to) ? " volatile" : "", mem_type(v.scalar), S(text), S(to.text), scalar_align(v.scalar));
+        return;
+    }
     if (to.bit_width == 0 && is_volatile(e, to)) {
         // (In a volatile object, written each time as written, and as a release: nothing before
         // it moves after it.)
@@ -8361,6 +8391,76 @@ static bool has_explicit_object(const Parser* p, u32 fn) {
     return false;
 }
 
+// The read-modify-write of an _Atomic object `left` (a number or a pointer): `inner` applied to its
+// value and `right`, as clang has it: one atomicrmw where the operator is one of add, subtract,
+// and, or, xor on an integer, and otherwise a loop of a compare-exchange that tries again where
+// another thread changed the object between the read and the write. `*old` is the value read.
+// Returns false (with `e->why` set) where it is not of a kind done this way.
+static bool atomic_update(Emit* e, Val left, Tok inner, Val right, Val* old) {
+    Scalar sc = left.scalar;
+    if (!atomic_scalar(sc) || sc.kind == kBool) {
+        fail(e, "a read and write of an _Atomic object that is not a number or a pointer in one operation");
+        return false;
+    }
+    ensure_block(e);
+    const char* rmw = nullptr;
+    if (sc.kind == kInt) {
+        rmw = inner == Tok::Plus ? "add" : inner == Tok::Minus ? "sub" : inner == Tok::Amp ? "and" : inner == Tok::Pipe ? "or" : inner == Tok::Caret ? "xor" : nullptr;
+    }
+    const char* vol = is_volatile(e, left) ? " volatile" : "";
+    Val before = left;
+    before.is_lvalue = false;
+    before.type = left.type & ~kQualMask;
+    if (rmw != nullptr) {
+        Val operand = convert(e, right, left.type & ~kQualMask, false);
+        if (e->why != nullptr) return false;
+        before.text = temp_name(e);
+        putf(e->out, "  %.*s = atomicrmw%s %s ptr %.*s, %s %.*s seq_cst, align %u\n", S(before.text), vol, rmw, S(left.text), reg_type(sc), S(operand.text), scalar_align(sc));
+        *old = before;
+        return true;
+    }
+    const char* mem = sc.kind == kFloat ? (sc.bits == 32 ? "i32" : "i64") : mem_type(sc);
+    Str first = temp_name(e);
+    putf(e->out, "  %.*s = load atomic%s %s, ptr %.*s seq_cst, align %u\n", S(first), vol, mem, S(left.text), scalar_align(sc));
+    const u32 start = e->block;
+    const u32 loop = e->labels++;
+    const u32 done = e->labels++;
+    begin_block(e, loop);
+    Str current = temp_name(e);
+    Str seen = temp_name(e);
+    Val value = before;
+    value.text = sc.kind == kFloat ? temp_name(e) : current;
+    putf(e->out, "  %.*s = phi %s [ %.*s, %%L%u ], [ %.*s, %%L%u ]\n", S(current), mem, S(first), start, S(seen), loop);
+    if (sc.kind == kFloat) putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(value.text), mem, S(current), reg_type(sc));
+    Scalar made = {};
+    Val computed = {};
+    computed.text = binary_arithmetic(e, inner, value, right, &made);
+    computed.scalar = made;
+    if (e->why != nullptr) return false;
+    Val next = convert(e, computed, left.type & ~kQualMask, false);
+    if (e->why != nullptr) return false;
+    if (e->block != loop) {
+        fail(e, "a read and write of an _Atomic object whose new value takes more than one block");
+        return false;
+    }
+    Str want = current;
+    Str put = next.text;
+    if (sc.kind == kFloat) {
+        // (A float is exchanged as the integer of the same size.)
+        put = temp_name(e);
+        putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(put), reg_type(sc), S(next.text), mem);
+    }
+    Str pair = temp_name(e);
+    putf(e->out, "  %.*s = cmpxchg%s ptr %.*s, %s %.*s, %s %.*s seq_cst seq_cst, align %u\n", S(pair), vol, S(left.text), mem, S(want), mem, S(put), scalar_align(sc));
+    putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 0\n", S(seen), mem, S(pair));
+    Str ok = temp_name(e);
+    putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 1\n", S(ok), mem, S(pair));
+    branch_if(e, ok, done, loop);
+    begin_block(e, done);
+    *old = value;
+    return true;
+}
+
 Val assign_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -8536,6 +8636,12 @@ Val assign_expr(Emit* e, u32 node) {
     } else {
         Tok inner = compound_operator(op);
         if (inner == Tok::Eof) return fail(e, "an assignment operator not generated yet");
+        if (left.bit_width == 0 && is_atomic(e, left)) {
+            // (An _Atomic object is read and written in one atomic operation.)
+            Val before = {};
+            atomic_update(e, left, inner, right, &before);
+            return left;
+        }
         Val current = load(e, left);
         Scalar made = {};
         Val computed = {};
@@ -8553,6 +8659,14 @@ Val increment(Emit* e, u32 operand, bool up, Val* old) {
     Val left = expr(e, operand);
     if (e->why != nullptr) return Val{};
     if (!left.is_lvalue) return fail(e, "an increment of this");
+    if (left.bit_width == 0 && is_atomic(e, left)) {
+        Val one = {};
+        one.text = left.scalar.kind == kFloat ? str_lit("1.0") : str_lit("1");
+        one.scalar = left.scalar.kind == kFloat ? left.scalar : Scalar{kInt, 32, true};
+        one.type = left.scalar.kind == kFloat ? (left.type & ~kQualMask) : type_builtin(e->s, Builtin::Int);
+        atomic_update(e, left, up ? Tok::Plus : Tok::Minus, one, old);
+        return left;
+    }
     Val current = load(e, left);
     if (e->why != nullptr) return Val{};
     *old = current;
@@ -23710,7 +23824,9 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         // reads the same here.)
         // (Generated where it is called: a default is typed in the lambda, for its template's
         // arguments, "[]<typename T>(TSubclassOf<T> C = T::StaticClass())".)
-        if (info->remote && !default_reads_alike(p, p->decls.data[param].init)) any_unalike = true;
+        // (Or where it is called from another instance than the one it is written in, "lam<int>()" of
+        // "template <class T> auto lam = [](int = fn<T>()) {};".)
+        if ((info->remote || info->inst != (e->typer.body_inst != 0 ? e->typer.env.inst : 0u)) && !default_reads_alike(p, p->decls.data[param].init)) any_unalike = true;
         args[argc++] = p->decls.data[param].init;
         ++defaults;
     }

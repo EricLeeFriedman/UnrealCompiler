@@ -13,6 +13,7 @@ parts are, what is not generated yet, and how it is tested.
 | `cg_scalar.cpp`, `cg_memory.cpp`, `cg_call.cpp` | Integers and floats; loads, stores, atomics and block copies; calls, returns and variable arguments |
 | `cg_vector.cpp`, `cg_wide.cpp`, `cg_lane.cpp` | Vectors of 128 bits; integers over 64 bits and aggregates; everything else, a lane at a time |
 | `cg_intrinsic.cpp`, `cg_x86.cpp` | `llvm.*` and `llvm.x86.*` |
+| `cg_eh.cpp` | Exceptions: funclets, the states of calls, and the tables Windows unwinds by ([below](#exceptions)) |
 | `cg_asm.cpp`, `asm_text.cpp` | Inline assembly: its operands and registers; the assembler for its text |
 | `x64.h`, `x64.cpp` | The encoder: a function for each shape of instruction |
 | `coff.h`, `coff.cpp` | The object writer: sections, COMDATs, symbols, relocations, `.pdata` and `.xdata` |
@@ -24,11 +25,9 @@ parts are, what is not generated yet, and how it is tested.
 A function with one of these is an error that names the function and the reason, and no object is
 written.
 
-- **Exception handlers.** A function with a personality is refused, unless `--no-handlers` is
-  given: then its normal path is generated and its handlers are not. That is for the tests on
-  Linux, where nothing unwinds; such an object must not be used on Windows. Unwind tables, which let
-  an exception pass through a function, are always written.
-- **`llvm.eh.recoverfp` and `llvm.localescape`**, which `__except` filters use.
+- **Exception handlers other than `__CxxFrameHandler3` and `__C_specific_handler`**, an exception
+  caught inside a cleanup (LLVM refuses it too), and an `alloca` of a size not known at compile time
+  inside a handler. Under `/EHa` a hardware fault is not caught as a C++ exception.
 - **Some forms of coroutine** that neither our frontend nor clang writes: see [coroutines.md](coroutines.md), which says how
   the others are made into ordinary functions before this.
 - **Inline assembly that names an instruction the assembler does not know.** It knows both dialects
@@ -49,6 +48,43 @@ there it goes in a `ymm` register.) The one VEX feature the census has is F16C: 
 with `+f16c` converts between half and float with `vcvtph2ps` and `vcvtps2ph`, and any other calls
 `__extendhfsf2` and `__truncsfhf2`, as LLVM does.
 
+## Exceptions
+
+Windows finds what to do about an exception in tables, and calls the code for it. That code, what is
+between a `cleanuppad` or a C++ `catchpad` and its `cleanupret` or `catchret`, is a **funclet**: to the
+unwinder a function of its own, with a prologue, a return and a `.pdata` entry. `cg_eh.cpp` does this
+in four steps, and a function in which nothing is caught or cleaned up skips them all.
+
+1. **Parts** (`find_parts`). Each block belongs to the function itself or to one funclet. The blocks of
+   each are put together and generated one part after another, the function first.
+2. **States** (`number_states`). Every pad gets a number, and from it every call that may throw, in the
+   way LLVM's `WinEHPrepare` numbers them.
+3. **Code.** The unwinder calls a funclet with the *establisher frame* of the function in `rdx`: what
+   its stack pointer was after the prologue, from which all our frame offsets count (or `rbp`, when the
+   function moves the stack pointer). The funclet keeps it in `rbp`, so an operand in the frame is
+   written the same way in both; only the arguments of its own calls are in a frame of its own. A
+   `catchret` returns the address where the function goes on. An `__except` block is not a funclet:
+   the unwinder jumps to it in the function, with the exception's code in `eax`.
+4. **Tables** (`write_eh_tables`), into `.xdata` after the unwind information: `FuncInfo` with its
+   unwind, try, handler and ip-to-state maps for `__CxxFrameHandler3`; a scope table for
+   `__C_specific_handler`, whose entries go from the innermost `__try` out.
+
+**What may be in a register.** A value or variable that only the function itself uses keeps its
+callee-saved register: the unwinder brings those back to what they were at the call before it goes on.
+Whatever two parts use is in the frame. So is a variable of the program that only a funclet uses, as it
+may hold something from the last time the funclet ran.
+
+**Return addresses.** The unwinder looks up where a call returns to, which is the start of whatever
+comes next. In a function with handlers there is a `nop` where that would be another call or the
+epilogue.
+
+**Filters and `__finally` blocks** that name variables of their function are functions themselves, and find
+them by `llvm.localrecover`: a distance from the establisher frame, filled in when the whole module is
+generated, because either may come first.
+
+Against LLVM's objects: the states and tables describe the same tries, handlers and cleanups
+(`compare_objects.py`); the funclets have no symbols of their own (`?catch$2@...`), which LLVM names for people to read.
+
 ## How it is tested
 
 [backend-testing.md](../backend-testing.md) has the suites and the numbers. The backend is `ours` to
@@ -58,7 +94,7 @@ the harness:
 python3 tests/conformance/conformance.py run backend-torture --candidate ours --reference llvm-O2 \
     --cache ~/conformance-cache --out ours.json          # and with --mixed
 python3 tests/backend/encoder_test.py build/release/bin/encoder_forms
-python3 tools/backend/compare_objects.py --command "compile --no-handlers" \
+python3 tools/backend/compare_objects.py --command compile \
     --backend build/release/bin/ucc-backend --clang ~/llvm20/bin/clang tests/ir/cases/lambda*.ll
 python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good llvm-O2 --bad ours \
     --ucc-frontend build/release/bin/ucc-frontend --seconds 300

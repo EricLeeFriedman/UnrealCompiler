@@ -140,8 +140,17 @@ u32 pool_add(FnCg* c, const u8* bytes, u32 size, u32 align, const Reloc* relocs,
     return id;
 }
 
-// Writes a constant as a store would, into zeroed bytes at `at` in `bytes`.
-void write_const(FnCg* c, u8* bytes, u64 at, Operand o, TypeId t, Array<Reloc>* relocs) {
+// An address in a constant that only code can work out: of an imported or thread-local symbol, or
+// of a block.
+struct LateAddress {
+    u64 at;
+    Operand o;
+};
+UC_ASSERT_PLAIN_DATA(LateAddress);
+
+// Writes a constant as a store would, into zeroed bytes at `at` in `bytes`. Addresses that only
+// code can work out stay zero, and are added to `late`.
+void write_const(FnCg* c, u8* bytes, u64 at, Operand o, TypeId t, Array<Reloc>* relocs, Array<LateAddress>* late) {
     Module* m = c->m;
     const TyInfo ti = type_info(c, t);
     if (op_kind(o) == OPK_IMM) {
@@ -151,8 +160,11 @@ void write_const(FnCg* c, u8* bytes, u64 at, Operand o, TypeId t, Array<Reloc>* 
         return;
     }
     if (op_kind(o) == OPK_GLOBAL) {
-        if (!symbol_is_plain(c, op_payload(o)) && !symbol_may_be_null(m->symbols[op_payload(o)])) cg_fail(c, "the address of an imported or thread-local variable in a constant");
-        relocs->push(Reloc{static_cast<u32>(at), op_payload(o), 0});
+        if (symbol_is_plain(c, op_payload(o)) || symbol_may_be_null(m->symbols[op_payload(o)])) {
+            relocs->push(Reloc{static_cast<u32>(at), op_payload(o), 0});
+        } else {
+            late->push(LateAddress{at, o});
+        }
         return;
     }
     if (op_kind(o) == OPK_VALUE) {
@@ -166,15 +178,20 @@ void write_const(FnCg* c, u8* bytes, u64 at, Operand o, TypeId t, Array<Reloc>* 
         case CK_BYTES: memcpy(bytes + at, m->data.data + k.bits, type_size(m, t)); break;
         case CK_ADDR: {
             const ConstAddr& addr = m->addrs[static_cast<u32>(k.bits)];
-            if (addr.minus || addr.block || !addr.symbol || ti.store < 8 || !symbol_is_plain(c, addr.symbol)) cg_fail(c, "an address of this kind in a constant");
-            relocs->push(Reloc{static_cast<u32>(at), addr.symbol, addr.addend});
+            if (addr.minus || !addr.symbol || ti.store < 8) {
+                cg_fail(c, "an address of this kind in a constant");
+            } else if (addr.block || !symbol_is_plain(c, addr.symbol)) {
+                late->push(LateAddress{at, o});
+            } else {
+                relocs->push(Reloc{static_cast<u32>(at), addr.symbol, addr.addend});
+            }
             break;
         }
         case CK_AGG: {
             const Operand* elems = m->const_elems.data + k.bits;
             const Type type = m->types[t];
             if (type.kind == TY_STRUCT) {
-                for (u64 i = 0; i < type.count; i++) write_const(c, bytes, at + type_member_offset(m, t, i), elems[i], type_member(m, t, i), relocs);
+                for (u64 i = 0; i < type.count; i++) write_const(c, bytes, at + type_member_offset(m, t, i), elems[i], type_member(m, t, i), relocs, late);
             } else if (type.kind == TY_VECTOR && type_info(c, type.elem).bits == 1) {
                 for (u64 i = 0; i < type.count; i++) {
                     i64 v = 0;
@@ -182,7 +199,7 @@ void write_const(FnCg* c, u8* bytes, u64 at, Operand o, TypeId t, Array<Reloc>* 
                 }
             } else {
                 u64 stride = type.kind == TY_VECTOR ? max_of<u64>(type_store_size(m, type.elem), 1) : type_size(m, type.elem);
-                for (u64 i = 0; i < type.count; i++) write_const(c, bytes, at + i * stride, elems[i], type.elem, relocs);
+                for (u64 i = 0; i < type.count; i++) write_const(c, bytes, at + i * stride, elems[i], type.elem, relocs, late);
             }
             break;
         }
@@ -190,13 +207,8 @@ void write_const(FnCg* c, u8* bytes, u64 at, Operand o, TypeId t, Array<Reloc>* 
     }
 }
 
-}  // namespace
-
-u32 pool_bytes(FnCg* c, const void* bytes, u32 size, u32 align) { return pool_add(c, static_cast<const u8*>(bytes), size, align, nullptr, 0); }
-
-u32 pool_operand(FnCg* c, Operand o, TypeId t) {
+u32 pool_const(FnCg* c, Operand o, TypeId t, Array<LateAddress>* late) {
     const TyInfo ti = type_info(c, t);
-    Temp temp = temp_begin(c->scratch);
     u32 size = max_of<u32>(ti.cell, 1);
     u8* bytes = push_array_zero<u8>(c->scratch, u64{size} + 8);
     Array<Reloc> relocs = {};
@@ -210,9 +222,45 @@ u32 pool_operand(FnCg* c, Operand o, TypeId t) {
             if (const_int(c, c->m->const_elems[static_cast<u32>(k.bits + i)], type.elem, &v)) bytes[i] = v & 1;
         }
     } else {
-        write_const(c, bytes, 0, o, t, &relocs);
+        write_const(c, bytes, 0, o, t, &relocs, late);
     }
-    u32 id = pool_add(c, bytes, size, size >= 16 ? 16 : size >= 8 ? 8 : size >= 4 ? 4 : 1, relocs.data, relocs.count);
+    return pool_add(c, bytes, size, size >= 16 ? 16 : size >= 8 ? 8 : size >= 4 ? 4 : 1, relocs.data, relocs.count);
+}
+
+}  // namespace
+
+Mem const_mem(FnCg* c, Operand o, TypeId t) {
+    Temp temp = temp_begin(c->scratch);
+    Array<LateAddress> late = {};
+    late.init(c->scratch);
+    Mem m = pool_mem(pool_const(c, o, t, &late));
+    if (!late.count) {
+        temp_end(temp);
+        return m;
+    }
+    // (The code written below may grow arrays of this arena, so what is in it now stays.)
+    const u32 size = max_of<u32>(type_info(c, t).cell, 1);
+    Mem to = frame_mem(c, temp_slot(c, size));
+    copy_mem(c, to, m, size);
+    for (u32 i = 0; i < late.count; i++) {
+        if (op_kind(late[i].o) == OPK_GLOBAL) {
+            load_symbol(c, SCRATCH, op_payload(late[i].o), 0);
+        } else {
+            load_address_const(c, SCRATCH, c->m->addrs[static_cast<u32>(c->m->consts[op_payload(late[i].o)].bits)]);
+        }
+        mov_mr(&c->a, 8, mem_plus(to, static_cast<i32>(late[i].at)), SCRATCH);
+    }
+    return to;
+}
+
+u32 pool_bytes(FnCg* c, const void* bytes, u32 size, u32 align) { return pool_add(c, static_cast<const u8*>(bytes), size, align, nullptr, 0); }
+
+u32 pool_operand(FnCg* c, Operand o, TypeId t) {
+    Temp temp = temp_begin(c->scratch);
+    Array<LateAddress> late = {};
+    late.init(c->scratch);
+    u32 id = pool_const(c, o, t, &late);
+    if (late.count) cg_fail(c, "an address that code works out, in a constant of the pool");
     temp_end(temp);
     return id;
 }
@@ -281,7 +329,7 @@ void consume_address(FnCg* c, Operand o) {
 }
 
 Mem use_mem(FnCg* c, Operand o, TypeId t) {
-    if (!is_value(o)) return pool_mem(pool_operand(c, o, t));
+    if (!is_value(o)) return const_mem(c, o, t);
     Value* v = value_of(c, o);
     if (v->cls != C_MEM) return use_any_mem(c, o, t);
     if (v->slot == NO_SLOT) {
@@ -292,7 +340,7 @@ Mem use_mem(FnCg* c, Operand o, TypeId t) {
 }
 
 Mem use_any_mem(FnCg* c, Operand o, TypeId t) {
-    if (!is_value(o)) return pool_mem(pool_operand(c, o, t));
+    if (!is_value(o)) return const_mem(c, o, t);
     Value* v = value_of(c, o);
     if (v->cls == C_MEM || (v->flags & VF_IN_MEM && v->slot != NO_SLOT && !(v->var && c->vars[v->var].reg != NO_REG))) return frame_mem(c, v->slot);
     Mem m = frame_mem(c, temp_slot(c, v->size));
@@ -596,6 +644,7 @@ void gen_alloca(FnCg* c, u32 i, const Inst& inst) {
         return;
     }
     // A size only known now, or an alloca that may run more than once.
+    if (c->part) return cg_fail(c, "an alloca of a size not known here, in an exception handler");
     u64 size = type_size(c->m, inst.type);
     u32 align = (inst.flags & MEM_ALIGN) ? 1u << ((inst.flags & MEM_ALIGN) - 1) : static_cast<u32>(type_align(c->m, inst.type));
     u32 more = align > 16 ? align : 16;  // rounded up to 16, with room to align in

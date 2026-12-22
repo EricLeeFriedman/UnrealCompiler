@@ -59,7 +59,7 @@ def main():
     print(f"{len(coroutines)} modules with coroutines")
 
     def stopped(batch):
-        command = [backend, "compile", "--no-handlers"] + [a for module in batch for a in (module, "-o", obj)]
+        command = [backend, "compile"] + [a for module in batch for a in (module, "-o", obj)]
         r = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=600)
         if r.returncode in (0, 1) and "runtime error" not in r.stderr:
             return []

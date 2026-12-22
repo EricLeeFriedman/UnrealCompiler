@@ -9,11 +9,9 @@
 //                                                functions, coro.h, and verified after that)
 //   ucc-backend bench [--repeat N] <module.ll> ...
 //                                                read every module N times; print bytes per second
-//   ucc-backend compile [--no-handlers] <module.ll> -o <out.obj> ...
+//   ucc-backend compile <module.ll> -o <out.obj> ...
 //                                                generate code for a module and write its object
-//                                                (--no-handlers: functions that catch or clean up are
-//                                                made without that, for the test runner, which does not unwind)
-//   ucc-backend times [--no-handlers] [--repeat N] -o <out.obj> <module.ll> ...
+//   ucc-backend times [--repeat N] -o <out.obj> <module.ll> ...
 //                                                the same, printing what each step took for each module
 //                                                (tools/backend/compare_cost.py)
 //   ucc-backend object-stubs <module.ll> -o <out.obj> ...
@@ -47,7 +45,7 @@ int usage() {
                     "       ucc-backend roundtrip <module.ll> ...\n"
                     "       ucc-backend print [--split-coroutines] <module.ll> -o <out.ll>\n"
                     "       ucc-backend compile <module.ll> -o <out.obj> ...\n"
-                    "       ucc-backend times [--no-handlers] [--repeat N] -o <out.obj> <module.ll> ...\n"
+                    "       ucc-backend times [--repeat N] -o <out.obj> <module.ll> ...\n"
                     "       ucc-backend bench [--repeat N] <module.ll> ...\n");
     return 1;
 }

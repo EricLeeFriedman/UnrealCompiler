@@ -312,7 +312,7 @@ void peek_to(FnCg* c, Reg to, Operand o, TypeId t) {
         if (simple && bits == 0) {
             x_rr(a, X_XORPS, to, to);
         } else {
-            x_load(a, ti.size, to, pool_mem(simple ? pool_bytes(c, &bits, ti.size, ti.size) : pool_operand(c, o, t)));
+            x_load(a, ti.size, to, simple ? pool_mem(pool_bytes(c, &bits, ti.size, ti.size)) : const_mem(c, o, t));
         }
         return;
     }
@@ -505,12 +505,25 @@ void spill_volatile(FnCg* c) {
 
 namespace {
 
-u32 phi_source(const FnCg* c, const Inst& phi, u32 from) {
+Operand phi_operand(const FnCg* c, const Inst& phi, u32 from) {
     const u32* x = c->extra + phi.a;
     for (u32 e = 0; e < phi.b; e++) {
         if (x[2 * e + 1] == from) return x[2 * e];
     }
     return op_const(C_UNDEF);
+}
+// What `phi` gets from the current block.
+Operand phi_source(const FnCg* c, const Inst& phi) {
+    u32 from = c->block;
+    Operand o = phi_operand(c, phi, from);
+    // (A catchswitch that is passed has no code, so a phi of any of those on the way is what the block
+    // before that one gives.)
+    for (u32 k = c->passed.count; k-- > 0 && is_value(o);) {
+        const u32 made = op_payload(o) - 1, before = c->passed.data[k];
+        if (c->block_of[made] == from && c->insts[made].op == OP_PHI) o = phi_operand(c, c->insts[made], before);
+        from = before;
+    }
+    return o;
 }
 
 // Writes `o` to the home of phi `i`, or to the slot beside it when its block is reached by indirectbr.
@@ -557,7 +570,7 @@ bool edge_has_moves(FnCg* c, u32 to) {
     const Block& b = c->blocks[to];
     for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && c->insts[i].op == OP_PHI; i++) {
         if (c->values[i].flags & VF_DEAD) continue;
-        Operand o = phi_source(c, c->insts[i], c->block);
+        Operand o = phi_source(c, c->insts[i]);
         if (!is_undef(c, o) && o != op_value(i + 1)) return true;
     }
     return false;
@@ -575,7 +588,7 @@ void gen_edge(FnCg* c, u32 to) {
     // that one is written, so those are put aside first.
     for (u32 i = b.first_inst; i < b.first_inst + phi_count && !shadow; i++) {
         if (c->values[i].flags & VF_DEAD) continue;
-        Operand o = phi_source(c, c->insts[i], c->block);
+        Operand o = phi_source(c, c->insts[i]);
         u32 from = is_value(o) ? op_payload(o) - 1 : ~0u;
         if (from == ~0u || from == i || from < b.first_inst || from >= b.first_inst + phi_count) continue;
         if (!saved) saved = push_array<Saved>(c->scratch, phi_count);
@@ -597,7 +610,7 @@ void gen_edge(FnCg* c, u32 to) {
             write_phi(c, i, 0, c->insts[i].type, false, &from);
             continue;
         }
-        Operand o = phi_source(c, c->insts[i], c->block);
+        Operand o = phi_source(c, c->insts[i]);
         if (is_undef(c, o) || (o == op_value(i + 1) && !shadow)) continue;
         if (shadow) need_shadow(c, i);
         write_phi(c, i, o, c->insts[i].type, shadow, nullptr);
@@ -634,8 +647,10 @@ void enter_block(FnCg* c) {
     c->aliases.clear();
 }
 
-void gen_phis_shadow(FnCg* c) {
-    const Block& b = c->blocks[c->block];
+}  // namespace
+
+void gen_phis_shadow(FnCg* c, u32 block) {
+    const Block& b = c->blocks[block];
     for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && c->insts[i].op == OP_PHI; i++) {
         Value* v = &c->values[i];
         if (v->flags & VF_DEAD) continue;
@@ -651,6 +666,8 @@ void gen_phis_shadow(FnCg* c) {
         if (home == NO_REG) x_store(&c->a, v->size, frame_mem(c, v->slot), via);
     }
 }
+
+namespace {
 
 void gen_condbr(FnCg* c, const Inst& inst) {
     u32 yes = inst.b, no = inst.type;
@@ -879,19 +896,30 @@ void gen_inst(FnCg* c, u32 i, const Inst& inst) {
         case OP_CONDBR: gen_condbr(c, inst); break;
         case OP_INDIRECTBR: gen_indirectbr(c, inst); break;
         case OP_UNREACHABLE: ud2(&c->a); break;
-        default: cg_fail(c, "exception handling (instruction kind %u)", inst.op); break;
+        case OP_CATCHSWITCH: case OP_CATCHPAD: case OP_CLEANUPPAD: case OP_CATCHRET: case OP_CLEANUPRET: gen_eh_inst(c, i, inst); break;
+        default: cg_fail(c, "an instruction of kind %u", inst.op); break;
     }
 }
 
 // ---- the prologue and what is patched when the frame is known -------------------------------------
 
+}  // namespace
+
 constexpr Reg PUSH_ORDER[] = {RBP, R15, R14, R13, R12, RDI, RSI, RBX};  // (as LLVM's functions do)
 
-u32 pushed_bytes(const FnCg* c) {
+u32 pushed_bytes(u32 saved) {
     u32 n = 0;
-    for (Reg r : PUSH_ORDER) n += (c->saved & reg_bit(r)) ? 8 : 0;
+    for (Reg r : PUSH_ORDER) n += (saved & reg_bit(r)) ? 8 : 0;
     return n;
 }
+
+void pop_saved(Asm* a, u32 saved) {
+    for (u32 k = sizeof(PUSH_ORDER); k-- > 0;) {
+        if (saved & reg_bit(PUSH_ORDER[k])) pop_r(a, PUSH_ORDER[k]);
+    }
+}
+
+namespace {
 
 void finish_frame(FnCg* c) {
     c->frame_known = true;
@@ -902,7 +930,7 @@ void finish_frame(FnCg* c) {
         c->frame_size += 16 * xmms;
     }
     // At a call the stack pointer is a multiple of 16: the return address, the pushes and this add up to one.
-    u32 pushed = 8 + pushed_bytes(c);
+    u32 pushed = 8 + pushed_bytes(c->saved);
     if (c->frame_size == 0 && !c->has_calls) return;
     c->stack_bytes = static_cast<u32>(align_up(c->frame_size + pushed, 16)) - pushed;
 }
@@ -915,6 +943,9 @@ void emit_epilogue(FnCg* c) {
     Asm* a = &c->a;
     constexpr i32 LATER = 0x7FFFFF00;
     bool known = c->frame_known;
+    // (A call that returns to an epilogue is taken for one that has left the function already, and no
+    // handler is looked for.)
+    if (c->eh && c->last_call == asm_at(a)) nops(a, 1);
     for (u32 left = c->saved >> XMM0, k = 0; left; left &= left - 1, k++) {
         x_rm(a, X_MOVAPS, static_cast<Reg>(XMM0 + std::countr_zero(left)), frame_mem(c, known ? static_cast<i32>(c->xmm_saves + 16 * k) : LATER));
         if (!known) c->epilogue_fields.push(EpilogueField{asm_at(a) - 4, k + 1});
@@ -925,34 +956,29 @@ void emit_epilogue(FnCg* c) {
         alu_ri(a, ALU_ADD, 8, RSP, known ? static_cast<i32>(c->stack_bytes) : LATER);
     }
     if (!known) c->epilogue_fields.push(EpilogueField{asm_at(a) - 4, 0});
-    for (u32 k = sizeof(PUSH_ORDER); k-- > 0;) {
-        if (c->saved & reg_bit(PUSH_ORDER[k])) pop_r(a, PUSH_ORDER[k]);
-    }
+    pop_saved(a, c->saved);
 }
 
 namespace {
 
-// Unwind codes are written as the prologue goes, and stored last first.
-struct Unwind {
-    u16 codes[64];
-    u32 count;
-};
 enum : u32 { UWOP_PUSH_NONVOL = 0, UWOP_ALLOC_LARGE = 1, UWOP_ALLOC_SMALL = 2, UWOP_SET_FPREG = 3, UWOP_SAVE_XMM128 = 8, UWOP_SAVE_XMM128_FAR = 9 };
 void unwind_code(Unwind* u, u32 at, u32 op, u32 info) { u->codes[u->count++] = static_cast<u16>(at | op << 8 | info << 12); }
 // (The operand of a code comes after it, and everything is reversed at the end: so it is pushed first, high half first.)
 void unwind_operand(Unwind* u, u32 value) { u->codes[u->count++] = static_cast<u16>(value); }
 
-void write_prologue(FnCg* c, Asm* a, Unwind* u) {
-    u32 size = c->stack_bytes;
-    if (c->saves_arguments) {
+}  // namespace
+
+void write_prologue(FnCg* c, Asm* a, const Prologue& p, Unwind* u) {
+    u32 size = p.stack_bytes, start = p.start;
+    if (p.saves_arguments) {
         // (The caller left room for its first four arguments above the return address.)
         static constexpr Reg registers[] = {RCX, RDX, R8, R9};
         for (u32 k = 0; k < 4; k++) mov_mr(a, 8, mem_base(RSP, static_cast<i32>(8 + 8 * k)), registers[k]);
     }
     for (Reg r : PUSH_ORDER) {
-        if (!(c->saved & reg_bit(r))) continue;
+        if (!(p.saved & reg_bit(r))) continue;
         push_r(a, r);
-        unwind_code(u, asm_at(a), UWOP_PUSH_NONVOL, r);
+        unwind_code(u, asm_at(a) - start, UWOP_PUSH_NONVOL, r);
     }
     if (size) {
         if (size >= 4096) {
@@ -964,34 +990,42 @@ void write_prologue(FnCg* c, Asm* a, Unwind* u) {
             alu_ri(a, ALU_SUB, 8, RSP, static_cast<i32>(size));
         }
         if (size <= 128) {
-            unwind_code(u, asm_at(a), UWOP_ALLOC_SMALL, size / 8 - 1);
+            unwind_code(u, asm_at(a) - start, UWOP_ALLOC_SMALL, size / 8 - 1);
         } else if (size / 8 <= 0xFFFF) {
             unwind_operand(u, size / 8);
-            unwind_code(u, asm_at(a), UWOP_ALLOC_LARGE, 0);
+            unwind_code(u, asm_at(a) - start, UWOP_ALLOC_LARGE, 0);
         } else {
             unwind_operand(u, size >> 16);
             unwind_operand(u, size & 0xFFFF);
-            unwind_code(u, asm_at(a), UWOP_ALLOC_LARGE, 1);
+            unwind_code(u, asm_at(a) - start, UWOP_ALLOC_LARGE, 1);
         }
     }
-    if (c->dynamic_stack) {
+    if (p.frame_pointer) {
         mov_rr(a, 8, RBP, RSP);
-        unwind_code(u, asm_at(a), UWOP_SET_FPREG, 0);
+        unwind_code(u, asm_at(a) - start, UWOP_SET_FPREG, 0);
     }
-    u32 at = c->xmm_saves;
-    for (u32 left = c->saved >> XMM0; left; left &= left - 1, at += 16) {
+    u32 at = p.xmm_saves;
+    for (u32 left = p.saved >> XMM0; left; left &= left - 1, at += 16) {
         u32 n = static_cast<u32>(std::countr_zero(left));
         x_rm(a, X_MOVAPS_ST, static_cast<Reg>(XMM0 + n), mem_base(RSP, static_cast<i32>(at)));
         if (at / 16 <= 0xFFFF) {
             unwind_operand(u, at / 16);
-            unwind_code(u, asm_at(a), UWOP_SAVE_XMM128, n);
+            unwind_code(u, asm_at(a) - start, UWOP_SAVE_XMM128, n);
         } else {
             unwind_operand(u, at >> 16);
             unwind_operand(u, at & 0xFFFF);
-            unwind_code(u, asm_at(a), UWOP_SAVE_XMM128_FAR, n);
+            unwind_code(u, asm_at(a) - start, UWOP_SAVE_XMM128_FAR, n);
         }
     }
 }
+
+u32 store_unwind(Codegen* cg, const Unwind& u) {
+    u32 first = cg->unwind.count;
+    for (u32 k = u.count; k-- > 0;) cg->unwind.push(u.codes[k]);
+    return first;
+}
+
+namespace {
 
 void patch32(Asm* a, u32 offset, u32 value) { memcpy(a->start + offset, &value, 4); }
 
@@ -1002,6 +1036,7 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     Asm* a = &c->a;
     // Tables go after the code, four bytes for each value: how far its block is from the table.
     u32 body_size = asm_at(a);
+    u32 own_size = c->parts.count ? c->parts[0].end : body_size;
     if (tables.count) {
         while (asm_at(a) & 3) int3(a);
         for (const Table& table : tables) {
@@ -1022,7 +1057,7 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
         patch32(a, fix.offset, to - (fix.offset + 4));
     }
     for (const EpilogueField& field : c->epilogue_fields) patch32(a, field.offset, field.what ? c->xmm_saves + 16 * (field.what - 1) : c->stack_bytes);
-    u32 above = c->stack_bytes + 8 + pushed_bytes(c);
+    u32 above = c->stack_bytes + 8 + pushed_bytes(c->saved);
     for (u32 offset : a->incoming) {
         u32 disp = 0;
         memcpy(&disp, a->start + offset, 4);
@@ -1033,7 +1068,7 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     Asm prologue = {};
     asm_begin(&prologue, &cg->prologue_code, c->scratch);
     Unwind unwind = {};
-    write_prologue(c, &prologue, &unwind);
+    write_prologue(c, &prologue, Prologue{0, c->saved, c->stack_bytes, c->xmm_saves, c->saves_arguments, c->dynamic_stack}, &unwind);
     u32 shift = asm_at(&prologue);
 
     FunctionCode out = {};
@@ -1041,7 +1076,6 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     while (cg->code.count & 15) cg->code.push(0xCC);
     out.code = cg->code.count;
     out.code_size = shift + size;
-    out.body_size = shift + body_size;
     cg->code.append(prologue.start, shift);
     cg->code.append(a->start, size);
     // (Tables are four-byte aligned from the start of the body: only their speed depends on it.)
@@ -1052,11 +1086,20 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
         cg->relocs.push(reloc);
     }
     out.reloc_count = cg->relocs.count - out.first_reloc;
-    out.first_unwind = cg->unwind.count;
-    out.unwind_count = static_cast<u8>(unwind.count);
-    out.prologue_size = static_cast<u8>(shift);
-    for (u32 k = unwind.count; k-- > 0;) cg->unwind.push(unwind.codes[k]);
-    if (c->dynamic_stack) out.frame_register = RBP;
+    out.first_part = cg->parts.count;
+    if (unwind.count || c->eh) {
+        CodePart part = {};
+        part.end = shift + own_size;
+        part.first_unwind = store_unwind(cg, unwind);
+        part.unwind_count = static_cast<u8>(unwind.count);
+        part.prologue_size = static_cast<u8>(shift);
+        if (c->dynamic_stack) part.frame_register = RBP;
+        part.handler = c->eh == EH_CXX ? PART_TABLE : c->eh == EH_SEH ? PART_WORDS : PART_PLAIN;
+        cg->parts.push(part);
+    }
+    if (c->eh) write_eh_tables(c, shift, &out);
+    out.part_count = cg->parts.count - out.first_part;
+    for (const EscapedSlot& r : c->recovers) cg->recovers.push(EscapedSlot{r.symbol, r.index, out.code + shift + r.at});
     for (u32 b = 0; b < c->f->block_count; b++) {
         if (c->block_flags[b] & BF_ADDRESS) cg->labels.push(BlockLabel{c->f->symbol, b, shift + c->block_start[b]});
     }
@@ -1102,6 +1145,19 @@ void scan_calls(FnCg* c) {
     }
 }
 
+// After the blocks of the function itself: the code that returns. When funclets follow, which may take
+// more of the frame, its size is filled in later.
+void end_function_part(FnCg* c) {
+    asm_bind(&c->a, c->epilogue);
+    if (c->epilogue_used) {
+        emit_epilogue(c);
+        ret(&c->a);
+    } else {
+        int3(&c->a);
+    }
+    if (c->parts.count) c->parts[0].end = asm_at(&c->a);
+}
+
 bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* error) {
     arena_reset(&cg->scratch);
     FnCg c = {};
@@ -1122,6 +1178,11 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     }
     c.aliases.init(c.scratch);
     c.epilogue_fields.init(c.scratch);
+    c.parts.init(c.scratch);
+    c.eh_calls.init(c.scratch);
+    c.recovers.init(c.scratch);
+    c.passed.init(c.scratch);
+    c.last_call = ~0u;
     Array<Table> tables = {};
     tables.init(c.scratch);
     Array<Case> cases = {};
@@ -1155,12 +1216,35 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             v->flags |= VF_IN_MEM;
         }
     }
+    // The function itself is generated before its funclets, so it may use what one of them makes before
+    // that has been seen: such values have their places from the start too.
+    for (u32 k = c.parts.count ? c.parts[0].last : c.order_count; k < c.order_count && !c.failed; k++) {
+        const Block& b = c.blocks[c.order[k]];
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) {
+            Value* v = &c.values[i];
+            if (!(v->flags & VF_CROSS) || (v->flags & (VF_DEAD | VF_LAZY | VF_FOLDED)) || c.insts[i].op == OP_PHI) continue;
+            if (v->cls == C_MEM) v->slot = frame_alloc(&c, type_info(&c, inst_result_type(m, c.f, &c.insts[i])).cell, 16);
+            else if (home_reg(&c, v) != NO_REG) continue;
+            v->flags |= VF_IN_MEM;
+        }
+    }
+    if (c.eh && !c.failed) number_states(&c);
     if (!c.failed && !naked) gen_arguments(&c);
+    c.part_end = c.parts.count ? c.parts[0].last : c.order_count;
     for (c.at = 0; c.at < c.order_count && !c.failed; c.at++) {
         c.block = c.order[c.at];
+        if (c.at == c.part_end) {
+            if (c.part == 0) end_function_part(&c);
+            else c.parts[c.part].end = asm_at(&c.a);
+            c.part++;
+            c.part_end = c.parts[c.part].last;
+            enter_block(&c);
+            begin_funclet(&c);
+        }
         c.block_start[c.block] = asm_at(&c.a);
         if (c.at) enter_block(&c);
-        if (c.block_flags[c.block] & BF_SHADOW) gen_phis_shadow(&c);
+        if (c.eh) enter_pad(&c);
+        if ((c.block_flags[c.block] & BF_SHADOW) && terminator(&c, c.block).op != OP_CATCHSWITCH) gen_phis_shadow(&c, c.block);
         const Block& b = c.blocks[c.block];
         for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && !c.failed; i++) {
             const Inst& inst = c.insts[i];
@@ -1178,15 +1262,14 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             if (c.position[b] == ~0u) c.block_start[b] = asm_at(&c.a);
         }
         if (naked && (c.frame_size || c.saved)) cg_fail(&c, "a naked function with something in it that needs a frame");
-        finish_frame(&c);
-        asm_bind(&c.a, c.epilogue);
-        if (c.epilogue_used) {
-            emit_epilogue(&c);
-            ret(&c.a);
+        if (c.part) {
+            c.parts[c.part].end = asm_at(&c.a);
+            finish_frame(&c);
         } else {
-            int3(&c.a);
+            finish_frame(&c);
+            end_function_part(&c);
         }
-        write_function(&c, tables, cases);
+        if (!c.failed) write_function(&c, tables, cases);
     }
     keep->types = c.types;
     keep->type_capacity = c.type_capacity;
@@ -1194,13 +1277,30 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     return !c.failed;
 }
 
+// Where llvm.localrecover finds a slot of another function: known now that all are generated.
+bool fill_recovered(Codegen* cg, Module* m, CodegenError* error) {
+    if (!cg->recovers.count) return true;
+    auto before = [](const EscapedSlot& x, const EscapedSlot& y) { return x.symbol != y.symbol ? x.symbol < y.symbol : x.index < y.index; };
+    std::sort(cg->escaped.begin(), cg->escaped.end(), before);
+    for (const EscapedSlot& r : cg->recovers) {
+        const EscapedSlot* slot = std::lower_bound(cg->escaped.begin(), cg->escaped.end(), r, before);
+        if (slot == cg->escaped.end() || before(r, *slot)) {
+            error->function = m->symbols[r.symbol].body;
+            snprintf(error->message, sizeof(error->message), "llvm.localrecover of a slot its function does not have");
+            return false;
+        }
+        memcpy(cg->code.data + r.at, &slot->at, 4);
+    }
+    return true;
+}
+
 }  // namespace
 
 // ---- the module -----------------------------------------------------------------------------------
 
 bool codegen_init(Codegen* cg) {
-    static constexpr const char* names[] = {"code", "code relocations", "unwind codes", "function code", "constant pool", "constants", "constant relocations", "extern names", "block labels"};
-    for (u32 i = 0; i < 9; i++) {
+    static constexpr const char* names[] = {"code", "code relocations", "unwind codes", "function code", "constant pool", "constants", "constant relocations", "extern names", "block labels", "function parts", "exception tables", "exception relocations"};
+    for (u32 i = 0; i < 12; i++) {
         if (!arena_init(&cg->arenas[i], {.reserve_size = gigabytes(4), .name = names[i]})) return false;
     }
     if (!arena_init(&cg->misc, {.reserve_size = gigabytes(4), .name = "code generator"}) ||
@@ -1235,6 +1335,11 @@ void codegen_reset(Codegen* cg) {
     cg->pool_relocs.init(&cg->arenas[6]);
     cg->externs.init(&cg->arenas[7]);
     cg->labels.init(&cg->arenas[8]);
+    cg->parts.init(&cg->arenas[9]);
+    cg->eh_words.init(&cg->arenas[10]);
+    cg->eh_relocs.init(&cg->arenas[11]);
+    cg->escaped.init(&cg->misc);
+    cg->recovers.init(&cg->misc);
     cg->taken_blocks.init(&cg->misc);
     cg->intrinsics.init(&cg->misc);
     cg->pool_index.init(&cg->misc);
@@ -1247,7 +1352,7 @@ bool codegen_module(Codegen* cg, Module* m, CodegenError* error) {
     for (u32 i = 1; i < m->functions.count; i++) {
         if (!gen_function(cg, m, i, &keep, error)) return false;
     }
-    return true;
+    return fill_recovered(cg, m, error);
 }
 
 }  // namespace uc::be

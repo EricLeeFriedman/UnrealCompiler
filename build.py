@@ -76,7 +76,7 @@ COMPONENTS = {
     "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir", "backend"]),
     # Our own backend (docs/backend.md): the IR, its reader, printer and verifier.
     "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp", "coff.cpp", "coro.cpp",
-                                              "compile.cpp", "x64.cpp", "codegen.cpp", "cg_analyze.cpp", "cg_asm.cpp", "cg_call.cpp", "cg_intrinsic.cpp",
+                                              "compile.cpp", "x64.cpp", "codegen.cpp", "cg_analyze.cpp", "cg_asm.cpp", "cg_call.cpp", "cg_eh.cpp", "cg_intrinsic.cpp",
                                               "asm_text.cpp", "cg_lane.cpp", "cg_memory.cpp", "cg_scalar.cpp", "cg_vector.cpp", "cg_wide.cpp", "cg_x86.cpp")], ["base"]),
     "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "pch_images.cpp",
                                              "report.cpp", "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
@@ -512,7 +512,7 @@ def tests(bin_dir, info, out):
     t["exec.unit"] = ([b("uc_exec_test")], {})
     t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build"),
                              "--ucc-server", b("ucc-server")], {})
-    t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("ucc-objrun")], {"skip": "SKIPPED:"})
+    t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("ucc-objrun"), "--backend", b("ucc-backend")], {"skip": "SKIPPED:"})
     t["bench.data"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("data_bench"), "--objrun", b("ucc-objrun")], {"timeout": 600})
     t["ucc_protocol"] = ([b("ucc_protocol_test")], {})
     t["ucc_end_to_end"] = ([py, str(REPO / "tests/server/end_to_end_test.py"), "--server", b("ucc-server"),

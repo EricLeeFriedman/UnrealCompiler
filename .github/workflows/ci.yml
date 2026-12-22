@@ -364,7 +364,7 @@ jobs:
       - name: Build the frontend and the object runner
         run: python3 build.py --compiler clang++ --config release --out build
       - name: The object runner's own tests
-        run: python3 tests/objrun/objrun_test.py build/bin/ucc-objrun
+        run: python3 tests/objrun/objrun_test.py build/bin/ucc-objrun --backend build/bin/ucc-backend
       - name: Fetch the suites at their pinned commits
         run: python3 tests/conformance/conformance.py fetch --cache ~/conformance-cache
       - name: GCC torture, clang's modules
@@ -811,7 +811,19 @@ jobs:
         if: always()
         run: |
           sed 's|.*|tests/ir/cases/&.ll|' tests/conformance/baseline/backend-cases.ours.txt > modules.txt
-          python3 tools/backend/compare_objects.py -j 4 --command "compile --no-handlers" --backend build/bin/ucc-backend --clang "$PWD/llvm/bin/clang" --work compare-work @modules.txt
+          python3 tools/backend/compare_objects.py -j 4 --command compile --backend build/bin/ucc-backend --clang "$PWD/llvm/bin/clang" --work compare-work @modules.txt
+      - name: "The C++ programs of llvm-test-suite, clang's modules and our frontend's"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource-cxx --candidate ours --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-cxx-ours.json
+          python3 tests/conformance/conformance.py check backend-singlesource-cxx-ours.json
+          python3 tests/conformance/conformance.py run backend-singlesource-cxx --ir ucc --ucc-frontend build/bin/ucc-frontend --candidate ours --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-cxx-ucc-ours.json
+          python3 tests/conformance/conformance.py check backend-singlesource-cxx-ucc-ours.json
+      - name: "Exceptions: the object runner's tests, and random programs against LLVM"
+        if: always()
+        run: |
+          python3 tests/objrun/objrun_test.py build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --backend build/bin/ucc-backend
+          python3 tests/backend/eh_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work eh-fuzz-work --seeds "$(( GITHUB_RUN_NUMBER * 1000 ))" "$(( GITHUB_RUN_NUMBER * 1000 + 100 ))"
       - name: Fuzz our backend against LLVM -O2
         if: always()
         run: >
@@ -825,6 +837,7 @@ jobs:
             backend-*.json
             fuzz-work/failures
             fuzz-work/summary.json
+            eh-fuzz-work
   # Our own backend on Windows (docs/backend-testing.md, "On Windows"): the self-build and the C++
   # suites again, each with UCC_BACKEND=ours, so our backend makes the objects and LLVM only those
   # of modules ours does not compile. Those are counted, with why, and are not passes. A suite

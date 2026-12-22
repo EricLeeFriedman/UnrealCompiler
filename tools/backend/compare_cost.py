@@ -23,8 +23,6 @@ Options:
     --backend EXE    ucc-backend (default: the one in build/)
     --levels L,...   LLVM's levels (default O0,O2)
     --repeat N       runs of each compile, the quickest counts (default 3)
-    --no-handlers    our functions without their exception handlers (docs/backend/codegen.md); their
-                     frames and code are then smaller than what a real build has
     --worst N        how many of the largest frame differences to list (default 20)
     --modules N      how many of the slowest modules to list (default 10)
     --json FILE      everything, for other tools
@@ -151,7 +149,7 @@ def llvm(args, level, module, out):
 
 def ours(args, module, out):
     """({step: ms}, functions, instructions, bytes of the module), or (None, reason, function)."""
-    r = subprocess.run([args.backend, "times", *(["--no-handlers"] if args.no_handlers else []), "--repeat", str(args.repeat), "-o", out, module],
+    r = subprocess.run([args.backend, "times", "--repeat", str(args.repeat), "-o", out, module],
                        capture_output=True, encoding="utf-8", errors="replace")
     fields = r.stdout.rstrip("\n").split("\t")
     if r.returncode < 0 or len(fields) < 2:
@@ -254,7 +252,6 @@ def main(argv=None, out=sys.stdout):
     parser.add_argument("--backend", default=backends.default_ucc_backend())
     parser.add_argument("--levels", default="O0,O2", type=lambda s: s.split(","))
     parser.add_argument("--repeat", type=int, default=3)
-    parser.add_argument("--no-handlers", action="store_true")
     parser.add_argument("--worst", type=int, default=20)
     parser.add_argument("--modules", type=int, default=10)
     parser.add_argument("--json")

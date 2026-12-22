@@ -240,7 +240,7 @@ const char* convention_not_done(u32 cconv) {
 }  // namespace
 
 Mem incoming_mem(FnCg* c, u32 slot) {
-    Mem m = mem_base(c->dynamic_stack ? RBP : RSP, static_cast<i32>(8 * slot));
+    Mem m = mem_base(frame_base(c), static_cast<i32>(8 * slot));
     m.kind = MEM_INCOMING;
     return m;
 }
@@ -327,6 +327,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
     Module* m = c->m;
     const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
     const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
+    if (inst.op == OP_INVOKE) gen_unwind_edge(c, call->unwind);
     if (const Str* text = called_asm(c, call)) {
         gen_inline_asm(c, i, inst, call, args, *text);
         return;
@@ -547,9 +548,14 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         else jmp_ref(a, ref_make(REF_SYMBOL, callee_symbol));
         return;
     }
+    // (A call that returned to where this one starts would be taken for this one.)
+    if (c->eh && c->last_call == asm_at(a)) nops(a, 1);
+    u32 start = asm_at(a);
     if (!direct) call_r(a, RAX);
     else if (m->symbols[callee_symbol].dll == DLL_IMPORT) call_m(a, mem_ref(ref_make(REF_IMPORT, callee_symbol), 0));
     else call_ref(a, ref_make(REF_SYMBOL, callee_symbol));
+    c->last_call = asm_at(a);
+    if (c->eh) note_call(c, inst, call, start);
 
     // The result.
     const TyInfo ti = type_info(c, inst.type);
@@ -607,7 +613,7 @@ void gen_ret(FnCg* c, const Inst& inst) {
     }
     if (c->sret_slot != NO_SLOT) mov_rm(a, 8, RAX, frame_mem(c, c->sret_slot));
     c->epilogue_used = true;
-    if (c->at + 1 < c->order_count) jmp_to(a, c->epilogue);
+    if (c->at + 1 < c->part_end) jmp_to(a, c->epilogue);
 }
 
 // ---- the function's own arguments -----------------------------------------------------------------
@@ -620,7 +626,6 @@ void gen_arguments(FnCg* c) {
         cg_fail(c, "%s", why);
         return;
     }
-    if (c->f->personality && !c->cg->no_handlers) cg_fail(c, "a function with an exception handler");
     c->saves_arguments = m->types[symbol.type].flags & TYF_VARARG;
     Array<Part> parts = {};
     parts.init(c->scratch);

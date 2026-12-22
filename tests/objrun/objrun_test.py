@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Tests ucc-objrun, the loader that runs Windows x64 objects on Linux x86-64.
 
-    python3 tests/objrun/objrun_test.py <ucc-objrun> [--clang clang] [NAME ...]
+    python3 tests/objrun/objrun_test.py <ucc-objrun> [--clang clang] [--backend ucc-backend] [NAME ...]
 
 Each case is a small program with the output it must give. clang compiles it for
 x86_64-pc-windows-msvc, without optimization and with (-O2), against the small C library headers
@@ -9,7 +9,8 @@ the conformance suites use, and ucc-objrun runs the objects. The expected text i
 here, not taken from another run: it is what the program prints on Windows.
 
 Each case is then run twice more with no object at all: clang writes the module as LLVM IR text,
-and ucc-objrun runs that with the backend's interpreter (src/backend/interp.cpp).
+and ucc-objrun runs that with the backend's interpreter (src/backend/interp.cpp). With --backend, our
+own backend makes the objects of the same modules as well.
 
 Prints "SKIPPED: ..." where there is nothing to test with (another host, or no clang).
 """
@@ -26,6 +27,15 @@ SYSROOT = os.path.join(os.path.dirname(HERE), "conformance", "sysroot", "include
 CASES = {}
 # Cases the interpreter gives another answer for, and why.
 NOT_INTERPRETED = {}
+# Cases our backend does not compile, and why.
+NOT_OURS = {
+    "intrinsics_on_integers_of_192_bits": "llvm.fshl of 192 bits, which no frontend here writes",
+    "chained_unwind_information_and_what_it_restores": "written in assembly, for the loader",
+}
+# Cases only our backend is given, as clang writes them before any pass (-O0), and why.
+ONLY_OURS = {
+    "throwing_out_of_coroutines": "LLVM moves a caught object into the coroutine's frame, where the runtime cannot copy it",
+}
 
 
 def case(name, sources, status=0, stdout="", stderr="", entry=None, arguments=(), unwinds=False):
@@ -1420,7 +1430,192 @@ case("an_exception_from_one_object_caught_in_another", {
     stdout="12\n~Error\n", unwinds=True)
 
 
-def run_case(objrun, clang, name, level, folder, interpreted=False):
+case("imported_and_thread_local_addresses_in_constants", {
+    "main.cpp": r"""
+#include <stdio.h>
+struct __declspec(dllimport) Widget { int n; int twice(int v); int thrice(int v); };
+struct Bound { int (Widget::*call)(int); int extra; };
+extern __declspec(dllimport) int imported_value;
+__declspec(dllimport) int imported_function(int);
+struct Addresses { int* a; int (*f)(int); int n; int* b[9]; };
+__declspec(noinline) int use(Widget* w, Bound b) { return (w->*b.call)(4) + b.extra; }
+__declspec(noinline) int sum(const Addresses& t) { return *t.a + t.f(3) + t.n + *t.b[7]; }
+__declspec(noinline) Bound pick(bool other) { Bound one = {&Widget::twice, 1}, two = {&Widget::thrice, 2}; return other ? two : one; }
+extern "C" int read_them();
+int main() {
+    printf("%d\n", read_them());
+    Widget w = {5};
+    printf("%d %d\n", use(&w, pick(false)), use(&w, pick(true)));
+    Addresses t = {&imported_value, imported_function, 1000, {0, 0, 0, 0, 0, 0, 0, &imported_value, 0}};
+    printf("%d\n", sum(t));
+    return 0;
+}
+""",
+    "other.cpp": r"""
+struct Widget { int n; int twice(int v); int thrice(int v); };
+int Widget::twice(int v) { return n + 2 * v; }
+int Widget::thrice(int v) { return n + 3 * v; }
+int imported_value = 77;
+extern "C" int imported = 5;
+int imported_function(int v) { return v * v; }
+""",
+    "tls.ll": r"""
+target triple = "x86_64-pc-windows-msvc"
+@mine = thread_local global [2 x i32] [i32 7, i32 8]
+@imported = external dllimport global i32
+define internal void @fill(ptr %p) noinline {
+  store <2 x ptr> <ptr @mine, ptr @imported>, ptr %p
+  %q = getelementptr i8, ptr %p, i64 16
+  store { [2 x ptr], i32 } { [2 x ptr] [ptr getelementptr (i8, ptr @mine, i64 4), ptr null], i32 9 }, ptr %q
+  ret void
+}
+define i32 @read_them() {
+  %p = alloca [5 x ptr], align 16
+  call void @fill(ptr %p)
+  %a = load ptr, ptr %p
+  %q = getelementptr i8, ptr %p, i64 16
+  %b = load ptr, ptr %q
+  %x = load i32, ptr %a
+  %y = load i32, ptr %b
+  %z = mul i32 %x, 10
+  %r = add i32 %z, %y
+  ret i32 %r
+}
+"""""}, stdout="78\n14 19\n1163\n")
+
+case("values_chosen_where_an_exception_passes_handlers", {"main.cpp": r"""
+#include <stdio.h>
+struct Big { long long a[5]; Big(int x) { for (int i = 0; i < 5; i++) a[i] = x + i; } ~Big() { printf("~%d ", (int)a[2]); } };
+struct A { int v; };
+__declspec(noinline) int thrower(int k) { if (k % 5 == 0) throw k; if (k % 7 == 0) throw A{k}; return k + 1; }
+// A variable assigned between two calls that throw past two lists of handlers.
+__declspec(noinline) int two_lists(int a, int b) {
+    int c = a ^ b;
+    try {
+        try { try { a = thrower(b + 9); int v = a; v = thrower(b + 2); } catch (Big&) {} } catch (Big&) {}
+        Big o(thrower(c + 4));
+    } catch (...) {}
+    return a + b;
+}
+// A handler that goes on in a loop, where its value lives across calls.
+__declspec(noinline) int in_a_loop(int a, int b) {
+    int c = a ^ b;
+    for (int i = 0; i < 4; i++) {
+        if (b % 3) continue;
+        try {
+            try { c = thrower(c + 3); Big o(thrower(c)); } catch (...) { if (c % 3 == 0) break; }
+            b = thrower(c + a);
+        } catch (A&) {}
+    }
+    return a * 100 + b * 10 + c;
+}
+// A clean-up between the call and the handlers it passes.
+__declspec(noinline) int through_a_clean_up(int a, int b) {
+    int c = a ^ b;
+    for (int i = 0; i < 2; i++) {
+        try {
+            try { Big o(b); int v = thrower(a + 10); b = 1; } catch (const char*) { if (c % 3 == 0) break; }
+            a = thrower(c + 18);
+        } catch (...) {}
+    }
+    return a * 10 + b;
+}
+int main() {
+    int (*tests[])(int, int) = {two_lists, in_a_loop, through_a_clean_up};
+    for (auto test : tests) {
+        for (int i = 0; i < 12; i++) {
+            try { printf("%d ", test(i, 7 - i)); } catch (int e) { printf("int %d ", e); } catch (A& e) { printf("A %d ", e.v); }
+        }
+        puts("");
+    }
+    return 0;
+}
+"""}, stdout="~14 24 7 7 ~14 18 16 ~14 14 7 ~14 10 8 7 4 7 \n"
+           "77 197 257 347 527 527 617 707 781 871 int 5 1051 \n"
+           "~9 ~9 7 ~8 ~3 11 ~7 ~3 21 ~6 ~3 31 ~5 ~5 43 ~4 ~4 52 ~3 ~3 61 ~2 ~3 71 ~1 ~3 101 ~0 ~3 101 ~-1 ~-1 97 ~-2 ~-2 106 \n", unwinds=True)
+
+case("throwing_out_of_coroutines", {"main.cpp": r"""
+#include <stdio.h>
+#include <stdlib.h>
+namespace std {
+template <class R, class...> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> {
+    void* at;
+    static coroutine_handle from_address(void* p) { return {p}; }
+    void resume() { __builtin_coro_resume(at); }
+    void destroy() { __builtin_coro_destroy(at); }
+    bool done() { return __builtin_coro_done(at); }
+};
+template <class P> struct coroutine_handle : coroutine_handle<void> {
+    static coroutine_handle from_address(void* p) { coroutine_handle h; h.at = p; return h; }
+    static coroutine_handle from_promise(P& p) { return from_address(__builtin_coro_promise(&p, alignof(P), true)); }
+    P& promise() { return *(P*)__builtin_coro_promise(at, alignof(P), false); }
+};
+struct suspend_always { bool await_ready() noexcept { return false; } void await_suspend(coroutine_handle<>) noexcept {} void await_resume() noexcept {} };
+struct suspend_never { bool await_ready() noexcept { return true; } void await_suspend(coroutine_handle<>) noexcept {} void await_resume() noexcept {} };
+}
+struct Noisy { int id; Noisy(int i) : id(i) { printf("+%d ", id); } Noisy(const Noisy& o) : id(o.id + 100) { printf("c%d ", id); } ~Noisy() { printf("-%d ", id); } };
+struct Numbers {
+    struct promise_type {
+        int value; int caught;
+        Numbers get_return_object() { return {std::coroutine_handle<promise_type>::from_promise(*this)}; }
+        std::suspend_always initial_suspend() { return {}; }
+        std::suspend_always final_suspend() noexcept { return {}; }
+        std::suspend_always yield_value(int v) { value = v; return {}; }
+        void return_void() {}
+        void unhandled_exception() { try { throw; } catch (int e) { caught = e; } catch (const char*) { throw; } }
+    };
+    std::coroutine_handle<promise_type> h;
+};
+__declspec(noinline) int risky(int v) { if (v == 3) throw 30; if (v == 5) throw "five"; return v * 2; }
+Numbers count(int from, Noisy kept) {
+    Noisy outer(from);
+    for (int i = from;; i++) {
+        Noisy inner(i * 10);
+        try {
+            co_yield risky(i);
+        } catch (int e) {
+            Noisy handler(e + 1);
+            printf("[%d %d] ", e, kept.id);
+            if (from == 3) throw e + kept.id;
+        }
+        co_yield -i;
+    }
+}
+int drive(int from, int steps) {
+    Numbers n = count(from, Noisy(7));
+    n.h.promise().caught = 0;
+    int sum = 0;
+    try {
+        for (int i = 0; i < steps && !n.h.done(); i++) {
+            n.h.resume();
+            if (!n.h.done()) printf("= %d\n", n.h.promise().value), sum += n.h.promise().value;
+        }
+    } catch (const char* s) {
+        printf("out %s ", s);
+    }
+    printf("done %d caught %d ", n.h.done(), n.h.promise().caught);
+    n.h.destroy();
+    printf("sum %d\n", sum);
+    return sum;
+}
+int main() { drive(1, 3); drive(2, 9); drive(3, 4); return 0; }
+"""}, stdout="""+7 c107 -7 +1 +10 = 2
+= -1
+-10 +20 = 4
+done 0 caught 0 -20 -1 -107 sum 5
++7 c107 -7 +2 +20 = 4
+= -2
+-20 +30 +31 [30 107] -31 = -3
+-30 +40 = 8
+= -4
+-40 +50 -50 -2 out five done 1 caught 0 -107 sum 3
++7 c107 -7 +3 +30 +31 [30 107] -31 -30 -3 done 1 caught 137 -107 sum 0
+""", unwinds=True)
+
+
+def run_case(objrun, clang, name, level, folder, interpreted=False, backend=None):
     sources, status, stdout, stderr, entry, arguments = CASES[name]
     objects = []
     for file, text in sources.items():
@@ -1432,12 +1627,17 @@ def run_case(objrun, clang, name, level, folder, interpreted=False):
         if file.endswith(".ll") and interpreted:
             objects.append(os.path.join(folder, file))  # (a module as written: the interpreter runs it as it is)
             continue
-        obj = os.path.join(folder, file + (".ll" if interpreted else ".obj"))
+        obj = os.path.join(folder, file + (".ll" if interpreted else ".ir.ll" if backend else ".obj"))
         language = ["-x", "c", "-std=gnu17"] if file.endswith(".c") else ["-x", "ir"] if file.endswith(".ll") else ["-x", "c++", "-std=c++20", "-fexceptions", "-fcxx-exceptions", "-fms-extensions"]
-        built = subprocess.run([clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", SYSROOT, "-isystem", SYSROOT + "_cxx", "-w", level, "-fno-builtin", *(["-S", "-emit-llvm"] if interpreted else ["-c"]),
+        built = subprocess.run([clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", SYSROOT, "-isystem", SYSROOT + "_cxx", "-w", level, "-fno-builtin", *(["-Xclang", "-disable-llvm-passes"] if backend and level == "-O0" else []), *(["-S", "-emit-llvm"] if interpreted or backend else ["-c"]),
                                 *language, file, "-o", obj], cwd=folder, capture_output=True, text=True)
         if built.returncode != 0:
             return f"clang: {built.stderr}"
+        if backend:
+            module, obj = obj, os.path.join(folder, file + ".obj")
+            built = subprocess.run([backend, "compile", module, "-o", obj], cwd=folder, capture_output=True, text=True)
+            if built.returncode != 0:
+                return f"ucc-backend: {built.stderr}"
         objects.append(obj)
     command = [objrun] + (["--entry", entry] if entry else []) + objects + (["--", *arguments] if arguments else [])
     try:
@@ -1460,6 +1660,11 @@ def main():
         at = arguments.index("--clang")
         clang = arguments[at + 1]
         del arguments[at:at + 2]
+    backend = None
+    if "--backend" in arguments:
+        at = arguments.index("--backend")
+        backend = os.path.abspath(arguments[at + 1])
+        del arguments[at:at + 2]
     if not arguments:
         sys.exit(__doc__)
     objrun, only = os.path.abspath(arguments[0]), arguments[1:]
@@ -1473,15 +1678,18 @@ def main():
     for name in CASES:
         if only and not any(o in name for o in only):
             continue
-        for level, interpreted in (("-O0", False), ("-O2", False), ("-O0", True), ("-O2", True)):
-            if interpreted and name in NOT_INTERPRETED:
+        runs = [("-O0", False, None), ("-O2", False, None), ("-O0", True, None), ("-O2", True, None)]
+        if backend:
+            runs += [("-O0", False, backend), ("-O2", False, backend)]
+        for level, interpreted, ours in runs:
+            if (interpreted and name in NOT_INTERPRETED) or (ours and name in NOT_OURS) or (name in ONLY_OURS and not (ours and level == "-O0")):
                 continue
             folder = tempfile.mkdtemp(prefix="uc-objrun-")
             try:
-                why = run_case(objrun, clang, name, level, folder, interpreted)
+                why = run_case(objrun, clang, name, level, folder, interpreted, ours)
             finally:
                 shutil.rmtree(folder, ignore_errors=True)
-            print(f"{'ok  ' if why is None else 'FAIL'} {name} {level}{' interpreted' if interpreted else ''}")
+            print(f"{'ok  ' if why is None else 'FAIL'} {name} {level}{' interpreted' if interpreted else ' our backend' if ours else ''}")
             if why is not None:
                 failed += 1
                 print("    " + why.replace("\n", "\n    "))

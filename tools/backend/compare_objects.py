@@ -12,10 +12,13 @@ What must be the same: the sections (name, flags, alignment, how the linker merg
 section they go with), the bytes and relocations of every section that holds data, the symbols (name,
 class, type, section, and value where it is an offset in data), the linker directives.
 
+Of the tables exceptions are handled by, what does not depend on where code is: for each function, its
+states and what is around each, its try blocks, what each handler catches, its filters.
+
 What is not compared, as it follows from the code: the bytes and relocations of code, unwind
 tables (.pdata, .xdata) and the labels for them, functions that are always inlined, the constants code reads (__real@..., what stands before the variables in
 .rdata, or what is thrown in .xdata), the functions of the runtime library code calls without the module naming them (memset), .llvm_addrsig, debug sections,
-the order of sections and symbols, the time stamp. With --no-handlers in --command, nor what only exception handlers have or call.
+the order of sections and symbols, the time stamp.
 
 Options:
     --stubs          ours has no real code (object-stubs): do not count undefined symbols that only
@@ -51,6 +54,9 @@ CONSTANT_NAMES = ("__real@", "__xmm@", "__ymm@", ".refptr.")
 # the functions it splits handlers, filters and coroutines into.
 CODE_LABELS = re.compile(r"\$(ehgcr_|cppxdata\$|stateUnwindMap\$|handlerMap\$|tryMap\$|ip2state\$|unwindMap\$|parent_frame)")
 CODE_FUNCTIONS = re.compile(r"\?(dtor|catch|catch_dtor|filt|fin)\$|.*\.(resume|destroy|cleanup)$|\.L__NoopCoro_ResumeDestroy$")
+
+# (Names LLVM gives the funclets of a function, which nothing refers to; ours have none.)
+FUNCLET_NAMES = re.compile(r"\?(dtor|catch|catch_dtor)\$")
 
 
 class BadObject(Exception):
@@ -193,6 +199,85 @@ class Object:
         return s.identity
 
 
+def handler_tables(obj):
+    """{function: what its exception tables say, without addresses of code}."""
+    functions = collections.defaultdict(list)
+    for y in obj.symbols.values():
+        if y.section > 0 and y.type == 0x20 and obj.sections[y.section].flags & CODE and not CODE_FUNCTIONS.match(y.name):
+            functions[y.section].append((y.value, y.name))
+    for found in functions.values():
+        found.sort()
+    relocs = {}
+
+    def address(s, at):
+        """(section number, offset) an image-relative field refers to, or None when it is not relocated."""
+        if s.number not in relocs:
+            relocs[s.number] = {r[0]: r for r in s.relocs}
+        found = relocs[s.number].get(at)
+        if not found:
+            return None
+        y = obj.symbols[found[1]]
+        return y.section, y.value + struct.unpack_from("<I", s.data, at)[0], y
+
+    def name_of(where):
+        if where is None:
+            return None
+        section, value, y = where
+        if section > 0:
+            named = [z for z in obj.sections[section].symbols if z.value == value]
+            return named[0].name if named else (obj.sections[section].identity, "unnamed")
+        return y.name
+
+    def words(where, count):
+        return struct.unpack_from("<%di" % count, obj.sections[where[0]].data, where[1])
+
+    tables = {}
+    for s in obj.sections[1:]:
+        if s.name != ".pdata":
+            continue
+        for entry in range(0, s.size, 12):
+            begin, info = address(s, entry), address(s, entry + 8)
+            xdata, at = obj.sections[info[0]], info[1]
+            if not xdata.data[at] >> 3 & 3:
+                continue
+            handler_at = at + 4 + 2 * ((xdata.data[at + 2] + 1) & ~1)
+            name = [n for value, n in functions[begin[0]] if value <= begin[1]][-1]
+            if name in tables:
+                continue   # (a funclet's, which shares its function's)
+            handler = name_of(address(xdata, handler_at))
+            if handler == "__CxxFrameHandler3":
+                table = address(xdata, handler_at + 4)
+                _, states, _, tries, _, ips, _, _, _, flags = words(table, 10)
+                section = obj.sections[table[0]]
+                unwind, blocks, places = (address(section, table[1] + k) for k in (8, 16, 24))
+                around = [(words((unwind[0], unwind[1] + 8 * k), 1)[0], address(obj.sections[unwind[0]], unwind[1] + 8 * k + 4) is not None) for k in range(states)]
+                caught = []
+                for k in range(tries):
+                    row = (blocks[0], blocks[1] + 20 * k)
+                    low, high, catch_high, count = words(row, 4)
+                    handlers = address(obj.sections[row[0]], row[1] + 16)
+                    each = []
+                    for n in range(count):
+                        one = (handlers[0], handlers[1] + 20 * n)
+                        adjectives, _, thing = words(one, 3)
+                        each.append((adjectives, name_of(address(obj.sections[one[0]], one[1] + 4)), thing != 0))
+                    caught.append((low, high, catch_high, each))
+                used = sorted({words((places[0], places[1] + 8 * k + 4), 1)[0] for k in range(ips)})
+                tables[name] = (handler, flags, around, caught, used)
+            elif handler == "__C_specific_handler":
+                count, = struct.unpack_from("<I", xdata.data, handler_at + 4)
+                scopes = set()
+                for k in range(count):
+                    row = handler_at + 8 + 16 * k
+                    action = struct.unpack_from("<I", xdata.data, row + 8)[0] if address(xdata, row + 8) is None else name_of(address(xdata, row + 8))
+                    finally_block = address(xdata, row + 12) is None
+                    scopes.add("finally" if finally_block else str(action))
+                tables[name] = (handler, sorted(scopes))
+            else:
+                tables[name] = (handler,)
+    return tables
+
+
 def follows_from_code(s):
     """Sections whose being there, or whose contents, the code decides."""
     if s.name == ".drectve" and not s.size:
@@ -215,9 +300,8 @@ def symbol_name(name):
 
 
 class Comparison:
-    def __init__(self, ours, theirs, stubs, optional=(), from_code=(), text=None, handlers=True):
+    def __init__(self, ours, theirs, stubs, optional=(), from_code=(), text=None):
         self.text = text
-        self.handlers = handlers
         self.from_code = from_code
         self.optional = optional
         self.ours, self.theirs, self.stubs = ours, theirs, stubs
@@ -390,7 +474,7 @@ class Comparison:
             undefined = all(x[0] == "undefined" for x in (a or []) + (b or []))
             if undefined and (not a or not b) and self.from_library(name):
                 continue
-            if not a and not self.handlers and (CODE_FUNCTIONS.match(name) or undefined):
+            if not a and FUNCLET_NAMES.match(name):
                 continue
             self.differ("symbol %s: %s, LLVM %s", name, a or "none", b or "none")
 
@@ -418,11 +502,17 @@ class Comparison:
         return dict(table)
 
 
-def compare(ours, theirs, stubs=False, optional=(), from_code=(), text=None, handlers=True):
+def compare(ours, theirs, stubs=False, optional=(), from_code=(), text=None):
     """(differences, number of data sections compared) of two objects, given as bytes. `optional`:
     functions that only ours may have; `from_code`: variables whose bytes depend on where code is;
-    `text`: the module; `handlers`: false if ours has no exception handlers."""
-    result = Comparison(Object(ours), Object(theirs), stubs, optional, from_code, text, handlers)
+    `text`: the module."""
+    a, b = Object(ours), Object(theirs)
+    result = Comparison(a, b, stubs, optional, from_code, text)
+    if not stubs:
+        x, y = handler_tables(a), handler_tables(b)
+        for name in sorted(set(x) | set(y)):
+            if x.get(name) != y.get(name):
+                result.differ("exceptions of %s: %r, LLVM %r", name, x.get(name), y.get(name))
     return result.differences, result.data_sections
 
 
@@ -510,7 +600,7 @@ def compare_modules(modules, backend, clang, work, command="object-stubs", jobs=
                 with open(ours_path(i), "rb") as a, open(path, "rb") as b:
                     try:
                         differences, _ = compare(a.read(), b.read(), stubs, always_inlined(text), distances_in_code(text),
-                                                 text, "--no-handlers" not in command)
+                                                 text)
                     except BadObject as error:
                         differences = [str(error)]
                 results.append((modules[i], "differs" if differences else "same", differences))

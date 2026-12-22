@@ -31,7 +31,7 @@ int main() { Twice<int> t{21}; printf("answer %d\\n", t.get()); return t.get() -
 HEADER = "#pragma once\ntemplate <class T> struct Twice { T v; T get() { return v * 2; } };\n"
 # (Inline assembly with text in it: our backend has no assembler, so it stays refused.)
 REFUSED = '''int fine() { return 1; }
-int needs_llvm() { __asm__ volatile("pause; pause"); return 2; }
+int needs_llvm() { __asm__ volatile("vzeroall"); return 2; }
 '''
 
 

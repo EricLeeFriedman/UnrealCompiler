@@ -24,6 +24,7 @@ enum Special : u8 {
     IN_TRAP, IN_DEBUGTRAP,
     IN_IS_FPCLASS, IN_OBJECTSIZE, IN_PTRMASK, IN_LROUND, IN_LLROUND, IN_LRINT, IN_READCYCLES,
     IN_FREXP, IN_GET_ROUNDING, IN_SET_ROUNDING, IN_UNWIND_INIT,
+    IN_LOCALESCAPE, IN_LOCALRECOVER, IN_LOCALADDRESS, IN_RECOVERFP, IN_EXCEPTIONCODE,
 };
 
 struct Entry {
@@ -45,6 +46,8 @@ constexpr Entry ENTRIES[] = {
     {"ptr.annotation", IN_SAME, 0}, {"arithmetic.fence", IN_SAME, 0}, {"is.fpclass", IN_IS_FPCLASS, 0}, {"objectsize", IN_OBJECTSIZE, 0},
     {"ptrmask", IN_PTRMASK, 0}, {"lround", IN_LROUND, 0}, {"llround", IN_LLROUND, 0}, {"lrint", IN_LRINT, 0}, {"llrint", IN_LRINT, 0},
     {"readcyclecounter", IN_READCYCLES, 0}, {"frexp", IN_FREXP, 0}, {"eh.unwind.init", IN_UNWIND_INIT, 0}, {"get.rounding", IN_GET_ROUNDING, 0}, {"set.rounding", IN_SET_ROUNDING, 0},
+    {"localescape", IN_LOCALESCAPE, 0}, {"localrecover", IN_LOCALRECOVER, 0}, {"localaddress", IN_LOCALADDRESS, 0},
+    {"eh.recoverfp", IN_RECOVERFP, 0}, {"eh.exceptioncode", IN_EXCEPTIONCODE, 0}, {"seh", IN_NOTHING, 0},
     // (The caches of data and of code agree on this processor.)
     {"clear_cache", IN_NOTHING, 0},
     {"abs", IN_LANE, LN_ABS}, {"smax", IN_LANE, LN_SMAX}, {"smin", IN_LANE, LN_SMIN}, {"umax", IN_LANE, LN_UMAX}, {"umin", IN_LANE, LN_UMIN},
@@ -546,6 +549,48 @@ void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, cons
         }
         case IN_FREXP: gen_frexp(c, i, inst, args); break;
         case IN_UNWIND_INIT: break;  // (scan_calls had every register saved)
+        // Slots of this function that its filters and __finally blocks, functions of their own, find by the
+        // address of its frame: what the unwinder gives them, and llvm.localaddress.
+        case IN_LOCALESCAPE:
+            for (u32 k = 0; k < call->arg_count; k++) {
+                const Value* v = is_value(args[k].value) ? value_of(c, args[k].value) : nullptr;
+                if (!v || !(v->flags & VF_LAZY) || v->var) return cg_fail(c, "llvm.localescape of what is not at a fixed place in the frame");
+                c->cg->escaped.push(EscapedSlot{c->f->symbol, k, static_cast<u32>(v->slot)});
+                consume(c, args[k].value);
+            }
+            break;
+        case IN_LOCALRECOVER: {
+            i64 index = 0;
+            const_int(c, args[2].value, args[2].type, &index);
+            Reg frame = use_last(c, args[1].value, args[1].type);
+            Reg to = def_reg(c, i, frame);
+            lea(a, to, mem_base(frame, 0x7FFFFF00));  // (codegen_module puts the distance there)
+            c->recovers.push(EscapedSlot{op_payload(args[0].value), static_cast<u32>(index), asm_at(a) - 4});
+            def_done(c, i);
+            break;
+        }
+        case IN_LOCALADDRESS: {
+            Reg to = def_reg(c, i);
+            mov_rr(a, 8, to, frame_base(c));
+            def_done(c, i);
+            break;
+        }
+        case IN_RECOVERFP: {
+            Inst same = {};
+            same.op = OP_FREEZE;
+            same.type = args[1].type;
+            same.a = args[1].value;
+            gen_freeze(c, i, same);
+            break;
+        }
+        case IN_EXCEPTIONCODE: {
+            i32 slot = value_of(c, args[0].value)->slot;
+            if (c->eh != EH_SEH || slot == NO_SLOT) return cg_fail(c, "llvm.eh.exceptioncode outside an __except block");
+            Reg to = def_reg(c, i);
+            mov_rm(a, 4, to, frame_mem(c, slot));
+            def_done(c, i);
+            break;
+        }
         case IN_GET_ROUNDING: gen_get_rounding(c, i); break;
         case IN_SET_ROUNDING: gen_set_rounding(c, args); break;
         case IN_READCYCLES: gen_x86_intrinsic(c, i, inst, call, args, find_x86_intrinsic(str_lit("rdtsc"))); break;

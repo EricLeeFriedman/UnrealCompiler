@@ -55,7 +55,7 @@ call. So a chain of any length takes no stack. The ramp makes an ordinary call, 
 Exception pads are copied like other instructions, so each part has the handlers of the code it holds. An
 `llvm.coro.end` on the way an exception leaves by marks the coroutine as done, and in the resumed parts leaves the function
 from its `cleanuppad`. Our frontend does not write that call yet. Handlers themselves are the code
-generator's ([codegen.md](codegen.md)). Nothing unwinds in `ucc-objrun`, so no test has thrown through a coroutine we split.
+generator's ([codegen.md](codegen.md#exceptions)).
 
 ## Limits
 

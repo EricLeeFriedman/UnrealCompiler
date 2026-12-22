@@ -405,8 +405,10 @@ void place_functions(Writer* w) {
     }
 }
 
-bool has_unwind(const FunctionCode& f) { return f.unwind_count || f.frame_register; }
-u32 unwind_size(const FunctionCode& f) { return 4 + 2 * ((f.unwind_count + 1u) & ~1u); }
+u32 unwind_size(const CodePart& p) {
+    u32 size = 4 + 2 * ((p.unwind_count + 1u) & ~1u);
+    return p.handler == PART_PLAIN ? size : p.handler == PART_TABLE ? size + 8 : size + 4;
+}
 
 // Unwind entries go to .xdata and .pdata; those of a COMDAT section to a pair of their own that the
 // linker keeps or drops with it, and those of another named section to a pair of their own too.
@@ -414,7 +416,7 @@ void place_unwind(Writer* w) {
     const Module* m = w->m;
     for (const FunctionCode& f : w->cg->functions) {
         u32 text = w->places[m->functions.data[f.function].symbol].section;
-        if (!has_unwind(f) || !text) continue;
+        if (!f.part_count || !text) continue;
         Section* code = &w->sections[text];
         if (!code->xdata) {
             u32 xdata = name_id(w, str_lit(".xdata"));
@@ -430,9 +432,16 @@ void place_unwind(Writer* w) {
                 code->pdata = section_add(w, pdata, flags, selection, code->key);
             }
         }
-        section_take(w, code->xdata, 2, unwind_size(f));
-        section_take(w, code->pdata, 2, 12);
-        w->sections[code->pdata].reloc_count += 3;
+        u32 size = 4 * f.eh_word_count, relocs = f.eh_reloc_count;
+        for (u32 k = 0; k < f.part_count; k++) {
+            const CodePart& part = w->cg->parts.data[f.first_part + k];
+            size += unwind_size(part);
+            relocs += part.handler;  // (as many as its number says)
+        }
+        section_take(w, code->xdata, 2, size);
+        section_take(w, code->pdata, 2, 12 * f.part_count);
+        w->sections[code->xdata].reloc_count += relocs;
+        w->sections[code->pdata].reloc_count += 3 * f.part_count;
     }
 }
 
@@ -908,6 +917,10 @@ void count_references(Writer* w) {
             if (ref_kind(r->ref) == REF_SYMBOL) w->referenced[payload] = 1;
             if (ref_kind(r->ref) == REF_IMPORT) w->import_rows[payload] = 1;  // (its row is given in step 3)
         }
+        if (f.personality) w->referenced[f.personality] = 1;
+        for (const EhReloc *r = cg->eh_relocs.data + f.first_eh_reloc, *end = r + f.eh_reloc_count; r < end; r++) {
+            if (r->base < EH_WORDS) w->referenced[r->base] = 1;
+        }
     }
 }
 
@@ -1207,31 +1220,59 @@ void fill_functions(Writer* w) {
     }
 }
 
+// The unwind information of a function's parts, last part first, then the words of its exception
+// tables: so they come straight after the first part's, where PART_WORDS wants them. The .pdata
+// entries are in the order of the code.
 void fill_unwind(Writer* w) {
     const Module* m = w->m;
     const Codegen* cg = w->cg;
     for (const FunctionCode& f : cg->functions) {
         const Place& place = w->places[m->functions.data[f.function].symbol];
-        if (!has_unwind(f) || !place.section) continue;
+        if (!f.part_count || !place.section) continue;
         const Section& text = w->sections[place.section];
         Section* xdata = &w->sections[text.xdata];
         Section* pdata = &w->sections[text.pdata];
-        u32 info = xdata->filled;
-        u8* at = fill_at(w, xdata, info, unwind_size(f));
-        at[0] = 1;  // the format's version, and no handler
-        at[1] = f.prologue_size;
-        at[2] = f.unwind_count;
-        at[3] = static_cast<u8>(f.frame_register | f.frame_offset << 4);
-        if (f.unwind_count) memcpy(at + 4, cg->unwind.data + f.first_unwind, f.unwind_count * 2u);
-        if (f.unwind_count & 1) put16(at + 4 + f.unwind_count * 2u, 0);
-        u32 entry = pdata->filled;
-        at = fill_at(w, pdata, entry, 12);
-        put32(at, place.value);
-        put32(at + 4, place.value + f.body_size);
-        put32(at + 8, info);
-        put_reloc(w, pdata, entry, text.row, REL_ADDR32NB);
-        put_reloc(w, pdata, entry + 4, text.row, REL_ADDR32NB);
-        put_reloc(w, pdata, entry + 8, xdata->row, REL_ADDR32NB);
+        const CodePart* parts = cg->parts.data + f.first_part;
+        u32 infos = static_cast<u32>(align_up(xdata->filled, 4)), words = infos;
+        for (u32 k = 0; k < f.part_count; k++) words += unwind_size(parts[k]);
+        u32 entries = static_cast<u32>(align_up(pdata->filled, 4));
+        u8* entry = fill_at(w, pdata, entries, 12 * f.part_count);
+        for (u32 k = 0, info = words; k < f.part_count; k++) {
+            info -= unwind_size(parts[k]);
+            put32(entry + 12 * k, place.value + parts[k].start);
+            put32(entry + 12 * k + 4, place.value + parts[k].end);
+            put32(entry + 12 * k + 8, info);
+            put_reloc(w, pdata, entries + 12 * k, text.row, REL_ADDR32NB);
+            put_reloc(w, pdata, entries + 12 * k + 4, text.row, REL_ADDR32NB);
+            put_reloc(w, pdata, entries + 12 * k + 8, xdata->row, REL_ADDR32NB);
+        }
+        for (u32 k = f.part_count; k-- > 0;) {
+            const CodePart& part = parts[k];
+            u32 info = k + 1 == f.part_count ? infos : xdata->filled;
+            u8* at = fill_at(w, xdata, info, unwind_size(part));
+            at[0] = part.handler ? 1 | 3 << 3 : 1;  // the format's version; called for exceptions and to unwind
+            at[1] = part.prologue_size;
+            at[2] = part.unwind_count;
+            at[3] = part.frame_register;
+            if (part.unwind_count) memcpy(at + 4, cg->unwind.data + part.first_unwind, part.unwind_count * 2u);
+            if (part.unwind_count & 1) put16(at + 4 + part.unwind_count * 2u, 0);
+            if (!part.handler) continue;
+            u32 handler = 4 + 2 * ((part.unwind_count + 1u) & ~1u);
+            put32(at + handler, w->places[f.personality].bias);
+            put_reloc(w, xdata, info + handler, w->places[f.personality].row - 1, REL_ADDR32NB);
+            if (part.handler != PART_TABLE) continue;
+            put32(at + handler + 4, words);
+            put_reloc(w, xdata, info + handler + 4, xdata->row, REL_ADDR32NB);
+        }
+        if (!f.eh_word_count) continue;
+        u8* at = fill_at(w, xdata, words, 4 * f.eh_word_count);
+        memcpy(at, cg->eh_words.data + f.first_eh_word, 4 * u64{f.eh_word_count});
+        for (const EhReloc *r = cg->eh_relocs.data + f.first_eh_reloc, *end = r + f.eh_reloc_count; r < end; r++) {
+            u32 bias = r->base == EH_CODE ? place.value : r->base == EH_WORDS ? words : w->places[r->base].bias;
+            u32 row = r->base == EH_CODE ? text.row : r->base == EH_WORDS ? xdata->row : w->places[r->base].row - 1;
+            put32(at + 4 * r->word, cg->eh_words.data[f.first_eh_word + r->word] + bias);
+            put_reloc(w, xdata, words + 4 * r->word, row, REL_ADDR32NB);
+        }
     }
 }
 

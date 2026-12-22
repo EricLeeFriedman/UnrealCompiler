@@ -384,7 +384,7 @@ void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, con
     }
     Plan plan = {};
     if (!make_plan(c, inst, call, args, text, &plan)) return;
-    if (plan.clobbered & reg_bit(RBP) && c->dynamic_stack) return cg_fail(c, "inline assembly that changes rbp in a function that needs it for its frame");
+    if (plan.clobbered & reg_bit(RBP) && frame_base(c) == RBP) return cg_fail(c, "inline assembly that changes rbp in a function that needs it for its frame");
 
     // Every value the assembly reads goes to memory, unless it is a constant or an address that can
     // be computed at any time.

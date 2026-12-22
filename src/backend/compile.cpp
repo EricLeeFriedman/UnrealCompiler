@@ -82,7 +82,6 @@ void fill_stubs(Codegen* cg, const Module* m) {
         f.function = i;
         f.code = cg->code.push(0xC3);
         f.code_size = 1;
-        f.body_size = 1;
         cg->functions.push(f);
     }
     for (const RareReloc& r : m->rare_relocs) {
@@ -146,15 +145,10 @@ int compile_main(bool stubs, int argc, char** argv) {
     Arena roots = {}, files = {};
     Backend* b = program_backend(&roots, &files);
     if (!b) return 1;
-    if (!stubs && argc > 0 && strcmp(argv[0], "--no-handlers") == 0) {
-        b->codegen.no_handlers = true;
-        argc--;
-        argv++;
-    }
     int status = 0;
     for (int i = 0; i < argc; i += 3) {
         if (i + 2 >= argc || strcmp(argv[i + 1], "-o") != 0) {
-            fprintf(stderr, "usage: ucc-backend %s%s <module.ll> -o <out.obj> [<module.ll> -o <out.obj> ...]\n", stubs ? "object-stubs" : "compile", stubs ? "" : " [--no-handlers]");
+            fprintf(stderr, "usage: ucc-backend %s <module.ll> -o <out.obj> [<module.ll> -o <out.obj> ...]\n", stubs ? "object-stubs" : "compile");
             status = 1;
             break;
         }
@@ -178,13 +172,12 @@ int times_main(int argc, char** argv) {
     const char* output = nullptr;
     int at = 0;
     for (; at < argc && argv[at][0] == '-'; at++) {
-        if (strcmp(argv[at], "--no-handlers") == 0) b->codegen.no_handlers = true;
-        else if (strcmp(argv[at], "--repeat") == 0 && at + 1 < argc) repeat = atoi(argv[++at]);
+        if (strcmp(argv[at], "--repeat") == 0 && at + 1 < argc) repeat = atoi(argv[++at]);
         else if (strcmp(argv[at], "-o") == 0 && at + 1 < argc) output = argv[++at];
         else at = argc;
     }
     if (at >= argc || !output || repeat < 1) {
-        fprintf(stderr, "usage: ucc-backend times [--no-handlers] [--repeat N] -o <file for the objects, overwritten> <module.ll> ...\n");
+        fprintf(stderr, "usage: ucc-backend times [--repeat N] -o <file for the objects, overwritten> <module.ll> ...\n");
         return 1;
     }
     int status = 0;

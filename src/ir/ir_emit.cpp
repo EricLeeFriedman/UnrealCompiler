@@ -19564,10 +19564,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     }
     if (in->kind == NodeKind::ParenInit || in->kind == NodeKind::InitList) {
         if (canonical_type(s, type).kind == TypeKind::Array) {
-            if (in->kind != NodeKind::InitList) {
-                fail(e, "an array with an initializer in parentheses");
-                return;
-            }
+            // ("T a[2](x, y)": as "T a[2]{x, y}", C++20's parenthesized initialization of an aggregate.)
             char* array_slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
             int array_len = std::snprintf(array_slot, 16, "%%v%u", decl);
             array_into(e, init, Str{array_slot, static_cast<u64>(array_len)}, type);

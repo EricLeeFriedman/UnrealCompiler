@@ -12901,6 +12901,39 @@ bool own_allocation(Sema* s, QualType type, u32 name) {
     return lookup_in_class(s, c.a, c.d, name, &found, &inst, &why, 0) != Found::No;
 }
 
+// The class's own "operator delete[]" an array of its objects is freed by: the one that takes the
+// memory's size too where it has that, else the one that takes the pointer alone. (The forms that
+// are told an alignment are not looked for.) False if it has neither.
+bool own_array_deleter(Sema* s, QualType type, u32* fn, u32* fn_inst, bool* sized) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return false;
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    if (lookup_in_class(s, c.a, c.d, kNameOperatorDeleteArray, &found, &inst, &why, 0) != Found::Yes) return false;
+    const Decl& fd = p->decls.data[found];
+    const u32* latest = p->names.find((u64{fd.scope} << 32) | fd.name);
+    u32 plain = 0;
+    u32 with_size = 0;
+    for (u32 x = latest != nullptr ? *latest : found, steps = 0; x != 0 && steps < 32; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].scope != fd.scope || p->decls.data[x].kind != DeclKind::Function) continue;
+        QualType xt = decl_type(s, x, inst);
+        const Type xf = xt != 0 && !is_unresolved(s, xt) ? canonical_type(s, xt) : Type{};
+        if (xf.kind != TypeKind::Function || xf.c == 0 || canonical_type(s, s->type_lists.data[xf.b]).kind != TypeKind::Pointer) continue;
+        if (xf.c == 1) plain = x;
+        if (xf.c == 2) {
+            const Type second = canonical_type(s, s->type_lists.data[xf.b + 1]);
+            if (second.kind == TypeKind::Builtin && builtin_is_integer(second.builtin)) with_size = x;
+        }
+    }
+    if (with_size == 0 && plain == 0) return false;
+    *fn = with_size != 0 ? with_size : plain;
+    *fn_inst = inst;
+    *sized = with_size != 0;
+    return true;
+}
+
 // "new T", "new T(args)", "new T{args}", "new T[n]" and "new (p) T(args)". The memory is the
 // global operator new's, or for the last the pointer given (the form that allocates nothing,
 // "operator new(size_t, void*)"); then the object is made there.
@@ -13163,9 +13196,9 @@ Val new_expr(Emit* e, u32 node) {
     } else {
         u32 allocator = 0;
         u32 allocator_inst = 0;
-        if (own_allocation(s, made, bound != 0 ? kNameOperatorNewArray : kNameOperatorNew)) {
+        if (bound == 0 && own_allocation(s, made, kNameOperatorNew)) {
             // The class's own "operator new(size_t)": given the size, the memory is what it returns.
-            if (bound != 0 || !body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
+            if (!body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
                 return fail(e, "new of a class with its own operator new");
             }
             Val alignment = {};
@@ -13242,7 +13275,17 @@ Val new_expr(Emit* e, u32 node) {
                 putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(asked), S(bytes), cookie);
             }
             Str memory = temp_name(e);
-            if (align > 16) {
+            if (is_class && own_allocation(s, made, kNameOperatorNewArray)) {
+                // The class's own "operator new[](size_t)": given the size (and the cookie).
+                if (align > 16 || !body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
+                    return fail(e, "new of an array of a class with its own operator new[]");
+                }
+                e->leading = asked;
+                Val made_memory = emit_call(e, node, allocator, allocator_inst, 0, false, nullptr, 0, false);
+                if (e->why != nullptr) return Val{};
+                if (made_memory.scalar.kind != kPointer) return fail(e, "new of an array of a class with its own operator new[]");
+                memory = made_memory.text;
+            } else if (align > 16) {
                 putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_KW4align_val_t@std@@@Z\"(i64 %.*s, i64 %u)\n", S(memory), S(asked), align);
                 e->m->uses_new_array_aligned = true;
             } else {
@@ -13482,10 +13525,9 @@ Val delete_expr(Emit* e, u32 node) {
             // each is ended by that class's destructor and the memory freed here, as clang does.)
             if (is_array) by_table = false;
         }
-        if (!by_table && own_allocation(s, held, is_array ? kNameOperatorDeleteArray : kNameOperatorDelete)) {
+        if (!by_table && !is_array && own_allocation(s, held, kNameOperatorDelete)) {
             // The class's own operator delete: through the destructor "delete" calls, which
             // ends the object and calls it (the module defines that one for the class).
-            if (is_array) return fail(e, "delete of an array of a class with its own operator delete");
             Str deleter = deleter_name(e->m, held);
             if (deleter.len == 0) return fail(e, "delete of a class with its own operator delete");
             bool listed = false;
@@ -13510,6 +13552,12 @@ Val delete_expr(Emit* e, u32 node) {
             return v;
         }
     }
+    // (An array of a class with its own operator delete[]: freed by that.)
+    u32 deleter_fn = 0;
+    u32 deleter_inst = 0;
+    bool deleter_sized = false;
+    bool own_array = is_array && is_class && own_allocation(s, held, kNameOperatorDeleteArray);
+    if (own_array && (align > 16 || !own_array_deleter(s, held, &deleter_fn, &deleter_inst, &deleter_sized))) return fail(e, "delete of an array of a class with its own operator delete");
     Val pointer = through ? converted : rvalue(e, n.first);
     if (e->why != nullptr) return Val{};
     ensure_block(e);
@@ -13555,13 +13603,35 @@ Val delete_expr(Emit* e, u32 node) {
         Str total = temp_name(e);
         putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(length), static_cast<unsigned long long>(size));
         putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(total), S(bytes), cookie);
-        if (align > 16) {
+        if (own_array) {
+            Val given[2] = {};
+            given[0].text = memory;
+            given[0].type = type_pointer(s, type_builtin(s, Builtin::Void));
+            given[0].scalar = Scalar{kPointer, 64, false};
+            given[1].text = total;
+            given[1].type = type_builtin(s, Builtin::ULongLong);
+            given[1].scalar = scalar_of(s, given[1].type);
+            call_given(e, node, deleter_fn, deleter_inst, type_builtin(s, Builtin::Void), given, deleter_sized ? 2 : 1, Str{});
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+        } else if (align > 16) {
             putf(e->out, "  call void @\"??_V@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %.*s, i64 %u)\n", S(memory), S(total), align);
             e->m->uses_delete_array_sized_aligned = true;
         } else {
             putf(e->out, "  call void @\"??_V@YAXPEAX_K@Z\"(ptr %.*s, i64 %.*s)\n", S(memory), S(total));
             e->m->uses_delete_array_sized = true;
         }
+    } else if (is_array && own_array) {
+        Val given[2] = {};
+        given[0].text = pointer.text;
+        given[0].type = type_pointer(s, type_builtin(s, Builtin::Void));
+        given[0].scalar = Scalar{kPointer, 64, false};
+        given[1].text = number_text(e, size);
+        given[1].type = type_builtin(s, Builtin::ULongLong);
+        given[1].scalar = scalar_of(s, given[1].type);
+        call_given(e, node, deleter_fn, deleter_inst, type_builtin(s, Builtin::Void), given, deleter_sized ? 2 : 1, Str{});
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
     } else if (is_array) {
         if (align > 16) {
             putf(e->out, "  call void @\"??_V@YAXPEAXW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u)\n", S(pointer.text), align);

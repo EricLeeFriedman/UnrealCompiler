@@ -27,7 +27,8 @@ bool is_qualifier(Kw k) {
 void skip_qualifiers(Parser* p) {
     for (;;) {
         if (skip_attributes(p)) continue;
-        if (!is_qualifier(kw(p))) return;
+        // ("int* _Atomic p": the qualifier; "_Atomic(T)" is a type.)
+        if (!is_qualifier(kw(p)) && !(at_kw(p, Kw::atomic_) && peek(p).kind != Tok::LParen)) return;
         bump(p);
     }
 }

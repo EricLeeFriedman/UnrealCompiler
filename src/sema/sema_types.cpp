@@ -36,7 +36,7 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
     u32* head = s->type_hash.find(key);
     if (head != nullptr) {
         for (u32 i = *head; i != 0; i = s->types.data[i].next) {
-            if (same_type(s, s->types.data[i], kind, builtin, flags, a, b, c, d, params, count)) return i << 3;
+            if (same_type(s, s->types.data[i], kind, builtin, flags, a, b, c, d, params, count)) return i << 4;
         }
     }
     Type t = {};
@@ -52,11 +52,14 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
         if (count != 0) s->type_lists.append(params, count);
     }
     t.next = head != nullptr ? *head : 0;
+    // (A type is named by its index shifted past the four qualifier bits: past 2^28 types the name
+    // would wrap and mean another type, a miscompile, so that is fatal.)
+    if (s->types.count >= (u32{1} << 28)) UC_FATAL("too many types: a type's index no longer fits beside its qualifier bits");
     u32 index = s->types.push(t);
     s->type_hash.put(key, index);
     ++s->stats.types;
     Type* made = &s->types.data[index];
-    made->canonical = canonical_of != 0 ? canonical_of : index << 3;
+    made->canonical = canonical_of != 0 ? canonical_of : index << 4;
     // Whether an unresolved type is part of it.
     bool unresolved = kind == TypeKind::Unresolved;
     switch (kind) {
@@ -77,7 +80,7 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
         default: break;
     }
     if (unresolved && kind != TypeKind::Unresolved) s->types.data[index].flags |= kTypeUnresolvedPart;
-    return index << 3;
+    return index << 4;
 }
 
 }  // namespace

@@ -16511,25 +16511,6 @@ bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst) { retur
 
 QualType body_closure_result(Typer* t, u32 lambda) { return closure_result(t, lambda); }
 
-QualType common_type_of(Sema* s, QualType a, QualType b) {
-    if (a == 0 || b == 0 || is_unresolved(s, a) || is_unresolved(s, b)) return 0;
-    Expr values[2] = {expr_of_declared(s, a, false), expr_of_declared(s, b, false)};
-    for (Expr& value : values) {
-        if (value.type == 0) return 0;
-        // Decayed: a value of the type, an array or a function as a pointer.
-        const Type c = canonical_type(s, value.type);
-        QualType plain = canonical(s, value.type) & ~kQualMask;
-        if (c.kind == TypeKind::Array) plain = type_pointer(s, c.a);
-        if (c.kind == TypeKind::Function) plain = type_pointer(s, plain);
-        value = prvalue(plain);
-    }
-    bool invalid = false;
-    Expr common = conditional_of(s, values[0], values[1], &invalid);
-    if (common.type == 0) return 0;
-    const Type c = canonical_type(s, common.type);
-    return c.kind == TypeKind::Record ? canonical(s, common.type) & ~kQualMask : canonical(s, common.type) & ~kQualMask;
-}
-
 int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, QualType* result) {
     if (callable == 0 || is_unresolved(s, callable) || argc > kMaxCallArgs) return -1;
     Expr given[kMaxCallArgs] = {};

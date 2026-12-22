@@ -40,6 +40,7 @@ enum class Rank : u8 {
 // An implicit conversion sequence, as far as two of them need comparing.
 struct Conv {
     Rank rank;
+    bool user_several;  // through one of several conversion functions, which is not told: an ambiguous sequence, [over.best.ics]/10
     bool deleted_copy;  // a class made from its own lvalue by a copy constructor that is deleted: chosen, then ill-formed
     bool perfect;    // nothing at all is converted, and no other binding of the argument would be better
     bool is_ref;     // binds a reference
@@ -106,6 +107,9 @@ int compare_conv(const Conv& a, const Conv& b) {
     // (Through a constructor or a conversion function: what it makes is a value, which an
     // rvalue reference takes before an lvalue reference does. That is the move constructor
     // before the copy constructor for "T x = y" where y's class converts itself to T.)
+    // (Unless one is through one of several conversion functions: an ambiguous conversion sequence is
+    // indistinguishable from any other user-defined one, [over.best.ics]/10.)
+    if (a.rank == Rank::User && b.rank == Rank::User && (a.user_several || b.user_several) && !(a.user_fn != 0 && a.user_fn == b.user_fn)) return 0;
     if (a.rank == Rank::User && a.is_ref && b.is_ref && a.rref != b.rref) return a.rref ? -1 : 1;
     if (a.rank == Rank::User && a.user_fn != 0 && a.user_fn == b.user_fn) {
         // (One conversion function for both: the conversion after it, "operator void*()" to a
@@ -861,9 +865,13 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         Rank by_constructor = constructor_conversion(s, arg, t, depth);
         bool any = by_constructor == Rank::User;
         bool unknown = by_constructor == Rank::Unknown;
-        if (f.kind == TypeKind::Record) conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr, arg.category, qt_quals(canonical(s, arg.type)));
+        u32 pick_fn = 0;
+        Conv pick = {};
+        QualType pick_target = 0;
+        if (f.kind == TypeKind::Record) conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, arg.category, qt_quals(canonical(s, arg.type)));
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
+        if (made.rank == Rank::User && pick_fn == ~0u) made.user_several = true;
         return made;
     }
     if (f.kind == TypeKind::Record) {
@@ -885,6 +893,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             made.second_depth = pick.depth;
             made.second_to_void = pick.to_void;
         }
+        if (made.rank == Rank::User && pick_fn == ~0u) made.user_several = true;
         return made;
     }
     if (s->p->lang_c) {
@@ -1298,9 +1307,13 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         Rank by_constructor = constructor_conversion(s, arg, tt, depth);
         bool any = by_constructor == Rank::User;
         bool unknown = by_constructor == Rank::Unknown;
-        conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr, arg.category);
+        u32 pick_fn = 0;
+        Conv pick = {};
+        QualType pick_target = 0;
+        conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, arg.category);
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
+        if (made.rank == Rank::User && pick_fn == ~0u) made.user_several = true;
         made.is_ref = true;
         made.rref = true;
         made.ref_quals = static_cast<u8>(tq);
@@ -1978,13 +1991,14 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.pointee_quals = static_cast<u8>((bits >> 33) & kQualMask);
         c.promotes_to_underlying = (bits >> 40 & 1) != 0;
         c.deleted_copy = (bits >> 41 & 1) != 0;
+        c.user_several = (bits >> 42 & 1) != 0;
         return c;
     }
     Conv c = convert(s, arg, to, true, false, 0);
     if (c.user_fn != 0) return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
                (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30) |
-               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 33) | (u64{c.promotes_to_underlying} << 40) | (u64{c.deleted_copy} << 41);
+               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 33) | (u64{c.promotes_to_underlying} << 40) | (u64{c.deleted_copy} << 41) | (u64{c.user_several} << 42);
     s->conversions[arg.category].put(key, bits);
     return c;
 }
@@ -3608,7 +3622,8 @@ OverloadResult choose(Set* set) {
                           a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.decl != 0 && b.decl != 0 && a.conv_count == b.conv_count && a.conv_count != 0;
         for (u32 i = 0; i < a.conv_count && plain_pair; ++i) {
             Rank rank = a.conv[i].rank;
-            plain_pair = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || told_user(a.conv[i], b.conv[i])) &&
+            plain_pair = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || told_user(a.conv[i], b.conv[i]) ||
+                          (rank == Rank::User && b.conv[i].rank == Rank::User && (a.conv[i].user_several || b.conv[i].user_several))) &&
                          compare_conv(a.conv[i], b.conv[i]) == 0;
         }
         if (plain_pair) out.surely_ambiguous = true;
@@ -3629,7 +3644,7 @@ OverloadResult choose(Set* set) {
             if (c.is_template || c.tmpl != 0 || c.reversed || c.implicit != kImplicitNone || c.inherited || c.decl == 0) out.surely_ambiguous = false;
             for (u32 i = 0; i < c.conv_count; ++i) {
                 Rank rank = c.conv[i].rank;
-                bool user_told = rank == Rank::User && (c.conv[i].user_fn != 0 || made_alike >= 2);
+                bool user_told = rank == Rank::User && (c.conv[i].user_fn != 0 || made_alike >= 2 || c.conv[i].user_several);
                 if (rank != Rank::Exact && rank != Rank::Promotion && rank != Rank::Conversion && !user_told) out.surely_ambiguous = false;
             }
         }

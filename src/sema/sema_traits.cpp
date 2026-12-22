@@ -1864,6 +1864,7 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
             }
         }
     }
+    if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return Answer::No;
     if (r.kind != Overload::Chosen || r.decl == 0) return Answer::Unknown;
     const Decl& d = p->decls.data[r.decl];
     u32 owner = p->scopes.data[d.scope].owner;

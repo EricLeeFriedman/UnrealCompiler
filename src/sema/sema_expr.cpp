@@ -10150,7 +10150,13 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         // qualifiers of the more qualified of the two.
         u32 qa = qt_quals(ta);
         u32 qb = qt_quals(tb);
-        if ((ta & ~kQualMask) == (tb & ~kQualMask) && ((qa | qb) == qa || (qa | qb) == qb)) return prvalue(ta | tb);
+        if ((ta & ~kQualMask) == (tb & ~kQualMask) && ((qa | qb) == qa || (qa | qb) == qb)) {
+            // (Each operand that is not a value is copied or moved into it: ill-formed where the constructor
+            // that does is deleted, "c ? const_lvalue : move_only_value", [expr.cond]/7, [dcl.fct.def.delete].)
+            QualType made = ta | tb;
+            if (expr_copy_deleted(s, a, made) || expr_copy_deleted(s, b, made)) *invalid = true;
+            return prvalue(made);
+        }
         // A class and something that is not one ("p ? p->name() : kNone", "c ? nullptr : x"):
         // a value of the class, if a constructor of it that is not explicit takes the other
         // and the class has no conversion function that could turn it into the other instead.
@@ -10253,6 +10259,8 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 if (a.category == kLvalue && b.category == kLvalue) return lvalue(base);
                 Expr out = prvalue(base);
                 if (a.category == kXvalue && b.category == kXvalue) out.category = kXvalue;
+                // (A value of the base: the operand of the base itself is copied into it, ill-formed where that copy is deleted.)
+                else if (expr_copy_deleted(s, a_derived ? b : a, base)) *invalid = true;
                 return out;
             }
             // An operand a conversion function gives an lvalue of the other's class (at most as
@@ -10279,8 +10287,15 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             OverloadResult to_b = resolve_constructor(s, tb & ~kQualMask, &a, 1, true, false);
             bool not_a = to_a.kind == Overload::None || (to_a.kind == Overload::Unknown && to_a.why == kWhyNoCandidate);
             bool not_b = to_b.kind == Overload::None || (to_b.kind == Overload::Unknown && to_b.why == kWhyNoCandidate);
-            if (to_a.kind == Overload::Chosen && not_b) return prvalue(ta);
-            if (to_b.kind == Overload::Chosen && not_a) return prvalue(tb);
+            // (The operand of the class itself is copied into the value: ill-formed where that copy is deleted.)
+            if (to_a.kind == Overload::Chosen && not_b) {
+                if (expr_copy_deleted(s, a, ta)) *invalid = true;
+                return prvalue(ta);
+            }
+            if (to_b.kind == Overload::Chosen && not_a) {
+                if (expr_copy_deleted(s, b, tb)) *invalid = true;
+                return prvalue(tb);
+            }
             // (Each made from the other, "c ? tuple<const int&>{} : tuple<int>{}": ill-formed,
             // [expr.cond]/4.)
             if (to_a.kind == Overload::Chosen && to_b.kind == Overload::Chosen) *invalid = true;

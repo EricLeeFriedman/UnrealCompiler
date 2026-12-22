@@ -240,6 +240,7 @@ CXX/temp/temp.res/temp.dep.res/temp.point/p1.cpp
 CXX/temp/temp.res/temp.local/p7.cpp
 CXX/temp/temp.spec/temp.expl.spec/p1.cpp
 CXX/temp/temp.spec/temp.expl.spec/p11.cpp
+CXX/temp/temp.spec/temp.expl.spec/p19.cpp
 CXX/temp/temp.spec/temp.expl.spec/p8.cpp
 CXX/temp/temp.spec/temp.expl.spec/p9.cpp
 CXX/temp/temp.spec/temp.explicit/p3-0x.cpp

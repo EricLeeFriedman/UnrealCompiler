@@ -1288,6 +1288,7 @@ CodeGenCXX/atomic-align.cpp
 CodeGenCXX/atomic-builtin-compound-assignment-overload.cpp
 CodeGenCXX/atomic-dllexport.cpp
 CodeGenCXX/atomic-inline.cpp
+CodeGenCXX/atomic.cpp
 CodeGenCXX/attr-annotate-destructor.cpp
 CodeGenCXX/attr-annotate.cpp
 CodeGenCXX/attr-annotate2.cpp

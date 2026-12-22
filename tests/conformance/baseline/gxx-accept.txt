@@ -649,6 +649,7 @@ cpp0x/extern_template-5.C
 cpp0x/fallthrough2.C
 cpp0x/fntmpdefarg-partial1.C
 cpp0x/fntmpdefarg1.C
+cpp0x/fntmpdefarg10.C
 cpp0x/fntmpdefarg11.C
 cpp0x/fntmpdefarg4.C
 cpp0x/fntmpdefarg4a.C
@@ -1374,6 +1375,7 @@ cpp0x/variadic-ttp6.C
 cpp0x/variadic-ttp8.C
 cpp0x/variadic-ttp9.C
 cpp0x/variadic-unify-2.C
+cpp0x/variadic-unify-3.C
 cpp0x/variadic-unify.C
 cpp0x/variadic-unresolved.C
 cpp0x/variadic1.C
@@ -1643,6 +1645,7 @@ cpp1y/digit-sep.C
 cpp1y/dr1560.C
 cpp1y/feat-vla.C
 cpp1y/lambda-conv2.C
+cpp1y/lambda-defarg7.C
 cpp1y/lambda-generic-107437.C
 cpp1y/lambda-generic-69977.C
 cpp1y/lambda-generic-70570.C

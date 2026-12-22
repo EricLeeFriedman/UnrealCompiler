@@ -22,10 +22,11 @@ namespace uc {
 
 // ---- types ----------------------------------------------------------------------------------
 
-// A type with its cv-qualifiers: the index of the Type << 3 | the qualifiers. 0 is no type.
+// A type with its qualifiers (const, volatile, restrict and C11's _Atomic): the index of the Type << 4 | the
+// qualifiers. 0 is no type.
 using QualType = u32;
-enum : u32 { kQualConst = 1, kQualVolatile = 2, kQualRestrict = 4, kQualMask = 7 };
-inline u32 qt_index(QualType t) { return t >> 3; }
+enum : u32 { kQualConst = 1, kQualVolatile = 2, kQualRestrict = 4, kQualAtomic = 8, kQualMask = 15 };
+inline u32 qt_index(QualType t) { return t >> 4; }
 inline u32 qt_quals(QualType t) { return t & kQualMask; }
 
 enum class TypeKind : u8 {

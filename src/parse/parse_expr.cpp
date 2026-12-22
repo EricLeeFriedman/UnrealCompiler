@@ -1950,7 +1950,10 @@ static bool designator_chain_ahead(Parser* p) {
             bump(p);
         } else {
             bump(p);
-            ok = parse_constant_expression(p) && eat(p, Tok::RSquare);
+            ok = parse_constant_expression(p);
+            // (GNU's range, "[1 ... 4]".)
+            if (ok && eat(p, Tok::Ellipsis)) ok = parse_constant_expression(p);
+            ok = ok && eat(p, Tok::RSquare);
         }
         ++count;
     }

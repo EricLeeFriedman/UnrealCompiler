@@ -1900,7 +1900,8 @@ bool parse_assignment_expression(Parser* p) {
     }
     if (!parse_binary(p, 4)) return false;
     if (at(p, Tok::Question)) return parse_conditional_tail(p);
-    if (is_assignment_operator(tk(p))) {
+    // (Not "ts = ...", a fold expression's operator.)
+    if (is_assignment_operator(tk(p)) && peek(p).kind != Tok::Ellipsis) {
         if (p->no_greater != 0 && tk(p) == Tok::GreaterGreaterEqual) return true;
         u32 left = p->node;
         u32 op_tok = p->pos;

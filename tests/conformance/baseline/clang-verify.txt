@@ -454,6 +454,7 @@ Sema/source_location.c
 Sema/struct-cast.c
 Sema/suppress-deprecated.c
 Sema/thread_local.c
+Sema/transparent-union-pointer.c
 Sema/typedef-prototype.c
 Sema/typerep-typespec.c
 Sema/typo-correction-ambiguity.c

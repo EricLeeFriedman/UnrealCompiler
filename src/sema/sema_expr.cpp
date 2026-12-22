@@ -111,6 +111,11 @@ void judge_chosen(Typer* t, u32 fn) {
     if (member_access_denied(t, fn, 0)) t->invalid = true;
 }
 
+void judge_result(Typer* t, const OverloadResult& r) {
+    judge_chosen(t, r.decl);
+    if (t->judging && r.deleted_arg) t->invalid = true;
+}
+
 // Whether two lists of template arguments are the same, a type however it was written: the
 // arguments written for a function template keep their spelling, and are a new type each time.
 bool same_args(Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb) {
@@ -5412,7 +5417,7 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         if (r.kind == Overload::Chosen && any_list && !lists_make_parameters(t, r, args, list_nodes, at, depth)) return quick;
         if (call != 0) {
             if (r.kind == Overload::Chosen) {
-                judge_chosen(t, r.decl);
+                judge_result(t, r);
                 note_callee(s, call, r.decl, r.inst);
             } else {
                 s->callees.put(call, (u64{0xFFFFFFFFu} << 32) | r.why);
@@ -5448,7 +5453,7 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             const Expr& given = given_args[i];
             QualType declared = canonical(s, s->type_lists.data[c.b + i]);
             if (given.type == 0 || is_unresolved(s, given.type) || is_unresolved(s, declared)) continue;
-            if (expr_converts(s, given, declared) == 0) {
+            if (expr_converts(s, given, declared) == 0 || expr_copy_deleted(s, given, declared)) {
                 t->invalid = true;
                 return unknown();
             }
@@ -6746,7 +6751,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             OverloadResult r = resolve_literal_operator(s, t->function, target->tok, suffix, literal_args, argc);
             temp_end(temp);
             if (r.kind == Overload::None) t->invalid = true;
-            if (r.kind == Overload::Chosen) judge_chosen(t, r.decl);
+            if (r.kind == Overload::Chosen) judge_result(t, r);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
             if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
             return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
@@ -6851,7 +6856,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 t->invalid = true;
                 return unknown();
             }
-            if (r.kind == Overload::Chosen) judge_chosen(t, r.decl);
+            if (r.kind == Overload::Chosen) judge_result(t, r);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
             if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
             return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
@@ -7439,7 +7444,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         for (u32 i = 0; i < listed; ++i) list_nodes[i] = written_args[i].use == 0 ? written_args[i].node : 0;
         if (!lists_make_parameters(t, r, args, list_nodes, listed, depth)) return unknown();
     }
-    if (r.kind == Overload::Chosen) judge_chosen(t, r.decl);
+    if (r.kind == Overload::Chosen) judge_result(t, r);
     // (The function chosen is a private member function and this code is not in its class or a friend: an error. This is the
     // function overload resolution picked, not the first one found by name.)
     if (r.kind == Overload::Chosen && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && member_access_denied(t, r.decl, 0))
@@ -7965,7 +7970,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     if (op == Tok::ExclaimEqual && rewritten != 0) {
         OverloadResult other = equal_beats_unequal(s, t->function, r, operands, count);
         if (other.kind == Overload::Chosen) {
-            judge_chosen(t, other.decl);
+            judge_result(t, other);
             note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
             return prvalue(type_builtin(s, Builtin::Bool));
         }
@@ -7976,7 +7981,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             note_operator(t, 0, 0, other.why);
             return unknown();
         }
-        if (other.kind == Overload::Chosen) judge_chosen(t, other.decl);
+        if (other.kind == Overload::Chosen) judge_result(t, other);
         // "a != b" by operator==, or "a == b" by the operator== of b: that function is called.
         if (other.kind == Overload::Chosen) note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
         if (other.kind == Overload::AllReturn) note_operator(t, 0, 0, kWhyAmbiguous);
@@ -7994,7 +7999,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         const DeclSyntax* tx = three.kind == Overload::Chosen && three.decl != 0 ? syntax_or_null(s, three.decl) : nullptr;
         // (Its operands either way round, "b == a" of a b that converts to a's class.)
         if (tx != nullptr && (tx->extra & kSyntaxDefaulted) && !(tx->extra & kSyntaxDeleted)) {
-            judge_chosen(t, three.decl);
+            judge_result(t, three);
             note_operator(t, three.decl, three.inst, kWhyNone, three.reversed);
             return prvalue(type_builtin(s, Builtin::Bool));
         }
@@ -8044,13 +8049,13 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
                     worse = worse || mine > theirs;
                 }
                 if (other.kind == Overload::Chosen && better && !worse) {
-                    judge_chosen(t, other.decl);
+                    judge_result(t, other);
                     want_body(s, other.decl, other.inst);
                     note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
                     return prvalue(type_builtin(s, Builtin::Bool));
                 }
             }
-            judge_chosen(t, r.decl);
+            judge_result(t, r);
             if (!t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c && r.inst == 0 && !r.reversed && r.worst == 1 &&
                 s->p->decls.data[r.decl].kind == DeclKind::Function && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
                 const DeclSyntax* dx = syntax_or_null(s, r.decl);
@@ -9750,7 +9755,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         // {X, Y, Z, W}" by the base's operator=(const FGLTFVector4&).)
         if (!own && home != 0 && class_uses_base_assignment(s, canonical(s, operands[0].type) & ~kQualMask)) own = true;
         if (r.kind == Overload::Chosen && own && (!(s->p->decls.data[r.decl].flags & kDeclTemplated) || r.inst != 0)) {
-            judge_chosen(t, r.decl);
+            judge_result(t, r);
             want_body(s, r.decl, r.inst);
             note_operator(t, r.decl, r.inst, kWhyNone);
             return r.value;
@@ -9770,7 +9775,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
             Expr made[2] = {operands[0], prvalue(self)};
             OverloadResult by_object = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Equal), made, 2, false);
             if (by_object.kind == Overload::Chosen && !(s->p->decls.data[by_object.decl].flags & kDeclTemplated)) {
-                judge_chosen(t, by_object.decl);
+                judge_result(t, by_object);
                 want_body(s, by_object.decl, by_object.inst);
                 note_operator(t, by_object.decl, by_object.inst, kWhyNone);
                 return by_object.value;
@@ -9961,7 +9966,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         Expr pair[2] = {operands[0], list};
         OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(op), pair, 2, false);
         if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
-            judge_chosen(t, r.decl);
+            judge_result(t, r);
             want_body(s, r.decl, r.inst);
             note_operator(t, r.decl, r.inst, kWhyNone);
             return r.value;
@@ -11004,7 +11009,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                             if (operands[1].type == 0) return unknown();
                             OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, false);
                             if (r.kind == Overload::Chosen) {
-                                judge_chosen(t, r.decl);
+                                judge_result(t, r);
                                 note_callee(s, node_key(t, node), r.decl, r.inst);
                                 comma_index = r.value;
                             } else if (r.kind != Overload::None) {
@@ -11032,7 +11037,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (lookup_in_class(s, oc.a, oc.d, kNameOperatorSubscript, &found, &inst, &why, 0) != Found::Yes) return unknown();
                 OverloadResult r = resolve_call(s, t->function, found, kNameOperatorSubscript, inst, &object, args, at, false, nullptr, 0);
                 if (r.kind != Overload::Chosen) return unknown();
-                judge_chosen(t, r.decl);
+                judge_result(t, r);
                 note_callee(s, node_key(t, node), r.decl, r.inst);
                 return r.value;
             }
@@ -11074,7 +11079,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                         if (as_member.kind == Overload::Chosen) r = as_member;
                     }
                     if (r.kind == Overload::Chosen) {
-                        judge_chosen(t, r.decl);
+                        judge_result(t, r);
                         note_callee(s, node_key(t, node), r.decl, r.inst);
                     }
                     // (Where validity is judged: none of its operator[] takes the index, and no
@@ -16294,6 +16299,9 @@ int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, Q
             OverloadResult r = resolve_call(s, 0, found, kNameOperatorCall, inst, &object, given, argc, false, nullptr, 0);
             if (r.kind == Overload::None) return 0;
             if (r.kind != Overload::Chosen || r.value.type == 0) return -1;
+            if (r.deleted_arg) return 0;
+            const DeclSyntax* picked = syntax_or_null(s, r.decl);
+            if (picked != nullptr && (picked->extra & kSyntaxDeleted)) return 0;
             *result = r.value.category == kPrvalue ? r.value.type : type_reference(s, r.value.type, r.value.category == kXvalue);
             return 1;
         }
@@ -16308,6 +16316,7 @@ int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, Q
     for (u32 i = 0; i < ft.c && i < argc; ++i) {
         int converts = expr_converts(s, given[i], s->type_lists.data[ft.b + i]);
         if (converts != 1) return converts;
+        if (expr_copy_deleted(s, given[i], s->type_lists.data[ft.b + i])) return 0;  // (chosen, then ill-formed)
     }
     *result = ft.a;
     return 1;

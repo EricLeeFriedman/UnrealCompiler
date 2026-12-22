@@ -40,6 +40,7 @@ enum class Rank : u8 {
 // An implicit conversion sequence, as far as two of them need comparing.
 struct Conv {
     Rank rank;
+    bool deleted_copy;  // a class made from its own lvalue by a copy constructor that is deleted: chosen, then ill-formed
     bool perfect;    // nothing at all is converted, and no other binding of the argument would be better
     bool is_ref;     // binds a reference
     bool rref;       // an rvalue reference
@@ -787,6 +788,16 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         }
         Conv c = conv_of(Rank::Exact);
         c.perfect = true;
+        // (The same class from an lvalue or an rvalue that is not a temporary, by a copy or move constructor it has deleted
+        // or none that fits: the conversion is still the exact one, which overload resolution takes over a user conversion
+        // beside it; the call is then ill-formed.)
+        if (f.kind == TypeKind::Record && arg.category != kPrvalue && user_ok && !contextual && s->copy_probe == 0) {
+            ++s->copy_probe;
+            OverloadResult made = resolve_constructor(s, to, &arg, 1, false, false);
+            const DeclSyntax* chosen = made.kind == Overload::Chosen ? syntax_or_null(s, made.decl) : nullptr;
+            if ((chosen != nullptr && (chosen->extra & kSyntaxDeleted)) || (made.kind == Overload::None && made.surely_none)) c.deleted_copy = true;
+            --s->copy_probe;
+        }
         return c;
     }
     if (f.kind == TypeKind::Closure && t.kind != TypeKind::Record) {
@@ -1966,13 +1977,14 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.pointee_told = (bits >> 32 & 1) != 0;
         c.pointee_quals = static_cast<u8>((bits >> 33) & kQualMask);
         c.promotes_to_underlying = (bits >> 40 & 1) != 0;
+        c.deleted_copy = (bits >> 41 & 1) != 0;
         return c;
     }
     Conv c = convert(s, arg, to, true, false, 0);
     if (c.user_fn != 0) return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
                (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30) |
-               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 33) | (u64{c.promotes_to_underlying} << 40);
+               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 33) | (u64{c.promotes_to_underlying} << 40) | (u64{c.deleted_copy} << 41);
     s->conversions[arg.category].put(key, bits);
     return c;
 }
@@ -3538,6 +3550,7 @@ OverloadResult choose(Set* set) {
                 u8 level = c.conv[i].rank == Rank::Exact ? 1 : c.conv[i].rank == Rank::User || c.conv[i].rank == Rank::Ellipsis ? 3 : 2;
                 out.worst = max_of(out.worst, level);
                 if (c.conv[i].rank == Rank::Exact || c.conv[i].rank == Rank::Promotion) out.far = false;
+                if (c.conv[i].deleted_copy) out.deleted_arg = true;
                 u32 operand = c.reversed && c.conv_count == 2 ? 1 - i : i;
                 if (level == 3 && operand < 8) out.user_operands |= u8(1u << operand);
                 if (operand < 4) out.levels |= u8(level << (2 * operand));
@@ -3907,6 +3920,9 @@ int expr_converts(Sema* s, const Expr& value, QualType to) {
     Conv c = convert_argument(s, value, to);
     return c.rank == Rank::None ? 0 : c.rank == Rank::Unknown ? -1 : 1;
 }
+
+// Whether `value` is a class made by value from its own lvalue that its copy constructor, deleted, cannot make.
+bool expr_copy_deleted(Sema* s, const Expr& value, QualType to) { return convert_argument(s, value, to).deleted_copy; }
 
 OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc, const TArg* written, u32 written_count) {
     OverloadResult out = {};

@@ -710,6 +710,7 @@ struct Sema {
     u32 explicit_own_count;             //   of its own, "f.operator()<T>()", while that call is typed: how many (bind_auto_params)
     u32 own_pattern;                    // a class template's definition whose constructors are read as guides: its typedefs
                                         //   that are just its parameters are read as those parameters (deduce_class_arguments)
+    u32 copy_probe;                     // inside this many probes of whether a class can be copied (convert_value's), which do not nest
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
                                         //   the functions they name are not wanted as bodies
     u32 cut_retries;                    // how many failures were not recorded for that (limited by kMaxCutRetries)

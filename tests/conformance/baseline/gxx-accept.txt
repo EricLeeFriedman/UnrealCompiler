@@ -1372,6 +1372,7 @@ cpp0x/variadic-ttp2.C
 cpp0x/variadic-ttp4.C
 cpp0x/variadic-ttp5.C
 cpp0x/variadic-ttp6.C
+cpp0x/variadic-ttp7.C
 cpp0x/variadic-ttp8.C
 cpp0x/variadic-ttp9.C
 cpp0x/variadic-unify-2.C
@@ -1500,6 +1501,7 @@ cpp0x/vt-59361.C
 cpp0x/vt-59978.C
 cpp0x/vt-59988.C
 cpp0x/vt-62276.C
+cpp0x/vt-65071.C
 cpp0x/vt-65790.C
 cpp0x/warn_cxx0x2.C
 cpp0x/warn_cxx0x3.C
@@ -2515,6 +2517,7 @@ cpp2a/nontype-class47.C
 cpp2a/nontype-class48.C
 cpp2a/nontype-class5.C
 cpp2a/nontype-class50.C
+cpp2a/nontype-class52.C
 cpp2a/nontype-class52a.C
 cpp2a/nontype-class53.C
 cpp2a/nontype-class54.C
@@ -2850,6 +2853,7 @@ ext/is_trivially_constructible6.C
 ext/is_trivially_constructible7.C
 ext/is_trivially_copyable.C
 ext/ivdep-1.C
+ext/label12.C
 ext/label8.C
 ext/offsetof2.C
 ext/offsetof3.C

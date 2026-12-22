@@ -7762,6 +7762,10 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             out->type = type_builtin(s, Builtin::NullPtr);
             return true;
         case NodeKind::Paren: return eval(e, n.first, out, depth + 1);
+        case NodeKind::Extension:
+            // ("__extension__ x": x.)
+            if (kw_at(s, n.tok) != Kw::extension || n.first == 0) return fail(e, Why::Constant);
+            return eval(e, n.first, out, depth + 1);
         case NodeKind::Member: {
             // "Object.Member" of a static data member or an enumerator: its value, whatever the
             // object holds ("LogTemp.CompileTimeVerbosity" in UE_LOGFMT). Of a field: its slot in
@@ -8025,11 +8029,23 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 if (end < s->p->toks.count && tok_is(s, end, Tok::Less)) end = skip_template_args(s, end);
                 if (end != 0) type = read_type_id(s, named.extra, end, e->env);
             }
-            if (type == 0 && c.kind != NodeKind::Type) {
-                // Any other expression: typed as one of a function's body is.
+            if ((type == 0 || (is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto)) && c.kind != NodeKind::Type) {
+                // Any other expression: typed as one of a function's body is. ("auto(x)" too: its type is its operand's.)
                 bool invalid = false;
                 type = unevaluated_type(s, child, e->env, &invalid);
                 if (invalid) return fail(e, Why::Substitution);
+            }
+            if (type == 0 && named.kind == NodeKind::Construct && named.first != 0 && kw_at(s, s->p->nodes.data[named.first].tok) == Kw::auto_) {
+                // "sizeof(auto(x))" in a function's own declaration, where the typer does not begin: the size of x's value
+                // [expr.type.conv]/2, a number's as it is.
+                u32 operand = s->p->nodes.data[named.first].next;
+                if (operand != 0 && s->p->nodes.data[operand].kind == NodeKind::InitList && s->p->nodes.data[operand].first == s->p->nodes.data[operand].last) operand = s->p->nodes.data[operand].first;
+                Value of = {};
+                if (operand == 0 || s->p->nodes.data[operand].next != 0 || !eval(e, operand, &of, depth + 1) || is_record_value(s, of) || of.width == 0 || of.width > 64 || (of.width & 7) != 0) {
+                    return fail(e, Why::Constant);
+                }
+                *out = make_value(of.width / 8, 64, true);
+                return true;
             }
             if (type == 0) return fail(e, Why::Constant);
             if (is_unresolved(s, type)) return fail(e, unresolved_why(s, type));
@@ -8144,6 +8160,19 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 if (deduced != 0) type = deduced;
             }
             if (type == 0) return fail(e, Why::Constant);
+            if (n.kind == NodeKind::Construct && is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto && operand != 0) {
+                // "auto(10)", "auto{10}" [expr.type.conv]/2: a copy of the operand's value, as the operand's type
+                // decays, which a number is already.
+                u32 only = operand;
+                const Node on = s->p->nodes.data[operand];
+                if (on.kind == NodeKind::InitList && on.first != 0 && s->p->nodes.data[on.first].next == 0) only = on.first;
+                else if (on.kind == NodeKind::InitList || on.kind == NodeKind::Pack || on.next != 0) return fail(e, Why::Constant);
+                Value copy = {};
+                if (!eval(e, only, &copy, depth + 1)) return false;
+                if (is_record_value(s, copy)) return fail(e, Why::Constant);
+                *out = copy;
+                return true;
+            }
             if (is_unresolved(s, type)) return fail(e, unresolved_why(s, type));
             TypeKind made = canonical_type(s, type).kind;
             if (n.kind == NodeKind::Construct && e->cells != nullptr && (made == TypeKind::Record || made == TypeKind::Vector)) {

@@ -1,0 +1,18 @@
+template <class T, bool N> struct Cv {
+    T v = 1;
+    constexpr operator T() const noexcept(N) { return v; }
+};
+template <unsigned... Es> struct Ext {
+    template <class... I>
+        requires((sizeof...(I) == sizeof...(Es)) && (__is_nothrow_constructible(unsigned, I) && ...))
+    constexpr explicit Ext(I...) noexcept {}
+};
+template <class... I> Ext(I...) -> Ext<(sizeof(I) * 0)...>;
+template <class... A>
+concept CanDeduce = requires(A&&... a) { Ext{static_cast<A&&>(a)...}; };
+template <class... A>
+concept CanDeduceParens = requires(A&&... a) { Ext(static_cast<A&&>(a)...); };
+int run() {
+    return CanDeduce<int, int> * 1 + CanDeduce<int, Cv<int, true>> * 10 + CanDeduce<int, Cv<int, false>> * 100 +
+           CanDeduceParens<int, Cv<int, true>> * 1000 + CanDeduceParens<int, Cv<int, false>> * 10000;
+}

@@ -2329,6 +2329,11 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
         if (pc.kind != TypeKind::Record || ac.kind != TypeKind::Record || pc.a != ac.a || pc.d != ac.d) continue;
         // (An xvalue is moved, not copied: the class's constructors say.)
         if ((args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d)) || class_constructible_from(s, param & ~kQualMask, args[i]) == 0) return true;
+        // (A parameter is copy-initialized: not by an explicit copy constructor.)
+        if (args[i].category == kLvalue) {
+            Why why = Why::None;
+            if (converts(s, type_reference(s, args[i].type, false), param & ~kQualMask, &why) == Answer::No) return true;
+        }
     }
     return false;
 }

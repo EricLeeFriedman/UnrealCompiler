@@ -12604,7 +12604,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     return 0;
                 }
             }
-            if (type_expr(t, node, 0).type != 0) return 1;
+            Expr whole = type_expr(t, node, 0);
+            if (t->invalid) return 0;
+            if (whole.type != 0) return 1;
             u32 yes = p->nodes.data[n.first].next;
             u32 no = yes != 0 ? p->nodes.data[yes].next : 0;
             if (no == 0) return -1;

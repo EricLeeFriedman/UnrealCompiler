@@ -649,6 +649,7 @@ cpp0x/extern_template-5.C
 cpp0x/fallthrough2.C
 cpp0x/fntmpdefarg-partial1.C
 cpp0x/fntmpdefarg1.C
+cpp0x/fntmpdefarg10.C
 cpp0x/fntmpdefarg11.C
 cpp0x/fntmpdefarg4.C
 cpp0x/fntmpdefarg4a.C

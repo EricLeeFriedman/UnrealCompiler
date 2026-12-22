@@ -8437,6 +8437,9 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                     member_type = lvalue(canonical(s, declared));
                 }
                 if (member_type.type == 0 || is_unresolved(s, member_type.type)) return unknown();
+                // (Of a function that takes the object as its first parameter, "&S::f" of "f(this S&)":
+                // a pointer to a function that takes it as any other argument.)
+                if (d.kind == DeclKind::Function && has_explicit_object_param(p, decl)) return prvalue(type_pointer(s, member_type.type));
                 // (The class written in a class template's own body, "&STableRow::GetBorder", is
                 // the instance being typed: the one "this" points to.)
                 u32 class_inst = inst;

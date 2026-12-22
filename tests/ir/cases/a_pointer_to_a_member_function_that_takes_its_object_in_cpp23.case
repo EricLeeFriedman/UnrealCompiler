@@ -1,0 +1,10 @@
+struct S { int _n; int f(this S& self) { return self._n; } };
+using f_type = int(*)(S&);
+static_assert (__is_same (f_type, decltype (&S::f)));
+int run() {
+  auto fp0 = &S::f;
+  f_type fp1 = &S::f;
+  static_assert (__is_same (decltype (fp0), decltype (fp1)));
+  S s{42};
+  return fp0(s) + fp1(s) - 84;
+}

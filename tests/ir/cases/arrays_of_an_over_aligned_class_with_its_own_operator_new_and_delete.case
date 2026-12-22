@@ -1,0 +1,29 @@
+typedef unsigned long long size_t;
+namespace std {
+enum class align_val_t : size_t {};
+}
+alignas(32) char g_pool[1024];
+int g_log;
+struct alignas(32) Both {
+    Both() : v(1) {}
+    ~Both() {}
+    int v;
+    void* operator new[](size_t n) { g_log = g_log * 10 + 1; return g_pool; }
+    void* operator new[](size_t n, std::align_val_t a) { g_log = g_log * 10 + 2 + int(size_t(a) == 32); return g_pool; }
+    void operator delete[](void* p, std::align_val_t a) { g_log = g_log * 10 + 4 + int(size_t(a) == 32); (void)p; }
+};
+struct alignas(32) Plain {
+    Plain() : v(2) {}
+    int v;
+    void* operator new[](size_t n) { g_log = g_log * 10 + 6; return g_pool + 512; }
+    void operator delete[](void* p) { g_log = g_log * 10 + 7; (void)p; }
+};
+int run() {
+    unsigned n = 3;
+    Both* a = new Both[n];
+    Plain* b = new Plain[n];
+    int r = a[0].v + b[0].v;
+    delete[] a;
+    delete[] b;
+    return r + g_log;
+}

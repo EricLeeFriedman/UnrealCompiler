@@ -727,6 +727,18 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 for (int i = 0; i < len; ++i) put(m, text[i]);
                 return true;
             }
+            if (arg.reserved == kArgParamObject && vt.kind == TypeKind::Record) {
+                // The template parameter object of a class, by reference or by address: "$1", its special name "?__N"
+                // (as a name "?" begins), its value as a template argument of the class is, and "@" to end the name.
+                u32 length = 0;
+                const Value* slots = constant_object_slots(s, static_cast<u32>(arg.value), &length);
+                if (slots == nullptr) return false;
+                u32 at = 0;
+                put(m, str_lit("$1??__N"));
+                if (!put_object_value(m, arg.type, slots, length, &at, true, 0)) return false;
+                put(m, '@');
+                return true;
+            }
             if (arg.reserved == kArgVariable) {
                 // A variable, or its address: "$1" and the variable's whole name. (For a pointer
                 // declared "auto", "$M" and its type first.)
@@ -2660,6 +2672,21 @@ bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened
 }
 
 }  // namespace
+
+bool sema_mangle_parameter_object(Sema* s, const TArg& arg, Arena* out) {
+    if (arg.kind != ArgKind::Value || arg.reserved != kArgParamObject || canonical_type(s, arg.type).kind != TypeKind::Record) return false;
+    u32 length = 0;
+    const Value* slots = constant_object_slots(s, static_cast<u32>(arg.value), &length);
+    if (slots == nullptr) return false;
+    Mangler m = {};
+    m.s = s;
+    m.out = out;
+    u32 at = 0;
+    put(&m, str_lit("??__N"));
+    if (!put_object_value(&m, arg.type, slots, length, &at, true, 0)) return false;
+    put(&m, '@');
+    return true;
+}
 
 bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out, u32 lambda) {
     const Parser* p = s->p;

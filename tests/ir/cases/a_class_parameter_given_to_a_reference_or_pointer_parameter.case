@@ -1,0 +1,19 @@
+// The object a template parameter of class type is, given to another template's reference or
+// pointer parameter ("f<X>" for "const W&", "f<&X>" for "const W*"): the template parameter object.
+// MSVC names it "$1??__N" and the value, as in ??$by_reference@$1??__N2Uwrapper@@H0CK@@@@@YAHXZ.
+struct wrapper { int n; };
+struct pair_of { int a; int b; };
+
+template <const wrapper &X> int by_reference() { return X.n; }
+template <const wrapper *X> int by_pointer() { return X->n; }
+template <wrapper X> int by_value() { return by_reference<X>() + by_pointer<&X>(); }
+template <const pair_of &P> int pair_reference() { return P.a * 10 + P.b; }
+template <pair_of P> int pair_value() { return pair_reference<P>(); }
+
+// Its address is one: the reference and the pointer name the same object, here and in any other
+// translation unit (it is a COMDAT constant with that name).
+template <const wrapper &X> const wrapper *address_of_reference() { return &X; }
+template <const wrapper *X> const wrapper *address_of_pointer() { return X; }
+template <wrapper X> bool same_object() { return address_of_reference<X>() == address_of_pointer<&X>(); }
+
+int run() { return by_value<wrapper{42}>() + pair_value<pair_of{1, 2}>() + (same_object<wrapper{42}>() ? 100 : 0); }

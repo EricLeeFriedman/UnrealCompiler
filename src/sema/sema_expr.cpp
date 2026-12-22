@@ -3874,6 +3874,11 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 if ((t->body_inst == 0 && !bound_here) || !find_binding(s, t->env.inst, decl, &arg) || arg.kind != ArgKind::Value) return unknown();
                 // (An object of a class: the template parameter object, a const lvalue.)
                 if (arg.reserved == kArgObject) return lvalue((canonical(s, arg.type) & ~kQualMask) | kQualConst);
+                // (Or the object a reference parameter is bound to: the same lvalue; a pointer to it, a pointer.)
+                if (arg.reserved == kArgParamObject) {
+                    return arg.reserved2 == 0 ? lvalue((canonical(s, arg.type) & ~kQualMask) | kQualConst)
+                                              : prvalue(type_pointer(s, (canonical(s, arg.type) & ~kQualMask) | kQualConst));
+                }
                 // (A variable it refers to: that variable. Its address: a pointer.)
                 if (arg.reserved == kArgUuid) return prvalue(canonical(s, arg.type) & ~kQualMask);
                 if (arg.reserved == kArgVariable) return canonical_type(s, arg.type).kind == TypeKind::Pointer ? prvalue(canonical(s, arg.type) & ~kQualMask) : lvalue(canonical(s, arg.type));
@@ -6551,6 +6556,57 @@ static void judge_by_value_copies(Typer* t, const OverloadResult& r, const Expr*
     }
 }
 
+// Where validity is judged: an argument of a class bound to a parameter of one of its direct bases (by value or by
+// reference) that the class derives from privately or protectedly, from code outside that class: the conversion is made
+// ([over.best.ics] ranks it) and then found inaccessible, so the call is ill-formed. Only the sure case: a direct base
+// and a class that names no friend.
+static void judge_base_access(Typer* t, const OverloadResult& r, const Expr* args, u32 argc) {
+    if (!t->judging || t->invalid || r.decl == 0) return;
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    QualType chosen_type = decl_type(s, r.decl, r.inst);
+    if (chosen_type == 0 || is_unresolved(s, chosen_type)) return;
+    const Type ft = canonical_type(s, chosen_type);
+    if (ft.kind != TypeKind::Function) return;
+    for (u32 i = 0; i < argc && i < ft.c; ++i) {
+        if (args[i].type == 0 || is_unresolved(s, args[i].type) || args[i].is_list) continue;
+        Type pc = type_of(s, canonical(s, s->type_lists.data[ft.b + i]));
+        if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) pc = canonical_type(s, pc.a);
+        Type ac = canonical_type(s, args[i].type);
+        if (ac.kind == TypeKind::LValueRef || ac.kind == TypeKind::RValueRef) ac = canonical_type(s, ac.a);
+        if (pc.kind != TypeKind::Record || ac.kind != TypeKind::Record || (pc.a == ac.a && pc.d == ac.d)) continue;
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        if (!class_pattern(s, ac.a, ac.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) continue;
+        bool hidden = false;
+        for (u32 b = 0; b < base_count; ++b) {
+            if (bases[b].decl == 0 || bases[b].access == kBaseSpecPublic) continue;
+            if (tag_key(s, bases[b].decl) == tag_key(s, pc.a) && bases[b].inst == pc.d) hidden = true;
+        }
+        if (!hidden) continue;
+        // (Not from inside the class, nor with a friend declared in it.)
+        const u32 key = tag_key(s, ac.a);
+        bool inside = false;
+        for (u32 c = p->decls.data[ac.a].first_child; c != 0 && !inside; c = p->decls.data[c].next) {
+            if (p->decls.data[c].flags & kDeclFriend) inside = true;
+        }
+        u32 starts[2] = {t->function, t->cls};
+        for (u32 k = 0; k < 2 && !inside; ++k) {
+            u32 at = starts[k];
+            for (u32 steps = 0; at != 0 && steps < 64 && !inside; at = p->decls.data[at].parent, ++steps) {
+                if (p->decls.data[at].kind == DeclKind::Class && (at == ac.a || tag_key(s, at) == key)) inside = true;
+            }
+        }
+        if (!inside) {
+            t->invalid = true;
+            return;
+        }
+    }
+}
+
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -7538,6 +7594,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     }
     if (r.kind == Overload::Chosen) judge_result(t, r);
     if (r.kind == Overload::Chosen) judge_by_value_copies(t, r, args, argc);
+    if (r.kind == Overload::Chosen) judge_base_access(t, r, args, argc);
     // (The function chosen is a private member function and this code is not in its class or a friend: an error. This is the
     // function overload resolution picked, not the first one found by name.)
     if (r.kind == Overload::Chosen && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && member_access_denied(t, r.decl, 0))
@@ -10772,12 +10829,19 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         // ("new T" with no initializer, judged: void has no object, and a const number, enumeration or
         // pointer is default-initialized, which is ill-formed for it. default_initializable's "::new T".)
         bool initialized = false;
+        bool several = false;
         for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
             NodeKind ck = s->p->nodes.data[child].kind;
             initialized = initialized || ck == NodeKind::ParenInit || ck == NodeKind::InitList;
+            // ("new int(1, 2)": a number, enumeration or pointer takes one value at most.)
+            several = several || (ck == NodeKind::ParenInit && s->p->nodes.data[child].first != 0 && s->p->nodes.data[s->p->nodes.data[child].first].next != 0);
         }
         const Type made = canonical_type(s, type);
         bool scalar = made.kind == TypeKind::Builtin || made.kind == TypeKind::Pointer || made.kind == TypeKind::Enum;
+        if (scalar && several) {
+            t->invalid = true;
+            return unknown();
+        }
         if ((made.kind == TypeKind::Builtin && made.builtin == Builtin::Void) || (!initialized && scalar && (qt_quals(canonical(s, type)) & kQualConst))) {
             t->invalid = true;
             return unknown();
@@ -10837,16 +10901,17 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             OverloadResult r = resolve_call(s, t->function, 0, allocation, 0, nullptr, args, argc, true, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
         }
-    } else if (placement == 0 && !array) {
+    } else if (placement == 0) {
         // "new T" of a class with an operator new of its own (or a base's): that one, given
-        // the size alone.
+        // the size alone. (And "new T[n]" the operator new[].)
+        const u32 allocation = array ? kNameOperatorNewArray : kNameOperatorNew;
         const Type made = canonical_type(s, type);
         u32 own = 0;
         u32 own_inst = 0;
         Why why = Why::None;
-        if (made.kind == TypeKind::Record && lookup_in_class(s, made.a, made.d, kNameOperatorNew, &own, &own_inst, &why, 0) == Found::Yes) {
+        if (made.kind == TypeKind::Record && lookup_in_class(s, made.a, made.d, allocation, &own, &own_inst, &why, 0) == Found::Yes) {
             Expr size = prvalue(type_builtin(s, Builtin::ULongLong));
-            OverloadResult r = resolve_call(s, t->function, own, kNameOperatorNew, own_inst, nullptr, &size, 1, false, nullptr, 0);
+            OverloadResult r = resolve_call(s, t->function, own, allocation, own_inst, nullptr, &size, 1, false, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
         }
     }

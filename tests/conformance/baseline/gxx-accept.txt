@@ -4824,6 +4824,8 @@ warn/Wlogical-op-1.C
 warn/Wlogical-op-2.C
 warn/Wlogical-op-4.C
 warn/Wmemset-transposed-args-1.C
+warn/Wmismatched-new-delete-2.C
+warn/Wmismatched-new-delete-3.C
 warn/Wmismatched-new-delete-4.C
 warn/Wmismatched-new-delete-6.C
 warn/Wmismatched-new-delete-7.C

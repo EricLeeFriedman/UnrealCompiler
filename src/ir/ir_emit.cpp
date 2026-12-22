@@ -14233,8 +14233,9 @@ Val operator_call(Emit* e, u32 node) {
                           (relation == Tok::EqualEqual || relation == Tok::ExclaimEqual);
     if (d.kind != DeclKind::Function || (d.name != written && !negated && !three_way && !implicit_equal)) return fail(e, "an operator decided by another operator's function");
     u32 index_node = n.kind == NodeKind::Subscript ? p->nodes.data[n.first].next : 0;
-    if (n.kind == NodeKind::Subscript && (index_node == 0 || p->nodes.data[index_node].next != 0)) {
+    if (n.kind == NodeKind::Subscript && (index_node == 0 || p->nodes.data[index_node].next != 0 || p->nodes.data[index_node].kind == NodeKind::Pack)) {
         // "m[i, j]" and "m[]" (C++23): the object's operator[] called with the indices.
+        // ("m[args...]" too: emit_call gives a pack an argument for each element.)
         u32 args[kMaxCallArgs] = {};
         u32 argc = 0;
         for (u32 arg = index_node; arg != 0; arg = p->nodes.data[arg].next) {

@@ -1,0 +1,12 @@
+typedef struct { int g() { return 1; } void f(); } F;
+void F::f() {}
+typedef struct { void f(); } f;
+void f::f() {}
+struct x { int foo() { return 0; } };
+template <class T> struct vector { T& bar() { static T a; return a; } };
+template <class T> struct y {
+    typedef struct { x t; } s;
+    vector<s> array;
+    int foo() { return array.bar().t.foo(); }
+};
+int run() { F a; a.f(); f b; b.f(); return a.g() + y<x>().foo(); }

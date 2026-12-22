@@ -281,7 +281,11 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
             sc = owner.scope;
             continue;
         }
-        if (owner.name == 0 && scope.kind == ScopeKind::Class) {
+        // (A class with no name that a typedef names, "typedef struct { void f(); } F;", by that name.)
+        const bool by_typedef = owner.name == 0 && scope.kind == ScopeKind::Class && (owner.flags & kDeclTypedefName) != 0 && owner.target != 0 && owner.target < kNameSpecial &&
+                                !(owner.flags & (kDeclTemplated | kDeclSpecialization));
+        const u32 own_name = by_typedef ? owner.target : owner.name;
+        if (own_name == 0 && scope.kind == ScopeKind::Class) {
             // A class with no name, named by what is declared with it.
             Str unnamed = unnamed_type_name(s, scope.owner);
             if (unnamed.len == 0) return false;
@@ -295,10 +299,10 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
             sc = owner.scope;
             continue;
         }
-        if (owner.name == 0 || owner.name >= kNameSpecial) return false;
+        if (own_name == 0 || own_name >= kNameSpecial) return false;
         if (scope.kind == ScopeKind::Class && (owner.flags & kDeclLocal) && p->scopes.data[owner.scope].kind != ScopeKind::Class) {
             // A class declared in a function: its name, then the function's, which ends the scopes.
-            put_name(m, ident_text(s, owner.name));
+            put_name(m, ident_text(s, own_name));
             if (!put_local_home(m, tag_key(s, scope.owner), inst)) return false;
             put(m, '@');
             return true;
@@ -316,7 +320,7 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
             if (!put_template_name(m, owner.name, cls_inst, false)) return false;
             inst = in.parent;
         } else {
-            put_name(m, ident_text(s, owner.name));
+            put_name(m, ident_text(s, own_name));
         }
         sc = owner.scope;
     }
@@ -1548,7 +1552,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
         case TypeKind::Enum: {
             const Decl& d = p->decls.data[c.a];
             // "typedef struct { ... } X;", "typedef enum { ... } E;": it goes by the typedef's name.
-            bool by_typedef = d.name == 0 && (d.flags & kDeclTypedefName) != 0 && d.target != 0 && (c.d == 0 || (d.flags & kDeclLocal));
+            bool by_typedef = d.name == 0 && (d.flags & kDeclTypedefName) != 0 && d.target != 0;
             u32 own_name = by_typedef ? d.target : d.name;
             Str unnamed = {};
             if (own_name == 0 && c.kind == TypeKind::Enum && !by_typedef) {

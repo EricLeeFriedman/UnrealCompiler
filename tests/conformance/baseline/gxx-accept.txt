@@ -1939,6 +1939,7 @@ cpp1z/class-deduction82.C
 cpp1z/class-deduction83.C
 cpp1z/class-deduction85.C
 cpp1z/class-deduction86.C
+cpp1z/class-deduction87.C
 cpp1z/class-deduction88.C
 cpp1z/class-deduction89.C
 cpp1z/class-deduction91.C
@@ -2058,6 +2059,7 @@ cpp1z/inline-var6.C
 cpp1z/inline-var7.C
 cpp1z/inline-var8.C
 cpp1z/lambda-__func__.C
+cpp1z/lambda-inherit1.C
 cpp1z/lambda-this3.C
 cpp1z/lambda-this4.C
 cpp1z/lambda-this6.C
@@ -3381,6 +3383,7 @@ parse/crash66.C
 parse/crash7.C
 parse/crash70.C
 parse/ctor1.C
+parse/ctor2.C
 parse/ctor6.C
 parse/defarg1.C
 parse/defarg10.C
@@ -3619,6 +3622,7 @@ template/aggr-init1.C
 template/alignof1.C
 template/alignof2.C
 template/alignof3.C
+template/anon1.C
 template/anon2.C
 template/anon4.C
 template/anon5.C

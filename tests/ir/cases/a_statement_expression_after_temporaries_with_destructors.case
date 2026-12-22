@@ -1,0 +1,12 @@
+struct A {
+    A(int v) : v(v) {}
+    ~A() {}
+    int v;
+};
+int f() { return 3; }
+int g(int c) {
+    return c && (A(1), ({ A x(2); int l = f(); x.v + l; }));
+}
+int h(const A& a, int b) { return a.v + b; }
+int k() { return h(A(5), ({ A y(6); y.v; })); }
+int run() { return g(1) + g(0) + k(); }

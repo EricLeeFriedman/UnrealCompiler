@@ -1,0 +1,10 @@
+enum { e };
+template <int I> int f() {
+    const int x[] = {[e] = 7};
+    const int y[] = {[I] = 5};
+    return x[0] + y[I] + int(sizeof(y) / sizeof(y[0])) * 100;
+}
+int run() {
+    int z[] = {1, [3] = 4, 5};
+    return f<2>() + int(sizeof(z) / sizeof(z[0])) * 1000 + z[3] + z[4] * 10;
+}

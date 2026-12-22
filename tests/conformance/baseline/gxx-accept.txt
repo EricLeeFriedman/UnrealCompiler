@@ -109,6 +109,7 @@ cpp/pr53690.C
 cpp/pragma-float-const-decimal64-1.C
 cpp/string-2.C
 cpp/stringop-1.C
+cpp/ucn-2.C
 cpp0x/Wdtor1.C
 cpp0x/Wliteral-suffix2.C
 cpp0x/Wnarrowing9.C
@@ -655,6 +656,7 @@ cpp0x/fntmpdefarg4.C
 cpp0x/fntmpdefarg4a.C
 cpp0x/fntmpdefarg6.C
 cpp0x/fntmpdefarg7.C
+cpp0x/fntmpdefarg8.C
 cpp0x/fntmpdefarg9.C
 cpp0x/forw_enum1.C
 cpp0x/forw_enum11.C
@@ -1372,6 +1374,7 @@ cpp0x/variadic-ttp2.C
 cpp0x/variadic-ttp4.C
 cpp0x/variadic-ttp5.C
 cpp0x/variadic-ttp6.C
+cpp0x/variadic-ttp7.C
 cpp0x/variadic-ttp8.C
 cpp0x/variadic-ttp9.C
 cpp0x/variadic-unify-2.C
@@ -1500,6 +1503,7 @@ cpp0x/vt-59361.C
 cpp0x/vt-59978.C
 cpp0x/vt-59988.C
 cpp0x/vt-62276.C
+cpp0x/vt-65071.C
 cpp0x/vt-65790.C
 cpp0x/warn_cxx0x2.C
 cpp0x/warn_cxx0x3.C
@@ -2515,6 +2519,7 @@ cpp2a/nontype-class47.C
 cpp2a/nontype-class48.C
 cpp2a/nontype-class5.C
 cpp2a/nontype-class50.C
+cpp2a/nontype-class52.C
 cpp2a/nontype-class52a.C
 cpp2a/nontype-class53.C
 cpp2a/nontype-class54.C
@@ -2781,6 +2786,7 @@ ext/complit9.C
 ext/cond1.C
 ext/construct1.C
 ext/desig1.C
+ext/desig11.C
 ext/desig5.C
 ext/desig6.C
 ext/dllexport2a.cc
@@ -2850,6 +2856,7 @@ ext/is_trivially_constructible6.C
 ext/is_trivially_constructible7.C
 ext/is_trivially_copyable.C
 ext/ivdep-1.C
+ext/label12.C
 ext/label8.C
 ext/offsetof2.C
 ext/offsetof3.C
@@ -2890,6 +2897,7 @@ ext/stmtexpr20.C
 ext/stmtexpr22.C
 ext/stmtexpr3.C
 ext/stmtexpr5.C
+ext/stmtexpr7.C
 ext/stmtexpr9.C
 ext/sync-3.C
 ext/tmplattr2.C
@@ -2933,6 +2941,7 @@ ext/vector3.C
 ext/vector31.C
 ext/vector33.C
 ext/vector4.C
+ext/vector40.C
 ext/vector42.C
 ext/vector5.C
 ext/vector7.C
@@ -3056,6 +3065,7 @@ init/ctor11.C
 init/ctor12.C
 init/ctor5.C
 init/ctor6.C
+init/delete1.C
 init/elide4.C
 init/elide5.C
 init/empty3.C
@@ -3550,6 +3560,7 @@ rtti/pr109042.C
 rtti/typeid13.C
 sso-1.C
 sso-2.C
+tc1/dr101.C
 tc1/dr135.C
 tc1/dr159.C
 tc1/dr161.C
@@ -4752,6 +4763,8 @@ warn/Wdangling-reference21.C
 warn/Wdangling-reference3.C
 warn/Wdangling-reference7.C
 warn/Wdangling-reference8.C
+warn/Wdelete-incomplete-1.C
+warn/Wdelete-incomplete-3.C
 warn/Wdiv-by-zero-3.C
 warn/Wdiv-by-zero-bogus-2.C
 warn/Wdiv-by-zero-bogus.C
@@ -5181,6 +5194,7 @@ warn/ignored_typedef.C
 warn/implicit-typename1.C
 warn/implicit-typename2.C
 warn/implicit-typename3.C
+warn/incomplete1.C
 warn/inline1.C
 warn/inline2.C
 warn/inline3.C

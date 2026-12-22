@@ -417,7 +417,22 @@ u32 sema_decl_align(Sema* s, u32 var, u32 inst) {
     return align;
 }
 
+static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, Why* why);
+
+// What an object takes: an _Atomic one, as clang lays it out, is a power of two bytes up to 16,
+// and aligned to its whole size ("_Atomic(struct { char a, b, c; })" is 4 bytes, aligned to 4).
 bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
+    if (!size_align_unqualified(s, t, size, align, why)) return false;
+    if ((qt_quals(canonical(s, t)) & kQualAtomic) != 0 && *size != 0 && *size <= 16 && canonical_type(s, t).kind != TypeKind::Array) {
+        u64 rounded = 1;
+        while (rounded < *size) rounded <<= 1;
+        *size = rounded;
+        if (*align < rounded) *align = static_cast<u32>(rounded);
+    }
+    return true;
+}
+
+static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, Why* why) {
     const Type& ty = canonical_type(s, t);
     switch (ty.kind) {
         case TypeKind::Builtin:

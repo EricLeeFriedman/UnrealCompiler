@@ -1,0 +1,9 @@
+template <class T> struct S : T { using T::operator(); };
+template <class T> S(T) -> S<T>;
+template <class... Ts> struct overload : Ts... { using Ts::operator()...; };
+int run() {
+    int n = 40;
+    S s{[n](this auto&&, int k) { return n + k; }};
+    overload o{[](int x) { return x; }, [n](this auto const& self, long y) -> int { return static_cast<int>(y) + n; }};
+    return s(2) + o(1) + o(2L);
+}

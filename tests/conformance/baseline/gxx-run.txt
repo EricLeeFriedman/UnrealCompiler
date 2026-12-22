@@ -152,6 +152,8 @@ cpp23/explicit-obj-by-value3.C
 cpp23/explicit-obj-default2.C
 cpp23/explicit-obj-lambda14.C
 cpp23/explicit-obj-lambda2.C
+cpp23/explicit-obj-lambda3.C
+cpp23/explicit-obj-lambda4.C
 cpp23/explicit-obj-lambda5.C
 cpp23/static-operator-call4.C
 cpp23/subscript1.C

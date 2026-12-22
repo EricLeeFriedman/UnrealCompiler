@@ -5243,11 +5243,15 @@ static u32 closure_arg_rank(Sema* s, const Expr& given, QualType param) {
 // (not templates) take part too, "bool operator()(is_ready_arg_t)" beside "using
 // Continuation::operator();" in continuable's proxy_continuable: one fits as a lambda with no
 // "auto" parameters does.
-Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, const BaseSpec* bases, u32 base_count, u32 def, u32 env) {
+Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, const BaseSpec* bases, u32 base_count, u32 def, u32 env, const Expr& object) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (argc > kMaxCallArgs) return unknown();
-    Expr args[kMaxCallArgs] = {};
+    if (argc >= kMaxCallArgs) return unknown();
+    // (Ahead of the arguments, the object: the first argument of a closure whose function takes
+    // it, "[](this auto&& self)".)
+    Expr full[kMaxCallArgs + 1] = {};
+    full[0] = object;
+    Expr* args = full + 1;
     u32 at = 0;
     for (u32 arg = p->nodes.data[callee].next; arg != 0; arg = p->nodes.data[arg].next) {
         if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, args, &at, depth)) return unknown();
@@ -5272,18 +5276,24 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
             continue;
         }
         QualType closure = own_fn == 0 ? bases[i].inst : 0;
-        QualType function = own_fn != 0 ? decl_type(s, own_fn, env) : depth < 48 ? body_closure_function(t, closure, args, argc) : 0;
+        const Type base_type = own_fn == 0 ? canonical_type(s, closure) : Type{};
+        u32 object_param = own_fn == 0 && base_type.kind == TypeKind::Closure ? p->nodes.data[base_type.a].ref : 0;
+        // (Taking the object: 1, and the arguments from `given` on are the call's.)
+        u32 takes = object_param != 0 && (p->decls.data[object_param].reserved & kParamExplicitObject) != 0 ? 1u : 0u;
+        const Expr* given = args - takes;
+        u32 count = argc + takes;
+        QualType function = own_fn != 0 ? decl_type(s, own_fn, env) : depth < 48 ? body_closure_function(t, closure, given, count) : 0;
         if (function == 0 || is_unresolved(s, function)) continue;
         const Type ft = canonical_type(s, function);
-        if (ft.kind != TypeKind::Function || ft.c < argc || (own_fn != 0 && ft.c != argc)) continue;
+        if (ft.kind != TypeKind::Function || ft.c < count || (own_fn != 0 && ft.c != argc)) continue;
         u32 ranks[kMaxCallArgs] = {};
         bool viable = true;
-        for (u32 k = 0; k < argc && viable; ++k) {
+        for (u32 k = 0; k < count && viable; ++k) {
             QualType param = s->type_lists.data[ft.b + k];
-            int converts = expr_converts(s, args[k], param);
+            int converts = expr_converts(s, given[k], param);
             if (converts < 0) return unknown();
             viable = converts == 1;
-            if (viable) ranks[k] = closure_arg_rank(s, args[k], param);
+            if (viable && k >= takes) ranks[k - takes] = closure_arg_rank(s, given[k], param);
         }
         if (!viable) continue;
         const Type cc = own_fn == 0 ? canonical_type(s, closure) : Type{};
@@ -5444,7 +5454,7 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             class_bases(s, closures_def, closures_env, &closure_bases, &closure_base_count, &closures_why)) {
             for (u32 i = 0; i < closure_base_count; ++i) any_closure = any_closure || closure_bases[i].decl == 0;
         }
-        if (any_closure) return call_closure_bases(t, call, callee, argc, depth, closure_bases, closure_base_count, closures_def, closures_env);
+        if (any_closure) return call_closure_bases(t, call, callee, argc, depth, closure_bases, closure_base_count, closures_def, closures_env, object);
         Expr quick = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, object.type)), kNameOperatorCall, argc, call);
         // (Which function it is may not be told by that, though what it returns is: two that
         // differ in what they take. Then it is chosen below, for whoever generates the call.)

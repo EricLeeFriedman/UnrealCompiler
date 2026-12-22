@@ -55,6 +55,24 @@ class RowTests(unittest.TestCase):
         self.assertNotIn("--history", build)
         self.assertFalse(result["history"])
 
+    def test_ours_with_a_package(self):
+        result = dry_run("ours", "--package", "/P", "--backend", "ours", "--history")
+        _, plan, build = (s["command"] for s in result["reps"][0]["steps"])
+        self.assertEqual(plan[-2:], ["--package", "/P"])
+        self.assertNotIn("--fallback", build)
+        self.assertEqual(Path(build[build.index("--ucc-build") + 1]), Path("/P/Win64/ucc-build.exe"))
+        self.assertIn("--history", build)
+        self.assertEqual((result["package"], result["backend"]), ("/P", "ours"))
+        self.assertNotIn("backend", dry_run("ours"))
+
+    def test_counts_who_compiled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "frontend.log"
+            self.assertEqual(headline.compiled_by(log), {})
+            log.write_text("ours\t5\ta.cpp\tbackend: ours\nours\t5\tb.cpp\tbackend: ours\n"
+                           "ours\t9\tc.cpp\tbackend: LLVM: inline assembly\tf\nclang-cl\t9\td.cpp\tthe time limit\n", encoding="utf-8")
+            self.assertEqual(headline.compiled_by(log), {"ours, backend: ours": 2, "ours, backend: LLVM": 1, "clang-cl": 1})
+
     def test_history_only_when_asked(self):
         build = dry_run("ours", "--history")["reps"][0]["steps"][-1]["command"]
         self.assertTrue(build[build.index("--history") + 1].endswith("ucc-build-history.txt"))

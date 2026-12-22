@@ -1128,6 +1128,7 @@ cpp0x/pr58155.C
 cpp0x/pr58707.C
 cpp0x/pr59816.C
 cpp0x/pr60047.C
+cpp0x/pr60209.C
 cpp0x/pr60430.C
 cpp0x/pr63506-1.C
 cpp0x/pr63506-2.C

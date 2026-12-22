@@ -147,7 +147,8 @@ PROGRAMS = [
     Program("data_bench", ["tests/bench/data_bench.cpp"], [], tool=True),
     # Loads Windows x64 objects on Linux x86-64 and runs them, for the backend's tests (elsewhere it only says so).
     # (At a fixed low address, so that the heap the loaded program allocates from is below 4 GB: objrun.cpp.)
-    Program("ucc-objrun", ["tests/objrun/objrun.cpp", "tests/objrun/objrun_runtime.cpp"], ["backend"], fixed_base=True),
+    Program("ucc-objrun", ["tests/objrun/objrun.cpp", "tests/objrun/objrun_runtime.cpp",
+                           "tests/objrun/objrun_unwind.cpp", "tests/objrun/objrun_cxx.cpp"], ["backend"], fixed_base=True),
 ]
 
 # ---- the compiler -------------------------------------------------------------------------------

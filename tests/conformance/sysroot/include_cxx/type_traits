@@ -1,0 +1,7 @@
+#pragma once
+namespace std {
+template <class T> constexpr bool is_floating_point_v = false;
+template <> constexpr bool is_floating_point_v<float> = true;
+template <> constexpr bool is_floating_point_v<double> = true;
+template <> constexpr bool is_floating_point_v<long double> = true;
+}

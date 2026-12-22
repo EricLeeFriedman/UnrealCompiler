@@ -392,6 +392,16 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run backend-singlesource --ir ucc --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --ucc-frontend build/bin/ucc-frontend --out backend-singlesource-ucc.json
           python3 tests/conformance/conformance.py check backend-singlesource-ucc.json
+      - name: llvm-test-suite SingleSource in C++, clang's modules
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource-cxx --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-cxx.json
+          python3 tests/conformance/conformance.py check backend-singlesource-cxx.json
+      - name: llvm-test-suite SingleSource in C++, our frontend's modules
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource-cxx --ir ucc --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --ucc-frontend build/bin/ucc-frontend --out backend-singlesource-cxx-ucc.json
+          python3 tests/conformance/conformance.py check backend-singlesource-cxx-ucc.json
       # The same suites with our IR in the middle (stage 2): the candidate reads each module into the
       # backend's IR, verifies it, prints it back as LLVM IR and compiles that with LLVM at -O2, and
       # must do the same as LLVM at -O2 on the module itself.

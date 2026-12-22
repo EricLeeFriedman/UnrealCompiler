@@ -1,0 +1,82 @@
+#pragma once
+#include <stddef.h>
+namespace std {
+struct input_iterator_tag {};
+struct output_iterator_tag {};
+struct forward_iterator_tag : input_iterator_tag {};
+struct bidirectional_iterator_tag : forward_iterator_tag {};
+struct random_access_iterator_tag : bidirectional_iterator_tag {};
+template <class I> struct iterator_traits {
+    using value_type = typename I::value_type;
+    using difference_type = typename I::difference_type;
+    using reference = typename I::reference;
+    using pointer = typename I::pointer;
+    using iterator_category = typename I::iterator_category;
+};
+template <class T> struct iterator_traits<T*> {
+    using value_type = T;
+    using difference_type = ptrdiff_t;
+    using reference = T&;
+    using pointer = T*;
+    using iterator_category = random_access_iterator_tag;
+};
+template <class T> struct iterator_traits<const T*> : iterator_traits<T*> {
+    using reference = const T&;
+    using pointer = const T*;
+};
+template <class I> class reverse_iterator {
+public:
+    using value_type = typename iterator_traits<I>::value_type;
+    using difference_type = typename iterator_traits<I>::difference_type;
+    using reference = typename iterator_traits<I>::reference;
+    using pointer = typename iterator_traits<I>::pointer;
+    using iterator_category = typename iterator_traits<I>::iterator_category;
+    reverse_iterator() : at_() {}
+    explicit reverse_iterator(I at) : at_(at) {}
+    I base() const { return at_; }
+    reference operator*() const { I before = at_; return *--before; }
+    reverse_iterator& operator++() { --at_; return *this; }
+    reverse_iterator operator++(int) { reverse_iterator old = *this; --at_; return old; }
+    reverse_iterator& operator--() { ++at_; return *this; }
+    reverse_iterator operator+(difference_type n) const { return reverse_iterator(at_ - n); }
+    reverse_iterator operator-(difference_type n) const { return reverse_iterator(at_ + n); }
+    reverse_iterator& operator+=(difference_type n) { at_ -= n; return *this; }
+    reverse_iterator& operator-=(difference_type n) { at_ += n; return *this; }
+    reverse_iterator operator--(int) { reverse_iterator old = *this; ++at_; return old; }
+    reference operator[](difference_type n) const { return *(*this + n); }
+    difference_type operator-(const reverse_iterator& o) const { return o.at_ - at_; }
+    bool operator==(const reverse_iterator& o) const { return at_ == o.at_; }
+    bool operator!=(const reverse_iterator& o) const { return !(at_ == o.at_); }
+    bool operator<(const reverse_iterator& o) const { return o.at_ < at_; }
+private:
+    I at_;
+};
+template <class I> ptrdiff_t uc_distance(I first, I last, input_iterator_tag) {
+    ptrdiff_t n = 0;
+    for (; first != last; ++first) n++;
+    return n;
+}
+template <class I> ptrdiff_t uc_distance(I first, I last, random_access_iterator_tag) { return last - first; }
+template <class I> ptrdiff_t distance(I first, I last) { return uc_distance(first, last, typename iterator_traits<I>::iterator_category()); }
+template <class I, class N> void advance(I& at, N n) {
+    for (; n > 0; --n) ++at;
+    for (; n < 0; ++n) --at;
+}
+template <class I> I next(I at) { return ++at; }
+template <class C> class back_insert_iterator {
+public:
+    using value_type = void;
+    using difference_type = void;
+    using reference = void;
+    using pointer = void;
+    using iterator_category = output_iterator_tag;
+    explicit back_insert_iterator(C& c) : to_(&c) {}
+    back_insert_iterator& operator=(const typename C::value_type& v) { to_->push_back(v); return *this; }
+    back_insert_iterator& operator*() { return *this; }
+    back_insert_iterator& operator++() { return *this; }
+    back_insert_iterator operator++(int) { return *this; }
+private:
+    C* to_;
+};
+template <class C> back_insert_iterator<C> back_inserter(C& c) { return back_insert_iterator<C>(c); }
+}

@@ -39,7 +39,7 @@ using namespace uc;
 //
 // __chkstk: called with the frame's size in rax before a frame larger than a page is made; touches
 // each page so the stack grows in order. Keeps every register but r10 and r11, as Windows' does.
-// setjmp and longjmp: rcx is the buffer (256 bytes), which gets the registers a Windows function
+// setjmp (longjmp is in objrun_unwind.cpp): rcx is the buffer (256 bytes), which gets the registers a Windows function
 // keeps: rbx rbp rsi rdi r12-r15, rsp, the return address, mxcsr, the x87 control word, xmm6-15.
 __asm__(R"(
     .pushsection .text
@@ -93,50 +93,25 @@ uc_rt_setjmp:
     xor %eax, %eax
     ret
     .size uc_rt_setjmp, .-uc_rt_setjmp
-
-    .globl uc_rt_longjmp
-    .type uc_rt_longjmp, @function
-uc_rt_longjmp:
-    mov %edx, %eax
-    test %eax, %eax
-    jnz 1f
-    inc %eax
-1:  mov 0(%rcx), %rbx
-    mov 8(%rcx), %rbp
-    mov 16(%rcx), %rsi
-    mov 24(%rcx), %rdi
-    mov 32(%rcx), %r12
-    mov 40(%rcx), %r13
-    mov 48(%rcx), %r14
-    mov 56(%rcx), %r15
-    ldmxcsr 80(%rcx)
-    fldcw 84(%rcx)
-    movdqu 96(%rcx), %xmm6
-    movdqu 112(%rcx), %xmm7
-    movdqu 128(%rcx), %xmm8
-    movdqu 144(%rcx), %xmm9
-    movdqu 160(%rcx), %xmm10
-    movdqu 176(%rcx), %xmm11
-    movdqu 192(%rcx), %xmm12
-    movdqu 208(%rcx), %xmm13
-    movdqu 224(%rcx), %xmm14
-    movdqu 240(%rcx), %xmm15
-    mov 64(%rcx), %rsp
-    jmp *72(%rcx)
-    .size uc_rt_longjmp, .-uc_rt_longjmp
     .popsection
     .section .note.GNU-stack,"",@progbits
     .text
 )");
 
 extern "C" {
+// Read by a sanitizer's runtime when the runner is built with one: what the loaded program leaks, or asks
+// malloc for, is its own affair.
+const char* __asan_default_options();
+const char* __asan_default_options() { return "detect_leaks=0:allocator_may_return_null=1"; }
+const char* __tsan_default_options();
+const char* __tsan_default_options() { return "allocator_may_return_null=1"; }
+
 float _Complex __mulsc3(float, float, float, float);
 float _Complex __divsc3(float, float, float, float);
 double _Complex __muldc3(double, double, double, double);
 double _Complex __divdc3(double, double, double, double);
 void uc_rt_chkstk();
 void uc_rt_setjmp();
-void uc_rt_longjmp();
 }
 
 namespace {
@@ -605,7 +580,13 @@ UC_MS void* rt_realloc(void* p, u64 n) {
     return q;
 }
 UC_MS void rt_free(void* p) { free(p); }
-UC_MS void* rt_new(u64 n) { return calloc(1, n ? n : 1); }
+UC_MS void* rt_new(u64 n) {
+    void* p = calloc(1, n ? n : 1);
+    if (!p) rt_throw_bad_alloc();
+    return p;
+}
+UC_MS void* rt_new_nothrow(u64 n, const void*) { return calloc(1, n ? n : 1); }
+UC_MS void rt_delete_nothrow(void* p, const void*) { free(p); }
 UC_MS void rt_delete(void* p) { free(p); }
 UC_MS void rt_delete_sized(void* p, u64) { free(p); }
 UC_MS void* rt_new_aligned(u64 n, u64 align) { return aligned_zeroed(n, align); }
@@ -659,14 +640,23 @@ UC_MS void rt_srand(u32 seed) { g_rand_state = seed; }
 using MsCompare = UC_MS int (*)(const void*, const void*);
 int compare_through(const void* a, const void* b, void* compare) { return reinterpret_cast<MsCompare>(compare)(a, b); }
 UC_MS void rt_qsort(void* base, u64 count, u64 size, MsCompare compare) {
+    Crossing crossing = {};
+    crossing_begin(&crossing);
     qsort_r(base, count, size, compare_through, reinterpret_cast<void*>(compare));
+    crossing_end(&crossing);
 }
 UC_MS void* rt_bsearch(const void* key, const void* base, u64 count, u64 size, MsCompare compare) {
     const char* p = static_cast<const char*>(base);
+    const char* found = nullptr;
+    Crossing crossing = {};
+    crossing_begin(&crossing);
     while (count) {
         u64 half = count / 2;
         int c = compare(key, p + half * size);
-        if (c == 0) return const_cast<char*>(p + half * size);
+        if (c == 0) {
+            found = p + half * size;
+            break;
+        }
         if (c > 0) {
             p += (half + 1) * size;
             count -= half + 1;
@@ -674,18 +664,21 @@ UC_MS void* rt_bsearch(const void* key, const void* base, u64 count, u64 size, M
             count = half;
         }
     }
-    return nullptr;
+    crossing_end(&crossing);
+    return const_cast<char*>(found);
 }
 
+// (A null pointer is the program's fault, for the program to have: not one for a sanitizer to stop the runner at.)
+#define UC_ANY_POINTER __attribute__((no_sanitize("undefined")))
 UC_MS void* rt_memcpy(void* d, const void* s, u64 n) { return memcpy(d, s, n); }
 UC_MS void* rt_memmove(void* d, const void* s, u64 n) { return memmove(d, s, n); }
 UC_MS void* rt_mempcpy(void* d, const void* s, u64 n) { return static_cast<char*>(memmove(d, s, n)) + n; }
 UC_MS void* rt_memset(void* d, int c, u64 n) { return memset(d, c, n); }
 UC_MS int rt_memcmp(const void* a, const void* b, u64 n) { return memcmp(a, b, n); }
 UC_MS void* rt_memchr(const void* p, int c, u64 n) { return const_cast<void*>(memchr(p, c, n)); }
-UC_MS u64 rt_strlen(const char* s) { return strlen(s); }
+UC_ANY_POINTER UC_MS u64 rt_strlen(const char* s) { return strlen(s); }
 UC_MS u64 rt_strnlen(const char* s, u64 n) { return strnlen(s, n); }
-UC_MS char* rt_strcpy(char* d, const char* s) { return strcpy(d, s); }
+UC_ANY_POINTER UC_MS char* rt_strcpy(char* d, const char* s) { return strcpy(d, s); }
 UC_MS char* rt_strncpy(char* d, const char* s, u64 n) { return strncpy(d, s, n); }
 UC_MS char* rt_strcat(char* d, const char* s) { return strcat(d, s); }
 UC_MS char* rt_strncat(char* d, const char* s, u64 n) { return strncat(d, s, n); }
@@ -911,23 +904,10 @@ UC_MS void rt_init_thread_abort(int* guard) { *guard = 0; }
 UC_MS void rt_dyn_tls_on_demand_init() {}  // (the main thread's were run before main)
 u8 g_tls_guard_start = 1;
 
-[[noreturn]] void unsupported(const char* what) {
-    fflush(stdout);
-    fprintf(stderr, "ucc-objrun: not supported: %s\n", what);
-    fflush(stderr);
-    _exit(OBJRUN_UNSUPPORTED);
-}
 UC_MS void rt_purecall() {
     fflush(nullptr);
     abort();
 }
-UC_MS void rt_terminate() {
-    fflush(nullptr);
-    abort();
-}
-UC_MS void rt_throw(void*, void*) { unsupported("a C++ exception was thrown (nothing unwinds here)"); }
-UC_MS void rt_frame_handler() { unsupported("an exception handler was called"); }
-UC_MS void rt_dynamic_cast() { unsupported("dynamic_cast and typeid need the Windows runtime"); }
 UC_MS void rt_security_check_cookie(u64) {}
 
 u32 g_zero32;
@@ -935,6 +915,7 @@ u64 g_cookie = 0x2B992DDFA232ull;
 void* g_type_info_vtable[2];
 
 #define UC_F(name, function) {name, reinterpret_cast<void*>(function), RT_FUNCTION, 0, nullptr}
+#define UC_RAW(name, function) {name, reinterpret_cast<void*>(function), RT_RAW, 0, nullptr}
 #define UC_SAME(name) UC_F(#name, rt_##name)
 #define UC_SAME_F(name) UC_F(#name, rt_##name), UC_F(#name "f", rt_##name##f)
 
@@ -969,9 +950,9 @@ const RtSymbol g_symbols[] = {
     UC_SAME(clock), UC_SAME(time), UC_SAME(difftime), UC_SAME(clock_gettime), UC_SAME(localtime), UC_SAME(gmtime), UC_SAME(strftime),
     UC_SAME(gettimeofday), UC_SAME(sleep), UC_SAME(usleep), UC_SAME(getpid), UC_SAME(isatty),
     // <setjmp.h>
-    UC_F("setjmp", uc_rt_setjmp), UC_F("_setjmp", uc_rt_setjmp), UC_F("_setjmpex", uc_rt_setjmp), UC_F("longjmp", uc_rt_longjmp),
+    UC_RAW("setjmp", uc_rt_setjmp), UC_RAW("_setjmp", uc_rt_setjmp), UC_RAW("_setjmpex", uc_rt_setjmp),
     // The compiler's own calls.
-    UC_F("__chkstk", uc_rt_chkstk), UC_F("_alloca_probe", uc_rt_chkstk), UC_F("__divti3", rt_divti3), UC_F("__modti3", rt_modti3),
+    UC_RAW("__chkstk", uc_rt_chkstk), UC_RAW("_alloca_probe", uc_rt_chkstk), UC_F("__divti3", rt_divti3), UC_F("__modti3", rt_modti3),
     UC_F("__udivti3", rt_udivti3), UC_F("__umodti3", rt_umodti3), UC_F("__multi3", rt_multi3), UC_F("__floattidf", rt_floattidf),
     UC_F("__floattisf", rt_floattisf), UC_F("__floatuntidf", rt_floatuntidf), UC_F("__floatuntisf", rt_floatuntisf), UC_F("__fixdfti", rt_fixdfti),
     UC_F("__fixsfti", rt_fixsfti), UC_F("__mulsc3", rt_mulsc3),
@@ -980,8 +961,11 @@ const RtSymbol g_symbols[] = {
     UC_F("__divsc3", rt_divsc3), UC_F("__muldc3", rt_muldc3), UC_F("__divdc3", rt_divdc3), UC_F("__fixunsdfti", rt_fixunsdfti), UC_F("__fixunssfti", rt_fixunssfti),
     {"_fltused", &g_zero32, RT_DATA, 4, nullptr}, {"_tls_index", &g_zero32, RT_DATA, 4, nullptr},
     {"__security_cookie", &g_cookie, RT_DATA, 8, nullptr}, UC_F("__security_check_cookie", rt_security_check_cookie),
-    // C++: operator new and delete in their forms, the guards of local statics, and what cannot be done here.
+    // C++: operator new and delete in their forms, the guards of local statics.
     UC_F("??2@YAPEAX_K@Z", rt_new), UC_F("??_U@YAPEAX_K@Z", rt_new), UC_F("??3@YAXPEAX@Z", rt_delete), UC_F("??_V@YAXPEAX@Z", rt_delete),
+    UC_F("??2@YAPEAX_KAEBUnothrow_t@std@@@Z", rt_new_nothrow), UC_F("??_U@YAPEAX_KAEBUnothrow_t@std@@@Z", rt_new_nothrow),
+    UC_F("??3@YAXPEAXAEBUnothrow_t@std@@@Z", rt_delete_nothrow), UC_F("??_V@YAXPEAXAEBUnothrow_t@std@@@Z", rt_delete_nothrow),
+    {"?nothrow@std@@3Unothrow_t@1@B", &g_zero32, RT_DATA, 4, nullptr},
     UC_F("??3@YAXPEAX_K@Z", rt_delete_sized), UC_F("??_V@YAXPEAX_K@Z", rt_delete_sized),
     UC_F("??2@YAPEAX_KW4align_val_t@std@@@Z", rt_new_aligned), UC_F("??_U@YAPEAX_KW4align_val_t@std@@@Z", rt_new_aligned),
     UC_F("??3@YAXPEAXW4align_val_t@std@@@Z", rt_delete_aligned), UC_F("??_V@YAXPEAXW4align_val_t@std@@@Z", rt_delete_aligned),
@@ -990,28 +974,35 @@ const RtSymbol g_symbols[] = {
     UC_F("_Init_thread_abort", rt_init_thread_abort), UC_F("__tlregdtor", rt_atexit), UC_F("__dyn_tls_on_demand_init", rt_dyn_tls_on_demand_init),
     {"_Init_thread_epoch", &g_thread_epoch_start, RT_TLS, 4, &g_thread_epoch}, {"__tls_guard", &g_tls_guard_start, RT_TLS, 1, nullptr},
     {"??_7type_info@@6B@", g_type_info_vtable, RT_DATA, 16, nullptr},
-    UC_F("_purecall", rt_purecall), UC_F("__std_terminate", rt_terminate), UC_F("?terminate@@YAXXZ", rt_terminate),
-    UC_F("_CxxThrowException", rt_throw), UC_F("__CxxFrameHandler3", rt_frame_handler), UC_F("__CxxFrameHandler4", rt_frame_handler),
-    UC_F("__C_specific_handler", rt_frame_handler), UC_F("__GSHandlerCheck", rt_frame_handler), UC_F("__RTDynamicCast", rt_dynamic_cast),
-    UC_F("__RTtypeid", rt_dynamic_cast), UC_F("__RTCastToVoid", rt_dynamic_cast),
+    UC_F("_purecall", rt_purecall),
 };
 
 }  // namespace
 
 namespace uc {
 
+RtSymbol g_all[sizeof(g_symbols) / sizeof(g_symbols[0]) + 200];
+u32 g_all_count;
+
 void rt_init() {
     g_stdin = stdin;
     g_stdout = stdout;
     g_stderr = stderr;
+    u32 counts[3] = {sizeof(g_symbols) / sizeof(g_symbols[0]), 0, 0};
+    const RtSymbol* tables[3] = {g_symbols, rt_unwind_symbols(&counts[1]), rt_cxx_symbols(&counts[2])};
+    for (u32 t = 0; t < 3; t++) {
+        for (u32 i = 0; i < counts[t] && g_all_count < sizeof(g_all) / sizeof(g_all[0]); i++) g_all[g_all_count++] = tables[t][i];
+    }
 }
 
 const RtSymbol* rt_symbols(u32* count) {
-    *count = sizeof(g_symbols) / sizeof(g_symbols[0]);
-    return g_symbols;
+    *count = g_all_count;
+    return g_all;
 }
 
 void rt_run(const RtStart& start) {
+    rt_unwind_init(start, reinterpret_cast<u64>(__builtin_frame_address(0)));
+    rt_cxx_init(start);
     for (u32 i = 0; i < start.c_init_count; i++) {
         int failed = reinterpret_cast<UC_MS int (*)()>(start.c_inits[i])();
         if (failed) rt_exit(failed);

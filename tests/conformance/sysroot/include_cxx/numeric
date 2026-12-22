@@ -1,0 +1,8 @@
+#pragma once
+namespace std {
+template <class I, class T> T accumulate(I first, I last, T sum) { for (; first != last; ++first) sum = sum + *first; return sum; }
+template <class I, class T, class F> T accumulate(I first, I last, T sum, F f) { for (; first != last; ++first) sum = f(sum, *first); return sum; }
+template <class I, class T> T reduce(I first, I last, T sum) { return accumulate(first, last, sum); }
+template <class I> auto reduce(I first, I last) { auto sum = *first; return accumulate(++first, last, sum); }
+template <class I, class T> void iota(I first, I last, T v) { for (; first != last; ++first, ++v) *first = v; }
+}

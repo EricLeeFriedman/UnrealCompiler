@@ -1,0 +1,25 @@
+#pragma once
+#include <initializer_list>
+namespace std {
+template <class T> struct remove_reference { using type = T; };
+template <class T> struct remove_reference<T&> { using type = T; };
+template <class T> struct remove_reference<T&&> { using type = T; };
+template <class T> constexpr typename remove_reference<T>::type&& move(T&& v) noexcept { return static_cast<typename remove_reference<T>::type&&>(v); }
+template <class T> constexpr T&& forward(typename remove_reference<T>::type& v) noexcept { return static_cast<T&&>(v); }
+template <class T> void swap(T& a, T& b) {
+    T t = std::move(a);
+    a = std::move(b);
+    b = std::move(t);
+}
+template <class A, class B> struct pair {
+    using first_type = A;
+    using second_type = B;
+    A first;
+    B second;
+    pair() : first(), second() {}
+    pair(const A& a, const B& b) : first(a), second(b) {}
+};
+template <class A, class B> pair<A, B> make_pair(A a, B b) { return pair<A, B>(a, b); }
+template <class A, class B> bool operator==(const pair<A, B>& x, const pair<A, B>& y) { return x.first == y.first && x.second == y.second; }
+template <class A, class B> bool operator<(const pair<A, B>& x, const pair<A, B>& y) { return x.first < y.first || (!(y.first < x.first) && x.second < y.second); }
+}

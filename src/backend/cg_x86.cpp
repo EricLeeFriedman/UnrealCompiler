@@ -10,12 +10,14 @@ enum X86Shape : u8 {
     XI_ONE,             // op of x
     XI_ONE_BYTE,        // op of x and a constant byte
     XI_TWO_BYTE,        // x = x op y, with a constant byte
-    XI_TWO_BYTE_CARRY,  // the carry of that
-    XI_BLEND,           // x, or y where xmm0 says so
+    XI_PCMPISTRI,       // the index pcmpistri finds
+    XI_PCMPISTRI_CC,    // code: a Cond of it
+    XI_PCMPISTRM,       // the mask pcmpistrm makes
+    XI_BLEND,           // x = x op y, with the third in xmm0
     XI_TO_GENERAL,      // op of x, to a general register
     XI_COMPARE_FLOAT,   // of the lowest elements; code: a Predicate
     XI_COMPARE_DOUBLE,
-    XI_PTESTZ,
+    XI_PTEST,  // code: a Cond
     XI_ADDCARRY,
     XI_SUBBORROW,
     XI_RDTSC,
@@ -72,7 +74,11 @@ constexpr X86Entry X86_ENTRIES[] = {
     {"sse2.cvttsd2si", XI_TO_GENERAL, E_F2 | E_0F | 0x2C}, {"sse2.cvtsd2si64", XI_TO_GENERAL, E_F2 | E_W | E_0F | 0x2D},
     {"sse2.cvttsd2si64", XI_TO_GENERAL, E_F2 | E_W | E_0F | 0x2C}, {"sse.movmsk.ps", XI_TO_GENERAL, E_0F | 0x50},
     {"sse2.movmsk.pd", XI_TO_GENERAL, E_66 | E_0F | 0x50}, {"sse2.pmovmskb.128", XI_TO_GENERAL, E_66 | E_0F | 0xD7},
-    {"sse42.pcmpistric128", XI_TWO_BYTE_CARRY, E_66 | E_0F3A | 0x63}, {"sse.comieq.ss", XI_COMPARE_FLOAT, P_OEQ},
+    {"sse42.pcmpistri128", XI_PCMPISTRI, 0}, {"sse42.pcmpistria128", XI_PCMPISTRI_CC, CC_A}, {"sse42.pcmpistric128", XI_PCMPISTRI_CC, CC_B},
+    {"sse42.pcmpistrio128", XI_PCMPISTRI_CC, CC_O}, {"sse42.pcmpistris128", XI_PCMPISTRI_CC, CC_S}, {"sse42.pcmpistriz128", XI_PCMPISTRI_CC, CC_E},
+    {"sse42.pcmpistrm128", XI_PCMPISTRM, 0}, {"sse41.insertps", XI_TWO_BYTE, E_66 | E_0F3A | 0x21}, {"sha1nexte", XI_TWO, E_0F38 | 0xC8},
+    {"sha1msg1", XI_TWO, E_0F38 | 0xC9}, {"sha1msg2", XI_TWO, E_0F38 | 0xCA}, {"sha256rnds2", XI_BLEND, E_0F38 | 0xCB},
+    {"sha256msg1", XI_TWO, E_0F38 | 0xCC}, {"sha256msg2", XI_TWO, E_0F38 | 0xCD}, {"sse.comieq.ss", XI_COMPARE_FLOAT, P_OEQ},
     {"sse.comilt.ss", XI_COMPARE_FLOAT, P_OLT}, {"sse.comile.ss", XI_COMPARE_FLOAT, P_OLE}, {"sse.comigt.ss", XI_COMPARE_FLOAT, P_OGT},
     {"sse.comige.ss", XI_COMPARE_FLOAT, P_OGE}, {"sse.comineq.ss", XI_COMPARE_FLOAT, P_UNE}, {"sse.ucomieq.ss", XI_COMPARE_FLOAT, P_OEQ},
     {"sse.ucomilt.ss", XI_COMPARE_FLOAT, P_OLT}, {"sse.ucomile.ss", XI_COMPARE_FLOAT, P_OLE}, {"sse.ucomigt.ss", XI_COMPARE_FLOAT, P_OGT},
@@ -80,7 +86,7 @@ constexpr X86Entry X86_ENTRIES[] = {
     {"sse2.comilt.sd", XI_COMPARE_DOUBLE, P_OLT}, {"sse2.comile.sd", XI_COMPARE_DOUBLE, P_OLE}, {"sse2.comigt.sd", XI_COMPARE_DOUBLE, P_OGT},
     {"sse2.comige.sd", XI_COMPARE_DOUBLE, P_OGE}, {"sse2.comineq.sd", XI_COMPARE_DOUBLE, P_UNE}, {"sse2.ucomieq.sd", XI_COMPARE_DOUBLE, P_OEQ},
     {"sse2.ucomilt.sd", XI_COMPARE_DOUBLE, P_OLT}, {"sse2.ucomile.sd", XI_COMPARE_DOUBLE, P_OLE}, {"sse2.ucomigt.sd", XI_COMPARE_DOUBLE, P_OGT},
-    {"sse2.ucomige.sd", XI_COMPARE_DOUBLE, P_OGE}, {"sse2.ucomineq.sd", XI_COMPARE_DOUBLE, P_UNE}, {"sse41.ptestz", XI_PTESTZ, 0},
+    {"sse2.ucomige.sd", XI_COMPARE_DOUBLE, P_OGE}, {"sse2.ucomineq.sd", XI_COMPARE_DOUBLE, P_UNE}, {"sse41.ptestz", XI_PTEST, CC_E}, {"sse41.ptestc", XI_PTEST, CC_B}, {"sse41.ptestnzc", XI_PTEST, CC_A},
     {"addcarry.32", XI_ADDCARRY, 0}, {"addcarry.64", XI_ADDCARRY, 0}, {"subborrow.32", XI_SUBBORROW, 0}, {"subborrow.64", XI_SUBBORROW, 0},
     {"rdtsc", XI_RDTSC, 0}, {"sse.stmxcsr", XI_STMXCSR, 0}, {"sse.ldmxcsr", XI_LDMXCSR, 0}, {"umonitor", XI_UMONITOR, 0}, {"tpause", XI_WAIT, E_66 | E_0F | 0xAE}, {"umwait", XI_WAIT, E_F2 | E_0F | 0xAE},
     {"sse42.crc32.32.8", XI_CRC, E_F2 | E_0F38 | 0xF0 | E_BRM}, {"sse42.crc32.32.32", XI_CRC, E_F2 | E_0F38 | 0xF1},
@@ -142,15 +148,29 @@ bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, 
             def_done(c, i);
             return true;
         }
-        case XI_TWO_BYTE_CARRY: {
-            claim(c, RCX);  // (gets the index of the match)
+        case XI_PCMPISTRI: case XI_PCMPISTRI_CC: {
+            claim(c, RCX);
             Reg x = use_reg(c, args[0].value, args[0].type), y = use_reg(c, args[1].value, args[1].type);
-            x_rri(a, e->code, x, y, byte_of(2));
+            x_rri(a, E_66 | E_0F3A | 0x63, x, y, byte_of(2));
             consume_all();
             Reg to = def_reg(c, i);
-            setcc(a, CC_B, to);
-            x_rr(a, X_MOVZX8, to, to);
+            if (e->shape == XI_PCMPISTRI) {
+                mov_rr(a, 4, to, RCX);
+            } else {
+                setcc(a, static_cast<Cond>(e->code), to);
+                x_rr(a, X_MOVZX8, to, to);
+            }
             def_done(c, i, VF_ZX);
+            return true;
+        }
+        case XI_PCMPISTRM: {
+            claim(c, XMM0);
+            Reg x = use_reg(c, args[0].value, args[0].type), y = use_reg(c, args[1].value, args[1].type);
+            x_rri(a, E_66 | E_0F3A | 0x62, x, y, byte_of(2));
+            consume_all();
+            Reg to = def_reg(c, i);
+            if (to != XMM0) x_rr(a, X_MOVAPS, to, XMM0);
+            def_done(c, i);
             return true;
         }
         case XI_BLEND: {
@@ -181,11 +201,11 @@ bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, 
             def_done(c, i, VF_ZX);
             return true;
         }
-        case XI_PTESTZ: {
+        case XI_PTEST: {
             x_rr(a, E_66 | E_0F38 | 0x17, use_reg(c, args[0].value, args[0].type), use_reg(c, args[1].value, args[1].type));
             consume_all();
             Reg to = def_reg(c, i);
-            setcc(a, CC_E, to);
+            setcc(a, static_cast<Cond>(e->code), to);
             x_rr(a, X_MOVZX8, to, to);
             def_done(c, i, VF_ZX);
             return true;

@@ -1,0 +1,6 @@
+int run() {
+  const wchar_t s[] = L"abcabc", t[] = L"abdabc", high[] = {0xFFF0, 1};
+  int same = __builtin_wmemcmp(s, s + 3, 3), less = __builtin_wmemcmp(s, t, 6), more = __builtin_wmemcmp(t, s, 3);
+  int unsigned_order = __builtin_wmemcmp(high, s, 1), empty = __builtin_wmemcmp(s, t, 0), before = __builtin_wmemcmp(s, t, 2);
+  return (same == 0) + (less < 0) * 2 + (more > 0) * 4 + (unsigned_order > 0) * 8 + (empty == 0) * 16 + (before == 0) * 32;
+}

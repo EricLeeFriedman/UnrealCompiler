@@ -77,13 +77,13 @@ constexpr u32 CXX_EXCEPTION = 0xE06D7363;
 // call back into the program (objrun_unwind.cpp has why). It lives in the runtime function's frame.
 struct Crossing {
     Crossing* next;
+    const WinContext* previous_context;
     WinContext context;         // the program's registers further out: where a walk goes on
     u32 scope_index;            // __C_specific_handler: the scopes of that frame that are done with
     bool no_cxx_exceptions;     // a C++ exception that comes here ends the program
     void (*on_unwind)(const Crossing* c, const ExceptionRecord* by);  // run when this is unwound; may be null
     ExceptionRecord* exception; // a catch body's: what it handles
     ExceptionRecord* previous_exception;
-    const WinContext* previous_context;
     u64 data[4];                // on_unwind's own
 };
 UC_ASSERT_PLAIN_DATA(Crossing);

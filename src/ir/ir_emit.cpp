@@ -11532,7 +11532,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             v.text = to.text;
             return v;
         }
-        // strlen, wcslen, memcmp and wmemcmp: the C library's.
+        // strlen, wcslen and memcmp: the C library's.
         struct Library {
             const char* name;
             const char* declaration;
@@ -11543,7 +11543,6 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             {"strlen", "i64 @strlen(ptr)", 1, "i64"},
             {"wcslen", "i64 @wcslen(ptr)", 1, "i64"},
             {"memcmp", "i32 @memcmp(ptr, ptr, i64)", 3, "i32"},
-            {"wmemcmp", "i32 @wmemcmp(ptr, ptr, i64)", 3, "i32"},
         };
         for (const Library& l : library) {
             if (!str_eq(rest, str_from_cstr(l.name))) continue;
@@ -12186,6 +12185,55 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         begin_block(e, done);
         v.text = temp_name(e);
         putf(e->out, "  %.*s = phi ptr [ null, %%L%u ], [ %.*s, %%L%u ]\n", S(v.text), head, S(at), test);
+        return v;
+    }
+    if (str_eq(name, str_lit("__builtin_wmemcmp")) && argc == 3) {
+        // How two runs of `count` 16-bit characters compare, 1, -1 or 0: a loop, as clang writes it
+        // (the C library has no wmemcmp to link with on Windows, only an inline one in a header).
+        Val runs[2] = {};
+        for (u32 k = 0; k < 2; ++k) {
+            runs[k] = rvalue(e, args[k]);
+            if (e->why != nullptr) return Val{};
+        }
+        Str count = to_scalar(e, rvalue(e, args[2]), Scalar{kInt, 64, false}, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        u32 from = e->block;
+        u32 head = e->labels++;
+        u32 above = e->labels++;
+        u32 below = e->labels++;
+        u32 next = e->labels++;
+        u32 done = e->labels++;
+        branch(e, head);
+        begin_block(e, head);
+        Str at[2] = {temp_name(e), temp_name(e)};
+        Str left = temp_name(e);
+        Str next_at[2] = {temp_name(e), temp_name(e)};
+        Str next_left = temp_name(e);
+        for (u32 k = 0; k < 2; ++k) {
+            putf(e->out, "  %.*s = phi ptr [ %.*s, %%L%u ], [ %.*s, %%L%u ]\n", S(at[k]), S(runs[k].text), from, S(next_at[k]), next);
+        }
+        putf(e->out, "  %.*s = phi i64 [ %.*s, %%L%u ], [ %.*s, %%L%u ]\n", S(left), S(count), from, S(next_left), next);
+        Str none = temp_name(e);
+        putf(e->out, "  %.*s = icmp eq i64 %.*s, 0\n", S(none), S(left));
+        branch_if(e, none, done, above);
+        begin_block(e, above);
+        Str ch[2] = {temp_name(e), temp_name(e)};
+        for (u32 k = 0; k < 2; ++k) putf(e->out, "  %.*s = load i16, ptr %.*s, align 2\n", S(ch[k]), S(at[k]));
+        Str greater = temp_name(e);
+        putf(e->out, "  %.*s = icmp ugt i16 %.*s, %.*s\n", S(greater), S(ch[0]), S(ch[1]));
+        branch_if(e, greater, done, below);
+        begin_block(e, below);
+        Str less = temp_name(e);
+        putf(e->out, "  %.*s = icmp ult i16 %.*s, %.*s\n", S(less), S(ch[0]), S(ch[1]));
+        branch_if(e, less, done, next);
+        begin_block(e, next);
+        for (u32 k = 0; k < 2; ++k) putf(e->out, "  %.*s = getelementptr inbounds i16, ptr %.*s, i64 1\n", S(next_at[k]), S(at[k]));
+        putf(e->out, "  %.*s = sub i64 %.*s, 1\n", S(next_left), S(left));
+        branch(e, head);
+        begin_block(e, done);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = phi i32 [ 0, %%L%u ], [ 1, %%L%u ], [ -1, %%L%u ]\n", S(v.text), head, above, below);
         return v;
     }
     if (str_eq(name, str_lit("__builtin_char_memchr")) && argc == 3) {
@@ -27982,7 +28030,7 @@ void declare_function(Module* m, const Used& used) {
     // (A C function declared "__attribute__((weak))" or "weak_import" and defined nowhere here:
     // its address is null where the program has no definition, as clang has it.)
     bool weak = !imported && s->p->lang_c && (gnu_attribute(s, used.decl, str_lit("weak")) || gnu_attribute(s, used.decl, str_lit("weak_import")));
-    put(m->out, imported ? str_lit("declare dllimport ") : weak ? str_lit("declare extern_weak dso_local ") : str_lit("declare dso_local "));
+    put(m->out, imported ? str_lit("declare dllimport ") : weak ? str_lit("declare extern_weak ") : str_lit("declare dso_local "));
     if (d.name == kNameConstructor) {
         put(m->out, str_lit("ptr"));
     } else if (result.how == kPassScalar) {
@@ -31654,7 +31702,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     }
     // (Each only where the module does not use that function by name itself, defining or
     // declaring it: "operator new[]" defined by a module's boilerplate, the C library's
-    // inline wmemcmp. LLVM takes a "declare" and a "define" of one name as two definitions.)
+    // inline strlen. LLVM takes a "declare" and a "define" of one name as two definitions.)
     if (m->uses_atexit) declare_once(out, m, str_lit("dso_local i32 @atexit(ptr)"));
     if (m->uses_tlregdtor) declare_once(out, m, str_lit("dso_local i32 @__tlregdtor(ptr)"));
     if (m->uses_tls_guard) {

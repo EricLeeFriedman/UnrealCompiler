@@ -256,7 +256,7 @@ bool make_plan(FnCg* c, const Inst& inst, const CallWords* call, const CallArg* 
         }
         if (p->place != PL_REG) continue;
         const TyInfo ti = type_info(c, p->type);
-        if (ti.store > ((p->allowed & ALL_XMMS) ? 16 : 8)) {
+        if (ti.store > ((p->allowed & ALL_XMMS) ? 16u : 8u)) {
             cg_fail(c, "inline assembly: an operand of %u bytes in a register", ti.store);
             return false;
         }

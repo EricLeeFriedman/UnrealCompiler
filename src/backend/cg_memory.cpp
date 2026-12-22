@@ -11,8 +11,8 @@ namespace uc::be {
 namespace {
 
 bool symbol_is_tls(const Symbol& s) { return s.kind == SYM_VARIABLE && s.tls != TLS_NONE; }
-// (An undefined weak symbol is at address 0, which is out of reach of the code.)
-bool symbol_may_be_null(const Symbol& s) { return s.linkage == L_EXTERN_WEAK && !(s.flags & SF_DSO_LOCAL); }
+// (An undefined weak symbol is at address 0, which is out of reach of the code, whatever the module says.)
+bool symbol_may_be_null(const Symbol& s) { return s.linkage == L_EXTERN_WEAK; }
 
 }  // namespace
 

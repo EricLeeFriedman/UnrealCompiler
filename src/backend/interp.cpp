@@ -1024,9 +1024,11 @@ enum X86Shape : u8 {
     X_VVI,    // xmm0 = op(xmm0, xmm1, the third argument as the last byte)
     X_BLEND,  // xmm1 = op(xmm1: the first, xmm2: the second, xmm0: the third)
     X_V_RAX,  // rax = op(xmm1: the argument)
-    X_VVI_C,  // the carry flag of op(xmm0, xmm1, byte)
+    X_VV_CC,   // a condition of op(xmm0, xmm1); code[5]: its number in setcc
+    X_VVI_CC,  // the same with the third argument as the last byte
+    X_VVI_RCX, // ecx = op(xmm0, xmm1, byte)
     X_COMI_S, X_COMI_D,  // a comparison of the low elements; `code[0]` is the X86Compare
-    X_PTESTZ, X_ADDCARRY, X_SUBBORROW, X_RDTSC, X_STMXCSR, X_LDMXCSR, X_NOTHING, X_ZERO,
+    X_ADDCARRY, X_SUBBORROW, X_RDTSC, X_STMXCSR, X_LDMXCSR, X_NOTHING, X_ZERO,
 };
 enum X86Compare : u8 { XC_EQ, XC_LT, XC_LE, XC_GT, XC_GE, XC_NEQ };
 
@@ -1087,7 +1089,12 @@ const X86Intrinsic X86_INTRINSICS[] = {
     {"sse2.cvtsd2si64", X_V_RAX, 5, {0xF2, 0x48, 0x0F, 0x2D, 0xC1}}, {"sse2.cvttsd2si64", X_V_RAX, 5, {0xF2, 0x48, 0x0F, 0x2C, 0xC1}},
     {"sse.movmsk.ps", X_V_RAX, 3, {0x0F, 0x50, 0xC1}}, {"sse2.movmsk.pd", X_V_RAX, 4, {0x66, 0x0F, 0x50, 0xC1}},
     {"sse2.pmovmskb.128", X_V_RAX, 4, {0x66, 0x0F, 0xD7, 0xC1}},
-    {"sse42.pcmpistric128", X_VVI_C, 5, {0x66, 0x0F, 0x3A, 0x63, 0xC1}},
+    {"sse42.pcmpistric128", X_VVI_CC, 5, {0x66, 0x0F, 0x3A, 0x63, 0xC1, 2}}, {"sse42.pcmpistria128", X_VVI_CC, 5, {0x66, 0x0F, 0x3A, 0x63, 0xC1, 7}},
+    {"sse42.pcmpistrio128", X_VVI_CC, 5, {0x66, 0x0F, 0x3A, 0x63, 0xC1, 0}}, {"sse42.pcmpistris128", X_VVI_CC, 5, {0x66, 0x0F, 0x3A, 0x63, 0xC1, 8}},
+    {"sse42.pcmpistriz128", X_VVI_CC, 5, {0x66, 0x0F, 0x3A, 0x63, 0xC1, 4}}, {"sse42.pcmpistri128", X_VVI_RCX, 5, {0x66, 0x0F, 0x3A, 0x63, 0xC1}},
+    {"sse42.pcmpistrm128", X_VVI, 5, {0x66, 0x0F, 0x3A, 0x62, 0xC1}}, {"sse41.insertps", X_VVI, 5, {0x66, 0x0F, 0x3A, 0x21, 0xC1}},
+    {"sha1nexte", X_VV, 4, {0x0F, 0x38, 0xC8, 0xC1}}, {"sha1msg1", X_VV, 4, {0x0F, 0x38, 0xC9, 0xC1}}, {"sha1msg2", X_VV, 4, {0x0F, 0x38, 0xCA, 0xC1}},
+    {"sha256rnds2", X_BLEND, 4, {0x0F, 0x38, 0xCB, 0xCA}}, {"sha256msg1", X_VV, 4, {0x0F, 0x38, 0xCC, 0xC1}}, {"sha256msg2", X_VV, 4, {0x0F, 0x38, 0xCD, 0xC1}},
     {"sse.comieq.ss", X_COMI_S, 0, {XC_EQ}}, {"sse.comilt.ss", X_COMI_S, 0, {XC_LT}}, {"sse.comile.ss", X_COMI_S, 0, {XC_LE}},
     {"sse.comigt.ss", X_COMI_S, 0, {XC_GT}}, {"sse.comige.ss", X_COMI_S, 0, {XC_GE}}, {"sse.comineq.ss", X_COMI_S, 0, {XC_NEQ}},
     {"sse.ucomieq.ss", X_COMI_S, 0, {XC_EQ}}, {"sse.ucomilt.ss", X_COMI_S, 0, {XC_LT}}, {"sse.ucomile.ss", X_COMI_S, 0, {XC_LE}},
@@ -1096,7 +1103,8 @@ const X86Intrinsic X86_INTRINSICS[] = {
     {"sse2.comigt.sd", X_COMI_D, 0, {XC_GT}}, {"sse2.comige.sd", X_COMI_D, 0, {XC_GE}}, {"sse2.comineq.sd", X_COMI_D, 0, {XC_NEQ}},
     {"sse2.ucomieq.sd", X_COMI_D, 0, {XC_EQ}}, {"sse2.ucomilt.sd", X_COMI_D, 0, {XC_LT}}, {"sse2.ucomile.sd", X_COMI_D, 0, {XC_LE}},
     {"sse2.ucomigt.sd", X_COMI_D, 0, {XC_GT}}, {"sse2.ucomige.sd", X_COMI_D, 0, {XC_GE}}, {"sse2.ucomineq.sd", X_COMI_D, 0, {XC_NEQ}},
-    {"sse41.ptestz", X_PTESTZ, 0, {}},
+    {"sse41.ptestz", X_VV_CC, 5, {0x66, 0x0F, 0x38, 0x17, 0xC1, 4}}, {"sse41.ptestc", X_VV_CC, 5, {0x66, 0x0F, 0x38, 0x17, 0xC1, 2}},
+    {"sse41.ptestnzc", X_VV_CC, 5, {0x66, 0x0F, 0x38, 0x17, 0xC1, 7}},
     {"addcarry.32", X_ADDCARRY, 0, {}}, {"addcarry.64", X_ADDCARRY, 0, {}},
     {"subborrow.32", X_SUBBORROW, 0, {}}, {"subborrow.64", X_SUBBORROW, 0, {}},
     {"rdtsc", X_RDTSC, 0, {}}, {"sse.stmxcsr", X_STMXCSR, 0, {}}, {"sse.ldmxcsr", X_LDMXCSR, 0, {}},
@@ -1146,12 +1154,6 @@ void arg_vector(const Act* a, const Call& c, u32 i, u8* out) {
             store_u64(c.dst, result);
             return;
         }
-        case X_PTESTZ: {
-            arg_vector(a, c, 0, v[0]);
-            arg_vector(a, c, 1, v[1]);
-            store_u64(c.dst, ((load_u64(v[0]) & load_u64(v[1])) | (load_u64(v[0] + 8) & load_u64(v[1] + 8))) == 0);
-            return;
-        }
         case X_ADDCARRY: case X_SUBBORROW: {
             // { i8 carry out, the sum } of (i8 carry in, x, y).
             const InterpType& ti = type_info(im, c.args[1].type);
@@ -1192,7 +1194,8 @@ void arg_vector(const Act* a, const Call& c, u32 i, u8* out) {
         case X_V: case X_V_RAX: in[1] = v[0]; result_rax = x.shape == X_V_RAX; break;
         case X_VI: in[1] = v[0]; imm = v[1][0]; has_imm = true; break;
         case X_VVI: imm = v[2][0]; has_imm = true; break;
-        case X_VVI_C: imm = v[2][0]; has_imm = true; result_rax = true; break;
+        case X_VV_CC: result_rax = true; break;
+        case X_VVI_CC: case X_VVI_RCX: imm = v[2][0]; has_imm = true; result_rax = true; break;
         case X_BLEND: in[0] = v[2]; in[1] = v[0]; in[2] = v[1]; result_xmm1 = true; break;
         default: break;
     }
@@ -1204,10 +1207,14 @@ void arg_vector(const Act* a, const Call& c, u32 i, u8* out) {
     memcpy(p, x.code, x.len);
     p += x.len;
     if (has_imm) *p++ = imm;
-    if (x.shape == X_VVI_C) {
-        const u8 carry[] = {0x0F, 0x92, 0xC0, 0x0F, 0xB6, 0xC0};  // setb al; movzx eax, al
-        memcpy(p, carry, sizeof(carry));
-        p += sizeof(carry);
+    if (x.shape == X_VV_CC || x.shape == X_VVI_CC) {
+        const u8 condition[] = {0x0F, static_cast<u8>(0x90 + x.code[5]), 0xC0, 0x0F, 0xB6, 0xC0};  // setcc al; movzx eax, al
+        memcpy(p, condition, sizeof(condition));
+        p += sizeof(condition);
+    } else if (x.shape == X_VVI_RCX) {
+        const u8 index[] = {0x89, 0xC8};  // mov eax, ecx
+        memcpy(p, index, sizeof(index));
+        p += sizeof(index);
     }
     const u8 store[] = {0x41, 0x0F, 0x11, static_cast<u8>(result_xmm1 ? 0x08 : 0x00), 0xC3};  // movups [r8], xmm0 or xmm1; ret
     memcpy(p, store, sizeof(store));

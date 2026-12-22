@@ -873,7 +873,7 @@ jobs:
           Get-ChildItem llvm/bin/clang-cl.exe, llvm/bin/lld-link.exe, llvm/lib/clang
       - name: Stage 1 (clang-cl), stage 2 and stage 3 (our frontend and our backend)
         shell: pwsh
-        run: python build.py selfhost --compiler "$PWD\llvm\bin\clang-cl.exe" --real-clang-cl "$PWD\llvm\bin\clang-cl.exe" --out build\selfhost --backend ours
+        run: python build.py selfhost --compiler "$PWD\llvm\bin\clang-cl.exe" --real-clang-cl "$PWD\llvm\bin\clang-cl.exe" --out build\selfhost --backend ours-only
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

@@ -287,6 +287,12 @@ def retarget(source, target):
 WINDOWS_LIBRARIES = ["-llegacy_stdio_definitions"]
 
 
+# How long a program may run, in seconds. Generous: a busy CI machine runs a few at once, and our backend
+# does not optimize yet, so a benchmark can take as long as LLVM's -O0 makes it (stepanov_v1p2 13 times what
+# it takes at -O2).
+PROGRAM_TIMEOUT = 400
+
+
 def our_module(args, folder):
     """What to link as our program: the module our frontend wrote, or with --backend ours the object
     our backend makes of it. (name, "") or (None, why our backend does not compile it)."""
@@ -310,8 +316,7 @@ def link_and_run(clang, folder, module, exe):
         rc, out = sh([clang, "-w", "-no-pie", "-O0", exe + ".host.ll", "-o", exe, "-lm"], folder)
     if rc != 0:
         return "link", out[-1500:]
-    # (A busy CI machine runs a few programs at once: the time is generous.)
-    rc, out = sh([os.path.join(folder, exe)], folder, 90)
+    rc, out = sh([os.path.join(folder, exe)], folder, PROGRAM_TIMEOUT)
     if rc != 0:
         return "run", f"exit {rc}\n{out[-800:]}"
     return "pass", ""
@@ -326,8 +331,7 @@ def compile_and_run(clang, folder, module, exe, level="-O0"):
         rc, out = sh([clang, "-w", "-no-pie", level, exe + ".host.ll", "-o", exe, "-lm"], folder)
     if rc != 0:
         return "link", out[-1500:]
-    # (A busy CI machine runs a few programs at once: the time is generous.)
-    rc, out = sh([os.path.join(folder, exe)], folder, 90)
+    rc, out = sh([os.path.join(folder, exe)], folder, PROGRAM_TIMEOUT)
     if rc is None:
         return "run", "timed out"
     return "pass", f"exit {rc}\n{out}"
@@ -1040,7 +1044,7 @@ def cxx_compile_and_run(args, folder, compiler, name, path, level, env=None):
     rc, out = sh([args.clang_cl, "/nologo", f"{name}.obj", f"/Fe{name}.exe"], folder, 120)
     if rc != 0:
         return "link", out[-1500:]
-    rc, out = sh([os.path.join(folder, name + ".exe")], folder, 90)
+    rc, out = sh([os.path.join(folder, name + ".exe")], folder, PROGRAM_TIMEOUT)
     if rc is None:
         return "run", "timed out"
     return "pass", f"exit {rc}\n{out}"
@@ -1152,7 +1156,8 @@ def stl_build_and_run(args, folder, compiler, name, sources, flags, link, compil
     rc, out = sh([args.clang_cl, "/nologo", *md, *objects, f"/Fe{name}.exe", "/link", *link], folder, 300)
     if rc != 0:
         return "link", (out or "")[-1500:]
-    rc, out = sh([os.path.join(folder, name + ".exe")], folder, 300)
+    # (Our backend does not optimize yet, and GH_001017 draws numbers for more than 300 s.)
+    rc, out = sh([os.path.join(folder, name + ".exe")], folder, 1200 if args.backend == "ours" else 300)
     if rc is None:
         return "run", "timed out"
     if rc != 0:
@@ -1209,7 +1214,7 @@ def stl_tests(args):
 # nothing about the candidate and is not counted. The candidate's object must then exit with the
 # same status and write the same output.
 
-REFERENCE_TIMEOUT, CANDIDATE_TIMEOUT = 60, 180
+REFERENCE_TIMEOUT, CANDIDATE_TIMEOUT = 180, 360
 # The interpreter runs a program some twenty times slower than the machine does.
 INTERP_TIMEOUT = 1800
 
@@ -1843,7 +1848,7 @@ def main():
     p.add_argument("--objrun", help="backend suites: ucc-objrun (default: the one in build/)")
     p.add_argument("--reference", default="llvm-O2", help="backend suites: the backend whose object is right (tools/backend/backends.py)")
     p.add_argument("--candidate", default="llvm-O0", help="backend suites: the backend under test: llvm-O0, llvm-O1, llvm-O2, printed-O0, printed-O2, interp (our interpreter), or a command with {in} and {out}")
-    p.add_argument("--candidate-timeout", type=int, help="backend suites: seconds the candidate's program may run (default 180; 1800 for interp)")
+    p.add_argument("--candidate-timeout", type=int, help="backend suites: seconds the candidate's program may run (default 360; 1800 for interp)")
     p.add_argument("--candidate-name", help="backend suites: what a --candidate command is called in the suite's name and baseline")
     p.add_argument("--mixed", action="store_true",
                    help="backend suites: the candidate compiles a random half of each module's functions and the reference the rest, in one program")

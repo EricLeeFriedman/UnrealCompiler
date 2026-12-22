@@ -32,6 +32,8 @@ NOT_OURS = {
     "intrinsics_on_integers_of_192_bits": "llvm.fshl of 192 bits, which no frontend here writes",
     "chained_unwind_information_and_what_it_restores": "written in assembly, for the loader",
 }
+# Cases that need an instruction this machine may not have, as /proc/cpuinfo names it.
+NEEDS = {"instructions_of_sha": "sha_ni"}
 # Cases only our backend is given, as clang writes them before any pass (-O0), and why.
 ONLY_OURS = {
     "throwing_out_of_coroutines": "LLVM moves a caught object into the coroutine's frame, where the runtime cannot copy it",
@@ -647,6 +649,82 @@ define dso_local i64 @ten_minus() {
   ret i64 sub (i64 10, i64 ptrtoint (ptr @buffer to i64))
 }
 """}, stdout="1 1\n")
+
+case("instructions_of_sse4", {"main.c": r"""
+#include <stdio.h>
+#include <string.h>
+typedef float F __attribute__((vector_size(16)));
+typedef long long L __attribute__((vector_size(16)));
+typedef char B __attribute__((vector_size(16)));
+#define ON __attribute__((target("sse4.2"), noinline))
+static void show(const char* name, const void* p) { const unsigned* u = p; printf("%s %08x %08x %08x %08x\n", name, u[0], u[1], u[2], u[3]); }
+ON static void floats(F x, F y) {
+    F a = __builtin_ia32_insertps128(x, y, 0x90), b = __builtin_ia32_insertps128(x, y, 0x6A), c = __builtin_ia32_insertps128(y, x, 0x0C);
+    show("insertps", &a); show("insertps", &b); show("insertps", &c);
+}
+ON static void tests(L x, L y) {
+    printf("ptest %d %d %d\n", __builtin_ia32_ptestz128(x, y), __builtin_ia32_ptestc128(x, y), __builtin_ia32_ptestnzc128(x, y));
+}
+ON static void strings(B x, B y) {
+    B m = __builtin_ia32_pcmpistrm128(x, y, 0x40), n = __builtin_ia32_pcmpistrm128(y, x, 0x00);
+    printf("pcmpistri %d %d", __builtin_ia32_pcmpistri128(x, y, 0x00), __builtin_ia32_pcmpistri128(x, y, 0x4C));
+    printf(" a%d c%d o%d s%d z%d\n", __builtin_ia32_pcmpistria128(x, y, 0x00), __builtin_ia32_pcmpistric128(x, y, 0x00), __builtin_ia32_pcmpistrio128(x, y, 0x00),
+           __builtin_ia32_pcmpistris128(x, y, 0x00), __builtin_ia32_pcmpistriz128(x, y, 0x00));
+    show("pcmpistrm", &m); show("pcmpistrm", &n);
+}
+int main(void) {
+    F x = {1, 2, 3, 4}, y = {5, 6, 7, 8};
+    floats(x, y);
+    L p = {5, 0}, q = {4, 0}, r = {2, 8}, all = {-1, -1};
+    tests(p, q); tests(q, p); tests(p, r); tests(all, p);
+    static const char texts[4][17] = {"aeiou", "the quick brown", "nothing to find.", "xyz"};
+    B s, t, u, v;
+    memcpy(&s, texts[0], 16); memcpy(&t, texts[1], 16); memcpy(&u, texts[2], 16); memcpy(&v, texts[3], 16);
+    strings(s, t); strings(s, u); strings(v, s);
+    return 0;
+}
+"""}, stdout="""insertps 3f800000 40e00000 40400000 40800000
+insertps 3f800000 00000000 40c00000 00000000
+insertps 3f800000 40c00000 00000000 00000000
+ptest 0 1 0
+ptest 0 0 1
+ptest 1 0 0
+ptest 0 1 0
+pcmpistri 2 16 a0 c1 o0 s1 z1
+pcmpistrm 00ff0000 00ffff00 00000000 000000ff
+pcmpistrm 0000001e 00000000 00000000 00000000
+pcmpistri 1 16 a0 c1 o0 s1 z0
+pcmpistrm 0000ff00 000000ff 0000ff00 000000ff
+pcmpistrm 0000000c 00000000 00000000 00000000
+pcmpistri 16 16 a0 c0 o0 s1 z1
+pcmpistrm 00000000 00000000 00000000 00000000
+pcmpistrm 00000000 00000000 00000000 00000000
+""")
+
+case("instructions_of_sha", {"main.c": r"""
+#include <stdio.h>
+typedef int I __attribute__((vector_size(16)));
+#define ON __attribute__((target("sha,sse4.2"), noinline))
+static void show(const char* name, const void* p) { const unsigned* u = p; printf("%s %08x %08x %08x %08x\n", name, u[0], u[1], u[2], u[3]); }
+ON static void sha(I x, I y, I z) {
+    I a = __builtin_ia32_sha1nexte(x, y), b = __builtin_ia32_sha1msg1(x, y), c = __builtin_ia32_sha1msg2(x, y), d = __builtin_ia32_sha1rnds4(x, y, 2);
+    I e = __builtin_ia32_sha256rnds2(x, y, z), f = __builtin_ia32_sha256msg1(x, y), g = __builtin_ia32_sha256msg2(x, y);
+    show("sha1nexte", &a); show("sha1msg1", &b); show("sha1msg2", &c); show("sha1rnds4", &d);
+    show("sha256rnds2", &e); show("sha256msg1", &f); show("sha256msg2", &g);
+}
+int main(void) {
+    I i = {0x01234567, 0x89ABCDEF, 0xFEDCBA98, 0x76543210}, j = {3, 1, 4, 1}, k = {0x428A2F98, 0x71374491, 0, 0};
+    sha(i, j, k);
+    return 0;
+}
+"""}, stdout="""sha1nexte 00000003 00000001 00000004 1d950c85
+sha1msg1 01234563 89abcdee ffffffff ffffffff
+sha1msg2 db16429f 13579bd9 fdb97533 eca86428
+sha1rnds4 b8d37336 4e6bf312 8e562079 d32e46ba
+sha256rnds2 d055fe06 629ba2c0 1181476e a654d64b
+sha256msg1 3e8111b3 8a2bdf80 217eee4b 7c54f210
+sha256msg2 0125c567 89ac6def 58fbe45f 31bc9108
+""")
 
 case("abort_ends_by_its_signal", "#include <stdlib.h>\n#include <stdio.h>\nint main(void) { printf(\"flushed\\n\"); abort(); }\n", status=-6, stdout="flushed\n")
 
@@ -1675,8 +1753,13 @@ def main():
         print(f"SKIPPED: no {clang} to make Windows objects with")
         return 0
     failed = 0
+    with open("/proc/cpuinfo", encoding="utf-8") as f:
+        cpu = f.read()
     for name in CASES:
         if only and not any(o in name for o in only):
+            continue
+        if name in NEEDS and NEEDS[name] not in cpu:
+            print(f"skip {name}: this machine has no {NEEDS[name]}")
             continue
         runs = [("-O0", False, None), ("-O2", False, None), ("-O0", True, None), ("-O2", True, None)]
         if backend:

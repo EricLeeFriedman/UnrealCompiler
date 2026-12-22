@@ -24052,6 +24052,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         object.scalar = scalar_of(s, pointee);
         object.is_lvalue = true;
     }
+    Val derived = object;  // (what a class derived from closures is, for a function that takes the object)
     if (object_node == 0 && canonical_type(s, object.type).kind == TypeKind::Record) {
         // (Of a class derived from closures: the base whose function the call chose.)
         QualType chosen = body_called_closure(&e->typer, node);
@@ -24154,7 +24155,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         args[argc++] = object_arg;
         ++passed;
         e->held_node = object_arg;
-        e->held_val = object;
+        e->held_val = object_node == 0 ? derived : object;
     }
     for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");

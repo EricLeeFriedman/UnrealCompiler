@@ -2360,19 +2360,73 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         result_type = ft;
     }
     if (result == 0 && argc != 0 && steps == 0) {
-        // No constructor declared: an aggregate's guide takes its fields in order, "TRangeTuple{
-        // TTuple<...>(...) }", [over.match.class.deduct]/1.5 (of a class with no bases here).
+        // No constructor declared: an aggregate's guide takes its bases and then its fields in
+        // order, "TRangeTuple{ TTuple<...>(...) }", [over.match.class.deduct]/1.5. (A base that is
+        // a pack, "overload{ f, g }" of "struct overload : Ts... {}", takes the arguments left,
+        // which no field follows.)
         u32 aggregate = defined != 0 ? defined : cls;
-        const BaseSpec* bases = nullptr;
-        u32 base_count = 0;
-        Why base_why = Why::None;
-        if (!class_bases(s, aggregate, 0, &bases, &base_count, &base_why) || base_count != 0) return 0;
         Deduction deduction = {};
         deduction_begin(s, &deduction, guide_params);
         if (deduction.count == 0 || deduction.count >= kMaxParams) return 0;
         deduction.class_params = true;
         u32 i = 0;
         bool fits = true;
+        bool packed = false;
+        if (const DeclSyntax* sx = syntax_or_null(s, aggregate); sx != nullptr && sx->spec_end != 0) {
+            // (The bases as written: up to the ":" that begins them, then each separated by ",".)
+            u32 end = sx->spec_end;
+            u32 t = sx->spec_first + 1;
+            while (t < end && !tok_is(s, t, Tok::Colon) && !tok_is(s, t, Tok::LBrace)) {
+                if (tok_is(s, t, Tok::Less)) {
+                    u32 after = skip_template_args(s, t);
+                    t = after != 0 ? after : t + 1;
+                } else if (tok_is(s, t, Tok::LSquare) && t + 1 < end && tok_is(s, t + 1, Tok::LSquare)) {
+                    t = skip_attribute(s, t, end);
+                } else {
+                    ++t;
+                }
+            }
+            if (t < end && tok_is(s, t, Tok::Colon)) {
+                ++t;
+                while (t < end && fits && !packed) {
+                    Kw k = kw_at(s, t);
+                    while (k == Kw::public_ || k == Kw::protected_ || k == Kw::private_) k = kw_at(s, ++t);
+                    if (k == Kw::virtual_ || k == Kw::decltype_ || args[i < argc ? i : 0].is_list) return 0;
+                    u32 first = t;
+                    QualType base = read_type_name_at(s, &t, end, Env{0, aggregate});
+                    if (base == 0 || t == first) return 0;
+                    if (t < end && tok_is(s, t, Tok::Ellipsis)) {
+                        // ("Ts...": one for each argument left.)
+                        ++t;
+                        const Type bt = type_of(s, canonical(s, base));
+                        if (bt.kind != TypeKind::Param || slot_of(&deduction, bt.a) < 0) return 0;
+                        Temp temp = temp_begin(&s->scratch);
+                        TArg* list = push_array_zero<TArg>(&s->scratch, u64{argc - i} + 1);
+                        for (u32 m = i; m < argc; ++m) {
+                            if (args[m].type == 0 || args[m].is_list) {
+                                temp_end(temp);
+                                return 0;
+                            }
+                            QualType from = canonical(s, args[m].type);
+                            const Type at = type_of(s, from);
+                            if (at.kind == TypeKind::Array) from = type_pointer(s, at.a);
+                            if (at.kind == TypeKind::Function) from = type_pointer(s, from & ~kQualMask);
+                            list[m - i] = type_arg(from & ~kQualMask);
+                        }
+                        fits = deduce_expansion(&deduction, type_arg(canonical(s, base) & ~kQualMask), list, argc - i);
+                        temp_end(temp);
+                        i = argc;
+                        packed = true;
+                    } else {
+                        if (i >= argc || args[i].type == 0) return 0;
+                        if (is_unresolved(s, base)) fits = deduce_from_argument(&deduction, base, args[i]);
+                        ++i;
+                    }
+                    if (t < end && tok_is(s, t, Tok::Comma)) ++t;
+                    else break;
+                }
+            }
+        }
         for (u32 c = p->decls.data[aggregate].first_child; c != 0 && i < argc && fits; c = p->decls.data[c].next) {
             const Decl& fd = p->decls.data[c];
             if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember) return 0;
@@ -2388,7 +2442,12 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         for (u32 k = 0; k < deduction.count; ++k) {
             if (deduction.slots[k].kind == ArgKind::None) return 0;
         }
-        result = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
+        Temp temp = temp_begin(&s->scratch);
+        Array<TArg> flat = {};
+        flat.init(&s->scratch, 8);
+        flatten_args(s, deduction.slots, deduction.count, &flat);
+        result = apply_template(s, tmpl, parent, flat.data, flat.count, tok);
+        temp_end(temp);
         if (result == 0 || is_unresolved(s, result)) return 0;
         return result;
     }

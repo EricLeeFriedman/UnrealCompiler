@@ -1056,7 +1056,30 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 Array<TArg> flat = {};
                 flat.init(&s->scratch, 8);
                 flatten_args(s, s->targs.data + ain.first_arg, ain.arg_count, &flat);
-                bool ok = deduce_list(d, s->targs.data + pin.first_arg, pin.arg_count, flat.data, flat.count);
+                u32 matched = flat.count;
+                if (template_param && pin.arg_count < flat.count) {
+                    // ("C<V>" for a template template parameter of "typename..." given "set<int>" of
+                    // "template <class T, class U = void> struct set": the arguments after those
+                    // written are the template's defaults, which C<V> then has as well.)
+                    bool pack_free = true;
+                    for (u32 k = 0; k < pin.arg_count; ++k) pack_free = pack_free && s->targs.data[pin.first_arg + k].kind != ArgKind::Expansion;
+                    u32 own[kMaxParams] = {};
+                    u32 own_count = pack_free ? template_params(s, ain.tmpl, own, kMaxParams) : 0;
+                    bool defaulted = own_count == flat.count;
+                    for (u32 k = pin.arg_count; k < own_count && defaulted; ++k) {
+                        const Decl& od = s->p->decls.data[own[k]];
+                        const DeclSyntax* osx = syntax_or_null(s, own[k]);
+                        // (Type parameters only, and the default is what the argument is: a "set<int, char>" is not what "C<int>" makes.)
+                        defaulted = od.kind == DeclKind::TemplateTypeParam && !(od.flags & kDeclPack) && osx != nullptr && osx->spec_first != 0 &&
+                                    flat.data[k].kind == ArgKind::Type && flat.data[k].type != 0 && !is_unresolved(s, flat.data[k].type);
+                        if (!defaulted) break;
+                        u32 temp_owner = temp_inst(s, ain.tmpl, ain.parent, flat.data, k);
+                        QualType def = read_type_id(s, osx->spec_first, osx->spec_end, Env{temp_owner, own[k]});
+                        defaulted = def != 0 && !is_unresolved(s, def) && canonical(s, def) == canonical(s, flat.data[k].type);
+                    }
+                    if (defaulted) matched = pin.arg_count;
+                }
+                bool ok = deduce_list(d, s->targs.data + pin.first_arg, pin.arg_count, flat.data, matched);
                 temp_end(temp);
                 return ok;
             }

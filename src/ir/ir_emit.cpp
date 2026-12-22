@@ -22254,6 +22254,8 @@ static bool static_closure_walk(Sema* s, u32 inst, u32 depth) {
                 const u64* site = s->lambda_functions.find(c.a);
                 u32 owner = site != nullptr ? static_cast<u32>(*site & 0xFFFFFFFFu) : 0;
                 if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Var && has_specifier(s, owner, Kw::static_)) return true;
+                // (Or a lambda of an alias template: named by a number of this object file's own.)
+                if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Typedef && (s->p->decls.data[owner].flags & kDeclTemplated)) return true;
                 // (Or a lambda in a static function: the same name in another object file is another.)
                 if (static_namespace_function(s, owner)) return true;
             } else if (c.kind == TypeKind::Record && (s->p->decls.data[c.a].flags & kDeclLocal)) {
@@ -23597,7 +23599,13 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
     }
     bool in_variable_template = c.kind == TypeKind::Closure && c.d != 0 && c.d != e->typer.body_inst && e->s->insts.data[c.d].tmpl != 0 &&
                                 e->s->p->decls.data[e->s->insts.data[c.d].tmpl].kind == DeclKind::VarTemplate;
-    if (c.kind == TypeKind::Closure && ((c.d == 0 && e->typer.body_inst != 0) || in_variable_template)) {
+    // (Or an alias template's instance, "template <class T> using L = decltype([](T) {...});".)
+    bool in_alias_template = false;
+    if (c.kind == TypeKind::Closure && c.d != 0 && c.d != e->typer.body_inst && e->s->insts.data[c.d].tmpl != 0 &&
+        e->s->p->decls.data[e->s->insts.data[c.d].tmpl].kind == DeclKind::AliasTemplate) {
+        in_alias_template = true;
+    }
+    if (c.kind == TypeKind::Closure && ((c.d == 0 && e->typer.body_inst != 0) || in_variable_template || in_alias_template)) {
         // (One of a variable of a namespace or a class, "auto Get = [](int32 I) {...};", given by
         // a template's default argument: empty, generated as where it is written.)
         i32 index = namespace_lambda(e, c);
@@ -23960,10 +23968,14 @@ i32 namespace_lambda(Emit* e, const Type& c) {
     // (Or a lambda written in "decltype" where a type is named, "using L = decltype([] { ... });": its
     // closure is that type.)
     bool in_type = vd.kind == DeclKind::Typedef && c.d == 0 && p->scopes.data[vd.scope].kind == ScopeKind::Namespace;
+    // (Of an alias template's instance, "template <class T> using L = decltype([](T) {...});": the
+    // closure is that instance's, `c.d`.)
+    bool of_alias_template = vd.kind == DeclKind::Typedef && (vd.flags & kDeclTemplated) && c.d != 0 && p->scopes.data[vd.scope].kind == ScopeKind::Namespace;
+    if (of_alias_template) in_type = true;
     if (!in_type && (vd.kind != DeclKind::Var || vd.init != c.a || (p->scopes.data[vd.scope].kind != ScopeKind::Namespace && !in_class))) return -1;
     // (Or a variable template's specialization, "template <int X> constexpr auto F = [](auto& x) {...};".)
     bool of_variable_template = c.d != 0 && s->insts.data[c.d].tmpl != 0 && p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::VarTemplate;
-    if (c.d != 0 && !in_class && !of_variable_template) return -1;
+    if (c.d != 0 && !in_class && !of_variable_template && !of_alias_template) return -1;
     i32 known = -1;
     for (u32 i = 0; i < e->m->lambdas.count && known < 0; ++i) {
         if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == c.d) known = static_cast<i32>(i);

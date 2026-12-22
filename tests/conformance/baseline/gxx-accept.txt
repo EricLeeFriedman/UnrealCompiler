@@ -1645,6 +1645,7 @@ cpp1y/digit-sep.C
 cpp1y/dr1560.C
 cpp1y/feat-vla.C
 cpp1y/lambda-conv2.C
+cpp1y/lambda-defarg7.C
 cpp1y/lambda-generic-107437.C
 cpp1y/lambda-generic-69977.C
 cpp1y/lambda-generic-70570.C

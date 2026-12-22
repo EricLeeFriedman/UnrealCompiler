@@ -593,11 +593,15 @@ void* aligned_zeroed(u64 n, u64 align) {
 UC_MS void* rt_malloc(u64 n) { return calloc(1, n); }
 UC_MS void* rt_calloc(u64 n, u64 size) { return calloc(n, size); }
 UC_MS void* rt_realloc(void* p, u64 n) {
-    // (What is added is zero too. The block's whole size counts, not what was asked for.)
-    u64 had = p ? malloc_usable_size(p) : 0;
-    void* q = realloc(p, n);
-    u64 has = q ? malloc_usable_size(q) : 0;
-    if (has > had) memset(static_cast<char*>(q) + had, 0, has - had);
+    // (What is added is zero too, so this is a new zeroed block and a copy. The old block's whole
+    // size counts, not what was asked for: calloc zeroed all of it.)
+    void* q = calloc(1, n);
+    if (!q) return nullptr;
+    if (p) {
+        u64 had = malloc_usable_size(p);
+        memcpy(q, p, had < n ? had : n);
+        free(p);
+    }
     return q;
 }
 UC_MS void rt_free(void* p) { free(p); }

@@ -3056,6 +3056,7 @@ init/ctor11.C
 init/ctor12.C
 init/ctor5.C
 init/ctor6.C
+init/delete1.C
 init/elide4.C
 init/elide5.C
 init/empty3.C
@@ -4752,6 +4753,8 @@ warn/Wdangling-reference21.C
 warn/Wdangling-reference3.C
 warn/Wdangling-reference7.C
 warn/Wdangling-reference8.C
+warn/Wdelete-incomplete-1.C
+warn/Wdelete-incomplete-3.C
 warn/Wdiv-by-zero-3.C
 warn/Wdiv-by-zero-bogus-2.C
 warn/Wdiv-by-zero-bogus.C
@@ -5181,6 +5184,7 @@ warn/ignored_typedef.C
 warn/implicit-typename1.C
 warn/implicit-typename2.C
 warn/implicit-typename3.C
+warn/incomplete1.C
 warn/inline1.C
 warn/inline2.C
 warn/inline3.C

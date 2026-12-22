@@ -124,6 +124,12 @@ class HybridTests(unittest.TestCase):
         self.hybrid().set({"a"})
         self.assertEqual(self.linked(), ["ab.dll"])
 
+    def test_a_split_module_is_compiled_as_the_plan_says(self):
+        h = self.hybrid()
+        self.assertEqual(h.llvm_flags("a"), hybrid.full_build.BACKEND_FLAGS)
+        h.llvm_steps["a"]["CommandArguments"] = "-O2 -mwaitpkg -c -x ir a.ll -o a.obj"
+        self.assertEqual(h.llvm_flags("a"), ["-O2", "-mwaitpkg"])
+
     def test_bisects_to_a_function(self):
         self.hybrid().set(set())
         h = self.hybrid()

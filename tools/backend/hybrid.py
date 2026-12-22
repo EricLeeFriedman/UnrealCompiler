@@ -106,6 +106,8 @@ class Hybrid:
             raise Failed("no plan in %s: run full_build.py plan and build first" % self.work)
         self.objects = {o["name"]: o["object"] for o in summary["ours"]}
         compiled = {o["backend"] for o in summary["ours"]}
+        by_id = {a["Id"]: a for a in plan["Actions"]}
+        self.llvm_steps = {o["name"]: by_id.get(o["backend"]) for o in summary["ours"]}
         self.links = [a for a in plan["Actions"] if a["Id"] not in compiled and is_link(a)]
         self.reads = [files_read(a) for a in self.links]
         # placed: the stamp of each object of ours put in place, by module. from: the module and the backend
@@ -120,6 +122,12 @@ class Hybrid:
 
     def ll(self, name):
         return self.work / "ll" / (name + ".ll")
+
+    def llvm_flags(self, name):
+        """How the plan's LLVM step compiles a module: its own instruction sets, not only BACKEND_FLAGS."""
+        step = self.llvm_steps[name]
+        args = full_build.clang_args.split_command_line(step.get("CommandArguments", "")) if step else []
+        return args[:args.index("-c")] if "-c" in args else full_build.BACKEND_FLAGS
 
     # ---- which modules ----------------------------------------------------------------------------
 
@@ -353,8 +361,8 @@ class Hybrid:
                     return None
                 return check()
 
-            def llvm(module, out):
-                code, text = bisect_backends.run_command([*self.prefix, self.clang, *full_build.BACKEND_FLAGS, "-c", "-x", "ir", module, "-o", out], 1200)
+            def llvm(module, out, flags=self.llvm_flags(name)):
+                code, text = bisect_backends.run_command([*self.prefix, self.clang, *flags, "-c", "-x", "ir", module, "-o", out], 1200)
                 return code == 0, text
 
             def ours(module, out):

@@ -2669,6 +2669,21 @@ bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened
 
 }  // namespace
 
+bool sema_mangle_parameter_object(Sema* s, const TArg& arg, Arena* out) {
+    if (arg.kind != ArgKind::Value || arg.reserved != kArgParamObject || canonical_type(s, arg.type).kind != TypeKind::Record) return false;
+    u32 length = 0;
+    const Value* slots = constant_object_slots(s, static_cast<u32>(arg.value), &length);
+    if (slots == nullptr) return false;
+    Mangler m = {};
+    m.s = s;
+    m.out = out;
+    u32 at = 0;
+    put(&m, str_lit("??__N"));
+    if (!put_object_value(&m, arg.type, slots, length, &at, true, 0)) return false;
+    put(&m, '@');
+    return true;
+}
+
 bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out, u32 lambda) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];

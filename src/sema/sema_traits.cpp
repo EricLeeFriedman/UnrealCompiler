@@ -52,6 +52,13 @@ bool declared_nothrow_spec(Sema* s, u32 fn) {
     const DeclSyntax* sx = syntax_or_null(s, fn);
     if (sx == nullptr) return false;
     for (u32 t = sx->decl_first; t < sx->decl_end; ++t) {
+        // (A "noexcept(condition)" passed over: "noexcept(N == nothrow::yes)" names an enumeration called nothrow.)
+        if (kw_at(s, t) == Kw::noexcept_ && tok_is(s, t + 1, Tok::LParen)) {
+            t = skip_group(s, t + 1, sx->decl_end);
+            if (t == 0) break;
+            --t;
+            continue;
+        }
         const PpToken& at = tok_at(s, t);
         if (at.kind == Tok::Identifier && str_eq(ident_text(s, at.ident), str_lit("nothrow"))) return true;
     }

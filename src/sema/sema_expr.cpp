@@ -6489,6 +6489,39 @@ static QualType static_member_class(Typer* t) {
 // Where validity is judged: a class object passed to a by-value parameter of its own class is made by
 // that class's copy, so a copy the class's members delete makes the call ill-formed. The function is
 // still the one chosen ([over.best.ics]: the conversion is an identity whatever the copy does).
+// Whether class `derived` has class `base` only as a base that is private or protected (on every path), 1 if so, 0 if some path is public
+// or it is no base, -1 if not told.
+static int only_hidden_base(Sema* s, Entity derived, Entity base) {
+    struct Step {
+        Entity cls;
+        bool hidden;
+    };
+    Step stack[64] = {};
+    u32 count = 0;
+    stack[count++] = Step{derived, false};
+    bool found = false;
+    bool found_public = false;
+    for (u32 next = 0; next < count; ++next) {
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        if (!class_pattern(s, stack[next].cls.decl, stack[next].cls.inst, &def, &env, &why)) return -1;
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        if (!class_bases(s, def, env, &bases, &base_count, &why)) return -1;
+        for (u32 i = 0; i < base_count; ++i) {
+            bool hidden = stack[next].hidden || bases[i].access != kBaseSpecPublic;
+            if (bases[i].decl == base.decl && bases[i].inst == base.inst) {
+                found = true;
+                found_public = found_public || !hidden;
+            }
+            if (count < 64) stack[count++] = Step{Entity{bases[i].decl, bases[i].inst}, hidden};
+            else return -1;
+        }
+    }
+    return found && !found_public ? 1 : 0;
+}
+
 static void judge_by_value_copies(Typer* t, const OverloadResult& r, const Expr* args, u32 argc) {
     if (!t->judging || t->invalid || r.decl == 0) return;
     Sema* s = t->s;
@@ -6497,6 +6530,16 @@ static void judge_by_value_copies(Typer* t, const OverloadResult& r, const Expr*
     const Type ft = canonical_type(s, chosen_type);
     if (ft.kind != TypeKind::Function) return;
     for (u32 i = 0; i < argc && i < ft.c; ++i) {
+        if (args[i].type != 0 && !is_unresolved(s, args[i].type) && !args[i].is_list && t->cls == 0) {
+            // (A reference to a base that the argument's class has only privately or protected: not accessible outside it, [class.access.base]/6.)
+            const Type rp = canonical_type(s, s->type_lists.data[ft.b + i]);
+            const Type rb = rp.kind == TypeKind::LValueRef || rp.kind == TypeKind::RValueRef ? canonical_type(s, rp.a) : Type{};
+            const Type ra = canonical_type(s, args[i].type);
+            if (rb.kind == TypeKind::Record && ra.kind == TypeKind::Record && (rb.a != ra.a || rb.d != ra.d) && only_hidden_base(s, Entity{ra.a, ra.d}, Entity{rb.a, rb.d}) == 1) {
+                t->invalid = true;
+                return;
+            }
+        }
         if (args[i].type == 0 || is_unresolved(s, args[i].type) || args[i].is_list || args[i].category == kPrvalue) continue;
         const QualType param = canonical(s, s->type_lists.data[ft.b + i]);
         const Type pc = type_of(s, param);

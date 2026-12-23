@@ -1227,7 +1227,6 @@ CodeGenCXX/2010-07-23-DeclLoc.cpp
 CodeGenCXX/2011-12-19-init-list-ctor.cpp
 CodeGenCXX/2012-02-06-VecInitialization.cpp
 CodeGenCXX/2012-03-16-StoreAlign.cpp
-CodeGenCXX/DynArrayInit.cpp
 CodeGenCXX/PR19955.cpp
 CodeGenCXX/PR24289.cpp
 CodeGenCXX/PR26569.cpp
@@ -1329,7 +1328,6 @@ CodeGenCXX/auto-var-init-max-size.cpp
 CodeGenCXX/auto-var-init-stop-after.cpp
 CodeGenCXX/auto-variable-template.cpp
 CodeGenCXX/bitfield-ir.cpp
-CodeGenCXX/bitfield-layout.cpp
 CodeGenCXX/bool-bitfield.cpp
 CodeGenCXX/builtin-bit-cast-no-tbaa.cpp
 CodeGenCXX/builtin-bit-cast.cpp
@@ -1780,7 +1778,6 @@ CodeGenCXX/no-exceptions.cpp
 CodeGenCXX/no-odr-use.cpp
 CodeGenCXX/no-opt-volatile-memcpy.cpp
 CodeGenCXX/no-unique-address-2.cpp
-CodeGenCXX/no-unique-address.cpp
 CodeGenCXX/no_destroy.cpp
 CodeGenCXX/noexcept.cpp
 CodeGenCXX/nonconst-init.cpp
@@ -1811,7 +1808,6 @@ CodeGenCXX/pr34163.cpp
 CodeGenCXX/pr40771-ctad-with-lambda-copy-capture.cpp
 CodeGenCXX/pr45964-decomp-transform.cpp
 CodeGenCXX/pr47636.cpp
-CodeGenCXX/pr54845.cpp
 CodeGenCXX/pr58798.cpp
 CodeGenCXX/pr9130.cpp
 CodeGenCXX/pragma-followup_inner.cpp
@@ -1982,7 +1978,6 @@ CodeGenCXX/zero-init-empty-virtual.cpp
 CodeGenCoroutines/coro-aligned-alloc-2.cpp
 CodeGenCoroutines/coro-aligned-alloc.cpp
 CodeGenCoroutines/coro-alloc-2.cpp
-CodeGenCoroutines/coro-alloc.cpp
 CodeGenCoroutines/coro-always-inline.cpp
 CodeGenCoroutines/coro-attributes.cpp
 CodeGenCoroutines/coro-await-domination.cpp

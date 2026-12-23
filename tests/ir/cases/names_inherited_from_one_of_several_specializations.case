@@ -1,0 +1,47 @@
+// The template is only declared, or lacks the names, and each specialization has its own.
+template <class T> struct Kind;
+template <> struct Kind<wchar_t> { typedef wchar_t ch; virtual ch up(ch) const { return 1; } };
+template <> struct Kind<char> { typedef char ch; virtual ch up(ch) const { return 2; } };
+struct Upper : Kind<char> { ch up(ch) const override { return 3; } ch g(ch); operator ch() { return 1; } };
+Upper::ch Upper::g(ch c) { return c; }
+
+struct Rest { typedef int ch; static const int k = 3; };
+template <class T> struct Friendly;
+template <> struct Friendly<int> : Rest { typedef char ch; static const int k = 1; friend int size(Friendly) { return sizeof(ch) + k * 10; } };
+template <> struct Friendly<long> : Rest { typedef short ch; static const int k = 2; ch g(ch); struct In { ch v; int h() { return k; } }; };
+short Friendly<long>::g(ch a) { return a + k + sizeof(ch); }
+
+template <class T> struct Held;
+template <> struct Held<int> {
+    typedef int V; int x = 4; int f(int a) { return a; } static int sf() { return 1; } struct In { int q = 1; };
+    static constexpr int kk = 1; enum class Z { a = 1 }; enum { Plain = 1 };
+};
+template <> struct Held<char> {
+    typedef char V; int pad[3]; int x = 5; int f(int a, int b = 5) { return a + b; } static int sf() { return 2; } struct In { int q = 2; int r = 7; };
+    static constexpr int kk = 2; enum class Z { a = 2 }; enum { Plain = 2 };
+};
+struct Holder : Held<char> {
+    int arr[kk];
+    int g() {
+        In i;
+        int (*p)() = sf;
+        auto l = [this] { return f(1) + x; };
+        V v = 1;
+        return f(1) + sf() * 10 + i.r * 100 + p() * 1000 + l() + sizeof(v) + static_cast<int>(Z::a) * 10000 + Plain * 100000;
+    }
+};
+
+template <class T> struct Open { typedef T other; };
+template <> struct Open<int> { typedef short ch; int x = 5; };
+template <> struct Open<long> { typedef char ch; long pad; int x = 6; };
+struct Closed : Open<long> { ch v; int f(int n = sizeof(ch)) { return x + n; } struct Inner { ch b[sizeof(ch) + 1]; }; };
+
+int run() {
+    Upper u;
+    const Kind<char>& c = u;
+    int first = c.up('a') + sizeof(u.g(1)) * 10 + sizeof(Upper::ch) * 100;
+    int second = size(Friendly<int>()) + Friendly<long>().g(1) + sizeof(Friendly<long>::In) * 100 + Friendly<long>::In().h() * 1000;
+    int third = Holder().g() + sizeof(Holder);
+    int fourth = Closed().f() + sizeof(Closed::ch) * 10 + sizeof(Closed::Inner) * 100;
+    return first * 7 + second * 5 + third * 3 + fourth;
+}

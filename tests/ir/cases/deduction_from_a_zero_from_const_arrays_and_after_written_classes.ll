@@ -8,11 +8,11 @@ L0:
   store i64 %a0, ptr %v26, align 8
   store i64 %a1, ptr %v27, align 8
   %t0 = load i64, ptr %v26, align 8
-  %t1 = load i64, ptr %v27, align 8
-  %t2 = sub nsw i64 %t0, %t1
-  %t3 = load i64, ptr %v26, align 8
-  %t4 = trunc i64 %t3 to i32
-  %t5 = call i64 @"?Clamp@@YA_J_JHH@Z"(i64 %t2, i32 0, i32 %t4)
+  %t1 = trunc i64 %t0 to i32
+  %t2 = load i64, ptr %v26, align 8
+  %t3 = load i64, ptr %v27, align 8
+  %t4 = sub nsw i64 %t2, %t3
+  %t5 = call i64 @"?Clamp@@YA_J_JHH@Z"(i64 %t4, i32 0, i32 %t1)
   ret i64 %t5
 }
 
@@ -60,12 +60,12 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %t0 = sext i32 10 to i64
-  %t1 = sext i32 3 to i64
-  %t2 = call i64 @"?frames@@YA_J_J0@Z"(i64 %t0, i64 %t1)
-  %t3 = sext i32 10 to i64
-  %t4 = sext i32 30 to i64
-  %t5 = call i64 @"?frames@@YA_J_J0@Z"(i64 %t3, i64 %t4)
+  %t0 = sext i32 3 to i64
+  %t1 = sext i32 10 to i64
+  %t2 = call i64 @"?frames@@YA_J_J0@Z"(i64 %t1, i64 %t0)
+  %t3 = sext i32 30 to i64
+  %t4 = sext i32 10 to i64
+  %t5 = call i64 @"?frames@@YA_J_J0@Z"(i64 %t4, i64 %t3)
   %t6 = add nsw i64 %t2, %t5
   %t7 = sitofp i32 1 to double
   %t8 = call double @"?copied@@YANN@Z"(double %t7)
@@ -85,12 +85,12 @@ L0:
   store i64 %a0, ptr %v22, align 8
   store i32 %a1, ptr %v23, align 4
   store i32 %a2, ptr %v24, align 4
-  %t0 = load i64, ptr %v22, align 8
-  %t1 = load i32, ptr %v23, align 4
-  %t2 = sext i32 %t1 to i64
-  %t3 = load i32, ptr %v24, align 4
-  %t4 = sext i32 %t3 to i64
-  %t5 = call i64 @"??$Clamp@_J@@YA_J_J00@Z"(i64 %t0, i64 %t2, i64 %t4)
+  %t0 = load i32, ptr %v24, align 4
+  %t1 = sext i32 %t0 to i64
+  %t2 = load i32, ptr %v23, align 4
+  %t3 = sext i32 %t2 to i64
+  %t4 = load i64, ptr %v22, align 8
+  %t5 = call i64 @"??$Clamp@_J@@YA_J_J00@Z"(i64 %t4, i64 %t3, i64 %t1)
   ret i64 %t5
 }
 

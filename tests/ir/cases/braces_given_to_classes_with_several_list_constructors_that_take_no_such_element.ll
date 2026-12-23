@@ -4,8 +4,8 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [8 x i8], align 8
-  %m1 = alloca [16 x i8], align 8
-  %m2 = alloca [8 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
+  %m2 = alloca [16 x i8], align 8
   %v52 = alloca [4 x i8], align 4
   %v53 = alloca [16 x i8], align 8
   %v54 = alloca [16 x i8], align 8
@@ -13,11 +13,11 @@ L0:
   store i32 5, ptr %v52, align 4
   %t0 = call ptr @"??0?$Alloc@G@@QEAA@PEAURes@@@Z"(ptr %m0, ptr %v52)
   %t1 = call ptr @"??0?$Set@G@@QEAA@AEBU?$Alloc@G@@@Z"(ptr %v53, ptr %m0)
-  store ptr null, ptr %m1, align 8
-  %t2 = getelementptr inbounds i8, ptr %m1, i64 8
-  store ptr null, ptr %t2, align 8
-  %t3 = call ptr @"??0?$Alloc@G@@QEAA@PEAURes@@@Z"(ptr %m2, ptr null)
-  %t4 = call ptr @"??0?$Set@G@@QEAA@V?$initializer_list@G@std@@IAEBU?$Alloc@G@@@Z"(ptr %v54, ptr %m1, i32 4, ptr %m2)
+  %t2 = call ptr @"??0?$Alloc@G@@QEAA@PEAURes@@@Z"(ptr %m1, ptr null)
+  store ptr null, ptr %m2, align 8
+  %t3 = getelementptr inbounds i8, ptr %m2, i64 8
+  store ptr null, ptr %t3, align 8
+  %t4 = call ptr @"??0?$Set@G@@QEAA@V?$initializer_list@G@std@@IAEBU?$Alloc@G@@@Z"(ptr %v54, ptr %m2, i32 4, ptr %m1)
   %t5 = load i32, ptr %v53, align 4
   %t6 = mul nsw i32 %t5, 1000
   %t7 = getelementptr inbounds i8, ptr %v53, i64 8

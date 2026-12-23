@@ -773,6 +773,48 @@ TEST(sema_starts_each_unit_empty) {
     fixture_end(&f);
 }
 
+// How many of what `text` is told are of `code`, with `warnings` on.
+u32 told(const char* text, u32 warnings, DiagCode code) {
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, text));
+    f.sema.options.warnings = warnings;
+    sema_print_expression_types(&f.sema, &f.out_arena);
+    u32 count = 0;
+    for (u32 i = 0; i < f.sema.diags.count; ++i) count += f.sema.diags.data[i].code == static_cast<u16>(code) ? 1u : 0u;
+    fixture_end(&f);
+    return count;
+}
+
+TEST(sema_warns_of_a_thrown_away_result_that_must_be_used) {
+    const char* text =
+        "struct [[nodiscard]] Must { int v; };\n"
+        "Must make(); Must& ref(); void none();\n"
+        "[[nodiscard]] int number(); [[nodiscard]] int number(int); int number(char);\n"
+        "struct C { C(); [[nodiscard]] C(int); __attribute__((warn_unused_result)) C(long); };\n"
+        "[[maybe_unused]] int quiet(int nodiscard); int by_parameter(int a [[nodiscard]]);\n"
+        "void f() {\n"
+        "    quiet(1); by_parameter(1); Must(make());\n"  // (the argument's own result is used: nothing)
+        "    make(); number(); number(1); C(1);\n"  // four
+        "    ref(); none(); number('a'); C(); C(2L); (void)make(); (void)number(); int a = number();\n"
+        "}\n";
+    CHECK_EQ(told(text, kWarnUnusedResult, DiagCode::UnusedResult), 4u);
+    CHECK_EQ(told(text, 0u, DiagCode::UnusedResult), 0u);
+}
+
+TEST(sema_warns_of_a_deprecated_member_and_not_of_its_neighbours) {
+    const char* text =
+        "struct S { [[deprecated]] int old; int fresh; [[deprecated]] void over(int); void over(double);\n"
+        "    struct { [[deprecated]] int inner; int other; } nested; };\n"
+        "enum E { A [[deprecated]], B };\n"
+        "int param(int a [[deprecated]]); int after(int) __attribute__((deprecated));\n"
+        "void f(S s) {\n"
+        "    s.old = 1; s.over(1); E e = A; after(1); param(1);\n"  // four
+        "    s.fresh = 1; s.over(1.0); s.nested.other = 1; e = B;\n"
+        "}\n";
+    CHECK_EQ(told(text, kWarnDeprecatedDeclarations, DiagCode::DeprecatedDeclaration), 4u);
+}
+
 TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     u32 w = 0;
     CHECK_EQ(sema_apply_warning_flag(w, str_lit("/W4")), 0u);
@@ -785,6 +827,7 @@ TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     w = sema_apply_warning_flag(w, str_lit("-Wno-unused-label"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-tautological-compare"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-inaccessible-base"));
+    w = sema_apply_warning_flag(w, str_lit("-Wno-unused-result"));
     CHECK_EQ(w, 0u);
     w = sema_apply_warning_flag(w, str_lit("-Wunused"));
     CHECK((w & kWarnUnusedVariable) != 0);

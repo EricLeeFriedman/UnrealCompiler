@@ -119,9 +119,9 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   call void @"?pred@?$Base@H$00@@QEAA@XZ"(ptr %t0, ptr sret([1 x i8]) align 1 %m0)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v30, ptr align 1 %m0, i64 1, i1 false)
-  store i32 4, ptr %m1, align 4
-  store i32 5, ptr %m2, align 4
-  %t1 = call zeroext i1 @"lambda.2"(ptr %v30, ptr %m1, ptr %m2)
+  store i32 5, ptr %m1, align 4
+  store i32 4, ptr %m2, align 4
+  %t1 = call zeroext i1 @"lambda.2"(ptr %v30, ptr %m2, ptr %m1)
   br i1 %t1, label %L1, label %L2
 L1:
   br label %L3
@@ -166,9 +166,9 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   call void @"?pred@?$Base@H$0A@@@QEAA@XZ"(ptr %t0, ptr sret([8 x i8]) align 8 %m0)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v30, ptr align 8 %m0, i64 8, i1 false)
-  store i32 4, ptr %m1, align 4
-  store i32 5, ptr %m2, align 4
-  %t1 = call zeroext i1 @"lambda.3"(ptr %v30, ptr %m1, ptr %m2)
+  store i32 5, ptr %m1, align 4
+  store i32 4, ptr %m2, align 4
+  %t1 = call zeroext i1 @"lambda.3"(ptr %v30, ptr %m2, ptr %m1)
   br i1 %t1, label %L1, label %L2
 L1:
   br label %L3
@@ -189,7 +189,7 @@ L0:
   store i8 %a0, ptr %v12, align 1
   store i32 3, ptr %m0, align 4
   store i32 3, ptr %m1, align 4
-  %t0 = call zeroext i1 @"lambda.2"(ptr %v12, ptr %m0, ptr %m1)
+  %t0 = call zeroext i1 @"lambda.2"(ptr %v12, ptr %m1, ptr %m0)
   br i1 %t0, label %L1, label %L2
 L1:
   br label %L3
@@ -210,7 +210,7 @@ L0:
   store i64 %a0, ptr %v12, align 8
   store i32 3, ptr %m0, align 4
   store i32 3, ptr %m1, align 4
-  %t0 = call zeroext i1 @"lambda.3"(ptr %v12, ptr %m0, ptr %m1)
+  %t0 = call zeroext i1 @"lambda.3"(ptr %v12, ptr %m1, ptr %m0)
   br i1 %t0, label %L1, label %L2
 L1:
   br label %L3

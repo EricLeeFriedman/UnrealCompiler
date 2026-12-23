@@ -8,10 +8,10 @@ L0:
   %v817 = alloca i32, align 4
   store ptr @.str.0, ptr %v815, align 8
   %t0 = load ptr, ptr %v815, align 8
-  %t1 = load ptr, ptr %v815, align 8
-  %t2 = sext i32 2 to i64
-  %t3 = getelementptr inbounds i8, ptr %t1, i64 %t2
-  %t4 = call ptr @"??$?0PEBD@?$List@H@lib@@QEAA@PEBD0@Z"(ptr %v816, ptr %t0, ptr %t3)
+  %t1 = sext i32 2 to i64
+  %t2 = getelementptr inbounds i8, ptr %t0, i64 %t1
+  %t3 = load ptr, ptr %v815, align 8
+  %t4 = call ptr @"??$?0PEBD@?$List@H@lib@@QEAA@PEBD0@Z"(ptr %v816, ptr %t3, ptr %t2)
   br i1 true, label %L1, label %L2
 L1:
   br label %L3

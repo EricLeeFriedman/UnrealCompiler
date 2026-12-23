@@ -68,7 +68,7 @@ COMPONENTS = {
     "parse": (["src/parse/" + f for f in ("parse_core.cpp", "parse_decl.cpp", "parse_print.cpp", "parse_expr.cpp",
                                           "parse_stmt.cpp", "pch.cpp")], ["pp"]),
     "sema": (["src/sema/" + f for f in ("sema_c_init.cpp", "sema_const.cpp", "sema_print.cpp", "sema_layout.cpp",
-                                        "sema_mangle.cpp", "sema_resolve.cpp", "sema_template.cpp", "sema_expr.cpp",
+                                        "sema_mangle.cpp", "sema_members.cpp", "sema_resolve.cpp", "sema_template.cpp", "sema_expr.cpp",
                                         "sema_overload.cpp", "sema_traits.cpp", "sema_types.cpp")], ["parse"]),
     "ir": (["src/ir/ir_emit.cpp"], ["sema"]),
     "server_core": (["src/server/" + f for f in ("args.cpp", "cc_args.cpp", "client.cpp", "config.cpp", "os_posix.cpp",

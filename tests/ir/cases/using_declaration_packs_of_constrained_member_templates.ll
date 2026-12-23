@@ -37,9 +37,9 @@ L0:
   store i8 %a0, ptr %v41, align 1
   store ptr %a1, ptr %v57, align 8
   store ptr %a2, ptr %v58, align 8
-  %t0 = load ptr, ptr %v57, align 8
-  %t1 = load ptr, ptr %v58, align 8
-  %t2 = call ptr @"??$?0AEAHAEAH@?$Parms@$$A6AXHH@ZU?$Seq@$0A@$00@@@@QEAA@AEAH0@Z"(ptr %v46, ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v58, align 8
+  %t1 = load ptr, ptr %v57, align 8
+  %t2 = call ptr @"??$?0AEAHAEAH@?$Parms@$$A6AXHH@ZU?$Seq@$0A@$00@@@@QEAA@AEAH0@Z"(ptr %v46, ptr %t1, ptr %t0)
   %t3 = load i32, ptr %v46, align 4
   %t4 = add nsw i32 %t3, 10
   store i32 %t4, ptr %v46, align 4

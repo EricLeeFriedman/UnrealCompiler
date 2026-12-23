@@ -3,8 +3,8 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [8 x i8], align 8
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [4 x i8], align 4
   %v45 = alloca [4 x i8], align 4
   %v46 = alloca [8 x i8], align 8
   %v47 = alloca [16 x i8], align 8
@@ -18,9 +18,9 @@ L0:
   %t2 = add nsw i32 %t1, 100
   store i32 %t2, ptr %v45, align 4
   call void @"??1?$Guard@UMutex@@@U@@QEAA@XZ"(ptr %v46)
-  store i32 3, ptr %m0, align 4
-  store double 0x4012000000000000, ptr %m1, align 8
-  %t3 = call ptr @"??0?$Pair@HN@U@@QEAA@AEBHAEBN@Z"(ptr %v47, ptr %m0, ptr %m1)
+  store double 0x4012000000000000, ptr %m0, align 8
+  store i32 3, ptr %m1, align 4
+  %t3 = call ptr @"??0?$Pair@HN@U@@QEAA@AEBHAEBN@Z"(ptr %v47, ptr %m1, ptr %m0)
   %t4 = call ptr @"??0?$Box@H@U@@QEAA@H@Z"(ptr %v48, i32 7)
   %t5 = call ptr @"??0?$Box@H@U@@QEAA@AEBU01@@Z"(ptr %v49, ptr %v48)
   %t6 = call ptr @"??0?$Box@_J@U@@QEAA@_J@Z"(ptr %v50, i64 9)

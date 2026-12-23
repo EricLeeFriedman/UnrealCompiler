@@ -61,17 +61,17 @@ L0:
   store ptr %a2, ptr %v52, align 8
   store ptr %a3, ptr %v53, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v35, align 4
-  %t2 = load ptr, ptr %v51, align 8
-  %t3 = call ptr @"??$?0AEAH@?$Elem@H$0A@@@QEAA@HAEAH@Z"(ptr %t0, i32 %t1, ptr %t2)
+  %t1 = load ptr, ptr %v51, align 8
+  %t2 = load i32, ptr %v35, align 4
+  %t3 = call ptr @"??$?0AEAH@?$Elem@H$0A@@@QEAA@HAEAH@Z"(ptr %t0, i32 %t2, ptr %t1)
   %t4 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t5 = load i32, ptr %v35, align 4
-  %t6 = load ptr, ptr %v52, align 8
-  %t7 = call ptr @"??$?0AEA_J@?$Elem@_J$00@@QEAA@HAEA_J@Z"(ptr %t4, i32 %t5, ptr %t6)
+  %t5 = load ptr, ptr %v52, align 8
+  %t6 = load i32, ptr %v35, align 4
+  %t7 = call ptr @"??$?0AEA_J@?$Elem@_J$00@@QEAA@HAEA_J@Z"(ptr %t4, i32 %t6, ptr %t5)
   %t8 = getelementptr inbounds i8, ptr %t0, i64 16
-  %t9 = load i32, ptr %v35, align 4
-  %t10 = load ptr, ptr %v53, align 8
-  %t11 = call ptr @"??$?0AEAF@?$Elem@F$01@@QEAA@HAEAF@Z"(ptr %t8, i32 %t9, ptr %t10)
+  %t9 = load ptr, ptr %v53, align 8
+  %t10 = load i32, ptr %v35, align 4
+  %t11 = call ptr @"??$?0AEAF@?$Elem@F$01@@QEAA@HAEAF@Z"(ptr %t8, i32 %t10, ptr %t9)
   %t12 = load ptr, ptr %this.addr, align 8
   %t13 = load ptr, ptr %this.addr, align 8
   ret ptr %t13

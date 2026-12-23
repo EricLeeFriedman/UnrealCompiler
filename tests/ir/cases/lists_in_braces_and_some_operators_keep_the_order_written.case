@@ -1,0 +1,75 @@
+// What is evaluated first to last although a call's arguments are not, and what goes last to first by the language's rule.
+int drawn;
+int next() { return ++drawn; }
+int right;
+void is(int got, int want) { right += got == want; drawn = 0; }
+
+struct Triple {
+    int a, b, c;
+    Triple(int x, int y, int z) : a(x), b(y), c(z) {}
+    int value() const { return a * 100 + b * 10 + c; }
+};
+struct FromBase : Triple { FromBase() : Triple{next(), next(), next()} {} };
+struct Inherits : Triple { using Triple::Triple; };
+struct Defaults { int v; Defaults(int a, int b = next(), int c = next()) : v(a * 100 + b * 10 + c) {} };
+struct Plain { int a, b, c; };
+int sum(Plain x, Plain y) { return (x.a * 100 + x.b * 10 + x.c) * 1000 + y.a * 100 + y.b * 10 + y.c; }
+int first_then(Triple t, int last) { return t.value() * 10 + last; }
+
+struct Side {
+    int v;
+    Side(int x) : v(x) {}
+    int operator[](int b) { return v * 10 + b; }
+    int operator==(int b) { return v * 10 + b; }
+    int operator=(int b) { return v * 10 + b; }
+    int operator-=(int b) { return v * 10 + b; }
+};
+int operator<<(Side a, Side b) { return a.v * 10 + b.v; }
+int operator>>(Side a, Side b) { return a.v * 10 + b.v; }
+int operator,(Side a, Side b) { return a.v * 10 + b.v; }
+int operator&&(Side a, Side b) { return a.v * 10 + b.v; }
+int operator||(Side a, Side b) { return a.v * 10 + b.v; }
+int operator->*(Side a, Side b) { return a.v * 10 + b.v; }
+int operator+=(Side a, Side b) { return a.v * 10 + b.v; }
+int operator<<=(Side a, Side b) { return a.v * 10 + b.v; }
+
+struct Same { int v; Same(int x) : v(x) {} friend bool operator==(const Same&, const Same&) = default; };
+struct SameMember { int v; SameMember(int x) : v(x) {} bool operator==(const SameMember&) const = default; };
+
+int steps;
+int step(int n) { steps = steps * 10 + n; return n; }
+
+int run() {
+    Triple local{next(), next(), next()};
+    is(local.value(), 123);
+    Triple copied = {next(), next(), next()};
+    is(copied.value(), 123);
+    is(Triple{next(), next(), next()}.value(), 123);
+    is(FromBase().value(), 123);
+    is(Inherits{next(), next(), next()}.value(), 123);
+    is(Defaults{next()}.v, 123);
+    is(first_then({next(), next(), next()}, next()), 2341);
+    is(sum({next(), next(), next()}, Plain{next(), next(), next()}), 456123);
+    Plain parens(next(), next(), next());
+    is(parens.a * 100 + parens.b * 10 + parens.c, 123);
+    is(Side(next()) << Side(next()), 12);
+    is(Side(next()) >> Side(next()), 12);
+    is((Side(next()), Side(next())), 12);
+    is(Side(next()) && Side(next()), 12);
+    is(Side(next()) || Side(next()), 12);
+    is(Side(next())->*Side(next()), 12);
+    is(Side(next())[next()], 12);
+    is(Side(next()) == next(), 12);
+    is(Side(next()).operator=(next()), 12);
+    is(Side(next()) = next(), 21);
+    is(Side(next()) -= next(), 21);
+    is(Side(next()) += Side(next()), 21);
+    is(Side(next()) <<= Side(next()), 21);
+    is(next() * 10 + next(), 12);
+    bool same = Same(step(1)) == Same(step(2));
+    is(steps * 10 + same, 210);
+    steps = 0;
+    same = SameMember(step(1)) == SameMember(step(2));
+    is(steps * 10 + same, 120);
+    return right;
+}

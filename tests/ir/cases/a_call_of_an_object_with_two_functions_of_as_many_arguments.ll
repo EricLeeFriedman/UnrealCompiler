@@ -3,19 +3,19 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?f1@@YAHPEAHH@Z"(ptr %a0, i32 %a1) {
 L0:
-  %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [8 x i8], align 8
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [1 x i8], align 1
   %v58 = alloca ptr, align 8
   %v59 = alloca i32, align 4
   %v61 = alloca [1 x i8], align 1
   store ptr %a0, ptr %v58, align 8
   store i32 %a1, ptr %v59, align 4
-  %t0 = load ptr, ptr %v58, align 8
-  %t1 = load i32, ptr %v59, align 4
-  %t2 = load i8, ptr %m0, align 1
-  %t3 = call ptr @"??0?$Wrap@HU?$TLess@X@@@@QEAA@AEBU?$TLess@X@@@Z"(ptr %m1, ptr %v61)
-  %t4 = load i64, ptr %m1, align 8
-  %t5 = call i32 @"??$smallest@PEAHUIdentity@@U?$Wrap@HU?$TLess@X@@@@@@YAHPEAHHUIdentity@@U?$Wrap@HU?$TLess@X@@@@@Z"(ptr %t0, i32 %t1, i8 %t2, i64 %t4)
+  %t0 = call ptr @"??0?$Wrap@HU?$TLess@X@@@@QEAA@AEBU?$TLess@X@@@Z"(ptr %m0, ptr %v61)
+  %t1 = load i64, ptr %m0, align 8
+  %t2 = load i8, ptr %m1, align 1
+  %t3 = load i32, ptr %v59, align 4
+  %t4 = load ptr, ptr %v58, align 8
+  %t5 = call i32 @"??$smallest@PEAHUIdentity@@U?$Wrap@HU?$TLess@X@@@@@@YAHPEAHHUIdentity@@U?$Wrap@HU?$TLess@X@@@@@Z"(ptr %t4, i32 %t3, i8 %t2, i64 %t1)
   ret i32 %t5
 }
 
@@ -133,11 +133,11 @@ L1:
   %t11 = icmp ult ptr %t5, %t10
   br i1 %t11, label %L2, label %L4
 L2:
-  %t12 = load ptr, ptr %v57, align 8
+  %t12 = load ptr, ptr %v56, align 8
   %t13 = call ptr @"??$?RAEAH@Identity@@QEBAAEAHAEAH@Z"(ptr %v52, ptr %t12)
-  %t14 = load ptr, ptr %v56, align 8
+  %t14 = load ptr, ptr %v57, align 8
   %t15 = call ptr @"??$?RAEAH@Identity@@QEBAAEAHAEAH@Z"(ptr %v52, ptr %t14)
-  %t16 = call zeroext i1 @"??R?$Wrap@HU?$TLess@X@@@@QEAA_NAEAH0@Z"(ptr %v53, ptr %t13, ptr %t15)
+  %t16 = call zeroext i1 @"??R?$Wrap@HU?$TLess@X@@@@QEAA_NAEAH0@Z"(ptr %v53, ptr %t15, ptr %t13)
   br i1 %t16, label %L5, label %L6
 L5:
   %t17 = load ptr, ptr %v57, align 8
@@ -168,9 +168,9 @@ L0:
   store ptr %a1, ptr %v79, align 8
   store ptr %a2, ptr %v80, align 8
   %t0 = load ptr, ptr %v43, align 8
-  %t1 = load ptr, ptr %v79, align 8
-  %t2 = load ptr, ptr %v80, align 8
-  %t3 = call zeroext i1 @"??R?$Wrap@HU?$TLess@X@@@@QEBA_NAEBH0@Z"(ptr %t0, ptr %t1, ptr %t2)
+  %t1 = load ptr, ptr %v80, align 8
+  %t2 = load ptr, ptr %v79, align 8
+  %t3 = call zeroext i1 @"??R?$Wrap@HU?$TLess@X@@@@QEBA_NAEBH0@Z"(ptr %t0, ptr %t2, ptr %t1)
   ret i1 %t3
 }
 
@@ -201,9 +201,9 @@ L0:
   store ptr %a1, ptr %v79, align 8
   store ptr %a2, ptr %v80, align 8
   %t0 = load ptr, ptr %v43, align 8
-  %t1 = load ptr, ptr %v79, align 8
-  %t2 = load ptr, ptr %v80, align 8
-  %t3 = call zeroext i1 @"??R?$Wrap@HP6A_NAEBH0@Z@@QEBA_NAEBH0@Z"(ptr %t0, ptr %t1, ptr %t2)
+  %t1 = load ptr, ptr %v80, align 8
+  %t2 = load ptr, ptr %v79, align 8
+  %t3 = call zeroext i1 @"??R?$Wrap@HP6A_NAEBH0@Z@@QEBA_NAEBH0@Z"(ptr %t0, ptr %t2, ptr %t1)
   ret i1 %t3
 }
 
@@ -231,9 +231,9 @@ L0:
   store ptr %a1, ptr %v30, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %t0, align 8
-  %t2 = load ptr, ptr %v29, align 8
-  %t3 = load ptr, ptr %v30, align 8
-  %t4 = call zeroext i1 @"??$?RAEAHAEAH@?$TLess@X@@QEBA_NAEAH0@Z"(ptr %t1, ptr %t2, ptr %t3)
+  %t2 = load ptr, ptr %v30, align 8
+  %t3 = load ptr, ptr %v29, align 8
+  %t4 = call zeroext i1 @"??$?RAEAHAEAH@?$TLess@X@@QEBA_NAEAH0@Z"(ptr %t1, ptr %t3, ptr %t2)
   ret i1 %t4
 }
 
@@ -249,9 +249,9 @@ L0:
   store ptr %a1, ptr %v33, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %t0, align 8
-  %t2 = load ptr, ptr %v32, align 8
-  %t3 = load ptr, ptr %v33, align 8
-  %t4 = call zeroext i1 @"??$?RAEBHAEBH@?$TLess@X@@QEBA_NAEBH0@Z"(ptr %t1, ptr %t2, ptr %t3)
+  %t2 = load ptr, ptr %v33, align 8
+  %t3 = load ptr, ptr %v32, align 8
+  %t4 = call zeroext i1 @"??$?RAEBHAEBH@?$TLess@X@@QEBA_NAEBH0@Z"(ptr %t1, ptr %t3, ptr %t2)
   ret i1 %t4
 }
 
@@ -268,9 +268,9 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %t0, align 8
   %t2 = load ptr, ptr %t1, align 8
-  %t3 = load ptr, ptr %v32, align 8
-  %t4 = load ptr, ptr %v33, align 8
-  %t5 = call zeroext i1 %t2(ptr %t3, ptr %t4)
+  %t3 = load ptr, ptr %v33, align 8
+  %t4 = load ptr, ptr %v32, align 8
+  %t5 = call zeroext i1 %t2(ptr %t4, ptr %t3)
   ret i1 %t5
 }
 

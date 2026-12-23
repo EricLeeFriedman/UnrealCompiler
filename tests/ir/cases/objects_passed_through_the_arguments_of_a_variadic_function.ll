@@ -77,9 +77,9 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [8 x i8], align 4
+  %m0 = alloca [1 x i8], align 1
   %m1 = alloca [12 x i8], align 4
-  %m2 = alloca [1 x i8], align 1
+  %m2 = alloca [8 x i8], align 4
   %v35 = alloca [8 x i8], align 4
   %v36 = alloca [12 x i8], align 4
   %v37 = alloca [1 x i8], align 1
@@ -98,13 +98,13 @@ L0:
   %t3 = trunc i32 6 to i8
   store i8 %t3, ptr %v37, align 1
   store ptr %v35, ptr %v38, align 8
-  %t4 = load ptr, ptr %v38, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %t4, i64 8, i1 false)
-  %t5 = load i64, ptr %m0, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v37, i64 1, i1 false)
+  %t4 = load i8, ptr %m0, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v36, i64 12, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 %v37, i64 1, i1 false)
-  %t6 = load i8, ptr %m2, align 1
-  %t7 = call i32 (i32, ...) @"?take@@YAHHZZ"(i32 4, i64 %t5, ptr %m1, i8 %t6, i32 7)
+  %t5 = load ptr, ptr %v38, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %t5, i64 8, i1 false)
+  %t6 = load i64, ptr %m2, align 4
+  %t7 = call i32 (i32, ...) @"?take@@YAHHZZ"(i32 4, i64 %t6, ptr %m1, i8 %t4, i32 7)
   ret i32 %t7
 }
 

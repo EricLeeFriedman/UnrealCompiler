@@ -31,8 +31,8 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [1 x i8], align 1
+  %m0 = alloca [1 x i8], align 1
+  %m1 = alloca [4 x i8], align 4
   %v112 = alloca i32, align 4
   %v113 = alloca i32, align 4
   %v114 = alloca i32, align 4
@@ -57,9 +57,9 @@ L3:
   store i32 %t3, ptr %v114, align 4
   br label %L4
 L4:
-  store i32 2, ptr %m0, align 4
-  store i8 99, ptr %m1, align 1
-  %t4 = call i32 @"??$made_from_pack@AEAHJD@@YAHAEAH$$QEAJ$$QEAD@Z"(ptr %v112, ptr %m0, ptr %m1)
+  store i8 99, ptr %m0, align 1
+  store i32 2, ptr %m1, align 4
+  %t4 = call i32 @"??$made_from_pack@AEAHJD@@YAHAEAH$$QEAJ$$QEAD@Z"(ptr %v112, ptr %m1, ptr %m0)
   %t5 = mul nsw i32 %t4, 4
   %t6 = load i32, ptr %v114, align 4
   %t7 = add nsw i32 %t6, %t5

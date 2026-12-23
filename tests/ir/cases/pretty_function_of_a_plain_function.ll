@@ -5,7 +5,7 @@ define dso_local void @"?tag@S@@SAXPEAH@Z"(ptr %a0) {
 L0:
   %v22 = alloca ptr, align 8
   store ptr %a0, ptr %v22, align 8
-  %t0 = call i32 @"?same@@YAHPEBD0@Z"(ptr @.str.0, ptr @.str.1)
+  %t0 = call i32 @"?same@@YAHPEBD0@Z"(ptr @.str.1, ptr @.str.0)
   %t1 = load ptr, ptr %v22, align 8
   store i32 %t0, ptr %t1, align 4
   ret void
@@ -15,7 +15,7 @@ define dso_local i32 @"?v@S@@UEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call i32 @"?same@@YAHPEBD0@Z"(ptr @.str.2, ptr @.str.3)
+  %t0 = call i32 @"?same@@YAHPEBD0@Z"(ptr @.str.3, ptr @.str.2)
   ret i32 %t0
 }
 
@@ -27,7 +27,7 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v25, align 8
   store ptr %a1, ptr %v26, align 8
-  %t0 = call i32 @"?same@@YAHPEBD0@Z"(ptr @.str.4, ptr @.str.5)
+  %t0 = call i32 @"?same@@YAHPEBD0@Z"(ptr @.str.5, ptr @.str.4)
   ret i32 %t0
 }
 
@@ -35,7 +35,7 @@ define dso_local i64 @"?measure@N@@YA_KN@Z"(double %a0) {
 L0:
   %v29 = alloca double, align 8
   store double %a0, ptr %v29, align 8
-  %t0 = call i32 @"?same@@YAHPEBD0@Z"(ptr @.str.6, ptr @.str.7)
+  %t0 = call i32 @"?same@@YAHPEBD0@Z"(ptr @.str.7, ptr @.str.6)
   %t1 = sext i32 %t0 to i64
   ret i64 %t1
 }

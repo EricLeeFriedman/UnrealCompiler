@@ -5,10 +5,10 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [1 x i8], align 1
-  %m2 = alloca [4 x i8], align 4
-  %m3 = alloca [8 x i8], align 8
-  %m4 = alloca [8 x i8], align 8
-  %m5 = alloca [4 x i8], align 4
+  %m2 = alloca [8 x i8], align 8
+  %m3 = alloca [4 x i8], align 4
+  %m4 = alloca [4 x i8], align 4
+  %m5 = alloca [8 x i8], align 8
   %v76 = alloca [1 x i8], align 1
   %v77 = alloca i32, align 4
   %t0 = call ptr @"??0B@@QEAA@PEBD@Z"(ptr %v76, ptr @.str.0)
@@ -53,9 +53,9 @@ L9:
   store i32 %t14, ptr %v77, align 4
   br label %L10
 L10:
-  %t15 = call ptr @"??0A@@QEAA@H@Z"(ptr %m2, i32 1)
-  store ptr %v76, ptr %m3, align 8
-  %t16 = call zeroext i1 @"??$can_instantiate@UC@@UA@@PEAUB@@@@YA_N$$QEAUA@@$$QEAPEAUB@@@Z"(ptr %m2, ptr %m3)
+  store ptr %v76, ptr %m2, align 8
+  %t15 = call ptr @"??0A@@QEAA@H@Z"(ptr %m3, i32 1)
+  %t16 = call zeroext i1 @"??$can_instantiate@UC@@UA@@PEAUB@@@@YA_N$$QEAUA@@$$QEAPEAUB@@@Z"(ptr %m3, ptr %m2)
   br i1 %t16, label %L11, label %L12
 L11:
   %t17 = load i32, ptr %v77, align 4
@@ -63,9 +63,9 @@ L11:
   store i32 %t18, ptr %v77, align 4
   br label %L12
 L12:
-  store ptr %v76, ptr %m4, align 8
-  %t19 = call ptr @"??0A@@QEAA@H@Z"(ptr %m5, i32 1)
-  %t20 = call zeroext i1 @"??$can_instantiate@UC@@PEAUB@@UA@@@@YA_N$$QEAPEAUB@@$$QEAUA@@@Z"(ptr %m4, ptr %m5)
+  %t19 = call ptr @"??0A@@QEAA@H@Z"(ptr %m4, i32 1)
+  store ptr %v76, ptr %m5, align 8
+  %t20 = call zeroext i1 @"??$can_instantiate@UC@@PEAUB@@UA@@@@YA_N$$QEAPEAUB@@$$QEAUA@@@Z"(ptr %m5, ptr %m4)
   br i1 %t20, label %L13, label %L14
 L13:
   %t21 = load i32, ptr %v77, align 4

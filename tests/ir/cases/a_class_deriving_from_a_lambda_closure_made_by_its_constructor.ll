@@ -36,8 +36,8 @@ L0:
   %m1 = alloca [1 x i8], align 1
   %v35 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v35, align 1
-  %t0 = load i8, ptr %m1, align 1
-  call void @"??$make_invoker@V<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@U?$identity@$$V@@@@YA?A_P$$QEAV<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@U?$identity@$$V@@@Z"(ptr sret([1 x i8]) align 1 %ret, ptr %m0, i8 %t0)
+  %t0 = load i8, ptr %m0, align 1
+  call void @"??$make_invoker@V<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@U?$identity@$$V@@@@YA?A_P$$QEAV<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@U?$identity@$$V@@@Z"(ptr sret([1 x i8]) align 1 %ret, ptr %m1, i8 %t0)
   ret void
 }
 
@@ -142,8 +142,8 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [8 x i8], align 4
-  %m2 = alloca [1 x i8], align 1
+  %m1 = alloca [1 x i8], align 1
+  %m2 = alloca [8 x i8], align 4
   %m3 = alloca [4 x i8], align 4
   %v42 = alloca [1 x i8], align 1
   %v43 = alloca i32, align 4
@@ -153,13 +153,13 @@ L0:
   call void @"?invoker_of@@YA@U?$identity@X@@@Z"(ptr sret([1 x i8]) align 1 %v42, i8 %t0)
   store i32 5, ptr %v43, align 4
   store i32 3, ptr %v44, align 4
-  %t1 = load i32, ptr %v43, align 4
-  store i32 %t1, ptr %m1, align 4
-  %t2 = getelementptr inbounds i8, ptr %m1, i64 4
-  %t3 = load i32, ptr %v44, align 4
-  store i32 %t3, ptr %t2, align 4
-  %t4 = load i8, ptr %m2, align 1
-  call void @"??$make_invoker@V<lambda_1>@?1??run@@YAHXZ@U?$identity@H@@@@YA?A_P$$QEAV<lambda_1>@?1??run@@YAHXZ@U?$identity@H@@@Z"(ptr sret([8 x i8]) align 4 %v45, ptr %m1, i8 %t4)
+  %t1 = load i8, ptr %m1, align 1
+  %t2 = load i32, ptr %v43, align 4
+  store i32 %t2, ptr %m2, align 4
+  %t3 = getelementptr inbounds i8, ptr %m2, i64 4
+  %t4 = load i32, ptr %v44, align 4
+  store i32 %t4, ptr %t3, align 4
+  call void @"??$make_invoker@V<lambda_1>@?1??run@@YAHXZ@U?$identity@H@@@@YA?A_P$$QEAV<lambda_1>@?1??run@@YAHXZ@U?$identity@H@@@Z"(ptr sret([8 x i8]) align 4 %v45, ptr %m2, i8 %t1)
   store i32 4, ptr %m3, align 4
   %t5 = call i32 @"lambda.2"(ptr %v42, ptr @"?twice@@YAHH@Z", ptr %m3)
   %t6 = mul nsw i32 %t5, 100

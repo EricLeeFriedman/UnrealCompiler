@@ -63,8 +63,8 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [8 x i8], align 8
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [4 x i8], align 4
   %v87 = alloca [32 x i8], align 1
   %v88 = alloca i32, align 4
   %v89 = alloca [8 x i8], align 4
@@ -73,12 +73,12 @@ L0:
   store i32 0, ptr %v88, align 4
   %t0 = call ptr @"??0P@@QEAA@HH@Z"(ptr %v89, i32 3, i32 4)
   store ptr @.str.0, ptr %v90, align 8
-  %t1 = call i32 @"??$printed@HPEBDH@@YAHPEADPEBDH1H@Z"(ptr %v87, ptr @.str.1, i32 12, ptr @.str.2, i32 345)
+  %t1 = call i32 @"??$printed@HPEBDH@@YAHPEADPEBDH1H@Z"(ptr %v87, ptr @.str.2, i32 12, ptr @.str.1, i32 345)
   store i32 %t1, ptr %v91, align 4
   %t2 = call i32 @"??$pass@HHH@@YAHHHH@Z"(i32 1, i32 2, i32 3)
-  store i32 5, ptr %m0, align 4
-  store double 0x4004000000000000, ptr %m1, align 8
-  %t3 = call i32 @"??$pass_ref@HNPEBD@@YAHAEBHAEBNAEBQEBD@Z"(ptr %m0, ptr %m1, ptr %v90)
+  store double 0x4004000000000000, ptr %m0, align 8
+  store i32 5, ptr %m1, align 4
+  %t3 = call i32 @"??$pass_ref@HNPEBD@@YAHAEBHAEBNAEBQEBD@Z"(ptr %m1, ptr %m0, ptr %v90)
   %t4 = add nsw i32 %t2, %t3
   %t5 = call i32 @"??$forwarded@AEAUP@@AEAH@@YAHAEAUP@@AEAH@Z"(ptr %v89, ptr %v88)
   %t6 = mul nsw i32 %t5, 3
@@ -155,13 +155,13 @@ L0:
   store i32 %a2, ptr %v93, align 4
   store ptr %a3, ptr %v94, align 8
   store i32 %a4, ptr %v95, align 4
-  %t0 = load ptr, ptr %v76, align 8
-  %t1 = sext i32 32 to i64
-  %t2 = load ptr, ptr %v77, align 8
-  %t3 = load i32, ptr %v93, align 4
-  %t4 = load ptr, ptr %v94, align 8
-  %t5 = load i32, ptr %v95, align 4
-  %t6 = call i32 (ptr, i64, ptr, ...) @"snprintf"(ptr %t0, i64 %t1, ptr %t2, i32 %t3, ptr %t4, i32 %t5)
+  %t0 = load i32, ptr %v95, align 4
+  %t1 = load ptr, ptr %v94, align 8
+  %t2 = load i32, ptr %v93, align 4
+  %t3 = load ptr, ptr %v77, align 8
+  %t4 = sext i32 32 to i64
+  %t5 = load ptr, ptr %v76, align 8
+  %t6 = call i32 (ptr, i64, ptr, ...) @"snprintf"(ptr %t5, i64 %t4, ptr %t3, i32 %t2, ptr %t1, i32 %t0)
   ret i32 %t6
 }
 
@@ -175,10 +175,10 @@ L0:
   store i32 %a0, ptr %v93, align 4
   store i32 %a1, ptr %v94, align 4
   store i32 %a2, ptr %v95, align 4
-  %t0 = load i32, ptr %v93, align 4
+  %t0 = load i32, ptr %v95, align 4
   %t1 = load i32, ptr %v94, align 4
-  %t2 = load i32, ptr %v95, align 4
-  %t3 = call i32 @"?sum3@@YAHHHH@Z"(i32 %t0, i32 %t1, i32 %t2)
+  %t2 = load i32, ptr %v93, align 4
+  %t3 = call i32 @"?sum3@@YAHHHH@Z"(i32 %t2, i32 %t1, i32 %t0)
   ret i32 %t3
 }
 
@@ -192,13 +192,13 @@ L0:
   store ptr %a0, ptr %v93, align 8
   store ptr %a1, ptr %v94, align 8
   store ptr %a2, ptr %v95, align 8
-  %t0 = load ptr, ptr %v93, align 8
-  %t1 = load i32, ptr %t0, align 4
+  %t0 = load ptr, ptr %v95, align 8
+  %t1 = load ptr, ptr %t0, align 8
   %t2 = load ptr, ptr %v94, align 8
   %t3 = load double, ptr %t2, align 8
-  %t4 = load ptr, ptr %v95, align 8
-  %t5 = load ptr, ptr %t4, align 8
-  %t6 = call i32 @"?mix@@YAHHNPEBD@Z"(i32 %t1, double %t3, ptr %t5)
+  %t4 = load ptr, ptr %v93, align 8
+  %t5 = load i32, ptr %t4, align 4
+  %t6 = call i32 @"?mix@@YAHHNPEBD@Z"(i32 %t5, double %t3, ptr %t1)
   ret i32 %t6
 }
 
@@ -210,11 +210,11 @@ L0:
   %v94 = alloca ptr, align 8
   store ptr %a0, ptr %v93, align 8
   store ptr %a1, ptr %v94, align 8
-  %t0 = load ptr, ptr %v93, align 8
-  %t1 = call ptr @"??$fwd@AEAUP@@@@YAAEAUP@@AEAU0@@Z"(ptr %t0)
-  %t2 = load ptr, ptr %v94, align 8
-  %t3 = call ptr @"??$fwd@AEAH@@YAAEAHAEAH@Z"(ptr %t2)
-  %t4 = call i32 @"?take@@YAHAEBUP@@AEAH@Z"(ptr %t1, ptr %t3)
+  %t0 = load ptr, ptr %v94, align 8
+  %t1 = call ptr @"??$fwd@AEAH@@YAAEAHAEAH@Z"(ptr %t0)
+  %t2 = load ptr, ptr %v93, align 8
+  %t3 = call ptr @"??$fwd@AEAUP@@@@YAAEAUP@@AEAU0@@Z"(ptr %t2)
+  %t4 = call i32 @"?take@@YAHAEBUP@@AEAH@Z"(ptr %t3, ptr %t1)
   ret i32 %t4
 }
 
@@ -228,12 +228,12 @@ L0:
   store double %a0, ptr %v93, align 8
   store i8 %a1, ptr %v94, align 1
   store i32 %a2, ptr %v95, align 4
-  %t0 = load double, ptr %v93, align 8
-  %t1 = fptosi double %t0 to i32
-  %t2 = load i8, ptr %v94, align 1
-  %t3 = sext i8 %t2 to i32
-  %t4 = load i32, ptr %v95, align 4
-  %t5 = call i32 @"?sum3@@YAHHHH@Z"(i32 %t1, i32 %t3, i32 %t4)
+  %t0 = load i32, ptr %v95, align 4
+  %t1 = load i8, ptr %v94, align 1
+  %t2 = sext i8 %t1 to i32
+  %t3 = load double, ptr %v93, align 8
+  %t4 = fptosi double %t3 to i32
+  %t5 = call i32 @"?sum3@@YAHHHH@Z"(i32 %t4, i32 %t2, i32 %t0)
   ret i32 %t5
 }
 
@@ -279,10 +279,10 @@ L0:
   store i32 %a3, ptr %v95, align 4
   %t0 = load i32, ptr %v67, align 4
   %t1 = mul nsw i32 %t0, 1000
-  %t2 = load i32, ptr %v93, align 4
+  %t2 = load i32, ptr %v95, align 4
   %t3 = load i32, ptr %v94, align 4
-  %t4 = load i32, ptr %v95, align 4
-  %t5 = call i32 @"?sum3@@YAHHHH@Z"(i32 %t2, i32 %t3, i32 %t4)
+  %t4 = load i32, ptr %v93, align 4
+  %t5 = call i32 @"?sum3@@YAHHHH@Z"(i32 %t4, i32 %t3, i32 %t2)
   %t6 = add nsw i32 %t1, %t5
   ret i32 %t6
 }
@@ -297,13 +297,13 @@ L0:
   store i32 %a0, ptr %v93, align 4
   store i32 %a1, ptr %v94, align 4
   store i32 %a2, ptr %v95, align 4
-  %t0 = load i32, ptr %v93, align 4
+  %t0 = load i32, ptr %v95, align 4
   %t1 = mul nsw i32 %t0, 2
   %t2 = load i32, ptr %v94, align 4
   %t3 = mul nsw i32 %t2, 2
-  %t4 = load i32, ptr %v95, align 4
+  %t4 = load i32, ptr %v93, align 4
   %t5 = mul nsw i32 %t4, 2
-  %t6 = call i32 @"?sum3@@YAHHHH@Z"(i32 %t1, i32 %t3, i32 %t5)
+  %t6 = call i32 @"?sum3@@YAHHHH@Z"(i32 %t5, i32 %t3, i32 %t1)
   ret i32 %t6
 }
 
@@ -331,10 +331,10 @@ L0:
   store i32 %a3, ptr %v95, align 4
   %t0 = load i32, ptr %v82, align 4
   %t1 = mul i32 %t0, 31
-  %t2 = load i32, ptr %v93, align 4
+  %t2 = load i32, ptr %v95, align 4
   %t3 = load i32, ptr %v94, align 4
-  %t4 = load i32, ptr %v95, align 4
-  %t5 = call i32 @"?sum3@@YAHHHH@Z"(i32 %t2, i32 %t3, i32 %t4)
+  %t4 = load i32, ptr %v93, align 4
+  %t5 = call i32 @"?sum3@@YAHHHH@Z"(i32 %t4, i32 %t3, i32 %t2)
   %t6 = add i32 %t1, %t5
   store i32 %t6, ptr %v82, align 4
   %t7 = load i32, ptr %v82, align 4
@@ -342,16 +342,6 @@ L0:
 }
 
 $"??$combine@HHH@@YAHIHHH@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$fwd@AEAUP@@@@YAAEAUP@@AEAU0@@Z"(ptr %a0) comdat {
-L0:
-  %v25 = alloca ptr, align 8
-  store ptr %a0, ptr %v25, align 8
-  %t0 = load ptr, ptr %v25, align 8
-  ret ptr %t0
-}
-
-$"??$fwd@AEAUP@@@@YAAEAUP@@AEAU0@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$fwd@AEAH@@YAAEAHAEAH@Z"(ptr %a0) comdat {
 L0:
@@ -363,11 +353,21 @@ L0:
 
 $"??$fwd@AEAH@@YAAEAHAEAH@Z" = comdat any
 
+define linkonce_odr dso_local ptr @"??$fwd@AEAUP@@@@YAAEAUP@@AEAU0@@Z"(ptr %a0) comdat {
+L0:
+  %v25 = alloca ptr, align 8
+  store ptr %a0, ptr %v25, align 8
+  %t0 = load ptr, ptr %v25, align 8
+  ret ptr %t0
+}
+
+$"??$fwd@AEAUP@@@@YAAEAUP@@AEAU0@@Z" = comdat any
+
 @.str.0 = private unnamed_addr constant [2 x i8] c"A\00", align 1
 
-@.str.1 = private unnamed_addr constant [9 x i8] c"%d-%s-%d\00", align 1
+@.str.1 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
 
-@.str.2 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
+@.str.2 = private unnamed_addr constant [9 x i8] c"%d-%s-%d\00", align 1
 
 declare dso_local i32 @"snprintf"(ptr, i64, ptr, ...)
 

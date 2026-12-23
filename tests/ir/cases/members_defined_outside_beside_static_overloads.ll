@@ -32,10 +32,10 @@ L1:
   ret ptr @"?g@@3HA"
 L2:
   %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = load i32, ptr %v33, align 4
+  %t4 = load i32, ptr %v35, align 4
   %t5 = load i32, ptr %v34, align 4
-  %t6 = load i32, ptr %v35, align 4
-  %t7 = call ptr @"?F@S@@QEBAPEAHHJH@Z"(ptr %t3, i32 %t4, i32 %t5, i32 %t6)
+  %t6 = load i32, ptr %v33, align 4
+  %t7 = call ptr @"?F@S@@QEBAPEAHHJH@Z"(ptr %t3, i32 %t6, i32 %t5, i32 %t4)
   ret ptr %t7
 }
 

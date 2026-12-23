@@ -256,9 +256,9 @@ L0:
   %v49 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v49, align 8
-  %t0 = load ptr, ptr @"?Type@Node@@2AEBUFName@@EB", align 8
-  %t1 = load ptr, ptr %v49, align 8
-  %t2 = call zeroext i1 @"??8@YA_NAEBUFName@@0@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v49, align 8
+  %t1 = load ptr, ptr @"?Type@Node@@2AEBUFName@@EB", align 8
+  %t2 = call zeroext i1 @"??8@YA_NAEBUFName@@0@Z"(ptr %t1, ptr %t0)
   ret i1 %t2
 }
 

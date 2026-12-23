@@ -52,14 +52,14 @@ L0:
   store ptr %t7, ptr %t6, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m6, ptr align 8 %m4, i64 16, i1 false)
   %t8 = call ptr @"??0Both@@QEAA@V?$initializer_list@H@std@@@Z"(ptr %v48, ptr %m6)
-  %t9 = sext i32 2 to i64
   store ptr null, ptr %m8, align 8
-  %t10 = getelementptr inbounds i8, ptr %m8, i64 8
-  store ptr null, ptr %t10, align 8
+  %t9 = getelementptr inbounds i8, ptr %m8, i64 8
+  store ptr null, ptr %t9, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m9, ptr align 8 %m8, i64 16, i1 false)
-  %t11 = call ptr @"??0View@@QEAA@V?$initializer_list@PEAH@std@@@Z"(ptr %m7, ptr %m9)
-  %t12 = load i64, ptr %m7, align 8
-  %t13 = call i32 @"?one@@YAH_KUView@@@Z"(i64 %t9, i64 %t12)
+  %t10 = call ptr @"??0View@@QEAA@V?$initializer_list@PEAH@std@@@Z"(ptr %m7, ptr %m9)
+  %t11 = load i64, ptr %m7, align 8
+  %t12 = sext i32 2 to i64
+  %t13 = call i32 @"?one@@YAH_KUView@@@Z"(i64 %t12, i64 %t11)
   %t14 = load i64, ptr %v45, align 8
   %t15 = trunc i64 %t14 to i32
   %t16 = mul nsw i32 %t15, 100
@@ -142,14 +142,14 @@ L0:
   %m2 = alloca [16 x i8], align 8
   %v41 = alloca i64, align 8
   store i64 %a0, ptr %v41, align 8
-  %t0 = load i64, ptr %v41, align 8
   store ptr null, ptr %m1, align 8
-  %t1 = getelementptr inbounds i8, ptr %m1, i64 8
-  store ptr null, ptr %t1, align 8
+  %t0 = getelementptr inbounds i8, ptr %m1, i64 8
+  store ptr null, ptr %t0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %m1, i64 16, i1 false)
-  %t2 = call ptr @"??0View@@QEAA@V?$initializer_list@PEAH@std@@@Z"(ptr %m0, ptr %m2)
-  %t3 = load i64, ptr %m0, align 8
-  %t4 = call i32 @"?one@@YAH_KUView@@@Z"(i64 %t0, i64 %t3)
+  %t1 = call ptr @"??0View@@QEAA@V?$initializer_list@PEAH@std@@@Z"(ptr %m0, ptr %m2)
+  %t2 = load i64, ptr %m0, align 8
+  %t3 = load i64, ptr %v41, align 8
+  %t4 = call i32 @"?one@@YAH_KUView@@@Z"(i64 %t3, i64 %t2)
   ret i32 %t4
 }
 
@@ -163,17 +163,17 @@ L0:
   %m3 = alloca [16 x i8], align 8
   %v41 = alloca i64, align 8
   store i64 %a0, ptr %v41, align 8
-  %t0 = load i64, ptr %v41, align 8
-  %t1 = call ptr @"?S@FA@@SAPEAHXZ"()
-  store ptr %t1, ptr %m2, align 8
+  %t0 = call ptr @"?S@FA@@SAPEAHXZ"()
+  store ptr %t0, ptr %m2, align 8
   store ptr %m2, ptr %m1, align 8
-  %t2 = getelementptr inbounds i8, ptr %m1, i64 8
-  %t3 = getelementptr inbounds i8, ptr %m2, i64 8
-  store ptr %t3, ptr %t2, align 8
+  %t1 = getelementptr inbounds i8, ptr %m1, i64 8
+  %t2 = getelementptr inbounds i8, ptr %m2, i64 8
+  store ptr %t2, ptr %t1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m3, ptr align 8 %m1, i64 16, i1 false)
-  %t4 = call ptr @"??0View@@QEAA@V?$initializer_list@PEAH@std@@@Z"(ptr %m0, ptr %m3)
-  %t5 = load i64, ptr %m0, align 8
-  %t6 = call i32 @"?one@@YAH_KUView@@@Z"(i64 %t0, i64 %t5)
+  %t3 = call ptr @"??0View@@QEAA@V?$initializer_list@PEAH@std@@@Z"(ptr %m0, ptr %m3)
+  %t4 = load i64, ptr %m0, align 8
+  %t5 = load i64, ptr %v41, align 8
+  %t6 = call i32 @"?one@@YAH_KUView@@@Z"(i64 %t5, i64 %t4)
   ret i32 %t6
 }
 

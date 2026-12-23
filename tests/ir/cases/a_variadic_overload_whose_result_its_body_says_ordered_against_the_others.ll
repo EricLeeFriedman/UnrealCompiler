@@ -27,10 +27,10 @@ L0:
   %v51 = alloca ptr, align 8
   store ptr %a0, ptr %v50, align 8
   store ptr %a1, ptr %v51, align 8
-  %t0 = load ptr, ptr %v50, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %t0, i64 4, i1 false)
-  %t1 = load ptr, ptr %v51, align 8
-  %t2 = call i32 @"??$Concat@M@@YA?AU?$V2@M@@AEBU0@0@Z"(ptr %m0, ptr %t1)
+  %t0 = load ptr, ptr %v51, align 8
+  %t1 = load ptr, ptr %v50, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %t1, i64 4, i1 false)
+  %t2 = call i32 @"??$Concat@M@@YA?AU?$V2@M@@AEBU0@0@Z"(ptr %m0, ptr %t0)
   store i32 %t2, ptr %m1, align 4
   %t3 = load float, ptr %m1, align 4
   %t4 = fptosi float %t3 to i32
@@ -87,12 +87,12 @@ L0:
   store ptr %a0, ptr %v41, align 8
   store ptr %a1, ptr %v42, align 8
   store ptr %a2, ptr %v57, align 8
-  %t0 = load ptr, ptr %v41, align 8
+  %t0 = load ptr, ptr %v57, align 8
   %t1 = load ptr, ptr %v42, align 8
-  %t2 = call i32 @"??$Concat@M@@YA?AU?$V2@M@@AEBU0@0@Z"(ptr %t0, ptr %t1)
-  store i32 %t2, ptr %m1, align 4
-  %t3 = load ptr, ptr %v57, align 8
-  %t4 = call i32 @"??$Concat@M@@YA?AU?$V2@M@@AEBU0@0@Z"(ptr %m1, ptr %t3)
+  %t2 = load ptr, ptr %v41, align 8
+  %t3 = call i32 @"??$Concat@M@@YA?AU?$V2@M@@AEBU0@0@Z"(ptr %t2, ptr %t1)
+  store i32 %t3, ptr %m1, align 4
+  %t4 = call i32 @"??$Concat@M@@YA?AU?$V2@M@@AEBU0@0@Z"(ptr %m1, ptr %t0)
   store i32 %t4, ptr %m0, align 4
   %t5 = load i32, ptr %m0, align 4
   ret i32 %t5

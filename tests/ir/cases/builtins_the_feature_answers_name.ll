@@ -870,32 +870,32 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v78 = alloca i32, align 4
   %v79 = alloca i32, align 4
-  %t0 = shl i32 1, 20
-  %t1 = shl i32 1, 14
-  %t2 = call i32 @"??$overflow@H@@YAHHH@Z"(i32 %t0, i32 %t1)
-  %t3 = trunc i32 300 to i16
-  %t4 = trunc i32 200 to i16
-  %t5 = call i32 @"??$overflow@F@@YAHFF@Z"(i16 %t3, i16 %t4)
+  %t0 = shl i32 1, 14
+  %t1 = shl i32 1, 20
+  %t2 = call i32 @"??$overflow@H@@YAHHH@Z"(i32 %t1, i32 %t0)
+  %t3 = trunc i32 200 to i16
+  %t4 = trunc i32 300 to i16
+  %t5 = call i32 @"??$overflow@F@@YAHFF@Z"(i16 %t4, i16 %t3)
   %t6 = add nsw i32 %t2, %t5
   %t7 = call i32 @"??$overflow@I@@YAHII@Z"(i32 3, i32 5)
   %t8 = add nsw i32 %t6, %t7
-  %t9 = sext i32 62 to i64
-  %t10 = shl i64 1, %t9
-  %t11 = sext i32 4 to i64
-  %t12 = call i32 @"??$overflow@_J@@YAH_J0@Z"(i64 %t10, i64 %t11)
+  %t9 = sext i32 4 to i64
+  %t10 = sext i32 62 to i64
+  %t11 = shl i64 1, %t10
+  %t12 = call i32 @"??$overflow@_J@@YAH_J0@Z"(i64 %t11, i64 %t9)
   %t13 = add nsw i32 %t8, %t12
   store i32 %t13, ptr %v78, align 4
   %t14 = load i32, ptr %v78, align 4
   %t15 = mul nsw i32 %t14, 7
-  %t16 = sext i32 62 to i64
+  %t16 = sext i32 63 to i64
   %t17 = shl i64 1, %t16
-  %t18 = sext i32 62 to i64
+  %t18 = sext i32 63 to i64
   %t19 = shl i64 1, %t18
-  %t20 = sext i32 63 to i64
+  %t20 = sext i32 62 to i64
   %t21 = shl i64 1, %t20
-  %t22 = sext i32 63 to i64
+  %t22 = sext i32 62 to i64
   %t23 = shl i64 1, %t22
-  %t24 = call i32 @"?typed_overflow@@YAHHHII_J0_K1@Z"(i32 2000000000, i32 2000000000, i32 4000000000, i32 5, i64 %t17, i64 %t19, i64 %t21, i64 %t23)
+  %t24 = call i32 @"?typed_overflow@@YAHHHII_J0_K1@Z"(i32 2000000000, i32 2000000000, i32 4000000000, i32 5, i64 %t23, i64 %t21, i64 %t19, i64 %t17)
   %t25 = add nsw i32 %t15, %t24
   store i32 %t25, ptr %v78, align 4
   %t26 = load i32, ptr %v78, align 4
@@ -905,9 +905,9 @@ L0:
   store i32 %t29, ptr %v78, align 4
   %t30 = load i32, ptr %v78, align 4
   %t31 = mul nsw i32 %t30, 7
-  %t32 = sitofp i32 1 to double
-  %t33 = sitofp i32 2 to double
-  %t34 = call i32 @"?compare@@YAHNNN@Z"(double %t32, double %t33, double 0x7FF8000000000000)
+  %t32 = sitofp i32 2 to double
+  %t33 = sitofp i32 1 to double
+  %t34 = call i32 @"?compare@@YAHNNN@Z"(double %t33, double %t32, double 0x7FF8000000000000)
   %t35 = add nsw i32 %t31, %t34
   store i32 %t35, ptr %v78, align 4
   %t36 = load i32, ptr %v78, align 4

@@ -54,10 +54,10 @@ L0:
   %t3 = load i32, ptr %t2, align 4
   %t4 = add nsw i32 %t3, %t1
   store i32 %t4, ptr %t2, align 4
-  %t5 = load ptr, ptr %v28, align 8
-  call void @"?tail@?$Domain@DF@@QEBA?AU?$Domain@F@@XZ"(ptr %t5, ptr sret([4 x i8]) align 4 %m0)
-  %t6 = load ptr, ptr %v29, align 8
-  %t7 = call i32 @"??$format@F$$V@@YAHAEBU?$Domain@F@@PEAH@Z"(ptr %m0, ptr %t6)
+  %t5 = load ptr, ptr %v29, align 8
+  %t6 = load ptr, ptr %v28, align 8
+  call void @"?tail@?$Domain@DF@@QEBA?AU?$Domain@F@@XZ"(ptr %t6, ptr sret([4 x i8]) align 4 %m0)
+  %t7 = call i32 @"??$format@F$$V@@YAHAEBU?$Domain@F@@PEAH@Z"(ptr %m0, ptr %t5)
   %t8 = add nsw i32 %t7, 1
   ret i32 %t8
 }
@@ -90,10 +90,10 @@ L0:
   %t3 = load i32, ptr %t2, align 4
   %t4 = add nsw i32 %t3, %t1
   store i32 %t4, ptr %t2, align 4
-  %t5 = load ptr, ptr %v28, align 8
-  call void @"?tail@?$Domain@F@@QEBA?AU?$Domain@$$V@@XZ"(ptr %t5, ptr sret([4 x i8]) align 4 %m0)
-  %t6 = load ptr, ptr %v29, align 8
-  %t7 = call i32 @"?format@@YAHAEBU?$Domain@$$V@@PEAH@Z"(ptr %m0, ptr %t6)
+  %t5 = load ptr, ptr %v29, align 8
+  %t6 = load ptr, ptr %v28, align 8
+  call void @"?tail@?$Domain@F@@QEBA?AU?$Domain@$$V@@XZ"(ptr %t6, ptr sret([4 x i8]) align 4 %m0)
+  %t7 = call i32 @"?format@@YAHAEBU?$Domain@$$V@@PEAH@Z"(ptr %m0, ptr %t5)
   %t8 = add nsw i32 %t7, 1
   ret i32 %t8
 }

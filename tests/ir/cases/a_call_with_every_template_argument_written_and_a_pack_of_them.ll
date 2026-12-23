@@ -101,10 +101,10 @@ L0:
   store double %a1, ptr %v84, align 8
   store ptr %a2, ptr %v85, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v83, align 4
+  %t1 = load ptr, ptr %v85, align 8
   %t2 = load double, ptr %v84, align 8
-  %t3 = load ptr, ptr %v85, align 8
-  call void @"??$Broadcast@HINAEBUActivity@@@Base@@QEBAXINAEBUActivity@@@Z"(ptr %t0, i32 %t1, double %t2, ptr %t3)
+  %t3 = load i32, ptr %v83, align 4
+  call void @"??$Broadcast@HINAEBUActivity@@@Base@@QEBAXINAEBUActivity@@@Z"(ptr %t0, i32 %t3, double %t2, ptr %t1)
   ret void
 }
 
@@ -121,10 +121,10 @@ L0:
   store i32 %a1, ptr %v84, align 4
   store ptr %a2, ptr %v85, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v83, align 8
+  %t1 = load ptr, ptr %v85, align 8
   %t2 = load i32, ptr %v84, align 4
-  %t3 = load ptr, ptr %v85, align 8
-  call void @"??$Broadcast@HAEBUStr@@HAEA_N@Base@@QEBAXAEBUStr@@HAEA_N@Z"(ptr %t0, ptr %t1, i32 %t2, ptr %t3)
+  %t3 = load ptr, ptr %v83, align 8
+  call void @"??$Broadcast@HAEBUStr@@HAEA_N@Base@@QEBAXAEBUStr@@HAEA_N@Z"(ptr %t0, ptr %t3, i32 %t2, ptr %t1)
   ret void
 }
 
@@ -207,9 +207,9 @@ L0:
   store ptr %a0, ptr %v83, align 8
   store i32 %a1, ptr %v84, align 4
   store ptr %a2, ptr %v85, align 8
-  %t0 = load ptr, ptr %v83, align 8
-  %t1 = load ptr, ptr %v85, align 8
-  %t2 = call i32 @"??$Sum@$$CBUStr@@H_N@Base@@SAHAEBUStr@@AEAHAEA_N@Z"(ptr %t0, ptr %v84, ptr %t1)
+  %t0 = load ptr, ptr %v85, align 8
+  %t1 = load ptr, ptr %v83, align 8
+  %t2 = call i32 @"??$Sum@$$CBUStr@@H_N@Base@@SAHAEBUStr@@AEAHAEA_N@Z"(ptr %t1, ptr %v84, ptr %t0)
   %t3 = load ptr, ptr %this.addr, align 8
   %t4 = load i32, ptr %t3, align 4
   %t5 = add nsw i32 %t4, %t2

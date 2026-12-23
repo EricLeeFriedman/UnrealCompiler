@@ -71,11 +71,11 @@ L0:
   store i32 %a0, ptr %v70, align 4
   store ptr %a1, ptr %v71, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v70, align 4
-  %t2 = load ptr, ptr %v71, align 8
-  %t3 = call i32 @"??$build@_NV<lambda_2>@?1??run@@YAHXZ@@@YA?AU?$QF@_N@@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %t2)
-  store i32 %t3, ptr %m0, align 4
-  %t4 = call ptr @"??0Node@@QEAA@HAEBU?$QF@_N@@@Z"(ptr %t0, i32 %t1, ptr %m0)
+  %t1 = load ptr, ptr %v71, align 8
+  %t2 = call i32 @"??$build@_NV<lambda_2>@?1??run@@YAHXZ@@@YA?AU?$QF@_N@@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %t1)
+  store i32 %t2, ptr %m0, align 4
+  %t3 = load i32, ptr %v70, align 4
+  %t4 = call ptr @"??0Node@@QEAA@HAEBU?$QF@_N@@@Z"(ptr %t0, i32 %t3, ptr %m0)
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5
 }

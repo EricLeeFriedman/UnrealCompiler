@@ -223,9 +223,9 @@ L0:
   %t130 = load i32, ptr %v95, align 4
   %t131 = add nsw i32 %t130, %t129
   store i32 %t131, ptr %v95, align 4
-  %t132 = call i32 @"??BQ@@QEBAHXZ"(ptr %m2)
-  %t133 = call i64 @"??BL@@QEBA_JXZ"(ptr %m3)
-  %t134 = call i32 @"?given@@YAHH_J@Z"(i32 %t132, i64 %t133)
+  %t132 = call i64 @"??BL@@QEBA_JXZ"(ptr %m2)
+  %t133 = call i32 @"??BQ@@QEBAHXZ"(ptr %m3)
+  %t134 = call i32 @"?given@@YAHH_J@Z"(i32 %t133, i64 %t132)
   %t135 = icmp eq i32 %t134, 905
   %t136 = icmp eq i32 9, 9
   %t137 = zext i1 %t135 to i32

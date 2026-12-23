@@ -26,12 +26,12 @@ L0:
   %m3 = alloca [4 x i8], align 4
   %v52 = alloca [4 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
-  store i32 1, ptr %m0, align 4
+  store i32 3, ptr %m0, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 4, i1 false)
   store i32 2, ptr %m1, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m2, i8 0, i64 4, i1 false)
-  store i32 3, ptr %m2, align 4
-  %t0 = call ptr @"??$?0UZA@@UZB@@UZC@@@?$Tup@UZA@@UZB@@UZC@@@@QEAA@$$QEAUZA@@$$QEAUZB@@$$QEAUZC@@@Z"(ptr %v52, ptr %m0, ptr %m1, ptr %m2)
+  store i32 1, ptr %m2, align 4
+  %t0 = call ptr @"??$?0UZA@@UZB@@UZC@@@?$Tup@UZA@@UZB@@UZC@@@@QEAA@$$QEAUZA@@$$QEAUZB@@$$QEAUZC@@@Z"(ptr %v52, ptr %m2, ptr %m1, ptr %m0)
   %t1 = call ptr @"??0?$ZData@UZA@@UZB@@UZC@@@@QEAA@AEBU?$Tup@UZA@@UZB@@UZC@@@@@Z"(ptr %m3, ptr %v52)
   %t2 = load i32, ptr %m3, align 4
   %t3 = call i32 @"?Zf@@YAHU?$ZData@UZA@@UZB@@UZC@@@@@Z"(i32 %t2)

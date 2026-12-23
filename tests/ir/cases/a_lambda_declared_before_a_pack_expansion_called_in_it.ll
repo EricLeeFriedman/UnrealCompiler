@@ -46,8 +46,8 @@ L0:
   %t12 = getelementptr inbounds i8, ptr %v36, i64 12
   %t13 = sitofp i32 40 to float
   store float %t13, ptr %t12, align 4
-  %t14 = load i8, ptr %m0, align 1
-  call void @"??$map@V<lambda_1>@?1??run@@YAHXZ@U?$Vec@$03M@@U3@$0A@$00$01$02@@YA?AU?$Vec@$03M@@U?$index_sequence@$0A@$00$01$02@std@@$$QEAV<lambda_1>@?1??run@@YAHXZ@AEBU0@2@Z"(ptr sret([16 x i8]) align 4 %v37, i8 %t14, ptr %m1, ptr %v35, ptr %v36)
+  %t14 = load i8, ptr %m1, align 1
+  call void @"??$map@V<lambda_1>@?1??run@@YAHXZ@U?$Vec@$03M@@U3@$0A@$00$01$02@@YA?AU?$Vec@$03M@@U?$index_sequence@$0A@$00$01$02@std@@$$QEAV<lambda_1>@?1??run@@YAHXZ@AEBU0@2@Z"(ptr sret([16 x i8]) align 4 %v37, i8 %t14, ptr %m0, ptr %v35, ptr %v36)
   %t15 = call float @"??A?$Vec@$03M@@QEBAMH@Z"(ptr %v37, i32 0)
   %t16 = call float @"??A?$Vec@$03M@@QEBAMH@Z"(ptr %v37, i32 1)
   %t17 = sitofp i32 10 to float
@@ -78,15 +78,15 @@ L0:
   store ptr %r2, ptr %v42, align 8
   store i64 %a0, ptr %v33, align 8
   %t0 = load ptr, ptr %v28, align 8
-  %t1 = load ptr, ptr %v41, align 8
+  %t1 = load ptr, ptr %v42, align 8
   %t2 = load i64, ptr %v33, align 8
   %t3 = trunc i64 %t2 to i32
   %t4 = call float @"??A?$Vec@$03M@@QEBAMH@Z"(ptr %t1, i32 %t3)
-  %t5 = load ptr, ptr %v42, align 8
+  %t5 = load ptr, ptr %v41, align 8
   %t6 = load i64, ptr %v33, align 8
   %t7 = trunc i64 %t6 to i32
   %t8 = call float @"??A?$Vec@$03M@@QEBAMH@Z"(ptr %t5, i32 %t7)
-  %t9 = call float @"lambda.0"(ptr %t0, float %t4, float %t8)
+  %t9 = call float @"lambda.0"(ptr %t0, float %t8, float %t4)
   ret float %t9
 }
 

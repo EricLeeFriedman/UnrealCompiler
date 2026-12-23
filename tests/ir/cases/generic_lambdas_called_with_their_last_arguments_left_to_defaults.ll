@@ -63,10 +63,10 @@ L0:
   store ptr %a1, ptr %v34, align 8
   store i32 %a2, ptr %v35, align 4
   %t0 = load ptr, ptr %v20, align 8
-  %t1 = load ptr, ptr %v33, align 8
+  %t1 = load i32, ptr %v35, align 4
   %t2 = load ptr, ptr %v34, align 8
-  %t3 = load i32, ptr %v35, align 4
-  call void @"lambda.4"(ptr %t0, ptr %t1, ptr %t2, i32 %t3)
+  %t3 = load ptr, ptr %v33, align 8
+  call void @"lambda.4"(ptr %t0, ptr %t3, ptr %t2, i32 %t1)
   %t4 = load ptr, ptr %v34, align 8
   %t5 = load i32, ptr %t4, align 4
   %t6 = load ptr, ptr %v19, align 8
@@ -74,14 +74,14 @@ L0:
   %t8 = add nsw i32 %t7, %t5
   store i32 %t8, ptr %t6, align 4
   %t9 = load ptr, ptr %v20, align 8
-  %t10 = load ptr, ptr %v33, align 8
-  %t11 = load ptr, ptr %v34, align 8
-  call void @"lambda.4"(ptr %t9, ptr %t10, ptr %t11, i32 3)
+  %t10 = load ptr, ptr %v34, align 8
+  %t11 = load ptr, ptr %v33, align 8
+  call void @"lambda.4"(ptr %t9, ptr %t11, ptr %t10, i32 3)
   %t12 = load ptr, ptr %v24, align 8
-  %t13 = load ptr, ptr %v33, align 8
+  %t13 = sub nsw i32 0, 2
   %t14 = load ptr, ptr %v34, align 8
-  %t15 = sub nsw i32 0, 2
-  call void @"lambda.5"(ptr %t12, ptr %t13, ptr %t14, i32 7, i32 %t15)
+  %t15 = load ptr, ptr %v33, align 8
+  call void @"lambda.5"(ptr %t12, ptr %t15, ptr %t14, i32 7, i32 %t13)
   %t16 = load ptr, ptr %v34, align 8
   %t17 = load i32, ptr %t16, align 4
   %t18 = load ptr, ptr %v19, align 8

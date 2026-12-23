@@ -75,10 +75,10 @@ L0:
   %v35 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v35, align 4
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 48
-  %t2 = load i32, ptr %v35, align 4
-  %t3 = call i32 @"??$lb@QEAUIn@?$Q@H@@PEQ12@H@@YAHPEBQEAUIn@?$Q@H@@HHPEQ01@H@Z"(ptr %t1, i32 3, i32 %t2, i32 8)
+  %t0 = load i32, ptr %v35, align 4
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = getelementptr inbounds i8, ptr %t1, i64 48
+  %t3 = call i32 @"??$lb@QEAUIn@?$Q@H@@PEQ12@H@@YAHPEBQEAUIn@?$Q@H@@HHPEQ01@H@Z"(ptr %t2, i32 3, i32 %t0, i32 8)
   ret i32 %t3
 }
 

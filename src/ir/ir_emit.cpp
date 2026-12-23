@@ -6743,8 +6743,9 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
             if (s->field_decls.data[layout->first_field + i] == field) field_offset = static_cast<i64>(s->field_offsets.data[layout->first_field + i] / 8);
         }
         // (A member of an unnamed union or struct, "&FParticleOrder::Z": that class's place in
-        // the one around it, out to a class with a name.)
-        for (u32 hops = 0; field_offset >= 0 && owner_decl != 0 && p->decls.data[owner_decl].kind == DeclKind::Class && p->decls.data[owner_decl].name == 0; ++hops) {
+        // the one around it, out to one that is not such a member.)
+        for (u32 hops = 0; field_offset >= 0 && owner_decl != 0 && p->decls.data[owner_decl].kind == DeclKind::Class && p->decls.data[owner_decl].name == 0 &&
+                           (p->decls.data[owner_decl].reserved & kClassAnonymousMember) != 0; ++hops) {
             u32 outer_decl = p->scopes.data[p->decls.data[owner_decl].scope].owner;
             if (hops == 8 || outer_decl == 0) return fail(e, "a pointer to a data member whose place is not known");
             QualType outer = type_record(s, tag_key(s, outer_decl), owner_inst);
@@ -18564,6 +18565,7 @@ static Val expr_here(Emit* e, u32 node) {
                 if (!eval_node(s, node, e->typer.env, &value, &why)) return fail(e, "a __builtin_types_compatible_p of these types");
                 return constant(e, type_builtin(s, Builtin::Int), value.bits);
             }
+            if (kw_at(s, n.tok) == Kw::builtin_available) return constant(e, type_builtin(s, Builtin::Bool), 1);
             if (kw_at(s, n.tok) == Kw::generic_) {
                 u32 control = n.first;
                 Expr typed = control != 0 ? body_expr(&e->typer, control) : Expr{};

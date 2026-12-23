@@ -8254,6 +8254,8 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 u32 by_type = sema_required_align(s, type);
                 if (by_type != ~0u) align = max_of(align, by_type);
             }
+            // (clang's "__builtin_omp_required_simd_align(T)": a vector register's, whatever T is.)
+            if (n.kind == NodeKind::Alignof && str_eq(ident_text(s, s->p->toks.data[n.tok].ident), str_lit("__builtin_omp_required_simd_align"))) align = 16;
             *out = make_value(n.kind == NodeKind::Sizeof ? size : align, 64, true);
             return true;
         }
@@ -8463,6 +8465,11 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             return eval_call(e, n, out, depth);
         case NodeKind::Builtin: {
             if (kw_at(s, n.tok) == Kw::builtin_types_compatible_p) return types_compatible_value(e, n.first, out);
+            // ("__builtin_available(macos 10.12, *)": Windows is none of the platforms that have versions, so its "*" says yes.)
+            if (kw_at(s, n.tok) == Kw::builtin_available) {
+                *out = make_value(1, 1, true);
+                return true;
+            }
             if (kw_at(s, n.tok) == Kw::builtin_choose_expr || kw_at(s, n.tok) == Kw::generic_) return eval_chosen(e, node, out, depth);
             if (kw_at(s, n.tok) == Kw::builtin_bit_cast) return eval_bit_cast(e, n, out, depth);
             // "offsetof(T, m)": how far into a T its member m is, in bytes.

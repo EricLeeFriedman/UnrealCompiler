@@ -691,6 +691,7 @@ SemaCXX/warn-unsequenced-coro.cpp
 SemaCXX/warn-unused-local-typedef-x86asm.cpp
 SemaCXX/warn-unused-parameters.cpp
 SemaCXX/warn-unused-private-field-delayed-template.cpp
+SemaTemplate/GH75426.cpp
 SemaTemplate/PR25708.cpp
 SemaTemplate/PR77189.cpp
 SemaTemplate/ackermann.cpp

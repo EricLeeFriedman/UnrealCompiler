@@ -63,6 +63,8 @@ void look_keep(Parser* p, const Mark& mark);
 
 // At ( [ or {: skips to just after the matching closer. False at the end of the file.
 bool skip_balanced(Parser* p);
+bool at_gnu_asm(const Parser* p);  // (after "asm")
+bool skip_ms_asm(Parser* p);
 // True at a token that can close a template argument list: > and the tokens that start with it.
 bool at_greater(const Parser* p);
 // Takes one '>' off the current token.

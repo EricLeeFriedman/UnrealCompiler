@@ -5940,8 +5940,10 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     if (str_eq(text, str_lit("__builtin_launder"))) {
         // std::launder: the pointer it is given.
         Expr operand = type_expr(t, first_arg, depth + 1);
-        if (operand.type == 0 || s->p->nodes.data[first_arg].next != 0 || canonical_type(s, operand.type).kind != TypeKind::Pointer) return unknown();
-        return prvalue(canonical(s, operand.type) & ~kQualMask);
+        if (operand.type == 0 || s->p->nodes.data[first_arg].next != 0) return unknown();
+        QualType pointer = lvalue_converted(s, operand);  // (an array: a pointer to its first element)
+        if (pointer == 0 || canonical_type(s, pointer).kind != TypeKind::Pointer) return unknown();
+        return prvalue(canonical(s, pointer) & ~kQualMask);
     }
     if (text.len > 7 && std::memcmp(text.data, "__sync_", 7) == 0) {
         // GCC's older atomic operations on what a pointer to a whole number points to:
@@ -8616,12 +8618,14 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
             if (member && !is_static && (d.kind == DeclKind::Field || d.kind == DeclKind::Function || from_template)) {
                 // (In a template's instance, the class is that instance's: "&STableRow::GetBorder"
                 // in STableRow<T>. Of a data member of an unnamed union or struct, "&FParticleOrder::Z"
-                // of "union { float Z; uint32 C; };", the named class around it.)
+                // of "union { float Z; uint32 C; };", the class around it. A class with no name may be
+                // named otherwise, "&decltype(x)::m".)
                 u32 parent = d.parent;
-                for (u32 hops = 0; d.kind == DeclKind::Field && parent != 0 && p->decls.data[parent].kind == DeclKind::Class && p->decls.data[parent].name == 0 && hops < 8; ++hops) {
+                for (u32 hops = 0; d.kind == DeclKind::Field && parent != 0 && p->decls.data[parent].kind == DeclKind::Class && p->decls.data[parent].name == 0 &&
+                                   (p->decls.data[parent].reserved & kClassAnonymousMember) != 0 && hops < 8; ++hops) {
                     parent = p->decls.data[parent].parent;
                 }
-                if (parent == 0 || p->decls.data[parent].kind != DeclKind::Class || p->decls.data[parent].name == 0 || is_explicit_specialization(s, parent)) return unknown();
+                if (parent == 0 || p->decls.data[parent].kind != DeclKind::Class || is_explicit_specialization(s, parent)) return unknown();
                 Expr member_type = from_template ? type_expr(t, n.first, depth + 1) : decl_expr(t, decl, inst, depth);
                 if (from_template && member_type.type == 0) {
                     // (Of several member function templates, the one the call it is given to
@@ -11874,6 +11878,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Kw k = kw_at(s, n.tok);
             if (k == Kw::builtin_offsetof) return prvalue(type_builtin(s, Builtin::ULongLong));
             if (k == Kw::noop || k == Kw::builtin_types_compatible_p) return prvalue(type_builtin(s, Builtin::Int));
+            if (k == Kw::builtin_available) return prvalue(type_builtin(s, Builtin::Bool));
             if (k == Kw::builtin_choose_expr) {
                 // "__builtin_choose_expr(c, a, b)": a or b, as it is (an lvalue stays one).
                 u32 chosen = chosen_operand(s, node, t->env);

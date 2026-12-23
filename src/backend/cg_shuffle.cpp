@@ -104,7 +104,7 @@ bool shuffle_eight(FnCg* c, Reg to, Reg x, const u8* w) {
     u8 the = ANY;
     for (u32 k = 0; k < 8; k++) {
         if (w[k] == ANY) continue;
-        own &= w[k] / 4 == k / 4;
+        own &= w[k] / 4u == k / 4;
         same &= the == ANY || the == w[k];
         the = w[k];
     }
@@ -255,7 +255,7 @@ bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* wanted, bool y_is_ze
     for (u32 k = 0; k < 16; k++) {
         const u8 b = bytes[k];
         if (b == ANY) continue;
-        in_place &= (b & 15) == k || (y_is_zero && b >= 16);
+        in_place &= (b & 15u) == k || (y_is_zero && b >= 16);
         (b < 16 ? keep : take)[k] = 0xFF;
     }
     if (in_place) {

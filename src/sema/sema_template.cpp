@@ -1491,10 +1491,8 @@ static bool specs_surely_tied(Sema* s, const Match& a, const Match& b) {
     return spec_is_plain(s, a) && spec_is_plain(s, b) && !at_least_as_specialized(s, a, b) && !at_least_as_specialized(s, b, a);
 }
 
-// Among the specializations of `ti` (classes or variables, by `kind`), the one the arguments
-// select: 0 with Found::Yes if it is the template's own definition.
-// `*ambiguous`: another matches that is certainly neither more nor less specialized than it, [temp.spec.partial.match]/1.
-Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, bool* ambiguous, Why* why) {
+// choose_spec, with no pack element bound.
+static Found choose_spec_here(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, bool* ambiguous, Why* why) {
     const Parser* p = s->p;
     // The best match so far: each match is weighed against it as it is found, so there is no
     // limit on how many match (gtest's Types<T1, ..., T50> has 49 that match Types<A>).
@@ -1545,6 +1543,19 @@ Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args,
     }
     if (n != 0) *chosen = best;
     return Found::Yes;
+}
+
+// Among the specializations of `ti` (classes or variables, by `kind`), the one the arguments
+// select: 0 with Found::Yes if it is the template's own definition.
+// `*ambiguous`: another matches that is certainly neither more nor less specialized than it, [temp.spec.partial.match]/1.
+// (Not with an element of a pack bound for an expansion around it: the pack may be the specialization's own, "tup<typename
+// E<A, P>::type...>" in E<A, tup<P...>>, where E<A, P> is chosen for an element that is a tup.)
+Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, bool* ambiguous, Why* why) {
+    if (s->pack_subs.count == 0 || ti->first_spec == 0) return choose_spec_here(s, ti, parent, args, count, kind, chosen, ambiguous, why);
+    PacksAside aside = packs_aside_begin(s);
+    Found found = choose_spec_here(s, ti, parent, args, count, kind, chosen, ambiguous, why);
+    packs_aside_end(s, aside);
+    return found;
 }
 
 bool fail_inst(Sema* s, u32 inst, Why reason, Why* why) {

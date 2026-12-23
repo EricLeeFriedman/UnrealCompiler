@@ -2869,13 +2869,13 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
             return false;
         }
         if (declared != ft.c) return false;
-        if (argc < needed || argc > ft.c) continue;
+        if (argc < needed || (argc > ft.c && !(ft.flags & kTypeVariadic))) continue;
         Deduction deduction = {};
         deduction_begin(s, &deduction, tmpl);
         deduction.class_params = true;
         // (A parameter told two types by arguments of plain types, "C(T, T)" given an int and a double, is told none.)
         bool all = true;
-        for (u32 i = 0; i < argc; ++i) {
+        for (u32 i = 0; i < argc && i < ft.c; ++i) {
             const QualType param = s->type_lists.data[ft.b + i];
             const u32 plain = plain_parameter_of(s, param);
             if (!deduce_from_argument(&deduction, param, args[i]) && plain != 0 && slot_of(&deduction, plain) >= 0) all = false;

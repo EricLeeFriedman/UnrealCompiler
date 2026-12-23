@@ -72,3 +72,9 @@ template <typename T> void in_a_template(T t) {
     Pair p{t, 1};
 }
 void instantiate() { in_a_template(1); }
+// A constructor with "..." takes more arguments than it has parameters.
+template <typename T> struct Variadic {
+    Variadic(T, ...);
+};
+Variadic variadic(1.0, 2, 3);
+Variadic only_one(1);

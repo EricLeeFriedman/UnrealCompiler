@@ -3315,7 +3315,7 @@ void store_vbptrs(Emit* e, Str to, const RecordLayout* layout) {
     }
 }
 
-u32 class_instance(Sema* s, u32 inst);
+u32 class_instance(Sema* s, u32 member, u32 inst);
 
 // How far into an object of its class the "this" of member function `fn` (in `inst`) points:
 // for a virtual function whose slot is in the table of a base that is not at the object's start
@@ -3324,18 +3324,18 @@ u32 class_instance(Sema* s, u32 inst);
 u64 this_shift(Sema* s, u32 fn, u32 inst) {
     u32 declared = member_declaration(s, fn, inst);
     bool unknown = false;
-    if ((function_facts(s, declared, class_instance(s, inst), &unknown) & kFactVirtual) == 0 || unknown) return 0;
+    if ((function_facts(s, declared, class_instance(s, declared, inst), &unknown) & kFactVirtual) == 0 || unknown) return 0;
     if (s->p->decls.data[declared].name == kNameDestructor) {
         // (A virtual destructor that overrides only a virtual base's takes "this" at that base's
         // table, as "delete" does.)
         u32 owner = s->p->decls.data[declared].parent;
         Why why = Why::None;
-        const RecordLayout* layout = owner != 0 ? layout_of(s, tag_key(s, owner), class_instance(s, inst), &why) : nullptr;
+        const RecordLayout* layout = owner != 0 ? layout_of(s, tag_key(s, owner), class_instance(s, owner, inst), &why) : nullptr;
         return layout != nullptr ? deleter_shift(s, layout) : 0;
     }
     u64 offset = 0;
     u32 index = 0;
-    if (!sema_vtable_place(s, declared, class_instance(s, inst), &offset, &index)) return 0;
+    if (!sema_vtable_place(s, declared, class_instance(s, declared, inst), &offset, &index)) return 0;
     return offset;
 }
 
@@ -3661,7 +3661,7 @@ bool constructor_takes_flag(Sema* s, u32 fn, u32 inst) {
     u32 owner = home_scope(p, fn).owner;
     if (owner == 0 || p->decls.data[owner].kind != DeclKind::Class) return false;
     Why why = Why::None;
-    const RecordLayout* layout = layout_of(s, tag_key(s, owner), class_instance(s, inst), &why);
+    const RecordLayout* layout = layout_of(s, tag_key(s, owner), class_instance(s, owner, inst), &why);
     return layout != nullptr && layout->vbase_count != 0;
 }
 
@@ -5542,12 +5542,20 @@ const Scope& home_scope(const Parser* p, u32 fn) {
     return p->scopes.data[p->decls.data[placed].scope];
 }
 
-// The instance of the class a function in `inst` is a member of: `inst` itself, or for a
-// function template's own instance the one around it.
-u32 class_instance(Sema* s, u32 inst) {
+// The instance of the class that `member`, a member in `inst`, is one of: `inst` itself, or for a
+// function template's own instance the one around it. A class declared inside such a function is
+// made with the function: its members are in the function's instance.
+u32 class_instance(Sema* s, u32 member, u32 inst) {
     if (inst == 0) return 0;
+    const Parser* p = s->p;
     const Inst& in = s->insts.data[inst];
-    return in.tmpl != 0 && s->p->decls.data[in.tmpl].kind == DeclKind::FunctionTemplate ? in.parent : inst;
+    if (in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::FunctionTemplate) return inst;
+    for (u32 scope = p->decls.data[member].scope; scope != 0; scope = p->scopes.data[scope].parent) {
+        const ScopeKind kind = p->scopes.data[scope].kind;
+        if (kind == ScopeKind::Function || kind == ScopeKind::Block) return inst;
+        if (kind == ScopeKind::Namespace) break;
+    }
+    return in.parent;
 }
 
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
@@ -6734,7 +6742,7 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
         // The member's place in its own class, and that class's in the one the pointer names.
         Why why = Why::None;
         u32 owner_decl = p->scopes.data[p->decls.data[field].scope].owner;
-        u32 owner_inst = class_instance(s, field_inst);
+        u32 owner_inst = class_instance(s, field, field_inst);
         QualType owner = type_record(s, tag_key(s, owner_decl), owner_inst);
         const RecordLayout* layout = sema_type_layout(s, owner, &why);
         if (layout == nullptr) return fail(e, "a pointer to a data member of a class not laid out");
@@ -6828,7 +6836,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     if (held.kind != kPointer && held.kind != kPair && !(held.kind == kMember && held.bits == 3)) return fail(e, "a pointer to a member function of a class with a virtual base");
     u32 declared = member_declaration(s, decl, inst);
     bool unknown = false;
-    bool is_virtual = (function_facts(s, declared, class_instance(s, inst), &unknown) & kFactVirtual) != 0;
+    bool is_virtual = (function_facts(s, declared, class_instance(s, declared, inst), &unknown) & kFactVirtual) != 0;
     if (unknown) return fail(e, "a pointer to a member function that may be virtual");
     QualType fn_type = canonical(s, mc.a) & ~kQualMask;
     // (Of a class with more than one base: the function and where the class it is a member of
@@ -6836,7 +6844,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     u64 adjust = 0;
     if (held.kind == kPair || held.kind == kMember) {
         bool down = false;
-        QualType owner = type_record(s, tag_key(s, home_scope(p, declared).owner), class_instance(s, inst));
+        QualType owner = type_record(s, tag_key(s, home_scope(p, declared).owner), class_instance(s, declared, inst));
         if (!class_offset(s, canonical(s, mc.b) & ~kQualMask, canonical(s, owner) & ~kQualMask, &adjust, &down) || down) {
             return fail(e, "a pointer to a member function of a base whose place is not known");
         }
@@ -6850,10 +6858,10 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     // function is: "this" is moved to that table too.)
     u32 slot = 0;
     u64 table = 0;
-    if (!sema_vtable_place(s, declared, class_instance(s, inst), &table, &slot)) return fail(e, "a pointer to a virtual function whose slot is not known");
+    if (!sema_vtable_place(s, declared, class_instance(s, declared, inst), &table, &slot)) return fail(e, "a pointer to a virtual function whose slot is not known");
     if (table != 0 && held.kind != kPair && held.kind != kMember) return fail(e, "a pointer to a virtual function in a base's table");
     adjust += table;
-    u64 key = (u64{0x80000000u | class_instance(s, inst)} << 32) | declared;
+    u64 key = (u64{0x80000000u | class_instance(s, declared, inst)} << 32) | declared;
     Val made = {};
     made.type = type;
     made.scalar = Scalar{kPointer, 64, false};
@@ -6865,7 +6873,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     // The name: the class the function is declared in, and the slot's offset as names write numbers.
     u64 name_at = arena_pos(e->scratch);
     put(e->scratch, str_lit("@\"??_9"));
-    if (!sema_mangle_class(s, type_record(s, tag_key(s, home_scope(p, declared).owner), class_instance(s, inst)), e->scratch)) {
+    if (!sema_mangle_class(s, type_record(s, tag_key(s, home_scope(p, declared).owner), class_instance(s, declared, inst)), e->scratch)) {
         return fail(e, "a pointer to a virtual function of a class with no mangled name yet");
     }
     put(e->scratch, str_lit("$B"));
@@ -7109,7 +7117,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     if (d.kind == DeclKind::UsingDecl) {
         // "using Base::m;" in the class: the base's member.
         u32 named = decl;
-        u32 named_inst = class_instance(s, e->inst);
+        u32 named_inst = class_instance(s, decl, e->inst);
         // (Or a class this one derives from has it: the instance of that class the name is
         // found in, "using TStepExecuterBase<MapQueryStep>::Step;" named in a class derived
         // from TMapStepExecuterBase<X>.)
@@ -10399,7 +10407,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     u64 offset = 0;
     // (Of a class template's instance: that instance among the bases, where the same
     // template may be a base more than once, "ParmBase<int, 0>, ParmBase<int, 1>".)
-    u32 owner_instance = class_instance(s, callee_inst);
+    u32 owner_instance = class_instance(s, home.owner, callee_inst);
     const RecordLayout* owner_layout = owner_instance != 0 ? sema_type_layout(s, type_record(s, tag_key(s, home.owner), owner_instance), &why) : nullptr;
     const auto place = [&](QualType of, u64* at) {
         const RecordLayout* whole = sema_type_layout(s, of, &why);
@@ -10481,14 +10489,14 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             // one that is, or may be, virtual, since it lays the class out.)
             if (!direct && !final) {
                 bool may_be = false;
-                u8 facts = function_facts(s, declared, class_instance(s, callee_inst), &may_be);
+                u8 facts = function_facts(s, declared, class_instance(s, declared, callee_inst), &may_be);
                 if (((facts & kFactVirtual) != 0 || may_be) && !object_class_final(e, object_node, arrow, given)) {
                     is_virtual = (facts & kFactVirtual) != 0;
                     unknown = may_be;
                 }
             }
             if (unknown) return fail(e, "a call of a function that may be virtual");
-            if (is_virtual && !sema_vtable_place(s, declared, class_instance(s, callee_inst), &table_at, &slot)) {
+            if (is_virtual && !sema_vtable_place(s, declared, class_instance(s, declared, callee_inst), &table_at, &slot)) {
                 return fail(e, "a call of a virtual function whose slot is not known");
             }
             // (C++17's "b = a" with an operator=: `a` first, so the object is placed after the arguments.)
@@ -23894,7 +23902,7 @@ void member_initializers(Emit* e, u32 fn) {
             }
             if (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Typedef && mi.extra == mi.tok + 1) {
                 // By a typedef of the base, "Super(args)".
-                QualType meant = decl_type(s, mi.ref, class_instance(s, e->inst));
+                QualType meant = decl_type(s, mi.ref, class_instance(s, mi.ref, e->inst));
                 const Type mc = meant != 0 && !is_unresolved(s, meant) ? canonical_type(s, meant) : Type{};
                 if (mc.kind == TypeKind::Record && tag_key(s, mc.a) == tag_key(s, named) && mc.d == base_inst) return child;
             }
@@ -29749,7 +29757,7 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
     Str target = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
     u32 owner = p->decls.data[member_declaration(s, fn, inst)].parent;
     u64 cls_at = arena_pos(m->scratch);
-    if (owner == 0 || !sema_mangle_class(s, type_record(s, tag_key(s, owner), class_instance(s, inst)), m->scratch)) return Str{};
+    if (owner == 0 || !sema_mangle_class(s, type_record(s, tag_key(s, owner), class_instance(s, owner, inst)), m->scratch)) return Str{};
     Str cls = Str{reinterpret_cast<const char*>(m->scratch->base) + cls_at, arena_pos(m->scratch) - cls_at};
     // The access letter: just past the class's name in the function's.
     u64 access_at = 0;

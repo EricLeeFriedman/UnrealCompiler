@@ -1269,6 +1269,93 @@ static bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
 static bool chosen_deleted(Sema* s, u32 fn);
 static Answer converts(Sema* s, QualType from, QualType to, Why* why);
 
+// The layout of class `c` or, where it has no members of its own, of the base that has: a class of
+// standard layout has its members in one class. Null where one is not known.
+static const RecordLayout* layout_with_members(Sema* s, const Type& c, Why* why) {
+    const RecordLayout* layout = layout_of(s, c.a, c.d, why);
+    for (u32 depth = 0; layout != nullptr && layout->field_count == 0 && layout->base_count != 0; ++depth) {
+        const RecordLayout* next = nullptr;
+        for (u32 i = 0; i < layout->base_count; ++i) {
+            const BasePlace base = s->bases.data[layout->first_base + i];
+            const RecordLayout* bl = layout_of(s, base.decl, base.inst, why);
+            if (bl == nullptr || depth > 64) return nullptr;
+            if (!(bl->flags & kLayoutEmpty)) next = bl;
+        }
+        if (next == nullptr) break;
+        layout = next;
+    }
+    return layout;
+}
+
+// Whether two types are layout-compatible, [basic.types.general]/11: the same ignoring cv, two enumerations of one underlying
+// type, two classes of standard layout whose members are so in order, or two unions whose members are so in some order.
+static Answer layout_compatible(Sema* s, QualType a, QualType b, Why* why, u32 depth) {
+    const Type ca = canonical_type(s, a);
+    const Type cb = canonical_type(s, b);
+    if ((canonical(s, a) & ~kQualMask) == (canonical(s, b) & ~kQualMask)) return Answer::Yes;
+    if (ca.kind != cb.kind) return Answer::No;
+    if (ca.kind == TypeKind::Array) {
+        // (An array's qualifiers are its elements'.)
+        QualType ea = a;
+        QualType eb = b;
+        while (canonical_type(s, ea).kind == TypeKind::Array && canonical_type(s, eb).kind == TypeKind::Array) {
+            const Type aa = canonical_type(s, ea);
+            const Type ab = canonical_type(s, eb);
+            if (aa.b != ab.b || ((aa.flags ^ ab.flags) & kTypeIncomplete) != 0) return Answer::No;
+            ea = aa.a;
+            eb = ab.a;
+        }
+        return answer((canonical(s, ea) & ~kQualMask) == (canonical(s, eb) & ~kQualMask));
+    }
+    if (ca.kind == TypeKind::Enum) {
+        const u32 da = tag_definition(s, ca.a);
+        const u32 db = tag_definition(s, cb.a);
+        const QualType ua = decl_type(s, da != 0 ? da : ca.a, ca.d);
+        const QualType ub = decl_type(s, db != 0 ? db : cb.a, cb.d);
+        if (ua == 0 || ub == 0 || is_unresolved(s, ua) || is_unresolved(s, ub)) return Answer::Unknown;
+        return answer((canonical(s, ua) & ~kQualMask) == (canonical(s, ub) & ~kQualMask));
+    }
+    if (ca.kind != TypeKind::Record) return Answer::No;
+    const Answer standard_a = class_trait(s, Trait::IsStandardLayout, a, why);
+    const Answer standard_b = class_trait(s, Trait::IsStandardLayout, b, why);
+    if (standard_a == Answer::No || standard_b == Answer::No) return Answer::No;
+    if (standard_a == Answer::Unknown || standard_b == Answer::Unknown || depth > 32) return Answer::Unknown;
+    // (Copied: laying out another class may move the list of layouts.)
+    const RecordLayout* found_a = layout_with_members(s, ca, why);
+    const RecordLayout la = found_a != nullptr ? *found_a : RecordLayout{};
+    const RecordLayout* found_b = layout_with_members(s, cb, why);
+    const RecordLayout lb = found_b != nullptr ? *found_b : RecordLayout{};
+    if (found_a == nullptr || found_b == nullptr) return Answer::Unknown;
+    const bool is_union = (la.flags & kLayoutUnion) != 0;
+    if (is_union != ((lb.flags & kLayoutUnion) != 0) || la.field_count != lb.field_count) return Answer::No;
+    const u32 count = la.field_count;
+    if (is_union && count > 64) return Answer::Unknown;
+    u64 taken = 0;
+    Answer all = Answer::Yes;
+    for (u32 i = 0; i < count && all != Answer::No; ++i) {
+        Answer found = Answer::No;
+        for (u32 j = is_union ? 0 : i; j < (is_union ? count : i + 1) && found != Answer::Yes; ++j) {
+            if (is_union && ((taken >> j) & 1) != 0) continue;
+            const u32 fa = s->field_decls.data[la.first_field + i];
+            const u32 fb = s->field_decls.data[lb.first_field + j];
+            bool bits_a = false;
+            bool bits_b = false;
+            // (A member whose place may be shared ends the initial sequence the two have in common.)
+            if (((info_of(s, fa, la.inst)->facts | info_of(s, fb, lb.inst)->facts) & kFactNoUniqueAddress) != 0) return Answer::No;
+            const u32 width_a = field_bit_width(s, fa, la.inst, &bits_a);
+            const u32 width_b = field_bit_width(s, fb, lb.inst, &bits_b);
+            if (bits_a != bits_b || width_a != width_b) continue;
+            const QualType ta = decl_type(s, fa, la.inst);
+            const QualType tb = decl_type(s, fb, lb.inst);
+            const Answer one = ta == 0 || tb == 0 || is_unresolved(s, ta) || is_unresolved(s, tb) ? Answer::Unknown : layout_compatible(s, ta, tb, why, depth + 1);
+            if (one != Answer::No) found = one;
+            if (one == Answer::Yes && is_union) taken |= u64{1} << j;
+        }
+        if (found != Answer::Yes) all = found;
+    }
+    return all;
+}
+
 // Whether a value of type `from`, of another class, makes an object of class `cls` only through a conversion function that gives a
 // reference to such an object, one the class cannot be copied or moved from: then none is made. (`direct`: "T x(v)", for which an
 // explicit constructor or conversion function may be chosen too.)
@@ -2985,19 +3072,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             break;
         }
         case Trait::IsLayoutCompatible: {
-            // Two types that are the same ignoring cv, or of different kinds (no class beside a
-            // number): the same one's layout is compatible where a class's is standard.
-            if (count != 2) break;
-            const Type c1 = canonical_type(s, types[1]);
-            QualType u0 = t0 & ~kQualMask;
-            QualType u1 = canonical(s, types[1]) & ~kQualMask;
-            if (u0 == u1) {
-                result = c0.kind == TypeKind::Record ? class_trait(s, Trait::IsStandardLayout, t0, why) : Answer::Yes;
-            } else if (c0.kind != TypeKind::Record && c0.kind != TypeKind::Enum && c1.kind != TypeKind::Record && c1.kind != TypeKind::Enum) {
-                result = Answer::No;
-            } else if ((c0.kind == TypeKind::Record) != (c1.kind == TypeKind::Record)) {
-                result = Answer::No;
-            }
+            if (count == 2) result = layout_compatible(s, t0, types[1], why, 0);
             break;
         }
         case Trait::IsConvertibleTo:

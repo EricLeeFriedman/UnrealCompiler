@@ -702,7 +702,7 @@ OTHER_HOST = re.compile(r"REQUIRES:.*\bsystem-(?!windows|linux)\w+")
 # an operator new whose size is an unsigned int or long and not the target's size_t.
 OTHER_ABI = {
     "CodeGenCXX/bitfield-layout.cpp", "CodeGenCXX/no-unique-address.cpp", "CodeGenCXX/pr54845.cpp", "CodeGenCoroutines/coro-alloc.cpp",
-    "SemaCXX/warn-new-overaligned-2.cpp", "SemaCXX/warn-new-overaligned-3.cpp",
+    "CodeGenCXX/DynArrayInit.cpp", "SemaCXX/warn-new-overaligned-2.cpp", "SemaCXX/warn-new-overaligned-3.cpp",
 }
 
 UNSUPPORTED_MODE = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl)|-fobjc|-cl-std|-fopenmp|-fsycl|-fcuda|-emit-|-ast-|-fmodules|-triple\s+(?!x86_64|i[3-6]86)")

@@ -150,10 +150,10 @@ bool specifiers_fit(Sema* s, u32 decl, const Specifiers& spec) {
     if (d.kind != DeclKind::Field || p->lang_c) return true;
     if (w & (kSpecExtern | kSpecRegister | kSpecThreadLocal | kSpecConstexpr | kSpecAuto)) return false;
     if (!(w & kSpecMutable)) return true;
-    // (A mutable member is no reference and not const.)
+    // (A mutable member is not const. A reference may be one, as MSVC and clang for Windows have it.)
     const QualType type = decl_is_dependent(s, decl) ? 0 : decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return true;
-    return !(qt_quals(canonical(s, type)) & kQualConst) && canonical_type(s, type).kind != TypeKind::LValueRef && canonical_type(s, type).kind != TypeKind::RValueRef;
+    return !(qt_quals(canonical(s, type)) & kQualConst);
 }
 
 // ---- functions ----
@@ -229,6 +229,32 @@ bool may_be_defaulted(u32 name) {
     }
 }
 
+// A constructor that may be written "= default": one of no parameters, or that copies or moves an object of its class.
+bool constructor_may_be_defaulted(Sema* s, u32 fn, const Type& type) {
+    if (type.c != 1) return type.c == 0;
+    const QualType given = s->type_lists.data[type.b];
+    if (is_unresolved(s, given)) return true;
+    const Type ref = canonical_type(s, given);
+    if (ref.kind != TypeKind::LValueRef && ref.kind != TypeKind::RValueRef) return false;
+    const Type cls = canonical_type(s, ref.a);
+    return is_unresolved(s, ref.a) || (cls.kind == TypeKind::Record && tag_key(s, cls.a) == tag_key(s, s->p->decls.data[fn].parent));
+}
+
+// "S(S);": a constructor that would need a copy to make one. (With more parameters, each with a default, the same.)
+bool copies_by_value(Sema* s, u32 fn, const Type& type) {
+    const Parser* p = s->p;
+    if (type.c == 0 || (p->decls.data[fn].flags & kDeclFriend)) return false;
+    const QualType given = s->type_lists.data[type.b];
+    if (is_unresolved(s, given)) return false;
+    const Type cls = canonical_type(s, given);
+    if (cls.kind != TypeKind::Record || tag_key(s, cls.a) != tag_key(s, p->decls.data[fn].parent)) return false;
+    u32 at = 0;
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Param && at++ != 0 && p->decls.data[c].init == 0) return false;
+    }
+    return true;
+}
+
 void check_function_form(Sema* s, u32 fn, const DeclSyntax& x, const Specifiers& spec) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[fn];
@@ -238,7 +264,8 @@ void check_function_form(Sema* s, u32 fn, const DeclSyntax& x, const Specifiers&
     const u32 object_flags = kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue;
     const u32 type_words = spec.words & (kSpecVoid | kSpecInt | kSpecFloating | kSpecDouble | kSpecChar | kSpecOtherChar | kSpecSizedInt | kSpecShort | kSpecSigned | kSpecUnsigned | kSpecAuto | kSpecTag);
     if (d.name == kNameConstructor || d.name == kNameDestructor || d.name == kNameConversion) {
-        const bool wrong = type_words != 0 || spec.longs != 0 || (spec.words & kSpecStatic) || (d.name != kNameConversion && (type.flags & object_flags)) || (d.name != kNameConstructor && type.c != 0 && !has_explicit_object_param(p, fn));
+        const bool wrong = type_words != 0 || spec.longs != 0 || (spec.words & kSpecStatic) || (d.name != kNameConversion && (type.flags & object_flags)) || (d.name != kNameConstructor && type.c != 0 && !has_explicit_object_param(p, fn)) ||
+                           (d.name == kNameConstructor && (copies_by_value(s, fn, type) || ((x.extra & kSyntaxDefaulted) && !constructor_may_be_defaulted(s, fn, type))));
         if (wrong) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
         return;
     }
@@ -357,7 +384,8 @@ void check_member_again(Sema* s, u32 decl) {
                                               : (is_data_or_type(d.kind) && (is_data_or_type(other.kind) || other.kind == DeclKind::Function || other.kind == DeclKind::FunctionTemplate)) ||
                                                     (d.kind == DeclKind::Function && is_data_or_type(other.kind));
             if (!clash) continue;
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberRedeclared);
+            // (At the second of the two: for a member of an unnamed union, the class's own may come after it.)
+            sema_report(s, x > decl ? other.tok : d.tok, DiagSeverity::Error, DiagCode::MemberRedeclared);
             return;
         }
         // (A member of an unnamed union or struct is one of the class around it too.)

@@ -182,7 +182,8 @@ void gen_vector_cast(FnCg* c, u32 i, const Inst& inst) {
 void gen_bitcast(FnCg* c, u32 i, const Inst& inst) {
     const TyInfo to_type = type_info(c, inst.type);
     bool from_bools = is_vector(c, inst.b) && vec_info(c, inst.b).bits == 1, to_bools = is_vector(c, inst.type) && vec_info(c, inst.type).bits == 1;
-    if (!from_bools && !to_bools && to_type.cls == C_XMM && type_info(c, inst.b).cls == C_XMM) {
+    // (A constant is read as the type it is of.)
+    if (!from_bools && !to_bools && to_type.cls == C_XMM && type_info(c, inst.b).cls == C_XMM && op_kind(inst.a) != OPK_CONST) {
         Inst same = inst;
         same.op = OP_FREEZE;
         gen_freeze(c, i, same);

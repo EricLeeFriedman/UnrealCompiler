@@ -18,4 +18,9 @@ UC_ASSERT_PLAIN_DATA(VerifyError);
 // `scratch` is left as it was found. False with the first fault found in `error`.
 bool ir_verify(Module* m, Arena* scratch, VerifyError* error);
 
+// Checks what a pass that rewrites functions may get wrong and a module that LLVM's own parser accepts has
+// right: every value is made before it is used, on every way there, and every phi has one value for each edge to
+// its block. For a module that ir_verify has accepted.
+bool ir_verify_flow(Module* m, Arena* scratch, VerifyError* error);
+
 }  // namespace uc::be

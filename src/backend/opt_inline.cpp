@@ -1,0 +1,345 @@
+// Inlining: a function is written again with the bodies of the functions it calls in place of some calls.
+//
+// Everything is copied in reverse postorder, so a value is written before what uses it and an operand
+// is known when it is copied; only phis and the blocks that branches name are filled in at the end.
+// The callee was optimized before (opt.cpp goes callees first), so what is copied is as small as it gets.
+#include "backend/opt_body.h"
+
+namespace uc::be {
+
+namespace {
+
+// Instructions of a callee, less what the call itself would take, up to which it is copied.
+constexpr i32 SIZE_PLAIN = 30, SIZE_HINT = 45, SIZE_ONLY_ONCE = 400, SIZE_COLD = 0;
+// A function that has grown to this many takes in only what must be.
+constexpr u32 SIZE_CALLER = 20000;
+
+struct Site {
+    u32 callee;       // in Module::functions
+    u32 first_slot;   // of its stack slots, in Inliner::hoisted
+    u32 first_exit, exit_count;  // in Inliner::exits: the blocks written that go where the call unwinds to
+};
+
+// A function that is being copied: the caller, or a callee at one site.
+struct Frame {
+    View v;
+    Operand* map;     // by instruction: what it is in the new function
+    u32* first_new;   // by block: the block a branch to it goes to, or OPT_NONE when it is not reached
+    u32* last_new;    // and the one its end is in
+};
+
+struct BlockPatch { u32 word; u32* block; };  // the word is to be what *block is at the end
+struct PhiPatch { u32 inst; u32 frame; u32 from; };
+
+struct Inliner {
+    Opt* o;
+    Module* m;
+    Body* out;
+    Array<Frame> frames;
+    Array<Site> sites;
+    u32* site_of;     // by instruction of the caller: its site plus one
+    Array<u32> exits;
+    Array<BlockPatch> patches;
+    Array<PhiPatch> phis;
+};
+
+u32 cur_block(const Inliner* n) { return n->out->blocks.count - 1; }
+void put_br(Inliner* n, u32* to, u32 loc) {
+    u32 at = body_put(n->out, make_inst(OP_BR, T_VOID, 0, 0), loc);
+    n->patches.push(BlockPatch{at * 4 + 2, to});
+    body_close(n->out);
+}
+
+// Whether a call is replaced by the body of what it calls. `cold`: where it is, the program seldom is.
+bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size, u32* callee) {
+    Module* m = o->m;
+    const CallWords* call = call_words(v.extra, inst);
+    if (op_kind(call->callee) != OPK_GLOBAL || inst.sub == TAIL_MUSTTAIL || call->cconv != 0) return false;
+    const Symbol& s = m->symbols.data[op_payload(call->callee)];
+    if (s.kind != SYM_FUNCTION || !s.body || !(s.flags & SF_DEFINED)) return false;
+    if (call->fn_type && call->fn_type != s.type) return false;
+    if (call->fn_attrs && (m->fn_attrs.data[call->fn_attrs].flags & FA_NOINLINE)) return false;
+    const FnInfo& to = o->info[s.body];
+    const Function& body = m->functions.data[s.body];
+    if (!to.inlinable || to.group == o->info[o->function].group || body.arg_count != call->arg_count) return false;
+    // (C lets a function be called as another type than its own.)
+    const TypeId* types = m->type_members.data + m->types.data[s.type].elem;
+    const CallArg* args = call_args(v.extra, inst);
+    if (types[0] != inst.type) return false;
+    for (u32 k = 0; k < call->arg_count; k++) if (types[k + 1] != args[k].type) return false;
+    const Function& self = m->functions.data[o->function];
+    if (self.coro_frame && to.has_pads) return false;
+    if (body.personality && self.personality && body.personality != self.personality) return false;
+    u32 theirs = s.attrs ? m->fn_attrs.data[s.attrs].flags : 0, own_attrs = m->symbols.data[self.symbol].attrs;
+    u32 ours = own_attrs ? m->fn_attrs.data[own_attrs].flags : 0;
+    if ((theirs & (FA_AVX | FA_F16C)) & ~ours) return false;
+    if (to.has_pads && call->funclet && inst.op == OP_CALL) return false;       // (where would its own unwind to?)
+    if (inst.op == OP_INVOKE && to.pad_calls && to.inner_unwind) return false;
+    *callee = s.body;
+    if (to.always) return true;
+    i32 size = static_cast<i32>(to.size) - 4 - static_cast<i32>(call->arg_count);
+    i32 most = cold ? SIZE_COLD : to.only_once ? SIZE_ONLY_ONCE : to.hint ? SIZE_HINT : SIZE_PLAIN;
+    if (caller_size > SIZE_CALLER) most = SIZE_COLD;
+    return size <= most;
+}
+
+// Copies instruction `i` of a frame. Its phis' pairs and the blocks it names wait for the end.
+u32 copy(Inliner* n, u32 frame, u32 i, u32 loc) {
+    Opt* o = n->o;
+    Body* out = n->out;
+    const Frame& f = n->frames.data[frame];
+    const Inst& old = f.v.insts[i];
+    if (old.op == OP_PHI) {
+        u32 at = body_put(out, make_inst(OP_PHI, old.type, 0, 0), loc);
+        n->phis.push(PhiPatch{at, frame, i});
+        return at;
+    }
+    u32 at = body_copy(o, out, f.v, i, loc);
+    Inst* inst = &out->insts.data[at];
+    o->slots.clear();
+    inst_operand_slots(n->m, out->extra.data, inst, &o->slots);
+    for (Operand* slot : o->slots) {
+        if (is_value(*slot)) *slot = f.map[op_payload(*slot) - 1];
+    }
+    if (op_is_terminator(inst->op)) {
+        o->block_slots.clear();
+        inst_successor_slots(out->extra.data, inst, &o->block_slots);
+        for (u32* slot : o->block_slots) n->patches.push(BlockPatch{word_of(out, slot), &f.first_new[*slot]});
+        body_close(out);
+    }
+    return at;
+}
+
+u32 push_frame(Inliner* n, const View& v) {
+    Arena* scratch = n->o->scratch;
+    Frame f = {};
+    f.v = v;
+    f.map = push_array_zero<Operand>(scratch, v.inst_count);
+    f.first_new = push_array<u32>(scratch, v.block_count);
+    f.last_new = push_array<u32>(scratch, v.block_count);
+    memset(f.first_new, 0xFF, u64{v.block_count} * 4);
+    memset(f.last_new, 0xFF, u64{v.block_count} * 4);
+    return n->frames.push(f);
+}
+
+// Writes the callee of a site where the call is; what the call returned is `*result`.
+void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand* result) {
+    Opt* o = n->o;
+    Module* m = n->m;
+    Body* out = n->out;
+    Site* site = &n->sites.data[site_index];
+    const Function& callee = m->functions.data[site->callee];
+    const Frame caller = n->frames.data[0];
+    const CallWords* call = call_words(caller.v.extra, call_inst);
+    const CallArg* args = call_args(caller.v.extra, call_inst);
+    View v = {m->insts.data + callee.first_inst, m->extra.data + callee.first_extra, m->blocks.data + callee.first_block, nullptr,
+              callee.inst_count, callee.block_count, callee.arg_count};
+    u32 frame = push_frame(n, v);
+    const Frame f = n->frames.data[frame];
+    for (u32 k = 0; k < call->arg_count; k++) f.map[k] = is_value(args[k].value) ? caller.map[op_payload(args[k].value) - 1] : args[k].value;
+    Operand funclet = is_value(call->funclet) ? caller.map[op_payload(call->funclet) - 1] : call->funclet;
+    bool invoke = call_inst.op == OP_INVOKE;
+    u32* unwind = invoke ? &caller.first_new[call->unwind] : nullptr;
+    site->first_exit = n->exits.count;
+    Array<u32> order = {};
+    order.init(o->scratch, v.block_count);
+    order_blocks(o, v, &order);
+    u32 returns = 0;
+    for (u32 b : order) returns += block_end(v, b).op == OP_RET;
+    // The one return at the very end just goes on into what follows.
+    bool falls_out = returns == 1 && block_end(v, order.last()).op == OP_RET;
+    u32* after = push_array<u32>(o->scratch, 1);
+    struct Return { Operand value; u32 block; };
+    Return* returned = push_array<Return>(o->scratch, returns);
+    u32 return_count = 0, slot = site->first_slot;
+    TypeId type = T_VOID;
+    for (u32 b : order) {
+        if (b != 0) body_open(out);
+        f.first_new[b] = cur_block(n);
+        const Block& block = v.blocks[b];
+        for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
+            const Inst& inst = v.insts[i];
+            if (inst.op == OP_ALLOCA) {
+                f.map[i] = op_value(++slot);
+                continue;
+            }
+            if (inst.op == OP_RET) {
+                type = inst.type;
+                Operand value = type != T_VOID && is_value(inst.a) ? f.map[op_payload(inst.a) - 1] : inst.a;
+                returned[return_count++] = Return{value, cur_block(n)};
+                if (!falls_out) put_br(n, after, loc);
+                continue;
+            }
+            u32 at = copy(n, frame, i, loc);
+            f.map[i] = op_value(at + 1);
+            Inst* put = &out->insts.data[at];
+            u32* x = out->extra.data;
+            switch (inst.op) {
+                case OP_CALL: case OP_INVOKE: {
+                    CallWords* words = reinterpret_cast<CallWords*>(x + put->a);
+                    // (The arguments may now be slots of the caller's, which a tail call must not be given.)
+                    if (put->sub == TAIL_TAIL) put->sub = TAIL_NONE;
+                    if (funclet && !words->funclet && !(callee_flags(o, words) & SYM_INTRINSIC)) words->funclet = funclet;
+                    if (inst.op == OP_INVOKE || !invoke || !call_unwinds(o, words)) break;
+                    put->op = OP_INVOKE;
+                    words->normal = cur_block(n) + 1;
+                    n->patches.push(BlockPatch{word_of(out, &words->unwind), unwind});
+                    n->exits.push(cur_block(n));
+                    body_close(out);
+                    body_open(out);
+                    break;
+                }
+                case OP_CLEANUPPAD:
+                    if (funclet && put->a == op_const(C_NONE_TOKEN)) put->a = funclet;
+                    break;
+                case OP_CATCHSWITCH:
+                    if (funclet && x[put->a] == op_const(C_NONE_TOKEN)) x[put->a] = funclet;
+                    if (invoke && x[put->a + 1] == NO_BLOCK) {
+                        n->patches.push(BlockPatch{word_of(out, &x[put->a + 1]), unwind});
+                        n->exits.push(cur_block(n));
+                    }
+                    break;
+                case OP_CLEANUPRET:
+                    if (invoke && put->b == NO_BLOCK) {
+                        n->patches.push(BlockPatch{word_of(out, &put->b), unwind});
+                        n->exits.push(cur_block(n));
+                    }
+                    break;
+                default: break;
+            }
+        }
+        f.last_new[b] = cur_block(n);
+    }
+    site->exit_count = n->exits.count - site->first_exit;
+    if (falls_out) {
+        *result = returned[0].value;
+        return;
+    }
+    // (With no return, what follows is a block nothing goes to.)
+    body_open(out);
+    *after = cur_block(n);
+    *result = op_const(C_POISON);
+    if (return_count == 1) {
+        *result = returned[0].value;
+    } else if (return_count && type != T_VOID) {
+        u32 x = out->extra.count;
+        for (u32 k = 0; k < return_count; k++) {
+            out->extra.push(returned[k].value);
+            out->extra.push(returned[k].block);
+        }
+        *result = op_value(body_put(out, make_inst(OP_PHI, type, x, return_count), loc) + 1);
+    }
+}
+
+// The pairs of the phis that were copied, now that every value and block has its number.
+void fill_phis(Inliner* n) {
+    Body* out = n->out;
+    for (const PhiPatch& p : n->phis) {
+        const Frame& f = n->frames.data[p.frame];
+        const Inst& old = f.v.insts[p.from];
+        const u32* x = f.v.extra + old.a;
+        u32 first = out->extra.count;
+        for (u32 e = 0; e < old.b; e++) {
+            u32 from = x[2 * e + 1];
+            if (f.last_new[from] == OPT_NONE) continue;
+            Operand value = is_value(x[2 * e]) ? f.map[op_payload(x[2 * e]) - 1] : x[2 * e];
+            u32 last = f.v.blocks[from].first_inst + f.v.blocks[from].inst_count - 1;
+            u32 site = p.frame == 0 ? n->site_of[last] : 0;
+            if (site && f.v.insts[last].op == OP_INVOKE) {
+                // From an invoke that was replaced: to where it unwinds there are now as many ways as calls that may.
+                const CallWords* call = call_words(f.v.extra, f.v.insts[last]);
+                const Block& target = f.v.blocks[call->unwind];
+                if (p.from >= target.first_inst && p.from < target.first_inst + target.inst_count) {
+                    const Site& s = n->sites.data[site - 1];
+                    for (u32 k = 0; k < s.exit_count; k++) {
+                        out->extra.push(value);
+                        out->extra.push(n->exits.data[s.first_exit + k]);
+                    }
+                    continue;
+                }
+            }
+            out->extra.push(value);
+            out->extra.push(f.last_new[from]);
+        }
+        out->insts.data[p.inst].a = first;
+        out->insts.data[p.inst].b = (out->extra.count - first) / 2;
+    }
+}
+
+}  // namespace
+
+bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality) {
+    if (!opt_on(o, OPT_INLINE)) return false;
+    Module* m = o->m;
+    Inliner inliner = {};
+    Inliner* n = &inliner;
+    n->o = o;
+    n->m = m;
+    n->out = out;
+    Array<u32> order = {};
+    order.init(o->scratch, in.block_count);
+    order_blocks(o, in, &order);
+    u32 size = in.inst_count, slots = 0;
+    for (u32 b : order) {
+        const Block& block = in.blocks[b];
+        bool cold = block_end(in, b).op == OP_UNREACHABLE;
+        for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
+            const Inst& inst = in.insts[i];
+            u32 callee = 0;
+            if (!is_call(inst) || !wanted(o, in, inst, cold || call_words(in.extra, inst)->funclet, size, &callee) || !opt_may(o, OPT_INLINE)) continue;
+            if (!n->site_of) {
+                n->site_of = push_array_zero<u32>(o->scratch, in.inst_count);
+                n->sites.init(o->scratch, 16);
+            }
+            const Function& f = m->functions.data[callee];
+            n->site_of[i] = n->sites.push(Site{callee, in.arg_count + slots, 0, 0}) + 1;
+            const Block& entry = m->blocks.data[f.first_block];
+            for (u32 k = entry.first_inst; k < entry.first_inst + entry.inst_count; k++) slots += m->insts.data[f.first_inst + k].op == OP_ALLOCA;
+            size += f.inst_count;
+            if (f.personality) *personality = f.personality;
+        }
+    }
+    if (!n->sites.count) return false;
+    o->stats->calls_inlined += n->sites.count;
+    body_init(out, o->scratch, in);
+    n->frames.init(o->scratch, n->sites.count + 1);
+    n->exits.init(o->scratch, 16);
+    n->patches.init(o->scratch, in.block_count * 2 + 16);
+    n->phis.init(o->scratch, 16);
+    push_frame(n, in);
+    const Frame caller = n->frames.data[0];
+    for (u32 i = 0; i < in.arg_count; i++) caller.map[i] = op_value(body_put(out, in.insts[i], 0) + 1);
+    body_open(out);
+    // The callees' stack slots, in the order of the sites.
+    for (const Site& site : n->sites) {
+        const Function& f = m->functions.data[site.callee];
+        const Block& entry = m->blocks.data[f.first_block];
+        for (u32 k = entry.first_inst; k < entry.first_inst + entry.inst_count; k++) {
+            const Inst& inst = m->insts.data[f.first_inst + k];
+            if (inst.op == OP_ALLOCA) body_put(out, inst, 0);
+        }
+    }
+    for (u32 b : order) {
+        if (b != 0) body_open(out);
+        caller.first_new[b] = cur_block(n);
+        const Block& block = in.blocks[b];
+        for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
+            u32 loc = in.locs ? in.locs[i] : 0;
+            if (!n->site_of[i]) {
+                caller.map[i] = op_value(copy(n, 0, i, loc) + 1);
+                continue;
+            }
+            splice(n, n->site_of[i] - 1, in.insts[i], loc, &caller.map[i]);
+            if (in.insts[i].op == OP_INVOKE) put_br(n, &caller.first_new[call_words(in.extra, in.insts[i])->normal], loc);
+        }
+        caller.last_new[b] = cur_block(n);
+    }
+    fill_phis(n);
+    for (const BlockPatch& p : n->patches) *word_at(out, p.word) = *p.block;
+    for (Operand& followed : o->followed) {
+        if (is_value(followed)) followed = caller.map[op_payload(followed) - 1];
+    }
+    return true;
+}
+
+}  // namespace uc::be

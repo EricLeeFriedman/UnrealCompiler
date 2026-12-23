@@ -1355,7 +1355,7 @@ def mixed_pieces(args, folder, modules):
 
 
 # The backends that are ours. The interpreter has no reader of assembly text.
-OUR_OWN = (backends.INTERP_BACKEND, backends.OUR_BACKEND, backends.OUR_BACKEND_ON_O2)
+OUR_OWN = (backends.INTERP_BACKEND, backends.OUR_BACKEND, backends.OUR_BACKEND_ON_O2, backends.OUR_OPTIMIZED, *backends.OPTIMIZED_BACKENDS)
 # `asm "text", "constraints"` in a call, with the words that may stand before the text.
 ASSEMBLY = re.compile(r'\basm\s+(?:(?:sideeffect|alignstack|inteldialect|unwind)\s+)*"([^"]*)"')
 # The assembly the interpreter does itself: none (clang's way to hide a value from the optimiser) and `nop`.

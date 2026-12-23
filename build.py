@@ -77,7 +77,8 @@ COMPONENTS = {
     # Our own backend (docs/backend.md): the IR, its reader, printer and verifier.
     "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp", "coff.cpp", "codeview.cpp", "codeview_types.cpp", "blake3.cpp", "metadata.cpp", "coro.cpp",
                                               "compile.cpp", "x64.cpp", "codegen.cpp", "cg_analyze.cpp", "cg_asm.cpp", "cg_call.cpp", "cg_eh.cpp", "cg_intrinsic.cpp",
-                                              "asm_text.cpp", "cg_lane.cpp", "cg_memory.cpp", "cg_scalar.cpp", "cg_vector.cpp", "cg_wide.cpp", "cg_x86.cpp")], ["base"]),
+                                              "asm_text.cpp", "cg_lane.cpp", "cg_memory.cpp", "cg_scalar.cpp", "cg_vector.cpp", "cg_wide.cpp", "cg_x86.cpp",
+                                              "opt.cpp", "opt_clean.cpp", "opt_fold.cpp", "opt_inline.cpp", "opt_rebuild.cpp")], ["base"]),
     "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "pch_images.cpp",
                                              "report.cpp", "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
                   ["server_core", "base"]),

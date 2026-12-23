@@ -8,8 +8,10 @@ A backend is "llvm-O0", "llvm-O1" or "llvm-O2" (clang compiling the module for
 x86_64-pc-windows-msvc at that level: the reference), "printed-O0" or "printed-O2" (the same after
 our reader and printer), "interp" (no object: ucc-objrun runs the module itself with the backend's
 interpreter, once ucc-backend has checked it), "ours" (our own backend), "ours-on-O2" (our own
-backend on the module as LLVM's -O2 passes leave it: our code generator alone, on optimized IR), or a
-command with {in} and {out} in it:
+backend on the module as LLVM's -O2 passes leave it: our code generator alone, on optimized IR),
+"ours-opt" (our own optimizer and backend), "opt-O0" and "opt-interp" (the module our optimizer made,
+compiled by LLVM without optimizing or run by the interpreter: our optimizer alone), or a command with
+{in} and {out} in it:
 
     "build/release/bin/ucc-backend compile {in} -o {out}"
 
@@ -42,6 +44,10 @@ INTERP_BACKEND = "interp"
 OUR_BACKEND = "ours"
 # The same on what LLVM's optimizer makes of the module: what our code generator does with optimized IR.
 OUR_BACKEND_ON_O2 = "ours-on-O2"
+# Our own optimizer (src/backend/opt.h) before our code generator, before LLVM at -O0, and before the interpreter. What is in
+# UCC_OPT_FLAGS goes to it too, as in UCC_OPT_FLAGS=--no-pass=ir.
+OUR_OPTIMIZED = "ours-opt"
+OPTIMIZED_BACKENDS = {"opt-O0": "llvm-O0", "opt-interp": INTERP_BACKEND}
 REFUSED, UNSUPPORTED = 120, 121
 
 _clang_major = {}
@@ -78,6 +84,18 @@ def default_ucc_backend():
 
 def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
     """(ok, log): `ll_path` compiled to the COFF object `obj_path` by `backend`."""
+    opt_flags = shlex.split(os.environ.get("UCC_OPT_FLAGS", ""))
+    if backend in OPTIMIZED_BACKENDS:
+        optimized = obj_path + ".opt.ll"
+        try:
+            r = subprocess.run([default_ucc_backend(), "opt", *opt_flags, ll_path, "-o", optimized], capture_output=True, stdin=subprocess.DEVNULL,
+                               encoding="utf-8", errors="replace", timeout=timeout)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            return False, f"ucc-backend opt: {e}"
+        if r.returncode != 0:
+            return False, "ucc-backend opt: " + (r.stdout + r.stderr)
+        ll_path = optimized
+        backend = OPTIMIZED_BACKENDS[backend]
     source = ll_path
     if backend == INTERP_BACKEND:
         try:
@@ -123,6 +141,8 @@ def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
         command = [clang, f"--target={TRIPLE}", "-c", LLVM_BACKENDS[backend], "-w", "-x", "ir", source, "-o", obj_path]
     elif backend in (OUR_BACKEND, OUR_BACKEND_ON_O2):
         command = [default_ucc_backend(), "compile", ll_path, "-o", obj_path]
+    elif backend == OUR_OPTIMIZED:
+        command = [default_ucc_backend(), "compile", "--opt", "--opt-check", *opt_flags, ll_path, "-o", obj_path]
     else:
         command = [part.replace("{in}", ll_path).replace("{out}", obj_path) for part in shlex.split(backend, posix=os.name != "nt")]
         if not any("{in}" in part for part in shlex.split(backend, posix=os.name != "nt")):

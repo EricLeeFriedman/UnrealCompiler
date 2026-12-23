@@ -9,8 +9,12 @@
 //                                                functions, coro.h, and verified after that)
 //   ucc-backend bench [--repeat N] <module.ll> ...
 //                                                read every module N times; print bytes per second
-//   ucc-backend compile <module.ll> -o <out.obj> ...
+//   ucc-backend compile [--opt] [--no-pass=<letters>] [--opt-limit=<n>] [--opt-check] <module.ll> -o <out.obj> ...
 //                                                generate code for a module and write its object
+//                                                (--opt: optimized, opt.h; --no-pass: without some of the passes;
+//                                                --opt-limit: only the first n changes; --opt-check: verified after)
+//   ucc-backend opt [--no-pass=<letters>] [--opt-limit=<n>] <module.ll> -o <out.ll>
+//                                                write the optimized module as LLVM IR
 //   ucc-backend times [--repeat N] -o <out.obj> <module.ll> ...
 //                                                the same, printing what each step took for each module
 //                                                (tools/backend/compare_cost.py)
@@ -44,7 +48,8 @@ int usage() {
     fprintf(stderr, "usage: ucc-backend check <module.ll> ...\n"
                     "       ucc-backend roundtrip <module.ll> ...\n"
                     "       ucc-backend print [--split-coroutines] <module.ll> -o <out.ll>\n"
-                    "       ucc-backend compile <module.ll> -o <out.obj> ...\n"
+                    "       ucc-backend compile [--opt] [--no-pass=<letters>] [--opt-limit=<n>] <module.ll> -o <out.obj> ...\n"
+                    "       ucc-backend opt [--no-pass=<letters>] [--opt-limit=<n>] <module.ll> -o <out.ll>\n"
                     "       ucc-backend times [--repeat N] -o <out.obj> <module.ll> ...\n"
                     "       ucc-backend bench [--repeat N] <module.ll> ...\n");
     return 1;
@@ -93,6 +98,7 @@ int main(int argc, char** argv) {
     if (argc < 3) return usage();
     const char* command = argv[1];
     if (strcmp(command, "compile") == 0 || strcmp(command, "object-stubs") == 0) return compile_main(command[0] == 'o', argc - 2, argv + 2);
+    if (strcmp(command, "opt") == 0) return opt_main(argc - 2, argv + 2);
     if (strcmp(command, "times") == 0) return times_main(argc - 2, argv + 2);
     Module* m = nullptr;
     if (!arena_init(&files, {.reserve_size = gigabytes(64), .commit_chunk = megabytes(4), .name = "module text"}) ||

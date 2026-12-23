@@ -128,6 +128,7 @@ CXX/expr/expr.post/expr.static.cast/p9-0x.cpp
 CXX/expr/expr.post/expr.type.conv/p1-0x.cpp
 CXX/expr/expr.post/expr.type.conv/p1.cpp
 CXX/expr/expr.prim/expr.prim.id/mixed-constraints.cpp
+CXX/expr/expr.prim/expr.prim.lambda/p11.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p15.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p18.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p20.cpp
@@ -305,6 +306,7 @@ Parser/cxx0x-override-control-keywords.cpp
 Parser/cxx11-brace-initializers.cpp
 Parser/cxx20-using-enum.cpp
 Parser/cxx2a-abbreviated-templates.cpp
+Parser/cxx2a-bitfield-init.cpp
 Parser/declspec-supported.c
 Parser/diag-crash.c
 Parser/ext-int.cpp
@@ -749,6 +751,7 @@ SemaTemplate/gh61159.cpp
 SemaTemplate/implicit-instantiation-1.cpp
 SemaTemplate/instantiate-array.cpp
 SemaTemplate/instantiate-attr.cpp
+SemaTemplate/instantiate-case.cpp
 SemaTemplate/instantiate-decl-init.cpp
 SemaTemplate/instantiate-declref-ice.cpp
 SemaTemplate/instantiate-deeply.cpp

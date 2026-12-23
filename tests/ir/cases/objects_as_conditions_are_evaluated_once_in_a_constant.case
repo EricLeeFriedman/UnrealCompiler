@@ -1,0 +1,34 @@
+struct P { int x; };
+struct O { P p; int z; };
+struct V { int v; constexpr operator int() const { return v; } };
+struct T { int v; constexpr explicit operator bool() const { return v != 0; } };
+
+constexpr int element() { int i = 0; P a[1] = {{i++}}; return i * 10 + a[0].x; }
+constexpr int nested() { int i = 0; int a[1][1] = {{i++}}; return i * 10 + a[0][0]; }
+constexpr int member() { int i = 0; O o = {{i++}, i++}; return i * 100 + o.p.x * 10 + o.z; }
+constexpr P numbered(int& i) { return P{++i}; }
+constexpr int copied() { int i = 0; P a[2] = {{numbered(i)}, {numbered(i)}}; return i * 100 + a[0].x * 10 + a[1].x; }
+
+constexpr int chosen() { int i = 0; switch (V{++i}) { case 1: return i * 10 + 1; case 2: return i * 10 + 2; } return i; }
+constexpr int in_if() { int i = 0; if (V{i++}) return 100 + i; return i; }
+constexpr int in_while() { int i = 3; int n = 0; while (V{--i}) ++n; return n * 10 + i; }
+constexpr int in_do() { int i = 3; int n = 0; do ++n; while (V{--i}); return n * 10 + i; }
+constexpr int in_for() { int n = 0; for (int i = 3; V{i--};) ++n; return n; }
+constexpr int in_conditional() { int i = 0; int r = V{i++} ? 1 : 2; return r * 10 + i; }
+constexpr int in_or() { int i = 0; bool b = V{i++} || V{i++}; return b * 10 + i; }
+constexpr int in_not() { int i = 0; bool b = !V{i++}; return b * 10 + i; }
+constexpr int in_and() { int i = 1; bool b = V{i++} && V{i++}; return b * 10 + i; }
+constexpr int in_sum() { int i = 1; int b = V{i++} + V{i++}; return b * 10 + i; }
+constexpr int in_minus() { int i = 1; int b = -V{i++}; return b * 10 + i; }
+constexpr int in_truth() { int i = 0; int r = T{i++} ? 1 : 2; if (T{i++}) r += 10; return r * 10 + i; }
+constexpr int declared() { int i = 2; int n = 0; while (V v = {i--}) n += v; return n * 10 + i + 1; }
+
+constexpr int a = element(), b = nested(), c = member(), d = copied(), e = chosen(), f = in_if(), g = in_while(), h = in_do();
+constexpr int j = in_for(), k = in_conditional(), l = in_or(), m = in_not(), n = in_and(), o = in_sum(), p = in_minus(), q = in_truth(), r = declared();
+
+int run() {
+    int all[] = {a, b, c, d, e, f, g, h, j, k, l, m, n, o, p, q, r};
+    int sum = 0;
+    for (int one : all) sum = sum * 3 + one;
+    return sum;
+}

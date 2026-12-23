@@ -758,6 +758,7 @@ cpp0x/initlist-array21.C
 cpp0x/initlist-array3.C
 cpp0x/initlist-array5.C
 cpp0x/initlist-array6.C
+cpp0x/initlist-array9.C
 cpp0x/initlist-base1.C
 cpp0x/initlist-base3.C
 cpp0x/initlist-cast1.C
@@ -2222,6 +2223,7 @@ cpp2a/bit-cast15.C
 cpp2a/bit-cast6.C
 cpp2a/bit-cast8.C
 cpp2a/bit-cast9.C
+cpp2a/bitfield3.C
 cpp2a/bitfield4.C
 cpp2a/char8_t1.C
 cpp2a/class-deduction-aggr10.C
@@ -5188,6 +5190,7 @@ warn/Wunused-var-7.C
 warn/Wunused-var-8.C
 warn/Wunused-var-9.C
 warn/Wunused-var30.C
+warn/Wuse-after-free.C
 warn/Wuse-after-free2.C
 warn/Wuse-after-free3.C
 warn/Wuse-after-free4.C

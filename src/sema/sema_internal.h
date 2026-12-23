@@ -631,6 +631,9 @@ QualType body_closure_overload_arg(Typer* t, QualType closure, u32 arg, u32 inde
 bool body_closure_member_call(Typer* t, u32 call, u32* object_node, TArg* explicit_args, u32* explicit_count);
 // `t` set to where the lambda of `closure` is written, with the types its "auto" parameters had.
 bool body_closure_site(Sema* s, Typer* t, QualType closure);
+// The types of the objects (classes, arrays and other closures) the closure `closure` holds copies of, up to `cap` in `types`: what
+// decides how it is copied and ended. False if not known. (It is asked before the generator lays the closure out.)
+bool body_closure_copies(Sema* s, QualType closure, QualType* types, u32 cap, u32* count);
 // The typer for the body of the lambda `closure` is the class of, called as `function`
 // (body_closure_function's): where the lambda is written, inside it, its "auto" parameters
 // standing for that call's types. False if where it is written is not known.

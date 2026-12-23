@@ -345,6 +345,38 @@ bool member_class(Sema* s, QualType type, Entity* out) {
     return true;
 }
 
+// The facts of the class of a lambda's closure, [expr.prim.lambda.closure]: how it is copied, moved and ended is as the objects it
+// holds copies of are. One that captures has no default constructor and no assignment.
+static u32 closure_facts(Sema* s, QualType closure, u32 depth) {
+    const Type c = canonical_type(s, closure);
+    if (lambda_captures_nothing(s, c.a)) return 0;
+    u32 facts = kClassDeletedDefault | kClassNonTrivialDefault | kClassDeletedCopyAssign;
+    const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
+    if (known != nullptr && !(*known & kClosureHasObjects)) return facts;
+    QualType held[16] = {};
+    u32 count = 0;
+    if (depth > 16 || !body_closure_copies(s, closure, held, 16, &count)) {
+        if (known != nullptr) return facts | kClassNonTrivialCopy | kClassNonTrivialMove | kClassNonTrivialDtor;
+        ++s->closure_waits;
+        return facts | kClassUnknown;
+    }
+    for (u32 i = 0; i < count; ++i) {
+        Type hc = canonical_type(s, held[i]);
+        while (hc.kind == TypeKind::Array) hc = canonical_type(s, hc.a);
+        u32 inner = 0;
+        Why why = Why::None;
+        if (hc.kind == TypeKind::Closure) {
+            inner = closure_facts(s, type_closure(s, hc.a, hc.d, hc.b), depth + 1);
+        } else if (hc.kind == TypeKind::Record && !class_facts(s, hc.a, hc.d, &inner, &why, depth + 1)) {
+            inner = kClassUnknown;
+        }
+        if (inner & kClassMoveNoCopy) inner |= kClassDeletedCopy;
+        facts |= inner & (kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassNonTrivialDtor | kClassDeletedDtor | kClassDeletedCopy |
+                          kClassThrowingDtor | kClassThrowingCopy);
+    }
+    return facts;
+}
+
 // Whether class `base` (a definition) declares the class whose key is `key` its friend, "friend
 // class FArchive;" in FArchiveState, whose destructor is private: what the base keeps private,
 // the friend may use.
@@ -461,10 +493,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 if (ct.kind == TypeKind::RValueRef) facts |= kClassDeletedCopy;
             } else if ((qt_quals(canonical(s, type)) & kQualConst) && member.init == 0) {
                 facts |= kClassReferenceOrConst;
-            } else if (ct.kind == TypeKind::Closure && !lambda_captures_nothing(s, ct.a)) {
+            } else if (ct.kind == TypeKind::Closure) {
                 // (A lambda that captures has a deleted copy assignment, [expr.prim.lambda.closure]/13,
-                // so the class's defaulted one is deleted too.)
-                facts |= kClassDeletedCopyAssign;
+                // so the class's defaulted one is deleted too. Nor has it a default constructor.)
+                facts |= closure_facts(s, type, depth + 1) & ~(member.init == 0 ? 0u : kClassDeletedDefault);
             }
             Entity cls = {};
             if (member_class(s, type, &cls)) {
@@ -659,7 +691,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         bool is_spec = inst != 0 && s->insts.data[inst].pattern == def;
         const RecordLayout* layout = layout_of(s, is_spec ? p->decls.data[s->insts.data[inst].tmpl].target : tag_key(s, def), inst, &layout_why);
         if (layout == nullptr) {
-            facts |= kClassUnknown;
+            // (Only waiting for the size of a lambda's closure: no base has a virtual function, and it declares none.)
+            if (layout_why != Why::Closure) facts |= kClassUnknown;
         } else if (layout->flags & kLayoutPolymorphic) {
             facts |= kClassPolymorphic;
         }
@@ -726,8 +759,14 @@ bool class_facts(Sema* s, u32 decl, u32 inst, u32* out, Why* why, u32 depth) {
         }
         info->state |= kInfoFactsBusy;
     }
+    const u32 waits = s->closure_waits;
     u32 facts = compute_facts(s, def, env, depth);
     DeclInfo* info = info_of(s, def, env);
+    if ((facts & kClassUnknown) && s->closure_waits != waits) {
+        info->state = static_cast<u16>(info->state & ~kInfoFactsBusy);
+        *out = facts;
+        return true;
+    }
     info->class_facts = facts;
     info->state = static_cast<u16>((info->state & ~kInfoFactsBusy) | kInfoFactsDone);
     *out = facts;
@@ -994,19 +1033,18 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
     if (c.kind == TypeKind::Closure && !is_ref) {
         // A lambda's closure: a class with a public destructor that does not throw (its captures
         // are copies the lambda made, which it can destroy), no virtual members and no bases. It
-        // is trivial when it captures nothing, or when where it was generated found its captures
-        // all bytes; other closures are taken as not trivial. (None is taken as empty: a class
+        // is trivial where every object it holds a copy of is. (None is taken as empty: a class
         // that derives from a closure, as _Compressed_pair does from an empty one, is not laid
         // out yet.)
-        const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
-        bool captures_nothing = lambda_captures_nothing(s, c.a);
-        bool trivial = captures_nothing || (known != nullptr && !(*known & kClosureHasObjects));
+        const u32 facts = closure_facts(s, type_closure(s, c.a, c.d, c.b), 0);
+        const Answer trivial_dtor = (facts & kClassNonTrivialDtor) ? Answer::No : (facts & kClassUnknown) ? Answer::Unknown : Answer::Yes;
+        const Answer trivial = (facts & (kClassNonTrivialCopy | kClassNonTrivialMove)) ? Answer::No : trivial_dtor;
         bool unbounded = whole.kind == TypeKind::Array && (whole.flags & kTypeIncomplete);
         switch (trait) {
             case Trait::IsPolymorphic: case Trait::IsAbstract: case Trait::HasVirtualDestructor: case Trait::IsFinal: return Answer::No;
             case Trait::IsDestructible: case Trait::IsNothrowDestructible: return answer(!unbounded);
-            case Trait::IsTriviallyDestructible: case Trait::HasTrivialDestructor: return answer(trivial && !unbounded);
-            case Trait::IsTriviallyCopyable: return answer(trivial);
+            case Trait::IsTriviallyDestructible: case Trait::HasTrivialDestructor: return unbounded ? Answer::No : trivial_dtor;
+            case Trait::IsTriviallyCopyable: return trivial;
             default: break;
         }
     }
@@ -2027,7 +2065,7 @@ static Answer implicit_default_by_members(Sema* s, u32 decl, u32 inst, Why* why)
 
 // Whether class `cls` (of `inst`, not a union) has a member that its implicit default constructor
 // cannot make, which deletes it ([class.default.ctor]/2): a reference, or a const one of a type that
-// is not a class ("const int32 ModelIndex;"), with no initializer.
+// is not a class ("const int32 ModelIndex;"), with no initializer, or a lambda that captures.
 static bool member_blocks_default(Sema* s, u32 cls, u32 inst) {
     const Parser* p = s->p;
     u32 def = 0;
@@ -2047,8 +2085,19 @@ static bool member_blocks_default(Sema* s, u32 cls, u32 inst) {
             element = canonical_type(s, at);
         }
         if ((qt_quals(at) & kQualConst) && element.kind != TypeKind::Record) return true;
+        // (A lambda that captures has no default constructor, [expr.prim.lambda.closure]/13.)
+        if (element.kind == TypeKind::Closure && !lambda_captures_nothing(s, element.a)) return true;
     }
     return false;
+}
+
+// Whether the default constructor chosen for class `cls` (of `inst`), "T() = default;", is deleted by what the class holds,
+// [class.default.ctor]/2: a reference with no initializer, or a base or member that nothing makes from no arguments.
+static bool defaulted_default_deleted(Sema* s, const OverloadResult& r, u32 cls, u32 inst, Why* why) {
+    if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone) return false;
+    const DeclSyntax* fx = syntax_or_null(s, r.decl);
+    if (fx == nullptr || !(fx->extra & kSyntaxDefaulted) || (s->p->decls.data[cls].flags & kDeclUnion)) return false;
+    return member_blocks_default(s, cls, inst) || implicit_default_by_members(s, cls, inst, why) == Answer::No;
 }
 
 static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait trait, Why* why, bool outside) {
@@ -2097,6 +2146,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
         // (Not public, asked from where it may be a member or friend: not told.)
         OverloadResult r = constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true);
         Answer made = chosen_constructor(s, r, outside);
+        if (made == Answer::Yes && defaulted_default_deleted(s, r, element.a, element.d, why)) made = Answer::No;
         bool hidden = made == Answer::Unknown && r.kind == Overload::Chosen && r.decl != 0 && r.implicit == kImplicitNone;
         result = made == Answer::No ? Answer::No : hidden ? Answer::Unknown : Answer::Yes;
     }
@@ -2114,6 +2164,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
         } else if (facts & kClassDefaultCtor) {
             OverloadResult r = constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true);
             Answer made = chosen_constructor(s, r, outside);
+            if (made == Answer::Yes && defaulted_default_deleted(s, r, element.a, element.d, why)) made = Answer::No;
             if (made == Answer::No) result = Answer::No;
             if (made == Answer::Yes && r.kind == Overload::Chosen && r.decl != 0) {
                 int no_throw = noexcept_in(s, r.decl, r.inst);
@@ -2141,7 +2192,9 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
     if (result == Answer::Unknown && trait == Trait::IsConstructible && !(facts & (kClassUnknown | kClassDeletedDtor))) {
         // One chosen for no arguments that the class declares: a template's, "template <class...
         // A> T(A&&...)"; no where that one is deleted ("T() = delete;") or not public.
-        result = chosen_constructor(s, constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true), outside);
+        OverloadResult r = constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true);
+        result = chosen_constructor(s, r, outside);
+        if (result == Answer::Yes && defaulted_default_deleted(s, r, element.a, element.d, why)) result = Answer::No;
     }
     return result;
 }
@@ -2317,6 +2370,12 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
             Type t = canonical_type(s, type);
             if (t.kind == TypeKind::RValueRef) return Answer::No;  // (it cannot be copied)
             while (t.kind == TypeKind::Array) t = canonical_type(s, t.a);
+            if (t.kind == TypeKind::Closure) {
+                // (A lambda's closure cannot be copied where it holds a copy of what cannot.)
+                const u32 held = closure_facts(s, type_closure(s, t.a, t.d, t.b), 0);
+                if (held & kClassDeletedCopy) return Answer::No;
+                if (held & kClassUnknown) result = Answer::Unknown;
+            }
             if (t.kind != TypeKind::Record) continue;
             QualType whole = type_record(s, t.a, t.d);
             // (A member of a union not copied trivially, and an anonymous union that holds one.)
@@ -2930,6 +2989,9 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 // Value-initialization.
                 if (is_ref) {
                     result = Answer::No;
+                } else if (element.kind == TypeKind::Closure) {
+                    // (A lambda's closure: made of nothing where it captures nothing, [expr.prim.lambda.closure]/13.)
+                    result = answer(lambda_captures_nothing(s, element.a));
                 } else if (element.kind != TypeKind::Record) {
                     result = Answer::Yes;
                 } else {
@@ -2977,6 +3039,26 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 // scalar an explicit one between arithmetic types, which the first covers.
                 const Type source = canonical_type(s, types[1]);
                 const Type plain = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical_type(s, source.a) : source;
+                if (c0.kind == TypeKind::Closure && plain.kind == TypeKind::Closure && plain.a == c0.a && plain.b == c0.b && plain.d == c0.d) {
+                    // A lambda's closure from one of its own: by the copy or the move constructor it is given, which copies or
+                    // moves what it holds.
+                    const u32 facts = closure_facts(s, type_closure(s, c0.a, c0.d, c0.b), 0);
+                    const QualType object = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? source.a : types[1];
+                    const bool copies = source.kind == TypeKind::LValueRef || (qt_quals(canonical(s, object)) & kQualConst) != 0;
+                    const u32 not_trivial = (copies ? kClassNonTrivialCopy : kClassNonTrivialMove) | kClassNonTrivialDtor;
+                    if (copies && (facts & kClassDeletedCopy)) {
+                        result = Answer::No;
+                        break;
+                    }
+                    if (trait == Trait::IsTriviallyConstructible && (facts & (not_trivial | kClassUnknown))) {
+                        result = (facts & not_trivial) ? Answer::No : Answer::Unknown;
+                        break;
+                    }
+                    if (trait == Trait::IsNothrowConstructible && copies && (facts & kClassThrowingCopy)) {
+                        result = Answer::No;
+                        break;
+                    }
+                }
                 if (plain.kind == TypeKind::Record) {
                     // A conversion function: yes where one converts implicitly (an explicit one
                     // may also, which is not told from here).
@@ -4153,10 +4235,13 @@ int const_default_inits(Sema* s, QualType type, u32 depth) {
 
 // Whether a member of class type `member` that no initializer reaches, "{}" of an aggregate's list,
 // is well-formed: it is copy-list-initialized from "{}", [dcl.init.aggr]/5.2. 0 where a constructor
-// the class declares is the only way and the default one is explicit, 1 where it certainly is,
+// the class declares is the only way and the default one is explicit, and for a reference, 1 where it certainly is,
 // -1 if not told.
 static int empty_list_member_inits(Sema* s, QualType member, u32 depth) {
     const Type mc = canonical_type(s, member);
+    // (Nothing makes a reference, or a lambda that captures, from "{}".)
+    if (mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef) return 0;
+    if (mc.kind == TypeKind::Closure) return lambda_captures_nothing(s, mc.a) ? 1 : 0;
     if (mc.kind != TypeKind::Record || depth > 8) return 1;
     // (A class with "explicit S() = default;" declares a constructor, though plain_aggregate, which
     // asks for a user-provided one, takes it.)
@@ -4179,12 +4264,13 @@ static int empty_list_member_inits(Sema* s, QualType member, u32 depth) {
     return all;
 }
 
-// Whether "T{}" of a class is well-formed: 1 where it certainly is, 0 where an aggregate's member
+// Whether "T{}" of a class or a lambda's closure is well-formed: 1 where it certainly is, 0 where an aggregate's member
 // has only an explicit default constructor, -1 if not told.
 int class_list_value_inits(Sema* s, QualType cls) {
     Why why = Why::None;
     QualType t0 = canonical(s, cls) & ~kQualMask;
     const Type c = type_of(s, t0);
+    if (c.kind == TypeKind::Closure) return lambda_captures_nothing(s, c.a) ? 1 : 0;
     if (c.kind != TypeKind::Record) return -1;
     if (plain_aggregate(s, t0) && empty_list_member_inits(s, t0, 0) == 0) return 0;
     return class_value_init(s, t0, c, Trait::IsConstructible, &why, false) == Answer::Yes ? 1 : -1;

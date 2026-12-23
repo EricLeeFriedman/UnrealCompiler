@@ -1805,6 +1805,55 @@ static bool deduce_from_list_elements(Deduction* d, QualType element_param, cons
     return true;
 }
 
+// A reference to an array whose bound is a parameter, "const T (&)[N]", given a list in braces: N from how many
+// initializers there are, and T from them where they say it, [temp.deduct.call]/1. False if nothing is deduced.
+static bool deduce_array_from_list(Deduction* d, QualType param, const Expr& list) {
+    Sema* s = d->s;
+    const Type ht = type_of(s, canonical(s, param));
+    // (A list of initializers all of one type given to a reference to an array whose bound
+    // is a parameter, "const T (&)[N]": T from them as from an array's elements, N from how
+    // many there are, [temp.deduct.call]/1. "MakeStaticArray<E>({A, B, C})".)
+    if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && list.list_uniform && list.list_count != 0 && list.type != 0 &&
+        !is_unresolved(s, list.type)) {
+        QualType referred = canonical(s, ht.a);
+        const Type rt = type_of(s, referred);
+        if (rt.kind == TypeKind::DependentArray) {
+            // (Where the element is written out, "const fn_t (&)[N]", each initializer is
+            // converted to it and only N comes from how many there are: not their own
+            // type, which may be a function's.)
+            QualType spelled = canonical(s, rt.a);
+            QualType element = !is_unresolved(s, spelled) ? spelled : (canonical(s, list.type) & ~kQualMask) | qt_quals(spelled);
+            // (Where the element is a parameter already given a type, "f<wchar_t>({..})",
+            // each initializer is converted to that type.)
+            const Type element_type = type_of(s, spelled);
+            if (element_type.kind == TypeKind::Param) {
+                int element_slot = slot_of(d, element_type.a);
+                if (element_slot >= 0 && d->slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d->slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
+            }
+            QualType made = type_array(s, element, list.list_count, false) | qt_quals(referred);
+            if (deduce_type(d, referred, made, 0)) return true;
+        }
+    }
+    if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && !list.list_uniform && list.list_count != 0) {
+        // (Of initializers that are lists themselves, to an array whose element is a
+        // parameter written, "to_array<tuple<int, int>>({{1, 3}, {3, 5}})": N from how
+        // many there are, each made an element as the call converts it.)
+        QualType referred = canonical(s, ht.a);
+        const Type rt = type_of(s, referred);
+        const Type et = rt.kind == TypeKind::DependentArray ? type_of(s, canonical(s, rt.a)) : Type{};
+        int slot = et.kind == TypeKind::Param ? slot_of(d, et.a) : -1;
+        QualType known = slot >= 0 && d->slots[slot].kind == ArgKind::Type ? d->slots[slot].type : 0;
+        // (Or one that names no parameter, "P (&&)[N]".)
+        if (rt.kind == TypeKind::DependentArray && slot < 0 && !is_unresolved(s, rt.a) && et.kind != TypeKind::Param) known = rt.a;
+        if (known != 0) {
+            QualType element = (canonical(s, known) & ~kQualMask) | qt_quals(canonical(s, rt.a));
+            QualType made = type_array(s, element, list.list_count, false) | qt_quals(referred);
+            if (deduce_type(d, referred, made, 0)) return true;
+        }
+    }
+    return false;
+}
+
 // The "requires" token of a clause after the declarator of function `fn`, or 0.
 u32 trailing_requires(const Sema* s, u32 fn) {
     const DeclSyntax* sx = syntax_or_null(s, fn);
@@ -2369,6 +2418,12 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 const Type ht = type_of(s, held);
                 if (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst)) held = canonical(s, ht.a);
                 const Type lt = type_of(s, held);
+                if (!is_unresolved(s, param)) {
+                    // (A parameter that names none of the class's own: the list is converted to it.)
+                    fits = expr_converts(s, args[i], param) != 0;
+                    continue;
+                }
+                if (deduce_array_from_list(&deduction, param, args[i])) continue;
                 fits = false;
                 if ((args[i].list_uniform || args[i].list_elems != 0) && lt.kind == TypeKind::Record && lt.d != 0) {
                     const Inst& li = s->insts.data[lt.d];
@@ -4568,47 +4623,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     if (deduce_from_argument(&d, s->targs.data[li.first_arg].type, element)) continue;
                 }
             }
-            // (A list of initializers all of one type given to a reference to an array whose bound
-            // is a parameter, "const T (&)[N]": T from them as from an array's elements, N from how
-            // many there are, [temp.deduct.call]/1. "MakeStaticArray<E>({A, B, C})".)
-            if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && actual.list_uniform && actual.list_count != 0 && actual.type != 0 &&
-                !is_unresolved(s, actual.type)) {
-                QualType referred = canonical(s, ht.a);
-                const Type rt = type_of(s, referred);
-                if (rt.kind == TypeKind::DependentArray) {
-                    // (Where the element is written out, "const fn_t (&)[N]", each initializer is
-                    // converted to it and only N comes from how many there are: not their own
-                    // type, which may be a function's.)
-                    QualType spelled = canonical(s, rt.a);
-                    QualType element = !is_unresolved(s, spelled) ? spelled : (canonical(s, actual.type) & ~kQualMask) | qt_quals(spelled);
-                    // (Where the element is a parameter already given a type, "f<wchar_t>({..})",
-                    // each initializer is converted to that type.)
-                    const Type element_type = type_of(s, spelled);
-                    if (element_type.kind == TypeKind::Param) {
-                        int element_slot = slot_of(&d, element_type.a);
-                        if (element_slot >= 0 && d.slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d.slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
-                    }
-                    QualType made = type_array(s, element, actual.list_count, false) | qt_quals(referred);
-                    if (deduce_type(&d, referred, made, 0)) continue;
-                }
-            }
-            if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && !actual.list_uniform && actual.list_count != 0) {
-                // (Of initializers that are lists themselves, to an array whose element is a
-                // parameter written, "to_array<tuple<int, int>>({{1, 3}, {3, 5}})": N from how
-                // many there are, each made an element as the call converts it.)
-                QualType referred = canonical(s, ht.a);
-                const Type rt = type_of(s, referred);
-                const Type et = rt.kind == TypeKind::DependentArray ? type_of(s, canonical(s, rt.a)) : Type{};
-                int slot = et.kind == TypeKind::Param ? slot_of(&d, et.a) : -1;
-                QualType known = slot >= 0 && d.slots[slot].kind == ArgKind::Type ? d.slots[slot].type : 0;
-                // (Or one that names no parameter, "P (&&)[N]".)
-                if (rt.kind == TypeKind::DependentArray && slot < 0 && !is_unresolved(s, rt.a) && et.kind != TypeKind::Param) known = rt.a;
-                if (known != 0) {
-                    QualType element = (canonical(s, known) & ~kQualMask) | qt_quals(canonical(s, rt.a));
-                    QualType made = type_array(s, element, actual.list_count, false) | qt_quals(referred);
-                    if (deduce_type(&d, referred, made, 0)) continue;
-                }
-            }
+            if (deduce_array_from_list(&d, param, actual)) continue;
             // (Given to a pointer, a template's parameter itself, or a specialization of a class
             // template that is not std::initializer_list: nothing is deduced from the list,
             // [temp.deduct.call]/1. A parameter nothing else deduces then has no argument.)

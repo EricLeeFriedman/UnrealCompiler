@@ -2301,14 +2301,14 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
     }
     if (d.init != 0 && (in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList)) {
         for (u32 arg = in.first; arg != 0; arg = p->nodes.data[arg].next) {
-            // (A list in braces in parentheses, "TArray Ids({A, B})": an argument as a list,
-            // which a guide's std::initializer_list parameter deduces from.)
-            if (p->nodes.data[arg].kind == NodeKind::InitList && in.kind == NodeKind::ParenInit && argc < kMaxCallArgs) {
+            // (A list in braces inside, "TArray Ids({A, B})" and "TMap Map{{A, B}, Less}": an argument
+            // as a list, which a guide's std::initializer_list parameter deduces from.)
+            if (p->nodes.data[arg].kind == NodeKind::InitList && argc < kMaxCallArgs) {
                 args[argc] = list_argument(t, arg, depth);
                 if (args[argc++].type == 0) return 0;
                 continue;
             }
-            if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, args, &argc, depth)) return 0;
+            if (!typed_arguments(t, arg, args, &argc, depth)) return 0;
         }
     } else if (d.init != 0) {
         args[0] = type_expr(t, d.init, depth + 1);
@@ -10939,7 +10939,13 @@ QualType deduced_class(Typer* t, u32 type_node, u32 first_arg, u32 depth) {
     }
     // ("zip_view{std::forward<Rs>(rs)...}": a pack's elements, each an argument.)
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
-        if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, args, &argc, depth)) return 0;
+        // (A list in braces among them, "TSet({A, B}, Less)": an argument as a list.)
+        if (p->nodes.data[arg].kind == NodeKind::InitList && argc < kMaxCallArgs) {
+            args[argc] = list_argument(t, arg, depth);
+            if (args[argc++].type == 0) return 0;
+            continue;
+        }
+        if (!typed_arguments(t, arg, args, &argc, depth)) return 0;
     }
     return deduce_class_arguments(s, key, owner, args, argc, tn.tok);
 }
@@ -12545,6 +12551,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     QualType from = value.category == kPrvalue ? canonical(s, value.type) & ~kQualMask : type_reference(s, value.type, value.category == kXvalue);
                     return assignable_types(s, type_reference(s, left.type, left.category != kLvalue), from);
                 }
+                // (To a lambda that captures: its assignments are deleted, [expr.prim.lambda.closure]/13.)
+                if (target.kind == TypeKind::Closure && !lambda_captures_nothing(s, target.a)) return 0;
                 // (To a const object that is no class, none: "a = 1" of a "const int& a".)
                 if (left.type != 0 && modifies_const_scalar(t, left)) return 0;
                 // (To a number, a pointer or an enumeration that is no lvalue: none, "create<int>() = 1"
@@ -12717,7 +12725,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (target != 0 && !is_unresolved(s, target) && operand == 0 && !listed && canonical_type(s, target).kind == TypeKind::Closure) {
                     // "Fn()" of a lambda's closure: made where it captures nothing (C++20).
                     const Type closure = canonical_type(s, target);
-                    return !p->lang_c && lambda_captures_nothing(s, closure.a) ? 1 : -1;
+                    return p->lang_c ? -1 : lambda_captures_nothing(s, closure.a) ? 1 : 0;
                 }
                 if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record && !listed &&
                     (operand == 0 || several)) {
@@ -12782,7 +12790,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList && p->nodes.data[operand].first == 0) {
                 // "TEqualTo<>{}": a class value-initialized, where it can be.
                 QualType target = node_type(t, n.first);
-                if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record) return class_list_value_inits(s, target);
+                if (target != 0 && !is_unresolved(s, target) && (canonical_type(s, target).kind == TypeKind::Record || (!p->lang_c && canonical_type(s, target).kind == TypeKind::Closure))) {
+                    return class_list_value_inits(s, target);
+                }
             }
             if (operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList && p->nodes.data[operand].first != 0) {
                 // "T{a, b}" of a class: well-formed where a constructor is chosen for the values
@@ -17329,6 +17339,108 @@ bool body_closure_member_call(Typer* t, u32 call, u32* object_node, TArg* explic
 }
 
 bool body_closure_site(Sema* s, Typer* t, QualType closure) { return closure_site(s, t, closure); }
+
+// What body_closure_copies has found.
+struct ClosureCopies {
+    Typer there;         // where the lambda is written
+    u32 lambda;
+    u32 decls[16];       // the variables looked at
+    QualType types[16];  // the type of the copy the closure holds of each, 0 for one that is a number, a pointer or held by reference
+    u32 count;
+};
+UC_ASSERT_PLAIN_DATA(ClosureCopies);
+
+// Variable `decl`, named in the lambda or in its capture list. False if whether it is copied, or its type, is not known.
+static bool closure_copy_of(ClosureCopies* found, u32 decl) {
+    Typer* t = &found->there;
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    const Node ln = p->nodes.data[found->lambda];
+    if (d.kind != DeclKind::Var && d.kind != DeclKind::Param && !(d.kind == DeclKind::Binding && (d.flags & kDeclLocal))) return true;
+    const bool own_init = d.kind == DeclKind::Var && d.tok > ln.tok && d.tok < p->nodes.data[ln.last].tok && is_init_capture(s, decl);
+    if (!own_init) {
+        if (d.tok >= ln.tok) return true;  // (declared inside the lambda)
+        if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal)) return true;
+        if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_)) return true;
+    }
+    if (own_init ? tok_is(s, d.tok - 1, Tok::Amp) : capture_mode(s, found->lambda, d.name) != 1) return true;
+    for (u32 i = 0; i < found->count; ++i) {
+        if (found->decls[i] == decl) return true;
+    }
+    if ((d.flags & kDeclPack) || found->count == 16 || t->lambda_count == kMaxLambdaDepth) return false;
+    // (An init-capture is typed inside its own lambda, any other where the lambda is written.)
+    if (own_init) t->lambdas[t->lambda_count++] = found->lambda;
+    const Expr held = decl_expr(t, decl, t->body_inst != 0 ? t->env.inst : 0, 1);
+    if (own_init) --t->lambda_count;
+    if (held.type == 0 || is_unresolved(s, held.type)) return false;
+    const TypeKind kind = canonical_type(s, held.type).kind;
+    const bool object = kind == TypeKind::Record || kind == TypeKind::Array || kind == TypeKind::Closure;
+    found->decls[found->count] = decl;
+    found->types[found->count++] = object ? canonical(s, held.type) & ~kQualMask : 0;
+    return true;
+}
+
+// The variables copied into the closure for being named under `node`, in the lambda's body.
+static bool closure_copies_under(ClosureCopies* found, u32 node, u32 depth) {
+    const Parser* p = found->there.s->p;
+    if (node == 0) return true;
+    if (depth > 200) return false;
+    const Node& n = p->nodes.data[node];
+    // (An operand that is not evaluated captures nothing, "sizeof(t)".)
+    if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Noexcept) return true;
+    // (A lambda inside with a capture list that names something: what that captures from here is not looked into.)
+    if (n.kind == NodeKind::Lambda && !tok_is(found->there.s, n.tok + 1, Tok::RSquare) && !tok_is(found->there.s, n.tok + 2, Tok::RSquare)) return false;
+    if (n.kind == NodeKind::Name && n.ref != 0 && !closure_copy_of(found, n.ref)) return false;
+    if (n.kind == NodeKind::DeclStmt) {
+        for (u32 decl = n.ref; decl < n.extra; ++decl) {
+            const Decl& d = p->decls.data[decl];
+            if (d.kind == DeclKind::Var && d.init != 0 && !closure_copies_under(found, d.init, depth + 1)) return false;
+        }
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (!closure_copies_under(found, child, depth + 1)) return false;
+    }
+    return true;
+}
+
+bool body_closure_copies(Sema* s, QualType closure, QualType* types, u32 cap, u32* count) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, closure);
+    ClosureCopies found = {};
+    *count = 0;
+    if (c.kind != TypeKind::Closure || !closure_site(s, &found.there, closure)) return false;
+    found.lambda = c.a;
+    const Node& n = p->nodes.data[c.a];
+    const u32 end = skip_group(s, n.tok, p->toks.count);
+    bool by_copy = false;
+    for (u32 tok = n.tok + 1; tok + 1 < end; ++tok) {
+        // Each item of the list, up to its comma.
+        const u32 first = tok;
+        u32 name = 0;
+        for (; tok + 1 < end && !tok_is(s, tok, Tok::Comma); ++tok) {
+            const Tok kind = tok_at(s, tok).kind;
+            if (name == 0 && kind == Tok::Identifier) name = tok;
+            if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) {
+                tok = skip_group(s, tok, end) - 1;
+            } else if (kind == Tok::Less) {
+                const u32 after = skip_template_args(s, tok);
+                if (after != 0 && after < end) tok = after - 1;
+            }
+        }
+        if (tok_is(s, first, Tok::Star)) return false;  // ("*this")
+        if (tok_is(s, first, Tok::Equal)) by_copy = true;
+        if (tok_is(s, first, Tok::Amp) || tok_is(s, first, Tok::Equal) || kw_at(s, first) == Kw::this_) continue;
+        if (name != first || p->tok_ref.data[name] == 0 || !closure_copy_of(&found, p->tok_ref.data[name])) return false;
+    }
+    if (by_copy && !closure_copies_under(&found, n.last, 0)) return false;
+    for (u32 i = 0; i < found.count; ++i) {
+        if (found.types[i] == 0) continue;
+        if (*count == cap) return false;
+        types[(*count)++] = found.types[i];
+    }
+    return true;
+}
 
 bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function) {
     const Parser* p = s->p;

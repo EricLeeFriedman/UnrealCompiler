@@ -757,6 +757,8 @@ struct Sema {
                                         //   class or friends), not the outside's
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
                                         //   the functions they name are not wanted as bodies
+    u32 closure_waits;                  // how many times what a class is was not known for want of the captures of a
+                                        //   lambda: an answer it changed during is not kept, it may be known later
     u32 cut_retries;                    // how many failures were not recorded for that (limited by kMaxCutRetries)
     u32 depth_cuts;                     // how many times the limit on that nesting cut an operand short
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and

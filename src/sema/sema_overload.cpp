@@ -2028,6 +2028,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     if (fc.kind == TypeKind::Array || (fc.kind == TypeKind::Record && plain_aggregate(s, ft))) break;
                     Expr element = expr_of_declared(s, arg.type, false);
                     element.category = kLvalue;
+                    // (The literal 0 makes a null pointer.)
+                    element.is_null = arg.list_elems != 0 && ((arg.list_nulls >> i) & 1u) != 0;
                     if (expr_converts(s, element, ft) != 0) continue;
                     element.category = kPrvalue;
                     if (expr_converts(s, element, ft) == 0) return conv_of(Rank::None);
@@ -2040,6 +2042,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             Expr elements[8] = {};
             for (u32 i = 0; i < arg.list_count; ++i) elements[i] = expr_of_declared(s, arg.type, false);
             for (u32 i = 0; i < arg.list_count; ++i) elements[i].category = kLvalue;
+            // (The literal 0 makes a null pointer, "{0, 0}" for a pair<const void*, nullptr_t>.)
+            for (u32 i = 0; i < arg.list_count; ++i) elements[i].is_null = arg.list_elems != 0 && ((arg.list_nulls >> i) & 1u) != 0;
             if (constructors_for(s, target, elements, arg.list_count, false, true, true).kind == Overload::None) {
                 for (u32 i = 0; i < arg.list_count; ++i) elements[i].category = kPrvalue;
                 if (constructors_for(s, target, elements, arg.list_count, false, true, true).kind == Overload::None) return conv_of(Rank::None);

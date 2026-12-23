@@ -345,6 +345,28 @@ An hour of fuzzing (4,367 programs from Csmith and YARPGen, most of them as clan
 our frontend's) found no difference: 7,889 modules did the same, 5 were too slow to tell, and 840 were not
 counted, because LLVM's build did not end in time or our frontend did not generate the module.
 
+## The Unreal editor
+
+On 2026-12-22 the UE 5.8.4 sample editor was built with more and more of its modules from our backend
+([backend-bisect.md](backend-bisect.md) has the tool), each time starting it, quitting it and running `System.Core`
+and the Smoke filter, 1,049 tests. LLVM `-O2` on the same modules passes all of them.
+
+| Modules from our backend | Tests that pass |
+|---|---|
+| 1, then Core (646), 1% (217) and 10% (2,407) of 23,336 | 1,049 |
+| 23,336 of 23,336, not unity | 1,048 |
+| 1,798 of 1,798, unity, through the package | 1,048 |
+
+- **The one that does not pass** is `System.Core.Cooker.DiffWriterArchive.Basic`. It counts two writes from one
+  function as two differences only if their call stacks read differently, by function and line. These builds have no
+  debug information, so no lines. LLVM `-O2` passes because one of the two calls is a tail call, which takes a function off
+  the stack. With that file at LLVM `-O0` it fails as with ours. It should pass once we write line tables.
+- **What the ramp found:** a closure given by value with the size of another instance of its lambda (a fault of the
+  frontend that LLVM hid by inlining the call), branches on constants around another processor's inline assembly, and
+  modules with debug information, which our reader refused.
+- **Speed of the code:** the tests of `System.Core` take about 3 times as long as with LLVM `-O2` (421 s against
+  136 s in all), and up to 25 times in tests that are mostly arithmetic. Ours does not optimise yet.
+
 ## On Windows
 
 The suites above run objects on Linux, where nothing unwinds. On Windows the programs are linked with the
@@ -432,7 +454,7 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 | Self-host | a 100,000-line program: stage 2 passes its tests, stages 2 and 3 give the same objects | Windows | 107 objects | 107 | stage 4 |
 | The UE compile suite, compiled | every construct of 23,080 modules, with no module handed to LLVM | Linux | 23,080 (19.2 million functions; 88 functions in 14 modules are not in the IR, as the frontend does not generate them yet) | 23,080 | stage 4 |
 | The UE compile suite, objects compared | symbols, COMDATs, relocations, data bytes and exception tables against LLVM's object; frame sizes | Linux | a sample of 463 | 449, and 14 but for code that never runs | stage 4 |
-| Editor automation tests in a hybrid build | Unreal itself, a module at a time | Windows desktop | `System.Core` 623, Smoke 426 | 0 | stage 5 |
+| Editor automation tests, every module of the editor ours ([below](#the-unreal-editor)) | Unreal itself | Windows desktop | `System.Core` 623, Smoke 426 | 622 and 426 (1 needs line numbers) | stage 5 |
 
 Speed of the code we make has its own target and benchmark programs: [backend/speed-benchmarks.md](backend/speed-benchmarks.md).
 

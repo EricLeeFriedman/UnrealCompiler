@@ -446,6 +446,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->closer_log.init(&p->arena);
     p->diags.init(&p->arena);
     p->static_asserts.init(&p->arena);
+    p->skipped_groups.init(&p->arena);
     p->rivals.init(&p->arena);
     p->guesses.init(&p->arena);
     p->tok_ref.data = push_array_zero<u32>(&p->ref_arena, p->toks.count);

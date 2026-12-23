@@ -712,6 +712,16 @@ bool sema_name_is_declared(Sema* s, u32 ident) {
             const u32* have = s->declared_names.find(decl.name);
             if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
         }
+        // (What an __if_exists that was stepped over may declare.)
+        for (u32 i = 0; i < p->skipped_groups.count; ++i) {
+            u32 depth = 0;
+            for (u32 t = p->skipped_groups.data[i]; t < p->toks.count; ++t) {
+                const PpToken& tok = p->toks.data[t];
+                depth += tok.kind == Tok::LBrace;
+                if (tok.kind == Tok::RBrace && --depth == 0) break;
+                if (tok.kind == Tok::Identifier && tok.reserved == 0) s->declared_names.put(tok.ident, 1);
+            }
+        }
     }
     if (p->module_unit != 0) return true;  // (what a module exports is not read: any name may be declared there)
     return s->declared_names.find(ident) != nullptr;

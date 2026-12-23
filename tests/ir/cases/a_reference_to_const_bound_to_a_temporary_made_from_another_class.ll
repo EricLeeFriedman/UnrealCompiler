@@ -80,9 +80,9 @@ L0:
   %v48 = alloca ptr, align 8
   store ptr %a0, ptr %v45, align 8
   store i32 0, ptr %v47, align 4
+  %t0 = load ptr, ptr %v45, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 4, i1 false)
   store i32 0, ptr %m1, align 4
-  %t0 = load ptr, ptr %v45, align 8
   %t1 = call i64 @"?pick@@YA?AU?$Ref@H@@AEBUTmp@@PEAU1@@Z"(ptr %m1, ptr %t0)
   store i64 %t1, ptr %m2, align 8
   %t2 = call ptr @"??$?0H@?$Ptr@H@@QEAA@AEBU?$Ref@H@@@Z"(ptr %m0, ptr %m2)

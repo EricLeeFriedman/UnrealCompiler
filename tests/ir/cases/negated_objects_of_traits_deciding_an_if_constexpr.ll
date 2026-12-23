@@ -3,19 +3,19 @@ target triple = "x86_64-pc-windows-msvc"
 
 define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
+  %v47 = alloca i32, align 4
+  store i32 %a0, ptr %v47, align 4
+  %t0 = load i32, ptr %v47, align 4
+  ret i32 %t0
+}
+
+define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
+L0:
   %v46 = alloca i32, align 4
   store i32 %a0, ptr %v46, align 4
   %t0 = load i32, ptr %v46, align 4
   %t1 = mul nsw i32 %t0, 2
   ret i32 %t1
-}
-
-define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
-L0:
-  %v47 = alloca i32, align 4
-  store i32 %a0, ptr %v47, align 4
-  %t0 = load i32, ptr %v47, align 4
-  ret i32 %t0
 }
 
 define internal i32 @"lambda.2"(ptr %closure, i32 %a0) {
@@ -46,7 +46,7 @@ L0:
   %t2 = load i8, ptr %m0, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 %m3, i64 1, i1 false)
   %t3 = load i8, ptr %m2, align 1
-  call void @"??$apply@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@YAXPEAHV<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??1@YAHXZ@@Z"(ptr %v45, i8 %t2, i8 %t3)
+  call void @"??$apply@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@YAXPEAHV<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??1@YAHXZ@@Z"(ptr %v45, i8 %t3, i8 %t2)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m4, ptr align 1 %m5, i64 1, i1 false)
   %t4 = load i8, ptr %m4, align 1
   call void @"??$apply@V<lambda_3>@?1??run@@YAHXZ@W4ESkip@L@@@@YAXPEAHV<lambda_3>@?1??run@@YAHXZ@W4ESkip@L@@@Z"(ptr %v45, i8 %t4, i32 0)
@@ -92,7 +92,7 @@ L0:
   %t5 = mul i64 %t4, 4
   %t6 = getelementptr inbounds i8, ptr %t2, i64 %t5
   %t7 = load i32, ptr %t6, align 4
-  %t8 = call i32 @"lambda.0"(ptr %t0, i32 %t7)
+  %t8 = call i32 @"lambda.1"(ptr %t0, i32 %t7)
   %t9 = load ptr, ptr %v38, align 8
   %t10 = load ptr, ptr %t9, align 8
   %t11 = load i32, ptr %v43, align 4
@@ -102,7 +102,7 @@ L0:
   store i32 %t8, ptr %t14, align 4
   %t15 = load ptr, ptr %v40, align 8
   %t16 = load i32, ptr %v43, align 4
-  %t17 = call i32 @"lambda.1"(ptr %t15, i32 %t16)
+  %t17 = call i32 @"lambda.0"(ptr %t15, i32 %t16)
   %t18 = load ptr, ptr %v38, align 8
   %t19 = load ptr, ptr %t18, align 8
   %t20 = load i32, ptr %v43, align 4

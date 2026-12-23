@@ -57,9 +57,9 @@ L0:
   store ptr %a0, ptr %v57, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v57, align 8
-  %t2 = load ptr, ptr %v57, align 8
-  %t3 = call ptr @"??0?$BitIt@H@@QEAA@AEBU?$Bits@H@@@Z"(ptr %m0, ptr %t2)
-  %t4 = call ptr @"??0?$TBase@$0A@@?$Sparse@HUAl@@@@QEAA@AEAV1@AEBV?$BitIt@H@@@Z"(ptr %t0, ptr %t1, ptr %m0)
+  %t2 = call ptr @"??0?$BitIt@H@@QEAA@AEBU?$Bits@H@@@Z"(ptr %m0, ptr %t1)
+  %t3 = load ptr, ptr %v57, align 8
+  %t4 = call ptr @"??0?$TBase@$0A@@?$Sparse@HUAl@@@@QEAA@AEAV1@AEBV?$BitIt@H@@@Z"(ptr %t0, ptr %t3, ptr %m0)
   %t5 = load ptr, ptr %this.addr, align 8
   %t6 = load ptr, ptr %this.addr, align 8
   ret ptr %t6
@@ -76,9 +76,9 @@ L0:
   store ptr %a0, ptr %v59, align 8
   store ptr %a1, ptr %v60, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v59, align 8
-  %t2 = load ptr, ptr %v60, align 8
-  %t3 = call ptr @"??0?$TBase@$0A@@?$Sparse@HUAl@@@@QEAA@AEAV1@AEBV?$BitIt@H@@@Z"(ptr %t0, ptr %t1, ptr %t2)
+  %t1 = load ptr, ptr %v60, align 8
+  %t2 = load ptr, ptr %v59, align 8
+  %t3 = call ptr @"??0?$TBase@$0A@@?$Sparse@HUAl@@@@QEAA@AEAV1@AEBV?$BitIt@H@@@Z"(ptr %t0, ptr %t2, ptr %t1)
   %t4 = load ptr, ptr %this.addr, align 8
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5

@@ -66,16 +66,16 @@ L0:
 define dso_local i32 @"?r2@@YAHXZ"() {
 L0:
   %m0 = alloca [8 x i8], align 8
-  %m1 = alloca [1 x i8], align 1
+  %m1 = alloca [4 x i8], align 4
   %m2 = alloca [4 x i8], align 4
-  %m3 = alloca [4 x i8], align 4
+  %m3 = alloca [1 x i8], align 1
   %m4 = alloca [4 x i8], align 4
   %v24 = alloca i32, align 4
   store i32 3, ptr %v24, align 4
   store ptr %v24, ptr %m0, align 8
+  store i32 2, ptr %m1, align 4
   store i32 1, ptr %m2, align 4
-  store i32 2, ptr %m3, align 4
-  %t0 = call i32 @"lambda.3"(ptr %m0, ptr %m1, ptr %m2, ptr %m3)
+  %t0 = call i32 @"lambda.3"(ptr %m0, ptr %m3, ptr %m2, ptr %m1)
   store i32 %t0, ptr %m4, align 4
   %t1 = load i32, ptr %m4, align 4
   ret i32 %t1
@@ -89,13 +89,13 @@ L0:
   store ptr %a0, ptr %v31, align 8
   store ptr %a1, ptr %v32, align 8
   store ptr %a2, ptr %v33, align 8
-  %t0 = load ptr, ptr %v31, align 8
+  %t0 = load ptr, ptr %v33, align 8
   %t1 = load i32, ptr %t0, align 4
   %t2 = load ptr, ptr %v32, align 8
   %t3 = load i32, ptr %t2, align 4
-  %t4 = load ptr, ptr %v33, align 8
+  %t4 = load ptr, ptr %v31, align 8
   %t5 = load i32, ptr %t4, align 4
-  %t6 = call i32 @"?add3@@YAHHHH@Z"(i32 %t1, i32 %t3, i32 %t5)
+  %t6 = call i32 @"?add3@@YAHHHH@Z"(i32 %t5, i32 %t3, i32 %t1)
   ret i32 %t6
 }
 
@@ -105,10 +105,10 @@ L0:
   %m1 = alloca [4 x i8], align 4
   %m2 = alloca [4 x i8], align 4
   %m3 = alloca [4 x i8], align 4
-  store i32 1, ptr %m1, align 4
+  store i32 3, ptr %m1, align 4
   store i32 2, ptr %m2, align 4
-  store i32 3, ptr %m3, align 4
-  %t0 = call i32 @"lambda.5"(ptr %m0, ptr %m1, ptr %m2, ptr %m3)
+  store i32 1, ptr %m3, align 4
+  %t0 = call i32 @"lambda.5"(ptr %m0, ptr %m3, ptr %m2, ptr %m1)
   ret i32 %t0
 }
 

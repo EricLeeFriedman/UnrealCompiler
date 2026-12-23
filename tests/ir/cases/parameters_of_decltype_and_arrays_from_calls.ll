@@ -108,6 +108,15 @@ L0:
   ret i32 %t23
 }
 
+define internal void @"?F@Private@Trace@UE@@YAXPEAX_K@Z"(ptr %a0, i64 %a1) {
+L0:
+  %v27 = alloca ptr, align 8
+  %v28 = alloca i64, align 8
+  store ptr %a0, ptr %v27, align 8
+  store i64 %a1, ptr %v28, align 8
+  ret void
+}
+
 define internal ptr @"?A@Private@Trace@UE@@YAPEAX_KI@Z"(i64 %a0, i32 %a1) {
 L0:
   %v24 = alloca i64, align 8
@@ -117,15 +126,6 @@ L0:
   %t0 = load i64, ptr %v24, align 8
   %t1 = inttoptr i64 %t0 to ptr
   ret ptr %t1
-}
-
-define internal void @"?F@Private@Trace@UE@@YAXPEAX_K@Z"(ptr %a0, i64 %a1) {
-L0:
-  %v27 = alloca ptr, align 8
-  %v28 = alloca i64, align 8
-  store ptr %a0, ptr %v27, align 8
-  store i64 %a1, ptr %v28, align 8
-  ret void
 }
 
 define linkonce_odr dso_local i32 @"?Sum@Ring@Private@Trace@UE@@QEAAHXZ"(ptr %this) comdat {

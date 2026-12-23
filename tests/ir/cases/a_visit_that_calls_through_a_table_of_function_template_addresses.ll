@@ -78,12 +78,12 @@ L0:
   store ptr %a0, ptr %v115, align 8
   store ptr %a1, ptr %v138, align 8
   %t0 = load ptr, ptr %v138, align 8
-  %t1 = call i64 @"?GetIndex@?$Var@DHF@@QEBA_KXZ"(ptr %t0)
+  %t1 = call ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %t0)
   %t2 = load ptr, ptr %v115, align 8
   %t3 = call ptr @"??$Forward@V<lambda_1>@?1??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %t2)
   %t4 = load ptr, ptr %v138, align 8
-  %t5 = call ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %t4)
-  %t6 = call i32 @"??$VisitImpl@V<lambda_1>@?1??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?1??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z"(i64 %t1, ptr %t3, ptr %m0, ptr %m1, ptr %t5)
+  %t5 = call i64 @"?GetIndex@?$Var@DHF@@QEBA_KXZ"(ptr %t4)
+  %t6 = call i32 @"??$VisitImpl@V<lambda_1>@?1??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?1??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z"(i64 %t5, ptr %t3, ptr %m1, ptr %m0, ptr %t1)
   ret i32 %t6
 }
 
@@ -99,12 +99,12 @@ L0:
   store ptr %a0, ptr %v115, align 8
   store ptr %a1, ptr %v138, align 8
   %t0 = load ptr, ptr %v138, align 8
-  %t1 = call i64 @"?GetIndex@?$Var@DHF@@QEBA_KXZ"(ptr %t0)
+  %t1 = call ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %t0)
   %t2 = load ptr, ptr %v115, align 8
   %t3 = call ptr @"??$Forward@V<lambda_2>@?1??run@@YAHXZ@@@YA$$QEAV<lambda_2>@?1??run@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %t2)
   %t4 = load ptr, ptr %v138, align 8
-  %t5 = call ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %t4)
-  %t6 = call i32 @"??$VisitImpl@V<lambda_2>@?1??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?1??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z"(i64 %t1, ptr %t3, ptr %m0, ptr %m1, ptr %t5)
+  %t5 = call i64 @"?GetIndex@?$Var@DHF@@QEBA_KXZ"(ptr %t4)
+  %t6 = call i32 @"??$VisitImpl@V<lambda_2>@?1??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?1??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z"(i64 %t5, ptr %t3, ptr %m1, ptr %m0, ptr %t1)
   ret i32 %t6
 }
 
@@ -121,6 +121,26 @@ L0:
 
 $"??$Get@$01@?$Storage@DHF@@QEGBAAEB_PXZ" = comdat any
 
+define linkonce_odr dso_local ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %a0) comdat {
+L0:
+  %v13 = alloca ptr, align 8
+  store ptr %a0, ptr %v13, align 8
+  %t0 = load ptr, ptr %v13, align 8
+  ret ptr %t0
+}
+
+$"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??$Forward@V<lambda_1>@?1??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %a0) comdat {
+L0:
+  %v13 = alloca ptr, align 8
+  store ptr %a0, ptr %v13, align 8
+  %t0 = load ptr, ptr %v13, align 8
+  ret ptr %t0
+}
+
+$"??$Forward@V<lambda_1>@?1??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAV0?1??1@YAHXZ@@Z" = comdat any
+
 define linkonce_odr dso_local i64 @"?GetIndex@?$Var@DHF@@QEBA_KXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -133,26 +153,6 @@ L0:
 }
 
 $"?GetIndex@?$Var@DHF@@QEBA_KXZ" = comdat any
-
-define linkonce_odr dso_local ptr @"??$Forward@V<lambda_1>@?1??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %a0) comdat {
-L0:
-  %v13 = alloca ptr, align 8
-  store ptr %a0, ptr %v13, align 8
-  %t0 = load ptr, ptr %v13, align 8
-  ret ptr %t0
-}
-
-$"??$Forward@V<lambda_1>@?1??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAV0?1??1@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %a0) comdat {
-L0:
-  %v13 = alloca ptr, align 8
-  store ptr %a0, ptr %v13, align 8
-  %t0 = load ptr, ptr %v13, align 8
-  ret ptr %t0
-}
-
-$"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$VisitImpl@V<lambda_1>@?1??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?1??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z"(i64 %a0, ptr %a1, ptr %a2, ptr %a3, ptr %a4) comdat {
 L0:
@@ -170,11 +170,11 @@ L0:
   %t1 = mul i64 %t0, 8
   %t2 = getelementptr inbounds i8, ptr @"?Invokers@?1???$VisitImpl@V<lambda_1>@?1??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?1??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4QBQ6AH14@ZB", i64 %t1
   %t3 = load ptr, ptr %t2, align 8
-  %t4 = load ptr, ptr %v101, align 8
-  %t5 = call ptr @"??$Forward@V<lambda_1>@?1??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %t4)
-  %t6 = load ptr, ptr %v138, align 8
-  %t7 = call ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %t6)
-  %t8 = call i32 %t3(ptr %t5, ptr %t7)
+  %t4 = load ptr, ptr %v138, align 8
+  %t5 = call ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %t4)
+  %t6 = load ptr, ptr %v101, align 8
+  %t7 = call ptr @"??$Forward@V<lambda_1>@?1??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %t6)
+  %t8 = call i32 %t3(ptr %t7, ptr %t5)
   ret i32 %t8
 }
 
@@ -206,11 +206,11 @@ L0:
   %t1 = mul i64 %t0, 8
   %t2 = getelementptr inbounds i8, ptr @"?Invokers@?1???$VisitImpl@V<lambda_2>@?1??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?1??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4QBQ6AH14@ZB", i64 %t1
   %t3 = load ptr, ptr %t2, align 8
-  %t4 = load ptr, ptr %v101, align 8
-  %t5 = call ptr @"??$Forward@V<lambda_2>@?1??run@@YAHXZ@@@YA$$QEAV<lambda_2>@?1??run@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %t4)
-  %t6 = load ptr, ptr %v138, align 8
-  %t7 = call ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %t6)
-  %t8 = call i32 %t3(ptr %t5, ptr %t7)
+  %t4 = load ptr, ptr %v138, align 8
+  %t5 = call ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %t4)
+  %t6 = load ptr, ptr %v101, align 8
+  %t7 = call ptr @"??$Forward@V<lambda_2>@?1??run@@YAHXZ@@@YA$$QEAV<lambda_2>@?1??run@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %t6)
+  %t8 = call i32 %t3(ptr %t7, ptr %t5)
   ret i32 %t8
 }
 

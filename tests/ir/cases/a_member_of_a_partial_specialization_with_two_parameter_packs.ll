@@ -9,10 +9,10 @@ L0:
   %v65 = alloca [1 x i8], align 1
   %v66 = alloca [1 x i8], align 1
   %v67 = alloca [1 x i8], align 1
-  store i32 2, ptr %m0, align 4
+  store i32 4, ptr %m0, align 4
   store i32 3, ptr %m1, align 4
-  store i32 4, ptr %m2, align 4
-  %t0 = call i32 @"?ForEach@?$Impl@HU?$MetaData@H@@HH@@QEBAHHAEBH00@Z"(ptr %v65, i32 1, ptr %m0, ptr %m1, ptr %m2)
+  store i32 2, ptr %m2, align 4
+  %t0 = call i32 @"?ForEach@?$Impl@HU?$MetaData@H@@HH@@QEBAHHAEBH00@Z"(ptr %v65, i32 1, ptr %m2, ptr %m1, ptr %m0)
   %t1 = call i32 @"?F@?$Two@HU?$List@HH@@H@@QEBAHHHH@Z"(ptr %v66, i32 1, i32 2, i32 3)
   %t2 = mul nsw i32 %t1, 100
   %t3 = add nsw i32 %t0, %t2

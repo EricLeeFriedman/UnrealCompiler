@@ -70,11 +70,11 @@ L0:
   store ptr %a0, ptr %v81, align 8
   store ptr %a1, ptr %v82, align 8
   %t0 = load ptr, ptr %v72, align 8
-  %t1 = load ptr, ptr %v81, align 8
+  %t1 = load ptr, ptr %v82, align 8
   %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %v82, align 8
+  %t3 = load ptr, ptr %v81, align 8
   %t4 = load i32, ptr %t3, align 4
-  %t5 = call i32 @"lambda.1"(ptr %t0, i32 %t2, i32 %t4)
+  %t5 = call i32 @"lambda.1"(ptr %t0, i32 %t4, i32 %t2)
   ret i32 %t5
 }
 
@@ -86,9 +86,9 @@ L0:
   %v72 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v72, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v72, i64 1, i1 false)
-  store i32 3, ptr %m1, align 4
-  store i32 4, ptr %m2, align 4
-  %t0 = call i32 @"lambda.4"(ptr %m0, ptr %m1, ptr %m2)
+  store i32 4, ptr %m1, align 4
+  store i32 3, ptr %m2, align 4
+  %t0 = call i32 @"lambda.4"(ptr %m0, ptr %m2, ptr %m1)
   ret i32 %t0
 }
 
@@ -156,10 +156,10 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   store ptr %t0, ptr %m0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v69, ptr align 8 %m0, i64 8, i1 false)
-  %t1 = load ptr, ptr %this.addr, align 8
   store i32 0, ptr %m2, align 4
   call void @"??$Projection@PEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@Z"(ptr sret([16 x i8]) align 8 %m3, ptr %m2, ptr %v69)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %m3, i64 16, i1 false)
+  %t1 = load ptr, ptr %this.addr, align 8
   %t2 = call i32 @"??$Count@URate@@V<lambda_1>@?9???$Projection@PEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQ1@IAEBV2?1??Fractional@Filter@@QEBAHXZ@@Z@@@YAHAEAY02$$CBURate@@V<lambda_1>@?9???$Projection@PEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQ0@IAEBV1?1??Fractional@Filter@@QEBAHXZ@@Z@@Z"(ptr %t1, ptr %m1)
   %t3 = mul nsw i32 %t2, 10
   %t4 = load ptr, ptr %this.addr, align 8

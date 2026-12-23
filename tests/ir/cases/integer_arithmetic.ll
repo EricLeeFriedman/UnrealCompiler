@@ -147,11 +147,11 @@ L0:
   %t7 = add nsw i32 %t4, %t6
   %t8 = call i32 @"?neg@@YAHH@Z"(i32 9)
   %t9 = add nsw i32 %t7, %t8
-  %t10 = sub nsw i32 0, 64
-  %t11 = trunc i32 3 to i8
-  %t12 = sext i32 40 to i64
-  %t13 = shl i64 1, %t12
-  %t14 = call i32 @"?shifts@@YAHHE_J@Z"(i32 %t10, i8 %t11, i64 %t13)
+  %t10 = sext i32 40 to i64
+  %t11 = shl i64 1, %t10
+  %t12 = trunc i32 3 to i8
+  %t13 = sub nsw i32 0, 64
+  %t14 = call i32 @"?shifts@@YAHHE_J@Z"(i32 %t13, i8 %t12, i64 %t11)
   %t15 = add nsw i32 %t9, %t14
   %t16 = call i32 @"?udiv@@YAIII@Z"(i32 4000000000, i32 7)
   %t17 = add nsw i32 %t15, %t16

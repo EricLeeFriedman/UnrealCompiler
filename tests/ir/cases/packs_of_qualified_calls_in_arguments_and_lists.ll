@@ -101,9 +101,9 @@ L0:
 
 define linkonce_odr dso_local i32 @"??$args@UFA@@UFB@@@@YAHXZ"() comdat {
 L0:
-  %t0 = call ptr @"?S@FA@@SAPEAHXZ"()
-  %t1 = call ptr @"?S@FB@@SAPEAHXZ"()
-  %t2 = call i32 @"?two@@YAHPEAH0@Z"(ptr %t0, ptr %t1)
+  %t0 = call ptr @"?S@FB@@SAPEAHXZ"()
+  %t1 = call ptr @"?S@FA@@SAPEAHXZ"()
+  %t2 = call i32 @"?two@@YAHPEAH0@Z"(ptr %t1, ptr %t0)
   ret i32 %t2
 }
 
@@ -183,30 +183,23 @@ L0:
   %m3 = alloca [16 x i8], align 8
   %v70 = alloca i64, align 8
   store i64 %a0, ptr %v70, align 8
-  %t0 = load i64, ptr %v70, align 8
-  %t1 = call ptr @"?S@FA@@SAPEAHXZ"()
-  store ptr %t1, ptr %m2, align 8
-  %t2 = getelementptr inbounds i8, ptr %m2, i64 8
-  %t3 = call ptr @"?S@FB@@SAPEAHXZ"()
-  store ptr %t3, ptr %t2, align 8
+  %t0 = call ptr @"?S@FA@@SAPEAHXZ"()
+  store ptr %t0, ptr %m2, align 8
+  %t1 = getelementptr inbounds i8, ptr %m2, i64 8
+  %t2 = call ptr @"?S@FB@@SAPEAHXZ"()
+  store ptr %t2, ptr %t1, align 8
   store ptr %m2, ptr %m1, align 8
-  %t4 = getelementptr inbounds i8, ptr %m1, i64 8
-  %t5 = getelementptr inbounds i8, ptr %m2, i64 16
-  store ptr %t5, ptr %t4, align 8
+  %t3 = getelementptr inbounds i8, ptr %m1, i64 8
+  %t4 = getelementptr inbounds i8, ptr %m2, i64 16
+  store ptr %t4, ptr %t3, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m3, ptr align 8 %m1, i64 16, i1 false)
-  %t6 = call ptr @"??0View@@QEAA@V?$initializer_list@PEAH@std@@@Z"(ptr %m0, ptr %m3)
-  %t7 = call i32 @"?one@@YAH_KUView@@@Z"(i64 %t0, ptr %m0)
+  %t5 = call ptr @"??0View@@QEAA@V?$initializer_list@PEAH@std@@@Z"(ptr %m0, ptr %m3)
+  %t6 = load i64, ptr %v70, align 8
+  %t7 = call i32 @"?one@@YAH_KUView@@@Z"(i64 %t6, ptr %m0)
   ret i32 %t7
 }
 
 $"??$overloaded@UFA@@UFB@@@@YAH_K@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"?S@FA@@SAPEAHXZ"() comdat {
-L0:
-  ret ptr @"?a@?1??S@FA@@SAPEAHXZ@4HA"
-}
-
-$"?S@FA@@SAPEAHXZ" = comdat any
 
 define linkonce_odr dso_local ptr @"?S@FB@@SAPEAHXZ"() comdat {
 L0:
@@ -214,6 +207,13 @@ L0:
 }
 
 $"?S@FB@@SAPEAHXZ" = comdat any
+
+define linkonce_odr dso_local ptr @"?S@FA@@SAPEAHXZ"() comdat {
+L0:
+  ret ptr @"?a@?1??S@FA@@SAPEAHXZ@4HA"
+}
+
+$"?S@FA@@SAPEAHXZ" = comdat any
 
 define linkonce_odr dso_local i64 @"?size@?$initializer_list@PEAH@std@@QEBA_KXZ"(ptr %this) comdat {
 L0:
@@ -265,13 +265,13 @@ L0:
 
 $"?begin@?$initializer_list@PEAH@std@@QEBAPEBQEAHXZ" = comdat any
 
-$"?a@?1??S@FA@@SAPEAHXZ@4HA" = comdat any
-
-@"?a@?1??S@FA@@SAPEAHXZ@4HA" = linkonce_odr dso_local global i32 1, comdat, align 4
-
 $"?b@?1??S@FB@@SAPEAHXZ@4HA" = comdat any
 
 @"?b@?1??S@FB@@SAPEAHXZ@4HA" = linkonce_odr dso_local global i32 20, comdat, align 4
+
+$"?a@?1??S@FA@@SAPEAHXZ@4HA" = comdat any
+
+@"?a@?1??S@FA@@SAPEAHXZ@4HA" = linkonce_odr dso_local global i32 1, comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

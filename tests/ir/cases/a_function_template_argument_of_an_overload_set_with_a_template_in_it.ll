@@ -18,9 +18,9 @@ L0:
   %v34 = alloca float, align 4
   store float %a0, ptr %v33, align 4
   store float %a1, ptr %v34, align 4
-  %t0 = load float, ptr %v33, align 4
-  %t1 = load float, ptr %v34, align 4
-  %t2 = call float @"?At@M@@SAMMM@Z"(float %t0, float %t1)
+  %t0 = load float, ptr %v34, align 4
+  %t1 = load float, ptr %v33, align 4
+  %t2 = call float @"?At@M@@SAMMM@Z"(float %t1, float %t0)
   ret float %t2
 }
 
@@ -32,9 +32,9 @@ L0:
   %v34 = alloca double, align 8
   store double %a0, ptr %v33, align 8
   store double %a1, ptr %v34, align 8
-  %t0 = load double, ptr %v33, align 8
-  %t1 = load double, ptr %v34, align 8
-  %t2 = call double @"?At@M@@SANNN@Z"(double %t0, double %t1)
+  %t0 = load double, ptr %v34, align 8
+  %t1 = load double, ptr %v33, align 8
+  %t2 = call double @"?At@M@@SANNN@Z"(double %t1, double %t0)
   ret double %t2
 }
 

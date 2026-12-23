@@ -45,23 +45,23 @@ L0:
   store ptr %a0, ptr %v22, align 8
   store ptr %a1, ptr %v30, align 8
   store ptr %a2, ptr %v31, align 8
-  %t0 = load ptr, ptr %v30, align 8
+  %t0 = load ptr, ptr %v31, align 8
   %t1 = call ptr @"??$fwd@$$QEAH@@YA$$QEAHAEAH@Z"(ptr %t0)
-  %t2 = load ptr, ptr %v31, align 8
+  %t2 = load ptr, ptr %v30, align 8
   %t3 = call ptr @"??$fwd@$$QEAH@@YA$$QEAHAEAH@Z"(ptr %t2)
-  %t4 = call i32 @"lambda.7"(ptr %m0, ptr %t1, ptr %t3)
+  %t4 = call i32 @"lambda.7"(ptr %m0, ptr %t3, ptr %t1)
   ret i32 %t4
 }
 
 define dso_local i32 @"?b@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [1 x i8], align 1
+  %m1 = alloca [4 x i8], align 4
   %m2 = alloca [4 x i8], align 4
-  %m3 = alloca [4 x i8], align 4
+  %m3 = alloca [1 x i8], align 1
+  store i32 2, ptr %m1, align 4
   store i32 1, ptr %m2, align 4
-  store i32 2, ptr %m3, align 4
-  %t0 = call i32 @"lambda.5"(ptr %m0, ptr %m1, ptr %m2, ptr %m3)
+  %t0 = call i32 @"lambda.5"(ptr %m0, ptr %m3, ptr %m2, ptr %m1)
   ret i32 %t0
 }
 

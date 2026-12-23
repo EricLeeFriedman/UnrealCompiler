@@ -7,9 +7,9 @@ L0:
   %v36 = alloca [24 x i8], align 8
   %v37 = alloca [4 x i8], align 4
   %v38 = alloca [4 x i8], align 4
-  %t0 = sitofp i32 1 to double
-  %t1 = sitofp i32 2 to double
-  %t2 = call ptr @"??0?$V@N@@QEAA@NN@Z"(ptr %v35, double %t0, double %t1)
+  %t0 = sitofp i32 2 to double
+  %t1 = sitofp i32 1 to double
+  %t2 = call ptr @"??0?$V@N@@QEAA@NN@Z"(ptr %v35, double %t1, double %t0)
   %t3 = call ptr @"??0Q@@QEAA@AEBU?$V@N@@@Z"(ptr %v36, ptr %v35)
   call void @llvm.memset.p0.i64(ptr align 4 %v37, i8 0, i64 4, i1 false)
   store i32 3, ptr %v37, align 4

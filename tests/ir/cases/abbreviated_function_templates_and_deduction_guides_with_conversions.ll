@@ -72,9 +72,9 @@ L0:
   %t2 = load i32, ptr %v55, align 4
   store i32 %t2, ptr %t1, align 4
   %t3 = getelementptr inbounds i8, ptr %t1, i64 4
-  %t4 = load i32, ptr %v82, align 4
-  %t5 = load i32, ptr %v83, align 4
-  %t6 = call ptr @"??0?$tup@HH@@QEAA@HH@Z"(ptr %t3, i32 %t4, i32 %t5)
+  %t4 = load i32, ptr %v83, align 4
+  %t5 = load i32, ptr %v82, align 4
+  %t6 = call ptr @"??0?$tup@HH@@QEAA@HH@Z"(ptr %t3, i32 %t5, i32 %t4)
   %t7 = load ptr, ptr %this.addr, align 8
   ret ptr %t7
 }

@@ -125,14 +125,14 @@ L1:
   br i1 %t2, label %L2, label %L4
 L2:
   %t3 = load ptr, ptr %v57, align 8
-  %t4 = load ptr, ptr %v58, align 8
+  %t4 = load i32, ptr %v59, align 4
   %t5 = load i32, ptr %v62, align 4
-  %t6 = call ptr @"??A?$View@H@@QEBAAEAHH@Z"(ptr %t4, i32 %t5)
-  %t7 = call ptr @"??$move@AEAH@std@@YA$$QEAHAEAH@Z"(ptr %t6)
-  %t8 = load i32, ptr %v59, align 4
-  %t9 = load i32, ptr %v62, align 4
-  %t10 = add nsw i32 %t8, %t9
-  %t11 = call zeroext i1 @"lambda.6"(ptr %t3, ptr %t7, i32 %t10)
+  %t6 = add nsw i32 %t4, %t5
+  %t7 = load ptr, ptr %v58, align 8
+  %t8 = load i32, ptr %v62, align 4
+  %t9 = call ptr @"??A?$View@H@@QEBAAEAHH@Z"(ptr %t7, i32 %t8)
+  %t10 = call ptr @"??$move@AEAH@std@@YA$$QEAHAEAH@Z"(ptr %t9)
+  %t11 = call zeroext i1 @"lambda.6"(ptr %t3, ptr %t10, i32 %t6)
   %t12 = xor i1 %t11, true
   br i1 %t12, label %L5, label %L6
 L5:
@@ -222,14 +222,14 @@ L1:
   br i1 %t2, label %L2, label %L4
 L2:
   %t3 = load ptr, ptr %v57, align 8
-  %t4 = load ptr, ptr %v58, align 8
+  %t4 = load i32, ptr %v59, align 4
   %t5 = load i32, ptr %v62, align 4
-  %t6 = call ptr @"??A?$View@N@@QEBAAEANH@Z"(ptr %t4, i32 %t5)
-  %t7 = call ptr @"??$move@AEAN@std@@YA$$QEANAEAN@Z"(ptr %t6)
-  %t8 = load i32, ptr %v59, align 4
-  %t9 = load i32, ptr %v62, align 4
-  %t10 = add nsw i32 %t8, %t9
-  %t11 = call zeroext i1 @"lambda.8"(ptr %t3, ptr %t7, i32 %t10)
+  %t6 = add nsw i32 %t4, %t5
+  %t7 = load ptr, ptr %v58, align 8
+  %t8 = load i32, ptr %v62, align 4
+  %t9 = call ptr @"??A?$View@N@@QEBAAEANH@Z"(ptr %t7, i32 %t8)
+  %t10 = call ptr @"??$move@AEAN@std@@YA$$QEANAEAN@Z"(ptr %t9)
+  %t11 = call zeroext i1 @"lambda.8"(ptr %t3, ptr %t10, i32 %t6)
   %t12 = xor i1 %t11, true
   br i1 %t12, label %L5, label %L6
 L5:

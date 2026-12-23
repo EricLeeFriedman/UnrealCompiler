@@ -94,14 +94,14 @@ L0:
   %v126 = alloca i32, align 4
   store i32 %a0, ptr %v125, align 4
   store i32 %a1, ptr %v126, align 4
-  %t0 = load i32, ptr %v125, align 4
+  %t0 = load i32, ptr %v126, align 4
   %t1 = load i32, ptr %v125, align 4
-  %t2 = load i32, ptr %v126, align 4
-  %t3 = call i32 @"?g@@YAHHHH@Z"(i32 %t0, i32 %t1, i32 %t2)
+  %t2 = load i32, ptr %v125, align 4
+  %t3 = call i32 @"?g@@YAHHHH@Z"(i32 %t2, i32 %t1, i32 %t0)
   %t4 = load i32, ptr %v126, align 4
   %t5 = load i32, ptr %v125, align 4
   %t6 = load i32, ptr %v126, align 4
-  %t7 = call i32 @"?g@@YAHHHH@Z"(i32 %t4, i32 %t5, i32 %t6)
+  %t7 = call i32 @"?g@@YAHHHH@Z"(i32 %t6, i32 %t5, i32 %t4)
   %t8 = add nsw i32 %t3, %t7
   ret i32 %t8
 }

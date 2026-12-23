@@ -300,11 +300,11 @@ L0:
   %t13 = insertvalue { double, double } poison, double %t11, 0
   %t14 = insertvalue { double, double } %t13, double %t12, 1
   store { double, double } %t14, ptr %v37, align 8
-  %t15 = load { double, double }, ptr %v36, align 8
+  %t15 = load { double, double }, ptr %v37, align 8
   store { double, double } %t15, ptr %m0, align 8
-  %t16 = load { double, double }, ptr %v37, align 8
+  %t16 = load { double, double }, ptr %v36, align 8
   store { double, double } %t16, ptr %m1, align 8
-  call void @"product"(ptr sret([16 x i8]) align 8 %m2, ptr %m0, ptr %m1)
+  call void @"product"(ptr sret([16 x i8]) align 8 %m2, ptr %m1, ptr %m0)
   %t17 = load { double, double }, ptr %m2, align 8
   store { double, double } %t17, ptr %v38, align 8
   %t18 = load { double, double }, ptr %v36, align 8
@@ -399,13 +399,13 @@ L4:
   store { double, double } %t85, ptr %m7, align 8
   %t86 = load { double, double }, ptr %v36, align 8
   store { double, double } %t86, ptr %m8, align 8
-  %t87 = call i32 @"same"(ptr %m7, ptr %m8)
+  %t87 = call i32 @"same"(ptr %m8, ptr %m7)
   %t88 = mul nsw i32 %t87, 32
-  %t89 = load { double, double }, ptr %v36, align 8
+  %t89 = load { double, double }, ptr %v37, align 8
   store { double, double } %t89, ptr %m9, align 8
-  %t90 = load { double, double }, ptr %v37, align 8
+  %t90 = load { double, double }, ptr %v36, align 8
   store { double, double } %t90, ptr %m10, align 8
-  %t91 = call i32 @"same"(ptr %m9, ptr %m10)
+  %t91 = call i32 @"same"(ptr %m10, ptr %m9)
   %t92 = mul nsw i32 %t91, 64
   %t93 = add nsw i32 %t88, %t92
   %t94 = load i32, ptr %v42, align 4

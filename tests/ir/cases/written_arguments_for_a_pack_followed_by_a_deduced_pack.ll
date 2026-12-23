@@ -26,9 +26,9 @@ L0:
   %v38 = alloca ptr, align 8
   store ptr %a0, ptr %v37, align 8
   store ptr %a1, ptr %v38, align 8
-  %t0 = load ptr, ptr %v37, align 8
-  %t1 = load ptr, ptr %v38, align 8
-  call void @"??$impl@AEAH_NAEAH_N@@YA?AU?$Tup@AEAH_N@@AEAH$$QEA_N@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v38, align 8
+  %t1 = load ptr, ptr %v37, align 8
+  call void @"??$impl@AEAH_NAEAH_N@@YA?AU?$Tup@AEAH_N@@AEAH$$QEA_N@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t1, ptr %t0)
   ret void
 }
 
@@ -55,9 +55,9 @@ L0:
   %v38 = alloca ptr, align 8
   store ptr %a0, ptr %v37, align 8
   store ptr %a1, ptr %v38, align 8
-  %t0 = load ptr, ptr %v37, align 8
-  %t1 = load ptr, ptr %v38, align 8
-  %t2 = call ptr @"??$?0AEAH_N@?$Tup@AEAH_N@@QEAA@AEAH$$QEA_N@Z"(ptr %ret, ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v38, align 8
+  %t1 = load ptr, ptr %v37, align 8
+  %t2 = call ptr @"??$?0AEAH_N@?$Tup@AEAH_N@@QEAA@AEAH$$QEA_N@Z"(ptr %ret, ptr %t1, ptr %t0)
   ret void
 }
 

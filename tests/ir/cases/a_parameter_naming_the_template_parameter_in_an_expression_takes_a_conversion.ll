@@ -3,16 +3,16 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [8 x i8], align 8
-  %m1 = alloca [4 x i8], align 4
-  %m2 = alloca [4 x i8], align 4
-  %m3 = alloca [8 x i8], align 8
-  %t0 = call ptr @"??0?$Spec@$00@@QEAA@PEBD@Z"(ptr %m0, ptr @.str.0)
-  store i32 1, ptr %m1, align 4
-  %t1 = call i32 @"??$fmt@I@@YAHAEBU?$Spec@$00@@AEBI@Z"(ptr %m0, ptr %m1)
-  store i32 2, ptr %m2, align 4
-  %t2 = call ptr @"??0?$Spec@$00@@QEAA@PEBD@Z"(ptr %m3, ptr @.str.1)
-  %t3 = call i32 @"??$swapped@I@@YAHAEBIAEBU?$Spec@$00@@@Z"(ptr %m2, ptr %m3)
+  %m0 = alloca [4 x i8], align 4
+  %m1 = alloca [8 x i8], align 8
+  %m2 = alloca [8 x i8], align 8
+  %m3 = alloca [4 x i8], align 4
+  store i32 1, ptr %m0, align 4
+  %t0 = call ptr @"??0?$Spec@$00@@QEAA@PEBD@Z"(ptr %m1, ptr @.str.0)
+  %t1 = call i32 @"??$fmt@I@@YAHAEBU?$Spec@$00@@AEBI@Z"(ptr %m1, ptr %m0)
+  %t2 = call ptr @"??0?$Spec@$00@@QEAA@PEBD@Z"(ptr %m2, ptr @.str.1)
+  store i32 2, ptr %m3, align 4
+  %t3 = call i32 @"??$swapped@I@@YAHAEBIAEBU?$Spec@$00@@@Z"(ptr %m3, ptr %m2)
   %t4 = add nsw i32 %t1, %t3
   ret i32 %t4
 }

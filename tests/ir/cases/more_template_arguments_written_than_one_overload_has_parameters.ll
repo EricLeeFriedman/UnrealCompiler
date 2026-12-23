@@ -25,25 +25,14 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = call ptr @"?GetScript@?$Inst@UBase@@@@QEBAPEBUS@@XZ"(ptr %t0)
+  %t1 = call ptr @"?GetMemory@?$Inst@UBase@@@@QEBAPEBEXZ"(ptr %t0)
   %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = call ptr @"?GetMemory@?$Inst@UBase@@@@QEBAPEBEXZ"(ptr %t2)
-  %t4 = call ptr @"??$Ptr@UDer@@UBase@@@@YAPEBUDer@@PEBUS@@PEBX@Z"(ptr %t1, ptr %t3)
+  %t3 = call ptr @"?GetScript@?$Inst@UBase@@@@QEBAPEBUS@@XZ"(ptr %t2)
+  %t4 = call ptr @"??$Ptr@UDer@@UBase@@@@YAPEBUDer@@PEBUS@@PEBX@Z"(ptr %t3, ptr %t1)
   ret ptr %t4
 }
 
 $"??$GetPtr@UDer@@@?$Inst@UBase@@@@QEBAPEBUDer@@XZ" = comdat any
-
-define linkonce_odr dso_local ptr @"?GetScript@?$Inst@UBase@@@@QEBAPEBUS@@XZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %t0, align 8
-  ret ptr %t1
-}
-
-$"?GetScript@?$Inst@UBase@@@@QEBAPEBUS@@XZ" = comdat any
 
 define linkonce_odr dso_local ptr @"?GetMemory@?$Inst@UBase@@@@QEBAPEBEXZ"(ptr %this) comdat {
 L0:
@@ -57,15 +46,26 @@ L0:
 
 $"?GetMemory@?$Inst@UBase@@@@QEBAPEBEXZ" = comdat any
 
+define linkonce_odr dso_local ptr @"?GetScript@?$Inst@UBase@@@@QEBAPEBUS@@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %t0, align 8
+  ret ptr %t1
+}
+
+$"?GetScript@?$Inst@UBase@@@@QEBAPEBUS@@XZ" = comdat any
+
 define linkonce_odr dso_local ptr @"??$Ptr@UDer@@UBase@@@@YAPEBUDer@@PEBUS@@PEBX@Z"(ptr %a0, ptr %a1) comdat {
 L0:
   %v38 = alloca ptr, align 8
   %v39 = alloca ptr, align 8
   store ptr %a0, ptr %v38, align 8
   store ptr %a1, ptr %v39, align 8
-  %t0 = load ptr, ptr %v38, align 8
-  %t1 = load ptr, ptr %v39, align 8
-  %t2 = call ptr @"??$Ptr@UDer@@UBase@@@@YAPEAUDer@@PEBUS@@PEAX@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v39, align 8
+  %t1 = load ptr, ptr %v38, align 8
+  %t2 = call ptr @"??$Ptr@UDer@@UBase@@@@YAPEAUDer@@PEBUS@@PEAX@Z"(ptr %t1, ptr %t0)
   ret ptr %t2
 }
 

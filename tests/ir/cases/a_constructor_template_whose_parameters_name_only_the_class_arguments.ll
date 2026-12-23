@@ -8,10 +8,10 @@ L0:
   %v72 = alloca i32, align 4
   store ptr @.str.0, ptr %v71, align 8
   store i32 3, ptr %v72, align 4
-  %t0 = load ptr, ptr %v71, align 8
-  %t1 = load i32, ptr %v72, align 4
-  %t2 = zext i32 %t1 to i64
-  %t3 = call ptr @"??0?$str@DU?$alloc@D@@@@QEAA@PEBD_K@Z"(ptr %m0, ptr %t0, i64 %t2)
+  %t0 = load i32, ptr %v72, align 4
+  %t1 = zext i32 %t0 to i64
+  %t2 = load ptr, ptr %v71, align 8
+  %t3 = call ptr @"??0?$str@DU?$alloc@D@@@@QEAA@PEBD_K@Z"(ptr %m0, ptr %t2, i64 %t1)
   %t4 = load i32, ptr %m0, align 4
   ret i32 %t4
 }

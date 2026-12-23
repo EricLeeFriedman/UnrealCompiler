@@ -224,9 +224,9 @@ L0:
   %t1 = getelementptr inbounds i8, ptr %t0, i64 48
   %t2 = load ptr, ptr %t1, align 8
   %t3 = load ptr, ptr %t2, align 8
-  %t4 = load ptr, ptr %this.addr, align 8
-  %t5 = load i32, ptr %v87, align 4
-  %t6 = call i32 %t3(ptr %t4, i32 %t5)
+  %t4 = load i32, ptr %v87, align 4
+  %t5 = load ptr, ptr %this.addr, align 8
+  %t6 = call i32 %t3(ptr %t5, i32 %t4)
   ret i32 %t6
 }
 
@@ -351,9 +351,9 @@ L1:
   %t12 = load ptr, ptr %t11, align 8
   %t13 = getelementptr inbounds i8, ptr %t12, i64 16
   %t14 = load ptr, ptr %t13, align 8
-  %t15 = load ptr, ptr %this.addr, align 8
-  %t16 = load ptr, ptr %v82, align 8
-  call void %t14(ptr %t15, ptr %t16)
+  %t15 = load ptr, ptr %v82, align 8
+  %t16 = load ptr, ptr %this.addr, align 8
+  call void %t14(ptr %t16, ptr %t15)
   br label %L2
 L2:
   %t17 = load ptr, ptr %this.addr, align 8
@@ -555,9 +555,9 @@ L3:
   %t21 = load ptr, ptr %t20, align 8
   %t22 = getelementptr inbounds i8, ptr %t21, i64 16
   %t23 = load ptr, ptr %t22, align 8
-  %t24 = load ptr, ptr %this.addr, align 8
-  %t25 = load ptr, ptr %v84, align 8
-  call void %t23(ptr %t24, ptr %t25)
+  %t24 = load ptr, ptr %v84, align 8
+  %t25 = load ptr, ptr %this.addr, align 8
+  call void %t23(ptr %t25, ptr %t24)
   br label %L4
 L4:
   %t26 = load ptr, ptr %this.addr, align 8

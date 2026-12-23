@@ -97,9 +97,9 @@ L0:
   %t0 = load ptr, ptr %v71, align 8
   call void @"??$MakeV@UText@@@@YA?AU?$View@D@@AEBUText@@@Z"(ptr sret([16 x i8]) align 8 %v74, ptr %t0)
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = call ptr @"?GetData@?$View@D@@QEBAPEBDXZ"(ptr %v74)
-  %t3 = call i32 @"?Len@?$View@D@@QEBAHXZ"(ptr %v74)
-  %t4 = call ptr @"??$Append@D@?$Builder@D@@QEAAAEAU0@PEBDH@Z"(ptr %t1, ptr %t2, i32 %t3)
+  %t2 = call i32 @"?Len@?$View@D@@QEBAHXZ"(ptr %v74)
+  %t3 = call ptr @"?GetData@?$View@D@@QEBAPEBDXZ"(ptr %v74)
+  %t4 = call ptr @"??$Append@D@?$Builder@D@@QEAAAEAU0@PEBDH@Z"(ptr %t1, ptr %t3, i32 %t2)
   ret ptr %t4
 }
 
@@ -115,9 +115,9 @@ L0:
   %t0 = load ptr, ptr %v71, align 8
   call void @"??$MakeV@U?$View@D@@@@YA?AU?$View@D@@AEBU0@@Z"(ptr sret([16 x i8]) align 8 %v74, ptr %t0)
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = call ptr @"?GetData@?$View@D@@QEBAPEBDXZ"(ptr %v74)
-  %t3 = call i32 @"?Len@?$View@D@@QEBAHXZ"(ptr %v74)
-  %t4 = call ptr @"??$Append@D@?$Builder@D@@QEAAAEAU0@PEBDH@Z"(ptr %t1, ptr %t2, i32 %t3)
+  %t2 = call i32 @"?Len@?$View@D@@QEBAHXZ"(ptr %v74)
+  %t3 = call ptr @"?GetData@?$View@D@@QEBAPEBDXZ"(ptr %v74)
+  %t4 = call ptr @"??$Append@D@?$Builder@D@@QEAAAEAU0@PEBDH@Z"(ptr %t1, ptr %t3, i32 %t2)
   ret ptr %t4
 }
 

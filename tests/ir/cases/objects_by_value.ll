@@ -292,16 +292,16 @@ L0:
   %m30 = alloca [8 x i8], align 4
   %m31 = alloca [4 x i8], align 4
   %m32 = alloca [4 x i8], align 4
-  %m33 = alloca [16 x i8], align 8
+  %m33 = alloca [8 x i8], align 8
   %m34 = alloca [4 x i8], align 4
-  %m35 = alloca [8 x i8], align 8
-  %m36 = alloca [4 x i8], align 4
-  %m37 = alloca [8 x i8], align 8
-  %m38 = alloca [12 x i8], align 4
-  %m39 = alloca [12 x i8], align 4
+  %m35 = alloca [16 x i8], align 8
+  %m36 = alloca [8 x i8], align 8
+  %m37 = alloca [4 x i8], align 4
+  %m38 = alloca [4 x i8], align 4
+  %m39 = alloca [16 x i8], align 8
   %m40 = alloca [16 x i8], align 8
-  %m41 = alloca [16 x i8], align 8
-  %m42 = alloca [4 x i8], align 4
+  %m41 = alloca [12 x i8], align 4
+  %m42 = alloca [12 x i8], align 4
   %m43 = alloca [4 x i8], align 4
   %m44 = alloca [4 x i8], align 4
   %m45 = alloca [4 x i8], align 4
@@ -514,35 +514,35 @@ L0:
   %t112 = load i32, ptr %v119, align 4
   %t113 = add nsw i32 %t112, %t111
   store i32 %t113, ptr %v119, align 4
-  call void @llvm.memset.p0.i64(ptr align 8 %m33, i8 0, i64 16, i1 false)
+  store double 0x401E000000000000, ptr %m33, align 8
+  store i32 6, ptr %m34, align 4
+  call void @llvm.memset.p0.i64(ptr align 8 %m35, i8 0, i64 16, i1 false)
   %t114 = sext i32 4 to i64
-  store i64 %t114, ptr %m33, align 8
-  %t115 = getelementptr inbounds i8, ptr %m33, i64 8
+  store i64 %t114, ptr %m35, align 8
+  %t115 = getelementptr inbounds i8, ptr %m35, i64 8
   %t116 = sext i32 5 to i64
   store i64 %t116, ptr %t115, align 8
-  store i32 6, ptr %m34, align 4
-  store double 0x401E000000000000, ptr %m35, align 8
-  %t117 = call i32 @"?by_ref@@YAHAEBUS16@@AEBHAEBN@Z"(ptr %m33, ptr %m34, ptr %m35)
-  %t118 = load i32, ptr %v119, align 4
-  %t119 = srem i32 %t118, 10
-  store i32 %t119, ptr %m36, align 4
-  %t120 = sitofp i32 1 to double
-  store double %t120, ptr %m37, align 8
-  %t121 = call i32 @"?by_ref@@YAHAEBUS16@@AEBHAEBN@Z"(ptr %v121, ptr %m36, ptr %m37)
+  %t117 = call i32 @"?by_ref@@YAHAEBUS16@@AEBHAEBN@Z"(ptr %m35, ptr %m34, ptr %m33)
+  %t118 = sitofp i32 1 to double
+  store double %t118, ptr %m36, align 8
+  %t119 = load i32, ptr %v119, align 4
+  %t120 = srem i32 %t119, 10
+  store i32 %t120, ptr %m37, align 4
+  %t121 = call i32 @"?by_ref@@YAHAEBUS16@@AEBHAEBN@Z"(ptr %v121, ptr %m37, ptr %m36)
   %t122 = add nsw i32 %t117, %t121
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m39, ptr align 4 %v113, i64 12, i1 false)
-  call void @"?r12@@YA?AUS12@@U1@@Z"(ptr sret([12 x i8]) align 4 %m38, ptr %m39)
-  call void @llvm.memset.p0.i64(ptr align 8 %m41, i8 0, i64 16, i1 false)
-  %t123 = sext i32 1 to i64
-  store i64 %t123, ptr %m41, align 8
-  %t124 = getelementptr inbounds i8, ptr %m41, i64 8
-  %t125 = sext i32 2 to i64
-  store i64 %t125, ptr %t124, align 8
-  call void @"?r16@@YA?AUS16@@U1@H@Z"(ptr sret([16 x i8]) align 8 %m40, ptr %m41, i32 1)
-  %t126 = call i32 @"?s4@M@@SA?AUS4@@H@Z"(i32 3)
-  store i32 %t126, ptr %m42, align 4
-  %t127 = load i32, ptr %m42, align 4
-  %t128 = call i32 @"?chain@@YAHUS12@@US16@@US4@@@Z"(ptr %m38, ptr %m40, i32 %t127)
+  %t123 = call i32 @"?s4@M@@SA?AUS4@@H@Z"(i32 3)
+  store i32 %t123, ptr %m38, align 4
+  %t124 = load i32, ptr %m38, align 4
+  call void @llvm.memset.p0.i64(ptr align 8 %m40, i8 0, i64 16, i1 false)
+  %t125 = sext i32 1 to i64
+  store i64 %t125, ptr %m40, align 8
+  %t126 = getelementptr inbounds i8, ptr %m40, i64 8
+  %t127 = sext i32 2 to i64
+  store i64 %t127, ptr %t126, align 8
+  call void @"?r16@@YA?AUS16@@U1@H@Z"(ptr sret([16 x i8]) align 8 %m39, ptr %m40, i32 1)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m42, ptr align 4 %v113, i64 12, i1 false)
+  call void @"?r12@@YA?AUS12@@U1@@Z"(ptr sret([12 x i8]) align 4 %m41, ptr %m42)
+  %t128 = call i32 @"?chain@@YAHUS12@@US16@@US4@@@Z"(ptr %m41, ptr %m39, i32 %t124)
   %t129 = add nsw i32 %t122, %t128
   %t130 = load i32, ptr %v119, align 4
   %t131 = add nsw i32 %t130, %t129

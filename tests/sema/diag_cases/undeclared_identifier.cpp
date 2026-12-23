@@ -33,5 +33,5 @@ void wrong(int p) {
 template <class T>
 void in_template(T t) {
     undeclared_in_template(t);
-    (void) undeclared_value;
+    (void) undeclared_value;       // error
 }

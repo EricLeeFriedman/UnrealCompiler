@@ -224,6 +224,7 @@ CXX/temp/temp.fct.spec/temp.deduct/sfinae-1.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/basic.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p1-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p2.cpp
+CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p3-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p4.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p2.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p3.cpp

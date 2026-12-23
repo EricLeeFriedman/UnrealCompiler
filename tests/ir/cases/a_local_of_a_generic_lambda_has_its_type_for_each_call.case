@@ -1,0 +1,29 @@
+// "auto e = d;" in a generic lambda, then "sizeof(e)" in a constexpr local read by "if constexpr",
+// in a template argument and in an array bound: each call's types have their own.
+template <int N> struct A { int v() const { return N; } };
+int run() {
+    auto f = [](auto d) {
+        auto e = d;
+        constexpr int n = sizeof(e);
+        if constexpr (n > 4) return 100 + n;
+        else return n;
+    };
+    auto g = [](auto d) {
+        auto e = d;
+        A<sizeof(e)> x;
+        return x.v();
+    };
+    auto h = [](auto d) {
+        auto e = d;
+        int arr[sizeof(e)] = {};
+        return (int)(sizeof(arr) / sizeof(arr[0]));
+    };
+    auto k = [](auto d) {
+        auto e = d;
+        constexpr int n = sizeof(e);
+        A<n> x;
+        int arr[n] = {};
+        return x.v() * 10 + (int)(sizeof(arr) / sizeof(arr[0]));
+    };
+    return k(1.0) * 19 + k('a') * 23 + f('a') + f(1.0) * 3 + g('a') * 7 + g(1.0) * 11 + h('a') * 13 + h(1.0) * 17;
+}

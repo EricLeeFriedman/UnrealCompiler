@@ -13643,7 +13643,7 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     }
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
-    if (const Typer* held = s->emit_typer; held != nullptr && held->lambda_count != 0 && env.of == held->env.of && env.inst == held->env.inst) {
+    if (const Typer* held = s->emit_typer; held != nullptr && held->lambda_count != 0 && env.inst == held->env.inst) {
         // ("sizeof(e)" of a lambda's "auto e = d;", while the lambda is generated: typed in it, as its body is.)
         u32 lambdas[kMaxLambdaDepth] = {};
         u32 count = lambdas_around(s, p->nodes.data[node].tok, lambdas);
@@ -17667,7 +17667,11 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
     }
     if (!names) return 0;
     u32 pushed = bind_auto_subs(t);
+    // ("A<sizeof(e)> x;" of an "auto e = d;": typed in this typer, as the body is.)
+    const Typer* outer = s->emit_typer;
+    s->emit_typer = t;
     QualType type = decl_type_fresh(s, decl, t->body_inst != 0 ? t->env.inst : 0);
+    s->emit_typer = outer;
     s->pack_subs.truncate(s->pack_subs.count - pushed);
     return type != 0 && !is_unresolved(s, type) ? type : 0;
 }

@@ -87,9 +87,9 @@ L0:
   %v26 = alloca i12, align 2
   %t0 = call i32 @"?sizes@@YAJXZ"()
   store i32 %t0, ptr %v25, align 4
-  %t1 = trunc i32 60 to i7
-  %t2 = trunc i32 10 to i7
-  %t3 = call i7 @"?add7@@YAU?$_BitInt@$06@__clang@@U12@0@Z"(i7 %t1, i7 %t2)
+  %t1 = trunc i32 10 to i7
+  %t2 = trunc i32 60 to i7
+  %t3 = call i7 @"?add7@@YAU?$_BitInt@$06@__clang@@U12@0@Z"(i7 %t2, i7 %t1)
   %t4 = load i32, ptr %v25, align 4
   %t5 = sext i7 %t3 to i32
   %t6 = add nsw i32 %t4, %t5
@@ -106,10 +106,10 @@ L0:
   %t15 = load i32, ptr %v25, align 4
   %t16 = add nsw i32 %t15, %t14
   store i32 %t16, ptr %v25, align 4
-  %t17 = sext i32 5 to i33
-  %t18 = sub nsw i32 0, 9
-  %t19 = sext i32 %t18 to i33
-  %t20 = call i33 @"?cmp33@@YAU?$_BitInt@$0CB@@__clang@@U12@0@Z"(i33 %t17, i33 %t19)
+  %t17 = sub nsw i32 0, 9
+  %t18 = sext i32 %t17 to i33
+  %t19 = sext i32 5 to i33
+  %t20 = call i33 @"?cmp33@@YAU?$_BitInt@$0CB@@__clang@@U12@0@Z"(i33 %t19, i33 %t18)
   %t21 = trunc i33 %t20 to i32
   %t22 = load i32, ptr %v25, align 4
   %t23 = add nsw i32 %t22, %t21

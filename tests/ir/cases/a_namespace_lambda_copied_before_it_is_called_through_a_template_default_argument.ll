@@ -48,10 +48,10 @@ L0:
   store i8 %a1, ptr %v21, align 1
   store ptr %v21, ptr %m0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v24, ptr align 8 %m0, i64 8, i1 false)
-  %t0 = load i32, ptr %v20, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v24, i64 8, i1 false)
-  %t1 = load i64, ptr %m1, align 8
-  %t2 = call i32 @"??$CallbackWithRightType@V<lambda_1>@?1???$Sort@V<lambda_1>@DefaultIndexGetter@Private@@@@YAHHV1DefaultIndexGetter@Private@@@Z@@@YAHHV<lambda_1>@?1???$Sort@V<lambda_1>@DefaultIndexGetter@Private@@@@YAHHV0DefaultIndexGetter@Private@@@Z@@Z"(i32 %t0, i64 %t1)
+  %t0 = load i64, ptr %m1, align 8
+  %t1 = load i32, ptr %v20, align 4
+  %t2 = call i32 @"??$CallbackWithRightType@V<lambda_1>@?1???$Sort@V<lambda_1>@DefaultIndexGetter@Private@@@@YAHHV1DefaultIndexGetter@Private@@@Z@@@YAHHV<lambda_1>@?1???$Sort@V<lambda_1>@DefaultIndexGetter@Private@@@@YAHHV0DefaultIndexGetter@Private@@@Z@@Z"(i32 %t1, i64 %t0)
   ret i32 %t2
 }
 

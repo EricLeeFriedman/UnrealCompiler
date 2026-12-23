@@ -30,12 +30,12 @@ L0:
   %v31 = alloca i16, align 2
   store ptr %this, ptr %this.addr, align 8
   store i16 %a0, ptr %v31, align 2
-  %t0 = load i16, ptr %v31, align 2
-  %t1 = load ptr, ptr %this.addr, align 8
-  store ptr %t1, ptr %m1, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  store ptr %t0, ptr %m1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
-  %t2 = load i64, ptr %m0, align 8
-  %t3 = call zeroext i1 @"??$WithType@V<lambda_1>@?1??Do@E@@QEBA_NG@Z@@@YA?A_TGV<lambda_1>@?1??Do@E@@QEBA_NG@Z@@Z"(i16 %t0, i64 %t2)
+  %t1 = load i64, ptr %m0, align 8
+  %t2 = load i16, ptr %v31, align 2
+  %t3 = call zeroext i1 @"??$WithType@V<lambda_1>@?1??Do@E@@QEBA_NG@Z@@@YA?A_TGV<lambda_1>@?1??Do@E@@QEBA_NG@Z@@Z"(i16 %t2, i64 %t1)
   ret i1 %t3
 }
 

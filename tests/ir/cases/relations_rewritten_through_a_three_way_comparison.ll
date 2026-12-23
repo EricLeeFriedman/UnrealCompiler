@@ -99,11 +99,11 @@ L0:
   %t32 = load i32, ptr %v95, align 4
   %t33 = or i32 %t32, %t31
   store i32 %t33, ptr %v95, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m5, ptr align 4 %v90, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m5, ptr align 4 %v91, i64 4, i1 false)
   %t34 = load i32, ptr %m5, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m6, ptr align 4 %v91, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m6, ptr align 4 %v90, i64 4, i1 false)
   %t35 = load i32, ptr %m6, align 4
-  %t36 = call i8 @"??__M@YA?AUpartial_ordering@std@@UNum@@0@Z"(i32 %t34, i32 %t35)
+  %t36 = call i8 @"??__M@YA?AUpartial_ordering@std@@UNum@@0@Z"(i32 %t35, i32 %t34)
   store i8 %t36, ptr %m7, align 1
   %t38 = load i8, ptr %m7, align 1
   %t37 = icmp eq i8 %t38, -1
@@ -112,11 +112,11 @@ L0:
   %t41 = load i32, ptr %v95, align 4
   %t42 = or i32 %t41, %t40
   store i32 %t42, ptr %v95, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m8, ptr align 4 %v90, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m8, ptr align 4 %v92, i64 4, i1 false)
   %t43 = load i32, ptr %m8, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m9, ptr align 4 %v92, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m9, ptr align 4 %v90, i64 4, i1 false)
   %t44 = load i32, ptr %m9, align 4
-  %t45 = call i8 @"??__M@YA?AUpartial_ordering@std@@UNum@@0@Z"(i32 %t43, i32 %t44)
+  %t45 = call i8 @"??__M@YA?AUpartial_ordering@std@@UNum@@0@Z"(i32 %t44, i32 %t43)
   store i8 %t45, ptr %m10, align 1
   %t47 = load i8, ptr %m10, align 1
   %t48 = add i8 %t47, 1
@@ -126,11 +126,11 @@ L0:
   %t51 = load i32, ptr %v95, align 4
   %t52 = or i32 %t51, %t50
   store i32 %t52, ptr %v95, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m11, ptr align 4 %v92, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m11, ptr align 4 %v90, i64 4, i1 false)
   %t53 = load i32, ptr %m11, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m12, ptr align 4 %v90, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m12, ptr align 4 %v92, i64 4, i1 false)
   %t54 = load i32, ptr %m12, align 4
-  %t55 = call i8 @"??__M@YA?AUpartial_ordering@std@@UNum@@0@Z"(i32 %t53, i32 %t54)
+  %t55 = call i8 @"??__M@YA?AUpartial_ordering@std@@UNum@@0@Z"(i32 %t54, i32 %t53)
   store i8 %t55, ptr %m13, align 1
   %t57 = load i8, ptr %m13, align 1
   %t58 = add i8 %t57, 0
@@ -140,11 +140,11 @@ L0:
   %t61 = load i32, ptr %v95, align 4
   %t62 = or i32 %t61, %t60
   store i32 %t62, ptr %v95, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m14, ptr align 4 %v91, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m14, ptr align 4 %v90, i64 4, i1 false)
   %t63 = load i32, ptr %m14, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m15, ptr align 4 %v90, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m15, ptr align 4 %v91, i64 4, i1 false)
   %t64 = load i32, ptr %m15, align 4
-  %t65 = call i8 @"??__M@YA?AUpartial_ordering@std@@UNum@@0@Z"(i32 %t63, i32 %t64)
+  %t65 = call i8 @"??__M@YA?AUpartial_ordering@std@@UNum@@0@Z"(i32 %t64, i32 %t63)
   store i8 %t65, ptr %m16, align 1
   %t67 = load i8, ptr %m16, align 1
   %t68 = add i8 %t67, 0
@@ -154,33 +154,33 @@ L0:
   %t71 = load i32, ptr %v95, align 4
   %t72 = or i32 %t71, %t70
   store i32 %t72, ptr %v95, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m17, ptr align 4 %v93, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m17, ptr align 4 %v94, i64 4, i1 false)
   %t73 = load i32, ptr %m17, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m18, ptr align 4 %v94, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m18, ptr align 4 %v93, i64 4, i1 false)
   %t74 = load i32, ptr %m18, align 4
-  %t75 = call i32 @"??__M@YAHURank@@0@Z"(i32 %t73, i32 %t74)
+  %t75 = call i32 @"??__M@YAHURank@@0@Z"(i32 %t74, i32 %t73)
   %t76 = icmp slt i32 %t75, 0
   %t77 = zext i1 %t76 to i32
   %t78 = shl i32 %t77, 9
   %t79 = load i32, ptr %v95, align 4
   %t80 = or i32 %t79, %t78
   store i32 %t80, ptr %v95, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m19, ptr align 4 %v94, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m19, ptr align 4 %v93, i64 4, i1 false)
   %t81 = load i32, ptr %m19, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m20, ptr align 4 %v93, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m20, ptr align 4 %v94, i64 4, i1 false)
   %t82 = load i32, ptr %m20, align 4
-  %t83 = call i32 @"??__M@YAHURank@@0@Z"(i32 %t81, i32 %t82)
+  %t83 = call i32 @"??__M@YAHURank@@0@Z"(i32 %t82, i32 %t81)
   %t84 = icmp sle i32 %t83, 0
   %t85 = zext i1 %t84 to i32
   %t86 = shl i32 %t85, 10
   %t87 = load i32, ptr %v95, align 4
   %t88 = or i32 %t87, %t86
   store i32 %t88, ptr %v95, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m21, ptr align 4 %v94, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m21, ptr align 4 %v93, i64 4, i1 false)
   %t89 = load i32, ptr %m21, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m22, ptr align 4 %v93, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m22, ptr align 4 %v94, i64 4, i1 false)
   %t90 = load i32, ptr %m22, align 4
-  %t91 = call i32 @"??__M@YAHURank@@0@Z"(i32 %t89, i32 %t90)
+  %t91 = call i32 @"??__M@YAHURank@@0@Z"(i32 %t90, i32 %t89)
   %t92 = icmp sgt i32 %t91, 0
   %t93 = zext i1 %t92 to i32
   %t94 = shl i32 %t93, 11

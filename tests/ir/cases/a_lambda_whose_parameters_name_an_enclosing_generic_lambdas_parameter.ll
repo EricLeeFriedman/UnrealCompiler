@@ -113,8 +113,8 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v49, align 8
   store i32 %a1, ptr %v50, align 4
-  %t0 = load ptr, ptr %v49, align 8
   store i32 2, ptr %m0, align 4
+  %t0 = load ptr, ptr %v49, align 8
   %t1 = call zeroext i1 @"?Eq@?$Tr@H@@SA_NAEBH0@Z"(ptr %t0, ptr %m0)
   br i1 %t1, label %L1, label %L2
 L1:
@@ -161,12 +161,12 @@ L1:
   br i1 %t2, label %L2, label %L4
 L2:
   %t3 = load ptr, ptr %v34, align 8
-  %t4 = load i32, ptr %v35, align 4
-  %t5 = load i32, ptr %v38, align 4
-  %t6 = add nsw i32 %t4, %t5
-  store i32 %t6, ptr %m0, align 4
-  %t7 = load i32, ptr %v38, align 4
-  call void @"lambda.6"(ptr %t3, ptr %m0, i32 %t7)
+  %t4 = load i32, ptr %v38, align 4
+  %t5 = load i32, ptr %v35, align 4
+  %t6 = load i32, ptr %v38, align 4
+  %t7 = add nsw i32 %t5, %t6
+  store i32 %t7, ptr %m0, align 4
+  call void @"lambda.6"(ptr %t3, ptr %m0, i32 %t4)
   br label %L3
 L3:
   %t8 = load i32, ptr %v38, align 4
@@ -211,10 +211,10 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v49, align 8
   store i32 %a1, ptr %v50, align 4
-  %t0 = load ptr, ptr %v49, align 8
-  %t1 = sitofp i32 2 to double
-  store double %t1, ptr %m0, align 8
-  %t2 = call zeroext i1 @"?Eq@?$Tr@N@@SA_NAEBN0@Z"(ptr %t0, ptr %m0)
+  %t0 = sitofp i32 2 to double
+  store double %t0, ptr %m0, align 8
+  %t1 = load ptr, ptr %v49, align 8
+  %t2 = call zeroext i1 @"?Eq@?$Tr@N@@SA_NAEBN0@Z"(ptr %t1, ptr %m0)
   br i1 %t2, label %L1, label %L2
 L1:
   %t3 = load ptr, ptr %v43, align 8
@@ -261,13 +261,13 @@ L1:
   br i1 %t2, label %L2, label %L4
 L2:
   %t3 = load ptr, ptr %v34, align 8
-  %t4 = load i32, ptr %v35, align 4
-  %t5 = load i32, ptr %v38, align 4
-  %t6 = add nsw i32 %t4, %t5
-  %t7 = sitofp i32 %t6 to double
-  store double %t7, ptr %m0, align 8
-  %t8 = load i32, ptr %v38, align 4
-  call void @"lambda.8"(ptr %t3, ptr %m0, i32 %t8)
+  %t4 = load i32, ptr %v38, align 4
+  %t5 = load i32, ptr %v35, align 4
+  %t6 = load i32, ptr %v38, align 4
+  %t7 = add nsw i32 %t5, %t6
+  %t8 = sitofp i32 %t7 to double
+  store double %t8, ptr %m0, align 8
+  call void @"lambda.8"(ptr %t3, ptr %m0, i32 %t4)
   br label %L3
 L3:
   %t9 = load i32, ptr %v38, align 4

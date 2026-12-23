@@ -7337,6 +7337,22 @@ bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
     return member_not_static(s, left[0].decl, &known) && known;
 }
 
+bool in_other_specialization(const Sema* s, u32 decl, u32 of) {
+    const Parser* p = s->p;
+    for (u32 sc = p->decls.data[decl].scope; sc > 1 && (p->scopes.data[sc].kind == ScopeKind::Class || p->scopes.data[sc].kind == ScopeKind::Enum); sc = p->scopes.data[sc].parent) {
+        const u32 cls = p->scopes.data[sc].owner;
+        if (cls == 0 || !(p->decls.data[cls].flags & kDeclSpecialization) || !is_explicit_specialization(s, cls)) continue;
+        // (`of` may be that class itself, or a friend defined in it, whose scope is the namespace.)
+        const u32 parent = p->decls.data[of].parent;
+        if (p->decls.data[of].own_scope == sc || (parent != 0 && p->decls.data[parent].own_scope == sc)) return false;
+        for (u32 at = p->decls.data[of].scope; at > 1; at = p->scopes.data[at].parent) {
+            if (at == sc) return false;
+        }
+        return true;
+    }
+    return false;
+}
+
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why) {
     const Parser* p = s->p;
     if (env.of == 0) return Found::No;

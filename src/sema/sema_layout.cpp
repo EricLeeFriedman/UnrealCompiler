@@ -237,6 +237,8 @@ static u32 member_functions(Sema* s, u32 cls, u32 name) {
     return head != nullptr ? *head : 0;
 }
 
+}  // namespace
+
 // Adds to `out` the methods of the bases of class definition `cls` (in `inst`) that `fn`
 // overrides: on each path up, the first class that declares a matching virtual function.
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth) {
@@ -258,6 +260,7 @@ void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, 
             *unknown = true;
             continue;
         }
+        if (base == cls && base_inst == inst) continue;  // ("class Q : Q", an error)
         bool found = false;
         u32 first = member_functions(s, base, name);
         for (u32 at = first; at != 0; at = s->member_fn_list.data[at - 1].next) {
@@ -280,6 +283,8 @@ void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, 
         }
     }
 }
+
+namespace {
 
 u8 method_facts(Sema* s, u32 fn, u32 inst, bool* unknown) {
     {

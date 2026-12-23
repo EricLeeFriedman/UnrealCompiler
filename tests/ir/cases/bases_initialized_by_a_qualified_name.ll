@@ -50,7 +50,7 @@ L0:
   %t1 = load double, ptr %v39, align 8
   %t2 = load double, ptr %v39, align 8
   %t3 = load double, ptr %v39, align 8
-  %t4 = call ptr @"??0?$Vec@N@M@U@@QEAA@NNN@Z"(ptr %t0, double %t1, double %t2, double %t3)
+  %t4 = call ptr @"??0?$Vec@N@M@U@@QEAA@NNN@Z"(ptr %t0, double %t3, double %t2, double %t1)
   %t5 = getelementptr inbounds i8, ptr %t0, i64 24
   %t6 = call ptr @"??0Plain@M@U@@QEAA@H@Z"(ptr %t5, i32 7)
   %t7 = load ptr, ptr %this.addr, align 8
@@ -71,10 +71,10 @@ L0:
   store double %a1, ptr %v42, align 8
   store double %a2, ptr %v43, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load double, ptr %v41, align 8
+  %t1 = load double, ptr %v43, align 8
   %t2 = load double, ptr %v42, align 8
-  %t3 = load double, ptr %v43, align 8
-  %t4 = call ptr @"??0?$Vec@N@M@U@@QEAA@NNN@Z"(ptr %t0, double %t1, double %t2, double %t3)
+  %t3 = load double, ptr %v41, align 8
+  %t4 = call ptr @"??0?$Vec@N@M@U@@QEAA@NNN@Z"(ptr %t0, double %t3, double %t2, double %t1)
   %t5 = getelementptr inbounds i8, ptr %t0, i64 24
   %t6 = call ptr @"??0Plain@M@U@@QEAA@H@Z"(ptr %t5, i32 9)
   %t7 = load ptr, ptr %this.addr, align 8

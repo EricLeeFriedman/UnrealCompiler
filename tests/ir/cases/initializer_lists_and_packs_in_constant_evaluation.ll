@@ -33,9 +33,9 @@ L0:
   %t7 = load i32, ptr %v72, align 4
   %t8 = add nsw i32 %t7, %t6
   store i32 %t8, ptr %v72, align 4
-  store i32 1, ptr %m3, align 4
-  store i32 2, ptr %m4, align 4
-  %t9 = call i32 @"??$counted@HH@@YA?A_P$$QEAH0@Z"(ptr %m3, ptr %m4)
+  store i32 2, ptr %m3, align 4
+  store i32 1, ptr %m4, align 4
+  %t9 = call i32 @"??$counted@HH@@YA?A_P$$QEAH0@Z"(ptr %m4, ptr %m3)
   %t10 = load i32, ptr %v72, align 4
   %t11 = add nsw i32 %t10, %t9
   store i32 %t11, ptr %v72, align 4

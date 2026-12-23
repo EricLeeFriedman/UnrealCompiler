@@ -234,18 +234,18 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v50 = alloca i32, align 4
-  %t0 = sub nsw i32 0, 300
-  %t1 = trunc i32 %t0 to i16
-  %t2 = sub nsw i32 0, 5
-  %t3 = trunc i32 %t2 to i8
-  %t4 = trunc i32 65000 to i16
-  %t5 = call i64 @"?widen@@YA_JFCG_N@Z"(i16 %t1, i8 %t3, i16 %t4, i1 zeroext true)
+  %t0 = trunc i32 65000 to i16
+  %t1 = sub nsw i32 0, 5
+  %t2 = trunc i32 %t1 to i8
+  %t3 = sub nsw i32 0, 300
+  %t4 = trunc i32 %t3 to i16
+  %t5 = call i64 @"?widen@@YA_JFCG_N@Z"(i16 %t4, i8 %t2, i16 %t0, i1 zeroext true)
   %t6 = trunc i64 %t5 to i32
   %t7 = call i32 @"?narrow@@YAH_J@Z"(i64 5124095575370701)
   %t8 = add nsw i32 %t6, %t7
-  %t9 = sub nsw i32 0, 3
-  %t10 = sext i32 5 to i64
-  %t11 = call double @"?to_double@@YANHI_JM@Z"(i32 %t9, i32 4000000000, i64 %t10, float 0x4004000000000000)
+  %t9 = sext i32 5 to i64
+  %t10 = sub nsw i32 0, 3
+  %t11 = call double @"?to_double@@YANHI_JM@Z"(i32 %t10, i32 4000000000, i64 %t9, float 0x4004000000000000)
   %t12 = sitofp i32 1000 to double
   %t13 = fdiv double %t11, %t12
   %t14 = fptosi double %t13 to i32
@@ -259,10 +259,10 @@ L0:
   %t21 = sub nsw i32 0, 1
   %t22 = call i32 @"?mixed@@YAIHI@Z"(i32 %t21, i32 2)
   %t23 = add nsw i32 %t20, %t22
-  %t24 = sub nsw i32 0, 1
+  %t24 = trunc i32 3 to i8
   %t25 = sext i32 5 to i64
-  %t26 = trunc i32 3 to i8
-  %t27 = call zeroext i1 @"?compare@@YA_NHI_JE@Z"(i32 %t24, i32 7, i64 %t25, i8 %t26)
+  %t26 = sub nsw i32 0, 1
+  %t27 = call zeroext i1 @"?compare@@YA_NHI_JE@Z"(i32 %t26, i32 7, i64 %t25, i8 %t24)
   %t28 = zext i1 %t27 to i32
   %t29 = add nsw i32 %t23, %t28
   %t30 = load i32, ptr %v50, align 4

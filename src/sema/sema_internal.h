@@ -221,6 +221,10 @@ bool using_member_function(Sema* s, u32* decl, u32* inst);
 bool using_base_function(Sema* s, u32* decl, u32* inst);
 // A name that the classes around `env.of` inherit: looked for in their bases, as they are in `env.inst`.
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why);
+// Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.
+// The parser looks in every specialization of the template that a class inherits from, "struct D : A<char> { type x; };", so
+// that a name it found there may be another specialization's: it is to be looked up again in the bases as they are.
+bool in_other_specialization(const Sema* s, u32 decl, u32 of);
 // The template parameter packs named in tokens [first, end) that have arguments in `env`: their
 // declarations in `out`, and the number of elements they agree on in *count. False if a pack
 // there has no argument, the counts differ, or there is none.
@@ -266,6 +270,10 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst);
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 // Whether member function `fn` is static: it says so, or it is an allocation or deallocation function.
 bool is_static_member(Sema* s, u32 fn);
+// Adds to `out` the functions of the bases of class definition `cls` (in `inst`) that `fn` overrides.
+void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
+// Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).
+void check_declared(Sema* s);
 // The bases from the class `type` down to `home` (a tag key), whose constructor of instance `inst` the class inherits by
 // using-declarations: how many, in `path`. 0 if it does not, or they are more than `cap`.
 u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualType* path, u32 cap);

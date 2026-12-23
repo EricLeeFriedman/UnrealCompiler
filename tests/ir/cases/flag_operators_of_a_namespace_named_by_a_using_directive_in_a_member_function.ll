@@ -7,14 +7,14 @@ L0:
   %v27 = alloca i8, align 1
   store ptr %this, ptr %this.addr, align 8
   store i8 %a0, ptr %v27, align 1
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i8, ptr %v27, align 1
-  %t2 = call ptr @"??_5M@N@@YAAEAW4E@@AEAW42@W42@@Z"(ptr %t0, i8 %t1)
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = load i8, ptr %t3, align 1
-  %t5 = call i8 @"??UM@N@@YA?AW4E@@W42@0@Z"(i8 %t4, i8 1)
-  %t6 = load i8, ptr %v27, align 1
-  %t7 = call i8 @"??UM@N@@YA?AW4E@@W42@0@Z"(i8 %t5, i8 %t6)
+  %t0 = load i8, ptr %v27, align 1
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = call ptr @"??_5M@N@@YAAEAW4E@@AEAW42@W42@@Z"(ptr %t1, i8 %t0)
+  %t3 = load i8, ptr %v27, align 1
+  %t4 = load ptr, ptr %this.addr, align 8
+  %t5 = load i8, ptr %t4, align 1
+  %t6 = call i8 @"??UM@N@@YA?AW4E@@W42@0@Z"(i8 %t5, i8 1)
+  %t7 = call i8 @"??UM@N@@YA?AW4E@@W42@0@Z"(i8 %t6, i8 %t3)
   %t8 = load ptr, ptr %this.addr, align 8
   store i8 %t7, ptr %t8, align 1
   ret void

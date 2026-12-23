@@ -66,8 +66,8 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [16 x i8], align 8
-  %m1 = alloca [8 x i8], align 4
+  %m0 = alloca [8 x i8], align 4
+  %m1 = alloca [16 x i8], align 8
   %m2 = alloca [16 x i8], align 8
   %m3 = alloca [8 x i8], align 4
   %v40 = alloca [24 x i8], align 8
@@ -79,10 +79,10 @@ L0:
   %t1 = getelementptr inbounds i8, ptr %v41, i64 16
   store { i32, i32 } { i32 8, i32 0 }, ptr %t1, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v42, ptr align 8 %v41, i64 24, i1 false)
-  store { ptr, i32 } { ptr @"?f@A@@QEAAHH@Z", i32 0 }, ptr %m0, align 8
-  store { i32, i32 } { i32 8, i32 0 }, ptr %m1, align 4
-  %t2 = load i64, ptr %m1, align 4
-  %t3 = call i32 @"?use@@YAHAEAUA@@P81@EAAHH@ZPEQ1@H@Z"(ptr %v40, ptr %m0, i64 %t2)
+  store { i32, i32 } { i32 8, i32 0 }, ptr %m0, align 4
+  %t2 = load i64, ptr %m0, align 4
+  store { ptr, i32 } { ptr @"?f@A@@QEAAHH@Z", i32 0 }, ptr %m1, align 8
+  %t3 = call i32 @"?use@@YAHAEAUA@@P81@EAAHH@ZPEQ1@H@Z"(ptr %v40, ptr %m1, i64 %t2)
   call void @"?get@@YAP8A@@EAAHH@ZXZ"(ptr sret([16 x i8]) align 8 %m2)
   %t4 = load { ptr, i32 }, ptr %m2, align 8
   %t5 = extractvalue { ptr, i32 } %t4, 0

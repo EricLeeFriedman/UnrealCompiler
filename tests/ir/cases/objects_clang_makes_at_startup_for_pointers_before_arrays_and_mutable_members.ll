@@ -84,9 +84,9 @@ L0:
   %t2 = load ptr, ptr %v26, align 8
   store ptr %t2, ptr %t1, align 8
   %t3 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t4 = load ptr, ptr %v26, align 8
-  %t5 = sub nsw i32 1, 1
-  %t6 = call i32 @"??$Parse@D@@YAIPEBDH@Z"(ptr %t4, i32 %t5)
+  %t4 = sub nsw i32 1, 1
+  %t5 = load ptr, ptr %v26, align 8
+  %t6 = call i32 @"??$Parse@D@@YAIPEBDH@Z"(ptr %t5, i32 %t4)
   store i32 %t6, ptr %t3, align 4
   %t7 = load ptr, ptr %this.addr, align 8
   ret ptr %t7

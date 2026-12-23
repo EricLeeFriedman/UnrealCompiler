@@ -153,11 +153,11 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %t0, align 8
-  %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = getelementptr inbounds i8, ptr %t2, i64 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load ptr, ptr %t1, align 8
+  %t3 = load ptr, ptr %this.addr, align 8
   %t4 = load ptr, ptr %t3, align 8
-  %t5 = call ptr @"??$?0AEBHM@?$TTuple@H$$CBM@@QEAA@AEBH$$QEAM@Z"(ptr %ret, ptr %t1, ptr %t4)
+  %t5 = call ptr @"??$?0AEBHM@?$TTuple@H$$CBM@@QEAA@AEBH$$QEAM@Z"(ptr %ret, ptr %t4, ptr %t2)
   ret void
 }
 
@@ -178,11 +178,11 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %t0, align 8
-  %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = getelementptr inbounds i8, ptr %t2, i64 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load ptr, ptr %t1, align 8
+  %t3 = load ptr, ptr %this.addr, align 8
   %t4 = load ptr, ptr %t3, align 8
-  %t5 = call ptr @"??$?0HAEBUFSettingsIndex@@@?$TTuple@H$$CBUFSettingsIndex@@@@QEAA@$$QEAHAEBUFSettingsIndex@@@Z"(ptr %ret, ptr %t1, ptr %t4)
+  %t5 = call ptr @"??$?0HAEBUFSettingsIndex@@@?$TTuple@H$$CBUFSettingsIndex@@@@QEAA@$$QEAHAEBUFSettingsIndex@@@Z"(ptr %ret, ptr %t4, ptr %t2)
   ret void
 }
 
@@ -198,19 +198,19 @@ L0:
   store ptr %a1, ptr %v166, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %t0, i8 0, i64 8, i1 false)
-  %t1 = load ptr, ptr %v165, align 8
-  %t2 = call ptr @"??$Forward@AEBH@@YAAEBHAEBH@Z"(ptr %t1)
-  %t3 = load ptr, ptr %v166, align 8
-  %t4 = call ptr @"??$Forward@M@@YA$$QEAMAEAM@Z"(ptr %t3)
-  %t5 = call ptr @"??$First@AEBHM@@YAAEBHAEBH$$QEAM@Z"(ptr %t2, ptr %t4)
+  %t1 = load ptr, ptr %v166, align 8
+  %t2 = call ptr @"??$Forward@M@@YA$$QEAMAEAM@Z"(ptr %t1)
+  %t3 = load ptr, ptr %v165, align 8
+  %t4 = call ptr @"??$Forward@AEBH@@YAAEBHAEBH@Z"(ptr %t3)
+  %t5 = call ptr @"??$First@AEBHM@@YAAEBHAEBH$$QEAM@Z"(ptr %t4, ptr %t2)
   %t6 = load i32, ptr %t5, align 4
   store i32 %t6, ptr %t0, align 4
   %t7 = getelementptr inbounds i8, ptr %t0, i64 4
-  %t8 = load ptr, ptr %v165, align 8
-  %t9 = call ptr @"??$Forward@AEBH@@YAAEBHAEBH@Z"(ptr %t8)
-  %t10 = load ptr, ptr %v166, align 8
-  %t11 = call ptr @"??$Forward@M@@YA$$QEAMAEAM@Z"(ptr %t10)
-  %t12 = call ptr @"??$Second@AEBHM@@YA$$QEAMAEBH$$QEAM@Z"(ptr %t9, ptr %t11)
+  %t8 = load ptr, ptr %v166, align 8
+  %t9 = call ptr @"??$Forward@M@@YA$$QEAMAEAM@Z"(ptr %t8)
+  %t10 = load ptr, ptr %v165, align 8
+  %t11 = call ptr @"??$Forward@AEBH@@YAAEBHAEBH@Z"(ptr %t10)
+  %t12 = call ptr @"??$Second@AEBHM@@YA$$QEAMAEBH$$QEAM@Z"(ptr %t11, ptr %t9)
   %t13 = load float, ptr %t12, align 4
   store float %t13, ptr %t7, align 4
   %t14 = load ptr, ptr %this.addr, align 8
@@ -230,19 +230,19 @@ L0:
   store ptr %a1, ptr %v166, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %t0, i8 0, i64 12, i1 false)
-  %t1 = load ptr, ptr %v165, align 8
-  %t2 = call ptr @"??$Forward@H@@YA$$QEAHAEAH@Z"(ptr %t1)
-  %t3 = load ptr, ptr %v166, align 8
-  %t4 = call ptr @"??$Forward@AEBUFSettingsIndex@@@@YAAEBUFSettingsIndex@@AEBU0@@Z"(ptr %t3)
-  %t5 = call ptr @"??$First@HAEBUFSettingsIndex@@@@YA$$QEAH$$QEAHAEBUFSettingsIndex@@@Z"(ptr %t2, ptr %t4)
+  %t1 = load ptr, ptr %v166, align 8
+  %t2 = call ptr @"??$Forward@AEBUFSettingsIndex@@@@YAAEBUFSettingsIndex@@AEBU0@@Z"(ptr %t1)
+  %t3 = load ptr, ptr %v165, align 8
+  %t4 = call ptr @"??$Forward@H@@YA$$QEAHAEAH@Z"(ptr %t3)
+  %t5 = call ptr @"??$First@HAEBUFSettingsIndex@@@@YA$$QEAH$$QEAHAEBUFSettingsIndex@@@Z"(ptr %t4, ptr %t2)
   %t6 = load i32, ptr %t5, align 4
   store i32 %t6, ptr %t0, align 4
   %t7 = getelementptr inbounds i8, ptr %t0, i64 4
-  %t8 = load ptr, ptr %v165, align 8
-  %t9 = call ptr @"??$Forward@H@@YA$$QEAHAEAH@Z"(ptr %t8)
-  %t10 = load ptr, ptr %v166, align 8
-  %t11 = call ptr @"??$Forward@AEBUFSettingsIndex@@@@YAAEBUFSettingsIndex@@AEBU0@@Z"(ptr %t10)
-  %t12 = call ptr @"??$Second@HAEBUFSettingsIndex@@@@YAAEBUFSettingsIndex@@$$QEAHAEBU0@@Z"(ptr %t9, ptr %t11)
+  %t8 = load ptr, ptr %v166, align 8
+  %t9 = call ptr @"??$Forward@AEBUFSettingsIndex@@@@YAAEBUFSettingsIndex@@AEBU0@@Z"(ptr %t8)
+  %t10 = load ptr, ptr %v165, align 8
+  %t11 = call ptr @"??$Forward@H@@YA$$QEAHAEAH@Z"(ptr %t10)
+  %t12 = call ptr @"??$Second@HAEBUFSettingsIndex@@@@YAAEBUFSettingsIndex@@$$QEAHAEBU0@@Z"(ptr %t11, ptr %t9)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t7, ptr align 4 %t12, i64 8, i1 false)
   %t13 = load ptr, ptr %this.addr, align 8
   %t14 = load ptr, ptr %this.addr, align 8
@@ -250,16 +250,6 @@ L0:
 }
 
 $"??$?0HAEBUFSettingsIndex@@@?$TTuple@H$$CBUFSettingsIndex@@@@QEAA@$$QEAHAEBUFSettingsIndex@@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$Forward@AEBH@@YAAEBHAEBH@Z"(ptr %a0) comdat {
-L0:
-  %v78 = alloca ptr, align 8
-  store ptr %a0, ptr %v78, align 8
-  %t0 = load ptr, ptr %v78, align 8
-  ret ptr %t0
-}
-
-$"??$Forward@AEBH@@YAAEBHAEBH@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$Forward@M@@YA$$QEAMAEAM@Z"(ptr %a0) comdat {
 L0:
@@ -270,6 +260,16 @@ L0:
 }
 
 $"??$Forward@M@@YA$$QEAMAEAM@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??$Forward@AEBH@@YAAEBHAEBH@Z"(ptr %a0) comdat {
+L0:
+  %v78 = alloca ptr, align 8
+  store ptr %a0, ptr %v78, align 8
+  %t0 = load ptr, ptr %v78, align 8
+  ret ptr %t0
+}
+
+$"??$Forward@AEBH@@YAAEBHAEBH@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$First@AEBHM@@YAAEBHAEBH$$QEAM@Z"(ptr %a0, ptr %a1) comdat {
 L0:
@@ -295,16 +295,6 @@ L0:
 
 $"??$Second@AEBHM@@YA$$QEAMAEBH$$QEAM@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$Forward@H@@YA$$QEAHAEAH@Z"(ptr %a0) comdat {
-L0:
-  %v78 = alloca ptr, align 8
-  store ptr %a0, ptr %v78, align 8
-  %t0 = load ptr, ptr %v78, align 8
-  ret ptr %t0
-}
-
-$"??$Forward@H@@YA$$QEAHAEAH@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??$Forward@AEBUFSettingsIndex@@@@YAAEBUFSettingsIndex@@AEBU0@@Z"(ptr %a0) comdat {
 L0:
   %v78 = alloca ptr, align 8
@@ -314,6 +304,16 @@ L0:
 }
 
 $"??$Forward@AEBUFSettingsIndex@@@@YAAEBUFSettingsIndex@@AEBU0@@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??$Forward@H@@YA$$QEAHAEAH@Z"(ptr %a0) comdat {
+L0:
+  %v78 = alloca ptr, align 8
+  store ptr %a0, ptr %v78, align 8
+  %t0 = load ptr, ptr %v78, align 8
+  ret ptr %t0
+}
+
+$"??$Forward@H@@YA$$QEAHAEAH@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$First@HAEBUFSettingsIndex@@@@YA$$QEAH$$QEAHAEBUFSettingsIndex@@@Z"(ptr %a0, ptr %a1) comdat {
 L0:

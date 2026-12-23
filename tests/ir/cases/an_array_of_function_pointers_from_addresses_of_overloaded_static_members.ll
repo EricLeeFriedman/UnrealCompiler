@@ -3,28 +3,28 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [4 x i8], align 4
-  %m2 = alloca [1 x i8], align 1
-  %m3 = alloca [4 x i8], align 4
+  %m0 = alloca [4 x i8], align 4
+  %m1 = alloca [1 x i8], align 1
+  %m2 = alloca [4 x i8], align 4
+  %m3 = alloca [1 x i8], align 1
   %v67 = alloca i32, align 4
   %v68 = alloca [1 x i8], align 1
   store i32 0, ptr %v67, align 4
   %t0 = call ptr @"??0Idx@@QEAA@XZ"(ptr %v68)
   %t1 = trunc i32 1 to i8
   store i8 %t1, ptr %v68, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v68, i64 1, i1 false)
-  %t2 = load i8, ptr %m0, align 1
-  %t3 = trunc i32 5 to i16
-  store i32 7, ptr %m1, align 4
-  call void @"?Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z"(ptr %v67, i8 %t2, i16 %t3, ptr %m1)
+  store i32 7, ptr %m0, align 4
+  %t2 = trunc i32 5 to i16
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %v68, i64 1, i1 false)
+  %t3 = load i8, ptr %m1, align 1
+  call void @"?Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z"(ptr %v67, i8 %t3, i16 %t2, ptr %m0)
   %t4 = trunc i32 9 to i8
   store i8 %t4, ptr %v68, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 %v68, i64 1, i1 false)
-  %t5 = load i8, ptr %m2, align 1
-  %t6 = trunc i32 5 to i16
-  store i32 7, ptr %m3, align 4
-  call void @"?Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z"(ptr %v67, i8 %t5, i16 %t6, ptr %m3)
+  store i32 7, ptr %m2, align 4
+  %t5 = trunc i32 5 to i16
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m3, ptr align 1 %v68, i64 1, i1 false)
+  %t6 = load i8, ptr %m3, align 1
+  call void @"?Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z"(ptr %v67, i8 %t6, i16 %t5, ptr %m2)
   %t7 = load i32, ptr %v67, align 4
   ret i32 %t7
 }
@@ -71,10 +71,10 @@ L3:
   %t9 = mul i64 %t8, 8
   %t10 = getelementptr inbounds i8, ptr @"?Funcs@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4QBQ6AX0G2@ZB", i64 %t9
   %t11 = load ptr, ptr %t10, align 8
-  %t12 = load ptr, ptr %v52, align 8
+  %t12 = load ptr, ptr %v55, align 8
   %t13 = load i16, ptr %v54, align 2
-  %t14 = load ptr, ptr %v55, align 8
-  call void %t11(ptr %t12, i16 %t13, ptr %t14)
+  %t14 = load ptr, ptr %v52, align 8
+  call void %t11(ptr %t14, i16 %t13, ptr %t12)
   br label %L4
 L4:
   ret void

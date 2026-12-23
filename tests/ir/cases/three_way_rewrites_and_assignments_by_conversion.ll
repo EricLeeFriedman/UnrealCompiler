@@ -108,11 +108,11 @@ L0:
   %t21 = load i32, ptr %v115, align 4
   %t22 = mul nsw i32 %t21, 1000
   %t23 = add nsw i32 %t20, %t22
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v116, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v117, i64 4, i1 false)
   %t24 = load i32, ptr %m1, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %v117, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %v116, i64 4, i1 false)
   %t25 = load i32, ptr %m2, align 4
-  %t26 = call zeroext i1 @"??8@YA_NUby_value@@0@Z"(i32 %t24, i32 %t25)
+  %t26 = call zeroext i1 @"??8@YA_NUby_value@@0@Z"(i32 %t25, i32 %t24)
   %t27 = zext i1 %t26 to i32
   %t28 = mul nsw i32 %t27, 10000
   %t29 = add nsw i32 %t23, %t28
@@ -212,11 +212,11 @@ L0:
   %t10 = sub i8 %t9, %t8
   store i8 %t10, ptr %m0, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v80, ptr align 1 %m0, i64 1, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %v80, i64 1, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 @"?equal@strong_ordering@std@@2V12@B", i64 1, i1 false)
   %t11 = load i8, ptr %m1, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 @"?equal@strong_ordering@std@@2V12@B", i64 1, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 %v80, i64 1, i1 false)
   %t12 = load i8, ptr %m2, align 1
-  %t13 = call zeroext i1 @"??8std@@YA_NVstrong_ordering@0@0@Z"(i8 %t11, i8 %t12)
+  %t13 = call zeroext i1 @"??8std@@YA_NVstrong_ordering@0@0@Z"(i8 %t12, i8 %t11)
   br i1 %t13, label %L1, label %L2
 L1:
   %t14 = load ptr, ptr %v77, align 8

@@ -107,9 +107,9 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v59, align 8
   store ptr %a1, ptr %v60, align 8
-  %t0 = load ptr, ptr %v59, align 8
-  %t1 = load ptr, ptr %v60, align 8
-  call void @"?swap@lib@@YAXAEAUOwn@1@0@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v60, align 8
+  %t1 = load ptr, ptr %v59, align 8
+  call void @"?swap@lib@@YAXAEAUOwn@1@0@Z"(ptr %t1, ptr %t0)
   ret i32 1
 }
 

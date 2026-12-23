@@ -16,7 +16,7 @@ L0:
   %t3 = load i32, ptr %m2, align 4
   call void @llvm.memset.p0.i64(ptr align 1 %m3, i8 0, i64 1, i1 false)
   %t4 = load i8, ptr %m3, align 1
-  %t5 = call i32 @"??$count@US@@UR@@U1@$02@@YAHU?$S@$02@@U?$R@$02@@0@Z"(i8 %t2, i32 %t3, i8 %t4)
+  %t5 = call i32 @"??$count@US@@UR@@U1@$02@@YAHU?$S@$02@@U?$R@$02@@0@Z"(i8 %t4, i32 %t3, i8 %t2)
   %t6 = add nsw i32 %t1, %t5
   ret i32 %t6
 }

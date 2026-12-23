@@ -1,0 +1,37 @@
+// A class that declares no move of its own moves each member as the member is declared: a const one as "const T&&", a
+// mutable one as it is, the elements of an array, a reference, a member of an anonymous union.
+struct MoveOnly { int v; MoveOnly() : v(1) {} MoveOnly(MoveOnly&&) { v = 2; } };
+struct Assigns { int v; Assigns& operator=(Assigns&&) { return *this; } };
+struct Both { int v; Both() : v(1) {} Both(const Both&) {} Both(Both&&) {} };
+struct CopyOnly { int v; CopyOnly() : v(1) {} CopyOnly(const CopyOnly&) {} CopyOnly& operator=(const CopyOnly&) { return *this; } };
+struct Plain { MoveOnly m; };
+struct Const { const MoveOnly m; };
+struct ConstBoth { const Both m; };
+struct Mut { mutable MoveOnly m; };
+struct MutAssigns { mutable Assigns a; CopyOnly c; };
+struct Array { MoveOnly m[2]; };
+struct ConstArray { const MoveOnly m[2]; };
+struct Ref { MoveOnly&& r; Assigns a; };
+struct RefPlain { MoveOnly&& r; MoveOnly m; };
+struct ConstAssigns { const Assigns a; };
+struct Union { union { Assigns a; int i; }; };
+struct Outer { Plain p; Const c; };
+struct Mixed { CopyOnly c; Assigns a; };
+template <class T> int bits() { return __is_constructible(T, T&&) * 1 + __is_trivially_constructible(T, T&&) * 2 + __is_assignable(T&, T&&) * 4 + __is_trivially_assignable(T&, T&&) * 8 + __is_constructible(T, const T&) * 16; }
+int run() {
+    int r = 0;
+    r = (r * 31 + bits<Plain>()) % 100003;
+    r = (r * 31 + bits<Const>()) % 100003;
+    r = (r * 31 + bits<ConstBoth>()) % 100003;
+    r = (r * 31 + bits<Mut>()) % 100003;
+    r = (r * 31 + bits<MutAssigns>()) % 100003;
+    r = (r * 31 + bits<Array>()) % 100003;
+    r = (r * 31 + bits<ConstArray>()) % 100003;
+    r = (r * 31 + bits<Ref>()) % 100003;
+    r = (r * 31 + bits<RefPlain>()) % 100003;
+    r = (r * 31 + bits<ConstAssigns>()) % 100003;
+    r = (r * 31 + __is_constructible(Union, Union&&) + 2 * __is_assignable(Union&, Union&&)) % 100003;
+    r = (r * 31 + bits<Outer>()) % 100003;
+    r = (r * 31 + bits<Mixed>()) % 100003;
+    return r;
+}

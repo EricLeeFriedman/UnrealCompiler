@@ -319,15 +319,71 @@ bool constant_alloca(FnCg* c, const Inst& inst) {
     return !inst.a || const_int(c, inst.a, inst.b, &n);
 }
 
+// What a load may not be moved past.
+bool may_write(const Inst& inst) {
+    return inst.op == OP_STORE || inst.op == OP_CALL || inst.op == OP_INVOKE || inst.op == OP_ATOMICRMW || inst.op == OP_CMPXCHG || inst.op == OP_FENCE || inst.op == OP_VA_ARG ||
+           (inst.op == OP_LOAD && (inst.flags & (MEM_VOLATILE | MEM_ORDER)));
+}
+
+// Where a value that waits for its one use is generated.
+u32 generated_at(const Analysis* an, u32 i) {
+    while (an->c->values[i].flags & VF_DEFERRED) i = an->only_user[i];
+    return i;
+}
+
+constexpr u32 FAR = 16;  // instructions that something may be moved down
+
+// Whether `i` is an `and` of which only one compare wants to know whether it is zero: that can be a `test`.
+bool only_tested(const Analysis* an, u32 i) {
+    FnCg* c = an->c;
+    const Inst& inst = inst_at(c, i);
+    const Value& v = c->values[i];
+    if (inst.op != OP_AND || v.uses != 1 || (v.flags & VF_CROSS) || v.cls != C_GPR || is_vector(c, inst.type)) return false;
+    const u32 bits = type_info(c, inst.type).bits;
+    const Inst& user = inst_at(c, an->only_user[i]);
+    i64 zero = 1;
+    return user.op == OP_ICMP && (user.sub == P_EQ || user.sub == P_NE) && user.a == op_value(i + 1) && const_int(c, user.b, inst.type, &zero) && zero == 0 &&
+           (bits == 8 || bits == 16 || bits == 32 || bits == 64) && generated_at(an, i) == i && generated_at(an, an->only_user[i]) - i <= FAR;
+}
+
+// Whether load `i` can be part of the instruction that uses its value: one with a form that reads memory,
+// not far, with nothing before it that writes any.
+bool used_from_memory(const Analysis* an, u32 i, u32 written) {
+    FnCg* c = an->c;
+    const Inst& load = inst_at(c, i);
+    const u32 by = an->only_user[i], at = generated_at(an, by);
+    if (at > written || at - i > FAR || (load.flags & (MEM_VOLATILE | MEM_ORDER)) || !is_value(load.a) || inst_at(c, op_payload(load.a) - 1).op == OP_ALLOCA) return false;
+    const Inst& user = inst_at(c, by);
+    const TyInfo& ti = type_info(c, load.type);
+    if (ti.kind == TY_VECTOR || (ti.cls != C_GPR && ti.cls != C_XMM)) return false;
+    const Operand other = user.a == op_value(i + 1) ? user.b : user.a;
+    i32 imm = 0;
+    // (`test` takes a byte of memory and a constant.)
+    if (user.op == OP_AND && (c->values[by].flags & VF_DEFERRED) && const_i32(c, other, load.type, &imm)) return imm >= 0 && imm <= 255;
+    switch (user.op) {
+        case OP_ICMP: return ti.bits == 8 || ti.bits == 16 || ti.bits == 32 || ti.bits == 64;
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_AND: case OP_OR: case OP_XOR:
+            return (ti.bits == 32 || ti.bits == 64) && !const_i32(c, other, load.type, &imm) && (user.op != OP_SUB || user.b == op_value(i + 1));
+        case OP_FCMP: case OP_FADD: case OP_FSUB: case OP_FMUL: case OP_FDIV: return ti.kind != TY_HALF;
+        default: return false;
+    }
+}
+
 // Backwards over the function, so that an instruction is seen after everything that uses it (but
 // for phis): drops what nothing uses, and folds addresses into what loads and stores through them.
 void fold_addresses(Analysis* an) {
     FnCg* c = an->c;
     for (u32 k = c->order_count; k-- > 0;) {
         const Block& b = c->blocks[c->order[k]];
+        u32 written = ~0u;  // the next instruction that may write memory
         for (u32 i = b.first_inst + b.inst_count; i-- > b.first_inst;) {
             const Inst& inst = inst_at(c, i);
             Value* v = &c->values[i];
+            if (may_write(inst)) written = i;
+            if (inst.op == OP_LOAD && v->uses == 1 && !(v->flags & VF_CROSS) && used_from_memory(an, i, written)) {
+                v->flags |= VF_DEFERRED;
+                an->index_depth[op_payload(inst.a) - 1] = 1;  // (the instruction has another operand to keep in a register)
+            }
             if (v->uses == 0 && removable(inst)) {
                 v->flags |= VF_DEAD;
                 if (inst.op == OP_PHI) continue;  // (what it would have been given stays, as used in vain)
@@ -336,6 +392,10 @@ void fold_addresses(Analysis* an) {
                     c->values[op_payload(o) - 1].uses--;
                     if (kind == USE_ADDRESS) an->address_uses[op_payload(o) - 1]--;
                 });
+                continue;
+            }
+            if (only_tested(an, i)) {
+                v->flags |= VF_DEFERRED;
                 continue;
             }
             if ((inst.op == OP_ICMP || inst.op == OP_FCMP) && v->uses == 1 && !(v->flags & VF_CROSS) && !is_vector(c, inst.type)) {
@@ -569,8 +629,8 @@ void find_live_ranges(Analysis* an) {
             const u32 first = value ? first_operand(c, inst) : 0;
             const u32 comes_from = is_value(first) && !(value_of(c, first)->flags & (VF_FOLDED | VF_LAZY)) ? value_of(c, first)->var : 0;
             if (value) touch(v.var, k, i, comes_from);
-            // (A deferred compare is generated where it is used, in its own block.)
-            const u32 at = v.flags & VF_DEFERRED ? an->only_user[i] : i;
+            // (A deferred compare or load is generated where it is used, in its own block.)
+            const u32 at = generated_at(an, i);
             visit_uses(c, inst, [&](Operand o, UseKind) { use(use, o, k, at, value && o == first ? v.var : 0); });
         }
     }

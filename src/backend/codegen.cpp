@@ -430,7 +430,7 @@ void peek_to(FnCg* c, Reg to, Operand o, TypeId t) {
 void load_to(FnCg* c, Reg to, Operand o, TypeId t) {
     if (is_value(o) && (value_of(c, o)->flags & VF_DEFERRED)) {
         Reg r = use_reg(c, o, t);
-        mov_rr(&c->a, 4, to, r);
+        move_reg(c, value_of(c, o)->cls, value_of(c, o)->size, to, r);
         return;
     }
     peek_to(c, to, o, t);
@@ -461,7 +461,16 @@ Reg use_reg(FnCg* c, Operand o, TypeId t) {
     Value* v = value_of(c, o);
     if (v->flags & VF_DEFERRED) {
         // (Used by something that wants the value, not the flags.)
+        const bool loads = is_memory(c, o), masks = is_deferred(c, o, OP_AND);
         v->flags = static_cast<u8>(v->flags & ~VF_DEFERRED);
+        if (loads) {
+            gen_load(c, op_payload(o) - 1, c->insts[op_payload(o) - 1]);
+            return use_reg(c, o, t);
+        }
+        if (masks) {
+            gen_binary(c, op_payload(o) - 1, c->insts[op_payload(o) - 1]);
+            return use_reg(c, o, t);
+        }
         Flags fl = gen_compare(c, c->insts[op_payload(o) - 1]);
         Reg r = take_g(c);
         flags_to_reg(c, fl, r);
@@ -521,6 +530,12 @@ void consume(FnCg* c, Operand o) {
     Value* v = value_of(c, o);
     if (v->uses == 0) return;  // (a phi's operands are not consumed, so a count can only be too high)
     if (--v->uses != 0 || (v->flags & VF_LAZY)) return;
+    if (is_memory(c, o)) return consume_address(c, c->insts[op_payload(o) - 1].a);
+    if (is_deferred(c, o, OP_AND)) {
+        consume(c, c->insts[op_payload(o) - 1].a);
+        consume(c, c->insts[op_payload(o) - 1].b);
+        return;
+    }
     if (v->reg != NO_REG) {
         c->owner[v->reg] = 0;
         v->reg = NO_REG;
@@ -796,7 +811,7 @@ bool reads_no_phi(FnCg* c, Operand o, u32 block) {
     if (!(value_of(c, o)->flags & VF_DEFERRED)) return true;
     const Inst& compare = c->insts[op_payload(o) - 1];
     for (Operand x : {compare.a, compare.b}) {
-        if (is_value(x) && (is_phi_of(c, x, block) || (value_of(c, x)->flags & VF_FOLDED))) return false;
+        if (is_value(x) && (is_phi_of(c, x, block) || (value_of(c, x)->flags & (VF_FOLDED | VF_DEFERRED)))) return false;
     }
     return true;
 }

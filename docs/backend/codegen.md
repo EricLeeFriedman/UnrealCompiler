@@ -31,6 +31,9 @@ parts are, what is not generated yet, and how it is tested.
 - **Jumps** are written with a distance of four bytes, because the code they go to is mostly not there yet. When all
   of a function is, those that go less than 128 bytes are made two bytes long and the rest moves up
   (`shorten_jumps` in `codegen.cpp`). A function with inline assembly keeps the long ones.
+- **Loads and bit tests.** A load with one use is part of the instruction that uses it (`add`, `cmp`, `mulsd` and the like
+  can read memory), when nothing between the two writes memory (`used_from_memory` in `cg_analyze.cpp`). An `and` that is only
+  compared with zero is a `test` (`only_tested`).
 - **`getelementptr`** is one `lea` into the register the address is wanted in, when it has one index that changes.
 
 ## Vectors

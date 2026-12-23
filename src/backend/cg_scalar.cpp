@@ -259,6 +259,27 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
         def_done(c, i, VF_ZX);
         return;
     }
+    if (inst.op != OP_SUB && is_memory(c, p)) std::swap(p, q);
+    if (is_memory(c, q)) {
+        Reg x = use_reg(c, p, inst.type);
+        const Mem m = use_loaded(c, q);
+        consume(c, p);
+        consume(c, q);
+        Reg to = def_reg(c, i, x);
+        const bool in_address = to != x && (to == m.base || to == m.index);
+        if (in_address) mov_rm(a, ti.size, SCRATCH, m);
+        if (to != x) mov_rr(a, ti.size, to, x);
+        if (inst.op == OP_MUL) {
+            if (in_address) x_rr(a, x_size(X_IMUL, ti.size), to, SCRATCH);
+            else x_rm(a, x_size(X_IMUL, ti.size), to, m);
+        } else {
+            const Alu op = inst.op == OP_ADD ? ALU_ADD : inst.op == OP_SUB ? ALU_SUB : inst.op == OP_AND ? ALU_AND : inst.op == OP_OR ? ALU_OR : ALU_XOR;
+            if (in_address) alu_rr(a, op, ti.size, to, SCRATCH);
+            else alu_rm(a, op, ti.size, to, m);
+        }
+        def_done(c, i, clean);
+        return;
+    }
     Reg x = use_reg(c, p, inst.type), y = use_reg(c, q, inst.type);
     consume(c, p);
     consume(c, q);
@@ -334,7 +355,18 @@ void gen_fp_binary(FnCg* c, u32 i, const Inst& inst) {
         p = inst.b;
         q = inst.a;
     }
+    if ((inst.op == OP_FADD || inst.op == OP_FMUL) && is_memory(c, p) && !fp_constant(c, q)) std::swap(p, q);
     Reg x = use_reg(c, p, inst.type);
+    if (is_memory(c, q)) {
+        const Mem m = use_loaded(c, q);
+        consume(c, p);
+        consume(c, q);
+        Reg to = def_reg(c, i, x);
+        if (to != x) x_rr(a, X_MOVAPS, to, x);
+        x_rm(a, op, to, m);
+        def_done(c, i);
+        return;
+    }
     if (fp_constant(c, q)) {
         consume(c, p);
         Reg to = def_reg(c, i, x);
@@ -481,6 +513,8 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
         Reg x = use_reg(c, p, cmp.type);
         if (fp_constant(c, q)) {
             x_ro(c, fp_compare(ti.size), x, pool_value(c, pool_operand(c, q, cmp.type)));
+        } else if (is_memory(c, q)) {
+            x_rm(a, fp_compare(ti.size), x, use_loaded(c, q));
         } else {
             x_rr(a, fp_compare(ti.size), x, use_reg(c, q, cmp.type));
         }
@@ -499,6 +533,38 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
     bool direct = ti.bits == 8 || ti.bits == 16 || ti.bits == 32 || ti.bits == 64;
     bool sign = predicate >= P_SGT;
     u32 size = direct ? ti.bits / 8 : ti.size;
+    if (is_deferred(c, p, OP_AND)) {
+        const Inst& mask = c->insts[op_payload(p) - 1];
+        Operand k = mask.a, l = mask.b;
+        if (const_i32(c, k, cmp.type, &imm) || is_memory(c, l)) std::swap(k, l);
+        if (const_i32(c, l, cmp.type, &imm)) {
+            if (is_memory(c, k) && imm >= 0 && imm <= 255) test_mi8(a, use_loaded(c, k), static_cast<u8>(imm));
+            else test_ri(a, imm >= 0 && imm <= 255 ? 1 : size, use_reg(c, k, cmp.type), imm);
+        } else if (is_memory(c, k)) {
+            Reg y = use_reg(c, l, cmp.type);
+            x_rm(a, x_wide(0x84, size), y, use_loaded(c, k));
+        } else {
+            Reg x = use_reg(c, k, cmp.type);
+            test_rr(a, size, x, use_reg(c, l, cmp.type));
+        }
+        consume(c, p);
+        consume(c, q);
+        return one(int_cond(predicate));
+    }
+    if (is_memory(c, p) || is_memory(c, q)) {  // (only when `direct`)
+        if (const_i32(c, q, cmp.type, &imm)) {
+            alu_mi(a, ALU_CMP, size, use_loaded(c, p), imm);
+        } else if (is_memory(c, q)) {
+            Reg x = use_reg(c, p, cmp.type);
+            alu_rm(a, ALU_CMP, size, x, use_loaded(c, q));
+        } else {
+            Reg y = use_reg(c, q, cmp.type);
+            alu_mr(a, ALU_CMP, size, use_loaded(c, p), y);
+        }
+        consume(c, p);
+        consume(c, q);
+        return one(int_cond(predicate));
+    }
     auto operand = [&](Operand o) { return direct ? use_reg(c, o, cmp.type) : sign ? use_sext(c, o, cmp.type) : use_zext(c, o, cmp.type); };
     Reg x = operand(p);
     if (const_i32(c, q, cmp.type, &imm)) {

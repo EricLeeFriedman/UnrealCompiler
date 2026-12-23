@@ -562,6 +562,14 @@ void gen_load(FnCg* c, u32 i, const Inst& inst) {
     def_done(c, i, v->cls == C_GPR ? VF_ZX : u8{0});
 }
 
+bool is_deferred(FnCg* c, Operand o, u8 op) { return is_value(o) && (value_of(c, o)->flags & VF_DEFERRED) && c->insts[op_payload(o) - 1].op == op; }
+bool is_memory(FnCg* c, Operand o) { return is_deferred(c, o, OP_LOAD); }
+
+Mem use_loaded(FnCg* c, Operand o) {
+    const Inst& load = c->insts[op_payload(o) - 1];
+    return data_address(c, load.a, load.flags);
+}
+
 void gen_store(FnCg* c, u32 i, const Inst& inst) {
     (void)i;
     Asm* a = &c->a;

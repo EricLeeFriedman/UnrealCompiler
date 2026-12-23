@@ -40,7 +40,8 @@ constexpr u8
     VF_ZX = 4,       // the bits above its width are zero
     VF_LAZY = 8,     // an address that is a constant distance from the frame or a symbol: computed where used
     VF_FOLDED = 16,  // an address only used as one, in its own block: part of the using instruction
-    VF_DEFERRED = 32,  // a compare whose one use is the branch or select that consumes the flags
+    VF_DEFERRED = 32,  // made by what uses it: a compare whose one use is the branch or select that consumes the flags,
+                       // a load whose one use can read memory itself, or an `and` that is only compared with zero
     VF_ALIAS = 64,   // read from a promoted variable's register, which still holds it
     VF_DEAD = 128;   // not used by anything, and nothing is lost without it
 
@@ -410,6 +411,10 @@ void zero_mem(FnCg* c, const Mem& to, u32 size);
 void break_aliases(FnCg* c, u32 var);
 void gen_load(FnCg* c, u32 i, const Inst& inst);
 void gen_store(FnCg* c, u32 i, const Inst& inst);
+// Whether the operand is a load that waits for this use, and then the memory it reads. `consume` is as for any value.
+bool is_memory(FnCg* c, Operand o);
+bool is_deferred(FnCg* c, Operand o, u8 op);  // whether `o` is an instruction of this kind that its use makes
+Mem use_loaded(FnCg* c, Operand o);
 void gen_alloca(FnCg* c, u32 i, const Inst& inst);
 void gen_ptradd(FnCg* c, u32 i, const Inst& inst);
 void gen_gep(FnCg* c, u32 i, const Inst& inst);

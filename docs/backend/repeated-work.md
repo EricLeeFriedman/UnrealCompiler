@@ -57,6 +57,37 @@ The processes matter because other programs react to each one that starts. Durin
 What is left: our compiles are three quarters of the build's CPU time, and type checking with code generation is two
 thirds of that. No job is ever idle until the last seconds.
 
+## One file edited
+
+The same editor and machine, from UBT's start to its end, without debug information:
+
+| Edit | Wall time |
+|---|---|
+| A file in a small module | 4.2 to 4.8 s |
+| A 237 KB file of the Engine module, the first time (UBT's adaptive unity compiles the rest of its unity file too) | 9.0 to 9.5 s |
+| The same file again | 6.6 to 7.1 s |
+
+About 3.5 s of each is UBT before its first action, up to 2 s of that in its makefile check, where it waits for `git status`. The Engine module's
+compile and link take 0.7 to 1.4 s and 1.5 s.
+
+## Not built: import libraries written by ucc-build
+
+965 of the 2,108 processes a clean build still starts write import libraries. They take 61 s of 20 jobs' time together, so at
+most 3 s of the build, and no link waited for one: each still had 26 s or more to wait for a free job. In a small module's edit it
+takes 0.02 s, beside the link. The 966 links take 390 s.
+
+## Not built: memory kept between a worker's compiles
+
+A worker gives all of a compile's memory back and gets it again, zeroed, for the next. Keeping up to 32 MB of each arena made
+the objects the same and the build no faster:
+
+| | Given back | Kept |
+|---|---|---|
+| Wall time | 206 s, 205 s | 209 s, 208 s |
+| Workers' CPU time, user | 2,196 s, 2,199 s | 2,197 s, 2,203 s |
+| Workers' CPU time, system | 318 s, 319 s | 277 s, 275 s |
+| Working set of all workers, peak | 6.5 GB, 6.8 GB | 15.7 GB, 16.0 GB |
+
 ## Not built: a store of functions
 
 A file would leave the functions that come only from its PCH in a store beside the PCH's image, and

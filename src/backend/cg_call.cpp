@@ -510,6 +510,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         }
     }
     // Then what comes from memory or is made here, which needs no register but its own.
+    c->flags_free = true;
     for (u32 n = 0; n < parts.count; n++) {
         const Part& p = parts[n];
         if (p.reg == NO_REG) continue;
@@ -522,6 +523,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         else if (sources[n].kind == AT_OPERAND) load_to(c, to, args[p.arg].value, p.type);
         if (u32 extend = extension(p)) extend_reg(c, to, to, type_info(c, p.type).bits, extend == PA_SIGNEXT, 4);
     }
+    c->flags_free = false;
     if (!direct && callee.kind == AT_MEM) mov_rm(a, 8, RAX, callee.mem);
     if (!direct && callee.kind == AT_OPERAND) load_to(c, RAX, call->callee, T_PTR);
     if (m->types[call->fn_type].flags & TYF_VARARG) {
@@ -605,7 +607,9 @@ void gen_ret(FnCg* c, const Inst& inst) {
             }
         } else if (!is_undef(c, inst.a)) {
             Reg r = ti.cls == C_GPR ? RAX : XMM0;
+            c->flags_free = true;
             load_fixed(c, r, inst.a, inst.type);
+            c->flags_free = false;
             u32 flags = c->f->ret_attrs ? c->m->param_attrs[c->f->ret_attrs].flags : 0;
             if (ti.cls == C_GPR && ti.bits < 32 && (flags & (PA_ZEROEXT | PA_SIGNEXT))) extend_reg(c, RAX, RAX, ti.bits, flags & PA_SIGNEXT, 4);
         }

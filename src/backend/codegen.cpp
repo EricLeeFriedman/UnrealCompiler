@@ -415,7 +415,8 @@ void peek_to(FnCg* c, Reg to, Operand o, TypeId t) {
     }
     i64 value = 0;
     if (const_int(c, o, t, &value)) {
-        mov_ri(a, to, ti.size == 4 ? static_cast<u32>(value) : static_cast<u64>(value));
+        if (value == 0 && c->flags_free) alu_rr(a, ALU_XOR, 4, to, to);
+        else mov_ri(a, to, ti.size == 4 ? static_cast<u32>(value) : static_cast<u64>(value));
     } else if (op_kind(o) == OPK_GLOBAL) {
         load_symbol(c, to, op_payload(o), 0);
     } else if (op_kind(o) == OPK_CONST && c->m->consts[op_payload(o)].kind == CK_ADDR) {
@@ -707,7 +708,8 @@ bool edge_has_moves(FnCg* c, u32 to) {
     return false;
 }
 
-void gen_edge(FnCg* c, u32 to) {
+void gen_edge(FnCg* c, u32 to, bool flags_wanted) {
+    c->flags_free = !flags_wanted;
     const Block& b = c->blocks[to];
     bool shadow = c->block_flags[to] & BF_SHADOW;
     u32 end = b.first_inst + b.inst_count;
@@ -746,6 +748,7 @@ void gen_edge(FnCg* c, u32 to) {
         if (shadow) need_shadow(c, i);
         write_phi(c, i, o, c->insts[i].type, shadow, nullptr);
     }
+    c->flags_free = false;
 }
 
 void jump_to_block(FnCg* c, u32 to) {
@@ -858,7 +861,7 @@ void gen_condbr(FnCg* c, const Inst& inst) {
         bool first = reads_no_phi(c, inst.a, to);
         if (first) gen_edge(c, to);
         Flags fl = gen_condition(c, inst.a);
-        if (!first) gen_edge(c, to);
+        if (!first) gen_edge(c, to, true);
         jump_if(c, fl, when, to);
         if (when ? no_moves : yes_moves) gen_edge(c, other);
         jump_to_block(c, other);

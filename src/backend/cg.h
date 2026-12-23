@@ -260,6 +260,7 @@ struct FnCg {
     bool aligned;            // offsets in the body are aligned as they are in memory
     Array<LoopPad> pads;
 
+    bool flags_free;         // nobody reads the flags as they are now: zero is made by xor
     u32 epilogue;            // the label of the code that returns
     bool epilogue_used;
     Array<EpilogueField> epilogue_fields;
@@ -614,7 +615,7 @@ inline const Str* called_asm(const FnCg* c, const CallWords* call) {
 
 // ---- the function (codegen.cpp) -------------------------------------------------------------------
 
-void gen_edge(FnCg* c, u32 to);  // what the phis of block `to` get when control comes from the current block
+void gen_edge(FnCg* c, u32 to, bool flags_wanted = false);  // flags_wanted: a jump after it reads them  // what the phis of block `to` get when control comes from the current block
 bool edge_has_moves(FnCg* c, u32 to);
 void jump_to_block(FnCg* c, u32 to);  // nothing when it is generated next
 void emit_epilogue(FnCg* c);  // up to the return, without it

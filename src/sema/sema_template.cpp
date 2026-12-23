@@ -3948,6 +3948,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         declared = ft.c - expansions;
         needed = declared;
     }
+    Expr rest_args[kMaxCallArgs] = {};
     if (mid_pack) {
         // ([temp.deduct.type]/10: a pack that is not last takes no part in deduction, and is empty
         // unless it is written: each argument is then for the parameter it stands in line with.)
@@ -3955,8 +3956,30 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // of "template <class S, class... Es> void fk(Es..., int)": Es is empty.)
         bool pack_written = false;
         for (u32 k = 0; k < written_count && k < d.count; ++k) pack_written |= (p->decls.data[d.params[k]].flags & kDeclPack) != 0;
-        if (pack_written || from_target || ft.c != declared + 1 || pack_at >= declared) return -1;
+        if (from_target || ft.c != declared + 1 || pack_at >= declared) return -1;
         if (type_of(s, canonical(s, s->type_lists.data[ft.b + pack_at])).kind != TypeKind::PackExpansion) return -1;
+        if (pack_written) {
+            // (The one template pack, written: the function's pack has that many elements, whose
+            // arguments are converted and deduce nothing, "CreateMetric<int, const char*>(n, f, b)"
+            // of "void CreateMetric(const char*, typename Fixed<Fields>::name..., const Base&)".)
+            u32 packs = 0;
+            u32 elements = 0;
+            for (u32 k = 0; k < d.count; ++k) {
+                if (!(p->decls.data[d.params[k]].flags & kDeclPack)) continue;
+                ++packs;
+                if (d.slots[k].kind != ArgKind::Pack) return -1;
+                elements = pack_count(d.slots[k]);
+            }
+            if (packs != 1) return -1;
+            if (argc < pack_at + elements) return 0;
+            if (argc - elements > kMaxCallArgs) return -1;
+            u32 kept = 0;
+            for (u32 a = 0; a < argc; ++a) {
+                if (a < pack_at || a >= pack_at + elements) rest_args[kept++] = args[a];
+            }
+            args = rest_args;
+            argc = kept;
+        }
         has_pack = false;
     } else if (has_pack && ft.c >= declared &&
         !(ft.c == declared + 1 && type_of(s, canonical(s, s->type_lists.data[ft.b + declared])).kind == TypeKind::PackExpansion)) {

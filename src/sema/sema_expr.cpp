@@ -6604,6 +6604,57 @@ static int list_converts_to_numbers(Typer* t, u32 list, QualType from, QualType 
     return 1;
 }
 
+static bool number_fits(const Type& from, u32 from_bits, const Type& to);
+
+// Whether expression `node` is certainly no constant: a parameter, a variable that is not const, a call
+// of a function that is not constexpr, or one of those converted.
+static bool never_constant(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (depth > 8) return false;
+    if (n.kind == NodeKind::Paren || n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast) {
+        u32 last = n.first;
+        while (last != 0 && p->nodes.data[last].next != 0) last = p->nodes.data[last].next;
+        return last != 0 && never_constant(t, last, depth + 1);
+    }
+    if (n.kind == NodeKind::Call && n.first != 0) {
+        u32 callee = p->nodes.data[n.first].kind == NodeKind::Name ? p->nodes.data[n.first].ref : 0;
+        if (callee == 0) return false;
+        for (u32 d = callee; d != 0; d = p->decls.data[d].prev_named) {
+            if (p->decls.data[d].scope != p->decls.data[callee].scope) continue;
+            if (p->decls.data[d].kind != DeclKind::Function && p->decls.data[d].kind != DeclKind::FunctionTemplate) return false;
+            if (has_specifier(s, d, Kw::constexpr_) || has_specifier(s, d, Kw::consteval_)) return false;
+        }
+        return true;
+    }
+    if (n.kind != NodeKind::Name || n.ref == 0) return false;
+    if (p->decls.data[n.ref].kind == DeclKind::Param) return true;
+    if (p->decls.data[n.ref].kind != DeclKind::Var || has_specifier(s, n.ref, Kw::constexpr_)) return false;
+    QualType declared = decl_type(s, n.ref, t->env.inst);
+    return declared != 0 && !is_unresolved(s, declared) && !(canonical(s, declared) & kQualConst) && canonical_type(s, declared).kind == TypeKind::Builtin;
+}
+
+// Whether the list in braces at `list` has an initializer that narrows to `to`, certainly.
+static bool list_narrows(Typer* t, u32 list, QualType to, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Type e = canonical_type(s, to);
+    if (e.kind != TypeKind::Builtin || (s->options.warnings & kWarnNarrowingOff)) return false;
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
+        NodeKind kind = p->nodes.data[item].kind;
+        if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return false;
+        Expr one = type_expr(t, item, depth + 1);
+        if (one.type == 0 || is_unresolved(s, one.type) || one.is_list || one.bit_width != 0 || one.is_null) continue;
+        const Type f = canonical_type(s, one.type);
+        if (f.kind == TypeKind::Pointer && e.builtin == Builtin::Bool) return true;
+        if (f.kind != TypeKind::Builtin || f.builtin == e.builtin || f.builtin <= Builtin::Void || f.builtin >= Builtin::NullPtr) continue;
+        if (e.builtin <= Builtin::Void || e.builtin >= Builtin::NullPtr || number_fits(f, builtin_size(f.builtin) * 8, e)) continue;
+        if (never_constant(t, item, 0)) return true;
+    }
+    return false;
+}
+
 static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr* args, const u32* list_nodes, u32 listed, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -6629,7 +6680,13 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
         // for them, they convert.)
         u32 list_tmpl = pc.kind == TypeKind::Record && pc.d != 0 ? s->insts.data[pc.d].tmpl : 0;
         Str list_name = list_tmpl != 0 && p->decls.data[list_tmpl].name != 0 && p->decls.data[list_tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[list_tmpl].name) : Str{};
-        if (list_name.len == 16 && std::memcmp(list_name.data, "initializer_list", 16) == 0) continue;
+        if (list_name.len == 16 && std::memcmp(list_name.data, "initializer_list", 16) == 0) {
+            // (One that narrows is ill-formed, [dcl.init.list]/7.)
+            const TArg element = s->insts.data[pc.d].arg_count == 1 ? s->targs.data[s->insts.data[pc.d].first_arg] : TArg{};
+            if (element.kind != ArgKind::Type || element.type == 0 || !list_narrows(t, list_nodes[i], element.type, depth)) continue;
+            t->invalid = true;
+            return false;
+        }
         // (A number or a pointer from "{}": a zero.)
         if (args[i].list_count == 0 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
         // ("{}" to an array of a known bound of numbers or pointers: zeros.)
@@ -6638,7 +6695,11 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
             if (element.kind == TypeKind::Builtin || element.kind == TypeKind::Pointer || element.kind == TypeKind::Enum) continue;
         }
         // (A number or a pointer from one initializer: that one converted, as judged.)
-        if (args[i].list_count == 1 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
+        if (args[i].list_count == 1 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) {
+            if (pc.kind != TypeKind::Builtin || !list_narrows(t, list_nodes[i], param, depth)) continue;
+            t->invalid = true;
+            return false;
+        }
         // (An array of a known bound from initializers all of its element type, "count({1, 2})".)
         if (pc.kind == TypeKind::Array && pc.b != 0 && args[i].list_uniform && args[i].list_count != 0 && args[i].list_count <= pc.b && args[i].type != 0 &&
             !is_unresolved(s, args[i].type) && (canonical(s, args[i].type) & ~kQualMask) == (canonical(s, pc.a) & ~kQualMask)) {

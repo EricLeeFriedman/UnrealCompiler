@@ -1327,14 +1327,14 @@ void fill_debug(Writer* w) {
         }
     }
     if (w->debug_types) {
-        u8* at = fill_at(w, &w->sections[w->debug_types], 0, 4 + w->debug.types.len);
+        u8* at = fill_at(w, &w->sections[w->debug_types], 0, static_cast<u32>(4 + w->debug.types.len));
         put32(at, CODEVIEW_SIGNATURE);
         memcpy(at + 4, w->debug.types.data, w->debug.types.len);
     }
     if (w->debug_hashes) {
         // What section this is, its version (0) and the kind of hash (BLAKE3).
         constexpr u32 MAGIC = 0x133C9C5, BLAKE3 = 2;
-        u8* at = fill_at(w, &w->sections[w->debug_hashes], 0, 8 + w->debug.hashes.len);
+        u8* at = fill_at(w, &w->sections[w->debug_hashes], 0, static_cast<u32>(8 + w->debug.hashes.len));
         put32(at, MAGIC);
         put32(at + 4, BLAKE3 << 16);
         memcpy(at + 8, w->debug.hashes.data, w->debug.hashes.len);

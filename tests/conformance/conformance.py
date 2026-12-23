@@ -991,6 +991,8 @@ def gxx_plan(text, want, relative=""):
         return None, "dg-do " + kind
     if want == "compile" and kind not in ("compile", "assemble", "link"):
         return None, "dg-do " + kind
+    if std == 98 and need != 0:
+        return None, "asks for C++98 and needs a later one"  # (g++'s runner does not compile it either)
     std = max(std or GXX_DIR_STD.get(relative.split("/")[0], GXX_DEFAULT_STD), need)
     if std < 11:
         return None, "C++98"

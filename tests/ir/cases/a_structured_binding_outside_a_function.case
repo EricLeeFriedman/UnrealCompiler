@@ -31,6 +31,15 @@ auto [va, vb] = Values{{7, 8}};
 Refs refs{{3, 4}};
 auto& [rx, ry] = refs;
 int& bound_to_a_name = rx;
+struct Counted { int a, b; };
+Counted make_counted() { static int made; return Counted{++made, 5}; }
+int kept(int set) {
+    static auto [x, y, z] = g;
+    static auto [p, q] = make_counted();
+    static auto& [r, s, t] = g;
+    if (set) { x = set; p += set; r = set; }
+    return x + y + z + p + q + r;
+}
 int run() {
     int total = 0;
     ga = 40; ha = 50; rb = 20; p = 1; u = 9;
@@ -40,5 +49,7 @@ int run() {
     total = total * 100 + N::sum() + N::y + ma + mb + sa + sb + sc;
     va += 10; ry = 30; bound_to_a_name = 25;
     total = total * 100 + va + vb + refs.v[0] + refs.v[1] + rx;
+    int first = kept(0), second = kept(10);
+    total += first * 10000 + second * 100 + kept(0);
     return total;
 }

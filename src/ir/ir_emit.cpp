@@ -21194,7 +21194,27 @@ void bind_names(Emit* e, u32 whole, u32 node) {
             fail(e, "a structured binding that is not followed");
             return;
         }
-        Val object = local_value(e, whole, whole_type);
+        Val object = {};
+        if (has_specifier(s, whole, Kw::static_)) {
+            // (Of the static variable, which the module has: not a slot of this call's.)
+            if (b.kind == kBindTuple) {
+                fail(e, "a static structured binding of a tuple-like class");
+                return;
+            }
+            object.is_lvalue = true;
+            object.text = static_local(e, whole);
+            object.type = whole_type;
+            if (e->why == nullptr && is_reference(s, whole_type)) {
+                ensure_block(e);
+                Str held = temp_name(e);
+                putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(held), S(object.text));
+                object.text = held;
+                object.type = canonical_type(s, whole_type).a;
+            }
+            object.scalar = scalar_of(s, object.type);
+        } else {
+            object = local_value(e, whole, whole_type);
+        }
         if (e->why != nullptr) return;
         Str address = binding_address(e, b, object, node);
         if (e->why != nullptr) return;
@@ -21214,8 +21234,8 @@ void declaration_statement(Emit* e, const Node& n) {
                 flush_temps(e);
                 break;
             case DeclKind::Decomposition:
-                if (has_specifier(e->s, decl, Kw::static_) || has_specifier(e->s, decl, Kw::thread_local_)) {
-                    fail(e, "a static structured binding");
+                if (has_specifier(e->s, decl, Kw::thread_local_)) {
+                    fail(e, "a thread_local structured binding");
                     break;
                 }
                 declare_local(e, decl);

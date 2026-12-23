@@ -8044,6 +8044,29 @@ static bool is_arithmetic_scalar(Scalar sc) {
     return sc.kind == kInt || sc.kind == kBool || sc.kind == kFloat;
 }
 
+// "static_cast<const unsigned&>(an int)", or to "long long&&": the value goes in a temporary of
+// the type. Integer, bool and floating types only, which are never reference-related.
+static bool static_cast_makes_temporary(Emit* e, u32 node, QualType from, const Expr& typed) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[node];
+    if (n.kind != NodeKind::NamedCast || kw_at(s, n.tok) != Kw::static_cast_) return false;
+    QualType to = canonical(s, typed.type) & ~kQualMask;
+    u32 quals = qt_quals(canonical(s, typed.type));
+    bool takes = typed.category == kXvalue || (typed.category == kLvalue && (quals & kQualConst) != 0 && (quals & kQualVolatile) == 0);
+    return takes && from != to && is_arithmetic_scalar(scalar_of(s, from)) && is_arithmetic_scalar(scalar_of(s, to));
+}
+
+// Whether `node`, through parentheses, is such a cast.
+static bool casts_to_temporary(Emit* e, u32 node) {
+    const Parser* p = e->s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::NamedCast || n.last == 0) return false;
+    Expr typed = body_expr(&e->typer, node);
+    Expr operand = typed.type != 0 ? body_expr(&e->typer, n.last) : Expr{};
+    return operand.type != 0 && static_cast_makes_temporary(e, node, canonical(e->s, operand.type) & ~kQualMask, typed);
+}
+
 // What a name means as an operand.
 // A name: the declaration semantic analysis took it for, which is not always the one the
 // parser found (a member of an unnamed struct or union inside the class is found by neither
@@ -17436,8 +17459,7 @@ Val cast_expr(Emit* e, u32 node) {
         if (from != to && arrays_differ_in_quals(s, from, to)) {
             // (An array to one of the same bound and elements with more qualifiers,
             // "static_cast<const T (&)[N]>(a)": the same object.)
-        } else if (from != to && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && is_arithmetic_scalar(scalar_of(s, from)) &&
-                   is_arithmetic_scalar(scalar_of(s, to))) {
+        } else if (static_cast_makes_temporary(e, node, from, typed)) {
             // "static_cast<const unsigned&>(an int)": a temporary of the type, holding the value.
             u64 size = 0;
             u32 align = 0;
@@ -17445,7 +17467,8 @@ Val cast_expr(Emit* e, u32 node) {
             if (!sema_size_align(s, to, &size, &align, &why)) return fail(e, "a static_cast to a reference to another type");
             Val value = convert(e, load(e, object), to, true);
             if (e->why != nullptr) return Val{};
-            v.text = temp_slot(e, static_cast<u32>(size), align);
+            // (Bound in a static variable's initializer, it lasts as long as that: the module's.)
+            v.text = e->static_members.len != 0 ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
             store(e, value, v.text);
         } else if (from != to) {
             if (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record) {
@@ -29217,7 +29240,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         QualType from = canonical(s, typed.type) & ~kQualMask;
         u64 offset = 0;
         bool down = false;
-        bool binds = typed.type != 0 && typed.category != kPrvalue &&
+        // (A cast that makes a temporary is bound as a value is: to a variable of the module.)
+        bool binds = typed.type != 0 && typed.category != kPrvalue && !(in.kind != NodeKind::InitList && casts_to_temporary(e, single)) &&
                      (from == referred || (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
                                            class_offset(s, from, referred, &offset, &down) && !down));
         Str bound = {};
@@ -29253,6 +29277,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             bound = temporary;
             held = referred;  // (what is ended when the program ends, if anything)
         }
+        if (e->why == nullptr && bound.len > 2 && bound.data[0] == '%' && bound.data[1] == 'm') fail(e, "a reference of a namespace bound to a temporary");
         // (Bound to another DLL's variable, "T*& GDebuggingState = GCoreDebuggingState;", it is
         // bound when the program starts, as clang-cl binds it: its address is read from the
         // import table then, which no constant can name.)

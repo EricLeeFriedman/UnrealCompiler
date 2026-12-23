@@ -62,6 +62,7 @@ CXX/basic/basic.stc/basic.stc.dynamic/p2-nodef.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-noexceptions.cpp
 CXX/class.access/class.protected/p1-cxx11.cpp
 CXX/class.derived/class.abstract/p5.cpp
+CXX/class.derived/class.member.lookup/p9.cpp
 CXX/class.derived/p2.cpp
 CXX/class/class.base/class.base.init/p5-0x.cpp
 CXX/class/class.bit/p1.cpp

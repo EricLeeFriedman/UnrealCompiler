@@ -1,0 +1,26 @@
+// "sizeof(xs)" of a parameter pack in a fold that "if constexpr" reads, of a generic lambda and
+// of a function template, by value and by reference.
+template <class... T> int by_value(T... xs) {
+    if constexpr ((sizeof(xs) + ...) > 4) return 1;
+    else return 0;
+}
+template <class... T> int by_reference(T&&... xs) {
+    constexpr int n = (0 + ... + (int)sizeof(xs));
+    int each[] = {(int)sizeof(xs)...};
+    if constexpr (n > 4) return n * 10 + each[0];
+    else return n;
+}
+int run() {
+    int table[3] = {1, 2, 3};
+    auto f = [](auto... xs) {
+        constexpr int n = (0 + ... + (int)sizeof(xs));
+        if constexpr (n > 4) return 100 + n;
+        else return n;
+    };
+    auto g = [](auto... xs) {
+        if constexpr ((0 + ... + (int)sizeof(xs)) > 4) return 2;
+        else return 3;
+    };
+    return f('a') + f(1.0, 'b') * 3 + g('a') * 100 + g(1.0, 'b') * 1000 + by_value('a') * 10000 + by_value(1.0, 'b') * 100000 +
+           by_reference('a', table) * 1000000;
+}

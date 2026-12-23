@@ -67,6 +67,7 @@
 #include <cstring>
 
 #include "sema/sema_internal.h"
+#include "lex/lexer.h"
 
 namespace uc {
 
@@ -210,6 +211,16 @@ struct DebugVar {
 };
 UC_ASSERT_PLAIN_DATA(DebugVar);
 
+// A static local variable given debug information, a DIGlobalVariable in its function; or a constant
+// of a namespace whose address is taken (Module::const_object_of_decl), in no function.
+struct DebugStatic {
+    Str name;      // as the module defines it, without the '@' and the quotes
+    u32 decl;
+    QualType type; // as declared (a reference type for a reference)
+    u32 fn;        // the function it is in: its DebugFn + 1; 0: none
+};
+UC_ASSERT_PLAIN_DATA(DebugStatic);
+
 // Where a call unwinds to if what it calls throws, the code a ";eh <code>" line in a function's
 // text gives for the calls after it: 0, to the caller; kEhDispatch | a label, the catchswitch of a
 // try there; otherwise 1 + the index of an EhNode, a cleanup pad.
@@ -242,6 +253,7 @@ struct Module {
     Array<Str> debug_files;        // the files the functions with debug information are in
     Array<DebugFn> debug_fns;      // those functions, by the ";dbgfn <index>" line before each one's definition
     Array<DebugVar> debug_vars;    // their parameters and local variables, by a line "  ;var <index>" after each one's slot
+    Array<DebugStatic> debug_statics;  // their static ones, each found by its name where the module defines it
     Array<Used> used;
     HashMap<u64, u32> used_index;  // a name's hash to its place in `used`, + 1
     HashMap<u64, u32> string_of_node;  // a string literal's node to its place in `strings`, + 1: one object for it
@@ -1531,6 +1543,15 @@ bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* 
         return true;
     }
     if (depth > kClassDepth) return false;
+    // (A base the class names itself before one inside another of its bases, "struct D : B, A" where B has an A too: cl's
+    // choice, and clang's when it is compatible with cl.)
+    for (u32 i = 0; layout->base_count > 1 && i + layout->vbase_count < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        if (layout_of(s, base.decl, base.inst, &why) != target) continue;
+        *offset = base.offset;
+        return true;
+    }
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
@@ -3421,10 +3442,11 @@ static bool instance_declspec(Module* m, Str name, u32 spec) {
             // (By its name: each deduction of an instance makes another number for it.)
             Temp temp = temp_begin(m->scratch);
             u64 at = arena_pos(m->scratch);
-            if (sema_mangle(s, fn, made, m->scratch)) {
-                m->declspec_instances.put(hash_str(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at}), says);
-            }
+            const bool named = sema_mangle(s, fn, made, m->scratch);
+            const u64 hash = named ? hash_str(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at}) : 0;
             temp_end(temp);
+            // (Only now: the table grows on `scratch` too, and would be given back with the name.)
+            if (named) m->declspec_instances.put(hash, says);
         }
     }
     const u32* says = m->declspec_instances.find(hash_str(name));
@@ -4361,6 +4383,24 @@ Val conditional_made(Emit* e, u32 node, Str into);
 void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 count, Str to);
 Val rvalue_for(Emit* e, u32 node, QualType target);
 
+// The type of the temporary that the list `list` makes for a reference to the array `type`: with
+// no bound written, "const int (&)[]", the list's number of elements is its bound
+// ([dcl.init.list]/3.10). The parameter's type has no size to hold them.
+QualType bounded_by_list(Emit* e, QualType type, u32 list) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type at = canonical_type(s, type);
+    if (at.kind != TypeKind::Array || !(at.flags & kTypeIncomplete) || p->nodes.data[list].kind != NodeKind::InitList) return type;
+    u32 count = 0;
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next, ++count) {
+        if (p->nodes.data[item].kind == NodeKind::Pack) {
+            fail(e, "a list of expanded packs for an array of unknown bound");
+            return type;
+        }
+    }
+    return type_array(s, at.a, count, false) | qt_quals(type);
+}
+
 // The value of "this".
 Str this_pointer(Emit* e) {
     if (e->this_at.len != 0) return e->this_at;
@@ -4882,7 +4922,14 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
                 char escape = text.data[at++];
                 u32 value = 0;
                 bool as_written = true;  // one unit of that value; a universal character name is a character
-                switch (escape) {
+                const bool in_braces = at < end && text.data[at] == '{' && (escape == 'x' || escape == 'u' || escape == 'o');
+                if (in_braces) {
+                    ok = read_braced_escape(escape, text.data, end, &at, &value);
+                    as_written = escape != 'u';
+                    if (!as_written && (value > 0x10FFFF || (value >= 0xD800 && value < 0xE000))) ok = false;
+                }
+                switch (in_braces ? 0 : escape) {
+                    case 0: break;
                     case 'n': value = 10; break;
                     case 't': value = 9; break;
                     case 'r': value = 13; break;
@@ -5242,16 +5289,19 @@ u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function) {
     return index;
 }
 
-// Whether `name` is among the names the module uses.
-bool is_used(Module* m, Str name) {
+// The place of `name` in Module::used, or null if the module does not use it.
+static const Used* find_used(const Module* m, Str name) {
     const u32* at = m->used_index.find(hash_str(name));
-    if (at == nullptr || *at == 0) return false;
-    if (str_eq(m->used.data[*at - 1].name, name)) return true;
+    if (at == nullptr || *at == 0) return nullptr;
+    if (str_eq(m->used.data[*at - 1].name, name)) return &m->used.data[*at - 1];
     for (u32 i = 0; i < m->used.count; ++i) {
-        if (str_eq(m->used.data[i].name, name)) return true;
+        if (str_eq(m->used.data[i].name, name)) return &m->used.data[i];
     }
-    return false;
+    return nullptr;
 }
+
+// Whether `name` is among the names the module uses.
+bool is_used(Module* m, Str name) { return find_used(m, name) != nullptr; }
 
 // The mangled name of a function or a variable, on `scratch`. Empty if it has none yet.
 Str mangled(Emit* e, u32 decl, u32 inst) {
@@ -6045,6 +6095,14 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     m->static_guards.push(guard_name);
     m->static_bits.push(guard_bit);
     m->static_made.push(ok && destroyed ? 1 : 0);
+    if (m->debug && e->debug_fn != 0) {
+        DebugStatic variable = {};
+        variable.name = Str{name.data + 2, name.len - 3};
+        variable.decl = decl;
+        variable.type = declared_type(e, decl);
+        variable.fn = e->debug_fn;
+        m->debug_statics.push(variable);
+    }
     if (guard != nullptr) *guard = guard_name;
     if (bit != nullptr) *bit = guard_bit;
     if (made != nullptr) *made = ok && destroyed;
@@ -7383,6 +7441,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 e->m->const_object_of_decl.put(u64{decl}, index);
                 char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
                 int len = std::snprintf(name, 24, "@.str.%u", index);
+                if (e->m->debug) {
+                    DebugStatic variable = {};
+                    variable.name = Str{name + 1, static_cast<u64>(len) - 1};
+                    variable.decl = decl;
+                    variable.type = declared;
+                    e->m->debug_statics.push(variable);
+                }
                 Val object = {};
                 object.text = Str{name, static_cast<u64>(len)};
                 object.type = typed.type;
@@ -10350,6 +10415,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 }
                 if (converted.len == 0 && canonical_type(s, made_type).kind == TypeKind::Array) {
                     // ("count({1, 2, 3})" for "const T (&)[N]": a temporary array of them.)
+                    made_type = bounded_by_list(e, made_type, arg);
+                    if (e->why != nullptr) return Val{};
                     u64 made_size = 0;
                     u32 made_align = 0;
                     Why made_why = Why::None;
@@ -10493,27 +10560,36 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             if (!(ft.flags & (kTypeVariadic | kTypeNoProto))) return fail(e, "a call with more arguments than parameters");
             if (given_here != nullptr) return fail(e, "a call with more arguments than parameters");
             Expr extra = body_expr(&e->typer, arg);
-            if (extra.type != 0 && !is_unresolved(s, extra.type) && canonical_type(s, extra.type).kind == TypeKind::Record) {
+            const TypeKind extra_kind = extra.type != 0 && !is_unresolved(s, extra.type) ? canonical_type(s, extra.type).kind : TypeKind::None;
+            if (extra_kind == TypeKind::Record || extra_kind == TypeKind::Closure) {
                 // An object: a copy of its bytes (MSVC copies it bit for bit, whatever its copy
                 // constructor), in a register if it is of 1, 2, 4 or 8 bytes, else the copy's
                 // address.
                 QualType held = canonical(s, extra.type) & ~kQualMask;
-                const RecordLayout* layout = plain_layout(s, held);
-                if (layout == nullptr || layout->size == 0) return fail(e, "an object of this class given to \"...\"");
+                u32 size = 0;
+                u32 align = 0;
+                if (extra_kind == TypeKind::Closure) {
+                    // (A closure's bytes are what it captures, one that captures nothing too.)
+                    if (!closure_size(e, held, &size, &align)) return Val{};
+                } else if (const RecordLayout* layout = plain_layout(s, held); layout != nullptr) {
+                    size = layout->size;
+                    align = layout->align;
+                }
+                if (size == 0) return fail(e, "an object of this class given to \"...\"");
                 Val from = with_address(e, expr(e, arg));
                 if (e->why != nullptr) return Val{};
                 if (!from.is_lvalue) return fail(e, "an object given to \"...\" that is not in memory");
-                Str copy = temp_slot(e, layout->size, layout->align);
+                Str copy = temp_slot(e, size, align);
                 if (e->why != nullptr) return Val{};
                 ensure_block(e);
                 e->m->uses_memcpy = true;
-                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", layout->align, S(copy),
-                     address_align(e, from.text, layout->align), S(from.text), layout->size);
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", align, S(copy),
+                     address_align(e, from.text, align), S(from.text), size);
                 Val v = {};
-                if (layout->size == 1 || layout->size == 2 || layout->size == 4 || layout->size == 8) {
-                    v.scalar = Scalar{kInt, static_cast<u8>(layout->size * 8), false};
+                if (size == 1 || size == 2 || size == 4 || size == 8) {
+                    v.scalar = Scalar{kInt, static_cast<u8>(size * 8), false};
                     v.text = temp_name(e);
-                    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(v.text), reg_type(v.scalar), S(copy), layout->align);
+                    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(v.text), reg_type(v.scalar), S(copy), align);
                 } else {
                     v.scalar = Scalar{kPointer, 64, false};
                     v.text = copy;
@@ -14096,7 +14172,8 @@ Val call_expr(Emit* e, u32 node) {
                     const Type pc = canonical_type(s, object.type);
                     if (pc.kind != TypeKind::Pointer) return fail(e, "-> on something that is not a pointer");
                     ended = pc.a;
-                } else if (!object.is_lvalue) {
+                } else if (!object.is_lvalue && (canonical_type(s, ended).kind == TypeKind::Record || canonical_type(s, ended).kind == TypeKind::Closure)) {
+                    // ("foo().~T()" of a number is nothing but the call of foo.)
                     return fail(e, "a destructor called on a value");
                 }
                 ended = canonical(s, ended) & ~kQualMask;
@@ -18245,7 +18322,7 @@ static void debug_begin(Emit* e, u32 tok, Str name, Str linkage, u32 decl = 0, u
     if (!m->debug || tok == 0 || name.len == 0) return;
     Str file = {};
     u32 line = 0;
-    parse_token_place(e->s->p, tok, &file, &line);
+    parse_token_use(e->s->p, tok, &file, &line);
     if (line == 0) return;
     DebugFn f = {};
     f.file = debug_file_index(m, file);
@@ -18261,13 +18338,13 @@ static void debug_begin(Emit* e, u32 tok, Str name, Str linkage, u32 decl = 0, u
     putf(e->out, ";dbgfn %u\n", m->debug_fns.count - 1);
 }
 
-// What is generated next comes from the token `tok`: its line, if it is in the function's file
-// (a token of a macro's body is where the macro was used: the line before stays).
+// What is generated next comes from the token `tok`: its line, if it is in the function's file. (A token of a
+// macro's body is where the macro was used.)
 static void debug_at(Emit* e, u32 tok) {
     if (e->debug_fn == 0 || tok == 0 || e->why != nullptr) return;
     Str file = {};
     u32 line = 0;
-    parse_token_place(e->s->p, tok, &file, &line);
+    parse_token_use(e->s->p, tok, &file, &line);
     if (line == 0 || line == e->debug_line || !str_eq(file, e->debug_file)) return;
     e->debug_line = line;
     putf(e->out, "  ;loc %u\n", line);
@@ -18286,7 +18363,7 @@ static void debug_var(Emit* e, u32 decl, QualType type, u32 arg, bool deref) {
     if (decl != 0) {
         Str file = {};
         u32 line = 0;
-        parse_token_place(e->s->p, p->decls.data[decl].tok, &file, &line);
+        parse_token_use(e->s->p, p->decls.data[decl].tok, &file, &line);
         if (str_eq(file, e->debug_file)) v.line = line;
     }
     e->m->debug_vars.push(v);
@@ -18369,7 +18446,7 @@ static u32 debug_place(DebugTypes* t, u32 tok, u32* line) {
     *line = 0;
     if (tok == 0) return 0;
     Str file = {};
-    parse_token_place(t->s->p, tok, &file, line);
+    parse_token_use(t->s->p, tok, &file, line);
     return *line != 0 ? debug_file_id(t, file) : 0;
 }
 
@@ -18527,6 +18604,8 @@ static u32 debug_basic(DebugTypes* t, Builtin b) {
         case Builtin::Float: name = "float"; bits = 32; encoding = "DW_ATE_float"; break;
         case Builtin::Double: name = "double"; bits = 64; encoding = "DW_ATE_float"; break;
         case Builtin::LongDouble: name = "long double"; bits = 64; encoding = "DW_ATE_float"; break;
+        case Builtin::Float128: name = "__float128"; bits = 128; encoding = "DW_ATE_float"; break;
+        case Builtin::BFloat16: name = "__bf16"; bits = 16; encoding = "DW_ATE_float"; break;
         case Builtin::NullPtr: {
             u32 id = t->next++;
             putf(t->out, "!%u = !DIBasicType(tag: DW_TAG_unspecified_type, name: \"decltype(nullptr)\")\n", id);
@@ -18778,6 +18857,7 @@ static void debug_enum(DebugTypes* t, QualType type, u32 id) {
         putf(t->out, ", value: %lld)\n", static_cast<long long>(value.bits));
         elements.push(node);
     }
+    u32 base = debug_type(t, decl_type(s, def != 0 ? def : ec.a, ec.d));
     putf(t->out, "!%u = distinct !DICompositeType(tag: DW_TAG_enumeration_type, ", id);
     if (name.len != 0) {
         put_debug_name(t->out, "name", name);
@@ -18785,6 +18865,7 @@ static void debug_enum(DebugTypes* t, QualType type, u32 id) {
     }
     if (scope != 0) putf(t->out, "scope: !%u, ", scope);
     if (file != 0) putf(t->out, "file: !%u, line: %u, ", file, line);
+    if (base != 0) putf(t->out, "baseType: !%u, ", base);
     putf(t->out, "size: %llu, flags: DIFlagEnumClass, elements: !{", sized ? static_cast<unsigned long long>(size) * 8 : 32ull);
     for (u32 i = 0; i < elements.count; ++i) putf(t->out, "%s!%u", i != 0 ? ", " : "", elements.data[i]);
     put(t->out, str_lit("}"));
@@ -18793,6 +18874,12 @@ static void debug_enum(DebugTypes* t, QualType type, u32 id) {
         put_debug_name(t->out, "identifier", identifier);
     }
     put(t->out, str_lit(")\n"));
+}
+
+// A type's node as the type another is made of, "!12", or "null" for one with no description (void).
+static void debug_node_text(char (&text)[16], u32 id) {
+    if (id != 0) std::snprintf(text, sizeof(text), "!%u", id);
+    else std::snprintf(text, sizeof(text), "null");
 }
 
 static u32 debug_type(DebugTypes* t, QualType q) {
@@ -18830,6 +18917,18 @@ static u32 debug_type(DebugTypes* t, QualType q) {
     switch (ty.kind) {
         case TypeKind::Builtin:
             if (ty.builtin == Builtin::Void) return 0;
+            if (ty.builtin == Builtin::BitInt || ty.builtin == Builtin::UBitInt) {
+                // (Of the size it is kept in: a debugger reads it as that number.)
+                const bool is_signed = ty.builtin == Builtin::BitInt;
+                u64 size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                sema_size_align(s, q, &size, &align, &why);
+                id = t->next++;
+                putf(t->out, "!%u = !DIBasicType(name: \"%s_BitInt(%u)\", size: %llu, encoding: %s)\n", id, is_signed ? "" : "unsigned ", ty.a,
+                     static_cast<unsigned long long>(size) * 8, is_signed ? "DW_ATE_signed" : "DW_ATE_unsigned");
+                break;
+            }
             id = debug_basic(t, ty.builtin);
             break;
         case TypeKind::Written: return debug_type(t, ty.a);
@@ -18869,18 +18968,22 @@ static u32 debug_type(DebugTypes* t, QualType q) {
         }
         case TypeKind::MemberPointer: {
             u32 base = debug_type(t, ty.a);
+            char base_type[16] = {};
+            debug_node_text(base_type, base);
             u32 cls = debug_type(t, ty.b);
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
             sema_size_align(s, q, &size, &align, &why);
             id = t->next++;
-            putf(t->out, "!%u = !DIDerivedType(tag: DW_TAG_ptr_to_member_type, baseType: %s%u, size: %llu, extraData: !%u)\n", id, base != 0 ? "!" : "", base,
+            putf(t->out, "!%u = !DIDerivedType(tag: DW_TAG_ptr_to_member_type, baseType: %s, size: %llu, extraData: !%u)\n", id, base_type,
                  static_cast<unsigned long long>(size) * 8, cls);
             break;
         }
         case TypeKind::Array: {
             u32 base = debug_type(t, ty.a);
+            char base_type[16] = {};
+            debug_node_text(base_type, base);
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
@@ -18892,12 +18995,14 @@ static u32 debug_type(DebugTypes* t, QualType q) {
                 putf(t->out, "!%u = !DISubrange(count: %u)\n", range, ty.b);
             }
             id = t->next++;
-            putf(t->out, "!%u = !DICompositeType(tag: DW_TAG_array_type, baseType: %s%u, size: %llu, elements: !{!%u})\n", id, base != 0 ? "!" : "", base,
+            putf(t->out, "!%u = !DICompositeType(tag: DW_TAG_array_type, baseType: %s, size: %llu, elements: !{!%u})\n", id, base_type,
                  static_cast<unsigned long long>(size) * 8, range);
             break;
         }
         case TypeKind::Vector: {
             u32 base = debug_type(t, ty.a);
+            char base_type[16] = {};
+            debug_node_text(base_type, base);
             u64 element = 0;
             u32 align = 0;
             Why why = Why::None;
@@ -18905,7 +19010,7 @@ static u32 debug_type(DebugTypes* t, QualType q) {
             u32 range = t->next++;
             putf(t->out, "!%u = !DISubrange(count: %llu)\n", range, element != 0 ? static_cast<unsigned long long>(ty.b / element) : 0ull);
             id = t->next++;
-            putf(t->out, "!%u = !DICompositeType(tag: DW_TAG_array_type, baseType: %s%u, size: %u, flags: DIFlagVector, elements: !{!%u})\n", id, base != 0 ? "!" : "", base,
+            putf(t->out, "!%u = !DICompositeType(tag: DW_TAG_array_type, baseType: %s, size: %u, flags: DIFlagVector, elements: !{!%u})\n", id, base_type,
                  ty.b * 8, range);
             break;
         }
@@ -18944,10 +19049,123 @@ static u32 debug_type(DebugTypes* t, QualType q) {
                  known != nullptr ? static_cast<unsigned long long>(*known & 0xFFFFFFFFull) * 8 : 8ull);
             break;
         }
+        case TypeKind::Complex: {
+            // CodeView has complex numbers of floating parts; of integers, the two parts.
+            const Type part = canonical_type(s, ty.a);
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            sema_size_align(s, q, &size, &align, &why);
+            const unsigned long long bits = static_cast<unsigned long long>(size) * 8;
+            if (part.kind == TypeKind::Builtin && (part.builtin == Builtin::Float || part.builtin == Builtin::Double || part.builtin == Builtin::LongDouble)) {
+                id = t->next++;
+                putf(t->out, "!%u = !DIBasicType(name: \"%s\", size: %llu, encoding: DW_ATE_complex_float)\n", id,
+                     part.builtin == Builtin::Float ? "_Complex float" : part.builtin == Builtin::Double ? "_Complex double" : "_Complex long double", bits);
+                break;
+            }
+            u32 base = debug_type(t, ty.a);
+            if (base == 0) return 0;
+            u32 range = t->next++;
+            id = t->next++;
+            putf(t->out, "!%u = !DISubrange(count: 2)\n!%u = !DICompositeType(tag: DW_TAG_array_type, baseType: !%u, size: %llu, elements: !{!%u})\n", range, id, base, bits, range);
+            break;
+        }
         default: return 0;
     }
     if (id != 0) t->types.put(q, id);
     return id;
+}
+
+// A variable the module defines whose description, a DIGlobalVariable, is written after the text.
+struct DebugGlobal {
+    u32 decl;
+    u32 inst;        // the instance it is of, for one of a namespace or class
+    QualType type;   // of a static local; 0: the declaration's
+    u32 fn;          // the function a static local is in: its DebugFn + 1; else 0
+    u32 node;        // its DIGlobalVariableExpression; the DIGlobalVariable is the next
+    bool is_local;   // no other object file sees it
+    Str linkage;
+};
+UC_ASSERT_PLAIN_DATA(DebugGlobal);
+
+// The variable of the program that the line `l` of the module defines, "@"x" = dso_local global i32
+// 0, align 4": false for a line that defines none (a string, a table of virtual functions, a guard,
+// a declaration).
+static bool debug_global_of(const Module* m, const HashMap<u64, u32>* statics, Str l, DebugGlobal* made) {
+    if (l.len < 8 || l.data[0] != '@') return false;
+    u64 first = l.data[1] == '"' ? 2 : 1;
+    u64 end = first;
+    while (end < l.len && l.data[end] != '"' && l.data[end] != ' ') ++end;
+    Str name = Str{l.data + first, end - first};
+    if (first == 2) ++end;  // (the quote after it)
+    if (end + 3 >= l.len || std::memcmp(l.data + end, " = ", 3) != 0) return false;
+    // (The words of its linkage, up to "global" or "constant".)
+    bool is_local = false;
+    for (u64 at = end + 3;;) {
+        u64 word_end = at;
+        while (word_end < l.len && l.data[word_end] != ' ') ++word_end;
+        if (word_end >= l.len) return false;
+        Str word = Str{l.data + at, word_end - at};
+        if (str_eq(word, str_lit("global")) || str_eq(word, str_lit("constant"))) break;
+        if (str_eq(word, str_lit("external")) || str_eq(word, str_lit("alias"))) return false;
+        if (str_eq(word, str_lit("internal")) || str_eq(word, str_lit("private"))) is_local = true;
+        at = word_end + 1;
+    }
+    const Parser* p = m->s->p;
+    *made = DebugGlobal{};
+    if (const u32* at = statics->find(hash_str(name)); at != nullptr && str_eq(m->debug_statics.data[*at].name, name)) {
+        const DebugStatic& variable = m->debug_statics.data[*at];
+        made->decl = variable.decl;
+        made->type = variable.type;
+        made->fn = variable.fn;
+    } else {
+        const Used* used = find_used(m, name);
+        if (used == nullptr || used->is_function || used->decl == 0) return false;
+        made->decl = used->decl;
+        made->inst = used->inst;
+    }
+    const Decl& d = p->decls.data[made->decl];
+    if (d.kind != DeclKind::Var || d.name == 0 || d.name >= kNameSpecial || has_nodebug(m->s, made->decl)) return false;
+    made->is_local = is_local;
+    made->linkage = name;
+    return true;
+}
+
+// The description of a variable the module defines.
+static void debug_global(DebugTypes* t, const DebugGlobal& g, const u32* fn_ids) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[g.decl];
+    u32 line = 0;
+    u32 file = debug_place(t, d.tok, &line);
+    u32 scope = 0;
+    if (g.fn != 0) {
+        scope = fn_ids[g.fn];
+    } else {
+        // A static member of a class template's instance is in that instance; a variable template's
+        // instance, in the one around it.
+        u32 inst = g.inst;
+        if (inst != 0) {
+            const Inst& in = s->insts.data[inst];
+            if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::VarTemplate) inst = in.parent;
+        }
+        scope = debug_scope(t, d.scope, inst);
+    }
+    QualType written = g.type != 0 ? g.type : decl_type(s, g.decl, g.inst);
+    u32 type = written != 0 && !is_unresolved(s, written) ? debug_type(t, written) : 0;
+    if (type == 0) {
+        // (A type with no description: LLVM asks for one.)
+        type = t->next++;
+        putf(t->out, "!%u = !DIBasicType(tag: DW_TAG_unspecified_type, name: \"unknown\")\n", type);
+    }
+    putf(t->out, "!%u = !DIGlobalVariableExpression(var: !%u, expr: !DIExpression())\n", g.node, g.node + 1);
+    putf(t->out, "!%u = distinct !DIGlobalVariable(", g.node + 1);
+    put_debug_name(t->out, "name", ident_text(s, d.name));
+    put(t->out, str_lit(", "));
+    put_debug_name(t->out, "linkageName", g.linkage);
+    putf(t->out, ", scope: !%u", scope);  // (!0, the compile unit: the global namespace)
+    if (file != 0) putf(t->out, ", file: !%u, line: %u", file, line);
+    putf(t->out, ", type: !%u, isLocal: %s, isDefinition: true)\n", type, g.is_local ? "true" : "false");
 }
 
 // The module's text from `start` on, its markers turned into "!dbg" attachments, and the
@@ -18978,6 +19196,11 @@ static void debug_finish(Module* m, u64 start) {
     listed.init(scratch, 256);
     Array<u32> declared_vars = {};  // (DebugVar index, node, scope) for each variable declared
     declared_vars.init(scratch, 256);
+    Array<DebugGlobal> globals = {};
+    globals.init(scratch, 64);
+    HashMap<u64, u32> statics = {};  // a static local's name's hash to its place in Module::debug_statics
+    statics.init(scratch, 64);
+    for (u32 i = 0; i < m->debug_statics.count; ++i) statics.put(hash_str(m->debug_statics.data[i].name), i);
     bool uses_declare = false;
     for (u64 at = 0; at < len;) {
         u64 end = at;
@@ -19020,6 +19243,16 @@ static void debug_finish(Module* m, u64 start) {
         }
         if (l.len > 7 && std::memcmp(l.data, "  ;loc ", 7) == 0) {
             line = static_cast<u32>(std::strtoul(l.data + 7, nullptr, 10));
+            at = next_at;
+            continue;
+        }
+        DebugGlobal global = {};
+        if (fn == 0 && debug_global_of(m, &statics, l, &global)) {
+            global.node = next;
+            next += 2;
+            globals.push(global);
+            put(out, l);
+            putf(out, ", !dbg !%u\n", global.node);
             at = next_at;
             continue;
         }
@@ -19107,6 +19340,8 @@ static void debug_finish(Module* m, u64 start) {
     u32 retained = m->prefix_types != 0 ? t.next++ : 0;
     putf(out, "!0 = distinct !DICompileUnit(language: DW_LANG_C_plus_plus_14, file: !%u, producer: \"uc\", isOptimized: true, runtimeVersion: 0, emissionKind: FullDebug, splitDebugInlining: false, nameTableKind: None", main_id);
     if (retained != 0) putf(out, ", retainedTypes: !%u", retained);
+    u32 global_list = globals.count != 0 ? t.next++ : 0;
+    if (global_list != 0) putf(out, ", globals: !%u", global_list);
     put(out, str_lit(")\n"));
     put(out, str_lit("!1 = !{i32 2, !\"CodeView\", i32 1}\n!2 = !{i32 2, !\"Debug Info Version\", i32 3}\n!3 = !DISubroutineType(types: !{null})\n"));
     // (With the global hashes of the types, .debug$H, as clang-cl's /Z7 has them.)
@@ -19195,6 +19430,12 @@ static void debug_finish(Module* m, u64 start) {
             put(out, str_lit(", type: null"));
         }
         put(out, v.decl == 0 ? str_lit(", flags: DIFlagArtificial | DIFlagObjectPointer)\n") : str_lit(")\n"));
+    }
+    for (u32 i = 0; i < globals.count; ++i) debug_global(&t, globals.data[i], fn_ids);
+    if (global_list != 0) {
+        putf(out, "!%u = !{", global_list);
+        for (u32 i = 0; i < globals.count; ++i) putf(out, "%s!%u", i != 0 ? ", " : "", globals.data[i].node);
+        put(out, str_lit("}\n"));
     }
     // (Classes the variables name: described too.)
     for (u32 i = described; i + 1 < t.pending.count; i += 2) {
@@ -20401,7 +20642,18 @@ bool has_label(const Parser* p, u32 node, u32 name, u32 depth) {
 
 // A statement: what it declares is destroyed when it is done, and so are the temporaries of
 // an expression or a declaration that is a statement of its own.
+// The statement, with the typer of the function being generated held for the constants it evaluates.
+void statement_in_typer(Emit* e, u32 node);
+
 void statement(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Typer* outer = s->emit_typer;
+    s->emit_typer = &e->typer;
+    statement_in_typer(e, node);
+    s->emit_typer = outer;
+}
+
+void statement_in_typer(Emit* e, u32 node) {
     if (e->why != nullptr || node == 0) return;
     if (e->s->p->nodes.data[node].tok != 0) e->at_tok = e->s->p->nodes.data[node].tok;
     NodeKind kind = e->s->p->nodes.data[node].kind;
@@ -20422,6 +20674,8 @@ void statement(Emit* e, u32 node) {
     if (scoped) --e->scope_depth;
     switch (kind) {
         case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do: case NodeKind::For: case NodeKind::RangeFor:
+            // (What ends a block's variables, and the return at a function's end, are on the line of its "}".)
+            if (kind == NodeKind::Compound && !e->terminated) debug_at(e, e->s->p->nodes.data[node].extra);
             if (!e->terminated) destroy_down_to(e, alive);
             e->clean_count = alive;
             eh_mark(e);
@@ -20938,6 +21192,7 @@ void range_for_statement(Emit* e, u32 node) {
     if (!e->terminated) destroy_down_to(e, alive);
     e->clean_count = alive;
     eh_mark(e);
+    debug_at(e, s->p->nodes.data[node].tok);
     begin_block(e, step);
     if (rf.next_fn == 0) {
         Val was = load(e, it);
@@ -22024,9 +22279,25 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
             if (p->decls.data[decl].parent == cond.last && p->decls.data[decl].kind == DeclKind::Var) var = decl;
         }
         known = *init == 0 && var != 0 && decl_value(s, var, e->typer.env.inst, &value, &why);
+        // ("constexpr int k = known" of a class whose constexpr conversion reads nothing of it.)
+        const QualType declared = !known && var != 0 ? declared_type(e, var) : 0;
+        if (*init == 0 && declared != 0 && !is_unresolved(s, declared) && p->decls.data[var].init != 0) {
+            const TypeKind kind = canonical_type(s, declared).kind;
+            if (kind == TypeKind::Builtin || kind == TypeKind::Enum) {
+                Expr typed = body_expr(&e->typer, p->decls.data[var].init);
+                bool held = false;
+                known = typed.type != 0 && !is_unresolved(s, typed.type) && canonical_type(s, typed.type).kind == TypeKind::Record &&
+                        object_condition(s, typed.type, canonical(s, declared) & ~kQualMask, e->typer.env, &held);
+                value = Value{};
+                value.bits = held ? 1 : 0;
+            }
+        }
         if (known) *init = kids[at];
     } else {
+        const Typer* outer = s->emit_typer;  // (asked outside any statement too)
+        s->emit_typer = &e->typer;
         known = eval_node(s, kids[at], e->typer.env, &value, &why);
+        s->emit_typer = outer;
         if (!known) {
             // (A variable or parameter of a class whose constexpr conversion reads nothing of it, "if constexpr (v)".)
             u32 named = kids[at];
@@ -22035,7 +22306,7 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
             if (nn.kind == NodeKind::Name && nn.ref != 0 && (p->decls.data[nn.ref].kind == DeclKind::Var || p->decls.data[nn.ref].kind == DeclKind::Param)) {
                 Expr typed = body_expr(&e->typer, named);
                 bool held = false;
-                if (typed.type != 0 && !is_unresolved(s, typed.type) && canonical_type(s, typed.type).kind == TypeKind::Record && object_condition(s, typed.type, e->typer.env, &held)) {
+                if (typed.type != 0 && !is_unresolved(s, typed.type) && canonical_type(s, typed.type).kind == TypeKind::Record && object_condition(s, typed.type, type_builtin(s, Builtin::Bool), e->typer.env, &held)) {
                     known = true;
                     value = Value{};
                     value.bits = held ? 1 : 0;
@@ -22351,7 +22622,16 @@ void find_named_returns(Emit* e, u32 body) {
 
 // The slots of the variables a body declares, however deep: all at the function's start,
 // where LLVM makes registers of them.
+void put_local_slots_in_typer(Emit* e, u32 node, u32 depth);
 void put_local_slots(Emit* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Typer* outer = s->emit_typer;
+    s->emit_typer = &e->typer;
+    put_local_slots_in_typer(e, node, depth);
+    s->emit_typer = outer;
+}
+
+void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
     if (e->why != nullptr || node == 0) return;
     if (depth > 400) {
         fail(e, "statements nested this deep");
@@ -23384,6 +23664,8 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     }
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Lambda) list_captures(e, lambda, node, first, depth);
+    // (An operand that is not evaluated captures nothing, "sizeof(t)".)
+    if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Noexcept) return;
     if (n.kind == NodeKind::Name && n.ref != 0) {
         capture_decl(e, lambda, n.ref, first, depth);
         return;
@@ -23464,7 +23746,9 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
         if (!is_init && d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
             // The enclosing function's parameter pack, "[&Args...]": each element, as a
             // variable of its own.
-            if (decl != e->pack_param) {
+            // (Or, laid out away from that function, the pack as the call bound it.)
+            bool bound = decl != e->pack_param && decl == e->typer.auto_pack;
+            if (decl != e->pack_param && !bound) {
                 fail(e, "a lambda that captures a parameter pack whose elements are not known");
                 return;
             }
@@ -23472,8 +23756,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
                 if (e->m->captures.data[i].decl == decl) return;
             }
             bool by_ref = body_capture_mode(s, lambda, d.name) == 2;
-            for (u32 k = 0; k < e->pack_count; ++k) {
-                QualType type = s->type_lists.data[e->pack_type_at + k];
+            for (u32 k = 0; k < (bound ? e->typer.auto_pack_count : e->pack_count); ++k) {
+                QualType type = s->type_lists.data[(bound ? e->typer.auto_pack_types : e->pack_type_at) + k];
                 if (type == 0 || is_unresolved(s, type)) {
                     fail(e, "a lambda that captures a variable with no type");
                     return;
@@ -23546,6 +23830,78 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
     }
 }
 
+// Whether the name `named` is that of a member function, or a member function template.
+bool member_function_name(const Parser* p, u32 named) {
+    const Decl& d = p->decls.data[named];
+    return p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclFriend) &&
+           (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::UsingDecl);
+}
+
+// Whether the class `cls` is the one `decl` declares, or has it among its bases.
+bool class_is_or_derives(Sema* s, u32 cls, u32 inst, u32 decl, u32 depth) {
+    if (cls == decl) return true;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (depth > 100 || !class_pattern(s, cls, inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+    if (def == decl) return true;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].decl != 0 && class_is_or_derives(s, bases[i].decl, bases[i].inst, decl, depth + 1)) return true;
+    }
+    return false;
+}
+
+// Whether a function in the overload set of `named` is a member that is not static. A qualified
+// name, "Other::f", needs "this" only where it names this class or a base of it.
+bool overloads_need_this(Emit* e, u32 named, bool qualified) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Decl& first = p->decls.data[named];
+    if (qualified && e->this_class != 0) {
+        const Type own = canonical_type(s, e->this_class);
+        if (!class_is_or_derives(s, own.a, own.d, p->scopes.data[first.scope].owner, 0)) return false;
+    }
+    for (u32 x = named; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope != first.scope || p->decls.data[x].name != first.name) continue;
+        // (A using-declaration of a base's member, "using Base::Bar;": the function it brings in.)
+        u32 fn = p->decls.data[x].kind == DeclKind::FunctionTemplate ? p->decls.data[x].target : x;
+        for (u32 hops = 0; hops < 8 && fn != 0 && p->decls.data[fn].kind == DeclKind::UsingDecl; ++hops) fn = p->decls.data[fn].target;
+        if (fn != 0 && p->decls.data[fn].kind == DeclKind::FunctionTemplate) fn = p->decls.data[fn].target;
+        if (fn == 0) continue;
+        if (p->decls.data[fn].kind == DeclKind::Field || !has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;
+    }
+    return false;
+}
+
+// Whether the call at `node` of the member function name `named` needs "this",
+// [expr.prim.lambda.capture]/7: where no argument's type depends on the lambda's own parameters,
+// as the function chosen does; where one does, as any function it might choose.
+bool call_needs_this(Emit* e, u32 node, u32 named) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 callee = p->nodes.data[node].first;
+    bool dependent = false;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0 && !dependent; arg = p->nodes.data[arg].next) {
+        if (p->nodes.data[arg].kind == NodeKind::Pack) {
+            dependent = true;
+            break;
+        }
+        Expr typed = body_expr(&e->typer, arg);
+        dependent = p->nodes.data[arg].kind != NodeKind::InitList && (typed.type == 0 || is_unresolved(s, typed.type));
+    }
+    u32 chosen = 0;
+    u32 chosen_inst = 0;
+    if (!dependent && body_callee(&e->typer, node, &chosen, &chosen_inst)) {
+        u32 fn = p->decls.data[chosen].kind == DeclKind::FunctionTemplate ? p->decls.data[chosen].target : chosen;
+        return p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, fn, 0), Kw::static_);
+    }
+    return overloads_need_this(e, named, tok_is(s, p->nodes.data[callee].tok - 1, Tok::ColonColon));
+}
+
+bool lambda_body_names_this(Emit* e, u32 lambda, u32 depth);
+
 // Whether the tree at `node` names "this", or a member of the class that is not static by its
 // name ("m" is "this->m", "Base::f()" is "this->Base::f()").
 bool names_this(Emit* e, u32 node, u32 depth) {
@@ -23554,6 +23910,23 @@ bool names_this(Emit* e, u32 node, u32 depth) {
     if (node == 0 || depth > 400) return node != 0;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::This) return true;
+    // (An operand that is not evaluated captures nothing: that of "sizeof", "alignof", "noexcept",
+    // and of "typeid" but where it is a glvalue of a class that may be polymorphic.)
+    if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Noexcept) return false;
+    if (n.kind == NodeKind::Typeid && n.first != 0) {
+        Expr operand = body_expr(&e->typer, n.first);
+        if (operand.type == 0 || is_unresolved(s, operand.type) || operand.category == kPrvalue || canonical_type(s, operand.type).kind != TypeKind::Record) return false;
+    }
+    if (n.kind == NodeKind::Call && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name) {
+        u32 callee = p->nodes.data[n.first].ref;
+        u32 callee_inst = 0;
+        if (callee == 0 && !body_name(&e->typer, n.first, &callee, &callee_inst)) callee = 0;
+        if (callee != 0 && member_function_name(p, callee)) {
+            bool needs = call_needs_this(e, node, callee);
+            for (u32 arg = p->nodes.data[n.first].next; arg != 0 && !needs; arg = p->nodes.data[arg].next) needs = names_this(e, arg, depth + 1);
+            return needs;
+        }
+    }
     // (A name the parser found nothing for, "SuperType::GetPathName" of a base that is a
     // template's parameter: as the function's typer finds it.)
     u32 named = n.ref;
@@ -23563,14 +23936,7 @@ bool names_this(Emit* e, u32 node, u32 depth) {
         const Decl& d = p->decls.data[named];
         bool member = p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclFriend);
         if (member && d.kind == DeclKind::Field) return true;
-        if (member && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::UsingDecl)) {
-            // (A using-declaration of a base's member, "using Base::Bar;": the function it brings in.)
-            u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : named;
-            for (u32 hops = 0; hops < 8 && fn != 0 && p->decls.data[fn].kind == DeclKind::UsingDecl; ++hops) fn = p->decls.data[fn].target;
-            if (fn != 0 && p->decls.data[fn].kind == DeclKind::FunctionTemplate) fn = p->decls.data[fn].target;
-            if (fn != 0 && p->decls.data[fn].kind == DeclKind::Field) return true;
-            if (fn != 0 && !has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;
-        }
+        if (member_function_name(p, named) && overloads_need_this(e, named, tok_is(s, n.tok - 1, Tok::ColonColon))) return true;
     }
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 decl = n.ref; decl < n.extra; ++decl) {
@@ -23601,10 +23967,24 @@ bool names_this(Emit* e, u32 node, u32 depth) {
             }
         }
     }
+    bool is_lambda = n.kind == NodeKind::Lambda;
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-        if (names_this(e, child, depth + 1)) return true;
+        if (is_lambda && child == n.last ? lambda_body_names_this(e, node, depth + 1) : names_this(e, child, depth + 1)) return true;
     }
     return false;
+}
+
+// The same, for the body of the lambda at `lambda`: typed in that lambda, whose captures "[x = init]" have no type
+// outside it (and what is typed is kept, for when the body is generated).
+bool lambda_body_names_this(Emit* e, u32 lambda, u32 depth) {
+    if (e->typer.lambda_count == kMaxLambdaDepth) {
+        fail(e, "lambdas nested this deep");
+        return false;
+    }
+    e->typer.lambdas[e->typer.lambda_count++] = lambda;
+    bool names = names_this(e, e->s->p->nodes.data[lambda].last, depth);
+    --e->typer.lambda_count;
+    return names;
 }
 
 // Whether the lambda at `lambda` captures "this": written in its captures ("this", "*this"),
@@ -23625,7 +24005,7 @@ bool lambda_uses_this(Emit* e, u32 lambda) {
         if (depth == 0 && first && (kind == Tok::Equal || kind == Tok::Amp) && (tok_is(s, tok + 1, Tok::Comma) || tok_is(s, tok + 1, Tok::RSquare))) defaulted = true;
     }
     // (And, with a default capture, a lambda inside it that names it: its body is looked in too.)
-    return defaulted && names_this(e, ln.last, 0);
+    return defaulted && lambda_body_names_this(e, lambda, 0);
 }
 
 // The lambda at `lambda` as the function being generated has it: what it captures and how its
@@ -23786,6 +24166,11 @@ i32 lambda_info(Emit* e, u32 lambda) {
         info.pack_param = p->decls.data[held].kind == DeclKind::Var ? held : e->pack_param;
         info.pack_count = e->pack_count;
         info.pack_type_at = e->pack_type_at;
+        if (held == e->typer.auto_pack && held != e->pack_param) {
+            info.pack_param = held;
+            info.pack_count = e->typer.auto_pack_count;
+            info.pack_type_at = e->typer.auto_pack_types;
+        }
     }
     // What it is called as.
     QualType params[kMaxCallArgs] = {};
@@ -25359,6 +25744,22 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             // (A lambda of its own returned, "return [f]() {...};": its closure laid out now,
             // for how it is returned.)
             const Type rc = canonical_type(s, returned);
+            // ("return [&] { return f(ts...); };": its captures of this function's parameter pack are
+            // laid out here, before the parameters are.)
+            if (rc.kind == TypeKind::Closure && inst != 0) {
+                for (u32 child = d.first_child; child != 0 && e->pack_param == 0; child = p->decls.data[child].next) {
+                    const Decl& pd = p->decls.data[child];
+                    u32 first = 0;
+                    u32 elements = 0;
+                    u32 types = 0;
+                    if (pd.kind != DeclKind::Param || !(pd.flags & kDeclPack) || p->scopes.data[pd.scope].owner != fn) continue;
+                    if (!param_pack_range(s, child, inst, &first, &elements, &types) || elements == 0 || elements > kMaxCallArgs) continue;
+                    e->pack_param = child;
+                    e->pack_first_slot = p->decls.count + 1;
+                    e->pack_count = elements;
+                    e->pack_type_at = types + first;
+                }
+            }
             if (rc.kind == TypeKind::Closure && rc.d == e->typer.body_inst && rc.d != 0) lambda_info(e, rc.a);
             // (Or of a function of no template's, "static auto Make() { ...; return [x](...) {...}; }".)
             if (rc.kind == TypeKind::Closure && rc.d == 0 && e->typer.body_inst == 0) {
@@ -25371,6 +25772,11 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             u64 size = 0;
             u32 align = 0;
             if (rc.kind == TypeKind::Record && !sema_size_align(s, returned, &size, &align, &size_why) && size_why == Why::Closure) closures_in_args(e, returned, 0);
+            // (The parameters set them again.)
+            if (rc.kind == TypeKind::Closure) {
+                e->pack_param = 0;
+                e->pack_count = 0;
+            }
         }
         Passing result = result_passing(e->m, s, returned, has_this);
         bool is_constructor = d.name == kNameConstructor;
@@ -31811,6 +32217,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->debug_files.init(scratch, 16);
     m->debug_fns.init(scratch, 256);
     m->debug_vars.init(scratch, 256);
+    m->debug_statics.init(scratch, 64);
     *stats = IrStats{};
     put(out, str_lit("target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"));
     put(out, str_lit("target triple = \"x86_64-pc-windows-msvc\"\n\n"));

@@ -1127,8 +1127,8 @@ of its job line. The clang `-verify` conformance run uses it.
 
 Warnings are off by default, so an engine build prints none. clang-cl style flags turn them on,
 in a compile through `ucc.exe` and in `ucc-frontend` alike: `-W<name>`, `-Wno-<name>`, and the
-groups `-Wall` (unused variables and labels, printf formats, self-comparisons), `-Wextra` (those,
-unused parameters and signed/unsigned comparisons), `-Wunused` (unused variables, labels and values) and `-Weverything`. `/W0` to `/W4`
+groups `-Wall` (unused variables, labels and results, printf formats, self-comparisons), `-Wextra` (those,
+unused parameters and signed/unsigned comparisons), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `/W0` to `/W4`
 change nothing yet. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
 compiler's own include directory, and so the MSVC STL), or included by a relative name from such a
 header, gets no warnings, as in clang; errors there are still reported. The warnings so far:
@@ -1149,6 +1149,11 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   statement made of names, literals and operators with no effect (`x + 1;`, `a ? : b;`,
   `(T *)0;`); not a volatile object, a call, an assignment, an increment or a cast to `void`.
   The clang-verify harness passes it, as clang has it on by default.
+- **`-Wunused-result`** (also under `-Wunused`, `-Wall` and `-Weverything`): a statement that
+  throws away what a `[[nodiscard]]` or `warn_unused_result` function returns, a value of a class
+  or enumeration marked so, or a temporary made by a `[[nodiscard]]` constructor. `(void)` says it
+  is meant. Not in templates or lambdas, and not of a conversion function. The clang-verify harness
+  passes it, as clang has it on by default.
 - **`-Wsign-compare`** (in `-Wextra` and `-Weverything`): a comparison of a signed integer that
   may be negative with an unsigned one, where the signed one is converted to unsigned.
 - **`-Wtautological-compare`** (in `-Wall`, `-Wextra` and `-Weverything`; also
@@ -1164,12 +1169,12 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - **`-Wdeprecated-copy`** and its `-with-dtor`, `-with-user-provided-copy` and
   `-with-user-provided-dtor` forms (all under `-Wdeprecated`): a copy made by the implicit copy
   constructor of a class that declares a copy assignment operator or a destructor.
-- **`-Wdeprecated-declarations`** (also under `-Wdeprecated`): a use by name of a function or
-  variable marked `[[deprecated]]`, `__attribute__((deprecated))` or `__declspec(deprecated)`,
+- **`-Wdeprecated-declarations`** (also under `-Wdeprecated`): a use by name of a function,
+  variable, member or enumerator marked `[[deprecated]]`, `__attribute__((deprecated))` or `__declspec(deprecated)`,
   outside a deprecated function. `#pragma clang diagnostic` / `#pragma GCC diagnostic`
   `push`, `pop`, `ignored` and `warning`, and MSVC's `#pragma warning(push | pop | disable |
-  default : 4996)`, turn it off and on in a region. Members, types and enumerators are not
-  covered yet.
+  default : 4996)`, turn it off and on in a region. Members, enumerators and the function a
+  call chooses are covered; types, and a function whose address is taken, are not yet.
 
 One check is an error rather than a warning, as in clang: a list initializer of a number
 (`T x{e}`, `T x = {e}`, an array's elements) that narrows a variable, parameter or member of a

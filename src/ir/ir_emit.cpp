@@ -11074,7 +11074,14 @@ static QualType referred_by(Sema* s, const Expr& of) { return type_reference(s, 
 // The type of the object `object`, which the expression `node` is, as a reference to it: "D&" of a named one, "D&&" of an rvalue.
 QualType object_as(Emit* e, u32 node, const Val& object) {
     if (canonical_type(e->s, object.type).kind != TypeKind::Record) return object.type;
-    return type_reference(e->s, object.type, body_expr(&e->typer, node).category != kLvalue);
+    Expr typed = body_expr(&e->typer, node);
+    bool rvalue = typed.category != kLvalue;
+    // ("return I;" of a local to another number type than its "operator int() &&" gives.)
+    u32 inst = 0;
+    if (!rvalue && class_scalar_function(e->s, type_reference(e->s, object.type, false), false, &inst) == 0) {
+        rvalue = as_returned(e, node, typed).category != kLvalue;
+    }
+    return type_reference(e->s, object.type, rvalue);
 }
 
 // The left operand of "p->*m": a pointer, or an object of a class that converts to one

@@ -1,0 +1,8 @@
+// A lambda inside one whose pack is bound is a class for each call, though it may not name the pack.
+template<class A,class...R> A first(A a, R...) { return a; }
+int run1() { auto f=[](auto... xs){ auto a = first(xs...); return [&]() { return (int)a*(int)sizeof(a); }(); }; return f(1) + f('a',2)*10 + f(2.0,'a')*10000; }
+int run2() { auto f=[](auto... xs){ return [&](auto y) { auto a = y; return [&]{ return (int)a*(int)sizeof(a);}(); }(first(xs...)); }; return f(1) + f('a',2)*10 + f(2.0,'a')*10000; }
+int run4() { auto f=[](auto... xs){ return [&]() { auto a = first(xs...); return [&]{ return (int)a*(int)sizeof(a);}(); }(); }; return f(1) + f('a',2)*10 + f(2.0,'a')*10000; }
+int run5() { auto f=[](auto y, auto... xs){ auto a = first(xs...); return [&]() { return (int)a*(int)sizeof(a)+(int)sizeof(y); }(); }; return f(1,1) + f(1,'a',2)*10 + f(1,2.0,'a')*10000; }
+int run6() { auto f=[]<class... T>(T... xs){ auto a = first(xs...); return [&]() { return (int)a*(int)sizeof(a); }(); }; return f(1) + f('a',2)*10 + f(2.0,'a')*10000; }
+int run() { return 0 + run1() * 1 + run2() * 2 + run4() * 3 + run5() * 4 + run6() * 5; }

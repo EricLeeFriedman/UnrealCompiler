@@ -1172,6 +1172,7 @@ cpp0x/pr87012.C
 cpp0x/pr87125.C
 cpp0x/pr87476-1.C
 cpp0x/pr87476-2.C
+cpp0x/pr87539.C
 cpp0x/pr87750.C
 cpp0x/pr88120.C
 cpp0x/pr88410.C
@@ -1955,6 +1956,7 @@ cpp1z/class-deduction98.C
 cpp1z/class-deduction99.C
 cpp1z/constexpr-111284.C
 cpp1z/constexpr-83692.C
+cpp1z/constexpr-84684.C
 cpp1z/constexpr-96575.C
 cpp1z/constexpr-aggr-base1.C
 cpp1z/constexpr-array1.C

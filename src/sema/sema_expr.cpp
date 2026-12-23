@@ -10620,6 +10620,12 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
     QualType tb = canonical(s, b.type);
     const Type ca = type_of(s, ta);
     const Type cb = type_of(s, tb);
+    if (s->p->lang_c && is_arithmetic(ca) && is_arithmetic(cb)) {
+        // C's is a value of the type the usual arithmetic conversions give, of two chars an int
+        // (C17 6.5.15p5).
+        const Builtin common = common_type(promoted(s, a), promoted(s, b));
+        if (common != Builtin::None) return prvalue(type_builtin(s, common));
+    }
     // Two lvalues, or two xvalues, of one type: one of it too. If only the qualifiers differ, it
     // has those of both.
     if ((ta & ~kQualMask) == (tb & ~kQualMask) && a.category == b.category && a.category != kPrvalue) {
@@ -11866,7 +11872,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // (In C it is an object of the block it is written in, an lvalue: "&(T){...}",
             // "(int[]){ 1, 2 }[i]".)
             TypeKind kind = canonical_type(s, type).kind;
-            if (p->lang_c && (kind == TypeKind::Record || kind == TypeKind::Array)) return lvalue(type);
+            if (p->lang_c && (kind == TypeKind::Record || kind == TypeKind::Array || kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer)) return lvalue(type);
             return prvalue(type);
         }
         case NodeKind::Sizeof:

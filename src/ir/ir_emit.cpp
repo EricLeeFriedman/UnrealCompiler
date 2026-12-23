@@ -18536,7 +18536,20 @@ static Val expr_here(Emit* e, u32 node) {
                 if (items.first == 0 || items.first != items.last) return fail(e, "a number made from a list of several");
                 Val value = rvalue(e, items.first);
                 if (e->why != nullptr) return Val{};
-                return convert(e, value, typed.type & ~kQualMask, true);
+                Val made = convert(e, value, typed.type & ~kQualMask, true);
+                if (typed.category != kLvalue || e->why != nullptr) return made;
+                // (C's is an object, whose address may be taken, "&(int){ 5 }".)
+                u64 size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                if (!sema_size_align(s, typed.type, &size, &align, &why)) return fail(e, "a compound literal of a type with no size");
+                Val object = {};
+                object.text = temp_slot(e, static_cast<u32>(size), align);
+                object.type = typed.type;
+                object.scalar = made.scalar;
+                object.is_lvalue = true;
+                store(e, made, object.text);
+                return object;
             }
             if (canonical_type(s, typed.type).kind == TypeKind::Array) {
                 // (C's array, "(int[]){ 1, 2 }", which C++ compilers take too: its elements in a slot of its own.)

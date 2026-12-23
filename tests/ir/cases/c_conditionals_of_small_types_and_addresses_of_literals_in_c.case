@@ -1,0 +1,36 @@
+// In C, "c ? a : b" of two chars is an int, and a literal "(int){ 5 }" is an object whose
+// address may be taken.
+_Bool kb = 1; char kc = 'a'; short ks = 3; unsigned char uc = 200; unsigned short us = 7;
+int t0(void) { return sizeof(kb ? kb : kb) * 1000 + sizeof(kc ? kc : kc) * 100 + sizeof(ks ? ks : ks) * 10 + sizeof(1 ? uc : us); }
+int t1(void) { return _Generic(kb ? kc : kc, int: 1, char: 2, default: 3); }
+int t2(void) { int *r = &(int){ 5 }; *r += 2; return *r; }
+int t3(void) { struct S { int a, b; }; struct S *p = &(struct S){ 1, 2 }; return p->a * 10 + p->b; }
+int t4(void) { int *p = (int[]){ 1, 2, 3 }; return p[2]; }
+static int f(int *p) { return *p; }
+int t5(void) { return f(&(int){ 9 }); }
+int t6(void) { int s = 0; for (int i = 0; i < 3; ++i) { int *q = &(int){ i }; s += *q; } return s; }
+int t7(void) { const char **p = &(const char *){ "abc" }; return (*p)[1]; }
+int t8(void) { int x = 4; x += (int){ 3 }; (int){ 2 }; return x; }
+int t9(void) { return _Generic((uc ? uc : 0), int: 1, unsigned char: 2, default: 3) * 10 + _Generic(uc ? uc : uc, int: 1, unsigned char: 2, default: 3); }
+int t10(void) { return sizeof(uc ? (uc, uc) : uc); }
+int *gp = &(int){ 12 };
+int t11(void) { return *gp; }
+float t12f(void) { float *p = &(float){ 1.5f }; return *p; }
+int t12(void) { return (int)(t12f() * 2); }
+
+int run(void) {
+    if (t0() != 4444) return 1;
+    if (t1() != 1) return 2;
+    if (t2() != 7) return 3;
+    if (t3() != 12) return 4;
+    if (t4() != 3) return 5;
+    if (t5() != 9) return 6;
+    if (t6() != 3) return 7;
+    if (t7() != 98) return 8;
+    if (t8() != 7) return 9;
+    if (t9() != 11) return 10;
+    if (t10() != 4) return 11;
+    if (t11() != 12) return 12;
+    if (t12() != 3) return 13;
+    return 0;
+}

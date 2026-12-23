@@ -783,35 +783,37 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
 
 static void parse_aligned_operands(Parser* p, u32 first, u32 last);
 
+// Whether the token names GNU's attributes, "gnu" of "[[gnu::packed]]".
 static bool is_gnu_scope(Parser* p, u32 tok) {
     if (p->toks.data[tok].kind != Tok::Identifier) return false;
     Str name = pp_spelling(p->pp, &p->arena, p->toks.data[tok]);
     return str_eq(name, str_lit("gnu")) || str_eq(name, str_lit("__gnu__"));
 }
 
-// "[[gnu::aligned(16), gnu::packed]]" at [start, end), every name in it GNU's: made into
-// "__attribute__((aligned(16), , packed))", which means the same and is what everything after this
-// looks for, a "," taking the place of each token that is left over (an empty item is allowed).
-// False, with nothing changed, for another list, and for one after a type's name
+// "[[gnu::aligned(16), gnu::packed]]" at [start, end) is made into "__attribute__((aligned(16), , packed))", which means the
+// same and is what everything after this looks for; a "," takes the place of each token that is left over (an empty item is
+// allowed). The names of other kinds in such a list are written so as well, "[[deprecated, gnu::packed]]". False, with nothing
+// changed, for a list that has none of GNU's names or one of msvc's, and for one after a type's name
 // ("int [[gnu::aligned(16)]] x"), which is of the type and not of what is declared.
 static bool gnu_brackets_to_attribute(Parser* p, u32 start, u32 end) {
     PpToken* t = p->toks.data;
     if (p->tentative != 0 || end < start + 7 || end >= p->toks.count) return false;
-    bool all = kw_of(t[start + 2]) == Kw::using_ && is_gnu_scope(p, start + 3) && t[start + 4].kind == Tok::Colon;
-    if (!all) {
-        u32 depth = 0;
-        bool name = true;
-        for (u32 i = start + 2; i < end - 2; ++i) {
-            if (name && depth == 0) {
-                if (i + 2 >= end - 2 || !is_gnu_scope(p, i) || t[i + 1].kind != Tok::ColonColon) return false;
-                name = false;
+    const bool with_using = kw_of(t[start + 2]) == Kw::using_ && is_gnu_scope(p, start + 3) && t[start + 4].kind == Tok::Colon;
+    u32 first_gnu = with_using ? start + 3 : 0;
+    u32 depth = 0;
+    for (u32 i = start + 2; i < end - 2 && !with_using; ++i) {
+        Tok k = t[i].kind;
+        if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++depth;
+        else if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --depth;
+        else if (k == Tok::ColonColon && depth == 0) {
+            if (is_gnu_scope(p, i - 1)) {
+                if (first_gnu == 0) first_gnu = i - 1;
+            } else if (!str_eq(pp_spelling(p->pp, &p->arena, t[i - 1]), str_lit("clang"))) {
+                return false;
             }
-            Tok k = t[i].kind;
-            if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++depth;
-            else if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --depth;
-            else if (k == Tok::Comma && depth == 0) name = true;
         }
     }
+    if (first_gnu == 0) return false;
     const PpToken after = t[end];
     bool names_next = after.kind == Tok::Star || after.kind == Tok::Amp || after.kind == Tok::AmpAmp || (after.kind == Tok::Identifier && after.reserved == 0);
     if (names_next && start > 0) {
@@ -820,18 +822,19 @@ static bool gnu_brackets_to_attribute(Parser* p, u32 start, u32 end) {
         bool class_key = k == Kw::struct_ || k == Kw::class_ || k == Kw::union_ || k == Kw::enum_ || k == Kw::else_ || k == Kw::do_;
         if ((before == Tok::Identifier && !class_key) || before == Tok::Star || before == Tok::Amp || before == Tok::AmpAmp) return false;
     }
-    u32 depth = 0;
+    depth = 0;
     for (u32 i = start + 2; i < end - 2; ++i) {
         Tok k = t[i].kind;
         if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++depth;
         else if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --depth;
         else if (depth == 0 && (k == Tok::ColonColon || k == Tok::Colon)) t[i - 1].kind = t[i].kind = Tok::Comma;
     }
-    if (kw_of(t[start + 2]) == Kw::using_) t[start + 2].kind = Tok::Comma;
+    if (with_using) t[start + 2].kind = Tok::Comma;
+    // (One more token stands before the first item than two brackets are: what was GNU's first scope makes room for it.)
+    for (u32 i = first_gnu; i > start + 2; --i) t[i] = t[i - 1];
     t[start].kind = Tok::Identifier;
     t[start].reserved = static_cast<u8>(Kw::attribute);
     t[start + 1].kind = Tok::LParen;
-    // (Its two parentheses are next to each other: the first name's scope makes the second.)
     t[start + 2].kind = Tok::LParen;
     t[end - 2].kind = Tok::RParen;
     t[end - 1].kind = Tok::RParen;
@@ -866,7 +869,7 @@ bool skip_attributes(Parser* p) {
 }
 
 // GNU's aligned(operand) among the tokens [first, last) of an __attribute__ list, when its operand
-// is more than a number ("aligned(__alignof(T) * 2)"): parsed as alignas's is and kept in
+// is not a number ("aligned(__alignof(T) * 2)"): parsed as alignas's is and kept in
 // Parser::bounds under the "aligned" token, so that its names are found and semantic analysis can
 // evaluate it. An operand this cannot parse is only stepped over.
 static void parse_aligned_operands(Parser* p, u32 first, u32 last) {
@@ -874,11 +877,11 @@ static void parse_aligned_operands(Parser* p, u32 first, u32 last) {
     for (u32 i = first; i + 3 < last; ++i) {
         if (p->toks.data[i].kind != Tok::Identifier || p->toks.data[i + 1].kind != Tok::LParen) continue;
         Str name = pp_spelling(p->pp, &p->arena, p->toks.data[i]);
-        // (The size of a vector too, "ext_vector_type(N)" of an alias template, where a name alone is
-        // the template's parameter or a constant.)
+        // (The size of a vector too, "ext_vector_type(N)" of an alias template. A name alone is the
+        // template's parameter or a constant.)
         bool vector = str_eq(name, str_lit("vector_size")) || str_eq(name, str_lit("__vector_size__")) || str_eq(name, str_lit("ext_vector_type")) || str_eq(name, str_lit("__ext_vector_type__"));
-        if (p->toks.data[i + 3].kind == Tok::RParen && !(vector && p->toks.data[i + 2].kind == Tok::Identifier)) continue;  // (a number or a name alone: read from its token)
         if (!vector && !str_eq(name, str_lit("aligned")) && !str_eq(name, str_lit("__aligned__"))) continue;
+        if (p->toks.data[i + 3].kind == Tok::RParen && p->toks.data[i + 2].kind != Tok::Identifier) continue;  // (a number alone: read from its token)
         u32 saved_pos = p->pos;
         p->pos = i + 2;
         Mark mark = look_begin(p);

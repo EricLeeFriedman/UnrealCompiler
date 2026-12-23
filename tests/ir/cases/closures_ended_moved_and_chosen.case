@@ -38,6 +38,13 @@ int t19() { static auto l = [n = 1]() mutable { return n++; }; return l() + l();
 int t20() { T a(1), b(2); int c = 0; T::copies = T::moves = 0; auto l = [a] { return a.n; }; auto m = c ? l : static_cast<decltype(l)&&>(l); return m() * 100 + T::copies * 10 + T::moves; }
 int t21() { int b = 0; int a = T::live; int r = (b ? mk(1) : mk(2))(); return r * 10 + T::live - a; }
 }
+struct Own { Own* me; static int bad; Own() : me(this) {} Own(const Own&) : me(this) {} ~Own() { if (me != this) ++bad; } }; int Own::bad;
+static auto own() { Own a, b; return [a, b] { return a.me == &a; }; }
+int in_place(int b) {
+    Own::bad = 0;
+    { auto l = b ? own() : own(); auto m = (b++, own()); if (!l() || !m()) return -1; }
+    return Own::bad;
+}
 int run() {
     unsigned h = 0;
     h = h * 31 + static_cast<unsigned>(t0());
@@ -60,5 +67,6 @@ int run() {
     h = h * 31 + static_cast<unsigned>(t19());
     h = h * 31 + static_cast<unsigned>(t20());
     h = h * 31 + static_cast<unsigned>(t21());
+    if (in_place(1) != 0) return -1;
     return static_cast<int>(h >> 1);
 }

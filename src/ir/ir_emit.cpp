@@ -15791,7 +15791,9 @@ static Val closure_made(Emit* e, u32 node, Str to) {
         u32 size = 0;
         u32 align = 0;
         if (kind == NodeKind::Conditional && !closure_size(e, typed.type, &size, &align)) return Val{};
-        if (typed.category == kPrvalue && closure_with_objects(e->m, e->s, typed.type) != nullptr) e->into = to;
+        const bool in_place = typed.category == kPrvalue && closure_with_objects(e->m, e->s, typed.type) != nullptr;
+        if (in_place && kind == NodeKind::Conditional) return conditional_made(e, node, to);
+        if (in_place) e->into = to;
     }
     Val made = expr(e, node);
     e->into = Str{};
@@ -25068,6 +25070,31 @@ static void drop_function(Emit* e, u64 start, u32 mark) {
     m->lambda_order.truncate(mark);
 }
 
+// The closure at `closure` captures "this", or a copy of the object.
+static void capture_this(Emit* e, const LambdaInfo& info, Str closure) {
+    Sema* s = e->s;
+    Str self = this_pointer(e);
+    Str field = offset_address(e, closure, info.this_offset);
+    if (e->why != nullptr) return;
+    ensure_block(e);
+    if (info.copy_this) {
+        u64 bytes = 0;
+        u32 align = 0;
+        Why copy_why = Why::None;
+        if (!sema_size_align(s, info.this_class, &bytes, &align, &copy_why)) return (void)fail(e, "a lambda that captures a copy of *this");
+        if (!bytes_type(s, info.this_class, 0)) {
+            // (A class with a copy constructor of its own: the closure's copy is made by it.)
+            copy_object(e, field, self, info.this_class, false, 0);
+            if (e->why != nullptr) return;
+        } else {
+            e->m->uses_memcpy = true;
+            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %.*s, ptr align 1 %.*s, i64 %llu, i1 false)\n", S(field), S(self), static_cast<unsigned long long>(bytes));
+        }
+    } else {
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(self), S(field));
+    }
+}
+
 // A lambda where it is written: its closure, filled with what it captures. The lambda's
 // function is generated the first time.
 Val lambda_expr(Emit* e, u32 node) {
@@ -25084,6 +25111,7 @@ Val lambda_expr(Emit* e, u32 node) {
     if (e->why != nullptr) return Val{};
     Str made = {};
     QualType made_type = 0;
+    bool this_left = info.this_offset != kNoThis;
     const u32 objects_from = e->temp_count;
     for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
         Capture c = e->m->captures.data[info.first_capture + i];
@@ -25091,6 +25119,13 @@ Val lambda_expr(Emit* e, u32 node) {
         if (made.len != 0) {
             made_object(e, made, made_type);
             made = Str{};
+        }
+        // ("[*this, n]": the copy is made in its place among the others.)
+        if (this_left && info.copy_this && c.offset > info.this_offset) {
+            this_left = false;
+            capture_this(e, info, closure);
+            if (info.this_object) made_object(e, offset_address(e, closure, info.this_offset), info.this_class & ~kQualMask);
+            if (e->why != nullptr) return Val{};
         }
         Str field = offset_address(e, closure, c.offset);
         if (c.object && !c.by_ref) {
@@ -25167,29 +25202,11 @@ Val lambda_expr(Emit* e, u32 node) {
         }
     }
     if (e->why != nullptr) return Val{};
-    if (info.this_offset != kNoThis) {
+    if (this_left && e->why == nullptr) {
         if (made.len != 0 && info.this_object) made_object(e, made, made_type);
-        Str self = this_pointer(e);
-        Str field = offset_address(e, closure, info.this_offset);
-        if (e->why != nullptr) return Val{};
-        ensure_block(e);
-        if (info.copy_this) {
-            u64 bytes = 0;
-            u32 align = 0;
-            Why copy_why = Why::None;
-            if (!sema_size_align(s, info.this_class, &bytes, &align, &copy_why)) return fail(e, "a lambda that captures a copy of *this");
-            if (!bytes_type(s, info.this_class, 0)) {
-                // (A class with a copy constructor of its own: the closure's copy is made by it.)
-                copy_object(e, field, self, info.this_class, false, 0);
-                if (e->why != nullptr) return Val{};
-            } else {
-                e->m->uses_memcpy = true;
-                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %.*s, ptr align 1 %.*s, i64 %llu, i1 false)\n", S(field), S(self), static_cast<unsigned long long>(bytes));
-            }
-        } else {
-            putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(self), S(field));
-        }
+        capture_this(e, info, closure);
     }
+    if (e->why != nullptr) return Val{};
     objects_whole(e, objects_from);
     if (!info.emitted && !info.generic) {
         e->m->lambdas.data[index].emitted = true;

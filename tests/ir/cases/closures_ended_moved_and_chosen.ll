@@ -134,6 +134,8 @@ L0:
 
 @"?g10@@3V<lambda_1>@?1??mk@@YA@H@Z@A" = internal global [4 x i8] zeroinitializer, align 4
 
+@"?bad@Own@@2HA" = dso_local global i32 0, align 4
+
 define internal i32 @"lambda.7"(ptr %closure) {
 L0:
   %v69 = alloca ptr, align 8
@@ -271,7 +273,6 @@ L0:
 
 define dso_local i32 @"t20"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
   %v147 = alloca [4 x i8], align 4
   %v148 = alloca [4 x i8], align 4
   %v149 = alloca i32, align 4
@@ -288,13 +289,12 @@ L0:
   %t5 = icmp ne i32 %t4, 0
   br i1 %t5, label %L1, label %L2
 L1:
-  %t6 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %m0, ptr %v150)
+  %t6 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %v151, ptr %v150)
   br label %L3
 L2:
-  %t7 = call ptr @"??0T@@QEAA@$$QEAU0@@Z"(ptr %m0, ptr %v150)
+  %t7 = call ptr @"??0T@@QEAA@$$QEAU0@@Z"(ptr %v151, ptr %v150)
   br label %L3
 L3:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v151, ptr align 4 %m0, i64 4, i1 false)
   %t8 = call i32 @"lambda.10"(ptr %v151)
   %t9 = mul nsw i32 %t8, 100
   %t10 = load i32, ptr @"?copies@T@@2HA", align 4
@@ -311,111 +311,118 @@ L3:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v157 = alloca i32, align 4
-  store i32 0, ptr %v157, align 4
-  %t0 = load i32, ptr %v157, align 4
+  %v173 = alloca i32, align 4
+  store i32 0, ptr %v173, align 4
+  %t0 = load i32, ptr %v173, align 4
   %t1 = mul i32 %t0, 31
   %t2 = call i32 @"t0"()
   %t3 = add i32 %t1, %t2
-  store i32 %t3, ptr %v157, align 4
-  %t4 = load i32, ptr %v157, align 4
+  store i32 %t3, ptr %v173, align 4
+  %t4 = load i32, ptr %v173, align 4
   %t5 = mul i32 %t4, 31
   %t6 = call i32 @"t1"()
   %t7 = add i32 %t5, %t6
-  store i32 %t7, ptr %v157, align 4
-  %t8 = load i32, ptr %v157, align 4
+  store i32 %t7, ptr %v173, align 4
+  %t8 = load i32, ptr %v173, align 4
   %t9 = mul i32 %t8, 31
   %t10 = call i32 @"t2"()
   %t11 = add i32 %t9, %t10
-  store i32 %t11, ptr %v157, align 4
-  %t12 = load i32, ptr %v157, align 4
+  store i32 %t11, ptr %v173, align 4
+  %t12 = load i32, ptr %v173, align 4
   %t13 = mul i32 %t12, 31
   %t14 = call i32 @"t3"()
   %t15 = add i32 %t13, %t14
-  store i32 %t15, ptr %v157, align 4
-  %t16 = load i32, ptr %v157, align 4
+  store i32 %t15, ptr %v173, align 4
+  %t16 = load i32, ptr %v173, align 4
   %t17 = mul i32 %t16, 31
   %t18 = call i32 @"t4"()
   %t19 = add i32 %t17, %t18
-  store i32 %t19, ptr %v157, align 4
-  %t20 = load i32, ptr %v157, align 4
+  store i32 %t19, ptr %v173, align 4
+  %t20 = load i32, ptr %v173, align 4
   %t21 = mul i32 %t20, 31
   %t22 = call i32 @"t5"()
   %t23 = add i32 %t21, %t22
-  store i32 %t23, ptr %v157, align 4
-  %t24 = load i32, ptr %v157, align 4
+  store i32 %t23, ptr %v173, align 4
+  %t24 = load i32, ptr %v173, align 4
   %t25 = mul i32 %t24, 31
   %t26 = call i32 @"t7"()
   %t27 = add i32 %t25, %t26
-  store i32 %t27, ptr %v157, align 4
-  %t28 = load i32, ptr %v157, align 4
+  store i32 %t27, ptr %v173, align 4
+  %t28 = load i32, ptr %v173, align 4
   %t29 = mul i32 %t28, 31
   %t30 = call i32 @"t8"()
   %t31 = add i32 %t29, %t30
-  store i32 %t31, ptr %v157, align 4
-  %t32 = load i32, ptr %v157, align 4
+  store i32 %t31, ptr %v173, align 4
+  %t32 = load i32, ptr %v173, align 4
   %t33 = mul i32 %t32, 31
   %t34 = call i32 @"t9"()
   %t35 = add i32 %t33, %t34
-  store i32 %t35, ptr %v157, align 4
-  %t36 = load i32, ptr %v157, align 4
+  store i32 %t35, ptr %v173, align 4
+  %t36 = load i32, ptr %v173, align 4
   %t37 = mul i32 %t36, 31
   %t38 = call i32 @"t10"()
   %t39 = add i32 %t37, %t38
-  store i32 %t39, ptr %v157, align 4
-  %t40 = load i32, ptr %v157, align 4
+  store i32 %t39, ptr %v173, align 4
+  %t40 = load i32, ptr %v173, align 4
   %t41 = mul i32 %t40, 31
   %t42 = call i32 @"t11"()
   %t43 = add i32 %t41, %t42
-  store i32 %t43, ptr %v157, align 4
-  %t44 = load i32, ptr %v157, align 4
+  store i32 %t43, ptr %v173, align 4
+  %t44 = load i32, ptr %v173, align 4
   %t45 = mul i32 %t44, 31
   %t46 = call i32 @"t12"()
   %t47 = add i32 %t45, %t46
-  store i32 %t47, ptr %v157, align 4
-  %t48 = load i32, ptr %v157, align 4
+  store i32 %t47, ptr %v173, align 4
+  %t48 = load i32, ptr %v173, align 4
   %t49 = mul i32 %t48, 31
   %t50 = call i32 @"t13"()
   %t51 = add i32 %t49, %t50
-  store i32 %t51, ptr %v157, align 4
-  %t52 = load i32, ptr %v157, align 4
+  store i32 %t51, ptr %v173, align 4
+  %t52 = load i32, ptr %v173, align 4
   %t53 = mul i32 %t52, 31
   %t54 = call i32 @"t14"()
   %t55 = add i32 %t53, %t54
-  store i32 %t55, ptr %v157, align 4
-  %t56 = load i32, ptr %v157, align 4
+  store i32 %t55, ptr %v173, align 4
+  %t56 = load i32, ptr %v173, align 4
   %t57 = mul i32 %t56, 31
   %t58 = call i32 @"t15"()
   %t59 = add i32 %t57, %t58
-  store i32 %t59, ptr %v157, align 4
-  %t60 = load i32, ptr %v157, align 4
+  store i32 %t59, ptr %v173, align 4
+  %t60 = load i32, ptr %v173, align 4
   %t61 = mul i32 %t60, 31
   %t62 = call i32 @"t16"()
   %t63 = add i32 %t61, %t62
-  store i32 %t63, ptr %v157, align 4
-  %t64 = load i32, ptr %v157, align 4
+  store i32 %t63, ptr %v173, align 4
+  %t64 = load i32, ptr %v173, align 4
   %t65 = mul i32 %t64, 31
   %t66 = call i32 @"t18"()
   %t67 = add i32 %t65, %t66
-  store i32 %t67, ptr %v157, align 4
-  %t68 = load i32, ptr %v157, align 4
+  store i32 %t67, ptr %v173, align 4
+  %t68 = load i32, ptr %v173, align 4
   %t69 = mul i32 %t68, 31
   %t70 = call i32 @"t19"()
   %t71 = add i32 %t69, %t70
-  store i32 %t71, ptr %v157, align 4
-  %t72 = load i32, ptr %v157, align 4
+  store i32 %t71, ptr %v173, align 4
+  %t72 = load i32, ptr %v173, align 4
   %t73 = mul i32 %t72, 31
   %t74 = call i32 @"t20"()
   %t75 = add i32 %t73, %t74
-  store i32 %t75, ptr %v157, align 4
-  %t76 = load i32, ptr %v157, align 4
+  store i32 %t75, ptr %v173, align 4
+  %t76 = load i32, ptr %v173, align 4
   %t77 = mul i32 %t76, 31
   %t78 = call i32 @"t21"()
   %t79 = add i32 %t77, %t78
-  store i32 %t79, ptr %v157, align 4
-  %t80 = load i32, ptr %v157, align 4
-  %t81 = lshr i32 %t80, 1
-  ret i32 %t81
+  store i32 %t79, ptr %v173, align 4
+  %t80 = call i32 @"?in_place@@YAHH@Z"(i32 1)
+  %t81 = icmp ne i32 %t80, 0
+  br i1 %t81, label %L1, label %L2
+L1:
+  %t82 = sub nsw i32 0, 1
+  ret i32 %t82
+L2:
+  %t83 = load i32, ptr %v173, align 4
+  %t84 = lshr i32 %t83, 1
+  ret i32 %t84
 }
 
 define internal void @"static.end.0"() {
@@ -802,6 +809,35 @@ L0:
 
 $"??0T@@QEAA@$$QEAU0@@Z" = comdat any
 
+define internal zeroext i1 @"lambda.14"(ptr %closure) {
+L0:
+  %v166 = alloca ptr, align 8
+  %v167 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v166, align 8
+  %c1 = getelementptr inbounds i8, ptr %closure, i64 8
+  store ptr %c1, ptr %v167, align 8
+  %t0 = load ptr, ptr %v166, align 8
+  %t1 = load ptr, ptr %t0, align 8
+  %t2 = load ptr, ptr %v166, align 8
+  %t3 = icmp eq ptr %t1, %t2
+  ret i1 %t3
+}
+
+define internal void @"?own@@YA@XZ"(ptr sret([16 x i8]) align 8 %ret) {
+L0:
+  %v166 = alloca [8 x i8], align 8
+  %v167 = alloca [8 x i8], align 8
+  %t0 = call ptr @"??0Own@@QEAA@XZ"(ptr %v166)
+  %t1 = call ptr @"??0Own@@QEAA@XZ"(ptr %v167)
+  %t2 = call ptr @"??0Own@@QEAA@AEBU0@@Z"(ptr %ret, ptr %v166)
+  %t3 = getelementptr inbounds i8, ptr %ret, i64 8
+  %t4 = call ptr @"??0Own@@QEAA@AEBU0@@Z"(ptr %t3, ptr %v167)
+  call void @"??1Own@@QEAA@XZ"(ptr %v167)
+  call void @"??1Own@@QEAA@XZ"(ptr %v166)
+  ret void
+}
+
 define linkonce_odr dso_local ptr @"??0M@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -817,6 +853,59 @@ L0:
 }
 
 $"??0M@@QEAA@H@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??0Own@@QEAA@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = load ptr, ptr %this.addr, align 8
+  store ptr %t2, ptr %t1, align 8
+  %t3 = load ptr, ptr %this.addr, align 8
+  ret ptr %t3
+}
+
+$"??0Own@@QEAA@XZ" = comdat any
+
+define linkonce_odr dso_local ptr @"??0Own@@QEAA@AEBU0@@Z"(ptr %this, ptr %a0) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v161 = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  store ptr %a0, ptr %v161, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = load ptr, ptr %this.addr, align 8
+  store ptr %t2, ptr %t1, align 8
+  %t3 = load ptr, ptr %this.addr, align 8
+  ret ptr %t3
+}
+
+$"??0Own@@QEAA@AEBU0@@Z" = comdat any
+
+define linkonce_odr dso_local void @"??1Own@@QEAA@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %t0, align 8
+  %t2 = load ptr, ptr %this.addr, align 8
+  %t3 = icmp ne ptr %t1, %t2
+  br i1 %t3, label %L2, label %L3
+L2:
+  %t4 = load i32, ptr @"?bad@Own@@2HA", align 4
+  %t5 = add nsw i32 %t4, 1
+  store i32 %t5, ptr @"?bad@Own@@2HA", align 4
+  br label %L3
+L3:
+  br label %L1
+L1:
+  %t6 = load ptr, ptr %this.addr, align 8
+  ret void
+}
+
+$"??1Own@@QEAA@XZ" = comdat any
 
 define dso_local i32 @"t0"() {
 L0:
@@ -901,7 +990,6 @@ L0:
 
 define dso_local i32 @"t5"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
   %v72 = alloca i32, align 4
   %v73 = alloca [4 x i8], align 4
   store i32 1, ptr %v72, align 4
@@ -912,13 +1000,12 @@ L0:
   %t2 = icmp ne i32 %t1, 0
   br i1 %t2, label %L1, label %L2
 L1:
-  call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 %m0, i32 1)
+  call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 %v73, i32 1)
   br label %L3
 L2:
-  call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 %m0, i32 2)
+  call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 %v73, i32 2)
   br label %L3
 L3:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v73, ptr align 4 %m0, i64 4, i1 false)
   %t3 = call i32 @"lambda.0"(ptr %v73)
   %t4 = mul nsw i32 %t3, 100
   %t5 = load i32, ptr @"?copies@T@@2HA", align 4
@@ -1025,7 +1112,7 @@ L0:
   ret i32 %t6
 }
 
-define internal i32 @"lambda.14"(ptr %closure) {
+define internal i32 @"lambda.15"(ptr %closure) {
 L0:
   ret i32 5
 }
@@ -1040,7 +1127,7 @@ L0:
   %t5 = call i32 @"lambda.0"(ptr @"?g6@@3V<lambda_1>@?1??mk@@YA@H@Z@A")
   %t6 = mul nsw i32 %t5, 100
   %t7 = add nsw i32 %t4, %t6
-  %t8 = call i32 @"lambda.14"(ptr @"?g7@@3V<lambda_1>@0@A")
+  %t8 = call i32 @"lambda.15"(ptr @"?g7@@3V<lambda_1>@0@A")
   %t9 = mul nsw i32 %t8, 1000
   %t10 = add nsw i32 %t7, %t9
   %t11 = call i32 @"lambda.3"(ptr @"?g8@@3V<lambda_1>@?1??st@G@@SA@H@Z@B")
@@ -1172,6 +1259,57 @@ L3:
   %t8 = load i32, ptr %v154, align 4
   %t9 = sub nsw i32 %t7, %t8
   ret i32 %t9
+}
+
+define dso_local i32 @"?in_place@@YAHH@Z"(i32 %a0) {
+L0:
+  %v168 = alloca i32, align 4
+  %v170 = alloca [16 x i8], align 8
+  %v171 = alloca [16 x i8], align 8
+  store i32 %a0, ptr %v168, align 4
+  store i32 0, ptr @"?bad@Own@@2HA", align 4
+  %t0 = load i32, ptr %v168, align 4
+  %t1 = icmp ne i32 %t0, 0
+  br i1 %t1, label %L1, label %L2
+L1:
+  call void @"?own@@YA@XZ"(ptr sret([16 x i8]) align 8 %v170)
+  br label %L3
+L2:
+  call void @"?own@@YA@XZ"(ptr sret([16 x i8]) align 8 %v170)
+  br label %L3
+L3:
+  %t2 = load i32, ptr %v168, align 4
+  %t3 = add nsw i32 %t2, 1
+  store i32 %t3, ptr %v168, align 4
+  call void @"?own@@YA@XZ"(ptr sret([16 x i8]) align 8 %v171)
+  %t4 = call zeroext i1 @"lambda.14"(ptr %v170)
+  %t5 = xor i1 %t4, true
+  br i1 %t5, label %L5, label %L4
+L4:
+  %t6 = call zeroext i1 @"lambda.14"(ptr %v171)
+  %t7 = xor i1 %t6, true
+  br label %L5
+L5:
+  %t8 = phi i1 [ true, %L3 ], [ %t7, %L4 ]
+  br i1 %t8, label %L6, label %L7
+L6:
+  %t9 = sub nsw i32 0, 1
+  %t10 = getelementptr inbounds i8, ptr %v171, i64 8
+  call void @"??1Own@@QEAA@XZ"(ptr %t10)
+  call void @"??1Own@@QEAA@XZ"(ptr %v171)
+  %t11 = getelementptr inbounds i8, ptr %v170, i64 8
+  call void @"??1Own@@QEAA@XZ"(ptr %t11)
+  call void @"??1Own@@QEAA@XZ"(ptr %v170)
+  ret i32 %t9
+L7:
+  %t12 = getelementptr inbounds i8, ptr %v171, i64 8
+  call void @"??1Own@@QEAA@XZ"(ptr %t12)
+  call void @"??1Own@@QEAA@XZ"(ptr %v171)
+  %t13 = getelementptr inbounds i8, ptr %v170, i64 8
+  call void @"??1Own@@QEAA@XZ"(ptr %t13)
+  call void @"??1Own@@QEAA@XZ"(ptr %v170)
+  %t14 = load i32, ptr @"?bad@Own@@2HA", align 4
+  ret i32 %t14
 }
 
 define internal void @"static.end.8"() {

@@ -18773,6 +18773,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_specifier_use(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_declaration_forms(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_declared(s, decl);
     check_unused_variables(s, arena);
     check_unused_parameters(s, arena);
     if (s->options.warnings & kWarnDeprecated) {

@@ -709,6 +709,16 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FunctionConflicting: return "a function is declared again with a different type";
         case DiagCode::FunctionOnlyAttribute: return "this attribute applies to functions only";
         case DiagCode::IgnoredFunctionAttribute: return "this attribute applies to functions only and is ignored here";
+        case DiagCode::MemberRedeclared: return "a member of this name, or a function with these parameters, is already declared in the class";
+        case DiagCode::SpecifiersDoNotFit: return "these specifiers do not go together, or not with this declaration";
+        case DiagCode::SpecialFunctionForm: return "a constructor, destructor, conversion or operator function cannot be declared so";
+        case DiagCode::FunctionQualifiers: return "only a member function that is not static takes const, volatile, & or && after its parameters";
+        case DiagCode::NotVirtual: return "\"= 0\", override and final are for a virtual function, and override for one that overrides another";
+        case DiagCode::OverridesFinal: return "this function overrides one that is final";
+        case DiagCode::OverridesOtherReturn: return "a virtual function returns another type than the function it overrides";
+        case DiagCode::BitFieldForm: return "a bit-field needs an integer type and a width from 1 to that type's";
+        case DiagCode::StaticMemberValue: return "a static member that is not inline is given a value in its class only if it is a const number, and a constexpr one always";
+        case DiagCode::NoBaseClass: return "a base cannot be a union, a final class or one named twice, and a union has none";
         case DiagCode::FunctionWithoutType: return "a function is declared with no type";
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
         case DiagCode::VariableRedefined: return "a variable is defined twice with the same type";

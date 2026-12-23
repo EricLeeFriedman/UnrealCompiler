@@ -1319,6 +1319,7 @@ int expand_builtin(Pp* pp, const PpToken& name, u32 builtin, PpToken* out) {
 // '(' and `name` is an ordinary identifier here. kProduced: `*out` is the result.
 int expand_macro(Pp* pp, const PpToken& name, u32 macro_id, PpToken* out) {
     PpMacro* macro = &pp->macros.data[macro_id];
+    if (top_context(pp)->kind == kPpCtxFile) pp->call_loc = name.loc;
     if (macro->builtin != 0) return expand_builtin(pp, name, macro->builtin, out);
 
     const PpFile* file = macro->file != 0 ? &pp->session->files.data[macro->file] : &pp->predefines;
@@ -1942,6 +1943,8 @@ bool pp_begin(Pp* pp, const PpOptions& options) {
     pp->counter = 0;
     pp->date_time_expanded = 0;
     pp->expansion_end = 0;
+    pp->call_loc = 0;
+    pp->calls.init(&pp->misc);
     pp->include_depth = 0;
     pp->arg_depth = 0;
     pp->pending_flags = 0;
@@ -2049,6 +2052,7 @@ void pp_run(Pp* pp) {
     for (;;) {
         pp_lex(pp, &t, true);
         if (t.kind == Tok::Eof) break;
+        if (!(t.flags & kPpFileLoc) && (pp->calls.count == 0 || pp->calls.last().loc != pp->call_loc)) pp->calls.push(PpCall{pp->out.count, pp->call_loc});
         pp->out.push(t);
     }
 }

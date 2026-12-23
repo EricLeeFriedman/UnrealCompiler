@@ -262,6 +262,14 @@ UC_ASSERT_PLAIN_DATA(PpUnknownQuery);
 
 enum : u8 { kPpCtxFile, kPpCtxBody, kPpCtxBuffer, kPpCtxArg };
 
+// From output token `tok` on, what is not spelled in a file where it stands (kPpFileLoc) comes from the macro
+// call at `loc`: the outermost one, written in a file.
+struct PpCall {
+    u32 tok;  // in Pp::out; in Parser::calls, in Parser::toks
+    u32 loc;  // of the macro's name
+};
+UC_ASSERT_PLAIN_DATA(PpCall);
+
 // One level of where tokens are coming from: a file, or a macro expansion or argument on top
 // of it.
 struct PpContext {
@@ -307,6 +315,7 @@ struct Pp {
     Arena misc;          // lives for the translation unit: names, diagnostics, small tables
     Arena out_arena;
     Array<PpToken> out;  // filled by pp_run
+    Array<PpCall> calls; // ... and the macro calls it has tokens of
     Arena exp_arena;
     Array<PpToken> exp;  // macro expansions on the context stack, as a stack
     Arena work;          // arguments while a macro call is being expanded
@@ -341,6 +350,7 @@ struct Pp {
     u32 date_time_expanded;  // how many times __DATE__ or __TIME__ was expanded (a precompiled
                              //   prefix that expanded them is only for the same date and time)
     u32 expansion_end;     // location __LINE__ reports inside a macro body: where the outermost call ends
+    u32 call_loc;          // the last macro call written in a file: where its name is
     u32 include_depth;
     u32 arg_depth;         // > 0 while a macro argument is being expanded ahead of substitution
     u16 pending_flags;     // leading space owed to the next token, from an expansion that produced nothing

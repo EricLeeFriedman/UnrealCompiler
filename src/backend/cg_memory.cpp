@@ -342,7 +342,7 @@ Mem use_mem(FnCg* c, Operand o, TypeId t) {
 Mem use_any_mem(FnCg* c, Operand o, TypeId t) {
     if (!is_value(o)) return const_mem(c, o, t);
     Value* v = value_of(c, o);
-    if (v->cls == C_MEM || (v->flags & VF_IN_MEM && v->slot != NO_SLOT && !(v->var && c->vars[v->var].reg != NO_REG))) return frame_mem(c, v->slot);
+    if (v->cls == C_MEM || (v->flags & VF_IN_MEM && v->slot != NO_SLOT && home_reg(c, v) == NO_REG)) return frame_mem(c, v->slot);
     Mem m = frame_mem(c, temp_slot(c, v->size));
     x_store(&c->a, v->size, m, use_reg(c, o, t));
     return m;

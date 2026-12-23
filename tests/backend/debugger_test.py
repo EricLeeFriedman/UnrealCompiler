@@ -2,7 +2,7 @@
 """A session in the Windows debugger (cdb) with a program whose objects our backend made: a breakpoint by
 source line, steps, call stacks with function names and lines, a handler, a function of a COMDAT, and the
 values of variables, which are in registers or in the frame, in a function and in its handler, and of global, static
-and thread-local ones.
+and thread-local ones, and of a coroutine's.
 
     debugger_test.py --ucc UCC.exe --clang-cl CLANG_CL.exe --work DIR [--cdb CDB.exe]
 
@@ -20,6 +20,7 @@ import sys
 
 # A comment names the line it is on.
 SOURCE = """\
+#include <coroutine>
 #include <stdio.h>
 
 struct Counter {
@@ -75,9 +76,34 @@ static int guarded(int code) {
     return seen;              // guarded-after
 }
 
+struct Numbers {
+    struct promise_type {
+        int value;
+        Numbers get_return_object() { return {std::coroutine_handle<promise_type>::from_promise(*this)}; }
+        std::suspend_never initial_suspend() { return {}; }
+        std::suspend_always final_suspend() noexcept { return {}; }
+        std::suspend_always yield_value(int v) { value = v; return {}; }
+        void return_void() {}
+        void unhandled_exception() {}
+    };
+    std::coroutine_handle<promise_type> handle;
+};
+
+static Numbers sums(int limit) {
+    Counter running = {0};
+    for (int i = 1; i <= limit; i++) {
+        co_yield running.total;   // sums-yield
+        running.total += i;   // sums-add
+    }
+}
+
 int main() {
     int result = twice<int>(5);     // main-twice
     result += guarded(200);   // main-guarded
+    Numbers numbers = sums(7);
+    while (!numbers.handle.done()) numbers.handle.resume();
+    result += numbers.handle.promise().value - 21;
+    numbers.handle.destroy();
     printf("result %d\\n", result);  // main-print
     return result == 121 ? 0 : 1;
 }
@@ -162,12 +188,14 @@ def session():
     s.step("leaf-of-handler", f"bp `prog!prog.cpp:{LINE['leaf-return']}`", "g", "k")
     s.step("after-handler", f"bp `prog!prog.cpp:{LINE['guarded-after']}`", "g", "k", "?? seen", "?? code")
     s.step("globals", "?? Counter::made", "?? prog!world::origin.y", "dt prog!world::origin", "?? prog!world::title", "x prog!world::spare*", "?? prog!world::depth", "?? visits")
+    # (With i = 1 and 2 added; its value is read once this breakpoint is met a third time.)
+    s.step("coroutine", f"bp `prog!prog.cpp:{LINE['sums-add']}`", "g", "g", "g", "k 1", "?? limit", "?? i", "?? running.total", "dt running")
     s.step("names", "x prog!leaf", "x prog!Counter::add", "x prog!main")
     s.step("to-the-end", "bc *", "g")
     return s
 
 
-def judge(out, parts):
+def judge(out, parts, backend):
     """What is wrong with a session."""
     wrong = []
 
@@ -192,6 +220,11 @@ def judge(out, parts):
     if len(called) < 3 or called[0] != ("leaf", LINE["leaf-return"]) or called[1][1] != LINE["handler-call"] or called[-1] != ("main", LINE["main-guarded"]):
         wrong.append(f"leaf-of-handler: {called}")
     expect("after-handler", [("guarded", at("guarded-after")), ("main", at("main-guarded"))])
+    expect("coroutine", [("sums", at("sums-add"))])
+    # (LLVM does not say where they are: at -O0 the address of the coroutine's frame is in memory.)
+    for value in (r"int 0n7\b", r"int 0n3\b", r"\+0x000 total\s+: 0n3\b") if backend != "llvm" else ():
+        if not re.search(value, parts.get("coroutine", "")):
+            wrong.append(f"coroutine: a variable is not {value}")
     for name in ("leaf", "Counter::add", "main"):
         if f"prog!{name}" not in parts.get("names", ""):
             wrong.append(f"the debugger does not know {name}")
@@ -225,7 +258,7 @@ def main():
     for backend in ("llvm", "ours-only"):
         make(args, work / backend, backend)
         out, parts = session().run(cdb, work / backend)
-        wrong = judge(out, parts)
+        wrong = judge(out, parts, backend)
         print(f"{backend}: " + ("the session is as it should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)
         if wrong:
             failed = True

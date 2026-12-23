@@ -342,6 +342,7 @@ struct Function {
     u32 cconv;
     u32 subprogram;                // the metadata node that describes it, plus one (Module::metadata)
     u32 first_debug_var, debug_var_count;  // in Module::debug_vars
+    Operand coro_frame;            // of a part of a coroutine: the value that is the address of the coroutine's frame
 };
 UC_ASSERT_PLAIN_DATA(Function);
 
@@ -397,11 +398,12 @@ UC_ASSERT_PLAIN_DATA(DebugLoc);
 
 // A variable of the program that is in a stack slot (llvm.dbg.declare).
 struct DebugVar {
-    u32 slot;  // the alloca: its instruction in the function; or DEBUG_VAR_NO_SLOT
+    u32 slot;  // the alloca: its instruction in the function; or with DEBUG_VAR_IN_CORO where it is in the coroutine's
+               // frame (Function::coro_frame); or DEBUG_VAR_NO_SLOT
     u32 node;  // what describes it: a metadata node plus one; with DEBUG_VAR_POINTER when the slot has its address
 };
 UC_ASSERT_PLAIN_DATA(DebugVar);
-constexpr u32 DEBUG_VAR_POINTER = 0x80000000, DEBUG_VAR_NO_SLOT = 0xFFFFFFFF;
+constexpr u32 DEBUG_VAR_POINTER = 0x80000000, DEBUG_VAR_IN_CORO = 0x80000000, DEBUG_VAR_NO_SLOT = 0xFFFFFFFF;
 
 // A variable the module defines that a node describes (`!dbg`).
 struct DebugGlobal {

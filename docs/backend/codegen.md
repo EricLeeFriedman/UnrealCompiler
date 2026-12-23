@@ -74,6 +74,7 @@ in four steps, and a function in which nothing is caught or cleaned up skips the
 callee-saved register: the unwinder brings those back to what they were at the call before it goes on.
 Whatever two parts use is in the frame. So is a variable of the program that only a funclet uses, as it
 may hold something from the last time the funclet ran.
+The address of a coroutine's frame has a register for the function and a slot for the funclets, as nothing changes it.
 
 **Return addresses.** The unwinder looks up where a call returns to, which is the start of whatever
 comes next. In a function with handlers there is a `nop` where that would be another call or the
@@ -104,7 +105,8 @@ everything else in the object are the same with and without them.
   name alone, among the function's records. Thread-local ones have a kind of their own.
 - **Variables.** Each has its type and where it is: at an offset in the frame, or in a callee-saved
   register between the first and the last block that use it (`write_var_places`). A funclet finds
-  those in the frame through `rbp`.
+  those in the frame through `rbp`. A coroutine's are at an offset from its own frame, whose
+  address is in a callee-saved register.
 - **Types** (`codeview_types.cpp`) are the records LLVM writes, in its order, so that a class
   described by an object of either backend is the same class to the linker.
 - **Hashes** (`.debug$H`), when the module has the `CodeViewGHash` flag: of each type, by which
@@ -113,7 +115,9 @@ everything else in the object are the same with and without them.
 **What is not written.**
 
 - A variable that nothing reads has no place in our code, and says that it is optimized out. So does
-  one in a coroutine's frame, and one aligned to more than 16 bytes.
+  one aligned to more than 16 bytes.
+- In a coroutine, a handler does not find the variables that outlive a suspension, nor does a part so short that it
+  keeps the address of the frame in no register (`.destroy`): only a record that LLVM's linker drops could say where they are.
 - Constants that have no storage, which our frontend does not describe either.
 - The blocks inside a function: all its variables are the function's. Our frontend describes no
   blocks.

@@ -456,22 +456,26 @@ void find_live_ranges(Analysis* an) {
         v->part = v->part == NO_PART || v->part == part ? part : SEVERAL_PARTS;
         if (passed) v->part = SEVERAL_PARTS;
     };
+    auto add = [&](u32 i, u32 position) {
+        Value* v = &c->values[i];
+        if (!(v->flags & VF_CROSS) || (v->flags & (VF_DEAD | VF_LAZY | VF_FOLDED)) || (v->cls != C_GPR && v->cls != C_XMM) || v->var) return;
+        Var var = {};
+        var.inst = i;
+        var.reg = NO_REG;
+        var.cls = v->cls;
+        var.size = v->size;
+        var.slot = NO_SLOT;
+        var.first = var.last = position;
+        var.type = inst_result_type(c->m, c->f, &inst_at(c, i));
+        var.part = NO_PART;
+        v->var = c->vars.push(var);
+    };
+    // (A parameter is in its slot: our frontend's functions use one only to store it. But a coroutine that is resumed
+    // is given its frame, which every access to a variable starts from.)
+    if (is_value(c->f->coro_frame) && op_payload(c->f->coro_frame) - 1 < c->f->arg_count) add(op_payload(c->f->coro_frame) - 1, 0);
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
-        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) {
-            Value* v = &c->values[i];
-            if (!(v->flags & VF_CROSS) || (v->flags & (VF_DEAD | VF_LAZY | VF_FOLDED)) || (v->cls != C_GPR && v->cls != C_XMM) || v->var) continue;
-            Var var = {};
-            var.inst = i;
-            var.reg = NO_REG;
-            var.cls = v->cls;
-            var.size = v->size;
-            var.slot = NO_SLOT;
-            var.first = var.last = k;
-            var.type = inst_result_type(c->m, c->f, &inst_at(c, i));
-            var.part = NO_PART;
-            v->var = c->vars.push(var);
-        }
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) add(i, k);
     }
     // The use of a folded address is a use of its parts.
     auto use = [&](auto& self, Operand o, u32 position) -> void {
@@ -558,9 +562,14 @@ void choose_registers(FnCg* c) {
         // (Past the few hundred that matter most, a variable is looked for a register no longer.)
         for (u32 k = 0; k < count && k < 512; k++) {
             Var* v = &c->vars[ranked[k].var];
+            // (A coroutine's variables are found from the address of its frame, by its code and by a debugger, so
+            // that is in a register also when funclets use it. Nothing changes it.)
+            bool doubled = v->part == SEVERAL_PARTS && is_value(c->f->coro_frame) && v->inst == op_payload(c->f->coro_frame) - 1 &&
+                           inst_at(c, v->inst).op != OP_PHI && !c->part_of[c->block_of[v->inst]];
+            u32 last = doubled ? min_of(v->last, c->parts[0].last - 1) : v->last;
             // What more than one part uses is in the frame, where each finds it. So is a variable of the
             // program that only a funclet uses: it may expect what it was when the funclet last ran.
-            u32 part = v->part == NO_PART ? 0 : v->part;
+            u32 part = v->part == NO_PART || doubled ? 0 : v->part;
             if (part == SEVERAL_PARTS || (part && v->is_alloca)) continue;
             u32* saved = saved_registers(c, part);
             bool xmm = v->cls == C_XMM;
@@ -571,14 +580,15 @@ void choose_registers(FnCg* c) {
                 if (!(*saved & reg_bit(r)) && v->weight < 4) continue;
                 bool free = true;
                 for (u32 s = heads[r]; s; s = stretches[s].next) {
-                    if (stretches[s].first <= v->last && v->first <= stretches[s].last) {
+                    if (stretches[s].first <= last && v->first <= stretches[s].last) {
                         free = false;
                         break;
                     }
                 }
                 if (!free) continue;
-                heads[r] = stretches.push(Stretch{v->first, v->last, heads[r]});
+                heads[r] = stretches.push(Stretch{v->first, last, heads[r]});
                 v->reg = r;
+                v->doubled = doubled;
                 *saved |= reg_bit(r);
                 break;
             }
@@ -587,7 +597,7 @@ void choose_registers(FnCg* c) {
     temp_end(temp);
     for (u32 k = 1; k < n; k++) {
         Var* v = &c->vars[k];
-        if (v->reg != NO_REG) continue;
+        if (v->reg != NO_REG && !v->doubled) continue;
         v->slot = frame_alloc(c, max_of<u32>(v->size, 4), max_of<u32>(v->size, 4));
         if (!v->is_alloca) c->values[v->inst].slot = v->slot;
     }

@@ -72,11 +72,12 @@ struct Var {
     u8 cls;
     u8 size;
     u8 is_alloca;
-    i32 slot;          // when it has no register
+    i32 slot;          // when it has no register, or is `doubled`
     u32 first, last;   // the blocks (by position) between which it is live
     u32 weight;        // accesses, eight times as many for each loop they are in
     TypeId type;
     u32 part;          // the only part of the function it is used in, or SEVERAL_PARTS
+    bool doubled;      // in its register for the function itself, and in its slot for the funclets
 };
 UC_ASSERT_PLAIN_DATA(Var);
 constexpr u32 NO_PART = 0xFFFFFFFF, SEVERAL_PARTS = 0xFFFFFFFE;
@@ -252,6 +253,13 @@ enum UseKind : u8 { USE_PLAIN = 0, USE_ADDRESS /* of a load or store */, USE_STO
 
 i32 frame_alloc(FnCg* c, u32 size, u32 align);
 // (A funclet has a frame of its own for its calls, and rbp points at the function's.)
+// A value with a register of its own is found there, whatever else holds a copy. (`var` of an
+// address that is not computed says where its parts are, not which variable it is.)
+inline Reg home_reg(const FnCg* c, const Value* v) {
+    if (!v->var || (v->flags & (VF_LAZY | VF_FOLDED))) return NO_REG;
+    const Var& var = c->vars[v->var];
+    return var.doubled && c->part ? NO_REG : var.reg;
+}
 inline Reg frame_base(const FnCg* c) { return c->dynamic_stack || c->part ? RBP : RSP; }
 inline Mem frame_mem(const FnCg* c, i32 offset) { return mem_base(frame_base(c), offset); }
 // A place of 8 or 16 bytes (or `size`, rounded up) until the end of this instruction.
@@ -291,6 +299,8 @@ inline Reg use_last(FnCg* c, Operand o, TypeId t) { Reg r = use_reg(c, o, t); co
 Reg def_reg(FnCg* c, u32 i, Reg prefer = NO_REG);
 // The result is in the register def_reg gave: stores it if its home is memory.
 void def_done(FnCg* c, u32 i, u8 more_flags = 0);
+// Of a value just put in its register: stores it in its slot too, when it has both.
+void store_double(FnCg* c, Value* v);
 // The result is in `r`, one of ours (taken or claimed): moved to where it belongs.
 void def_from(FnCg* c, u32 i, Reg r, u8 more_flags = 0);
 // The place in the frame of a C_MEM result, which the caller fills.

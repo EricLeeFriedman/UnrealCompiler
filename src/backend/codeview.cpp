@@ -272,6 +272,12 @@ void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlac
     put_name(w, name);
     end_record(w, record);
     if (nowhere) return;
+    if (place.is_near) {
+        u16 header[4] = {register_name(place), 0, 0, 0};
+        memcpy(header + 2, &place.offset, 4);
+        put_range(w, symbol, S_DEFRANGE_REGISTER_REL, header, 8, place.start, place.end);
+        return;
+    }
     if (place.reg != VAR_IN_FRAME) {
         u16 header[2] = {register_name(place), 0};
         put_range(w, symbol, S_DEFRANGE_REGISTER, header, 4, place.start, place.end);

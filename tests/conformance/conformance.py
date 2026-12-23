@@ -698,6 +698,13 @@ def compiles_nothing(text, skipped):
 # A test only for a host we do not run on ("REQUIRES: system-zos").
 OTHER_HOST = re.compile(r"REQUIRES:.*\bsystem-(?!windows|linux)\w+")
 
+# clang's tests that clang itself rejects for x86_64-pc-windows-msvc, whatever they are tested for: a bit-field wider than its type, or
+# an operator new whose size is an unsigned int or long and not the target's size_t.
+OTHER_ABI = {
+    "CodeGenCXX/bitfield-layout.cpp", "CodeGenCXX/no-unique-address.cpp", "CodeGenCXX/pr54845.cpp", "CodeGenCoroutines/coro-alloc.cpp",
+    "CodeGenCXX/DynArrayInit.cpp", "SemaCXX/warn-new-overaligned-2.cpp", "SemaCXX/warn-new-overaligned-3.cpp",
+}
+
 UNSUPPORTED_MODE = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl)|-fobjc|-cl-std|-fopenmp|-fsycl|-fcuda|-emit-|-ast-|-fmodules|-triple\s+(?!x86_64|i[3-6]86)")
 
 
@@ -710,6 +717,8 @@ def compiles_as_cxx(run, path):
 
 
 def run_verify_test(args, relative):
+    if relative in OTHER_ABI:
+        return "not-counted", "clang rejects it for Windows"
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     runs = [r for r in run_lines(text) if "%clang_cc1" in r and "-verify" in r and "|" not in r and not r.strip().startswith("not ")]
@@ -774,6 +783,8 @@ EXPECTS_ERROR = re.compile(r"\bexpected-error(?:-re)?(?:@\S+)?\s*\d*\+?\s*\{\{")
 
 
 def run_accept_test(args, relative):
+    if relative in OTHER_ABI:
+        return "not-counted", "clang rejects it for Windows"
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     if "expected-no-diagnostics" not in text:
@@ -846,6 +857,8 @@ def valid_tests(cache):
 
 
 def run_valid_test(args, relative):
+    if relative in OTHER_ABI:
+        return "not-counted", "clang rejects it for Windows"
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     if "expected-error" in text or "-verify" in text:

@@ -262,6 +262,10 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst);
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 // Whether member function `fn` is static: it says so, or it is an allocation or deallocation function.
 bool is_static_member(Sema* s, u32 fn);
+// Adds to `out` the functions of the bases of class definition `cls` (in `inst`) that `fn` overrides.
+void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
+// Reports what is wrong with `decl` whatever it is used for (sema_members.cpp).
+void check_declared(Sema* s, u32 decl);
 // The bases from the class `type` down to `home` (a tag key), whose constructor of instance `inst` the class inherits by
 // using-declarations: how many, in `path`. 0 if it does not, or they are more than `cap`.
 u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualType* path, u32 cap);

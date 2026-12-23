@@ -487,8 +487,6 @@ SemaCXX/value-dependent-exprs.cpp
 SemaCXX/vararg-default-arg.cpp
 SemaCXX/vtordisp-mode.cpp
 SemaCXX/warn-inline-namespace-reopened-noninline-disable.cpp
-SemaCXX/warn-new-overaligned-2.cpp
-SemaCXX/warn-new-overaligned-3.cpp
 SemaCXX/warn-self-assign-overloaded-disable.cpp
 SemaCXX/warn-static-const-float.cpp
 SemaCXX/warn-throw-out-noexcept-coro.cpp

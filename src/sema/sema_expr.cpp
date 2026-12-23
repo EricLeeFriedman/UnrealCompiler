@@ -919,7 +919,22 @@ Expr number_type(Sema* s, u32 tok) {
         value = value * base + digit;
     }
     Expr result = unknown();
+    bool own_floating = false;
     if (floating) {
+        // (A suffix of the program's own, "1.0_degree", "1e1_e", is found from the front: from the end its last
+        // letter or digit would be taken for the number's. GNU's "i" and "j", with "f" or "l", are not one.)
+        bool looks_floating = false;
+        const u64 at = number_user_suffix(text, &looks_floating);
+        if (at != 0) {
+            const u64 length = text.len - at;
+            const char first = text.data[at] | 0x20;
+            const char last = text.data[text.len - 1] | 0x20;
+            const bool gnu = (length == 1 && (first == 'i' || first == 'j')) ||
+                             (length == 2 && (((first == 'i' || first == 'j') && (last == 'f' || last == 'l')) || ((first == 'f' || first == 'l') && (last == 'i' || last == 'j'))));
+            own_floating = !gnu;
+        }
+    }
+    if (floating && !own_floating) {
         // Past the digits, point and exponent: the suffix.
         u64 end = text.len;
         while (end > 0) {
@@ -951,7 +966,7 @@ Expr number_type(Sema* s, u32 tok) {
             result = prvalue(type_builtin(s, Builtin::LongDouble));
         }
         if (imaginary && result.type != 0) result = prvalue(type_complex(s, result.type));
-    } else if (!overflow) {
+    } else if (!floating && !overflow) {
         bool is_unsigned = false;
         u32 longs = 0;
         u32 microsoft = 0;  // "i8", "i16": the width the suffix names

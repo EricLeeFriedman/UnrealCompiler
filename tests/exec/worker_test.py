@@ -142,11 +142,11 @@ def real(t):
 
 
 def cut_short(t):
-    """Kills ucc-build, then what it was told is its parent, while every worker is in a compile of some seconds."""
+    """Kills ucc-build, then what it was told is its parent, while its workers compile."""
     print("- a build that is cut short", flush=True)
     src = t.root / "src"
     (src / "long.h").write_text("".join("double g%d(double x) { double y = x; for (int i = 0; i < %d; ++i) y = y * x + i; return y; }\n" % (i, i)
-                                        for i in range(200000)), encoding="utf-8")
+                                        for i in range(200000 if WINDOWS else 20000)), encoding="utf-8")
     actions = []
     for i in range(COUNT):
         (src / ("long%d.cpp" % i)).write_text('#include "long.h"\n', encoding="utf-8")
@@ -184,7 +184,8 @@ def cut_short(t):
         killed.kill()
         killed.wait()
         t.check(wait(lambda: build.poll() is not None, 10), "ucc-build ends with %s" % who)
-        # (Windows ends them at once, in the middle of a compile; elsewhere a worker finishes the one it has.)
+        # (Windows ends them at once, in the middle of a compile of some seconds. Elsewhere a worker finishes
+        # the one it has, which is shorter: sanitizers make it many times slower.)
         t.check(wait(lambda: not in_use(), 1.5 if WINDOWS else 60), "its workers end with %s" % who)
         parent.kill()
         parent.wait()

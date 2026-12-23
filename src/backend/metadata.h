@@ -35,6 +35,10 @@ Str md_string(Arena* arena, Str value);
 
 // Whether the line is the module flag `name` with a value other than 0: !1 = !{i32 2, !"CodeView", i32 1}
 bool md_is_flag(Str line, Str name);
+// The nodes of a list, which is written in place (!{!1, null}) or as a node of its own (!5).
+Str md_list(const Module* m, Str value);
+// Steps through a list. `at` starts at 0; false after the last one. A null is node 0.
+bool md_list_next(Str list, u64* at, u32* node);
 // What a DILocation says. `node` is not 0.
 DebugLoc md_location(const Module* m, u32 node);
 

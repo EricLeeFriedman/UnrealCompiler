@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A session in the Windows debugger (cdb) with a program whose objects our backend made: a breakpoint by
 source line, steps, call stacks with function names and lines, a handler, a function of a COMDAT, and the
-values of variables, which are in registers or in the frame, in a function and in its handler.
+values of variables, which are in registers or in the frame, in a function and in its handler, and of global, static
+and thread-local ones.
 
     debugger_test.py --ucc UCC.exe --clang-cl CLANG_CL.exe --work DIR [--cdb CDB.exe]
 
@@ -22,9 +23,19 @@ SOURCE = """\
 #include <stdio.h>
 
 struct Counter {
+    static int made;
     int total;
     int add(int amount);
 };
+int Counter::made = 3;
+
+namespace world {
+struct Point { int x, y; };
+Point origin = {11, 22};
+static const char* title = "planet";
+template <class T> inline T spare = T(77);
+thread_local int depth = 5;
+}
 
 static int leaf(int x) {      // leaf
     int doubled = x * 2;      // leaf-first
@@ -52,7 +63,10 @@ static void fail(int code) {
 }
 
 static int guarded(int code) {
-    int seen = 0;
+    static int visits = 40;
+    visits++;
+    world::depth += world::spare<int>;
+    int seen = world::title[0] - 'p' + world::origin.x - 11;
     try {
         fail(code);           // guarded-call
     } catch (const Problem& problem) {
@@ -147,6 +161,7 @@ def session():
     s.step("in-handler", f"bp `prog!prog.cpp:{LINE['handler-call']}`", "g", "k", "?? problem->code", "dt problem", "?? seen")  # (a reference is a pointer to cdb)
     s.step("leaf-of-handler", f"bp `prog!prog.cpp:{LINE['leaf-return']}`", "g", "k")
     s.step("after-handler", f"bp `prog!prog.cpp:{LINE['guarded-after']}`", "g", "k", "?? seen", "?? code")
+    s.step("globals", "?? Counter::made", "?? prog!world::origin.y", "dt prog!world::origin", "?? prog!world::title", "x prog!world::spare*", "?? prog!world::depth", "?? visits")
     s.step("names", "x prog!leaf", "x prog!Counter::add", "x prog!main")
     s.step("to-the-end", "bc *", "g")
     return s
@@ -181,7 +196,8 @@ def judge(out, parts):
         if f"prog!{name}" not in parts.get("names", ""):
             wrong.append(f"the debugger does not know {name}")
     for step, values in (("step-return", (r"x = 0n5\b", r"doubled = 0n10\b", r"int 0n11\b")), ("step-over", (r"int 0n10\b", r"int 0n5\b", r"\+0x000 total\s+: 0n10\b")),
-                         ("in-handler", (r"\b0n200\b", r"int 0n0\b")), ("after-handler", (r"int 0n100\b", r"int 0n200\b"))):
+                         ("in-handler", (r"\b0n200\b", r"int 0n0\b")), ("after-handler", (r"int 0n100\b", r"int 0n200\b")),
+                         ("globals", (r"int 0n3\b", r"int 0n22\b", r"\+0x000 x\s+: 0n11\b", r'"planet"', r"prog!world::spare<int> = 0n77\b", r"int 0n82\b", r"int 0n41\b"))):
         for value in values:
             if not re.search(value, parts.get(step, "")):
                 wrong.append(f"{step}: a variable is not {value}")

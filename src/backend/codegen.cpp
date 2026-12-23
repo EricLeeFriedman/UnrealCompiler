@@ -1214,7 +1214,7 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     out.var_count = cg->vars.count - out.first_var;
     out.frame_size = c->stack_bytes;
     out.pushed_size = pushed_bytes(c->saved);
-    out.frame_flags = (c->dynamic_stack ? FRAME_POINTER | FRAME_ALLOCA : 0u) | (c->returns_twice ? u32{FRAME_SETJMP} : 0u) | (c->has_asm ? u32{FRAME_ASM} : 0u);
+    out.frame_flags = (c->dynamic_stack ? FRAME_POINTER | FRAME_ALLOCA : 0u) | (c->calls_setjmp ? u32{FRAME_SETJMP} : 0u) | (c->has_asm ? u32{FRAME_ASM} : 0u);
     for (const EscapedSlot& r : c->recovers) cg->recovers.push(EscapedSlot{r.symbol, r.index, out.code + shift + r.at});
     for (u32 b = 0; b < c->f->block_count; b++) {
         if (c->block_flags[b] & BF_ADDRESS) cg->labels.push(BlockLabel{c->f->symbol, b, shift + c->block_start[b]});
@@ -1234,7 +1234,7 @@ void find_address_taken_blocks(Module* m, Codegen* cg) {
 }
 
 bool returns_twice_name(Str name) {
-    return name_is(name, "setjmp") || name_is(name, "_setjmp") || name_is(name, "_setjmpex") || name_is(name, "sigsetjmp") || name_is(name, "llvm.eh.sjlj.setjmp");
+    return name_is(name, "setjmp") || name_is(name, "_setjmp") || name_is(name, "_setjmpex") || name_is(name, "sigsetjmp");
 }
 
 // What decides the shape of the frame, looked for before anything is placed in it.
@@ -1252,14 +1252,17 @@ void scan_calls(FnCg* c) {
             c->has_asm = true;
             scan_inline_asm(c, inst, call, reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS), *text);
         }
-        if (op_kind(call->callee) == OPK_GLOBAL && returns_twice_name(symbol_name(m, op_payload(call->callee)))) c->returns_twice = true;
-        if (call->fn_attrs && (m->fn_attrs[call->fn_attrs].flags & FA_RETURNS_TWICE)) c->returns_twice = true;
+        if ((op_kind(call->callee) == OPK_GLOBAL && returns_twice_name(symbol_name(m, op_payload(call->callee)))) ||
+            (call->fn_attrs && (m->fn_attrs[call->fn_attrs].flags & FA_RETURNS_TWICE))) {
+            c->returns_twice = c->calls_setjmp = true;
+        }
         if (inst.flags & CALL_FORWARDS_VARARGS) c->forwards_arguments = true;
         // (llvm.eh.sjlj.longjmp brings back rsp and rbp alone, so the function restores all the others.)
         Str name = op_kind(call->callee) == OPK_GLOBAL ? symbol_name(m, op_payload(call->callee)) : Str{};
         if (name_starts(name, "llvm.eh.") && (name_is(name, "llvm.eh.sjlj.setjmp") || name_is(name, "llvm.eh.unwind.init"))) {
             for (Reg r : PUSH_ORDER) c->saved |= reg_bit(r);
             for (u32 r = XMM6; r <= XMM15; r++) c->saved |= reg_bit(static_cast<Reg>(r));
+            if (name_is(name, "llvm.eh.sjlj.setjmp")) c->returns_twice = true;
         }
     }
 }

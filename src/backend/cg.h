@@ -171,7 +171,8 @@ struct FnCg {
     u32 stack_bytes;         // what the prologue takes from the stack pointer after the pushes
     u32 xmm_saves;           // where the first saved xmm register is
     bool dynamic_stack;      // has an alloca of a size not known here
-    bool returns_twice;      // calls setjmp
+    bool returns_twice;      // calls setjmp, or what the compiler has for it
+    bool calls_setjmp;       // calls the library's
     bool saves_arguments;    // variadic: the four argument registers are stored in their home space
     bool forwards_arguments; // a musttail call that passes on `...`
     bool has_calls;

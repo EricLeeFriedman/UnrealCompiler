@@ -135,25 +135,6 @@ u64 number_of(Str text) {
     return negative ? 0 - n : n;
 }
 
-// The nodes of a list, which is written in place (!{!1, null}) or as a node of its own (!5).
-Str list_of(const Module* m, Str value) {
-    u32 node = md_ref(value);
-    if (node) value = md_line(m, node);
-    u64 at = 0;
-    while (at < value.len && value.data[at] != '{') at++;
-    return Str{value.data + at, value.len - at};
-}
-// Steps through a list. `at` starts at 0; a null is node 0.
-bool next_of(Str list, u64* at, u32* node) {
-    u64 i = *at + 1;
-    while (i < list.len && (list.data[i] == ' ' || list.data[i] == ',')) i++;
-    if (i >= list.len || list.data[i] == '}') return false;
-    *node = md_ref(Str{list.data + i, list.len - i});
-    while (i < list.len && list.data[i] != ',' && list.data[i] != '}') i++;
-    *at = i - 1;
-    return true;
-}
-
 TypeNode* node_at(TypeTable* t, u32 node) {
     if (node > t->m->metadata.count) node = 0;
     TypeNode* n = &t->nodes[node];
@@ -168,7 +149,7 @@ TypeNode* node_at(TypeTable* t, u32 node) {
             case 'd': if (is(name, "declaration")) n->extra = md_ref(value); break;
             case 'e':
                 if (is(name, "elements")) {
-                    n->elements = list_of(t->m, value);
+                    n->elements = md_list(t->m, value);
                 } else if (is(name, "encoding")) {
                     n->encoding = value;
                 } else if (is(name, "extraData")) {
@@ -194,7 +175,7 @@ TypeNode* node_at(TypeTable* t, u32 node) {
             case 't':
                 if (is(name, "tag")) tag = value;
                 else if (is(name, "type")) n->base = md_ref(value);
-                else if (is(name, "types")) n->elements = list_of(t->m, value);
+                else if (is(name, "types")) n->elements = md_list(t->m, value);
                 else if (is(name, "thisAdjustment")) n->this_adjustment = static_cast<i32>(number_of(value));
                 break;
             case 'v': if (is(name, "virtualIndex")) n->virtual_index = md_u32(value); break;
@@ -578,7 +559,7 @@ u32 array_type(TypeTable* t, const TypeNode* n) {
     Array<u64> counts = {};
     counts.init(scratch.arena);
     u32 element = 0;
-    for (u64 at = 0; next_of(n->elements, &at, &element);) {
+    for (u64 at = 0; md_list_next(n->elements, &at, &element);) {
         Str count = md_field(md_line(t->m, element), str_lit("count"));
         counts.push(count.len && count.data[0] != '-' ? number_of(count) : 0);
     }
@@ -612,7 +593,7 @@ u32 argument_list(TypeTable* t, const u32* types, u32 count) {
 u8 function_options(TypeTable* t, const TypeNode* function, u32 in, Str name) {
     u32 result = 0;
     u64 at = 0;
-    if (!next_of(function->elements, &at, &result)) result = 0;
+    if (!md_list_next(function->elements, &at, &result)) result = 0;
     const TypeNode* n = node_at(t, result);
     u8 options = is_composite(n) && (in || (n->flags & NF_NON_TRIVIAL)) ? FO_RETURNS_CLASS : 0;
     const TypeNode* owner = node_at(t, in);
@@ -629,7 +610,7 @@ u32 function_type(TypeTable* t, u32 node, u32 in, i32 this_adjustment, bool is_s
     Array<u32> types = {};
     types.init(scratch.arena, 16);
     u32 argument = 0, index = 0;
-    for (u64 at = 0; next_of(n->elements, &at, &argument); index++) {
+    for (u64 at = 0; md_list_next(n->elements, &at, &argument); index++) {
         if (index == 0) {
             result = type_of(t, argument);
         } else if (index == 1 && in && !is_static && node_at(t, argument)->kind == N_POINTER) {
@@ -726,7 +707,7 @@ u32 enum_type(TypeTable* t, u32 node) {
         Members list = {};
         members_begin(t, &list);
         u32 element = 0;
-        for (u64 at = 0; next_of(n->elements, &at, &element);) {
+        for (u64 at = 0; md_list_next(n->elements, &at, &element);) {
             Str line = md_line(t->m, element);
             if (!is(md_kind(line), "DIEnumerator")) continue;
             Bytes b = member_begin(&list, LF_ENUMERATE);
@@ -792,7 +773,7 @@ struct ClassParts {
 
 void collect_parts(TypeTable* t, const TypeNode* n, u64 offset, u32 depth, ClassParts* parts) {
     u32 element = 0;
-    for (u64 at = 0; next_of(n->elements, &at, &element);) {
+    for (u64 at = 0; md_list_next(n->elements, &at, &element);) {
         const TypeNode* e = node_at(t, element);
         if (e->kind == N_MEMBER) {
             if (e->name.len) {
@@ -1136,9 +1117,9 @@ u32 types_reference_to(TypeTable* t, u32 type) {
 }
 
 void types_retained(TypeTable* t) {
-    Str list = list_of(t->m, md_field(md_line(t->m, t->m->compile_unit), str_lit("retainedTypes")));
+    Str list = md_list(t->m, md_field(md_line(t->m, t->m->compile_unit), str_lit("retainedTypes")));
     u32 node = 0;
-    for (u64 at = 0; next_of(list, &at, &node);) {
+    for (u64 at = 0; md_list_next(list, &at, &node);) {
         u8 kind = node_at(t, node)->kind;
         if (kind != N_SUBPROGRAM && kind != N_OTHER) type_of(t, node);
     }

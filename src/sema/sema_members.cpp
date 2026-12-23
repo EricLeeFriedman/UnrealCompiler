@@ -248,7 +248,8 @@ void check_function_form(Sema* s, u32 fn, const DeclSyntax& x, const Specifiers&
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
         return;
     }
-    if ((type.flags & object_flags) && (!member || (x.extra & kSyntaxStatic))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionQualifiers);
+    // (A friend may be another class's member, "friend void A::f() const;".)
+    if ((type.flags & object_flags) && !(d.flags & kDeclFriend) && (!member || (x.extra & kSyntaxStatic))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionQualifiers);
 }
 
 // "= 0", "override" and "final" are for a virtual function, one that says so or that overrides one.
@@ -306,7 +307,10 @@ bool functions_clash(Sema* s, u32 a, u32 b) {
         if (is_unresolved(s, pa) || is_unresolved(s, pb) || (canonical(s, pa) & ~kQualMask) != (canonical(s, pb) & ~kQualMask)) return false;
     }
     if (s->p->decls.data[a].name == kNameConversion) {
-        if (is_unresolved(s, ta.a) || is_unresolved(s, tb.a) || canonical(s, ta.a) != canonical(s, tb.a)) return false;
+        // (What each converts to is no part of its type as it is declared.)
+        const QualType to_a = conversion_target(s, a, 0);
+        const QualType to_b = conversion_target(s, b, 0);
+        if (to_a == 0 || to_b == 0 || is_unresolved(s, to_a) || is_unresolved(s, to_b) || canonical(s, to_a) != canonical(s, to_b)) return false;
     }
     if (is_static_member(s, a) || is_static_member(s, b)) return true;
     const u32 refs = kTypeRefLValue | kTypeRefRValue;

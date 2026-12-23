@@ -6563,8 +6563,10 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
         // And for "return I;" of a local object with none for an lvalue: C++20 takes such a
         // return from "operator const T&" first, but C++23 moves from I, and so does clang for
         // a class with only the && one.)
+        QualType told_holder = 0;
         bool rvalue = typed.category != kLvalue;
-        if (!rvalue && class_conversion_to(s, type_reference(s, holder | holder_quals, false), target, &converter_inst, false) == 0) {
+        if (!rvalue && class_conversion_to(s, type_reference(s, holder | holder_quals, false), target, &converter_inst, false) == 0 &&
+            value_conversion(s, type_reference(s, holder | holder_quals, false), target, direct, &converter, &converter_inst, &told_holder) != 1) {
             rvalue = as_returned(e, node, typed).category != kLvalue;
         }
         converter_inst = 0;
@@ -6572,7 +6574,6 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
         // "const FValue*": the qualifiers are added to what it returns.)
         const Type target_c = canonical_type(s, target);
         QualType plainer = target_c.kind == TypeKind::Pointer && qt_quals(canonical(s, target_c.a)) != 0 ? type_pointer(s, canonical(s, target_c.a) & ~kQualMask) : 0;
-        QualType told_holder = 0;
         const bool told = value_conversion(s, type_reference(s, holder | holder_quals, rvalue), target, direct, &converter, &converter_inst, &told_holder) == 1;
         if (told) holder = told_holder;
         for (u32 depth = 0; !told && depth < 8 && holder != 0; ++depth) {

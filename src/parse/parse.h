@@ -387,8 +387,8 @@ enum : u32 {
     kSyntaxNoType = 1u << 30,  // Function: written with no type, and no constructor, destructor or conversion
 };
 
-// Decl::reserved of a Function, FunctionTemplate, Var or Field, in its high bits: the access it
-// is declared with in its class (0 outside a class), and whether it is declared with C linkage.
+// Decl::reserved, in its high bits: the access a member is declared with in its class (0 outside a class),
+// and of a Function, FunctionTemplate, Var or Field whether it is declared with C linkage.
 // The low bits are ucc-parse's notes.
 inline constexpr u8 kDeclPrivate = 1 << 4;
 inline constexpr u8 kDeclProtected = 2 << 4;

@@ -5438,7 +5438,7 @@ bool zero_object(Sema* s, QualType type, u32 depth) {
         const Decl& fd = p->decls.data[field];
         if (fd.kind == DeclKind::Class) {
             // (An unnamed struct or union: its members.)
-            if (fd.reserved != kClassAnonymousMember || !zero_object(s, type_record(s, tag_key(s, field), layout->inst), depth + 1)) return false;
+            if (!(fd.reserved & kClassAnonymousMember) || !zero_object(s, type_record(s, tag_key(s, field), layout->inst), depth + 1)) return false;
             continue;
         }
         if (fd.init != 0) return false;
@@ -5504,7 +5504,7 @@ bool member_null_offsets(Sema* s, QualType type, u64 offset, u64* out, u32* coun
         u64 at = s->field_offsets.data[layout->first_field + i];
         QualType ft = 0;
         if (fd.kind == DeclKind::Class) {
-            if (fd.reserved != kClassAnonymousMember) continue;
+            if (!(fd.reserved & kClassAnonymousMember)) continue;
             ft = type_record(s, tag_key(s, field), layout->inst);
         } else if (fd.kind == DeclKind::Field) {
             bool bit_field = false;
@@ -15471,7 +15471,7 @@ bool default_does_nothing(Emit* e, QualType type, u32 depth) {
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         // (An unnamed struct or union: its members, "union { int* l; uint64 Bits = 0; };".)
-        if (d.kind == DeclKind::Class && d.reserved == kClassAnonymousMember) {
+        if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember)) {
             if (!default_does_nothing(e, type_record(s, tag_key(s, child), copy.inst), depth + 1)) return false;
             continue;
         }
@@ -15494,7 +15494,7 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     u32 field = s->field_decls.data[layout->first_field + i];
     const Decl& fd = p->decls.data[field];
     u64 bits = s->field_offsets.data[layout->first_field + i];
-    if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember) {
+    if (fd.kind == DeclKind::Class && (fd.reserved & kClassAnonymousMember)) {
         // An unnamed struct or union: its members, each made as it would be in a class of its
         // own ("union { FMapHandle Fixed; FAssetDataTagMap* Loose; uint64 Bits = 0; };").
         QualType inner_type = type_record(s, tag_key(s, field), layout->inst);
@@ -26396,7 +26396,7 @@ static bool field_bits_in(Sema* s, const RecordLayout* layout, u32 field, u64* b
             *bits = at;
             return !bit_field;
         }
-        if (fd.kind != DeclKind::Class || fd.reserved != kClassAnonymousMember) continue;
+        if (fd.kind != DeclKind::Class || !(fd.reserved & kClassAnonymousMember)) continue;
         const RecordLayout* inner = plain_layout(s, type_record(s, tag_key(s, f), layout->inst));
         u64 within = 0;
         if (inner != nullptr && field_bits_in(s, inner, field, &within, depth + 1)) {
@@ -27446,7 +27446,7 @@ static bool names_member(Sema* s, u32 key, u32 inst, u32 name) {
         u32 field = s->field_decls.data[layout->first_field + i];
         const Decl& fd = p->decls.data[field];
         if (fd.kind == DeclKind::Field && fd.name == name) return true;
-        if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember && names_member(s, tag_key(s, field), layout->inst, name)) return true;
+        if (fd.kind == DeclKind::Class && (fd.reserved & kClassAnonymousMember) && names_member(s, tag_key(s, field), layout->inst, name)) return true;
     }
     return false;
 }
@@ -27501,9 +27501,9 @@ static bool image_union_item(Emit* e, ConstImage* image, const RecordLayout* uni
         const Decl& fd = p->decls.data[field];
         // (An unnamed struct in the union, "union { struct { uint32 A : 16; ... }; uint32
         // Opaque; }": passed over for a member named after it.)
-        if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember && wanted != 0 && !names_member(s, tag_key(s, field), layout.inst, wanted)) continue;
+        if (fd.kind == DeclKind::Class && (fd.reserved & kClassAnonymousMember) && wanted != 0 && !names_member(s, tag_key(s, field), layout.inst, wanted)) continue;
         // (Or the first member, given a list of its own: "{ { 1, 2 } }".)
-        if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember && wanted == 0 && p->nodes.data[value_node].kind == NodeKind::InitList) {
+        if (fd.kind == DeclKind::Class && (fd.reserved & kClassAnonymousMember) && wanted == 0 && p->nodes.data[value_node].kind == NodeKind::InitList) {
             u64 at = s->field_offsets.data[layout.first_field + i];
             return at % 8 == 0 && image_record(e, image, type_record(s, tag_key(s, field), layout.inst), value_node, offset + at / 8, depth + 1);
         }
@@ -27673,7 +27673,7 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
     for (u32 i = 0; i < layout.field_count; ++i) {
         u32 field = s->field_decls.data[layout.first_field + i];
         const Decl& fd = p->decls.data[field];
-        if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember) {
+        if (fd.kind == DeclKind::Class && (fd.reserved & kClassAnonymousMember)) {
             // An unnamed struct or union: its members from a list of their own, "{ { { 1.0f, ...
             // } } }" (or zero, where the list leaves it out).
             QualType inner = type_record(s, tag_key(s, field), layout.inst);
@@ -27699,7 +27699,7 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
                 if (!(inner_layout->flags & kLayoutUnion)) {
                     elided = inner;
                     first_at = 0;
-                } else if (ffd.kind == DeclKind::Class && ffd.reserved == kClassAnonymousMember) {
+                } else if (ffd.kind == DeclKind::Class && (ffd.reserved & kClassAnonymousMember)) {
                     elided = type_record(s, tag_key(s, first), inner_layout->inst);
                 }
                 if (elided != 0 && first_at % 8 == 0) {

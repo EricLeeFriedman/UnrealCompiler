@@ -434,7 +434,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     Entity self = {def, inst};
     for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
         const Decl member = p->decls.data[c];
-        if (member.kind == DeclKind::Field || (member.kind == DeclKind::Class && member.reserved == kClassAnonymousMember)) {
+        if (member.kind == DeclKind::Field || (member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember))) {
             own_fields = true;
             QualType type = member.kind == DeclKind::Field ? decl_type(s, c, inst) : type_record(s, tag_key(s, c), inst);
             if (type == 0 || is_unresolved(s, type)) {
@@ -1981,7 +1981,7 @@ static Answer implicit_default_by_members(Sema* s, u32 decl, u32 inst, Why* why)
     }
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];
-        if (member.kind == DeclKind::Class && member.reserved == kClassAnonymousMember) result = Answer::Unknown;
+        if (member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember)) result = Answer::Unknown;
         if (member.kind != DeclKind::Field || member.init != 0) continue;
         QualType type = decl_type(s, c, env);
         if (type == 0 || is_unresolved(s, type)) {

@@ -111,6 +111,18 @@ void note_callee(Sema* s, u64 call, u32 fn, u32 inst) {
 
 // Where validity is judged: a function chosen that is deleted makes the expression ill-formed.
 static bool member_access_denied(Typer* t, u32 member, u32 named_class);
+static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth, bool to_pointer = false);
+// Whether the scope of function `fn` declares another function of its name with another type.
+static bool several_functions(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+        if (x != fn && (p->decls.data[x].kind != DeclKind::Function || decl_type(s, x, 0) != decl_type(s, fn, 0))) return true;
+    }
+    return false;
+}
+
 void judge_chosen(Typer* t, u32 fn) {
     if (!t->judging || fn == 0) return;
     const DeclSyntax* sx = syntax_or_null(t->s, fn);
@@ -4513,6 +4525,7 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         return unknown();
     }
     report_deprecated_use(t, n, decl);
+    if (t->s->p->decls.data[decl].kind != DeclKind::Function) report_member_access(t, n, decl, depth);
     through_variable_template_using(t->s->p, &decl);
     if (t->s->p->decls.data[decl].kind == DeclKind::VarTemplate) {
         // A variable template's specialization is a variable of the type declared, with the arguments.
@@ -5020,6 +5033,294 @@ static bool class_defined(Sema* s, u32 decl, u32 inst) {
     return class_pattern(s, decl, inst, &def, &env, &why) && def != 0;
 }
 
+// ---- access to members, [class.access] ----
+
+// What a member is as a member of a class named, by the access it is declared with and that of the bases on the way.
+enum class MemberAccess : u8 {
+    Public,
+    Protected,
+    Private,
+    None,     // a private member of a base, or no member at all
+    NotKnown,
+};
+
+// The access a member is declared with; not known of one that is no declaration in a class.
+static MemberAccess declared_access(const Decl& d) {
+    const u8 access = d.reserved & kDeclAccessMask;
+    return access == kDeclPrivate ? MemberAccess::Private : access == kDeclProtected ? MemberAccess::Protected : access == kDeclPublic ? MemberAccess::Public : MemberAccess::NotKnown;
+}
+
+// The definition of a class, of an instance the one of the template or specialization it is made of; 0 where there is none.
+static u32 definition_of(Sema* s, Entity cls) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    return class_pattern(s, cls.decl, cls.inst, &def, &env, &why) ? def : 0;
+}
+
+// Whether class `cls` is the one defined at `def`, or derives from it. Yes where that is not told.
+static bool is_or_derives(Sema* s, Entity cls, u32 def, u32 depth) {
+    const u32 mine = definition_of(s, cls);
+    if (mine == 0 || mine == def || depth > 16) return true;
+    u32 pattern = 0;
+    u32 env = 0;
+    u32 count = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    for (u32 i = 0;; ++i) {
+        // (Asked again each time: looking into a base may move them.)
+        if (!class_pattern(s, cls.decl, cls.inst, &pattern, &env, &why) || !class_bases(s, pattern, env, &bases, &count, &why)) return true;
+        if (i >= count) return false;
+        if (bases[i].decl == 0 || is_or_derives(s, Entity{bases[i].decl, bases[i].inst}, def, depth + 1)) return true;
+    }
+}
+
+// The access of the member `member`, declared in the class `owner`, as a member of class `cls`: along the path that gives the most.
+static MemberAccess access_in(Sema* s, u32 member, u32 owner, Entity cls, u32 depth) {
+    const Parser* p = s->p;
+    const Decl& m = p->decls.data[member];
+    if (depth > 16) return MemberAccess::NotKnown;
+    u32 def = definition_of(s, cls);
+    if (def == 0) return MemberAccess::NotKnown;
+    if (def == owner) return declared_access(m);
+    u32 env = 0;
+    u32 count = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return MemberAccess::NotKnown;
+    // ("using Base::member;" gives it the access that this declaration has.)
+    if (const u32* own = m.name != 0 ? p->names.find((u64{p->decls.data[def].own_scope} << 32) | m.name) : nullptr; own != nullptr) {
+        for (u32 x = *own; x != 0; x = p->decls.data[x].prev_named) {
+            if (p->decls.data[x].kind == DeclKind::UsingDecl) return declared_access(p->decls.data[x]);
+        }
+    }
+    MemberAccess best = MemberAccess::None;
+    for (u32 i = 0; i < count; ++i) {
+        const BaseSpec base = bases[i];  // (asked again below, which may move them)
+        if (base.decl == 0) return MemberAccess::NotKnown;
+        MemberAccess there = access_in(s, member, owner, Entity{base.decl, base.inst}, depth + 1);
+        if (there == MemberAccess::NotKnown) return there;
+        if (there == MemberAccess::Private || there == MemberAccess::None) continue;
+        const MemberAccess through = base.access == kBaseSpecPrivate ? MemberAccess::Private : base.access == kBaseSpecProtected ? MemberAccess::Protected : MemberAccess::Public;
+        there = static_cast<u8>(there) > static_cast<u8>(through) ? there : through;
+        best = static_cast<u8>(there) < static_cast<u8>(best) ? there : best;
+        if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return MemberAccess::NotKnown;
+    }
+    return best;
+}
+
+// The classes and functions that the code `t` types is written in, from the inside out: a class nested in another, or defined
+// in a member function, may use what the one around it may.
+struct AccessContext {
+    u32 decls[32];
+    u32 count;
+    bool whole;  // all of them are there
+};
+UC_ASSERT_PLAIN_DATA(AccessContext);
+
+static void add_to_context(AccessContext* c, u32 decl) {
+    if (decl == 0) return;
+    for (u32 i = 0; i < c->count; ++i) {
+        if (c->decls[i] == decl) return;
+    }
+    if (c->count == 32) {
+        c->whole = false;
+    } else {
+        c->decls[c->count++] = decl;
+    }
+}
+
+// (Of a declaration instead: with it as `t`'s function.)
+static AccessContext access_context(const Sema* s, const Typer* t) {
+    const Parser* p = s->p;
+    AccessContext c = {};
+    c.whole = true;
+    add_to_context(&c, t->function);
+    add_to_context(&c, t->cls);
+    add_to_context(&c, t->env.of);
+    for (u32 i = 0; i < c.count; ++i) {
+        const Decl& d = p->decls.data[c.decls[i]];
+        add_to_context(&c, d.parent);
+        for (u32 scope = d.scope; scope != 0; scope = p->scopes.data[scope].parent) add_to_context(&c, p->scopes.data[scope].owner);
+    }
+    return c;
+}
+
+// Whether class `cls` has a friend declaration that names one of `c`, or may: only the names are compared, and a type
+// named otherwise ("friend T;") may be any.
+static bool may_be_friend(Sema* s, u32 cls, const AccessContext& c) {
+    const Parser* p = s->p;
+    const u32 count = p->toks.count;
+    u32 at = p->decls.data[cls].tok;
+    while (at < count && !tok_is(s, at, Tok::LBrace) && !tok_is(s, at, Tok::Semi)) ++at;
+    if (at >= count || !tok_is(s, at, Tok::LBrace)) return true;
+    u32 level = 0;
+    for (; at < count; ++at) {
+        if (tok_is(s, at, Tok::LBrace)) ++level;
+        if (tok_is(s, at, Tok::RBrace) && --level == 0) return false;
+        if (level != 1 || kw_at(s, at) != Kw::friend_) continue;
+        // (As far as a function's parameters.)
+        for (++at; at < count && !tok_is(s, at, Tok::Semi) && !tok_is(s, at, Tok::LBrace) && !tok_is(s, at, Tok::LParen); ++at) {
+            const PpToken& word = tok_at(s, at);
+            if (word.kind != Tok::Identifier) continue;
+            const bool is_operator = kw_at(s, at) == Kw::operator_;
+            if (word.reserved != 0 && !is_operator) continue;
+            if (!is_operator && tok_is(s, at + 1, Tok::ColonColon)) continue;  // (a qualifier: what it is of may be the friend)
+            // "friend void X::f();": the f of a class or namespace X. "friend void f();": no member of another class.
+            const u32 qualifier = tok_is(s, at - 1, Tok::ColonColon) && tok_at(s, at - 2).kind == Tok::Identifier && tok_at(s, at - 2).reserved == 0 ? at - 2 : 0;
+            bool in_qualifier = qualifier == 0 || (p->tok_ref.data[qualifier] != 0 && p->decls.data[p->tok_ref.data[qualifier]].kind != DeclKind::Class);
+            for (u32 i = 0; i < c.count; ++i) in_qualifier = in_qualifier || p->decls.data[c.decls[i]].name == tok_at(s, qualifier).ident;
+            const bool a_function = tok_is(s, at + 1, Tok::LParen) && qualifier == 0 && !tok_is(s, at - 1, Tok::ColonColon);
+            for (u32 i = 0; i < c.count && in_qualifier; ++i) {
+                const Decl& around = p->decls.data[c.decls[i]];
+                if (is_operator ? around.name < kNameSpecial : around.name != word.ident) continue;
+                if (a_function && around.kind == DeclKind::Function && !(around.flags & kDeclFriend) && p->scopes.data[around.scope].kind == ScopeKind::Class) continue;
+                return true;
+            }
+            if (!tok_is(s, at + 1, Tok::Semi) && !tok_is(s, at + 1, Tok::Comma) && !tok_is(s, at + 1, Tok::Ellipsis)) continue;
+            const u32 ref = p->tok_ref.data[at];
+            const DeclKind kind = ref != 0 ? p->decls.data[ref].kind : DeclKind::Class;
+            if (kind == DeclKind::Typedef || kind == DeclKind::AliasTemplate || kind == DeclKind::UsingDecl || kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateTemplateParam) return true;
+        }
+        --at;
+    }
+    return true;
+}
+
+// Whether the code `c` is in class `cls`, in one nested in it, or in a friend of it.
+static bool in_class_or_friend(Sema* s, Entity cls, const AccessContext& c) {
+    const Parser* p = s->p;
+    const u32 def = definition_of(s, cls);
+    if (def == 0) return true;
+    for (u32 i = 0; i < c.count; ++i) {
+        if (p->decls.data[c.decls[i]].kind == DeclKind::Class && definition_of(s, Entity{c.decls[i], 0}) == def) return true;
+    }
+    return may_be_friend(s, def, c);
+}
+
+// Whether the member `member` of class `owner` may be used where it is named as a member of class `named`, [class.access.base]/5. An
+// object it is taken of, if any, is of class `object`: a protected member that is not static is for a derived class's own code only
+// in an object of that class, [class.protected]. Yes where that is not told.
+static bool member_accessible(Sema* s, u32 member, u32 owner, Entity named, const Entity* object, const AccessContext& c, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 16) return true;
+    const MemberAccess access = access_in(s, member, owner, named, 0);
+    if (access == MemberAccess::NotKnown || access == MemberAccess::Public) return true;
+    const u32 named_def = definition_of(s, named);
+    if (access != MemberAccess::None && in_class_or_friend(s, named, c)) return true;
+    if (access == MemberAccess::Protected) {
+        for (u32 i = 0; i < c.count; ++i) {
+            const Entity around = {c.decls[i], 0};
+            if (p->decls.data[around.decl].kind != DeclKind::Class || !is_or_derives(s, around, named_def, 0)) continue;
+            if (object == nullptr || is_or_derives(s, *object, definition_of(s, around), 0)) return true;
+        }
+    }
+    // As a member of a base that may be used here.
+    u32 def = 0;
+    u32 env = 0;
+    u32 count = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    for (u32 i = 0;; ++i) {
+        if (!class_pattern(s, named.decl, named.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return true;
+        if (i >= count) return false;
+        const BaseSpec base = bases[i];
+        if (base.decl == 0) return true;
+        const Entity next = {base.decl, base.inst};
+        if (!is_or_derives(s, next, owner, 0)) continue;
+        bool reached = base.access == kBaseSpecPublic || in_class_or_friend(s, named, c);
+        for (u32 k = 0; k < c.count && !reached && base.access == kBaseSpecProtected; ++k) {
+            reached = p->decls.data[c.decls[k]].kind == DeclKind::Class && is_or_derives(s, Entity{c.decls[k], 0}, named_def, 0);
+        }
+        if (reached && member_accessible(s, member, owner, next, object, c, depth + 1)) return true;
+    }
+}
+
+// Whether the member `member`, a declaration in a class, is private or protected where the code `c` names it: as a member of the
+// class `named`, with `object` as for member_accessible, or alone (`named` empty). Only where that is certain.
+static bool member_hidden(Sema* s, u32 member, Entity named, const Entity* object, const AccessContext& c) {
+    const Parser* p = s->p;
+    if (member == 0 || !c.whole || c.count == 0) return false;
+    const Decl* m = &p->decls.data[member];
+    if (m->scope == 0 || p->scopes.data[m->scope].kind != ScopeKind::Class) return false;
+    u32 owner = p->scopes.data[m->scope].owner;
+    if (owner == 0) return false;
+    // A member of an unnamed union or struct in the class is one of the class, with the access that union is declared with.
+    while (p->decls.data[owner].name == 0 && (named.decl == 0 || definition_of(s, named) != owner)) {
+        member = owner;
+        m = &p->decls.data[member];
+        if (m->scope == 0 || p->scopes.data[m->scope].kind != ScopeKind::Class) return false;
+        owner = p->scopes.data[m->scope].owner;
+        if (owner == 0) return false;
+    }
+    if (declared_access(*m) == MemberAccess::NotKnown || m->parent == 0 || p->decls.data[m->parent].kind == DeclKind::Namespace) {
+        // (A definition outside the class: the declaration in it says.)
+        u32 declared = 0;
+        for (u32 x = m->prev_named; x != 0; x = p->decls.data[x].prev_named) {
+            const Decl& other = p->decls.data[x];
+            if (other.scope != m->scope || other.kind != m->kind || (m->kind == DeclKind::Function && decl_type(s, x, 0) != decl_type(s, member, 0))) continue;
+            if (declared_access(other) != MemberAccess::NotKnown && other.parent != 0 && p->decls.data[other.parent].kind != DeclKind::Namespace) declared = x;
+        }
+        if (declared == 0) return false;
+        member = declared;
+    }
+    if (named.decl != 0) {
+        if (member_accessible(s, member, owner, named, object, c, 0)) return false;
+    } else {
+        // Named alone: a member of a class around the code.
+        bool found = false;
+        for (u32 i = 0; i < c.count; ++i) {
+            const u32 around = c.decls[i];
+            if (p->decls.data[around].kind != DeclKind::Class || !is_or_derives(s, Entity{around, 0}, owner, 0)) continue;
+            found = true;
+            if (member_accessible(s, member, owner, Entity{around, 0}, nullptr, c, 0)) return false;
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
+// A member, a field, a variable, an enumerator or a function chosen, named at `n` in code as it is written: an error where it is
+// private or protected and the code has no access to it. (`to_pointer`: in "&A::member", where a protected one is for a derived
+// class's code only by that class's name.)
+static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth, bool to_pointer) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (p->lang_c || member == 0 || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0 || (n.kind != NodeKind::Member && n.kind != NodeKind::Name)) return;
+    const Decl* m = &p->decls.data[member];
+    if (m->kind == DeclKind::Enumerator) {
+        // (Named as a member of the class its enumeration is one of.)
+        member = m->parent;
+        m = &p->decls.data[member];
+        if (member == 0 || m->kind != DeclKind::Enum) return;
+    } else if (m->kind != DeclKind::Field && m->kind != DeclKind::Var && m->kind != DeclKind::Function) {
+        return;
+    }
+    if (m->scope == 0 || p->scopes.data[m->scope].kind != ScopeKind::Class) return;
+    Entity named = {};
+    Entity object = {};
+    bool has_object = false;
+    if (n.kind == NodeKind::Member) {
+        u32 quals = 0;
+        u8 category = kLvalue;
+        if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &named, &quals, &category, depth)) return;
+        object = named;
+        has_object = m->kind == DeclKind::Field || (m->kind == DeclKind::Function && !is_static_member(s, member));
+        if (n.tok > 0 && tok_is(s, n.tok - 1, Tok::ColonColon)) return;  // ("a.B::x": not looked into)
+    } else if (n.extra != 0 && n.extra != n.tok) {
+        QualType qualifier = 0;
+        bool is_namespace = false;
+        Why why = Why::None;
+        if (!tok_is(s, n.tok - 1, Tok::ColonColon) || !read_qualifier(s, n.extra, n.tok - 1, t->env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0) return;
+        const Type q = canonical_type(s, qualifier);
+        if (q.kind != TypeKind::Record) return;  // ("Enum::one")
+        named = Entity{q.a, q.d};
+        object = named;
+        has_object = to_pointer && (m->kind == DeclKind::Field || (m->kind == DeclKind::Function && !is_static_member(s, member)));
+    }
+    if (member_hidden(s, member, named, has_object ? &object : nullptr, access_context(s, t))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+}
+
 // The class (or other type) that one name written before "::" after "." or "->" stands for, which
 // the parser does not look up: "Base" of "this->Base::f()", with `cls` the object's class. 0 if none.
 static QualType object_qualifier_named(Typer* t, Entity cls, u32 ident) {
@@ -5176,8 +5477,6 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
             t->invalid = true;
             return false;
         }
-        // Plain code is not reported for now: an access error on real engine code was wrong (see docs), so only the judged
-        // contexts (SFINAE) use the result until a full-corpus sweep shows no false errors.
     }
     return found == Found::Yes;
 }
@@ -5224,6 +5523,7 @@ not_swizzle:
     u32 written_less = 0;
     if (!member_decl(t, n, &decl, &inst, &quals, &category, depth, &written_less)) return unknown();
     const Decl& d = s->p->decls.data[decl];
+    if (d.kind != DeclKind::Function) report_member_access(t, n, decl, depth);  // (of a call, the function chosen is looked at)
     switch (d.kind) {
         case DeclKind::Field: {
             // A member of an object that is not an lvalue is an xvalue, unless it is a reference.
@@ -7516,8 +7816,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 for (u32 i = 0; i < argc; ++i) report_ambiguous_argument(t, target->tok, fn, i, arg_type(i));
             }
             judge_chosen(t, fn);
-            if (!t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && member_access_denied(t, fn, 0))
-                sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+            report_member_access(t, *target, fn, depth);
             note_callee(s, node_key(t, node), fn, inst);
             return call_result(s, fn, inst);
         }
@@ -7861,8 +8160,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     if (r.kind == Overload::Chosen) judge_base_access(t, r, args, argc);
     // (The function chosen is a private member function and this code is not in its class or a friend: an error. This is the
     // function overload resolution picked, not the first one found by name.)
-    if (r.kind == Overload::Chosen && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && member_access_denied(t, r.decl, 0))
-        sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    if (r.kind == Overload::Chosen) report_member_access(t, *target, r.decl, depth);
     if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
     if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
     if (r.kind == Overload::Chosen && r.value.category == kPrvalue && r.value.type != 0 && !is_unresolved(s, r.value.type) && canonical_type(s, r.value.type).kind == TypeKind::Function) {
@@ -8713,6 +9011,8 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
             const DeclSyntax* sx = syntax_or_null(s, from_template ? pattern : decl);
             bool is_static = (d.kind == DeclKind::Function || from_template) && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
             bool member = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Class;
+            // (Of several functions the one meant is told by the type wanted.)
+            if (member && !from_template && (d.kind != DeclKind::Function || !several_functions(s, decl))) report_member_access(t, operand, decl, depth, true);
             if (member && !is_static && (d.kind == DeclKind::Field || d.kind == DeclKind::Function || from_template)) {
                 // (In a template's instance, the class is that instance's: "&STableRow::GetBorder"
                 // in STableRow<T>. Of a data member of an unnamed union or struct, "&FParticleOrder::Z"
@@ -18941,6 +19241,33 @@ static void check_c_function_bodies(Sema* s, u32 decl) {
     type_c_statements(s, &t, d.init, 0, returns_value);
 }
 
+// A type, a class or an enumeration that is a private or protected member of a class, named in a declaration where the class's
+// members may not be used, "Class::Type x;".
+static void check_types_accessible(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef) || (d.flags & (kDeclSpecialization | kDeclHidden))) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr) return;
+    // (A member specialized, "template <> Temp<K::Private> Temp<int>::make()", may name any type, as an explicit instantiation may.)
+    if (x->spec_first >= 2 && tok_is(s, x->spec_first - 1, Tok::Greater) && tok_is(s, x->spec_first - 2, Tok::Less)) return;
+    const u32 ranges[2][2] = {{x->spec_first, x->spec_end}, {x->decl_first, x->decl_end}};
+    for (u32 r = 0; r < 2; ++r) {
+        for (u32 at = ranges[r][0]; at < ranges[r][1] && at < p->toks.count; ++at) {
+            const u32 ref = p->tok_ref.data[at];
+            if (ref == 0 || at < 2) continue;
+            const Decl& named = p->decls.data[ref];
+            if ((named.kind != DeclKind::Typedef && named.kind != DeclKind::Class && named.kind != DeclKind::Enum) || !(declared_access(named) == MemberAccess::Private || declared_access(named) == MemberAccess::Protected)) continue;
+            // Only one named by its class, which is no template and no other name of it.
+            const u32 cls = tok_is(s, at - 1, Tok::ColonColon) && tok_at(s, at - 2).kind == Tok::Identifier ? p->tok_ref.data[at - 2] : 0;
+            if (cls == 0 || p->decls.data[cls].kind != DeclKind::Class || (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls)) continue;
+            Typer t = {};
+            t.function = decl;
+            if (member_hidden(s, ref, Entity{cls, 0}, nullptr, access_context(s, &t))) sema_report(s, at, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+        }
+    }
+}
+
 // A type named for a decltype, "using X = decltype(f(1));", not in a template: the operand is an expression whether X is used or not.
 static void check_decltype_alias(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -19220,7 +19547,7 @@ static u32 union_initializers(const Parser* p, u32 cls, u32* second, u32 so_far,
         const Decl& m = p->decls.data[c];
         if (m.kind == DeclKind::Field && m.init != 0) {
             if (++count == 2 && *second == 0) *second = c;
-        } else if (m.kind == DeclKind::Class && m.name == 0 && m.reserved == kClassAnonymousMember && (m.flags & kDeclUnion)) {
+        } else if (m.kind == DeclKind::Class && m.name == 0 && (m.reserved & kClassAnonymousMember) && (m.flags & kDeclUnion)) {
             count = union_initializers(p, c, second, count, depth + 1);
         }
     }
@@ -19231,14 +19558,14 @@ static u32 union_initializers(const Parser* p, u32 cls, u32* second, u32 so_far,
 static void check_union_initializers(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind == DeclKind::Class && d.name == 0 && d.reserved == kClassAnonymousMember && (d.flags & kDeclDefinition) && d.first_child == 0 && !s->p->lang_c &&
+    if (d.kind == DeclKind::Class && d.name == 0 && (d.reserved & kClassAnonymousMember) && (d.flags & kDeclDefinition) && d.first_child == 0 && !s->p->lang_c &&
         !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclTypedefName))) {
         // "union {};": it declares nothing. (In C an anonymous struct or union with no members is a GNU extension's, an empty member.)
         sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::DeclaresNothing);
         return;
     }
     if (d.kind != DeclKind::Class || !(d.flags & kDeclUnion) || !(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden))) return;
-    if (d.name == 0 && d.reserved == kClassAnonymousMember) return;  // (counted with the union around it)
+    if (d.name == 0 && (d.reserved & kClassAnonymousMember)) return;  // (counted with the union around it)
     for (u32 sc = d.scope, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
         if (p->scopes.data[sc].flags & kScopeTemplated) return;
     }
@@ -19310,7 +19637,7 @@ static void check_union_member_initializers(Sema* s, u32 decl) {
                 break;
             }
             const Decl& owner = p->decls.data[sc.owner];
-            if (owner.name != 0 || owner.reserved != kClassAnonymousMember) break;
+            if (owner.name != 0 || !(owner.reserved & kClassAnonymousMember)) break;
             if (owner.flags & kDeclUnion) {
                 // (Its own members count apart; check that it is one of this union's.)
                 u32 up = sc.owner;
@@ -19483,6 +19810,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_defined_member(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_decltype_alias(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_types_accessible(s, decl);
     check_unused_variables(s, arena);
     check_unused_parameters(s, arena);
     if (s->options.warnings & kWarnDeprecated) {

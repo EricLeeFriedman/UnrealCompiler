@@ -7190,7 +7190,23 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Val known = constant_object(e, node, var_type);
             if (known.text.len != 0 || e->why != nullptr) return known;
         }
-        if (var_type == 0 || is_unresolved(s, var_type) || is_reference(s, var_type)) return fail(e, "a variable template's specialization of this type");
+        if (var_type == 0 || is_unresolved(s, var_type)) return fail(e, "a variable template's specialization of this type");
+        if (is_reference(s, var_type)) {
+            // "template <class T> auto& f = c<T>;": the specialization holds the address of what
+            // it is bound to, as a reference of a namespace does, and that is the value.
+            if (p->decls.data[pattern].init == 0 || !made_at_start(e, pattern, var_inst, var_type)) return fail(e, "a variable template's specialization that is not made when the program starts");
+            Str held = mangled(e, pattern, var_inst);
+            if (held.len == 0) return fail(e, "a variable with no mangled name yet");
+            note_used(e->m, held, pattern, var_inst, false);
+            ensure_block(e);
+            Val bound = {};
+            bound.is_lvalue = true;
+            bound.text = temp_name(e);
+            putf(e->out, "  %.*s = load ptr, ptr @\"%.*s\", align 8%c", S(bound.text), S(held), 10);
+            bound.type = canonical_type(s, var_type).a;
+            bound.scalar = scalar_of(s, bound.type);
+            return bound;
+        }
         Scalar var_scalar = scalar_of(s, var_type);
         const Type var_c = canonical_type(s, var_type);
         if (var_c.kind == TypeKind::Pointer && canonical_type(s, var_c.a).kind == TypeKind::Function && (qt_quals(canonical(s, var_type)) & kQualConst) &&

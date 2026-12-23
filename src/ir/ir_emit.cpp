@@ -15648,11 +15648,12 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
 bool is_initializer_list(Sema* s, QualType type, QualType* element);
 void initializer_list_into(Emit* e, QualType list, QualType element, const u32* nodes, u32 count, Str made);
 
-// A base or a member at `at` of an object made in place, by no constructor of its class, has been made: an exception from here on
+// A base or a member of an object made in place, `offset` into the part of it at `to`, by no constructor of its class, has been made: an exception from here on
 // destroys it. It is listed with the temporaries, the newest last, until the object is whole (parts_done).
-static void made_part(Emit* e, Str at, QualType type) {
+static void made_part(Emit* e, Str to, u64 offset, QualType type) {
     if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
     if (e->temp_count == kMaxTemps) return (void)fail(e, "this many members with destructors");
+    const Str at = offset_address(e, to, offset);
     const u32 i = e->temp_count++;
     e->stacks.temp_at[i] = at;
     e->stacks.temp_type[i] = type;
@@ -15677,15 +15678,15 @@ static void make_bases(Emit* e, QualType type, u32 first, u32 end, Str to) {
         Why why = Why::None;
         const RecordLayout* ol = layout_of(s, other.decl, other.inst, &why);
         if (ol == nullptr) return (void)fail(e, "a base whose layout is not known");
-        const Str at = offset_address(e, to, other.offset);
+        const u64 offset = other.offset;
         const QualType made = layout_type(s, ol);
         const bool whole = ol->vbase_count == 0;  // (one with virtual bases of its own is ended without them: not followed here)
         const u32 floor = e->temp_floor;
         e->temp_floor = e->temp_count;
-        construct_into(e, made, 0, true, at);
+        construct_into(e, made, 0, true, offset_address(e, to, offset));
         flush_temps(e);
         e->temp_floor = floor;
-        if (whole) made_part(e, at, made);
+        if (whole) made_part(e, to, offset, made);
     }
 }
 
@@ -15711,7 +15712,7 @@ static void make_members(Emit* e, QualType type, Str to) {
         default_member(e, layout, i, to);
         flush_temps(e);
         e->temp_floor = floor;
-        if (field_type != 0 && canonical_type(s, field_type).kind == TypeKind::Record) made_part(e, offset_address(e, to, bits / 8), field_type & ~kQualMask);
+        if (field_type != 0 && canonical_type(s, field_type).kind == TypeKind::Record) made_part(e, to, bits / 8, field_type & ~kQualMask);
     }
 }
 
@@ -16182,7 +16183,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             e->inherited = &call;
             const bool whole = plain_layout(s, at)->vbase_count == 0;
             emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, offset_address(e, to, offset));
-            if (whole) made_part(e, offset_address(e, to, offset), at);
+            if (whole) made_part(e, to, offset, at);
             while (depth != 0 && e->why == nullptr) {
                 --depth;
                 const InheritedStep step = call.steps[depth];
@@ -16192,7 +16193,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 store_table(e, base_part, plain_layout(s, step.type));
                 make_members(e, step.type, base_part);
                 parts_done(e, step.first_part);
-                if (depth != 0) made_part(e, base_part, step.type);
+                if (depth != 0) made_part(e, base_part, 0, step.type);
             }
             return;
         }

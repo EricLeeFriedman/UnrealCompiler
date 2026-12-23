@@ -12314,7 +12314,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (!c11 && ((str_eq(rest, str_lit("load")) && argc == 3) || (str_eq(rest, str_lit("store")) && argc == 3) || (str_eq(rest, str_lit("exchange")) && argc == 4))) {
             // By pointers: "__atomic_store(p, &v, order)" writes *&v to *p, "__atomic_load(p, r,
             // order)" writes *p to *r, "__atomic_exchange(p, &v, r, order)" does both.
+            // (The order is evaluated after the first pointer, as clang does.)
             Val place = rvalue(e, args[0]);
+            Val order = rvalue(e, args[argc - 1]);
+            (void)order;
             Val other = rvalue(e, args[1]);
             Val result = {};
             if (str_eq(rest, str_lit("exchange"))) result = rvalue(e, p->nodes.data[args[1]].next);
@@ -12341,9 +12344,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                                 : str_eq(rest, str_lit("fetch_or")) ? "or" : str_eq(rest, str_lit("fetch_xor")) ? "xor" : str_eq(rest, str_lit("exchange_n")) ? "xchg" : nullptr;
         if (operation != nullptr && argc == 3 && (sc.kind == kInt || operation[1] == 'c')) {
             Val place = rvalue(e, args[0]);
-            Val operand = convert(e, rvalue(e, args[1]), held, false);
+            // (The order before the value, as clang evaluates them.)
             Val order = rvalue(e, args[2]);
             (void)order;
+            Val operand = convert(e, rvalue(e, args[1]), held, false);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
             v.text = temp_name(e);
@@ -12362,9 +12366,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         }
         if (str_eq(rest, str_lit("store_n")) && argc == 3) {
             Val place = rvalue(e, args[0]);
-            Val operand = convert(e, rvalue(e, args[1]), held, false);
+            // (The order before the value, as clang evaluates them.)
             Val order = rvalue(e, args[2]);
             (void)order;
+            Val operand = convert(e, rvalue(e, args[1]), held, false);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
             putf(e->out, "  store atomic %s %.*s, ptr %.*s seq_cst, align %u\n", ty, S(operand.text), S(place.text), align);
@@ -12376,13 +12381,15 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             u32 rest_args[3] = {};
             u32 at = 0;
             for (u32 arg = p->nodes.data[args[2]].next; arg != 0 && at < 3; arg = p->nodes.data[arg].next) rest_args[at++] = arg;
+            // (The first order before the values and "weak" last, as clang evaluates them.)
+            const u32 orders = c11 ? 0 : 1;
             Val place = rvalue(e, args[0]);
+            Val ignored = rvalue(e, rest_args[orders]);
             Val expected = rvalue(e, args[1]);
             Val desired = convert(e, rvalue(e, args[2]), held, false);
-            for (u32 i = 0; i < at; ++i) {
-                Val ignored = rvalue(e, rest_args[i]);
-                (void)ignored;
-            }
+            ignored = rvalue(e, rest_args[orders + 1]);
+            if (!c11) ignored = rvalue(e, rest_args[0]);
+            (void)ignored;
             if (e->why != nullptr) return Val{};
             if (expected.scalar.kind != kPointer) return fail(e, "an atomic operation on this");
             ensure_block(e);
@@ -14692,6 +14699,9 @@ Val call_expr(Emit* e, u32 node) {
                     args[argc++] = arg;
                 }
                 e->closure = &call;
+                // ("__builtin_memset(p, 0, n)" where nothing declares memset: the function the call itself declares.)
+                const Node& named = p->nodes.data[through];
+                e->args_in_order = argc > 1 && named.kind == NodeKind::Name && named.ref != 0 && expanded_library_call(s, named.ref);
                 return emit_call(e, node, 0, 0, 0, false, args, argc, false);
             }
         }

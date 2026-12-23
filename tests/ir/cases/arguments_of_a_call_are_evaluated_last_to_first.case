@@ -95,6 +95,11 @@ int run() {
     is(before, 321);
     Allocated* made = new (next(), next()) Allocated(next(), next());
     is(Allocated::given * 100 + made->v, 2143);
+    // (Nothing declares memset here: clang makes it itself, first to last.)
+    char bytes[4];
+    before = 0;
+    __builtin_memset((before = before * 10 + 1, bytes), (before = before * 10 + 2, 0), (before = before * 10 + 3, 4));
+    is(before + bytes[3], 123);
     refers(1, 2, 3);
     is(ended, 123);
     is(three(next(), three(0, next(), next()) % 10, next()), 421);

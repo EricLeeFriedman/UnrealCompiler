@@ -238,6 +238,7 @@ L0:
   %v146 = alloca [1 x i8], align 1
   %v152 = alloca i32, align 4
   %v153 = alloca ptr, align 8
+  %v154 = alloca [4 x i8], align 1
   %t0 = call i32 @"?next@@YAHXZ"()
   %t1 = call i32 @"?next@@YAHXZ"()
   %t2 = call i32 @"?next@@YAHXZ"()
@@ -455,25 +456,47 @@ L0:
   %t171 = load i32, ptr %t170, align 4
   %t172 = add nsw i32 %t169, %t171
   call void @"?is@@YAXHH@Z"(i32 %t172, i32 2143)
-  %t173 = call ptr @"??0Ends@@QEAA@H@Z"(ptr %m28, i32 3)
-  %t174 = call ptr @"??0Ends@@QEAA@H@Z"(ptr %m29, i32 2)
-  %t175 = call ptr @"??0Ends@@QEAA@H@Z"(ptr %m30, i32 1)
-  %t176 = call i32 @"?refers@@YAHAEBUEnds@@00@Z"(ptr %m30, ptr %m29, ptr %m28)
+  store i32 0, ptr %v152, align 4
+  %t173 = load i32, ptr %v152, align 4
+  %t174 = mul nsw i32 %t173, 10
+  %t175 = add nsw i32 %t174, 1
+  store i32 %t175, ptr %v152, align 4
+  %t176 = load i32, ptr %v152, align 4
+  %t177 = mul nsw i32 %t176, 10
+  %t178 = add nsw i32 %t177, 2
+  store i32 %t178, ptr %v152, align 4
+  %t179 = load i32, ptr %v152, align 4
+  %t180 = mul nsw i32 %t179, 10
+  %t181 = add nsw i32 %t180, 3
+  store i32 %t181, ptr %v152, align 4
+  %t182 = sext i32 4 to i64
+  %t183 = call ptr @"memset"(ptr %v154, i32 0, i64 %t182)
+  %t184 = load i32, ptr %v152, align 4
+  %t185 = sext i32 3 to i64
+  %t186 = getelementptr inbounds i8, ptr %v154, i64 %t185
+  %t187 = load i8, ptr %t186, align 1
+  %t188 = sext i8 %t187 to i32
+  %t189 = add nsw i32 %t184, %t188
+  call void @"?is@@YAXHH@Z"(i32 %t189, i32 123)
+  %t190 = call ptr @"??0Ends@@QEAA@H@Z"(ptr %m28, i32 3)
+  %t191 = call ptr @"??0Ends@@QEAA@H@Z"(ptr %m29, i32 2)
+  %t192 = call ptr @"??0Ends@@QEAA@H@Z"(ptr %m30, i32 1)
+  %t193 = call i32 @"?refers@@YAHAEBUEnds@@00@Z"(ptr %m30, ptr %m29, ptr %m28)
   call void @"??1Ends@@QEAA@XZ"(ptr %m30)
   call void @"??1Ends@@QEAA@XZ"(ptr %m29)
   call void @"??1Ends@@QEAA@XZ"(ptr %m28)
-  %t177 = load i32, ptr @"?ended@@3HA", align 4
-  call void @"?is@@YAXHH@Z"(i32 %t177, i32 123)
-  %t178 = call i32 @"?next@@YAHXZ"()
-  %t179 = call i32 @"?next@@YAHXZ"()
-  %t180 = call i32 @"?next@@YAHXZ"()
-  %t181 = call i32 @"?three@@YAHHHH@Z"(i32 0, i32 %t180, i32 %t179)
-  %t182 = srem i32 %t181, 10
-  %t183 = call i32 @"?next@@YAHXZ"()
-  %t184 = call i32 @"?three@@YAHHHH@Z"(i32 %t183, i32 %t182, i32 %t178)
-  call void @"?is@@YAXHH@Z"(i32 %t184, i32 421)
-  %t185 = load i32, ptr @"?right@@3HA", align 4
-  ret i32 %t185
+  %t194 = load i32, ptr @"?ended@@3HA", align 4
+  call void @"?is@@YAXHH@Z"(i32 %t194, i32 123)
+  %t195 = call i32 @"?next@@YAHXZ"()
+  %t196 = call i32 @"?next@@YAHXZ"()
+  %t197 = call i32 @"?next@@YAHXZ"()
+  %t198 = call i32 @"?three@@YAHHHH@Z"(i32 0, i32 %t197, i32 %t196)
+  %t199 = srem i32 %t198, 10
+  %t200 = call i32 @"?next@@YAHXZ"()
+  %t201 = call i32 @"?three@@YAHHHH@Z"(i32 %t200, i32 %t199, i32 %t195)
+  call void @"?is@@YAXHH@Z"(i32 %t201, i32 421)
+  %t202 = load i32, ptr @"?right@@3HA", align 4
+  ret i32 %t202
 }
 
 define linkonce_odr dso_local ptr @"??0Triple@@QEAA@HHH@Z"(ptr %this, i32 %a0, i32 %a1, i32 %a2) comdat {
@@ -670,15 +693,15 @@ $"??0Side@@QEAA@H@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$of_pack@USide@@U1@U1@@@YAHUSide@@00@Z"(i32 %a0, i32 %a1, i32 %a2) comdat {
 L0:
-  %v155 = alloca [4 x i8], align 4
-  %v156 = alloca [4 x i8], align 4
   %v157 = alloca [4 x i8], align 4
-  store i32 %a0, ptr %v155, align 4
-  store i32 %a1, ptr %v156, align 4
-  store i32 %a2, ptr %v157, align 4
-  %t0 = load i32, ptr %v157, align 4
-  %t1 = load i32, ptr %v156, align 4
-  %t2 = load i32, ptr %v155, align 4
+  %v158 = alloca [4 x i8], align 4
+  %v159 = alloca [4 x i8], align 4
+  store i32 %a0, ptr %v157, align 4
+  store i32 %a1, ptr %v158, align 4
+  store i32 %a2, ptr %v159, align 4
+  %t0 = load i32, ptr %v159, align 4
+  %t1 = load i32, ptr %v158, align 4
+  %t2 = load i32, ptr %v157, align 4
   %t3 = call i32 @"?three@@YAHHHH@Z"(i32 %t2, i32 %t1, i32 %t0)
   ret i32 %t3
 }
@@ -700,14 +723,14 @@ $"??$pattern@$09$0BE@@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local void @"??$make@UTriple@@HH@@YA?AUTriple@@$$QEAH0@Z"(ptr sret([12 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
 L0:
-  %v155 = alloca ptr, align 8
-  %v156 = alloca ptr, align 8
-  store ptr %a0, ptr %v155, align 8
-  store ptr %a1, ptr %v156, align 8
+  %v157 = alloca ptr, align 8
+  %v158 = alloca ptr, align 8
+  store ptr %a0, ptr %v157, align 8
+  store ptr %a1, ptr %v158, align 8
   %t0 = call i32 @"?next@@YAHXZ"()
-  %t1 = load ptr, ptr %v156, align 8
+  %t1 = load ptr, ptr %v158, align 8
   %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %v155, align 8
+  %t3 = load ptr, ptr %v157, align 8
   %t4 = load i32, ptr %t3, align 4
   %t5 = call ptr @"??0Triple@@QEAA@HHH@Z"(ptr %ret, i32 %t4, i32 %t2, i32 %t0)
   ret void
@@ -837,4 +860,6 @@ $"?in_table@Object@@UEAAHHH@Z" = comdat any
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+
+declare dso_local ptr @"memset"(ptr, i32, i64)
 

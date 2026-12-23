@@ -2310,11 +2310,16 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
         args[0] = auto_source(t, decl, depth + 1);
         if (args[argc++].type == 0) return 0;
     }
-    QualType made = deduce_class_arguments(s, template_key(s, named), owner, args, argc, name_tok);
+    // (As written outside a template, only the guides declared before it are there.)
+    const bool as_written = !p->lang_c && !t->in_template && t->body_inst == 0 && t->env.inst == 0;
+    const u32 guides_before = as_written ? name_tok : 0;
+    QualType made = deduce_class_arguments(s, template_key(s, named), owner, args, argc, name_tok, guides_before);
     // ("X x;" of a class template none of whose arguments is given by default or by a guide: nothing to deduce them from,
     // [over.match.class.deduct]; as written, not in a template nor only judged.)
-    if (made == 0 && argc == 0 && p->decls.data[named].kind == DeclKind::ClassTemplate && class_arguments_not_deducible_from_nothing(s, template_key(s, named)) &&
-        !p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !through_parameter) {
+    // (Or of any whose guides, written and made from its constructors, all certainly refuse the arguments.)
+    if (made == 0 && as_written && !t->judging && s->unevaluated == 0 && !through_parameter &&
+        ((argc == 0 && p->decls.data[named].kind == DeclKind::ClassTemplate && class_arguments_not_deducible_from_nothing(s, template_key(s, named))) ||
+         class_deduction_fails(s, template_key(s, named), owner, args, argc, d.init != 0 && in.kind == NodeKind::InitList, guides_before))) {
         sema_report(s, name_tok, DiagSeverity::Error, DiagCode::NoDeductionGuide);
     }
     return made;
@@ -5223,7 +5228,8 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
         }
     }
-    if (found == Found::Yes && name.kind == Tok::Identifier && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c &&
+    if (found == Found::Yes && name.kind == Tok::Identifier && !t->in_template && !t->judging &&
+        (t->body_inst == 0 || !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw))) && s->unevaluated == 0 && !s->p->lang_c &&
         member_in_unrelated_bases(s, cls.decl, cls.inst, ident)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
     }
@@ -11049,6 +11055,8 @@ bool deduced_class_fails(Typer* t, u32 type_node, u32 first_arg) {
     if (tn.kind != NodeKind::Type || !read_class_template_name(s, tn.tok, tn.extra, t->env, &key, &owner)) return false;
     Expr args[kMaxCallArgs] = {};
     u32 argc = 0;
+    const bool from_list = first_arg != 0 && p->nodes.data[first_arg].kind == NodeKind::InitList && p->nodes.data[first_arg].next == 0;
+    if (from_list) first_arg = p->nodes.data[first_arg].first;
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList) return false;
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
@@ -11068,7 +11076,7 @@ bool deduced_class_fails(Typer* t, u32 type_node, u32 first_arg) {
         if (args[argc].type == 0 || is_unresolved(s, args[argc].type)) return false;
         ++argc;
     }
-    return class_deduction_fails(s, key, owner, args, argc);
+    return class_deduction_fails(s, key, owner, args, argc, from_list);
 }
 
 // Whether "static_cast<To>(from)" of pointers is certainly not valid: to or from a pointer to a
@@ -11110,7 +11118,14 @@ Expr cast_expr(Typer* t, const Node& n) {
         return prvalue(decayed(s, operand));
     }
     QualType type = node_type(t, n.first);
-    if (type == 0) type = deduced_class(t, n.first, s->p->nodes.data[n.first].next, 0);
+    if (type == 0) {
+        const u32 first_arg = s->p->nodes.data[n.first].next;
+        type = deduced_class(t, n.first, first_arg, 0);
+        // ("A{3, 4.0}" of a class template no guide of which takes the arguments; as written, not in a template nor only judged.)
+        if (type == 0 && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && first_arg != 0 && deduced_class_fails(t, n.first, first_arg)) {
+            sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::NoDeductionGuide);
+        }
+    }
     if (type == 0) return unknown();
     // (A cast to a type that failed to substitute, "static_cast<T&&>(x)" for a void T: the
     // expression is not valid, which a judged context takes as a failed substitution.)
@@ -15537,7 +15552,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
         if (type == 0 || is_unresolved(s, type)) {
             // ("X x;" of a class template: its arguments are deduced here, which reports where there is nothing to deduce
             // them from.)
-            if (type != 0 && !is_auto) deduced_class_variable(t, decl, 0);
+            if (!is_auto) deduced_class_variable(t, decl, 0);
             put_text(scratch, str_lit("?type"));
             continue;
         }
@@ -15883,6 +15898,20 @@ static int annotate_branch(void* context, u32 node, u32 function) {
     return value.bits != 0 ? 1 : 2;
 }
 
+// A member of the class named alone in a member function, "x++;" for "this->x++;", that is found in two of its bases: an error.
+static void report_member_name_in_two_bases(Sema* s, const Typer* t, const Node& n) {
+    const Parser* p = s->p;
+    if (t->cls == 0 || t->in_template || t->judging || s->unevaluated != 0 || p->lang_c || (n.extra != 0 && n.extra != n.tok)) return;
+    if (t->body_inst != 0 && (s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw))) return;
+    const PpToken& name = tok_at(s, n.tok);
+    if (name.kind != Tok::Identifier) return;
+    // (What the parser found it to be: a base's member, or, where it found none, a name looked for again in the class.)
+    const u32 scope = n.ref != 0 ? p->decls.data[n.ref].scope : 0;
+    if (scope != 0 && (p->scopes.data[scope].kind != ScopeKind::Class || p->scopes.data[scope].owner == t->cls)) return;
+    const Type self = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
+    if (self.kind == TypeKind::Record && member_in_unrelated_bases(s, self.a, self.d, name.ident)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
+}
+
 static Str annotate_expression(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch) {
     Annotation* a = static_cast<Annotation*>(context);
     a->s->report_muted += a->undecided;
@@ -15941,6 +15970,8 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
         // A name has no word, but in an instance a template's value parameter is the literal
         // clang puts in its place.
         const Node& name = s->p->nodes.data[node];
+        // (Not in an instance: the name was bound where the template is, with no base that depends on its parameters looked in.)
+        if (a->typer.body_inst == 0) report_member_name_in_two_bases(s, &a->typer, name);
         // (A name nothing declares is an error wherever it stands: a condition, an expression statement, "return x;".)
         if (name.ref == 0 && a->typer.body_inst == 0) type_expr(&a->typer, node, 0);
         if (a->typer.body_inst == 0 || name.ref == 0 || s->p->decls.data[name.ref].kind != DeclKind::TemplateValueParam) return Str{};
@@ -18796,7 +18827,17 @@ static void check_name_rival(Sema* s, const NameRival& rival) {
 static void check_global_initializer(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization))) return;
+    if (d.flags & (kDeclTemplated | kDeclSpecialization)) return;
+    if (d.init == 0) {
+        // ("X x;" of a class template: its arguments are deduced here, which reports where there is nothing to deduce them from.)
+        if (d.kind != DeclKind::Var || p->lang_c || p->scopes.data[d.scope].kind != ScopeKind::Namespace) return;
+        const QualType type = decl_type(s, decl, 0);
+        if ((type != 0 && !is_unresolved(s, type)) || decl_is_dependent(s, decl)) return;
+        Typer t = {};
+        typer_begin(s, &t, decl);
+        if (!t.in_template) deduced_class_variable(&t, decl, 0);
+        return;
+    }
     if (d.kind == DeclKind::Var) {
         if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) return;
     } else if (d.kind != DeclKind::Field && d.kind != DeclKind::Param) {

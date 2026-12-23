@@ -838,6 +838,12 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         syntax->decl_end = p->pos;
         if (is_final) syntax->extra |= kSyntaxFinal;
         syntax->extra |= model_bits;
+        if (kw_of(p->toks.data[key_tok]) == Kw::interface_) {
+            // The functions of an "__interface" are pure virtual, written so or not.
+            for (u32 f = p->decls.data[cls].first_child; f != 0; f = p->decls.data[f].next) {
+                if (p->decls.data[f].kind == DeclKind::Function) syntax_of(p, f)->extra |= kSyntaxVirtual | kSyntaxPure;
+            }
+        }
         p->scopes.data[class_scope].flags |= kScopeComplete;
         if (p->class_depth == 0) ok = run_deferred(p, deferred_from);
     }

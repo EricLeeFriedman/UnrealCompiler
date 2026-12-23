@@ -525,17 +525,17 @@ L0:
   store float %t66, ptr %t67, align 4
   %t68 = load <4 x float>, ptr %v92, align 1
   call void @"?keep@@YAXT__m128@@PEAT1@@Z"(<4 x float> %t68, ptr %v101)
-  %t69 = load <8 x i16>, ptr %v99, align 1
-  %t70 = load <8 x i16>, ptr %v100, align 1
-  %t71 = call <16 x i8> @"?bytes@@YA?AT?$__vector@D$0BA@@__clang@@T?$__vector@F$07@2@0@Z"(<8 x i16> %t69, <8 x i16> %t70)
+  %t69 = load <8 x i16>, ptr %v100, align 1
+  %t70 = load <8 x i16>, ptr %v99, align 1
+  %t71 = call <16 x i8> @"?bytes@@YA?AT?$__vector@D$0BA@@__clang@@T?$__vector@F$07@2@0@Z"(<8 x i16> %t70, <8 x i16> %t69)
   store <16 x i8> %t71, ptr %v102, align 1
-  %t72 = load <4 x i32>, ptr %v95, align 1
-  %t73 = load <4 x i32>, ptr %v96, align 1
-  %t74 = call <8 x i16> @"?words@@YA?AT?$__vector@F$07@__clang@@T?$__vector@H$03@2@0@Z"(<4 x i32> %t72, <4 x i32> %t73)
+  %t72 = load <4 x i32>, ptr %v96, align 1
+  %t73 = load <4 x i32>, ptr %v95, align 1
+  %t74 = call <8 x i16> @"?words@@YA?AT?$__vector@F$07@__clang@@T?$__vector@H$03@2@0@Z"(<4 x i32> %t73, <4 x i32> %t72)
   store <8 x i16> %t74, ptr %v103, align 1
-  %t75 = load <2 x double>, ptr %v93, align 1
-  %t76 = load <2 x double>, ptr %v94, align 1
-  %t77 = call <2 x double> @"?most@@YA?AU__m128d@@U1@0@Z"(<2 x double> %t75, <2 x double> %t76)
+  %t75 = load <2 x double>, ptr %v94, align 1
+  %t76 = load <2 x double>, ptr %v93, align 1
+  %t77 = call <2 x double> @"?most@@YA?AU__m128d@@U1@0@Z"(<2 x double> %t76, <2 x double> %t75)
   store <2 x double> %t77, ptr %v104, align 1
   %t78 = load <2 x double>, ptr %v93, align 1
   %t79 = call <2 x double> @"?nearest@@YA?AU__m128d@@U1@@Z"(<2 x double> %t78)
@@ -576,9 +576,9 @@ L0:
   %t95 = load <4 x float>, ptr %v91, align 1
   %t96 = call <4 x float> @"?down@@YA?AT__m128@@T1@@Z"(<4 x float> %t95)
   %t97 = call i32 @"?sum_f@@YAHT__m128@@@Z"(<4 x float> %t96)
-  %t98 = load <4 x float>, ptr %v91, align 1
-  %t99 = load <4 x float>, ptr %v92, align 1
-  %t100 = call <4 x float> @"?least@@YA?AT__m128@@T1@0@Z"(<4 x float> %t98, <4 x float> %t99)
+  %t98 = load <4 x float>, ptr %v92, align 1
+  %t99 = load <4 x float>, ptr %v91, align 1
+  %t100 = call <4 x float> @"?least@@YA?AT__m128@@T1@0@Z"(<4 x float> %t99, <4 x float> %t98)
   %t101 = call i32 @"?sum_f@@YAHT__m128@@@Z"(<4 x float> %t100)
   %t102 = add nsw i32 %t97, %t101
   %t103 = sext i32 0 to i64
@@ -662,9 +662,9 @@ L0:
   %t178 = call <4 x i32> @"?order@@YA?AT?$__vector@H$03@__clang@@T12@@Z"(<4 x i32> %t177)
   %t179 = call i32 @"?sum@@YAHT?$__vector@H$03@__clang@@@Z"(<4 x i32> %t178)
   %t180 = srem i32 %t179, 1000
-  %t181 = load <4 x float>, ptr %v91, align 1
-  %t182 = load <4 x float>, ptr %v92, align 1
-  %t183 = call <4 x float> @"?blend@@YA?AT__m128@@T1@0@Z"(<4 x float> %t181, <4 x float> %t182)
+  %t181 = load <4 x float>, ptr %v92, align 1
+  %t182 = load <4 x float>, ptr %v91, align 1
+  %t183 = call <4 x float> @"?blend@@YA?AT__m128@@T1@0@Z"(<4 x float> %t182, <4 x float> %t181)
   %t184 = call i32 @"?sum_f@@YAHT__m128@@@Z"(<4 x float> %t183)
   %t185 = add nsw i32 %t180, %t184
   %t186 = load <4 x i32>, ptr %v95, align 1
@@ -731,20 +731,20 @@ L0:
   %t246 = load i32, ptr %v114, align 4
   %t247 = add nsw i32 %t246, %t245
   store i32 %t247, ptr %v114, align 4
-  %t248 = load <4 x i32>, ptr %v95, align 1
-  %t249 = load <4 x i32>, ptr %v96, align 1
-  %t250 = call <4 x i32> @"?lower@@YA?AT?$__vector@H$03@__clang@@T12@0@Z"(<4 x i32> %t248, <4 x i32> %t249)
+  %t248 = load <4 x i32>, ptr %v96, align 1
+  %t249 = load <4 x i32>, ptr %v95, align 1
+  %t250 = call <4 x i32> @"?lower@@YA?AT?$__vector@H$03@__clang@@T12@0@Z"(<4 x i32> %t249, <4 x i32> %t248)
   %t251 = call i32 @"?sum@@YAHT?$__vector@H$03@__clang@@@Z"(<4 x i32> %t250)
   %t252 = srem i32 %t251, 1000
-  %t253 = load <4 x i32>, ptr %v97, align 1
-  %t254 = load <4 x i32>, ptr %v98, align 1
-  %t255 = call <4 x i32> @"?higher@@YA?AT?$__vector@I$03@__clang@@T12@0@Z"(<4 x i32> %t253, <4 x i32> %t254)
+  %t253 = load <4 x i32>, ptr %v98, align 1
+  %t254 = load <4 x i32>, ptr %v97, align 1
+  %t255 = call <4 x i32> @"?higher@@YA?AT?$__vector@I$03@__clang@@T12@0@Z"(<4 x i32> %t254, <4 x i32> %t253)
   %t256 = call i32 @"?sum@@YAHT?$__vector@H$03@__clang@@@Z"(<4 x i32> %t255)
   %t257 = srem i32 %t256, 1000
   %t258 = add nsw i32 %t252, %t257
-  %t259 = load <4 x float>, ptr %v91, align 1
-  %t260 = load <4 x float>, ptr %v92, align 1
-  %t261 = call <4 x float> @"?higher_f@@YA?AT__m128@@T1@0@Z"(<4 x float> %t259, <4 x float> %t260)
+  %t259 = load <4 x float>, ptr %v92, align 1
+  %t260 = load <4 x float>, ptr %v91, align 1
+  %t261 = call <4 x float> @"?higher_f@@YA?AT__m128@@T1@0@Z"(<4 x float> %t260, <4 x float> %t259)
   %t262 = call i32 @"?sum_f@@YAHT__m128@@@Z"(<4 x float> %t261)
   %t263 = add nsw i32 %t258, %t262
   %t264 = load <4 x i32>, ptr %v95, align 1

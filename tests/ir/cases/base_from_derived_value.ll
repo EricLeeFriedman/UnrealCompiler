@@ -29,9 +29,9 @@ define dso_local void @"?slice_temp@@YA?AUV2@@XZ"(ptr sret([8 x i8]) align 4 %re
 L0:
   %m0 = alloca [16 x i8], align 4
   %v53 = getelementptr inbounds i8, ptr %ret, i64 0
-  %t0 = sitofp i32 5 to float
-  %t1 = sitofp i32 6 to float
-  %t2 = call ptr @"??0Both@@QEAA@MM@Z"(ptr %m0, float %t0, float %t1)
+  %t0 = sitofp i32 6 to float
+  %t1 = sitofp i32 5 to float
+  %t2 = call ptr @"??0Both@@QEAA@MM@Z"(ptr %m0, float %t1, float %t0)
   %t3 = getelementptr inbounds i8, ptr %m0, i64 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v53, ptr align 4 %t3, i64 8, i1 false)
   ret void
@@ -47,14 +47,14 @@ L0:
   %v58 = alloca [16 x i8], align 4
   %v59 = alloca [8 x i8], align 4
   %v60 = alloca [8 x i8], align 4
-  %t0 = sitofp i32 1 to float
-  %t1 = sitofp i32 2 to float
-  %t2 = call ptr @"??0V2@@QEAA@MM@Z"(ptr %v55, float %t0, float %t1)
+  %t0 = sitofp i32 2 to float
+  %t1 = sitofp i32 1 to float
+  %t2 = call ptr @"??0V2@@QEAA@MM@Z"(ptr %v55, float %t1, float %t0)
   %t3 = call ptr @"??0D2@@QEAA@MM@Z"(ptr %v56, float 0x4008000000000000, float 0x4010000000000000)
   %t4 = call ptr @"??0D2@@QEAA@MM@Z"(ptr %v57, float 0x4024000000000000, float 0x4034000000000000)
-  %t5 = sitofp i32 7 to float
-  %t6 = sitofp i32 8 to float
-  %t7 = call ptr @"??0Both@@QEAA@MM@Z"(ptr %v58, float %t5, float %t6)
+  %t5 = sitofp i32 8 to float
+  %t6 = sitofp i32 7 to float
+  %t7 = call ptr @"??0Both@@QEAA@MM@Z"(ptr %v58, float %t6, float %t5)
   %t8 = call ptr @"??Y@YAAEAUV2@@AEAU0@AEBUD2@@@Z"(ptr %v55, ptr %v56)
   %t9 = call ptr @"??Z@YAAEAUD2@@AEAU0@AEBU0@@Z"(ptr %v57, ptr %v56)
   call void @"?slice@@YA?AUV2@@AEBUBoth@@@Z"(ptr sret([8 x i8]) align 4 %v59, ptr %v58)
@@ -111,9 +111,9 @@ L0:
   store float %a1, ptr %v45, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 4
-  %t2 = load float, ptr %v44, align 4
-  %t3 = load float, ptr %v45, align 4
-  %t4 = call ptr @"??0V2@@QEAA@MM@Z"(ptr %t1, float %t2, float %t3)
+  %t2 = load float, ptr %v45, align 4
+  %t3 = load float, ptr %v44, align 4
+  %t4 = call ptr @"??0V2@@QEAA@MM@Z"(ptr %t1, float %t3, float %t2)
   %t5 = load ptr, ptr %this.addr, align 8
   %t6 = load ptr, ptr %this.addr, align 8
   store i32 1, ptr %t6, align 4
@@ -156,9 +156,9 @@ L0:
   store float %a0, ptr %v29, align 4
   store float %a1, ptr %v30, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load float, ptr %v29, align 4
-  %t2 = load float, ptr %v30, align 4
-  %t3 = call ptr @"??0V2@@QEAA@MM@Z"(ptr %t0, float %t1, float %t2)
+  %t1 = load float, ptr %v30, align 4
+  %t2 = load float, ptr %v29, align 4
+  %t3 = call ptr @"??0V2@@QEAA@MM@Z"(ptr %t0, float %t2, float %t1)
   %t4 = load ptr, ptr %this.addr, align 8
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5
@@ -175,9 +175,9 @@ L0:
   %v33 = alloca ptr, align 8
   store ptr %a0, ptr %v32, align 8
   store ptr %a1, ptr %v33, align 8
-  %t0 = load ptr, ptr %v32, align 8
-  %t1 = load ptr, ptr %v33, align 8
-  call void @"??H@YA?AUV2@@AEBU0@0@Z"(ptr sret([8 x i8]) align 4 %m2, ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v33, align 8
+  %t1 = load ptr, ptr %v32, align 8
+  call void @"??H@YA?AUV2@@AEBU0@0@Z"(ptr sret([8 x i8]) align 4 %m2, ptr %t1, ptr %t0)
   %t2 = load i64, ptr %m2, align 4
   %t3 = call ptr @"??0D2@@QEAA@UV2@@@Z"(ptr %m1, i64 %t2)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 8, i1 false)
@@ -198,18 +198,18 @@ L0:
   store ptr %a0, ptr %v35, align 8
   store ptr %a1, ptr %v36, align 8
   %t0 = load ptr, ptr %v35, align 8
-  %t1 = load float, ptr %t0, align 4
-  %t2 = load ptr, ptr %v36, align 8
-  %t3 = load float, ptr %t2, align 4
-  %t4 = fsub float %t1, %t3
-  %t5 = load ptr, ptr %v35, align 8
-  %t6 = getelementptr inbounds i8, ptr %t5, i64 4
-  %t7 = load float, ptr %t6, align 4
-  %t8 = load ptr, ptr %v36, align 8
-  %t9 = getelementptr inbounds i8, ptr %t8, i64 4
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 4
+  %t2 = load float, ptr %t1, align 4
+  %t3 = load ptr, ptr %v36, align 8
+  %t4 = getelementptr inbounds i8, ptr %t3, i64 4
+  %t5 = load float, ptr %t4, align 4
+  %t6 = fsub float %t2, %t5
+  %t7 = load ptr, ptr %v35, align 8
+  %t8 = load float, ptr %t7, align 4
+  %t9 = load ptr, ptr %v36, align 8
   %t10 = load float, ptr %t9, align 4
-  %t11 = fsub float %t7, %t10
-  %t12 = call ptr @"??0V2@@QEAA@MM@Z"(ptr %m1, float %t4, float %t11)
+  %t11 = fsub float %t8, %t10
+  %t12 = call ptr @"??0V2@@QEAA@MM@Z"(ptr %m1, float %t11, float %t6)
   %t13 = load i64, ptr %m1, align 4
   %t14 = call ptr @"??0D2@@QEAA@UV2@@@Z"(ptr %m0, i64 %t13)
   %t15 = load ptr, ptr %v35, align 8
@@ -227,18 +227,18 @@ L0:
   store ptr %a0, ptr %v21, align 8
   store ptr %a1, ptr %v22, align 8
   %t0 = load ptr, ptr %v21, align 8
-  %t1 = load float, ptr %t0, align 4
-  %t2 = load ptr, ptr %v22, align 8
-  %t3 = load float, ptr %t2, align 4
-  %t4 = fadd float %t1, %t3
-  %t5 = load ptr, ptr %v21, align 8
-  %t6 = getelementptr inbounds i8, ptr %t5, i64 4
-  %t7 = load float, ptr %t6, align 4
-  %t8 = load ptr, ptr %v22, align 8
-  %t9 = getelementptr inbounds i8, ptr %t8, i64 4
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 4
+  %t2 = load float, ptr %t1, align 4
+  %t3 = load ptr, ptr %v22, align 8
+  %t4 = getelementptr inbounds i8, ptr %t3, i64 4
+  %t5 = load float, ptr %t4, align 4
+  %t6 = fadd float %t2, %t5
+  %t7 = load ptr, ptr %v21, align 8
+  %t8 = load float, ptr %t7, align 4
+  %t9 = load ptr, ptr %v22, align 8
   %t10 = load float, ptr %t9, align 4
-  %t11 = fadd float %t7, %t10
-  %t12 = call ptr @"??0V2@@QEAA@MM@Z"(ptr %ret, float %t4, float %t11)
+  %t11 = fadd float %t8, %t10
+  %t12 = call ptr @"??0V2@@QEAA@MM@Z"(ptr %ret, float %t11, float %t6)
   ret void
 }
 

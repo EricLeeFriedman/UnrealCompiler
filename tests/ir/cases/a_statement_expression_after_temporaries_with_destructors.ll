@@ -61,11 +61,11 @@ define dso_local i32 @"?k@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v26 = alloca [4 x i8], align 4
-  %t0 = call ptr @"??0A@@QEAA@H@Z"(ptr %m0, i32 5)
-  %t1 = call ptr @"??0A@@QEAA@H@Z"(ptr %v26, i32 6)
-  %t2 = load i32, ptr %v26, align 4
+  %t0 = call ptr @"??0A@@QEAA@H@Z"(ptr %v26, i32 6)
+  %t1 = load i32, ptr %v26, align 4
   call void @"??1A@@QEAA@XZ"(ptr %v26)
-  %t3 = call i32 @"?h@@YAHAEBUA@@H@Z"(ptr %m0, i32 %t2)
+  %t2 = call ptr @"??0A@@QEAA@H@Z"(ptr %m0, i32 5)
+  %t3 = call i32 @"?h@@YAHAEBUA@@H@Z"(ptr %m0, i32 %t1)
   call void @"??1A@@QEAA@XZ"(ptr %m0)
   ret i32 %t3
 }

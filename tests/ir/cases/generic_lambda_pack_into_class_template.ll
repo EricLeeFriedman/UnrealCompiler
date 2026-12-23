@@ -26,15 +26,15 @@ L0:
   %v41 = alloca ptr, align 8
   store ptr %a0, ptr %v40, align 8
   store ptr %a1, ptr %v41, align 8
-  %t0 = load ptr, ptr %v40, align 8
+  %t0 = load ptr, ptr %v41, align 8
   %t1 = load i32, ptr %t0, align 4
   %t2 = call i32 @"?fwd@?$traits@$$QEAH@@SAHH@Z"(i32 %t1)
   store i32 %t2, ptr %m0, align 4
-  %t3 = load ptr, ptr %v41, align 8
+  %t3 = load ptr, ptr %v40, align 8
   %t4 = load i32, ptr %t3, align 4
   %t5 = call i32 @"?fwd@?$traits@$$QEAH@@SAHH@Z"(i32 %t4)
   store i32 %t5, ptr %m1, align 4
-  %t6 = call ptr @"??0?$tup@$$QEAH$$QEAH@@QEAA@$$QEAH0@Z"(ptr %ret, ptr %m0, ptr %m1)
+  %t6 = call ptr @"??0?$tup@$$QEAH$$QEAH@@QEAA@$$QEAH0@Z"(ptr %ret, ptr %m1, ptr %m0)
   ret void
 }
 
@@ -46,9 +46,9 @@ L0:
   %m3 = alloca [4 x i8], align 4
   %v29 = alloca [1 x i8], align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v29, ptr align 1 %m0, i64 1, i1 false)
-  store i32 4, ptr %m1, align 4
-  store i32 5, ptr %m2, align 4
-  call void @"lambda.3"(ptr %v29, ptr sret([4 x i8]) align 4 %m3, ptr %m1, ptr %m2)
+  store i32 5, ptr %m1, align 4
+  store i32 4, ptr %m2, align 4
+  call void @"lambda.3"(ptr %v29, ptr sret([4 x i8]) align 4 %m3, ptr %m2, ptr %m1)
   %t0 = load i32, ptr %m3, align 4
   ret i32 %t0
 }

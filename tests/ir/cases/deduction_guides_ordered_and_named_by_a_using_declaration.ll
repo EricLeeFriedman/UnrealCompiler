@@ -16,7 +16,7 @@ L0:
   %t1 = load i64, ptr %m0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v69, i64 8, i1 false)
   %t2 = load i64, ptr %m1, align 8
-  %t3 = call ptr @"??$?0U?$Iter@F@lib@@@?$Queue@FJH@lib@@QEAA@U?$Iter@F@1@0@Z"(ptr %v70, i64 %t1, i64 %t2)
+  %t3 = call ptr @"??$?0U?$Iter@F@lib@@@?$Queue@FJH@lib@@QEAA@U?$Iter@F@1@0@Z"(ptr %v70, i64 %t2, i64 %t1)
   %t4 = call i32 @"??$boxed@H@@YAHXZ"()
   %t5 = load ptr, ptr %v68, align 8
   %t6 = load i32, ptr %t5, align 4

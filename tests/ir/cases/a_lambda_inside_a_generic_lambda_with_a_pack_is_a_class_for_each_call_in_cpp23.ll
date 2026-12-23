@@ -50,9 +50,9 @@ L0:
   %v20 = alloca i8, align 1
   store i8 %a0, ptr %v42, align 1
   store i32 %a1, ptr %v43, align 4
-  %t0 = load i8, ptr %v42, align 1
-  %t1 = load i32, ptr %v43, align 4
-  %t2 = call i8 @"??$first@DH@@YADDH@Z"(i8 %t0, i32 %t1)
+  %t0 = load i32, ptr %v43, align 4
+  %t1 = load i8, ptr %v42, align 1
+  %t2 = call i8 @"??$first@DH@@YADDH@Z"(i8 %t1, i32 %t0)
   store i8 %t2, ptr %v20, align 1
   store ptr %v20, ptr %m0, align 8
   %t3 = call i32 @"lambda.4"(ptr %m0)
@@ -81,9 +81,9 @@ L0:
   %v20 = alloca double, align 8
   store double %a0, ptr %v42, align 8
   store i8 %a1, ptr %v43, align 1
-  %t0 = load double, ptr %v42, align 8
-  %t1 = load i8, ptr %v43, align 1
-  %t2 = call double @"??$first@ND@@YANND@Z"(double %t0, i8 %t1)
+  %t0 = load i8, ptr %v43, align 1
+  %t1 = load double, ptr %v42, align 8
+  %t2 = call double @"??$first@ND@@YANND@Z"(double %t1, i8 %t0)
   store double %t2, ptr %v20, align 8
   store ptr %v20, ptr %m0, align 8
   %t3 = call i32 @"lambda.6"(ptr %m0)
@@ -176,9 +176,9 @@ L0:
   %v43 = alloca i32, align 4
   store i8 %a0, ptr %v42, align 1
   store i32 %a1, ptr %v43, align 4
-  %t0 = load i8, ptr %v42, align 1
-  %t1 = load i32, ptr %v43, align 4
-  %t2 = call i8 @"??$first@DH@@YADDH@Z"(i8 %t0, i32 %t1)
+  %t0 = load i32, ptr %v43, align 4
+  %t1 = load i8, ptr %v42, align 1
+  %t2 = call i8 @"??$first@DH@@YADDH@Z"(i8 %t1, i32 %t0)
   %t3 = call i32 @"lambda.14"(ptr %m0, i8 %t2)
   ret i32 %t3
 }
@@ -217,9 +217,9 @@ L0:
   %v43 = alloca i8, align 1
   store double %a0, ptr %v42, align 8
   store i8 %a1, ptr %v43, align 1
-  %t0 = load double, ptr %v42, align 8
-  %t1 = load i8, ptr %v43, align 1
-  %t2 = call double @"??$first@ND@@YANND@Z"(double %t0, i8 %t1)
+  %t0 = load i8, ptr %v43, align 1
+  %t1 = load double, ptr %v42, align 8
+  %t2 = call double @"??$first@ND@@YANND@Z"(double %t1, i8 %t0)
   %t3 = call i32 @"lambda.18"(ptr %m0, double %t2)
   ret i32 %t3
 }
@@ -305,11 +305,11 @@ L0:
   %c1 = getelementptr inbounds i8, ptr %closure, i64 8
   %r1 = load ptr, ptr %c1, align 8
   store ptr %r1, ptr %v43, align 8
-  %t0 = load ptr, ptr %v42, align 8
-  %t1 = load i8, ptr %t0, align 1
-  %t2 = load ptr, ptr %v43, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = call i8 @"??$first@DH@@YADDH@Z"(i8 %t1, i32 %t3)
+  %t0 = load ptr, ptr %v43, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = load ptr, ptr %v42, align 8
+  %t3 = load i8, ptr %t2, align 1
+  %t4 = call i8 @"??$first@DH@@YADDH@Z"(i8 %t3, i32 %t1)
   store i8 %t4, ptr %v29, align 1
   store ptr %v29, ptr %m0, align 8
   %t5 = call i32 @"lambda.26"(ptr %m0)
@@ -356,11 +356,11 @@ L0:
   %c1 = getelementptr inbounds i8, ptr %closure, i64 8
   %r1 = load ptr, ptr %c1, align 8
   store ptr %r1, ptr %v43, align 8
-  %t0 = load ptr, ptr %v42, align 8
-  %t1 = load double, ptr %t0, align 8
-  %t2 = load ptr, ptr %v43, align 8
-  %t3 = load i8, ptr %t2, align 1
-  %t4 = call double @"??$first@ND@@YANND@Z"(double %t1, i8 %t3)
+  %t0 = load ptr, ptr %v43, align 8
+  %t1 = load i8, ptr %t0, align 1
+  %t2 = load ptr, ptr %v42, align 8
+  %t3 = load double, ptr %t2, align 8
+  %t4 = call double @"??$first@ND@@YANND@Z"(double %t3, i8 %t1)
   store double %t4, ptr %v29, align 8
   store ptr %v29, ptr %m0, align 8
   %t5 = call i32 @"lambda.29"(ptr %m0)
@@ -453,9 +453,9 @@ L0:
   store i32 %a0, ptr %v32, align 4
   store i8 %a1, ptr %v42, align 1
   store i32 %a2, ptr %v43, align 4
-  %t0 = load i8, ptr %v42, align 1
-  %t1 = load i32, ptr %v43, align 4
-  %t2 = call i8 @"??$first@DH@@YADDH@Z"(i8 %t0, i32 %t1)
+  %t0 = load i32, ptr %v43, align 4
+  %t1 = load i8, ptr %v42, align 1
+  %t2 = call i8 @"??$first@DH@@YADDH@Z"(i8 %t1, i32 %t0)
   store i8 %t2, ptr %v34, align 1
   store ptr %v34, ptr %m0, align 8
   %t3 = call i32 @"lambda.34"(ptr %m0)
@@ -488,9 +488,9 @@ L0:
   store i32 %a0, ptr %v32, align 4
   store double %a1, ptr %v42, align 8
   store i8 %a2, ptr %v43, align 1
-  %t0 = load double, ptr %v42, align 8
-  %t1 = load i8, ptr %v43, align 1
-  %t2 = call double @"??$first@ND@@YANND@Z"(double %t0, i8 %t1)
+  %t0 = load i8, ptr %v43, align 1
+  %t1 = load double, ptr %v42, align 8
+  %t2 = call double @"??$first@ND@@YANND@Z"(double %t1, i8 %t0)
   store double %t2, ptr %v34, align 8
   store ptr %v34, ptr %m0, align 8
   %t3 = call i32 @"lambda.36"(ptr %m0)
@@ -561,9 +561,9 @@ L0:
   %v39 = alloca i8, align 1
   store i8 %a0, ptr %v42, align 1
   store i32 %a1, ptr %v43, align 4
-  %t0 = load i8, ptr %v42, align 1
-  %t1 = load i32, ptr %v43, align 4
-  %t2 = call i8 @"??$first@DH@@YADDH@Z"(i8 %t0, i32 %t1)
+  %t0 = load i32, ptr %v43, align 4
+  %t1 = load i8, ptr %v42, align 1
+  %t2 = call i8 @"??$first@DH@@YADDH@Z"(i8 %t1, i32 %t0)
   store i8 %t2, ptr %v39, align 1
   store ptr %v39, ptr %m0, align 8
   %t3 = call i32 @"lambda.41"(ptr %m0)
@@ -592,9 +592,9 @@ L0:
   %v39 = alloca double, align 8
   store double %a0, ptr %v42, align 8
   store i8 %a1, ptr %v43, align 1
-  %t0 = load double, ptr %v42, align 8
-  %t1 = load i8, ptr %v43, align 1
-  %t2 = call double @"??$first@ND@@YANND@Z"(double %t0, i8 %t1)
+  %t0 = load i8, ptr %v43, align 1
+  %t1 = load double, ptr %v42, align 8
+  %t2 = call double @"??$first@ND@@YANND@Z"(double %t1, i8 %t0)
   store double %t2, ptr %v39, align 8
   store ptr %v39, ptr %m0, align 8
   %t3 = call i32 @"lambda.43"(ptr %m0)

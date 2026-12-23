@@ -78,9 +78,9 @@ L0:
   %t1 = sext i32 7 to i64
   store i64 %t1, ptr %t0, align 8
   %t2 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t3 = load ptr, ptr %v51, align 8
-  %t4 = load i32, ptr %v52, align 4
-  %t5 = call ptr @"??0Field@@QEAA@PEBHH@Z"(ptr %t2, ptr %t3, i32 %t4)
+  %t3 = load i32, ptr %v52, align 4
+  %t4 = load ptr, ptr %v51, align 8
+  %t5 = call ptr @"??0Field@@QEAA@PEBHH@Z"(ptr %t2, ptr %t4, i32 %t3)
   %t6 = load ptr, ptr %this.addr, align 8
   %t7 = load ptr, ptr %this.addr, align 8
   ret ptr %t7

@@ -22,9 +22,9 @@ L0:
   store i32 7, ptr %t4, align 4
   %t5 = getelementptr inbounds i8, ptr %v22, i64 12
   store i32 8, ptr %t5, align 4
-  %t6 = load <4 x i32>, ptr %v21, align 1
-  %t7 = load <4 x i32>, ptr %v22, align 1
-  %t8 = call <4 x i32> @"?shuffle@?$shuffled@T?$__vector@H$03@__clang@@$0A@$00$03$04@@SA?AT?$__vector@H$03@__clang@@T23@0@Z"(<4 x i32> %t6, <4 x i32> %t7)
+  %t6 = load <4 x i32>, ptr %v22, align 1
+  %t7 = load <4 x i32>, ptr %v21, align 1
+  %t8 = call <4 x i32> @"?shuffle@?$shuffled@T?$__vector@H$03@__clang@@$0A@$00$03$04@@SA?AT?$__vector@H$03@__clang@@T23@0@Z"(<4 x i32> %t7, <4 x i32> %t6)
   store <4 x i32> %t8, ptr %v23, align 1
   %t9 = sext i32 0 to i64
   %t10 = mul i64 %t9, 4

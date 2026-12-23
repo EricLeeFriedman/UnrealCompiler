@@ -127,9 +127,9 @@ L0:
   store i32 %a1, ptr %v21, align 4
   store i32 %a2, ptr %v22, align 4
   %t0 = load ptr, ptr %v20, align 8
-  %t1 = load i32, ptr %v21, align 4
-  %t2 = load i32, ptr %v22, align 4
-  %t3 = call i32 %t0(i32 %t1, i32 %t2)
+  %t1 = load i32, ptr %v22, align 4
+  %t2 = load i32, ptr %v21, align 4
+  %t3 = call i32 %t0(i32 %t2, i32 %t1)
   ret i32 %t3
 }
 
@@ -154,7 +154,7 @@ L0:
   %t0 = load ptr, ptr %v26, align 8
   %t1 = load i32, ptr %v27, align 4
   %t2 = load i32, ptr %v27, align 4
-  %t3 = call i32 %t0(i32 %t1, i32 %t2)
+  %t3 = call i32 %t0(i32 %t2, i32 %t1)
   ret i32 %t3
 }
 
@@ -179,9 +179,9 @@ L0:
   store i32 %a1, ptr %v33, align 4
   store i32 %a2, ptr %v34, align 4
   %t0 = load ptr, ptr %v32, align 8
-  %t1 = load i32, ptr %v33, align 4
-  %t2 = load i32, ptr %v34, align 4
-  %t3 = call i32 %t0(i32 %t1, i32 %t2)
+  %t1 = load i32, ptr %v34, align 4
+  %t2 = load i32, ptr %v33, align 4
+  %t3 = call i32 %t0(i32 %t2, i32 %t1)
   ret i32 %t3
 }
 

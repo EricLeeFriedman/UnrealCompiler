@@ -28,10 +28,10 @@ L0:
   %v70 = alloca <2 x i64>, align 16
   %t0 = call ptr @"??0Vec@@QEAA@NNN@Z"(ptr %v64, double 0x3FF8000000000000, double 0x4004000000000000, double 0x400C000000000000)
   %t1 = call ptr @"??0Vec@@QEAA@N@Z"(ptr %v65, double 0x4000000000000000)
-  %t2 = trunc i32 10 to i8
+  %t2 = trunc i32 30 to i8
   %t3 = trunc i32 20 to i8
-  %t4 = trunc i32 30 to i8
-  %t5 = call ptr @"??0Color@@QEAA@EEE@Z"(ptr %v66, i8 %t2, i8 %t3, i8 %t4)
+  %t4 = trunc i32 10 to i8
+  %t5 = call ptr @"??0Color@@QEAA@EEE@Z"(ptr %v66, i8 %t4, i8 %t3, i8 %t2)
   %t6 = call ptr @"??0Color@@QEAA@I@Z"(ptr %v67, i32 16909060)
   %t7 = call ptr @"??0Packed@@QEAA@_K@Z"(ptr %v68, i64 30064771081)
   %t8 = call ptr @"??0Named@@QEAA@H@Z"(ptr %v69, i32 4)

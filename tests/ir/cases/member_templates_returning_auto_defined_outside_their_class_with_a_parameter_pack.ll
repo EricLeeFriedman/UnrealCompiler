@@ -37,9 +37,9 @@ L0:
   store i32 %t6, ptr %t4, align 4
   %t7 = load ptr, ptr %v50, align 8
   %t8 = load i32, ptr %t7, align 4
-  store i32 1, ptr %m0, align 4
-  store i32 3, ptr %m1, align 4
-  %t9 = call i32 @"??$Add@HH@Metadata@@QEBA?A_P$$QEAH0@Z"(ptr %v49, ptr %m0, ptr %m1)
+  store i32 3, ptr %m0, align 4
+  store i32 1, ptr %m1, align 4
+  %t9 = call i32 @"??$Add@HH@Metadata@@QEBA?A_P$$QEAH0@Z"(ptr %v49, ptr %m1, ptr %m0)
   %t10 = add nsw i32 %t8, %t9
   store i32 0, ptr %m2, align 4
   %t11 = call ptr @"??$With@P8Domain@@EAAPEAHH@ZH@Metadata@@QEAA?A_THP8Domain@@EAAPEAHH@Z$$QEAH@Z"(ptr %v49, i32 0, ptr @"?Get@Domain@@QEAAPEAHH@Z", ptr %m2)
@@ -93,11 +93,11 @@ L0:
   store ptr %a0, ptr %v52, align 8
   store ptr %a1, ptr %v53, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v52, align 8
+  %t1 = load ptr, ptr %v53, align 8
   %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %v53, align 8
+  %t3 = load ptr, ptr %v52, align 8
   %t4 = load i32, ptr %t3, align 4
-  %t5 = call i32 @"?Sum@Domain@@QEBAHHH@Z"(ptr %t0, i32 %t2, i32 %t4)
+  %t5 = call i32 @"?Sum@Domain@@QEBAHHH@Z"(ptr %t0, i32 %t4, i32 %t2)
   ret i32 %t5
 }
 

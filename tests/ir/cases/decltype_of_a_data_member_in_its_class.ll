@@ -5,9 +5,9 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v31 = alloca [16 x i8], align 8
   %v32 = alloca [2 x i8], align 2
-  %t0 = sext i32 1 to i64
-  %t1 = trunc i32 3 to i16
-  %t2 = call ptr @"??0FPollFd@@QEAA@_KF@Z"(ptr %v31, i64 %t0, i16 %t1)
+  %t0 = trunc i32 3 to i16
+  %t1 = sext i32 1 to i64
+  %t2 = call ptr @"??0FPollFd@@QEAA@_KF@Z"(ptr %v31, i64 %t1, i16 %t0)
   call void @llvm.memset.p0.i64(ptr align 2 %v32, i8 0, i64 2, i1 false)
   %t3 = trunc i32 4 to i16
   store i16 %t3, ptr %v32, align 2

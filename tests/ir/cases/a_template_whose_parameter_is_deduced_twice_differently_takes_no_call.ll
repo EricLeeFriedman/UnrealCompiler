@@ -33,12 +33,12 @@ L0:
   store i64 %a0, ptr %v32, align 8
   store i32 %a1, ptr %v33, align 4
   store i32 %a2, ptr %v34, align 4
-  %t0 = load i64, ptr %v32, align 8
-  %t1 = load i32, ptr %v33, align 4
-  %t2 = sext i32 %t1 to i64
-  %t3 = load i32, ptr %v34, align 4
-  %t4 = sext i32 %t3 to i64
-  %t5 = call i64 @"??$Clamp@_J@M@@SA_J_J00@Z"(i64 %t0, i64 %t2, i64 %t4)
+  %t0 = load i32, ptr %v34, align 4
+  %t1 = sext i32 %t0 to i64
+  %t2 = load i32, ptr %v33, align 4
+  %t3 = sext i32 %t2 to i64
+  %t4 = load i64, ptr %v32, align 8
+  %t5 = call i64 @"??$Clamp@_J@M@@SA_J_J00@Z"(i64 %t4, i64 %t3, i64 %t1)
   %t6 = sext i32 2 to i64
   %t7 = mul nsw i64 %t5, %t6
   ret i64 %t7

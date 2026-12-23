@@ -75,24 +75,24 @@ L0:
   %v50 = alloca [44 x i8], align 4
   %t0 = call ptr @"??0?$Channels@M$08@@QEAA@XZ"(ptr %v49)
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 24, i1 false)
-  %t1 = sitofp i32 1 to double
+  %t1 = sitofp i32 4 to double
   store double %t1, ptr %m0, align 8
   %t2 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t3 = sitofp i32 2 to double
+  %t3 = sitofp i32 5 to double
   store double %t3, ptr %t2, align 8
   %t4 = getelementptr inbounds i8, ptr %m0, i64 16
-  %t5 = sitofp i32 3 to double
+  %t5 = sitofp i32 6 to double
   store double %t5, ptr %t4, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %m1, i8 0, i64 24, i1 false)
-  %t6 = sitofp i32 4 to double
+  %t6 = sitofp i32 1 to double
   store double %t6, ptr %m1, align 8
   %t7 = getelementptr inbounds i8, ptr %m1, i64 8
-  %t8 = sitofp i32 5 to double
+  %t8 = sitofp i32 2 to double
   store double %t8, ptr %t7, align 8
   %t9 = getelementptr inbounds i8, ptr %m1, i64 16
-  %t10 = sitofp i32 6 to double
+  %t10 = sitofp i32 3 to double
   store double %t10, ptr %t9, align 8
-  call void @"?fill@@YAXAEBUV@@0AEAU?$Channels@M$08@@@Z"(ptr %m0, ptr %m1, ptr %v49)
+  call void @"?fill@@YAXAEBUV@@0AEAU?$Channels@M$08@@@Z"(ptr %m1, ptr %m0, ptr %v49)
   store i32 1, ptr %m3, align 4
   %t11 = getelementptr inbounds i8, ptr %m3, i64 4
   store i32 2, ptr %t11, align 4

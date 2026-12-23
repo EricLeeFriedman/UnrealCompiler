@@ -1,0 +1,107 @@
+// The order MSVC and clang-cl evaluate the arguments of a call in, on Windows.
+int drawn;
+int next() { return ++drawn; }
+int right;
+void is(int got, int want) { right += got == want; drawn = 0; }
+
+struct Triple {
+    int a, b, c;
+    Triple(int x, int y, int z) : a(x), b(y), c(z) {}
+    int value() const { return a * 100 + b * 10 + c; }
+};
+struct FromBase : Triple { FromBase() : Triple(next(), next(), next()) {} };
+struct Inherits : Triple { using Triple::Triple; };
+struct Holder { Triple first; int second; Holder() : first(next(), next(), next()), second(next()) {} };
+
+int three(int a, int b, int c) { return a * 100 + b * 10 + c; }
+int left_out(int a, int b = next(), int c = next()) { return a * 100 + b * 10 + c; }
+int any_number(int count, ...) { return count; }
+int (*chosen())(int, int, int) { next(); return three; }
+
+struct Object {
+    int k;
+    Object(int x) : k(x) {}
+    int member(int a, int b) { return k * 100 + a * 10 + b; }
+    virtual int in_table(int a, int b) { return k * 100 + a * 10 + b; }
+    static int no_object(int a, int b) { return a * 10 + b; }
+    int operator()(int a, int b) { return k * 100 + a * 10 + b; }
+    int operator+(int b) { return k * 10 + b; }
+};
+
+struct Side { int v; Side(int x) : v(x) {} };
+int operator+(Side a, Side b) { return a.v * 10 + b.v; }
+int operator<(const Side& a, const Side& b) { return a.v * 10 + b.v; }
+int operator<<(Side a, Side b) { return a.v * 10 + b.v; }
+int by_value(Side a, const Side& b, int c) { return a.v * 100 + b.v * 10 + c; }
+
+template <class... A> int of_pack(A... a) { return three(a.v...); }
+template <int... N> int pattern() { return left_out((N + next())...); }
+template <class T, class... A> T make(A&&... a) { return T(static_cast<A&&>(a)..., next()); }
+template <class F, class G> int two_lambdas(F f, G g, int c) { return f() * 100 + g() * 10 + c; }
+
+struct Allocated {
+    static int given;
+    static char memory[64];
+    int v;
+    Allocated(int a, int b) : v(a * 10 + b) {}
+    void* operator new(unsigned long long, int a, int b) { given = a * 10 + b; return memory; }
+    void operator delete(void*, int, int) {}
+};
+int Allocated::given;
+char Allocated::memory[64];
+
+// The destructors of the temporaries, in the opposite order.
+int ended;
+struct Ends { int v; Ends(int x) : v(x) {} ~Ends() { ended = ended * 10 + v; } };
+int refers(const Ends&, const Ends&, const Ends&) { return 0; }
+
+int run() {
+    is(three(next(), next(), next()), 321);
+    Triple local(next(), next(), next());
+    is(local.value(), 321);
+    is(Triple(next(), next(), next()).value(), 321);
+    is(FromBase().value(), 321);
+    is(Inherits(next(), next(), next()).value(), 321);
+    Holder holder;
+    is(holder.first.value() * 10 + holder.second, 3214);
+    Triple row[2] = {Triple(next(), next(), next()), Triple(next(), next(), next())};
+    is(row[0].value() * 1000 + row[1].value(), 321654);
+    is(left_out(next()), 321);
+    is(left_out(next(), next()), 321);
+    is(chosen()(next(), next(), next()), 432);
+    // (What the function is called on comes before all of them.)
+    is(Object(next()).member(next(), next()), 132);
+    Object object(next());
+    Object* pointer = &object;
+    is(pointer->in_table(next(), next()), 132);
+    is(Object(next())(next(), next()), 132);
+    is(Object(next()) + next(), 12);
+    is(Object::no_object(next(), next()), 21);
+    int (Object::*through)(int, int) = &Object::member;
+    is((Object(next()).*through)(next(), next()), 132);
+    auto lambda = [](int a, int b, int c = next()) { return a * 100 + b * 10 + c; };
+    is(lambda(next(), next()), 321);
+    is(Side(next()) + Side(next()), 21);
+    is(Side(next()) < Side(next()), 21);
+    is(operator+(Side(next()), Side(next())), 21);
+    is(operator<<(Side(next()), Side(next())), 21);
+    is(by_value(next(), next(), next()), 321);
+    is(of_pack(Side(next()), Side(next()), Side(next())), 321);
+    is(pattern<10, 20>(), 1521);
+    is(make<Triple>(next(), next()).value(), 213);
+    is(two_lambdas([a = next()] { return a; }, [b = next()] { return b; }, next()), 321);
+    int before = 0;
+    any_number(before = before * 10 + 1, before = before * 10 + 2, before = before * 10 + 3);
+    is(before, 321);
+    Allocated* made = new (next(), next()) Allocated(next(), next());
+    is(Allocated::given * 100 + made->v, 2143);
+    // (Nothing declares memset here: clang makes it itself, first to last.)
+    char bytes[4];
+    before = 0;
+    __builtin_memset((before = before * 10 + 1, bytes), (before = before * 10 + 2, 0), (before = before * 10 + 3, 4));
+    is(before + bytes[3], 123);
+    refers(1, 2, 3);
+    is(ended, 123);
+    is(three(next(), three(0, next(), next()) % 10, next()), 421);
+    return right;
+}

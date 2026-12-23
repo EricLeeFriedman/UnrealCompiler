@@ -1341,8 +1341,10 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
     // Whether the reference could bind to the argument itself: the same type or a base of it.
     int distance = -1;
     // (An array's qualifiers are its elements': "const T (&)[N]" binds to an array of T.)
+    // (And a reference to one of unknown bound to an array of any, "int (&)[]" to an int[3], as [dcl.init.ref]/4 lets it.)
     bool same_array = false;
-    if (tt.kind == TypeKind::Array && ft.kind == TypeKind::Array && tt.b == ft.b && ((tt.flags ^ ft.flags) & kTypeIncomplete) == 0) {
+    const bool loses_bound = tt.kind == TypeKind::Array && ft.kind == TypeKind::Array && (tt.flags & kTypeIncomplete) && !(ft.flags & kTypeIncomplete);
+    if (tt.kind == TypeKind::Array && ft.kind == TypeKind::Array && (loses_bound || (tt.b == ft.b && ((tt.flags ^ ft.flags) & kTypeIncomplete) == 0))) {
         QualType target_element = canonical(s, tt.a);
         QualType from_element = canonical(s, ft.a);
         u32 target_quals = qt_quals(target_element);
@@ -1384,7 +1386,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
     if (tc.kind == TypeKind::LValueRef) {
         bool const_ref = (tq & kQualConst) != 0 && (tq & kQualVolatile) == 0;
         if (distance >= 0 && qualified_enough && (lvalue || is_function) && (arg.bit_width == 0 || const_ref)) {
-            bound.perfect = distance == 0 && fq == tq && !throws_dropped;
+            bound.perfect = distance == 0 && fq == tq && !throws_dropped && !loses_bound;
             return bound;
         }
         if (!const_ref) {
@@ -1453,7 +1455,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
     if (distance >= 0) {
         if (lvalue && !is_function) return conv_of(Rank::None);
         if (!qualified_enough) return conv_of(Rank::None);
-        bound.perfect = distance == 0 && !is_function;  // (an lvalue reference takes a function first)
+        bound.perfect = distance == 0 && !is_function && !loses_bound;  // (an lvalue reference takes a function first)
         return bound;
     }
     if (tt.kind == TypeKind::Record && ft.kind == TypeKind::Record && user_ok && depth <= 4) {
@@ -2306,7 +2308,7 @@ struct Set {
     u32 written_count;
     Str suffix;        // for a literal operator: the suffix it must be declared with
     bool of_literal;   // and it is a literal that calls it, whose type its parameter must have
-    bool template_seen;  // then: a template declared with the suffix is among those looked at
+    bool template_seen;  // a function template (for a literal operator: of the suffix) is among those looked at
     u32 using_depth;   // how many using-declarations deep the declarations being added are
     Entity using_class;  // while using_depth is not 0: the class the outermost one is in, if in a class
     u32 before;        // a token: what is declared from it on is not found by unqualified lookup; 0 for no limit
@@ -3079,7 +3081,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 continue;
             }
         }
-        if (set->of_literal && d.kind == DeclKind::FunctionTemplate) set->template_seen = true;
+        if (d.kind == DeclKind::FunctionTemplate) set->template_seen = true;
         if (set->of_literal && d.kind == DeclKind::Function && !takes_literal(s, x, args, argc)) continue;
         add_candidate(set, x, inst, object, args, argc, reversed);
     }
@@ -4333,6 +4335,7 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         }
     }
     out = choose(&set);
+    out.template_seen = set.template_seen;
     temp_end(temp);
     return out;
 }
@@ -5116,7 +5119,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         // is not a candidate here, "FBox(Element.Bounds)" of a Bounds that converts to an FBox.)
         bool class_argument = false;
         for (u32 i = 0; i < argc; ++i) class_argument = class_argument || canonical_type(s, args[i].type).kind == TypeKind::Record;
-        out.surely_none = any_declared && !inherits && !copy_init && !braces && !class_argument;
+        out.surely_none = any_declared && !inherits && !copy_init && !class_argument && !(braces && (takes_list || template_lists || std_list_element(s, self) != 0));
     }
     if (out.kind == Overload::None && !sure) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);

@@ -438,7 +438,11 @@ void check_bit_field(Sema* s, u32 decl, const DeclSyntax& x) {
 void check_static_member_value(Sema* s, u32 decl, const Specifiers& spec) {
     const Decl d = s->p->decls.data[decl];
     if (spec.words & kSpecConstexpr) {
-        if (d.init == 0) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
+        if (d.init != 0) return;
+        // (An object of a class may be made with no initializer, "static constexpr Origin zero;".)
+        QualType made = decl_type(s, decl, 0);
+        while (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Array) made = canonical_type(s, made).a;
+        if (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind != TypeKind::Record) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
         return;
     }
     if (d.init == 0 || has_specifier(s, decl, Kw::inline_)) return;

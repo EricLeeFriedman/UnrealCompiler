@@ -531,6 +531,14 @@ bool function_definition(Parser* p, Declarator* d, u32 decl, DeclCtx ctx) {
 // ---- classes and enums ----------------------------------------------------------------------
 
 bool parse_base_clause(Parser* p, u32 class_scope) {
+    // The scopes of the bases read so far, linked once the whole clause is read: "struct C : A, B" names the B outside C, not a
+    // member B of A.
+    struct Linked {
+        u32 scope;
+        bool dependent;
+    };
+    Linked linked[32];  // plain-data-ok: the first `linked_count` are written
+    u32 linked_count = 0;
     for (;;) {
         for (;;) {
             if (skip_attributes(p)) continue;
@@ -562,7 +570,9 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
                 bool dependent = false;
                 u32 base_scope = qualifier_scope(p, n.decl, &dependent);
                 if (base_scope != 0) {
-                    scope_link(p, class_scope, base_scope, (n.flags & kNameHasTemplateArgs) && tokens_depend(p, name_first, p->pos));
+                    const bool depends = (n.flags & kNameHasTemplateArgs) && tokens_depend(p, name_first, p->pos);
+                    if (linked_count < 32) linked[linked_count++] = Linked{base_scope, depends};
+                    else scope_link(p, class_scope, base_scope, depends);
                     // With template arguments, a specialization may be what is inherited.
                     known = !(n.flags & kNameHasTemplateArgs);
                 }
@@ -570,8 +580,10 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
         }
         if (!known && class_scope != 0) p->scopes.data[class_scope].flags |= kScopeDependentBase;
         eat(p, Tok::Ellipsis);
-        if (!eat(p, Tok::Comma)) return true;
+        if (!eat(p, Tok::Comma)) break;
     }
+    for (u32 i = 0; i < linked_count; ++i) scope_link(p, class_scope, linked[i].scope, linked[i].dependent);
+    return true;
 }
 
 // In C a struct, union or enum declared inside a struct, and an enumerator, belong to the scope

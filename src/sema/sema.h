@@ -447,6 +447,16 @@ struct PackSub {
 };
 UC_ASSERT_PLAIN_DATA(PackSub);
 
+// A using-directive or a using-declaration of an operator, and how far the block it is written in is
+// known to go (using_reaches, sema_overload.cpp).
+struct BlockUsing {
+    u32 decl;
+    u32 read_to;  // the tokens before this one are read, from the declaration's own. 0: none yet
+    u32 depth;    // how many blocks opened after it are open there
+    u32 closed;   // the "}" that ends its block, 0 while not met
+};
+UC_ASSERT_PLAIN_DATA(BlockUsing);
+
 // The types the "auto" parameters of the lambdas around a lambda had where its expression was
 // typed: what its body is typed with wherever its class is called (Sema::closure_binds).
 constexpr u32 kMaxAutoBound = 16;  // the "auto" parameters of the lambdas around one that are bound at once
@@ -707,6 +717,10 @@ struct Sema {
                                         // 1 none, 2 some
     u8 local_directives;                // whether any using-directive is written in a block: 0 not known yet,
                                         //   1 none, 2 some
+    bool outside_templates_built;
+    Array<u32> outside_templates;       // the class templates defined outside the class they are members of, in order
+    Array<BlockUsing> operator_usings;  // those using-declarations, once local_operator_usings is known
+    Array<BlockUsing> using_directives; // every using-directive, once local_directives is known
     u32 deducing_fn;                    // the function whose result is being worked out from its body, its
     u32 deducing_inst;                  //   instance, and its type with that result not known yet: its
     QualType deducing_type;             //   parameters' types are there

@@ -3099,6 +3099,20 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
     }
 }
 
+// Whether the block `u` is written in is still open at token `before`, after it. Each token is read once,
+// however often it is asked: a directive outside any block would have the rest of the file read each time.
+static bool using_reaches(Sema* s, BlockUsing* u, u32 before) {
+    u32 tok = u->read_to != 0 ? u->read_to : s->p->decls.data[u->decl].tok;
+    for (; tok < before && u->closed == 0; ++tok) {
+        if (tok_is(s, tok, Tok::LBrace)) ++u->depth;
+        if (!tok_is(s, tok, Tok::RBrace)) continue;
+        if (u->depth == 0) u->closed = tok;
+        else --u->depth;
+    }
+    u->read_to = tok;
+    return u->closed == 0 || u->closed >= before;
+}
+
 // The functions named `name` that are not members: those unqualified lookup finds from
 // function `from` (the nearest namespace around it that declares the name, classes being
 // passed over as the rule for operators has it), and those in the namespaces of the arguments.
@@ -3109,22 +3123,19 @@ static u32 block_directives(Sema* s, u32 from, u32 before, u32* out, u32 cap) {
     const Parser* p = s->p;
     if (s->local_directives == 0) {
         s->local_directives = 1;
-        for (u32 x = 1; x < p->decls.count && s->local_directives == 1; ++x) {
-            if (p->decls.data[x].kind == DeclKind::UsingDirective && (p->decls.data[x].flags & kDeclLocal)) s->local_directives = 2;
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            if (p->decls.data[x].kind != DeclKind::UsingDirective) continue;
+            s->using_directives.push(BlockUsing{x, 0, 0, 0});
+            if (p->decls.data[x].flags & kDeclLocal) s->local_directives = 2;
         }
     }
     if (s->local_directives != 2 || from == 0 || before == 0) return 0;
     u32 count = 0;
-    for (u32 c = p->decls.data[from].first_child; c != 0 && count < cap; c = p->decls.data[c].next) {
-        const Decl& d = p->decls.data[c];
-        if (d.kind != DeclKind::UsingDirective || d.target == 0 || d.tok >= before) continue;
-        // (Not one in a block closed before the call.)
-        int depth = 0;
-        for (u32 tok = d.tok; tok < before && depth >= 0; ++tok) {
-            if (tok_is(s, tok, Tok::LBrace)) ++depth;
-            if (tok_is(s, tok, Tok::RBrace)) --depth;
-        }
-        if (depth >= 0) out[count++] = d.target;
+    // (Few, where `from` may have the whole translation unit's declarations.)
+    for (u32 i = 0; i < s->using_directives.count && count < cap; ++i) {
+        const Decl& d = p->decls.data[s->using_directives.data[i].decl];
+        if (d.parent != from || d.target == 0 || d.tok >= before) continue;
+        if (using_reaches(s, &s->using_directives.data[i], before)) out[count++] = d.target;
     }
     return count;
 }
@@ -3136,22 +3147,19 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, u32* o
     const Parser* p = s->p;
     if (s->local_operator_usings == 0) {
         s->local_operator_usings = 1;
-        for (u32 x = 1; x < p->decls.count && s->local_operator_usings == 1; ++x) {
+        for (u32 x = 1; x < p->decls.count; ++x) {
             const Decl& d = p->decls.data[x];
-            if (d.kind == DeclKind::UsingDecl && (d.flags & kDeclLocal) && d.name >= kNameSpecial && d.target != 0) s->local_operator_usings = 2;
+            if (d.kind != DeclKind::UsingDecl || !(d.flags & kDeclLocal) || d.name < kNameSpecial || d.target == 0) continue;
+            s->operator_usings.push(BlockUsing{x, 0, 0, 0});
+            s->local_operator_usings = 2;
         }
     }
     if (s->local_operator_usings != 2 || from == 0 || before == 0 || name < kNameSpecial) return 0;
     u32 count = 0;
-    for (u32 c = p->decls.data[from].first_child; c != 0 && count < cap; c = p->decls.data[c].next) {
-        const Decl& d = p->decls.data[c];
-        if (d.kind != DeclKind::UsingDecl || d.name != name || d.target == 0 || d.tok >= before || !(d.flags & kDeclLocal)) continue;
-        int depth = 0;
-        for (u32 tok = d.tok; tok < before && depth >= 0; ++tok) {
-            if (tok_is(s, tok, Tok::LBrace)) ++depth;
-            if (tok_is(s, tok, Tok::RBrace)) --depth;
-        }
-        if (depth >= 0) out[count++] = d.target;
+    for (u32 i = 0; i < s->operator_usings.count && count < cap; ++i) {
+        const Decl& d = p->decls.data[s->operator_usings.data[i].decl];
+        if (d.parent != from || d.name != name || d.tok >= before) continue;
+        if (using_reaches(s, &s->operator_usings.data[i], before)) out[count++] = d.target;
     }
     return count;
 }

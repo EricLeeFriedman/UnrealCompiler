@@ -1821,6 +1821,19 @@ bool is_constrained_param(const Sema* s, u32 param) {
 
 }  // namespace
 
+// A value given to concept `decl` for its parameter at `i`, "D<1, X>" with X a char where the
+// parameter is an int: converted to that type, [temp.arg.nontype], as the arguments before it
+// give it ("template <auto T, decltype(T) U>"). Only between integral types.
+void convert_concept_arg(Sema* s, u32 decl, u32 param, TArg* args, u32 i) {
+    if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam || args[i].kind != ArgKind::Value || args[i].reserved != 0) return;
+    QualType type = value_param_type(s, decl, 0, param, args, i);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type& to = canonical_type(s, type);
+    if (to.kind != TypeKind::Builtin || !builtin_is_integer(to.builtin)) return;
+    TArg converted = {};
+    if (convert_value(s, type, args[i], &converted)) args[i] = converted;
+}
+
 u32 param_constraint_word(const Sema* s, u32 param, u32* args, u32* args_end) {
     if (args != nullptr) *args = 0;
     if (args_end != nullptr) *args_end = 0;
@@ -6020,10 +6033,18 @@ static u32 member_class_template_specialization(Sema* s, u32 tmpl, u32 parent) {
     if (parent == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate) return 0;
     const Decl& primary = p->decls.data[tmpl];
     if (primary.scope == 0 || p->scopes.data[primary.scope].kind != ScopeKind::Class) return 0;
-    for (u32 x = 1; x < p->decls.count; ++x) {
+    if (!s->outside_templates_built) {
+        s->outside_templates_built = true;
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            const Decl& xd = p->decls.data[x];
+            if (xd.kind != DeclKind::ClassTemplate || xd.target == 0 || p->scopes.data[xd.scope].kind != ScopeKind::Class) continue;
+            if (xd.parent == p->scopes.data[xd.scope].owner || (xd.flags & (kDeclHidden | kDeclFriend)) || !(p->decls.data[xd.target].flags & kDeclDefinition)) continue;
+            s->outside_templates.push(x);
+        }
+    }
+    for (u32 x : s->outside_templates) {
         const Decl& xd = p->decls.data[x];
-        if (x == tmpl || xd.kind != DeclKind::ClassTemplate || xd.name != primary.name || xd.scope != primary.scope || xd.target == 0) continue;
-        if (xd.parent == p->scopes.data[xd.scope].owner || (xd.flags & (kDeclHidden | kDeclFriend)) || !(p->decls.data[xd.target].flags & kDeclDefinition)) continue;
+        if (x == tmpl || xd.name != primary.name || xd.scope != primary.scope) continue;
         // The qualifier is written between the "struct" and the name: "A<int>::".
         u32 name = xd.tok;
         if (name < 3 || !tok_is(s, name - 1, Tok::ColonColon)) continue;

@@ -1891,6 +1891,14 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
 }
 }  // namespace
 
+bool base_is_repeated(Sema* s, Entity derived, Entity base) {
+    u32 count = 0;
+    bool hidden = false;
+    Entity seen[32] = {};
+    u32 seen_count = 0;
+    return base_subobjects(s, derived, base, 0, &count, &hidden, seen, &seen_count, false) && count > 1;
+}
+
 // Whether class `type` has a pure virtual function that is not overridden.
 bool class_is_abstract(Sema* s, QualType type) {
     Why why = Why::None;

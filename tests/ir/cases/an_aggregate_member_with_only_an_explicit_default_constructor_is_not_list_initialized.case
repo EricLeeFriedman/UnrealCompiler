@@ -1,0 +1,12 @@
+template <class T> concept Braced = requires { T{}; };
+struct ED { explicit ED() = default; };
+struct AED { ED meow; };
+struct Nested { AED n; };
+struct Init { ED e = ED(); };
+struct OKcls { OKcls() = default; int x; };
+struct HasOk { OKcls o; };
+struct ED2 { explicit ED2() = default; ED2(int); };
+struct AED3 { ED2 m; };
+int run() {
+    return Braced<AED> * 1 + Braced<Nested> * 10 + Braced<Init> * 100 + Braced<HasOk> * 1000 + Braced<AED3> * 10000 + 5;
+}

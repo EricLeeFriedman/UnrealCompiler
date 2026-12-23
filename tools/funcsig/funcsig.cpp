@@ -96,6 +96,33 @@ void local_class() {
 auto namespace_lambda = [] { SAY(); };
 struct WithInit { int x = [] { SAY(); return 1; }(); };
 
+
+namespace R {
+int number;
+decltype(auto) by_value() { SAY(); return 1; }
+decltype(auto) by_reference() { SAY(); return (number); }
+auto trailing() -> int { SAY(); return 0; }
+auto* star() { SAY(); return &number; }
+const auto& const_reference() { SAY(); return number; }
+void auto_parameter(auto) { SAY(); }
+void auto_const(auto const& x, auto* y) { SAY(); }
+struct Deduced {
+    decltype(auto) member() { SAY(); return number; }
+    auto plain() const { SAY(); return 1.5; }
+};
+}
+void deduced() {
+    R::by_value();
+    R::by_reference();
+    R::trailing();
+    R::star();
+    R::const_reference();
+    R::auto_parameter(1);
+    R::auto_const(1, &R::number);
+    R::Deduced().member();
+    R::Deduced().plain();
+}
+
 void more() {
     M::Ops o;
     o << 1;
@@ -191,5 +218,6 @@ int main() {
     generic(S{});
     [] { [] { SAY(); }(); }();
     more();
+    deduced();
     return 0;
 }

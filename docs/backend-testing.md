@@ -360,13 +360,29 @@ and the Smoke filter, 1,049 tests. LLVM `-O2` on the same modules passes all of 
 - **The one that does not pass** is `System.Core.Cooker.DiffWriterArchive.Basic`. It counts two writes from one
   function as two differences only if their call stacks read differently, by function and line. These builds have no
   debug information, so no lines. LLVM `-O2` passes because one of the two calls is a tail call, which takes a function off
-  the stack. With that file at LLVM `-O0` it fails as with ours. Our backend
-  writes line tables since then, in builds with debug information; the test has not been run again.
+  the stack. With that file at LLVM `-O0` it fails as with ours. Built with
+  debug information it passes (below).
 - **What the ramp found:** a closure given by value with the size of another instance of its lambda (a fault of the
   frontend that LLVM hid by inlining the call), branches on constants around another processor's inline assembly, and
   modules with debug information, which our reader refused.
 - **Speed of the code:** the tests of `System.Core` take about 3 times as long as with LLVM `-O2` (421 s against
   136 s in all), and up to 25 times in tests that are mostly arithmetic. Ours does not optimise yet.
+
+**With debug information**, on 2026-12-22 (unity, Development, an i9-12900HK with 14 cores and 64 GB):
+
+| Whole editor, our backend | With debug information | Without |
+|---|---|---|
+| Objects (1,799) | 20.5 GB | 7.4 GB |
+| PDBs (966) | 24.4 GB | 3.5 GB |
+| DLLs (964) | 1.91 GB | 1.91 GB |
+| Build, one run each, with other work on the machine | 9 min 25 s | 6 min 43 s |
+
+- Our backend made 1,797 of the 1,798 files both times. The frontend did not generate one function of
+  `Module.AudioWidgets.cpp`, which it did before; that is fixed since. Both editors start and quit.
+- Visual Studio 2026, attached to the editor, stopped at four breakpoints in engine code with the right lines,
+  call stacks and values, but for enums, whose underlying type the frontend did not describe. That is fixed since too.
+- `DiffWriterArchive.Basic` passes with the frontend's lines for closing braces. The rest of `System.Core`
+  was not run again on this build.
 
 ## On Windows
 

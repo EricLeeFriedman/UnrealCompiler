@@ -137,3 +137,8 @@ struct Own7 { NoDefault n; Own7() {} };  // error
 struct Defaults { Defaults(int = 1); template <class... T> Defaults(T...); };
 struct Own8 : Defaults { Defaults d; Own8() {} };
 struct Own9 { using Self = Own9; const int c; Own9(int) : c(1) {} Own9() : Self(1) {} };
+
+extern "C" const int declared_only;
+extern "C" int const declared_and_given = 0;
+struct UnnamedBits { int : 8; int i = 42; };
+const UnnamedBits unnamed_bits;

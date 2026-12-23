@@ -4663,8 +4663,6 @@ static void report_enclosing_local(Typer* t, const Node& n, u32 decl) {
     }
 }
 
-// Whether `decl`, or an earlier declaration of the same name in its scope, is written with a
-// "deprecated" attribute: "[[deprecated]]", "__attribute__((deprecated))" or "__declspec(deprecated)".
 // Whether an attribute written in the tokens [first, end) is named `name` or `other`: "[[name]]",
 // "__attribute__((name))", "__declspec(name)". Not one inside parentheses or braces: a parameter's is the
 // parameter's and a member's of a class defined there the member's.
@@ -4693,6 +4691,8 @@ static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other) {
     return false;
 }
 
+// Whether `decl`, or an earlier declaration of the same name in its scope, is written with a
+// "deprecated" attribute: "[[deprecated]]", "__attribute__((deprecated))" or "__declspec(deprecated)".
 static bool decl_is_deprecated(Sema* s, u32 decl) {
     const Parser* p = s->p;
     if (p->decls.data[decl].kind == DeclKind::Enumerator) {

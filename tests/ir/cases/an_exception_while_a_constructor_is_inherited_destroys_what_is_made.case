@@ -1,0 +1,67 @@
+// An object made by an inherited constructor: an exception out of a later base's constructor or a member's initializer destroys
+// the bases and members already made, the newest first, and then the arguments.
+#define _CPPUNWIND 1
+
+static int log = 0;
+static int throw_at = 0;
+void step(int n) {
+  if (n == throw_at) throw n;
+}
+void ended(int n) { if (log < 10000000) log = log * 10 + n; }
+
+struct Arg {
+  int n;
+  Arg(int i) : n(i) {}
+  ~Arg() { ended(9); }
+};
+struct A { A() { step(1); } ~A() { ended(1); } };
+struct B { B(const Arg& a) { step(a.n); } ~B() { ended(2); } };
+struct C { C() { step(3); } ~C() { ended(3); } };
+struct M { M(const Arg& a) { step(a.n); } ~M() { ended(4); } };
+struct N { N() { step(5); } ~N() { ended(5); } };
+struct D : A, B, C {
+  using B::B;
+  M m = M(Arg(4));
+  int k = 7;
+  N n;
+  ~D() { ended(6); }
+};
+// Two levels: once D is whole it is ended by its own destructor.
+struct F { F() { step(6); } ~F() { ended(7); } };
+struct G { G() { step(7); } ~G() { ended(8); } };
+struct H : F, D {
+  using D::D;
+  G g;
+};
+
+int one(int at) {
+  log = 0;
+  throw_at = at;
+  try {
+    D d(Arg(2));
+    ended(0);
+  } catch (int) {
+  }
+  return log;
+}
+int two(int at) {
+  log = 0;
+  throw_at = at;
+  try {
+    Arg before(0);
+    H h(Arg(2));
+    ended(0);
+  } catch (int) {
+  }
+  return log;
+}
+int run() {
+  int same = 0;
+  same += one(1) == 9;
+  same += one(2) == 19;
+  same += one(3) == 219;
+  same += one(4) == 93219;
+  same += one(5) == 943219;
+  same += two(7) == 96543217;  // (and the last 9, which does not fit)
+  return same;
+}

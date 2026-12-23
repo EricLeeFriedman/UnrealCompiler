@@ -74,6 +74,7 @@ HOST_DIFFERENCES = {
     "destructors_run_as_an_exception_passes": "catching needs the Windows runtime",
     "what_leaves_a_function_declared_not_to_throw_calls_terminate": "catching needs the Windows runtime",
     "an_exception_out_of_a_coroutines_body_goes_to_its_promise": "catching needs the Windows runtime",
+    "an_exception_while_a_constructor_is_inherited_destroys_what_is_made": "catching needs the Windows runtime",
     "constructor_handlers_and_c_functions_that_may_throw": "catching needs the Windows runtime",
     "lambda_call_in_try_may_throw": "catching needs the Windows runtime",
     "a_conditional_with_a_bool_arm_that_throws_has_its_other_arm_s_value": "catching needs the Windows runtime",

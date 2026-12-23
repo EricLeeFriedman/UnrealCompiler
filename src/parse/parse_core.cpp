@@ -783,6 +783,61 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
 
 static void parse_aligned_operands(Parser* p, u32 first, u32 last);
 
+static bool is_gnu_scope(Parser* p, u32 tok) {
+    if (p->toks.data[tok].kind != Tok::Identifier) return false;
+    Str name = pp_spelling(p->pp, &p->arena, p->toks.data[tok]);
+    return str_eq(name, str_lit("gnu")) || str_eq(name, str_lit("__gnu__"));
+}
+
+// "[[gnu::aligned(16), gnu::packed]]" at [start, end), every name in it GNU's: made into
+// "__attribute__((aligned(16), , packed))", which means the same and is what everything after this
+// looks for, a "," taking the place of each token that is left over (an empty item is allowed).
+// False, with nothing changed, for another list, and for one after a type's name
+// ("int [[gnu::aligned(16)]] x"), which is of the type and not of what is declared.
+static bool gnu_brackets_to_attribute(Parser* p, u32 start, u32 end) {
+    PpToken* t = p->toks.data;
+    if (p->tentative != 0 || end < start + 7 || end >= p->toks.count) return false;
+    bool all = kw_of(t[start + 2]) == Kw::using_ && is_gnu_scope(p, start + 3) && t[start + 4].kind == Tok::Colon;
+    if (!all) {
+        u32 depth = 0;
+        bool name = true;
+        for (u32 i = start + 2; i < end - 2; ++i) {
+            if (name && depth == 0) {
+                if (i + 2 >= end - 2 || !is_gnu_scope(p, i) || t[i + 1].kind != Tok::ColonColon) return false;
+                name = false;
+            }
+            Tok k = t[i].kind;
+            if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++depth;
+            else if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --depth;
+            else if (k == Tok::Comma && depth == 0) name = true;
+        }
+    }
+    const PpToken after = t[end];
+    bool names_next = after.kind == Tok::Star || after.kind == Tok::Amp || after.kind == Tok::AmpAmp || (after.kind == Tok::Identifier && after.reserved == 0);
+    if (names_next && start > 0) {
+        Kw k = kw_of(t[start - 1]);
+        Tok before = t[start - 1].kind;
+        bool class_key = k == Kw::struct_ || k == Kw::class_ || k == Kw::union_ || k == Kw::enum_ || k == Kw::else_ || k == Kw::do_;
+        if ((before == Tok::Identifier && !class_key) || before == Tok::Star || before == Tok::Amp || before == Tok::AmpAmp) return false;
+    }
+    u32 depth = 0;
+    for (u32 i = start + 2; i < end - 2; ++i) {
+        Tok k = t[i].kind;
+        if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++depth;
+        else if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --depth;
+        else if (depth == 0 && (k == Tok::ColonColon || k == Tok::Colon)) t[i - 1].kind = t[i].kind = Tok::Comma;
+    }
+    if (kw_of(t[start + 2]) == Kw::using_) t[start + 2].kind = Tok::Comma;
+    t[start].kind = Tok::Identifier;
+    t[start].reserved = static_cast<u8>(Kw::attribute);
+    t[start + 1].kind = Tok::LParen;
+    // (Its two parentheses are next to each other: the first name's scope makes the second.)
+    t[start + 2].kind = Tok::LParen;
+    t[end - 2].kind = Tok::RParen;
+    t[end - 1].kind = Tok::RParen;
+    return true;
+}
+
 bool skip_attributes(Parser* p) {
     bool any = false;
     for (;;) {
@@ -790,6 +845,7 @@ bool skip_attributes(Parser* p) {
             u32 start = p->pos;
             if (!skip_balanced(p)) return any;
             if (p->pos >= start + 4) check_attribute_list(p, start + 2, p->pos - 2, true);
+            if (gnu_brackets_to_attribute(p, start, p->pos)) parse_aligned_operands(p, start + 3, p->pos - 2);
         } else if (at_kw(p, Kw::alignas_) && parse_alignas(p)) {
             // parsed
         } else if (at_kw(p, Kw::declspec) || at_kw(p, Kw::attribute) || at_kw(p, Kw::alignas_)) {

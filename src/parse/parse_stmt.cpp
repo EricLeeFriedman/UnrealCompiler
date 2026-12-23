@@ -295,10 +295,11 @@ bool parse_statement(Parser* p) {
         }
     }
     // "__declspec(dllimport) extern float G;" in a block: the declspec is the declaration's
-    // (imported, as clang-cl has it), so it is read with the declaration.
+    // (imported, as clang-cl has it), so it is read with the declaration. GNU's attributes too:
+    // "__attribute__((cleanup(f))) int a;".
     if (p->pos != before && starts_declaration(p)) {
         for (u32 at = before; at < p->pos; ++at) {
-            if (kw_of(p->toks.data[at]) == Kw::declspec) {
+            if (kw_of(p->toks.data[at]) == Kw::declspec || kw_of(p->toks.data[at]) == Kw::attribute) {
                 p->pos = before;
                 return parse_declaration_statement(p);
             }

@@ -3758,7 +3758,8 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 // class wrote, and whether it is declared noexcept: "N& operator=(const N&)
                 // noexcept" of a class with no move, which std::swap asks about.)
                 if (result == Answer::Unknown && trait == Trait::IsNothrowAssignable && from_plain.kind == TypeKind::Record && from_plain.a == tt.a && from_plain.d == tt.d &&
-                    !(facts & (kClassUnknown | kClassDeletedCopy | kClassDeletedCopyAssign))) {
+                    // (A deleted copy is no matter to an rvalue: its move may be given.)
+                    !(facts & (kClassUnknown | (from.kind == TypeKind::LValueRef ? kClassDeletedCopy | kClassDeletedCopyAssign : 0u)))) {
                     result = given_assignment_nothrow(s, tt, target, from.kind != TypeKind::LValueRef, why);
                 }
                 if (result == Answer::Unknown && trait == Trait::IsNothrowAssignable) {

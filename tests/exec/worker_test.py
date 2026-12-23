@@ -126,7 +126,7 @@ def real(t):
     t.check(alone[4] == workers[4], "the same files are left: %s" % sorted(set(alone[4]) ^ set(workers[4])))
     differ = [n for n in alone[2] if alone[2][n] != workers[2].get(n)]
     t.check(not differ, "the same bytes in each: %s" % differ)
-    t.check(sum(o[:2] == b"\x64\x86" for n, o in workers[2].items() if n.endswith(".obj")) >= COUNT - 3, "our backend made the objects")
+    t.check(sum(o[:2] == b"\x64\x86" for n, o in workers[2].items() if n.endswith(".obj")) >= COUNT - 3, "our backend made the objects: %s" % workers[3][:4])
     t.check(alone[3] == workers[3], "the same lines in the log: %s" % sorted(set(alone[3]) ^ set(workers[3])))
     t.check("compiles in" not in alone[0].stdout, "--no-workers uses none")
     m = re.search(r"ucc-build: (\d+) compiles in (\d+) processes that stayed for the next; (\d+) ran on their own after all", workers[0].stdout)
@@ -201,7 +201,8 @@ def main():
     args = ap.parse_args()
     args.ucc_build, args.compiler = os.path.abspath(args.ucc_build), os.path.abspath(args.compiler)
     with tempfile.TemporaryDirectory(prefix="ucc worker ") as temp:
-        t = Fixture(args, Path(temp))
+        # (Resolved: a short 8.3 name on Windows is in no directory listing, where our frontend finds files.)
+        t = Fixture(args, Path(temp).resolve())
         shutil.copy2(args.shim, t.shim)
         real(t)
         if not WINDOWS:

@@ -1257,7 +1257,12 @@ static const CLibraryFunction kCLibrary[] = {
     {"llabs", "LL"},         {"fabs", "dd"},          {"fabsf", "ff"},           {"sqrt", "dd"},
     {"sqrtf", "ff"},         {"fmod", "ddd"},         {"pow", "ddd"},            {"exp", "dd"},
     {"log", "dd"},           {"sin", "dd"},           {"cos", "dd"},             {"ldexp", "ddi"},
-    // (The rest of <math.h> that "__builtin_<name>" calls by its own name, as clang does.)
+};
+
+// The rest of <math.h> that "__builtin_<name>" calls by its own name, as clang does. A plain
+// call of one of these names that nothing declares, in C, is left an "int f()", as cl.exe and
+// clang with -fno-builtin have it.
+static const CLibraryFunction kCMath[] = {
     {"expf", "ff"},            {"expl", "ee"},            {"logf", "ff"},            {"logl", "ee"},
     {"sinf", "ff"},            {"sinl", "ee"},            {"cosf", "ff"},            {"cosl", "ee"},
     {"sqrtl", "ee"},           {"powf", "fff"},           {"powl", "eee"},           {"fmodf", "fff"},
@@ -1284,7 +1289,9 @@ static const CLibraryFunction kCLibrary[] = {
 };
 
 const char* c_library_signature(u32 index) {
-    return index < sizeof(kCLibrary) / sizeof(kCLibrary[0]) ? kCLibrary[index].signature : nullptr;
+    u32 first = sizeof(kCLibrary) / sizeof(kCLibrary[0]);
+    if (index < first) return kCLibrary[index].signature;
+    return index - first < sizeof(kCMath) / sizeof(kCMath[0]) ? kCMath[index - first].signature : nullptr;
 }
 
 namespace {
@@ -1309,6 +1316,11 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
         Str rest = Str{text.data + 10, text.len - 10};
         for (u32 i = 0; i < sizeof(kCLibrary) / sizeof(kCLibrary[0]) && library == 0; ++i) {
             if (rest.len == std::strlen(kCLibrary[i].name) && std::memcmp(rest.data, kCLibrary[i].name, rest.len) == 0) library = i + 1;
+        }
+        for (u32 i = 0; i < sizeof(kCMath) / sizeof(kCMath[0]) && library == 0; ++i) {
+            if (rest.len == std::strlen(kCMath[i].name) && std::memcmp(rest.data, kCMath[i].name, rest.len) == 0) {
+                library = static_cast<u32>(sizeof(kCLibrary) / sizeof(kCLibrary[0])) + i + 1;
+            }
         }
         if (library == 0) return;
         name = strtab_intern(idents, rest).value;

@@ -18,6 +18,15 @@ template <class T> int in_template(int k) {
     return f(Small{}) * 10 + f(Big{});
 }
 
+template <class... Ts> int folded(Ts... ts) {
+    auto f = [=](auto x) {
+        int r = 0;
+        if constexpr (sizeof((ts + x) + ...) != 0) r = (0 + ... + static_cast<int>(sizeof(ts)));
+        return r;
+    };
+    return f(0);
+}
+
 int run() {
     auto f = [](auto d) {
         auto e = d;
@@ -35,7 +44,11 @@ int run() {
             if constexpr (sizeof(e) + sizeof(x) > 8) return 128;
             else return 256;
         };
+        switch (static_cast<int>(sizeof(e))) {
+            case sizeof(e): r += 1024; break;
+            default: break;
+        }
         return r + g(1);
     };
-    return f(Small{}) * 1000 + f(Big{}) + in_template<int>(1) * 100000;
+    return f(Small{}) * 1000 + f(Big{}) + in_template<int>(1) * 100000 + folded(0, 'a') * 7;
 }

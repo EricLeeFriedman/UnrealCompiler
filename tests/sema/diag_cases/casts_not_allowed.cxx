@@ -54,6 +54,15 @@ void good(int i, long l, int* ip, const int* cip, char* cp, void* vp, const void
   (void)dynamic_cast<const Q*>(pp);
   (void)dynamic_cast<Q&>(*pp);
 }
+void arrays(int (&a)[3], const int (&ca)[3], int (&aa)[2][3], int* (&pa)[2]) {
+  (void)const_cast<int(&)[3]>(ca);
+  (void)const_cast<int(*)[3]>(&ca);
+  (void)const_cast<int* const(&)[2]>(pa);
+  (void)static_cast<const int(*)[3]>(&a);
+  (void)static_cast<const int(*)[2][3]>(&aa);
+  (void)static_cast<int(*)[]>(&a);
+  (void)reinterpret_cast<const char(&)[12]>(ca);
+}
 template <class T> void dependent(T t, int i) {
   (void)const_cast<T*>(t);
   (void)reinterpret_cast<T>(i);
@@ -85,4 +94,8 @@ void bad(int i, float fl, int* ip, const int* cip, char* cp, const void* cvp, A*
   (void)static_cast<S*>(&i);                // error
   (void)dynamic_cast<int*>(ip);             // error
   (void)dynamic_cast<B>(a);                 // error
+}
+void bad_arrays(const int (&ca)[3]) {
+  (void)static_cast<int(*)[3]>(&ca);        // error
+  (void)reinterpret_cast<char*>(&ca);       // error
 }

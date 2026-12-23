@@ -488,6 +488,7 @@ cpp0x/constexpr-temp2.C
 cpp0x/constexpr-template1.C
 cpp0x/constexpr-template10.C
 cpp0x/constexpr-template11.C
+cpp0x/constexpr-template12.C
 cpp0x/constexpr-template3.C
 cpp0x/constexpr-template6.C
 cpp0x/constexpr-template7.C
@@ -2602,6 +2603,7 @@ cpp2a/spaceship-eq9.C
 cpp2a/spaceship-rewrite2.C
 cpp2a/spaceship-sfinae1.C
 cpp2a/spaceship-synth11.C
+cpp2a/spaceship-union1.C
 cpp2a/srcloc14.C
 cpp2a/typename11.C
 cpp2a/typename12.C
@@ -2703,6 +2705,7 @@ expr/ptrmem6a.C
 expr/ptrmem7.C
 expr/rshift1.C
 expr/sizeof2.C
+expr/static_cast1.C
 expr/static_cast2.C
 expr/static_cast3.C
 expr/static_cast4.C
@@ -3404,6 +3407,7 @@ parse/casting-operator1.C
 parse/comma1.C
 parse/cond2.C
 parse/cond5.C
+parse/cond7.C
 parse/condexpr1.C
 parse/constant2.C
 parse/constant3.C

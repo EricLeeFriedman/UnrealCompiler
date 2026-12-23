@@ -8039,6 +8039,11 @@ Val local_value(Emit* e, u32 decl, QualType declared) {
     return v;
 }
 
+// An integer, a bool or a floating number: two different ones are never reference-related.
+static bool is_arithmetic_scalar(Scalar sc) {
+    return sc.kind == kInt || sc.kind == kBool || sc.kind == kFloat;
+}
+
 // What a name means as an operand.
 // A name: the declaration semantic analysis took it for, which is not always the one the
 // parser found (a member of an unnamed struct or union inside the class is found by neither
@@ -17431,6 +17436,17 @@ Val cast_expr(Emit* e, u32 node) {
         if (from != to && arrays_differ_in_quals(s, from, to)) {
             // (An array to one of the same bound and elements with more qualifiers,
             // "static_cast<const T (&)[N]>(a)": the same object.)
+        } else if (from != to && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && is_arithmetic_scalar(scalar_of(s, from)) &&
+                   is_arithmetic_scalar(scalar_of(s, to))) {
+            // "static_cast<const unsigned&>(an int)": a temporary of the type, holding the value.
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            if (!sema_size_align(s, to, &size, &align, &why)) return fail(e, "a static_cast to a reference to another type");
+            Val value = convert(e, load(e, object), to, true);
+            if (e->why != nullptr) return Val{};
+            v.text = temp_slot(e, static_cast<u32>(size), align);
+            store(e, value, v.text);
         } else if (from != to) {
             if (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record) {
                 Why why = Why::None;

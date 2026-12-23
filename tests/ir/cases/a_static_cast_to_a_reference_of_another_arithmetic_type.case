@@ -1,0 +1,13 @@
+void take(const unsigned& a, unsigned* out) { *out = a; }
+int run() {
+    int x = 7;
+    unsigned got = 0;
+    static_cast<const unsigned&>(x);
+    take(static_cast<const unsigned&>(x), &got);
+    const float& f = static_cast<const float&>(x);
+    unsigned u = static_cast<const unsigned&>(x) + 1;
+    long long&& r = static_cast<long long&&>(x);
+    const unsigned& kept = static_cast<const unsigned&>(x + 2);
+    x = 100;
+    return got * 10000 + static_cast<int>(f) * 1000 + u * 10 + static_cast<int>(r) + kept;
+}

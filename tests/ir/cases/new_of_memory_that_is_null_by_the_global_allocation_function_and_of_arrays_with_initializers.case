@@ -1,0 +1,106 @@
+// An allocation function declared not to throw says by a null pointer that there is no memory: nothing is made then. "::new" and
+// "::delete" pass over the class's own functions, and "new T[n]{a, b}" makes the first objects from what is given.
+using size_t = decltype(sizeof(0));
+void* operator new(size_t);
+void operator delete(void*) noexcept;
+
+static int made = 0;
+static int ended = 0;
+static int own = 0;
+static char room[256];
+static bool empty = false;
+
+struct Room {};
+void* operator new(size_t, const Room&) noexcept { return empty ? nullptr : room; }
+void operator delete(void*, const Room&) noexcept {}
+void* operator new[](size_t, const Room&, int) noexcept { return empty ? nullptr : room; }
+
+struct Text {
+    int length;
+    Text(int n) : length(n) { ++made; }
+    Text(const Text& from) : length(from.length) { ++made; }
+    ~Text() { ++ended; }
+};
+struct Thing {
+    int value;
+    Thing() : value(7) { ++made; }
+    Thing(int v) : value(v) { ++made; }
+    Thing(const Text& t) : value(t.length) { ++made; }
+};
+struct Counted {
+    int value;
+    Counted() : value(5) { ++made; }
+    Counted(int v) : value(v) { ++made; }
+    ~Counted() { ++ended; }
+};
+struct Owned {
+    int value;
+    Owned(int v) : value(v) {}
+    ~Owned() { ++ended; }
+    static void* operator new(size_t) noexcept {
+        ++own;
+        return empty ? nullptr : room;
+    }
+    static void* operator new[](size_t) noexcept {
+        own += 10;
+        return empty ? nullptr : room;
+    }
+    static void operator delete(void*) { own += 100; }
+};
+struct Virtual {
+    int value;
+    Virtual() : value(3) {}
+    virtual ~Virtual() { ++ended; }
+    static void operator delete(void*) { own += 1000; }
+};
+struct Derived : Virtual {
+    int more[4];
+    ~Derived() { ended += 10; }
+};
+
+static int count(int n) { return n; }
+
+int placed(bool none) {
+    empty = none;
+    made = ended = own = 0;
+    Room r;
+    Thing* a = new (r) Thing(3);
+    Thing* b = new (r) Thing(Text(4));
+    int* c = new (r) int(5);
+    Thing* d = new (r, 1) Thing[count(3)];
+    Owned* e = new Owned(6);
+    int result = (a != nullptr) + (b != nullptr) * 2 + (c != nullptr) * 4 + (d != nullptr) * 8 + (e != nullptr) * 16;
+    return result * 10000 + made * 1000 + ended * 100 + own;
+}
+int whole() {
+    empty = false;
+    made = ended = own = 0;
+    Owned* a = ::new Owned(1);
+    int result = a->value;
+    ::delete a;
+    Virtual* b = new Derived;
+    ::delete b;
+    Virtual* c = new Derived;
+    delete c;
+    return result * 100000 + ended * 1000 + own;
+}
+int arrays() {
+    made = ended = 0;
+    int result = 0;
+    Thing* a = new Thing[3]{1, Thing(2)};
+    result = result * 10 + a[0].value;
+    result = result * 10 + a[1].value;
+    result = result * 10 + a[2].value;
+    Thing* b = new Thing[count(4)]{{3}, 4};
+    result = result * 10 + b[0].value;
+    result = result * 10 + b[1].value;
+    result = result * 10 + b[3].value;
+    Counted* c = new Counted[count(3)]{1};
+    result = result * 10 + c[0].value;
+    result = result * 10 + c[2].value;
+    delete[] c;
+    delete[] b;
+    delete[] a;
+    return result + made * 3 + ended;
+}
+int run() { return placed(false) * 3 + placed(true) * 7 + whole() * 11 + arrays(); }

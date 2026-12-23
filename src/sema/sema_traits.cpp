@@ -85,6 +85,12 @@ bool declared_may_throw(Sema* s, u32 fn) {
     return false;
 }
 
+// Whether the "new" or "delete" at `node` is written "::new": the allocation functions of the class are not looked at.
+bool allocation_is_global(const Sema* s, u32 node) {
+    const u32 tok = s->p->nodes.data[node].tok;
+    return tok != 0 && tok_is(s, tok - 1, Tok::ColonColon);
+}
+
 u32 noexcept_condition(Sema* s, u32 fn) {
     const Parser* p = s->p;
     const DeclSyntax* sx = syntax_or_null(s, fn);

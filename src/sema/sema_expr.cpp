@@ -10936,6 +10936,7 @@ Expr cast_expr(Typer* t, const Node& n) {
 Expr new_expr(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Node n = s->p->nodes.data[node];
+    const bool global = allocation_is_global(s, node);
     u32 type_node = 0;
     for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
         if (s->p->nodes.data[child].kind == NodeKind::Type) type_node = child;
@@ -11080,7 +11081,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         u32 own = 0;
         u32 own_inst = 0;
         Why why = Why::None;
-        Found in_class = typed && made.kind == TypeKind::Record ? lookup_in_class(s, made.a, made.d, allocation, &own, &own_inst, &why, 0) : Found::No;
+        Found in_class = !global && typed && made.kind == TypeKind::Record ? lookup_in_class(s, made.a, made.d, allocation, &own, &own_inst, &why, 0) : Found::No;
         if (in_class == Found::Yes) {
             OverloadResult r = resolve_call(s, t->function, own, allocation, own_inst, nullptr, args, argc, false, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
@@ -11096,7 +11097,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         u32 own = 0;
         u32 own_inst = 0;
         Why why = Why::None;
-        if (made.kind == TypeKind::Record && lookup_in_class(s, made.a, made.d, allocation, &own, &own_inst, &why, 0) == Found::Yes) {
+        if (!global && made.kind == TypeKind::Record && lookup_in_class(s, made.a, made.d, allocation, &own, &own_inst, &why, 0) == Found::Yes) {
             Expr size = prvalue(type_builtin(s, Builtin::ULongLong));
             OverloadResult r = resolve_call(s, t->function, own, allocation, own_inst, nullptr, &size, 1, false, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
@@ -13087,6 +13088,8 @@ static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
     if (declared == 0 && declared_nothrow_spec(s, fn)) declared = 1;
     return declared < 0 ? -1 : declared == 1 ? 0 : 1;
 }
+
+bool function_never_throws(Sema* s, u32 fn, u32 inst) { return function_throws(s, fn, inst, 0) == 0; }
 
 // Whether evaluating the expression at `node`, typed by `t`, may throw: 0 if it certainly does
 // not, 1 if it certainly may (something in it may throw and is evaluated), -1 if not told.

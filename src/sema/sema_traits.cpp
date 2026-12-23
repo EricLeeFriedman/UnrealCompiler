@@ -468,6 +468,11 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 }
                 facts |= inner & kClassInherited;
                 if (inner & kClassMoveNoCopy) facts |= kClassDeletedCopy;
+                // (A union cannot tell which member it holds: one not copied trivially deletes its copy.)
+                if (p->decls.data[def].flags & kDeclUnion) {
+                    if (inner & kClassNonTrivialCopy) facts |= kClassDeletedCopy;
+                    if (inner & kClassNonTrivialCopyAssign) facts |= kClassDeletedCopyAssign;
+                }
                 // So does a member's that is not public.
                 if (inner & (kClassPrivateDtor | kClassProtectedDtor)) facts |= kClassDeletedDtor;
                 if (inner & kClassNotStandardLayout) facts |= kClassNotStandardLayout;
@@ -2289,9 +2294,12 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
             if (i < base_count) {
                 type = type_record(s, bases[i].decl, bases[i].inst);
             } else {
-                while (c != 0 && p->decls.data[c].kind != DeclKind::Field) c = p->decls.data[c].next;
+                while (c != 0 && p->decls.data[c].kind != DeclKind::Field &&
+                       !(p->decls.data[c].kind == DeclKind::Class && p->decls.data[c].reserved == kClassAnonymousMember)) {
+                    c = p->decls.data[c].next;
+                }
                 if (c == 0) break;
-                type = decl_type(s, c, env);
+                type = p->decls.data[c].kind == DeclKind::Field ? decl_type(s, c, env) : type_record(s, tag_key(s, c), env);
                 c = p->decls.data[c].next;
             }
             if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
@@ -2300,6 +2308,15 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
             while (t.kind == TypeKind::Array) t = canonical_type(s, t.a);
             if (t.kind != TypeKind::Record) continue;
             QualType whole = type_record(s, t.a, t.d);
+            // (A member of a union not copied trivially, and an anonymous union that holds one.)
+            const bool anonymous = i >= base_count && (p->decls.data[t.a].flags & kDeclUnion) && p->decls.data[t.a].name == 0;
+            if (i >= base_count && ((p->decls.data[def].flags & kDeclUnion) || anonymous)) {
+                u32 held = 0;
+                Why held_why = Why::None;
+                if (!class_facts(s, t.a, t.d, &held, &held_why, 0)) return Answer::Unknown;
+                if (held & ((anonymous ? 0u : kClassNonTrivialCopy) | kClassDeletedCopy | kClassMoveNoCopy)) return Answer::No;
+                if (anonymous) continue;
+            }
             if (i < base_count) {
                 // (A base's copy constructor declared protected, and its destructor, are the
                 // derived class's to call: TSharedFromThis's. Only a deleted one, or none that
@@ -2500,13 +2517,13 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls) {
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
     if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why) || base_count != 0 ||
-        (p->decls.data[def].flags & kDeclUnion) || !move_restricted(s, cls, 0)) {
+        !move_restricted(s, cls, 0)) {
         return Answer::Unknown;
     }
     // (A reference or const member: both assignments are deleted.)
     if (assign && (facts & kClassReferenceOrConst)) return Answer::No;
     MovedFields fields = {};
-    if (!moved_fields(p, def, false, &fields, 0)) return Answer::Unknown;
+    if (!moved_fields(p, def, (p->decls.data[def].flags & kDeclUnion) != 0, &fields, 0)) return Answer::Unknown;
     // (From an rvalue of each member, then, where one cannot be, from a const lvalue of each.)
     for (u32 copying = 0; copying < 2; ++copying) {
         bool all = true;
@@ -3199,6 +3216,11 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     }
                     // (A by-value parameter of a class given an lvalue of it: the copy the class cannot make.)
                     if (usable == Answer::Yes && by_value_copy_impossible(s, chosen, &given, 1)) usable = Answer::No;
+                    // (The implicit copy, from an lvalue of the class, is none where it is deleted.)
+                    if (usable == Answer::Yes && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && source.kind == TypeKind::LValueRef &&
+                        plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d && implicit_copy_deleted(s, c0.a, c0.d)) {
+                        usable = Answer::No;
+                    }
                     // (A copy constructor it defaults, "T(const T&) = default", is deleted as the
                     // implicit one is where a base or field cannot be copied: a class with a
                     // reference to an rvalue, libc++'s tuple<T&&>.)

@@ -5619,21 +5619,29 @@ static bool list_object(Eval* e, QualType param, Value array, Value* out) {
     return true;
 }
 
+// Braces of numbers of one type, "{a, b}" or "{Ts::value...}", as the array they make.
 static bool list_array(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     Cells* cells = e->cells;
+    Value items[64];  // plain-data-ok: filled below up to `count`
     u32 count = 0;
-    for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next) ++count;
+    for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next) {
+        if (p->nodes.data[item].kind == NodeKind::Pack) {
+            if (!expanded_args(e, item, items, nullptr, &count, 64, depth)) return fail(e, Why::Call);
+            continue;
+        }
+        if (count >= 64) return fail(e, Why::Call);
+        if (!eval(e, item, &items[count], depth + 1)) return false;
+        ++count;
+    }
     if (cells == nullptr || count > cells->cap - cells->count - 1) return fail(e, Why::Call);
     u32 base = cells->count;
     cells->data[base] = make_value(count, 64, true);
     cells->count += 1 + count;
     QualType element = 0;
-    u32 i = 0;
-    for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next, ++i) {
-        Value v = {};
-        if (!eval(e, item, &v, depth + 1)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        Value v = items[i];
         if (v.object != 0 || v.width == 0) return fail(e, Why::Call);
         QualType type = v.type != 0 ? canonical(s, v.type) & ~kQualMask
                                     : type_builtin(s, v.width == 64 ? (v.is_unsigned ? Builtin::ULongLong : Builtin::LongLong) : (v.is_unsigned ? Builtin::UInt : Builtin::Int));
@@ -5954,7 +5962,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 continue;
             }
         }
-        if (p->nodes.data[arg].kind == NodeKind::InitList && p->nodes.data[arg].first != p->nodes.data[arg].last) {
+        if (p->nodes.data[arg].kind == NodeKind::InitList && (p->nodes.data[arg].first != p->nodes.data[arg].last ||
+                                                             (p->nodes.data[arg].first != 0 && p->nodes.data[p->nodes.data[arg].first].kind == NodeKind::Pack))) {
             if (!list_array(e, arg, &args[argc], depth)) return false;
             list_args |= 1u << argc;
             ++argc;

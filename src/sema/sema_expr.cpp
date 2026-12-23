@@ -13787,6 +13787,12 @@ static bool discards_invalid(Typer* t, u32 node, QualType type, u32 depth) {
             Expr e = type_expr(t, child, 0);
             if (t->invalid) return true;
             if (e.type == 0 ? expr_valid(t, child, 0) == 0 : discards_invalid(t, child, e.type, depth + 1)) return true;
+            // (A temporary of a class that is only declared, "decltype(T(), int())" of an
+            // incomplete T: only the last operand's may be, [expr.comma]/[dcl.type.decltype].)
+            if (p->nodes.data[child].next != 0 && e.type != 0 && e.category == kPrvalue && !is_unresolved(s, e.type)) {
+                const Type made = canonical_type(s, e.type);
+                if (made.kind == TypeKind::Record && !class_defined(s, made.a, made.d)) return true;
+            }
         }
         return false;
     }

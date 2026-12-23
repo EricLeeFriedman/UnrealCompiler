@@ -1,0 +1,32 @@
+// "max({A::v...})" in a constant: the pack's values are the list's elements.
+typedef decltype(sizeof(0)) size_t;
+namespace std {
+template <class E> struct initializer_list {
+  const E* first;
+  size_t count;
+  constexpr const E* begin() const { return first; }
+  constexpr const E* end() const { return first + count; }
+  constexpr size_t size() const { return count; }
+};
+}
+template <class T> constexpr T max(std::initializer_list<T> i) {
+  const T* b = i.begin();
+  const T* e = i.end();
+  const T* r = b;
+  while (++b != e)
+    if (*r < *b) r = b;
+  return *r;
+}
+template <size_t N> struct Held { char bytes[N]; };
+struct Small { static constexpr size_t v = 2; };
+struct Large { static constexpr size_t v = 9; };
+template <class First, class... A> struct Sizes {
+  static int of() {
+    constexpr size_t a = max({A::v...});
+    constexpr size_t b = max({First::v, A::v...});
+    Held<a> x{};
+    Held<b> y{};
+    return static_cast<int>(sizeof(x) * 100 + sizeof(y));
+  }
+};
+int run() { return Sizes<Large, Small, Small>::of() * 10000 + Sizes<Small, Large, Small>::of() + Sizes<Small, Small>::of() * 100; }

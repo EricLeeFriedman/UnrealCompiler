@@ -1,0 +1,14 @@
+// "auto [b, c] = a;" of an array: each element is copy-initialized from a's, [dcl.struct.bind]/1, by the constructor chosen for
+// it: none that is explicit, a constructor template that is the better one, and from "move(a)" the move constructor.
+int h = 0;
+struct I { I() {} explicit I(I&) {} template <class J> I(J&) { h++; } };
+struct M { int v; M(int n = 0) : v(n) {} M(const M& o) : v(o.v + 100) {} M(M&& o) : v(o.v + 1000) { o.v = -1; } };
+struct N { int v; N(int n = 0) : v(n) {} N(N& o) : v(o.v + 1) {} N(const N& o) : v(o.v + 2) {} };
+struct D { M m; };
+template <class T> static T&& moved(T& t) { return static_cast<T&&>(t); }
+static int counted() { I a[6]; auto [b, c, d, e, f, g] = a; return h; }
+static int copied() { M a[2] = {1, 2}; auto [b, c] = a; return b.v * 10 + c.v; }
+static int moves() { M a[2] = {1, 2}; auto [b, c] = moved(a); return b.v * 10 + c.v + a[0].v; }
+static int constness() { N a[2] = {1, 2}; auto [b, c] = a; const N k[2] = {1, 2}; auto [d, e] = k; return b.v * 1000 + c.v * 100 + d.v * 10 + e.v; }
+static int members() { D a[3] = {{1}, {2}, {3}}; auto [b, c, d] = moved(a); auto [x, y, z] = a; return b.m.v + c.m.v + d.m.v + x.m.v; }
+int run() { return counted() + copied() * 10 + moves() * 100 + constness() * 1000 + members(); }

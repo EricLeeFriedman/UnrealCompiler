@@ -1198,17 +1198,23 @@ int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32
 // one such type to convert to (`explicit_too` counts explicit ones, as a condition does), 0 if
 // they have none, -1 if there are several or it cannot be told.
 int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out);
-// class_scalar_conversion for an operand of a built-in operator: of several implicit ones, the one to a number, or for `pointer`
-// the one to a pointer, where the class has one and the operator can take no other.
-int class_operand_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out, bool pointer);
-u32 class_operand_function(Sema* s, QualType cls, bool explicit_too, u32* inst, bool pointer);
+// What a built-in operator takes an operand of a class as, by the operator and the operand beside it: zero is a number before a
+// pointer.
+struct OperandWanted {
+    QualType beside;   // the other operand's type where that is a pointer, else 0
+    bool pointer;      // a pointer before a number: "*x", "x[i]", "x == p", "x - p"
+    bool any_pointer;  // one to void too
+};
+UC_ASSERT_PLAIN_DATA(OperandWanted);
+// (`other` of type 0: none. `first`: the operand is the left one.)
+OperandWanted operand_wanted(Sema* s, Tok op, const Expr& other, bool first);
+// class_scalar_conversion for an operand of a built-in operator: of several implicit ones, the one the operator takes.
+int class_operand_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out, OperandWanted wanted);
+u32 class_operand_function(Sema* s, QualType cls, bool explicit_too, u32* inst, OperandWanted wanted);
 // Whether an object of a class converts to `to`, a number or a pointer, by a conversion function
 // (explicit ones too) or a lambda's closure it derives from: 1, 0, or -1 if that is not known.
 int class_scalar_conversion_to(Sema* s, const Expr& object, QualType to);
 u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
-// Whether an operand of a class, of the built-in operator `op` with the operand `other` beside it (none: a type of 0), is wanted as
-// a pointer before a number: "*x", "x == p", "x - p". `first`: it is the left one.
-bool operand_as_pointer(Sema* s, Tok op, const Expr& other, bool first);
 // Whether `init`, the initializer of a variable or member, is written "x(a)" or "x{a}", not "x = a" or "x = {a}".
 bool direct_initialized(const Sema* s, u32 init);
 // Whether conversion function `a` binds an object of `cls` (a reference to the class where the object's category is known) better
@@ -1218,7 +1224,8 @@ bool conversion_binds_better(Sema* s, QualType cls, u32 a, u32 a_inst, u32 b, u3
 // reference to the class where the object's category is known), [over.match.conv]: of those of the class and its bases that give
 // `to` or what a standard conversion makes one, the one that binds the object best, then the one whose result converts best, then
 // one that is not a template. `direct`: a cast, "T x(object)" or a condition, which explicit ones take part in. 1 with *fn, the
-// instance it is a member in and `*holder`, the class it is a member of; 0 if there is none, -1 if that is not decided here.
+// instance it is a member in and `*holder`, the class it is a member of; 0 if there is none, -1 if that is not decided here. `to` a
+// reference: the one it is bound by, [over.match.ref], one that gives an lvalue it can refer to first where it is to an lvalue.
 int value_conversion(Sema* s, QualType from, QualType to, bool direct, u32* fn, u32* inst, QualType* holder);
 // Of the conversion functions to the type `found` gives in its class, "a.operator T()": the one an object with qualifiers `quals`,
 // an rvalue or not, calls. `found` itself where that is not decided here.

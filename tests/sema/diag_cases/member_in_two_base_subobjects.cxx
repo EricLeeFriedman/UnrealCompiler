@@ -81,6 +81,13 @@ template <class T> struct Derived : Left<T>, Right<T> {
 };
 void instances(Derived<int> d) { d.one(); d.two(); }
 
+// A name used alone in a template is bound there: the base that depends on a parameter is not looked in.
+struct Known { void m() {} };
+template <class T> struct Mixed : Base<T>, Known {
+    void test() { m(); }
+};
+void bound(Mixed<int> d) { d.test(); }
+
 // A local class, a lambda, and a member of the class around.
 struct Around : B, C {
     int around;

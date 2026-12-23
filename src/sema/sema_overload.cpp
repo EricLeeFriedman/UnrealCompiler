@@ -4212,6 +4212,9 @@ static OverloadResult list_template_constructor(Sema* s, QualType cls, const Exp
     return whole;
 }
 
+// Whether constructor `fn` of instance `inst` is explicit: 1, 0, or -1 if its condition has no value.
+int constructor_is_explicit(Sema* s, u32 fn, u32 inst) { return explicit_in(s, fn, inst); }
+
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces) {
     return constructors_for(s, cls, args, argc, copy_init, braces, false);
 }

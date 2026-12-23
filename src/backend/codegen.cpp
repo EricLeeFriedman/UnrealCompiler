@@ -1174,7 +1174,7 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     for (const LineEntry& line : c->lines) cg->lines.push(LineEntry{shift + line.offset, line.loc});
     out.frame_size = c->stack_bytes;
     out.pushed_size = pushed_bytes(c->saved);
-    out.frame_flags = (c->dynamic_stack ? FRAME_POINTER | FRAME_ALLOCA : 0u) | (c->returns_twice ? FRAME_SETJMP : 0u) | (c->has_asm ? FRAME_ASM : 0u);
+    out.frame_flags = (c->dynamic_stack ? FRAME_POINTER | FRAME_ALLOCA : 0u) | (c->returns_twice ? u32{FRAME_SETJMP} : 0u) | (c->has_asm ? u32{FRAME_ASM} : 0u);
     for (const EscapedSlot& r : c->recovers) cg->recovers.push(EscapedSlot{r.symbol, r.index, out.code + shift + r.at});
     for (u32 b = 0; b < c->f->block_count; b++) {
         if (c->block_flags[b] & BF_ADDRESS) cg->labels.push(BlockLabel{c->f->symbol, b, shift + c->block_start[b]});

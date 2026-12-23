@@ -1420,6 +1420,7 @@ struct Opened {
     u32 param_at[4];
     u32 param_count;
     u32 count;  // elements in each
+    u32 outer;  // Sema::const_pack_at before this element
 };
 
 // Opens the packs named from the first token of `pattern` to `end` (the "..."). False if there
@@ -1434,6 +1435,28 @@ static bool open_packs(Eval* e, u32 pattern, u32 end, Opened* o) {
     bool known = find_packs(s, first, end, e->env, o->tmpl, 8, &o->tmpl_count, &count);
     if (!known && o->tmpl_count != 0) return false;
     bool have = o->tmpl_count != 0;
+    // (With no frame, a noexcept condition's "(noexcept(a) && ...)": a function parameter pack
+    // is bound by its type, element by element, as a template's is.)
+    for (u32 tok = first; tok < end && e->frame == nullptr; ++tok) {
+        u32 decl = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
+        bool seen = false;
+        for (u32 k = 0; k < o->tmpl_count; ++k) seen = seen || o->tmpl[k] == decl;
+        if (seen) continue;
+        u32 at = 0;
+        u32 n = 0;
+        u32 types = 0;
+        if (!param_pack_range(s, decl, e->env.inst, &at, &n, &types)) {
+            const DeclSyntax* sx = syntax_or_null(s, decl);
+            u32 inner[8] = {};
+            u32 found = 0;
+            if (sx == nullptr || sx->spec_first >= sx->decl_end || !find_packs(s, sx->spec_first, sx->decl_end, e->env, inner, 8, &found, &n) || found == 0) continue;
+        }
+        if (o->tmpl_count == 8 || (have && n != count)) return false;
+        o->tmpl[o->tmpl_count++] = decl;
+        count = n;
+        have = true;
+    }
     for (u32 tok = first; tok < end && e->frame != nullptr; ++tok) {
         u32 decl = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
         if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
@@ -1455,9 +1478,11 @@ static bool open_packs(Eval* e, u32 pattern, u32 end, Opened* o) {
 }
 
 // The `index`th element of each pack, for one reading of the pattern; pack_step_end undoes it.
-static bool pack_step_begin(Eval* e, const Opened& o, u32 index) {
+static bool pack_step_begin(Eval* e, Opened& o, u32 index) {
     if (o.param_count != 0 && e->frame->count + o.param_count > e->frame->cap) return false;
     if (o.tmpl_count != 0) pack_begin(e->s, o.tmpl, o.tmpl_count, e->env, index);
+    o.outer = e->s->const_pack_at;
+    e->s->const_pack_at = index + 1;
     for (u32 k = 0; k < o.param_count; ++k) {
         // (Found again by name after those before it: eval_name reads the frame from its end.)
         e->frame->decls[e->frame->count] = o.params[k];
@@ -1468,6 +1493,7 @@ static bool pack_step_begin(Eval* e, const Opened& o, u32 index) {
 }
 
 static void pack_step_end(Eval* e, const Opened& o) {
+    e->s->const_pack_at = o.outer;
     if (o.tmpl_count != 0) pack_end(e->s, o.tmpl_count);
     if (o.param_count != 0) e->frame->count -= o.param_count;
 }

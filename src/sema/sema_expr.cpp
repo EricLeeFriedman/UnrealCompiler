@@ -4053,6 +4053,11 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                         // In the function's own declaration ("-> decltype(f(args...))"), where
                         // its type is not made yet: the element's type is what the parameter
                         // is declared as, "A&&", with the pack's name standing for the element.
+                        // (Bound to one element by the expansion being evaluated.)
+                        for (u32 i = s->pack_subs.count; i-- > 0;) {
+                            const PackSub& sub = s->pack_subs.data[i];
+                            if (sub.param == decl && sub.arg.kind == ArgKind::Type && sub.arg.type != 0) return captured(t, decl, of_declared(s, sub.arg.type, true), 0);
+                        }
                         const DeclSyntax* sx = syntax_or_null(s, decl);
                         u32 dots = 0;
                         for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < d.tok && tok < sx->decl_end && dots == 0; ++tok) {
@@ -14006,6 +14011,8 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             }
             u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
             if (n.kind == NodeKind::Construct) {
+                // ("int()", "T()" of a pointer: value-initialized, nothing called.)
+                if (operand == 0 && typed.category == kPrvalue && to.kind != TypeKind::Closure) return result;
                 if (operand == 0 || p->nodes.data[operand].next != 0) return -1;
                 if (p->nodes.data[operand].kind == NodeKind::InitList && to.kind != TypeKind::Closure && typed.category == kPrvalue) {
                     // ("long{0}" of a number, "range_difference_t<R>{0}" in MSVC's views::take: its
@@ -14425,6 +14432,9 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
     }
     // (A lambda's "auto" parameters, where its result is being deduced and it is not generated.)
     if (fn != 0) bind_call_types(&t, fn);
+    // (In an expansion, "(noexcept(T(a)) && ...)": a function parameter pack named is that
+    // element's parameter.)
+    t.pack_at = s->const_pack_at;
     ++s->unevaluated;
     int r = expression_throws(&t, operand, 0);
     --s->unevaluated;

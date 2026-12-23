@@ -1094,7 +1094,7 @@ bool string_units(Sema* s, const PpToken& t, u32 unit, u64* out) {
             char e = text.data[at];
             ++at;
             from_escape = true;
-            if (at < end && text.data[at] == '{') {
+            if (at < end && text.data[at] == '{' && (e == 'x' || e == 'u' || e == 'o')) {  // (not "\n{0}")
                 ok = read_braced_escape(e, text.data, end, &at, &code);
                 from_escape = e != 'u';  // (a code point, encoded like any other)
             } else if (e == 'x') {

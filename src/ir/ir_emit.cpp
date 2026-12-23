@@ -21799,6 +21799,121 @@ static Str binding_address(Emit* e, const BindingOf& b, const Val& object, u32 n
     return address;
 }
 
+// "static auto [a, b] = t;" of a tuple-like class: what "get<i>" gives for each name is taken
+// once, the first time through, and kept in the module; each call's name slot is given its
+// address.
+static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Module* m = e->m;
+    QualType whole_type = declared_type(e, whole);
+    Str object_name = static_local(e, whole);
+    if (e->why != nullptr) return;
+    // (Of an inline function, whose object the program keeps once: so are these, named after it.)
+    const bool shared = object_name.len > 2 && object_name.data[2] == '?';
+    auto named = [&](const char* what, u32 index) -> Str {
+        u64 name_at = arena_pos(e->scratch);
+        putf(e->scratch, "%.*s.%s%u\"", static_cast<int>(object_name.len - 1), object_name.data, what, index);
+        return Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
+    };
+    auto global = [&](const char* what, u32 index, const char* type, u32 align) -> Str {
+        Str name = named(what, index);
+        u64 text_at = arena_pos(e->scratch);
+        if (shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
+        putf(e->scratch, "%.*s = %s global %s%s, align %u\n\n", S(name), shared ? "linkonce_odr dso_local" : "internal", type, shared ? ", comdat" : "", align);
+        m->static_definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at});
+        return name;
+    };
+    Str guard = global("guard", 0, "i32 0", 4);
+    m->uses_guards = true;
+    ensure_block(e);
+    Str state = temp_name(e);
+    Str epoch_at = temp_name(e);
+    Str epoch = temp_name(e);
+    Str newer = temp_name(e);
+    u32 attempt = e->labels++;
+    u32 make = e->labels++;
+    u32 done = e->labels++;
+    putf(e->out, "  %.*s = load atomic i32, ptr %.*s unordered, align 4\n", S(state), S(guard));
+    putf(e->out, "  %.*s = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)\n", S(epoch_at));
+    putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(epoch), S(epoch_at));
+    putf(e->out, "  %.*s = icmp sgt i32 %.*s, %.*s\n", S(newer), S(state), S(epoch));
+    branch_if(e, newer, attempt, done);
+    begin_block(e, attempt);
+    Str again = temp_name(e);
+    Str mine = temp_name(e);
+    putf(e->out, "  call void @_Init_thread_header(ptr %.*s)\n", S(guard));
+    putf(e->out, "  %.*s = load atomic i32, ptr %.*s unordered, align 4\n", S(again), S(guard));
+    putf(e->out, "  %.*s = icmp eq i32 %.*s, -1\n", S(mine), S(again));
+    branch_if(e, mine, make, done);
+    begin_block(e, make);
+    u32 alive = e->clean_count;
+    call_if_thrown(e, kCallGuardAbort, kept_text(e, "@_Init_thread_abort(ptr %.*s)", S(guard)));
+    u32 index = 0;
+    for (u32 name = whole + 1; name < p->decls.count && p->decls.data[name].kind == DeclKind::Binding && e->why == nullptr; ++name, ++index) {
+        BindingOf b = {};
+        if (!binding_of(&e->typer, name, &b) || b.kind != kBindTuple) return (void)fail(e, "a structured binding that is not followed");
+        Str held = global("ptr", index, "ptr null", 8);
+        Val object = {};
+        object.is_lvalue = true;
+        object.text = object_name;
+        object.type = whole_type;
+        if (is_reference(s, whole_type)) {
+            Str address = temp_name(e);
+            putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(address), S(object.text));
+            object.text = address;
+            object.type = canonical_type(s, whole_type).a;
+        }
+        object.scalar = scalar_of(s, object.type);
+        Str address = {};
+        if (b.got.category != kPrvalue) {
+            address = binding_address(e, b, object, node);
+        } else {
+            QualType element = b.element != 0 ? canonical(s, b.element) & ~kQualMask : 0;
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            const bool record = element != 0 && canonical_type(s, element).kind == TypeKind::Record;
+            if (element == 0 || !sema_size_align(s, element, &size, &align, &why) || size == 0 ||
+                (record && ((canonical(s, b.got.type) & ~kQualMask) != element || plain_layout(s, element) == nullptr))) {
+                return (void)fail(e, "a static structured binding to what get gives by value of this type");
+            }
+            u64 type_at = arena_pos(e->scratch);
+            putf(e->scratch, "[%llu x i8] zeroinitializer%c", static_cast<unsigned long long>(size), 0);
+            address = global("rt", index, reinterpret_cast<const char*>(e->scratch->base) + type_at, align);
+            Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, record ? address : Str{});
+            if (e->why != nullptr) return;
+            if (!record) store(e, convert(e, got, element, false), address);
+            flush_temps(e);
+            ensure_block(e);
+            if (needs_destruction(s, element, 0)) {
+                Str registered = temp_name(e);
+                putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), m->static_end_names.count);
+                m->static_end_names.push(address);
+                m->static_end_types.push(element);
+                m->uses_atexit = true;
+            }
+        }
+        if (e->why != nullptr) return;
+        ensure_block(e);
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(address), S(held));
+    }
+    if (e->why != nullptr) return;
+    e->clean_count = alive;
+    eh_mark(e);
+    ensure_block(e);
+    putf(e->out, "  call void @_Init_thread_footer(ptr %.*s)\n", S(guard));
+    branch(e, done);
+    begin_block(e, done);
+    index = 0;
+    for (u32 name = whole + 1; name < p->decls.count && p->decls.data[name].kind == DeclKind::Binding; ++name, ++index) {
+        Str held = named("ptr", index);
+        Str address = temp_name(e);
+        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(address), S(held));
+        putf(e->out, "  store ptr %.*s, ptr %%v%u, align 8\n", S(address), name);
+    }
+}
+
 // The names of the structured binding `whole`, once the object they are of is made: each one's
 // slot given the address of what it names, an element, a member, or what "get<i>" refers to.
 void bind_names(Emit* e, u32 whole, u32 node) {
@@ -21819,7 +21934,7 @@ void bind_names(Emit* e, u32 whole, u32 node) {
         if (has_specifier(s, whole, Kw::static_)) {
             // (Of the static variable, which the module has: not a slot of this call's.)
             if (b.kind == kBindTuple) {
-                fail(e, "a static structured binding of a tuple-like class");
+                static_tuple_bindings(e, whole, node);  // (all of the names at once)
                 return;
             }
             object.is_lvalue = true;

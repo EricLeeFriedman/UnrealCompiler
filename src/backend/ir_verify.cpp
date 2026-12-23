@@ -198,7 +198,7 @@ void check_flow(Verifier* v, const Function* f, Arena* scratch) {
     Temp temp = temp_begin(scratch);
     Slice<Inst> insts = function_insts(m, f);
     Slice<Block> blocks = function_blocks(m, f);
-    u32 n = blocks.count;
+    u32 n = f->block_count;
     struct Visit { u32 block, next; };
     Array<u32> edges = {};
     edges.init(scratch, n * 2 + 8);

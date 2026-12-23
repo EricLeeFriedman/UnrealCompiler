@@ -126,12 +126,12 @@ int compare_conv(const Conv& a, const Conv& b) {
         // (One conversion function for both: the conversion after it, "operator void*()" to a
         // void* before to a const void*.)
         if (a.second_rank != b.second_rank) return a.second_rank < b.second_rank ? -1 : 1;
-        if (a.second_qualifies != b.second_qualifies) return a.second_qualifies ? 1 : -1;
         if (a.second_to_bool != b.second_to_bool) return a.second_to_bool ? 1 : -1;
         // (To the nearer of two bases, "operator T*()" of a TObjectPtr<T> to a
         // UInteractiveToolPropertySet* before a UObject*; and to a base before void*.)
         if (a.second_depth != 0 && b.second_depth != 0 && a.second_depth != b.second_depth) return a.second_depth < b.second_depth ? -1 : 1;
         if (a.second_to_void != b.second_to_void && (a.second_depth != 0 || b.second_depth != 0)) return a.second_to_void ? 1 : -1;
+        if (a.second_qualifies != b.second_qualifies) return a.second_qualifies ? 1 : -1;
         // (Both bind a reference to what it gives, the one that is to the less qualified type
         // first, [over.ics.rank]/3.2.6: "const T&" before "const volatile T&".)
         if (a.is_ref && b.is_ref && a.rref == b.rref && a.ref_quals != b.ref_quals) {
@@ -148,6 +148,12 @@ int compare_conv(const Conv& a, const Conv& b) {
         if ((a.ref_quals | b.ref_quals) == a.ref_quals) return 1;
     }
     if (a.rank == Rank::User || a.rank == Rank::Ellipsis) return 0;
+    // What the conversion makes comes before the qualifiers it adds and what a reference binds to,
+    // [over.ics.rank]/4: an "int*" to "const void*" before to bool, a "Derived*" to "const Base*"
+    // before to "void*", and to the nearer of two bases.
+    if (a.to_bool != b.to_bool) return a.to_bool ? 1 : -1;
+    if (a.depth != 0 && b.depth != 0 && a.depth != b.depth) return a.depth < b.depth ? -1 : 1;
+    if (a.to_void != b.to_void && (a.depth != 0 || b.depth != 0)) return a.to_void ? 1 : -1;
     // An identity conversion is a proper subsequence of a qualification conversion, which
     // comes before what the references bind to ([over.ics.rank]/3.2.1): "FSlateBrush*" to
     // "const OtherType&" with OtherType = FSlateBrush* before to "const FSlateBrush*&&".
@@ -167,13 +173,10 @@ int compare_conv(const Conv& a, const Conv& b) {
     // Two qualification conversions of one pointer: the one to the less qualified pointee, if
     // the other's qualifiers include all of its own ([over.ics.rank]/3.2.5): "At<T>*" to
     // "const At<T>*" before to "const volatile At<T>*".
-    if (a.qualifies && a.pointee_told && b.pointee_told && a.rank == Rank::Exact && a.pointee_quals != b.pointee_quals) {
+    if (a.qualifies && a.pointee_told && b.pointee_told && a.pointee_quals != b.pointee_quals) {
         if ((a.pointee_quals | b.pointee_quals) == b.pointee_quals) return -1;
         if ((a.pointee_quals | b.pointee_quals) == a.pointee_quals) return 1;
     }
-    if (a.to_bool != b.to_bool) return a.to_bool ? 1 : -1;
-    if (a.depth != 0 && b.depth != 0 && a.depth != b.depth) return a.depth < b.depth ? -1 : 1;
-    if (a.to_void != b.to_void && (a.depth != 0 || b.depth != 0)) return a.to_void ? 1 : -1;
     return 0;
 }
 
@@ -1087,6 +1090,8 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 c.to_void = true;
                 // (To "const void*" from a pointer to what is not const: worse than to "void*".)
                 c.qualifies = fq != tq;
+                c.pointee_told = true;
+                c.pointee_quals = static_cast<u8>(tq);
                 return c;
             }
             if (fpt.kind == TypeKind::Record && tpt.kind == TypeKind::Record) {
@@ -1097,6 +1102,8 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 c.depth = static_cast<u8>(min_of(d, 255));
                 // (To a base that is more qualified as well: worse than to the base as it is.)
                 c.qualifies = fq != tq;
+                c.pointee_told = true;
+                c.pointee_quals = static_cast<u8>(tq);
                 return c;
             }
             if (fpt.kind == TypeKind::Pointer && tpt.kind == TypeKind::Pointer) {

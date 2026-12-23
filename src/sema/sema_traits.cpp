@@ -51,17 +51,22 @@ bool declared_nothrow_spec(Sema* s, u32 fn) {
     const Parser* p = s->p;
     const DeclSyntax* sx = syntax_or_null(s, fn);
     if (sx == nullptr) return false;
-    // (The attributes are before its type too, "__declspec(nothrow) int f();", or after it.)
+    // (The attributes are before its type too, "__declspec(nothrow) int f();", or after it. Any other group is passed over: "nothrow"
+    // is an ordinary name there, "enable_if_t<T::nothrow> f();", "f() noexcept(N == nothrow::yes)".)
     for (u32 t = sx->spec_first != 0 && sx->spec_first < sx->decl_first ? sx->spec_first : sx->decl_first; t < sx->decl_end; ++t) {
-        // (A "noexcept(condition)" passed over: "noexcept(N == nothrow::yes)" names an enumeration called nothrow.)
-        if (kw_at(s, t) == Kw::noexcept_ && tok_is(s, t + 1, Tok::LParen)) {
-            t = skip_group(s, t + 1, sx->decl_end);
-            if (t == 0) break;
-            --t;
-            continue;
+        const Kw kw = kw_at(s, t);
+        const bool attribute = kw == Kw::declspec || kw == Kw::attribute;
+        const u32 open = attribute ? t + 1 : t;
+        if (!tok_is(s, open, Tok::LParen) && !tok_is(s, open, Tok::LSquare)) continue;
+        const u32 end = skip_group(s, open, sx->decl_end);
+        if (end <= open) break;
+        if (attribute || (tok_is(s, open, Tok::LSquare) && tok_is(s, open + 1, Tok::LSquare))) {
+            for (u32 a = open; a < end; ++a) {
+                const PpToken& at = tok_at(s, a);
+                if (at.kind == Tok::Identifier && (str_eq(ident_text(s, at.ident), str_lit("nothrow")) || str_eq(ident_text(s, at.ident), str_lit("__nothrow__")))) return true;
+            }
         }
-        const PpToken& at = tok_at(s, t);
-        if (at.kind == Tok::Identifier && (str_eq(ident_text(s, at.ident), str_lit("nothrow")) || str_eq(ident_text(s, at.ident), str_lit("__nothrow__")))) return true;
+        t = end - 1;
     }
     u32 tok = p->decls.data[fn].tok;
     while (tok < sx->decl_end && !tok_is(s, tok, Tok::LParen)) ++tok;

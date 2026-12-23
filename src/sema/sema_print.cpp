@@ -1476,13 +1476,15 @@ Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena) {
     ok = ok && out.len < out.cap;
     u32 len = out.len;
     const char* data = out.data;
-    // (The text is on the scratch arena, which `arena` may be: moved down to where it started.)
-    temp_end(temp);
+    // (The text is on the scratch arena, which `arena` may be: then it is copied above what was
+    // built, and all of it is the caller's to release.)
+    if (arena != &s->scratch) temp_end(temp);
     if (ok) {
         char* at = static_cast<char*>(arena_push(arena, len, 1));
-        std::memmove(at, data, len);
+        std::memcpy(at, data, len);
         result = Str{at, len};
     }
+    if (!ok && arena == &s->scratch) temp_end(temp);
     return result;
 }
 

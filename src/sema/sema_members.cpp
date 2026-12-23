@@ -347,19 +347,31 @@ bool is_version_for_target(const Sema* s, u32 fn) {
     return false;
 }
 
+u32 params_written(const Sema* s, u32 fn) {
+    const Decl* decls = s->p->decls.data;
+    const DeclSyntax* x = syntax_or_null(s, fn);
+    const u32 end = x != nullptr ? x->decl_end : 0;
+    u32 count = 0;
+    for (u32 c = decls[fn].first_child; c != 0; c = decls[c].next) count += decls[c].kind == DeclKind::Param && decls[c].tok < end;
+    return count;
+}
+
 // Whether functions `a` and `b` of one class cannot both be declared there, [over.load]: the same parameters, and
 // the same qualifiers of the object, or one of them static, or only one with a "&" or "&&".
 bool functions_clash(Sema* s, u32 a, u32 b) {
-    if (has_trailing_requires(s, a) || has_trailing_requires(s, b)) return false;
+    // (By how many parameters are written, before any type is read. "(void)" has one that is none.)
+    const u32 of_a = params_written(s, a);
+    const u32 of_b = params_written(s, b);
+    if (of_a != of_b && (of_a > 1 || of_b > 1)) return false;
     Type ta = {};
     Type tb = {};
     if (!number_of_params(s, a, &ta) || !number_of_params(s, b, &tb) || ta.c != tb.c || ((ta.flags ^ tb.flags) & kTypeVariadic)) return false;
-    if (has_explicit_object_param(s->p, a) || has_explicit_object_param(s->p, b)) return false;
     for (u32 i = 0; i < ta.c; ++i) {
         const QualType pa = s->type_lists.data[ta.b + i];
         const QualType pb = s->type_lists.data[tb.b + i];
-        if (is_unresolved(s, pa) || is_unresolved(s, pb) || (canonical(s, pa) & ~kQualMask) != (canonical(s, pb) & ~kQualMask)) return false;
+        if ((canonical(s, pa) & ~kQualMask) != (canonical(s, pb) & ~kQualMask) || is_unresolved(s, pa) || is_unresolved(s, pb)) return false;
     }
+    if (has_trailing_requires(s, a) || has_trailing_requires(s, b) || has_explicit_object_param(s->p, a) || has_explicit_object_param(s->p, b)) return false;
     if (s->p->decls.data[a].name == kNameConversion) {
         // (What each converts to is no part of its type as it is declared.)
         const QualType to_a = conversion_target(s, a, 0);
@@ -464,8 +476,19 @@ bool cannot_be_formed(Sema* s, QualType type) {
 }
 
 // "int f(void, int);": void says that there are no parameters only as the one parameter, with no name and no qualifiers.
-bool void_parameter_is_wrong(Sema* s, u32 fn, bool variadic) {
+bool void_parameter_is_wrong(Sema* s, u32 fn, const Type& ft) {
     const Parser* p = s->p;
+    const bool variadic = (ft.flags & kTypeVariadic) != 0;
+    // (Its parameters' types are at hand in its own: where none is void, there is nothing to read.)
+    u32 written = 0;
+    bool any = false;
+    for (u32 c = p->decls.data[fn].first_child; c != 0 && !any; c = p->decls.data[c].next) {
+        if (!is_param_of(s, fn, c)) continue;
+        const QualType of = written < ft.c ? s->type_lists.data[ft.b + written] : 0;
+        any = of == 0 || is_unresolved(s, of) || is_void(canonical_type(s, of));
+        ++written;
+    }
+    if (!any && written == ft.c) return false;
     u32 params = 0;
     bool wrong = false;
     bool found = false;
@@ -509,6 +532,22 @@ bool main_is_wrong(Sema* s, u32 fn, const Type& type, const Specifiers& spec) {
     return !is_unresolved(s, first) && (count.kind != TypeKind::Builtin || count.builtin != Builtin::Int);
 }
 
+// Whether check_type_of looks at parameter `param` itself: where its function's type, which has the parameter's, is not looked at, and
+// for an array, which that type has as a pointer.
+bool param_checked_alone(const Sema* s, u32 param) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[param];
+    const Decl& fn = p->decls.data[d.parent];
+    if (fn.kind != DeclKind::Function || (fn.flags & (kDeclHidden | kDeclLambda | kDeclTemplated | kDeclSpecialization)) || !is_param_of(s, d.parent, param)) return true;
+    const DeclSyntax* x = syntax_or_null(s, param);
+    for (u32 t = x != nullptr ? x->spec_end : 0; x != nullptr && t < x->decl_end; ++t) {
+        const Tok kind = tok_at(s, t).kind;
+        if (kind == Tok::LSquare) return true;
+        if (kind == Tok::Equal) break;
+    }
+    return false;
+}
+
 // What is wrong with the type of a variable, a member, a parameter, a function or a typedef.
 void check_type_of(Sema* s, u32 decl, const Specifiers& spec) {
     const Parser* p = s->p;
@@ -521,8 +560,14 @@ void check_type_of(Sema* s, u32 decl, const Specifiers& spec) {
     }
     const Type c = canonical_type(s, type);
     if (d.kind == DeclKind::Function && c.kind == TypeKind::Function) {
+        u32 at = 0;
+        for (u32 param = d.first_child; param != 0 && at < c.c; param = p->decls.data[param].next) {
+            if (!is_param_of(s, decl, param)) continue;
+            const QualType of = s->type_lists.data[c.b + at++];
+            if (!param_checked_alone(s, param) && cannot_be_formed(s, of)) sema_report(s, p->decls.data[param].tok, DiagSeverity::Error, DiagCode::TypeCannotBe);
+        }
         const u32 bare = p->lang_c ? 0 : parameter_without_default(s, decl);
-        if (void_parameter_is_wrong(s, decl, (c.flags & kTypeVariadic) != 0)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VoidParameter);
+        if (void_parameter_is_wrong(s, decl, c)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VoidParameter);
         if (bare != 0) sema_report(s, p->decls.data[bare].tok, DiagSeverity::Error, DiagCode::DefaultArgumentMissing);
         if (!p->lang_c && main_is_wrong(s, decl, c, spec)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MainForm);
         return;
@@ -581,16 +626,110 @@ void check_bases(Sema* s, u32 cls) {
     if (wrong) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoBaseClass);
 }
 
-}  // namespace
+// ---- what needs no look at its type ----
 
-void check_declared(Sema* s, u32 decl) {
+// The names of typedefs whose type a declarator may make wrong, "typedef int& R; R* p;", one byte for each identifier. Reading the type
+// of each declaration of a large header costs more than everything else here, and most are written with none of these.
+struct OddNames {
+    u8* odd;
+    u32 count;
+};
+UC_ASSERT_PLAIN_DATA(OddNames);
+
+void note_odd_name(OddNames* names, u32 name) {
+    if (name < names->count) names->odd[name] = 1;
+}
+
+// Whether the type that typedef `decl` names is a reference, an array, a function, void, one not known, or a class not yet complete there.
+bool names_odd_type(Sema* s, u32 decl) {
     const Parser* p = s->p;
-    const Decl d = p->decls.data[decl];
-    if (d.flags & (kDeclHidden | kDeclLambda)) return;
-    if (d.kind == DeclKind::Class) return p->lang_c ? void() : check_bases(s, decl);
-    if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef) return;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Typedef || (d.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return true;
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return true;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return is_reference(c) || is_void(c) || c.kind == TypeKind::Array || c.kind == TypeKind::Function;
+    // (Of a template: no member is of its own class there, whose members are not looked at.)
+    if (c.d != 0) return false;
+    const u32 def = tag_definition(s, c.a);
+    return def == 0 || p->decls.data[def].tok > p->decls.data[decl].tok || d.parent == def;
+}
+
+// Whether the tokens of `decl`, a function or a member, show that nothing check_type_of and check_function_form look for is wrong.
+bool plainly_right(const Sema* s, const Decl& d, const DeclSyntax& x, const Specifiers& spec, const OddNames& names) {
+    const Parser* p = s->p;
+    const bool function = d.kind == DeclKind::Function;
+    if (d.name == 0 || d.scope == 0 || d.parent == 0 || (d.flags & kDeclFriend) || (function && (x.extra & kSyntaxDefaulted))) return false;
+    const bool member = p->scopes.data[d.scope].kind == ScopeKind::Class;
+    const u32 cls = member ? p->decls.data[p->scopes.data[d.scope].owner].name : 0;
+    if (d.name >= kNameSpecial) {
+        // (A constructor or destructor with nothing before its name that names a type, and no "static".)
+        const u32 allowed = kSpecVirtual | kSpecExplicit | kSpecConstexpr | kSpecConsteval;
+        if (!function || !member || (d.name != kNameConstructor && d.name != kNameDestructor) || (spec.words & ~allowed) != 0 || spec.longs != 0) return false;
+    } else if (d.name >= names.count || names.odd[d.name] || (d.name == cls && member)) {
+        return false;
+    }
+    // (Of these none has const, volatile, "&" or "&&" after its parameters.)
+    const bool unqualified = function && (!member || (x.extra & kSyntaxStatic) || d.name >= kNameSpecial);
+    bool params = false;
+    bool closed = false;
+    for (u32 t = x.spec_first; t < x.decl_end; ++t) {
+        const PpToken& at = tok_at(s, t);
+        switch (at.kind) {
+            case Tok::Identifier: {
+                if (t == d.tok) break;
+                if (at.ident >= names.count || names.odd[at.ident]) return false;
+                if (at.ident == cls && member) {
+                    // (A member of its own class, or a constructor that takes one by value.)
+                    const Tok next = tok_at(s, t + 1).kind;
+                    if (d.name < kNameSpecial || next == Tok::Identifier || next == Tok::Comma || next == Tok::RParen || next == Tok::Equal) return false;
+                }
+                const Kw kw = kw_at(s, t);
+                if (kw == Kw::none) break;
+                if (closed && unqualified && (kw == Kw::const_ || kw == Kw::volatile_)) return false;
+                if (kw == Kw::decltype_ || kw == Kw::typeof_ || kw == Kw::auto_ || kw == Kw::operator_ || kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_ || kw == Kw::enum_) return false;
+                if (kw == Kw::declspec || kw == Kw::attribute || kw == Kw::alignas_ || kw == Kw::noexcept_) {
+                    if (tok_is(s, t + 1, Tok::LParen)) t = skip_group(s, t + 1, x.decl_end) - 1;
+                    break;
+                }
+                // ("void*", "void f(", "(void)".)
+                if (kw == Kw::void_ && !tok_is(s, t + 1, Tok::Star) && !(function && !params && t + 1 == d.tok) && !(tok_is(s, t + 1, Tok::RParen) && tok_is(s, t - 1, Tok::LParen))) return false;
+                break;
+            }
+            case Tok::LParen:
+                if (!function || params) return false;
+                if (d.name == kNameDestructor && !tok_is(s, t + 1, Tok::RParen)) return false;
+                params = true;
+                break;
+            case Tok::Equal:
+                if (!function) return true;
+                // (A default argument: to the next parameter, or on into its commas.)
+                for (++t; t < x.decl_end && !tok_is(s, t, Tok::Comma) && !tok_is(s, t, Tok::RParen); ++t) {
+                    if (tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LBrace) || tok_is(s, t, Tok::LSquare)) t = skip_group(s, t, x.decl_end) - 1;
+                }
+                --t;
+                break;
+            case Tok::RParen: closed = true; break;
+            case Tok::Amp: case Tok::AmpAmp:
+                if (closed && unqualified) return false;
+                break;
+            case Tok::LSquare: case Tok::LBrace: case Tok::Ellipsis: return false;
+            case Tok::Colon: if (!function) return true; break;
+            default: break;
+        }
+    }
+    return true;
+}
+
+void check_one(Sema* s, u32 decl, const OddNames& names) {
+    const Parser* p = s->p;
+    const DeclKind kind = p->decls.data[decl].kind;
+    if (kind != DeclKind::Class && kind != DeclKind::Var && kind != DeclKind::Field && kind != DeclKind::Param && kind != DeclKind::Function && kind != DeclKind::Typedef) return;
+    if (p->decls.data[decl].flags & (kDeclHidden | kDeclLambda)) return;
+    if (kind == DeclKind::Class) return p->lang_c ? void() : check_bases(s, decl);
     const DeclSyntax* found = syntax_or_null(s, decl);
     if (found == nullptr) return;
+    const Decl d = p->decls.data[decl];
     const DeclSyntax x = *found;
     const Specifiers spec = specifiers_of(s, x);
     if (!specifiers_fit(s, decl, spec)) {
@@ -601,13 +740,38 @@ void check_declared(Sema* s, u32 decl) {
     if (in_class) check_member_again(s, decl);
     if (d.kind == DeclKind::Field && x.extra != 0) check_bit_field(s, decl, x);
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
-    check_type_of(s, decl, spec);
+    if (d.kind == DeclKind::Param && !param_checked_alone(s, decl)) return;
+    const bool plain = (d.kind == DeclKind::Function || d.kind == DeclKind::Field) && plainly_right(s, d, x, spec, names);
+    if (!plain) {
+        check_type_of(s, decl, spec);
+    } else if (const u32 bare = d.kind == DeclKind::Function && !p->lang_c ? parameter_without_default(s, decl) : 0; bare != 0) {
+        sema_report(s, p->decls.data[bare].tok, DiagSeverity::Error, DiagCode::DefaultArgumentMissing);
+    }
     if (p->lang_c) return;
     if (d.kind == DeclKind::Var && in_class && d.parent == p->scopes.data[d.scope].owner) check_static_member_value(s, decl, spec);
     if (d.kind == DeclKind::Function) {
-        check_function_form(s, decl, x, spec);
+        if (!plain) check_function_form(s, decl, x, spec);
         check_virtual_function(s, decl, x);
     }
+}
+
+}  // namespace
+
+void check_declared(Sema* s) {
+    const Parser* p = s->p;
+    Temp temp = temp_begin(&s->scratch);
+    OddNames names = {};
+    names.count = strtab_count(&s->p->pp->session->idents);
+    names.odd = push_array<u8>(&s->scratch, names.count);
+    std::memset(names.odd, 0, names.count);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const DeclKind kind = p->decls.data[decl].kind;
+        if ((kind == DeclKind::Typedef || kind == DeclKind::AliasTemplate) && names_odd_type(s, decl)) note_odd_name(&names, p->decls.data[decl].name);
+    }
+    StrId main_name = {};
+    if (strtab_find(&p->pp->session->idents, str_lit("main"), &main_name)) note_odd_name(&names, main_name.value);  // (its form is told by its type)
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_one(s, decl, names);
+    temp_end(temp);
 }
 
 }  // namespace uc

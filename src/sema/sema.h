@@ -759,6 +759,7 @@ struct Sema {
     u32 copy_probe;                     // inside this many probes of whether a class can be copied (convert_value's), which do not nest
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own
                                         //   class or friends), not the outside's
+    u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
                                         //   the functions they name are not wanted as bodies
     u32 cut_retries;                    // how many failures were not recorded for that (limited by kMaxCutRetries)

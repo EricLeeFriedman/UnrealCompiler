@@ -3433,13 +3433,15 @@ static u32 templated_function(const Parser* p, u32 tmpl) {
     return 0;
 }
 
-bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = false, u32 general_inst = 0, u32 special_inst = 0) {
+// The type of the function that function template `tmpl` declares, in instance `inst` of its class; for 0 as it is written.
+static QualType templated_type(Sema* s, u32 tmpl, u32 inst) {
+    const u32 fn = templated_function(s->p, tmpl);
+    return fn == 0 ? 0 : inst != 0 ? decl_type(s, fn, inst) : decl_type_written(s, fn);
+}
+
+// deducible_from, of the function types `general_type` (template `general`'s) and `special_type`.
+static bool type_deducible_from(Sema* s, u32 general, QualType general_type, QualType special_type, u32 argc, bool swap) {
     const Parser* p = s->p;
-    u32 general_fn = templated_function(p, general);
-    u32 special_fn = templated_function(p, special);
-    if (general_fn == 0 || special_fn == 0) return false;
-    QualType general_type = general_inst != 0 ? decl_type(s, general_fn, general_inst) : decl_type_written(s, general_fn);
-    QualType special_type = special_inst != 0 ? decl_type(s, special_fn, special_inst) : decl_type_written(s, special_fn);
     const Type gt = general_type != 0 ? type_of(s, type_of(s, general_type).canonical) : Type{};
     const Type st = special_type != 0 ? type_of(s, type_of(s, special_type).canonical) : Type{};
     if (gt.kind != TypeKind::Function || st.kind != TypeKind::Function) return false;
@@ -3506,15 +3508,18 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
     return true;
 }
 
+bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = false, u32 general_inst = 0, u32 special_inst = 0) {
+    return type_deducible_from(s, general, templated_type(s, general, general_inst), templated_type(s, special, special_inst), argc, swap);
+}
+
 // For two function templates each deducible from the other: which has the more qualifiers
 // under its reference parameters, where both parameters are references (or which has an lvalue
 // reference where the other has an rvalue one). -1 if `a` has more
 // somewhere and fewer nowhere, which makes it the more specialized (`const volatile T&` takes
 // less than `const T&` does); 1 if `b`; 0 if they are alike; 2 if each has more somewhere.
-int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false) {
-    const Parser* p = s->p;
-    const Type at = type_of(s, type_of(s, decl_type_written(s, templated_function(p, a))).canonical);
-    const Type bt = type_of(s, type_of(s, decl_type_written(s, templated_function(p, b))).canonical);
+static int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool swap) {
+    const Type at = type_of(s, type_of(s, a).canonical);
+    const Type bt = type_of(s, type_of(s, b).canonical);
     bool a_fewer = false;
     bool b_fewer = false;
     for (u32 i = 0; i < argc && i < at.c && i < bt.c; ++i) {
@@ -3546,6 +3551,10 @@ int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false
     }
     if (a_fewer && b_fewer) return 2;
     return a_fewer ? 1 : b_fewer ? -1 : 0;
+}
+
+int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false) {
+    return type_reference_order(s, templated_type(s, a, 0), templated_type(s, b, 0), argc, swap);
 }
 
 }  // namespace
@@ -3903,6 +3912,29 @@ int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u3
     bool b_from_a = deducible_from(s, b, a, argc, false, b_inst, a_inst);
     if (a_from_b != b_from_a) return b_from_a ? -1 : 1;
     return 0;
+}
+
+int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls, u32 free, u32 free_inst, u32 argc) {
+    const QualType member_type = templated_type(s, member, member_inst);
+    const QualType free_type = templated_type(s, free, free_inst);
+    if (member_type == 0 || free_type == 0 || cls == 0) return 0;
+    const Type mt = type_of(s, type_of(s, member_type).canonical);
+    const Type ft = type_of(s, type_of(s, free_type).canonical);
+    if (mt.kind != TypeKind::Function || ft.kind != TypeKind::Function || ft.c == 0 || mt.c + 1 > kMaxCallArgs) return 0;
+    // (The object first: "&&" for a function so qualified, or for one with no "&" beside a parameter that is "&&", [temp.func.order]/3.)
+    const Type first = type_of(s, canonical(s, s->type_lists.data[ft.b]));
+    const bool rvalue = (mt.flags & kTypeRefRValue) || (!(mt.flags & kTypeRefLValue) && first.kind == TypeKind::RValueRef);
+    const u32 quals = ((mt.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((mt.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u);
+    QualType params[kMaxCallArgs] = {};
+    params[0] = type_reference(s, cls | quals, rvalue);
+    for (u32 i = 0; i < mt.c; ++i) params[i + 1] = s->type_lists.data[mt.b + i];
+    const QualType with_object = type_function(s, mt.a, params, mt.c + 1, static_cast<u16>(mt.flags & kTypeVariadic));
+    const bool member_from_free = type_deducible_from(s, member, with_object, free_type, argc, false);
+    const bool free_from_member = type_deducible_from(s, free, free_type, with_object, argc, false);
+    if (member_from_free != free_from_member) return free_from_member ? -1 : 1;
+    if (!member_from_free) return 0;
+    const int order = type_reference_order(s, with_object, free_type, argc, false);
+    return order == 2 ? 0 : order;
 }
 
 // Whether the type `t` names a parameter of the template being deduced other than its first

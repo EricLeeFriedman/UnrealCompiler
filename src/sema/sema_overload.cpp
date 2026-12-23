@@ -3658,7 +3658,15 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
             return a.reversed ? 1 : -1;
         }
         if (a.reversed || b.reversed) return 0;
-        if (a.has_object != b.has_object) return 0;
+        if (a.has_object != b.has_object) {
+            // ("Q<R>() * a" by Q's own "template <class T> int operator*(T&) &&" beside "template <class T, class U> int operator*(T&&, U&)".)
+            const Candidate& member = a.has_object ? a : b;
+            const Candidate& free = a.has_object ? b : a;
+            if (member.static_object || member.decl == 0 || has_explicit_object_param(s->p, member.decl)) return 0;
+            const Entity cls = class_as_named(s, s->p->scopes.data[s->p->decls.data[member.decl].scope].owner, member.tmpl_owner);
+            const int order = member_beside_free_order(s, member.tmpl, member.tmpl_owner, type_record(s, cls.decl, cls.inst), free.tmpl, free.tmpl_owner, a.conv_count);
+            return a.has_object ? order : -order;
+        }
         // (Members of a class template's instance: only two templates of the one class.)
         // A friend template defined in a class template, beside a template of a namespace: the
         // class template's own parameters in the friend's are taken as types of their own.
@@ -5339,7 +5347,7 @@ static int value_conversion_after(Sema* s, QualType from, QualType to, bool dire
     if (quals & kQualVolatile) return -1;
     to = canonical(s, to) & ~kQualMask;
     const Type tc = canonical_type(s, to);
-    if (tc.kind != TypeKind::Builtin && tc.kind != TypeKind::Enum && tc.kind != TypeKind::Pointer) return -1;
+    if (tc.kind != TypeKind::Builtin && tc.kind != TypeKind::Enum && tc.kind != TypeKind::Pointer && tc.kind != TypeKind::MemberPointer) return -1;
     Temp temp = temp_begin(&s->scratch);
     ConversionChoice* list = push_array<ConversionChoice>(&s->scratch, kMostConversions);
     u32 count = 0;
@@ -5392,16 +5400,16 @@ static int operand_conversion(Sema* s, QualType from, OperandWanted wanted_as, u
     // (The types the built-in operator takes: the promoted arithmetic types, or the pointers the class converts to.)
     const Builtin numbers[] = {Builtin::Int, Builtin::UInt, Builtin::Long, Builtin::ULong, Builtin::LongLong, Builtin::ULongLong, Builtin::Float, Builtin::Double, Builtin::LongDouble};
     u32 wanted = 0;
-    if (wanted_as.pointer) {
+    if (wanted_as.pointer || wanted_as.member) {
         // (A template says nothing of what pointers there are.)
         for (u32 i = 0; i < count && known; ++i) {
             if (list[i].is_explicit) continue;
             const Expr value = expr_of_declared(s, list[i].gives, false);
             const Type vc = value.type != 0 ? canonical_type(s, value.type) : Type{};
-            if (vc.kind != TypeKind::Pointer) continue;
+            if (vc.kind != (wanted_as.member ? TypeKind::MemberPointer : TypeKind::Pointer)) continue;
             // (Nothing of a void is taken by "*x" and "x[i]".)
             const Type pc = canonical_type(s, vc.a);
-            if (!wanted_as.any_pointer && pc.kind == TypeKind::Builtin && pc.builtin == Builtin::Void) continue;
+            if (wanted_as.pointer && !wanted_as.any_pointer && pc.kind == TypeKind::Builtin && pc.builtin == Builtin::Void) continue;
             targets[wanted++] = canonical(s, value.type) & ~kQualMask;
         }
     } else {
@@ -5524,6 +5532,7 @@ OperandWanted operand_wanted(Sema* s, Tok op, const Expr& other, bool first) {
 // scalar_conversion for an operand of a built-in operator, which wants a number before a pointer, or for `wanted.pointer` the other
 // way round: where that is not what it gives, of several, what operand_conversion does.
 static int operand_function(Sema* s, QualType cls, bool explicit_too, OperandWanted wanted, u32* fn, u32* inst) {
+    if (wanted.member) return operand_conversion(s, cls, wanted, fn, inst);
     if (wanted.place && place_conversion(s, cls, fn, inst) == 1) return 1;
     const int found = scalar_conversion(s, cls, explicit_too, kConvertAny, fn, inst);
     if (explicit_too || found == 0) return found;

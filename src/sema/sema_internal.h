@@ -173,6 +173,9 @@ enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as 
 // other one.
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
+// The same of a member function template of class `cls`, in the instance `member_inst`, and one that is no member: `argc` counts the
+// object, which the member takes as a first parameter.
+int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls, u32 free, u32 free_inst, u32 argc);
 void convert_concept_arg(Sema* s, u32 decl, u32 param, TArg* args, u32 i);
 // The word that ends type template parameter `param`'s constraint, the concept's name ("Col" of
 // "Col... Ts", "integral" of "std::integral T", "sentinel_for" of "sentinel_for<It> S"); 0 for
@@ -1208,6 +1211,7 @@ struct OperandWanted {
     QualType beside;   // the other operand's type where that is a pointer or an enumeration it is compared with, else 0
     bool pointer;      // a pointer before a number: "*x", "x[i]", "x == p", "x - p"
     bool any_pointer;  // one to void too
+    bool member;       // a pointer to a member: the right operand of "p->*m"
     bool place;        // what can be changed, by a function that gives a reference to it: "++x", "x += 1"
 };
 UC_ASSERT_PLAIN_DATA(OperandWanted);

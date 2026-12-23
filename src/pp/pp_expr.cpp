@@ -1,6 +1,7 @@
 // #if expressions. Values are 64 bits wide and either signed or unsigned, as the standard
 // says (intmax_t / uintmax_t); the rules follow clang's PPExpressions.cpp.
 #include "pp/pp_internal.h"
+#include "lex/lexer.h"
 
 namespace uc {
 
@@ -123,6 +124,12 @@ u64 read_char(const char* text, u32 length, u32* at) {
     u64 value = c;
     if (c == '\\' && i < length) {
         char esc = text[i++];
+        u64 brace = i;
+        u32 braced = 0;
+        if (i < length && text[i] == '{' && read_braced_escape(esc, text, length, &brace, &braced)) {
+            *at = static_cast<u32>(brace);
+            return braced;
+        }
         switch (esc) {
             case 'n': value = '\n'; break;
             case 't': value = '\t'; break;
@@ -234,8 +241,8 @@ Value parse_unary(Expr* e, bool evaluate) {
                 advance(e);
                 return value;
             }
-            // true is 1 (in C++; C has no such word); every other identifier left after expansion is 0.
-            value.bits = t.ident == kPpName_true_ && !e->pp->options.lang_c ? 1 : 0;
+            // true is 1 (in C++, and in C from C23 on, which has the word); every other identifier left after expansion is 0.
+            value.bits = t.ident == kPpName_true_ && (!e->pp->options.lang_c || pp_is_c23(e->pp->options)) ? 1 : 0;
             advance(e);
             return value;
         }

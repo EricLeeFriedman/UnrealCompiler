@@ -270,6 +270,22 @@ TEST(pp_predefines_and_command_line_macros) {
     fixture_end(&f);
 }
 
+TEST(pp_true_in_a_condition_is_1_in_cxx_and_c23) {
+    Fixture f = {};
+    fixture_begin(&f);
+    const char* text = "#if true\nyes\n#else\nno\n#endif\n";
+    CHECK(str_eq(run_text(&f, text), str_lit("yes")));
+    const Str predefines[2] = {str_lit("#define __STDC_VERSION__ 201710L\n"), str_lit("#define __STDC_VERSION__ 202311L\n")};
+    for (u32 i = 0; i < 2; ++i) {
+        unit_begin(&f);
+        unit_file(&f, "main.cpp", text);
+        f.options.lang_c = true;
+        f.options.predefines = predefines[i];
+        CHECK(str_eq(unit_run(&f), i == 0 ? str_lit("no") : str_lit("yes")));
+    }
+    fixture_end(&f);
+}
+
 TEST(pp_locations_name_file_and_line) {
     Fixture f = {};
     fixture_begin(&f);

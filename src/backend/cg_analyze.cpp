@@ -103,6 +103,69 @@ bool removable(const Inst& inst) {
     }
 }
 
+// Whether the code for `inst`, which makes 32 bits, always leaves zeroes above them in its register.
+bool leaves_zeroes(FnCg* c, const Inst& inst) {
+    switch (inst.op) {
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_AND: case OP_OR: case OP_XOR: case OP_SHL: case OP_LSHR: case OP_ASHR: return true;
+        case OP_ZEXT: return type_info(c, inst.b).cls == C_GPR;
+        default: return false;
+    }
+}
+
+// A number of 32 bits that is widened with zeroes is there already, in the register of the narrow one, when that has
+// zeroes above it. So what uses the wide one gets the narrow one, which is then kept in 64 bits. A loop's counter that
+// indexes something is the usual case: the two would be a register each.
+void drop_widening(FnCg* c) {
+    if (c->f->personality) return;
+    Temp temp = temp_begin(c->scratch);
+    u32 phis = 0, widened = 0;
+    u8* clean = nullptr;
+    enum : u8 { CLEAN = 1, WIDENED = 2 };
+    const u32 n = c->f->inst_count;
+    for (u32 i = c->f->arg_count; i < n && !widened; i++) widened += c->insts[i].op == OP_ZEXT && c->insts[i].b == T_I32 && c->insts[i].type == T_I64;
+    if (!widened) return temp_end(temp);
+    clean = push_array_zero<u8>(c->scratch, n);
+    u32* phi_list = push_array<u32>(c->scratch, n);
+    for (u32 i = c->f->arg_count; i < n; i++) {
+        const Inst& inst = c->insts[i];
+        if (inst.type != T_I32) continue;
+        if (inst.op == OP_PHI) phi_list[phis++] = i;
+        if (inst.op == OP_PHI || leaves_zeroes(c, inst)) clean[i] = CLEAN;
+    }
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (u32 k = 0; k < phis; k++) {
+            const Inst& phi = c->insts[phi_list[k]];
+            if (!clean[phi_list[k]]) continue;
+            for (u32 e = 0; e < phi.b; e++) {
+                const Operand o = c->extra[phi.a + 2 * e];
+                if (is_value(o) ? clean[op_payload(o) - 1] != 0 : !is_undef(c, o)) continue;
+                clean[phi_list[k]] = 0;
+                changed = true;
+                break;
+            }
+        }
+    }
+    widened = 0;
+    for (u32 i = c->f->arg_count; i < n; i++) {
+        const Inst& inst = c->insts[i];
+        if (inst.op != OP_ZEXT || inst.b != T_I32 || inst.type != T_I64 || !is_value(inst.a) || !clean[op_payload(inst.a) - 1]) continue;
+        clean[i] |= WIDENED;
+        c->values[op_payload(inst.a) - 1].size = 8;
+        widened++;
+    }
+    Array<Operand*> slots = {};
+    slots.init(c->scratch);
+    for (u32 i = c->f->arg_count; i < n && widened; i++) {
+        slots.clear();
+        inst_operand_slots(c->m, c->extra, const_cast<Inst*>(&c->insts[i]), &slots);
+        for (Operand* slot : slots) {
+            if (is_value(*slot) && (clean[op_payload(*slot) - 1] & WIDENED)) *slot = c->insts[op_payload(*slot) - 1].a;
+        }
+    }
+    temp_end(temp);
+}
+
 // Reverse postorder: every block after what leads to it, but for the edges that close loops.
 void order_blocks(FnCg* c) {
     u32 n = c->f->block_count;
@@ -342,7 +405,7 @@ bool only_tested(const Analysis* an, u32 i) {
     const u32 bits = type_info(c, inst.type).bits;
     const Inst& user = inst_at(c, an->only_user[i]);
     i64 zero = 1;
-    return user.op == OP_ICMP && (user.sub == P_EQ || user.sub == P_NE) && user.a == op_value(i + 1) && const_int(c, user.b, inst.type, &zero) && zero == 0 &&
+    return user.op == OP_ICMP && user.type == inst.type && (user.sub == P_EQ || user.sub == P_NE) && user.a == op_value(i + 1) && const_int(c, user.b, inst.type, &zero) && zero == 0 &&
            (bits == 8 || bits == 16 || bits == 32 || bits == 64) && generated_at(an, i) == i && generated_at(an, an->only_user[i]) - i <= FAR;
 }
 
@@ -736,6 +799,7 @@ void analyze(FnCg* c) {
         v->reg = NO_REG;
         v->slot = NO_SLOT;
     }
+    drop_widening(c);
     order_blocks(c);
     find_loops(&an);
     if (c->f->personality) find_parts(c);

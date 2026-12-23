@@ -71,8 +71,9 @@ void gen_shift(FnCg* c, u32 i, const Inst& inst) {
         Reg x = operand();
         consume(c, inst.a);
         Reg to = def_reg(c, i, x);
-        if (to != x) mov_rr(a, ti.size, to, x);
-        if (by & (ti.size * 8 - 1)) shift_ri(a, op, ti.size, to, static_cast<u8>(by & (ti.size * 8 - 1)));
+        const u8 count = static_cast<u8>(by & (ti.size * 8 - 1));
+        if (to != x || (!count && ti.bits == 32)) mov_rr(a, ti.size, to, x);  // (for the zeroes above 32 bits, when nothing else makes them)
+        if (count) shift_ri(a, op, ti.size, to, count);
         def_done(c, i, inst.op == OP_LSHR || ti.bits == 32 ? VF_ZX : u8{0});
         return;
     }
@@ -245,7 +246,7 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
         Reg to = def_reg(c, i, x);
         if (inst.op == OP_MUL) {
             if (is_pow2(static_cast<u32>(imm))) {
-                if (to != x) mov_rr(a, ti.size, to, x);
+                if (to != x || (imm == 1 && ti.bits == 32)) mov_rr(a, ti.size, to, x);
                 if (imm != 1) shift_ri(a, SH_SHL, ti.size, to, static_cast<u8>(std::countr_zero(static_cast<u32>(imm))));
                 if (imm < 0 && ti.size == 8) unary_r(a, UN_NEG, 8, to);  // (-2^31, sign-extended)
             } else {

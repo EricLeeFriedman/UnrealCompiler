@@ -668,17 +668,17 @@ void write_phi(FnCg* c, u32 i, Operand o, TypeId t, bool shadow, const Mem* from
     Reg home = home_reg(c, v);
     Reg via = ti.cls == C_XMM ? XSCRATCH : SCRATCH;
     if (home != NO_REG && !shadow) {
-        if (from) x_load(&c->a, v->size, home, *from);
+        if (from) x_load(&c->a, ti.size, home, *from);
         else peek_to(c, home, o, t);
         store_double(c, v);
         return;
     }
-    if (i64 bits = 0; !from && !shadow && ti.cls == C_GPR && const_int(c, o, t, &bits) && bits == static_cast<i32>(bits)) {
-        mov_mi(&c->a, ti.size, frame_mem(c, v->slot), static_cast<i32>(bits));
+    if (i64 bits = 0; !from && !shadow && ti.cls == C_GPR && const_int(c, o, t, &bits) && bits == static_cast<i32>(bits) && (bits >= 0 || v->size == ti.size)) {
+        mov_mi(&c->a, v->size, frame_mem(c, v->slot), static_cast<i32>(bits));
         return;
     }
     if (from) {
-        x_load(&c->a, v->size, via, *from);
+        x_load(&c->a, ti.size, via, *from);
     } else if (is_value(o) && value_of(c, o)->reg != NO_REG && !(value_of(c, o)->flags & VF_LAZY)) {
         via = value_of(c, o)->reg;
     } else if (is_value(o) && !(value_of(c, o)->flags & VF_DEFERRED) && home_reg(c, value_of(c, o)) != NO_REG) {

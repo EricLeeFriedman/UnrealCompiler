@@ -1,0 +1,16 @@
+int f(int (&&)[]) { return 1; }
+int f(double (&&)[]) { return 2; }
+int f(int (&&)[2]) { return 3; }
+int g(int, int const (&)[1]) { return 10; }
+int g(int, int const (&)[2]) { return 20; }
+int h(int, int const (&)[]) { return 100; }
+int h(double, int const (&)[]) { return 200; }
+// Arrays of one element type: the known bound, though a reference's binding would say the other.
+int k(const int (&)[2]) { return 1; }
+int k(const int (&&)[]) { return 2; }
+// Of another element type, the conversions decide first.
+int m(const double (&)[2]) { return 1; }
+int m(const int (&&)[]) { return 2; }
+int run() {
+  return f({1}) + f({1.0}) * 10 + f({1.0, 2.0}) * 100 + f({1, 2}) * 1000 + g(1, {1}) + h(1, {1}) + k({1, 2}) * 10000 + m({1, 2}) * 100000;
+}

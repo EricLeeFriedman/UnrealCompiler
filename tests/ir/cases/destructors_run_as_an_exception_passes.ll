@@ -164,12 +164,6 @@ L6:
   %t9 = phi i1 [ false, %L2 ], [ %t8, %L5 ]
   %t10 = zext i1 %t9 to i32
   ret i32 %t10
-L3:
-  %cl3 = cleanuppad within none []
-  %t11 = getelementptr inbounds i8, ptr %v36, i64 4
-  call void @"??1D@@QEAA@XZ"(ptr %t11) [ "funclet"(token %cl3) ]
-  call void @"??1D@@QEAA@XZ"(ptr %v36) [ "funclet"(token %cl3) ]
-  cleanupret from %cl3 unwind label %L1
 }
 
 define dso_local i32 @"?in_a_handler@@YAHXZ"() personality ptr @__CxxFrameHandler3 {
@@ -407,10 +401,6 @@ L1:
   %cl1 = cleanuppad within none []
   call void @"??1D@@QEAA@XZ"(ptr %t1) [ "funclet"(token %cl1) ]
   cleanupret from %cl1 unwind to caller
-L2:
-  %cl2 = cleanuppad within none []
-  call void @"??1D@@QEAA@XZ"(ptr %t3) [ "funclet"(token %cl2) ]
-  cleanupret from %cl2 unwind label %L1
 }
 
 $"??0Pair@@QEAA@XZ" = comdat any

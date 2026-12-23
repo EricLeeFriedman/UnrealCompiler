@@ -9179,8 +9179,16 @@ static bool class_uses_base_assignment(Sema* s, QualType self) {
 void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node, bool direct = false, bool returned = false) {
     const Parser* p = s->p;
     if (value_node == 0 || t->in_template || t->judging || s->unevaluated != 0) return;
-    if (p->nodes.data[value_node].kind == NodeKind::InitList) return;
     const Type to = canonical_type(s, type);
+    // ("{v}" for a number or a pointer is that one value; a longer or a nested list is not looked at.)
+    if (p->nodes.data[value_node].kind == NodeKind::InitList) {
+        const bool scalar = to.kind == TypeKind::Pointer || (to.kind == TypeKind::Builtin && to.builtin != Builtin::Void);
+        const u32 only = p->nodes.data[value_node].first;
+        if (!scalar || only == 0 || p->nodes.data[only].next != 0) return;
+        const NodeKind kind = p->nodes.data[only].kind;
+        if (kind == NodeKind::InitList || kind == NodeKind::Designator || kind == NodeKind::Pack) return;
+        value_node = only;
+    }
     if (!p->lang_c && (to.kind == TypeKind::LValueRef || to.kind == TypeKind::Enum || to.kind == TypeKind::Pointer || to.kind == TypeKind::Builtin)) {
         Expr object = type_expr(t, value_node, 0);
         if (object.type != 0 && !object.is_list && canonical_type(s, object.type).kind == TypeKind::Record && report_ambiguous_conversion(t, p->nodes.data[value_node].tok, object, type, direct)) return;
@@ -9404,6 +9412,8 @@ void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     if (d.init == 0) return;
     if (p->nodes.data[d.init].kind == NodeKind::InitList) {
         report_narrowing_list(s, t, type, d.init, 0);
+        // ("T x{v};" initializes directly, "T x = {v};" does not.)
+        report_invalid_conversion(s, t, type, d.init, !tok_is(s, p->nodes.data[d.init].tok - 1, Tok::Equal));
         return;
     }
     if (canonical_type(s, type).kind == TypeKind::Array) {
@@ -11422,6 +11432,14 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         }
     }
     if (type == 0 || is_unresolved(s, type)) return unknown();
+    // ("new T(v)" and "new T{v}" of a number or a pointer: the value must convert.)
+    if (!array && !t->judging && t->body_inst == 0 && s->unevaluated == 0) {
+        for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
+            const Node& init = s->p->nodes.data[child];
+            if (init.kind == NodeKind::InitList) report_invalid_conversion(s, t, type, child, true);
+            else if (init.kind == NodeKind::ParenInit && init.first != 0 && s->p->nodes.data[init.first].next == 0 && s->p->nodes.data[init.first].kind != NodeKind::Pack) report_invalid_conversion(s, t, type, init.first, true);
+        }
+    }
     if (t->judging && !array) {
         // ("new T" with no initializer, judged: void has no object, and a const number, enumeration or
         // pointer is default-initialized, which is ill-formed for it. default_initializable's "::new T".)

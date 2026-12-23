@@ -11,6 +11,16 @@ void members(int S::*pm, float X::*fm) {
     int X::*a = 1;               // error
     float X::*b = pm;            // error
 }
+void braces(int* p, double* d) {
+    int b{p};                    // error
+    int* q{d};                   // error
+    int* r = {d};                // error
+    r = {d};                     // error
+    new int*(5);                 // error
+    new int(p);                  // error
+    new int*{d};                 // error
+}
+double* returned(int* p) { return {p}; }   // error
 struct Bad {
     int* p;
     int S::*m;
@@ -51,3 +61,30 @@ template <class T> struct Held {
     template <class U> Held(U u, int) : value(u), p(u) {}
 };
 template <class... Ts> struct Packed { int n; Packed(Ts... ts) : n(ts...) {} };
+
+struct Agg { int a; int b; };
+enum class Small : char {};
+int* made(int* p) { return {p}; }
+int* none() { return {}; }
+void braced(int* p, char c) {
+    int a{c};
+    int b = {'x'};
+    int* q{p};
+    int* r = {0};
+    int* z{nullptr};
+    bool t{false};
+    Small e{1};
+    Agg g{1, 2};
+    q = {p};
+    q = {};
+    a = {c};
+    new int(c);
+    new int*{p};
+    new int*();
+    new int{};
+    new Agg{1, 2};
+    new Agg(g);
+    new int[2]{1, 2};
+    new auto(p);
+}
+template <class T> void deep(T v) { int* p{v}; new int(v); p = {v}; }

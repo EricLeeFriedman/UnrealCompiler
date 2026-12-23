@@ -1258,6 +1258,30 @@ def stl_build_and_run(args, folder, compiler, name, sources, flags, link, compil
     return "pass", ""
 
 
+# How the detail of a test clang-cl cannot build, judged without it, starts.
+STL_NO_CLANG_CL = "clang-cl cannot build it: "
+
+
+def stl_ours(args, folder, sources, flags, link, compile_only):
+    """(status, detail) of the test built with our frontend, through ucc.exe."""
+    log = os.path.join(folder, "frontend.log")
+    env = {"UCC_REAL_COMPILER": args.clang_cl, "UCC_CLANG": os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
+           "UCC_FRONTEND_LOG": log, "UCC_CACHE_DIR": os.path.join(folder, "cache"), "UCC_DISABLE": "1", "UCC_VERBOSE": "1"}
+    status, detail = stl_build_and_run(args, folder, args.ucc, "ucc", sources, flags, link, compile_only, env)
+    lines = open(log, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(log) else []
+    ours = sum(1 for line in lines if line.startswith("ours"))
+    if status == "error" and ours >= len(sources):
+        return "error", detail
+    if ours < len(sources):
+        # (With the functions our module left out, and why: what UCC_VERBOSE prints.)
+        compiled_path = os.path.join(folder, "ucc.compile.txt")
+        compiled = open(compiled_path, encoding="utf-8", errors="replace").read() if os.path.exists(compiled_path) else ""
+        missing = [line.strip() for line in compiled.splitlines() if "not generated" in line or ": error" in line]
+        why = [line.split("\t")[-1] for line in lines if not line.startswith("ours")] + missing[:6]
+        return ("error" if status == "error" else "fallback"), "\n".join(why)[:1200] or detail or "no frontend log"
+    return status, detail
+
+
 def run_stl_test(args, test):
     test_dir = os.path.join(args.stl_tests, test)
     names = sorted(os.listdir(test_dir))
@@ -1275,23 +1299,19 @@ def run_stl_test(args, test):
         # depends on the optimization level is then judged the same way on both sides.)
         ref_flags = [f for f in flags if not STL_OPT_LEVEL.match(f)] + ["/O2"]
         status, detail = stl_build_and_run(args, folder, args.clang_cl, "ref", sources, ref_flags, link, compile_only)
-        if status != "pass":
-            return "not-counted", f"clang-cl's program: {status} {detail[-800:]}"
-        log = os.path.join(folder, "frontend.log")
-        env = {"UCC_REAL_COMPILER": args.clang_cl, "UCC_CLANG": os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
-               "UCC_FRONTEND_LOG": log, "UCC_CACHE_DIR": os.path.join(folder, "cache"), "UCC_DISABLE": "1", "UCC_VERBOSE": "1"}
-        status, detail = stl_build_and_run(args, folder, args.ucc, "ucc", sources, flags, link, compile_only, env)
-        lines = open(log, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(log) else []
-        ours = sum(1 for line in lines if line.startswith("ours"))
-        if status == "error":
-            return "error", detail
-        if ours < len(sources):
-            # (With the functions our module left out, and why: what UCC_VERBOSE prints.)
-            compiled = open(os.path.join(folder, "ucc.compile.txt"), encoding="utf-8", errors="replace").read()
-            missing = [line.strip() for line in compiled.splitlines() if "not generated" in line or ": error" in line]
-            why = [line.split("\t")[-1] for line in lines if not line.startswith("ours")] + missing[:6]
-            return "fallback", "\n".join(why)[:1200] or "no frontend log"
-        return status, detail
+        if status == "pass":
+            return stl_ours(args, folder, sources, flags, link, compile_only)
+        # clang-cl cannot build it, mostly headers that need a newer clang. It is counted only if it is shown to be right: ours
+        # builds it and it runs to success, or cl.exe's build of it does, and then ours is judged against that. (A test that is
+        # only compiled shows nothing by compiling with ours: cl.exe must compile it too.)
+        why = f"clang-cl's program: {status} {detail[-800:]}"
+        ours, ours_detail = stl_ours(args, folder, sources, flags, link, compile_only)
+        if ours == "pass" and not compile_only:
+            return "pass", STL_NO_CLANG_CL + why
+        cl, _ = stl_build_and_run(args, folder, args.cl, "cl", sources, ref_flags, link, compile_only)
+        if cl != "pass":
+            return "not-counted", why
+        return ours, STL_NO_CLANG_CL + why + ("\n" + ours_detail if ours_detail else "")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -1540,6 +1560,8 @@ def run(args):
             sys.exit("conformance.py: msvc-stl runs on Windows, in a developer prompt, with --ucc and --clang-cl")
         args.ucc = os.path.abspath(args.ucc)
         args.clang_cl = os.path.abspath(args.clang_cl)
+        if not shutil.which(args.cl):
+            sys.exit(f"conformance.py: msvc-stl needs cl.exe ({args.cl}): run it in a developer prompt")
         with open(os.path.join(os.path.dirname(args.ucc), "ucc.cfg"), "w") as f:
             f.write(f"real_compiler = {args.clang_cl}\nfrontend = 1\n")
         args.stl_tests = os.path.join(args.cache, "msvc-stl", "tests", "std", "tests")
@@ -1604,13 +1626,16 @@ def summarize(results):
     counted = sum(n for s, n in counts.items() if s != "not-counted")
     print(f"{results['suite']}: {counts['pass']} of {counted} pass ({100 * counts['pass'] / max(counted, 1):.1f}%), "
           f"{counts['not-counted']} not counted; " + ", ".join(f"{s} {n}" for s, n in counts.most_common() if s not in ("pass", "not-counted")))
+    beyond = [r["status"] for r in results["tests"].values() if r["detail"].startswith(STL_NO_CLANG_CL)]
+    if beyond:
+        print(f"  of those, clang-cl cannot build {len(beyond)}: {beyond.count('pass')} of them pass")
 
 
 def show(args):
     """Every test that does not pass, with why: for a run whose results file cannot be fetched."""
     results = json.load(open(args.results, encoding="utf-8"))
     for t, r in sorted(results["tests"].items(), key=lambda x: (x[1]["status"], x[0])):
-        if r["status"] != "pass":
+        if r["status"] != "pass" or r["detail"].startswith(STL_NO_CLANG_CL):
             print(f"{r['status']}: {t}\n    " + r["detail"].strip().replace("\n", "\n    "))
     return 0
 
@@ -1661,6 +1686,7 @@ def main():
     p.add_argument("--ucc", help="singlesource-cxx: ucc.exe (ucc-shim.exe), which sends compiles to our frontend")
     p.add_argument("--clang-cl", help="singlesource-cxx: LLVM's clang-cl, the reference and the linker")
     p.add_argument("--clang", default="clang")
+    p.add_argument("--cl", default="cl", help="msvc-stl: MSVC's compiler, for a test clang-cl cannot build")
     p.add_argument("--out", required=True)
     p.add_argument("--only")
     p.add_argument("--jobs", type=int, default=os.cpu_count())

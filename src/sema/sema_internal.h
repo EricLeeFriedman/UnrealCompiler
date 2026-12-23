@@ -457,6 +457,7 @@ struct Expr {
     bool is_list;  // an argument that is a list in braces, "f({a, b})": it has no type of its own, and
                    // makes an object of whatever class the parameter is, if that class can be made of it
     u8 list_count; // how many initializers such a list has, 255 for more
+    bool list_whole;    // it is a variable's whole initializer, "T x{a, b}", for a constructor from a std::initializer_list alone
     bool list_uniform;  // they all have `type`, the first one's, as far as that was looked into
     u8 list_category;   // the first initializer's category, as `category` is
     u8 list_nulls;      // bit i set: the i-th initializer of `list_elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
@@ -650,6 +651,9 @@ QualType body_closure_overload_arg(Typer* t, QualType closure, u32 arg, u32 inde
 bool body_closure_member_call(Typer* t, u32 call, u32* object_node, TArg* explicit_args, u32* explicit_count);
 // `t` set to where the lambda of `closure` is written, with the types its "auto" parameters had.
 bool body_closure_site(Sema* s, Typer* t, QualType closure);
+// The types of the objects (classes, arrays and other closures) the closure `closure` holds copies of, up to `cap` in `types`: what
+// decides how it is copied and ended. False if not known. (It is asked before the generator lays the closure out.)
+bool body_closure_copies(Sema* s, QualType closure, QualType* types, u32 cap, u32* count);
 // The typer for the body of the lambda `closure` is the class of, called as `function`
 // (body_closure_function's): where the lambda is written, inside it, its "auto" parameters
 // standing for that call's types. False if where it is written is not known.
@@ -764,7 +768,12 @@ bool declares_comma_operator(Sema* s);
 bool has_trailing_requires(const Sema* s, u32 fn);
 // Whether functions `a_fn` and `b_fn` have the same requires-clause after their declarators, written
 // alike, or neither has one: two declarations of one function, as far as that tells.
-bool same_trailing_clause(const Sema* s, u32 a_fn, u32 b_fn);
+bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn);
+// Whether functions `a_fn` and `b_fn`, a declaration and a definition alike in their types, have the same requires-clauses, before
+// and after their declarators: Differ where one has a clause and the other none, which makes them two functions, Unsure where both
+// have one, written differently.
+enum class ClauseMatch : u8 { Differ, Unsure, Same };
+ClauseMatch compare_clauses(Sema* s, u32 a_fn, u32 b_fn);
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
 // Of two functions' trailing requires-clauses, which subsumes the other, written as a conjunction
 // of parts token for token the same in each: -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither is seen
@@ -973,6 +982,8 @@ QualType body_named_class(Typer* t, u32 node);
 u32 member_qualifier_start(Sema* s, u32 after);
 QualType class_or_base_named(Sema* s, Entity cls, u32 ident);
 bool body_name(Typer* t, u32 node, u32* decl, u32* inst);  // the declaration a Name node names
+// A member found as a using-declaration alone in its class, "using Base::m;": *decl and *inst made the base's.
+void base_members_of_using(Sema* s, u32* decl, u32* inst);
 // The declaration of member function `fn` inside its class: itself, or for a definition
 // written outside the class, the declaration there. `fn` for what is not a member.
 u32 member_declaration(Sema* s, u32 fn, u32 inst);

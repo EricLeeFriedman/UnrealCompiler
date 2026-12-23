@@ -143,6 +143,8 @@ bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why*
 // A class written "template <> struct A<int>": a specialization with no parameters of its own,
 // outside every template.
 bool is_explicit_specialization(const Sema* s, u32 class_decl);
+// Whether class `class_decl` is a partial specialization for the template's own parameters, "template <class T> struct A<T> {};".
+bool specializes_nothing(Sema* s, u32 class_decl);
 // A class template only ever declared, and defined by its partial specializations, lends the
 // first of those's scope to "A<T>::" qualifiers, so members defined outside any of them are
 // placed there. For that partial specialization: the template's own class. Else 0.
@@ -195,7 +197,15 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
 // deducible from the other's, and no constraint on either. Two that a call finds both viable
 // and that pass this are one template, or the call would be ambiguous.
 bool function_template_again(Sema* s, u32 a, u32 b);
+// Whether they are certainly one template, so that defining both is a redefinition.
 bool function_template_redefined(Sema* s, u32 a, u32 b);
+// The same of `a` and `b`, two functions or two static data members defined outside one class template, "C<T>::f" and "C<U>::f".
+bool class_template_member_redefined(Sema* s, u32 a, u32 b);
+// The template arguments of the qualifier of a member defined outside its class, "C<A, B>::f": the token after its '<' and its
+// '>'. False if the qualifier has none.
+bool qualifier_args(Sema* s, u32 member, u32* first, u32* end);
+// Whether a member defined outside its class is of the class template itself, "C<T, N>::f", each argument a template parameter.
+bool qualifier_is_primary(Sema* s, u32 member);
 // Whether function templates `a` and `b` declare alike template parameters (sema_expr.cpp).
 bool same_template_params(Sema* s, u32 a, u32 b);
 // The value of a variable template's specialization.

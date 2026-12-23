@@ -206,6 +206,7 @@ CXX/temp/temp.arg/temp.arg.type/p2-cxx0x.cpp
 CXX/temp/temp.constr/temp.constr.order/non-template-functions.cpp
 CXX/temp/temp.decls/p3.cpp
 CXX/temp/temp.decls/temp.alias/p1.cpp
+CXX/temp/temp.decls/temp.class.spec/p9-0x.cpp
 CXX/temp/temp.decls/temp.class.spec/p9.cpp
 CXX/temp/temp.decls/temp.class.spec/temp.class.order/p2.cpp
 CXX/temp/temp.decls/temp.class.spec/temp.class.spec.mfunc/p1.cpp
@@ -215,7 +216,9 @@ CXX/temp/temp.decls/temp.class/temp.mem.func/pr5056.cpp
 CXX/temp/temp.decls/temp.fct/temp.func.order/p2.cpp
 CXX/temp/temp.decls/temp.fct/temp.func.order/p3.cpp
 CXX/temp/temp.decls/temp.fct/temp.func.order/p5.cpp
+CXX/temp/temp.decls/temp.fct/temp.over.link/p4-neg.cpp
 CXX/temp/temp.decls/temp.fct/temp.over.link/p4.cpp
+CXX/temp/temp.decls/temp.fct/temp.over.link/p6.cpp
 CXX/temp/temp.decls/temp.mem/p2.cpp
 CXX/temp/temp.decls/temp.mem/p3.cpp
 CXX/temp/temp.decls/temp.variadic/deduction.cpp
@@ -760,6 +763,7 @@ SemaTemplate/gh57362.cpp
 SemaTemplate/gh57943.cpp
 SemaTemplate/gh61159.cpp
 SemaTemplate/implicit-instantiation-1.cpp
+SemaTemplate/instantiate-abbreviated-template.cpp
 SemaTemplate/instantiate-array.cpp
 SemaTemplate/instantiate-attr.cpp
 SemaTemplate/instantiate-decl-init.cpp
@@ -774,6 +778,7 @@ SemaTemplate/instantiate-member-specialization.cpp
 SemaTemplate/instantiate-non-type-template-parameter.cpp
 SemaTemplate/instantiate-overloaded-arrow.cpp
 SemaTemplate/instantiate-partial-spec.cpp
+SemaTemplate/instantiate-requires-clause.cpp
 SemaTemplate/instantiate-static-local.cpp
 SemaTemplate/instantiation-default-3.cpp
 SemaTemplate/issue150.cpp

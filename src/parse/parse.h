@@ -187,7 +187,7 @@ enum class NodeKind : u8 {
     Extension,     // __extension__ x, __real x, __imag x
     Type,          // a type as written: tokens [tok, extra)
     // Statements.
-    Compound,
+    Compound,         // extra: its "}"
     Null,
     DeclStmt,      // declarations [ref, extra) of Parser::decls were made by it; it has no
                    // children, and `last` is the declaration its own are written inside
@@ -521,6 +521,8 @@ struct Parser {
     u32 vtordisp_depth;
     u32 vtordisp_stack[16];
     u32 pp_count;                   // how many of the preprocessor's tokens were taken
+    Array<PpCall> calls;            // the macro calls the tokens come from, in token order
+    u32 pp_calls;                   // how many of the preprocessor's were taken
     Array<u32> linker_pragmas;      // #pragma comment(lib | linker, ...) and detect_mismatch: first token in pp->out, count
 
     u32 pos;            // the current token
@@ -595,6 +597,8 @@ Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annot
 
 // "file:line" of a token, for messages.
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);
+// The same, but for a token that a macro's body has, where the macro was used: what a debugger steps to.
+void parse_token_use(Parser* p, u32 tok, Str* file, u32* line);
 // The warnings #pragma diagnostic / #pragma warning have turned off at token `tok` (bit 0: -Wdeprecated-declarations).
 u32 parse_warnings_off_at(const Parser* p, u32 tok);
 

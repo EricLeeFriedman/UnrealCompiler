@@ -92,6 +92,8 @@ bool pch_write(const char* path, const Pp* pp, const PpOptions& options, u32 pac
     parts[count++] = {kZeros, align_up(head_size, kPchAlign) - head_size};
     for (u32 i = 0; i < arenas; ++i) {
         const Arena* a = arena_placed(i);
+        // (With what alignment leaves between two allocations, which AddressSanitizer is told nothing may read.)
+        UC_ASAN_UNPOISON(a->base, a->pos);
         parts[count++] = {a->base, a->pos};
         parts[count++] = {kZeros, align_up(a->pos, kPchAlign) - a->pos};
     }

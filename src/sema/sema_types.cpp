@@ -741,6 +741,7 @@ bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok) {
 
 const char* sema_diag_text(DiagCode code) {
     switch (code) {
+        case DiagCode::AmbiguousOperator: return "more than one operator function fits these operands equally well";
         case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
         case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
         case DiagCode::NoDeductionGuide: return "no viable constructor or deduction guide for deduction of template arguments";
@@ -755,6 +756,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AmbiguousConversion: return "the class converts to the type wanted here by two conversion functions that are equally good";
         case DiagCode::AmbiguousConstructor: return "the call of the class's constructors is ambiguous: two are equally good";
         case DiagCode::BaseInTwoPlaces: return "the class has more than one base of the class pointed to: which one is meant is ambiguous";
+        case DiagCode::VirtualBaseToDerived: return "a virtual base cannot be converted to a class derived from it";
         case DiagCode::BaseInaccessible: return "this base class is also a base of another base: no conversion can name it (it is ambiguous)";
         case DiagCode::AmbiguousSpecialization: return "two partial specializations of the class template match, neither more specialized than the other";
         case DiagCode::AmbiguousReference: return "a name that is in two namespaces that using-directives make visible here";

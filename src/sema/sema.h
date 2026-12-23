@@ -459,6 +459,9 @@ struct ClosureBind {
     u64 variants[kMaxAutoBound];
     u64 variant;
     u32 pack_at;  // written in "pattern...": the element it is made for, + 1 (each its own class)
+    u32 pack_param;  // the "auto... xs" of a lambda around it that it names, 0 for none:
+    u32 pack_types;  //   where its elements' types are in Sema::type_lists, and how many
+    u32 pack_count;
 };
 UC_ASSERT_PLAIN_DATA(ClosureBind);
 
@@ -742,6 +745,8 @@ struct Sema {
     HashMap<u32, u64> spec_args;  // a specialization at namespace scope to its own arguments: first << 32 | count
     Array<Entity> completed;      // classes in an instance whose definition was needed, in order
     Array<PackSub> pack_subs;
+    const struct Typer* emit_typer;     // while a statement or a local's type is worked out: an expression in that lambda is
+                                        //   typed with its locals and "auto" parameters (unevaluated_typer)
     HashMap<u64, u32> closure_binds;     // a Lambda node written inside a lambda with "auto" parameters, the
                                          //   instance it is typed in and the types they had (hashed), to 1 + its
                                          //   ClosureBind in closure_bind_list

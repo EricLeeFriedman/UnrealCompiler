@@ -1,0 +1,55 @@
+// A lambda that holds an object by value is made in the variable, argument, capture, member or
+// result it is kept in: an object may know its own address.
+struct R { int* p; int v; R(int* q) : p(q), v(1) { ++*p; } R(const R& o) : p(o.p), v(o.v + 1) { ++*p; } R(R&& o) : p(o.p), v(o.v + 100) { ++*p; } ~R() { --*p; } };
+struct Self { Self* me; int k; Self(int n = 0) : me(this), k(n) {} Self(const Self& o) : me(this), k(o.k + 1) {} bool ok() const { return me == this; } };
+inline void* operator new(__SIZE_TYPE__, void* p) { return p; }
+template <class F> int call(F f) { return f(); }
+template <class F> struct Hold { F f; Hold(F g) : f(g) {} int operator()() const { return f(); } };
+template <class F> struct Agg { F f; int n; };
+struct Big { Self s; int pad[10]; };
+int t0() { Self s; auto mk = [&] { return [s] { return s.ok() * 10 + s.k; }; }; auto l = mk(); return l(); }
+int t1() { Self s; auto mk = [&] { return [s] { return s.ok() * 10 + s.k; }; }; return call(mk()); }
+int t2() { Self s; auto mk = [&] { return [s] { return s.ok() * 10 + s.k; }; }; auto mm = [&] { return mk(); }; return mm()(); }
+int t3() { Self s; auto l = [t = Self(4)] { return t.ok() * 10 + t.k; }; return l(); }
+int t4() { Self s; auto l = [f = [s] { return s.ok() * 10 + s.k; }] { return f(); }; return l(); }
+int t5() { Self s; auto l = ([s] { return s.ok() * 10 + s.k; }); return l(); }
+int t6() { Self s; auto l([s] { return s.ok() * 10 + s.k; }); auto m{[s] { return s.ok(); }}; return l() + m(); }
+int t8() { Self s; const auto l = [s] { return s.ok() * 10 + s.k; }; const auto& r = l; auto c = r; return c(); }
+int t9() { Self s; const auto& l = [s] { return s.ok() * 10 + s.k; }; auto&& q = [s] { return s.ok(); }; return l() + q(); }
+int t10() { Big b = {}; b.pad[3] = 7; auto l = [b] { return b.s.ok() * 10 + b.pad[3]; }; return l(); }
+int t11() { int n = 0; int r = 0; { R x(&n); for (int i = 0; i < 3; ++i) { auto l = [x, i] { return x.v * 10 + i; }; r += l(); } } return r * 10 + n; }
+int t12() { int n = 0; { R x(&n); auto mk = [&] { return [x] { return x.v; }; }; auto a = mk(); auto b = mk(); a(); mk(); mk()(); } return n; }
+int t13() { Self s; auto l = [s] { return s.ok() * 10 + s.k; }; Hold<decltype(l)> h(l); return h(); }
+int t14() { int n = 0, k = 1; R x(&n); int r; { auto l = k ? [x] { return x.v; }() : 5; r = l; } return r * 10 + n; }
+int t15() { Self s; auto l = [s, &s2 = s]() mutable { auto m = [s] { return s.ok(); }; return m() + s.ok() * 2 + (s2.me == &s2) * 4; }; return l(); }
+int t16() { Self s; auto g = [](auto f) { return f(); }; return g([s] { return s.ok() * 10 + s.k; }); }
+int t17() { Self s; Agg a{[s] { return s.ok() * 10 + s.k; }, 3}; return a.f() + a.n; }
+int t18() { Self s; auto* p = new auto([s] { return s.ok() * 10 + s.k; }); return (*p)(); }
+int t20() { Self s; if (auto l = [s] { return s.ok(); }; l()) return 5; return 6; }
+int t21() { Self s; auto l = true ? [s] { return s.ok(); }() : 0; return l; }
+int t22() { Self s; struct L { Self a; } x; auto l = [x] { return x.a.ok(); }; auto m = [=] { return l() + s.ok() * 2; }; auto k = [m = static_cast<decltype(m)&&>(m)] { return m(); }; return k(); }
+
+int run() {
+    if (t0() != 11) return 1;
+    if (t1() != 11) return 2;
+    if (t2() != 11) return 3;
+    if (t3() != 14) return 4;
+    if (t4() != 11) return 5;
+    if (t5() != 11) return 6;
+    if (t6() != 12) return 7;
+    if (t8() != 12) return 8;
+    if (t9() != 12) return 9;
+    if (t10() != 17) return 10;
+    if (t11() != 630) return 11;
+    if (t12() != 0) return 12;
+    if (t13() != 13) return 13;
+    if (t14() != 21) return 14;
+    if (t15() != 7) return 15;
+    if (t16() != 11) return 16;
+    if (t17() != 14) return 17;
+    if (t18() != 11) return 18;
+    if (t20() != 5) return 19;
+    if (t21() != 1) return 20;
+    if (t22() != 3) return 21;
+    return 0;
+}

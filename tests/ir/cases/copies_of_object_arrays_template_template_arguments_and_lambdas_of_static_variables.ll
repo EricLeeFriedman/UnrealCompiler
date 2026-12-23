@@ -67,150 +67,148 @@ L1:
   %t2 = icmp ult i64 %t1, 20
   br i1 %t2, label %L2, label %L3
 L2:
-  %t3 = mul i64 %t1, 4
-  %t4 = getelementptr inbounds i8, ptr %t0, i64 %t3
-  %t6 = call ptr @"??0Item@@QEAA@XZ"(ptr %t4)
+  %t3 = getelementptr inbounds [4 x i8], ptr %t0, i64 %t1
+  %t4 = call ptr @"??0Item@@QEAA@XZ"(ptr %t3)
   %t5 = add i64 %t1, 1
   store i64 %t5, ptr %m0, align 8
   br label %L1
 L3:
-  %t7 = getelementptr inbounds i8, ptr %v26, i64 84
-  %t8 = call ptr @"??0Item@@QEAA@XZ"(ptr %t7)
-  %t9 = getelementptr inbounds i8, ptr %t7, i64 4
-  %t10 = call ptr @"??0Item@@QEAA@XZ"(ptr %t9)
-  %t11 = getelementptr inbounds i8, ptr %t7, i64 8
-  %t12 = call ptr @"??0Item@@QEAA@XZ"(ptr %t11)
-  %t13 = getelementptr inbounds i8, ptr %t7, i64 12
-  %t14 = call ptr @"??0Item@@QEAA@XZ"(ptr %t13)
-  %t15 = getelementptr inbounds i8, ptr %t7, i64 16
-  %t16 = call ptr @"??0Item@@QEAA@XZ"(ptr %t15)
-  %t17 = getelementptr inbounds i8, ptr %t7, i64 20
-  %t18 = call ptr @"??0Item@@QEAA@XZ"(ptr %t17)
+  %t6 = getelementptr inbounds i8, ptr %v26, i64 84
+  %t7 = call ptr @"??0Item@@QEAA@XZ"(ptr %t6)
+  %t8 = getelementptr inbounds i8, ptr %t6, i64 4
+  %t9 = call ptr @"??0Item@@QEAA@XZ"(ptr %t8)
+  %t10 = getelementptr inbounds i8, ptr %t6, i64 8
+  %t11 = call ptr @"??0Item@@QEAA@XZ"(ptr %t10)
+  %t12 = getelementptr inbounds i8, ptr %t6, i64 12
+  %t13 = call ptr @"??0Item@@QEAA@XZ"(ptr %t12)
+  %t14 = getelementptr inbounds i8, ptr %t6, i64 16
+  %t15 = call ptr @"??0Item@@QEAA@XZ"(ptr %t14)
+  %t16 = getelementptr inbounds i8, ptr %t6, i64 20
+  %t17 = call ptr @"??0Item@@QEAA@XZ"(ptr %t16)
   store i32 3, ptr %v26, align 4
-  %t19 = getelementptr inbounds i8, ptr %v26, i64 4
-  %t20 = sext i32 19 to i64
-  %t21 = mul i64 %t20, 4
-  %t22 = getelementptr inbounds i8, ptr %t19, i64 %t21
-  store i32 5, ptr %t22, align 4
-  %t23 = load i32, ptr %v26, align 4
-  store i32 %t23, ptr %v27, align 4
-  %t24 = getelementptr inbounds i8, ptr %v27, i64 4
-  %t25 = getelementptr inbounds i8, ptr %v26, i64 4
+  %t18 = getelementptr inbounds i8, ptr %v26, i64 4
+  %t19 = sext i32 19 to i64
+  %t20 = mul i64 %t19, 4
+  %t21 = getelementptr inbounds i8, ptr %t18, i64 %t20
+  store i32 5, ptr %t21, align 4
+  %t22 = load i32, ptr %v26, align 4
+  store i32 %t22, ptr %v27, align 4
+  %t23 = getelementptr inbounds i8, ptr %v27, i64 4
+  %t24 = getelementptr inbounds i8, ptr %v26, i64 4
   store i64 0, ptr %m1, align 8
   br label %L4
 L4:
-  %t26 = load i64, ptr %m1, align 8
-  %t27 = icmp ult i64 %t26, 20
-  br i1 %t27, label %L5, label %L6
+  %t25 = load i64, ptr %m1, align 8
+  %t26 = icmp ult i64 %t25, 20
+  br i1 %t26, label %L5, label %L6
 L5:
-  %t28 = mul i64 %t26, 4
-  %t29 = getelementptr inbounds i8, ptr %t24, i64 %t28
-  %t30 = getelementptr inbounds i8, ptr %t25, i64 %t28
-  %t31 = call ptr @"??0Item@@QEAA@AEBU0@@Z"(ptr %t29, ptr %t30)
-  %t33 = load i64, ptr %m1, align 8
-  %t32 = add i64 %t33, 1
-  store i64 %t32, ptr %m1, align 8
+  %t27 = mul i64 %t25, 4
+  %t28 = getelementptr inbounds i8, ptr %t23, i64 %t27
+  %t29 = getelementptr inbounds i8, ptr %t24, i64 %t27
+  %t30 = call ptr @"??0Item@@QEAA@AEBU0@@Z"(ptr %t28, ptr %t29)
+  %t32 = load i64, ptr %m1, align 8
+  %t31 = add i64 %t32, 1
+  store i64 %t31, ptr %m1, align 8
   br label %L4
 L6:
-  %t34 = getelementptr inbounds i8, ptr %v27, i64 84
-  %t35 = getelementptr inbounds i8, ptr %v26, i64 84
-  %t36 = call ptr @"??0Item@@QEAA@AEBU0@@Z"(ptr %t34, ptr %t35)
+  %t33 = getelementptr inbounds i8, ptr %v27, i64 84
+  %t34 = getelementptr inbounds i8, ptr %v26, i64 84
+  %t35 = call ptr @"??0Item@@QEAA@AEBU0@@Z"(ptr %t33, ptr %t34)
+  %t36 = getelementptr inbounds i8, ptr %t33, i64 4
   %t37 = getelementptr inbounds i8, ptr %t34, i64 4
-  %t38 = getelementptr inbounds i8, ptr %t35, i64 4
-  %t39 = call ptr @"??0Item@@QEAA@AEBU0@@Z"(ptr %t37, ptr %t38)
+  %t38 = call ptr @"??0Item@@QEAA@AEBU0@@Z"(ptr %t36, ptr %t37)
+  %t39 = getelementptr inbounds i8, ptr %t33, i64 8
   %t40 = getelementptr inbounds i8, ptr %t34, i64 8
-  %t41 = getelementptr inbounds i8, ptr %t35, i64 8
-  %t42 = call ptr @"??0Item@@QEAA@AEBU0@@Z"(ptr %t40, ptr %t41)
+  %t41 = call ptr @"??0Item@@QEAA@AEBU0@@Z"(ptr %t39, ptr %t40)
+  %t42 = getelementptr inbounds i8, ptr %t33, i64 12
   %t43 = getelementptr inbounds i8, ptr %t34, i64 12
-  %t44 = getelementptr inbounds i8, ptr %t35, i64 12
-  %t45 = call ptr @"??0Item@@QEAA@AEBU0@@Z"(ptr %t43, ptr %t44)
+  %t44 = call ptr @"??0Item@@QEAA@AEBU0@@Z"(ptr %t42, ptr %t43)
+  %t45 = getelementptr inbounds i8, ptr %t33, i64 16
   %t46 = getelementptr inbounds i8, ptr %t34, i64 16
-  %t47 = getelementptr inbounds i8, ptr %t35, i64 16
-  %t48 = call ptr @"??0Item@@QEAA@AEBU0@@Z"(ptr %t46, ptr %t47)
+  %t47 = call ptr @"??0Item@@QEAA@AEBU0@@Z"(ptr %t45, ptr %t46)
+  %t48 = getelementptr inbounds i8, ptr %t33, i64 20
   %t49 = getelementptr inbounds i8, ptr %t34, i64 20
-  %t50 = getelementptr inbounds i8, ptr %t35, i64 20
-  %t51 = call ptr @"??0Item@@QEAA@AEBU0@@Z"(ptr %t49, ptr %t50)
-  %t52 = getelementptr inbounds i8, ptr %v28, i64 4
+  %t50 = call ptr @"??0Item@@QEAA@AEBU0@@Z"(ptr %t48, ptr %t49)
+  %t51 = getelementptr inbounds i8, ptr %v28, i64 4
   store i64 0, ptr %m2, align 8
   br label %L7
 L7:
-  %t53 = load i64, ptr %m2, align 8
-  %t54 = icmp ult i64 %t53, 20
-  br i1 %t54, label %L8, label %L9
+  %t52 = load i64, ptr %m2, align 8
+  %t53 = icmp ult i64 %t52, 20
+  br i1 %t53, label %L8, label %L9
 L8:
-  %t55 = mul i64 %t53, 4
-  %t56 = getelementptr inbounds i8, ptr %t52, i64 %t55
-  %t58 = call ptr @"??0Item@@QEAA@XZ"(ptr %t56)
-  %t57 = add i64 %t53, 1
-  store i64 %t57, ptr %m2, align 8
+  %t54 = getelementptr inbounds [4 x i8], ptr %t51, i64 %t52
+  %t55 = call ptr @"??0Item@@QEAA@XZ"(ptr %t54)
+  %t56 = add i64 %t52, 1
+  store i64 %t56, ptr %m2, align 8
   br label %L7
 L9:
-  %t59 = getelementptr inbounds i8, ptr %v28, i64 84
+  %t57 = getelementptr inbounds i8, ptr %v28, i64 84
+  %t58 = call ptr @"??0Item@@QEAA@XZ"(ptr %t57)
+  %t59 = getelementptr inbounds i8, ptr %t57, i64 4
   %t60 = call ptr @"??0Item@@QEAA@XZ"(ptr %t59)
-  %t61 = getelementptr inbounds i8, ptr %t59, i64 4
+  %t61 = getelementptr inbounds i8, ptr %t57, i64 8
   %t62 = call ptr @"??0Item@@QEAA@XZ"(ptr %t61)
-  %t63 = getelementptr inbounds i8, ptr %t59, i64 8
+  %t63 = getelementptr inbounds i8, ptr %t57, i64 12
   %t64 = call ptr @"??0Item@@QEAA@XZ"(ptr %t63)
-  %t65 = getelementptr inbounds i8, ptr %t59, i64 12
+  %t65 = getelementptr inbounds i8, ptr %t57, i64 16
   %t66 = call ptr @"??0Item@@QEAA@XZ"(ptr %t65)
-  %t67 = getelementptr inbounds i8, ptr %t59, i64 16
+  %t67 = getelementptr inbounds i8, ptr %t57, i64 20
   %t68 = call ptr @"??0Item@@QEAA@XZ"(ptr %t67)
-  %t69 = getelementptr inbounds i8, ptr %t59, i64 20
-  %t70 = call ptr @"??0Item@@QEAA@XZ"(ptr %t69)
-  %t71 = load i32, ptr %v26, align 4
-  store i32 %t71, ptr %v28, align 4
-  %t72 = getelementptr inbounds i8, ptr %v28, i64 4
-  %t73 = getelementptr inbounds i8, ptr %v26, i64 4
+  %t69 = load i32, ptr %v26, align 4
+  store i32 %t69, ptr %v28, align 4
+  %t70 = getelementptr inbounds i8, ptr %v28, i64 4
+  %t71 = getelementptr inbounds i8, ptr %v26, i64 4
   store i64 0, ptr %m3, align 8
   br label %L10
 L10:
-  %t74 = load i64, ptr %m3, align 8
-  %t75 = icmp ult i64 %t74, 20
-  br i1 %t75, label %L11, label %L12
+  %t72 = load i64, ptr %m3, align 8
+  %t73 = icmp ult i64 %t72, 20
+  br i1 %t73, label %L11, label %L12
 L11:
-  %t76 = mul i64 %t74, 4
-  %t77 = getelementptr inbounds i8, ptr %t72, i64 %t76
-  %t78 = getelementptr inbounds i8, ptr %t73, i64 %t76
-  %t79 = call ptr @"??4Item@@QEAAAEAU0@AEBU0@@Z"(ptr %t77, ptr %t78)
-  %t81 = load i64, ptr %m3, align 8
-  %t80 = add i64 %t81, 1
-  store i64 %t80, ptr %m3, align 8
+  %t74 = mul i64 %t72, 4
+  %t75 = getelementptr inbounds i8, ptr %t70, i64 %t74
+  %t76 = getelementptr inbounds i8, ptr %t71, i64 %t74
+  %t77 = call ptr @"??4Item@@QEAAAEAU0@AEBU0@@Z"(ptr %t75, ptr %t76)
+  %t79 = load i64, ptr %m3, align 8
+  %t78 = add i64 %t79, 1
+  store i64 %t78, ptr %m3, align 8
   br label %L10
 L12:
-  %t82 = getelementptr inbounds i8, ptr %v28, i64 84
-  %t83 = getelementptr inbounds i8, ptr %v26, i64 84
-  %t84 = call ptr @"??4Item@@QEAAAEAU0@AEBU0@@Z"(ptr %t82, ptr %t83)
-  %t85 = getelementptr inbounds i8, ptr %t82, i64 4
-  %t86 = getelementptr inbounds i8, ptr %t83, i64 4
-  %t87 = call ptr @"??4Item@@QEAAAEAU0@AEBU0@@Z"(ptr %t85, ptr %t86)
-  %t88 = getelementptr inbounds i8, ptr %t82, i64 8
-  %t89 = getelementptr inbounds i8, ptr %t83, i64 8
-  %t90 = call ptr @"??4Item@@QEAAAEAU0@AEBU0@@Z"(ptr %t88, ptr %t89)
-  %t91 = getelementptr inbounds i8, ptr %t82, i64 12
-  %t92 = getelementptr inbounds i8, ptr %t83, i64 12
-  %t93 = call ptr @"??4Item@@QEAAAEAU0@AEBU0@@Z"(ptr %t91, ptr %t92)
-  %t94 = getelementptr inbounds i8, ptr %t82, i64 16
-  %t95 = getelementptr inbounds i8, ptr %t83, i64 16
-  %t96 = call ptr @"??4Item@@QEAAAEAU0@AEBU0@@Z"(ptr %t94, ptr %t95)
-  %t97 = getelementptr inbounds i8, ptr %t82, i64 20
-  %t98 = getelementptr inbounds i8, ptr %t83, i64 20
-  %t99 = call ptr @"??4Item@@QEAAAEAU0@AEBU0@@Z"(ptr %t97, ptr %t98)
-  %t100 = getelementptr inbounds i8, ptr %v27, i64 4
-  %t101 = sext i32 19 to i64
-  %t102 = mul i64 %t101, 4
-  %t103 = getelementptr inbounds i8, ptr %t100, i64 %t102
-  %t104 = load i32, ptr %t103, align 4
-  %t105 = mul nsw i32 %t104, 1000
-  %t106 = getelementptr inbounds i8, ptr %v28, i64 4
-  %t107 = sext i32 19 to i64
-  %t108 = mul i64 %t107, 4
-  %t109 = getelementptr inbounds i8, ptr %t106, i64 %t108
-  %t110 = load i32, ptr %t109, align 4
-  %t111 = mul nsw i32 %t110, 10
-  %t112 = add nsw i32 %t105, %t111
-  %t113 = load i32, ptr @"?copies@@3HA", align 4
-  %t114 = add nsw i32 %t112, %t113
-  ret i32 %t114
+  %t80 = getelementptr inbounds i8, ptr %v28, i64 84
+  %t81 = getelementptr inbounds i8, ptr %v26, i64 84
+  %t82 = call ptr @"??4Item@@QEAAAEAU0@AEBU0@@Z"(ptr %t80, ptr %t81)
+  %t83 = getelementptr inbounds i8, ptr %t80, i64 4
+  %t84 = getelementptr inbounds i8, ptr %t81, i64 4
+  %t85 = call ptr @"??4Item@@QEAAAEAU0@AEBU0@@Z"(ptr %t83, ptr %t84)
+  %t86 = getelementptr inbounds i8, ptr %t80, i64 8
+  %t87 = getelementptr inbounds i8, ptr %t81, i64 8
+  %t88 = call ptr @"??4Item@@QEAAAEAU0@AEBU0@@Z"(ptr %t86, ptr %t87)
+  %t89 = getelementptr inbounds i8, ptr %t80, i64 12
+  %t90 = getelementptr inbounds i8, ptr %t81, i64 12
+  %t91 = call ptr @"??4Item@@QEAAAEAU0@AEBU0@@Z"(ptr %t89, ptr %t90)
+  %t92 = getelementptr inbounds i8, ptr %t80, i64 16
+  %t93 = getelementptr inbounds i8, ptr %t81, i64 16
+  %t94 = call ptr @"??4Item@@QEAAAEAU0@AEBU0@@Z"(ptr %t92, ptr %t93)
+  %t95 = getelementptr inbounds i8, ptr %t80, i64 20
+  %t96 = getelementptr inbounds i8, ptr %t81, i64 20
+  %t97 = call ptr @"??4Item@@QEAAAEAU0@AEBU0@@Z"(ptr %t95, ptr %t96)
+  %t98 = getelementptr inbounds i8, ptr %v27, i64 4
+  %t99 = sext i32 19 to i64
+  %t100 = mul i64 %t99, 4
+  %t101 = getelementptr inbounds i8, ptr %t98, i64 %t100
+  %t102 = load i32, ptr %t101, align 4
+  %t103 = mul nsw i32 %t102, 1000
+  %t104 = getelementptr inbounds i8, ptr %v28, i64 4
+  %t105 = sext i32 19 to i64
+  %t106 = mul i64 %t105, 4
+  %t107 = getelementptr inbounds i8, ptr %t104, i64 %t106
+  %t108 = load i32, ptr %t107, align 4
+  %t109 = mul nsw i32 %t108, 10
+  %t110 = add nsw i32 %t103, %t109
+  %t111 = load i32, ptr @"?copies@@3HA", align 4
+  %t112 = add nsw i32 %t110, %t111
+  ret i32 %t112
 }
 
 define dso_local i32 @"?list_it@@YAHXZ"() {

@@ -29,7 +29,6 @@ L3:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [32 x i8], align 16
   %v30 = alloca [16 x i8], align 16
   %v31 = alloca i8, align 1
   %v32 = alloca [32 x i8], align 16
@@ -41,10 +40,9 @@ L0:
   %t2 = load i8, ptr %v31, align 1
   %t3 = trunc i8 %t2 to i1
   %t4 = zext i1 %t3 to i8
-  store i8 %t4, ptr %m0, align 1
-  %t5 = getelementptr inbounds i8, ptr %m0, i64 16
+  store i8 %t4, ptr %v32, align 1
+  %t5 = getelementptr inbounds i8, ptr %v32, i64 16
   %t6 = call ptr @"??0Style@@QEAA@AEBU0@@Z"(ptr %t5, ptr %v30)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 16 %v32, ptr align 16 %m0, i64 32, i1 false)
   %t7 = call ptr @"??0?$Instance@V<lambda_1>@?1??run@@YAHXZ@@@QEAA@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %v33, ptr %v32)
   store i32 0, ptr %v34, align 4
   %t8 = sext i32 48 to i64

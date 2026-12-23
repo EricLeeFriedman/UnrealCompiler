@@ -1,0 +1,8 @@
+// Class template arguments deduced where an argument is a braced list: for a parameter that names no template parameter, or for one
+// an array or an aggregate is deduced from.
+template <class T> struct A { T a, b; }; template <class T> A(T, T) -> A<T>;
+template <class T> struct B { B(T x, A<int> y) : s(sizeof(T) + y.a + y.b) {} int s; };
+template <class T, class U> struct C { C(T, U*) {} };
+struct E1 { int x; int y; };
+template <class T> struct D { D(E1 e, T t) : s(e.x * 3 + e.y + sizeof(T)) {} int s; };
+int run() { B b{2.0, {3, 4}}; D d{{5, 6}, 'c'}; auto e = D({7, 8}, 2.0); auto f = D{{1}, 2.0f}; return b.s + d.s * 3 + e.s * 5 + f.s; }

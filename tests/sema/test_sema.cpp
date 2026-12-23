@@ -784,6 +784,7 @@ TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     w = sema_apply_warning_flag(w, str_lit("-Wno-format"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-unused-label"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-tautological-compare"));
+    w = sema_apply_warning_flag(w, str_lit("-Wno-inaccessible-base"));
     CHECK_EQ(w, 0u);
     w = sema_apply_warning_flag(w, str_lit("-Wunused"));
     CHECK((w & kWarnUnusedVariable) != 0);

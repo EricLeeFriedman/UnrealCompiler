@@ -736,7 +736,7 @@ def run_verify_test(args, relative):
             # (What is expected only in blocks no run compiles, with no code around them, is no check of anything.)
             if expected or elsewhere or not compiles_nothing(text, skipped) or not expected_diagnostics(text, prefixes)[0]:
                 checked = True
-            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations", "-Wtautological-compare"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
+            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations", "-Wtautological-compare", "-Winaccessible-base"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
             rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True, warn_flags=warn_flags)
             if rc is None:
                 return "crash", out[-800:]

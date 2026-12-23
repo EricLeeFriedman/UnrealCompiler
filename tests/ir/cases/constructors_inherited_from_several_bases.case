@@ -1,0 +1,42 @@
+int trace = 7;
+void note(int x) { trace = (trace * 31 + x) % 1000003; }
+struct Arg { int v; Arg(int x) : v(x) { note(1); note(x); } ~Arg() { note(2); } operator int() const { return v; } };
+struct A { int a; A() : a(1) { note(3); } A(int x) : a(x) { note(4); note(x); } };
+struct B {
+  int b;
+  B() : b(2) { note(5); }
+  B(const char* t, int n = 7) : b(n) { note(6); note(t[0]); note(n); }
+  virtual int f() { return b; }
+};
+struct C { int c = 3; C() { note(7); } };
+struct D : A, B, C { using A::A; using B::B; int d = 9; int f() override { return d; } };
+struct M : C, A { using A::A; int m = 4; };
+struct N : C, M, D { using M::M; int n = 5; };
+template <class T> struct H {
+  T h;
+  H() : h() { note(8); }
+  H(T x, int, int) : h(x) { note(9); note(x); }
+  template <class U> H(U*, T x) : h(x) { note(10); note(x); }
+};
+struct P : H<int>, H<char> { using H<int>::H; using H<char>::H; };
+template <class T, class U> struct Q : T, U { using T::T; using U::U; };
+void show(int x) { note(x); }
+int run() {
+  D d(4);
+  D e("x");
+  D g("y", Arg(6));
+  B* v = &e;
+  show(d.a); show(d.b); show(d.c); show(d.d); show(e.a); show(e.b); show(e.c); show(g.b); show(v->f());
+  N n(8);
+  show(static_cast<M&>(n).a); show(n.m); show(n.n); show(static_cast<D&>(n).a); show(n.d);
+  P p('c', 1, 2);
+  P q(65, 1, 2);
+  P r(&d, 5);
+  P w(&d, 'e');
+  show(static_cast<H<char>&>(p).h); show(static_cast<H<int>&>(q).h); show(static_cast<H<int>&>(r).h); show(static_cast<H<char>&>(w).h);
+  Q<A, B> t("t");
+  Q<B, A> u(3);
+  Q<A, B>* made = new Q<A, B>("n", 1);
+  show(t.b); show(u.a); show(made->b);
+  return trace;
+}

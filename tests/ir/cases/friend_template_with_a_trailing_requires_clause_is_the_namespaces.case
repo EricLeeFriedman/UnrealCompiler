@@ -1,0 +1,14 @@
+template<typename T> class s;
+template<typename T> void constraint(s<T> const&, int&) {}
+template<typename U, typename T2> U function(s<T2> const x) requires requires (U& u) { constraint(x, u); };
+template<typename T> class s {
+public: int v;
+  template<typename U, typename T2> friend U function(s<T2> const x) requires requires (U& u) { constraint(x, u); };
+};
+template<typename U, typename T2> U function(s<T2> const x) requires requires (U& u) { constraint(x, u); } { return U(x.v + 1); }
+template<typename T> int g(T) requires (sizeof(T) == 4) { return 1; }
+template<typename T> int g(T) requires (sizeof(T) != 4) { return 2; }
+template<typename T> int h(T) requires requires(T t) { t.a; } { return 10; }
+template<typename T> int h(T) requires requires(T t) { t.b; } { return 20; }
+struct A { int a; }; struct B { int b; };
+int run() { s<int> q{}; q.v = 4; return function<int>(q) * 1000 + g(1) * 100 + g(1LL) * 10 + h(A{}) + h(B{}); }

@@ -1,0 +1,12 @@
+// A class made from a partial specialization: its base's copy constructor is called by a defaulted copy, whatever was asked about
+// the base before (here a call of its member).
+inline void* operator new(decltype(sizeof 0), void* p) noexcept { return p; }
+struct FS { FS() : h(nullptr) {} FS(const FS&) = delete; void BindCopy(const FS& o) { h = o.h; } int* h; };
+template <class F> struct RB; 
+template <class R, class... P> struct RB<R(P...)> { RB() = default; RB(const RB& o) : c(o.c) { st.BindCopy(o.st); ++copies; } int go() const { return copies; } int c = 0; FS st; static inline int copies = 0; };
+template <class F> class Fu; 
+template <class R, class... P> class Fu<R(P...)> final : public RB<R(P...)> { public: Fu() {} Fu(const Fu&) = default; };
+alignas(Fu<void(int)>) static char room[sizeof(Fu<void(int)>)];
+int before(const Fu<void(int)>& x) { return x.go(); }
+Fu<void(int)>* copy(void* p, const Fu<void(int)>& x) { return new (p) Fu<void(int)>(x); }
+int run() { Fu<void(int)> a; a.c = 4; int n = before(a); Fu<void(int)>* b = copy(room, a); return n * 100 + b->go() * 10 + b->c; }

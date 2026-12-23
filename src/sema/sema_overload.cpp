@@ -5361,7 +5361,7 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
     return true;
 }
 
-bool class_conversion_several(Sema* s, const Expr& object, bool to_pointer) {
+bool class_conversion_several(Sema* s, const Expr& object) {
     const Type c = canonical_type(s, object.type);
     const u32 quals = qt_quals(canonical(s, object.type));
     if (c.kind != TypeKind::Record || (quals & kQualVolatile)) return false;
@@ -5374,7 +5374,7 @@ bool class_conversion_several(Sema* s, const Expr& object, bool to_pointer) {
         Expr given = expr_of_declared(s, found[i].target, false);
         if (given.type == 0) return false;
         const Type gt = canonical_type(s, given.type);
-        if (to_pointer ? gt.kind != TypeKind::Pointer : !(gt.kind == TypeKind::Enum || (gt.kind == TypeKind::Builtin && builtin_is_integer(gt.builtin)))) continue;
+        if (gt.kind != TypeKind::Pointer) continue;
         const QualType plain = canonical(s, given.type) & ~kQualMask;
         if (only != 0 && plain != only) return true;
         only = plain;

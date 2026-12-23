@@ -55,6 +55,7 @@ struct Eval {
                              // operator[]: where its return statement puts the place it names
     bool in_default_argument;  // a parameter's default argument: where a call is written is not known
     u32 call_node;             // the call eval_call is about to make, for eval_call_in (which is given a copy)
+    bool without_suffix;       // of the string evaluated its characters are wanted, whatever suffix it has
     u32 seek;                  // a switch jumping to its label inside the body: that Case or Default node, until it is reached
 };
 
@@ -203,11 +204,17 @@ bool floating_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
 
 // A floating literal: "1.5", "1.f", "2e3", "0x1p-2", with its type (float for an f suffix,
 // else double; long double is a double here).
+static bool floating_of_text(Sema* s, Str text, Value* out);
 bool eval_floating(Sema* s, u32 tok, Value* out) {
     const PpToken& token = tok_at(s, tok);
     if (token.kind != Tok::Number || (token.flags & kTokHasUdSuffix)) return false;
     Temp temp = temp_begin(&s->scratch);
-    Str text = pp_spelling(s->p->pp, &s->scratch, token);
+    bool ok = floating_of_text(s, pp_spelling(s->p->pp, &s->scratch, token), out);
+    temp_end(temp);
+    return ok;
+}
+
+static bool floating_of_text(Sema* s, Str text, Value* out) {
     char digits[128] = {};
     u32 count = 0;
     bool hex = text.len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X');
@@ -236,7 +243,6 @@ bool eval_floating(Sema* s, u32 tok, Value* out) {
         }
         digits[count++] = c;
     }
-    temp_end(temp);
     if (!ok || count == 0) return false;
     // (Only a floating literal: one with a point or an exponent.)
     bool floating = false;
@@ -5408,9 +5414,13 @@ static int copy_bytes_call(Eval* e, const Node& callee, u32 first_arg, Value* ou
     if (!eval(e, first_arg, &to, depth + 1) || !eval(e, from_node, &from, depth + 1) || !eval(e, count_node, &bytes, depth + 1)) return -1;
     if (to.object == 0 || from.object == 0 || is_record_value(s, to) || is_record_value(s, from) || bytes.object != 0) return -1;
     // (Each slot an element, of the type the destination points to.)
+    // (Or an array itself, "__builtin_memcpy(a, r, N)" of a member a[N].)
     QualType pointer = expression_type(e, first_arg, depth + 1);
-    if (pointer == 0 || is_unresolved(s, pointer) || canonical_type(s, pointer).kind != TypeKind::Pointer) return -1;
-    QualType element = canonical(s, canonical_type(s, pointer).a) & ~kQualMask;
+    if (pointer == 0 || is_unresolved(s, pointer)) return -1;
+    Type pointed = canonical_type(s, pointer);
+    if (pointed.kind == TypeKind::LValueRef || pointed.kind == TypeKind::RValueRef) pointed = canonical_type(s, pointed.a);
+    if (pointed.kind != TypeKind::Pointer && pointed.kind != TypeKind::Array) return -1;
+    QualType element = canonical(s, pointed.a) & ~kQualMask;
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
@@ -6853,6 +6863,7 @@ bool string_of_text(Eval* e, Str text, Value* out) {
     return string_out(e, base, out);
 }
 
+static bool run_literal(Eval* e, const LiteralCall& call, Value* args, u32 argc, Value* out, u32 depth);
 bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     Cells* cells = e->cells;
@@ -7042,7 +7053,7 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
         return fail(e, Why::Constant);
     }
     cells->data[base] = make_value(length, 64, true);
-    if (suffixed == 0) return string_out(e, base, out, element);
+    if (suffixed == 0 || e->without_suffix) return string_out(e, base, out, element);
     // "abc"_PrivateASV: what the literal operator returns for the first character and the
     // number of characters, without the zero that ends them.
     Value args[2] = {};
@@ -7050,25 +7061,8 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
     args[0].type = type_pointer(s, char_type | kQualConst);
     args[1] = make_value(length - 1, 64, true);
     args[1].type = type_builtin(s, Builtin::ULongLong);
-    Expr typed[2] = {};
-    for (u32 i = 0; i < 2; ++i) {
-        typed[i].type = args[i].type;
-        typed[i].category = kPrvalue;
-    }
-    Temp temp = temp_begin(&s->scratch);
-    Str spelling = pp_spelling(s->p->pp, &s->scratch, tok_at(s, suffixed));
-    u64 at = spelling.len;
-    while (at != 0 && spelling.data[at - 1] != '"') --at;
-    OverloadResult r = resolve_literal_operator(s, e->env.of, suffixed, Str{spelling.data + at, spelling.len - at}, typed, 2);
-    temp_end(temp);
-    if (r.kind != Overload::Chosen || r.decl == 0) return fail(e, Why::Call);
-    u32 fn = r.decl;
-    u32 defined = definition_of(s, fn, r.inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
-    QualType fn_type = decl_type(s, fn, r.inst);
-    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
-    if (ft.kind != TypeKind::Function || ft.c != 2 || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
-    return run_function(e, fn, r.inst, fn_type, args, 2, Value{}, out, depth);
+    const LiteralCall call = string_literal_call(s, e->env.of, n, suffixed, char_type);
+    return call.form == LiteralForm::Arguments ? run_literal(e, call, nullptr, 0, out, depth) : run_literal(e, call, args, 2, out, depth);
 }
 
 // "a[i]" of an array of arrays held flat in an object's slots, as a member is
@@ -8105,51 +8099,54 @@ static bool function_value(Eval* e, u32 node, Value* out) {
     return true;
 }
 
-// "64_zu": an integer with a suffix of the program's own, what its literal operator returns for the
-// number as an unsigned long long. (Not a floating one, nor the forms that take the characters.)
+// What the literal operator chosen for a literal returns for `args`.
+static bool run_literal(Eval* e, const LiteralCall& call, Value* args, u32 argc, Value* out, u32 depth) {
+    Sema* s = e->s;
+    if (call.r.kind != Overload::Chosen || call.r.decl == 0) return fail(e, Why::Call);
+    u32 fn = call.r.decl;
+    u32 defined = definition_of(s, fn, call.r.inst);
+    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    QualType fn_type = decl_type(s, fn, call.r.inst);
+    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c != argc || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
+    return run_function(e, fn, call.r.inst, fn_type, args, argc, Value{}, out, depth);
+}
+
+// "64_zu", "1.5_deg": a number with a suffix of the program's own.
 static bool eval_number_udl(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
+    const LiteralCall call = number_literal_call(s, e->env.of, n.tok);
+    if (call.r.kind != Overload::Chosen) return false;
+    if (call.form == LiteralForm::Arguments) return run_literal(e, call, nullptr, 0, out, depth);
     Temp temp = temp_begin(&s->scratch);
     Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, n.tok));
     bool floating = false;
-    u64 at = e->env.of != 0 ? number_user_suffix(text, &floating) : 0;
-    bool ok = at != 0 && !floating;
-    u64 value = 0;
-    u32 base = 10;
-    u64 i = 0;
-    if (ok && text.len > 2 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X')) {
-        base = 16;
-        i = 2;
-    } else if (ok && text.len > 2 && text.data[0] == '0' && (text.data[1] == 'b' || text.data[1] == 'B')) {
-        base = 2;
-        i = 2;
-    } else if (ok && at > 1 && text.data[0] == '0') {
-        base = 8;
-        i = 1;
+    u64 at = number_user_suffix(text, &floating);
+    Str number = Str{text.data, at};
+    Value arg = {};
+    bool ok = at != 0;
+    if (ok && call.form == LiteralForm::Text) {
+        ok = string_of_text(e, number, &arg);
+        arg.type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
+    } else if (ok && floating) {
+        ok = floating_of_text(s, number, &arg);
+        arg.type = type_builtin(s, Builtin::LongDouble);
+    } else if (ok) {
+        u64 value = 0;
+        ok = integer_of_text(number, &value);
+        arg = make_value(value, 64, true);
+        arg.type = type_builtin(s, Builtin::ULongLong);
     }
-    for (; ok && i < at; ++i) {
-        char c = text.data[i];
-        if (c == '\'') continue;
-        u32 digit = c >= '0' && c <= '9' ? static_cast<u32>(c - '0') : c >= 'a' && c <= 'f' ? static_cast<u32>(c - 'a' + 10) : static_cast<u32>(c - 'A' + 10);
-        ok = digit < base;
-        value = value * base + digit;
-    }
-    Str suffix = ok ? Str{text.data + at, text.len - at} : Str{};
-    Value arg = make_value(value, 64, true);
-    arg.type = type_builtin(s, Builtin::ULongLong);
-    Expr typed = {};
-    typed.type = arg.type;
-    typed.category = kPrvalue;
-    OverloadResult r = ok ? resolve_literal_operator(s, e->env.of, n.tok, suffix, &typed, 1) : OverloadResult{};
     temp_end(temp);
-    if (!ok || r.kind != Overload::Chosen || r.decl == 0) return false;
-    u32 fn = r.decl;
-    u32 defined = definition_of(s, fn, r.inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
-    QualType fn_type = decl_type(s, fn, r.inst);
-    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
-    if (ft.kind != TypeKind::Function || ft.c != 1 || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
-    return run_function(e, fn, r.inst, fn_type, &arg, 1, Value{}, out, depth);
+    return ok && run_literal(e, call, &arg, 1, out, depth);
+}
+
+// 'c'_x: a character with one.
+static bool eval_character_udl(Eval* e, const Node& n, Value* out, u32 depth) {
+    Value arg = {};
+    if (!eval_char(e->s, n.tok, &arg)) return fail(e, Why::Constant);
+    const LiteralCall call = character_literal_call(e->s, e->env.of, n.tok, arg.type);
+    return run_literal(e, call, &arg, 1, out, depth);
 }
 
 bool eval(Eval* e, u32 node, Value* out, u32 depth) {
@@ -8158,7 +8155,9 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
     const Node n = s->p->nodes.data[node];
     switch (n.kind) {
         case NodeKind::Number: return eval_number(s, n.tok, out) || eval_floating(s, n.tok, out) || eval_number_udl(e, n, out, depth + 1) || fail(e, Why::Constant);
-        case NodeKind::Char: return eval_char(s, n.tok, out) || fail(e, Why::Constant);
+        case NodeKind::Char:
+            if (tok_at(s, n.tok).flags & kTokHasUdSuffix) return eval_character_udl(e, n, out, depth + 1);
+            return eval_char(s, n.tok, out) || fail(e, Why::Constant);
         case NodeKind::String: return eval_string(e, n, out, depth + 1);
         case NodeKind::Bool:
             *out = bool_value(s, kw_at(s, n.tok) == Kw::true_);
@@ -9799,14 +9798,26 @@ bool decl_value_any(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     }
 }
 
-bool string_arg(Sema* s, u32 node, TArg* out) {
-    const Node n = s->p->nodes.data[node];
+bool character_value(Sema* s, u32 tok, Value* out) { return eval_char(s, tok, out); }
+
+bool string_arg_unit(Sema* s, const TArg& arg, u32 index, u64* out) {
+    Eval e = {};
+    e.s = s;
+    u64 length = 0;
+    const Value* units = block_slots(&e, static_cast<u32>(arg.value), &length);
+    if (units == nullptr || index >= length) return false;
+    *out = units[index].bits;
+    return true;
+}
+
+bool string_arg(Sema* s, const Node& n, bool suffixed, TArg* out) {
     if (n.kind != NodeKind::String) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     own.cap = 4096;
     own.data = push_array<Value>(&s->scratch, own.cap);
     Eval e = {s, Env{}, Why::None, nullptr, 0, &own};
+    e.without_suffix = suffixed;
     Value v = {};
     // (Kept among the constants' objects already, as a string is.)
     bool ok = eval_string(&e, n, &v, 0) && (v.object & kValuePersist);

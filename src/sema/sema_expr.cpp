@@ -922,7 +922,22 @@ Expr number_type(Sema* s, u32 tok) {
         value = value * base + digit;
     }
     Expr result = unknown();
+    bool own_floating = false;
     if (floating) {
+        // (A suffix of the program's own, "1.0_degree", "1e1_e", is found from the front: from the end its last
+        // letter or digit would be taken for the number's. GNU's "i" and "j", with "f" or "l", are not one.)
+        bool looks_floating = false;
+        const u64 at = number_user_suffix(text, &looks_floating);
+        if (at != 0) {
+            const u64 length = text.len - at;
+            const char first = text.data[at] | 0x20;
+            const char last = text.data[text.len - 1] | 0x20;
+            const bool gnu = (length == 1 && (first == 'i' || first == 'j')) ||
+                             (length == 2 && (((first == 'i' || first == 'j') && (last == 'f' || last == 'l')) || ((first == 'f' || first == 'l') && (last == 'i' || last == 'j'))));
+            own_floating = !gnu;
+        }
+    }
+    if (floating && !own_floating) {
         // Past the digits, point and exponent: the suffix.
         u64 end = text.len;
         while (end > 0) {
@@ -954,7 +969,7 @@ Expr number_type(Sema* s, u32 tok) {
             result = prvalue(type_builtin(s, Builtin::LongDouble));
         }
         if (imaginary && result.type != 0) result = prvalue(type_complex(s, result.type));
-    } else if (!overflow) {
+    } else if (!floating && !overflow) {
         bool is_unsigned = false;
         u32 longs = 0;
         u32 microsoft = 0;  // "i8", "i16": the width the suffix names
@@ -1031,9 +1046,9 @@ Expr number_type(Sema* s, u32 tok) {
     return result;
 }
 
+// (A suffix of the program's own is not looked at: the type is the character's.)
 Expr char_type(Sema* s, u32 tok) {
     const PpToken& t = tok_at(s, tok);
-    if (t.flags & kTokHasUdSuffix) return unknown();
     switch (t.kind) {
         case Tok::WideCharConstant: return prvalue(type_builtin(s, Builtin::WChar));
         case Tok::Utf8CharConstant: return prvalue(type_builtin(s, Builtin::Char8));
@@ -1046,6 +1061,7 @@ Expr char_type(Sema* s, u32 tok) {
     // 'ab' is an int.
     Temp temp = temp_begin(&s->scratch);
     Str text = pp_spelling(s->p->pp, &s->scratch, t);
+    while (text.len != 0 && text.data[text.len - 1] != '\'') --text.len;
     u32 chars = 0;
     for (u64 i = 1; i + 1 < text.len; ++i) {
         if (text.data[i] == '\\') {
@@ -1551,67 +1567,66 @@ Expr function_name_type(Typer* t, const Node& n) {
 }
 
 
-// "270.0_fdeg", "5_KiB": the literal operator for a number with a suffix of the program's own,
-// called with the number as an unsigned long long or a long double. (Not the forms that take
-// the characters, "operator\"\"_x(const char*)" and the template of them.)
-OverloadResult number_literal_operator(Typer* t, const Node& n, bool* raw_out) {
+// A literal whose operator is not chosen: an error where none of that suffix takes it, or where
+// two do.
+static void judge_literal(Typer* t, u32 tok, const OverloadResult& r) {
     Sema* s = t->s;
-    if (t->function == 0) return OverloadResult{};
+    const Parser* p = s->p;
+    if (r.kind == Overload::Chosen) return;
+    if (r.kind == Overload::None) t->invalid = true;
+    const bool ambiguous = r.why == kWhyAmbiguous && r.surely_ambiguous;
+    if (t->judging || s->unevaluated != 0 || p->lang_c || (r.kind != Overload::None && !ambiguous)) return;
+    // (One declared in a block is not among those looked at.)
+    for (u32 x = 1; x < p->decls.count; ++x) {
+        if (p->decls.data[x].name == kNameLiteralOperator && (p->decls.data[x].flags & kDeclLocal) && p->decls.data[x].kind != DeclKind::UsingDecl) return;
+    }
+    sema_report(s, tok, DiagSeverity::Error, ambiguous ? DiagCode::AmbiguousCall : DiagCode::NoLiteralOperator);
+}
+
+// "270.0_fdeg", "5_KiB": what the literal operator returns.
+static Expr number_literal_expr(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    const LiteralCall call = number_literal_call(s, t->function, n.tok);
+    if (call.r.kind == Overload::Chosen) return call.r.value;
+    // (Only for a suffix that begins as the program's own do: any other may be one of the
+    // compiler's that number_type does not know.)
     Temp temp = temp_begin(&s->scratch);
     Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, n.tok));
     bool floating = false;
     u64 at = number_user_suffix(text, &floating);
-    OverloadResult r = {};
-    if (at != 0) {
-        Expr arg = prvalue(type_builtin(s, floating ? Builtin::LongDouble : Builtin::ULongLong));
-        Str suffix = Str{text.data + at, text.len - at};
-        r = resolve_literal_operator(s, t->function, n.tok, suffix, &arg, 1);
-        if (r.kind != Overload::Chosen && at <= 64) {
-            // "template <char... Cs> operator\"\"_x()": the characters of the number (its digit
-            // separators among them) as the template's arguments.
-            TArg chars[64] = {};
-            u32 count = 0;
-            for (u64 i = 0; i < at; ++i) {
-                chars[count].kind = ArgKind::Value;
-                chars[count].type = type_builtin(s, Builtin::Char);
-                chars[count].value = static_cast<u8>(text.data[i]);
-                ++count;
-            }
-            OverloadResult raw = resolve_literal_operator(s, t->function, n.tok, suffix, nullptr, 0, chars, count);
-            if (raw.kind == Overload::Chosen) {
-                r = raw;
-                if (raw_out != nullptr) *raw_out = true;
-            }
-        }
-    }
+    bool own = at != 0 && text.data[at] == '_';
     temp_end(temp);
-    return r;
+    if (own) judge_literal(t, n.tok, call.r);
+    return unknown();
 }
 
-// "abc"_x: what the literal operator _x returns for the string's first character and its length.
-OverloadResult literal_operator(Typer* t, const Node& n, QualType* array_type) {
+// "abc"_x: the literal operator, and the type of the string without its suffix.
+static LiteralCall literal_operator(Typer* t, const Node& n, QualType* array_type) {
     Sema* s = t->s;
     u32 suffixed = 0;
     Expr text = string_type(s, n, &suffixed);
-    if (text.type == 0 || suffixed == 0 || t->function == 0) return OverloadResult{};
+    if (text.type == 0 || suffixed == 0 || t->function == 0) return LiteralCall{};
     *array_type = text.type;
-    const Type array = type_of(s, text.type);
-    Expr args[2] = {};
-    args[0] = prvalue(type_pointer(s, array.a));
-    args[1] = prvalue(type_builtin(s, Builtin::ULongLong));
-    Temp temp = temp_begin(&s->scratch);
-    Str spelling = pp_spelling(s->p->pp, &s->scratch, tok_at(s, suffixed));
-    u64 at = spelling.len;
-    while (at != 0 && spelling.data[at - 1] != '"') --at;
-    OverloadResult r = resolve_literal_operator(s, t->function, suffixed, Str{spelling.data + at, spelling.len - at}, args, 2);
-    temp_end(temp);
-    return r;
+    return string_literal_call(s, t->function, n, suffixed, type_of(s, text.type).a);
 }
 
-Expr literal_operator_expr(Typer* t, const Node& n) {
+static Expr literal_operator_expr(Typer* t, const Node& n) {
     QualType array = 0;
-    OverloadResult r = literal_operator(t, n, &array);
-    return r.kind == Overload::Chosen ? r.value : unknown();
+    const LiteralCall call = literal_operator(t, n, &array);
+    if (call.r.kind == Overload::Chosen) return call.r.value;
+    if (array != 0) judge_literal(t, n.tok, call.r);
+    return unknown();
+}
+
+// 'c'_x.
+static Expr character_literal_expr(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    if (!(tok_at(s, n.tok).flags & kTokHasUdSuffix)) return char_type(s, n.tok);
+    if (t->function == 0) return unknown();
+    const LiteralCall call = character_literal_call(s, t->function, n.tok, char_type(s, n.tok).type);
+    if (call.r.kind == Overload::Chosen) return call.r.value;
+    judge_literal(t, n.tok, call.r);
+    return unknown();
 }
 
 }  // namespace
@@ -1673,23 +1688,61 @@ u64 number_user_suffix(Str text, bool* floating) {
     return 0;
 }
 
-bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, bool* raw) {
-    const Node n = t->s->p->nodes.data[node];
-    if (n.kind != NodeKind::Number) return false;
-    OverloadResult r = number_literal_operator(t, n, raw);
-    if (r.kind != Overload::Chosen || r.decl == 0) return false;
-    *fn = r.decl;
-    *inst = r.inst;
+bool integer_of_text(Str text, u64* out) {
+    bool prefixed = text.len > 2 && text.data[0] == '0';
+    u32 base = 10;
+    u64 i = 0;
+    if (prefixed && (text.data[1] == 'x' || text.data[1] == 'X')) {
+        base = 16;
+        i = 2;
+    } else if (prefixed && (text.data[1] == 'b' || text.data[1] == 'B')) {
+        base = 2;
+        i = 2;
+    } else if (text.len > 1 && text.data[0] == '0') {
+        base = 8;
+        i = 1;
+    }
+    u64 value = 0;
+    for (; i < text.len; ++i) {
+        char c = text.data[i];
+        if (c == '\'') continue;
+        u32 digit = c >= '0' && c <= '9' ? static_cast<u32>(c - '0') : c >= 'a' && c <= 'f' ? static_cast<u32>(c - 'a' + 10) : static_cast<u32>(c - 'A' + 10);
+        if (digit >= base) return false;
+        value = value * base + digit;
+    }
+    *out = value;
     return true;
 }
 
-bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* array) {
+bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, LiteralForm* form) {
+    const Node n = t->s->p->nodes.data[node];
+    if (n.kind != NodeKind::Number) return false;
+    const LiteralCall call = number_literal_call(t->s, t->function, n.tok);
+    if (call.r.kind != Overload::Chosen || call.r.decl == 0) return false;
+    *fn = call.r.decl;
+    *inst = call.r.inst;
+    *form = call.form;
+    return true;
+}
+
+bool body_character_literal_operator(Typer* t, u32 node, u32* fn, u32* inst) {
+    const Node n = t->s->p->nodes.data[node];
+    if (n.kind != NodeKind::Char || t->function == 0) return false;
+    const LiteralCall call = character_literal_call(t->s, t->function, n.tok, char_type(t->s, n.tok).type);
+    if (call.r.kind != Overload::Chosen || call.r.decl == 0) return false;
+    *fn = call.r.decl;
+    *inst = call.r.inst;
+    return true;
+}
+
+bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, LiteralForm* form, QualType* array) {
     const Node n = t->s->p->nodes.data[node];
     if (n.kind != NodeKind::String) return false;
-    OverloadResult r = literal_operator(t, n, array);
-    if (r.kind != Overload::Chosen || r.decl == 0) return false;
-    *fn = r.decl;
-    *inst = r.inst;
+    const LiteralCall call = literal_operator(t, n, array);
+    if (call.r.kind != Overload::Chosen || call.r.decl == 0) return false;
+    *fn = call.r.decl;
+    *inst = call.r.inst;
+    *form = call.form;
     return true;
 }
 
@@ -11579,14 +11632,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // (In C++, "2i" is std::complex_literals' where a literal operator "i" is found, and
             // GNU's imaginary number only where none is, as clang has it.)
             if (e.type != 0 && !p->lang_c && canonical_type(s, e.type).kind == TypeKind::Complex) {
-                OverloadResult r = number_literal_operator(t, n, nullptr);
-                if (r.kind == Overload::Chosen) return r.value;
+                const LiteralCall call = number_literal_call(s, t->function, n.tok);
+                if (call.r.kind == Overload::Chosen) return call.r.value;
             }
-            if (e.type != 0) return e;
-            OverloadResult r = number_literal_operator(t, n, nullptr);
-            return r.kind == Overload::Chosen ? r.value : unknown();
+            return e.type != 0 ? e : number_literal_expr(t, n);
         }
-        case NodeKind::Char: return char_type(s, n.tok);
+        case NodeKind::Char: return character_literal_expr(t, n);
         case NodeKind::String: {
             Expr e = string_type(s, n);
             if (e.type == 0) e = function_name_type(t, n);

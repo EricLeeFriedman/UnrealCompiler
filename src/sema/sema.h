@@ -184,6 +184,8 @@ struct TArg {
 };
 UC_ASSERT_PLAIN_DATA(TArg);
 
+const u16 kArgAutoType = 8;  // TArg::reserved2 of a number given to a parameter declared "auto": `type` is its type, and part of it
+
 enum : u8 {
     kInstDependent = 1 << 0,   // an argument is not known: it is a type's name, never instantiated
     kInstBusy = 1 << 1,        // its definition is being chosen
@@ -763,6 +765,7 @@ struct Sema {
                                         //   deduce_call made of them: instance << 2 | its result + 1
     HashMap<u64, u32> assignable_members;  // a class, its instance and how it is assigned (members_assignable) to what its
                                            //   members' assignments answered: Answer + 1, or 4 while it is being worked out
+    HashMap<u64, u32> moved_members;       // a class and a question about moving it (moved_by_members) to the answer
     HashMap<u64, u32> deduction_insts;  // function template << 32 | the instance it is a member of, to an
                                         //   instance with none of the template's own arguments (deduce_call)
     HashMap<u32, u32> spec_insts; // an explicit specialization's class to its instance

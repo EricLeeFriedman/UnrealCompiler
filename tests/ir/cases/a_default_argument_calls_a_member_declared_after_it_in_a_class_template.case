@@ -1,0 +1,17 @@
+// A default argument is read where the whole class is known, so it names members declared after it:
+// in a class template too, for constructors, member functions and static ones.
+template <class T> struct C {
+    int made;
+    C(int a, int b = make()) : made(a + b) {}
+    int member(int a = K + 1) { return a; }
+    int calls(int a = make()) { return a; }
+    static int fixed(int a = make() + 1) { return a; }
+    static int number(int a = K) { return a; }
+    static int make() { return 3; }
+    static const int K = 7;
+};
+
+int run() {
+    C<int> c(10);
+    return c.made * 100000 + c.member() * 10000 + c.calls() * 1000 + C<int>::fixed() * 100 + C<long>::number();
+}

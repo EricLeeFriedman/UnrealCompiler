@@ -1,0 +1,27 @@
+// Nothing passes out of a function declared not to throw: a call of it while objects with destructors are alive is a plain call.
+#define _CPPUNWIND 1
+static int log = 0;
+struct Guard {
+    int n;
+    explicit Guard(int i) noexcept : n(i) {}
+    ~Guard() { log = log * 10 + n; }
+    int get() const noexcept { return n; }
+    int may() const { return n * 2; }
+};
+int quiet(int n) noexcept { return n + 1; }
+int loud(int n) { return n + 2; }
+int told(int n) noexcept(false) { return n + 3; }
+template <class T> int by_size(T) noexcept(sizeof(T) == 4) { return sizeof(T); }
+
+int run() {
+    int r = 0;
+    {
+        Guard a(1);
+        Guard b(2);
+        r += quiet(a.get()) + loud(b.may()) + told(1);
+        r += by_size(1) * 10 + by_size('a') * 100;
+        int (*through)(int) noexcept = quiet;
+        r += through(3) * 1000;
+    }
+    return r * 100 + log;
+}

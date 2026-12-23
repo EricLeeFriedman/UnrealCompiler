@@ -12,9 +12,9 @@ L0:
   %t1 = icmp sgt i32 %t0, 2
   br i1 %t1, label %L1, label %L2
 L1:
-  store i8 1, ptr %m1, align 1
   %t2 = load i32, ptr %v22, align 4
   %t3 = call ptr @"??0Text@@QEAA@H@Z"(ptr %m0, i32 %t2)
+  store i8 1, ptr %m1, align 1
   %t4 = call i32 @"?take@@YAHAEBUText@@@Z"(ptr %m0)
   %t5 = icmp sgt i32 %t4, 3
   br label %L2
@@ -43,10 +43,10 @@ L0:
   %t1 = icmp sgt i32 %t0, 2
   br i1 %t1, label %L2, label %L1
 L1:
-  store i8 1, ptr %m1, align 1
   %t2 = load i32, ptr %v24, align 4
   %t3 = add nsw i32 %t2, 10
   %t4 = call ptr @"??0Text@@QEAA@H@Z"(ptr %m0, i32 %t3)
+  store i8 1, ptr %m1, align 1
   %t5 = call i32 @"?size@Text@@QEBAHXZ"(ptr %m0)
   %t6 = icmp sgt i32 %t5, 11
   br label %L2
@@ -81,19 +81,19 @@ L0:
   %t1 = icmp sgt i32 %t0, 2
   br i1 %t1, label %L1, label %L2
 L1:
-  store i8 1, ptr %m1, align 1
   %t2 = load i32, ptr %v26, align 4
   %t3 = call ptr @"??0Text@@QEAA@H@Z"(ptr %m0, i32 %t2)
+  store i8 1, ptr %m1, align 1
   %t4 = call i32 @"?take@@YAHAEBUText@@@Z"(ptr %m0)
   br label %L3
 L2:
-  store i8 1, ptr %m3, align 1
   %t5 = call ptr @"??0Text@@QEAA@H@Z"(ptr %m2, i32 100)
+  store i8 1, ptr %m3, align 1
   %t6 = call i32 @"?size@Text@@QEBAHXZ"(ptr %m2)
-  store i8 1, ptr %m5, align 1
   %t7 = load i32, ptr %v26, align 4
   %t8 = add nsw i32 %t7, 20
   %t9 = call ptr @"??0Text@@QEAA@H@Z"(ptr %m4, i32 %t8)
+  store i8 1, ptr %m5, align 1
   %t10 = call i32 @"?take@@YAHAEBUText@@@Z"(ptr %m4)
   %t11 = add nsw i32 %t6, %t10
   br label %L3
@@ -141,8 +141,8 @@ L1:
   %t3 = icmp sgt i32 %t2, 5
   br i1 %t3, label %L4, label %L3
 L3:
-  store i8 1, ptr %m1, align 1
   %t4 = call ptr @"??0Text@@QEAA@H@Z"(ptr %m0, i32 1000)
+  store i8 1, ptr %m1, align 1
   %t5 = call i32 @"?take@@YAHAEBUText@@@Z"(ptr %m0)
   %t6 = icmp sgt i32 %t5, 0
   br label %L4

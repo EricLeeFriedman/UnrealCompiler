@@ -691,6 +691,7 @@ SemaCXX/warn-unsequenced-coro.cpp
 SemaCXX/warn-unused-local-typedef-x86asm.cpp
 SemaCXX/warn-unused-parameters.cpp
 SemaCXX/warn-unused-private-field-delayed-template.cpp
+SemaTemplate/GH75426.cpp
 SemaTemplate/PR25708.cpp
 SemaTemplate/PR77189.cpp
 SemaTemplate/ackermann.cpp
@@ -699,6 +700,7 @@ SemaTemplate/alias-template-nondependent.cpp
 SemaTemplate/alias-template-template-param.cpp
 SemaTemplate/alias-template-with-lambdas.cpp
 SemaTemplate/alignas.cpp
+SemaTemplate/ambiguous-ovl-print.cpp
 SemaTemplate/argument-dependent-lookup.cpp
 SemaTemplate/array-redeclaration.cpp
 SemaTemplate/array-to-pointer-decay.cpp
@@ -707,6 +709,7 @@ SemaTemplate/class-template-noexcept.cpp
 SemaTemplate/concepts-GH53354.cpp
 SemaTemplate/concepts-GH86757.cpp
 SemaTemplate/concepts-no-early-substitution.cpp
+SemaTemplate/concepts-recursive-inst.cpp
 SemaTemplate/crash-unparsed-exception.cpp
 SemaTemplate/cxx17-inline-variables.cpp
 SemaTemplate/cxx2a-constraint-caching.cpp
@@ -755,6 +758,7 @@ SemaTemplate/recursive-template-instantiation.cpp
 SemaTemplate/sugar-crashes.cpp
 SemaTemplate/temp-param-subst-linear.cpp
 SemaTemplate/temp_class_order.cpp
+SemaTemplate/temp_func_order.cpp
 SemaTemplate/template-args-deduction-aggregates.cpp
 SemaTemplate/template-class-traits.cpp
 SemaTemplate/template-friend-definition-in-template.cpp

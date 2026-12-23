@@ -1,0 +1,22 @@
+template <class A, class B> int same(A, B) { return 0; }
+template <class A> int same(A, A) { return 1; }
+template <auto V> struct val { static int n; };
+template <auto V> int val<V>::n = 0;
+template <auto... V> struct vals {};
+template <class T, T V> struct typed {};
+template <template <auto> class T> struct both {
+    using a = T<0>;
+    using b = T<0u>;
+};
+enum E { e0 };
+const int zero = 0;
+template <auto V> int size() { return static_cast<int>(sizeof(V)); }
+int run() {
+    int sizes = size<0>() * 100 + size<'\0'>() * 10 + size<0LL>();
+    val<0>::n = 1;
+    val<0u>::n = 2;
+    int apart = same(val<0>(), val<0u>()) + same(val<0>(), val<false>()) + same(val<0>(), val<e0>()) + same(val<0>(), val<0L>()) + same(val<0LL>(), val<0L>()) +
+                same(vals<0, 1>(), vals<0, 1u>()) + same(both<val>::a(), both<val>::b());
+    int alike = same(val<0>(), val<zero>()) + same(val<0>(), val<1 - 1>()) + same(typed<unsigned, 0>(), typed<unsigned, 0u>()) + same(vals<0, 1u>(), vals<zero, 1u>());
+    return sizes + val<0>::n * 1000 + apart * 10000 + alike * 100000;
+}

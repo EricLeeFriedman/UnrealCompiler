@@ -343,6 +343,8 @@ int noexcept_operand(Sema* s, u32 operand, Env env);
 int declared_noexcept(Sema* s, u32 fn);
 // Whether `fn` says outright that it may throw: "noexcept(false)" or "throw(...)".
 bool declared_may_throw(Sema* s, u32 fn);
+bool function_never_throws(Sema* s, u32 fn, u32 inst);
+bool allocation_is_global(const Sema* s, u32 node);
 bool declared_nothrow_spec(Sema* s, u32 fn);
 // The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when
 // it names no concept.
@@ -456,6 +458,10 @@ struct Expr {
                         // + 1 (255 for more); 0 if it is not that
     u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,
                         // + 1 (255 for more); 0 if they are not all lists
+    u8 list_widest;     // the most initializers one of its initializers that is a list has, of those
+                        // that hold no list, pack or designator: "{{1, 2}, {3}}" has 2
+    QualType list_rows; // every initializer of those inner lists is of this one type; 0 if not so, or not
+                        // looked into (more than 16 of them, or an inner list that is not flat)
     u32 list_elems;     // of a list of a few initializers none of which is a list but "{}", a pack
                         // or a null pointer constant: where their types start in Sema::type_lists,
                         // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an
@@ -499,6 +505,7 @@ struct Typer {
     u32 lambdas[kMaxLambdaDepth];  // the Lambda nodes the expression is in the body of, outermost first
     u32 lambda_count;
     u32 body_inst;      // typing a template's body in this instance; 0 for a body as it is written
+    bool clang_names;   // "__FUNCTION__" as clang-cl has it, for lambda_function_name
     bool in_template;   // inside a template with no arguments: what depends on its parameters has no type
     bool free_function; // a function with no "this": no member (in a namespace, not a friend), or a static member
     bool this_known;    // the class is not a template: "this" has a type that can be written
@@ -594,6 +601,8 @@ void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 // The type and value category of the expression at `node` of that body; a type of 0 if it is
 // not known.
 Expr body_expr(Typer* t, u32 node);
+// Whether "return x;" at `node`, x typed as `value`, moves from x.
+bool moved_when_returned(Typer* t, u32 node, Expr value, u32 depth);
 // The expression whose value GNU statement expression `node`, "({ int t = 2; t; })", has: its
 // block's last statement, if that is an expression; else 0 (it is of type void).
 u32 stmt_expr_value(const Parser* p, u32 node);
@@ -610,6 +619,8 @@ struct PackUse {
 UC_ASSERT_PLAIN_DATA(PackUse);
 // False if the node is not such an argument, or its packs have no arguments here.
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
+// "throw x", in parentheses or not.
+bool is_throw_operand(const Parser* p, u32 node);
 // Whether the parameter type `pattern` certainly cannot be made the type `given`, whatever its
 // template parameters are (see its definition).
 bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth);
@@ -666,11 +677,16 @@ QualType decl_type_fresh(Sema* s, u32 decl, u32 inst);
 QualType body_lambda_local_type(Typer* t, u32 decl);
 // The template parameters of the lambda's own that its parameters' types name: how many (sema_expr.cpp).
 u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap);
-// "__FUNCTION__", "__func__" or "L__FUNCTION__" at `node`: the name it is, on `arena`; empty if
+// "__FUNCTION__", "__func__" or "L__FUNCTION__", token `tok` of the literal at `node`: the name it is, on `arena`; empty if
 // it has no type here.
-Str body_function_name(Typer* t, u32 node, Arena* arena);
+Str body_function_name(Typer* t, u32 node, u32 tok, Arena* arena);
 // "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it; empty where not followed.
 Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena);
+// __FUNCSIG__ as cl.exe writes it (sema_print.cpp); empty where it is not followed.
+Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena);
+// __FUNCTION__ as cl.exe writes it: the signature's name alone, without a function template's
+// arguments. Empty where cl_function_signature is, too.
+Str cl_function_full_name(Sema* s, u32 fn, u32 inst, Arena* arena);
 // A requires-expression in the body of function env.of (in instance env.inst), as that body's
 // typer judges it: 1 it holds, 0 it does not, -1 not decided.
 int function_requires(Sema* s, u32 node, Env env);

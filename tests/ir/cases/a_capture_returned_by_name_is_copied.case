@@ -1,0 +1,14 @@
+struct C { int v; C(int x) : v(x) {} C(const C& o) : v(o.v + 10) {} C(C&& o) : v(o.v + 1) { o.v = 0; } C(const C&& o) : v(o.v + 5) {} };
+struct Cv { int k; operator C() && { return C(k); } operator C() const & { return C(k + 40); } };
+C by_reference(C&& c) { auto l = [&]() -> C { return c; }; C made = l(); made.v = made.v * 100 + c.v; return made; }
+C two_deep(C c) { auto l = [&]() -> C { auto inner = [&]() -> C { return c; }; return inner(); }; C made = l(); made.v = made.v * 100 + c.v; return made; }
+C by_value(C c) { auto l = [c]() -> C { return c; }; return l(); }
+int by_value_twice(C c) { auto l = [c]() mutable -> C { return (c); }; int first = l().v; return first * 100 + l().v; }
+int an_init_capture() { auto l = [c = C(5)]() mutable -> C { return c; }; int first = l().v; return first * 100 + l().v; }
+int its_own_parameter() { auto l = [](C c) -> C { return c; }; return l(C(6)).v; }
+C forwarded(C& c) { auto&& r = static_cast<C&&>(c); return r; }
+C converted_rvalue(Cv&& c) { return c; }
+C converted_local(Cv c) { return ((c)); }
+int run() { C z(4); int r = by_reference(C(1)).v; r = r * 10 + two_deep(C(2)).v % 1000; r = r % 100000 + by_value(C(3)).v * 100000;
+  r = r % 1000000 + by_value_twice(C(3)) % 1000 * 1000000; r += an_init_capture() + its_own_parameter(); r += forwarded(z).v * 7 + z.v;
+  return r % 100000000 + converted_rvalue(Cv{1}).v * 3 + converted_local(Cv{2}).v * 5; }

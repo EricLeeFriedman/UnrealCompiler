@@ -8411,17 +8411,22 @@ static OverloadResult equal_beats_unequal(Sema* s, u32 function, const OverloadR
     return none;
 }
 
-// A binary operator on a class that has no operator function for the operands and no conversion
+// An operator on a class that has no operator function for the operands and no conversion
 // to a number or pointer that would let the built-in one take them: an error. Only where sema is
 // sure: no template, nothing only judged, no "=" or comma (a class is given those), not in C.
 static void report_invalid_operands(Typer* t, Tok op, const Expr* operands, u32 count) {
     Sema* s = t->s;
-    if (count != 2 || op == Tok::Equal || op == Tok::Comma || t->op_tok == 0) return;
-    if (s->p->lang_c || t->in_template || t->judging || s->unevaluated != 0) return;
-    for (u32 i = 0; i < 2; ++i) {
+    if (op == Tok::Equal || op == Tok::Comma || t->op_tok == 0 || (count == 1 && op == Tok::Amp)) return;  // (any object has an address)
+    if (s->p->lang_c || t->judging || s->unevaluated != 0) return;
+    for (u32 i = 0; i < count; ++i) {
         if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) return;
         const Type c = canonical_type(s, operands[i].type);
         if (c.kind == TypeKind::Record && tag_definition(s, c.a) == 0) return;
+        // (In a template too, where nothing about an operand depends on its parameters.)
+        if (t->in_template && c.kind != TypeKind::Builtin &&
+            (c.kind != TypeKind::Record || c.d != 0 || decl_is_dependent(s, c.a) || (s->p->decls.data[c.a].flags & (kDeclTemplated | kDeclSpecialization)) || scope_is_templated(s->p, s->p->decls.data[c.a].scope))) {
+            return;
+        }
     }
     sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
 }
@@ -8504,6 +8509,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     // The built-in operator: on a class operand through its conversion to a number or pointer.
     Expr plain[2] = {operands[0], count == 2 ? operands[1] : Expr{}};
     int possible = 1;  // 1: the operands are what a built-in operator takes; 0: none could be; -1: not known
+    bool converts = true;  // no operand is a class without a conversion to a number or pointer
     // (Not the object assigned to: the built-in "=" takes a number or pointer there, and a class
     // is no such object whatever it converts to, "R = 1" of a class with operator bool.)
     for (u32 i = 0; i < count; ++i) {
@@ -8515,6 +8521,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         if (op == Tok::Comma || (op == Tok::Amp && count == 1)) continue;  // take a class as it is
         int k = class_scalar_conversion(s, operands[i], to_bool, &plain[i]);
         if (k == 0) possible = 0;
+        if (k == 0) converts = false;
         if (k < 0 && possible != 0) possible = -1;
     }
     Expr builtin = unknown();
@@ -8657,7 +8664,9 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             // No operator function, and no built-in operator takes the operands either.
             if (possible == 0) {
                 t->invalid = true;
-                report_invalid_operands(t, op, operands, count);
+                // (Of one operand's several conversions the one looked at may not be the operator's: "-c" of a class that converts to
+                // int and to int*.)
+                if (count == 2 || !converts) report_invalid_operands(t, op, operands, count);
             }
             // (For a comma, said: the built-in one is meant, which is not otherwise told from
             // one that was never looked for.)
@@ -8796,11 +8805,17 @@ static void report_bool_decrement(Typer* t, const Node& n, const Expr& operand) 
     if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DecrementOfBool);
 }
 
-// "~" of a floating-point number or a pointer, and "-" of a pointer: errors (clang's "invalid argument type to unary expression").
+// "~" of a floating-point number or a pointer, "-" of a pointer, and "*" of a number: errors (clang's "invalid argument type to unary expression").
 static void report_invalid_unary_operand(Typer* t, const Node& n, Tok op, const Expr& operand) {
     Sema* s = t->s;
-    if ((op != Tok::Tilde && op != Tok::Minus) || t->judging || s->unevaluated != 0 || operand.type == 0) return;
+    if ((op != Tok::Tilde && op != Tok::Minus && op != Tok::Star) || t->judging || s->unevaluated != 0 || operand.type == 0) return;
     const Type c = canonical_type(s, operand.type);
+    if (op == Tok::Star) {
+        // (A number has nothing to point at.)
+        const bool number = c.kind == TypeKind::Builtin && (builtin_is_integer(c.builtin) || c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble);
+        if (number) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+        return;
+    }
     if (c.kind != TypeKind::Pointer && is_unresolved(s, operand.type)) return;
     bool floating = c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble);
     if (c.kind == TypeKind::Pointer || (floating && op == Tok::Tilde)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
@@ -8961,7 +8976,10 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         return prvalue(type_pointer(s, function));
     }
     t->deleted_operator = false;
+    const u32 outer_tok = t->op_tok;
+    t->op_tok = n.tok;
     Expr made = operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), &e, 1, 0);
+    t->op_tok = outer_tok;
     if (t->deleted_operator) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
     t->deleted_operator = false;
     return made;
@@ -15032,11 +15050,21 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     // (Written in no template, class template or generic lambda: nothing is left to substitute, so an operand that is no
     // expression is an error where it stands and not a failed deduction.)
     if (!*invalid || env.inst != 0 || env.of == 0 || p->lang_c || s->unevaluated != 0 || s->pack_subs.count != 0 || decl_is_dependent(s, env.of) ||
-        (p->decls.data[env.of].flags & (kDeclTemplated | kDeclLambda | kDeclLocal)) || (p->scopes.data[p->decls.data[env.of].scope].flags & kScopeTemplated)) {
+        (p->decls.data[env.of].flags & (kDeclTemplated | kDeclLambda)) || (p->scopes.data[p->decls.data[env.of].scope].flags & kScopeTemplated)) {
         return type;
     }
+    for (u32 scope = p->decls.data[env.of].scope; scope != 0; scope = p->scopes.data[scope].parent) {
+        if (p->scopes.data[scope].reserved == kScopeOfLambda) return type;
+    }
     const u32* kept = p->decltypes.find(tok);
-    if (kept != nullptr && p->nodes.data[*kept].kind == NodeKind::Call) sema_report(s, p->nodes.data[*kept].tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+    if (kept == nullptr) return type;
+    const Node& operand = p->nodes.data[*kept];
+    switch (operand.kind) {
+        case NodeKind::Call: sema_report(s, operand.tok, DiagSeverity::Error, DiagCode::NoMatchingFunction); break;
+        case NodeKind::Member: sema_report(s, operand.tok, DiagSeverity::Error, DiagCode::NoMember); break;
+        case NodeKind::Unary: case NodeKind::Binary: sema_report(s, operand.tok, DiagSeverity::Error, DiagCode::InvalidOperands); break;
+        default: break;
+    }
     return type;
 }
 
@@ -16274,6 +16302,35 @@ static void report_member_name_in_two_bases(Sema* s, const Typer* t, const Node&
     if (self.kind == TypeKind::Record && member_in_unrelated_bases(s, self.a, self.d, name.ident)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
 }
 
+// From an opening bracket: the token of the bracket that closes it, or `end`.
+static u32 closing_bracket(Sema* s, u32 t, u32 end) {
+    u32 depth = 0;
+    for (; t < end; ++t) {
+        switch (tok_at(s, t).kind) {
+            case Tok::LParen: case Tok::LSquare: case Tok::LBrace: ++depth; break;
+            case Tok::RParen: case Tok::RSquare: case Tok::RBrace:
+                if (--depth == 0) return t;
+                break;
+            default: break;
+        }
+    }
+    return end;
+}
+
+// An expression that stands where no other is typed around it, or a list of them, "(a, b)" or "{a, b}".
+static void type_written_operand(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    if (node == 0 || depth > 16) return;
+    const Node n = s->p->nodes.data[node];
+    if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList || n.kind == NodeKind::Designator) {
+        for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) type_written_operand(t, child, depth + 1);
+        return;
+    }
+    if (n.kind == NodeKind::Type || n.kind == NodeKind::Pack || n.kind == NodeKind::None) return;
+    // (1: tried and not known, maybe where nothing was reported.)
+    if (node >= s->expr_types.count || s->expr_types.data[node] <= 1) type_expr(t, node, 0);
+}
+
 static Str annotate_expression(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch) {
     Annotation* a = static_cast<Annotation*>(context);
     a->s->report_muted += a->undecided;
@@ -16352,6 +16409,26 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
             if (text[i] == ' ') text[i] = '~';
         }
         return Str{text + start, scratch->pos - start};
+    }
+    if (s->p->nodes.data[node].kind == NodeKind::Lambda) {
+        // (Its init-captures, "[x = f()]", each a variable where its name stands. Nothing is written of them.)
+        const u32 open = s->p->nodes.data[node].tok;
+        const u32 close = closing_bracket(s, open, s->p->toks.count);
+        for (u32 tok = open + 1; tok < close; ++tok) {
+            if (tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LBrace) || tok_is(s, tok, Tok::LSquare)) {
+                tok = closing_bracket(s, tok, close);
+                continue;
+            }
+            const u32 var = s->p->tok_ref.data[tok];
+            if (var == 0 || s->p->decls.data[var].tok != tok || s->p->decls.data[var].kind != DeclKind::Var || (s->p->decls.data[var].flags & kDeclPack)) continue;
+            type_written_operand(&a->typer, s->p->decls.data[var].init, 0);
+        }
+        return Str{};
+    }
+    if (s->p->nodes.data[node].kind == NodeKind::Member || s->p->nodes.data[node].kind == NodeKind::Subscript) {
+        // (These have no word. One that stands alone, "return a.b;", is typed by no expression around it.)
+        type_written_operand(&a->typer, node, 0);
+        return Str{};
     }
     Expr e = type_expr(&a->typer, node, 0);
     if (e.type == 0) {
@@ -19201,7 +19278,8 @@ static void check_global_initializer(Sema* s, u32 decl) {
         return;
     }
     if (d.kind == DeclKind::Var) {
-        if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) return;
+        // (Or a static member's, written in its class.)
+        if (p->scopes.data[d.scope].kind != ScopeKind::Namespace && p->scopes.data[d.scope].kind != ScopeKind::Class) return;
     } else if (d.kind != DeclKind::Field && d.kind != DeclKind::Param) {
         return;
     }
@@ -19420,21 +19498,6 @@ static bool scope_has_no_other_names(Sema* s, u32 colons) {
     if (d.kind == DeclKind::Namespace || d.kind == DeclKind::NamespaceAlias) return true;
     if (d.kind != DeclKind::Class && d.kind != DeclKind::Enum && d.kind != DeclKind::Typedef) return false;
     return !(d.flags & (kDeclTemplated | kDeclDependent)) && !scope_is_templated(p, d.scope) && !decl_is_dependent(s, decl);
-}
-
-// From an opening bracket: the token of the bracket that closes it, or `end`.
-static u32 closing_bracket(Sema* s, u32 t, u32 end) {
-    u32 depth = 0;
-    for (; t < end; ++t) {
-        switch (tok_at(s, t).kind) {
-            case Tok::LParen: case Tok::LSquare: case Tok::LBrace: ++depth; break;
-            case Tok::RParen: case Tok::RSquare: case Tok::RBrace:
-                if (--depth == 0) return t;
-                break;
-            default: break;
-        }
-    }
-    return end;
 }
 
 // A name that no declaration of the file declares, wherever it stands: in the parameters of a prototype, in the body of
@@ -19800,6 +19863,50 @@ static void check_bases_accessible(Sema* s, u32 decl) {
     }
 }
 
+// The expressions of a declaration that nothing else types: what a constructor gives its members and bases, an
+// enumerator's value, a bit-field's width, an array's bound.
+static void check_declared_expressions(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (p->lang_c || (d.flags & (kDeclTemplated | kDeclHidden)) || d.scope == 0 || scope_is_templated(p, d.scope)) return;
+    if (d.kind == DeclKind::Function) {
+        if (d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return;
+        bool begun = false;
+        Typer t = {};
+        for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
+            if (p->nodes.data[child].kind != NodeKind::MemInit) continue;
+            if (!begun) typer_begin_body(s, &t, decl);
+            begun = true;
+            if (t.in_template) return;
+            for (u32 argument = p->nodes.data[child].first; argument != 0; argument = p->nodes.data[argument].next) type_written_operand(&t, argument, 0);
+        }
+        return;
+    }
+    if (d.kind != DeclKind::Enumerator && d.kind != DeclKind::Field && d.kind != DeclKind::Var && d.kind != DeclKind::Typedef) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    u32 nodes[8] = {};
+    u32 count = 0;
+    if (d.kind == DeclKind::Enumerator) nodes[count++] = d.init;
+    if (d.kind == DeclKind::Field && x != nullptr) nodes[count++] = x->extra;
+    if (d.kind != DeclKind::Enumerator && x != nullptr) {
+        for (u32 t = d.tok + 1; t < x->decl_end && tok_is(s, t, Tok::LSquare) && count < 8;) {
+            const u32* bound = p->bounds.find(t);
+            if (bound != nullptr) nodes[count++] = *bound;
+            const u32 close = closing_bracket(s, t, x->decl_end);
+            t = close + 1;
+        }
+    }
+    Typer t = {};
+    bool begun = false;
+    for (u32 i = 0; i < count; ++i) {
+        if (nodes[i] == 0) continue;
+        if (!begun) typer_begin(s, &t, decl);
+        begun = true;
+        if (t.in_template) return;
+        type_written_operand(&t, nodes[i], 0);
+    }
+}
+
 Str sema_print_expression_types(Sema* s, Arena* arena) {
     const Parser* p = s->p;
     expression_tables_begin(s);
@@ -19848,6 +19955,18 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     a.s = s;
     u64 start = arena->pos;
     parse_print_bodies(s->p, arena, annotate_expression, &a);
+    // The member functions of the classes of a function's body, which are not among the bodies above.
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || d.scope == 0) continue;
+        const u32 cls = p->scopes.data[d.scope].owner;
+        if (cls == 0 || !(p->decls.data[cls].flags & kDeclLocal)) continue;
+        if ((d.flags & (kDeclTemplated | kDeclLambda)) || scope_is_templated(p, d.scope) || p->scopes.data[d.scope].kind != ScopeKind::Class) continue;
+        const u64 dropped = arena->pos;
+        parse_print_body(s->p, arena, decl, annotate_expression, &a, nullptr);
+        arena_reset_to(arena, dropped);
+    }
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_declared_expressions(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_call(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_returns(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_c_function_bodies(s, decl);

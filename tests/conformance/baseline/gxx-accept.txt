@@ -2255,6 +2255,7 @@ cpp2a/concepts-fn8.C
 cpp2a/concepts-friend10.C
 cpp2a/concepts-friend13.C
 cpp2a/concepts-friend15.C
+cpp2a/concepts-friend16.C
 cpp2a/concepts-friend17.C
 cpp2a/concepts-friend7.C
 cpp2a/concepts-friend8.C
@@ -2577,6 +2578,7 @@ cpp2a/paren-init15.C
 cpp2a/paren-init16.C
 cpp2a/paren-init17.C
 cpp2a/paren-init18.C
+cpp2a/paren-init20.C
 cpp2a/paren-init21.C
 cpp2a/paren-init22.C
 cpp2a/paren-init25.C
@@ -2674,6 +2676,7 @@ expr/cast6.C
 expr/cast7.C
 expr/cast8.C
 expr/cast9.C
+expr/composite-ptr-type.C
 expr/cond14.C
 expr/cond15.C
 expr/cond3.C

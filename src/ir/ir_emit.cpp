@@ -410,6 +410,8 @@ struct Emit {
     u32 indirect_count;
     u32 at_tok;            // the token of the expression or statement last come to (Module::fail_tok)
     u32 place_of;          // the name whose object is wanted, not its value ("&M" of "const int M = 5;"), or 0
+    u32 extend_node;       // the expression that makes the object a reference will keep alive (extended_operand), or 0,
+    Str extended_at;       //   and where that object was made, once it was
     u32* slot_sizes;       // the temporary slots made so far: "%m<index>", written at the function's start
     u32* slot_aligns;      //   when the body is done (on the scratch arena, slot_capacity of each)
     u32 slot_count;
@@ -4187,6 +4189,8 @@ void push_cleanup_call(Emit* e, Str address, Str fn) {
 }
 
 // Notes that the temporary of `type` at `address` is to be destroyed when the expression is done.
+// (Called once it has been made: what was made for its arguments is listed before it, and so
+// destroyed after it, [class.temporary]/4.)
 void push_temp(Emit* e, Str address, QualType type) {
     if (e->why != nullptr || (!needs_destruction(e->s, type, 0) && closure_with_objects(e->m, e->s, type) == nullptr)) return;
     if (e->temp_count == kMaxTemps) {
@@ -4218,6 +4222,19 @@ void push_temp(Emit* e, Str address, QualType type) {
     e->stacks.temp_made[e->temp_count] = 0;
     e->stacks.temp_eh_key[e->temp_count] = nullptr;
     e->stacks.temp_type[e->temp_count++] = type;
+    eh_mark(e);
+}
+
+// The `i`th temporary listed is another's to destroy now.
+static void remove_temp(Emit* e, u32 i) {
+    for (u32 k = i + 1; k < e->temp_count; ++k) {
+        e->stacks.temp_at[k - 1] = e->stacks.temp_at[k];
+        e->stacks.temp_type[k - 1] = e->stacks.temp_type[k];
+        e->stacks.temp_flag[k - 1] = e->stacks.temp_flag[k];
+        e->stacks.temp_held[k - 1] = e->stacks.temp_held[k];
+        e->stacks.temp_made[k - 1] = e->stacks.temp_made[k];
+    }
+    --e->temp_count;
     eh_mark(e);
 }
 
@@ -7605,8 +7622,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     made.text = temp_slot(e, layout->size, layout->align);
                     made.type = declared;
                     made.is_lvalue = true;
-                    push_temp(e, made.text, declared & ~kQualMask);
                     construct_into(e, declared & ~kQualMask, d.init, !plain_init, made.text);
+                    push_temp(e, made.text, declared & ~kQualMask);
                 }
                 --e->initializers;
                 e->typer = around;
@@ -9969,7 +9986,6 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
     }
     Str holder = temp_slot(e, layout->size, layout->align);
     if (e->why != nullptr) return Str{};
-    push_temp(e, holder, target);
     if (canonical_type(s, from).kind == TypeKind::Record) {
         // An object of another class with a conversion function to this one that returns it by
         // value: what that returns ("TSharedPtr<FMessageEndpoint>" from the endpoint's builder),
@@ -9978,12 +9994,14 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
         u32 converter = class_conversion_to(s, from, target, &converter_inst, false);
         if (converter != 0 && !is_reference(s, conversion_target(s, converter, converter_inst))) {
             converted_into(e, arg, written, from, target, converter, converter_inst, holder);
+            push_temp(e, holder, target);
             return holder;
         }
     }
     ++e->conversion_depth;
     construct_into(e, target, arg, false, holder);
     --e->conversion_depth;
+    push_temp(e, holder, target);
     return holder;
 }
 
@@ -10313,6 +10331,12 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     }
     Typer around = e->typer;
     u32 site_before = e->call_site;
+    // (What is made for an argument ends with the full expression, also in the initializer of a
+    // variable whose members keep theirs alive, "Pair P{Name(Make()), 1};".)
+    const bool members_were = e->variable_members;
+    const Str static_were = e->static_members;
+    e->variable_members = false;
+    e->static_members = Str{};
     for (u32 at = 0; at < all_count; ++at) {
         u32 arg = all_args[at];
         if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
@@ -10400,13 +10424,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 if (made_layout != nullptr) {
                     converted = temp_slot(e, made_layout->size, made_layout->align);
                     if (e->why != nullptr) return Val{};
-                    bool was = e->variable_members;
-                    Str was_static = e->static_members;
-                    e->variable_members = false;
-                    e->static_members = Str{};
                     construct_into(e, made_type, arg, false, converted);
-                    e->variable_members = was;
-                    e->static_members = was_static;
                     push_temp(e, converted, made_type);
                 }
             } else if (is_reference(s, param) && given_here == nullptr && !to_function) {
@@ -10568,6 +10586,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         if (e->why != nullptr) return Val{};
         ++argc;
     }
+    e->variable_members = members_were;
+    e->static_members = static_were;
     e->typer = around;
     e->call_site = site_before;
     if (extra_zero && argc < ft.c && argc < kMaxCallArgs) {
@@ -10621,8 +10641,6 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         made = into.len != 0 ? into : temp_slot(e, result.size, result.align);
         if (e->why != nullptr) return Val{};
         v.is_lvalue = true;
-        if (into.len == 0) push_temp(e, made, v.type & ~kQualMask);
-        if (e->why != nullptr) return Val{};
     }
     ensure_block(e);
     Str through = {};
@@ -10703,6 +10721,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", reg_type(result.scalar), S(v.text), S(made), result.align);
     }
     if (made.len != 0) {
+        if (into.len == 0) push_temp(e, made, v.type & ~kQualMask);
         v.text = made;
         Scalar own = scalar_of(s, v.type);
         v.scalar = own.kind == kPair || own.kind == kComplex || own.kind == kMember || (own.kind == kInt && own.bits == 128) ? own : Scalar{};
@@ -10829,8 +10848,6 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
         if (result.how != kPassAddress && result.how != kPassCoerced) return fail(e, "a value of this type");
         Str made = temp_slot(e, result.size, result.align);
         if (e->why != nullptr) return Val{};
-        push_temp(e, made, value_type & ~kQualMask);
-        if (e->why != nullptr) return Val{};
         ensure_block(e);
         Val v = {};
         v.type = value_type & ~kQualMask;
@@ -10842,6 +10859,7 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
             putf(e->out, "  %.*s = call %s @\"%.*s\"(ptr %.*s)\n", S(bits), reg_type(result.scalar), S(name), S(self));
             putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", reg_type(result.scalar), S(bits), S(made), result.align);
         }
+        push_temp(e, made, value_type & ~kQualMask);
         v.text = made;
         return v;
     }
@@ -15272,6 +15290,43 @@ void closure_into(Emit* e, u32 init, Str address, QualType type) {
     e->m->uses_memcpy = true;
     putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %.*s, ptr align 1 %.*s, i64 %u, i1 false)\n", S(address), S(from.text), size);
 }
+// The part of `init`, what a reference is bound to, that makes the object the reference keeps
+// alive: `init` itself, or what is under the members, elements and casts taken of it,
+// "Make().Items" ([class.temporary]/6). 0 if none does, "Move(Make())"; `init`'s own node if
+// that depends on what runs ("c ? A().x : B().x") or is not known.
+static u32 extended_operand(Emit* e, u32 init) {
+    const Parser* p = e->s->p;
+    u32 node = init;
+    for (u32 steps = 0; node != 0 && steps < 64; ++steps) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::Paren) {
+            node = n.first;
+            continue;
+        }
+        const Expr typed = body_expr(&e->typer, node);
+        if (typed.type == 0) return init;
+        if (typed.category == kPrvalue) return node;
+        if (n.kind == NodeKind::Member) {
+            if (n.op == static_cast<u16>(Tok::Arrow) || typed.category != kXvalue) return 0;
+            node = n.first;
+        } else if (n.kind == NodeKind::Subscript) {
+            if (typed.category != kXvalue) return 0;
+            const Expr array = body_expr(&e->typer, n.first);
+            if (array.type == 0 || canonical_type(e->s, array.type).kind != TypeKind::Array) return init;
+            node = n.first;
+        } else if (n.kind == NodeKind::NamedCast) {
+            const Kw kw = kw_at(e->s, n.tok);
+            if (kw != Kw::static_cast_ && kw != Kw::const_cast_) return init;
+            node = n.last;
+        } else if (n.kind == NodeKind::CStyleCast || n.kind == NodeKind::Comma) {
+            node = n.last;
+        } else {
+            return typed.category == kLvalue || n.kind == NodeKind::Call ? 0 : init;
+        }
+    }
+    return init;
+}
+
 
 // A member that is a reference, at `address`, is bound to what its initializer names.
 void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
@@ -15384,7 +15439,15 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     u32 outer_place = e->place_of;
     e->place_of = p->nodes.data[named].kind == NodeKind::Name && names_referred_type(e, named, canonical_type(s, field_type).a) ? named : 0;
     u32 temps_before = e->temp_count;
+    const u32 outer_node = e->extend_node;
+    const Str outer_at = e->extended_at;
+    const u32 operand = e->variable_members && e->static_members.len == 0 ? extended_operand(e, init) : 0;
+    e->extend_node = operand;
+    e->extended_at = Str{};
     Val object = expr(e, init);
+    const Str extended_at = e->extended_at;
+    e->extend_node = outer_node;
+    e->extended_at = outer_at;
     e->place_of = outer_place;
     if (e->why != nullptr) return;
     QualType referred = canonical(s, canonical_type(s, field_type).a);
@@ -15428,8 +15491,15 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     ensure_block(e);
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
     // (Bound to a member of a temporary, "{ 1, Pr{6, T(6)}.y }": the temporary lives as long as
-    // the variable made from the list, as the temporaries made for it do. [class.temporary]/6)
-    if (e->variable_members && e->static_members.len == 0 && e->temp_count > temps_before && body_expr(&e->typer, init).category != kLvalue) {
+    // the variable made from the list. [class.temporary]/6)
+    if (operand != 0 && e->temp_count > temps_before) {
+        for (u32 i = temps_before; extended_at.len != 0 && i < e->temp_count; ++i) {
+            if (!str_eq(e->stacks.temp_at[i], extended_at) || e->stacks.temp_flag[i].len != 0) continue;
+            const QualType kept_type = e->stacks.temp_type[i];
+            remove_temp(e, i);
+            push_clean(e, extended_at, kept_type);
+            return;
+        }
         for (u32 i = temps_before; i < e->temp_count; ++i) {
             if (e->stacks.temp_flag[i].len != 0) {
                 fail(e, "a member that is a reference bound to a temporary that may not have been made");
@@ -16369,8 +16439,8 @@ void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualTy
         object.text = temp_slot(e, whole->size, whole->align);
         object.type = from;
         object.is_lvalue = true;
-        push_temp(e, object.text, from);
         object_into(e, node, object.text, from);
+        push_temp(e, object.text, from);
     } else {
         object = expr(e, node);
     }
@@ -16441,8 +16511,8 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
             Str made = {};
             if (source.category == kPrvalue) {
                 made = temp_slot(e, whole->size, whole->align);
-                push_temp(e, made, from);
                 object_into(e, node, made, from);
+                push_temp(e, made, from);
             } else {
                 made = expr(e, node).text;
             }
@@ -16707,8 +16777,8 @@ Val cast_expr(Emit* e, u32 node) {
         made.type = typed.type & ~kQualMask;
         made.is_lvalue = true;
         if (e->why != nullptr) return Val{};
-        push_temp(e, made.text, typed.type & ~kQualMask);
         construct_into(e, typed.type & ~kQualMask, node, true, made.text);
+        push_temp(e, made.text, typed.type & ~kQualMask);
         return made;
     }
     if (typed.category != kPrvalue && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && canonical_type(s, typed.type).kind == TypeKind::Record &&
@@ -16725,8 +16795,8 @@ Val cast_expr(Emit* e, u32 node) {
             made.scalar = scalar_of(s, typed.type);
             made.is_lvalue = true;
             if (e->why != nullptr) return Val{};
-            push_temp(e, made.text, canonical(s, typed.type) & ~kQualMask);
             construct_into(e, canonical(s, typed.type) & ~kQualMask, operand_node, true, made.text);
+            push_temp(e, made.text, canonical(s, typed.type) & ~kQualMask);
             return made;
         }
     }
@@ -17572,6 +17642,10 @@ Val expr(Emit* e, u32 node) {
     }
     u32 temps = e->temp_count;
     Val v = expr_here(e, node);
+    if (node == e->extend_node && node != 0) {
+        e->extend_node = 0;
+        if (v.is_lvalue) e->extended_at = v.text;
+    }
     if (e->temp_count > temps && e->m->unwind && e->eh_region_count != 0) {
         bool newly = false;
         for (u32 i = temps; i < e->temp_count; ++i) {
@@ -17884,8 +17958,8 @@ static Val expr_here(Emit* e, u32 node) {
                 v.text = temp_slot(e, static_cast<u32>(size), align);
                 v.type = typed.type;
                 v.is_lvalue = true;
-                push_temp(e, v.text, typed.type & ~kQualMask);
                 array_into(e, list, v.text, typed.type & ~kQualMask);
+                push_temp(e, v.text, typed.type & ~kQualMask);
                 return v;
             }
             if (canonical_type(s, typed.type).kind == TypeKind::Closure && (n.first == 0 || p->nodes.data[n.first].next == 0)) {
@@ -17914,18 +17988,22 @@ static Val expr_here(Emit* e, u32 node) {
             v.text = temp_slot(e, layout->size, layout->align);
             v.type = typed.type;
             v.is_lvalue = true;
-            push_temp(e, v.text, typed.type & ~kQualMask);
             {
                 // "T(a, b)" and "T{a, b}": the type, then the arguments or the list.
                 u32 after = n.first != 0 ? p->nodes.data[n.first].next : 0;
                 // ("T({a, b})" is not "T{a, b}": the list is the one argument of a constructor.)
                 bool list = after != 0 && p->nodes.data[after].kind == NodeKind::InitList && p->nodes.data[after].next == 0 && p->toks.data[n.tok].kind != Tok::LParen;
                 if (list) {
+                    // (Kept alive by a reference, "const Pair& P = Pair{Make(), 1};": so is what its own references are bound to.)
+                    const bool was = e->variable_members;
+                    e->variable_members = was || (node == e->extend_node && e->conditional == 0);
                     construct_into(e, typed.type & ~kQualMask, after, true, v.text);
+                    e->variable_members = was;
                 } else {
                     construct_into(e, typed.type & ~kQualMask, node, false, v.text);
                 }
             }
+            push_temp(e, v.text, typed.type & ~kQualMask);
             return v;
         }
         case NodeKind::StmtExpr: return statement_expr(e, node);
@@ -17964,8 +18042,8 @@ static Val expr_here(Emit* e, u32 node) {
             v.text = temp_slot(e, layout->size, layout->align);
             v.type = typed.type;
             v.is_lvalue = true;
-            push_temp(e, v.text, typed.type & ~kQualMask);
             construct_into(e, typed.type & ~kQualMask, list, true, v.text);
+            push_temp(e, v.text, typed.type & ~kQualMask);
             return v;
         }
         case NodeKind::Lambda: return lambda_expr(e, node);
@@ -19558,25 +19636,120 @@ bool names_declaration(const Parser* p, u32 node, u32 decl, u32 depth) {
     return false;
 }
 
-// Whether `node` is a cast to a reference of a temporary, "static_cast<const T&>(T(1))": the
-// reference it is bound to keeps the temporary alive as one bound to it directly does
-// ([class.temporary]).
-static bool cast_of_temporary(Emit* e, u32 node) {
-    const Parser* p = e->s->p;
-    bool cast = false;
-    for (u32 steps = 0; node != 0 && steps < 16; ++steps) {
-        const Node& n = p->nodes.data[node];
-        if (n.kind == NodeKind::Paren) {
-            node = n.first;
+// The full expression that made what a reference is bound to ends: the temporary at `at` (the
+// `i`th) is kept, as long as the reference, and the others are destroyed.
+static void keep_one_temp(Emit* e, u32 i) {
+    const Str kept_at = e->stacks.temp_at[i];
+    const QualType kept_type = e->stacks.temp_type[i];
+    remove_temp(e, i);
+    flush_temps(e);
+    push_clean(e, kept_at, kept_type);
+}
+
+// The full expression `init`, whose value is the object at `object`, ends with a reference bound
+// to it, at `bound`: the temporary the reference is bound to, or to a part of, lives until its block is left,
+// and the others are destroyed. (`operand` is extended_operand's, evaluated with it as Emit::extend_node.)
+static void extend_temps(Emit* e, u32 init, u32 operand, Str object, Str bound) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (operand == 0) {
+        // (Bound to an lvalue, "T& r = c ? *p : Make(Default());".)
+        flush_temps(e);
+        return;
+    }
+    // (Bound to one temporary, the value of "F(G())" or "c ? F(G()) : H()", or to a part of it: that one lives as
+    // long as the reference, and the others end with the expression, made or not.)
+    for (u32 pass = 0; pass < 2; ++pass) {
+        const Str at = pass == 0 ? object : e->extended_at;
+        for (u32 i = e->temp_floor; at.len != 0 && i < e->temp_count; ++i) {
+            if (str_eq(e->stacks.temp_at[i], at) && e->stacks.temp_flag[i].len == 0) return keep_one_temp(e, i);
+        }
+    }
+    // A temporary a reference is bound to lives as long as the reference. (Where some were made
+    // where they may not be evaluated, "c ? A()[i] : B()", which of them the reference is into is
+    // known when it is bound: that one is kept, and the others end with the expression.)
+    bool any_flagged = false;
+    for (u32 i = e->temp_floor; i < e->temp_count; ++i) any_flagged = any_flagged || e->stacks.temp_flag[i].len != 0;
+    // ("a ?: b": a is evaluated once and what it makes is not extended, as clang does not see through that.)
+    bool elided = false;
+    {
+        u32 written = init;
+        while (written != 0 && p->nodes.data[written].kind == NodeKind::Paren) written = p->nodes.data[written].first;
+        if (written != 0 && p->nodes.data[written].kind == NodeKind::Conditional) {
+            u32 yes = p->nodes.data[p->nodes.data[written].first].next;
+            elided = yes != 0 && p->nodes.data[yes].next == 0;
+        }
+    }
+    for (u32 i = e->temp_floor; i < e->temp_count && e->why == nullptr; ++i) {
+        if (!any_flagged) {
+            push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
             continue;
         }
-        if (n.kind != NodeKind::NamedCast) return cast && body_expr(&e->typer, node).category == kPrvalue;
-        Kw kw = kw_at(e->s, n.tok);
-        if (kw != Kw::static_cast_ && kw != Kw::const_cast_) return false;
-        cast = true;
-        node = n.last;
+        Str flag = e->stacks.temp_flag[i];
+        QualType made_type = e->stacks.temp_type[i];
+        if (!needs_destruction(s, made_type, 0) && closure_with_objects(e->m, s, made_type) == nullptr) continue;
+        u64 size = 0;
+        u32 align = 0;
+        Why size_why = Why::None;
+        if (!sema_size_align(s, made_type, &size, &align, &size_why)) {
+            fail(e, "a reference bound to a temporary that may not have been made");
+            return;
+        }
+        Str kept_flag = temp_slot(e, 1, 1);
+        if (e->why != nullptr) return;
+        e->slot_aligns[e->slot_count - 1] |= kSlotZeroed;
+        Str end_flag = temp_slot(e, 1, 1);
+        if (e->why != nullptr) return;
+        e->slot_aligns[e->slot_count - 1] |= kSlotZeroed;
+        ensure_block(e);
+        Str at = e->stacks.temp_at[i];
+        if (e->stacks.temp_held[i].len != 0) {
+            at = temp_name(e);
+            putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(at), S(e->stacks.temp_held[i]));
+        }
+        Str from_start = temp_name(e);
+        Str in_range = temp_name(e);
+        Str to = temp_name(e);
+        Str start = temp_name(e);
+        putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(to), S(bound));
+        putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(start), S(at));
+        putf(e->out, "  %.*s = sub i64 %.*s, %.*s\n", S(from_start), S(to), S(start));
+        putf(e->out, "  %.*s = icmp ult i64 %.*s, %llu\n", S(in_range), S(from_start), static_cast<unsigned long long>(size));
+        Str made = temp_name(e);
+        if (flag.len != 0) {
+            Str was = temp_name(e);
+            putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(was), S(flag));
+            putf(e->out, "  %.*s = icmp ne i8 %.*s, 0\n", S(made), S(was));
+        } else {
+            putf(e->out, "  %.*s = icmp eq i8 0, 0\n", S(made));
+        }
+        Str extends = temp_name(e);
+        Str not_in = temp_name(e);
+        Str at_end = temp_name(e);
+        Str extends_byte = temp_name(e);
+        Str at_end_byte = temp_name(e);
+        if (elided && flag.len == 0) {
+            putf(e->out, "  %.*s = and i1 %.*s, false\n", S(extends), S(made));
+            putf(e->out, "  %.*s = xor i1 false, true\n", S(not_in));
+        } else {
+            putf(e->out, "  %.*s = and i1 %.*s, %.*s\n", S(extends), S(made), S(in_range));
+            putf(e->out, "  %.*s = xor i1 %.*s, true\n", S(not_in), S(in_range));
+        }
+        putf(e->out, "  %.*s = and i1 %.*s, %.*s\n", S(at_end), S(made), S(not_in));
+        putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(extends_byte), S(extends));
+        putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(at_end_byte), S(at_end));
+        putf(e->out, "  store i8 %.*s, ptr %.*s, align 1\n", S(extends_byte), S(kept_flag));
+        putf(e->out, "  store i8 %.*s, ptr %.*s, align 1\n", S(at_end_byte), S(end_flag));
+        // (It ends with the expression if it is not the one kept; the flag that says it was made says that now.)
+        e->stacks.temp_flag[i] = end_flag;
+        push_clean_flagged(e, e->stacks.temp_at[i], made_type, kept_flag, e->stacks.temp_held[i]);
     }
-    return false;
+    eh_mark(e);
+    if (any_flagged) {
+        flush_temps(e);
+    } else {
+        e->temp_count = e->temp_floor;
+    }
 }
 
 static u32 gnu_attribute_at(Sema* s, u32 decl, Str word);
@@ -20145,7 +20318,11 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         u32 named_place = init;
         while (p->nodes.data[named_place].kind == NodeKind::Paren && p->nodes.data[named_place].first != 0) named_place = p->nodes.data[named_place].first;
         e->place_of = p->nodes.data[named_place].kind == NodeKind::Name && names_referred_type(e, named_place, canonical_type(s, type).a) ? named_place : 0;
+        const u32 operand = extended_operand(e, init);
+        e->extend_node = operand;
+        e->extended_at = Str{};
         Val object = with_address(e, expr(e, init));
+        e->extend_node = 0;
         e->place_of = outer_place;
         if (e->why != nullptr) return;
         // (A function, "int (&F)(int) = g;": what it names is its address, which is what a
@@ -20190,118 +20367,13 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
-        // (Bound to an lvalue, "T& r = c ? *p : Make(Default());": no temporary is bound to it,
-        // and the expression's temporaries end with it, [class.temporary].)
-        // (Or to a number made here, "const uint64& Id = Hit ? Hit->GetHandle().GetId() : 0;":
+        // (Bound to a number made here, "const uint64& Id = Hit ? Hit->GetHandle().GetId() : 0;":
         // the objects made to compute it end with the expression, made or not.)
-        if ((body_expr(&e->typer, init).category == kLvalue && !cast_of_temporary(e, init)) || number_held) {
+        if (number_held) {
             flush_temps(e);
             return;
         }
-        // (Bound to one temporary, the value of "F(G())" or "c ? F(G()) : H()": that one lives as
-        // long as the reference, and the others end with the expression, made or not.)
-        for (u32 i = e->temp_floor; i < e->temp_count; ++i) {
-            if (!str_eq(e->stacks.temp_at[i], object.text) || e->stacks.temp_flag[i].len != 0) continue;
-            Str kept_at = e->stacks.temp_at[i];
-            QualType kept_type = e->stacks.temp_type[i];
-            for (u32 k = i + 1; k < e->temp_count; ++k) {
-                e->stacks.temp_at[k - 1] = e->stacks.temp_at[k];
-                e->stacks.temp_type[k - 1] = e->stacks.temp_type[k];
-                e->stacks.temp_flag[k - 1] = e->stacks.temp_flag[k];
-                e->stacks.temp_held[k - 1] = e->stacks.temp_held[k];
-                e->stacks.temp_made[k - 1] = e->stacks.temp_made[k];
-            }
-            --e->temp_count;
-            eh_mark(e);
-            flush_temps(e);
-            push_clean(e, kept_at, kept_type);
-            return;
-        }
-        // A temporary a reference is bound to lives as long as the reference. (Where some were made
-        // where they may not be evaluated, "c ? A()[i] : B()", which of them the reference is into is
-        // known when it is bound: that one is kept, and the others end with the expression.)
-        bool any_flagged = false;
-        for (u32 i = e->temp_floor; i < e->temp_count; ++i) any_flagged = any_flagged || e->stacks.temp_flag[i].len != 0;
-        // ("a ?: b": a is evaluated once and what it makes is not extended, as clang does not see through that.)
-        bool elided = false;
-        {
-            u32 written = init;
-            while (written != 0 && p->nodes.data[written].kind == NodeKind::Paren) written = p->nodes.data[written].first;
-            if (written != 0 && p->nodes.data[written].kind == NodeKind::Conditional) {
-                u32 yes = p->nodes.data[p->nodes.data[written].first].next;
-                elided = yes != 0 && p->nodes.data[yes].next == 0;
-            }
-        }
-        for (u32 i = e->temp_floor; i < e->temp_count && e->why == nullptr; ++i) {
-            if (!any_flagged) {
-                push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
-                continue;
-            }
-            Str flag = e->stacks.temp_flag[i];
-            QualType made_type = e->stacks.temp_type[i];
-            if (!needs_destruction(s, made_type, 0) && closure_with_objects(e->m, s, made_type) == nullptr) continue;
-            u64 size = 0;
-            u32 align = 0;
-            Why size_why = Why::None;
-            if (!sema_size_align(s, made_type, &size, &align, &size_why)) {
-                fail(e, "a reference bound to a temporary that may not have been made");
-                return;
-            }
-            Str kept_flag = temp_slot(e, 1, 1);
-            if (e->why != nullptr) return;
-            e->slot_aligns[e->slot_count - 1] |= kSlotZeroed;
-            Str end_flag = temp_slot(e, 1, 1);
-            if (e->why != nullptr) return;
-            e->slot_aligns[e->slot_count - 1] |= kSlotZeroed;
-            ensure_block(e);
-            Str at = e->stacks.temp_at[i];
-            if (e->stacks.temp_held[i].len != 0) {
-                at = temp_name(e);
-                putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(at), S(e->stacks.temp_held[i]));
-            }
-            Str from_start = temp_name(e);
-            Str in_range = temp_name(e);
-            Str to = temp_name(e);
-            Str start = temp_name(e);
-            putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(to), S(bound));
-            putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(start), S(at));
-            putf(e->out, "  %.*s = sub i64 %.*s, %.*s\n", S(from_start), S(to), S(start));
-            putf(e->out, "  %.*s = icmp ult i64 %.*s, %llu\n", S(in_range), S(from_start), static_cast<unsigned long long>(size));
-            Str made = temp_name(e);
-            if (flag.len != 0) {
-                Str was = temp_name(e);
-                putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(was), S(flag));
-                putf(e->out, "  %.*s = icmp ne i8 %.*s, 0\n", S(made), S(was));
-            } else {
-                putf(e->out, "  %.*s = icmp eq i8 0, 0\n", S(made));
-            }
-            Str extends = temp_name(e);
-            Str not_in = temp_name(e);
-            Str at_end = temp_name(e);
-            Str extends_byte = temp_name(e);
-            Str at_end_byte = temp_name(e);
-            if (elided && flag.len == 0) {
-                putf(e->out, "  %.*s = and i1 %.*s, false\n", S(extends), S(made));
-                putf(e->out, "  %.*s = xor i1 false, true\n", S(not_in));
-            } else {
-                putf(e->out, "  %.*s = and i1 %.*s, %.*s\n", S(extends), S(made), S(in_range));
-                putf(e->out, "  %.*s = xor i1 %.*s, true\n", S(not_in), S(in_range));
-            }
-            putf(e->out, "  %.*s = and i1 %.*s, %.*s\n", S(at_end), S(made), S(not_in));
-            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(extends_byte), S(extends));
-            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(at_end_byte), S(at_end));
-            putf(e->out, "  store i8 %.*s, ptr %.*s, align 1\n", S(extends_byte), S(kept_flag));
-            putf(e->out, "  store i8 %.*s, ptr %.*s, align 1\n", S(at_end_byte), S(end_flag));
-            // (It ends with the expression if it is not the one kept; the flag that says it was made says that now.)
-            e->stacks.temp_flag[i] = end_flag;
-            push_clean_flagged(e, e->stacks.temp_at[i], made_type, kept_flag, e->stacks.temp_held[i]);
-        }
-        eh_mark(e);
-        if (any_flagged) {
-            flush_temps(e);
-        } else {
-            e->temp_count = e->temp_floor;
-        }
+        extend_temps(e, init, operand, object.text, bound);
         return;
     }
     Scalar sc = scalar_of(s, type);
@@ -20747,24 +20819,15 @@ void range_for_statement(Emit* e, u32 node) {
         over.type = element;
         over.is_lvalue = true;
     } else {
+        // A temporary the range is, "for (const FString& Filename : GConfig->GetFilenames())", or
+        // is a part of, "Make().Items", lasts as long as the loop: "auto&& __range" is bound to it.
+        // The expression's others end before the loop begins.
+        const u32 operand = extended_operand(e, rf.range);
+        e->extend_node = operand;
+        e->extended_at = Str{};
         over = expr(e, rf.range);
-        // A temporary the range is, "for (const FString& Filename : GConfig->GetFilenames())",
-        // lasts as long as the loop: "auto&& __range" is bound to it. It is ended with the
-        // iterators, after them, when the statement is left.
-        for (u32 i = e->temp_count; i-- > 0 && e->why == nullptr;) {
-            if (e->stacks.temp_flag[i].len != 0 || !str_eq(e->stacks.temp_at[i], over.text)) continue;
-            push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
-            for (u32 j = i + 1; j < e->temp_count; ++j) {
-                e->stacks.temp_at[j - 1] = e->stacks.temp_at[j];
-                e->stacks.temp_flag[j - 1] = e->stacks.temp_flag[j];
-                e->stacks.temp_type[j - 1] = e->stacks.temp_type[j];
-                e->stacks.temp_held[j - 1] = e->stacks.temp_held[j];
-                e->stacks.temp_made[j - 1] = e->stacks.temp_made[j];
-            }
-            --e->temp_count;
-            eh_mark(e);
-            break;
-        }
+        e->extend_node = 0;
+        if (over.is_lvalue && e->why == nullptr) extend_temps(e, rf.range, operand, over.text, over.text);
     }
     if (e->why != nullptr) return;
     if (!over.is_lvalue && over.scalar.kind == kPointer) {
@@ -20793,6 +20856,7 @@ void range_for_statement(Emit* e, u32 node) {
         fail(e, "a range-based for over a value that is not an object");
         return;
     }
+    flush_temps(e);  // (what a pointer or an enumeration was computed from)
     u64 it_size = 0;
     u64 end_size = 0;
     u32 it_align = 0;
@@ -20997,19 +21061,7 @@ void range_for_statement(Emit* e, u32 node) {
                 // the expression's others end with it.)
                 for (u32 i = 0; is_class && rf.element.category == kPrvalue && i < e->temp_count; ++i) {
                     if (!str_eq(e->stacks.temp_at[i], element.text) || e->stacks.temp_flag[i].len != 0) continue;
-                    Str kept_at = e->stacks.temp_at[i];
-                    QualType kept_type = e->stacks.temp_type[i];
-                    for (u32 k = i + 1; k < e->temp_count; ++k) {
-                        e->stacks.temp_at[k - 1] = e->stacks.temp_at[k];
-                        e->stacks.temp_type[k - 1] = e->stacks.temp_type[k];
-                        e->stacks.temp_flag[k - 1] = e->stacks.temp_flag[k];
-                        e->stacks.temp_held[k - 1] = e->stacks.temp_held[k];
-                        e->stacks.temp_made[k - 1] = e->stacks.temp_made[k];
-                    }
-                    --e->temp_count;
-                    eh_mark(e);
-                    flush_temps(e);
-                    push_clean(e, kept_at, kept_type);
+                    keep_one_temp(e, i);
                     break;
                 }
             } else if (element.scalar.kind != kNone && element.scalar.kind != kVoid && canonical_type(s, element.type).kind != TypeKind::Record &&

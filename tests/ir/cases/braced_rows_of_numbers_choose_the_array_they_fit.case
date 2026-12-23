@@ -1,0 +1,15 @@
+// Lists of lists given to references to arrays: a row with more initializers than a parameter's
+// rows hold rules that parameter out, and rows of one type of number convert as that type does.
+int g(int (&&)[2][1]) { return 1; }
+int g(int (&&)[2][2]) { return 2; }
+int h(int (&&)[][1]) { return 3; }
+int h(int (&&)[][2]) { return 4; }
+int only(int (&&a)[2][2]) { return a[0][0] * 1000 + a[0][1] * 100 + a[1][0] * 10 + a[1][1]; }
+int only(char*) { return 9; }
+int wide(long long (&&)[2][2]) { return 5; }
+int wide(int (&&a)[2][2]) { return 6 + a[1][1]; }
+
+int run() {
+    return g({{1, 2}, {3}}) + g({{1, 2}, {3, 4}}) * 10 + h({{1, 2}, {3}}) * 100 + h({{1, 2}, {3, 4}}) * 1000 + only({{1, 2}, {3}}) * 7 +
+           wide({{1, 2}, {3, 4}}) * 13;
+}

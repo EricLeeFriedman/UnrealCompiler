@@ -458,6 +458,10 @@ struct Expr {
                         // + 1 (255 for more); 0 if it is not that
     u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,
                         // + 1 (255 for more); 0 if they are not all lists
+    u8 list_widest;     // the most initializers one of its initializers that is a list has, of those
+                        // that hold no list, pack or designator: "{{1, 2}, {3}}" has 2
+    QualType list_rows; // every initializer of those inner lists is of this one type; 0 if not so, or not
+                        // looked into (more than 16 of them, or an inner list that is not flat)
     u32 list_elems;     // of a list of a few initializers none of which is a list but "{}", a pack
                         // or a null pointer constant: where their types start in Sema::type_lists,
                         // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an

@@ -1849,6 +1849,29 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 return c;
             }
         }
+        if (target_kind == TypeKind::Array && arg.list_widest != 0) {
+            // "{{1, 2}, {3}}" to rows of numbers: an inner list with more initializers than the row
+            // has elements converts to no row, "int[2][1]".
+            const Type at = type_of(s, target);
+            const Type row = canonical_type(s, at.a);
+            if (row.kind == TypeKind::Array && row.b != 0 && !(row.flags & kTypeIncomplete) && canonical_type(s, row.a).kind == TypeKind::Builtin) {
+                if (arg.list_widest > row.b) return conv_of(Rank::None);
+                // (Rows all of one type of number, each no longer than the row: the conversion of
+                // that type to the row's, [over.ics.list]/6.)
+                if (arg.list_rows != 0 && at.b != 0 && arg.list_count <= at.b && canonical_type(s, arg.list_rows).kind == TypeKind::Builtin) {
+                    Expr element = expr_of_declared(s, arg.list_rows, false);
+                    Conv c = convert(s, element, canonical(s, row.a) & ~kQualMask, false, false, 0);
+                    if (c.rank != Rank::Unknown && c.rank != Rank::None) {
+                        Conv made = conv_of(c.rank);
+                        made.is_ref = is_ref;
+                        made.rref = tc.kind == TypeKind::RValueRef;
+                        made.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
+                        made.list_element = canonical(s, at.a) & ~kQualMask;
+                        return made;
+                    }
+                }
+            }
+        }
         if (target_kind == TypeKind::Array && arg.list_count != 0 && arg.list_count <= 8 && arg.designated == 0) {
             // An array of a known bound from initializers whose types are known, each converting to
             // its element, whatever its type: "make_shared<string[10][2]>({"Meow!", "Purr"})", the
@@ -2530,7 +2553,8 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             // another N from the same element type.)
             if (args[i].is_list) {
                 key = hash_u64(key ^ (u64{1} << 63) ^ (u64{args[i].list_count} << 8) ^ (u64{args[i].list_uniform} << 16) ^ (u64{args[i].list_category} << 17) ^
-                               (u64{args[i].list_nested} << 24) ^ (u64{args[i].list_lists} << 32) ^ (u64{args[i].list_inner} << 40));
+                               (u64{args[i].list_nested} << 24) ^ (u64{args[i].list_lists} << 32) ^ (u64{args[i].list_inner} << 40) ^ (u64{args[i].list_widest} << 56));
+                key = hash_u64(key ^ args[i].list_rows);
             }
         }
         const u64* known = set->written_count == 0 ? s->deductions.find(key) : nullptr;

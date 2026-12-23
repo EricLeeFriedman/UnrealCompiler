@@ -138,6 +138,13 @@ variables are still in memory, so no value of the test is used outside it. After
 phis and a branch on one of them is passed by whoever comes to it with a constant (`opt_jumps`): that is what
 `a && b` leaves behind.
 
+**Short loops** (`opt_unroll.cpp`). Before that, a `for` loop whose counter starts, ends and steps by constants, and goes
+around at most 16 times, is written out: one copy of its body for each round, when all copies together are small (160
+instructions that will still be there, counted without what folds in each copy). The test may be the first half of
+`a && b`, and the loop may be left early. Loops inside go first, three deep, so a product of 4x4 matrices has no
+loop left. The counter is a constant in each copy, so what was computed from it folds. It took `cull.simd` from 1.31 to
+1.03 times `-O2`'s time. A loop that calls a function that was not inlined stays one.
+
 **What a loop need not repeat** (`opt_hoist.cpp`). Last, on the cleaned code, what gives the same in every round is
 computed before the loop, from the innermost loop out. A load moves only when a round cannot end without it (or its
 memory is known to be there) and nothing in the loop may write what it reads; a division, only by a constant. A value
@@ -160,6 +167,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `u` | nothing is learned of whether a function throws |
 | `d` | functions nothing refers to stay |
 | `t` | loops that test at their start keep doing so |
+| `w` | short loops with a known number of rounds are not written out |
 | `h` | what does not change in a loop is computed in every round |
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays |
 
@@ -170,7 +178,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_flow.cpp`, `opt_hoist.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_hoist.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## The code generator

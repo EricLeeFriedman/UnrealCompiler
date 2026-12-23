@@ -24,6 +24,15 @@ parts are, what is not generated yet, and how it is tested.
 | `coro.h`, `coro.cpp` | Before all of it: coroutines made into ordinary functions ([coroutines.md](coroutines.md)) |
 | `compile.h`, `compile.cpp` | The steps in a row, as `ucc.exe` calls them with `UCC_BACKEND=ours` ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
 
+## Smaller and faster forms
+
+- **Division by a constant** (`gen_divide_constant` in `cg_scalar.cpp`) multiplies by a number that takes the
+  place of the reciprocal, or shifts, at every width, signed and unsigned, for the quotient and the remainder.
+- **Jumps** are written with a distance of four bytes, because the code they go to is mostly not there yet. When all
+  of a function is, those that go less than 128 bytes are made two bytes long and the rest moves up
+  (`shorten_jumps` in `codegen.cpp`). A function with inline assembly keeps the long ones.
+- **`getelementptr`** is one `lea` into the register the address is wanted in, when it has one index that changes.
+
 ## Vectors
 
 A vector of 128 bits is in a register, and a longer or shorter one in the frame, where it is worked on
@@ -188,5 +197,9 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
 - **Vectors.** `vector_test.py` makes functions of one random vector operation each, and loops with more
   vectors alive than there are registers, for a processor with SSE2, SSSE3 and SSE4.2. The
   interpreter, our code and LLVM's must give the same.
+- **Division.** `divide_test.py` divides numbers near every edge by some hundred constants, and by the same numbers
+  from memory with the processor's own instruction.
+- **Loops and jumps.** `loop_test.py` makes 400 loops, each with its limit in the code and with it in memory, and
+  bodies whose size puts the jumps over them on either side of 128 bytes.
 - **`tests/backend/codegen`** has a small program for each thing found that no suite has in it.
 - **CI** runs all of it in the job "Backend code generator".

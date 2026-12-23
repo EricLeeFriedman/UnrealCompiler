@@ -602,7 +602,9 @@ static Str rsp_arg(const Graph* graph, const Action& action, u32 k) { return gra
 
 // Whether `object` compiles what `header` does, with objects as its output, and can run as soon as
 // `header` can: the same tool and directory, the header command's arguments, in order, all among the object
-// command's (but for the two outputs), and no other prerequisite.
+// command's, and no other prerequisite. Not counted are the header command's two outputs, and include
+// folders only it has (UBT gives it the PCH module's): the object command compiles the file without
+// them, so it includes nothing that only they have.
 static bool ispc_pair(const Graph* graph, u32 header_index, const Action& object) {
     const Action& header = graph->actions[header_index];
     if (object.command_path != header.command_path || object.working_dir != header.working_dir) return false;
@@ -615,16 +617,24 @@ static bool ispc_pair(const Graph* graph, u32 header_index, const Action& object
         if (!known) return false;
     }
     bool writes_object = false;
-    u32 h = 0;
     for (u32 k = 0; k < object.rsp.count; ++k) {
         Str arg = rsp_arg(graph, object, k);
         if (str_eq(arg, str_lit("-h")) || str_eq(arg, str_lit("-MMM"))) return false;
         writes_object |= str_eq(arg, str_lit("-o"));
-        while (h < header.rsp.count && (str_eq(rsp_arg(graph, header, h), str_lit("-h")) || str_eq(rsp_arg(graph, header, h), str_lit("-MMM")))) h += 2;
-        if (h < header.rsp.count && str_eq(arg, rsp_arg(graph, header, h))) ++h;
     }
-    while (h < header.rsp.count && (str_eq(rsp_arg(graph, header, h), str_lit("-h")) || str_eq(rsp_arg(graph, header, h), str_lit("-MMM")))) h += 2;
-    return writes_object && h == header.rsp.count;
+    u32 at = 0;  // the object command's arguments before this are matched, or passed over
+    for (u32 h = 0; h < header.rsp.count; ++h) {
+        Str arg = rsp_arg(graph, header, h);
+        if (str_eq(arg, str_lit("-h")) || str_eq(arg, str_lit("-MMM"))) {
+            ++h;
+            continue;
+        }
+        u32 k = at;
+        while (k < object.rsp.count && !str_eq(rsp_arg(graph, object, k), arg)) ++k;
+        if (k < object.rsp.count) at = k + 1;
+        else if (!starts_with(arg, str_lit("-I"))) return false;
+    }
+    return writes_object;
 }
 
 IspcOnce graph_ispc_once(Graph* graph, bool merge) {

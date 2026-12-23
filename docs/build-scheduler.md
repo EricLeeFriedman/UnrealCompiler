@@ -472,7 +472,8 @@ build, and when agents help (`--uba`), both commands run, and the header's gets 
 headers then took 275 s in place of 376 s, and all 270 files they wrote were the same.
 
 Two commands are only joined if the tool, the directory and the arguments agree and the object's
-action waits on nothing the header's does not. `--no-ispc-once` runs both as UBT wrote them.
+action waits on nothing the header's does not. UBT gives most header commands one include folder more, the PCH
+module's; it does not count, as the object's command compiles the same file without it. `--no-ispc-once` runs both as UBT wrote them.
 
 ## Workers
 

@@ -367,14 +367,14 @@ static void test_graph_msvc(Arena* arena) {
     graph_destroy(g);
 }
 
-// UBT's two ISPC commands for a file, in one build: A is the usual pair. B's object command has other
+// UBT's two ISPC commands for a file, in one build: A is the usual pair, the header's with an include folder more. B's object command has other
 // definitions, C's waits on something its header's does not, D's has more than a response file. E's
 // header command also makes an object, F's says how to optimise, and G is not ISPC.
 static void test_graph_ispc(Arena* arena) {
     static const char kIspc[] = R"json({ "Environment": {}, "Actions": [
       { "Id": 0, "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "D:\\E\\ispc.exe",
         "CommandArguments": "@\"Ah.rsp\"", "ResponseFileContents": [ "\"A.ispc\"", "-h \"../My Int/A.h\"", "-MMM \"../My Int/A.txt\"",
-          "--target=avx2-i32x8", "-I\"Runtime/Core\"", "-DO=1" ],
+          "--target=avx2-i32x8", "-I\"../My Int/Slate\"", "-I\"Runtime/Core\"", "-DO=1" ],
         "PrerequisiteActions": [ 13 ], "bCanExecuteRemotely": true, "ProducedItems": [ "D:\\E\\My Int\\A.h", "D:\\E\\My Int\\A.txt" ] },
       { "Id": 1, "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "D:\\E\\ispc.exe",
         "CommandArguments": "@\"A.rsp\"", "ResponseFileContents": [ "\"A.ispc\"", "-o \"../My Int/A.obj\"",

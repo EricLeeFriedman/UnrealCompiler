@@ -1179,6 +1179,10 @@ bool parse_pointer_operators(Parser* p, bool* any) {
         if (k == Tok::Star || k == Tok::Amp || k == Tok::AmpAmp || k == Tok::Caret) {
             bump(p);
             *any = true;
+            // "int& const r": only a reference's type, through a typedef or a template's argument, may be qualified.
+            if ((k == Tok::Amp || k == Tok::AmpAmp) && p->tentative == 0 && (at_kw(p, Kw::const_) || at_kw(p, Kw::volatile_))) {
+                fail(p, "a reference cannot be const or volatile");
+            }
             continue;
         }
         if (at_kw(p, Kw::decltype_) && peek(p).kind == Tok::LParen) {
@@ -1688,8 +1692,9 @@ bool parse_namespace(Parser* p) {
     bool is_inline = eat_kw(p, Kw::inline_);
     u32 key_tok = p->pos;
     bump(p);  // namespace
-    skip_attributes(p);
+    bool attributed = skip_attributes(p);
     if (at_ident(p) && peek(p).kind == Tok::Equal) {
+        if (attributed) fail(p, "a namespace alias cannot have attributes");
         u32 name = cur(p).ident;
         u32 name_tok = p->pos;
         bump(p);
@@ -1730,8 +1735,12 @@ bool parse_namespace(Parser* p) {
         }
         p->decls.data[ns].own_scope = p->scope;
         p->parent = ns;
-        skip_attributes(p);
-        if (!eat(p, Tok::ColonColon)) break;
+        attributed = skip_attributes(p) || attributed;
+        if (!at(p, Tok::ColonColon)) break;
+        // "namespace [[x]] A::B" and "inline namespace A::B".
+        if (attributed) fail(p, "a nested namespace definition cannot have attributes");
+        if (is_inline && name_tok == key_tok + 1) fail(p, "a nested namespace definition cannot be inline");
+        bump(p);
         is_inline = eat_kw(p, Kw::inline_);
     }
     bool ok = expect(p, Tok::LBrace, "expected '{' after the namespace's name");
@@ -1850,6 +1859,10 @@ bool parse_using(Parser* p) {
         bool name_ok = parse_name(p, &n, kNameNoGuess);
         p->orphans = saved_orphans;
         if (!name_ok) return false;
+        // "using N::f<int>;"
+        if (n.name_tok + 1 < p->pos && p->toks.data[n.name_tok].reserved == 0 && p->toks.data[n.name_tok].kind == Tok::Identifier && p->toks.data[n.name_tok + 1].kind == Tok::Less && p->tentative == 0) {
+            fail(p, "a using-declaration cannot name a specialization");
+        }
         eat(p, Tok::Ellipsis);
         // "using Base::Base;" inherits constructors: it names nothing lookup should find.
         bool constructors = (n.flags & kNameIsConstructor) != 0;
@@ -2089,7 +2102,9 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
             if (body_close != 0 && p->tentative == 0 && starts_another_declaration(k)) return semicolon_missing_after(p, body_close);
             switch (k) {
                 case Kw::typedef_: ds->is_typedef = true; friend_storage(p, ds); bump(p); continue;
-                case Kw::friend_: ds->is_friend = true; if (ds->is_typedef || ds->is_static || ds->is_extern) fail(p, "a storage class is invalid in a friend declaration"); bump(p); continue;
+                case Kw::friend_:
+                    if (ctx != DeclCtx::Class && p->tentative == 0) fail(p, "'friend' is only for a class's members");
+                    ds->is_friend = true; if (ds->is_typedef || ds->is_static || ds->is_extern) fail(p, "a storage class is invalid in a friend declaration"); bump(p); continue;
                 case Kw::static_: ds->is_static = true; friend_storage(p, ds); bump(p); continue;
                 case Kw::extern_:
                     if (peek(p).kind == Tok::StringLiteral) {

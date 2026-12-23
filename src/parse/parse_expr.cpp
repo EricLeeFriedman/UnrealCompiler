@@ -1708,6 +1708,7 @@ bool parse_lambda(Parser* p) {
     if (ok && at(p, Tok::Less)) {
         TemplateHead head = {};
         ok = parse_template_parameter_list(p, &head);
+        if (ok && head.empty) fail(p, "a lambda's template parameter list cannot be empty");
         if (ok) {
             p->scope = head.scope;
             give(p, &head.params);

@@ -5248,6 +5248,150 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
     return conversion_search(s, from, to, inst, explicit_too, &ambiguous);
 }
 
+// ---- an object of a class converted to a number, an enumeration or a pointer: certainly ambiguous ----
+
+// A conversion function of a class or of a base of it, one that a derived class does not hide.
+struct ConversionFound {
+    u32 decl;
+    u32 inst;
+    QualType target;  // what it converts to, canonical
+    bool is_const;
+    bool is_explicit;
+    bool repeated;    // of a base that the class has twice
+};
+UC_ASSERT_PLAIN_DATA(ConversionFound);
+const u32 kConversionsKept = 16;
+
+// The conversion functions of class `from` and of its bases, [class.conv.fct]/5: one of a base is hidden by one of
+// the derived class that converts to the same type. `hiding` of those in `out` are of classes derived from this one. False where
+// the whole set is not told, for a template too unless `without_templates` says that those are no matter.
+static bool all_conversion_functions(Sema* s, Entity from, bool without_templates, ConversionFound* out, u32* count, const u32* hiding, u32 hiding_count, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 8 || !class_pattern(s, from.decl, from.inst, &def, &env, &why)) return false;
+    u32 scope = p->decls.data[def].own_scope;
+    if (scope == 0) return false;
+    u32 below[kConversionsKept] = {};  // those that hide a base's: the ones passed in and the class's own
+    u32 below_count = hiding_count;
+    for (u32 i = 0; i < hiding_count; ++i) below[i] = hiding[i];
+    const u32* found = p->names.find((u64{scope} << 32) | kNameConversion);
+    u32 first_own = *count;
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (d.kind == DeclKind::FunctionTemplate && without_templates) continue;
+        if (d.kind == DeclKind::Function && (d.flags & kDeclTemplated) && without_templates) continue;
+        if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || has_trailing_requires(s, x) || has_explicit_object_param(p, x)) return false;
+        const DeclSyntax* syntax = syntax_or_null(s, x);
+        if (syntax == nullptr || (syntax->extra & kSyntaxDeleted)) return false;
+        QualType type = decl_type(s, x, env);
+        QualType target = conversion_target(s, x, env);
+        int is_explicit = explicit_in(s, x, env);
+        if (type == 0 || target == 0 || is_unresolved(s, type) || is_unresolved(s, target) || is_explicit < 0) return false;
+        const Type ft = canonical_type(s, type);
+        if (ft.kind != TypeKind::Function || (ft.flags & (kTypeRefLValue | kTypeRefRValue | kTypeVolatile))) return false;
+        ConversionFound one = {x, env, canonical(s, target), (ft.flags & kTypeConst) != 0, is_explicit != 0, false};
+        // (Declared in the class and again where it is defined: one function.)
+        bool again = false;
+        for (u32 i = first_own; i < *count; ++i) again = again || (out[i].target == one.target && out[i].is_const == one.is_const);
+        if (again) continue;
+        bool hidden = false;
+        for (u32 i = 0; i < hiding_count; ++i) hidden = hidden || out[hiding[i]].target == one.target;
+        if (hidden) continue;
+        if (*count == kConversionsKept || below_count == kConversionsKept) return false;
+        for (u32 i = 0; i < first_own; ++i) {
+            if (out[i].decl == x && out[i].inst == env) one.repeated = true;
+        }
+        below[below_count++] = *count;
+        out[(*count)++] = one;
+    }
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
+    for (u32 i = 0; i < base_count; ++i) {
+        BaseSpec base = bases[i];
+        if (base.decl == 0 || base.is_virtual) return false;
+        if (!all_conversion_functions(s, Entity{base.decl, base.inst}, without_templates, out, count, below, below_count, depth + 1)) return false;
+    }
+    return true;
+}
+
+bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct) {
+    const Type c = canonical_type(s, object.type);
+    const u32 quals = qt_quals(canonical(s, object.type));
+    if (c.kind != TypeKind::Record || (quals & kQualVolatile)) return false;
+    const Type wanted = canonical_type(s, to);
+    const bool binds = wanted.kind == TypeKind::LValueRef;
+    const Type value = binds ? canonical_type(s, wanted.a) : wanted;
+    if (value.kind != TypeKind::Builtin && value.kind != TypeKind::Enum && value.kind != TypeKind::Pointer) return false;
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count, nullptr, 0, 0)) return false;
+    Conv after[kConversionsKept] = {};
+    u32 kept = 0;
+    for (u32 i = 0; i < count; ++i) {
+        const ConversionFound one = found[i];
+        if ((quals & kQualConst) && !one.is_const) continue;
+        Expr given = expr_of_declared(s, one.target, false);
+        if (given.type == 0) return false;
+        const Type gt = canonical_type(s, given.type);
+        if (gt.kind == TypeKind::Record) continue;
+        // (Only what an explicit one converts to itself, for direct-initialization, [over.match.conv]/1.)
+        if (one.is_explicit && !(direct && (canonical(s, given.type) & ~kQualMask) == (canonical(s, to) & ~kQualMask))) continue;
+        Conv conv = {};
+        if (binds) {
+            // (A reference: told where each that could be meant gives an lvalue of its type.)
+            conv = convert_value(s, given, canonical(s, wanted.a) & ~kQualMask, false, false, 1);
+            if (conv.rank == Rank::None) continue;
+            const Type reference = canonical_type(s, one.target);
+            if (reference.kind != TypeKind::LValueRef || canonical(s, reference.a) != (canonical(s, wanted.a) & ~kQualMask)) return false;
+        } else {
+            conv = convert_value(s, given, to, false, direct, 1);
+        }
+        if (conv.rank == Rank::Unknown) return false;
+        if (conv.rank == Rank::None) continue;
+        found[kept] = one;
+        after[kept] = conv;
+        ++kept;
+    }
+    if (kept == 0) return false;
+    // The best: no worse in what it binds the object to, and better in that or in the conversion after it.
+    for (u32 i = 0; i < kept; ++i) {
+        bool best = true;
+        for (u32 j = 0; j < kept && best; ++j) {
+            if (i == j) continue;
+            // (To a const object only const ones are left; to another, the one that is not is the better.)
+            const bool alike = found[i].is_const == found[j].is_const;
+            best = alike ? compare_conv(after[i], after[j]) < 0 : !found[i].is_const;
+        }
+        if (best) return found[i].repeated;
+    }
+    return true;
+}
+
+bool class_conversion_several(Sema* s, const Expr& object, bool to_pointer) {
+    const Type c = canonical_type(s, object.type);
+    const u32 quals = qt_quals(canonical(s, object.type));
+    if (c.kind != TypeKind::Record || (quals & kQualVolatile)) return false;
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    if (!all_conversion_functions(s, Entity{c.a, c.d}, true, found, &count, nullptr, 0, 0)) return false;
+    QualType only = 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (found[i].is_explicit) continue;
+        Expr given = expr_of_declared(s, found[i].target, false);
+        if (given.type == 0) return false;
+        const Type gt = canonical_type(s, given.type);
+        if (to_pointer ? gt.kind != TypeKind::Pointer : !(gt.kind == TypeKind::Enum || (gt.kind == TypeKind::Builtin && builtin_is_integer(gt.builtin)))) continue;
+        const QualType plain = canonical(s, given.type) & ~kQualMask;
+        if (only != 0 && plain != only) return true;
+        only = plain;
+    }
+    return only != 0 && class_conversion_tied(s, object, only, false);
+}
+
 // Whether a class has an explicit and an implicit conversion function to `to` that its object binds alike, so that
 // converting it to `to` directly finds both and neither is better.
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to) {

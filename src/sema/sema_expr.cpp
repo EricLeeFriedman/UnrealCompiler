@@ -6803,6 +6803,27 @@ static void judge_base_access(Typer* t, const OverloadResult& r, const Expr* arg
     }
 }
 
+// Where an object of a class is converted to `to` by two conversion functions that are equally good: an error, in code as it
+// is written.
+static bool report_ambiguous_conversion(Typer* t, u32 tok, const Expr& object, QualType to, bool direct) {
+    Sema* s = t->s;
+    if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return false;
+    if (!class_conversion_tied(s, object, to, direct)) return false;
+    sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
+    return true;
+}
+
+// The argument at `at` of a call of `fn`, a function that is no template: an error where two conversion functions of its
+// class convert it to the parameter equally well.
+static void report_ambiguous_argument(Typer* t, u32 tok, u32 fn, u32 at, const Expr& arg) {
+    Sema* s = t->s;
+    if (arg.type == 0 || arg.is_list || canonical_type(s, arg.type).kind != TypeKind::Record) return;
+    const QualType function = decl_type(s, fn, 0);
+    if (function == 0 || is_unresolved(s, function)) return;
+    const Type ft = canonical_type(s, function);
+    if (ft.kind == TypeKind::Function && at < ft.c) report_ambiguous_conversion(t, tok, arg, s->type_lists.data[ft.b + at], false);
+}
+
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -7434,6 +7455,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 }
                 const DeclSyntax* dx = plain_args ? syntax_or_null(s, fn) : nullptr;
                 if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+                for (u32 i = 0; i < argc; ++i) report_ambiguous_argument(t, target->tok, fn, i, arg_type(i));
             }
             judge_chosen(t, fn);
             if (!t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && member_access_denied(t, fn, 0))
@@ -7754,6 +7776,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         const DeclSyntax* dx = plain_args ? syntax_or_null(s, r.decl) : nullptr;
         if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+        for (u32 i = 0; i < argc; ++i) report_ambiguous_argument(t, target->tok, r.decl, i, args[i]);
     }
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && t->judging) {
         // (Where it is judged whether the call is well-formed, a call no candidate is certainly
@@ -8245,6 +8268,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         }
         if (op == Tok::Comma || (op == Tok::Amp && count == 1)) continue;  // take a class as it is
         int k = class_scalar_conversion(s, operands[i], to_bool, &plain[i]);
+        if (to_bool && k != 0) report_ambiguous_conversion(t, t->op_tok, operands[i], type_builtin(s, Builtin::Bool), true);
         if (k == 0) possible = 0;
         if (k < 0 && possible != 0) possible = -1;
     }
@@ -9060,6 +9084,10 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     if (value_node == 0 || t->in_template || t->judging || s->unevaluated != 0) return;
     if (p->nodes.data[value_node].kind == NodeKind::InitList) return;
     const Type to = canonical_type(s, type);
+    if (!p->lang_c && (to.kind == TypeKind::LValueRef || to.kind == TypeKind::Enum || to.kind == TypeKind::Pointer || to.kind == TypeKind::Builtin)) {
+        Expr object = type_expr(t, value_node, 0);
+        if (object.type != 0 && !object.is_list && canonical_type(s, object.type).kind == TypeKind::Record && report_ambiguous_conversion(t, p->nodes.data[value_node].tok, object, type, direct)) return;
+    }
     bool to_pointer = to.kind == TypeKind::Pointer;
     bool to_number = to.kind == TypeKind::Builtin && to.builtin != Builtin::Void;
     if (!to_pointer && !to_number) return;
@@ -11106,6 +11134,11 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             break;
         }
     }
+    const u32 size_node = s->p->nodes.data[type_node].next;
+    if (array && size_node != 0 && !tok_is(s, tn.tok - 1, Tok::LParen) && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0) {
+        Expr size = type_expr(t, size_node, depth + 1);
+        if (size.type != 0 && class_conversion_several(s, size, false)) sema_report(s, s->p->nodes.data[size_node].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
+    }
     // (In a lambda with "auto" parameters, the type may name them, as in node_type.)
     u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 ? bind_auto_subs(t) : 0;
     QualType type = read_type_id(s, tn.tok, end, t->env);
@@ -11849,7 +11882,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             return prvalue(type_builtin(s, Builtin::Bool));
         case NodeKind::TypeTrait: return prvalue(type_builtin(s, trait_is_a_number(s, n.tok) ? Builtin::ULongLong : Builtin::Bool));
         case NodeKind::Throw:
-        case NodeKind::Delete: return prvalue(type_builtin(s, Builtin::Void));
+        case NodeKind::Delete: {
+            if (n.first != 0 && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0) {
+                Expr object = type_expr(t, n.first, depth + 1);
+                if (object.type != 0 && class_conversion_several(s, object, true)) sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
+            }
+            return prvalue(type_builtin(s, Builtin::Void));
+        }
         case NodeKind::New: return new_expr(t, node, depth);
         case NodeKind::CoAwait:
         case NodeKind::CoYield: {

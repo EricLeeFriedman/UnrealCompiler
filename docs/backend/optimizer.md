@@ -1,0 +1,127 @@
+# The optimizer (stage 7)
+
+What stands between our backend's code and LLVM `-O2`'s, and the plan for closing it to the target of
+[speed-benchmarks.md](speed-benchmarks.md): 1.25 times LLVM's time over the counted kernels, no kernel
+over 2 times, at a small part of LLVM's compile time.
+
+## Where the time goes
+
+The `data` benchmark's module, compiled by each backend and run on Linux
+(`tools/backend/data_bench_linux.py`, 2026-12-23, a 4-core cloud machine). `ours-on-O2` is our code
+generator given the module *after* LLVM's own `-O2` passes: what is left of the gap if our optimizer
+were as good as LLVM's.
+
+| Kernel | LLVM `-O0` | ours | ours-on-O2 |
+|---|---|---|---|
+| (`transform`) | 7.98x | 5.42x | 0.93x |
+| (`integrate`) | 2.16x | 1.01x | 1.47x |
+| (`cull`) | 1.95x | 1.95x | 1.23x |
+| (`blend`) | 3.26x | 1.96x | 1.40x |
+| `transform.simd` | 8.15x | 20.70x | 1.33x |
+| `integrate.simd` | 8.92x | 37.23x | 18.64x |
+| `cull.simd` | 5.74x | 66.13x | 4.30x |
+| `blend.simd` | 8.72x | 18.65x | 6.62x |
+| (`bits`) | 4.51x | 4.20x | 2.30x |
+| `bits.simd` | 3.01x | 3.57x | 1.89x |
+| `sort` | 1.31x | 1.06x | 1.01x |
+| `hash` | 1.63x | 1.31x | 1.27x |
+| `sweep` | 1.90x | 1.32x | 1.30x |
+| `tokenize` | 2.34x | 1.31x | 1.18x |
+| Geometric mean, counted | 3.61x | 5.86x | 2.40x |
+
+Two things follow.
+
+- **There are two separate gaps.** The passes (inlining, values out of memory) are one. The code
+  generator is the other: on perfectly optimized input it is still well outside the target. Neither can be
+  measured by the other's work, so they are worked on side by side, each with a yardstick of its own.
+- **The worst of the code generator is vectors.** A vector compare, a select on its result, an
+  insert, a conversion, and most shuffles of 8 and 16-bit elements go through memory an element at a time
+  (`cg_lane.cpp`). A loop with one compare and select in it is ten and more times slower for that.
+
+As a check of correctness, the suites run on optimized modules too (`--candidate ours-on-O2`). Code
+in SSA form, with phis, selects and values that live across many blocks, is what the optimizer will
+hand over, and the code generator has only seen what a frontend writes. All but a handful of the
+programs pass; those left are forms our reader or generator refuses, not wrong code.
+
+## The passes
+
+`opt.h`: `opt_module` runs after `coro_lower` and before `codegen_module`, in place on the module's
+tables. A function is rewritten by appending a new version of its three ranges and pointing its
+`Function` at them, as `coro.cpp` does.
+
+**Order: callees first.** The functions are visited bottom-up over the call graph, one group of
+mutually recursive functions at a time. When a function is reached, everything it could inline has
+already been made small, so the size that decides inlining is the size that is copied, and no pass
+runs on the same code at two levels. Functions at the same height do not depend on each other and
+can be done at once.
+
+For each function:
+
+1. **Inline.** The function is copied with the bodies of the calls it takes in spliced into place. The
+   callee must be defined in the module. `__forceinline` is always taken; otherwise the callee's size
+   after its own optimization, less what the call itself costs, must be small. A callee's fixed stack
+   slots move to the caller's entry. In a caller that handles exceptions, the callee's calls unwind to
+   where the call did, and inside a funclet they are given that funclet. Not taken in: `noinline`,
+   `optnone`, naked and variadic functions, those that call `setjmp`, those with another personality,
+   and recursion.
+2. **Rebuild.** One forward pass over the blocks in reverse postorder writes the function anew. While
+   it goes it does, on each instruction as it is written:
+   - *stack slots to values*: a slot, or a part of one (a member of a struct), that is only read and
+     written as a scalar becomes values, with phis where paths meet. Copies of whole structs between
+     slots are split into their parts first;
+   - *folding*: constants, identities (`x + 0`), casts of casts, address arithmetic added up, compares
+     and selects with a known answer;
+   - *reuse*: an instruction with the same operation and operands as one that dominates it is that
+     one. A load is the last value stored or loaded there, when nothing between can have changed it;
+   - *branches*: a branch on a known condition goes one way, and blocks no longer reached are never
+     visited, so their code costs nothing.
+3. **Clean.** Backward: what nothing uses is dropped, blocks with one way in are joined to the block
+   before, empty blocks disappear, and a small `if` that only chooses a value becomes a `select`.
+4. **Learn.** What callers can use is noted: that the function never unwinds (so an `invoke` of it is a
+   `call`, and the cleanup only it could reach goes away), that it only reads memory.
+
+At the end, `linkonce_odr` and internal functions nothing refers to any more are dropped, which is
+where inlining pays back its cost: they are not generated, written or linked.
+
+Later, and only if the measurements ask: loop-invariant code, strength reduction. Vectorizing plain
+loops is not planned; the target does not count them.
+
+**What it may assume.** Only what LLVM IR promises. A pass that uses a flag (`nuw`, `inbounds`) or drops
+one says so. Volatile and atomic accesses are never moved, merged or dropped. Memory whose address
+escaped is changed by every call and by any store that could overlap it.
+
+**Debug information.** The line of an inlined instruction is the line of the outermost call, as the
+module's own inlined code already has it. A variable that became values has no place in the frame, and
+says that it is optimized out.
+
+**Later stages use this too.** Each function keeps a list of the functions inlined into it, so a store
+of machine code can key on everything the code was made from.
+
+## Switching passes off
+
+Each pass has a letter, for `ucc-backend compile --passes=`, and every change a pass makes counts
+against `--opt-limit=N`. With a limit the optimizer stops changing anything after the Nth change, so a
+fault is bisected to the single change that causes it. `ucc-backend opt module.ll -o out.ll`
+writes the optimized module as LLVM IR, so LLVM or the interpreter can run what our passes made
+without our code generator, and a fault can be placed on one side or the other.
+
+## The code generator
+
+It stays one pass ([codegen.md](codegen.md)). What optimized code needs of it:
+
+| Work | Why | Yardstick |
+|---|---|---|
+| Vector masks in registers; compares, selects, inserts, shuffles, conversions, min/max as SSE instructions | the 3 to 18 times on the `.simd` kernels | `ours-on-O2`, `.simd` rows |
+| Function arguments in registers | a parameter is stored in its slot and loaded at each use; after inlining that is most small functions' memory traffic | `ours-on-O2`, `ue-core` `calls` |
+| Values of several blocks in caller-saved registers when no call is in their way | only callee-saved ones are given out today, 8 general and 10 vector | `ours-on-O2`, scalar rows |
+| Phi and its next value in one register | a move each time round a loop | the same |
+| Loads folded into the instruction that uses them, constants into operands | size and speed | the same, and code size |
+
+## Gates
+
+1. Every backend suite passes with all passes on, and with each pass off in turn; the interpreter gives
+   the same answers on the module before and after the passes. No program in the baselines is lost.
+2. An hour of fuzzing with the passes on finds no difference.
+3. `data` and `ue-core` meet the target.
+4. Compiling stays at least ten times cheaper than LLVM `-O2` (`tools/backend/compare_cost.py`).
+5. The whole editor, built with the passes on, passes the tests it passes today.

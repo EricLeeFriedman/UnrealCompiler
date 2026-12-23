@@ -37,6 +37,8 @@ typedef float f32;
 
 // DATA_PLAIN_CLOCK: time with the C library's clock() and leave the thread where it is, for a run whose
 // times do not count (a correctness run under the object runner).
+// DATA_TSC_CLOCK=<GHz>: time with the processor's own counter, for a timed run under the object runner,
+// whose clock() counts readings (tools/backend/data_bench_linux.py).
 #if defined(_WIN32) && !defined(DATA_PLAIN_CLOCK)
 extern "C" {
 __declspec(dllimport) int __stdcall QueryPerformanceCounter(long long* count);
@@ -59,7 +61,11 @@ static void settle_thread() {
 }
 #elif defined(DATA_PLAIN_CLOCK) || defined(_WIN32)
 #include <time.h>
+#if defined(DATA_TSC_CLOCK)
+static u64 now_ns() { return (u64)((double)__builtin_ia32_rdtsc() / DATA_TSC_CLOCK); }
+#else
 static u64 now_ns() { return (u64)clock() * (1000000000ull / CLOCKS_PER_SEC); }
+#endif
 static void settle_thread() {}
 #else
 #include <time.h>

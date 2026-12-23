@@ -2708,6 +2708,7 @@ expr/ptrmem6a.C
 expr/ptrmem7.C
 expr/rshift1.C
 expr/sizeof2.C
+expr/static_cast1.C
 expr/static_cast2.C
 expr/static_cast3.C
 expr/static_cast4.C

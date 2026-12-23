@@ -1,0 +1,43 @@
+// The standard attributes of a list that names GNU ones too, "[[noreturn, gnu::cold]]", keep what they say.
+[[nodiscard, gnu::pure]] int twice(int x) { return x * 2; }
+[[nodiscard("why"), gnu::cold]] int thrice(int x) { return x * 3; }
+int left;
+[[noreturn, gnu::cold]] void leave();
+[[gnu::cold, noreturn]] void leave_too();
+void after_leave(int k) {
+  if (k == 1) {
+    leave();
+    left = 1;
+  }
+  if (k == 2) {
+    leave_too();
+    left = 2;
+  }
+}
+struct [[deprecated("x"), gnu::packed]] Packed {
+  char c;
+  int i;
+};
+struct [[nodiscard, gnu::aligned(16)]] Aligned {
+  int x;
+};
+[[clang::no_sanitize("address"), gnu::noinline]] int kept(int x) { return x + 1; }
+int run() {
+  [[maybe_unused, gnu::aligned(16)]] int v = 3;
+  [[gnu::aligned(16), maybe_unused]] int w = 4;
+  if (((unsigned long long)&v | (unsigned long long)&w) % 16 != 0) return 1;
+  if (sizeof(Packed) != 5 || alignof(Aligned) != 16) return 2;
+  if (twice(2) != 4 || thrice(2) != 6 || kept(1) != 2) return 3;
+  after_leave(0);
+  switch (v) {
+    case 3: ++v; [[fallthrough, clang::nomerge]];
+    case 5: return left;
+  }
+  return 4;
+}
+void leave() {
+  for (;;) ++left;
+}
+void leave_too() {
+  for (;;) ++left;
+}

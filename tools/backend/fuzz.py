@@ -203,7 +203,8 @@ def compare(args, folder, modules):
             if args.slowest == args.bad:
                 return "timed out", "", program
             slowest = program.build_and_run(args.slowest_backend, "slowest", patient=True)
-            if slowest[0] in ("timed out", "does not compile"):
+            # (Or it can't be loaded: LLVM without optimizing may call a function there is none of.)
+            if slowest[0] in ("timed out", "does not compile", "exit %d" % backends.REFUSED):
                 return "timed out", "", program
             return "hang", "the other backend's program had not ended after %g s; built by %s it ends (%s)" % (
                 args.timeout * PATIENCE, args.slowest, slowest[0]), program

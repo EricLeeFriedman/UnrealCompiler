@@ -8950,7 +8950,8 @@ int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
     if (argument.kind != ArgKind::Type) return -1;
     // "template <C T>" and "template <C<A> T>": the concept's name is what stands before the
     // parameter's name, or before the arguments written for it.
-    u32 end = d.name != 0 ? d.tok : d.tok + 1;
+    // (Or before the "auto" a parameter was invented for, "C auto x".)
+    u32 end = d.name != 0 || kw_at(s, d.tok) == Kw::auto_ ? d.tok : d.tok + 1;
     if (end == 0) return -1;
     u32 last = end - 1;
     if (tok_is(s, last, Tok::Ellipsis) && last > 0) --last;

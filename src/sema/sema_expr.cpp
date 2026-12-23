@@ -1402,10 +1402,59 @@ static Str cl_function_name(Sema* s, u32 fn, u32 inst, Str spelled, Arena* arena
 // name of the function the expression is in has, and one. In C++, __FUNCTION__ is the name with
 // its namespaces and classes as cl.exe has it (cl_function_full_name), and as clang-cl has it
 // where that is not followed; the other two are the name alone.
+// The one token `tok` of the string literal `n`, as a literal of its own.
+static Node string_piece(const Node& n, u32 tok) {
+    Node one = n;
+    one.tok = tok;
+    one.extra = tok + 1;
+    return one;
+}
+
+// "__FUNCTION__" beside string literals, or "__FUNCSIG__" or "__FUNCDNAME__", which cl.exe
+// joins to them: L"" __FUNCTION__ is the name as a wide string.
+static Expr joined_name_type(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    Builtin element = Builtin::Char;
+    for (u32 at = n.tok; at < n.extra; ++at) {
+        switch (tok_at(s, at).kind) {
+            case Tok::WideStringLiteral: element = Builtin::WChar; break;
+            case Tok::Utf8StringLiteral: element = Builtin::Char8; break;
+            case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
+            case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
+            default: break;
+        }
+    }
+    u64 units = 0;
+    for (u32 at = n.tok; at < n.extra; ++at) {
+        const PpToken& tok = tok_at(s, at);
+        if (kw_at(s, at) == Kw::func_name) {
+            Str spelled = ident_text(s, tok.ident);
+            if (!str_eq(spelled, str_lit("__FUNCTION__")) && !str_eq(spelled, str_lit("__FUNCSIG__")) && !str_eq(spelled, str_lit("__FUNCDNAME__"))) return unknown();
+            Temp temp = temp_begin(&s->scratch);
+            Str name = function_name_of(t, string_piece(n, at), &s->scratch);
+            u64 length = name.len;
+            bool ascii = true;
+            for (u64 i = 0; i < name.len; ++i) ascii = ascii && static_cast<u8>(name.data[i]) < 0x80;
+            temp_end(temp);
+            // (A name outside ASCII is not yet converted to wider units.)
+            if (length == 0 || (!ascii && builtin_size(element) != 1)) return unknown();
+            units += length;
+            continue;
+        }
+        u64 one = 0;
+        if ((tok.flags & kTokHasUdSuffix) || !string_units(s, tok, builtin_size(element), &one)) return unknown();
+        units += one;
+    }
+    Expr result = lvalue(type_array(s, type_builtin(s, element) | kQualConst, units + 1, false));
+    result.is_string = element == Builtin::Char || element == Builtin::WChar || element == Builtin::Char16 || element == Builtin::Char32;
+    return result;
+}
+
 Expr function_name_type(Typer* t, const Node& n) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (n.extra != n.tok + 1 || kw_at(s, n.tok) != Kw::func_name) return unknown();
+    if (n.extra != n.tok + 1) return p->lang_c ? unknown() : joined_name_type(t, n);
+    if (kw_at(s, n.tok) != Kw::func_name) return unknown();
     Str spelled = ident_text(s, tok_at(s, n.tok).ident);
     if (p->lang_c) {
         Temp temp = temp_begin(&s->scratch);
@@ -17632,7 +17681,7 @@ const char* operator_spelling(Tok tok) {
     }
 }
 
-Str body_function_name(Typer* t, u32 node, Arena* arena) { return function_name_of(t, t->s->p->nodes.data[node], arena); }
+Str body_function_name(Typer* t, u32 node, u32 tok, Arena* arena) { return function_name_of(t, string_piece(t->s->p->nodes.data[node], tok), arena); }
 
 Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     Sema* s = t->s;

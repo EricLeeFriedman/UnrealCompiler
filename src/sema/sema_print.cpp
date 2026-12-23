@@ -1456,14 +1456,33 @@ static Str cl_function_text(Sema* s, u32 fn, u32 inst, bool name_only, Arena* ar
         put(&name, ident_text(s, d.name));
     }
     if (ok && !name_only && own != nullptr && !conversion && !structor) ok = cl_args(s, &name, inst, s->targs.data + own->first_bind, own->bind_count, true, 0);
-    // The result, which a constructor, a destructor and a conversion have none of; "auto" as
-    // it is declared.
+    // The result, which a constructor, a destructor and a conversion have none of. A deduced
+    // one is written as declared, "auto" or "decltype(auto)"; a trailing one as its type.
     if (ok && !name_only && !structor && !conversion) {
         const DeclSyntax* sx = syntax_or_null(s, fn);
-        bool deduced = false;
-        for (u32 t = sx != nullptr ? sx->spec_first : 0; sx != nullptr && t != 0 && t < sx->spec_end; ++t) deduced = deduced || kw_at(s, t) == Kw::auto_;
-        if (deduced && !(sx != nullptr && sx->spec_end < d.tok && tok_is(s, sx->spec_end, Tok::Arrow))) {
-            put(&out, "auto ");
+        bool placeholder = false;
+        bool decltype_auto = false;
+        bool plain = true;  // "auto" with no cv-qualifier, constraint or declarator operator
+        bool trailing = false;
+        for (u32 t = sx != nullptr ? sx->spec_first : 0; sx != nullptr && t != 0 && t < sx->spec_end; ++t) {
+            Kw kw = kw_at(s, t);
+            placeholder = placeholder || kw == Kw::auto_;
+            decltype_auto = decltype_auto || kw == Kw::decltype_;
+            if (kw == Kw::const_ || kw == Kw::volatile_ || (kw == Kw::auto_ && t > sx->spec_first && tok_at(s, t - 1).kind == Tok::Identifier && kw_at(s, t - 1) == Kw::none))
+                plain = false;
+        }
+        for (u32 t = d.tok; sx != nullptr && placeholder && t + 1 < sx->decl_end; ++t) {
+            // (The arrow of "f() -> int", which follows the parameters or their qualifiers.)
+            Kw kw = kw_at(s, t);
+            trailing = trailing || ((tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::Amp) || tok_is(s, t, Tok::AmpAmp) || kw == Kw::const_ || kw == Kw::noexcept_) &&
+                                    tok_is(s, t + 1, Tok::Arrow));
+        }
+        for (u32 t = sx != nullptr ? sx->spec_end : 0; sx != nullptr && t != 0 && t < d.tok; ++t)
+            plain = plain && !(tok_is(s, t, Tok::Star) || tok_is(s, t, Tok::Amp) || tok_is(s, t, Tok::AmpAmp));
+        if (placeholder && !trailing) {
+            if (decltype_auto) put(&out, "decltype(auto) ");
+            else if (plain) put(&out, "auto ");
+            else ok = false;
         } else {
             ok = cl_type(s, &out, ft.a, Str{}, false, 0);
             if (ok && out.len != 0 && out.data[out.len - 1] != '*' && out.data[out.len - 1] != '&') put(&out, " ");

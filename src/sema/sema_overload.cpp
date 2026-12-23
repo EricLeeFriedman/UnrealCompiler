@@ -45,6 +45,7 @@ struct Conv {
     bool perfect;    // nothing at all is converted, and no other binding of the argument would be better
     bool is_ref;     // binds a reference
     bool rref;       // an rvalue reference
+    bool implicit_object;  // the implicit object parameter of a member declared with no ref-qualifier
     u8 ref_quals;    // the qualifiers of the type the reference is to
     bool qualifies;  // a qualification conversion ("T*" to "const T*")
     bool pointee_told;  // that one of a pointer, at one level: `pointee_quals` are what its pointee gets
@@ -145,7 +146,8 @@ int compare_conv(const Conv& a, const Conv& b) {
         // An rvalue reference bound to an rvalue beats an lvalue reference bound to it; an
         // lvalue reference bound to a function beats an rvalue reference bound to it
         // ([over.ics.rank]/3.2.4: Forward<F&>'s "T& Forward(T&)" for a function F).
-        if (a.rref != b.rref) return a.rref != (a.function && b.function) ? -1 : 1;
+        // (Neither's the implicit object parameter of a member with no ref-qualifier, [over.ics.rank]/3.2.3.)
+        if (a.rref != b.rref && !a.implicit_object && !b.implicit_object) return a.rref != (a.function && b.function) ? -1 : 1;
         if (a.depth == b.depth && a.ref_quals != b.ref_quals) {
             if ((a.ref_quals | b.ref_quals) == b.ref_quals) return -1;  // the less qualified
             if ((a.ref_quals | b.ref_quals) == a.ref_quals) return 1;
@@ -2603,6 +2605,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         Conv oc = conv_of(Rank::Exact);
         oc.is_ref = true;
         oc.rref = (ft.flags & kTypeRefRValue) != 0;
+        oc.implicit_object = (ft.flags & (kTypeRefLValue | kTypeRefRValue)) == 0;
         oc.ref_quals = static_cast<u8>(fq);
         oc.perfect = oq == fq;
         // An object of a class derived from the function's: bound as a reference to the base is,
@@ -3452,6 +3455,30 @@ static int inheriting_constructor_order(Sema* s, const Candidate& a, const Candi
 }
 
 static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Candidate& b);
+
+// Whether two functions that are not templates take alike parameters after the object, one of them
+// declared with an explicit object ("int f(this S&) requires C" beside "static int f()" or the
+// member "int f() &"): the object, however it is written, is not a parameter to compare.
+static bool same_params_after_object(Sema* s, const Candidate& a, const Candidate& b) {
+    const Parser* p = s->p;
+    if (p->decls.data[a.decl].scope != p->decls.data[b.decl].scope) return false;
+    QualType at = expr_decl_type(s, a.decl, a.inst);
+    QualType bt = expr_decl_type(s, b.decl, b.inst);
+    if (at == 0 || bt == 0) return false;
+    const Type fa = canonical_type(s, at);
+    const Type fb = canonical_type(s, bt);
+    if (fa.kind != TypeKind::Function || fb.kind != TypeKind::Function) return false;
+    u32 skip_a = has_explicit_object_param(p, a.decl) ? 1u : 0u;
+    u32 skip_b = has_explicit_object_param(p, b.decl) ? 1u : 0u;
+    if (fa.c < skip_a || fb.c < skip_b || fa.c - skip_a != fb.c - skip_b) return false;
+    for (u32 i = 0; i + skip_a < fa.c; ++i) {
+        QualType x = s->type_lists.data[fa.b + skip_a + i];
+        QualType y = s->type_lists.data[fb.b + skip_b + i];
+        if (is_unresolved(s, x) || canonical(s, x) != canonical(s, y)) return false;
+    }
+    return true;
+}
+
 int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     const int order = compare_candidates_as_functions(s, a, b);
     return order != 0 ? order : inheriting_constructor_order(s, a, b);
@@ -3491,6 +3518,18 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
         if (a_constrained != has_trailing_requires(s, b.decl) && same_params(s, a, b)) return a_constrained ? -1 : 1;
         // (Both, one's subsuming the other's: that one, elements_view's iterator's two operator[].)
         if (a_constrained && has_trailing_requires(s, b.decl) && same_params(s, a, b)) {
+            int order = trailing_clause_order(s, a.decl, b.decl);
+            if (order != 0) return order;
+        }
+    }
+    if (!a.is_template && !b.is_template && a.decl != 0 && b.decl != 0 && a.decl != b.decl && !a.reversed && !b.reversed &&
+        (has_explicit_object_param(s->p, a.decl) || has_explicit_object_param(s->p, b.decl)) && same_params_after_object(s, a, b)) {
+        // (One takes its object explicitly, "int f(this S) requires C" beside "static int f()": alike in
+        // the rest, the more constrained.)
+        bool a_constrained = has_trailing_requires(s, a.decl);
+        bool b_constrained = has_trailing_requires(s, b.decl);
+        if (a_constrained != b_constrained) return a_constrained ? -1 : 1;
+        if (a_constrained) {
             int order = trailing_clause_order(s, a.decl, b.decl);
             if (order != 0) return order;
         }
@@ -4159,6 +4198,9 @@ static OverloadResult list_template_constructor(Sema* s, QualType cls, const Exp
     whole.list_element = element.type;
     return whole;
 }
+
+// Whether constructor `fn` of instance `inst` is explicit: 1, 0, or -1 if its condition has no value.
+int constructor_is_explicit(Sema* s, u32 fn, u32 inst) { return explicit_in(s, fn, inst); }
 
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces) {
     return constructors_for(s, cls, args, argc, copy_init, braces, false);

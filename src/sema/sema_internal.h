@@ -701,6 +701,9 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
 // template it names, see deduce_alias_arguments.
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok);
 QualType copied_specialization(Sema* s, u32 tmpl, QualType type);
+// Whether class template `tmpl` has a parameter that is neither a pack nor given a default, and no deduction guide
+// written for it: "X x;" gives it no argument to deduce that parameter from.
+bool class_arguments_not_deducible_from_nothing(Sema* s, u32 tmpl);
 // The template parameters `params` of a lambda's own ("[]<typename C>(Base<C>& Line)"),
 // deduced from a parameter of type `pattern` given `arg` (or, with arg null, given a parameter
 // of type `given`), as a function template's are: into `slots`, which keep what other
@@ -1095,6 +1098,7 @@ int converts_by_function(Sema* s, QualType cls, QualType to);
 // Whether class `record` is an aggregate with no bases, virtuals or user constructors, whose
 // members are all fields.
 bool plain_aggregate(Sema* s, QualType record);
+int constructor_is_explicit(Sema* s, u32 fn, u32 inst);
 // The type "decltype(operand)" names, for the "decltype" at token `tok` read in `env`: from the
 // expression typer, where it is written inside a function and its operand has a type there.
 // 0 if not. *invalid if it is a function template's trailing return type and the operand is

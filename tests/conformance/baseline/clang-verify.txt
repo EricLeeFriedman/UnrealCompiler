@@ -35,6 +35,7 @@ C/drs/dr411.c
 C/drs/dr464.c
 C/drs/dr483.c
 CXX/basic/basic.def.odr/p1-var.cpp
+CXX/basic/basic.link/p2.cpp
 CXX/basic/basic.link/p6.cpp
 CXX/basic/basic.lookup/basic.lookup.argdep/p2-template-id.cpp
 CXX/basic/basic.lookup/basic.lookup.argdep/p4-friend-in-reachable-class.cpp
@@ -345,6 +346,8 @@ Preprocessor/hardware_interference.cpp
 Preprocessor/has_c_attribute.cpp
 Preprocessor/header_is_main_file.c
 Preprocessor/ignore-pragmas.c
+Preprocessor/include-header-missing-in-framework-with-headermap.c
+Preprocessor/include-header-missing-in-framework.c
 Preprocessor/include-leading-nonalpha-no-suggest.c
 Preprocessor/include-likely-typo.c
 Preprocessor/include-nonalpha-no-crash.c
@@ -452,6 +455,7 @@ Sema/redefinition-same-header.c
 Sema/return-non-void.c
 Sema/return-silent.c
 Sema/self-comparison.c
+Sema/sign-compare-enum.c
 Sema/source_location.c
 Sema/struct-cast.c
 Sema/suppress-deprecated.c
@@ -605,6 +609,7 @@ SemaCXX/libcxx_move_hack.cpp
 SemaCXX/libstdcxx_pointer_return_false_hack.cpp
 SemaCXX/linkage-invalid-decl.cpp
 SemaCXX/local-classes.cpp
+SemaCXX/lookup-template-name-extern-CXX.cpp
 SemaCXX/lookup-through-export.cpp
 SemaCXX/lookup-through-linkage.cpp
 SemaCXX/matrix-types-pseudo-destructor.cpp
@@ -650,6 +655,7 @@ SemaCXX/source_location.cpp
 SemaCXX/static-initializers.cpp
 SemaCXX/subst-restrict.cpp
 SemaCXX/suppress-availability-error-cf-options.cpp
+SemaCXX/switch-implicit-fallthrough-macro.cpp
 SemaCXX/switch-implicit-fallthrough-off-by-default.cpp
 SemaCXX/tag-ambig.cpp
 SemaCXX/template-default-param-through-using.cpp
@@ -729,6 +735,7 @@ SemaTemplate/instantiate-member-specialization.cpp
 SemaTemplate/instantiate-non-type-template-parameter.cpp
 SemaTemplate/instantiate-overloaded-arrow.cpp
 SemaTemplate/instantiate-partial-spec.cpp
+SemaTemplate/instantiate-static-local.cpp
 SemaTemplate/instantiation-default-3.cpp
 SemaTemplate/issue150.cpp
 SemaTemplate/member-function-template.cpp

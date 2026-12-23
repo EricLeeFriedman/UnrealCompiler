@@ -5658,6 +5658,19 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     Module* m = e->m;
     const Decl& d = p->decls.data[decl];
     u64 key = (u64{e->inst} << 32) | decl;
+    // (In a lambda with "auto" parameters, each call's types make a function of their own, with
+    // static variables of its own: "[](auto w) { static int count; }" for an int and a double.)
+    // (Those of its own body: not the enclosing function's, which a lambda in it names, "static
+    // constexpr auto base = [...]; [](auto x) { base(x); }". The variant once the innermost such
+    // lambda around the declaration was bound.)
+    u64 variant = 0;
+    for (u32 k = e->typer.auto_count; k-- > 0 && variant == 0;) {
+        u32 lambda_scope = p->decls.data[e->typer.auto_params[k]].scope;
+        for (u32 at = d.scope, steps = 0; at > 1 && steps < 64 && variant == 0; at = p->scopes.data[at].parent, ++steps) {
+            if (at == lambda_scope) variant = e->typer.auto_variants[k];
+        }
+    }
+    if (variant != 0) key = hash_u64(key ^ variant) | (u64{1} << 63);
     // (A thread_local one is one object for each thread, whose first value is a constant.)
     bool per_thread = has_specifier(s, decl, Kw::thread_local_);
     for (u32 i = 0; i < m->static_keys.count; ++i) {

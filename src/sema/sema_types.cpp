@@ -638,6 +638,7 @@ const char* sema_diag_text(DiagCode code) {
     switch (code) {
         case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
         case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
+        case DiagCode::NoDeductionGuide: return "no viable constructor or deduction guide for deduction of template arguments";
         case DiagCode::UndeclaredIdentifier: return "a name that is not declared";
         case DiagCode::UnknownTypeName: return "a type name that is not declared";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";

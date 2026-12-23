@@ -10528,27 +10528,36 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             if (!(ft.flags & (kTypeVariadic | kTypeNoProto))) return fail(e, "a call with more arguments than parameters");
             if (given_here != nullptr) return fail(e, "a call with more arguments than parameters");
             Expr extra = body_expr(&e->typer, arg);
-            if (extra.type != 0 && !is_unresolved(s, extra.type) && canonical_type(s, extra.type).kind == TypeKind::Record) {
+            const TypeKind extra_kind = extra.type != 0 && !is_unresolved(s, extra.type) ? canonical_type(s, extra.type).kind : TypeKind::None;
+            if (extra_kind == TypeKind::Record || extra_kind == TypeKind::Closure) {
                 // An object: a copy of its bytes (MSVC copies it bit for bit, whatever its copy
                 // constructor), in a register if it is of 1, 2, 4 or 8 bytes, else the copy's
                 // address.
                 QualType held = canonical(s, extra.type) & ~kQualMask;
-                const RecordLayout* layout = plain_layout(s, held);
-                if (layout == nullptr || layout->size == 0) return fail(e, "an object of this class given to \"...\"");
+                u32 size = 0;
+                u32 align = 0;
+                if (extra_kind == TypeKind::Closure) {
+                    // (A closure's bytes are what it captures, one that captures nothing too.)
+                    if (!closure_size(e, held, &size, &align)) return Val{};
+                } else if (const RecordLayout* layout = plain_layout(s, held); layout != nullptr) {
+                    size = layout->size;
+                    align = layout->align;
+                }
+                if (size == 0) return fail(e, "an object of this class given to \"...\"");
                 Val from = with_address(e, expr(e, arg));
                 if (e->why != nullptr) return Val{};
                 if (!from.is_lvalue) return fail(e, "an object given to \"...\" that is not in memory");
-                Str copy = temp_slot(e, layout->size, layout->align);
+                Str copy = temp_slot(e, size, align);
                 if (e->why != nullptr) return Val{};
                 ensure_block(e);
                 e->m->uses_memcpy = true;
-                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", layout->align, S(copy),
-                     address_align(e, from.text, layout->align), S(from.text), layout->size);
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", align, S(copy),
+                     address_align(e, from.text, align), S(from.text), size);
                 Val v = {};
-                if (layout->size == 1 || layout->size == 2 || layout->size == 4 || layout->size == 8) {
-                    v.scalar = Scalar{kInt, static_cast<u8>(layout->size * 8), false};
+                if (size == 1 || size == 2 || size == 4 || size == 8) {
+                    v.scalar = Scalar{kInt, static_cast<u8>(size * 8), false};
                     v.text = temp_name(e);
-                    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(v.text), reg_type(v.scalar), S(copy), layout->align);
+                    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(v.text), reg_type(v.scalar), S(copy), align);
                 } else {
                     v.scalar = Scalar{kPointer, 64, false};
                     v.text = copy;
@@ -23544,6 +23553,8 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     }
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Lambda) list_captures(e, lambda, node, first, depth);
+    // (An operand that is not evaluated captures nothing, "sizeof(t)".)
+    if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Noexcept) return;
     if (n.kind == NodeKind::Name && n.ref != 0) {
         capture_decl(e, lambda, n.ref, first, depth);
         return;

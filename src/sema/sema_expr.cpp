@@ -7375,6 +7375,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 if (p->scopes.data[linked].kind == ScopeKind::Namespace && named != nullptr && *named != 0) by_count_ok = false;
             }
         }
+        // (Nor where one is written in a block around the call: its namespace may have another.)
+        if (by_count_ok && block_directives_open(s, t->function, target->tok)) by_count_ok = false;
     }
     if (by_count_ok) {
         bool certain = false;

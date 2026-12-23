@@ -3806,7 +3806,7 @@ OverloadResult choose(Set* set) {
         // namespace's "operator<<(std::ostream&, unsigned long long)", as abseil's
         // detect_specialization means to be.)
         bool plain_pair = two && !a.is_template && !b.is_template && a.tmpl == 0 && b.tmpl == 0 && !a.reversed && !b.reversed && !a.inherited && !b.inherited &&
-                          a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.decl != 0 && b.decl != 0 && a.conv_count == b.conv_count && a.conv_count != 0;
+                          a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.decl != 0 && b.decl != 0 && a.conv_count == b.conv_count;
         for (u32 i = 0; i < a.conv_count && plain_pair; ++i) {
             Rank rank = a.conv[i].rank;
             plain_pair = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || told_user(a.conv[i], b.conv[i]) ||
@@ -5232,6 +5232,11 @@ static bool all_conversion_functions(Sema* s, Entity from, bool without_template
         if (!all_conversion_functions(s, Entity{base.decl, base.inst}, without_templates, out, count, below, below_count, depth + 1)) return false;
     }
     return true;
+}
+
+bool block_directives_open(Sema* s, u32 from, u32 before) {
+    u32 one = 0;
+    return block_directives(s, from, before, &one, 1) != 0;
 }
 
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct) {

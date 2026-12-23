@@ -14101,6 +14101,30 @@ Val new_expr(Emit* e, u32 node) {
     return v;
 }
 
+// How many rows of the array type `row` the initializers of "new T[n][4]{...}" fill: one for each
+// list or string literal, or where the braces are left out, as many as the numbers need. 0 for any
+// other list, or a row of objects.
+static u64 rows_initialized(Emit* e, u32 init, QualType row) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u64 per_row = 0;
+    const QualType innermost = innermost_element(s, row, &per_row);
+    if (per_row == 0 || canonical_type(s, innermost).kind == TypeKind::Record) return 0;
+    u64 braced = 0;
+    u64 numbers = 0;
+    for (u32 item = p->nodes.data[init].first; item != 0; item = p->nodes.data[item].next) {
+        const NodeKind kind = p->nodes.data[item].kind;
+        if (kind == NodeKind::Pack || kind == NodeKind::Designator) return 0;
+        if (kind == NodeKind::InitList || literal_for_array(e, item, row) != 0) {
+            ++braced;
+        } else {
+            ++numbers;
+        }
+    }
+    if (braced != 0 && numbers != 0) return 0;
+    return braced != 0 ? braced : (numbers + per_row - 1) / per_row;
+}
+
 static Val new_checked(Emit* e, u32 node, NewCheck* check) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -14203,14 +14227,15 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
     }
     bool plain_array = canonical_type(s, made).kind == TypeKind::Array && !is_array_of_objects(s, made, bound != 0) && empty_init &&
                        ((bound == 0 && placement != 0 && (!has_init || p->nodes.data[init].kind == NodeKind::ParenInit)) || (bound != 0 && placement == 0 && (!has_init || p->nodes.data[init].kind == NodeKind::ParenInit)));
-    // "new char[2][4]{"ab", "cd"}": rows of characters, each from a string literal.
-    bool text_rows = canonical_type(s, made).kind == TypeKind::Array && bound != 0 && placement == 0 && !empty_init;
-    for (u32 item = text_rows ? p->nodes.data[init].first : 0; item != 0 && text_rows; item = p->nodes.data[item].next) text_rows = literal_for_array(e, item, made) != 0;
-    if ((canonical_type(s, made).kind == TypeKind::Array && !plain_array && !text_rows) || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
+    // "new char[n][4]{{'a'}, "bc"}" and "new int[n][2]{1, 2, 3}": as many rows as the initializers
+    // make, each as a variable of the row's type takes them, and zeros after.
+    u64 rows = canonical_type(s, made).kind == TypeKind::Array && bound != 0 && placement == 0 && !empty_init ? rows_initialized(e, init, made) : 0;
+    const bool by_rows = rows != 0;
+    if ((canonical_type(s, made).kind == TypeKind::Array && !plain_array && !by_rows) || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
     Scalar sc = scalar_of(s, made);
     bool is_class = canonical_type(s, made).kind == TypeKind::Record;
     if (is_class && plain_layout(s, made) == nullptr) return fail(e, "new of a class that is not plain");
-    if (!is_class && !plain_array && !text_rows && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
+    if (!is_class && !plain_array && !by_rows && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
     Val v = {};
     v.type = typed.type;
     v.scalar = Scalar{kPointer, 64, false};
@@ -14246,7 +14271,13 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             bool empty_list = has_init && p->nodes.data[init].first == 0;
             bool made_each = (!has_init || empty_list) && is_class && !default_does_nothing(e, made, 0);
             bool zeroed = empty_list && !made_each;
-            if ((has_init && !empty_list) || (is_class && needs_destruction(s, made, 0) && !reserved) || (zeroed && is_class && !zero_object(s, made, 0))) {
+            // "new (p) char[8]{"hi"}": into memory given, with a bound known here, as a variable
+            // of that array type takes the list.
+            Value length = {};
+            Why length_why = Why::None;
+            const bool filled = given_memory && has_init && !empty_list && !is_class && scalar_node(s, bound, e->typer.env, &length, &length_why) && length.object == 0 &&
+                                length.bits != 0 && length.bits <= ~u32{0};
+            if ((has_init && !empty_list && !filled) || (is_class && needs_destruction(s, made, 0) && !reserved) || (zeroed && is_class && !zero_object(s, made, 0))) {
                 return fail(e, "new with these placement arguments");
             }
             if (!given_memory && !by_allocator) return fail(e, "new with these placement arguments");
@@ -14254,6 +14285,10 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                 Val given = rvalue(e, where);
                 if (e->why != nullptr) return Val{};
                 v.text = given.text;
+                if (filled) {
+                    if (array_items_into(e, p->nodes.data[init].first, v.text, type_array(s, made, length.bits, false), false) != 0) return fail(e, "new of an array with initializers");
+                    return e->why == nullptr ? v : Val{};
+                }
                 if (!made_each && !zeroed) return v;
             }
             u32 given[kMaxCallArgs] = {};
@@ -14452,6 +14487,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                 asked = temp_name(e);
                 putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(asked), S(bytes), cookie);
             }
+            if (by_rows) given_items = rows;
             if (given_items != 0 && known < given_items) {
                 // (Fewer than are given: no array is that large, and the allocation function says so, [expr.new]/8.)
                 Str few = temp_name(e);
@@ -14538,6 +14574,19 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                     construct_each(e, element, has_init ? init : 0, v.text, total, element_size);
                     return v;
                 }
+            }
+            if (by_rows) {
+                if (array_items_into(e, p->nodes.data[init].first, v.text, type_array(s, made, rows, false), false) != 0) return fail(e, "new of an array with initializers");
+                if (e->why != nullptr) return Val{};
+                if (known != rows) {
+                    ensure_block(e);
+                    Str after = temp_name(e);
+                    putf(e->out, "  %.*s = sub i64 %.*s, %llu\n", S(after), S(bytes), static_cast<unsigned long long>(rows * size));
+                    e->m->uses_memset = true;
+                    Str at = offset_address(e, v.text, rows * size);
+                    putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(at), S(after));
+                }
+                return v;
             }
             if (has_init && !made_each) {
                 // "new T[n]()": zeros.

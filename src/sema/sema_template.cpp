@@ -2794,24 +2794,111 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst) { return clause_holds(s, trailing_requires(s, fn), Env{inst, fn}); }
 bool has_trailing_requires(const Sema* s, u32 fn) { return trailing_requires(s, fn) != 0; }
 
-bool same_trailing_clause(const Sema* s, u32 a_fn, u32 b_fn) {
-    u32 a = trailing_requires(s, a_fn);
-    u32 b = trailing_requires(s, b_fn);
-    if (a == 0 || b == 0) return a == b;
-    // Token by token, up to what ends the clause: its kind, and an identifier's name.
-    int depth = 0;
-    for (u32 i = 1; i < 512 && a + i < s->p->toks.count && b + i < s->p->toks.count; ++i) {
+// Whether the tokens from `a` and from `b`, `n` of each, are the same.
+static bool same_tokens(Sema* s, u32 a, u32 b, u32 n) {
+    for (u32 i = 0; i < n; ++i) {
         const PpToken& x = tok_at(s, a + i);
         const PpToken& y = tok_at(s, b + i);
-        // (Both end where the clause does, one before a body and the other before a ';', a
-        // declaration and its definition.)
-        auto ends = [](Tok k) { return k == Tok::LBrace || k == Tok::Semi || k == Tok::Equal || k == Tok::Colon; };
-        if (depth == 0 && ends(x.kind) && ends(y.kind)) return true;
-        if (x.kind != y.kind || (x.kind == Tok::Identifier && x.ident != y.ident) || (x.kind == Tok::Number && x.length != y.length)) return false;
-        if (x.kind == Tok::LParen || x.kind == Tok::LSquare || x.kind == Tok::LBrace) ++depth;
-        if (x.kind == Tok::RParen || x.kind == Tok::RSquare || x.kind == Tok::RBrace) --depth;
+        if (x.kind != y.kind) return false;
+        if (x.kind == Tok::Identifier && x.ident != y.ident) return false;
+        if (x.kind >= Tok::Number && x.kind <= Tok::Utf32StringLiteral) {
+            Temp temp = temp_begin(&s->scratch);
+            bool same = str_eq(pp_spelling(s->p->pp, &s->scratch, x), pp_spelling(s->p->pp, &s->scratch, y));
+            temp_end(temp);
+            if (!same) return false;
+        }
     }
-    return false;
+    return true;
+}
+
+// The token after the constraint-expression of the requires-clause at `req`, primaries joined by "&&" and "||", or 0 if it is
+// not read so.
+static u32 clause_expression_end(const Sema* s, u32 req) {
+    const u32 count = s->p->toks.count;
+    u32 tok = req + 1;
+    while (tok < count) {
+        // A primary: a group, a requires-expression, a literal, or a name with its qualifiers and template arguments.
+        if (kw_at(s, tok) == Kw::requires_) {
+            ++tok;
+            if (tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, count);
+            if (!tok_is(s, tok, Tok::LBrace)) return 0;
+            tok = skip_group(s, tok, count);
+        } else if (tok_is(s, tok, Tok::LParen)) {
+            tok = skip_group(s, tok, count);
+        } else if (kw_at(s, tok) == Kw::true_ || kw_at(s, tok) == Kw::false_ || tok_is(s, tok, Tok::Number)) {
+            ++tok;
+        } else {
+            for (;;) {
+                if (tok_is(s, tok, Tok::ColonColon)) ++tok;
+                if (kw_at(s, tok) == Kw::template_) ++tok;
+                if (tok >= count || tok_at(s, tok).kind != Tok::Identifier) return 0;
+                ++tok;
+                if (tok_is(s, tok, Tok::Less)) tok = skip_template_args(s, tok);
+                if (tok == 0) return 0;
+                if (!tok_is(s, tok, Tok::ColonColon)) break;
+            }
+        }
+        if (!tok_is(s, tok, Tok::AmpAmp) && !tok_is(s, tok, Tok::PipePipe)) return tok;
+        ++tok;
+    }
+    return 0;
+}
+
+// The place of function parameter `param` among its function's, from 1.
+static u32 function_param_place(const Parser* p, u32 param) {
+    u32 place = 1;
+    for (u32 c = p->decls.data[p->decls.data[param].parent].first_child; c != 0 && c != param; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Param) ++place;
+    }
+    return place;
+}
+
+// Whether the requires-clauses at `a` and `b` are written alike, token for token, a parameter of a template (the function's own or
+// one around it) or of the function in each standing for the one at its place in the other. Two of one function are.
+static bool same_clause(Sema* s, u32 a, u32 b) {
+    const Parser* p = s->p;
+    const u32 a_end = clause_expression_end(s, a);
+    const u32 b_end = clause_expression_end(s, b);
+    if (a_end == 0 || b_end == 0 || a_end - a != b_end - b) return false;
+    for (u32 i = 1; a + i < a_end; ++i) {
+        const PpToken& x = tok_at(s, a + i);
+        if (x.kind == Tok::Identifier && tok_at(s, b + i).kind == Tok::Identifier) {
+            const u32 u = p->tok_ref.data[a + i];
+            const u32 v = p->tok_ref.data[b + i];
+            const DeclKind uk = p->decls.data[u].kind;
+            const DeclKind vk = p->decls.data[v].kind;
+            const bool u_param = u != 0 && is_template_param(uk);
+            const bool v_param = v != 0 && is_template_param(vk);
+            if (u_param != v_param) return false;
+            if (u_param) {
+                if (uk != vk || param_depth(s, u) != param_depth(s, v) || (s->param_pos.data[u] & 0xFFFF) != (s->param_pos.data[v] & 0xFFFF)) return false;
+                continue;
+            }
+            if (u != 0 && v != 0 && uk == DeclKind::Param && vk == DeclKind::Param) {
+                if (function_param_place(p, u) != function_param_place(p, v)) return false;
+                continue;
+            }
+        }
+        if (!same_tokens(s, a + i, b + i, 1)) return false;
+    }
+    return true;
+}
+
+bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn) {
+    const u32 a = trailing_requires(s, a_fn);
+    const u32 b = trailing_requires(s, b_fn);
+    return a == 0 || b == 0 ? a == b : same_clause(s, a, b);
+}
+
+ClauseMatch compare_clauses(Sema* s, u32 a_fn, u32 b_fn) {
+    const u32 a_trailing = trailing_requires(s, a_fn);
+    const u32 b_trailing = trailing_requires(s, b_fn);
+    const u32 a_leading = leading_requires(s, a_fn);
+    const u32 b_leading = leading_requires(s, b_fn);
+    if ((a_trailing != 0) != (b_trailing != 0) || (a_leading != 0) != (b_leading != 0)) return ClauseMatch::Differ;
+    if (a_trailing != 0 && !same_clause(s, a_trailing, b_trailing)) return ClauseMatch::Unsure;
+    if (a_leading != 0 && !same_clause(s, a_leading, b_leading)) return ClauseMatch::Unsure;
+    return ClauseMatch::Same;
 }
 
 namespace {
@@ -2854,23 +2941,6 @@ static bool conjunction_parts(const Sema* s, u32 begin, u32 end, u32* starts, u3
         start = tok + 1;
     }
     return depth == 0;
-}
-
-// Whether the tokens from `a` and from `b`, `n` of each, are the same.
-static bool same_tokens(Sema* s, u32 a, u32 b, u32 n) {
-    for (u32 i = 0; i < n; ++i) {
-        const PpToken& x = tok_at(s, a + i);
-        const PpToken& y = tok_at(s, b + i);
-        if (x.kind != y.kind) return false;
-        if (x.kind == Tok::Identifier && x.ident != y.ident) return false;
-        if (x.kind >= Tok::Number && x.kind <= Tok::Utf32StringLiteral) {
-            Temp temp = temp_begin(&s->scratch);
-            bool same = str_eq(pp_spelling(s->p->pp, &s->scratch, x), pp_spelling(s->p->pp, &s->scratch, y));
-            temp_end(temp);
-            if (!same) return false;
-        }
-    }
-    return true;
 }
 
 // The parts of function `fn`'s trailing requires-clause: up to the body, "= default" or the
@@ -3228,11 +3298,9 @@ static u32* tokens_with_params(Sema* s, u32 begin, u32 end, const Deduction* own
 }
 
 // The constraints of a function template of the parameters `own`, normalized into `out`: the concept each type parameter is written
-// with ("template <C T>", "C<A> auto x"), and the trailing requires-clause. `stand` holds the token that stands for each parameter.
-// (A clause after the template's head is not followed.)
+// with ("template <C T>", "C<A> auto x"), and its requires-clauses. `stand` holds the token that stands for each parameter.
 static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own, const u32* stand, Normalized* out) {
     const Parser* p = s->p;
-    if (leading_requires(s, fn) != 0) out->failed = true;
     for (u32 i = 0; i < own->count && !out->failed; ++i) {
         const u32 param = own->params[i];
         // (A pack's constraint, "C... T", is a fold over it: not followed.)
@@ -3317,21 +3385,17 @@ static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own
         }
         if (!out->failed) normalize_into(s, p->decls.data[concept_decl].scope, seq, len, out, 1);
     }
-    const u32 clause = trailing_requires(s, fn);
-    if (clause == 0 || out->failed) return;
-    u32 end = 0;
-    int depth = 0;
-    for (u32 tok = clause + 1; tok < p->toks.count && tok < clause + 512 && end == 0; ++tok) {
-        const Tok k = tok_at(s, tok).kind;
-        if (depth == 0 && (k == Tok::LBrace || k == Tok::Semi || k == Tok::Equal || k == Tok::Colon)) end = tok;
-        if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++depth;
-        if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --depth;
+    // Then the clause after the template's head and the one after the declarator.
+    const u32 clauses[2] = {leading_requires(s, fn), trailing_requires(s, fn)};
+    for (u32 clause : clauses) {
+        if (clause == 0 || out->failed) continue;
+        const u32 end = clause_expression_end(s, clause);
+        if (end == 0) {
+            out->failed = true;
+            return;
+        }
+        normalize_into(s, p->decls.data[fn].scope, tokens_with_params(s, clause + 1, end, own, stand), end - (clause + 1), out, 0);
     }
-    if (end <= clause + 1) {
-        out->failed = true;
-        return;
-    }
-    normalize_into(s, p->decls.data[fn].scope, tokens_with_params(s, clause + 1, end, own, stand), end - (clause + 1), out, 0);
 }
 
 // Of two function templates of like parameters, both constrained, the one whose constraints subsume the other's

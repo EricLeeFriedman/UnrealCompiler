@@ -740,7 +740,12 @@ bool declares_comma_operator(Sema* s);
 bool has_trailing_requires(const Sema* s, u32 fn);
 // Whether functions `a_fn` and `b_fn` have the same requires-clause after their declarators, written
 // alike, or neither has one: two declarations of one function, as far as that tells.
-bool same_trailing_clause(const Sema* s, u32 a_fn, u32 b_fn);
+bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn);
+// Whether functions `a_fn` and `b_fn`, a declaration and a definition alike in their types, have the same requires-clauses, before
+// and after their declarators: Differ where one has a clause and the other none, which makes them two functions, Unsure where both
+// have one, written differently.
+enum class ClauseMatch : u8 { Differ, Unsure, Same };
+ClauseMatch compare_clauses(Sema* s, u32 a_fn, u32 b_fn);
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
 // Of two functions' trailing requires-clauses, which subsumes the other, written as a conjunction
 // of parts token for token the same in each: -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither is seen
@@ -949,6 +954,8 @@ QualType body_named_class(Typer* t, u32 node);
 u32 member_qualifier_start(Sema* s, u32 after);
 QualType class_or_base_named(Sema* s, Entity cls, u32 ident);
 bool body_name(Typer* t, u32 node, u32* decl, u32* inst);  // the declaration a Name node names
+// A member found as a using-declaration alone in its class, "using Base::m;": *decl and *inst made the base's.
+void base_members_of_using(Sema* s, u32* decl, u32* inst);
 // The declaration of member function `fn` inside its class: itself, or for a definition
 // written outside the class, the declaration there. `fn` for what is not a member.
 u32 member_declaration(Sema* s, u32 fn, u32 inst);

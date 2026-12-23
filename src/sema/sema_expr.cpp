@@ -635,9 +635,10 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         if (p->lang_c && !is_template && xd.init != 0 && p->nodes.data[xd.init].kind == NodeKind::Body) return x;
         u32 other = is_template ? xd.target : x;
         if (defines(s, fn, other, inst, &type)) {
-            // (The one whose requires-clause is written as `fn`'s, among several of one type.)
-            if (same_trailing_clause(s, fn, other)) return other;
-            if (loose_later == 0) loose_later = other;
+            // (The one whose requires-clauses are written as `fn`'s, among several of one type.)
+            const ClauseMatch match = compare_clauses(s, fn, other);
+            if (match == ClauseMatch::Same) return other;
+            if (match == ClauseMatch::Unsure && loose_later == 0) loose_later = other;
         }
     }
     if (loose_later != 0) return loose_later;
@@ -651,9 +652,12 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
             const Decl& xd = p->decls.data[s->outside_list.data[at - 1].decl];
             if (xd.kind != pd.kind) continue;
             u32 other = is_template ? xd.target : s->outside_list.data[at - 1].decl;
-            if (defines(s, fn, other, inst, &type)) return other;
+            if (!defines(s, fn, other, inst, &type)) continue;
+            const ClauseMatch match = compare_clauses(s, fn, other);
+            if (match == ClauseMatch::Same) return other;
+            if (match == ClauseMatch::Unsure && loose_later == 0) loose_later = other;
         }
-        return fn;
+        return loose_later != 0 ? loose_later : fn;
     }
     u32 scope_owner = p->scopes.data[pd.scope].owner;
     bool class_templated = scope_owner != 0 && (p->decls.data[scope_owner].flags & kDeclTemplated) && !(p->decls.data[scope_owner].flags & kDeclSpecialization);
@@ -679,10 +683,11 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         if (owner_partial && other != 0 && !qualifier_is_primary(s, other) && !qualifier_is_spec(s, other, scope_owner)) continue;
         if (defines(s, fn, other, inst, &type)) {
             // (Of several of one type, "void g() requires C<T>" and "void g() requires (!C<T>)": the
-            // one whose requires-clause is written as `fn`'s; any, if none is, as its template
-            // parameters may be named otherwise.)
-            if (same_trailing_clause(s, fn, other)) return other;
-            if (loose == 0) loose = other;
+            // one whose requires-clauses are written as `fn`'s. If none is, any with clauses in the same
+            // places, as a name in them may be written otherwise, "C<iterator>" and "C<typename A<T>::iterator>".)
+            const ClauseMatch match = compare_clauses(s, fn, other);
+            if (match == ClauseMatch::Same) return other;
+            if (match == ClauseMatch::Unsure && loose == 0) loose = other;
         }
     }
     if (loose != 0) return loose;
@@ -699,10 +704,13 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
             const Decl& xd = p->decls.data[x];
             u32 other = is_template ? xd.target : x;
             if (xd.kind != pd.kind || other == 0 || member_specialization_inst(s, other) != 0 || qualifier_is_primary(s, other) || !qualifier_is_spec(s, other, owner)) continue;
-            if (defines(s, fn, other, inst, &type)) return other;
+            if (!defines(s, fn, other, inst, &type)) continue;
+            const ClauseMatch match = compare_clauses(s, fn, other);
+            if (match == ClauseMatch::Same) return other;
+            if (match == ClauseMatch::Unsure && loose == 0) loose = other;
         }
     }
-    return fn;
+    return loose != 0 ? loose : fn;
 }
 
 // A function in a template's instance that an expression means: if its body is here, the body
@@ -2894,6 +2902,30 @@ static void bind_own_type_pack(Typer* inner, u32 lambda, u32 param, const QualTy
     inner->own_value_args[inner->own_value_count++] = pack;
 }
 
+// The pack among a lambda's own template parameters that its parameter pack is declared with, "[]<class... T>(T&&... Args)", from
+// the arguments `args` that one takes: an element from each, into the slot nothing has been deduced for yet. True also where there
+// is no such pack, false where an argument does not fit.
+static bool deduce_own_type_pack(Sema* s, const u32* own, u32 own_count, QualType declared, const Expr* args, u32 count, TArg* slots) {
+    const Parser* p = s->p;
+    u32 which = own_count;
+    for (u32 k = 0; k < own_count; ++k) {
+        if ((p->decls.data[own[k]].flags & kDeclPack) && p->decls.data[own[k]].kind == DeclKind::TemplateTypeParam && slots[k].kind == ArgKind::None) which = k;
+    }
+    if (which == own_count || count > kMaxCallArgs) return true;
+    TArg elements[kMaxCallArgs] = {};
+    for (u32 j = 0; j < count; ++j) {
+        TArg one[8] = {};
+        if (args[j].type == 0 || !deduce_own_params(s, own, own_count, declared, &args[j], 0, one)) return false;
+        if (one[which].kind == ArgKind::Pack && static_cast<u32>(one[which].value) == 1) one[which] = s->targs.data[one[which].value >> 32];
+        if (one[which].kind != ArgKind::Type) return false;
+        elements[j] = one[which];
+    }
+    slots[which].kind = ArgKind::Pack;
+    slots[which].value = (u64{s->targs.count} << 32) | count;
+    s->targs.append(elements, count);
+    return true;
+}
+
 void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 variant, u32 bound_count) {
     Sema* s = inner->s;
     const Parser* p = s->p;
@@ -2949,25 +2981,10 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
         for (u32 param = n.ref; param != 0 && i < n.op && fits; param = p->decls.data[param].next, ++i) {
             if (!(p->decls.data[param].flags & kDeclPack)) continue;
             QualType declared = expr_decl_type(s, param, inner->body_inst != 0 ? inner->env.inst : 0);
-            u32 which = own_count;
-            for (u32 k = 0; k < own_count; ++k) {
-                if ((p->decls.data[own[k]].flags & kDeclPack) && p->decls.data[own[k]].kind == DeclKind::TemplateTypeParam && slots[k].kind == ArgKind::None) which = k;
-            }
-            if (declared == 0 || !is_unresolved(s, declared) || which == own_count || bound_count - i > kMaxCallArgs) break;
-            TArg elements[kMaxCallArgs] = {};
-            u32 element_count = 0;
-            for (u32 j = i; j < bound_count && fits; ++j) {
-                TArg one[8] = {};
-                Expr given = of_declared(s, bound[j], false);
-                fits = given.type != 0 && deduce_own_params(s, own, own_count, declared, &given, 0, one);
-                if (fits && one[which].kind == ArgKind::Pack && static_cast<u32>(one[which].value) == 1) one[which] = s->targs.data[one[which].value >> 32];
-                fits = fits && one[which].kind == ArgKind::Type;
-                if (fits) elements[element_count++] = one[which];
-            }
-            if (!fits) break;
-            slots[which].kind = ArgKind::Pack;
-            slots[which].value = (u64{s->targs.count} << 32) | element_count;
-            s->targs.append(elements, element_count);
+            if (declared == 0 || !is_unresolved(s, declared) || bound_count - i > kMaxCallArgs) break;
+            Expr given[kMaxCallArgs] = {};
+            for (u32 j = i; j < bound_count; ++j) given[j - i] = of_declared(s, bound[j], false);
+            fits = deduce_own_type_pack(s, own, own_count, declared, given, bound_count - i, slots);
             break;
         }
         inner->own_value_count = 0;
@@ -4739,12 +4756,14 @@ Expr call_result(Sema* s, u32 fn, u32 inst) {
     return of_declared(s, ft.a, false);
 }
 
+}  // namespace
+
 // The result of calling the member operator `name` (operator[], operator(), operator->) of a
 // class object with `argc` arguments. Those are always members, so the class's own say.
 // `call`, if not 0, is the Call node this is the meaning of: the function is noted for it.
-// A member function found as a using-declaration alone in its class ("using
-// Super::operator->;"): the base's functions of that name, *decl and *inst made those.
-static void base_functions_of_using(Sema* s, u32* decl, u32* inst) {
+// A member found as a using-declaration alone in its class ("using Super::operator->;",
+// "using Super::field;"): the base's members of that name, *decl and *inst made those.
+void base_members_of_using(Sema* s, u32* decl, u32* inst) {
     const Parser* p = s->p;
     for (u32 steps = 0; steps < 8; ++steps) {
         const Decl& d = p->decls.data[*decl];
@@ -4767,6 +4786,8 @@ static void base_functions_of_using(Sema* s, u32* decl, u32* inst) {
         *inst = found_inst;
     }
 }
+
+namespace {
 
 // The operator-> a class object is given, from its declarations from `found`: as
 // pick_function picks it, or the only one, a template whose arguments are all defaults
@@ -4798,7 +4819,7 @@ Expr member_operator(Sema* s, Entity cls, u32 quals, u32 name, u32 argc, u64 cal
     u32 inst = 0;
     Why why = Why::None;
     if (lookup_in_class(s, cls.decl, cls.inst, name, &found, &inst, &why, 0) != Found::Yes) return unknown();
-    base_functions_of_using(s, &found, &inst);
+    base_members_of_using(s, &found, &inst);
     bool certain = false;
     u32 fn = argc == 0 && name == kNameOperatorTok + static_cast<u32>(Tok::Arrow) ? pick_arrow(s, found, &inst, quals, &certain) : pick_function(s, found, inst, argc, quals, &certain);
     if (fn == 0) return unknown();
@@ -16998,7 +17019,7 @@ u32 body_arrow_function(Sema* s, QualType cls, u32* inst) {
     u32 found = 0;
     Why why = Why::None;
     if (lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &found, inst, &why, 0) != Found::Yes) return 0;
-    base_functions_of_using(s, &found, inst);
+    base_members_of_using(s, &found, inst);
     bool certain = false;
     u32 fn = pick_arrow(s, found, inst, qt_quals(canonical(s, cls)), &certain);
     if (fn == 0 || !certain) return 0;
@@ -17255,7 +17276,20 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     // (Every parameter, those left to their defaults too: the function's type is the lambda's.)
     if (count != argc && !(pack == 0 && count == n.op && argc >= required && argc < count)) return 0;
     if (own_count != 0) {
+        // (What a parameter's type names may be deduced from one after it, "[]<class C, class... A>(view<C> v, type_identity_t<format<C,
+        // A...>> f, A&&... a)".)
         u32 i = 0;
+        for (u32 param = n.ref; param != 0 && (i < argc || param == pack); param = p->decls.data[param].next, ++i) {
+            const QualType declared = expr_decl_type(s, param, there.body_inst != 0 ? there.env.inst : 0);
+            if (declared == 0 || !is_unresolved(s, declared)) continue;
+            if (param == pack) {
+                deduce_own_type_pack(s, own, own_count, declared, args + i, argc - i, own_slots);
+                break;
+            }
+            // (Where it deduces nothing, the slots are left as they are.)
+            if (args[i].type != 0) deduce_own_params(s, own, own_count, declared, &args[i], 0, own_slots);
+        }
+        i = 0;
         for (u32 param = n.ref; param != 0 && i < count; param = p->decls.data[param].next, ++i) {
             if (params[i] != 0) continue;
             params[i] = own_param_type(s, param, there.env, own, own_slots, own_count);

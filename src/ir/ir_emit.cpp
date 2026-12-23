@@ -6727,10 +6727,10 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
         while (field_node != 0 && p->nodes.data[field_node].kind == NodeKind::Paren) field_node = p->nodes.data[field_node].first;
         u32 field = 0;
         u32 field_inst = 0;
-        if (field_node == 0 || p->nodes.data[field_node].kind != NodeKind::Name || !body_name(&e->typer, field_node, &field, &field_inst) ||
-            p->decls.data[field].kind != DeclKind::Field) {
-            return fail(e, "a pointer to a data member that is not named");
-        }
+        const bool named = field_node != 0 && p->nodes.data[field_node].kind == NodeKind::Name && body_name(&e->typer, field_node, &field, &field_inst);
+        // ("&D::m" where D has "using Base::m;": the base's member.)
+        if (named) base_members_of_using(s, &field, &field_inst);
+        if (!named || p->decls.data[field].kind != DeclKind::Field) return fail(e, "a pointer to a data member that is not named");
         // The member's place in its own class, and that class's in the one the pointer names.
         Why why = Why::None;
         u32 owner_decl = p->scopes.data[p->decls.data[field].scope].owner;
@@ -10332,9 +10332,30 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     // A function declared "f(this S self, ...)" is called "s.f(...)" with the object as its first
     // argument, there being no "this".
     u32 object_first[kMaxCallArgs] = {};
-    if (closure == nullptr && constructed.len == 0 && object_node != 0 && given == nullptr && has_explicit_object(p, callee)) {
-        if (arrow) return fail(e, "an explicit object function called through a pointer");
+    Val object_given = {};
+    if (closure == nullptr && constructed.len == 0 && given == nullptr && has_explicit_object(p, callee)) {
         if (arg_count >= kMaxCallArgs) return fail(e, "a call with this many arguments");
+        if (object_node == 0 || arrow) {
+            // ("p->f(...)", and "f(...)" in a member function, which is "this->f(...)": what the pointer points to.)
+            QualType pointed = e->this_class;
+            if (object_node == 0) {
+                object_given.text = this_pointer(e);
+                if (e->typer.is_const) pointed |= kQualConst;
+            } else {
+                const Val pointer = arrow_object(e, object_node);
+                if (e->why != nullptr) return Val{};
+                const Type pc = canonical_type(s, pointer.type);
+                if (pc.kind != TypeKind::Pointer) return fail(e, "an explicit object function called through something that is not a pointer");
+                object_given.text = pointer.text;
+                pointed = pc.a;
+            }
+            if (e->why != nullptr) return Val{};
+            object_given.type = pointed;
+            object_given.scalar = scalar_of(s, pointed);
+            object_given.is_lvalue = true;
+            given = &object_given;
+            given_count = 1;
+        }
         object_first[0] = object_node;
         for (u32 i = 0; i < arg_count; ++i) object_first[i + 1] = arg_nodes[i];
         arg_nodes = object_first;
@@ -10537,7 +10558,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             ++all_count;
         }
     }
-    if (given != nullptr) all_count = given_count < kMaxCallArgs ? given_count : u32{kMaxCallArgs};  // (no nodes: the values are at hand)
+    if (given != nullptr && given != &object_given) all_count = given_count < kMaxCallArgs ? given_count : u32{kMaxCallArgs};  // (no nodes: the values are at hand)
     const bool takes_this = closure != nullptr ? closure->with_this : has_object;
     u32 written_count = all_count;
     u32 default_owner = 0;  // the declaration the defaults are written in: they are typed there

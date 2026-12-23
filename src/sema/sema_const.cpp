@@ -9234,6 +9234,8 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         decl = found;
         inst = 0;
     }
+    // ("&D::m" where D has "using Base::m;": the base's member.)
+    base_members_of_using(s, &decl, &inst);
     if (p->decls.data[decl].kind == DeclKind::FunctionTemplate && target == 0 && !tok_is(s, n.tok + 1, Tok::Less)) {
         // (A function template named with no arguments, beside a function of that name: the
         // function, as nothing could deduce the template's arguments, [temp.deduct.funcaddr].)

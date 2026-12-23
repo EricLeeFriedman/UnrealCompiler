@@ -1,0 +1,5 @@
+struct D { virtual int f() { return 1; } };
+struct S { ~S() {} int a; };
+struct I;
+template<class T> int f() { return __is_bitwise_cloneable(T); }
+int run() { return f<D>() + f<S>() * 2 + f<S[2]>() * 4 + f<int&>() * 8 + f<void>() * 16 + f<int[]>() * 32 + f<I&>() * 64 + f<int()>() * 128; }

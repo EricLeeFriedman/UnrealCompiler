@@ -19,8 +19,8 @@ L0:
   %t1 = icmp ne i32 %t0, 0
   br i1 %t1, label %L1, label %L2
 L1:
-  store i8 1, ptr %m1, align 1
   %t2 = call ptr @"??0A@@QEAA@H@Z"(ptr %m0, i32 1)
+  store i8 1, ptr %m1, align 1
   %t3 = call ptr @"??0A@@QEAA@H@Z"(ptr %v20, i32 2)
   %t4 = call i32 @"?f@@YAHXZ"()
   store i32 %t4, ptr %v21, align 4

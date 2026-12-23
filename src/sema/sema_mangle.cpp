@@ -1148,7 +1148,7 @@ static void put_written_result(Mangler* m, const WrittenResult& w) {
 // qualifiers it is declared with ("T* const p" is "Q"), which the function's type does not hold.
 bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templated, bool in_type) {
     Sema* s = m->s;
-    put(m, 'A');  // __cdecl, the only convention on x64
+    put(m, (ft.flags & kTypeVectorcall) ? 'Q' : 'A');  // __cdecl, the one convention on x64 beside __vectorcall
     WrittenResult deduced = fn != 0 && !special ? written_result(s, fn) : WrittenResult{};
     if (special || (deduced.placeholder != 0 && !templated)) {
         // (A function whose result is deduced, "auto f()", and is not a template's: "@" too.)
@@ -1999,6 +1999,14 @@ u32 in_class_declaration(Sema* s, u32 fn, u32 cls, u32 inst) {
 // The first declaration of function `fn` in its scope: the one with the same type declared
 // earliest. A function's name is its first declaration's: the parameters as written there, and
 // whether it is static.
+// A definition need not say "__vectorcall" again, "H S::m(H h) {...}": `ft` with what the
+// declaration `first` says.
+static Type with_convention_of(Sema* s, Type ft, u32 first, u32 inst) {
+    QualType type = decl_type(s, first, inst);
+    if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function) ft.flags |= canonical_type(s, type).flags & kTypeVectorcall;
+    return ft;
+}
+
 u32 first_declaration(Sema* s, u32 fn) {
     const Parser* p = s->p;
     QualType type = decl_type(s, fn, 0);
@@ -2223,7 +2231,8 @@ bool mangle_function(Mangler* m, u32 fn) {
     bool special = d.name == kNameConstructor || d.name == kNameDestructor;
     if (!is_member) {
         put(m, 'Y');
-        return put_function(m, ft, false, tmpl != 0 ? first_template_declaration(s, fn, m->inst) : first_declaration(s, fn), tmpl != 0);
+        u32 first = tmpl != 0 ? first_template_declaration(s, fn, m->inst) : first_declaration(s, fn);
+        return put_function(m, with_convention_of(s, ft, first, m->inst), false, first, tmpl != 0);
     }
     // A member: by its access, and whether it is static or virtual.
     u32 declared = 0;
@@ -2289,7 +2298,7 @@ bool mangle_function(Mangler* m, u32 fn) {
         if (ft.flags & kTypeRefRValue) put(m, 'H');
         put(m, qualifier_code(((ft.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((ft.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u)));
     }
-    return put_function(m, ft, special, declared, tmpl != 0);
+    return put_function(m, with_convention_of(s, ft, declared, m->inst), special, declared, tmpl != 0);
 }
 
 }  // namespace

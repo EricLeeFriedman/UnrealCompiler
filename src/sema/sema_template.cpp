@@ -1023,6 +1023,8 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
             }
             // (A pattern that does not throw takes only a function type that does not; one that may, either.)
             if ((pt.flags & kTypeNoexcept) && !(at.flags & kTypeNoexcept)) return false;
+            // (The calling convention is part of the type: "R __vectorcall(A...)" and "R(A...)".)
+            if ((pt.flags ^ at.flags) & kTypeVectorcall) return false;
             if (!deduce_type(d, pt.a, at.a, depth + 1)) return false;
             for (u32 i = 0; i < pt.c; ++i) {
                 QualType pp = s->type_lists.data[pt.b + i];

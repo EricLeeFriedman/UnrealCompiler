@@ -142,8 +142,8 @@ QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count,
 QualType type_without_noexcept(Sema* s, QualType type) {
     QualType c = canonical(s, type);
     const Type f = type_of(s, c);
-    if (f.kind != TypeKind::Function || !(f.flags & kTypeNoexcept) || (f.flags & kTypeUnresolvedPart)) return c;
-    return canonical(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~kTypeNoexcept)));
+    if (f.kind != TypeKind::Function || !(f.flags & (kTypeNoexcept | kTypeVectorcall)) || (f.flags & kTypeUnresolvedPart)) return c;
+    return canonical(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~(kTypeNoexcept | kTypeVectorcall))));
 }
 
 QualType type_record(Sema* s, u32 class_decl, u32 inst) {

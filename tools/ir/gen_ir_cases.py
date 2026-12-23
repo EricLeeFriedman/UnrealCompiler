@@ -171,7 +171,10 @@ def read_cases(folder, only):
 
 
 DEFINE = re.compile(r'^define\s+(.*?)@"?([^"(]+)"?\((.*)\)[^)]*\{\s*$')
-MACHINE_TYPE = re.compile(r"^(ptr|void|float|double|i\d+)$")
+MACHINE_TYPE = re.compile(r"(?:hva$)|^(ptr|void|float|double|i\d+)$")
+
+
+HVA = re.compile(r"%(?:struct|class)\.[\w.:]+(?= inreg| @|\s*$)|\[\d+ x (?:float|double|<[^>]+>)\](?= inreg| @|\s*$)")
 
 
 def signatures(text):
@@ -183,6 +186,10 @@ def signatures(text):
         if not m:
             continue
         before, name, params = m.groups()
+        if "x86_vectorcallcc" in before:
+            # (A homogeneous aggregate is clang's struct and our array of its members, one and the same to the backend.)
+            before = HVA.sub("hva", before)
+            params = HVA.sub("hva", params)
         result = [word for word in before.split() if MACHINE_TYPE.match(word)]
         shape = [result[-1] if result else "?"]
         depth = 0

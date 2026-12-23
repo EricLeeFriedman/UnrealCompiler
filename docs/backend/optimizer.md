@@ -118,7 +118,7 @@ where inlining pays back its cost: they are not generated, written or linked.
 
 Not there yet: empty blocks and small `if`s of 3, "only reads memory" of 4, the list of functions inlined.
 
-Later, and only if the measurements ask: loop-invariant code, strength reduction. Vectorizing plain
+Later, and only if the measurements ask: strength reduction. Vectorizing plain
 loops is not planned; the target does not count them.
 
 **What it may assume.** Only what LLVM IR promises. A pass that uses a flag (`nuw`, `inbounds`) or drops
@@ -138,6 +138,12 @@ variables are still in memory, so no value of the test is used outside it. After
 phis and a branch on one of them is passed by whoever comes to it with a constant (`opt_jumps`): that is what
 `a && b` leaves behind.
 
+**What a loop need not repeat** (`opt_hoist.cpp`). Last, on the cleaned code, what gives the same in every round is
+computed before the loop, from the innermost loop out. A load moves only when a round cannot end without it (or its
+memory is known to be there) and nothing in the loop may write what it reads; a division, only by a constant. A value
+kept through a loop takes a register, so an address that a load adds up itself stays, and so does one cheap step that
+not every round takes. It took `hash` from 1.29 to 1.14 times `-O2`'s time and `bits.simd` from 1.41 to 1.28.
+
 ## Switching passes off
 
 The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass has a letter, and
@@ -154,6 +160,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `u` | nothing is learned of whether a function throws |
 | `d` | functions nothing refers to stay |
 | `t` | loops that test at their start keep doing so |
+| `h` | what does not change in a loop is computed in every round |
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays |
 
 Changes the passes make count against `--opt-limit=N`. With a limit the optimizer stops changing things after
@@ -163,7 +170,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_flow.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_flow.cpp`, `opt_hoist.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## The code generator

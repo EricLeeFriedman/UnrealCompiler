@@ -1904,7 +1904,7 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                 if (cn.kind == NodeKind::Designator && tok_is(s, cn.tok, Tok::LSquare) && cn.first != 0 && cn.first != cn.last && p->nodes.data[cn.first].next == cn.last) {
                     Value v = {};
                     Why why = Why::None;
-                    if (!eval_node(s, cn.first, env, &v, &why) || (!v.is_unsigned && value_signed(v) < 0)) {
+                    if (!eval_number_node(s, cn.first, env, &v, &why) || (!v.is_unsigned && value_signed(v) < 0)) {
                         indexed = false;
                         break;
                     }
@@ -2464,8 +2464,9 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
             if (e.category != kLvalue && !(quals & kQualConst)) return unknown();
             return lvalue(add_quals(s, e.type, quals));
         case Tok::AmpAmp:
-            if (quals != 0) return unknown();
-            return lvalue(e.type);
+            // ("const auto&&" is no forwarding reference: it binds an rvalue.)
+            if (quals != 0 && e.category == kLvalue) return unknown();
+            return lvalue(add_quals(s, e.type, quals));
         case Tok::Star: {
             QualType pointer = c.kind == TypeKind::Array ? type_pointer(s, c.a) : e.type;
             const Type pc = canonical_type(s, pointer);
@@ -2492,7 +2493,7 @@ Expr field_expr(Sema* s, u32 field, u32 inst, u32 object_quals) {
     if (sx != nullptr && sx->extra != 0) {
         Value width = {};
         Why why = Why::None;
-        if (!eval_node(s, sx->extra, Env{inst, field}, &width, &why)) return unknown();
+        if (!eval_number_node(s, sx->extra, Env{inst, field}, &width, &why)) return unknown();
         e.bit_width = static_cast<u8>(min_of<u64>(width.bits, 254) + 1);
     }
     return e;
@@ -2689,7 +2690,7 @@ u32 first_return(Sema* s, Env env, u32 node, bool* found, u32 depth) {
         u32 taken = condition != 0 ? p->nodes.data[condition].next : 0;
         Value value = {};
         Why why = Why::None;
-        if (taken != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && eval_node(s, condition, env, &value, &why)) {
+        if (taken != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && eval_truth_node(s, condition, env, &value, &why)) {
             skipped = value.bits != 0 ? p->nodes.data[taken].next : taken;
         }
     }
@@ -3090,7 +3091,7 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             QualType declared = sx != nullptr && sx->spec_end > sx->spec_first ? read_type_id(s, sx->spec_first, sx->spec_end, Env{inner->env.inst, written[k]}) : 0;
             Value v = {};
             Why why = Why::None;
-            bool ok = declared != 0 && !is_unresolved(s, declared) && eval_node(s, d.init, Env{inner->env.inst, written[k]}, &v, &why) && v.object == 0;
+            bool ok = declared != 0 && !is_unresolved(s, declared) && eval_number_node(s, d.init, Env{inner->env.inst, written[k]}, &v, &why) && v.object == 0;
             s->pack_subs.truncate(s->pack_subs.count - pushed);
             if (!ok || canonical_type(s, declared).kind != TypeKind::Builtin || !builtin_is_integer(canonical_type(s, declared).builtin)) continue;
             TArg arg = {};
@@ -6610,7 +6611,7 @@ static int list_converts_to_numbers(Typer* t, u32 list, QualType from, QualType 
         Why why = Why::None;
         // (A constant: the value says whether it fits the element, "{1, 2}" for "const unsigned
         // (&)[2]"; one that is no constant narrows.)
-        if (!eval_node(s, item, t->env, &v, &why)) {
+        if (!eval_number_node(s, item, t->env, &v, &why)) {
             if (why == Why::Dependent) return -1;
             return 0;
         }
@@ -6882,6 +6883,27 @@ static void judge_base_access(Typer* t, const OverloadResult& r, const Expr* arg
             return;
         }
     }
+}
+
+// Where an object of a class is converted to `to` by two conversion functions that are equally good: an error, in code as it
+// is written.
+static bool report_ambiguous_conversion(Typer* t, u32 tok, const Expr& object, QualType to, bool direct) {
+    Sema* s = t->s;
+    if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return false;
+    if (!class_conversion_tied(s, object, to, direct)) return false;
+    sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
+    return true;
+}
+
+// The argument at `at` of a call of `fn`, a function that is no template: an error where two conversion functions of its
+// class convert it to the parameter equally well.
+static void report_ambiguous_argument(Typer* t, u32 tok, u32 fn, u32 at, const Expr& arg) {
+    Sema* s = t->s;
+    if (arg.type == 0 || arg.is_list || canonical_type(s, arg.type).kind != TypeKind::Record) return;
+    const QualType function = decl_type(s, fn, 0);
+    if (function == 0 || is_unresolved(s, function)) return;
+    const Type ft = canonical_type(s, function);
+    if (ft.kind == TypeKind::Function && at < ft.c) report_ambiguous_conversion(t, tok, arg, s->type_lists.data[ft.b + at], false);
 }
 
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
@@ -7516,6 +7538,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 }
                 const DeclSyntax* dx = plain_args ? syntax_or_null(s, fn) : nullptr;
                 if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+                for (u32 i = 0; i < argc; ++i) report_ambiguous_argument(t, target->tok, fn, i, arg_type(i));
             }
             judge_chosen(t, fn);
             if (!t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && member_access_denied(t, fn, 0))
@@ -7836,6 +7859,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         const DeclSyntax* dx = plain_args ? syntax_or_null(s, r.decl) : nullptr;
         if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+        for (u32 i = 0; i < argc; ++i) report_ambiguous_argument(t, target->tok, r.decl, i, args[i]);
     }
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && t->judging) {
         // (Where it is judged whether the call is well-formed, a call no candidate is certainly
@@ -8458,6 +8482,11 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     }
     switch (r.kind) {
         case Overload::None:
+            // The built-in "!", "&&" or "||", which takes a class as a bool. (Not where the class has an operator of its own, the
+            // "!" of _bstr_t, which converts to four pointers.)
+            for (u32 i = 0; to_bool && i < count; ++i) {
+                if (canonical_type(s, operands[i].type).kind == TypeKind::Record) report_ambiguous_conversion(t, t->op_tok, operands[i], type_builtin(s, Builtin::Bool), true);
+            }
             // No operator function, and no built-in operator takes the operands either.
             if (possible == 0) {
                 t->invalid = true;
@@ -9144,6 +9173,10 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     if (value_node == 0 || t->in_template || t->judging || s->unevaluated != 0) return;
     if (p->nodes.data[value_node].kind == NodeKind::InitList) return;
     const Type to = canonical_type(s, type);
+    if (!p->lang_c && (to.kind == TypeKind::LValueRef || to.kind == TypeKind::Enum || to.kind == TypeKind::Pointer || to.kind == TypeKind::Builtin)) {
+        Expr object = type_expr(t, value_node, 0);
+        if (object.type != 0 && !object.is_list && canonical_type(s, object.type).kind == TypeKind::Record && report_ambiguous_conversion(t, p->nodes.data[value_node].tok, object, type, direct)) return;
+    }
     bool to_pointer = to.kind == TypeKind::Pointer;
     bool to_number = to.kind == TypeKind::Builtin && to.builtin != Builtin::Void;
     if (!to_pointer && !to_number) return;
@@ -9809,7 +9842,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         if (fc.kind == TypeKind::Builtin && builtin_is_integer(fc.builtin)) {
             Value written = {};
             Why width_why = Why::None;
-            bool is_bit_field = eval_node(s, bx->extra, Env{0, decl}, &written, &width_why);
+            bool is_bit_field = eval_number_node(s, bx->extra, Env{0, decl}, &written, &width_why);
             u64 width = written.bits;
             u64 size = 0;
             u32 align = 0;
@@ -11215,6 +11248,11 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             break;
         }
     }
+    const u32 size_node = s->p->nodes.data[type_node].next;
+    if (array && size_node != 0 && !tok_is(s, tn.tok - 1, Tok::LParen) && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0) {
+        Expr size = type_expr(t, size_node, depth + 1);
+        if (size.type != 0 && class_conversion_tied(s, size, type_builtin(s, Builtin::ULongLong), false)) sema_report(s, s->p->nodes.data[size_node].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
+    }
     // (In a lambda with "auto" parameters, the type may name them, as in node_type.)
     u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 ? bind_auto_subs(t) : 0;
     QualType type = read_type_id(s, tn.tok, end, t->env);
@@ -11298,7 +11336,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             const u32* bound = s->p->bounds.find(opens[i]);
             Value v = {};
             Why why = Why::None;
-            if (bound == nullptr || !eval_node(s, *bound, t->env, &v, &why) || (!v.is_unsigned && value_signed(v) <= 0)) return unknown();
+            if (bound == nullptr || !eval_number_node(s, *bound, t->env, &v, &why) || (!v.is_unsigned && value_signed(v) <= 0)) return unknown();
             type = type_array(s, type, v.bits, false);
         }
     }
@@ -11959,7 +11997,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             return prvalue(type_builtin(s, Builtin::Bool));
         case NodeKind::TypeTrait: return prvalue(type_builtin(s, trait_is_a_number(s, n.tok) ? Builtin::ULongLong : Builtin::Bool));
         case NodeKind::Throw:
-        case NodeKind::Delete: return prvalue(type_builtin(s, Builtin::Void));
+        case NodeKind::Delete: {
+            if (n.first != 0 && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0) {
+                Expr object = type_expr(t, n.first, depth + 1);
+                if (n.kind == NodeKind::Delete && object.type != 0 && class_conversion_several(s, object)) sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
+            }
+            return prvalue(type_builtin(s, Builtin::Void));
+        }
         case NodeKind::New: return new_expr(t, node, depth);
         case NodeKind::CoAwait:
         case NodeKind::CoYield: {
@@ -13318,7 +13362,7 @@ static int lambda_noexcept_for_call(Typer* t, u32 lambda, u32 call, QualType clo
     } else {
         Value value = {};
         Why why = Why::None;
-        if (eval_node(s, *condition, there.env, &value, &why)) result = value.bits != 0 ? 1 : 0;
+        if (eval_truth_node(s, *condition, there.env, &value, &why)) result = value.bits != 0 ? 1 : 0;
     }
     s->pack_subs.truncate(s->pack_subs.count - pushed);
     return result;
@@ -15856,7 +15900,7 @@ static int annotate_branch(void* context, u32 node, u32 function) {
     if (condition == 0 || p->nodes.data[condition].kind == NodeKind::DeclStmt) return 0;
     Value value = {};
     Why why = Why::None;
-    if (!eval_node(s, condition, a->typer.env, &value, &why)) {
+    if (!eval_truth_node(s, condition, a->typer.env, &value, &why)) {
         a->undecided = true;
         return 0;
     }
@@ -16100,7 +16144,7 @@ u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
     if (!*is_bit_field) return 0;
     Value width = {};
     Why why = Why::None;
-    if (!eval_node(s, sx->extra, Env{inst, field}, &width, &why) || width.bits > 64) return 0;
+    if (!eval_number_node(s, sx->extra, Env{inst, field}, &width, &why) || width.bits > 64) return 0;
     return static_cast<u32>(width.bits);
 }
 

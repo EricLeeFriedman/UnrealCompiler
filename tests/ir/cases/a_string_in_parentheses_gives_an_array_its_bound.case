@@ -1,0 +1,5 @@
+// The parentheses of a lone string say nothing: it gives the array's bound and characters, in constant evaluation too.
+struct M { char a[4]; constexpr M() : a(("pq")) {} };
+constexpr int f() { char c[](("pq")); const char b[]{"pq"}; char d[5](("pq")); char e[] = "xy"; e[0] = 'z'; M m; return (int)sizeof(c) * 100000 + b[1] * 1000 + m.a[1] + d[4] + e[0] * 1000000 + e[1] * 100; }
+constexpr int known = f();
+int run() { char g[](((("pq")))); const char h[]{("pq")}; const char* p[]("pq"); char i[] = {("ab")}; return known + f() + (int)(sizeof(g) * 10 + sizeof(h) * 100 + sizeof(p) + sizeof(i)) + g[1] + p[0][1]; }

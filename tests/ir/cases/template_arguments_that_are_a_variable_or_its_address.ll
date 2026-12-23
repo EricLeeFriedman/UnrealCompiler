@@ -10,7 +10,7 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   call void @"??$write@$1?x@@3HA@@YAXH@Z"(i32 9)
-  %t0 = call i32 @"?last@?$Rows@$1?table@@3QAY02$$CBHA@@SAHXZ"()
+  %t0 = call i32 @"?last@?$Rows@$1?table@?A0x74C3D617@@3QAY02$$CBHA@@SAHXZ"()
   %t1 = call i32 @"??$read@$1?x@@3HA@@YAHXZ"()
   %t2 = add nsw i32 %t0, %t1
   %t3 = call i32 @"??$first@$1?counts@@3PAHA@@YAHXZ"()
@@ -31,7 +31,7 @@ L0:
 
 $"??$write@$1?x@@3HA@@YAXH@Z" = comdat any
 
-define internal i32 @"?last@?$Rows@$1?table@@3QAY02$$CBHA@@SAHXZ"() {
+define internal i32 @"?last@?$Rows@$1?table@?A0x74C3D617@@3QAY02$$CBHA@@SAHXZ"() {
 L0:
   %v24 = alloca i32, align 4
   %v25 = alloca [3 x i32], align 4

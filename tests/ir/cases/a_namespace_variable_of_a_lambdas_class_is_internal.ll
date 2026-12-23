@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?Sorted@Observers@@3V<lambda_1>@01@A" = internal global [1 x i8] zeroinitializer, align 1
+@"?Sorted@Observers@@3V<lambda_1>@0?A0x74C3D617@1@A" = internal global [1 x i8] zeroinitializer, align 1
 
 @"?Shared@@3V<lambda_1>@0@A" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
 
@@ -30,7 +30,7 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %t0 = call zeroext i1 @"lambda.0"(ptr @"?Sorted@Observers@@3V<lambda_1>@01@A", i32 1, i32 2)
+  %t0 = call zeroext i1 @"lambda.0"(ptr @"?Sorted@Observers@@3V<lambda_1>@0?A0x74C3D617@1@A", i32 1, i32 2)
   br i1 %t0, label %L1, label %L2
 L1:
   br label %L3

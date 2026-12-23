@@ -40,7 +40,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local i32 @"??$take2@UW@@@@YAHPEAUW@@P80@EBAHXZ@Z"(ptr %a0, ptr %a1) comdat {
+define internal i32 @"??$take2@UW@@@@YAHPEAUW@@P80@EBAHXZ@Z"(ptr %a0, ptr %a1) {
 L0:
   %v21 = alloca ptr, align 8
   %v22 = alloca ptr, align 8
@@ -52,9 +52,7 @@ L0:
   ret i32 %t2
 }
 
-$"??$take2@UW@@@@YAHPEAUW@@P80@EBAHXZ@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$take3@UW@@@@YAHPEAUW@@P80@EBAHXZ@Z"(ptr %a0, ptr %a1) comdat {
+define internal i32 @"??$take3@UW@@@@YAHPEAUW@@P80@EBAHXZ@Z"(ptr %a0, ptr %a1) {
 L0:
   %v31 = alloca ptr, align 8
   %v32 = alloca ptr, align 8
@@ -65,8 +63,6 @@ L0:
   %t2 = call i32 %t1(ptr %t0)
   ret i32 %t2
 }
-
-$"??$take3@UW@@@@YAHPEAUW@@P80@EBAHXZ@Z" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

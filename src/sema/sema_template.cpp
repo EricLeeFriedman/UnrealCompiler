@@ -590,7 +590,8 @@ bool default_arg(Sema* s, const TemplateInfo* ti, u32 parent, u32 index, const T
             Why w = Why::None;
             bool evaluated = eval_node(s, pd.init, Env{temp, param}, &v, &w);
             TArg object = {};
-            if ((!evaluated || v.object != 0) && w != Why::Dependent && object_value_arg(s, pd.init, Env{temp, param}, &object)) {
+            const bool made = evaluated && (v.object != 0 || (v.type != 0 && canonical_type(s, v.type).kind == TypeKind::Record));
+            if ((!evaluated || made) && w != Why::Dependent && object_value_arg(s, pd.init, Env{temp, param}, &object)) {
                 // An object of a class, "V Id = V{3}".
                 return convert_arg(s, ti->key, parent, param, bound, count, object, out, why);
             }
@@ -1835,6 +1836,30 @@ static bool deduce_array_from_list(Deduction* d, QualType param, const Expr& lis
             if (deduce_type(d, referred, made, 0)) return true;
         }
     }
+    // (Rows given to a reference to an array of arrays, "const T (&)[N][M]": each row is
+    // deduced from as a list of its own, so a bound of the rows that is a parameter needs
+    // them all of one length, [temp.deduct.type]/2.)
+    if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && list.list_lists != 0 && list.list_rows != 0 && list.list_count != 0) {
+        QualType referred = canonical(s, ht.a);
+        const Type rt = type_of(s, referred);
+        const bool rows = rt.kind == TypeKind::Array || rt.kind == TypeKind::DependentArray;
+        const Type row = rows ? type_of(s, canonical(s, rt.a)) : Type{};
+        u32 length = 0;
+        if (row.kind == TypeKind::DependentArray && list.list_lists - 1u == list.list_widest) length = list.list_widest;
+        if (row.kind == TypeKind::Array && list.list_widest <= row.b) length = row.b;
+        if (length != 0 && (rt.kind == TypeKind::DependentArray || list.list_count <= rt.b)) {
+            QualType spelled = canonical(s, row.a);
+            QualType element = !is_unresolved(s, spelled) ? spelled : (list.list_rows & ~kQualMask) | qt_quals(spelled);
+            const Type element_type = type_of(s, spelled);
+            if (element_type.kind == TypeKind::Param) {
+                int element_slot = slot_of(d, element_type.a);
+                if (element_slot >= 0 && d->slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d->slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
+            }
+            QualType line = type_array(s, element, length, false) | qt_quals(canonical(s, rt.a));
+            QualType made = type_array(s, line, rt.kind == TypeKind::Array ? rt.b : list.list_count, false) | qt_quals(referred);
+            if (deduce_type(d, referred, made, 0)) return true;
+        }
+    }
     if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && !list.list_uniform && list.list_count != 0) {
         // (Of initializers that are lists themselves, to an array whose element is a
         // parameter written, "to_array<tuple<int, int>>({{1, 3}, {3, 5}})": N from how
@@ -1928,7 +1953,7 @@ int clause_holds(Sema* s, u32 tok, Env env) {
     if (node == nullptr || *node == 0) return -1;
     Value v = {};
     Why why = Why::None;
-    if (!eval_node(s, *node, env, &v, &why)) {
+    if (!eval_truth_node(s, *node, env, &v, &why)) {
         // (An expression that cannot be formed with these arguments, "T{} + T{}" of a class with no "operator+", is not satisfied.)
         return why == Why::Substitution || unevaluated_invalid(s, *node, env) ? 0 : -1;
     }
@@ -4186,7 +4211,7 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             if (p->nodes.data[pd.init].kind == NodeKind::Nullptr) {
                 v.width = 64;  // "T* = nullptr": a null pointer is the value 0
                 v.is_unsigned = true;
-            } else if (!eval_node(s, pd.init, env, &v, &w)) {
+            } else if (!(canonical_type(s, value_type).kind == TypeKind::Record ? eval_node(s, pd.init, env, &v, &w) : eval_number_node(s, pd.init, env, &v, &w))) {
                 return w == Why::Substitution ? 0 : -1;
             }
             TArg value = {};

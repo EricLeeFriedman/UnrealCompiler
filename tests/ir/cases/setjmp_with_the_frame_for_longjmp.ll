@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?where@@3PAU<unnamed-type-where>@@A" = internal global [512 x i8] zeroinitializer, align 16
+@"?where@@3PAU<unnamed-type-where>@?A0x74C3D617@@A" = internal global [512 x i8] zeroinitializer, align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -20,7 +20,7 @@ L0:
   store i32 %a0, ptr %v22, align 4
   store i32 0, ptr %v24, align 4
   %t0 = call ptr @llvm.frameaddress.p0(i32 0)
-  %t1 = call i32 (ptr, ptr, ...) @"_setjmp"(ptr @"?where@@3PAU<unnamed-type-where>@@A", ptr %t0) returns_twice
+  %t1 = call i32 (ptr, ptr, ...) @"_setjmp"(ptr @"?where@@3PAU<unnamed-type-where>@?A0x74C3D617@@A", ptr %t0) returns_twice
   store i32 %t1, ptr %v25, align 4
   %t2 = load atomic volatile i32, ptr %v24 acquire, align 4
   %t3 = add nsw i32 %t2, 1
@@ -45,7 +45,7 @@ L0:
   %v20 = alloca i32, align 4
   store i32 %a0, ptr %v20, align 4
   %t0 = load i32, ptr %v20, align 4
-  call void @"longjmp"(ptr @"?where@@3PAU<unnamed-type-where>@@A", i32 %t0)
+  call void @"longjmp"(ptr @"?where@@3PAU<unnamed-type-where>@?A0x74C3D617@@A", i32 %t0)
   ret void
 }
 

@@ -3524,12 +3524,31 @@ static bool parameters_are_plain(Sema* s, u32 fn, u32 argc) {
     return true;
 }
 
-// Whether template parameter `param` is a value whose type names another parameter, "template <class T, T V>": a value of
-// a type that is written out orders it, [temp.func.order], which deducing one from the other does not show.
-static bool value_of_dependent_type(Sema* s, u32 param) {
-    if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam) return false;
-    const QualType type = decl_type(s, param, 0);
-    return type == 0 || is_unresolved(s, type);
+bool names_undeduced(Deduction* d, QualType t, u32 depth);
+
+// Whether a parameter of `d`'s template is a value whose type names another parameter, "template <class T, T V>": a
+// value of a type that is written out orders it, [temp.func.order], which deducing one from the other does not show.
+// Not one with a default that none of the first `argc` parameters of function `fn` names, "template <class T,
+// enable_if_t<B, int> = 0> void swap(T&, T&)": nothing is deduced for it, so it orders nothing.
+static bool value_type_may_order(Sema* s, Deduction* d, u32 fn, u32 argc) {
+    const QualType written = decl_type_written(s, fn);
+    const Type ft = written != 0 ? canonical_type(s, written) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c < argc) return true;
+    for (u32 i = 0; i < d->count; ++i) {
+        const u32 param = d->params[i];
+        if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam) continue;
+        const QualType type = decl_type(s, param, 0);
+        if (type != 0 && !is_unresolved(s, type)) continue;
+        if (s->p->decls.data[param].init == 0) return true;
+        for (u32 k = 0; k < d->count; ++k) {
+            const DeclKind kind = s->p->decls.data[d->params[k]].kind;
+            d->slots[k].kind = k == i ? ArgKind::None : kind == DeclKind::TemplateTypeParam ? ArgKind::Type : ArgKind::Value;
+        }
+        for (u32 k = 0; k < argc; ++k) {
+            if (names_undeduced(d, s->type_lists.data[ft.b + k], 0)) return true;
+        }
+    }
+    return false;
 }
 
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
@@ -3549,11 +3568,12 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     deduction_begin(s, &da, a);
     deduction_begin(s, &db, b);
     for (u32 i = 0; i < da.count; ++i) {
-        if (is_constrained_param(s, da.params[i]) || value_of_dependent_type(s, da.params[i])) return false;
+        if (is_constrained_param(s, da.params[i])) return false;
     }
     for (u32 i = 0; i < db.count; ++i) {
-        if (is_constrained_param(s, db.params[i]) || value_of_dependent_type(s, db.params[i])) return false;
+        if (is_constrained_param(s, db.params[i])) return false;
     }
+    if (value_type_may_order(s, &da, a_fn, argc) || value_type_may_order(s, &db, b_fn, argc)) return false;
     if (trailing_requires(s, a_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
     // Neither constrained, or each by a requires-clause with a part of its own, which the
     // other's does not imply.

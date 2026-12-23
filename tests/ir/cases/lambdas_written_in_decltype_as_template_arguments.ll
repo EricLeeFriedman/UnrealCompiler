@@ -43,7 +43,7 @@ L0:
 
 define dso_local i32 @"?three@@YAHXZ"() {
 L0:
-  %t0 = call i32 @"??$g@V<lambda_4>@@@@YAHXZ"()
+  %t0 = call i32 @"??$g@V<lambda_4>@?A0x74C3D617@@@@YAHXZ"()
   ret i32 %t0
 }
 
@@ -120,13 +120,13 @@ L0:
 
 $"??$g@V<lambda_3_>@?1??two@@YAHXZ@@@YAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$g@V<lambda_4>@@@@YAHXZ"() comdat {
+define linkonce_odr dso_local i32 @"??$g@V<lambda_4>@?A0x74C3D617@@@@YAHXZ"() comdat {
 L0:
   %t0 = trunc i64 1 to i32
   ret i32 %t0
 }
 
-$"??$g@V<lambda_4>@@@@YAHXZ" = comdat any
+$"??$g@V<lambda_4>@?A0x74C3D617@@@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$four@H@@YAHXZ"() comdat {
 L0:

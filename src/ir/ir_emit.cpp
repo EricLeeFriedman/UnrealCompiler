@@ -7219,7 +7219,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 return address;
             }
         }
-        if ((qt_quals(canonical(s, var_type)) & kQualConst) && (var_scalar.kind == kInt || var_scalar.kind == kBool)) {
+        if ((qt_quals(canonical(s, var_type)) & kQualConst) && (var_scalar.kind == kInt || var_scalar.kind == kBool) && node != e->place_of) {
             // A constant whose value is known where it is named is that value ("TIsX_V<T>").
             Value known = {};
             Why known_why = Why::None;
@@ -11086,7 +11086,14 @@ static QualType referred_by(Sema* s, const Expr& of) { return type_reference(s, 
 // The type of the object `object`, which the expression `node` is, as a reference to it: "D&" of a named one, "D&&" of an rvalue.
 QualType object_as(Emit* e, u32 node, const Val& object) {
     if (canonical_type(e->s, object.type).kind != TypeKind::Record) return object.type;
-    return type_reference(e->s, object.type, body_expr(&e->typer, node).category != kLvalue);
+    Expr typed = body_expr(&e->typer, node);
+    bool rvalue = typed.category != kLvalue;
+    // ("return I;" of a local to another number type than its "operator int() &&" gives.)
+    u32 inst = 0;
+    if (!rvalue && class_scalar_function(e->s, type_reference(e->s, object.type, false), false, &inst) == 0) {
+        rvalue = as_returned(e, node, typed).category != kLvalue;
+    }
+    return type_reference(e->s, object.type, rvalue);
 }
 
 // The left operand of "p->*m": a pointer, or an object of a class that converts to one
@@ -13554,6 +13561,9 @@ static void new_check_begin(Emit* e, u32 allocator, u32 inst, Str memory, NewChe
 
 static Val new_checked(Emit* e, u32 node, NewCheck* check);
 
+u32 literal_for_array(Emit* e, u32 item, QualType type);
+void literal_into_array(Emit* e, u32 literal, Str to, u64 size, u32 align);
+
 Val new_expr(Emit* e, u32 node) {
     NewCheck check = {};
     Val v = new_checked(e, node, &check);
@@ -14001,7 +14011,11 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                     putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(v.text), S(bytes));
                 }
                 u64 at = 0;
-                for (u32 item = p->nodes.data[init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next) {
+                // "new char[4]{"ab"}": the literal's characters, the zeros after them already there.
+                u32 first_item = p->nodes.data[init].first;
+                u32 literal = !listed && per == 1 && known != 0 && first_item == p->nodes.data[init].last ? literal_for_array(e, first_item, type_array(s, made, known, false)) : 0;
+                if (literal != 0) literal_into_array(e, literal, v.text, known * size, align);
+                for (u32 item = literal != 0 ? 0 : first_item; item != 0 && e->why == nullptr; item = p->nodes.data[item].next) {
                     NodeKind item_kind = p->nodes.data[item].kind;
                     if (item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
                     // ("args...": each element of the pack in turn.)
@@ -23323,7 +23337,11 @@ static bool static_closure_walk(Sema* s, u32 inst, u32 depth) {
             if (c.kind == TypeKind::Closure) {
                 const u64* site = s->lambda_functions.find(c.a);
                 u32 owner = site != nullptr ? static_cast<u32>(*site & 0xFFFFFFFFu) : 0;
-                if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Var && has_specifier(s, owner, Kw::static_)) return true;
+                // (Not of a class's static member, which every object file has alike.)
+                if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Var && s->p->scopes.data[s->p->decls.data[owner].scope].kind == ScopeKind::Namespace &&
+                    has_specifier(s, owner, Kw::static_)) {
+                    return true;
+                }
                 // (Or a lambda of an alias template: named by a number of this object file's own.)
                 if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Typedef && (s->p->decls.data[owner].flags & kDeclTemplated)) return true;
                 // (Or a lambda in a static function: the same name in another object file is another.)
@@ -23496,6 +23514,10 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
     // (Of a static variable's lambda: this object file's alone.)
     if (inst != 0 && names_static_closure(s, inst)) return "internal ";
     if (is_function && in_namespace_class_with_no_name(s, decl)) return "internal ";
+    // (An instance of a function template declared static in a namespace, "template
+    // <class T> static int Helper(T) {...}": as a static function is, whatever its arguments.
+    // Another file's Helper<int> is another function.)
+    if (inst != 0 && is_function && sema_static_template(s, decl, inst)) return "internal ";
     // (A specialization written in its class, as MSVC allows, is defined there: inline.)
     const bool in_class = s->p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == s->p->scopes.data[d.scope].owner;
     if (inst != 0 && is_function && ((d.flags & kDeclSpecialization) || specialized_member_inst(s, decl) == inst) && !declared_inline(s, decl) &&
@@ -23857,7 +23879,9 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             // ("Pad()": nothing in the parentheses, zeros.)
             bool empty = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first == 0;
             // ("Name("012")": an array of characters made from a string literal in parentheses, as "{"012"}".)
-            bool literal_only = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last && p->nodes.data[in.first].kind == NodeKind::String;
+            u32 text = in.first;
+            while (text != 0 && p->nodes.data[text].kind == NodeKind::Paren) text = p->nodes.data[text].first;
+            bool literal_only = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last && p->nodes.data[text].kind == NodeKind::String;
             // (And C++20's "a(1, 2)", the elements in order; not GNU's "a(other.a)", a copy of an array.)
             bool elements = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first != 0;
             if (elements && in.first == in.last) {
@@ -29302,8 +29326,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(place), align, S(made.text),
                  static_cast<unsigned long long>(size));
         }
-    } else if (init != 0 && canonical_type(s, held).kind == TypeKind::Array && p->nodes.data[init].kind == NodeKind::InitList) {
-        // An array from its list (UHT's metadata pairs).
+    } else if (init != 0 && canonical_type(s, held).kind == TypeKind::Array && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::ParenInit)) {
+        // An array from its list (UHT's metadata pairs), or C++20's "T a[](x, y)".
         e->static_members = place;
         e->static_thread = per_thread;
         e->static_member_count = 0;
@@ -30633,14 +30657,17 @@ static Str rtti_type_descriptor(Module* m, QualType type) {
     u64 code_at = arena_pos(a);
     if (!sema_mangle_type(s, canonical(s, type) & ~kQualMask, a)) return Str{};
     Str code = Str{reinterpret_cast<const char*>(a->base) + code_at, arena_pos(a) - code_at};
+    u64 read_at = arena_pos(a);
+    if (!sema_mangle_type(s, canonical(s, type) & ~kQualMask, a, true)) return Str{};
+    Str read = Str{reinterpret_cast<const char*>(a->base) + read_at, arena_pos(a) - read_at};
     u64 td_at = arena_pos(a);
     putf(a, "??_R0%s%.*s@8", record ? "?A" : "", S(code));
     Str td = Str{reinterpret_cast<const char*>(a->base) + td_at, arena_pos(a) - td_at};
     eh_define(m, str_lit("??_7type_info@@6B@"), str_lit("@\"??_7type_info@@6B@\" = external constant ptr\n\n"));
     u64 text_at = arena_pos(a);
-    u64 chars = code.len + (record ? 3 : 1) + 1;
+    u64 chars = read.len + (record ? 3 : 1) + 1;
     putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr global { ptr, ptr, [%llu x i8] } { ptr @\"??_7type_info@@6B@\", ptr null, [%llu x i8] c\".%s%.*s\\00\" }, comdat\n\n",
-         S(td), S(td), static_cast<unsigned long long>(chars), static_cast<unsigned long long>(chars), record ? "?A" : "", S(code));
+         S(td), S(td), static_cast<unsigned long long>(chars), static_cast<unsigned long long>(chars), record ? "?A" : "", S(read));
     eh_define(m, td, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
     return td;
 }

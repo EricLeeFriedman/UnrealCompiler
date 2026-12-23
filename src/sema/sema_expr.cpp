@@ -2218,7 +2218,14 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
         args[0] = auto_source(t, decl, depth + 1);
         if (args[argc++].type == 0) return 0;
     }
-    return deduce_class_arguments(s, template_key(s, named), owner, args, argc, name_tok);
+    QualType made = deduce_class_arguments(s, template_key(s, named), owner, args, argc, name_tok);
+    // ("X x;" of a class template none of whose arguments is given by default or by a guide: nothing to deduce them from,
+    // [over.match.class.deduct]; as written, not in a template nor only judged.)
+    if (made == 0 && argc == 0 && p->decls.data[named].kind == DeclKind::ClassTemplate && class_arguments_not_deducible_from_nothing(s, template_key(s, named)) &&
+        !p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !through_parameter) {
+        sema_report(s, name_tok, DiagSeverity::Error, DiagCode::NoDeductionGuide);
+    }
+    return made;
 }
 
 // "constexpr std::array a = {...};": the class its arguments deduce, const where the declaration
@@ -11834,6 +11841,20 @@ static bool qualifier_after_parameters(Sema* s, u32 first, u32 end, Kw which) {
 
 static bool const_after_parameters(Sema* s, u32 first, u32 end) { return qualifier_after_parameters(s, first, end, Kw::const_); }
 
+// Whether the member function declared from `first` to `end` is const, read as const_after_parameters
+// does but with a trailing return type left out: its parentheses ("-> decltype(this)") would end the
+// scan back from `end` before it reaches the qualifier.
+static bool const_before_trailing_return(Sema* s, u32 first, u32 end) {
+    int depth = 0;
+    for (u32 tok = first; tok < end; ++tok) {
+        Tok k = tok_at(s, tok).kind;
+        if (k == Tok::LParen || k == Tok::LBrace) ++depth;
+        if (k == Tok::RParen || k == Tok::RBrace) --depth;
+        if (k == Tok::Arrow && depth == 0 && !(tok > first && kw_at(s, tok - 1) == Kw::operator_)) return const_after_parameters(s, first, tok);
+    }
+    return const_after_parameters(s, first, end);
+}
+
 bool same_parameters(Sema* s, u32 function, u32 member, u32 inst, bool compare) {
     // ("const" after its parameters, read from what is written: its type may depend on a
     // member template's parameters, TStringView<C>::PrivateEquals(const OtherCharType*, ...).)
@@ -12905,9 +12926,10 @@ static bool head_typer(Sema* s, u32 tok, u32 fn, Env env, Typer* out) {
         t.cls = scope.owner;
         t.cls_inst = cls_inst;
         // "f(...) const -> decltype(...)": the qualifier is between the parameters and the arrow.
-        // (Past a "noexcept(...)" between the qualifier and the clause: "const& noexcept(true) requires ...".)
+        // (Read from the end of the declarator, not from `tok`: that may be inside the clause or the
+        // trailing return type, and a group there ends the scan back: "move(l)(v)", "noexcept(true)".)
         if (sx != nullptr) {
-            t.is_const = const_after_parameters(s, sx->decl_first, tok);
+            t.is_const = const_before_trailing_return(s, sx->decl_first, sx->decl_end);
         } else {
             for (u32 k = tok; k > d.tok && !tok_is(s, k, Tok::RParen); --k) {
                 if (kw_at(s, k) == Kw::const_) t.is_const = true;
@@ -15146,6 +15168,9 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
             type = decl_expr(t, decl, inst, 0).type;
         }
         if (type == 0 || is_unresolved(s, type)) {
+            // ("X x;" of a class template: its arguments are deduced here, which reports where there is nothing to deduce
+            // them from.)
+            if (type != 0 && !is_auto) deduced_class_variable(t, decl, 0);
             put_text(scratch, str_lit("?type"));
             continue;
         }

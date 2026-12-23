@@ -459,6 +459,9 @@ struct ClosureBind {
     u64 variants[kMaxAutoBound];
     u64 variant;
     u32 pack_at;  // written in "pattern...": the element it is made for, + 1 (each its own class)
+    u32 pack_param;  // the "auto... xs" of a lambda around it that it names, 0 for none:
+    u32 pack_types;  //   where its elements' types are in Sema::type_lists, and how many
+    u32 pack_count;
 };
 UC_ASSERT_PLAIN_DATA(ClosureBind);
 

@@ -23424,7 +23424,9 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
         if (!is_init && d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
             // The enclosing function's parameter pack, "[&Args...]": each element, as a
             // variable of its own.
-            if (decl != e->pack_param) {
+            // (Or, laid out away from that function, the pack as the call bound it.)
+            bool bound = decl != e->pack_param && decl == e->typer.auto_pack;
+            if (decl != e->pack_param && !bound) {
                 fail(e, "a lambda that captures a parameter pack whose elements are not known");
                 return;
             }
@@ -23432,8 +23434,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
                 if (e->m->captures.data[i].decl == decl) return;
             }
             bool by_ref = body_capture_mode(s, lambda, d.name) == 2;
-            for (u32 k = 0; k < e->pack_count; ++k) {
-                QualType type = s->type_lists.data[e->pack_type_at + k];
+            for (u32 k = 0; k < (bound ? e->typer.auto_pack_count : e->pack_count); ++k) {
+                QualType type = s->type_lists.data[(bound ? e->typer.auto_pack_types : e->pack_type_at) + k];
                 if (type == 0 || is_unresolved(s, type)) {
                     fail(e, "a lambda that captures a variable with no type");
                     return;
@@ -23826,6 +23828,11 @@ i32 lambda_info(Emit* e, u32 lambda) {
         info.pack_param = p->decls.data[held].kind == DeclKind::Var ? held : e->pack_param;
         info.pack_count = e->pack_count;
         info.pack_type_at = e->pack_type_at;
+        if (held == e->typer.auto_pack && held != e->pack_param) {
+            info.pack_param = held;
+            info.pack_count = e->typer.auto_pack_count;
+            info.pack_type_at = e->typer.auto_pack_types;
+        }
     }
     // What it is called as.
     QualType params[kMaxCallArgs] = {};

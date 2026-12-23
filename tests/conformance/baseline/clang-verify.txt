@@ -199,6 +199,7 @@ CXX/special/class.free/p1.cpp
 CXX/special/class.free/p6.cpp
 CXX/special/class.inhctor/p7.cpp
 CXX/special/class.inhctor/p8.cpp
+CXX/special/class.init/class.base.init/p8-0x.cpp
 CXX/stmt.stmt/stmt.ambig/p1-0x.cpp
 CXX/stmt.stmt/stmt.dcl/p3-0x.cpp
 CXX/stmt.stmt/stmt.label/p1.cpp
@@ -261,7 +262,6 @@ CXX/temp/temp.param/p10-0x.cpp
 CXX/temp/temp.param/p10.cpp
 CXX/temp/temp.param/p13.cpp
 CXX/temp/temp.param/p8.cpp
-CXX/temp/temp.res/temp.dep.res/temp.point/p1.cpp
 CXX/temp/temp.res/temp.local/p7.cpp
 CXX/temp/temp.spec/temp.expl.spec/p1.cpp
 CXX/temp/temp.spec/temp.expl.spec/p11.cpp
@@ -638,6 +638,7 @@ SemaCXX/has_unique_object_reps_no_unique_addr.cpp
 SemaCXX/imaginary-constants.cpp
 SemaCXX/implicit-int.cpp
 SemaCXX/incomplete-array-extent.cpp
+SemaCXX/increment-decrement.cpp
 SemaCXX/indirect-goto.cpp
 SemaCXX/invalid-aligned-attr.cpp
 SemaCXX/invalid-if-constexpr.cpp
@@ -659,6 +660,7 @@ SemaCXX/member-expr-static.cpp
 SemaCXX/member-location.cpp
 SemaCXX/member-pointer-size.cpp
 SemaCXX/ms-const-member-expr.cpp
+SemaCXX/ms-initlist-narrowing.cpp
 SemaCXX/ms-iunknown-template-function.cpp
 SemaCXX/ms_integer_suffix.cpp
 SemaCXX/ms_wide_bitfield.cpp

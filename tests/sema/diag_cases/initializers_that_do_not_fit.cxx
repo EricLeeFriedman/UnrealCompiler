@@ -97,3 +97,7 @@ int&& returned_moved(int&& x) { return static_cast<int&&>(x); }
 template <class T> struct OfType { T t = {1, 2}; char c{T(300)}; };
 template <class T> void in_template() { T t{1, 2, 3}; T& r = 1; int n{T(1.5)}; }
 template <int N> void number_of_template() { char c{N}; }
+
+struct Asked { explicit operator bool() const; };
+bool by_explicit_function{Asked()};
+bool not_by_explicit_function = {Asked()};  // error

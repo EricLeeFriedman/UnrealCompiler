@@ -9978,6 +9978,8 @@ static bool report_constant_narrowing(Sema* s, Typer* t, QualType type, u32 node
 // what it is for, or a conversion that narrows ([dcl.init.list]). Followed as far as each initializer is for the member or element in
 // its place: not where the braces around an aggregate in it are left out.
 static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 depth) {
+    // ("bool b{x};" may use an explicit conversion function of x's class, which "bool b = {x};" may not.)
+    const bool direct = list != 0 && depth == 0 && !tok_is(s, s->p->nodes.data[list].tok - 1, Tok::Equal);
     const Parser* p = s->p;
     if (list == 0 || depth > 16 || p->nodes.data[list].kind != NodeKind::InitList || p->lang_c || t->in_template || t->judging || s->unevaluated != 0) return;
     const u32 first = p->nodes.data[list].first;
@@ -10040,7 +10042,7 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
         if (pc.kind == TypeKind::Enum && scalar) return;
         if (report_constant_narrowing(s, t, part, item)) continue;
         const u32 before = static_cast<u32>(s->diags.count);
-        report_invalid_conversion(s, t, part, item);
+        report_invalid_conversion(s, t, part, item, scalar && direct);
         if (s->diags.count == before) report_narrowing(s, t, part, item);
     }
 }
@@ -10493,6 +10495,8 @@ static void check_specifier_use(Sema* s, u32 decl) {
 // something else declares.
 static bool declarator_is_qualified(Sema* s, const Decl& d) {
     u32 t = d.tok;
+    // ("struct S { int S::f(); };": written in the class it names, it is the class's own declaration.)
+    if (d.parent != 0 && s->p->scopes.data[d.scope].kind == ScopeKind::Class && s->p->decls.data[d.parent].own_scope == d.scope) return false;
     if (t > 0 && tok_is(s, t - 1, Tok::Tilde)) --t;
     if (t > 1 && kw_at(s, t - 1) == Kw::template_) --t;
     return t > 0 && tok_is(s, t - 1, Tok::ColonColon);
@@ -20225,9 +20229,12 @@ static void check_parts_made(Sema* s, u32 decl) {
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     Why why = Why::None;
+    const QualType self_type = type_record(s, cls, 0);
     for (u32 i = 0; !bases_given && class_bases(s, cls, 0, &bases, &count, &why) && i < count; ++i) {
         const Entity base = {bases[i].decl, bases[i].inst};
         if (base.decl == 0) return;
+        // (A virtual base is made by the class of the whole object, which is never an abstract one.)
+        if (bases[i].is_virtual && class_is_abstract(s, self_type)) continue;
         const QualType type = type_record(s, base.decl, base.inst);
         const OverloadResult r = constructor_for(&t, type, 0, false, 0);
         const bool own = r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0;

@@ -1092,6 +1092,7 @@ int converts_by_function(Sema* s, QualType cls, QualType to);
 // Whether class `record` is an aggregate with no bases, virtuals or user constructors, whose
 // members are all fields.
 bool plain_aggregate(Sema* s, QualType record);
+int constructor_is_explicit(Sema* s, u32 fn, u32 inst);
 // The type "decltype(operand)" names, for the "decltype" at token `tok` read in `env`: from the
 // expression typer, where it is written inside a function and its operand has a type there.
 // 0 if not. *invalid if it is a function template's trailing return type and the operand is

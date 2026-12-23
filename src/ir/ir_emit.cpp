@@ -15201,6 +15201,20 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             c = canonical_type(s, type);
         }
     }
+    if (c.kind == TypeKind::Array && !elided && canonical_type(s, c.a).kind == TypeKind::Array) {
+        // (Rows of numbers from an expansion, "T a[][2] = {V...}": the numbers one after another, whichever row each is in.)
+        bool packs = false;
+        bool numbers = true;
+        for (u32 item = first_item; item != 0 && numbers; item = p->nodes.data[item].next) {
+            const NodeKind kind = p->nodes.data[item].kind;
+            packs = packs || kind == NodeKind::Pack;
+            numbers = kind != NodeKind::InitList && kind != NodeKind::Designator && literal_for_array(e, item, c.a) == 0;
+        }
+        u64 total = 0;
+        const QualType innermost = packs && numbers ? innermost_element(s, type, &total) : 0;
+        const Scalar held = innermost != 0 ? scalar_of(s, innermost) : Scalar{};
+        if (total != 0 && total <= 0xFFFFFFFF && held.kind != kNone && held.kind != kVoid) return array_items_into(e, first_item, to, type_array(s, innermost, total, false), false);
+    }
     u64 size = 0;
     u64 element_size = 0;
     u32 align = 0;

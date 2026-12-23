@@ -678,7 +678,7 @@ static bool is_noted(Sema* s, u32 decl) {
         case DeclKind::ClassTemplate:
         case DeclKind::Var: return outside;
         case DeclKind::Class:
-            if ((d.flags & kDeclSpecialization) || (d.reserved & kClassInstantiation)) return true;
+            if ((d.flags & kDeclSpecialization) || (d.reserved & kClassInstantiation) || is_member_class_spec(s, decl)) return true;
             return class_has_declspec(s, decl, str_lit("dllexport")) || (!(d.flags & (kDeclTemplated | kDeclLocal)) && sema_declspec(s, decl, str_lit("dllexport")));
         default: return false;
     }
@@ -917,6 +917,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->using_directives.init(&s->arena);
     s->outside_defs.init(&s->arena, 1 << 8);
     s->outside_list.init(&s->arena, 64);
+    s->member_class_specs.init(&s->arena, 8);
     s->exported_bases.init(&s->arena, 16);
     s->instantiated_here.init(&s->arena, 16);
     s->imported_members.init(&s->arena, 4);

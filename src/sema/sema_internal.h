@@ -328,11 +328,17 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
 // The same for the object of class type `type` that expression or initializer `node` makes, read
 // in `env`: "GetCapabilities<T>()", "MakeTuple(Funcs...)" given to a member of an aggregate.
 bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
+// Whether canonical type `c` is a _BitInt(N): N is its `a`.
+inline bool is_bit_int(const Type& c) { return c.kind == TypeKind::Builtin && (c.builtin == Builtin::BitInt || c.builtin == Builtin::UBitInt); }
+
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
-// Whether the condition `node` holds, "static_assert(C{})": an object of a class by its conversion to bool. False if it cannot be evaluated.
-bool eval_node_true(Sema* s, u32 node, Env env, bool* value, Why* why);
+// The same where a number is wanted, an array's bound or a bit-field's width: of an object of a class, what its conversion
+// function that is not explicit gives.
+bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// The same of a condition, "if constexpr (c)" or "noexcept(c)": a bool, of an object by its explicit conversion function too.
+bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // The declaration and class instance a name node names, as a constant expression reads it.
 bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst);
 // The same, of a variable or parameter of a class with one constexpr conversion function to a
@@ -955,6 +961,8 @@ u32 member_declaration(Sema* s, u32 fn, u32 inst);
 // class the definition is written for, if it is for one ("template <> void C<int>::f() {}",
 // or the class named by a typedef of one); 0 for a definition of the template's own member.
 u32 specialized_member_inst(Sema* s, u32 fn);
+// Whether class `decl` is one defined for a single instance of the class template around it, "template <> struct X<int>::I { ... };".
+bool is_member_class_spec(const Sema* s, u32 decl);
 // The declaration of function `fn` that has its body, if `fn` itself has none: the one of that
 // name in the same scope whose type, read in `inst`, is `fn`'s. `fn` if there is none here.
 u32 definition_of(Sema* s, u32 fn, u32 inst);
@@ -1194,6 +1202,11 @@ int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr
 // (explicit ones too) or a lambda's closure it derives from: 1, 0, or -1 if that is not known.
 int class_scalar_conversion_to(Sema* s, const Expr& object, QualType to);
 u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
+// Whether `init`, the initializer of a variable or member, is written "x(a)" or "x{a}", not "x = a" or "x = {a}".
+bool direct_initialized(const Sema* s, u32 init);
+// Whether conversion function `a` binds an object of `cls` (a reference to the class where the object's category is known) better
+// than `b` does, which decides before what they convert to, [over.match.best].
+bool conversion_binds_better(Sema* s, QualType cls, u32 a, u32 a_inst, u32 b, u32 b_inst);
 // The one conversion function of class `cls` to a pointer that is not explicit, with the instance
 // it is a member in ("Ref == nullptr" beside its operator bool); 0 if none or several.
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst);

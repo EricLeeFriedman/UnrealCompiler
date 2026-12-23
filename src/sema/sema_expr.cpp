@@ -841,7 +841,8 @@ Builtin promoted(Sema* s, const Expr& e) {
     Builtin b = c.builtin;
     if (is_floating(b)) return b;
     if (!builtin_is_integer(b)) return Builtin::None;
-    if (e.bit_width != 0) {
+    // (Not of an enumeration in C++: it is as any other value of that type, [conv.prom]/5.)
+    if (e.bit_width != 0 && (s->p->lang_c || canonical_type(s, e.type).kind != TypeKind::Enum)) {
         // A bit-field narrower than int is an int; as wide, by its sign; wider, its own type.
         u32 width = e.bit_width - 1u;
         if (width < 32) return Builtin::Int;
@@ -1820,7 +1821,7 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                 if (cn.kind == NodeKind::Designator && tok_is(s, cn.tok, Tok::LSquare) && cn.first != 0 && cn.first != cn.last && p->nodes.data[cn.first].next == cn.last) {
                     Value v = {};
                     Why why = Why::None;
-                    if (!eval_node(s, cn.first, env, &v, &why) || (!v.is_unsigned && value_signed(v) < 0)) {
+                    if (!eval_number_node(s, cn.first, env, &v, &why) || (!v.is_unsigned && value_signed(v) < 0)) {
                         indexed = false;
                         break;
                     }
@@ -2409,7 +2410,7 @@ Expr field_expr(Sema* s, u32 field, u32 inst, u32 object_quals) {
     if (sx != nullptr && sx->extra != 0) {
         Value width = {};
         Why why = Why::None;
-        if (!eval_node(s, sx->extra, Env{inst, field}, &width, &why)) return unknown();
+        if (!eval_number_node(s, sx->extra, Env{inst, field}, &width, &why)) return unknown();
         e.bit_width = static_cast<u8>(min_of<u64>(width.bits, 254) + 1);
     }
     return e;
@@ -2606,7 +2607,7 @@ u32 first_return(Sema* s, Env env, u32 node, bool* found, u32 depth) {
         u32 taken = condition != 0 ? p->nodes.data[condition].next : 0;
         Value value = {};
         Why why = Why::None;
-        if (taken != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && eval_node(s, condition, env, &value, &why)) {
+        if (taken != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && eval_truth_node(s, condition, env, &value, &why)) {
             skipped = value.bits != 0 ? p->nodes.data[taken].next : taken;
         }
     }
@@ -2998,7 +2999,7 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             QualType declared = sx != nullptr && sx->spec_end > sx->spec_first ? read_type_id(s, sx->spec_first, sx->spec_end, Env{inner->env.inst, written[k]}) : 0;
             Value v = {};
             Why why = Why::None;
-            bool ok = declared != 0 && !is_unresolved(s, declared) && eval_node(s, d.init, Env{inner->env.inst, written[k]}, &v, &why) && v.object == 0;
+            bool ok = declared != 0 && !is_unresolved(s, declared) && eval_number_node(s, d.init, Env{inner->env.inst, written[k]}, &v, &why) && v.object == 0;
             s->pack_subs.truncate(s->pack_subs.count - pushed);
             if (!ok || canonical_type(s, declared).kind != TypeKind::Builtin || !builtin_is_integer(canonical_type(s, declared).builtin)) continue;
             TArg arg = {};
@@ -5239,7 +5240,15 @@ not_swizzle:
     u32 quals = 0;
     u8 category = kLvalue;
     u32 written_less = 0;
-    if (!member_decl(t, n, &decl, &inst, &quals, &category, depth, &written_less)) return unknown();
+    if (!member_decl(t, n, &decl, &inst, &quals, &category, depth, &written_less)) {
+        if (t->judging && n.first != 0 && s->p->nodes.data[n.first].kind == NodeKind::Member) {
+            // ("t.f.m" of a member function f, which is no object.)
+            u32 function = 0;
+            u32 less = 0;
+            if (member_decl(t, s->p->nodes.data[n.first], &function, &inst, &quals, &category, depth, &less) && s->p->decls.data[function].kind == DeclKind::Function) t->invalid = true;
+        }
+        return unknown();
+    }
     const Decl& d = s->p->decls.data[decl];
     switch (d.kind) {
         case DeclKind::Field: {
@@ -6510,7 +6519,7 @@ static int numbers_convert_in_list(Typer* t, u32 first, u32 last, QualType from,
         Why why = Why::None;
         // (A constant: the value says whether it fits the element, "{1, 2}" for "const unsigned
         // (&)[2]"; one that is no constant narrows.)
-        if (!eval_node(s, item, t->env, &v, &why)) {
+        if (!eval_number_node(s, item, t->env, &v, &why)) {
             if (why == Why::Dependent) return -1;
             return 0;
         }
@@ -7915,7 +7924,6 @@ Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
     }
 }
 
-bool is_bit_int(const Type& c) { return c.kind == TypeKind::Builtin && (c.builtin == Builtin::BitInt || c.builtin == Builtin::UBitInt); }
 
 // An integer operand as C23's usual arithmetic conversions weigh it: its width, whether it is signed, and its rank (a _BitInt's is
 // its width, shifted; a standard type's is its place among them, so that int outranks a _BitInt(32)). False if it is no integer.
@@ -9758,7 +9766,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         if (fc.kind == TypeKind::Builtin && builtin_is_integer(fc.builtin)) {
             Value written = {};
             Why width_why = Why::None;
-            bool is_bit_field = eval_node(s, bx->extra, Env{0, decl}, &written, &width_why);
+            bool is_bit_field = eval_number_node(s, bx->extra, Env{0, decl}, &written, &width_why);
             u64 width = written.bits;
             u64 size = 0;
             u32 align = 0;
@@ -11066,6 +11074,10 @@ Expr cast_expr(Typer* t, const Node& n) {
             return unknown();
         }
     }
+    if (t->judging && n.kind == NodeKind::Construct && c.kind == TypeKind::Record && !decl_is_dependent(s, c.a) && class_is_abstract(s, canonical(s, type) & ~kQualMask)) {
+        t->invalid = true;  // ("T()" of an abstract class: no object of one is made)
+        return unknown();
+    }
     if (t->judging && n.kind == NodeKind::Construct && c.kind == TypeKind::Record) {
         // ("T(f())" where f returns void: no constructor takes a void, SFINAE's
         // "decltype(FBinaryValue(DeclVal<B>().MakeOwned()))" for a MakeOwned that returns nothing.)
@@ -11225,7 +11237,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             const u32* bound = s->p->bounds.find(opens[i]);
             Value v = {};
             Why why = Why::None;
-            if (bound == nullptr || !eval_node(s, *bound, t->env, &v, &why) || (!v.is_unsigned && value_signed(v) <= 0)) return unknown();
+            if (bound == nullptr || !eval_number_node(s, *bound, t->env, &v, &why) || (!v.is_unsigned && value_signed(v) <= 0)) return unknown();
             type = type_array(s, type, v.bits, false);
         }
     }
@@ -12244,8 +12256,20 @@ static u32 qualified_class_inst(Sema* s, u32 function, bool templated) {
     const Decl& d = p->decls.data[function];
     const Scope& scope = p->scopes.data[d.scope];
     const DeclSyntax* sx = syntax_or_null(s, function);
-    if (scope.kind != ScopeKind::Class || scope.owner == 0 || sx == nullptr || (!templated && (d.flags & kDeclTemplated))) return 0;
-    u32 first = sx->decl_first;
+    const bool is_class = d.kind == DeclKind::Class;
+    if (scope.kind != ScopeKind::Class || scope.owner == 0 || (sx == nullptr && !is_class) || (!templated && (d.flags & kDeclTemplated))) return 0;
+    u32 first = is_class ? d.tok : sx->decl_first;
+    // (A class's qualifier is what is before its name, "struct N::X<int>::I".)
+    while (is_class && first >= 2 && tok_is(s, first - 1, Tok::ColonColon)) {
+        u32 at = first - 2;
+        for (u32 depth = 0, steps = 0; at > 0 && steps < 512; --at, ++steps) {
+            depth += angles_closed(tok_at(s, at));
+            if (tok_is(s, at, Tok::Less)) --depth;
+            else if (depth == 0) break;
+        }
+        if (tok_at(s, at).kind != Tok::Identifier) break;
+        first = at;
+    }
     // (And the qualifiers of a pointer, "const void* const TI<void>::TypePtr".)
     while (first < d.tok && (tok_is(s, first, Tok::Star) || tok_is(s, first, Tok::Amp) || tok_is(s, first, Tok::AmpAmp) || kw_at(s, first) == Kw::const_ ||
                              kw_at(s, first) == Kw::volatile_)) {
@@ -12456,9 +12480,10 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             // certainly lacks if neither it nor a base declares one.
             if (n.first == 0) return -1;
             int object_ok = expr_valid(t, n.first, depth + 1);
-            if (object_ok <= 0) return object_ok;
+            if (object_ok == 0) return 0;
             Expr e = type_expr(t, node, 0);
             if (t->invalid) return 0;
+            if (object_ok < 0) return -1;
             if (e.type != 0) return 1;
             Expr object = type_expr(t, n.first, 0);
             Type oc = object.type != 0 ? canonical_type(s, object.type) : Type{};
@@ -13274,7 +13299,7 @@ static int lambda_noexcept_for_call(Typer* t, u32 lambda, u32 call, QualType clo
     } else {
         Value value = {};
         Why why = Why::None;
-        if (eval_node(s, *condition, there.env, &value, &why)) result = value.bits != 0 ? 1 : 0;
+        if (eval_truth_node(s, *condition, there.env, &value, &why)) result = value.bits != 0 ? 1 : 0;
     }
     s->pack_subs.truncate(s->pack_subs.count - pushed);
     return result;
@@ -15790,7 +15815,7 @@ static int annotate_branch(void* context, u32 node, u32 function) {
     if (condition == 0 || p->nodes.data[condition].kind == NodeKind::DeclStmt) return 0;
     Value value = {};
     Why why = Why::None;
-    if (!eval_node(s, condition, a->typer.env, &value, &why)) {
+    if (!eval_truth_node(s, condition, a->typer.env, &value, &why)) {
         a->undecided = true;
         return 0;
     }
@@ -16034,7 +16059,7 @@ u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
     if (!*is_bit_field) return 0;
     Value width = {};
     Why why = Why::None;
-    if (!eval_node(s, sx->extra, Env{inst, field}, &width, &why) || width.bits > 64) return 0;
+    if (!eval_number_node(s, sx->extra, Env{inst, field}, &width, &why) || width.bits > 64) return 0;
     return static_cast<u32>(width.bits);
 }
 
@@ -19012,11 +19037,11 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note) {
     typer_begin(s, &t, owner);
     if (t.in_template) return;
     type_expr(&t, note.node, 0);
-    bool holds = true;
+    Value holds = {};
     Why why = Why::None;
     // (What cannot be evaluated here is not reported.)
     const u32 unsure = s->unsure;
-    if (eval_node_true(s, note.node, t.env, &holds, &why) && !holds && s->unsure == unsure) sema_report(s, p->nodes.data[note.node].tok, DiagSeverity::Error, DiagCode::StaticAssertFails);
+    if (eval_truth_node(s, note.node, t.env, &holds, &why) && holds.bits == 0 && s->unsure == unsure) sema_report(s, p->nodes.data[note.node].tok, DiagSeverity::Error, DiagCode::StaticAssertFails);
 }
 
 static void check_member_initializers(Sema* s, u32 decl) {

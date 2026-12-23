@@ -1,0 +1,22 @@
+constexpr _BitInt(12) k = 10;
+static const unsigned _BitInt(5) u = 40;
+constexpr int local() { _BitInt(12) z = 10; return z; }
+struct Held { _BitInt(12) a; };
+int arr[(int)k + 1];
+
+enum E : long long { One = 1 };
+struct Bits { E e : 3; long long n : 3; };
+int which(int) { return 1; }
+int which(long long) { return 2; }
+
+int run() {
+    Bits b = {One, 2};
+    int r = k + u * 100 + (_BitInt(6))100 + local() + Held{10}.a + sizeof(arr);
+    r = r * 10 + which(+b.e);
+    r = r * 10 + which(b.e + 1);
+    r = r * 10 + which(true ? b.e : 0);
+    r = r * 10 + which(+b.n);
+    static_assert(k == 10 && u == 8 && Held{10}.a == 10);
+    static_assert(sizeof(+b.e) == 8 && sizeof(+b.n) == 4);
+    return r;
+}

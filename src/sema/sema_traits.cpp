@@ -116,12 +116,13 @@ u32 noexcept_condition(Sema* s, u32 fn) {
 // a "noexcept(condition)" told by the condition, in that instance, where it has a value.
 int noexcept_in(Sema* s, u32 fn, u32 inst) {
     int declared = declared_noexcept(s, fn);
+    if (declared == 0 && declared_nothrow_spec(s, fn)) return 1;  // ("throw()")
     if (declared >= 0) return declared;
     u32 condition = noexcept_condition(s, fn);
     if (condition == 0 || unevaluated_too_deep(s)) return -1;
     Value value = {};
     Why why = Why::None;
-    if (!eval_node(s, condition, Env{inst, fn}, &value, &why)) return -1;
+    if (!eval_truth_node(s, condition, Env{inst, fn}, &value, &why)) return -1;
     return value.bits != 0 ? 1 : 0;
 }
 
@@ -602,7 +603,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     if (holds < 0) facts |= kClassUnknown;
                     if (holds == 0) continue;
                     if (provided) facts |= move ? kClassNonTrivialMove : kClassNonTrivialCopy;
-                    if (provided && !move && declared_noexcept(s, c) == 0) facts |= kClassThrowingCopy;
+                    if (provided && !move && declared_noexcept(s, c) == 0 && !declared_nothrow_spec(s, c)) facts |= kClassThrowingCopy;
                     if ((extra & kSyntaxDefaulted) && !(extra & kSyntaxDeleted) && move) facts |= kClassDefaultedMove;
                     if (!move) {
                         // (A deleted one with no requires-clause loses to one whose clause holds,
@@ -2703,7 +2704,7 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
         const Node c = p->nodes.data[child];
         if (trait == Trait::ArrayExtent && count == 1) {
             Value index = {};
-            if (!eval_node(s, child, env, &index, why)) return false;
+            if (!eval_number_node(s, child, env, &index, why)) return false;
             dimension = index.bits;
             break;
         }

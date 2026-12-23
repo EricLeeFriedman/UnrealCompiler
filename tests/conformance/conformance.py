@@ -702,7 +702,7 @@ OTHER_HOST = re.compile(r"REQUIRES:.*\bsystem-(?!windows|linux)\w+")
 # target's sizes, or about a type only it lays out so.
 OTHER_ABI = {
     "C/C23/n2412.c", "Sema/align-x86-abi7.c", "SemaCXX/cxx2c-attributes.cpp", "SemaCXX/has_unique_object_reps_member_ptr.cpp",
-    "SemaCXX/has_unique_object_reps_no_unique_addr.cpp", "SemaCXX/vtordisp-mode.cpp",
+    "SemaCXX/has_unique_object_reps_no_unique_addr.cpp", "CodeGenCXX/no-unique-address.cpp", "SemaCXX/vtordisp-mode.cpp",
 }
 
 UNSUPPORTED_MODE = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl)|-fobjc|-cl-std|-fopenmp|-fsycl|-fcuda|-emit-|-ast-|-fmodules|-triple\s+(?!x86_64|i[3-6]86)")

@@ -201,3 +201,23 @@ struct Order { int v; constexpr explicit Order(int x) : v(x) {} }; struct Plain 
 template<class T> concept C = requires(const T& t) { static_cast<Order>(t); };
 template<class T> concept D = requires(const T& t) { Order(t); };
 }  // namespace part_9
+namespace part_10 {
+struct Opaque; template <class T> struct Holds { T t; };
+struct Good { struct Nested { int b; } a; }; struct Bad { Holds<Opaque> a(); };
+template <class T> constexpr auto f(T t) -> decltype((t.a.b, true)) { return true; }
+constexpr bool f(...) { return false; }
+static_assert(f(Good{}));
+static_assert(!f(Good{}));  // error
+static_assert(!f(Bad{}));
+struct Quiet { Quiet(int, int) throw(); }; struct Loud { Loud(int, int); };
+static_assert(noexcept(Quiet(0, 0)));
+static_assert(!noexcept(Quiet(0, 0)));  // error
+static_assert(!noexcept(Loud(0, 0)));
+template <class T> T&& declval();
+struct Pure { virtual ~Pure() = 0; };
+template <class T, class... A> char made(decltype(T(declval<A>()...), 0));
+template <class, class...> char (&made(...))[2];
+static_assert(sizeof(made<Pure>(0)) == 2);
+static_assert(sizeof(made<Pure, int, int>(0)) == 2);
+static_assert(sizeof(made<Quiet, int, int>(0)) == 1);
+}  // namespace part_10

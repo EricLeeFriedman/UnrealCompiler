@@ -687,6 +687,9 @@ struct Sema {
     Array<Entity> outside_list;         // those definitions: `decl`, and in `inst` the one before it of the
                                         //   same name, + 1
     bool outside_built;
+    Array<Entity> member_class_specs;   // the classes defined for one instance of the class template around them, "template <> struct
+                                        //   X<int>::I { ... };", and that instance: 0 until it is asked for, kNoInstance while it is read
+    bool member_class_specs_built;
     HashMap<u32, u32> unsure_insts;     // the instances whose definition was chosen by an answer that `unsure` counts
     HashMap<u64, u32> special_defs;     // a scope << 32 | a name to the latest explicit specialization of a
                                         //   function template declared there with that name: its place + 1

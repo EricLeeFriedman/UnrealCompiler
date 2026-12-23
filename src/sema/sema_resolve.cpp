@@ -161,7 +161,7 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
                     }
                 } else {
                     Value v = {};
-                    if (eval_node(s, *node, env, &v, &reason)) {
+                    if (eval_number_node(s, *node, env, &v, &reason)) {
                         align = max_of<u32>(align, static_cast<u32>(v.bits));
                         known = true;
                     }
@@ -186,7 +186,7 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
                         // (More than a number: "aligned(__alignof(T) * 2)", parsed.)
                         Value v = {};
                         Why reason = Why::None;
-                        if (eval_node(s, *operand, env, &v, &reason)) {
+                        if (eval_number_node(s, *operand, env, &v, &reason)) {
                             value = v.bits;
                         } else if (*why == Why::None) {
                             *why = reason == Why::None ? Why::Constant : reason;
@@ -306,7 +306,7 @@ static bool read_vector_attribute(Sema* s, u32 first, u32 end, Env env, u32* siz
         if (operand != nullptr) {
             Value v = {};
             Why reason = Why::None;
-            if (!eval_node(s, *operand, env, &v, &reason)) {
+            if (!eval_number_node(s, *operand, env, &v, &reason)) {
                 *size = 0;
                 *elements = count;
                 return true;
@@ -532,17 +532,15 @@ static u32 find_tag_definition(Sema* s, u32 decl) {
     if (k.flags & kDeclDefinition) return key;
     if (k.own_scope != 0) {
         u32 owner = p->scopes.data[k.own_scope].owner;
-        if (owner != 0 && (p->decls.data[owner].flags & kDeclDefinition)) return owner;
+        // (Not one written for a specialization of the class around it, "template <> struct X<int>::I { ... };": class_pattern has it.)
+        if (owner != 0 && !is_member_class_spec(s, owner) && (p->decls.data[owner].flags & kDeclDefinition)) return owner;
     }
     if (k.name == 0) return 0;
     const u32* latest = p->names.find((u64{k.scope} << 32) | k.name);
     u32 steps = 0;
     for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& one = p->decls.data[x];
-        if (one.kind != k.kind || !(one.flags & kDeclDefinition) || (one.flags & kDeclHidden)) continue;
-        // (Not one written for a specialization of the class around it, "template <> struct X<int>::I { ... };": class_pattern has it.)
-        if (one.kind == DeclKind::Class && one.scope != 0 && p->scopes.data[one.scope].kind == ScopeKind::Class && one.parent != p->scopes.data[one.scope].owner && specialized_member_inst(s, x) != 0) continue;
-        return x;
+        if (one.kind == k.kind && (one.flags & kDeclDefinition) && !(one.flags & kDeclHidden)) return x;
     }
     return 0;
 }
@@ -1398,7 +1396,7 @@ QualType read_specifiers(Reader* r) {
                     r->pos = skip_group(s, t + 1, r->end);
                     Value v = {};
                     Why why = Why::None;
-                    if (!eval_node(s, *width_node, r->env, &v, &why)) return type_unresolved(s, why == Why::None ? Why::Constant : why, t);
+                    if (!eval_number_node(s, *width_node, r->env, &v, &why)) return type_unresolved(s, why == Why::None ? Why::Constant : why, t);
                     saw_bit_int = true;
                     bit_int_width = v.bits > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<u32>(v.bits);
                     continue;
@@ -2314,7 +2312,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
             }
             Value v = {};
             Why why = Why::None;
-            if (!eval_node(s, *node, r->env, &v, &why)) {
+            if (!eval_number_node(s, *node, r->env, &v, &why)) {
                 if (why == Why::Dependent) {
                     // "T[N]" with N a parameter: what a partial specialization matches.
                     const Node& n = s->p->nodes.data[*node];
@@ -2359,7 +2357,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 Value v = {};
                 Why why = Why::None;
                 if (kept != nullptr && *kept != 0 && !unevaluated_too_deep(s)) {
-                    if (eval_node(s, *kept, r->env, &v, &why)) {
+                    if (eval_truth_node(s, *kept, r->env, &v, &why)) {
                         if (v.bits != 0) function_flags |= kTypeNoexcept;
                     } else if (s->p->nodes.data[*kept].kind == NodeKind::Name && s->p->nodes.data[*kept].ref != 0 &&
                                s->p->decls.data[s->p->nodes.data[*kept].ref].kind == DeclKind::TemplateValueParam) {

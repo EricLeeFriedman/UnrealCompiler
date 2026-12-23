@@ -740,6 +740,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     p->parent = outer.parent;
     p->orphans = outer.orphans;
     Claim c = claim_heads(p, n.template_qualifiers, n.fixed_qualifiers, has_args);
+    const bool of_template = c.quals.first != 0;  // "template <class T> struct A<T>::B", not "template <> struct A<int>::B"
     u32 cls = 0;
     u32 name = named ? n.name : 0;
     if (c.is_template) {
@@ -776,7 +777,10 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     if (qualified && found != 0 && !has_args && !c.is_specialization) {
         // "struct A::B { ... };": the B declared inside A is this one.
         u32 declared = p->decls.data[found].kind == DeclKind::ClassTemplate ? p->decls.data[found].target : found;
-        if (declared != 0 && p->decls.data[declared].kind == DeclKind::Class && p->decls.data[declared].own_scope == 0) {
+        // (In place of one written for a specialization of the class around it before, "template <> struct A<int>::B { ... };".)
+        const u32 known = declared != 0 ? p->decls.data[declared].own_scope : 0;
+        if (declared != 0 && p->decls.data[declared].kind == DeclKind::Class &&
+            (known == 0 || of_template)) {
             p->decls.data[declared].own_scope = class_scope;
         }
     }

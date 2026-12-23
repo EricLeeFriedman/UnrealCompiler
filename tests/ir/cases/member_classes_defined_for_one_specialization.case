@@ -1,0 +1,16 @@
+template <typename T> struct X { struct I { long long data; }; };
+template <> struct X<int>::I { int data = 3; };
+template <typename T> struct Z { struct I; };
+template <> struct Z<int>::I { int data = 3; };
+int a = sizeof(X<short>::I), b = sizeof(X<int>::I), c = sizeof(Z<int>::I);
+struct Out { template<class T> struct In { struct I { char c; }; }; };
+template <> struct Out::In<int>::I { double d; int f() { return 3; } };
+namespace N { template <class A, class B> struct P { struct Q { char c; }; }; }
+template <> struct N::P<int, Out::In<char>>::Q { double d[3]; };
+int d = sizeof(Out::In<int>::I), e = sizeof(Out::In<char>::I), f = sizeof(N::P<int, Out::In<char>>::Q), g = sizeof(N::P<int, Out::In<int>>::Q);
+int h = Out::In<int>::I{}.f();
+template <typename T> struct First { struct I; };
+template <> struct First<int>::I { int data; };
+template <typename T> struct First<T>::I { long long data; T more; };
+int i = sizeof(First<short>::I), j = sizeof(First<int>::I);
+int run() { return a + b * 10 + c * 100 + d * 1000 + e * 3 + f * 7 + g * 11 + h * 13 + i * 17 + j * 19; }

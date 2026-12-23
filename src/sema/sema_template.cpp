@@ -601,7 +601,8 @@ bool default_arg(Sema* s, const TemplateInfo* ti, u32 parent, u32 index, const T
             Why w = Why::None;
             bool evaluated = eval_node(s, pd.init, Env{temp, param}, &v, &w);
             TArg object = {};
-            if ((!evaluated || v.object != 0) && w != Why::Dependent && object_value_arg(s, pd.init, Env{temp, param}, &object)) {
+            const bool made = evaluated && (v.object != 0 || (v.type != 0 && canonical_type(s, v.type).kind == TypeKind::Record));
+            if ((!evaluated || made) && w != Why::Dependent && object_value_arg(s, pd.init, Env{temp, param}, &object)) {
                 // An object of a class, "V Id = V{3}".
                 return convert_arg(s, ti->key, parent, param, bound, count, object, out, why);
             }
@@ -1859,7 +1860,7 @@ int clause_holds(Sema* s, u32 tok, Env env) {
     if (node == nullptr || *node == 0) return -1;
     Value v = {};
     Why why = Why::None;
-    if (!eval_node(s, *node, env, &v, &why)) {
+    if (!eval_truth_node(s, *node, env, &v, &why)) {
         // (An expression that cannot be formed with these arguments, "T{} + T{}" of a class with no "operator+", is not satisfied.)
         return why == Why::Substitution || unevaluated_invalid(s, *node, env) ? 0 : -1;
     }
@@ -3924,7 +3925,7 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             if (p->nodes.data[pd.init].kind == NodeKind::Nullptr) {
                 v.width = 64;  // "T* = nullptr": a null pointer is the value 0
                 v.is_unsigned = true;
-            } else if (!eval_node(s, pd.init, env, &v, &w)) {
+            } else if (!(vt.kind == TypeKind::Record ? eval_node(s, pd.init, env, &v, &w) : eval_number_node(s, pd.init, env, &v, &w))) {
                 if (w == Why::Substitution) return 0;
                 ++s->unsure;  // (a call that is no constant, "int = f(P)", takes the template away too)
                 return -1;
@@ -6355,17 +6356,43 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
     return true;
 }
 
+constexpr u32 kNoInstance = ~0u;
+
+bool is_member_class_spec(const Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Class || !(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization)) || d.scope == 0 || d.tok < 3) return false;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class || d.parent == p->scopes.data[d.scope].owner) return false;
+    if (!tok_is(s, d.tok - 1, Tok::ColonColon) || angles_closed(tok_at(s, d.tok - 2)) == 0) return false;
+    // (One of the template itself has the template's parameters, "template <class T> struct X<T>::I".)
+    for (u32 child = d.first_child; child != 0; child = p->decls.data[child].next) {
+        if (is_template_param(p->decls.data[child].kind)) return false;
+    }
+    return true;
+}
+
+static void member_class_specs(Sema* s) {
+    if (s->member_class_specs_built) return;
+    s->member_class_specs_built = true;
+    for (u32 x : noted_decls(s)) {
+        if (is_member_class_spec(s, x)) s->member_class_specs.push(Entity{x, 0});
+    }
+}
+
 // The class written for one specialization of the class template around it, "template <> struct X<int>::I { ... };", where member class
 // `decl` is asked for in that instance of X. 0 if there is none.
 static u32 specialized_member_class(Sema* s, u32 decl, u32 inst) {
-    const Parser* p = s->p;
-    const Decl& d = p->decls.data[decl];
-    if (d.name == 0 || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return 0;
-    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
-        const Decl& one = p->decls.data[x];
-        if (one.kind != DeclKind::Class || !(one.flags & kDeclDefinition) || (one.flags & kDeclHidden) || one.parent == p->scopes.data[one.scope].owner) continue;
-        if (specialized_member_inst(s, x) == inst) return x;
+    member_class_specs(s);
+    const Decl& d = s->p->decls.data[decl];
+    for (u64 i = 0; i < s->member_class_specs.count; ++i) {
+        const u32 written = s->member_class_specs.data[i].decl;
+        const Decl& one = s->p->decls.data[written];
+        if (one.name != d.name || one.scope != d.scope) continue;
+        if (s->member_class_specs.data[i].inst == 0) {
+            s->member_class_specs.data[i].inst = kNoInstance;
+            if (const u32 owner = specialized_member_inst(s, written); owner != 0) s->member_class_specs.data[i].inst = owner;
+        }
+        if (s->member_class_specs.data[i].inst == inst) return written;
     }
     return 0;
 }

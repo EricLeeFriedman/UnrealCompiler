@@ -945,6 +945,7 @@ cpp0x/lambda/lambda-variadic15.C
 cpp0x/lambda/lambda-variadic3.C
 cpp0x/lambda/lambda-variadic4.C
 cpp0x/lambda/lambda-variadic6.C
+cpp0x/lambda/lambda-variadic8.C
 cpp0x/lambda/lambda-variadic9.C
 cpp0x/lambda/lambda-vla1.C
 cpp0x/lambda/lambda-warn1.C
@@ -1500,6 +1501,7 @@ cpp0x/variadic92.C
 cpp0x/variadic93.C
 cpp0x/variadic94.C
 cpp0x/variadic95.C
+cpp0x/variadic96.C
 cpp0x/variadic98.C
 cpp0x/variadic99.C
 cpp0x/vt-34050.C
@@ -1536,6 +1538,7 @@ cpp1y/auto-fn3.C
 cpp1y/auto-fn30.C
 cpp1y/auto-fn32.C
 cpp1y/auto-fn33.C
+cpp1y/auto-fn36.C
 cpp1y/auto-fn39.C
 cpp1y/auto-fn4.C
 cpp1y/auto-fn40.C
@@ -1767,6 +1770,7 @@ cpp1y/paren5.C
 cpp1y/paren6.C
 cpp1y/pr57644.C
 cpp1y/pr59635.C
+cpp1y/pr60033.C
 cpp1y/pr60943.C
 cpp1y/pr61636-1.C
 cpp1y/pr64382.C
@@ -1783,6 +1787,7 @@ cpp1y/pr71875.C
 cpp1y/pr77446.C
 cpp1y/pr77539.C
 cpp1y/pr77591.C
+cpp1y/pr77739.C
 cpp1y/pr78523.C
 cpp1y/pr78550.C
 cpp1y/pr78551.C
@@ -1988,6 +1993,7 @@ cpp1z/constexpr-if31.C
 cpp1z/constexpr-if32.C
 cpp1z/constexpr-if33.C
 cpp1z/constexpr-if34.C
+cpp1z/constexpr-if35.C
 cpp1z/constexpr-if6.C
 cpp1z/constexpr-if7.C
 cpp1z/constexpr-lambda1.C
@@ -4171,7 +4177,9 @@ template/pr97460.C
 template/pr98115.C
 template/pr98372.C
 template/pr98538.C
+template/pseudodtor1.C
 template/pseudodtor5.C
+template/pseudodtor6.C
 template/ptrmem1.C
 template/ptrmem10.C
 template/ptrmem11.C

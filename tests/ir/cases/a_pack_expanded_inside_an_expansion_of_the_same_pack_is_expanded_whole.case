@@ -1,0 +1,15 @@
+// In "pattern<T, list<T...>>...", each step of the outer expansion has one element for T, and the
+// inner "T..." is all of them again: among bases, template arguments and expressions.
+template <class... T> struct list { static const int n = sizeof...(T); };
+template <class T, class L> struct pair { T v; int count() { return L::n; } };
+template <class... T> struct derived : pair<T, list<T...>>... {};
+template <class... A> struct sizes { static const int total = (sizeof(A) + ...); };
+template <class... T> struct wrapped { typedef sizes<pair<T, list<T...>>...> type; };
+template <class... T> struct count { static const int n = sizeof...(T); };
+template <class... T> int folded() { return (count<T, T...>::n + ...); }
+
+int run() {
+    derived<char, int> d;
+    pair<char, list<char, int>>& first = d;
+    return static_cast<int>(sizeof(d)) * 10000 + first.count() * 1000 + wrapped<char, int>::type::total * 100 + folded<char, int, short>();
+}

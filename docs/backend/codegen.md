@@ -8,7 +8,8 @@ parts are, what is not generated yet, and how it is tested.
 
 | File in `src/backend` | What it does |
 |---|---|
-| `cg_analyze.cpp` | Before the pass: block order, use counts, and which variables get a callee-saved register |
+| `cg_analyze.cpp` | Before the pass: block order, use counts, and which values and slots are variables |
+| `cg_registers.cpp` | Which variables get a register of their own, and where each value is live |
 | `codegen.cpp`, `cg.h` | The pass itself: registers, frame slots, prologue, epilogue and unwind codes |
 | `cg_scalar.cpp`, `cg_memory.cpp`, `cg_call.cpp` | Integers and floats; loads, stores, atomics and block copies; calls, returns and variable arguments |
 | `cg_vector.cpp`, `cg_vector_cast.cpp`, `cg_shuffle.cpp` | [Vectors](#vectors): arithmetic, compares and selects; conversions and masks; shuffles, inserts and extracts |
@@ -87,6 +88,13 @@ in four steps, and a function in which nothing is caught or cleaned up skips the
 4. **Tables** (`write_eh_tables`), into `.xdata` after the unwind information: `FuncInfo` with its
    unwind, try, handler and ip-to-state maps for `__CxxFrameHandler3`; a scope table for
    `__C_specific_handler`, whose entries go from the innermost `__try` out.
+
+**Registers of variables.** A value used in several blocks has its register only where it is live, to the instruction,
+so a phi, its next value and what it started from are usually one register. Two may meet at an instruction that reads
+all its operands before it writes its result (`reads_first`), and where a phi is given that value. Variables may also
+have `r9` and `r10` in blocks without a call or anything else that names registers (`needs_all`); temporaries do
+without them there, and a function in which that leaves an instruction too few is generated again without. A function
+that handles exceptions keeps the older rule: a register from the first to the last block that uses the value.
 
 **What may be in a register.** A value or variable that only the function itself uses keeps its
 callee-saved register: the unwinder brings those back to what they were at the call before it goes on.

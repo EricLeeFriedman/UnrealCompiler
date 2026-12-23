@@ -130,6 +130,12 @@ says that it is optimized out.
 **Later stages use this too.** Each function keeps a list of the functions inlined into it, so a store
 of machine code can key on everything the code was made from.
 
+**Loops and jumps** (`opt_flow.cpp`). Before a function is rebuilt, a loop that tests at its start gets a copy of
+the test at its end (`opt_turn`), if the test is small and calls nothing. That is simple there because the
+variables are still in memory, so no value of the test is used outside it. After the rebuild, a block that holds only
+phis and a branch on one of them is passed by whoever comes to it with a constant (`opt_jumps`): that is what
+`a && b` leaves behind.
+
 ## Switching passes off
 
 The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass has a letter, and
@@ -145,6 +151,8 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `b` | branches on a known condition stay, and blocks are not joined |
 | `u` | nothing is learned of whether a function throws |
 | `d` | functions nothing refers to stay |
+| `t` | loops that test at their start keep doing so |
+| `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays |
 
 Changes the passes make count against `--opt-limit=N`. With a limit the optimizer stops changing things after
 the Nth, so a fault is bisected to the change that causes it. `ucc-backend opt module.ll -o out.ll`
@@ -153,7 +161,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_flow.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## The code generator

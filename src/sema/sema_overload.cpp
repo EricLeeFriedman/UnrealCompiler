@@ -5168,6 +5168,25 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
         *ambiguous_out = true;
         return 0;
     }
+    // A number from an object that is not const: a function that is not const either is the better binding of the object, and
+    // beats the exact one by that before what it gives is compared, [over.match.best]: "operator int()" over "operator long()
+    // const" for a long. So none here is exact, and the one that converts is chosen as for a number.
+    if (chosen != 0 && !is_const && (chosen_flags & kTypeConst) && is_number(canonical_type(s, wanted))) {
+        for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || (!explicit_too && has_keyword(s, x, Kw::explicit_))) continue;
+            const DeclSyntax* syntax = syntax_or_null(s, x);
+            if (syntax != nullptr && (syntax->extra & kSyntaxDeleted)) continue;
+            const QualType type = decl_type(s, x, env);
+            QualType target = conversion_target(s, x, env);
+            if (type == 0 || is_unresolved(s, type) || target == 0 || is_unresolved(s, target)) continue;
+            const u32 flags = object_flags(s, x, canonical_type(s, type));
+            if (flags & (kTypeConst | kTypeRefRValue) || (rvalue && (flags & kTypeRefLValue))) continue;
+            Type tc = canonical_type(s, target);
+            if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) tc = canonical_type(s, tc.a);
+            if (is_number(tc)) return 0;
+        }
+    }
     if (chosen == 0) chosen = deleted;
     if (chosen != 0) return chosen;
     // (Or a base's: "struct TAuto : TID<T> {}" converts as TID<T> does.)

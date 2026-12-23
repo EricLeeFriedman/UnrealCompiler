@@ -1,0 +1,27 @@
+struct Number {
+  operator int() { return 1; }
+  operator long() const { return 3; }
+};
+struct Referred {
+  int v = 5;
+  operator int&() { return v; }
+  operator long() const { return 3; }
+};
+struct Flag {
+  operator int() { return 0; }
+  operator bool() const { return true; }
+};
+long pass(long l) { return l; }
+double wide(double d) { return d; }
+int run() {
+  Number n;
+  const Number c;
+  Referred r;
+  Flag f;
+  long a = n;
+  long b = c;
+  long d = r;
+  double e = n;
+  int g = f ? 100 : 200;
+  return int(a + b * 10 + d * 100 + e) + int(pass(n)) + int(wide(n)) + g + int(n + 0L) + int((long)n);
+}

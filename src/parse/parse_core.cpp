@@ -870,13 +870,14 @@ bool tokens_depend(Parser* p, u32 first, u32 last) {
     return false;
 }
 
-void scope_link(Parser* p, u32 from, u32 to, bool dependent) {
+void scope_link(Parser* p, u32 from, u32 to, bool dependent, bool is_virtual) {
     if (from == 0 || to == 0 || from == to) return;
     for (u32 l = p->scopes.data[from].first_link; l != 0; l = p->links.data[l].next) {
         if (p->links.data[l].scope == to) return;
     }
-    ScopeLink link = {to, p->scopes.data[from].first_link, p->pos, dependent ? 1u : 0u};
+    ScopeLink link = {to, p->scopes.data[from].first_link, p->pos, dependent ? 1u : 0u, is_virtual ? 1u : 0u};
     p->scopes.data[from].first_link = p->links.push(link);
+    if (p->scopes.data[from].kind == ScopeKind::Class && (is_virtual || (p->scopes.data[to].flags & kScopeVirtualBase))) p->scopes.data[from].flags |= kScopeVirtualBase;
 }
 
 u32 scope_for_declaration(const Parser* p, u32 scope) {
@@ -1080,8 +1081,15 @@ u32 lookup_local(Parser* p, u32 scope, u32 name) {
     return decl == 0 ? 0 : *found;
 }
 
-static u32 lookup_linked(Parser* p, u32 scope, u32 name, bool inner = false) {
+static u32 lookup_linked(Parser* p, u32 scope, u32 name, bool inner = false, bool no_virtual = false) {
     Scope* s = &p->scopes.data[scope];
+    // A name of a virtual base is hidden by one a class on another path declares, [class.member.lookup]/6: so the paths
+    // through no virtual base are looked in first.
+    if (!inner && !no_virtual && (s->flags & kScopeVirtualBase)) {
+        ++p->stamp;
+        if (u32 found = lookup_linked(p, scope, name, false, true)) return found;
+        ++p->stamp;
+    }
     if (s->stamp == p->stamp) return 0;
     s->stamp = p->stamp;
     if (u32 found = lookup_local(p, scope, name)) return found;
@@ -1091,7 +1099,8 @@ static u32 lookup_linked(Parser* p, u32 scope, u32 name, bool inner = false) {
         // the enclosing scopes declare is that one. Found nowhere, it is looked up again in the instance.)
         // (Only the bases of the classes the name is written in: the bases of a base are as that base's instance has them.)
         if (!inner && p->lookup_skip_dependent && p->links.data[l].dependent) continue;
-        if (u32 found = lookup_linked(p, p->links.data[l].scope, name, true)) return found;
+        if (no_virtual && p->links.data[l].is_virtual) continue;
+        if (u32 found = lookup_linked(p, p->links.data[l].scope, name, true, no_virtual)) return found;
     }
     return 0;
 }

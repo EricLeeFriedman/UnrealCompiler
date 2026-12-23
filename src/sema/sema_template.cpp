@@ -936,6 +936,35 @@ static QualType array_without(Sema* s, QualType a, u32 remove, u32* all) {
     return type_array(s, inner, at.b, (at.flags & kTypeIncomplete) != 0);
 }
 
+// The template's parameter `bound_param` is the bound of an array, "T (&)[N]", that is given one of `count` elements. (0, or another
+// template's: nothing to deduce.)
+static bool deduce_bound(Deduction* d, u32 bound_param, u64 count) {
+    Sema* s = d->s;
+    const int slot = bound_param != 0 ? slot_of(d, bound_param) : -1;
+    if (slot < 0) return true;
+    TArg bound = {};
+    bound.kind = ArgKind::Value;
+    bound.value = count;
+    TArg converted = {};
+    const DeclSyntax* sx = syntax_or_null(s, bound_param);
+    QualType type = sx != nullptr && sx->spec_first != 0 ? read_type_id(s, sx->spec_first, sx->spec_end, Env{0, bound_param}) : 0;
+    if (type == 0 || is_unresolved(s, type)) {
+        // (A bound whose parameter is typed by another, "template <class T, T n> void h(int (&)[n])":
+        // that one is the type of a bound, size_t, [temp.deduct.type]/17.)
+        const Type declared = type != 0 ? type_of(s, canonical(s, type)) : Type{};
+        int type_slot = declared.kind == TypeKind::Param ? slot_of(d, declared.a) : -1;
+        if (type_slot >= 0 && d->slots[type_slot].kind == ArgKind::Type) {
+            type = d->slots[type_slot].type;  // (deduced from another argument: any integer type takes a bound)
+        } else {
+            type = type_builtin(s, Builtin::ULongLong);
+            if (type_slot >= 0 && !bind_slot(d, type_slot, type_arg(type))) return false;
+            if (type_slot >= 0) d->from_bound |= u64{1} << (type_slot & 63);
+        }
+    }
+    if (!convert_value(s, type, bound, &converted)) converted = bound;
+    return bind_slot(d, slot, converted);
+}
+
 bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
     Sema* s = d->s;
     if (depth > 64) return false;
@@ -996,32 +1025,7 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 return deduce_type(d, pt.a, at.a, depth + 1);
             }
             if (at.kind != TypeKind::Array || (at.flags & kTypeIncomplete)) return false;
-            if (pt.b != 0) {
-                int slot = slot_of(d, pt.b);
-                if (slot >= 0) {
-                    TArg bound = {};
-                    bound.kind = ArgKind::Value;
-                    bound.value = at.b;
-                    TArg converted = {};
-                    const DeclSyntax* sx = syntax_or_null(s, pt.b);
-                    QualType type = sx != nullptr && sx->spec_first != 0 ? read_type_id(s, sx->spec_first, sx->spec_end, Env{0, pt.b}) : 0;
-                    if (type == 0 || is_unresolved(s, type)) {
-                        // (A bound whose parameter is typed by another, "template <class T, T n> void h(int (&)[n])":
-                        // that one is the type of a bound, size_t, [temp.deduct.type]/17.)
-                        const Type declared = type != 0 ? type_of(s, canonical(s, type)) : Type{};
-                        int type_slot = declared.kind == TypeKind::Param ? slot_of(d, declared.a) : -1;
-                        if (type_slot >= 0 && d->slots[type_slot].kind == ArgKind::Type) {
-                            type = d->slots[type_slot].type;  // (deduced from another argument: any integer type takes a bound)
-                        } else {
-                            type = type_builtin(s, Builtin::ULongLong);
-                            if (type_slot >= 0 && !bind_slot(d, type_slot, type_arg(type))) return false;
-                            if (type_slot >= 0) d->from_bound |= u64{1} << (type_slot & 63);
-                        }
-                    }
-                    if (!convert_value(s, type, bound, &converted)) converted = bound;
-                    if (!bind_slot(d, slot, converted)) return false;
-                }
-            }
+            if (!deduce_bound(d, pt.b, at.b)) return false;
             return deduce_type(d, pt.a, at.a, depth + 1);
         }
         case TypeKind::MemberPointer:
@@ -1689,6 +1693,18 @@ static QualType with_pattern_quals(Sema* s, QualType from, QualType pattern, u32
     return type_pointer(s, inner) | quals;
 }
 
+// The array `from` with the qualifiers the elements of the array `pattern` have added to its own, through arrays of arrays, and with
+// `more`.
+static QualType elements_with_quals(Sema* s, QualType from, QualType pattern, u32 more, u32 depth) {
+    const Type ft = type_of(s, canonical(s, from));
+    const Type pt = type_of(s, canonical(s, pattern));
+    more |= qt_quals(canonical(s, pattern));
+    if (ft.kind != TypeKind::Array || (ft.flags & kTypeIncomplete) || depth > 16) return canonical(s, from) | (depth != 0 ? more : 0);
+    // (An element of the pattern that is no array, "const T (&)[N]" given rows: T is the array of the elements without that.)
+    if (pt.kind != TypeKind::Array && pt.kind != TypeKind::DependentArray) return canonical(s, from) | (depth != 0 ? more : 0);
+    return type_array(s, elements_with_quals(s, ft.a, pt.a, more, depth + 1), ft.b, false);
+}
+
 bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
     Sema* s = d->s;
     // ("&f" of function templates: the parameter is not deduced from it, [temp.deduct.call]/6.)
@@ -1714,12 +1730,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         if (!forwarding) from |= qt_quals(pattern);
         // (To an array of more qualified elements, "const T (&)[N]", likewise: an array's
         // qualifiers are its elements'.)
-        const Type from_array = type_of(s, from);
-        if (!forwarding && from_array.kind == TypeKind::Array && !(from_array.flags & kTypeIncomplete) &&
-            (inner.kind == TypeKind::Array || inner.kind == TypeKind::DependentArray)) {
-            u32 more = qt_quals(canonical(s, inner.a)) | qt_quals(pattern);
-            if (more != 0) from = type_array(s, canonical(s, from_array.a) | more, from_array.b, false);
-        }
+        if (!forwarding && type_of(s, from).kind == TypeKind::Array) from = elements_with_quals(s, from, pattern, 0, 0);
     } else {
         // By value: an array or a function is a pointer, and qualifiers do not count.
         const Type ft = type_of(s, from);
@@ -1825,9 +1836,9 @@ static bool deduce_from_list_elements(Deduction* d, QualType element_param, cons
     return true;
 }
 
-// A reference to an array whose bound is a parameter, "const T (&)[N]", given a list in braces: N from how many
-// initializers there are, and T from them where they say it, [temp.deduct.call]/1. False if nothing is deduced.
-static bool deduce_array_from_list(Deduction* d, QualType param, const Expr& list) {
+// A reference to an array, "const T (&)[N]", given a list in braces: N from how many initializers there are, and T from
+// them where they say it, [temp.deduct.call]/1. 1 if that is deduced, 0 if nothing is, -1 if the list does not fit.
+static int deduce_array_from_list(Deduction* d, QualType param, const Expr& list) {
     Sema* s = d->s;
     const Type ht = type_of(s, canonical(s, param));
     // (A list of initializers all of one type given to a reference to an array whose bound
@@ -1837,7 +1848,12 @@ static bool deduce_array_from_list(Deduction* d, QualType param, const Expr& lis
         !is_unresolved(s, list.type)) {
         QualType referred = canonical(s, ht.a);
         const Type rt = type_of(s, referred);
-        if (rt.kind == TypeKind::DependentArray) {
+        const bool bounded = rt.kind == TypeKind::Array && !(rt.flags & kTypeIncomplete);  // ("const T (&)[3]": T alone)
+        const TypeKind row = rt.kind == TypeKind::DependentArray || bounded ? canonical_type(s, rt.a).kind : TypeKind::None;
+        const TypeKind given = canonical_type(s, list.type).kind;
+        // (Rows, "const T (&)[N][M]", are not deduced from numbers, "{1, 2, 3}".)
+        if ((row == TypeKind::Array || row == TypeKind::DependentArray) && given != TypeKind::Array) return -1;
+        if (rt.kind == TypeKind::DependentArray || bounded) {
             // (Where the element is written out, "const fn_t (&)[N]", each initializer is
             // converted to it and only N comes from how many there are: not their own
             // type, which may be a function's.)
@@ -1850,32 +1866,8 @@ static bool deduce_array_from_list(Deduction* d, QualType param, const Expr& lis
                 int element_slot = slot_of(d, element_type.a);
                 if (element_slot >= 0 && d->slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d->slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
             }
-            QualType made = type_array(s, element, list.list_count, false) | qt_quals(referred);
-            if (deduce_type(d, referred, made, 0)) return true;
-        }
-    }
-    // (Rows given to a reference to an array of arrays, "const T (&)[N][M]": each row is
-    // deduced from as a list of its own, so a bound of the rows that is a parameter needs
-    // them all of one length, [temp.deduct.type]/2.)
-    if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && list.list_lists != 0 && list.list_rows != 0 && list.list_count != 0) {
-        QualType referred = canonical(s, ht.a);
-        const Type rt = type_of(s, referred);
-        const bool rows = rt.kind == TypeKind::Array || rt.kind == TypeKind::DependentArray;
-        const Type row = rows ? type_of(s, canonical(s, rt.a)) : Type{};
-        u32 length = 0;
-        if (row.kind == TypeKind::DependentArray && list.list_lists - 1u == list.list_widest) length = list.list_widest;
-        if (row.kind == TypeKind::Array && list.list_widest <= row.b) length = row.b;
-        if (length != 0 && (rt.kind == TypeKind::DependentArray || list.list_count <= rt.b)) {
-            QualType spelled = canonical(s, row.a);
-            QualType element = !is_unresolved(s, spelled) ? spelled : (list.list_rows & ~kQualMask) | qt_quals(spelled);
-            const Type element_type = type_of(s, spelled);
-            if (element_type.kind == TypeKind::Param) {
-                int element_slot = slot_of(d, element_type.a);
-                if (element_slot >= 0 && d->slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d->slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
-            }
-            QualType line = type_array(s, element, length, false) | qt_quals(canonical(s, rt.a));
-            QualType made = type_array(s, line, rt.kind == TypeKind::Array ? rt.b : list.list_count, false) | qt_quals(referred);
-            if (deduce_type(d, referred, made, 0)) return true;
+            QualType made = type_array(s, element, bounded ? rt.b : list.list_count, false) | qt_quals(referred);
+            if (deduce_type(d, referred, made, 0)) return 1;
         }
     }
     if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && !list.list_uniform && list.list_count != 0) {
@@ -1892,10 +1884,35 @@ static bool deduce_array_from_list(Deduction* d, QualType param, const Expr& lis
         if (known != 0) {
             QualType element = (canonical(s, known) & ~kQualMask) | qt_quals(canonical(s, rt.a));
             QualType made = type_array(s, element, list.list_count, false) | qt_quals(referred);
-            if (deduce_type(d, referred, made, 0)) return true;
+            if (deduce_type(d, referred, made, 0)) return 1;
         }
     }
-    return false;
+    if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && list.list_lists != 0 && list.list_count != 0) {
+        // (Lists in a list: to rows, "const T (&)[N][M]" given "{{1, 2}, {3, 4}}", T and M from the inner ones, which must
+        // agree; to "const T (&)[N]", N alone: T is not deduced from a list.)
+        const QualType referred = canonical(s, ht.a);
+        const Type rt = type_of(s, referred);
+        const bool bounded = rt.kind == TypeKind::Array && !(rt.flags & kTypeIncomplete);
+        const QualType row = canonical(s, rt.a);
+        const Type wt = rt.kind == TypeKind::DependentArray || bounded ? type_of(s, row) : Type{};
+        if ((wt.kind == TypeKind::DependentArray || (wt.kind == TypeKind::Array && !(wt.flags & kTypeIncomplete))) && list.list_widest != 0) {
+            const u32 shortest = list.list_lists - 1u;
+            if (wt.kind == TypeKind::DependentArray && shortest != list.list_widest) return -1;
+            const QualType spelled = canonical(s, wt.a);
+            const Type of = type_of(s, spelled);
+            const int slot = of.kind == TypeKind::Param ? slot_of(d, of.a) : -1;
+            QualType element = !is_unresolved(s, spelled) ? spelled : list.list_rows != 0 ? (canonical(s, list.list_rows) & ~kQualMask) | qt_quals(spelled) : 0;
+            if (slot >= 0 && d->slots[slot].kind == ArgKind::Type) element = (canonical(s, d->slots[slot].type) & ~kQualMask) | qt_quals(spelled);
+            const QualType made_row = element == 0 ? 0 : type_array(s, element, wt.kind == TypeKind::Array ? wt.b : shortest, false) | qt_quals(row);
+            const QualType made = element == 0 ? 0 : type_array(s, made_row, bounded ? rt.b : list.list_count, false) | qt_quals(referred);
+            if (element != 0 && deduce_type(d, referred, made, 0)) return 1;
+        }
+        if (wt.kind == TypeKind::Param && slot_of(d, wt.a) >= 0) {
+            if (rt.kind == TypeKind::DependentArray && !deduce_bound(d, rt.b, list.list_count)) return -1;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 // The "requires" token of a clause after the declarator of function `fn`, or 0.
@@ -2506,7 +2523,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                     fits = expr_converts(s, args[i], param) != 0;
                     continue;
                 }
-                if (!args[i].list_whole && deduce_array_from_list(&deduction, param, args[i])) continue;
+                if (!args[i].list_whole && deduce_array_from_list(&deduction, param, args[i]) > 0) continue;
                 fits = false;
                 if ((args[i].list_uniform || args[i].list_elems != 0) && lt.kind == TypeKind::Record && lt.d != 0) {
                     const Inst& li = s->insts.data[lt.d];
@@ -4791,7 +4808,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     if (deduce_from_argument(&d, s->targs.data[li.first_arg].type, element)) continue;
                 }
             }
-            if (deduce_array_from_list(&d, param, actual)) continue;
+            if (const int made = deduce_array_from_list(&d, param, actual); made != 0) {
+                if (made < 0) return 0;
+                continue;
+            }
             // (Given to a pointer, a template's parameter itself, or a specialization of a class
             // template that is not std::initializer_list: nothing is deduced from the list,
             // [temp.deduct.call]/1. A parameter nothing else deduces then has no argument.)

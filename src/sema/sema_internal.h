@@ -470,6 +470,7 @@ struct Expr {
                         // + 1 (255 for more); 0 if they are not all lists
     u8 list_widest;     // the most initializers one of its initializers that is a list has, of those
                         // that hold no list, pack or designator: "{{1, 2}, {3}}" has 2
+    QualType list_mixed[2]; // the two types they are of where they are of two and list_rows is 0, "{{1, 2.5}, {3, 4}}"
     QualType list_rows; // every initializer of those inner lists is of this one type; 0 if not so, or not
                         // looked into (more than 16 of them, or an inner list that is not flat)
     u32 list_elems;     // of a list of a few initializers none of which is a list but "{}", a pack

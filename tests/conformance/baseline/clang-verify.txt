@@ -263,6 +263,7 @@ Lexer/pragma-mark.c
 Lexer/raw-string-dlim-invalid.cpp
 Lexer/rdr-6096838.c
 Lexer/string_concat.cpp
+Lexer/unknown-char.c
 Lexer/unsafe-macro.c
 Lexer/utf8-invalid.c
 Misc/diag-special-chars.c
@@ -275,7 +276,6 @@ Misc/verify.c
 Misc/warn-in-system-header.c
 Parser/CompoundStmtScope.c
 Parser/MicrosoftExtensionsInlineAsm.c
-Parser/altivec-bool-128.c
 Parser/argument_redef.c
 Parser/attr-external-source-symbol-cxx11.cpp
 Parser/attr-order.cpp
@@ -324,6 +324,7 @@ Preprocessor/c2x.c
 Preprocessor/c2y.c
 Preprocessor/comment_save_if.c
 Preprocessor/cxx_oper_keyword_ms_compat.cpp
+Preprocessor/cxx_true.cpp
 Preprocessor/directive-invalid.c
 Preprocessor/disabled-cond-diags.c
 Preprocessor/embed___has_embed.c
@@ -342,8 +343,10 @@ Preprocessor/embed_parameter_suffix.c
 Preprocessor/embed_parameter_unrecognized.c
 Preprocessor/embed_path_chevron.c
 Preprocessor/embed_path_quote.c
+Preprocessor/embed_search_paths.c
 Preprocessor/embed_single_entity.c
 Preprocessor/expr_multichar.c
+Preprocessor/file_name_macro.c
 Preprocessor/hardware_interference.cpp
 Preprocessor/has_c_attribute.cpp
 Preprocessor/header_is_main_file.c
@@ -359,6 +362,7 @@ Preprocessor/macro_expandloc.c
 Preprocessor/macro_paste_identifier_error.c
 Preprocessor/microsoft-header-search-fail.c
 Preprocessor/microsoft-header-search.c
+Preprocessor/optimize.c
 Preprocessor/pragma_sysheader.c
 Preprocessor/undef-x86.c
 Preprocessor/unterminated.c

@@ -29983,6 +29983,10 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     // (A static member of a class template's explicit specialization is a variable of a class
     // like any other: defined once, where the program defines it.)
     bool explicit_member = inst != 0 && member_of_explicit_specialization(s, var);
+    // (So is a variable template's, "template <> int sp<char> = 2;": defined where the program
+    // defines it, and strong.)
+    const bool specialized_template = inst != 0 && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+    if (specialized_template) explicit_member = true;
     // (Not a static member of an instance that says "__declspec(dllimport)", "_CRTIMP2_PURE_IMPORT
     // static locale::id id;" of numpunct<char>, even where it is explicitly instantiated: the
     // DLL has the one object, and a copy here would give the facet another id than the DLL's.)
@@ -30019,7 +30023,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         // that is not an instance's.
         m->used.data[index].defined = true;
         bool comdat = is_inline;
-        const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, inst, false, &comdat);
+        const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, specialized_template ? 0 : inst, false, &comdat);
+        if (specialized_template && !has_specifier(s, var, Kw::static_) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";  // (const ones too)
         bool is_const = (qt_quals(canonical(s, type)) & kQualConst) != 0;
         putf(m->out, "@\"%.*s\" = %s%s [1 x i8] zeroinitializer%s, align 1\n\n", S(name), linkage, is_const ? "constant" : "global", comdat ? ", comdat" : "");
         if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
@@ -30076,7 +30081,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         QualType element = hc.kind == TypeKind::Array ? canonical(s, hc.a) : canonical(s, type);
         bool is_constant = !destroyed && ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 && !has_mutable_member(s, held, 0);
         bool comdat = is_inline;
-        const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member ? inst : 0, false, &comdat);
+        const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
+        if (specialized_template && !has_specifier(s, var, Kw::static_) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";  // (const ones too)
         // (An array of such objects too, "inline FConfigLayer GConfigLayers[] = {...}" of a class
         // with a "const FString" member: its bytes, and each element ended when the program ends.)
         bool records = hc.kind == TypeKind::Array && canonical_type(s, element).kind == TypeKind::Record;
@@ -30174,9 +30180,19 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         if (bound.len != 0 || e->why != nullptr) {
             // (Bound above, or failed.)
         } else if (binds) {
+            // (The object is wanted, not its value: "const int& r = Foo::value;".)
+            const u32 outer_place = e->place_of;
+            u32 named = single;
+            while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+            e->place_of = named;
             Val referent = with_address(e, expr(e, single));
-            if (e->why == nullptr && !referent.is_lvalue) fail(e, "a reference of a namespace bound to a temporary");
-            bound = reference_to(e, referent, referred);
+            e->place_of = outer_place;
+            if (canonical_type(s, referred).kind == TypeKind::Function && e->why == nullptr && referent.text.len != 0) {
+                bound = referent.text;  // (a function: its address)
+            } else {
+                if (e->why == nullptr && !referent.is_lvalue) fail(e, "a reference of a namespace bound to a temporary");
+                bound = reference_to(e, referent, referred);
+            }
         } else if (typed.type != 0 && canonical_type(s, from).kind == TypeKind::Record && from != referred) {
             fail(e, "a reference of a namespace bound to a temporary of another class");
         } else if (!sema_size_align(s, referred, &temporary_size, &temporary_align, &why) || temporary_size == 0 ||
@@ -30216,7 +30232,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             // object file's initializer that reads it before then would find null.)
             arena_reset_to(m->out, start);
             bool comdat = is_inline;
-            const char* linkage = own_copy ? "internal " : is_inline ? shared_linkage : linkage_of(s, var, explicit_member ? inst : 0, false, &comdat);
+            const char* linkage = own_copy ? "internal " : is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
+            if (specialized_template && !has_specifier(s, var, Kw::static_) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";  // (const ones too)
             if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
             putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s%s, align 8\n\n", S(name), linkage, S(bound), comdat ? ", comdat" : "");
             index = note_used(m, name, var, inst, false);

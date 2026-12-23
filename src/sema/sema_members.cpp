@@ -24,7 +24,7 @@ enum : u32 {
     kSpecUnsigned = 1 << 9,
     kSpecAuto = 1 << 10,
     kSpecTag = 1 << 11,       // a class, an enumeration, typename, decltype
-    kSpecRepeated = 1 << 12,  // a word that names a type, twice
+    kSpecRepeated = 1 << 12,  // a word that names a type, twice (not "enum class", "typename decltype(a)::b")
     kSpecStatic = 1 << 13,
     kSpecExtern = 1 << 14,
     kSpecThreadLocal = 1 << 15,
@@ -95,8 +95,8 @@ Specifiers specifiers_of(const Sema* s, const DeclSyntax& x) {
         }
         const Kw kw = kw_at(s, t);
         if (kw == Kw::long_) ++out.longs;
-        const u32 word = specifier_word(kw);
-        if ((out.words & word) != 0 && word < kSpecRepeated) out.words |= kSpecRepeated;
+        const u32 word = kw == Kw::auto_ && s->p->lang_c ? 0 : specifier_word(kw);  // (C's "auto int a;": a storage class)
+        if ((out.words & word) != 0 && word < kSpecTag) out.words |= kSpecRepeated;
         out.words |= word;
         if (kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_ || kw == Kw::enum_ || kw == Kw::interface_) {
             // (To the end of its body, past "enum E : unsigned char" and the bases.)
@@ -187,6 +187,8 @@ bool operator_form_fits(Sema* s, u32 fn, const Type& type) {
     for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
         if (p->decls.data[c].kind == DeclKind::Param && (p->decls.data[c].flags & kDeclPack)) return true;
     }
+    // (A friend may be a member of another class, "friend A& A::operator=(const A&);": its operands are not counted.)
+    if (d.flags & kDeclFriend) return true;
     const u32 operands = type.c + (member && !has_explicit_object_param(p, fn) ? 1u : 0u);
     switch (op) {
         case Tok::Exclaim: case Tok::Tilde: case Tok::Arrow: return operands == 1;
@@ -293,6 +295,21 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
 
 // ---- members ----
 
+// Whether function `fn` is one of several versions for different processors, "__attribute__((target("avx2"))) int f();", which are
+// declared alike.
+bool is_version_for_target(const Sema* s, u32 fn) {
+    const DeclSyntax* x = syntax_or_null(s, fn);
+    if (x == nullptr) return false;
+    for (u32 t = x->spec_first; t < x->decl_end; ++t) {
+        const PpToken& at = tok_at(s, t);
+        if (at.kind != Tok::Identifier || !tok_is(s, t + 1, Tok::LParen)) continue;
+        const Str name = ident_text(s, at.ident);
+        if (str_eq(name, str_lit("target")) || str_eq(name, str_lit("__target__")) || str_eq(name, str_lit("target_version")) || str_eq(name, str_lit("target_clones")) || str_eq(name, str_lit("cpu_specific")) ||
+            str_eq(name, str_lit("cpu_dispatch"))) return true;
+    }
+    return false;
+}
+
 // Whether functions `a` and `b` of one class cannot both be declared there, [over.load]: the same parameters, and
 // the same qualifiers of the object, or one of them static, or only one with a "&" or "&&".
 bool functions_clash(Sema* s, u32 a, u32 b) {
@@ -312,6 +329,7 @@ bool functions_clash(Sema* s, u32 a, u32 b) {
         const QualType to_b = conversion_target(s, b, 0);
         if (to_a == 0 || to_b == 0 || is_unresolved(s, to_a) || is_unresolved(s, to_b) || canonical(s, to_a) != canonical(s, to_b)) return false;
     }
+    if (is_version_for_target(s, a) || is_version_for_target(s, b)) return false;
     if (is_static_member(s, a) || is_static_member(s, b)) return true;
     const u32 refs = kTypeRefLValue | kTypeRefRValue;
     if ((ta.flags ^ tb.flags) & (kTypeConst | kTypeVolatile)) return false;
@@ -377,7 +395,8 @@ void check_static_member_value(Sema* s, u32 decl, const Specifiers& spec) {
     const QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type c = canonical_type(s, type);
-    const bool number = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin));
+    // (A floating-point one too, which clang only warns of.)
+    const bool number = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void && c.builtin != Builtin::NullPtr);
     if (!number || !(qt_quals(canonical(s, type)) & kQualConst)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
 }
 

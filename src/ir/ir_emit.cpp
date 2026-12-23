@@ -5640,6 +5640,19 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     Module* m = e->m;
     const Decl& d = p->decls.data[decl];
     u64 key = (u64{e->inst} << 32) | decl;
+    // (In a lambda with "auto" parameters, each call's types make a function of their own, with
+    // static variables of its own: "[](auto w) { static int count; }" for an int and a double.)
+    // (Those of its own body: not the enclosing function's, which a lambda in it names, "static
+    // constexpr auto base = [...]; [](auto x) { base(x); }". The variant once the innermost such
+    // lambda around the declaration was bound.)
+    u64 variant = 0;
+    for (u32 k = e->typer.auto_count; k-- > 0 && variant == 0;) {
+        u32 lambda_scope = p->decls.data[e->typer.auto_params[k]].scope;
+        for (u32 at = d.scope, steps = 0; at > 1 && steps < 64 && variant == 0; at = p->scopes.data[at].parent, ++steps) {
+            if (at == lambda_scope) variant = e->typer.auto_variants[k];
+        }
+    }
+    if (variant != 0) key = hash_u64(key ^ variant) | (u64{1} << 63);
     // (A thread_local one is one object for each thread, whose first value is a constant.)
     bool per_thread = has_specifier(s, decl, Kw::thread_local_);
     for (u32 i = 0; i < m->static_keys.count; ++i) {
@@ -25412,8 +25425,8 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 int own_len = std::snprintf(own, 16, "%%v%u", params[i]);
                 push_clean(e, Str{own, static_cast<u64>(own_len)}, param_type & ~kQualMask);
             } else {
-                debug_var(e, params[i], param_type, i + 1 + (has_this ? 1 : 0), true);
                 put(e->out, str_lit(" = alloca ptr, align 8\n"));
+                debug_var(e, params[i], param_type, i + 1 + (has_this ? 1 : 0), true);
                 e->indirect[e->indirect_count++] = params[i];
                 // An object passed by value is this function's to destroy.
                 char* incoming = static_cast<char*>(arena_push(e->scratch, 16, 1));
@@ -26466,9 +26479,9 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
             u64 before = arena_pos(e->out);
             Val v = closure_pointer(e, lambda, pointer);
             // (The lambda's function, defined now if it was not: written whole, before the
-            // global.)
+            // global. With debug information it starts at debug_begin's line.)
             Str written = Str{reinterpret_cast<const char*>(e->out->base) + before, arena_pos(e->out) - before};
-            bool defined_only = written.len == 0 || (written.len > 7 && std::memcmp(written.data, "define ", 7) == 0);
+            bool defined_only = written.len == 0 || (written.len > 7 && (std::memcmp(written.data, "define ", 7) == 0 || std::memcmp(written.data, ";dbgfn ", 7) == 0));
             if (e->why != nullptr || v.text.len == 0 || v.text.data[0] != '@' || !defined_only) return Str{};
             return v.text;
         }

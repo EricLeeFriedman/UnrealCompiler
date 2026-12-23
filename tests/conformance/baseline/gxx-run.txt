@@ -151,6 +151,7 @@ cpp23/explicit-obj-basic5.C
 cpp23/explicit-obj-by-value1.C
 cpp23/explicit-obj-by-value2.C
 cpp23/explicit-obj-by-value3.C
+cpp23/explicit-obj-constraints2.C
 cpp23/explicit-obj-default2.C
 cpp23/explicit-obj-lambda14.C
 cpp23/explicit-obj-lambda2.C

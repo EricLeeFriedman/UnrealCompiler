@@ -5102,7 +5102,11 @@ Val constant_expr(Emit* e, u32 node, QualType type) {
     // (Not inside an expansion of their pack, whose element is bound already.)
     bool bind = (e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0;
     u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
+    // (In an expansion, "(noexcept(t) && ...)": a pack named is that element's.)
+    u32 outer = e->s->const_pack_at;
+    e->s->const_pack_at = e->typer.pack_at;
     bool known = scalar_node(e->s, node, e->typer.env, &value, &why);
+    e->s->const_pack_at = outer;
     if (pushed != 0) e->s->pack_subs.truncate(e->s->pack_subs.count - pushed);
     if (!known) return fail(e, "an expression that should be a constant and has no value here");
     return constant_of(e, type, value);

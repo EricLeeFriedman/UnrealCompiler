@@ -583,6 +583,8 @@ enum class DiagCode : u16 {
     TypedefRedefined,
     AnonymousBitFieldInit,
     FunctionRedefined,
+    DefaultArgumentAgain,
+    SpecializesNothing,
     VariableRedefined,
     EnumeratorRedefined,
     LocalRedefined,

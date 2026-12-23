@@ -841,6 +841,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ArrayWithoutBound: return "this array needs a bound: it is given no value here, or is not the last member";
         case DiagCode::MemberOfItsOwnClass: return "a class cannot have a member of its own type";
         case DiagCode::FunctionWithoutType: return "a function is declared with no type";
+        case DiagCode::DefaultArgumentAgain: return "the parameter has a default argument in an earlier declaration";
+        case DiagCode::SpecializesNothing: return "a partial specialization for the template's own parameters";
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
         case DiagCode::VariableRedefined: return "a variable is defined twice with the same type";
         case DiagCode::AssignToConst: return "a const variable is assigned to";

@@ -3360,6 +3360,8 @@ u64 this_shift(Sema* s, u32 fn, u32 inst) {
 // assignment, which leaves the object's table as it is: the object may be of a derived class.
 // A copy that makes an object gives it its class's own table.
 void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 depth);
+static void made_part(Emit* e, Str to, u64 offset, QualType type, Str made = Str{});
+static u32 parts_done(Emit* e, u32 first, u32 end = ~0u);
 void copy_closure(Emit* e, Str to, Str from, QualType type);
 bool closure_size(Emit* e, QualType type, u32* size, u32* align);
 bool closures_in_args(Emit* e, QualType type, u32 depth);
@@ -4061,13 +4063,16 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             fail(e, "a copy of an array of objects of this length");
             return;
         }
+        const u32 parts = e->temp_count;
         for (u32 i = 0; i < array.b && e->why == nullptr; ++i) {
             // (Each address in turn: the order the instructions are written in is the same
             // whichever compiler built this one.)
             Str into = offset_address(e, to, u64{i} * element_size);
             Str out_of = offset_address(e, from, u64{i} * element_size);
             copy_object(e, into, out_of, element, assign, depth + 1);
+            if (!assign && i + 1 < array.b) made_part(e, into, 0, element);
         }
+        parts_done(e, parts);
         return;
     }
     const RecordLayout* found = plain_layout(s, type);
@@ -4143,6 +4148,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
              address_align(e, from, layout.align), S(from), layout.size);
         return;
     }
+    const u32 parts = e->temp_count;
     Why why = Why::None;
     if (assign && layout.vbase_count != 0) {
         // With virtual bases, an assignment assigns the bases it names, in order: a virtual
@@ -4211,7 +4217,10 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             }
             e->part = true;
             e->copy_nonconst = nonconst;
-            copy_object(e, a, b, layout_type(s, bl), assign, depth + 1);
+            const QualType base_type = layout_type(s, bl);
+            const bool whole = bl->vbase_count == 0;  // (one with virtual bases of its own is ended without them: not followed here)
+            copy_object(e, a, b, base_type, assign, depth + 1);
+            if (!assign && whole) made_part(e, a, 0, base_type);
         }
     }
     if (!assign) store_table(e, to, plain_layout(s, type));
@@ -4227,9 +4236,11 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             return;
         }
         TypeKind kind = canonical_type(s, field_type).kind;
+        const bool listed = !assign && i + 1 < layout.field_count;  // (what an exception from here on destroys: see made_part)
         if (kind == TypeKind::Record) {
             e->copy_nonconst = nonconst_fields;
             copy_object(e, a, b, field_type & ~kQualMask, assign, depth + 1);
+            if (listed) made_part(e, a, 0, field_type & ~kQualMask);
         } else if (kind == TypeKind::Closure) {
             // (A closure has no assignment of its own, but one that captures nothing.)
             if (assign && closure_with_objects(e->m, s, field_type) != nullptr) {
@@ -4266,6 +4277,8 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                     if (e->why != nullptr) return;
                     ensure_block(e);
                     putf(e->out, "  store i64 0, ptr %.*s, align 8\n", S(index));
+                    const u32 before = e->temp_count;
+                    if (!assign) made_part(e, a, 0, element, index);
                     u32 head = e->labels++;
                     u32 each_block = e->labels++;
                     u32 done = e->labels++;
@@ -4293,13 +4306,19 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                     putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(next), S(index));
                     branch(e, head);
                     begin_block(e, done);
+                    parts_done(e, before);
+                    if (listed) made_part(e, a, 0, field_type & ~kQualMask);
                     continue;
                 }
+                const u32 before = e->temp_count;
                 for (u64 k = 0; k < count && e->why == nullptr; ++k) {
                     Str ea = offset_address(e, a, k * each);
                     Str eb = offset_address(e, b, k * each);
                     copy_object(e, ea, eb, element, assign, depth + 1);
+                    if (!assign && k + 1 < count) made_part(e, ea, 0, element);
                 }
+                parts_done(e, before);
+                if (listed) made_part(e, a, 0, field_type & ~kQualMask);
                 continue;
             }
             ensure_block(e);
@@ -4332,6 +4351,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             store_in(e, load(e, source), target);
         }
     }
+    parts_done(e, parts);
 }
 
 
@@ -4472,7 +4492,7 @@ static void remove_temp(Emit* e, u32 i) {
 // A part of an object that is being made, `offset` into what is at `to`, has been made: an exception from here on destroys it. It is
 // listed with the temporaries, the newest last, until the object is whole (parts_done). With `made`, a slot, the part is the
 // elements of an array of `type`s of which that says how many are made.
-static void made_part(Emit* e, Str to, u64 offset, QualType type, Str made = Str{}) {
+static void made_part(Emit* e, Str to, u64 offset, QualType type, Str made) {
     if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
     if (e->temp_count == kMaxTemps) return (void)fail(e, "this many members with destructors");
     const Str at = offset_address(e, to, offset);
@@ -4516,7 +4536,7 @@ static Str kept_text(Emit* e, const char* format, ...) {
 
 // The object whose parts are those listed from the `first`th on (to before the `end`th) is whole, or another's to end: they are listed no
 // more. How many there were.
-static u32 parts_done(Emit* e, u32 first, u32 end = ~0u) {
+static u32 parts_done(Emit* e, u32 first, u32 end) {
     u32 kept = first;
     for (u32 i = first; i < e->temp_count; ++i) {
         if (i < end && e->stacks.temp_part[i] != kPartNone) continue;
@@ -17957,6 +17977,7 @@ static void co_destroyed(Emit* e) {
             fail(e, "a coroutine suspended where a temporary may not have been made");
             return;
         }
+        if (e->stacks.temp_part[i] == kPartCall) continue;  // (what only an exception undoes, clang has it so too)
         destroy_object(e, e->stacks.temp_at[i], e->stacks.temp_type[i], 0);
     }
     destroy_down_to(e, e->co_body_clean);
@@ -23990,7 +24011,9 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
         if (mi != 0) ++*used;
         if (init == 0 && kind == TypeKind::Array) {
             // An array of objects: each made as one declared alone would be.
+            const bool ended = e->m->unwind && !in_union && !(canonical_type(s, field_type).flags & kTypeIncomplete) && needs_destruction(s, field_type & ~kQualMask, 0);
             default_member(e, layout, i, offset_address(e, self, base));
+            if (ended && e->why == nullptr) eh_part(e, offset_address(e, self, base + bits / 8), field_type & ~kQualMask);
             continue;
         }
         if (init == 0 && kind != TypeKind::Record) continue;
@@ -24017,6 +24040,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
                 return;
             }
             array_into(e, init, address, field_type);
+            if (!in_union && !(canonical_type(s, field_type).flags & kTypeIncomplete)) eh_part(e, address, field_type & ~kQualMask);
             continue;
         }
         if (kind == TypeKind::Closure) {

@@ -1,6 +1,7 @@
 // An exception out of a constructor destroys, the newest first, what was made before it and nothing else: objects converted
 // for a call's arguments, elements of an array, members and bases, whether a constructor's body, a braced list or no
-// constructor at all makes them.
+// constructor at all makes them, or a copy that the class is given without declaring one. (A call's arguments are made first to
+// last, as clang makes them for Linux, where the expected result is from; for Windows it makes them last to first.)
 #define _CPPUNWIND 1
 
 static unsigned log = 0;
@@ -52,6 +53,18 @@ struct Long {
     Part list[20];
     Other other;
 };
+struct Given {
+    Part own;
+    Part list[2];
+    Part plain[2];
+    Other other;
+    Given() : own(1), list{2, 3}, other(4) { Part last(5); }
+};
+struct Many {
+    Part first;
+    Part list[10];
+    Part grid[2][2];
+};
 struct Reader {
     Part own;
     Reader(const Part&, const Part&) : own(3) {}
@@ -74,15 +87,18 @@ void use(int which) {
         case 9: { Reader r(1, 2); break; }
         case 10: { Members m[2]; break; }
         case 11: { const Part& kept = 1; Part other(2); Part& same = other; by_reference(kept, 3); break; }
+        case 13: { Given g; break; }
+        case 14: { Braced b = {1, {2, 3}, 4}; Braced copy = b; break; }
+        case 15: { Many m; Many moved = static_cast<Many&&>(m); break; }
         case 12: { int n = by_reference(1, 2) + by_reference(3, 4); break; }
     }
 }
 
 int run() {
     unsigned all = 0;
-    for (int which = 0; which < 13; ++which) {
+    for (int which = 0; which < 16; ++which) {
         // (Where both arguments are made and passed by value the called function ends them, in an order of its own.)
-        int last = which == 1 ? 2 : 26;
+        int last = which == 1 ? 2 : 34;
         for (int at = 1; at <= last; ++at) {
             log = 0;
             made = 0;

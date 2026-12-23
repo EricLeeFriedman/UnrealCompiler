@@ -830,12 +830,6 @@ jobs:
         run: |
           python3 tests/objrun/objrun_test.py build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --backend build/bin/ucc-backend
           python3 tests/backend/eh_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work eh-fuzz-work --seeds "$(( GITHUB_RUN_NUMBER * 1000 ))" "$(( GITHUB_RUN_NUMBER * 1000 + 100 ))"
-          python3 tests/backend/eh_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work eh-fuzz-work --optimize --seeds "$(( GITHUB_RUN_NUMBER * 1000 + 100 ))" "$(( GITHUB_RUN_NUMBER * 1000 + 400 ))"
-      - name: Fuzz our backend with its optimizer against LLVM -O2
-        if: always()
-        run: >
-          python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work fuzz-work-opt --good llvm-O2 --bad ours-opt --clang "$PWD/llvm/bin/clang"
-          --seconds 240 --seed "$(( GITHUB_RUN_NUMBER * 100000 + 70000 ))" --ucc-frontend build/bin/ucc-frontend --require-same
       - name: Fuzz our backend against LLVM -O2
         if: always()
         run: >
@@ -849,8 +843,6 @@ jobs:
             backend-*.json
             fuzz-work/failures
             fuzz-work/summary.json
-            fuzz-work-opt/failures
-            fuzz-work-opt/summary.json
             eh-fuzz-work
   # Optimized modules (docs/backend/optimizer.md): our code generator on what LLVM's optimizer makes of each
   # module (phis, selects and values that live across blocks, which no frontend writes), and on what ours makes.
@@ -868,6 +860,14 @@ jobs:
         with:
           path: ~/conformance-cache
           key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+      - uses: actions/cache@v4
+        id: fuzz-tools
+        with:
+          path: ~/fuzz-tools
+          key: fuzz-tools-${{ hashFiles('tools/backend/fuzz.py') }}
+      - name: Build Csmith and YARPGen at their pinned commits
+        if: steps.fuzz-tools.outputs.cache-hit != 'true'
+        run: python3 tools/backend/fuzz.py setup --tools ~/fuzz-tools
       - uses: actions/cache@v4
         id: llvm
         with:
@@ -898,11 +898,11 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run backend-singlesource --candidate ours-on-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-on-O2.json
           python3 tests/conformance/conformance.py check backend-singlesource-on-O2.json
-      - name: "The three suites with our optimizer"
+      - name: "The suites with our optimizer"
         if: always()
         run: |
           status=0
-          for suite in backend-cases backend-torture backend-singlesource; do
+          for suite in backend-cases backend-torture backend-singlesource backend-singlesource-cxx; do
             python3 tests/conformance/conformance.py run $suite --candidate ours-opt --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out $suite-ours-opt.json
             python3 tests/conformance/conformance.py check $suite-ours-opt.json || status=1
           done
@@ -912,6 +912,15 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run backend-torture --candidate opt-O0 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture-opt-O0.json
           python3 tests/conformance/conformance.py check backend-torture-opt-O0.json
+      - name: Random C++ programs that throw, with our optimizer
+        if: always()
+        run: |
+          python3 tests/backend/eh_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work eh-fuzz-work --optimize --seeds "$(( GITHUB_RUN_NUMBER * 1000 + 100 ))" "$(( GITHUB_RUN_NUMBER * 1000 + 400 ))"
+      - name: Fuzz our backend with its optimizer against LLVM -O2
+        if: always()
+        run: >
+          python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work fuzz-work-opt --good llvm-O2 --bad ours-opt --clang "$PWD/llvm/bin/clang"
+          --seconds 240 --seed "$(( GITHUB_RUN_NUMBER * 100000 + 70000 ))" --ucc-frontend build/bin/ucc-frontend --require-same
       - name: "The speed of the `data` benchmark's code (reported, not judged; the answers are checked)"
         if: always()
         run: UCC_BACKEND_EXE=build/bin/ucc-backend python3 tools/backend/data_bench_linux.py --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" llvm-O2 llvm-O0 ours ours-on-O2 ours-opt opt-O0
@@ -922,6 +931,9 @@ jobs:
           path: |
             *-on-O2.json
             *-ours-opt.json
+            eh-fuzz-work
+            fuzz-work-opt/failures
+            fuzz-work-opt/summary.json
             *-opt-O0.json
 
   # Our own backend on Windows (docs/backend-testing.md, "On Windows"): the self-build and the C++

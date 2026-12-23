@@ -40,9 +40,33 @@ Two things follow.
 
 ## What the first passes give
 
-The same benchmark with our optimizer (`ours-opt`), and with our optimizer before LLVM's `-O0` code generator, which
-keeps nothing in registers from one block to the next (`opt-O0`): the difference between the two is what our code
-generator still loses. (MEASURED)
+The same benchmark with our optimizer (`ours-opt`), and with our optimizer before LLVM's `-O0` code generator
+(`opt-O0`), which keeps nothing in a register from one block to the next:
+
+| Kernel | ours | ours-opt | opt-O0 | ours-on-O2 |
+|---|---|---|---|---|
+| (`transform`) | 4.90x | 3.73x | 5.62x | 0.90x |
+| (`integrate`) | 1.38x | 1.83x | 2.79x | 2.08x |
+| (`cull`) | 1.47x | 1.48x | 1.72x | 1.19x |
+| (`blend`) | 1.98x | 3.14x | 2.33x | 1.38x |
+| `transform.simd` | 20.60x | 1.59x | 2.02x | 1.24x |
+| `integrate.simd` | 35.51x | 14.48x | 1.69x | 17.93x |
+| `cull.simd` | 69.23x | 49.11x | 2.00x | 4.54x |
+| `blend.simd` | 18.48x | 6.17x | 1.06x | 6.11x |
+| (`bits`) | 4.18x | 2.86x | 3.22x | 2.00x |
+| `bits.simd` | 2.83x | 2.00x | 1.84x | 1.90x |
+| `sort` | 1.02x | 0.94x | 1.11x | 0.96x |
+| `hash` | 1.28x | 1.28x | 1.50x | 1.31x |
+| `sweep` | 1.28x | 1.30x | 1.61x | 1.30x |
+| `tokenize` | 1.32x | 1.23x | 1.69x | 1.19x |
+| Geometric mean, counted | 5.65x | 3.11x | 1.58x | 2.36x |
+
+The passes do their part: with them, the plainest of code generators comes to 1.6 times `-O2` where it was 3.4
+without. The distance from there to `ours-opt` is all in the four `.simd` kernels with a compare, a select or a
+conversion in them, and is our code generator's.
+
+What it costs: six modules of ordinary C++ (6.3 MB of text) take our backend 77 ms with the optimizer, 54 of them in the
+passes and the code generator, and clang 4,305 ms at `-O2`: 56 times less (`compare_cost.py --opt`).
 
 As a check of correctness, the suites run on optimized modules too (`--candidate ours-on-O2`). Code
 in SSA form, with phis, selects and values that live across many blocks, is what the optimizer will

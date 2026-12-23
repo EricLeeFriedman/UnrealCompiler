@@ -1,0 +1,23 @@
+// C++20's parenthesized initialization of an aggregate, as a variable, a new-expression and a
+// temporary.
+struct A { int a; int b; };
+struct B { int a; int b; int c = 42; };
+struct D { int a; A in; int c = 7; };
+struct E : A { int e; };
+int bump(int& i) { return ++i; }
+int sum(const A& a) { return a.a * 3 + a.b; }
+int run() {
+  int i = 0;
+  A a(1, { ++i });
+  B b(bump(i), bump(i));
+  auto n = new A(1, { ++i });
+  auto m = new B(1, bump(i));
+  D d(3, {4, 5});
+  auto w = new D(3, {4}, 9);
+  E e(A{2, 3}, 4);
+  int r = a.a + a.b * 10 + b.a * 100 + b.b * 1000 + b.c + n->b * 10000 + m->b + m->c + d.in.b * 100000 + d.c + w->in.a + w->in.b + w->c * 1000000 + e.a + e.b + e.e + sum(A(5, 6));
+  delete n;
+  delete m;
+  delete w;
+  return r;
+}

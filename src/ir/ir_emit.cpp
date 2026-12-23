@@ -14206,11 +14206,29 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
     // "new char[2][4]{"ab", "cd"}": rows of characters, each from a string literal.
     bool text_rows = canonical_type(s, made).kind == TypeKind::Array && bound != 0 && placement == 0 && !empty_init;
     for (u32 item = text_rows ? p->nodes.data[init].first : 0; item != 0 && text_rows; item = p->nodes.data[item].next) text_rows = literal_for_array(e, item, made) != 0;
-    if ((canonical_type(s, made).kind == TypeKind::Array && !plain_array && !text_rows) || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
+    // "new int[2][2]{{1, 2}, {3, 4}}", "new (p) int[4]{1, 2}": numbers in braces, for a
+    // constant number of elements, set as those of a variable of that array type are.
+    QualType braced = 0;
+    if (bound != 0 && has_init && !empty_init && !text_rows && p->nodes.data[init].kind == NodeKind::InitList &&
+        (placement != 0 || canonical_type(s, made).kind == TypeKind::Array)) {
+        u64 in_each = 0;
+        const QualType element = canonical_type(s, made).kind == TypeKind::Array ? innermost_element(s, made, &in_each) : made;
+        const Scalar as = scalar_of(s, element);
+        Value count = {};
+        Why count_why = Why::None;
+        if (as.kind != kNone && as.kind != kVoid && canonical_type(s, element).kind != TypeKind::Record &&
+            scalar_node(s, bound, e->typer.env, &count, &count_why) && count.object == 0 && count.bits != 0 && count.bits < (1u << 24)) {
+            braced = type_array(s, made, count.bits, false);
+        }
+        for (u32 item = p->nodes.data[init].first; item != 0 && braced != 0; item = p->nodes.data[item].next) {
+            if (p->nodes.data[item].kind == NodeKind::Pack) braced = 0;
+        }
+    }
+    if ((canonical_type(s, made).kind == TypeKind::Array && !plain_array && !text_rows && braced == 0) || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
     Scalar sc = scalar_of(s, made);
     bool is_class = canonical_type(s, made).kind == TypeKind::Record;
     if (is_class && plain_layout(s, made) == nullptr) return fail(e, "new of a class that is not plain");
-    if (!is_class && !plain_array && !text_rows && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
+    if (!is_class && !plain_array && !text_rows && braced == 0 && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
     Val v = {};
     v.type = typed.type;
     v.scalar = Scalar{kPointer, 64, false};
@@ -14226,6 +14244,14 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         u32 allocator_inst = 0;
         bool by_allocator = body_callee(&e->typer, node, &allocator, &allocator_inst);
         bool given_memory = !by_allocator && p->nodes.data[where].next == 0 && (where_kind == TypeKind::Pointer || where_kind == TypeKind::Array);
+        if (braced != 0) {
+            if (!given_memory) return fail(e, "new with these placement arguments");
+            Val given = rvalue(e, where);
+            if (e->why != nullptr) return Val{};
+            v.text = given.text;
+            array_items_into(e, p->nodes.data[init].first, v.text, braced, false);
+            return v;
+        }
         if (bound != 0) {
             // An array, "new (FMemStack::Get()) T[n]": the memory given, or an operator new[] of
             // the program's given the bytes and what is written. Objects of a class whose default
@@ -14538,6 +14564,10 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                     construct_each(e, element, has_init ? init : 0, v.text, total, element_size);
                     return v;
                 }
+            }
+            if (braced != 0) {
+                array_items_into(e, p->nodes.data[init].first, v.text, braced, false);
+                return v;
             }
             if (has_init && !made_each) {
                 // "new T[n]()": zeros.
@@ -16504,7 +16534,15 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
         }
         Str held_at = e->static_members.len != 0 ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
         if (e->why != nullptr) return;
-        construct_into(e, referred & ~kQualMask, init_list, true, held_at);
+        const TypeKind held = canonical_type(s, referred).kind;
+        if (held == TypeKind::Builtin || held == TypeKind::Enum || held == TypeKind::Pointer) {
+            // ("{}" for a "const int&": a zero.)
+            ensure_block(e);
+            e->m->uses_memset = true;
+            putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %llu, i1 false)\n", align, S(held_at), static_cast<unsigned long long>(size));
+        } else {
+            construct_into(e, referred & ~kQualMask, init_list, true, held_at);
+        }
         if (e->why != nullptr) return;
         if (e->static_members.len != 0) {
             end_static_member_temporary(e, held_at, referred & ~kQualMask);
@@ -21799,6 +21837,37 @@ static Str binding_address(Emit* e, const BindingOf& b, const Val& object, u32 n
     return address;
 }
 
+// The temporary what "get<i>" gives by value is in, [dcl.struct.bind]/4: ended with the scope.
+static Str binding_value(Emit* e, const BindingOf& b, const Val& object, u32 node) {
+    Sema* s = e->s;
+    QualType held = canonical(s, b.element) & ~kQualMask;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (b.element == 0 || !sema_size_align(s, held, &size, &align, &why) || size == 0 || size > 0xFFFFFFFFull) {
+        fail(e, "a structured binding to what get gives by value of this type");
+        return Str{};
+    }
+    Str slot = temp_slot(e, static_cast<u32>(size), align);
+    if (e->why != nullptr) return Str{};
+    if (canonical_type(s, held).kind == TypeKind::Record) {
+        if ((canonical(s, b.got.type) & ~kQualMask) != held || plain_layout(s, held) == nullptr) {
+            fail(e, "a structured binding to what get gives by value of this type");
+            return Str{};
+        }
+        call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, slot);
+    } else {
+        Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, Str{});
+        if (e->why != nullptr) return Str{};
+        store(e, convert(e, got, held, false), slot);
+    }
+    if (e->why != nullptr) return Str{};
+    flush_temps(e);
+    push_clean(e, slot, held);
+    eh_mark(e);
+    return slot;
+}
+
 // The names of the structured binding `whole`, once the object they are of is made: each one's
 // slot given the address of what it names, an element, a member, or what "get<i>" refers to.
 void bind_names(Emit* e, u32 whole, u32 node) {
@@ -21837,7 +21906,8 @@ void bind_names(Emit* e, u32 whole, u32 node) {
             object = local_value(e, whole, whole_type);
         }
         if (e->why != nullptr) return;
-        Str address = binding_address(e, b, object, node);
+        // (What "get<i>" gives by value is kept in a temporary that lasts as long as the name.)
+        Str address = b.kind == kBindTuple && b.got.category == kPrvalue ? binding_value(e, b, object, node) : binding_address(e, b, object, node);
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store ptr %.*s, ptr %%v%u, align 8\n", S(address), name);
@@ -23946,6 +24016,7 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
                 return;
             }
             if (contains_variable_array(s, type)) continue;  // (made where it is declared)
+            if (canonical_type(s, type).kind == TypeKind::Function) continue;  // ("decltype(f) g;" declares a function)
             if (made_in_result(e, decl)) {
                 // (Made where the result is, which the return statements return.)
                 putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %%ret, i64 0\n", decl);
@@ -27868,25 +27939,42 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
             object.type = canonical_type(s, b.whole_type).a;
         }
         object.scalar = scalar_of(s, object.type);
-        Val got = call_given(e, d.init, b.get_fn, b.get_inst, b.got.type, &object, 1, Str{});
         Str bound = {};
-        if (e->why == nullptr && got.is_lvalue) {
-            bound = with_address(e, got).text;
-        } else if (e->why == nullptr) {
+        QualType held = b.element != 0 ? canonical(s, b.element) & ~kQualMask : 0;
+        const bool by_value = b.got.category == kPrvalue;
+        const bool record = by_value && held != 0 && canonical_type(s, held).kind == TypeKind::Record;
+        if (by_value) {
+            // What "get<i>" gives by value: a variable of its own that lives as long as the name.
             Why why = Why::None;
-            QualType held = canonical(s, b.element) & ~kQualMask;
-            if (canonical_type(s, held).kind == TypeKind::Record || !sema_size_align(s, held, &temporary_size, &temporary_align, &why) || temporary_size == 0) {
-                fail(e, "a structured binding outside a function to what get gives by value");
+            if (held == 0 || !sema_size_align(s, held, &temporary_size, &temporary_align, &why) || temporary_size == 0 ||
+                (record && ((canonical(s, b.got.type) & ~kQualMask) != held || plain_layout(s, held) == nullptr))) {
+                fail(e, "a structured binding outside a function to what get gives by value of this type");
             } else {
                 u64 temporary_at = arena_pos(m->scratch);
                 putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(variable.len - 1), variable.data + 1);
                 temporary = Str{reinterpret_cast<const char*>(m->scratch->base) + temporary_at, arena_pos(m->scratch) - temporary_at};
-                store(e, convert(e, got, held, false), temporary);
                 bound = temporary;
             }
         }
         if (e->why == nullptr) {
+            Val got = call_given(e, d.init, b.get_fn, b.get_inst, b.got.type, &object, 1, record ? temporary : Str{});
+            if (e->why == nullptr && !by_value) {
+                if (!got.is_lvalue) fail(e, "a structured binding outside a function to what get gives by value of this type");
+                if (e->why == nullptr) bound = with_address(e, got).text;
+            } else if (e->why == nullptr && !record) {
+                store(e, convert(e, got, held, false), temporary);
+            }
+        }
+        if (e->why == nullptr) {
             flush_temps(e);
+            if (record && needs_destruction(s, held, 0)) {
+                ensure_block(e);
+                Str registered = temp_name(e);
+                putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), m->static_end_names.count);
+                m->static_end_names.push(temporary);
+                m->static_end_types.push(held);
+                m->uses_atexit = true;
+            }
             ensure_block(e);
             putf(e->out, "  store ptr %.*s, ptr @\"%.*s\", align 8\n", S(bound), S(variable));
         }

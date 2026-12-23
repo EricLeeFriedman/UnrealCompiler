@@ -2731,7 +2731,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         }
         for (u32 c = p->decls.data[aggregate].first_child; c != 0 && i < argc && fits; c = p->decls.data[c].next) {
             const Decl& fd = p->decls.data[c];
-            if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember) return 0;
+            if (fd.kind == DeclKind::Class && (fd.reserved & kClassAnonymousMember)) return 0;
             if (fd.kind != DeclKind::Field) continue;
             if ((fd.flags & kDeclPack) || args[i].type == 0 || args[i].is_list) return 0;
             QualType param = decl_type_written(s, c);
@@ -7146,7 +7146,7 @@ static u32 lookup_anonymous(const Parser* p, u32 def, u32 name, u32 depth) {
     if (depth > 8) return 0;
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
-        if (d.kind != DeclKind::Class || d.reserved != kClassAnonymousMember || d.own_scope == 0) continue;
+        if (d.kind != DeclKind::Class || !(d.reserved & kClassAnonymousMember) || d.own_scope == 0) continue;
         const u32* found = p->names.find((u64{d.own_scope} << 32) | name);
         if (found != nullptr && *found != 0) return *found;
         if (u32 inner = lookup_anonymous(p, child, name, depth + 1)) return inner;

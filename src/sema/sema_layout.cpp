@@ -866,7 +866,7 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     for (u32 c = d.first_child; ok && c != 0; c = p->decls.data[c].next) {
         const Decl member = p->decls.data[c];
         culprit = c;
-        if (member.kind == DeclKind::Field || (member.kind == DeclKind::Class && member.reserved == kClassAnonymousMember)) {
+        if (member.kind == DeclKind::Field || (member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember))) {
             FieldInfo f = {};
             f.decl = c;
             f.type = member.kind == DeclKind::Field ? decl_type(s, c, inst) : type_record(s, tag_key(s, c), inst);

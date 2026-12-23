@@ -693,11 +693,44 @@ Operand fold_extractelement(Folder* f) {
     return 0;
 }
 
+// The last of the inserts that put one number in every element of a vector: a shuffle of the one that put it in
+// element 0, which is one instruction.
+bool spread(Folder* f) {
+    Module* m = f->m;
+    const TypeId type = f->inst->type;
+    const u64 count = m->types.data[type].count;
+    const Operand element = f->b->extra.data[f->inst->a + 1];
+    if (count < 2 || count > 32) return false;
+    u32 lanes = 0;
+    Operand low = 0, vector = 0;
+    const Inst* inst = f->inst;
+    for (u32 steps = 0; steps < 32 && lanes != static_cast<u32>((u64{1} << count) - 1); steps++) {
+        if (!inst || inst->op != OP_INSERTELEMENT) return false;
+        const u32* x = f->b->extra.data + inst->a;
+        i64 at = 0;
+        if (x[1] != element || !int_value(m, x[2], x[3], &at) || at < 0 || static_cast<u64>(at) >= count) return false;
+        lanes |= 1u << at;
+        if (at == 0 && !low) low = vector;
+        vector = x[0];
+        inst = made_by(f, vector);
+    }
+    if (!low || lanes != static_cast<u32>((u64{1} << count) - 1)) return false;
+    Array<u32>* extra = &f->b->extra;
+    const u32 words = extra->count;
+    extra->push(low);
+    extra->push(op_const(C_UNDEF));
+    extra->push(type);
+    for (u64 k = 0; k < count; k++) extra->push(0);
+    *f->inst = make_inst(OP_SHUFFLEVECTOR, type, words, 0);
+    return true;
+}
+
 Operand fold_insertelement(Folder* f) {
     Module* m = f->m;
     const u32* x = f->b->extra.data + f->inst->a;
     const Type type = m->types.data[f->inst->type];
     i64 at = 0;
+    if (is_value(x[1]) && spread(f)) return 0;
     if (op_kind(x[0]) != OPK_CONST || is_value(x[1]) || x[1] == 0 || !int_value(m, x[2], x[3], &at) || at < 0 || static_cast<u64>(at) >= type.count) return 0;
     if (type.count > 16 || !constant_element(m, x[0], 0)) return 0;
     Const c = {};

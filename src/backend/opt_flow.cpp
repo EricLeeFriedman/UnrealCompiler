@@ -152,7 +152,10 @@ bool opt_turn(Opt* o, const View& in, Body* out) {
     u32 next = in.arg_count;
     for (u32 i = 0; i < in.arg_count; i++) map[i] = op_value(i + 1);
     for (u32 b = 0; b < in.block_count; b++) {
-        if (t->place[b] == OPT_NONE) continue;
+        if (t->place[b] == OPT_NONE) {
+            next++;  // (it stays as a block that ends at once)
+            continue;
+        }
         const Block& block = in.blocks[b];
         for (u32 i = 0; i < block.inst_count; i++) map[block.first_inst + i] = op_value(next + i + 1);
         next += block.inst_count;
@@ -213,7 +216,7 @@ bool opt_turn(Opt* o, const View& in, Body* out) {
         }
         body_close(out);
     }
-    UC_CHECK(out->insts.count >= next);
+    UC_CHECK(out->insts.count == next);
     for (Operand& followed : o->followed) {
         if (is_value(followed)) followed = map[op_payload(followed) - 1];
     }

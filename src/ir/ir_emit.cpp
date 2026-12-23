@@ -22985,45 +22985,8 @@ static bool member_of_explicit_specialization(Sema* s, u32 decl) {
 
 // Where a declaration of `decl` says "__attribute__((word))" (or "__word__"), among its
 // specifiers or after its declarator: "weak", "constructor". The word's token, or 0.
-// Whether `name` is `word`, plain or as "__word__".
-static bool spells(Str name, Str word) {
-    if (name.len == word.len + 4 && name.data[0] == '_' && name.data[1] == '_' && name.data[name.len - 1] == '_' && name.data[name.len - 2] == '_') name = Str{name.data + 2, word.len};
-    return str_eq(name, word);
-}
-
-// Whether the file writes the attribute `word` at all, for the words that every function and call
-// is asked about: looking through a declaration's redeclarations for one that no file here says
-// costs more than the rest of the module. (One not in the list: taken as written.)
-static bool file_writes_attribute(Sema* s, Str word) {
-    static const char* const kWords[] = {"weak", "internal_linkage", "section", "sysv_abi", "naked"};
-    constexpr u32 kCount = sizeof(kWords) / sizeof(kWords[0]);
-    u32 at = 0;
-    while (at < kCount && !str_eq(word, str_from_cstr(kWords[at]))) ++at;
-    if (at == kCount) return true;
-    if (!s->gnu_words_built) {
-        s->gnu_words_built = true;
-        u32 count = s->p->toks.count;
-        for (u32 tok = 0; tok < count; ++tok) {
-            if (kw_at(s, tok) != Kw::attribute) continue;
-            u32 depth = 0;
-            for (u32 i = tok + 1; i < count; ++i) {
-                const PpToken& t = tok_at(s, i);
-                if (t.kind == Tok::LParen) ++depth;
-                else if (depth == 0 || (t.kind == Tok::RParen && --depth == 0)) break;
-                else if (depth == 2 && t.kind == Tok::Identifier) {
-                    Str name = ident_text(s, t.ident);
-                    for (u32 k = 0; k < kCount; ++k) {
-                        if (spells(name, str_from_cstr(kWords[k]))) s->gnu_words |= 1u << k;
-                    }
-                }
-            }
-        }
-    }
-    return (s->gnu_words & (1u << at)) != 0;
-}
-
 static u32 gnu_attribute_at(Sema* s, u32 decl, Str word) {
-    if (!file_writes_attribute(s, word)) return 0;
+    if (!sema_writes_gnu_attribute(s, word)) return 0;
     u32 all[16] = {};
     u32 count = sema_redeclarations(s, decl, all, 16);
     for (u32 i = 0; i < count; ++i) {

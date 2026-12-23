@@ -322,6 +322,56 @@ static bool read_vector_attribute(Sema* s, u32 first, u32 end, Env env, u32* siz
     return false;
 }
 
+// Whether `name` is `word`, plain or as "__word__".
+static bool attribute_spells(Str name, Str word) {
+    if (name.len == word.len + 4 && name.data[0] == '_' && name.data[1] == '_' && name.data[name.len - 1] == '_' && name.data[name.len - 2] == '_') name = Str{name.data + 2, word.len};
+    return str_eq(name, word);
+}
+
+// The first name in [first, end) that is written as an attribute of an "__attribute__((...))" and
+// has a "(" after it: "mode" of "__attribute__((mode(DI)))". `end` where there is none.
+static u32 gnu_attribute_in(Sema* s, u32 first, u32 end, Str word) {
+    for (u32 tok = first; tok < end; ++tok) {
+        if (kw_at(s, tok) != Kw::attribute) continue;
+        u32 depth = 0;
+        for (u32 i = tok + 1; i < end; ++i) {
+            const PpToken& t = tok_at(s, i);
+            if (t.kind == Tok::LParen) ++depth;
+            else if (depth == 0 || (t.kind == Tok::RParen && --depth == 0)) break;
+            else if (depth == 2 && t.kind == Tok::Identifier && i + 1 < end && tok_is(s, i + 1, Tok::LParen) && attribute_spells(ident_text(s, t.ident), word)) return i;
+        }
+    }
+    return end;
+}
+
+bool sema_writes_gnu_attribute(Sema* s, Str word) {
+    static const char* const kWords[] = {"weak", "internal_linkage", "section", "sysv_abi", "naked", "mode"};
+    constexpr u32 kCount = sizeof(kWords) / sizeof(kWords[0]);
+    u32 at = 0;
+    while (at < kCount && !str_eq(word, str_from_cstr(kWords[at]))) ++at;
+    if (at == kCount) return true;
+    if (!s->gnu_words_built) {
+        s->gnu_words_built = true;
+        u32 count = s->p->toks.count;
+        for (u32 tok = 0; tok < count; ++tok) {
+            if (kw_at(s, tok) != Kw::attribute) continue;
+            u32 depth = 0;
+            for (u32 i = tok + 1; i < count; ++i) {
+                const PpToken& t = tok_at(s, i);
+                if (t.kind == Tok::LParen) ++depth;
+                else if (depth == 0 || (t.kind == Tok::RParen && --depth == 0)) break;
+                else if (depth == 2 && t.kind == Tok::Identifier) {
+                    Str name = ident_text(s, t.ident);
+                    for (u32 k = 0; k < kCount; ++k) {
+                        if (attribute_spells(name, str_from_cstr(kWords[k]))) s->gnu_words |= 1u << k;
+                    }
+                }
+            }
+        }
+    }
+    return (s->gnu_words & (1u << at)) != 0;
+}
+
 // GNU's "__attribute__((mode(DI)))" between `first` and `end`, on the integer type `type`: the
 // integer type of the mode's size, signed or not as `type` is. `type` itself where there is none.
 static QualType apply_mode_attribute(Sema* s, u32 first, u32 end, QualType type) {
@@ -330,8 +380,9 @@ static QualType apply_mode_attribute(Sema* s, u32 first, u32 end, QualType type)
     // being its whole body.)
     const Type c = canonical_type(s, type);
     if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin) || c.builtin == Builtin::Bool) return type;
-    for (u32 t = first; t + 2 < end; ++t) {
-        if (!(text_is(s, t, "mode") || text_is(s, t, "__mode__")) || !tok_is(s, t + 1, Tok::LParen)) continue;
+    if (!sema_writes_gnu_attribute(s, str_lit("mode"))) return type;
+    u32 t = gnu_attribute_in(s, first, end, str_lit("mode"));
+    if (t < end) {
         u32 at = t + 2;
         bool qi = text_is(s, at, "QI") || text_is(s, at, "__QI__") || text_is(s, at, "byte") || text_is(s, at, "__byte__");
         bool hi = text_is(s, at, "HI") || text_is(s, at, "__HI__");

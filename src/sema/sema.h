@@ -805,6 +805,10 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
 // Whether any declaration in the program has the name `ident` (an identifier), in any scope.
 bool sema_name_is_declared(Sema* s, u32 ident);
+// Whether the file writes "__attribute__((word))" (or "__word__") anywhere, for the words that
+// every declaration, function or call is asked about: looking through each one for a word no file
+// here says costs more than the rest of the work. (A word not in its list: taken as written.)
+bool sema_writes_gnu_attribute(Sema* s, Str word);
 // Like it, but false for a name that only variables and parameters of blocks and functions have (the parser
 // looked those up by scope, so a use it left unresolved is outside them).
 bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident);

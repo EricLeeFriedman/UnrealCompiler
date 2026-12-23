@@ -1,0 +1,26 @@
+void take(const unsigned& a, unsigned* out) { *out = a; }
+namespace lasting {
+int x = 7;
+struct A { const long long& r; int n; };
+A ga{static_cast<const long long&>(x), 1};
+long long&& gm = static_cast<long long&&>(x);
+const float& gf = (static_cast<const float&>(x));
+int local() { static A s{static_cast<const long long&>(x), 2}; return s.r + s.n; }
+int agg() { A a{static_cast<const long long&>(x), 3}; A b{static_cast<const long long&>(x + 1), 3}; return a.r * 100 + b.r; }
+int cond(bool c) { static const long long& r = c ? static_cast<const long long&>(x) : static_cast<const long long&>(x); return r; }
+int clobber(int n) { volatile int a[64]; for (int i = 0; i < 64; ++i) a[i] = n; return a[3]; }
+int sum() { local(); cond(true); x = 50; clobber(9); return ga.r + gm + gf * 3 + local() + agg() + cond(true); }
+}
+int run() {
+    int x = 7;
+    unsigned got = 0;
+    static_cast<const unsigned&>(x);
+    take(static_cast<const unsigned&>(x), &got);
+    const float& f = static_cast<const float&>(x);
+    unsigned u = static_cast<const unsigned&>(x) + 1;
+    long long&& r = static_cast<long long&&>(x);
+    const unsigned& kept = static_cast<const unsigned&>(x + 2);
+    x = 100;
+    int last = lasting::sum();
+    return last + got * 10000 + static_cast<int>(f) * 1000 + u * 10 + static_cast<int>(r) + kept;
+}

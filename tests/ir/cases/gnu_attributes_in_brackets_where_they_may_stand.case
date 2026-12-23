@@ -1,0 +1,38 @@
+// Where a list of gnu attributes in brackets may stand.
+struct [[gnu::packed, deprecated]] mixed { char a; int b; };
+struct mixed_member { char a; [[maybe_unused, gnu::packed]] int b; };
+struct two_lists { char a; [[maybe_unused]] [[gnu::packed]] int b; };
+enum [[gnu::packed]] small { small_a, small_b };
+enum e { e_a [[gnu::deprecated]] = 3, e_b };
+namespace [[gnu::deprecated]] old { }
+using wide [[gnu::aligned(32)]] = int;
+template <class T> struct [[gnu::packed]] tpacked { char a; T b; };
+template <class T> struct tmember { char a; [[gnu::packed]] T b; };
+template <int N> struct [[gnu::aligned(N)]] taligned { char a; };
+static int log;
+void done(int* p) { log = log * 10 + *p; }
+template <class T> int in_template(T v) {
+  { [[gnu::cleanup(done)]] int a = v; }
+  { int b [[gnu::cleanup(done)]] = v + 1; }
+  return log;
+}
+[[gnu::noinline]] int params(int a [[gnu::unused]], [[gnu::unused]] int b) { return a; }
+int* pointer(int* p) { int* [[gnu::unused]] q = p; return q; }
+int flow(int n) {
+  int r = 0;
+  switch (n) { case 1: r += 1; [[gnu::fallthrough]]; case 2: r += 2; break; default: r = 9; }
+  if (n) [[gnu::unused]] int k = 1; else r += 5;
+  int v[3] = {1, 2, 3};
+  for (int x [[gnu::unused]] : v) r += 1;
+  for ([[gnu::unused]] int x : v) r += x;
+  auto l = [] [[gnu::noinline]] (int a) { return a; };
+  auto m = [](int a) [[gnu::unused]] { return a; };
+  return r + l(3) + m(4);
+}
+int run() {
+  int sizes[] = {sizeof(mixed), sizeof(mixed_member), sizeof(two_lists), sizeof(small), sizeof(tpacked<int>), sizeof(tmember<int>), sizeof(taligned<32>), (int)alignof(wide), e_b};
+  int x = 4;
+  int r = in_template(5) + params(2, 3) + *pointer(&x) + flow(1) + flow(0);
+  for (int s : sizes) r = r * 3 + s;
+  return r;
+}

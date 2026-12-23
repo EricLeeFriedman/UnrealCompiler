@@ -645,6 +645,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
         case DiagCode::NoMember: return "the class has no member of this name";
         case DiagCode::BitFieldTooWide: return "the width of a bit-field exceeds the width of its type";
+        case DiagCode::AmbiguousConversion: return "the class converts to the type wanted here by two conversion functions that are equally good";
         case DiagCode::AmbiguousConstructor: return "the call of the class's constructors is ambiguous: two are equally good";
         case DiagCode::AmbiguousSpecialization: return "two partial specializations of the class template match, neither more specialized than the other";
         case DiagCode::BaseInTwoPlaces: return "the class has more than one base of the class pointed to: which one is meant is ambiguous";

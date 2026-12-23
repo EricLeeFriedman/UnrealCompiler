@@ -1158,6 +1158,13 @@ u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // the instance it is in; 0 if there is none.
 u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too);
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
+// Whether an object of a class is certainly converted to `to`, a number, an enumeration, a pointer or an lvalue reference to
+// one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.
+// (`direct`: "T x(object)" and a condition, which take an explicit function to that type too.)
+bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct);
+// The same of a place that takes whichever pointer (`to_pointer`), else whichever integer or enumeration, the class converts
+// to, "delete object" and "new T[object]": the class converts to more than one, [conv]/5.
+bool class_conversion_several(Sema* s, const Expr& object, bool to_pointer);
 u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member

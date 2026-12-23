@@ -68,9 +68,9 @@ L0:
   %v98 = alloca ptr, align 8
   store ptr %a0, ptr %v98, align 8
   %t0 = load ptr, ptr %v98, align 8
-  store i32 3, ptr %m0, align 4
-  store i32 4, ptr %m1, align 4
-  %t1 = call i32 @"??$After@A6AHHH@ZHH@B6@@QEAA?A_TA6AHHH@Z$$QEAH1@Z"(ptr %t0, ptr @"?add@@YAHHH@Z", ptr %m0, ptr %m1)
+  store i32 4, ptr %m0, align 4
+  store i32 3, ptr %m1, align 4
+  %t1 = call i32 @"??$After@A6AHHH@ZHH@B6@@QEAA?A_TA6AHHH@Z$$QEAH1@Z"(ptr %t0, ptr @"?add@@YAHHH@Z", ptr %m1, ptr %m0)
   ret i32 %t1
 }
 
@@ -78,9 +78,9 @@ define dso_local i32 @"?q7@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
-  store i32 3, ptr %m0, align 4
-  store i32 4, ptr %m1, align 4
-  %t0 = call i32 @"??$free6@A6AHHH@ZHH@@YA?A_TA6AHHH@Z$$QEAH1@Z"(ptr @"?add@@YAHHH@Z", ptr %m0, ptr %m1)
+  store i32 4, ptr %m0, align 4
+  store i32 3, ptr %m1, align 4
+  %t0 = call i32 @"??$free6@A6AHHH@ZHH@@YA?A_TA6AHHH@Z$$QEAH1@Z"(ptr @"?add@@YAHHH@Z", ptr %m1, ptr %m0)
   ret i32 %t0
 }
 
@@ -146,10 +146,10 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v34, align 8
   store ptr %a1, ptr %v125, align 8
-  %t0 = load ptr, ptr %v34, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v125, align 8
-  %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = call i32 @"??$Invoke@A6AHHH@ZHAEBH@@YAHA6AHHH@Z$$QEAHAEBH@Z"(ptr %t0, ptr %t1, ptr %t2)
+  %t2 = load ptr, ptr %v34, align 8
+  %t3 = call i32 @"??$Invoke@A6AHHH@ZHAEBH@@YAHA6AHHH@Z$$QEAHAEBH@Z"(ptr %t2, ptr %t1, ptr %t0)
   ret i32 %t3
 }
 
@@ -163,10 +163,10 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v28, align 8
   store ptr %a1, ptr %v125, align 8
-  %t0 = load ptr, ptr %v28, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v125, align 8
-  %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = call i32 @"??$Invoke@A6AHHH@ZHAEAH@@YAHA6AHHH@Z$$QEAHAEAH@Z"(ptr %t0, ptr %t1, ptr %t2)
+  %t2 = load ptr, ptr %v28, align 8
+  %t3 = call i32 @"??$Invoke@A6AHHH@ZHAEAH@@YAHA6AHHH@Z$$QEAHAEAH@Z"(ptr %t2, ptr %t1, ptr %t0)
   ret i32 %t3
 }
 
@@ -180,10 +180,10 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v52, align 8
   store ptr %a1, ptr %v125, align 8
-  %t0 = load ptr, ptr %v52, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v125, align 8
-  %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = call i32 @"??$Invoke@A6AHHH@ZHH@@YAHA6AHHH@Z$$QEAH1@Z"(ptr %t0, ptr %t1, ptr %t2)
+  %t2 = load ptr, ptr %v52, align 8
+  %t3 = call i32 @"??$Invoke@A6AHHH@ZHH@@YAHA6AHHH@Z$$QEAH1@Z"(ptr %t2, ptr %t1, ptr %t0)
   ret i32 %t3
 }
 
@@ -198,11 +198,11 @@ L0:
   store ptr %a0, ptr %v83, align 8
   store ptr %a1, ptr %v125, align 8
   %t0 = load ptr, ptr %v83, align 8
-  %t1 = load ptr, ptr %v125, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
   %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %this.addr, align 8
+  %t3 = load ptr, ptr %v125, align 8
   %t4 = load i32, ptr %t3, align 4
-  %t5 = call i32 %t0(i32 %t2, i32 %t4)
+  %t5 = call i32 %t0(i32 %t4, i32 %t2)
   ret i32 %t5
 }
 
@@ -219,11 +219,11 @@ L0:
   store ptr %a1, ptr %v125, align 8
   store ptr %a2, ptr %v126, align 8
   %t0 = load ptr, ptr %v94, align 8
-  %t1 = load ptr, ptr %v125, align 8
+  %t1 = load ptr, ptr %v126, align 8
   %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %v126, align 8
+  %t3 = load ptr, ptr %v125, align 8
   %t4 = load i32, ptr %t3, align 4
-  %t5 = call i32 %t0(i32 %t2, i32 %t4)
+  %t5 = call i32 %t0(i32 %t4, i32 %t2)
   ret i32 %t5
 }
 
@@ -238,11 +238,11 @@ L0:
   store ptr %a1, ptr %v125, align 8
   store ptr %a2, ptr %v126, align 8
   %t0 = load ptr, ptr %v102, align 8
-  %t1 = load ptr, ptr %v125, align 8
+  %t1 = load ptr, ptr %v126, align 8
   %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %v126, align 8
+  %t3 = load ptr, ptr %v125, align 8
   %t4 = load i32, ptr %t3, align 4
-  %t5 = call i32 %t0(i32 %t2, i32 %t4)
+  %t5 = call i32 %t0(i32 %t4, i32 %t2)
   ret i32 %t5
 }
 
@@ -272,9 +272,9 @@ L0:
   store i32 %a1, ptr %v125, align 4
   store i32 %a2, ptr %v126, align 4
   %t0 = load ptr, ptr %v116, align 8
-  %t1 = load i32, ptr %v125, align 4
-  %t2 = load i32, ptr %v126, align 4
-  %t3 = call i32 %t0(i32 %t1, i32 %t2)
+  %t1 = load i32, ptr %v126, align 4
+  %t2 = load i32, ptr %v125, align 4
+  %t3 = call i32 %t0(i32 %t2, i32 %t1)
   ret i32 %t3
 }
 
@@ -289,11 +289,11 @@ L0:
   store ptr %a1, ptr %v125, align 8
   store ptr %a2, ptr %v126, align 8
   %t0 = load ptr, ptr %v13, align 8
-  %t1 = load ptr, ptr %v125, align 8
+  %t1 = load ptr, ptr %v126, align 8
   %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %v126, align 8
+  %t3 = load ptr, ptr %v125, align 8
   %t4 = load i32, ptr %t3, align 4
-  %t5 = call i32 %t0(i32 %t2, i32 %t4)
+  %t5 = call i32 %t0(i32 %t4, i32 %t2)
   ret i32 %t5
 }
 
@@ -308,11 +308,11 @@ L0:
   store ptr %a1, ptr %v125, align 8
   store ptr %a2, ptr %v126, align 8
   %t0 = load ptr, ptr %v13, align 8
-  %t1 = load ptr, ptr %v125, align 8
+  %t1 = load ptr, ptr %v126, align 8
   %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %v126, align 8
+  %t3 = load ptr, ptr %v125, align 8
   %t4 = load i32, ptr %t3, align 4
-  %t5 = call i32 %t0(i32 %t2, i32 %t4)
+  %t5 = call i32 %t0(i32 %t4, i32 %t2)
   ret i32 %t5
 }
 
@@ -327,11 +327,11 @@ L0:
   store ptr %a1, ptr %v125, align 8
   store ptr %a2, ptr %v126, align 8
   %t0 = load ptr, ptr %v13, align 8
-  %t1 = load ptr, ptr %v125, align 8
+  %t1 = load ptr, ptr %v126, align 8
   %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %v126, align 8
+  %t3 = load ptr, ptr %v125, align 8
   %t4 = load i32, ptr %t3, align 4
-  %t5 = call i32 %t0(i32 %t2, i32 %t4)
+  %t5 = call i32 %t0(i32 %t4, i32 %t2)
   ret i32 %t5
 }
 

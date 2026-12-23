@@ -70,11 +70,11 @@ define linkonce_odr dso_local void @"??$L@V<lambda_1>@?1??run@@YAHXZ@M@Q@@YAXV<l
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [4 x i8], align 4
-  %m2 = alloca [1 x i8], align 1
-  %m3 = alloca [1 x i8], align 1
+  %m2 = alloca [4 x i8], align 4
+  %m3 = alloca [4 x i8], align 4
   %m4 = alloca [4 x i8], align 4
-  %m5 = alloca [4 x i8], align 4
-  %m6 = alloca [4 x i8], align 4
+  %m5 = alloca [1 x i8], align 1
+  %m6 = alloca [1 x i8], align 1
   %v21 = alloca [1 x i8], align 1
   %v22 = alloca ptr, align 8
   %v23 = alloca ptr, align 8
@@ -96,23 +96,23 @@ L0:
   %t1 = load i32, ptr %v27, align 4
   store i32 %t1, ptr %m1, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v32, ptr align 4 %m1, i64 4, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 %v21, i64 1, i1 false)
-  %t2 = load i8, ptr %m2, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m3, ptr align 1 %v30, i64 1, i1 false)
-  %t3 = load i8, ptr %m3, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m4, ptr align 4 %v32, i64 4, i1 false)
-  %t4 = load i32, ptr %m4, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m5, ptr align 4 %v32, i64 4, i1 false)
-  %t5 = load i32, ptr %m5, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m6, ptr align 4 %v32, i64 4, i1 false)
-  %t6 = load i32, ptr %m6, align 4
+  %t2 = load i8, ptr %v26, align 1
+  %t3 = trunc i8 %t2 to i1
+  %t4 = load float, ptr %v25, align 4
+  %t5 = load i32, ptr %v24, align 4
+  %t6 = load ptr, ptr %v23, align 8
   %t7 = load ptr, ptr %v22, align 8
-  %t8 = load ptr, ptr %v23, align 8
-  %t9 = load i32, ptr %v24, align 4
-  %t10 = load float, ptr %v25, align 4
-  %t11 = load i8, ptr %v26, align 1
-  %t12 = trunc i8 %t11 to i1
-  call void @"??$L@MMV<lambda_1>@?1??run@@YAHXZ@V1?1???$L@V<lambda_1>@?1??run@@YAHXZ@M@Q@@YAXV1?1??2@YAHXZ@AEAU?$Arr@M@@AEBU4@HM_NH@Z@V<lambda_2>@?1???$L@V<lambda_1>@?1??run@@YAHXZ@M@3@YAX012HM3H@Z@V5?1???$L@V<lambda_1>@?1??run@@YAHXZ@M@3@YAX012HM3H@Z@V5?1???$L@V<lambda_1>@?1??run@@YAHXZ@M@3@YAX012HM3H@Z@@Q@@YAXV<lambda_1>@?1??run@@YAHXZ@V1?1???$L@V<lambda_1>@?1??run@@YAHXZ@M@0@YAX0AEAU?$Arr@M@@AEBU3@HM_NH@Z@V<lambda_2>@?1???$L@V<lambda_1>@?1??run@@YAHXZ@M@0@YAX012HM3H@Z@5512HM3@Z"(i8 %t2, i8 %t3, i32 %t4, i32 %t5, i32 %t6, ptr %t7, ptr %t8, i32 %t9, float %t10, i1 zeroext %t12)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %v32, i64 4, i1 false)
+  %t8 = load i32, ptr %m2, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m3, ptr align 4 %v32, i64 4, i1 false)
+  %t9 = load i32, ptr %m3, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m4, ptr align 4 %v32, i64 4, i1 false)
+  %t10 = load i32, ptr %m4, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m5, ptr align 1 %v30, i64 1, i1 false)
+  %t11 = load i8, ptr %m5, align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m6, ptr align 1 %v21, i64 1, i1 false)
+  %t12 = load i8, ptr %m6, align 1
+  call void @"??$L@MMV<lambda_1>@?1??run@@YAHXZ@V1?1???$L@V<lambda_1>@?1??run@@YAHXZ@M@Q@@YAXV1?1??2@YAHXZ@AEAU?$Arr@M@@AEBU4@HM_NH@Z@V<lambda_2>@?1???$L@V<lambda_1>@?1??run@@YAHXZ@M@3@YAX012HM3H@Z@V5?1???$L@V<lambda_1>@?1??run@@YAHXZ@M@3@YAX012HM3H@Z@V5?1???$L@V<lambda_1>@?1??run@@YAHXZ@M@3@YAX012HM3H@Z@@Q@@YAXV<lambda_1>@?1??run@@YAHXZ@V1?1???$L@V<lambda_1>@?1??run@@YAHXZ@M@0@YAX0AEAU?$Arr@M@@AEBU3@HM_NH@Z@V<lambda_2>@?1???$L@V<lambda_1>@?1??run@@YAHXZ@M@0@YAX012HM3H@Z@5512HM3@Z"(i8 %t12, i8 %t11, i32 %t10, i32 %t9, i32 %t8, ptr %t7, ptr %t6, i32 %t5, float %t4, i1 zeroext %t3)
   ret void
 }
 

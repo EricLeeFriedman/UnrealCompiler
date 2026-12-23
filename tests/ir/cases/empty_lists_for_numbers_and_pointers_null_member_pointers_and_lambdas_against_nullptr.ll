@@ -90,17 +90,17 @@ L0:
 
 define dso_local i32 @"?h@@YAHXZ"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [8 x i8], align 8
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [4 x i8], align 4
   %t0 = call i32 @"?f@@YAHPEAUS@@@Z"(ptr null)
   %t1 = call i32 @"?g@@YAHHPEAUS@@PEQ1@H@Z"(i32 0, ptr null, i32 -1)
   %t2 = add nsw i32 %t0, %t1
   %t3 = call i32 @"?g@@YAHHPEAUS@@PEQ1@H@Z"(i32 3, ptr null, i32 -1)
   %t4 = add nsw i32 %t2, %t3
-  store i32 0, ptr %m0, align 4
   %t5 = sitofp i32 2 to double
-  store double %t5, ptr %m1, align 8
-  %t6 = call i32 @"?r@@YAHAEBHAEBN@Z"(ptr %m0, ptr %m1)
+  store double %t5, ptr %m0, align 8
+  store i32 0, ptr %m1, align 4
+  %t6 = call i32 @"?r@@YAHAEBHAEBN@Z"(ptr %m1, ptr %m0)
   %t7 = add nsw i32 %t4, %t6
   ret i32 %t7
 }

@@ -43,9 +43,9 @@ L0:
   %v35 = alloca ptr, align 8
   store ptr %a0, ptr %v32, align 8
   store i32 %a1, ptr %v33, align 4
-  %t0 = load ptr, ptr %v32, align 8
-  %t1 = load i32, ptr %v33, align 4
-  %t2 = call ptr @"?find@@YAPEAUNode@@PEAU1@H@Z"(ptr %t0, i32 %t1)
+  %t0 = load i32, ptr %v33, align 4
+  %t1 = load ptr, ptr %v32, align 8
+  %t2 = call ptr @"?find@@YAPEAUNode@@PEAU1@H@Z"(ptr %t1, i32 %t0)
   store ptr %t2, ptr %v35, align 8
   %t3 = load ptr, ptr %v35, align 8
   %t4 = icmp ne ptr %t3, null

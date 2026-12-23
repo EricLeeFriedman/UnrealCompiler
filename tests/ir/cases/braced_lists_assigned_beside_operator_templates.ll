@@ -83,9 +83,9 @@ L0:
   store ptr %a0, ptr %v127, align 8
   store ptr %a1, ptr %v128, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v127, align 8
-  %t2 = load ptr, ptr %v128, align 8
-  %t3 = call ptr @"??$?0AEBUEntry@@AEAI@?$Base@UEntry@@I@@QEAA@HAEBUEntry@@AEAI@Z"(ptr %t0, i32 0, ptr %t1, ptr %t2)
+  %t1 = load ptr, ptr %v128, align 8
+  %t2 = load ptr, ptr %v127, align 8
+  %t3 = call ptr @"??$?0AEBUEntry@@AEAI@?$Base@UEntry@@I@@QEAA@HAEBUEntry@@AEAI@Z"(ptr %t0, i32 0, ptr %t2, ptr %t1)
   %t4 = load ptr, ptr %this.addr, align 8
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5

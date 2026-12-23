@@ -505,6 +505,7 @@ struct Emit {
     u32 forced_member_inst;  // the instance of its class; 0 if none, else the name being emitted is that member
     bool object_last;      // set for one call of a member function: the arguments are evaluated before the object
                            //   (C++17's "b = a" and "b += a": the right operand first)
+    bool args_in_order;    // set for one call: its arguments are evaluated first to last (see emit_call)
     u32 call_site;         // while a call's default arguments are generated: the call's token, which is
                            //   where "__builtin_LINE()" written in one of them is
     u32 epilogue;          // a destructor: the label where that begins
@@ -602,7 +603,8 @@ struct Emit {
     u32 part_eh_out[kMaxParts];
     Str part_at[kMaxParts];           // in a constructor: the bases and members made so far that have
     QualType part_type[kMaxParts];      //   destructors, which an exception that leaves it destroys
-    u32 part_region[kMaxParts];         //   (each with the region it was made in)
+    u32 part_region[kMaxParts];         //   (each with the region it was made in,
+    u32 part_clean[kMaxParts];          //   and how many of clean_at were alive: its parameters)
     u32 part_count;
     EhRegion eh_regions[64];     // where an exception goes from what is generated: innermost last
     u32 eh_region_count;         //   (0: none are followed, as in a function made for a variable)
@@ -4670,6 +4672,10 @@ void params_destroyed_first_to_last(Emit* e, u32 from) {
         Str fn = e->clean_fn[lo];
         Str flag = e->clean_flag[lo];
         Str held = e->clean_held[lo];
+        // (With each goes which one it is: the pads kept for these places are the other's.)
+        u32 made_as = e->clean_made_as[lo];
+        e->clean_made_as[lo] = e->clean_made_as[hi];
+        e->clean_made_as[hi] = made_as;
         e->clean_flag[lo] = e->clean_flag[hi];
         e->clean_held[lo] = e->clean_held[hi];
         e->clean_flag[hi] = flag;
@@ -4681,6 +4687,7 @@ void params_destroyed_first_to_last(Emit* e, u32 from) {
         e->clean_type[hi] = type;
         e->clean_fn[hi] = fn;
     }
+    eh_mark(e);
 }
 
 // Destroys the variables made since `down_to` of them were alive, last made first. They stay
@@ -9202,6 +9209,15 @@ Tok compound_operator(Tok op) {
     }
 }
 
+// Whether `op` is "=", "+=" or another assignment.
+static bool is_assignment(Tok op) { return op == Tok::Equal || compound_operator(op) != Tok::Eof; }
+
+// Whether both operands of an overloaded `op` written as an operator are evaluated left to right,
+// whatever its function is ([over.match.oper]/2).
+static bool operands_in_order(Tok op) {
+    return op == Tok::LessLess || op == Tok::GreaterGreater || op == Tok::Comma || op == Tok::AmpAmp || op == Tok::PipePipe || op == Tok::ArrowStar;
+}
+
 Str converted_for_reference(Emit* e, u32 arg, QualType to);
 
 // Whether function `fn` takes its object as its first parameter, "f(this S self)".
@@ -9891,6 +9907,27 @@ Val logical_fold(Emit* e, const FoldUse& f, bool is_and) {
     return v;
 }
 
+// Whether a step of a fold with `op`, that joins `left` and `right`, evaluates the right one first:
+// an assignment, or an operator function that is not a member, as "a op b" does (see
+// operator_call). *result is what the step gives, as fold_step has it; none if that fails.
+static bool fold_right_first(Emit* e, Tok op, const Expr& left, const Expr& right, Expr* result) {
+    Sema* s = e->s;
+    *result = Expr{};
+    if (left.type == 0 || right.type == 0 || op == Tok::PeriodStar || op == Tok::ArrowStar) return false;
+    const bool numbers = canonical_type(s, left.type).kind == TypeKind::Builtin && canonical_type(s, right.type).kind == TypeKind::Builtin;
+    Expr operands[2] = {left, right};
+    if (numbers) {
+        *result = expr_operator_builtin(s, op, operands);
+        return false;
+    }
+    const OverloadResult r = resolve_operator(s, e->typer.function, kNameOperatorTok + static_cast<u32>(op), operands, 2, false);
+    if (r.kind != Overload::Chosen || r.decl == 0) return false;
+    *result = r.value;
+    if (is_assignment(op)) return true;
+    const bool member = home_scope(s->p, r.decl).kind == ScopeKind::Class && !has_explicit_object(s->p, r.decl);
+    return !member && !operands_in_order(op);
+}
+
 // One step of a fold with the binary operator `op`: what is made so far (*so_far, *made) joined
 // with the operand (typed, one), on its right for a fold from the left, on its left (`before`)
 // for one from the right. The built-in operator for numbers; else the function chosen.
@@ -10015,47 +10052,47 @@ Val fold_expr(Emit* e, u32 node) {
     }
     if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical_fold(e, f, op == Tok::AmpAmp);
     if (f.first == 0 && f.use.count == 0) return fail(e, "a fold over no elements");
-    if (f.left) {
-        // "(init op ... op pack)": what is made so far on the left of each.
-        Expr so_far = {};
-        if (f.first != 0) {
-            so_far = body_expr(&e->typer, f.first);
-            made = expr(e, f.first);
-        }
-        for (u32 i = 0; i < f.use.count && e->why == nullptr; ++i) {
-            u32 before = body_pack_begin(&e->typer, f.use, i);
-            Expr typed = body_expr(&e->typer, f.pattern);
-            Val one = expr(e, f.pattern);
-            body_pack_end(&e->typer, f.use, before);
-            if (e->why != nullptr) return Val{};
-            if (f.first == 0 && i == 0) {
-                so_far = typed;
-                made = one;
-                continue;
-            }
-            fold_step(e, node, op, &so_far, &made, typed, one, false);
-        }
-        return e->why != nullptr ? Val{} : made;
-    }
-    // "(pack op ... op init)": the operands evaluated in the order written, then each joined to
-    // what is made on its right, "a - (b - c)".
-    u32 count = f.use.count + (f.first != 0 ? 1 : 0);
+    // The operands in the order written: the one written alone before the elements, or after them.
+    const u32 count = f.use.count + (f.first != 0 ? 1 : 0);
+    const u32 alone = f.first == 0 ? count : f.left ? 0 : count - 1;
     Expr* typed = push_array<Expr>(e->scratch, count);
     Val* values = push_array<Val>(e->scratch, count);
-    for (u32 i = 0; i < f.use.count && e->why == nullptr; ++i) {
-        u32 before = body_pack_begin(&e->typer, f.use, i);
-        typed[i] = body_expr(&e->typer, f.pattern);
-        values[i] = expr(e, f.pattern);
-        body_pack_end(&e->typer, f.use, before);
+    bool* right_first = push_array<bool>(e->scratch, count);
+    const auto operand = [&](u32 k, bool evaluate) {
+        if (e->why != nullptr) return;
+        const u32 before = k == alone ? 0 : body_pack_begin(&e->typer, f.use, k - (alone == 0 ? 1 : 0));
+        const u32 written = k == alone ? f.first : f.pattern;
+        if (evaluate) {
+            values[k] = expr(e, written);
+        } else {
+            typed[k] = body_expr(&e->typer, written);
+        }
+        if (k != alone) body_pack_end(&e->typer, f.use, before);
+    };
+    for (u32 k = 0; k < count; ++k) operand(k, false);
+    // "((a op b) op c)" from the left, "(a op (b op c))" from the right: each step joins one operand
+    // to what the steps inside it make. An operand on the side its step evaluates first
+    // comes before all that is inside, and the others after it, on the way out.
+    const auto place = [&](u32 step) { return f.left ? step : count - 1 - step; };
+    Expr so_far = typed[place(0)];
+    for (u32 step = 1; step < count; ++step) {
+        const Expr& own = typed[place(step)];
+        Expr result = {};
+        right_first[step] = fold_right_first(e, op, f.left ? so_far : own, f.left ? own : so_far, &result);
+        so_far = result;
     }
-    if (f.first != 0 && e->why == nullptr) {
-        typed[count - 1] = body_expr(&e->typer, f.first);
-        values[count - 1] = expr(e, f.first);
+    for (u32 step = count; step-- > 1;) {
+        if (right_first[step] == f.left) operand(place(step), true);
     }
+    operand(place(0), true);
     if (e->why != nullptr) return Val{};
-    Expr so_far = typed[count - 1];
-    made = values[count - 1];
-    for (u32 k = count - 1; k-- > 0 && e->why == nullptr;) fold_step(e, node, op, &so_far, &made, typed[k], values[k], true);
+    so_far = typed[place(0)];
+    made = values[place(0)];
+    for (u32 step = 1; step < count && e->why == nullptr; ++step) {
+        const u32 k = place(step);
+        if (right_first[step] != f.left) operand(k, true);
+        if (e->why == nullptr) fold_step(e, node, op, &so_far, &made, typed[k], values[k], !f.left);
+    }
     return e->why != nullptr ? Val{} : made;
 }
 
@@ -10697,6 +10734,10 @@ u16 declared_convention(Sema* s, u32 fn, u32 inst) {
 // operator. `object_node` is the expression a member function is called on ("a" of "a.f()" or
 // "a + b", the pointer of "p->f()" with `arrow`), 0 for "this"; `arg_nodes` the arguments;
 // `extra_zero` adds the int that tells "x++" from "++x".
+// The arguments are evaluated last to first, as MSVC and clang-cl do on Windows (C++ leaves the
+// order open, and code depends on it unawares): defaults and a pack's elements too, each in its
+// place. First to last with Emit::args_in_order, which the caller sets where the language says
+// so: "T{a, b}", and "a << b" and the like written as operators.
 void make_bases_before(Emit* e, InheritedCall* call);
 Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, bool arrow, const u32* arg_nodes, u32 arg_count, bool extra_zero,
               Str constructed = Str{}) {
@@ -10714,6 +10755,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     e->delegate_call = false;
     bool object_last = e->object_last;
     e->object_last = false;
+    bool in_order = e->args_in_order;
+    e->args_in_order = false;
     // (A constructor is called for an object at `constructed`, not for an expression.)
     Expr typed = constructed.len != 0 || e->call_type != 0 ? Expr{} : body_expr(&e->typer, node);
     if (constructed.len == 0 && e->call_type == 0 && typed.type == 0) return fail(e, "a call with no type");
@@ -10732,10 +10775,13 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (closure == nullptr && d.kind != DeclKind::Function) return fail(e, "a call of something that is not a function");
     // A function declared "f(this S self, ...)" is called "s.f(...)" with the object as its first
     // argument, there being no "this".
+    // (It is evaluated before the others there too, [expr.call]/8, but not as an operand of "a + b".)
+    bool object_leads = closure != nullptr && arg_count != 0 && e->held_node != 0 && arg_nodes[0] == e->held_node;
     u32 object_first[kMaxCallArgs] = {};
     Val object_given = {};
     if (closure == nullptr && constructed.len == 0 && given == nullptr && has_explicit_object(p, callee)) {
         if (arg_count >= kMaxCallArgs) return fail(e, "a call with this many arguments");
+        object_leads = node != 0 && (p->nodes.data[node].kind == NodeKind::Call || p->nodes.data[node].kind == NodeKind::Subscript);
         if (object_node == 0 || arrow) {
             // ("p->f(...)", and "f(...)" in a member function, which is "this->f(...)": what the pointer points to.)
             QualType pointed = e->this_class;
@@ -11029,13 +11075,27 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     const Str static_were = e->static_members;
     e->variable_members = false;
     e->static_members = Str{};
+    if (all_count + ahead > kMaxCallArgs) return fail(e, "a call with this many arguments");
+    // (Values given are at hand already: only what is converted for the call is made here.)
+    if (given != nullptr && given != &object_given) in_order = true;
+    const u32 closure_defaults_at = closure != nullptr && closure->default_count != 0 ? all_count - closure->default_count : all_count;
+    bool in_defaults = false;  // e->typer is where the defaults are written
     const u32 first_argument = e->temp_count;
-    for (u32 at = 0; at < all_count; ++at) {
+    for (u32 turn = 0; turn < all_count; ++turn) {
+        const u32 at = in_order || (object_leads && turn == 0) ? turn : all_count - (object_leads ? 0 : 1) - turn;
         u32 arg = all_args[at];
-        if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
+        argc = at + ahead;
         // (A default is an expression of where the function is declared, in the function's
         // instance: typed there, generated here.)
-        if (at == written_count && default_owner != 0) {
+        const bool declared_default = at >= written_count && default_owner != 0;
+        const bool closure_default = at >= closure_defaults_at;
+        if (in_defaults && !declared_default && !closure_default) {
+            e->typer = around;
+            e->call_site = site_before;
+            in_defaults = false;
+        }
+        if (declared_default && !in_defaults) {
+            in_defaults = true;
             body_begin(s, &e->typer, default_owner, callee_inst);
             if (node != 0 && site_before == 0) {
                 // (Where the call begins: the first token of what is called.)
@@ -11045,7 +11105,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 e->call_site = bn.kind == NodeKind::Name && bn.extra != 0 && bn.extra < bn.tok ? bn.extra : bn.tok;
             }
         }
-        if (closure != nullptr && closure->default_count != 0 && at + closure->default_count == all_count) {
+        if (closure_default && !in_defaults) {
+            in_defaults = true;
             const LambdaInfo& lambda = e->m->lambdas.data[closure->lambda];
             for (u32 k = 0; k < lambda.explicit_count; ++k) s->explicit_own[k] = s->targs.data[lambda.explicit_at + k];
             s->explicit_own_count = lambda.explicit_count;
@@ -11277,7 +11338,6 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 }
                 args[argc] = v;
                 if (is_element) body_pack_end(&e->typer, uses[all_use[at] - 1], pack_before);
-                ++argc;
                 continue;
             }
             Val v = rvalue(e, arg);
@@ -11288,8 +11348,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         }
         if (is_element) body_pack_end(&e->typer, uses[all_use[at] - 1], pack_before);
         if (e->why != nullptr) return Val{};
-        ++argc;
     }
+    argc = ahead + all_count;
     e->variable_members = members_were;
     e->static_members = static_were;
     const u32 last_argument = e->temp_count;
@@ -12539,7 +12599,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             if (!str_eq(rest, str_from_cstr(l.name))) continue;
             if (argc != l.argc) break;
             Str texts[3] = {};
-            for (u32 k = 0; k < argc; ++k) {
+            for (u32 k = argc; k-- > 0;) {  // (last to first, as a call's arguments are)
                 Val a = rvalue(e, args[k]);
                 if (e->why != nullptr) return Val{};
                 texts[k] = k < 2 ? a.text : to_scalar(e, a, Scalar{kInt, 64, false}, false);
@@ -12676,7 +12736,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (!c11 && ((str_eq(rest, str_lit("load")) && argc == 3) || (str_eq(rest, str_lit("store")) && argc == 3) || (str_eq(rest, str_lit("exchange")) && argc == 4))) {
             // By pointers: "__atomic_store(p, &v, order)" writes *&v to *p, "__atomic_load(p, r,
             // order)" writes *p to *r, "__atomic_exchange(p, &v, r, order)" does both.
+            // (The order is evaluated after the first pointer, as clang does.)
             Val place = rvalue(e, args[0]);
+            Val order = rvalue(e, args[argc - 1]);
+            (void)order;
             Val other = rvalue(e, args[1]);
             Val result = {};
             if (str_eq(rest, str_lit("exchange"))) result = rvalue(e, p->nodes.data[args[1]].next);
@@ -12703,9 +12766,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                                 : str_eq(rest, str_lit("fetch_or")) ? "or" : str_eq(rest, str_lit("fetch_xor")) ? "xor" : str_eq(rest, str_lit("exchange_n")) ? "xchg" : nullptr;
         if (operation != nullptr && argc == 3 && (sc.kind == kInt || operation[1] == 'c')) {
             Val place = rvalue(e, args[0]);
-            Val operand = convert(e, rvalue(e, args[1]), held, false);
+            // (The order before the value, as clang evaluates them.)
             Val order = rvalue(e, args[2]);
             (void)order;
+            Val operand = convert(e, rvalue(e, args[1]), held, false);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
             v.text = temp_name(e);
@@ -12724,9 +12788,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         }
         if (str_eq(rest, str_lit("store_n")) && argc == 3) {
             Val place = rvalue(e, args[0]);
-            Val operand = convert(e, rvalue(e, args[1]), held, false);
+            // (The order before the value, as clang evaluates them.)
             Val order = rvalue(e, args[2]);
             (void)order;
+            Val operand = convert(e, rvalue(e, args[1]), held, false);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
             putf(e->out, "  store atomic %s %.*s, ptr %.*s seq_cst, align %u\n", ty, S(operand.text), S(place.text), align);
@@ -12738,13 +12803,15 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             u32 rest_args[3] = {};
             u32 at = 0;
             for (u32 arg = p->nodes.data[args[2]].next; arg != 0 && at < 3; arg = p->nodes.data[arg].next) rest_args[at++] = arg;
+            // (The first order before the values and "weak" last, as clang evaluates them.)
+            const u32 orders = c11 ? 0 : 1;
             Val place = rvalue(e, args[0]);
+            Val ignored = rvalue(e, rest_args[orders]);
             Val expected = rvalue(e, args[1]);
             Val desired = convert(e, rvalue(e, args[2]), held, false);
-            for (u32 i = 0; i < at; ++i) {
-                Val ignored = rvalue(e, rest_args[i]);
-                (void)ignored;
-            }
+            ignored = rvalue(e, rest_args[orders + 1]);
+            if (!c11) ignored = rvalue(e, rest_args[0]);
+            (void)ignored;
             if (e->why != nullptr) return Val{};
             if (expected.scalar.kind != kPointer) return fail(e, "an atomic operation on this");
             ensure_block(e);
@@ -12841,8 +12908,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         }
         if (str_eq(rest, str_lit("CompareExchange")) && argc == 3) {
             Val place = rvalue(e, args[0]);
+            // (The value compared with before the one stored, but for pointers, as clang-cl evaluates them.)
+            Val expected = sc.kind != kPointer ? convert(e, rvalue(e, args[2]), type, false) : Val{};
             Val desired = convert(e, rvalue(e, args[1]), type, false);
-            Val expected = convert(e, rvalue(e, args[2]), type, false);
+            if (sc.kind == kPointer) expected = convert(e, rvalue(e, args[2]), type, false);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
             Str pair = temp_name(e);
@@ -14245,13 +14314,17 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
     // (Rows of characters that are all string literals are copied one literal at a time, below.)
     bool text_rows = canonical_type(s, made).kind == TypeKind::Array && bound != 0 && placement == 0 && !empty_init;
     for (u32 item = text_rows ? p->nodes.data[init].first : 0; item != 0 && text_rows; item = p->nodes.data[item].next) text_rows = literal_for_array(e, item, made) != 0;
+    // "new (p) int[2][2]{{1, 2}, {3}}": rows of numbers placed in memory given.
+    u64 placed_each = 0;
+    const bool placed_rows = canonical_type(s, made).kind == TypeKind::Array && bound != 0 && placement != 0 && has_init && !empty_init && p->nodes.data[init].kind == NodeKind::InitList &&
+                             canonical_type(s, innermost_element(s, made, &placed_each)).kind != TypeKind::Record;
     u64 rows = canonical_type(s, made).kind == TypeKind::Array && bound != 0 && placement == 0 && !empty_init && !text_rows ? rows_initialized(e, init, made) : 0;
     const bool by_rows = rows != 0;
-    if ((canonical_type(s, made).kind == TypeKind::Array && !plain_array && !by_rows && !text_rows) || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
+    if ((canonical_type(s, made).kind == TypeKind::Array && !plain_array && !by_rows && !text_rows && !placed_rows) || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
     Scalar sc = scalar_of(s, made);
     bool is_class = canonical_type(s, made).kind == TypeKind::Record;
     if (is_class && plain_layout(s, made) == nullptr) return fail(e, "new of a class that is not plain");
-    if (!is_class && !plain_array && !by_rows && !text_rows && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
+    if (!is_class && !plain_array && !by_rows && !text_rows && !placed_rows && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
     Val v = {};
     v.type = typed.type;
     v.scalar = Scalar{kPointer, 64, false};
@@ -14991,8 +15064,22 @@ Val delete_expr(Emit* e, u32 node) {
     return v;
 }
 
-// "f(a, b)", "a.f(b)", "p->f(b)", and "a(b)" where a is an object with operator().
+// Whether `callee` is a function of the C library whose calls clang expands itself, with the
+// arguments evaluated first to last as those of its own "__builtin_memcpy" are.
+static bool expanded_library_call(Sema* s, u32 callee) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[callee];
+    if (d.kind != DeclKind::Function || d.name == 0 || d.name >= kNameSpecial || (!p->lang_c && !(d.reserved & kDeclCLinkage))) return false;
+    static const char* const expanded[] = {"memcpy", "memmove", "memset", "fmin", "fminf", "fminl", "fmax", "fmaxf", "fmaxl", "fma", "fmaf", "fmal", "copysign", "copysignf", "copysignl",
+                                           "_bittest", "_bittest64", "_interlockedbittestandset", "_interlockedbittestandset64", "_interlockedbittestandreset", "_interlockedbittestandreset64", "__stosb"};
+    const Str name = ident_text(s, d.name);
+    for (const char* one : expanded) {
+        if (str_eq(name, str_from_cstr(one))) return true;
+    }
+    return false;
+}
 
+// "f(a, b)", "a.f(b)", "p->f(b)", and "a(b)" where a is an object with operator().
 Val call_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -15212,6 +15299,9 @@ Val call_expr(Emit* e, u32 node) {
                     args[argc++] = arg;
                 }
                 e->closure = &call;
+                // ("__builtin_memset(p, 0, n)" where nothing declares memset: the function the call itself declares.)
+                const Node& named = p->nodes.data[through];
+                e->args_in_order = argc > 1 && named.kind == NodeKind::Name && named.ref != 0 && expanded_library_call(s, named.ref);
                 return emit_call(e, node, 0, 0, 0, false, args, argc, false);
             }
         }
@@ -15494,6 +15584,7 @@ Val call_expr(Emit* e, u32 node) {
         e->direct = true;
     }
     e->into = into;
+    e->args_in_order = argc > 1 && expanded_library_call(s, callee);
     return emit_call(e, node, callee, callee_inst, object, arrow, args, argc, false);
 }
 
@@ -15551,7 +15642,10 @@ Val operator_call(Emit* e, u32 node) {
                        : taken.kind == TypeKind::Record  ? canonical(s, s->type_lists.data[tt.b]) & ~kQualMask
                                                          : 0;
         if (cls == 0 || canonical_type(s, cls).kind != TypeKind::Record) return fail(e, "an operator== given beside a defaulted operator<=> that takes this");
-        for (u32 i = 0; i < 2 && e->why == nullptr; ++i) {
+        // (The right operand first, of a friend: a call as any. The object first, of a member.)
+        const bool friend_function = home_scope(p, callee).kind != ScopeKind::Class;
+        for (u32 turn = 0; turn < 2 && e->why == nullptr; ++turn) {
+            const u32 i = friend_function ? 1 - turn : turn;
             Expr operand = body_expr(&e->typer, operands[i]);
             TypeKind operand_kind = operand.type != 0 ? canonical_type(s, operand.type).kind : TypeKind::None;
             if ((operand_kind == TypeKind::Record || operand_kind == TypeKind::Builtin || operand_kind == TypeKind::Enum) && (canonical(s, operand.type) & ~kQualMask) != cls) {
@@ -15719,14 +15813,17 @@ Val operator_call(Emit* e, u32 node) {
     if (is_member) {
         // "b = a" and "b @= a" (P0145R2): the right operand is evaluated before the left, which an overloaded operator keeps.
         Tok written_tok = tok_at(s, n.tok).kind;
-        bool assignment = (n.kind == NodeKind::Binary || n.kind == NodeKind::Assign) && !one && (written_tok == Tok::Equal || written_tok == Tok::PlusEqual || written_tok == Tok::MinusEqual ||
-                          written_tok == Tok::StarEqual || written_tok == Tok::SlashEqual || written_tok == Tok::PercentEqual || written_tok == Tok::AmpEqual ||
-                          written_tok == Tok::PipeEqual || written_tok == Tok::CaretEqual || written_tok == Tok::LessLessEqual || written_tok == Tok::GreaterGreaterEqual);
-        e->object_last = assignment;
+        e->object_last = (n.kind == NodeKind::Binary || n.kind == NodeKind::Assign) && !one && is_assignment(written_tok);
+        // (With an explicit object parameter the two operands are the arguments.)
+        e->args_in_order = !one && operands_in_order(written_tok);
         return emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, one ? 0 : 1, postfix);
     }
     // (A static operator[], C++23: called with the index alone, the object still evaluated.)
     if (n.kind == NodeKind::Subscript && home_scope(p, callee).kind == ScopeKind::Class) return emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, 1, false);
+    // "a << b", "a >> b", "a, b", "a && b", "a || b" and "a->*b" keep the built-in operators'
+    // order, the left operand first (P0145R2). Every other is a call as any: the right one first.
+    const Tok op = tok_at(s, n.tok).kind;
+    e->args_in_order = !one && operands_in_order(op);
     return emit_call(e, node, callee, callee_inst, 0, false, operands, one ? 1 : 2, postfix);
 }
 
@@ -16569,7 +16666,15 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
         }
         Str held_at = e->static_members.len != 0 ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
         if (e->why != nullptr) return;
-        construct_into(e, referred & ~kQualMask, init_list, true, held_at);
+        const TypeKind held = canonical_type(s, referred).kind;
+        if (held == TypeKind::Builtin || held == TypeKind::Enum || held == TypeKind::Pointer) {
+            // ("{}" for a "const int&": a zero.)
+            ensure_block(e);
+            e->m->uses_memset = true;
+            putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %llu, i1 false)\n", align, S(held_at), static_cast<unsigned long long>(size));
+        } else {
+            construct_into(e, referred & ~kQualMask, init_list, true, held_at);
+        }
         if (e->why != nullptr) return;
         if (e->static_members.len != 0) {
             end_static_member_temporary(e, held_at, referred & ~kQualMask);
@@ -17424,6 +17529,8 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         e->move_value = false;
         return;
     }
+    // (What is written in braces is evaluated in the order written, [dcl.init.list]/4.)
+    const bool braced = init != 0 && p->nodes.data[init].kind == NodeKind::InitList;
     {
         // A constructor the class inherits from its base ("using Base::Base;"), or that base
         // from its own: the constructor makes the part of the object that is its class, and
@@ -17470,6 +17577,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         if (depth != 0) {
             call.depth = depth;
             e->inherited = &call;
+            e->args_in_order = braced;
             const bool whole = plain_layout(s, at)->vbase_count == 0;
             emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, offset_address(e, to, offset));
             if (whole) made_part(e, to, offset, at);
@@ -17489,6 +17597,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     }
     e->part_call = part;
     e->delegate_call = delegate;
+    e->args_in_order = braced;
     emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, to);
 }
 
@@ -18295,6 +18404,7 @@ Val subscript_expr(Emit* e, u32 node) {
         if (comma_callee != 0) {
             bool member = home_scope(s->p, comma_callee).kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, comma_callee, comma_inst), Kw::static_);
             u32 operands[2] = {lead, n.last};
+            e->args_in_order = true;
             Val made = member ? emit_call(e, node, comma_callee, comma_inst, operands[0], false, operands + 1, 1, false) : emit_call(e, node, 0 + comma_callee, comma_inst, 0, false, operands, 2, false);
             if (e->why != nullptr) return Val{};
             b = made.is_lvalue ? load(e, made) : made;
@@ -21979,6 +22089,37 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
     }
 }
 
+// The temporary what "get<i>" gives by value is in, [dcl.struct.bind]/4: ended with the scope.
+static Str binding_value(Emit* e, const BindingOf& b, const Val& object, u32 node) {
+    Sema* s = e->s;
+    QualType held = canonical(s, b.element) & ~kQualMask;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (b.element == 0 || !sema_size_align(s, held, &size, &align, &why) || size == 0 || size > 0xFFFFFFFFull) {
+        fail(e, "a structured binding to what get gives by value of this type");
+        return Str{};
+    }
+    Str slot = temp_slot(e, static_cast<u32>(size), align);
+    if (e->why != nullptr) return Str{};
+    if (canonical_type(s, held).kind == TypeKind::Record) {
+        if ((canonical(s, b.got.type) & ~kQualMask) != held || plain_layout(s, held) == nullptr) {
+            fail(e, "a structured binding to what get gives by value of this type");
+            return Str{};
+        }
+        call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, slot);
+    } else {
+        Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, Str{});
+        if (e->why != nullptr) return Str{};
+        store(e, convert(e, got, held, false), slot);
+    }
+    if (e->why != nullptr) return Str{};
+    flush_temps(e);
+    push_clean(e, slot, held);
+    eh_mark(e);
+    return slot;
+}
+
 // The names of the structured binding `whole`, once the object they are of is made: each one's
 // slot given the address of what it names, an element, a member, or what "get<i>" refers to.
 void bind_names(Emit* e, u32 whole, u32 node) {
@@ -22017,7 +22158,8 @@ void bind_names(Emit* e, u32 whole, u32 node) {
             object = local_value(e, whole, whole_type);
         }
         if (e->why != nullptr) return;
-        Str address = binding_address(e, b, object, node);
+        // (What "get<i>" gives by value is kept in a temporary that lasts as long as the name.)
+        Str address = b.kind == kBindTuple && b.got.category == kPrvalue ? binding_value(e, b, object, node) : binding_address(e, b, object, node);
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store ptr %.*s, ptr %%v%u, align 8\n", S(address), name);
@@ -24126,6 +24268,7 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
                 return;
             }
             if (contains_variable_array(s, type)) continue;  // (made where it is declared)
+            if (canonical_type(s, type).kind == TypeKind::Function) continue;  // ("decltype(f) g;" declares a function)
             if (made_in_result(e, decl)) {
                 // (Made where the result is, which the return statements return.)
                 putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %%ret, i64 0\n", decl);
@@ -28048,25 +28191,42 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
             object.type = canonical_type(s, b.whole_type).a;
         }
         object.scalar = scalar_of(s, object.type);
-        Val got = call_given(e, d.init, b.get_fn, b.get_inst, b.got.type, &object, 1, Str{});
         Str bound = {};
-        if (e->why == nullptr && got.is_lvalue) {
-            bound = with_address(e, got).text;
-        } else if (e->why == nullptr) {
+        QualType held = b.element != 0 ? canonical(s, b.element) & ~kQualMask : 0;
+        const bool by_value = b.got.category == kPrvalue;
+        const bool record = by_value && held != 0 && canonical_type(s, held).kind == TypeKind::Record;
+        if (by_value) {
+            // What "get<i>" gives by value: a variable of its own that lives as long as the name.
             Why why = Why::None;
-            QualType held = canonical(s, b.element) & ~kQualMask;
-            if (canonical_type(s, held).kind == TypeKind::Record || !sema_size_align(s, held, &temporary_size, &temporary_align, &why) || temporary_size == 0) {
-                fail(e, "a structured binding outside a function to what get gives by value");
+            if (held == 0 || !sema_size_align(s, held, &temporary_size, &temporary_align, &why) || temporary_size == 0 ||
+                (record && ((canonical(s, b.got.type) & ~kQualMask) != held || plain_layout(s, held) == nullptr))) {
+                fail(e, "a structured binding outside a function to what get gives by value of this type");
             } else {
                 u64 temporary_at = arena_pos(m->scratch);
                 putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(variable.len - 1), variable.data + 1);
                 temporary = Str{reinterpret_cast<const char*>(m->scratch->base) + temporary_at, arena_pos(m->scratch) - temporary_at};
-                store(e, convert(e, got, held, false), temporary);
                 bound = temporary;
             }
         }
         if (e->why == nullptr) {
+            Val got = call_given(e, d.init, b.get_fn, b.get_inst, b.got.type, &object, 1, record ? temporary : Str{});
+            if (e->why == nullptr && !by_value) {
+                if (!got.is_lvalue) fail(e, "a structured binding outside a function to what get gives by value of this type");
+                if (e->why == nullptr) bound = with_address(e, got).text;
+            } else if (e->why == nullptr && !record) {
+                store(e, convert(e, got, held, false), temporary);
+            }
+        }
+        if (e->why == nullptr) {
             flush_temps(e);
+            if (record && needs_destruction(s, held, 0)) {
+                ensure_block(e);
+                Str registered = temp_name(e);
+                putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), m->static_end_names.count);
+                m->static_end_names.push(temporary);
+                m->static_end_types.push(held);
+                m->uses_atexit = true;
+            }
             ensure_block(e);
             putf(e->out, "  store ptr %.*s, ptr @\"%.*s\", align 8\n", S(bound), S(variable));
         }
@@ -32610,23 +32770,27 @@ static u32 eh_target_now(Emit* e) {
     }
     // (Each object's pad is kept with it, and made again only when what comes before it changed:
     // a function may have a few thousand temporaries in one expression, Slate's.)
-    for (u32 i = 0; i < e->part_count && e->why == nullptr; ++i) {
-        if (e->part_region[i] != e->eh_region_count - 1) continue;
-        if (e->part_eh_out[i] == 0 || e->part_eh_in[i] != code) {
-            e->part_eh_in[i] = code;
-            e->part_eh_out[i] = eh_node(e, e->part_at[i], Str{}, Str{}, e->part_type[i], r.pad, code);
+    // (A constructor's parts are newer than its parameters and older than its body's variables.)
+    for (u32 i = r.base_clean, part = 0; e->why == nullptr;) {
+        while (part < e->part_count && e->part_region[part] != e->eh_region_count - 1) ++part;
+        if (part < e->part_count && (e->part_clean[part] <= i || i >= e->clean_count)) {
+            if (e->part_eh_out[part] == 0 || e->part_eh_in[part] != code) {
+                e->part_eh_in[part] = code;
+                e->part_eh_out[part] = eh_node(e, e->part_at[part], Str{}, Str{}, e->part_type[part], r.pad, code);
+            }
+            code = e->part_eh_out[part++];
+            continue;
         }
-        code = e->part_eh_out[i];
-    }
-    for (u32 i = r.base_clean; i < e->clean_count && e->why == nullptr; ++i) {
-        if (e->clean_type[i] == 0) continue;  // (a stack to restore: nothing to destroy)
-        if (e->kept.len != 0 && str_eq(e->clean_at[i], e->kept)) continue;  // (the result, made where the caller says)
-        if (e->clean_eh_key[i] != e->clean_made_as[i] || e->clean_eh_in[i] != code) {
-            e->clean_eh_key[i] = e->clean_made_as[i];
-            e->clean_eh_in[i] = code;
-            e->clean_eh_out[i] = eh_node(e, e->clean_at[i], e->clean_flag[i], e->clean_held[i], e->clean_type[i], r.pad, code);
+        if (i >= e->clean_count) break;
+        const u32 at = i++;
+        if (e->clean_type[at] == 0) continue;  // (a stack to restore: nothing to destroy)
+        if (e->kept.len != 0 && str_eq(e->clean_at[at], e->kept)) continue;  // (the result, made where the caller says)
+        if (e->clean_eh_key[at] != e->clean_made_as[at] || e->clean_eh_in[at] != code) {
+            e->clean_eh_key[at] = e->clean_made_as[at];
+            e->clean_eh_in[at] = code;
+            e->clean_eh_out[at] = eh_node(e, e->clean_at[at], e->clean_flag[at], e->clean_held[at], e->clean_type[at], r.pad, code);
         }
-        code = e->clean_eh_out[i];
+        code = e->clean_eh_out[at];
     }
     for (u32 i = r.base_temp; i < e->temp_count && e->why == nullptr; ++i) {
         if (e->stacks.temp_eh_key[i] != e->stacks.temp_at[i].data || e->stacks.temp_eh_in[i] != code) {
@@ -32658,6 +32822,7 @@ void eh_part(Emit* e, Str at, QualType type) {
     }
     e->part_at[e->part_count] = at;
     e->part_type[e->part_count] = type;
+    e->part_clean[e->part_count] = e->clean_count;
     e->part_region[e->part_count++] = e->eh_region_count - 1;
     eh_mark(e);
 }

@@ -144,11 +144,11 @@ L0:
   %t76 = trunc i32 0 to i8
   %t77 = getelementptr inbounds i8, ptr %v42, i64 2
   store i8 %t76, ptr %t77, align 1
-  %t78 = load <8 x i16>, ptr %v33, align 1
+  %t78 = load <8 x i16>, ptr %v34, align 1
   %t79 = bitcast <8 x i16> %t78 to <4 x i32>
-  %t80 = load <8 x i16>, ptr %v34, align 1
+  %t80 = load <8 x i16>, ptr %v33, align 1
   %t81 = bitcast <8 x i16> %t80 to <4 x i32>
-  %t82 = call <4 x i32> @"?sha@@YA?AT?$__vector@H$03@__clang@@T12@0@Z"(<4 x i32> %t79, <4 x i32> %t81)
+  %t82 = call <4 x i32> @"?sha@@YA?AT?$__vector@H$03@__clang@@T12@0@Z"(<4 x i32> %t81, <4 x i32> %t79)
   store <4 x i32> %t82, ptr %v43, align 1
   %t83 = sext i32 0 to i64
   %t84 = mul i64 %t83, 4
@@ -189,13 +189,13 @@ L0:
   %t119 = and i64 %t117, %t118
   %t120 = trunc i64 %t119 to i32
   %t121 = add nsw i32 %t111, %t120
-  %t122 = load <16 x i8>, ptr %v41, align 1
-  %t123 = load <16 x i8>, ptr %v42, align 1
-  %t124 = call i32 @"?cmpc@@YAHT?$__vector@D$0BA@@__clang@@0@Z"(<16 x i8> %t122, <16 x i8> %t123)
+  %t122 = load <16 x i8>, ptr %v42, align 1
+  %t123 = load <16 x i8>, ptr %v41, align 1
+  %t124 = call i32 @"?cmpc@@YAHT?$__vector@D$0BA@@__clang@@0@Z"(<16 x i8> %t123, <16 x i8> %t122)
   %t125 = add nsw i32 %t121, %t124
   %t126 = load <2 x i64>, ptr %v38, align 1
   %t127 = load <2 x i64>, ptr %v38, align 1
-  %t128 = call i32 @"?testz@@YAHT__m128i@@0@Z"(<2 x i64> %t126, <2 x i64> %t127)
+  %t128 = call i32 @"?testz@@YAHT__m128i@@0@Z"(<2 x i64> %t127, <2 x i64> %t126)
   %t129 = mul nsw i32 %t128, 3
   %t130 = add nsw i32 %t125, %t129
   %t131 = sext i32 0 to i64

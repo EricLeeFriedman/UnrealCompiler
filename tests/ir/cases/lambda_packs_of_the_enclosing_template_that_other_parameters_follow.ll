@@ -40,11 +40,11 @@ L0:
   %v40 = alloca ptr, align 8
   store ptr %a0, ptr %v39, align 8
   store ptr %a1, ptr %v40, align 8
-  %t0 = load ptr, ptr %v39, align 8
+  %t0 = load ptr, ptr %v40, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = load ptr, ptr %v40, align 8
+  %t2 = load ptr, ptr %v39, align 8
   %t3 = load i32, ptr %t2, align 4
-  %t4 = call i32 @"?sum2@@YAHHJ@Z"(i32 %t1, i32 %t3)
+  %t4 = call i32 @"?sum2@@YAHHJ@Z"(i32 %t3, i32 %t1)
   ret i32 %t4
 }
 
@@ -54,9 +54,9 @@ L0:
   %m1 = alloca [4 x i8], align 4
   %v23 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v23, align 1
-  store i32 1, ptr %m0, align 4
-  store i32 2, ptr %m1, align 4
-  %t0 = call i32 @"lambda.2"(ptr %v23, ptr %m0, ptr %m1)
+  store i32 2, ptr %m0, align 4
+  store i32 1, ptr %m1, align 4
+  %t0 = call i32 @"lambda.2"(ptr %v23, ptr %m1, ptr %m0)
   ret i32 %t0
 }
 
@@ -70,13 +70,13 @@ L0:
   store ptr %a0, ptr %v39, align 8
   store ptr %a1, ptr %v40, align 8
   store ptr %a2, ptr %v36, align 8
-  %t0 = load ptr, ptr %v39, align 8
+  %t0 = load ptr, ptr %v36, align 8
   %t1 = load i32, ptr %t0, align 4
   %t2 = load ptr, ptr %v40, align 8
   %t3 = load i32, ptr %t2, align 4
-  %t4 = load ptr, ptr %v36, align 8
+  %t4 = load ptr, ptr %v39, align 8
   %t5 = load i32, ptr %t4, align 4
-  %t6 = call i32 @"?sum3@@YAHHJH@Z"(i32 %t1, i32 %t3, i32 %t5)
+  %t6 = call i32 @"?sum3@@YAHHJH@Z"(i32 %t5, i32 %t3, i32 %t1)
   ret i32 %t6
 }
 
@@ -87,10 +87,10 @@ L0:
   %m2 = alloca [4 x i8], align 4
   %v27 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v27, align 1
-  store i32 1, ptr %m0, align 4
+  store i32 3, ptr %m0, align 4
   store i32 2, ptr %m1, align 4
-  store i32 3, ptr %m2, align 4
-  %t0 = call i32 @"lambda.3"(ptr %v27, ptr %m0, ptr %m1, ptr %m2)
+  store i32 1, ptr %m2, align 4
+  %t0 = call i32 @"lambda.3"(ptr %v27, ptr %m2, ptr %m1, ptr %m0)
   ret i32 %t0
 }
 

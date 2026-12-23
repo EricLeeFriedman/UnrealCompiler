@@ -50,15 +50,15 @@ L0:
   %c1 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c1, ptr %v57, align 8
   store ptr %a0, ptr %v62, align 8
-  %t0 = load ptr, ptr %v56, align 8
-  %t1 = load ptr, ptr %t0, align 8
-  %t2 = load ptr, ptr %v57, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = sext i32 %t3 to i64
-  %t5 = getelementptr inbounds i8, ptr %t1, i64 %t4
-  %t6 = load ptr, ptr %v62, align 8
-  %t7 = call ptr @"??$fwd@H@@YA$$QEAHAEAH@Z"(ptr %t6)
-  call void @"??$inv@AEAUFn@@H@@YAXAEAUFn@@$$QEAH@Z"(ptr %t5, ptr %t7)
+  %t0 = load ptr, ptr %v62, align 8
+  %t1 = call ptr @"??$fwd@H@@YA$$QEAHAEAH@Z"(ptr %t0)
+  %t2 = load ptr, ptr %v56, align 8
+  %t3 = load ptr, ptr %t2, align 8
+  %t4 = load ptr, ptr %v57, align 8
+  %t5 = load i32, ptr %t4, align 4
+  %t6 = sext i32 %t5 to i64
+  %t7 = getelementptr inbounds i8, ptr %t3, i64 %t6
+  call void @"??$inv@AEAUFn@@H@@YAXAEAUFn@@$$QEAH@Z"(ptr %t7, ptr %t1)
   %t8 = load ptr, ptr %v62, align 8
   %t9 = call ptr @"??$fwd@H@@YA$$QEAHAEAH@Z"(ptr %t8)
   call void @"??$inv2@A6AXH@ZH@@YAXA6AXH@Z$$QEAH@Z"(ptr @"?add@@YAXH@Z", ptr %t9)

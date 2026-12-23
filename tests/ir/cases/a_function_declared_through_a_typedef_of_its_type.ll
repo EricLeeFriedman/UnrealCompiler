@@ -76,10 +76,10 @@ L0:
   store i64 %a2, ptr %v21, align 8
   call void @"?Pick@@YAXXZ"()
   %t0 = load ptr, ptr @"?Enc@@3P6AXPEBEPEAE_K@ZEA", align 8
-  %t1 = load ptr, ptr %v19, align 8
+  %t1 = load i64, ptr %v21, align 8
   %t2 = load ptr, ptr %v20, align 8
-  %t3 = load i64, ptr %v21, align 8
-  call void %t0(ptr %t1, ptr %t2, i64 %t3)
+  %t3 = load ptr, ptr %v19, align 8
+  call void %t0(ptr %t3, ptr %t2, i64 %t1)
   ret void
 }
 

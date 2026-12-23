@@ -83,9 +83,9 @@ L0:
   store i32 %t56, ptr %v32, align 4
   %t57 = call i64 @strlen(ptr %v26)
   %t58 = trunc i64 %t57 to i32
-  %t59 = load ptr, ptr %v27, align 8
-  %t60 = sext i32 5 to i64
-  %t61 = call i32 @memcmp(ptr %v26, ptr %t59, i64 %t60)
+  %t59 = sext i32 5 to i64
+  %t60 = load ptr, ptr %v27, align 8
+  %t61 = call i32 @memcmp(ptr %v26, ptr %t60, i64 %t59)
   %t62 = add nsw i32 %t58, %t61
   %t63 = load i32, ptr %v30, align 4
   %t64 = add nsw i32 %t62, %t63

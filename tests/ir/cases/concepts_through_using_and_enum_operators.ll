@@ -32,9 +32,9 @@ L0:
   %v47 = alloca i16, align 2
   store i16 %a0, ptr %v46, align 2
   store i16 %a1, ptr %v47, align 2
-  %t0 = load i16, ptr %v46, align 2
-  %t1 = load i16, ptr %v47, align 2
-  %t2 = call i32 @"??8@YAHFW4Odd@@@Z"(i16 %t0, i16 %t1)
+  %t0 = load i16, ptr %v47, align 2
+  %t1 = load i16, ptr %v46, align 2
+  %t2 = call i32 @"??8@YAHFW4Odd@@@Z"(i16 %t1, i16 %t0)
   ret i32 %t2
 }
 

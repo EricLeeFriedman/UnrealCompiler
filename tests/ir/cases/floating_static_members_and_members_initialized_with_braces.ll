@@ -100,13 +100,13 @@ $"?get@?$TShared@_W@@QEBAPEB_WXZ" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 
-$"?Zero@?$TMathConst@N@@2NB" = comdat any
-
-@"?Zero@?$TMathConst@N@@2NB" = linkonce_odr dso_local constant double 0x3E45798EE2308C3A, comdat, align 8
-
 $"?Neg@?$TMathConst@N@@2NB" = comdat any
 
 @"?Neg@?$TMathConst@N@@2NB" = linkonce_odr dso_local constant double 0xC004000000000000, comdat, align 8
+
+$"?Zero@?$TMathConst@N@@2NB" = comdat any
+
+@"?Zero@?$TMathConst@N@@2NB" = linkonce_odr dso_local constant double 0x3E45798EE2308C3A, comdat, align 8
 
 $"?Zero@?$TMathConst@M@@2MB" = comdat any
 

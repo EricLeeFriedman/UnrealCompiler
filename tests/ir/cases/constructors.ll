@@ -45,9 +45,9 @@ L0:
   %v75 = alloca i32, align 4
   store i32 %a0, ptr %v75, align 4
   %t0 = load i32, ptr %v75, align 4
-  %t1 = load i32, ptr %v75, align 4
-  %t2 = mul nsw i32 %t1, 2
-  %t3 = call ptr @"??0Point@@QEAA@HH@Z"(ptr %ret, i32 %t0, i32 %t2)
+  %t1 = mul nsw i32 %t0, 2
+  %t2 = load i32, ptr %v75, align 4
+  %t3 = call ptr @"??0Point@@QEAA@HH@Z"(ptr %ret, i32 %t2, i32 %t1)
   ret void
 }
 
@@ -392,9 +392,9 @@ L0:
   %t1 = load ptr, ptr %this.addr, align 8
   %t2 = call ptr @"??0Point@@QEAA@XZ"(ptr %t1)
   %t3 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t4 = load i32, ptr %v36, align 4
-  %t5 = load i32, ptr %v37, align 4
-  %t6 = call ptr @"??0Point@@QEAA@HH@Z"(ptr %t3, i32 %t4, i32 %t5)
+  %t4 = load i32, ptr %v37, align 4
+  %t5 = load i32, ptr %v36, align 4
+  %t6 = call ptr @"??0Point@@QEAA@HH@Z"(ptr %t3, i32 %t5, i32 %t4)
   %t7 = getelementptr inbounds i8, ptr %t1, i64 16
   %t8 = load i32, ptr %v36, align 4
   %t9 = load i32, ptr %v37, align 4

@@ -117,11 +117,11 @@ L0:
   store float %a1, ptr %v44, align 4
   store float %a2, ptr %v45, align 4
   store float %a3, ptr %v46, align 4
-  %t0 = load float, ptr %v43, align 4
-  %t1 = load float, ptr %v44, align 4
-  %t2 = load float, ptr %v45, align 4
-  %t3 = load float, ptr %v46, align 4
-  %t4 = call <4 x float> @"?MakeF@@YA?AT__m128@@MMMM@Z"(float %t0, float %t1, float %t2, float %t3)
+  %t0 = load float, ptr %v46, align 4
+  %t1 = load float, ptr %v45, align 4
+  %t2 = load float, ptr %v44, align 4
+  %t3 = load float, ptr %v43, align 4
+  %t4 = call <4 x float> @"?MakeF@@YA?AT__m128@@MMMM@Z"(float %t3, float %t2, float %t1, float %t0)
   ret <4 x float> %t4
 }
 

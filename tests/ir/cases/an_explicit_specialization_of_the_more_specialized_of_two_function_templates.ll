@@ -55,10 +55,10 @@ L0:
   store ptr %a0, ptr %v33, align 8
   store ptr %a1, ptr %v34, align 8
   store ptr %a2, ptr %v35, align 8
-  %t0 = load ptr, ptr %v33, align 8
+  %t0 = load ptr, ptr %v35, align 8
   %t1 = load ptr, ptr %v34, align 8
-  %t2 = load ptr, ptr %v35, align 8
-  call void @"??$Lerp@UV2@@@@YA?AUV2@@AEBU0@00@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %t0, ptr %t1, ptr %t2)
+  %t2 = load ptr, ptr %v33, align 8
+  call void @"??$Lerp@UV2@@@@YA?AUV2@@AEBU0@00@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %t2, ptr %t1, ptr %t0)
   ret void
 }
 
@@ -73,18 +73,18 @@ L0:
   store ptr %a1, ptr %v24, align 8
   store ptr %a2, ptr %v25, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %ret, i8 0, i64 16, i1 false)
-  %t0 = load ptr, ptr %v23, align 8
+  %t0 = load ptr, ptr %v25, align 8
   %t1 = load ptr, ptr %v24, align 8
-  %t2 = load ptr, ptr %v25, align 8
-  %t3 = call double @"??$Lerp@NN@@YANAEBN00@Z"(ptr %t0, ptr %t1, ptr %t2)
+  %t2 = load ptr, ptr %v23, align 8
+  %t3 = call double @"??$Lerp@NN@@YANAEBN00@Z"(ptr %t2, ptr %t1, ptr %t0)
   store double %t3, ptr %ret, align 8
   %t4 = getelementptr inbounds i8, ptr %ret, i64 8
-  %t5 = load ptr, ptr %v23, align 8
-  %t6 = getelementptr inbounds i8, ptr %t5, i64 8
-  %t7 = load ptr, ptr %v24, align 8
-  %t8 = getelementptr inbounds i8, ptr %t7, i64 8
-  %t9 = load ptr, ptr %v25, align 8
-  %t10 = call double @"??$Lerp@NN@@YANAEBN00@Z"(ptr %t6, ptr %t8, ptr %t9)
+  %t5 = load ptr, ptr %v25, align 8
+  %t6 = load ptr, ptr %v24, align 8
+  %t7 = getelementptr inbounds i8, ptr %t6, i64 8
+  %t8 = load ptr, ptr %v23, align 8
+  %t9 = getelementptr inbounds i8, ptr %t8, i64 8
+  %t10 = call double @"??$Lerp@NN@@YANAEBN00@Z"(ptr %t9, ptr %t7, ptr %t5)
   store double %t10, ptr %t4, align 8
   ret void
 }
@@ -100,19 +100,19 @@ L0:
   store ptr %a1, ptr %v29, align 8
   store ptr %a2, ptr %v30, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %ret, i8 0, i64 16, i1 false)
-  %t0 = load ptr, ptr %v28, align 8
+  %t0 = load ptr, ptr %v30, align 8
   %t1 = load ptr, ptr %v29, align 8
-  %t2 = load ptr, ptr %v30, align 8
-  %t3 = call double @"??$Lerp@NN@@YANAEBN00@Z"(ptr %t0, ptr %t1, ptr %t2)
+  %t2 = load ptr, ptr %v28, align 8
+  %t3 = call double @"??$Lerp@NN@@YANAEBN00@Z"(ptr %t2, ptr %t1, ptr %t0)
   store double %t3, ptr %ret, align 8
   %t4 = getelementptr inbounds i8, ptr %ret, i64 8
-  %t5 = load ptr, ptr %v28, align 8
+  %t5 = load ptr, ptr %v30, align 8
   %t6 = getelementptr inbounds i8, ptr %t5, i64 8
   %t7 = load ptr, ptr %v29, align 8
   %t8 = getelementptr inbounds i8, ptr %t7, i64 8
-  %t9 = load ptr, ptr %v30, align 8
+  %t9 = load ptr, ptr %v28, align 8
   %t10 = getelementptr inbounds i8, ptr %t9, i64 8
-  %t11 = call double @"??$Lerp@NN@@YANAEBN00@Z"(ptr %t6, ptr %t8, ptr %t10)
+  %t11 = call double @"??$Lerp@NN@@YANAEBN00@Z"(ptr %t10, ptr %t8, ptr %t6)
   store double %t11, ptr %t4, align 8
   ret void
 }

@@ -114,9 +114,9 @@ L0:
   store i16 %a3, ptr %v45, align 2
   %t0 = load ptr, ptr %v26, align 8
   %t1 = load ptr, ptr %v27, align 8
-  %t2 = load i32, ptr %v44, align 4
-  %t3 = load i16, ptr %v45, align 2
-  %t4 = call zeroext i1 %t1(ptr %t0, i32 %t2, i16 %t3)
+  %t2 = load i16, ptr %v45, align 2
+  %t3 = load i32, ptr %v44, align 4
+  %t4 = call zeroext i1 %t1(ptr %t0, i32 %t3, i16 %t2)
   ret i1 %t4
 }
 

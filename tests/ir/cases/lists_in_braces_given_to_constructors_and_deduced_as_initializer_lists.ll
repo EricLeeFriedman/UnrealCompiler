@@ -224,11 +224,11 @@ L0:
   %v59 = alloca ptr, align 8
   store ptr %a0, ptr %v59, align 8
   %t0 = load ptr, ptr %v59, align 8
-  %t1 = call ptr @"?begin@?$initializer_list@UUClass@@@std@@QEBAPEBUUClass@@XZ"(ptr %t0)
-  %t2 = load ptr, ptr %v59, align 8
-  %t3 = call i64 @"?size@?$initializer_list@UUClass@@@std@@QEBA_KXZ"(ptr %t2)
-  %t4 = trunc i64 %t3 to i32
-  %t5 = call ptr @"??0?$View@UUClass@@@@QEAA@PEBUUClass@@H@Z"(ptr %ret, ptr %t1, i32 %t4)
+  %t1 = call i64 @"?size@?$initializer_list@UUClass@@@std@@QEBA_KXZ"(ptr %t0)
+  %t2 = trunc i64 %t1 to i32
+  %t3 = load ptr, ptr %v59, align 8
+  %t4 = call ptr @"?begin@?$initializer_list@UUClass@@@std@@QEBAPEBUUClass@@XZ"(ptr %t3)
+  %t5 = call ptr @"??0?$View@UUClass@@@@QEAA@PEBUUClass@@H@Z"(ptr %ret, ptr %t4, i32 %t2)
   ret void
 }
 
@@ -334,17 +334,6 @@ L0:
 
 $"??0?$TArray@PEBUUClass@@@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"?begin@?$initializer_list@UUClass@@@std@@QEBAPEBUUClass@@XZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %t0, align 8
-  ret ptr %t1
-}
-
-$"?begin@?$initializer_list@UUClass@@@std@@QEBAPEBUUClass@@XZ" = comdat any
-
 define linkonce_odr dso_local i64 @"?size@?$initializer_list@UUClass@@@std@@QEBA_KXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -362,6 +351,17 @@ L0:
 }
 
 $"?size@?$initializer_list@UUClass@@@std@@QEBA_KXZ" = comdat any
+
+define linkonce_odr dso_local ptr @"?begin@?$initializer_list@UUClass@@@std@@QEBAPEBUUClass@@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %t0, align 8
+  ret ptr %t1
+}
+
+$"?begin@?$initializer_list@UUClass@@@std@@QEBAPEBUUClass@@XZ" = comdat any
 
 define linkonce_odr dso_local ptr @"??0?$View@UUClass@@@@QEAA@PEBUUClass@@H@Z"(ptr %this, ptr %a0, i32 %a1) comdat {
 L0:

@@ -40,9 +40,9 @@ L0:
   store ptr %v18, ptr %m0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v19, ptr align 8 %m0, i64 8, i1 false)
   store i32 1, ptr %v23, align 4
-  store i32 2, ptr %m1, align 4
-  store i32 4, ptr %m2, align 4
-  %t0 = call i32 @"??$call@AEAV<lambda_1>@?1??run@@YAHXZ@AEAHHH@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@AEAH$$QEAH2@Z"(ptr %v19, ptr %v23, ptr %m1, ptr %m2)
+  store i32 4, ptr %m1, align 4
+  store i32 2, ptr %m2, align 4
+  %t0 = call i32 @"??$call@AEAV<lambda_1>@?1??run@@YAHXZ@AEAHHH@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@AEAH$$QEAH2@Z"(ptr %v19, ptr %v23, ptr %m2, ptr %m1)
   store i32 2, ptr %m3, align 4
   %t1 = call i32 @"??$call@AEAV<lambda_1>@?1??run@@YAHXZ@AEAHH@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@AEAH$$QEAH@Z"(ptr %v19, ptr %v23, ptr %m3)
   %t2 = mul nsw i32 %t1, 1000
@@ -63,12 +63,12 @@ L0:
   store ptr %a2, ptr %v26, align 8
   store ptr %a3, ptr %v27, align 8
   %t0 = load ptr, ptr %v13, align 8
-  %t1 = load ptr, ptr %v25, align 8
-  %t2 = load ptr, ptr %v26, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = load ptr, ptr %v27, align 8
-  %t5 = load i32, ptr %t4, align 4
-  %t6 = call i32 @"lambda.0"(ptr %t0, ptr %t1, i32 %t3, i32 %t5)
+  %t1 = load ptr, ptr %v27, align 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = load ptr, ptr %v26, align 8
+  %t4 = load i32, ptr %t3, align 4
+  %t5 = load ptr, ptr %v25, align 8
+  %t6 = call i32 @"lambda.0"(ptr %t0, ptr %t5, i32 %t4, i32 %t2)
   ret i32 %t6
 }
 
@@ -83,10 +83,10 @@ L0:
   store ptr %a1, ptr %v25, align 8
   store ptr %a2, ptr %v26, align 8
   %t0 = load ptr, ptr %v13, align 8
-  %t1 = load ptr, ptr %v25, align 8
-  %t2 = load ptr, ptr %v26, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = call i32 @"lambda.0"(ptr %t0, ptr %t1, i32 %t3, i32 5)
+  %t1 = load ptr, ptr %v26, align 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = load ptr, ptr %v25, align 8
+  %t4 = call i32 @"lambda.0"(ptr %t0, ptr %t3, i32 %t2, i32 5)
   ret i32 %t4
 }
 

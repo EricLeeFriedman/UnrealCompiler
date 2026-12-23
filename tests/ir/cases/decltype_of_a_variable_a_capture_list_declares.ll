@@ -267,14 +267,14 @@ L1:
   br i1 %t2, label %L2, label %L4
 L2:
   %t3 = load ptr, ptr %v60, align 8
-  %t4 = load ptr, ptr %v61, align 8
-  %t5 = load i32, ptr %v65, align 4
-  %t6 = sext i32 %t5 to i64
-  %t7 = mul i64 %t6, 4
-  %t8 = getelementptr inbounds i8, ptr %t4, i64 %t7
-  %t9 = load i32, ptr %t8, align 4
-  %t10 = load i32, ptr %v65, align 4
-  call void @"lambda.9"(ptr %t3, i32 %t9, i32 %t10)
+  %t4 = load i32, ptr %v65, align 4
+  %t5 = load ptr, ptr %v61, align 8
+  %t6 = load i32, ptr %v65, align 4
+  %t7 = sext i32 %t6 to i64
+  %t8 = mul i64 %t7, 4
+  %t9 = getelementptr inbounds i8, ptr %t5, i64 %t8
+  %t10 = load i32, ptr %t9, align 4
+  call void @"lambda.9"(ptr %t3, i32 %t10, i32 %t4)
   %t11 = load i32, ptr %v64, align 4
   %t12 = add nsw i32 %t11, 1
   store i32 %t12, ptr %v64, align 4
@@ -303,9 +303,9 @@ L0:
   %t1 = call ptr @"??$fwd@V<lambda_1>@?1??run2@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??run2@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %t0)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %t1, i64 8, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v59, ptr align 8 %m0, i64 8, i1 false)
-  %t2 = load ptr, ptr %v54, align 8
-  %t3 = load i32, ptr %v55, align 4
-  %t4 = call i32 @"lambda.11"(ptr %v59, ptr %t2, i32 %t3)
+  %t2 = load i32, ptr %v55, align 4
+  %t3 = load ptr, ptr %v54, align 8
+  %t4 = call i32 @"lambda.11"(ptr %v59, ptr %t3, i32 %t2)
   ret i32 %t4
 }
 
@@ -332,14 +332,14 @@ L1:
   br i1 %t2, label %L2, label %L4
 L2:
   %t3 = load ptr, ptr %v60, align 8
-  %t4 = load ptr, ptr %v61, align 8
-  %t5 = load i32, ptr %v65, align 4
-  %t6 = sext i32 %t5 to i64
-  %t7 = mul i64 %t6, 4
-  %t8 = getelementptr inbounds i8, ptr %t4, i64 %t7
-  %t9 = load i32, ptr %t8, align 4
-  %t10 = load i32, ptr %v65, align 4
-  %t11 = call zeroext i1 @"lambda.10"(ptr %t3, i32 %t9, i32 %t10)
+  %t4 = load i32, ptr %v65, align 4
+  %t5 = load ptr, ptr %v61, align 8
+  %t6 = load i32, ptr %v65, align 4
+  %t7 = sext i32 %t6 to i64
+  %t8 = mul i64 %t7, 4
+  %t9 = getelementptr inbounds i8, ptr %t5, i64 %t8
+  %t10 = load i32, ptr %t9, align 4
+  %t11 = call zeroext i1 @"lambda.10"(ptr %t3, i32 %t10, i32 %t4)
   %t12 = xor i1 %t11, true
   br i1 %t12, label %L5, label %L6
 L5:
@@ -374,9 +374,9 @@ L0:
   %t1 = call ptr @"??$fwd@V<lambda_2>@?1??run2@@YAHXZ@@@YA$$QEAV<lambda_2>@?1??run2@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %t0)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %t1, i64 8, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v59, ptr align 8 %m0, i64 8, i1 false)
-  %t2 = load ptr, ptr %v54, align 8
-  %t3 = load i32, ptr %v55, align 4
-  %t4 = call i32 @"lambda.12"(ptr %v59, ptr %t2, i32 %t3)
+  %t2 = load i32, ptr %v55, align 4
+  %t3 = load ptr, ptr %v54, align 8
+  %t4 = call i32 @"lambda.12"(ptr %v59, ptr %t3, i32 %t2)
   ret i32 %t4
 }
 

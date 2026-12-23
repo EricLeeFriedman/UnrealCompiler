@@ -59,11 +59,11 @@ L0:
   store i32 %a0, ptr %v160, align 4
   store i32 %a1, ptr %v161, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = call ptr @"??$move@I@std@@YA$$QEAIAEAI@Z"(ptr %v160)
+  %t1 = call ptr @"??$move@I@std@@YA$$QEAIAEAI@Z"(ptr %v161)
   %t2 = load i32, ptr %t1, align 4
-  %t3 = call ptr @"??$move@I@std@@YA$$QEAIAEAI@Z"(ptr %v161)
+  %t3 = call ptr @"??$move@I@std@@YA$$QEAIAEAI@Z"(ptr %v160)
   %t4 = load i32, ptr %t3, align 4
-  %t5 = call ptr @"??0?$FlatTupleBase@V?$FlatTuple@II@@U?$IndexSequence@$0A@$00@@@@QEAA@II@Z"(ptr %t0, i32 %t2, i32 %t4)
+  %t5 = call ptr @"??0?$FlatTupleBase@V?$FlatTuple@II@@U?$IndexSequence@$0A@$00@@@@QEAA@II@Z"(ptr %t0, i32 %t4, i32 %t2)
   %t6 = load ptr, ptr %this.addr, align 8
   %t7 = load ptr, ptr %this.addr, align 8
   ret ptr %t7
@@ -90,11 +90,11 @@ L0:
   %v161 = alloca i32, align 4
   store i32 %a0, ptr %v160, align 4
   store i32 %a1, ptr %v161, align 4
-  %t0 = call ptr @"??$move@I@std@@YA$$QEAIAEAI@Z"(ptr %v160)
+  %t0 = call ptr @"??$move@I@std@@YA$$QEAIAEAI@Z"(ptr %v161)
   %t1 = load i32, ptr %t0, align 4
-  %t2 = call ptr @"??$move@I@std@@YA$$QEAIAEAI@Z"(ptr %v161)
+  %t2 = call ptr @"??$move@I@std@@YA$$QEAIAEAI@Z"(ptr %v160)
   %t3 = load i32, ptr %t2, align 4
-  %t4 = call ptr @"??0?$ValueArray@II@@QEAA@II@Z"(ptr %ret, i32 %t1, i32 %t3)
+  %t4 = call ptr @"??0?$ValueArray@II@@QEAA@II@Z"(ptr %ret, i32 %t3, i32 %t1)
   ret void
 }
 
@@ -159,11 +159,11 @@ L0:
   store i32 %a1, ptr %v161, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = call ptr @"??$move@I@std@@YA$$QEAIAEAI@Z"(ptr %v160)
+  %t2 = call ptr @"??$move@I@std@@YA$$QEAIAEAI@Z"(ptr %v161)
   %t3 = load i32, ptr %t2, align 4
-  %t4 = call ptr @"??$move@I@std@@YA$$QEAIAEAI@Z"(ptr %v161)
+  %t4 = call ptr @"??$move@I@std@@YA$$QEAIAEAI@Z"(ptr %v160)
   %t5 = load i32, ptr %t4, align 4
-  %t6 = call ptr @"??0?$FlatTuple@II@@QEAA@II@Z"(ptr %t1, i32 %t3, i32 %t5)
+  %t6 = call ptr @"??0?$FlatTuple@II@@QEAA@II@Z"(ptr %t1, i32 %t5, i32 %t3)
   %t7 = load ptr, ptr %this.addr, align 8
   ret ptr %t7
 }

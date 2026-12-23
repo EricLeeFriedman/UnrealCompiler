@@ -85,9 +85,9 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
   %t2 = load i32, ptr %v66, align 4
-  %t3 = load i32, ptr %v66, align 4
-  %t4 = add nsw i32 %t3, 1
-  %t5 = call ptr @"??0Two@@QEAA@HH@Z"(ptr %t1, i32 %t2, i32 %t4)
+  %t3 = add nsw i32 %t2, 1
+  %t4 = load i32, ptr %v66, align 4
+  %t5 = call ptr @"??0Two@@QEAA@HH@Z"(ptr %t1, i32 %t4, i32 %t3)
   %t6 = load ptr, ptr %this.addr, align 8
   ret ptr %t6
 }

@@ -174,9 +174,9 @@ L0:
   %t12 = sitofp i32 40 to float
   %t13 = getelementptr inbounds i8, ptr %v45, i64 12
   store float %t12, ptr %t13, align 4
-  %t14 = load <4 x float>, ptr %v44, align 1
-  %t15 = load <4 x float>, ptr %v45, align 1
-  %t16 = call <4 x float> @"?shuffle@@YA?AT__m128@@T1@0@Z"(<4 x float> %t14, <4 x float> %t15)
+  %t14 = load <4 x float>, ptr %v45, align 1
+  %t15 = load <4 x float>, ptr %v44, align 1
+  %t16 = call <4 x float> @"?shuffle@@YA?AT__m128@@T1@0@Z"(<4 x float> %t15, <4 x float> %t14)
   store <4 x float> %t16, ptr %v46, align 1
   %t17 = load <4 x float>, ptr %v44, align 1
   %t18 = call <4 x float> @"?swizzle@@YA?AT__m128@@T1@@Z"(<4 x float> %t17)
@@ -189,13 +189,13 @@ L0:
   store double 0x400C000000000000, ptr %v49, align 8
   %t20 = getelementptr inbounds i8, ptr %v49, i64 8
   store double 0x4012000000000000, ptr %t20, align 8
-  %t21 = load <2 x double>, ptr %v48, align 1
-  %t22 = load <2 x double>, ptr %v49, align 1
-  %t23 = call <2 x double> @"?shuffle2@@YA?AU__m128d@@U1@0@Z"(<2 x double> %t21, <2 x double> %t22)
+  %t21 = load <2 x double>, ptr %v49, align 1
+  %t22 = load <2 x double>, ptr %v48, align 1
+  %t23 = call <2 x double> @"?shuffle2@@YA?AU__m128d@@U1@0@Z"(<2 x double> %t22, <2 x double> %t21)
   store <2 x double> %t23, ptr %v50, align 1
-  %t24 = load <4 x float>, ptr %v44, align 1
-  %t25 = load <4 x float>, ptr %v45, align 1
-  %t26 = call <4 x float> @"?pick@@YA?AT__m128@@T1@0@Z"(<4 x float> %t24, <4 x float> %t25)
+  %t24 = load <4 x float>, ptr %v45, align 1
+  %t25 = load <4 x float>, ptr %v44, align 1
+  %t26 = call <4 x float> @"?pick@@YA?AT__m128@@T1@0@Z"(<4 x float> %t25, <4 x float> %t24)
   store <4 x float> %t26, ptr %v51, align 1
   %t27 = load <4 x float>, ptr %v44, align 1
   %t28 = call <4 x float> @"?spread@@YA?AT__m128@@T1@@Z"(<4 x float> %t27)
@@ -238,17 +238,17 @@ L0:
   %t49 = sitofp i32 0 to float
   %t50 = getelementptr inbounds i8, ptr %v58, i64 12
   store float %t49, ptr %t50, align 4
-  %t51 = load <4 x float>, ptr %v44, align 1
-  %t52 = load <4 x float>, ptr %v58, align 1
-  %t53 = call <4 x i32> @"?less@@YA?AT?$__vector@H$03@__clang@@T__m128@@0@Z"(<4 x float> %t51, <4 x float> %t52)
+  %t51 = load <4 x float>, ptr %v58, align 1
+  %t52 = load <4 x float>, ptr %v44, align 1
+  %t53 = call <4 x i32> @"?less@@YA?AT?$__vector@H$03@__clang@@T__m128@@0@Z"(<4 x float> %t52, <4 x float> %t51)
   store <4 x i32> %t53, ptr %v59, align 1
-  %t54 = load <4 x float>, ptr %v44, align 1
-  %t55 = load <4 x float>, ptr %v58, align 1
-  %t56 = call <4 x i32> @"?unequal@@YA?AT?$__vector@H$03@__clang@@T__m128@@0@Z"(<4 x float> %t54, <4 x float> %t55)
+  %t54 = load <4 x float>, ptr %v58, align 1
+  %t55 = load <4 x float>, ptr %v44, align 1
+  %t56 = call <4 x i32> @"?unequal@@YA?AT?$__vector@H$03@__clang@@T__m128@@0@Z"(<4 x float> %t55, <4 x float> %t54)
   store <4 x i32> %t56, ptr %v60, align 1
-  %t57 = load <4 x float>, ptr %v44, align 1
-  %t58 = load <4 x float>, ptr %v58, align 1
-  %t59 = call <4 x i32> @"?not_less@@YA?AT?$__vector@H$03@__clang@@T__m128@@0@Z"(<4 x float> %t57, <4 x float> %t58)
+  %t57 = load <4 x float>, ptr %v58, align 1
+  %t58 = load <4 x float>, ptr %v44, align 1
+  %t59 = call <4 x i32> @"?not_less@@YA?AT?$__vector@H$03@__clang@@T__m128@@0@Z"(<4 x float> %t58, <4 x float> %t57)
   store <4 x i32> %t59, ptr %v61, align 1
   %t60 = sext i32 0 to i64
   %t61 = mul i64 %t60, 4

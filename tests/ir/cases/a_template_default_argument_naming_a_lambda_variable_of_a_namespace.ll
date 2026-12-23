@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?DefaultLess@Priv@@3V<lambda_1>@01@A" = internal global [1 x i8] zeroinitializer, align 1
 
-define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.2"(ptr %closure, i32 %a0) {
 L0:
   %v13 = alloca i32, align 4
   store i32 %a0, ptr %v13, align 4
@@ -21,12 +21,12 @@ L0:
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v29, align 8
-  %t0 = load ptr, ptr %v29, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 @"?DefaultIndex@Priv@@3V<lambda_1>@01@A", i64 1, i1 false)
-  %t1 = load i8, ptr %m0, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 @"?DefaultLess@Priv@@3V<lambda_1>@01@A", i64 1, i1 false)
-  %t2 = load i8, ptr %m1, align 1
-  %t3 = call i32 @"??$pick@HV<lambda_1>@DefaultIndex@Priv@@V1DefaultLess@3@@@YAHPEBHHV<lambda_1>@DefaultIndex@Priv@@V0DefaultLess@2@@Z"(ptr %t0, i32 4, i8 %t1, i8 %t2)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 @"?DefaultLess@Priv@@3V<lambda_1>@01@A", i64 1, i1 false)
+  %t0 = load i8, ptr %m0, align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 @"?DefaultIndex@Priv@@3V<lambda_1>@01@A", i64 1, i1 false)
+  %t1 = load i8, ptr %m1, align 1
+  %t2 = load ptr, ptr %v29, align 8
+  %t3 = call i32 @"??$pick@HV<lambda_1>@DefaultIndex@Priv@@V1DefaultLess@3@@@YAHPEBHHV<lambda_1>@DefaultIndex@Priv@@V0DefaultLess@2@@Z"(ptr %t2, i32 4, i8 %t1, i8 %t0)
   ret i32 %t3
 }
 
@@ -49,11 +49,11 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v30, ptr align 8 %m0, i64 8, i1 false)
   %t3 = call i32 @"lambda.0"(ptr %v30)
   %t4 = mul nsw i32 %t3, 10
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 @"?DefaultIndex@Priv@@3V<lambda_1>@01@A", i64 1, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 @"?DefaultLess@Priv@@3V<lambda_1>@01@A", i64 1, i1 false)
   %t5 = load i8, ptr %m1, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 @"?DefaultLess@Priv@@3V<lambda_1>@01@A", i64 1, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 @"?DefaultIndex@Priv@@3V<lambda_1>@01@A", i64 1, i1 false)
   %t6 = load i8, ptr %m2, align 1
-  %t7 = call i32 @"??$pick@HV<lambda_1>@DefaultIndex@Priv@@V1DefaultLess@3@@@YAHPEBHHV<lambda_1>@DefaultIndex@Priv@@V0DefaultLess@2@@Z"(ptr %v29, i32 3, i8 %t5, i8 %t6)
+  %t7 = call i32 @"??$pick@HV<lambda_1>@DefaultIndex@Priv@@V1DefaultLess@3@@@YAHPEBHHV<lambda_1>@DefaultIndex@Priv@@V0DefaultLess@2@@Z"(ptr %v29, i32 3, i8 %t6, i8 %t5)
   %t8 = add nsw i32 %t4, %t7
   ret i32 %t8
 }
@@ -94,18 +94,18 @@ L1:
   br i1 %t2, label %L2, label %L4
 L2:
   %t3 = load ptr, ptr %v20, align 8
-  %t4 = load i32, ptr %v27, align 4
-  %t5 = call i32 @"lambda.1"(ptr %v22, i32 %t4)
+  %t4 = load i32, ptr %v26, align 4
+  %t5 = call i32 @"lambda.2"(ptr %v22, i32 %t4)
   %t6 = sext i32 %t5 to i64
   %t7 = mul i64 %t6, 4
   %t8 = getelementptr inbounds i8, ptr %t3, i64 %t7
   %t9 = load ptr, ptr %v20, align 8
-  %t10 = load i32, ptr %v26, align 4
-  %t11 = call i32 @"lambda.1"(ptr %v22, i32 %t10)
+  %t10 = load i32, ptr %v27, align 4
+  %t11 = call i32 @"lambda.2"(ptr %v22, i32 %t10)
   %t12 = sext i32 %t11 to i64
   %t13 = mul i64 %t12, 4
   %t14 = getelementptr inbounds i8, ptr %t9, i64 %t13
-  %t15 = call zeroext i1 @"lambda.3"(ptr %v23, ptr %t8, ptr %t14)
+  %t15 = call zeroext i1 @"lambda.3"(ptr %v23, ptr %t14, ptr %t8)
   br i1 %t15, label %L5, label %L6
 L5:
   %t16 = load i32, ptr %v27, align 4

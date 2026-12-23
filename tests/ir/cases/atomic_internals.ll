@@ -108,10 +108,10 @@ L0:
   %t34 = shl i64 1, %t33
   %t35 = atomicrmw xchg ptr %v111, i64 %t34 seq_cst, align 8
   %t36 = trunc i64 %t35 to i32
-  %t37 = sext i32 3 to i64
-  %t38 = sext i32 40 to i64
-  %t39 = shl i64 1, %t38
-  %t40 = cmpxchg volatile ptr %v111, i64 %t39, i64 %t37 seq_cst seq_cst, align 8
+  %t37 = sext i32 40 to i64
+  %t38 = shl i64 1, %t37
+  %t39 = sext i32 3 to i64
+  %t40 = cmpxchg volatile ptr %v111, i64 %t38, i64 %t39 seq_cst seq_cst, align 8
   %t41 = extractvalue { i64, i1 } %t40, 0
   %t42 = sext i32 38 to i64
   %t43 = ashr i64 %t41, %t42
@@ -275,10 +275,10 @@ L0:
   store i32 %a1, ptr %v105, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = call ptr @"??$addr@W4E@@@@YAPEAW4E@@AEAW40@@Z"(ptr %t0)
-  %t2 = call i32 @"??$cast@JW4E@@@@YAJAEBW4E@@@Z"(ptr %v105)
-  %t3 = load ptr, ptr %v104, align 8
-  %t4 = call i32 @"??$cast@JW4E@@@@YAJAEBW4E@@@Z"(ptr %t3)
-  %t5 = cmpxchg volatile ptr %t1, i32 %t4, i32 %t2 seq_cst seq_cst, align 4
+  %t2 = load ptr, ptr %v104, align 8
+  %t3 = call i32 @"??$cast@JW4E@@@@YAJAEBW4E@@@Z"(ptr %t2)
+  %t4 = call i32 @"??$cast@JW4E@@@@YAJAEBW4E@@@Z"(ptr %v105)
+  %t5 = cmpxchg volatile ptr %t1, i32 %t3, i32 %t4 seq_cst seq_cst, align 4
   %t6 = extractvalue { i32, i1 } %t5, 0
   store i32 %t6, ptr %v108, align 4
   %t7 = load i32, ptr %v108, align 4

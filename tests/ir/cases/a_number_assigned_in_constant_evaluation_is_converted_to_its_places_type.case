@@ -1,0 +1,25 @@
+// Assignments and steps in constant evaluation: the value is converted to the type of what it is stored in, a floating-point one, a
+// bool or a small integer.
+struct Q { double v; float w; int i; unsigned char c; bool b; };
+enum E : short { kA = 3 };
+constexpr int q1() { Q q{1, 1, 1, 1, false}; q.v = 9; q.w = 3; q.i = 7.9; q.c = 300.0 - 200; q.b = 0.5; return (int)(q.v * 2) + (int)(q.w * 3) * 100 + q.i * 10000 + q.c * 1000000 + (q.b == true); }
+constexpr int q2() { double v = 1; v = 9u; float f = 0; f = v; v = kA; return (int)(v * 2) + (int)(f * 2) * 100; }
+constexpr int q3() { double v[3] = {}; v[1] = 9; v[2] = true; int n[2] = {}; n[0] = 2.9; n[1] = -2.9; return (int)(v[1] * 2) + (int)(v[2] * 4) * 100 + n[0] * 10000 + n[1] * 100000; }
+constexpr int q4() { int i = 5; i += 2.75; i *= 1.5; unsigned u = 1; u = 3.99f; long long l = 0; l = 1e10; return i + (int)u * 100 + (l == 10000000000) * 1000; }
+constexpr double q5() { double a = 0, b = 0; a = b = 4; int k = 0; a += k = 2.5; return a; }
+constexpr double q6() { float f = 0; f = 0.1; double d = 0; d = f; return d; }
+constexpr int q7() { double d = 2; ++d; d--; d /= 4; float s = 0; for (int i = 0; i < 4; ++i) { s = s + i; } return (int)(d * 100) + (int)s * 1000; }
+constexpr int q9() { bool b = false; b = 256; char c = 0; c = 65.7; int i = 1; i = true; return b + c * 10 + i * 10000; }
+constexpr int q10() { unsigned char c = 250; c += 10; short s = 0; s = 70000; signed char t = 127; ++t; unsigned short us = 65535; us++; unsigned char d = 0; d--; char k[2] = {}; k[1] = 200; k[0] -= 129; return c + s * 10 + t * 100000 + us * 7 + d + k[1] + k[0]; }
+struct S { unsigned char a; short b; float f; };
+constexpr int q12() { S s = {}; s.a = 511; s.b = 40000; s.f = 3; s.a++; return s.a + s.b + (int)(s.f * 2); }
+constexpr int q13() { int n = 0; unsigned char c = 0; for (int i = 0; i < 300; ++i) { ++c; n += i; } return n + c; }
+constexpr void set(unsigned char& c, double& d) { c = 600; d = 5; }
+constexpr int q14() { unsigned char c = 0; double d = 0; set(c, d); return c + (int)(d * 1000); }
+extern constexpr int kInts[] = {q1(), q2(), q3(), q4(), q7(), q9(), q10(), q12(), q13(), q14()};
+extern constexpr double kDoubles[] = {q5(), q6()};
+int run() {
+  unsigned sum = 0;
+  for (int each : kInts) sum = sum * 31 + each;
+  return (int)sum ^ (int)(kDoubles[0] * 100 + kDoubles[1] * 1000);
+}

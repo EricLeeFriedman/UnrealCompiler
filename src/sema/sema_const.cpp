@@ -2278,6 +2278,26 @@ static void unset_as_zero(Eval* e, u32 node, Value* v, u32 depth) {
     if (ok) *v = zero;
 }
 
+// Number `v` as the place at `node`, which holds `was`, keeps it: converted to the place's type.
+static Value assigned_as(Eval* e, u32 node, const Value& was, const Value& v, u32 depth) {
+    Sema* s = e->s;
+    QualType type = was.type;
+    if (type == 0) {
+        // (A number of 64 bits or an unsigned int says so itself, and one from 0 to 127 is the same in every integer type: most writes
+        // are done here. An int's place looks like a short's or an unsigned char's.)
+        const bool sure = was.width == 64 || (was.width == 32 && (was.is_unsigned || (v.width == 32 ? v.bits & 0xffffffffu : v.bits) <= 127));
+        if (sure && !is_floating(s, v)) return stored_as(was, v);
+        type = expression_type(e, node, depth + 1);
+        if (type == 0 || is_unresolved(s, type)) return stored_as(was, v);
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) type = c.a;
+    }
+    if (is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Builtin) return stored_as(was, v);
+    bool ok = false;
+    const Value converted = convert_to(s, v, canonical(s, type) & ~kQualMask, &ok);
+    return ok ? converted : stored_as(was, v);
+}
+
 // "x = v", "x += v", "++x", "x++": the place written, and the expression's own value in *out.
 bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
@@ -2319,7 +2339,7 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
             return true;
         }
         if (!apply_binary(s, op == Tok::PlusPlus ? Tok::Plus : Tok::Minus, before, int_value(1), &after)) return fail(e, Why::Call);
-        *place = stored_as(before, after);
+        *place = assigned_as(e, n.first, before, after, depth);
         *out = n.kind == NodeKind::Postfix ? before : *place;
         return true;
     }
@@ -2358,7 +2378,7 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
         *out = *place;
         return true;
     }
-    *place = stored_as(*place, value);
+    *place = assigned_as(e, n.first, *place, value, depth);
     *out = *place;
     return true;
 }

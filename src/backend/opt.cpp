@@ -140,6 +140,16 @@ bool frame_intrinsic(Str name, bool rewritten) {
                           starts(name, "llvm.frameaddress") || starts(name, "llvm.stack") || starts(name, "llvm.sponentry"));
 }
 
+// Whether a callee is inline assembly with any text in it.
+bool has_assembly(const Module* m, Operand callee) {
+    const Const& k = m->consts.data[op_payload(callee)];
+    if (k.kind != CK_ASM) return false;
+    Str text = m->asms.data[k.bits];
+    u64 quote = 0;
+    while (quote < text.len && text.data[quote] != '"') quote++;
+    return quote + 1 < text.len && text.data[quote + 1] != '"';
+}
+
 struct Driver {
     Opt opt;
     Arena* keep;        // what lasts while the module is optimized
@@ -264,6 +274,8 @@ void look_at(Driver* d, u32 index, Array<u32>* callees) {
         if (!call) continue;
         if (inst.sub == TAIL_MUSTTAIL) inlinable = false;
         if (call->fn_attrs && (m->fn_attrs.data[call->fn_attrs].flags & FA_RETURNS_TWICE)) skip = true;
+        // (Text of the machine's may name labels, or registers a larger function needs.)
+        if (op_kind(call->callee) == OPK_CONST && !(attrs & FA_ALWAYSINLINE) && has_assembly(m, call->callee)) inlinable = false;
         if (op_kind(call->callee) != OPK_GLOBAL) continue;
         u32 callee = op_payload(call->callee);
         const Symbol& to = m->symbols.data[callee];

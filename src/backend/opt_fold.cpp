@@ -477,7 +477,7 @@ Operand number_of_bytes(Module* m, TypeId t, const u8* bytes) {
     const Type type = m->types.data[t];
     if (type.kind == TY_VECTOR) {
         u64 each = type_size(m, type.elem);
-        Operand elems[16];
+        Operand elems[16] = {};
         if (type.count > 16 || type.elem == T_I1) return 0;
         for (u32 k = 0; k < type.count; k++) {
             elems[k] = number_of_bytes(m, type.elem, bytes + k * each);

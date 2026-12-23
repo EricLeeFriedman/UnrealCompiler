@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Random C++ programs that throw, through our backend and LLVM, compared (docs/backend-testing.md).
 
-    python3 tests/backend/eh_fuzz.py <ucc-backend> <ucc-objrun> --work <dir> [--clang <clang 20>] [--seeds FROM TO] [-j N]
+    python3 tests/backend/eh_fuzz.py <ucc-backend> <ucc-objrun> --work <dir> [--clang <clang 20>] [--seeds FROM TO] [--optimize] [-j N]
 
 A program is made from its seed: functions of nested try blocks, handlers by type, objects with
 destructors, loops left from inside handlers, exceptions thrown again and calls that throw through
@@ -147,7 +147,7 @@ def check(args, seed):
     expected = None
     for level in ("-O0", "-O2"):
         module, ours = os.path.join(folder, f"a{level}.ll"), os.path.join(folder, f"ours{level}.obj")
-        r = run(args.clang, TARGET, "-nostdinc", "-isystem", SYSROOT, "-isystem", SYSROOT + "_cxx", "-w", level, "-S", "-emit-llvm",
+        r = run(args.clang, TARGET, "-nostdinc", "-isystem", SYSROOT, "-isystem", SYSROOT + "_cxx", "-w", level, "-Xclang", "-disable-O0-optnone", "-S", "-emit-llvm",
                 "-std=c++20", "-fexceptions", "-fcxx-exceptions", "-fms-extensions", source, "-o", module)
         if r.returncode != 0:
             return f"clang: {r.stderr[:500]}"
@@ -156,7 +156,7 @@ def check(args, seed):
             if r.returncode != 0:
                 return f"clang: {r.stderr[:500]}"
             expected = run(args.objrun, reference)
-        r = run(args.backend, "compile", module, "-o", ours)
+        r = run(args.backend, "compile", *(["--opt", "--opt-check"] if args.optimize else []), module, "-o", ours)
         if r.returncode != 0:
             return f"{level}: not compiled: {r.stderr[:500]}"
         r = run(args.objrun, ours)
@@ -179,6 +179,7 @@ def main():
     p.add_argument("--clang", default="clang")
     p.add_argument("--work", required=True)
     p.add_argument("--seeds", nargs=2, type=int, default=(1, 101), metavar=("FROM", "TO"))
+    p.add_argument("--optimize", action="store_true", help="our backend with its optimizer")
     p.add_argument("-j", type=int, default=os.cpu_count())
     args = p.parse_args()
     args.backend, args.objrun = os.path.abspath(args.backend), os.path.abspath(args.objrun)

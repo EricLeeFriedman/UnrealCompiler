@@ -48,6 +48,8 @@ OUR_BACKEND_ON_O2 = "ours-on-O2"
 # UCC_OPT_FLAGS goes to it too, as in UCC_OPT_FLAGS=--no-pass=ir.
 OUR_OPTIMIZED = "ours-opt"
 OPTIMIZED_BACKENDS = {"opt-O0": "llvm-O0", "opt-interp": INTERP_BACKEND}
+# The backends of ours that make a Windows object (which only ucc-objrun or Windows runs).
+OURS = (OUR_BACKEND, OUR_BACKEND_ON_O2, OUR_OPTIMIZED)
 REFUSED, UNSUPPORTED = 120, 121
 
 _clang_major = {}

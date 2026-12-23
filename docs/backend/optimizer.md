@@ -38,6 +38,12 @@ Two things follow.
   insert, a conversion, and most shuffles of 8 and 16-bit elements go through memory an element at a time
   (`cg_lane.cpp`). A loop with one compare and select in it is ten and more times slower for that.
 
+## What the first passes give
+
+The same benchmark with our optimizer (`ours-opt`), and with our optimizer before LLVM's `-O0` code generator, which
+keeps nothing in registers from one block to the next (`opt-O0`): the difference between the two is what our code
+generator still loses. (MEASURED)
+
 As a check of correctness, the suites run on optimized modules too (`--candidate ours-on-O2`). Code
 in SSA form, with phis, selects and values that live across many blocks, is what the optimizer will
 hand over, and the code generator has only seen what a frontend writes. All but a handful of the
@@ -83,6 +89,8 @@ For each function:
 At the end, `linkonce_odr` and internal functions nothing refers to any more are dropped, which is
 where inlining pays back its cost: they are not generated, written or linked.
 
+Not there yet: empty blocks and small `if`s of 3, "only reads memory" of 4, the list of functions inlined.
+
 Later, and only if the measurements ask: loop-invariant code, strength reduction. Vectorizing plain
 loops is not planned; the target does not count them.
 
@@ -99,11 +107,29 @@ of machine code can key on everything the code was made from.
 
 ## Switching passes off
 
-Each pass has a letter, for `ucc-backend compile --passes=`, and every change a pass makes counts
-against `--opt-limit=N`. With a limit the optimizer stops changing anything after the Nth change, so a
-fault is bisected to the single change that causes it. `ucc-backend opt module.ll -o out.ll`
+The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass has a letter, and
+`--no-pass=` leaves out those it names:
+
+| Letter | Without it |
+|---|---|
+| `i` | no call is replaced by the function's body |
+| `p` | stack slots stay in memory |
+| `f` | nothing is folded |
+| `r` | what was computed before is computed again |
+| `l` | what was loaded or stored before is loaded again, and small copies stay calls of `memcpy` |
+| `b` | branches on a known condition stay, and blocks are not joined |
+| `u` | nothing is learned of whether a function throws |
+| `d` | functions nothing refers to stay |
+
+Changes the passes make count against `--opt-limit=N`. With a limit the optimizer stops changing things after
+the Nth, so a fault is bisected to the change that causes it. `ucc-backend opt module.ll -o out.ll`
 writes the optimized module as LLVM IR, so LLVM or the interpreter can run what our passes made
-without our code generator, and a fault can be placed on one side or the other.
+without our code generator, and a fault can be placed on one side or the other. After it, `ir_verify_flow` has
+checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
+
+The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
+`opt_fold.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+modules made for each pass, with each pass off and with several limits.
 
 ## The code generator
 

@@ -785,7 +785,7 @@ Operand constant_at(Rebuild* r, u32 symbol, i64 offset, TypeId t) {
     if (offset < 0 || static_cast<u64>(offset) + size > var.size) return 0;
     if (type.kind == TY_VECTOR) {
         if (type.count > 16) return 0;
-        Operand elems[16];
+        Operand elems[16] = {};
         u64 each = type_size(m, type.elem);
         bool zero = true;
         for (u32 k = 0; k < type.count; k++) {

@@ -540,6 +540,8 @@ def tests(bin_dir, info, out):
                                {"skip": "SKIPPED:"})
     t["backend.codegen"] = ([py, str(REPO / "tests/backend/codegen_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_codegen")],
                             {"skip": "SKIPPED:"})
+    t["backend.optimizer"] = ([py, str(REPO / "tests/backend/opt_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_opt")],
+                              {"skip": "SKIPPED:"})
     t["backend.objects"] = ([py, str(REPO / "tests/backend/objects_test.py"), b("ucc-backend"), str(out / "tests" / "backend_objects")],
                             {"skip": "SKIPPED:", "timeout": 300})
     t["lint.no_heap"] = ([py, str(REPO / "tools/lint/check_no_heap.py"), str(REPO / "src")], {})

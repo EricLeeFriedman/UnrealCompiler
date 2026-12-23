@@ -489,6 +489,7 @@ struct Emit {
                            //   lives as long as it, [class.temporary]/6
     Str static_members;    // a variable of static storage is being made, "@\"?name\"": a temporary its reference
     u32 static_member_count; //   member is bound to is a variable of the module that lives as long as it
+    bool static_thread;      //   (each thread's own: that variable is thread_local)
     bool move_value;       // the object value_into is asked to make next is moved from what it is given
     bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
                            //   object, whose virtual bases are not this one's to make or end
@@ -15543,20 +15544,21 @@ Str static_member_temporary(Emit* e, u64 size, u32 align) {
     }
     Str place = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
     u64 text_at = arena_pos(e->scratch);
-    putf(e->scratch, "%.*s = internal global [%llu x i8] zeroinitializer, align %u\n\n", S(place), static_cast<unsigned long long>(size), align);
+    putf(e->scratch, "%.*s = internal %sglobal [%llu x i8] zeroinitializer, align %u\n\n", S(place), e->static_thread ? "thread_local " : "", static_cast<unsigned long long>(size), align);
     e->m->static_definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at});
     return place;
 }
 
-// Ends the temporary at `place` (from static_member_temporary) when the program ends.
+// Ends the temporary at `place` (from static_member_temporary) when the program ends, or its thread.
 void end_static_member_temporary(Emit* e, Str place, QualType type) {
     if (!needs_destruction(e->s, type, 0)) return;
     ensure_block(e);
     Str registered = temp_name(e);
-    putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), e->m->static_end_names.count);
+    const bool per_thread = e->static_members.len != 0 && e->static_thread;
+    putf(e->out, "  %.*s = call i32 @%s(ptr @\"static.end.%u\")\n", S(registered), per_thread ? "__tlregdtor" : "atexit", e->m->static_end_names.count);
     e->m->static_end_names.push(place);
     e->m->static_end_types.push(type);
-    e->m->uses_atexit = true;
+    (per_thread ? e->m->uses_tlregdtor : e->m->uses_atexit) = true;
 }
 
 void array_into(Emit* e, u32 list, Str to, QualType type) { array_items_into(e, e->s->p->nodes.data[list].first, to, type, false); }
@@ -16836,6 +16838,15 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             }
             nodes[count++] = c;
         }
+        // (A member or an element of a variable, "S one = {4, {5, 6}};": its elements last as
+        // long as the variable, as a temporary a reference member is bound to does.)
+        if (e->variable_members && e->static_members.len == 0 && e->list_backing.len == 0) {
+            if (e->conditional != 0 && needs_destruction(s, list_element, 0)) {
+                fail(e, "a list of objects with destructors that lasts as long as a variable and may not be made");
+                return;
+            }
+            e->list_lives = true;
+        }
         initializer_list_into(e, canonical(s, type) & ~kQualMask, list_element, nodes, count, to);
         return;
     }
@@ -17272,7 +17283,14 @@ void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 co
     if (list != 0 && is_reference(s, list)) list = canonical(s, canonical_type(s, list).a) & ~kQualMask;
     Str made = temp_slot(e, 16, 8);
     if (e->why != nullptr) return;
+    // (It is an argument: also in a variable's initializer, what is made for it ends with the expression.)
+    const bool members_were = e->variable_members;
+    const Str static_were = e->static_members;
+    e->variable_members = false;
+    e->static_members = Str{};
     initializer_list_into(e, list, element, nodes, count, made);
+    e->variable_members = members_were;
+    e->static_members = static_were;
     if (e->why != nullptr) return;
     Val given = {};
     given.text = made;
@@ -17334,7 +17352,11 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     bool lives = e->list_lives;
     e->list_lives = false;
     Str array = {};
-    if (backing.len != 0) {
+    const bool lasting = backing.len != 0 || e->static_members.len != 0;
+    if (backing.len == 0 && lasting) {
+        // (A list held by a variable of static storage, "S one = {4, {5, 6}};".)
+        array = static_member_temporary(e, size * total, align);
+    } else if (backing.len != 0) {
         bool named = backing.len > 3 && backing.data[2] == '?';  // ("@\"?v@...\"", not "@\"static.<n>.<n>\"")
         u64 name_at = arena_pos(e->scratch);
         if (named) {
@@ -17380,7 +17402,7 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
                 e->list_backing = Str{};
                 if (lives) {
                     push_clean(e, place, element);
-                } else if (backing.len == 0) {
+                } else if (!lasting) {
                     push_temp(e, place, element);
                 }
             } else {
@@ -17394,14 +17416,8 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     }
     if (e->why != nullptr) return;
     ensure_block(e);
-    if (backing.len != 0 && needs_destruction(s, element, 0)) {
-        // (Elements that are ended, when the program ends, as the list's variable is.)
-        Str registered = temp_name(e);
-        putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), e->m->static_end_names.count);
-        e->m->static_end_names.push(array);
-        e->m->static_end_types.push(type_array(s, element, total, false));
-        e->m->uses_atexit = true;
-    }
+    // (Elements that are ended, when the program ends, as the list's variable is.)
+    if (lasting) end_static_member_temporary(e, array, type_array(s, element, total, false));
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(array), S(made));
     Str after = offset_address(e, made, 8);
     if (ends) {
@@ -20860,7 +20876,17 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             u32 alive = e->clean_count;
             const u32 parts = e->temp_count;
             call_if_thrown(e, kCallClearBit, kept_text(e, "atomicrmw and ptr %.*s, i32 %d monotonic, align 4", S(word_at), static_cast<int>(~bit)));
+            const u64 key = (u64{e->inst} << 32) | decl;
+            Str global = {};
+            for (u32 i = 0; i < m->static_keys.count; ++i) {
+                if (m->static_keys.data[i] == key) global = m->static_names.data[i];
+            }
+            e->static_members = global;
+            e->static_member_count = 0;
+            e->static_thread = true;
             if (!bytes_made) declare_local(e, decl, true);  // (one whose bytes are its value: only its end)
+            e->static_members = Str{};
+            e->static_thread = false;
             flush_temps(e);  // (its initializer's temporaries are made only on this path)
             parts_done(e, parts);
             if (e->why != nullptr) return;
@@ -20870,11 +20896,6 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             QualType made = declared_type(e, decl);
             if (needs_destruction(s, made, 0)) {
                 // (Ended by a function of its own, which the thread's end calls.)
-                u64 key = (u64{e->inst} << 32) | decl;
-                Str global = {};
-                for (u32 i = 0; i < m->static_keys.count; ++i) {
-                    if (m->static_keys.data[i] == key) global = m->static_names.data[i];
-                }
                 Str registered = temp_name(e);
                 putf(e->out, "  %.*s = call i32 @__tlregdtor(ptr @\"static.end.%u\")\n", S(registered), m->static_end_names.count);
                 m->static_end_names.push(global);
@@ -20939,7 +20960,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         QualType element = 0;
         if (is_initializer_list(s, declared_type(e, decl), &element)) e->list_backing = name;
         e->static_members = name;
-        e->static_member_count = 0;
+        e->static_member_count = e->list_backing.len != 0 ? 1 : 0;  // (its elements are "?$RT1@")
         if (!bytes_made) declare_local(e, decl, true);  // (one whose bytes are its value: only its end)
         e->static_members = Str{};
         e->list_backing = Str{};
@@ -21052,7 +21073,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         e->variable_members = true;
         // ("std::initializer_list<T> il = {T(1), T(2)};": its elements last as long as it does.)
         QualType list_element = 0;
-        e->list_lives = e->list_backing.len == 0 && is_initializer_list(s, type, &list_element);
+        e->list_lives = e->list_backing.len == 0 && e->static_members.len == 0 && is_initializer_list(s, type, &list_element);
         construct_into(e, type & ~kQualMask, d.init, direct, Str{slot_text, static_cast<u64>(slot_len)});
         e->list_lives = false;
         e->variable_members = was;
@@ -21116,7 +21137,10 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             // ("T a[2](x, y)": as "T a[2]{x, y}", C++20's parenthesized initialization of an aggregate.)
             char* array_slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
             int array_len = std::snprintf(array_slot, 16, "%%v%u", decl);
+            const bool members_were = e->variable_members;
+            e->variable_members = true;
             array_into(e, init, Str{array_slot, static_cast<u64>(array_len)}, type);
+            e->variable_members = members_were;
             flush_temps(e);
             if (ended) push_clean(e, Str{array_slot, static_cast<u64>(array_len)}, type & ~kQualMask);
             return;
@@ -21125,7 +21149,8 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         PackUse use = {};
         if (in->first == 0 || (in->first == in->last && p->nodes.data[in->first].kind == NodeKind::Pack && body_pack_use(&e->typer, in->first, &use) && use.count == 0)) {
             zero = true;
-        } else if (in->first != in->last) {
+        } else if (in->first != in->last || (p->nodes.data[in->first].kind == NodeKind::InitList && is_reference(s, type) &&
+                                             canonical_type(s, canonical_type(s, type).a).kind == TypeKind::Record)) {
             QualType referred = is_reference(s, type) ? canonical(s, canonical_type(s, type).a) : 0;
             u32 referred_quals = qt_quals(referred);
             bool takes_temporary = referred != 0 && (canonical_type(s, type).kind == TypeKind::RValueRef || ((referred_quals & kQualConst) && !(referred_quals & kQualVolatile)));
@@ -21140,13 +21165,21 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             // as long as the reference.
             char ref_slot[16] = {};
             int ref_len = std::snprintf(ref_slot, sizeof(ref_slot), "%%v%u", decl);
-            Str held_at = temp_slot(e, static_cast<u32>(size), align);
+            const bool lasting = e->static_members.len != 0;
+            Str held_at = lasting ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
+            const bool members_were = e->variable_members;
+            e->variable_members = true;
             construct_into(e, referred & ~kQualMask, init, false, held_at);
+            e->variable_members = members_were;
             if (e->why != nullptr) return;
             ensure_block(e);
             putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), ref_len, ref_slot);
             flush_temps(e);
-            push_clean(e, held_at, referred & ~kQualMask);
+            if (lasting) {
+                end_static_member_temporary(e, held_at, referred & ~kQualMask);
+            } else {
+                push_clean(e, held_at, referred & ~kQualMask);
+            }
             return;
         } else {
             init = in->first;
@@ -29843,7 +29876,12 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(name.len - 1), name.data + 1);
             temporary = Str{reinterpret_cast<const char*>(m->scratch->base) + temporary_at, arena_pos(m->scratch) - temporary_at};
             if (canonical_type(s, referred).kind == TypeKind::Record) {
+                // (What its own members keep lasts as long: "?$RT2@" and on.)
+                e->static_members = place;
+        e->static_thread = per_thread;
+                e->static_member_count = 1;
                 construct_into(e, referred, single == init ? init : single, single == init && in.kind == NodeKind::InitList, temporary);
+                e->static_members = Str{};
             } else {
                 Val value = convert(e, rvalue(e, single), referred, false);
                 store(e, value, temporary);
@@ -29881,12 +29919,16 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     } else if (object) {
         NodeKind kind = init != 0 ? p->nodes.data[init].kind : NodeKind::None;
         bool direct = kind == NodeKind::ParenInit || kind == NodeKind::InitList;
-        e->static_members = per_thread ? Str{} : place;
+        e->static_members = place;
+        e->static_thread = per_thread;
         e->static_member_count = 0;
         // (A std::initializer_list: its elements are a variable of the module that lasts as long
         // as it does, not a slot of this function.)
         QualType list_element = 0;
-        if (!per_thread && kind == NodeKind::InitList && is_initializer_list(s, held, &list_element)) e->list_backing = place;
+        if (!per_thread && kind == NodeKind::InitList && is_initializer_list(s, held, &list_element)) {
+            e->list_backing = place;
+            e->static_member_count = 1;  // (its elements are "?$RT1@")
+        }
         construct_into(e, held, init, direct, place);
         e->list_backing = Str{};
         e->static_members = Str{};
@@ -29895,7 +29937,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         closure_into(e, init, place, held);
     } else if (init != 0 && canonical_type(s, held).kind == TypeKind::Array && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::ParenInit)) {
         // An array from its list (UHT's metadata pairs), or C++20's "T a[](x, y)".
-        e->static_members = per_thread ? Str{} : place;
+        e->static_members = place;
+        e->static_thread = per_thread;
         e->static_member_count = 0;
         array_into(e, init, place, held);
         e->static_members = Str{};

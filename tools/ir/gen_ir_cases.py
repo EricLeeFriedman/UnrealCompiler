@@ -66,6 +66,7 @@ HOST_DIFFERENCES = {
     "objects_passed_through_the_arguments_of_a_variadic_function": "a Windows va_list is not the host's",
     "variadic_arguments_read_by_va_arg_and_copied_by_va_copy": "a Windows va_list is not the host's",
     "pragmas_that_tell_the_linker": "linker directives for link.exe",
+    "initializer_lists_held_by_thread_local_variables_are_each_thread_s": "linker directives for link.exe",
     "inline_variables_made_when_the_program_starts": "start-up order differs on ELF",
     "throw_the_object_made_here_and_the_tables_that_say_what_may_catch_it": "throwing needs the Windows runtime",
     "try_and_catch_by_type_reference_value_and_anything": "catching needs the Windows runtime",

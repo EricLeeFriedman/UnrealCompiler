@@ -97,7 +97,8 @@ or Windows, or that say `REQUIRES: linux` (the job has the Windows target's pred
 **GCC's C++ tests** (`gxx-run`, `gxx-accept`). GCC 14's `gcc/testsuite/g++.dg`. `gxx-run` takes the `dg-do run`
 tests (the torture folder included): compiled by `ucc-frontend --ir`, linked and run, passing on exit status 0.
 `gxx-accept` takes the compile tests with no `dg-error` line, as valid code: no error from `--ir` or `--check`, and
-every function generated. clang compiles each test first, for the same target and the small sysroot: one it
+every function generated. A test that names no `-std` is compiled as C++17, or as C++20, C++23 or C++26 in the
+`cpp2a`, `cpp23` and `cpp26` folders, as GCC's own runner does. clang compiles each test first, for the same target and the small sysroot: one it
 rejects or fails to run (a GNU-only extension, a C++ library header the sysroot lacks) is not counted. Also not
 counted: a test with a target selector, an option other than `-std`, `-O`, `-g` and warning flags, a second
 source file, or a check of the assembly, and the folders for sanitizers, OpenMP, plugins and modules.

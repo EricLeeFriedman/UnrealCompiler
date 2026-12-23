@@ -165,9 +165,16 @@ bool number_of_params(Sema* s, u32 fn, Type* type) {
     return type->kind == TypeKind::Function;
 }
 
-bool has_default_argument(const Parser* p, u32 fn) {
+// Whether `c`, a child of function `fn`, is one of its parameters. (Those of a lambda in its body are children of it too.)
+bool is_param_of(const Sema* s, u32 fn, u32 c) {
+    const DeclSyntax* x = syntax_or_null(s, fn);
+    return s->p->decls.data[c].kind == DeclKind::Param && x != nullptr && s->p->decls.data[c].tok < x->decl_end;
+}
+
+bool has_default_argument(const Sema* s, u32 fn) {
+    const Parser* p = s->p;
     for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
-        if (p->decls.data[c].kind == DeclKind::Param && p->decls.data[c].init != 0) return true;
+        if (is_param_of(s, fn, c) && p->decls.data[c].init != 0) return true;
     }
     return false;
 }
@@ -183,9 +190,9 @@ bool operator_form_fits(Sema* s, u32 fn, const Type& type) {
     if (!member && !(d.flags & kDeclFriend) && (op == Tok::Equal || op == Tok::Arrow)) return false;
     if (member && has_specifier(s, fn, Kw::static_)) return false;
     if (type.flags & kTypeVariadic) return false;
-    if (has_default_argument(p, fn)) return false;
+    if (has_default_argument(s, fn)) return false;
     for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
-        if (p->decls.data[c].kind == DeclKind::Param && (p->decls.data[c].flags & kDeclPack)) return true;
+        if (is_param_of(s, fn, c) && (p->decls.data[c].flags & kDeclPack)) return true;
     }
     // (A friend may be a member of another class, "friend A& A::operator=(const A&);": its operands are not counted.)
     if (d.flags & kDeclFriend) return true;
@@ -229,7 +236,10 @@ bool may_be_defaulted(u32 name) {
     }
 }
 
-// A constructor that may be written "= default": one of no parameters, or that copies or moves an object of its class.
+// The class member function `fn` belongs to, also where it is defined outside of it.
+u32 class_around(const Parser* p, u32 fn) { return p->scopes.data[p->decls.data[fn].scope].owner; }
+
+// A constructor that may be written "= default": one of no parameters, or that copies or moves an object of its class. (Of its name: of a specialization, which is not told apart.)
 bool constructor_may_be_defaulted(Sema* s, u32 fn, const Type& type) {
     if (type.c != 1) return type.c == 0;
     const QualType given = s->type_lists.data[type.b];
@@ -237,7 +247,7 @@ bool constructor_may_be_defaulted(Sema* s, u32 fn, const Type& type) {
     const Type ref = canonical_type(s, given);
     if (ref.kind != TypeKind::LValueRef && ref.kind != TypeKind::RValueRef) return false;
     const Type cls = canonical_type(s, ref.a);
-    return is_unresolved(s, ref.a) || (cls.kind == TypeKind::Record && tag_key(s, cls.a) == tag_key(s, s->p->decls.data[fn].parent));
+    return is_unresolved(s, ref.a) || (cls.kind == TypeKind::Record && s->p->decls.data[cls.a].name == s->p->decls.data[class_around(s->p, fn)].name);
 }
 
 // "S(S);": a constructor that would need a copy to make one. (With more parameters, each with a default, the same.)
@@ -247,10 +257,10 @@ bool copies_by_value(Sema* s, u32 fn, const Type& type) {
     const QualType given = s->type_lists.data[type.b];
     if (is_unresolved(s, given)) return false;
     const Type cls = canonical_type(s, given);
-    if (cls.kind != TypeKind::Record || tag_key(s, cls.a) != tag_key(s, p->decls.data[fn].parent)) return false;
+    if (cls.kind != TypeKind::Record || tag_key(s, cls.a) != tag_key(s, class_around(p, fn)) || (p->decls.data[class_around(p, fn)].flags & kDeclSpecialization)) return false;
     u32 at = 0;
     for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
-        if (p->decls.data[c].kind == DeclKind::Param && at++ != 0 && p->decls.data[c].init == 0) return false;
+        if (is_param_of(s, fn, c) && at++ != 0 && p->decls.data[c].init == 0) return false;
     }
     return true;
 }
@@ -428,6 +438,121 @@ void check_static_member_value(Sema* s, u32 decl, const Specifiers& spec) {
     if (!number || !(qt_quals(canonical(s, type)) & kQualConst)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
 }
 
+// ---- types ----
+
+bool is_void(const Type& c) { return c.kind == TypeKind::Builtin && c.builtin == Builtin::Void; }
+bool is_reference(const Type& c) { return c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef; }
+
+// Whether `type`, as a declaration writes it, is one that cannot be: an array of references, of functions, of void or of arrays with no
+// bound, a pointer to a reference, a reference to void, a function that returns an array or a function. (What a typedef names is looked at
+// where the typedef is declared.)
+bool cannot_be_formed(Sema* s, QualType type) {
+    for (u32 steps = 0; steps < 64 && type != 0 && !is_unresolved(s, type); ++steps) {
+        const Type t = type_of(s, type);
+        const bool holds = t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef || t.kind == TypeKind::Array || t.kind == TypeKind::Function;
+        if (!holds || t.a == 0 || is_unresolved(s, t.a)) return false;
+        const Type inner = canonical_type(s, t.a);
+        switch (t.kind) {
+            case TypeKind::Pointer: if (is_reference(inner)) return true; break;
+            case TypeKind::Array: if (is_reference(inner) || is_void(inner) || inner.kind == TypeKind::Function || (inner.kind == TypeKind::Array && (inner.flags & kTypeIncomplete))) return true; break;
+            case TypeKind::Function: if (inner.kind == TypeKind::Array || inner.kind == TypeKind::Function) return true; break;
+            default: if (is_void(inner)) return true; break;
+        }
+        type = t.a;
+    }
+    return false;
+}
+
+// "int f(void, int);": void says that there are no parameters only as the one parameter, with no name and no qualifiers.
+bool void_parameter_is_wrong(Sema* s, u32 fn, bool variadic) {
+    const Parser* p = s->p;
+    u32 params = 0;
+    bool wrong = false;
+    bool found = false;
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        if (!is_param_of(s, fn, c)) continue;
+        ++params;
+        const QualType type = decl_type(s, c, 0);
+        if (type == 0 || is_unresolved(s, type) || !is_void(canonical_type(s, type))) continue;
+        found = true;
+        wrong = wrong || qt_quals(canonical(s, type)) != 0 || p->decls.data[c].name != 0;
+    }
+    return found && (wrong || variadic || params != 1);
+}
+
+// "int f(int x = 1, int y);" where nothing declared f before, which might have given y its default.
+u32 parameter_without_default(const Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.name == 0 || d.prev_named != 0 || (d.flags & kDeclFriend) || d.parent != p->scopes.data[d.scope].owner) return 0;
+    bool given = false;
+    for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& param = p->decls.data[c];
+        if (!is_param_of(s, fn, c) || (param.flags & kDeclPack)) continue;
+        if (given && param.init == 0) return c;
+        given = param.init != 0;
+    }
+    return 0;
+}
+
+// "main" in C++: an int function of no parameters, or of an int and one or two more; not static, inline or constexpr.
+bool main_is_wrong(Sema* s, u32 fn, const Type& type, const Specifiers& spec) {
+    const Decl& d = s->p->decls.data[fn];
+    if (d.name == 0 || d.name >= kNameSpecial || (d.flags & kDeclFriend) || d.scope == 0 || d.parent != s->p->global_decl || !str_eq(ident_text(s, d.name), str_lit("main"))) return false;
+    if ((spec.words & (kSpecStatic | kSpecConstexpr | kSpecConsteval)) || has_specifier(s, fn, Kw::inline_)) return true;
+    const Type result = canonical_type(s, type.a);
+    if (is_unresolved(s, type.a)) return false;
+    if (result.kind != TypeKind::Builtin || result.builtin != Builtin::Int || type.c > 3) return true;
+    if (type.c == 0) return false;
+    const QualType first = s->type_lists.data[type.b];
+    const Type count = canonical_type(s, first);
+    return !is_unresolved(s, first) && (count.kind != TypeKind::Builtin || count.builtin != Builtin::Int);
+}
+
+// What is wrong with the type of a variable, a member, a parameter, a function or a typedef.
+void check_type_of(Sema* s, u32 decl, const Specifiers& spec) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    if (cannot_be_formed(s, type)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TypeCannotBe);
+        return;
+    }
+    const Type c = canonical_type(s, type);
+    if (d.kind == DeclKind::Function && c.kind == TypeKind::Function) {
+        const u32 bare = p->lang_c ? 0 : parameter_without_default(s, decl);
+        if (void_parameter_is_wrong(s, decl, (c.flags & kTypeVariadic) != 0)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VoidParameter);
+        if (bare != 0) sema_report(s, p->decls.data[bare].tok, DiagSeverity::Error, DiagCode::DefaultArgumentMissing);
+        if (!p->lang_c && main_is_wrong(s, decl, c, spec)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MainForm);
+        return;
+    }
+    if (d.kind != DeclKind::Var && d.kind != DeclKind::Field) return;
+    // (C lets "extern void v;" be, whose address may be taken.)
+    if (is_void(c) && !(p->lang_c && (spec.words & kSpecExtern))) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VoidObject);
+        return;
+    }
+    const bool namespace_var = d.kind == DeclKind::Var && d.parent != 0 && (d.parent == p->global_decl || p->decls.data[d.parent].kind == DeclKind::Namespace);
+    if (namespace_var && !p->lang_c && d.init == 0 && !(spec.words & kSpecExtern) && !(d.reserved & kDeclCLinkage) && c.kind == TypeKind::Array && (c.flags & kTypeIncomplete)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ArrayWithoutBound);
+        return;
+    }
+    if (d.kind != DeclKind::Field) return;
+    Type element = c;
+    while (element.kind == TypeKind::Array && !is_unresolved(s, element.a)) element = canonical_type(s, element.a);
+    if (element.kind == TypeKind::Record && d.parent != 0 && tag_key(s, element.a) == tag_key(s, d.parent)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberOfItsOwnClass);
+        return;
+    }
+    if (c.kind != TypeKind::Array || !(c.flags & kTypeIncomplete) || (p->decls.data[d.parent].flags & kDeclUnion)) return;
+    for (u32 after = d.next; after != 0; after = p->decls.data[after].next) {
+        if (p->decls.data[after].kind != DeclKind::Field) continue;
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ArrayWithoutBound);
+        return;
+    }
+}
+
 // ---- classes ----
 
 void check_bases(Sema* s, u32 cls) {
@@ -470,7 +595,9 @@ void check_declared(Sema* s, u32 decl) {
     const bool in_class = d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class;
     if (in_class) check_member_again(s, decl);
     if (d.kind == DeclKind::Field && x.extra != 0) check_bit_field(s, decl, x);
-    if (p->lang_c || (d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
+    check_type_of(s, decl, spec);
+    if (p->lang_c) return;
     if (d.kind == DeclKind::Var && in_class && d.parent == p->scopes.data[d.scope].owner) check_static_member_value(s, decl, spec);
     if (d.kind == DeclKind::Function) {
         check_function_form(s, decl, x, spec);

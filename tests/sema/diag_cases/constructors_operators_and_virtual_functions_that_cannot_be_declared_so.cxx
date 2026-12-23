@@ -49,4 +49,16 @@ template <class T> struct D : T {
     D(T);
 };
 template struct D<B>;
+
+struct Outside {
+    Outside(const Outside&);
+    Outside(Outside&&);
+};
+inline Outside::Outside(const Outside&) = default;
+inline Outside::Outside(Outside&&) = default;
+template <class T, int N> struct Special {};
+template <> struct Special<int, 2> {
+    Special(const Special&) = default;
+    Special(Special<int, 3>);
+};
 int run() { return 0; }

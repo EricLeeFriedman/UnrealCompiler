@@ -534,7 +534,8 @@ void check_type_of(Sema* s, u32 decl, const Specifiers& spec) {
         return;
     }
     const bool namespace_var = d.kind == DeclKind::Var && d.parent != 0 && (d.parent == p->global_decl || p->decls.data[d.parent].kind == DeclKind::Namespace);
-    if (namespace_var && !p->lang_c && d.init == 0 && !(spec.words & kSpecExtern) && !(d.reserved & kDeclCLinkage) && c.kind == TypeKind::Array && (c.flags & kTypeIncomplete)) {
+    const bool of_class = d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class;  // (a static member, given its value in the class)
+    if (namespace_var && !of_class && !p->lang_c && d.init == 0 && !(spec.words & kSpecExtern) && !(d.reserved & kDeclCLinkage) && c.kind == TypeKind::Array && (c.flags & kTypeIncomplete)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ArrayWithoutBound);
         return;
     }

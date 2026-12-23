@@ -50,3 +50,6 @@ char main();
 }
 int main(int, char**, char**);
 int run() { return 0; }
+struct Values { static constexpr int all[] = {1, 2}; static const int some[]; };
+const int Values::all[];
+const int Values::some[] = {3};

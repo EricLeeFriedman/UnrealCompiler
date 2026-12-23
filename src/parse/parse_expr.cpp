@@ -449,6 +449,8 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                     bool is_value = found_kind == DeclKind::Function || found_kind == DeclKind::FunctionTemplate || found_kind == DeclKind::Var ||
                                     found_kind == DeclKind::Field || found_kind == DeclKind::Param || found_kind == DeclKind::Enumerator ||
                                     found_kind == DeclKind::TemplateValueParam;
+                    // (Where only a namespace is meant, a class or another type too, [basic.lookup.udir].)
+                    if (mode & kNameNamespace) is_value = is_value || found_kind == DeclKind::Class || found_kind == DeclKind::Enum || found_kind == DeclKind::Typedef;
                     if (!is_value) break;
                     // (Past the scope it was found from: a member of a base is found from the
                     // derived class, whose namespace comes next, "Inputs::MonoIn" in a class
@@ -460,6 +462,17 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                             holder = sc;
                             break;
                         }
+                    }
+                    // (In a namespace that a using-directive there nominates, "ns1" of "struct ns1 {}; using namespace N;".)
+                    u32 nominated = 0;
+                    for (u32 l = p->scopes.data[holder].kind == ScopeKind::Namespace ? p->scopes.data[holder].first_link : 0; l != 0 && nominated == 0; l = p->links.data[l].next) {
+                        const u32 found = lookup_member(p, p->links.data[l].scope, name);
+                        const NameKind fk = classify(p, found);
+                        if (fk == NameKind::Namespace || (!(mode & kNameNamespace) && (fk == NameKind::Type || fk == NameKind::ClassTemplate))) nominated = found;
+                    }
+                    if (nominated != 0) {
+                        decl = nominated;
+                        break;
                     }
                     u32 outer = p->scopes.data[holder].parent;
                     if (outer == 0) {
@@ -493,6 +506,10 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             }
             // Also while looking ahead: a reading that is kept with look_keep is not parsed again.
             p->tok_ref.data[out->name_tok] = decl;
+            if (decl != 0 && !(mode & (kNameDeclarator | kNameTag))) {
+                const NameFilter filter = at(p, Tok::ColonColon) ? NameFilter::BeforeScope : (mode & kNameNamespace) ? NameFilter::Namespace : NameFilter::None;
+                note_name_rivals(p, name, out->name_tok, decl, qualified ? ctx : 0, filter);
+            }
             if (decl != 0) {
                 kind = classify(p, decl);
             } else if (p->lookup_dependent || through_template) {
@@ -898,7 +915,12 @@ bool parse_primary(Parser* p) {
         case Tok::Utf32StringLiteral: {
             u32 made = node_new(p, NodeKind::String, p->pos);
             Str suffix = {};
+            Tok prefixed = Tok::StringLiteral;  // the kind of the first literal with a prefix
             while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) {
+                if (is_string_literal(tk(p)) && tk(p) != Tok::StringLiteral) {
+                    if (prefixed != Tok::StringLiteral && prefixed != tk(p) && p->tentative == 0) fail(p, "adjacent string literals have different prefixes");
+                    prefixed = tk(p);
+                }
                 if ((cur(p).flags & kTokHasUdSuffix) && p->tentative == 0) {
                     // (Adjacent literals with user-defined suffixes must all have the same one.)
                     Str text = pp_spelling(p->pp, &p->arena, cur(p));

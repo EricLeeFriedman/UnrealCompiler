@@ -1524,6 +1524,15 @@ bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* 
         return true;
     }
     if (depth > kClassDepth) return false;
+    // (A base the class names itself before one inside another of its bases, "struct D : B, A" where B has an A too: cl's
+    // choice, and clang's when it is compatible with cl.)
+    for (u32 i = 0; layout->base_count > 1 && i + layout->vbase_count < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        if (layout_of(s, base.decl, base.inst, &why) != target) continue;
+        *offset = base.offset;
+        return true;
+    }
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why why = Why::None;

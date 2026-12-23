@@ -1,0 +1,43 @@
+// Type traits that are answered from what a class's own functions are, one by one the same as clang's.
+struct Plain { int a; };
+struct Declared;
+struct Copy { Copy(); Copy(const Copy&); Copy& operator=(const Copy&); };
+struct Quiet { Quiet() noexcept; Quiet(const Quiet&) noexcept; Quiet& operator=(const Quiet&) noexcept; ~Quiet(); };
+struct MoveOnly { MoveOnly(MoveOnly&&) = default; MoveOnly& operator=(MoveOnly&&) = default; int n; };
+struct Moves { Moves(Moves&&); Moves& operator=(Moves&&); };
+struct Holds { Copy c; };
+struct HoldsQuiet { Quiet c; int n; };
+struct Gone { Gone(const Gone&) = delete; Gone& operator=(const Gone&) = delete; };
+class Hidden { Hidden() noexcept; Hidden(const Hidden&) noexcept; Hidden& operator=(const Hidden&) noexcept; };
+struct Def { int x = 3; };
+struct Virt { virtual void f(); };
+union U { int a; float b; };
+template <class T> struct Of { T t; };
+typedef void Function();
+#define OLD(...) (__has_nothrow_constructor(__VA_ARGS__) + __has_nothrow_copy(__VA_ARGS__) * 2 + __has_nothrow_assign(__VA_ARGS__) * 4 + __has_trivial_move_constructor(__VA_ARGS__) * 8 + \
+  __has_trivial_move_assign(__VA_ARGS__) * 16 + __is_complete_type(__VA_ARGS__) * 32 + __is_interface_class(__VA_ARGS__) * 64 + __is_referenceable(__VA_ARGS__) * 128)
+#define MADE(...) (__is_nothrow_assignable(__VA_ARGS__&, const __VA_ARGS__&) + __is_nothrow_assignable(__VA_ARGS__&, __VA_ARGS__&&) * 2 + __is_trivially_assignable(__VA_ARGS__&, const __VA_ARGS__&) * 4 + \
+  __is_trivially_assignable(__VA_ARGS__&, __VA_ARGS__&&) * 8 + __is_assignable(__VA_ARGS__&, const __VA_ARGS__&) * 16 + __is_assignable(__VA_ARGS__&, __VA_ARGS__&&) * 32 + \
+  __is_trivially_constructible(__VA_ARGS__, const __VA_ARGS__&) * 64 + __is_trivially_constructible(__VA_ARGS__, __VA_ARGS__&&) * 128)
+#define CLASSES(X) X(Plain), X(Copy), X(Quiet), X(MoveOnly), X(Moves), X(Holds), X(HoldsQuiet), X(Gone), X(Hidden), X(Def), X(Virt), X(U), X(const Quiet), X(const Plain), X(Of<Copy>), X(Of<int>)
+extern const int kOld[] = {CLASSES(OLD), OLD(int), OLD(const int), OLD(int&), OLD(int&&), OLD(int*), OLD(int[3]), OLD(const int[3]), OLD(Copy[2]), OLD(Quiet[2])};
+extern const int kMade[] = {CLASSES(MADE)};
+extern const int kComplete[] = {__is_complete_type(Declared), __is_complete_type(void), __is_complete_type(int[]), __is_complete_type(Declared[3]), __is_complete_type(Function),
+                                __is_referenceable(void), __is_referenceable(Function), __is_referenceable(const void)};
+int g;
+int&& moved();
+int& named();
+extern const int kExpressions[] = {__is_lvalue_expr(g), __is_rvalue_expr(g), __is_lvalue_expr(3), __is_rvalue_expr(3), __is_lvalue_expr(moved()), __is_rvalue_expr(moved()),
+                                   __is_lvalue_expr(named()), __is_rvalue_expr((named())), __is_lvalue_expr("a"), __is_rvalue_expr(g + 1)};
+template <class T, unsigned N> struct Extent { static const unsigned long long value = __array_extent(T, N); };
+extern const unsigned long long kSizes[] = {__array_rank(int), __array_rank(int[3]), __array_rank(int[][4][5]), __array_extent(int[3], 0), __array_extent(int[][4][5], 0), __array_extent(int[][4][5], 1),
+                                            __array_extent(int[][4][5], 1 + 1), __array_extent(int[3], 7), __array_extent(int, 0), sizeof(__array_rank(int)), sizeof(__is_class(int)), Extent<int[2][9], 1>::value};
+int run() {
+  unsigned n = 0;
+  for (int one : kOld) n = n * 31 + one;
+  for (int one : kMade) n = n * 31 + one;
+  for (int one : kComplete) n = n * 31 + one;
+  for (int one : kExpressions) n = n * 31 + one;
+  for (unsigned long long one : kSizes) n = n * 31 + (unsigned)one;
+  return (int)n;
+}

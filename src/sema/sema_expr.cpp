@@ -399,9 +399,11 @@ namespace {
 u32 member_specialization_inst(Sema* s, u32 function);
 u32 member_template_specialization_inst(Sema* s, u32 function);
 
+}  // namespace
+
 // The template arguments of the qualifier of a member defined outside its class, "C<A, B>::f":
 // the token after its '<' and its '>'. False if the qualifier has none.
-static bool qualifier_args(Sema* s, u32 member, u32* first, u32* end) {
+bool qualifier_args(Sema* s, u32 member, u32* first, u32* end) {
     u32 tok = s->p->decls.data[member].tok;
     // (A destructor's name is after its "~": "LeafNode<bool, Log2Dim>::~LeafNode()".)
     if (tok > 0 && tok_is(s, tok - 1, Tok::Tilde)) --tok;
@@ -422,7 +424,7 @@ static bool qualifier_args(Sema* s, u32 member, u32* first, u32* end) {
 
 // Whether a member defined outside its class is of the class template itself, "C<T, N>::f",
 // not of a partial specialization, "C<Mask, N>::f": each argument a template parameter.
-static bool qualifier_is_primary(Sema* s, u32 member) {
+bool qualifier_is_primary(Sema* s, u32 member) {
     const Parser* p = s->p;
     u32 first = 0;
     u32 end = 0;
@@ -443,6 +445,8 @@ static bool qualifier_is_primary(Sema* s, u32 member) {
     }
     return true;
 }
+
+namespace {
 
 // Whether the qualifier of a member defined outside its class, "C<T, Kind::A>::f", writes the
 // arguments partial specialization `spec` is written with, "C<T, Kind::A>": token for token,

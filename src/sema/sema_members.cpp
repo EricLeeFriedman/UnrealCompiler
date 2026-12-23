@@ -1,5 +1,6 @@
 // What is wrong with a declaration whatever it is used for: a member declared twice in its class, the forms of constructors,
 // destructors, conversion and operator functions, specifiers that do not go together, bases and overriding functions.
+// A function, static data member, variable template or default argument given twice.
 //
 // Each check reports only what is certain. Those that read types leave alone what depends on a template parameter.
 #include "sema/sema_internal.h"
@@ -391,7 +392,7 @@ bool is_data_or_type(DeclKind kind) { return kind == DeclKind::Field || kind == 
 void check_member_again(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.name == 0 || d.name == kNameDeductionGuide || d.name == kNameLiteralOperator || (d.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda))) return;
+    if (d.name == 0 || d.name == kNameDeductionGuide || d.name == kNameLiteralOperator || d.name == kNameLiteralOperator || (d.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda))) return;
     if (d.kind != DeclKind::Field && d.kind != DeclKind::Var && d.kind != DeclKind::Function) return;
     u32 scope = d.scope;
     u32 owner = p->scopes.data[scope].owner;
@@ -626,6 +627,133 @@ void check_bases(Sema* s, u32 cls) {
     if (wrong) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoBaseClass);
 }
 
+// ---- defined twice ----
+
+static bool has_body(const Parser* p, const Decl& d) { return d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body; }
+
+// Whether attributes, a requires-clause or a version for one processor may make function `fn` another than one of its type.
+static bool told_apart_otherwise(Sema* s, u32 fn) {
+    const DeclSyntax* x = syntax_or_null(s, fn);
+    if (x == nullptr || (x->extra & (kSyntaxDefaulted | kSyntaxDeleted)) || has_trailing_requires(s, fn)) return true;
+    for (u32 t = x->spec_first; t < x->decl_end && t < s->p->toks.count; ++t) {
+        if (kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec || (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare))) return true;
+    }
+    return false;
+}
+
+// Whether two functions that no template is around have one type, parameters' own qualifiers aside.
+static bool one_function_type(Sema* s, u32 a, u32 b) {
+    const QualType x = decl_type(s, a, 0);
+    const QualType y = decl_type(s, b, 0);
+    return x != 0 && y != 0 && !is_unresolved(s, x) && !is_unresolved(s, y) && canonical_type(s, x).kind == TypeKind::Function && canonical(s, x) == canonical(s, y);
+}
+
+static bool outside_templates(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    return !(d.flags & (kDeclTemplated | kDeclSpecialization)) && d.scope != 0 && !(p->scopes.data[d.scope].flags & kScopeTemplated) &&
+           !(p->scopes.data[d.scope].kind == ScopeKind::Class && (p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclSpecialization)) && !decl_is_dependent(s, decl);
+}
+
+// A function or a static data member defined outside its class, where it is defined already: outside too, or a function in the class.
+static void check_member_defined_again(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    const bool function = d.kind == DeclKind::Function;
+    if (function && (!has_body(p, d) || told_apart_otherwise(s, decl))) return;
+    if (d.flags & kDeclSpecialization) return;
+    const bool plain = outside_templates(s, decl);
+    const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.scope != d.scope || o.kind != d.kind || o.parent != p->scopes.data[d.scope].owner) continue;
+        // (One that is inline may be declared again outside, "constexpr int A::v;".)
+        if (!function && (has_specifier(s, x, Kw::constexpr_) || has_specifier(s, x, Kw::inline_))) return;
+        if (function && plain && has_body(p, o) && !told_apart_otherwise(s, x) && one_function_type(s, decl, x)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined);
+    }
+    outside_definitions(s);
+    const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
+    for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+        const u32 x = s->outside_list.data[at - 1].decl;
+        const Decl& o = p->decls.data[x];
+        if (x >= decl || o.kind != d.kind || (o.flags & kDeclSpecialization) || (function && (!has_body(p, o) || told_apart_otherwise(s, x)))) continue;
+        if (plain ? function && !one_function_type(s, decl, x) : !class_template_member_redefined(s, decl, x)) continue;
+        return sema_report(s, d.tok, DiagSeverity::Error, function ? DiagCode::FunctionRedefined : DiagCode::VariableRedefined);
+    }
+}
+
+// A function defined where it is declared a friend, "friend void f(int) {}", and once more in the namespace or by another friend.
+static void check_friend_defined_again(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (!has_body(p, d) || told_apart_otherwise(s, decl) || !outside_templates(s, decl)) return;
+    for (u32 x = d.prev_named, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.scope != d.scope || o.kind != d.kind || !((d.flags | o.flags) & kDeclFriend) || !has_body(p, o) || told_apart_otherwise(s, x) || !outside_templates(s, x)) continue;
+        if (one_function_type(s, decl, x)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined);
+    }
+}
+
+// A default argument of a parameter that has one in an earlier declaration of the function.
+static void check_default_argument_again(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (d.prev_named == 0 && p->scopes.data[d.scope].kind != ScopeKind::Class) return;
+    u32 given[32] = {};
+    u32 params = 0;
+    bool any = false;
+    for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Param) continue;
+        if (params == 32) return;
+        given[params++] = p->decls.data[c].init != 0 ? c : 0;
+        any = any || p->decls.data[c].init != 0;
+    }
+    if (!any || (d.flags & kDeclFriend) || !outside_templates(s, decl)) return;
+    const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (x >= decl || o.scope != d.scope || o.kind != d.kind || (o.flags & kDeclFriend) || !outside_templates(s, x)) continue;
+        u32 again = 0;
+        u32 i = 0;
+        for (u32 c = o.first_child; c != 0 && again == 0; c = p->decls.data[c].next) {
+            if (p->decls.data[c].kind != DeclKind::Param) continue;
+            if (i < params && p->decls.data[c].init != 0) again = given[i];
+            ++i;
+        }
+        if (again != 0 && one_function_type(s, decl, x)) return sema_report(s, p->decls.data[again].tok, DiagSeverity::Error, DiagCode::DefaultArgumentAgain);
+    }
+}
+
+// A variable template of a namespace defined twice. ("__declspec(dllimport) int v;" declares one defined elsewhere.)
+static void check_variable_template_again(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    const auto defines = [&](const Decl& t) {
+        return t.target != 0 && p->decls.data[t.target].kind == DeclKind::Var && !((t.flags | p->decls.data[t.target].flags) & (kDeclSpecialization | kDeclFriend | kDeclHidden)) &&
+               (p->decls.data[t.target].init != 0 || !(has_specifier(s, t.target, Kw::extern_) || has_specifier(s, t.target, Kw::declspec)));
+    };
+    if (p->scopes.data[d.scope].kind != ScopeKind::Namespace || !defines(d)) return;
+    for (u32 x = d.prev_named, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.scope == d.scope && o.kind == d.kind && defines(o)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableRedefined);
+    }
+}
+
+static void check_defined_again(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.name == 0 || d.scope == 0 || d.name == kNameDeductionGuide || d.name == kNameLiteralOperator || p->module_unit != 0 || p->module_imported) return;
+    if (d.kind == DeclKind::VarTemplate) return check_variable_template_again(s, decl);
+    if ((d.kind != DeclKind::Function && d.kind != DeclKind::Var) || (d.flags & kDeclLambda) || (d.reserved & kFunctionInstantiation)) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if (d.kind == DeclKind::Function && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate) return;
+    if (d.kind == DeclKind::Function) {
+        if (!(d.flags & kDeclFriend)) check_default_argument_again(s, decl);
+        if (home.kind == ScopeKind::Namespace) check_friend_defined_again(s, decl);
+    }
+    if (home.kind == ScopeKind::Class && d.parent != home.owner && !(d.flags & (kDeclFriend | kDeclHidden | kDeclLocal))) check_member_defined_again(s, decl);
+}
+
 // ---- what needs no look at its type ----
 
 // The names of typedefs whose type a declarator may make wrong, "typedef int& R; R* p;", one byte for each identifier. Reading the type
@@ -724,13 +852,17 @@ bool plainly_right(const Sema* s, const Decl& d, const DeclSyntax& x, const Spec
 
 void check_one(Sema* s, u32 decl, const OddNames& names) {
     const Parser* p = s->p;
-    const DeclKind kind = p->decls.data[decl].kind;
-    if (kind != DeclKind::Class && kind != DeclKind::Var && kind != DeclKind::Field && kind != DeclKind::Param && kind != DeclKind::Function && kind != DeclKind::Typedef) return;
-    if (p->decls.data[decl].flags & (kDeclHidden | kDeclLambda)) return;
-    if (kind == DeclKind::Class) return p->lang_c ? void() : check_bases(s, decl);
+    const Decl d = p->decls.data[decl];
+    if (!p->lang_c) check_defined_again(s, decl);
+    if (d.flags & (kDeclHidden | kDeclLambda)) return;
+    if (d.kind == DeclKind::Class) {
+        if (p->lang_c) return;
+        if (specializes_nothing(s, decl)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializesNothing);
+        return check_bases(s, decl);
+    }
+    if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef) return;
     const DeclSyntax* found = syntax_or_null(s, decl);
     if (found == nullptr) return;
-    const Decl d = p->decls.data[decl];
     const DeclSyntax x = *found;
     const Specifiers spec = specifiers_of(s, x);
     if (!specifiers_fit(s, decl, spec)) {

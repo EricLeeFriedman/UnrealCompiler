@@ -353,7 +353,6 @@ Preprocessor/include-header-missing-in-framework.c
 Preprocessor/include-leading-nonalpha-no-suggest.c
 Preprocessor/include-likely-typo.c
 Preprocessor/include-nonalpha-no-crash.c
-Preprocessor/is_target_environment_version.c
 Preprocessor/line-directive-system-headers.c
 Preprocessor/macro-reserved-ms.c
 Preprocessor/macro_expandloc.c
@@ -654,6 +653,7 @@ SemaCXX/qualified-member-enum.cpp
 SemaCXX/qualified-names-diag.cpp
 SemaCXX/rdar42746401.cpp
 SemaCXX/recursive-lambda.cpp
+SemaCXX/ref-init-ambiguous.cpp
 SemaCXX/restrict-this.cpp
 SemaCXX/short-wchar-sign.cpp
 SemaCXX/single-element-init-list.cpp

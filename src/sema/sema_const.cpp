@@ -8038,8 +8038,16 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u32 child = n.first;
             if (child == 0) return fail(e, Why::Constant);
             const Node c = s->p->nodes.data[child];
-            QualType type = c.kind == NodeKind::Type ? read_type_id(s, c.tok, c.extra, e->env) : expression_type(e, child, depth + 1);
             const Node named = c.kind == NodeKind::Paren && c.first != 0 ? s->p->nodes.data[c.first] : c;
+            QualType type = 0;
+            // ("sizeof(xs)" of a parameter pack read an element at a time: that element's type.)
+            if (named.kind == NodeKind::Name && named.ref != 0 && s->p->decls.data[named.ref].kind == DeclKind::Param && (s->p->decls.data[named.ref].flags & kDeclPack)) {
+                for (u32 i = s->pack_subs.count; i-- > 0 && type == 0;) {
+                    const PackSub& sub = s->pack_subs.data[i];
+                    if (sub.param == named.ref && sub.arg.kind == ArgKind::Type) type = sub.arg.type;
+                }
+            }
+            if (type == 0) type = c.kind == NodeKind::Type ? read_type_id(s, c.tok, c.extra, e->env) : expression_type(e, child, depth + 1);
             if (type == 0 && named.kind == NodeKind::Name && named.extra < named.tok && kw_at(s, named.extra) == Kw::decltype_) {
                 // A type the parser read as a qualified name, from its first token to its last:
                 // "sizeof(decltype(Segments)::SizeType)".

@@ -5318,15 +5318,17 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         // (Or a function's own parameter pack, in an instance whose type is made: "decltype(ts)..." names
         // each of its parameters' types.)
         bool function_pack = false;
+        // (And "sizeof(ts)", whose element's type is all that is read.)
+        const bool sized = t >= 2 && kw_at(s, t - 2) == Kw::sizeof_ && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t + 1, Tok::RParen);
         if (!bound_pack && env.inst != 0 && is_function_template_pack(s, decl) &&
-            expanded_by_decltype(s, t, end)) {
+            (sized || expanded_by_decltype(s, t, end))) {
             u32 at = 0;
             u32 types = 0;
             u32 length = 0;
             function_pack = param_pack_range(s, decl, env.inst, &at, &length, &types);
             // (Or where the function's type is being made, its trailing result's: the packs its declared type names.)
             bool bare = t >= 2 && kw_at(s, t - 2) == Kw::decltype_ && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t + 1, Tok::RParen);
-            if (!function_pack && bare) function_pack = param_pack_count(s, decl, env.inst, &length);
+            if (!function_pack && (bare || sized)) function_pack = param_pack_count(s, decl, env.inst, &length);
             if (!function_pack) continue;
         }
         if ((!is_template_param(d.kind) && !bound_pack && !function_pack) || !(d.flags & kDeclPack)) continue;

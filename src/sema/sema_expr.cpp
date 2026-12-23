@@ -5963,8 +5963,10 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     if (str_eq(text, str_lit("__builtin_launder"))) {
         // std::launder: the pointer it is given.
         Expr operand = type_expr(t, first_arg, depth + 1);
-        if (operand.type == 0 || s->p->nodes.data[first_arg].next != 0 || canonical_type(s, operand.type).kind != TypeKind::Pointer) return unknown();
-        return prvalue(canonical(s, operand.type) & ~kQualMask);
+        if (operand.type == 0 || s->p->nodes.data[first_arg].next != 0) return unknown();
+        QualType pointer = lvalue_converted(s, operand);  // (an array: a pointer to its first element)
+        if (pointer == 0 || canonical_type(s, pointer).kind != TypeKind::Pointer) return unknown();
+        return prvalue(canonical(s, pointer) & ~kQualMask);
     }
     if (text.len > 7 && std::memcmp(text.data, "__sync_", 7) == 0) {
         // GCC's older atomic operations on what a pointer to a whole number points to:
@@ -6414,6 +6416,8 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     list.is_list = true;
     bool uniform = true;
     u32 items = 0;
+    u32 row_items = 0;  // of the inner lists: how many initializers were typed for list_rows
+    bool rows_alike = true;
     QualType elems[8] = {};
     u32 recorded = 0;
     u8 nulls = 0;
@@ -6450,7 +6454,20 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         if (p->nodes.data[item].kind == NodeKind::InitList) {
             uniform = false;
             u32 inner = 0;
-            for (u32 child = p->nodes.data[item].first; child != 0 && inner < 254; child = p->nodes.data[child].next) inner += p->nodes.data[child].kind == NodeKind::Pack ? 254 : 1;
+            bool flat = true;
+            for (u32 child = p->nodes.data[item].first; child != 0 && inner < 254; child = p->nodes.data[child].next) {
+                NodeKind kind = p->nodes.data[child].kind;
+                inner += kind == NodeKind::Pack ? 254 : 1;
+                flat = flat && kind != NodeKind::Pack && kind != NodeKind::InitList && kind != NodeKind::Designator;
+            }
+            if (flat && inner > list.list_widest) list.list_widest = static_cast<u8>(inner);
+            rows_alike = rows_alike && flat && row_items + inner <= 16;
+            for (u32 child = p->nodes.data[item].first; child != 0 && rows_alike; child = p->nodes.data[child].next, ++row_items) {
+                Expr one = type_expr(t, child, depth + 1);
+                QualType type = one.type != 0 && !is_unresolved(s, one.type) && !one.is_list && one.bit_width == 0 ? canonical(s, one.type) & ~kQualMask : 0;
+                if (row_items == 0) list.list_rows = type;
+                rows_alike = type != 0 && type == list.list_rows;
+            }
             list.list_nested = items == 0 && p->nodes.data[item].next == 0 ? static_cast<u8>(inner + 1) : 0;
             u32 only = p->nodes.data[item].first;
             NodeKind only_kind = only != 0 ? p->nodes.data[only].kind : NodeKind::InitList;
@@ -6506,6 +6523,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         for (u32 i = 0; i < recorded; ++i) s->type_lists.push(elems[i]);
         list.list_nulls = nulls;
     }
+    if (!rows_alike || list.list_lists == 0) list.list_rows = 0;
     return list;
 }
 
@@ -6672,6 +6690,15 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
                 t->invalid = true;
                 made = false;
                 break;
+            }
+        }
+        // ("{{1, 2}, {3}}" for "int (&&)[2][2]": rows of the row's own type of number, none longer
+        // than a row, so nothing narrows and each row is made.)
+        if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_count != 0 && args[i].list_count <= pc.b && args[i].list_rows != 0) {
+            const Type row = canonical_type(s, pc.a);
+            if (row.kind == TypeKind::Array && row.b != 0 && !(row.flags & kTypeIncomplete) && args[i].list_widest <= row.b &&
+                (canonical(s, row.a) & ~kQualMask) == args[i].list_rows) {
+                continue;
             }
         }
         if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_count != 0 && args[i].list_count <= pc.b &&
@@ -8639,12 +8666,14 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
             if (member && !is_static && (d.kind == DeclKind::Field || d.kind == DeclKind::Function || from_template)) {
                 // (In a template's instance, the class is that instance's: "&STableRow::GetBorder"
                 // in STableRow<T>. Of a data member of an unnamed union or struct, "&FParticleOrder::Z"
-                // of "union { float Z; uint32 C; };", the named class around it.)
+                // of "union { float Z; uint32 C; };", the class around it. A class with no name may be
+                // named otherwise, "&decltype(x)::m".)
                 u32 parent = d.parent;
-                for (u32 hops = 0; d.kind == DeclKind::Field && parent != 0 && p->decls.data[parent].kind == DeclKind::Class && p->decls.data[parent].name == 0 && hops < 8; ++hops) {
+                for (u32 hops = 0; d.kind == DeclKind::Field && parent != 0 && p->decls.data[parent].kind == DeclKind::Class && p->decls.data[parent].name == 0 &&
+                                   (p->decls.data[parent].reserved & kClassAnonymousMember) != 0 && hops < 8; ++hops) {
                     parent = p->decls.data[parent].parent;
                 }
-                if (parent == 0 || p->decls.data[parent].kind != DeclKind::Class || p->decls.data[parent].name == 0 || is_explicit_specialization(s, parent)) return unknown();
+                if (parent == 0 || p->decls.data[parent].kind != DeclKind::Class || is_explicit_specialization(s, parent)) return unknown();
                 Expr member_type = from_template ? type_expr(t, n.first, depth + 1) : decl_expr(t, decl, inst, depth);
                 if (from_template && member_type.type == 0) {
                     // (Of several member function templates, the one the call it is given to
@@ -11903,6 +11932,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Kw k = kw_at(s, n.tok);
             if (k == Kw::builtin_offsetof) return prvalue(type_builtin(s, Builtin::ULongLong));
             if (k == Kw::noop || k == Kw::builtin_types_compatible_p) return prvalue(type_builtin(s, Builtin::Int));
+            if (k == Kw::builtin_available) return prvalue(type_builtin(s, Builtin::Bool));
             if (k == Kw::builtin_choose_expr) {
                 // "__builtin_choose_expr(c, a, b)": a or b, as it is (an lvalue stays one).
                 u32 chosen = chosen_operand(s, node, t->env);
@@ -15000,6 +15030,61 @@ static bool constructs_self(Typer* t, u32 node, QualType self, u32 depth) {
     return made.type == 0 || is_unresolved(s, made.type) || (canonical(s, made.type) & ~kQualMask) == self;
 }
 
+// Whether "return x;" moves from x: a variable or a parameter of the function, not a reference
+// to an lvalue and not static. It is about to end, and the object is made from it as from
+// something that is. `value` is x as typed.
+bool moved_when_returned(Typer* t, u32 node, Expr value, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (value.category != kLvalue) return false;
+    // "return x;" where x is a variable or a parameter of the function, not a
+    // reference and not static: it is about to end, and the object is made from
+    // it as from something that is.
+    u32 named = node;
+    while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+    u32 var = p->nodes.data[named].kind == NodeKind::Name ? p->nodes.data[named].ref : 0;
+    const Decl* vd = var != 0 ? &p->decls.data[var] : nullptr;
+    // (Only a variable of the function or lambda whose body holds the return: one of
+    // around the lambda, or one its captures declare, is a member of the closure or
+    // somebody else's, and lives on.)
+    bool its_own = vd != nullptr && (t->lambda_count == 0 || (s->p->nodes.data[t->lambdas[t->lambda_count - 1]].tok < vd->tok && !is_init_capture(s, var)));
+    if (!its_own || (vd->kind != DeclKind::Var && vd->kind != DeclKind::Param) || !(vd->flags & kDeclLocal)) return false;
+    QualType declared = expr_decl_type(s, var, t->body_inst != 0 ? t->env.inst : 0);
+    // (Its type deduced, "TUniquePtr PaintScope = MakeUnique<D>(...)": the one
+    // the name has.)
+    if (declared != 0 && is_unresolved(s, declared)) {
+        // (Or "auto x = ...", no reference: the type the name has.)
+        Tok op = Tok::None;
+        bool is_auto = unresolved_why(s, declared) == Why::Auto;
+        bool plain_auto = is_auto && simple_declarator(s, var, &op) && op == Tok::None;
+        // ("auto&& r = static_cast<C&&>(c);" is an rvalue reference, as what it
+        // is deduced from says.)
+        Expr from = {};
+        if (is_auto && !plain_auto && op == Tok::AmpAmp && vd->init != 0) {
+            u32 written = vd->init;
+            const Node in = p->nodes.data[written];
+            if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last) written = in.first;
+            from = type_expr(t, written, depth + 1);
+        }
+        declared = plain_auto ? value.type
+                   : from.type != 0 && from.category != kLvalue ? canonical(s, from.type) & ~kQualMask
+                   : deduced_class_variable(t, var, depth + 1);
+    }
+    // (A variable that is an rvalue reference to an object is moved from too, as
+    // C++20 has it.)
+    if (declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::RValueRef) declared = canonical_type(s, declared).a;
+    bool plain = declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Record &&
+                 !(qt_quals(canonical(s, declared)) & kQualVolatile);
+    const DeclSyntax* vx = syntax_or_null(s, var);
+    for (u32 tok = vx != nullptr ? vx->spec_first : 0; vx != nullptr && tok < vx->spec_end && plain; ++tok) {
+        Tok kind = tok_at(s, tok).kind;
+        if (kind == Tok::Less || kind == Tok::LParen) break;
+        Kw k = kw_at(s, tok);
+        if (k == Kw::static_ || k == Kw::thread_local_ || k == Kw::extern_) plain = false;
+    }
+    return plain;
+}
+
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -15061,36 +15146,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             if (value.type == 0) return unknown_result;
             // A value of the class itself: the object is that value, no constructor between.
             if (value.category == kPrvalue && (canonical(s, value.type) & ~kQualMask) == self) return none;
-            if (t->returned == init && value.category == kLvalue) {
-                // "return x;" where x is a variable or a parameter of the function, not a
-                // reference and not static: it is about to end, and the object is made from
-                // it as from something that is.
-                u32 named = init;
-                while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
-                u32 var = p->nodes.data[named].kind == NodeKind::Name ? p->nodes.data[named].ref : 0;
-                const Decl* vd = var != 0 ? &p->decls.data[var] : nullptr;
-                if (vd != nullptr && (vd->kind == DeclKind::Var || vd->kind == DeclKind::Param) && (vd->flags & kDeclLocal)) {
-                    QualType declared = expr_decl_type(s, var, t->body_inst != 0 ? t->env.inst : 0);
-                    // (Its type deduced, "TUniquePtr PaintScope = MakeUnique<D>(...)": the one
-                    // the name has.)
-                    if (declared != 0 && is_unresolved(s, declared)) {
-                        // (Or "auto x = ...", no reference: the type the name has.)
-                        Tok op = Tok::None;
-                        bool plain_auto = unresolved_why(s, declared) == Why::Auto && simple_declarator(s, var, &op) && op == Tok::None;
-                        declared = plain_auto ? value.type : deduced_class_variable(t, var, depth + 1);
-                    }
-                    bool plain = declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Record &&
-                                 !(qt_quals(canonical(s, declared)) & kQualVolatile);
-                    const DeclSyntax* vx = syntax_or_null(s, var);
-                    for (u32 tok = vx != nullptr ? vx->spec_first : 0; vx != nullptr && tok < vx->spec_end && plain; ++tok) {
-                        Tok kind = tok_at(s, tok).kind;
-                        if (kind == Tok::Less || kind == Tok::LParen) break;
-                        Kw k = kw_at(s, tok);
-                        if (k == Kw::static_ || k == Kw::thread_local_ || k == Kw::extern_) plain = false;
-                    }
-                    if (plain) value.category = kXvalue;
-                }
-            }
+            if (t->returned == init && moved_when_returned(t, init, value, depth)) value.category = kXvalue;
             args[argc++] = value;
             copy_init = !direct;
             if (copy_init) {

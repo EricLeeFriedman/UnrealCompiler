@@ -519,8 +519,8 @@ bool parse_statement(Parser* p) {
         case Kw::asm_:
             p->node = node_new(p, NodeKind::Asm, first);
             bump(p);
-            while (at_kw(p, Kw::volatile_) || at_kw(p, Kw::inline_) || at_kw(p, Kw::goto_)) bump(p);
-            if (at(p, Tok::LParen)) {
+            if (at_gnu_asm(p)) {
+                while (!at(p, Tok::LParen)) bump(p);
                 // The GNU form: "text" : outputs : inputs : clobbers : labels. An output or an
                 // input is [name] "constraint" (expression).
                 u32 made = p->node;
@@ -548,24 +548,24 @@ bool parse_statement(Parser* p) {
                 nest_end(p, saved);
                 if (!ok || !expect(p, Tok::RParen, "expected ')' after the asm statement")) return false;
                 p->node = made;
-            } else if (at(p, Tok::LBrace)) {
-                if (!skip_balanced(p)) return fail(p, "expected the asm statement's text");
-            } else if (!at(p, Tok::RBrace) && !at(p, Tok::Eof) && !(cur(p).flags & kTokStartOfLine)) {
-                // MS: "__asm mov eax, x" is one line of instructions, up to the end of the line (or
-                // the next __asm, or a '}' that closes the block it sits in).
-                while (!at(p, Tok::Eof) && !at(p, Tok::RBrace) && !at_kw(p, Kw::asm_) && !(cur(p).flags & kTokStartOfLine)) bump(p);
-            } else {
+            } else if (!skip_ms_asm(p)) {
                 return fail(p, "expected the asm statement's text");
             }
             eat(p, Tok::Semi);
             return true;
         case Kw::if_exists:
         case Kw::if_not_exists:
-            p->node = node_new(p, NodeKind::MsIfExists, first);
-            bump(p);
-            if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '('");
-            if (!at(p, Tok::LBrace) || !skip_balanced(p)) return fail(p, "expected '{'");
-            return true;
+            {
+                // (Statements whose condition holds are not read yet: they are in no block of their own.)
+                const NameExists wanted = kw(p) == Kw::if_exists ? NameExists::Yes : NameExists::No;
+                bump(p);
+                const u32 condition = p->pos;
+                NameExists exists = NameExists::NotKnown;
+                if (!parse_exists_condition(p, &exists)) return false;
+                const bool nothing = exists != wanted && exists != NameExists::NotKnown;
+                p->node = node_new(p, nothing ? NodeKind::Null : NodeKind::MsIfExists, first);
+                return skip_exists_group(p, condition, nothing);
+            }
         case Kw::label:
             p->node = node_new(p, NodeKind::Null, first);
             while (!at(p, Tok::Semi) && !at(p, Tok::Eof)) bump(p);

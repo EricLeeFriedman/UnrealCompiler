@@ -39,14 +39,14 @@ namespace uc {
     X(virtual_inheritance, "__virtual_inheritance") X(underlying_type, "__underlying_type") X(type_transform, "__add_lvalue_reference") \
     X(builtin_offsetof, "__builtin_offsetof") X(builtin_va_arg, "__builtin_va_arg") \
     X(builtin_bit_cast, "__builtin_bit_cast") X(builtin_choose_expr, "__builtin_choose_expr") \
-    X(builtin_types_compatible_p, "__builtin_types_compatible_p") X(thread, "__thread") \
+    X(builtin_types_compatible_p, "__builtin_types_compatible_p") X(builtin_available, "__builtin_available") X(thread, "__thread") \
     X(generic_, "_Generic") X(noreturn_, "_Noreturn") X(atomic_, "_Atomic") X(label, "__label__") \
     X(real, "__real") X(imag, "__imag") X(null, "__null") X(unknown_anytype, "__unknown_anytype") \
     X(func_name, "__FUNCTION__") X(type_trait, "__is_trivially_copyable")
 
 // X("other spelling", name)
 #define UC_KEYWORD_ALIASES(X) \
-    X("_ExtInt", bitint) X("__alignof", alignof_) X("__alignof__", alignof_) X("_Alignof", alignof_) X("__builtin_alignof", alignof_) \
+    X("_ExtInt", bitint) X("__alignof", alignof_) X("__alignof__", alignof_) X("_Alignof", alignof_) X("__builtin_alignof", alignof_) X("__builtin_omp_required_simd_align", alignof_) \
     X("_Alignas", alignas_) X("__asm", asm_) X("_asm", asm_) X("__asm__", asm_) X("__attribute", attribute) \
     X("_cdecl", cdecl_) X("_stdcall", stdcall_) X("_fastcall", fastcall_) X("_thiscall", thiscall_) \
     X("_vectorcall", vectorcall_) X("_pascal", pascal_) X("__inline", inline_) X("__inline__", inline_) X("_inline", inline_) \

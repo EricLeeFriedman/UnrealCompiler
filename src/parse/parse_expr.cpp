@@ -330,8 +330,8 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
         if (!expect(p, Tok::ColonColon, "expected '::' after __super")) return false;
         qualified = true;
         dependent = true;
-    } else if ((mode & kNameWantType) && at_kw(p, Kw::decltype_) && !(mode & kNameAfterDependent)) {
-        // "typename decltype(x)::type". (The operand is parsed, and kept for the type, as
+    } else if ((mode & (kNameWantType | kNameDeclarator)) != 0 && at_kw(p, Kw::decltype_) && !(mode & kNameAfterDependent)) {
+        // "typename decltype(x)::type", or "friend void decltype(x)::f()". (The operand is parsed, and kept for the type, as
         // "decltype(x)::type" without "typename" is.)
         u32 decltype_tok = p->pos;
         bump(p);
@@ -658,6 +658,35 @@ bool peek_name(Parser* p, NameInfo* out, u32 mode, u32* end_pos) {
     if (end_pos != nullptr) *end_pos = p->pos;
     look_end(p, mark);
     return ok;
+}
+
+bool parse_exists_condition(Parser* p, NameExists* exists) {
+    *exists = NameExists::NotKnown;
+    if (!at(p, Tok::LParen)) return fail(p, "expected '('");
+    Mark mark = look_begin(p);
+    bump(p);
+    NameInfo name = {};
+    const bool named = parse_name(p, &name, kNameNoGuess) && at(p, Tok::RParen);
+    look_end(p, mark);
+    if (!skip_balanced(p)) return fail(p, "expected ')'");
+    if (!at(p, Tok::LBrace)) return fail(p, "expected '{'");
+    // (Operators, constructors and the like are not asked about here, nor members of a template's instance, which may be another's.)
+    if (!named || (name.flags & (kNameIsOperator | kNameIsConversion | kNameIsConstructor | kNameIsDestructor)) || name.kind == NameKind::Dependent || name.dependent_scope || name.template_qualifiers != 0) return true;
+    if (name.flags & kNameQualified) {
+        if (name.scope == 0 || scope_is_templated(p, name.scope)) return true;
+    }
+    if (name.decl != 0) {
+        *exists = NameExists::Yes;
+    } else if (name.kind == NameKind::Unknown) {
+        Str text = strtab_get(&p->pp->session->idents, StrId{name.name});
+        if (text.len != 0 && text.data[0] != '_') *exists = NameExists::No;
+    }
+    return true;
+}
+
+bool skip_exists_group(Parser* p, u32 condition, bool known) {
+    if (!known && p->tentative == 0) p->skipped_groups.push(condition);
+    return skip_balanced(p) || fail(p, "expected '}'");
 }
 
 // ---- expressions ----------------------------------------------------------------------------
@@ -1099,6 +1128,14 @@ bool parse_primary(Parser* p) {
             }
             return parse_functional_cast_tail(p, node_type(p, first));
         }
+        case Kw::typeof_: {
+            // GNU's "typeof(x)(v)" in C++, as "decltype(x)(v)" is read.
+            if (p->lang_c) break;
+            DeclSpec ds = {};
+            if (!parse_decl_specifiers(p, &ds, DeclCtx::TypeOnly)) return false;
+            give(p, &ds.orphans);
+            return parse_functional_cast_tail(p, node_type(p, first));
+        }
         case Kw::static_cast_:
         case Kw::dynamic_cast_:
         case Kw::const_cast_:
@@ -1183,6 +1220,12 @@ bool parse_primary(Parser* p) {
         case Kw::builtin_va_arg: return parse_builtin_operands(p, NodeKind::Builtin, "et");
         case Kw::builtin_bit_cast: return parse_builtin_operands(p, NodeKind::Builtin, "te");
         case Kw::builtin_types_compatible_p: return parse_builtin_operands(p, NodeKind::Builtin, "tt");
+        case Kw::builtin_available:
+            // "__builtin_available(macos 10.12, *)": platforms and their versions, which name nothing.
+            p->node = node_new(p, NodeKind::Builtin, p->pos);
+            bump(p);
+            if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected ')' after the platforms of __builtin_available");
+            return true;
         case Kw::builtin_choose_expr: {
             u32 made = node_new(p, NodeKind::Builtin, p->pos);
             bump(p);
@@ -1675,6 +1718,7 @@ bool parse_lambda(Parser* p) {
     Declarator d = {};
     if (ok && at(p, Tok::LParen)) {
         ok = parse_parameter_clause(p, &d, true);
+        if (ok) refuse_star_bound(p, &d);
         if (ok) {
             // The parameters are found again from the Lambda node: the first, and how many.
             if (made != 0) {
@@ -1775,6 +1819,7 @@ bool parse_requires_expression(Parser* p) {
     if (at(p, Tok::LParen)) {
         Declarator d = {};
         ok = parse_parameter_clause(p, &d, true);
+        if (ok) refuse_star_bound(p, &d);
         if (ok && d.proto_scope != 0 && p->tentative == 0) p->scopes.data[d.proto_scope].reserved = kScopeOfRequires;
         if (ok) {
             // clang's list has a requires-expression's parameters twice (once as the

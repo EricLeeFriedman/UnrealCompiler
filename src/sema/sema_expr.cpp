@@ -826,6 +826,9 @@ Builtin unsigned_of(Builtin b) {
     }
 }
 
+// What "!x", "a == b", "a < b", "a && b" and "a || b" are: a bool, and in C an int.
+static QualType truth_type(Sema* s) { return type_builtin(s, s->p->lang_c ? Builtin::Int : Builtin::Bool); }
+
 // The type an operand of integer or unscoped enum type has after the integral promotions, or
 // the floating type it has; None if it is not arithmetic.
 Builtin promoted(Sema* s, const Expr& e) {
@@ -7919,7 +7922,7 @@ Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
         // A complex number: its negation, itself, or with "~" its conjugate; "!" whether it
         // is zero.
         if (op == Tok::Plus || op == Tok::Minus || op == Tok::Tilde) return prvalue(canonical(s, e.type) & ~kQualMask);
-        if (op == Tok::Exclaim) return prvalue(type_builtin(s, Builtin::Bool));
+        if (op == Tok::Exclaim) return prvalue(truth_type(s));
         if (op != Tok::Amp) return unknown();
     }
     if (canonical_type(s, e.type).kind == TypeKind::Vector && (op == Tok::Plus || op == Tok::Minus || op == Tok::Tilde)) {
@@ -7967,7 +7970,7 @@ Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
         }
         case Tok::Exclaim:
             if (c.kind == TypeKind::Enum && is_scoped_enum(s, c)) return unknown();
-            return prvalue(type_builtin(s, Builtin::Bool));
+            return prvalue(truth_type(s));
         case Tok::PlusPlus:
         case Tok::MinusMinus:
             // (C increments an enumeration's variable as its integer type; C++ has no such operator.)
@@ -8040,7 +8043,7 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
             case Tok::LessLess: case Tok::GreaterGreater:
                 return prvalue(is_bit_int(ca) ? canonical(s, a.type) & ~kQualMask : type_builtin(s, promoted(s, a)));
             case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual:
-                return prvalue(type_builtin(s, Builtin::Bool));
+                return prvalue(truth_type(s));
             default: break;
         }
     }
@@ -8053,7 +8056,7 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
         if (common == Builtin::None) return unknown();
         switch (op) {
             case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: return prvalue(type_complex(s, type_builtin(s, common)));
-            case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::AmpAmp: case Tok::PipePipe: return prvalue(type_builtin(s, Builtin::Bool));
+            case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::AmpAmp: case Tok::PipePipe: return prvalue(truth_type(s));
             case Tok::Comma: return b;
             case Tok::Equal: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual:
                 if (a.category != kLvalue) return unknown();
@@ -8107,7 +8110,7 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
         case Tok::AmpAmp:
         case Tok::PipePipe:
             if (scoped) return unknown();
-            return prvalue(type_builtin(s, Builtin::Bool));
+            return prvalue(truth_type(s));
         case Tok::Spaceship: {
             // "a <=> b" of two whole numbers of one kind of sign, two bools, two of one enum, or two pointers: a
             // std::strong_ordering, the class the standard library declares. Of numbers one of
@@ -8152,7 +8155,7 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
                 bool nulls = ca.kind == TypeKind::Builtin && cb.kind == TypeKind::Builtin && (np_a || np_b) && (np_a || a.is_null) && (np_b || b.is_null);
                 if (!nulls) return unknown();
             }
-            return prvalue(type_builtin(s, Builtin::Bool));
+            return prvalue(truth_type(s));
         }
         case Tok::Plus:
         case Tok::Minus: {
@@ -8354,7 +8357,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         }
         if (builtin.type == 0) possible = 0;
     } else if (possible == -1 && (to_bool || compares)) {
-        builtin = prvalue(type_builtin(s, Builtin::Bool));  // whichever conversion it is
+        builtin = prvalue(truth_type(s));  // whichever conversion it is
     }
     if (!any_class && !any_enum && builtin.type == 0 && t->judging && count == 2 && op != Tok::Plus) {
         // (Where it is judged whether the expression is well-formed, a number and a pointer
@@ -11508,7 +11511,7 @@ Expr fold_expr(Typer* t, u32 node, u32 depth) {
     if (have && made.type == 0) return unknown();
     if (!have && f.use.count == 0) {
         if (op == Tok::Comma) return prvalue(type_builtin(s, Builtin::Void));
-        if (op == Tok::AmpAmp || op == Tok::PipePipe) return prvalue(type_builtin(s, Builtin::Bool));
+        if (op == Tok::AmpAmp || op == Tok::PipePipe) return prvalue(truth_type(s));
         return unknown();
     }
     for (u32 i = 0; i < f.use.count; ++i) {

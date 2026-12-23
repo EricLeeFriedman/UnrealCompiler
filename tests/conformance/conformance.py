@@ -260,6 +260,9 @@ def retarget(source, target):
     text = re.sub(r"= comdat (largest|exactmatch|samesize)$", "= comdat any", text, flags=re.M)
     text = re.sub(r'%"[^"]*"|(?<![\w.$])c"[^"]*"|([@$])"([^"]*)"',
                   lambda m: m.group(0) if m.group(1) is None else m.group(1) + '"' + gen_ir_cases.host_name(m.group(2)) + '"', text)
+    # (An operator delete the host has no such name for: a "new" whose constructor may throw calls it as the exception passes, which
+    # clang leaves out where it sees that the constructor does not. A program that really deletes does not link for clang either.)
+    text = re.sub(r'^declare dso_local void (@"\?\?(?:3|_V)[.]YA)', r"declare extern_weak void \1", text, flags=re.M)
     with open(target, "w", encoding="utf-8") as f:
         f.write(text)
 

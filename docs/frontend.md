@@ -1127,6 +1127,10 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `-Wself-compare`): a variable or parameter compared with itself (not floating point or
   volatile), and a comparison of two different local arrays. The clang-verify harness passes it,
   as clang has it on by default.
+- **`-Winaccessible-base`** (in `-Wall`, `-Wextra` and `-Weverything`): a direct base class that
+  is also a base of another base (`struct D : B, A {}` where `B` has an `A`), so that no
+  conversion can name it. Not classes made from templates yet. The clang-verify harness passes
+  it, as clang has it on by default.
 - **`-Wimplicit-fallthrough`**: a case label reached by running on from the case before it;
   `[[fallthrough]]` stops it. Not part of `-Wall` or `-Wextra`, as in clang.
 - **`-Wdeprecated-copy`** and its `-with-dtor`, `-with-user-provided-copy` and

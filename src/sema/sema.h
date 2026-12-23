@@ -371,7 +371,7 @@ struct BaseSpec {
     u32 inst;
     u8 is_virtual;
     u8 access;  // kBaseSpecPublic, kBaseSpecProtected or kBaseSpecPrivate
-    u16 reserved2;
+    u16 at;     // where its name is written, in tokens from the class's first specifier (0: too far to say)
 };
 UC_ASSERT_PLAIN_DATA(BaseSpec);
 inline constexpr u8 kBaseSpecPublic = 0;
@@ -491,6 +491,8 @@ enum class DiagCode : u16 {
     InvalidConversion,
     NoMember,
     MemberInTwoBases,
+    BaseInTwoPlaces,
+    BaseInaccessible,
     BitFieldTooWide,
     ConstexprNotConstant,
     JumpOutsideLoop,

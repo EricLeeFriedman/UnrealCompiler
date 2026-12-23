@@ -261,6 +261,9 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst);
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 // Whether member function `fn` is static: it says so, or it is an allocation or deallocation function.
 bool is_static_member(Sema* s, u32 fn);
+// Whether an object of class `derived` certainly has more than one subobject of class `base` (a virtual base is one
+// however often it is named): no conversion to it is unambiguous, [conv.ptr]/3.
+bool base_is_repeated(Sema* s, Entity derived, Entity base);
 // Whether `base` is `derived` or one of its bases. False with *why set if it cannot be told.
 bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
 

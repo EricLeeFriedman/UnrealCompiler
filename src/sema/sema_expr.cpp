@@ -8971,7 +8971,15 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
                    (from.kind == TypeKind::Record && (to_pointer || to_number));
         if (!bad) return;
     } else {
-        if (expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) return;
+        if (expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) {
+            // (A pointer to a class made one to a base the class has twice: the conversion is made, then ill-formed.)
+            const Type derived = from_pointer ? canonical_type(s, from.a) : Type{};
+            const Type base = to_pointer ? canonical_type(s, to.a) : Type{};
+            if (derived.kind == TypeKind::Record && base.kind == TypeKind::Record && base_is_repeated(s, Entity{derived.a, derived.d}, Entity{base.a, base.d})) {
+                sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::BaseInTwoPlaces);
+            }
+            return;
+        }
         // ("return x;" of a local of a class is first taken as an rvalue, [class.copy.elision]/3: by an
         // "operator int*() &&" of its class.)
         const Node& named = p->nodes.data[value_node];
@@ -18679,6 +18687,33 @@ static void check_using_declaration(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMember);
 }
 
+// "struct D : B, A {};" where B has an A too: nothing can convert a D to its own direct base A, a warning (-Winaccessible-base). (A class
+// that is no template's, as written.)
+static void check_bases_accessible(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Class || !(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclUnion)) || p->lang_c) return;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    // (Two bases are written with a comma between: most classes are done here.)
+    if (sx == nullptr || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    bool comma = false;
+    for (u32 t = sx->spec_first; t < sx->spec_end && !comma; ++t) comma = tok_is(s, t, Tok::Comma);
+    if (!comma || decl_is_dependent(s, decl)) return;
+    const u32 first = sx->spec_first;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (!class_bases(s, decl, 0, &bases, &count, &why)) return;
+    for (u32 i = 0; i < count && count > 1; ++i) {
+        // (Copied: asking about a base may read other classes' bases, and the list may move.)
+        if (!class_bases(s, decl, 0, &bases, &count, &why)) return;
+        const BaseSpec b = bases[i];
+        if (b.decl != 0 && b.at != 0 && base_is_repeated(s, Entity{decl, 0}, Entity{b.decl, b.inst})) {
+            sema_report(s, first + b.at, DiagSeverity::Warning, DiagCode::BaseInaccessible);
+        }
+    }
+}
+
 Str sema_print_expression_types(Sema* s, Arena* arena) {
     const Parser* p = s->p;
     expression_tables_begin(s);
@@ -18702,6 +18737,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_initializers(s, decl);
+    for (u32 decl = 1; decl < p->decls.count && (s->options.warnings & kWarnInaccessibleBase); ++decl) check_bases_accessible(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_string_fits(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_operator_parameters(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_only_attributes(s, decl);

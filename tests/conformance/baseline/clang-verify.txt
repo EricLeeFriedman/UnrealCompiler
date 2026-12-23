@@ -571,6 +571,7 @@ SemaCXX/deleted-operator.cpp
 SemaCXX/deprecated-copy-with-dtor.cpp
 SemaCXX/deprecated-copy-with-user-provided-copy.cpp
 SemaCXX/deprecated-copy-with-user-provided-dtor.cpp
+SemaCXX/derived-to-base-ambig.cpp
 SemaCXX/devirtualize-vtable-marking.cpp
 SemaCXX/dllimport-memptr.cpp
 SemaCXX/do-while-scope.cpp

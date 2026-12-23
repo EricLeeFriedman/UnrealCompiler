@@ -1,0 +1,42 @@
+// "this" by a default capture: for a non-static member chosen, or one that may be.
+int seen = 0;
+struct O {
+  void x(int) {}
+  static void x(double) { seen += 5; }
+};
+struct A {
+  int k;
+  void f(int v) { seen += v + k; }
+  static void f(double) { seen += 1000; }
+  static void g(int v) { seen += v; }
+  static void g(double) { seen += 2000; }
+  int b() {
+    int sizes = 0;
+    auto l0 = [&](auto z) { f(z); };
+    sizes = sizes * 10 + (sizeof l0 == sizeof(void*));
+    l0(0.0);
+    l0(1);
+    auto l00 = [&](auto z) { g(z); };
+    sizes = sizes * 10 + (sizeof l00 == sizeof(void*));
+    l00(0.0);
+    l00(2);
+    auto l1 = [&](auto z) { sizeof(f(z), 1); };
+    sizes = sizes * 10 + (sizeof l1 == sizeof(void*));
+    l1(0);
+    auto l2 = [&](auto) { f(2.4); };
+    auto l3 = [&](auto) { f(3); };
+    sizes = sizes * 10 + (sizeof l2 == sizeof(void*));
+    sizes = sizes * 10 + (sizeof l3 == sizeof(void*));
+    l2(0);
+    l3(0);
+    auto l4 = [&](auto) { O::x(2.4); };
+    sizes = sizes * 10 + (sizeof l4 == sizeof(void*));
+    l4(0);
+    return sizes;
+  }
+};
+int run() {
+  A a{7};
+  int sizes = a.b();
+  return sizes * 100000 + seen;
+}

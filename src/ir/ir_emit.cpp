@@ -23464,6 +23464,24 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
     }
 }
 
+// Whether the function `named`, or with `whole_set` one in its overload set, is a member that is
+// not static.
+bool names_instance_member(Emit* e, u32 named, bool whole_set) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Decl& first = p->decls.data[named];
+    for (u32 x = named; x != 0; x = whole_set ? p->decls.data[x].prev_named : 0) {
+        if (p->decls.data[x].scope != first.scope || p->decls.data[x].name != first.name) continue;
+        // (A using-declaration of a base's member, "using Base::Bar;": the function it brings in.)
+        u32 fn = p->decls.data[x].kind == DeclKind::FunctionTemplate ? p->decls.data[x].target : x;
+        for (u32 hops = 0; hops < 8 && fn != 0 && p->decls.data[fn].kind == DeclKind::UsingDecl; ++hops) fn = p->decls.data[fn].target;
+        if (fn != 0 && p->decls.data[fn].kind == DeclKind::FunctionTemplate) fn = p->decls.data[fn].target;
+        if (fn == 0) continue;
+        if (p->decls.data[fn].kind == DeclKind::Field || !has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;
+    }
+    return false;
+}
+
 // Whether the tree at `node` names "this", or a member of the class that is not static by its
 // name ("m" is "this->m", "Base::f()" is "this->Base::f()").
 bool names_this(Emit* e, u32 node, u32 depth) {
@@ -23472,6 +23490,20 @@ bool names_this(Emit* e, u32 node, u32 depth) {
     if (node == 0 || depth > 400) return node != 0;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::This) return true;
+    // (Nothing in "sizeof" is evaluated, so nothing in it is captured.)
+    if (n.kind == NodeKind::Sizeof) return false;
+    if (n.kind == NodeKind::Call && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name) {
+        // "f(2.4)" of overloads some static and some not: the one chosen says. Only where the
+        // arguments are literals, whose choice no type of the lambda's own can change.
+        bool literals = true;
+        for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) literals &= p->nodes.data[arg].kind == NodeKind::Number;
+        u32 chosen = 0;
+        u32 chosen_inst = 0;
+        if (literals && body_callee(&e->typer, node, &chosen, &chosen_inst) && p->decls.data[chosen].kind == DeclKind::Function &&
+            has_specifier(s, member_declaration(s, chosen, 0), Kw::static_)) {
+            return false;
+        }
+    }
     // (A name the parser found nothing for, "SuperType::GetPathName" of a base that is a
     // template's parameter: as the function's typer finds it.)
     u32 named = n.ref;
@@ -23482,12 +23514,9 @@ bool names_this(Emit* e, u32 node, u32 depth) {
         bool member = p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclFriend);
         if (member && d.kind == DeclKind::Field) return true;
         if (member && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::UsingDecl)) {
-            // (A using-declaration of a base's member, "using Base::Bar;": the function it brings in.)
-            u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : named;
-            for (u32 hops = 0; hops < 8 && fn != 0 && p->decls.data[fn].kind == DeclKind::UsingDecl; ++hops) fn = p->decls.data[fn].target;
-            if (fn != 0 && p->decls.data[fn].kind == DeclKind::FunctionTemplate) fn = p->decls.data[fn].target;
-            if (fn != 0 && p->decls.data[fn].kind == DeclKind::Field) return true;
-            if (fn != 0 && !has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;
+            // (A qualified name, "FModuleManager::LoadModuleChecked" with both kinds, is most
+            // often of a class that is not this one or a base: only the one found is asked.)
+            if (names_instance_member(e, named, !tok_is(s, n.tok - 1, Tok::ColonColon))) return true;
         }
     }
     if (n.kind == NodeKind::DeclStmt) {

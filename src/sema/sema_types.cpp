@@ -802,6 +802,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
+        case DiagCode::IncompletePointee: return "arithmetic on a pointer to a class that is never defined";
+        case DiagCode::IncompleteCast: return "a value of a class that is never defined is made";
+        case DiagCode::IncompleteBase: return "a base class that is never defined, or the class itself";
+        case DiagCode::VoidObject: return "a variable or field has the type void";
         case DiagCode::TypedefConflicting: return "a typedef is declared again as another type";
         case DiagCode::InlineInBlock: return "a function declared in a block cannot be inline";
         case DiagCode::JumpBypassesVariable: return "a goto jumps past the declaration of a variable that is initialized or has a non-trivial constructor or destructor";

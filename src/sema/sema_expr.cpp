@@ -8323,6 +8323,19 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
 
 static bool never_defined_class(Sema* s, QualType type);
 
+// Whether an expression here is checked for its own errors: not one judged to see whether it is
+// valid, nor in a template or an operand that is not evaluated.
+static bool checked_here(Typer* t) {
+    return !t->in_template && !t->judging && t->body_inst == 0 && t->s->unevaluated == 0;
+}
+
+// A class that is never defined, used where a complete one is needed: reported at `tok`.
+static void require_complete(Typer* t, QualType type, u32 tok, DiagCode code) {
+    Sema* s = t->s;
+    if (tok == 0 || !checked_here(t) || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return;
+    if (never_defined_class(s, type)) sema_report(s, tok, DiagSeverity::Error, code);
+}
+
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
     // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
@@ -8433,6 +8446,15 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         }
     }
     if (!any_class && !any_enum) {
+        const bool steps = op == Tok::PlusPlus || op == Tok::MinusMinus;
+        const bool adds = count == 2 && (op == Tok::Plus || op == Tok::Minus || op == Tok::PlusEqual || op == Tok::MinusEqual);
+        for (u32 i = 0; i < count && (steps || adds); ++i) {
+            if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) continue;
+            const Type pc = canonical_type(s, operands[i].type);
+            if (pc.kind != TypeKind::Pointer) continue;
+            require_complete(t, canonical(s, pc.a), t->op_tok, DiagCode::IncompletePointee);
+            break;
+        }
         report_scalar_operands(t, op, operands, count);
         return builtin;
     }
@@ -9574,10 +9596,32 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
     const Scope& home = p->scopes.data[d.scope];
     if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || (d.kind == DeclKind::Var && home.kind == ScopeKind::Class && !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_))) return;
-    if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_))) return;
+    if (d.kind == DeclKind::Var && has_specifier(s, decl, Kw::typedef_)) return;
+    if (d.kind == DeclKind::Var && has_specifier(s, decl, Kw::extern_)) {
+        // ("extern I i;" is a declaration alone; of void it is an error in C++.)
+        // (Only one that says "void" is typed: typing each here would be early for the others.)
+        const QualType declared = !has_specifier(s, decl, Kw::void_) || decl_is_dependent(s, decl) ? 0 : decl_type(s, decl, 0);
+        const Type c = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
+        if (!p->lang_c && c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VoidObject);
+        return;
+    }
     if (decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
+    {
+        Type object = canonical_type(s, type);
+        if (object.kind == TypeKind::Builtin && object.builtin == Builtin::Void && !(p->lang_c && has_specifier(s, decl, Kw::extern_))) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VoidObject);
+            return;
+        }
+        // (A member of the class it is in, "struct R { R r; };": not complete there.)
+        for (u32 steps = 0; object.kind == TypeKind::Array && steps < 8; ++steps) object = canonical_type(s, object.a);
+        if (d.kind == DeclKind::Field && home.kind == ScopeKind::Class && object.kind == TypeKind::Record && object.d == 0 && object.a != 0 && home.owner != 0 &&
+            tag_key(s, object.a) == tag_key(s, home.owner)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+            return;
+        }
+    }
     if (!never_defined_class(s, type)) {
         // An object (or array of them) of an abstract class.
         Type c = canonical_type(s, type);
@@ -11222,6 +11266,7 @@ Expr cast_expr(Typer* t, const Node& n) {
     }
     const Type c = canonical_type(s, type);
     const u32 value_node = n.first != 0 ? s->p->nodes.data[n.first].next : 0;
+    require_complete(t, type, n.tok, DiagCode::IncompleteCast);
     if (n.kind == NodeKind::NamedCast && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && value_node != 0 &&
         s->p->nodes.data[value_node].next == 0 && s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack &&
         !is_unresolved(s, type)) {
@@ -11823,6 +11868,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Expr index = comma_index.type != 0 ? comma_index : type_expr(t, index_node, depth + 1);
             if (object.type == 0) return unknown();
             const Type oc = canonical_type(s, object.type);
+            if (oc.kind == TypeKind::Pointer) require_complete(t, canonical(s, oc.a), n.tok, DiagCode::IncompletePointee);
             if (oc.kind == TypeKind::Record && index.type == 0 && !t->in_template && p->nodes.data[index_node].kind == NodeKind::InitList) {
                 // "m[{a, b}]": the operator[] the list makes an argument for (fTetWild's
                 // "map_edge_to_intersecting_point[{{v1_id, v2_id}}]").
@@ -19370,6 +19416,34 @@ static void check_bases_accessible(Sema* s, u32 decl) {
     }
 }
 
+// "struct D : I {};" of a class I never defined, or of D itself: a base must be complete.
+static void check_bases_complete(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Class || !(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclUnion)) || p->lang_c) return;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr || pp_in_system_header(p->pp, p->toks.data[d.tok].loc) || decl_is_dependent(s, decl)) return;
+    // (The names after the ":" and each "," of the base list, template arguments passed over.)
+    bool list = false;
+    for (u32 t = sx->spec_first; t < sx->spec_end;) {
+        list = list || tok_is(s, t, Tok::Colon);
+        if (!list || !(tok_is(s, t, Tok::Colon) || tok_is(s, t, Tok::Comma))) {
+            ++t;
+            continue;
+        }
+        ++t;
+        while (t < sx->spec_end && (kw_at(s, t) == Kw::public_ || kw_at(s, t) == Kw::private_ || kw_at(s, t) == Kw::protected_ || kw_at(s, t) == Kw::virtual_)) ++t;
+        const u32 name = t;
+        const QualType base = t < sx->spec_end ? read_type_name_at(s, &t, sx->spec_end, Env{}) : 0;
+        if (t == name) continue;
+        if (base == 0 || is_unresolved(s, base)) continue;
+        const Type c = canonical_type(s, base);
+        if (c.kind == TypeKind::Record && c.d == 0 && c.a != 0 && (tag_key(s, c.a) == tag_key(s, decl) || never_defined_class(s, base))) {
+            sema_report(s, name, DiagSeverity::Error, DiagCode::IncompleteBase);
+        }
+    }
+}
+
 Str sema_print_expression_types(Sema* s, Arena* arena) {
     const Parser* p = s->p;
     expression_tables_begin(s);
@@ -19400,6 +19474,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_only_attributes(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_using_declaration(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_bases_complete(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_local_class_member(s, decl);

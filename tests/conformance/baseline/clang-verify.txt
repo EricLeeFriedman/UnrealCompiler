@@ -55,6 +55,7 @@ CXX/basic/basic.lookup/basic.lookup.unqual/p15.cpp
 CXX/basic/basic.scope/basic.scope.hiding/p2.cpp
 CXX/basic/basic.scope/basic.scope.local/p2.cpp
 CXX/basic/basic.scope/basic.scope.local/p4-0x.cpp
+CXX/basic/basic.scope/basic.scope.pdecl/p3.cpp
 CXX/basic/basic.scope/basic.scope.pdecl/p9.cpp
 CXX/basic/basic.start/basic.start.init/p2.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-nodef.cpp
@@ -253,6 +254,7 @@ FixIt/fixit-nullability-declspec.cpp
 FixIt/fixit-static-assert.cpp
 FixIt/no-typo.c
 FixIt/typo-using.cpp
+Layout/dump-complete-invalid.cpp
 Lexer/badstring_in_if0.c
 Lexer/comment-utf8.c
 Lexer/cxx0x_raw_string_delim_length.cpp
@@ -564,6 +566,7 @@ SemaCXX/coroutine-dealloc.cpp
 SemaCXX/coroutine-no-move-ctor.cpp
 SemaCXX/crash-GH10518.cpp
 SemaCXX/crash-GH121274.cpp
+SemaCXX/crash-GH76228.cpp
 SemaCXX/cv-unqual-rvalues.cpp
 SemaCXX/cxx0x-constexpr-const.cpp
 SemaCXX/cxx11-unused.cpp
@@ -597,6 +600,7 @@ SemaCXX/funcdname.cpp
 SemaCXX/function-overload-typo-crash.cpp
 SemaCXX/function-overloaded-redecl.cpp
 SemaCXX/function-pointer-arguments.cpp
+SemaCXX/gh102293.cpp
 SemaCXX/gh53815.cpp
 SemaCXX/gh84473.cpp
 SemaCXX/gnu-case-ranges.cpp
@@ -661,6 +665,7 @@ SemaCXX/restrict-this.cpp
 SemaCXX/short-wchar-sign.cpp
 SemaCXX/single-element-init-list.cpp
 SemaCXX/source_location.cpp
+SemaCXX/static-cast-complete-type.cpp
 SemaCXX/static-initializers.cpp
 SemaCXX/subst-restrict.cpp
 SemaCXX/suppress-availability-error-cf-options.cpp

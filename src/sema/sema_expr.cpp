@@ -9187,7 +9187,9 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     }
     bool to_pointer = to.kind == TypeKind::Pointer;
     bool to_number = to.kind == TypeKind::Builtin && to.builtin != Builtin::Void;
-    if (!to_pointer && !to_number) return;
+    // (A pointer to a data member; one to a member function may be taken from overloads, which its type picks.)
+    const bool to_member = !p->lang_c && to.kind == TypeKind::MemberPointer && canonical_type(s, to.a).kind != TypeKind::Function;
+    if (!to_pointer && !to_number && !to_member) return;
     Expr value = type_expr(t, value_node, 0);
     if (value.type == 0 || is_unresolved(s, value.type) || value.is_list) return;
     const Type from = canonical_type(s, value.type);
@@ -9374,6 +9376,27 @@ static void report_narrowing_list(Sema* s, Typer* t, QualType type, u32 list, u3
     }
 }
 
+// "int a[2] = 1;", "int b[2] = a;": an array takes a list or a string, not a number or another
+// variable. (Only those two are called errors; other values are left alone.)
+static void report_array_from_value(Sema* s, Typer* t, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    u32 node = d.init;
+    for (u32 steps = 0; steps < 8 && p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0; ++steps) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name) {
+        if (n.ref == 0 || (p->decls.data[n.ref].kind != DeclKind::Var && p->decls.data[n.ref].kind != DeclKind::Param)) return;
+        const Expr value = type_expr(t, node, 0);
+        if (value.type == 0 || is_unresolved(s, value.type)) return;
+        const TypeKind kind = canonical_type(s, value.type).kind;
+        if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Array) return;
+    } else if (n.kind != NodeKind::Number) {
+        return;
+    }
+    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+}
+
 // A variable of a number, an enumeration or a pointer type "T x = e;" (or "T x(e);").
 void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     const Parser* p = s->p;
@@ -9381,6 +9404,10 @@ void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     if (d.init == 0) return;
     if (p->nodes.data[d.init].kind == NodeKind::InitList) {
         report_narrowing_list(s, t, type, d.init, 0);
+        return;
+    }
+    if (canonical_type(s, type).kind == TypeKind::Array) {
+        report_array_from_value(s, t, decl);
         return;
     }
     u32 value_node = d.init;
@@ -15722,8 +15749,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
             c = canonical_type(s, type);
         }
         if (c.kind != TypeKind::Record) {
-            if (!is_array) report_invalid_initialization(s, t, decl, type);
-            else report_narrowing_list(s, t, canonical(s, declared), d.init, 0);
+            report_invalid_initialization(s, t, decl, is_array ? canonical(s, declared) : type);
             put_text(scratch, str_lit("-"));
             continue;
         }
@@ -19241,6 +19267,21 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note) {
     type_expr(&t, note.node, 0);
 }
 
+// "S() : p(1) {}": the one value in parentheses must convert to the member's number, enumeration or
+// pointer type.
+static void check_member_value(Sema* s, u32 constructor, const Node& n) {
+    const Parser* p = s->p;
+    const Decl& field = p->decls.data[n.ref];
+    if (p->lang_c || n.first == 0 || p->nodes.data[n.first].next != 0 || p->nodes.data[n.first].kind == NodeKind::Pack || !tok_is(s, n.extra, Tok::LParen) ||
+        decl_is_dependent(s, n.ref) || (field.flags & (kDeclTemplated | kDeclPack))) return;
+    const QualType type = decl_type(s, n.ref, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    Typer t = {};
+    typer_begin(s, &t, constructor);
+    if (t.in_template) return;
+    report_invalid_conversion(s, &t, type, n.first, true);
+}
+
 static void check_member_initializers(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -19248,6 +19289,10 @@ static void check_member_initializers(Sema* s, u32 decl) {
     for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
         const Node& n = p->nodes.data[child];
         if (n.kind != NodeKind::MemInit || n.extra != n.tok + 1) continue;
+        if (n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Field) {
+            check_member_value(s, decl, n);
+            continue;
+        }
         // (Nothing found: no member and no base. Found, but a variable or a function: not one either.)
         if (n.ref != 0 && p->decls.data[n.ref].kind != DeclKind::Var && p->decls.data[n.ref].kind != DeclKind::Function) continue;
         const PpToken& word = tok_at(s, n.tok);

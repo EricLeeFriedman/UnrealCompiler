@@ -1,9 +1,12 @@
 name: CI
 
 # Runs on every pull request, so that "CI passed" (the check main requires before a merge) always
-# reports. The builds run only when something they build or test changed.
+# reports. The builds run only when something they build or test changed. A draft runs nothing:
+# marking it ready for review starts the run, and until then "CI passed" does not report at all (a
+# skipped check would count as passed), so nothing can merge.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -17,6 +20,7 @@ permissions:
 jobs:
   changes:
     name: What changed
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     outputs:
       build: ${{ steps.diff.outputs.build }}
@@ -434,7 +438,7 @@ jobs:
           path: "*.json"
 
   passed:
-    name: CI passed
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'Not run for a draft' || 'CI passed' }}
     needs: [changes, windows, linux, self-host, ubt, package, conformance, conformance-windows, conformance-msvc-stl]
     if: always()
     runs-on: ubuntu-24.04

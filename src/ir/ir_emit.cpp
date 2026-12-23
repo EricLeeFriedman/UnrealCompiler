@@ -237,6 +237,8 @@ struct EhNode {
     u32 pad;
     u32 next;
     u32 label;
+    u8 part;         // kPartElements: `flag` is the slot that says how many of them are made
+    u8 needed;       // something goes to it: it is written
 };
 UC_ASSERT_PLAIN_DATA(EhNode);
 
@@ -341,6 +343,9 @@ struct Module {
 };
 
 enum : u32 { kMaxTemps = 2048 };
+// EmitStacks::temp_part. (kPartElements: the elements of an array made so far, as many as the slot `temp_flag` says, `temp_type` the
+// type of one.)
+enum : u8 { kPartNone = 0, kPartObject = 1, kPartElements = 2 };
 
 // The labels a function may have (C's, a goto to each, as SQLite's interpreter loop has them).
 const u32 kMaxGotoLabels = 128;
@@ -358,8 +363,7 @@ struct EmitStacks {
                            //   1 while it is made; empty for the others
     Str temp_held[kMaxTemps];  // for such a one whose address is a value computed where it was made: the
                                //   slot that address is kept in, since the end does not see the value
-    u8 temp_made[kMaxTemps];   // 1 once the expression that made it is done: an exception after that
-                               //   destroys it (one is listed before its constructor runs)
+    u8 temp_part[kMaxTemps];   // kPart... if it is no temporary but a part of what is being made, which only an exception destroys
     u32 temp_eh_in[kMaxTemps];   // the cleanup pad last made for it (eh_target_now): what an exception
     u32 temp_eh_out[kMaxTemps];  //   went on to after it, the pad's code, and the address it was made
     const char* temp_eh_key[kMaxTemps];  //   for (another temporary in its place is another object)
@@ -3607,6 +3611,39 @@ void call_special(Emit* e, QualType type, u32 kind, Str to, Str from, bool part)
     put(e->out, str_lit(")\n"));
 }
 
+void destroy_object(Emit* e, Str address, QualType type, u32 depth);
+
+// The first so many of the elements at `array`, objects of type `element`, are destroyed, last first: as many as the slot `index` says,
+// which counts down.
+static void destroy_counted(Emit* e, Str array, QualType element, Str index, u32 depth) {
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(e->s, element, &size, &align, &why)) return (void)fail(e, "an array of objects with destructors whose size is not known");
+    u32 head = e->labels++;
+    u32 body = e->labels++;
+    u32 done = e->labels++;
+    branch(e, head);
+    begin_block(e, head);
+    Str at = temp_name(e);
+    Str more = temp_name(e);
+    putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(at), S(index));
+    putf(e->out, "  %.*s = icmp ne i64 %.*s, 0\n", S(more), S(at));
+    branch_if(e, more, body, done);
+    begin_block(e, body);
+    Str next = temp_name(e);
+    Str bytes = temp_name(e);
+    Str place = temp_name(e);
+    putf(e->out, "  %.*s = sub i64 %.*s, 1\n", S(next), S(at));
+    putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(next), S(index));
+    putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(next), static_cast<unsigned long long>(size));
+    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(place), S(array), S(bytes));
+    destroy_object(e, place, element, depth + 1);
+    ensure_block(e);
+    branch(e, head);
+    begin_block(e, done);
+}
+
 // Ends the object of `type` at `address`: its class's destructor, or with none of its own
 // its members' and its bases', last made first.
 void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
@@ -3649,28 +3686,7 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store i64 %u, ptr %.*s, align 8\n", array.b, S(index));
-        u32 head = e->labels++;
-        u32 body = e->labels++;
-        u32 done = e->labels++;
-        branch(e, head);
-        begin_block(e, head);
-        Str at = temp_name(e);
-        Str more = temp_name(e);
-        putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(at), S(index));
-        putf(e->out, "  %.*s = icmp ne i64 %.*s, 0\n", S(more), S(at));
-        branch_if(e, more, body, done);
-        begin_block(e, body);
-        Str next = temp_name(e);
-        Str bytes = temp_name(e);
-        Str place = temp_name(e);
-        putf(e->out, "  %.*s = sub i64 %.*s, 1\n", S(next), S(at));
-        putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(next), S(index));
-        putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(next), static_cast<unsigned long long>(element_size));
-        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(place), S(address), S(bytes));
-        destroy_object(e, place, element, depth + 1);
-        ensure_block(e);
-        branch(e, head);
-        begin_block(e, done);
+        destroy_counted(e, address, element, index, depth);
         return;
     }
     if (canonical_type(s, type).kind != TypeKind::Record || depth > kMaxObjectNesting) {
@@ -4238,23 +4254,61 @@ void push_temp(Emit* e, Str address, QualType type) {
     e->stacks.temp_at[e->temp_count] = address;
     e->stacks.temp_flag[e->temp_count] = flag;
     e->stacks.temp_held[e->temp_count] = held;
-    e->stacks.temp_made[e->temp_count] = 0;
+    e->stacks.temp_part[e->temp_count] = kPartNone;
     e->stacks.temp_eh_key[e->temp_count] = nullptr;
     e->stacks.temp_type[e->temp_count++] = type;
     eh_mark(e);
 }
 
+// The `from`th temporary listed becomes the `to`th.
+static void temp_moved(Emit* e, u32 from, u32 to) {
+    EmitStacks& of = e->stacks;
+    of.temp_at[to] = of.temp_at[from];
+    of.temp_type[to] = of.temp_type[from];
+    of.temp_flag[to] = of.temp_flag[from];
+    of.temp_held[to] = of.temp_held[from];
+    of.temp_part[to] = of.temp_part[from];
+    of.temp_eh_key[to] = nullptr;
+}
+
 // The `i`th temporary listed is another's to destroy now.
 static void remove_temp(Emit* e, u32 i) {
-    for (u32 k = i + 1; k < e->temp_count; ++k) {
-        e->stacks.temp_at[k - 1] = e->stacks.temp_at[k];
-        e->stacks.temp_type[k - 1] = e->stacks.temp_type[k];
-        e->stacks.temp_flag[k - 1] = e->stacks.temp_flag[k];
-        e->stacks.temp_held[k - 1] = e->stacks.temp_held[k];
-        e->stacks.temp_made[k - 1] = e->stacks.temp_made[k];
-    }
+    for (u32 k = i + 1; k < e->temp_count; ++k) temp_moved(e, k, k - 1);
     --e->temp_count;
     eh_mark(e);
+}
+
+// A part of an object that is being made, `offset` into what is at `to`, has been made: an exception from here on destroys it. It is
+// listed with the temporaries, the newest last, until the object is whole (parts_done). With `made`, a slot, the part is the
+// elements of an array of `type`s of which that says how many are made.
+static void made_part(Emit* e, Str to, u64 offset, QualType type, Str made = Str{}) {
+    if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
+    if (e->temp_count == kMaxTemps) return (void)fail(e, "this many members with destructors");
+    const Str at = offset_address(e, to, offset);
+    const u32 i = e->temp_count++;
+    e->stacks.temp_at[i] = at;
+    e->stacks.temp_type[i] = type;
+    e->stacks.temp_flag[i] = made;
+    e->stacks.temp_held[i] = Str{};
+    e->stacks.temp_part[i] = made.len != 0 ? kPartElements : kPartObject;
+    e->stacks.temp_eh_key[i] = nullptr;
+    eh_mark(e);
+}
+
+// The object whose parts are those listed from the `first`th on (to before the `end`th) is whole, or another's to end: they are listed no
+// more. How many there were.
+static u32 parts_done(Emit* e, u32 first, u32 end = ~0u) {
+    u32 kept = first;
+    for (u32 i = first; i < e->temp_count; ++i) {
+        if (i < end && e->stacks.temp_part[i] != kPartNone) continue;
+        if (kept != i) temp_moved(e, i, kept);
+        ++kept;
+    }
+    if (kept >= e->temp_count) return 0;
+    const u32 gone = e->temp_count - kept;
+    e->temp_count = kept;
+    eh_mark(e);
+    return gone;
 }
 
 // Destroys the object at `at` (its address kept in `held` if that is an instruction's value) if the byte `flag` says it was
@@ -4283,18 +4337,28 @@ void destroy_if_made(Emit* e, Str at, Str held, Str flag, QualType type) {
 // The end of an expression that is not part of another: its temporaries are destroyed, last
 // made first.
 void flush_temps(Emit* e) {
+    u32 kept = e->temp_count;  // (the parts of what is being made stay listed: from here on)
+    const u32 all = e->temp_count;
     while (e->temp_count > e->temp_floor && e->why == nullptr) {
-        --e->temp_count;
-        if (e->terminated) continue;
-        Str flag = e->stacks.temp_flag[e->temp_count];
-        if (flag.len == 0) {
-            destroy_object(e, e->stacks.temp_at[e->temp_count], e->stacks.temp_type[e->temp_count], 0);
+        const u32 i = --e->temp_count;
+        if (e->stacks.temp_part[i] != kPartNone) {
+            --kept;
+            if (kept != i) temp_moved(e, i, kept);
             continue;
         }
-        destroy_if_made(e, e->stacks.temp_at[e->temp_count], e->stacks.temp_held[e->temp_count], flag, e->stacks.temp_type[e->temp_count]);
-        continue;
+        if (e->terminated) continue;
+        const Str flag = e->stacks.temp_flag[i];
+        if (flag.len == 0) {
+            destroy_object(e, e->stacks.temp_at[i], e->stacks.temp_type[i], 0);
+        } else {
+            destroy_if_made(e, e->stacks.temp_at[i], e->stacks.temp_held[i], flag, e->stacks.temp_type[i]);
+        }
     }
     e->temp_count = e->temp_floor;
+    for (; kept < all && e->why == nullptr; ++kept) {
+        if (kept != e->temp_count) temp_moved(e, kept, e->temp_count);
+        ++e->temp_count;
+    }
     eh_mark(e);
 }
 
@@ -10359,6 +10423,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     const Str static_were = e->static_members;
     e->variable_members = false;
     e->static_members = Str{};
+    const u32 first_argument = e->temp_count;
     for (u32 at = 0; at < all_count; ++at) {
         u32 arg = all_args[at];
         if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
@@ -10550,6 +10615,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     object_into(e, arg, copy, param & ~kQualMask);
                 }
                 if (e->why != nullptr) return Val{};
+                made_part(e, copy, 0, param & ~kQualMask);  // (the function called destroys it, once it is called)
                 Val v = {};
                 if (pass.how == kPassAddress) {
                     v.text = copy;
@@ -10619,6 +10685,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     }
     e->variable_members = members_were;
     e->static_members = static_were;
+    const u32 last_argument = e->temp_count;
     e->typer = around;
     e->call_site = site_before;
     if (extra_zero && argc < ft.c && argc < kMaxCallArgs) {
@@ -10677,6 +10744,10 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         // The bases before the one the constructor is of, once the arguments are evaluated.
         make_bases_before(e, inherited);
         if (e->why != nullptr) return Val{};
+    }
+    if (last_argument > first_argument) {
+        const u32 given_away = parts_done(e, first_argument, last_argument);
+        for (u32 i = 0; inherited != nullptr && i < inherited->depth; ++i) inherited->steps[i].first_part -= given_away;
     }
     ensure_block(e);
     Str through = {};
@@ -13175,6 +13246,8 @@ void construct_each(Emit* e, QualType made, u32 init, Str first, Str elements, u
     Str index = temp_slot(e, 8, 8);
     if (e->why != nullptr) return;
     putf(e->out, "  store i64 0, ptr %.*s, align 8\n", S(index));
+    const u32 parts = e->temp_count;
+    made_part(e, first, 0, made & ~kQualMask, index);
     u32 head = e->labels++;
     u32 body = e->labels++;
     u32 done = e->labels++;
@@ -13196,6 +13269,7 @@ void construct_each(Emit* e, QualType made, u32 init, Str first, Str elements, u
     putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(next), S(index));
     branch(e, head);
     begin_block(e, done);
+    parts_done(e, parts);
 }
 
 // An array's elements' type, however many arrays deep (the type itself if it is not an array), and
@@ -14759,13 +14833,31 @@ void literal_into_array(Emit* e, u32 literal, Str to, u64 size, u32 align) {
 // Makes `count` objects of class `element`, `element_size` bytes apart from `array` on, each
 // as one declared alone would be, in order: a short run one by one, a longer one in a loop
 // ("FString KeyNames[256]").
+// Member `i` of an object of `layout`'s class that is being made at `to` has been made (see made_part).
+static void made_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
+    Sema* s = e->s;
+    if (!e->m->unwind || layout == nullptr || (layout->flags & kLayoutUnion) || e->why != nullptr) return;
+    const u32 field = s->field_decls.data[layout->first_field + i];
+    if (s->p->decls.data[field].kind != DeclKind::Field) return;
+    const u64 bits = s->field_offsets.data[layout->first_field + i];
+    const QualType type = decl_type(s, field, layout->inst);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const TypeKind kind = canonical_type(s, type).kind;
+    if (kind == TypeKind::Record || (kind == TypeKind::Array && !(canonical_type(s, type).flags & kTypeIncomplete))) made_part(e, to, bits / 8, type & ~kQualMask);
+}
+
 void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_size) {
     if (count > 64) {
         ensure_block(e);
         construct_each(e, element, 0, array, number_text(e, count), element_size);
         return;
     }
-    for (u64 i = 0; i < count && e->why == nullptr; ++i) construct_into(e, element, 0, true, offset_address(e, array, i * element_size));
+    const u32 parts = e->temp_count;
+    for (u64 i = 0; i < count && e->why == nullptr; ++i) {
+        construct_into(e, element, 0, true, offset_address(e, array, i * element_size));
+        if (i + 1 < count) made_part(e, array, i * element_size, element);
+    }
+    parts_done(e, parts);
 }
 
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided) {
@@ -14810,6 +14902,11 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
         return p->nodes.data[first_item].next;
     }
     u64 index = 0;
+    const u32 parts = e->temp_count;
+    const auto element_made = [&]() {
+        if (e->m->unwind && index < c.b) made_part(e, to, index * element_size, c.a & ~kQualMask);
+        ++index;
+    };
     auto element_from = [&](u32 item) {
         if (index >= c.b || p->nodes.data[item].kind == NodeKind::Designator) {
             fail(e, "a list of initializers of this form");
@@ -14866,7 +14963,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             Val value = convert(e, rvalue_for(e, item, c.a & ~kQualMask), c.a & ~kQualMask, false);
             store(e, value, address);
         }
-        ++index;
+        element_made();
     };
     u32 item = first_item;
     bool class_elements = canonical_type(s, c.a).kind == TypeKind::Record;
@@ -14876,7 +14973,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             // An element of a class with its braces left out: its members are the items from
             // here on ("ufbx_real_list v[3] = { 0 }").
             next = list_items_into(e, item, offset_address(e, to, index * element_size), c.a & ~kQualMask, true);
-            ++index;
+            element_made();
             continue;
         }
         if (p->nodes.data[item].kind == NodeKind::Designator && !elided && tok_is(s, p->nodes.data[item].tok, Tok::LSquare) && p->nodes.data[item].first != 0 &&
@@ -14923,6 +15020,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
         sema_size_align(s, object, &object_size, &align, &why) && object_size != 0) {
         make_elements(e, object & ~kQualMask, offset_address(e, to, index * element_size), (c.b - index) * element_size / object_size, object_size);
     }
+    parts_done(e, parts);
     return item;
 }
 
@@ -14997,6 +15095,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
     // An aggregate's bases first, each from one initializer: a list in braces, or an object
     // ("{ { base's members }, members }", as UHT's FFunctionParams are written), or the base's
     // members with the braces left out. Each base the list leaves out is made as with nothing.
+    const u32 parts = e->temp_count;
     for (u32 b = 0; b < layout->base_count && e->why == nullptr; ++b) {
         const BasePlace base = s->bases.data[layout->first_base + b];
         if (base.decl == 0) {
@@ -15030,15 +15129,18 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             // (By its default constructor where it has one: "struct S : std::vector<int> {}; S s{};".)
             e->part = true;
             construct_into(e, base_type, 0, true, at);
+            made_part(e, at, 0, base_type);
             continue;
         }
         if (takes_elided(e, first_item, base_type)) {
             first_item = list_items_into(e, first_item, at, base_type, true);
+            made_part(e, at, 0, base_type);
             continue;
         }
         // (Else the base is made from the one item, by its constructor: "TCollection(&List)"
         // of "struct TCollection : TCollectionBase {}" whose base takes a pointer.)
         object_into(e, first_item, at, base_type);
+        made_part(e, at, 0, base_type);
         first_item = p->nodes.data[first_item].next;
     }
     u32 index = 0;
@@ -15131,6 +15233,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                     if (inner_done) break;
                 }
                 default_member(e, layout, index, to);
+                made_member(e, layout, index, to);
                 ++index;
             }
             if (inner_done) continue;
@@ -15138,7 +15241,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             }
         }
         // One member from `from` (`own`: the item as written, not an element of a pack).
-        auto field_from = [&](u32 from, bool own) -> bool {
+        auto field_made_from = [&](u32 from, bool own) -> bool {
             // (An unnamed bit-field takes no value from the list.)
             while (index < layout->field_count && p->decls.data[s->field_decls.data[layout->first_field + index]].kind == DeclKind::Field &&
                    p->decls.data[s->field_decls.data[layout->first_field + index]].name == 0) {
@@ -15228,6 +15331,11 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             store_member(e, value, address, layout, field, bits);
             return true;
         };
+        auto field_from = [&](u32 from, bool own) -> bool {
+            if (!field_made_from(from, own)) return false;
+            made_member(e, layout, index, to);
+            return true;
+        };
         if (p->nodes.data[item].kind == NodeKind::Pack && item == written && index < layout->field_count) {
             // "pattern..." for members that are not an array: a member from the pattern for each
             // element of the packs it names ("T(Forward<A>(Args)...)" of an aggregate).
@@ -15247,6 +15355,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 if (elided_elements) {
                     u64 bits = s->field_offsets.data[layout->first_field + index];
                     next = list_items_into(e, item, offset_address(e, to, bits / 8), at_type & ~kQualMask, true);
+                    made_member(e, layout, index, to);
                     if (e->why == nullptr && next == item) {
                         fail(e, "a pack of initializers more than a member whose braces are left out takes");
                         return 0;
@@ -15276,7 +15385,11 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
     // The members the list does not reach have their own initializers, if any.
     // (Not a union's: the one member written is the one it holds.)
     bool given = first_item != 0;
-    for (; index < layout->field_count && e->why == nullptr && !((layout->flags & kLayoutUnion) && given); ++index) default_member(e, layout, index, to);
+    for (; index < layout->field_count && e->why == nullptr && !((layout->flags & kLayoutUnion) && given); ++index) {
+        default_member(e, layout, index, to);
+        made_member(e, layout, index, to);
+    }
+    parts_done(e, parts);
     return written;
 }
 
@@ -15636,36 +15749,11 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         }
         Str array = offset_address(e, to, bits / 8);
         if (total <= 8) {
-            for (u64 k = 0; k < total && e->why == nullptr; ++k) construct_into(e, element & ~kQualMask, 0, true, offset_address(e, array, k * element_size));
-            return;
+            make_elements(e, element & ~kQualMask, array, total, element_size);
+        } else {
+            ensure_block(e);
+            construct_each(e, element, 0, array, number_text(e, total), element_size);
         }
-        // (A longer one in a loop.)
-        Str index = temp_slot(e, 8, 8);
-        if (e->why != nullptr) return;
-        ensure_block(e);
-        putf(e->out, "  store i64 0, ptr %.*s, align 8\n", S(index));
-        u32 head = e->labels++;
-        u32 body = e->labels++;
-        u32 done = e->labels++;
-        branch(e, head);
-        begin_block(e, head);
-        Str at = temp_name(e);
-        Str more = temp_name(e);
-        putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(at), S(index));
-        putf(e->out, "  %.*s = icmp ult i64 %.*s, %llu\n", S(more), S(at), static_cast<unsigned long long>(total));
-        branch_if(e, more, body, done);
-        begin_block(e, body);
-        Str bytes = temp_name(e);
-        Str place = temp_name(e);
-        Str next = temp_name(e);
-        putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(at), static_cast<unsigned long long>(element_size));
-        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(place), S(array), S(bytes));
-        construct_into(e, element & ~kQualMask, 0, true, place);
-        ensure_block(e);
-        putf(e->out, "  %.*s = add i64 %.*s, 1\n", S(next), S(at));
-        putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(next), S(index));
-        branch(e, head);
-        begin_block(e, done);
         return;
     }
     if (fd.init == 0 && kind != TypeKind::Record) return;
@@ -15759,6 +15847,7 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
         call_special(e, type, kSpecialDefault, to, Str{}, part);
         return;
     }
+    const u32 parts = e->temp_count;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count && e->why == nullptr; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why base_why = Why::None;
@@ -15767,15 +15856,21 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
             fail(e, "a base whose layout is not known");
             return;
         }
+        const u64 offset = base.offset;
+        const QualType made = layout_type(s, bl);
+        const bool whole = bl->vbase_count == 0;  // (one with virtual bases of its own is ended without them: not followed here)
         e->part = true;
-        construct_into(e, layout_type(s, bl), 0, true, offset_address(e, to, base.offset));
+        construct_into(e, made, 0, true, offset_address(e, to, offset));
+        if (whole) made_part(e, to, offset, made);
         layout = plain_layout(s, type);  // (making the base may have laid out more classes)
     }
     store_table(e, to, layout);
     for (u32 i = 0; i < layout->field_count && e->why == nullptr; ++i) {
         default_member(e, layout, i, to);
         layout = plain_layout(s, type);
+        if (i + 1 < layout->field_count) made_member(e, layout, i, to);
     }
+    parts_done(e, parts);
 }
 
 // Makes an object of class `type` at `to` from what is written at `init` (see
@@ -15783,27 +15878,6 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
 // written, or where none is called the object is filled from the list or the value.
 bool is_initializer_list(Sema* s, QualType type, QualType* element);
 void initializer_list_into(Emit* e, QualType list, QualType element, const u32* nodes, u32 count, Str made);
-
-// A base or a member of an object made in place, `offset` into the part of it at `to`, by no constructor of its class, has been made: an exception from here on
-// destroys it. It is listed with the temporaries, the newest last, until the object is whole (parts_done).
-static void made_part(Emit* e, Str to, u64 offset, QualType type) {
-    if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
-    if (e->temp_count == kMaxTemps) return (void)fail(e, "this many members with destructors");
-    const Str at = offset_address(e, to, offset);
-    const u32 i = e->temp_count++;
-    e->stacks.temp_at[i] = at;
-    e->stacks.temp_type[i] = type;
-    e->stacks.temp_flag[i] = Str{};
-    e->stacks.temp_held[i] = Str{};
-    e->stacks.temp_made[i] = 1;
-    e->stacks.temp_eh_key[i] = nullptr;
-    eh_mark(e);
-}
-
-static void parts_done(Emit* e, u32 first_part) {
-    if (e->temp_count > first_part) e->temp_count = first_part;
-    eh_mark(e);
-}
 
 // The bases of class `type` from the `first`th to before the `end`th, of the object at `to`, made as with nothing written.
 static void make_bases(Emit* e, QualType type, u32 first, u32 end, Str to) {
@@ -15840,15 +15914,12 @@ static void make_members(Emit* e, QualType type, Str to) {
     for (u32 i = 0; e->why == nullptr; ++i) {
         const RecordLayout* layout = plain_layout(s, type);
         if (i >= layout->field_count) return;
-        const u32 field = s->field_decls.data[layout->first_field + i];
-        const u64 bits = s->field_offsets.data[layout->first_field + i];
-        const QualType field_type = s->p->decls.data[field].kind == DeclKind::Field && !(layout->flags & kLayoutUnion) ? decl_type(s, field, layout->inst) : 0;
         const u32 floor = e->temp_floor;
         e->temp_floor = e->temp_count;
         default_member(e, layout, i, to);
         flush_temps(e);
         e->temp_floor = floor;
-        if (field_type != 0 && canonical_type(s, field_type).kind == TypeKind::Record) made_part(e, to, bits / 8, field_type & ~kQualMask);
+        made_member(e, plain_layout(s, type), i, to);
     }
 }
 
@@ -17724,26 +17795,16 @@ static void co_end(Emit* e, u32 node, Str returned, const Passing& result) {
     e->terminated = true;
 }
 
-// The value of the expression at `node`. (The temporaries it made are made once it is done: an
-// exception after that destroys them.)
+// The value of the expression at `node`.
 Val expr(Emit* e, u32 node) {
     if (node == e->held_node && node != 0) {
         e->held_node = 0;
         return e->held_val;
     }
-    u32 temps = e->temp_count;
     Val v = expr_here(e, node);
     if (node == e->extend_node && node != 0) {
         e->extend_node = 0;
         if (v.is_lvalue) e->extended_at = v.text;
-    }
-    if (e->temp_count > temps && e->m->unwind && e->eh_region_count != 0) {
-        bool newly = false;
-        for (u32 i = temps; i < e->temp_count; ++i) {
-            newly = newly || !e->stacks.temp_made[i];
-            e->stacks.temp_made[i] = 1;
-        }
-        if (newly) eh_mark(e);
     }
     return v;
 }
@@ -30829,20 +30890,26 @@ static void eh_funclet(Emit* e, u64 from, u32 pad) {
 // generated, a line ";eh <code>" is written wherever that changes (eh_mark); when it is done,
 // eh_end makes the calls after each such line invokes, and writes the pads.
 
-static u32 eh_label_of(const Emit* e, u32 code) { return (code & kEhDispatch) ? code & ~kEhDispatch : e->m->eh_pool.data[e->eh_first + code - 1].label; }
+// The label an exception goes to by `code`, from something that is written.
+static u32 eh_label_of(Emit* e, u32 code) {
+    if (code & kEhDispatch) return code & ~kEhDispatch;
+    EhNode& n = e->m->eh_pool.data[e->eh_first + code - 1];
+    n.needed = 1;
+    return n.label;
+}
 
-static u32 eh_node(Emit* e, Str at, Str flag, Str held, QualType type, u32 pad, u32 next) {
+static u32 eh_node(Emit* e, Str at, Str flag, Str held, QualType type, u32 pad, u32 next, u8 part = kPartNone) {
     // (Among the last few: those the cache in eh_target_now does not keep are made again.)
     Module* m = e->m;
     for (u32 i = e->eh_count, seen = 0; i-- > 0 && seen < 16; ++seen) {
         const EhNode& n = m->eh_pool.data[e->eh_first + i];
-        if (n.type == type && n.pad == pad && n.next == next && str_eq(n.at, at) && str_eq(n.flag, flag) && str_eq(n.held, held)) return i + 1;
+        if (n.type == type && n.pad == pad && n.next == next && n.part == part && str_eq(n.at, at) && str_eq(n.flag, flag) && str_eq(n.held, held)) return i + 1;
     }
     if (e->eh_first + e->eh_count >= m->eh_pool.capacity) {
         fail(e, "this many objects to destroy as an exception passes");
         return 0;
     }
-    m->eh_pool.data[e->eh_first + e->eh_count] = EhNode{at, flag, held, type, pad, next, e->labels++};
+    m->eh_pool.data[e->eh_first + e->eh_count] = EhNode{at, flag, held, type, pad, next, e->labels++, part, 0};
     m->eh_pool_used = e->eh_first + ++e->eh_count;
     return e->eh_count;
 }
@@ -30880,11 +30947,10 @@ static u32 eh_target_now(Emit* e) {
         code = e->clean_eh_out[i];
     }
     for (u32 i = r.base_temp; i < e->temp_count && e->why == nullptr; ++i) {
-        if (!e->stacks.temp_made[i]) continue;
         if (e->stacks.temp_eh_key[i] != e->stacks.temp_at[i].data || e->stacks.temp_eh_in[i] != code) {
             e->stacks.temp_eh_key[i] = e->stacks.temp_at[i].data;
             e->stacks.temp_eh_in[i] = code;
-            e->stacks.temp_eh_out[i] = eh_node(e, e->stacks.temp_at[i], e->stacks.temp_flag[i], e->stacks.temp_held[i], e->stacks.temp_type[i], r.pad, code);
+            e->stacks.temp_eh_out[i] = eh_node(e, e->stacks.temp_at[i], e->stacks.temp_flag[i], e->stacks.temp_held[i], e->stacks.temp_type[i], r.pad, code, e->stacks.temp_part[i] == kPartElements ? kPartElements : kPartNone);
         }
         code = e->stacks.temp_eh_out[i];
     }
@@ -31079,9 +31145,14 @@ static void eh_end(Emit* e) {
     e->labels = label;
     if (e->eh_count != 0 && !put_personality(e, false)) return;
     // The pads: each destroys its object, as the end of its block or expression would, and
-    // goes on.
+    // goes on. (Those something goes to. Where a pad goes on to was made before it.)
+    for (u32 i = e->eh_count; i-- > 0;) {
+        const EhNode n = e->m->eh_pool.data[e->eh_first + i];
+        if (n.needed && n.next != 0) eh_label_of(e, n.next);
+    }
     for (u32 i = 0; i < e->eh_count && e->why == nullptr; ++i) {
         const EhNode n = e->m->eh_pool.data[e->eh_first + i];
+        if (!n.needed) continue;
         putf(e->out, "L%u:\n  %%cl%u = cleanuppad within ", n.label, n.label);
         if (n.pad != 0) {
             putf(e->out, "%%cp%u []\n", n.pad - 1);
@@ -31099,7 +31170,7 @@ static void eh_end(Emit* e) {
         }
         u32 done = 0;
         Str at = n.at;
-        if (n.flag.len != 0) {
+        if (n.part != kPartElements && n.flag.len != 0) {
             Str was = temp_name(e);
             Str made = temp_name(e);
             u32 yes = e->labels++;
@@ -31112,7 +31183,11 @@ static void eh_end(Emit* e) {
                 putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(at), S(n.held));
             }
         }
-        destroy_object(e, at, n.type, 0);
+        if (n.part == kPartElements) {
+            destroy_counted(e, at, n.type, n.flag, 0);
+        } else {
+            destroy_object(e, at, n.type, 0);
+        }
         if (e->why != nullptr) return;
         if (done != 0) {
             ensure_block(e);

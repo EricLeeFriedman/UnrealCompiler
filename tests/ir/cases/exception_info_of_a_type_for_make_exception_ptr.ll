@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define dso_local i32 @"?run@@YAHXZ"() {
+define dso_local i32 @"?run@@YAHXZ"() personality ptr @__CxxFrameHandler3 {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
@@ -38,40 +38,40 @@ L0:
   %t16 = add nsw i32 %t15, %t14
   %t17 = load ptr, ptr %v35, align 8
   %t18 = icmp ne ptr %t17, null
-  br i1 %t18, label %L1, label %L2
-L1:
+  br i1 %t18, label %L2, label %L3
+L2:
   %t19 = load ptr, ptr %v35, align 8
   %t20 = load ptr, ptr %v33, align 8
   %t21 = icmp ne ptr %t19, %t20
-  br label %L2
-L2:
-  %t22 = phi i1 [ false, %L0 ], [ %t21, %L1 ]
+  br label %L3
+L3:
+  %t22 = phi i1 [ false, %L0 ], [ %t21, %L2 ]
   %t23 = zext i1 %t22 to i32
   %t24 = mul nsw i32 %t23, 4
   %t25 = add nsw i32 %t16, %t24
   %t26 = load ptr, ptr %v36, align 8
   %t27 = icmp ne ptr %t26, null
-  br i1 %t27, label %L3, label %L4
-L3:
+  br i1 %t27, label %L4, label %L5
+L4:
   %t28 = load ptr, ptr %v36, align 8
   %t29 = load ptr, ptr %v35, align 8
   %t30 = icmp ne ptr %t28, %t29
-  br label %L4
-L4:
-  %t31 = phi i1 [ false, %L2 ], [ %t30, %L3 ]
+  br label %L5
+L5:
+  %t31 = phi i1 [ false, %L3 ], [ %t30, %L4 ]
   %t32 = zext i1 %t31 to i32
   %t33 = mul nsw i32 %t32, 8
   %t34 = add nsw i32 %t25, %t33
   %t35 = load ptr, ptr %v37, align 8
   %t36 = icmp ne ptr %t35, null
-  br i1 %t36, label %L5, label %L6
-L5:
+  br i1 %t36, label %L6, label %L7
+L6:
   %t37 = load ptr, ptr %v37, align 8
   %t38 = load ptr, ptr %v33, align 8
   %t39 = icmp ne ptr %t37, %t38
-  br label %L6
-L6:
-  %t40 = phi i1 [ false, %L4 ], [ %t39, %L5 ]
+  br label %L7
+L7:
+  %t40 = phi i1 [ false, %L5 ], [ %t39, %L6 ]
   %t41 = zext i1 %t40 to i32
   %t42 = mul nsw i32 %t41, 16
   %t43 = add nsw i32 %t34, %t42
@@ -118,10 +118,6 @@ L0:
   store ptr %a0, ptr %v28, align 8
   call void @"??1Counted@@QEAA@XZ"(ptr %a0)
   ret ptr @"_TI1?AUCounted@@"
-L1:
-  %cl1 = cleanuppad within none []
-  call void @"??1Counted@@QEAA@XZ"(ptr %a0) [ "funclet"(token %cl1) ]
-  cleanupret from %cl1 unwind to caller
 }
 
 $"??$info_of@UCounted@@@@YAPEAXUCounted@@@Z" = comdat any

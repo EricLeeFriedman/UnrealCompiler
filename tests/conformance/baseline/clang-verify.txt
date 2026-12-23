@@ -51,6 +51,7 @@ CXX/basic/basic.lookup/basic.lookup.unqual/p12.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p13.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p14.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p15.cpp
+CXX/basic/basic.scope/basic.scope.hiding/p2.cpp
 CXX/basic/basic.scope/basic.scope.local/p2.cpp
 CXX/basic/basic.scope/basic.scope.local/p4-0x.cpp
 CXX/basic/basic.scope/basic.scope.pdecl/p9.cpp
@@ -670,6 +671,7 @@ SemaCXX/unused-functions.cpp
 SemaCXX/unused-with-error.cpp
 SemaCXX/using-decl-pr4441.cpp
 SemaCXX/using-decl-pr4450.cpp
+SemaCXX/using-hiding.cpp
 SemaCXX/value-dependent-exprs.cpp
 SemaCXX/vararg-default-arg.cpp
 SemaCXX/virtual-function-in-union.cpp

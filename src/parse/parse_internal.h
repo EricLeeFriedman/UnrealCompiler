@@ -140,6 +140,11 @@ u32 lookup_local(Parser* p, u32 scope, u32 name);
 // In `scope`, its bases, and the namespaces it uses or inlines; not in enclosing scopes.
 u32 lookup_member(Parser* p, u32 scope, u32 name);
 u32 lookup_unqualified(Parser* p, u32 name);
+// What a name is looked up as: anything, a name before "::", a namespace's, or the class or enum of "struct X".
+enum class NameFilter : u8 { None, BeforeScope, Namespace, Tag };
+// Keeps, in Parser::rivals, what else the name at `tok`, found to be `found`, is in another namespace that is seen along
+// with that one's: after "N::", N's scope in `qualifier`; else 0, from the current scope.
+void note_name_rivals(Parser* p, u32 name, u32 tok, u32 found, u32 qualifier, NameFilter filter);
 NameKind classify(const Parser* p, u32 decl);
 // The scope `decl` stands for before "::". 0 if there is none to look in; `*dependent` then
 // says whether that is because it depends on template parameters.
@@ -166,6 +171,7 @@ enum : u32 {
     kNameDeclarator = 1 << 3,      // a declarator-id: stop before "::*"
     kNameNoGuess = 1 << 4,         // do not take <...> after an undeclared name as template arguments
     kNameNamespace = 1 << 5,       // only a namespace is meant: "using namespace Generators;" in a class with a member Generators
+    kNameTag = 1 << 6,             // the name after "class" or "enum", which may be a new one: not checked for being ambiguous
 };
 
 enum : u32 {

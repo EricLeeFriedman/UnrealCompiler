@@ -492,6 +492,7 @@ enum class DiagCode : u16 {
     InvalidConversion,
     NoMember,
     MemberInTwoBases,
+    AmbiguousReference,
     BitFieldTooWide,
     ConstexprNotConstant,
     JumpOutsideLoop,

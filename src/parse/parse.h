@@ -492,6 +492,7 @@ struct Parser {
     Array<ParseDiag> diags;
     Array<StaticAssertNote> static_asserts;
     Array<NameRival> rivals;
+    Array<u32> skipped_groups;      // the first tokens, "(", of the __if_exists and __if_not_exists whose groups were stepped over
     Array<u32> guesses;             // the first tokens a guess was made at, for looking into them
     // For semantic analysis:
     Array<u32> tok_ref;             // by token: the declaration lookup found for a name there; at a

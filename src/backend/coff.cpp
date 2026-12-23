@@ -180,6 +180,7 @@ struct Writer {
     Array<Structor> structors;
     DebugSymbols debug;
     Place* debug_places;     // by DebugSymbols::pieces: section and offset
+    u32 debug_types, debug_hashes;  // sections; 0: none
     u32 drectve;             // the section
     Array<char> directives;
     u32 feat00;
@@ -427,6 +428,12 @@ void place_debug(Writer* w) {
         w->debug_places[i].section = section;
         w->debug_places[i].value = section_take(w, section, 2, piece.size);
         w->sections[section].reloc_count += 2 * piece.reloc_count;
+    }
+    w->debug_types = section_shared(w, name_id(w, str_lit(".debug$T")), FLAGS_DEBUG, SEL_NONE, 0);
+    section_take(w, w->debug_types, 2, 4 + w->debug.types.len);
+    if (w->debug.hashes.len) {
+        w->debug_hashes = section_shared(w, name_id(w, str_lit(".debug$H")), FLAGS_DEBUG, SEL_NONE, 0);
+        section_take(w, w->debug_hashes, 2, 8 + w->debug.hashes.len);
     }
 }
 
@@ -1312,10 +1319,25 @@ void fill_debug(Writer* w) {
         for (const DebugReloc *r = w->debug.relocs.data + piece.first_reloc, *end = r + piece.reloc_count; r < end; r++) {
             // The function's offset in its section, and after it the section's number.
             const Place& place = w->places[r->symbol];
-            put32(at + r->offset, place.bias);
+            u32 distance = 0;
+            memcpy(&distance, at + r->offset, 4);
+            put32(at + r->offset, place.bias + distance);
             put_reloc(w, s, offset + r->offset, place.row - 1, REL_SECREL);
             put_reloc(w, s, offset + r->offset + 4, place.row - 1, REL_SECTION);
         }
+    }
+    if (w->debug_types) {
+        u8* at = fill_at(w, &w->sections[w->debug_types], 0, 4 + w->debug.types.len);
+        put32(at, CODEVIEW_SIGNATURE);
+        memcpy(at + 4, w->debug.types.data, w->debug.types.len);
+    }
+    if (w->debug_hashes) {
+        // What section this is, its version (0) and the kind of hash (BLAKE3).
+        constexpr u32 MAGIC = 0x133C9C5, BLAKE3 = 2;
+        u8* at = fill_at(w, &w->sections[w->debug_hashes], 0, 8 + w->debug.hashes.len);
+        put32(at, MAGIC);
+        put32(at + 4, BLAKE3 << 16);
+        memcpy(at + 8, w->debug.hashes.data, w->debug.hashes.len);
     }
 }
 

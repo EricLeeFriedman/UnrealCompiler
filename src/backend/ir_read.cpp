@@ -711,6 +711,41 @@ inline u32* slot_at(Reader* r, u32 loc) {
     return field == FIELD_A ? &inst->a : field == FIELD_B ? &inst->b : &inst->type;
 }
 
+// At the '(' of llvm.dbg.declare's arguments, or of the record in its place: which variable is in which slot,
+//     (metadata ptr %x.addr, metadata !12, metadata !DIExpression())
+// What says something else (the variable is a register, or at a distance from the address) is not kept.
+void read_debug_var(Reader* r) {
+    const char* start = r->p;
+    const char* p = start + 1;
+    auto pass = [&p](Str word) {
+        if (strncmp(p, word.data, word.len) == 0) p += word.len;
+    };
+    pass(str_lit("metadata "));
+    pass(str_lit("ptr "));
+    if (*p != '%') return;
+    r->p = p + 1;
+    u32 len = 0;
+    const char* name = local_name(r, &len);
+    p = r->p;
+    r->p = start;
+    if (r->failed) return;
+    const Local* l = local_find(r, name, len, false);
+    if (!l->id) return;  // (Used below, or an error the end of the function reports.)
+    const Inst& slot = r->m->insts.data[r->fn.first_inst + l->id - 1];
+    if (slot.op != OP_ALLOCA) return;
+    pass(str_lit(", "));
+    pass(str_lit("metadata "));
+    u32 node = md_ref(Str{p, static_cast<u64>(r->end - p)});
+    while (*p == '!' || is_digit(*p)) p++;
+    pass(str_lit(", "));
+    pass(str_lit("metadata "));
+    if (strncmp(p, "!DIExpression(", 14) != 0) return;
+    p += 14;
+    bool pointer = strncmp(p, "DW_OP_deref", 11) == 0;
+    if (pointer) p += 11;
+    if (*p == ')' && node && node < DEBUG_VAR_POINTER) r->m->debug_vars.push(DebugVar{l->id - 1, node | (pointer ? DEBUG_VAR_POINTER : 0)});
+}
+
 // The id of a local used at slot `loc`; when it is not defined yet, the link that goes in the slot for now.
 inline u32 local_use(Local* l, u32 loc) {
     if (l->id) return l->id;
@@ -2025,6 +2060,7 @@ bool parse_call(Reader* r, Inst* inst) {
         return !r->failed;
     }
     if (debug_call) {
+        if (str_eq(strtab_get(&m->strings, m->symbols.data[op_payload(callee)].name), str_lit("llvm.dbg.declare"))) read_debug_var(r);
         skip_parens(r);
         m->extra.truncate(header_at);
         return false;
@@ -3121,8 +3157,11 @@ void parse_body(Reader* r) {
             r->p++;
             skip_inline(r);
         } else if (c == '#') {
-            // A debug record (#dbg_declare(...)): not kept.
+            // A debug record: #dbg_declare(...) is the same as the call.
+            constexpr Str declare = str_lit("#dbg_declare(");
+            bool is_declare = strncmp(r->p, declare.data, declare.len) == 0;
             while (*r->p && *r->p != '(') r->p++;
+            if (is_declare) read_debug_var(r);
             skip_parens(r);
             continue;
         } else {
@@ -3221,6 +3260,7 @@ void parse_function(Reader* r, bool define) {
     r->fn.first_inst = m->insts.count;
     r->fn.first_block = m->blocks.count;
     r->fn.first_extra = m->extra.count;
+    r->fn.first_debug_var = m->debug_vars.count;
     r->fn.ret_attrs = ret_attrs;
     r->fn.cconv = h.cconv;
 
@@ -3363,6 +3403,7 @@ void parse_function(Reader* r, bool define) {
     r->fn.inst_count = m->insts.count - r->fn.first_inst;
     r->fn.block_count = m->blocks.count - r->fn.first_block;
     r->fn.extra_count = m->extra.count - r->fn.first_extra;
+    r->fn.debug_var_count = m->debug_vars.count - r->fn.first_debug_var;
     if (r->fn.inst_count >= (1u << 29)) {
         fail(r, "a function with too many instructions");
         return;
@@ -3657,7 +3698,8 @@ void keep_debug_info(Reader* r) {
     for (const Str& line : m->passthrough) code_view = code_view || md_is_flag(line, str_lit("CodeView"));
     if (!unit || !code_view) {
         m->inst_locs.clear();
-        for (Function& f : m->functions) f.subprogram = 0;
+        m->debug_vars.clear();
+        for (Function& f : m->functions) f.subprogram = f.debug_var_count = 0;
         return;
     }
     // The table goes by number, and debug information is numbered from 0 with few gaps. What is numbered far

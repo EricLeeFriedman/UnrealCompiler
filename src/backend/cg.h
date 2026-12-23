@@ -199,6 +199,7 @@ struct FnCg {
     u32 line_from;           // code from here on is not in `lines` yet
     u32 ret_loc;             // the return's furthest down the source: the epilogue is on its line
     bool block_has_line;     // something in this block was
+    u32 body_end;            // where the code that returns starts
     bool has_asm;
 
     u32 epilogue;            // the label of the code that returns

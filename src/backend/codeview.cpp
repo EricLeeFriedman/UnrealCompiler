@@ -3,10 +3,13 @@
 // docs/PDB/CodeViewSymbols.rst and in Microsoft's microsoft-pdb repository (cvinfo.h).
 #include "backend/codeview.h"
 
+#include "backend/codeview_types.h"
 #include "backend/metadata.h"
+#include "backend/x64.h"
 #include "base/hash.h"
 #include "base/hash_index.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace uc::be {
@@ -16,7 +19,8 @@ namespace {
 enum : u32 { SUB_SYMBOLS = 0xF1, SUB_LINES = 0xF2, SUB_STRINGS = 0xF3, SUB_FILES = 0xF4 };
 enum : u16 {
     S_FRAMEPROC = 0x1012, S_OBJNAME = 0x1101, S_THUNK32 = 0x1102, S_COMPILE3 = 0x113C, S_LPROC32_ID = 0x1146, S_GPROC32_ID = 0x1147,
-    S_PROC_ID_END = 0x114F,
+    S_PROC_ID_END = 0x114F, S_UDT = 0x1108, S_LOCAL = 0x113E, S_DEFRANGE_REGISTER = 0x1141, S_DEFRANGE_FRAMEPOINTER_REL = 0x1142,
+    S_DEFRANGE_REGISTER_REL = 0x1145, S_BUILDINFO = 0x114C,
 };
 enum : u8 { PROC_HAS_FP = 0x01, PROC_NORETURN = 0x08, PROC_NOINLINE = 0x40, PROC_OPTIMIZED = 0x80 };
 enum : u32 {
@@ -45,6 +49,7 @@ struct Writer {
     HashIndex file_index;  // by path
     u32 files_size;
     u32* file_of_scope;    // by metadata node: an entry of `files` plus one
+    TypeTable types;
 };
 UC_ASSERT_PLAIN_DATA(Writer);
 
@@ -61,11 +66,11 @@ void put_name(Writer* w, Str name) {
     put(w, name.data, min_of(name.len, MAX_NAME));
     put8(w, 0);
 }
-void put_place(Writer* w, u32 symbol) {
+void put_place(Writer* w, u32 symbol, u32 distance = 0) {
     DebugPiece* piece = &w->out->pieces.last();
     w->out->relocs.push(DebugReloc{w->out->bytes.count - piece->first, symbol});
     piece->reloc_count++;
-    put32(w, 0);
+    put32(w, distance);
     put16(w, 0);
 }
 
@@ -100,9 +105,11 @@ void end_piece(Writer* w) { w->out->pieces.last().size = w->out->bytes.count - w
 
 bool starts_with(Str s, char c) { return s.len && s.data[0] == c; }
 
+}  // namespace
+
 // The file's whole path. Windows paths are tidied as LLVM does it, by their text alone: backslashes, and
 // no "\.\", "\x\..\" or "\\" in them.
-Str full_path(Arena* arena, Str folder, Str name) {
+Str codeview_path(Arena* arena, Str folder, Str name) {
     if (starts_with(name, '/')) return name;
     bool unix_path = starts_with(folder, '/');
     bool whole = !unix_path && name.len > 1 && name.data[1] == ':';
@@ -141,6 +148,8 @@ Str full_path(Arena* arena, Str folder, Str name) {
     return Str{text, len};
 }
 
+namespace {
+
 // The entry of `files` of the file a scope is in.
 u32 file_of(Writer* w, u32 scope) {
     if (!scope || scope > w->m->metadata.count) return 0;
@@ -157,7 +166,7 @@ u32 file_of(Writer* w, u32 scope) {
         else if (str_eq(field.name, str_lit("checksum"))) file.checksum = field.value;
         else if (str_eq(field.name, str_lit("checksumkind"))) file.kind = str_eq(field.value, str_lit("CSK_MD5")) ? 1 : str_eq(field.value, str_lit("CSK_SHA1")) ? 2 : 3;
     }
-    file.path = full_path(w->arena, folder, name);
+    file.path = codeview_path(w->arena, folder, name);
     u64 hash = hash_str(file.path);
     u32 index = w->file_index.find(hash, [&](u32 i) { return str_eq(w->files.data[i].path, file.path); });
     if (index == HashIndex::kNone) {
@@ -203,41 +212,96 @@ void put_files(Writer* w) {
 
 // ---- functions ------------------------------------------------------------------------------------
 
-// A function's name with the namespaces and classes around it: N::S::f
-Str qualified_name(Writer* w, Str name, u32 scope) {
-    // The scopes are named from the inside out: the text is written from its end.
-    u64 room = name.len;
-    Str parts[64];  // plain-data-ok: only the first `count` are read
-    u32 count = 0;
-    while (scope && count < 64) {
-        Str line = md_line(w->m, scope);
-        Str part = {}, tag = {}, kind = md_kind(line);
-        scope = 0;
-        MdField field = {};
-        for (u64 at = 0; md_next(line, &at, &field);) {
-            if (str_eq(field.name, str_lit("name"))) part = field.value;
-            else if (str_eq(field.name, str_lit("scope"))) scope = md_ref(field.value);
-            else if (str_eq(field.name, str_lit("tag"))) tag = field.value;
-        }
-        if (str_eq(kind, str_lit("DICompileUnit")) || str_eq(kind, str_lit("DIFile"))) break;
-        if (!part.len && str_eq(kind, str_lit("DINamespace"))) part = str_lit("`anonymous namespace'");
-        if (!part.len && str_eq(kind, str_lit("DICompositeType")) && !str_eq(tag, str_lit("DW_TAG_array_type"))) part = str_lit("<unnamed-tag>");
-        if (!part.len) continue;
-        part = md_string(w->arena, part);
-        parts[count++] = part;
-        room += part.len + 2;
+// What the record of a variable's place calls a register, by how much of it the variable takes.
+u16 register_name(const VarPlace& place) {
+    u32 r = place.reg;
+    if (is_xmm(static_cast<Reg>(r))) {
+        r -= XMM0;
+        return static_cast<u16>(r < 8 ? 154 + r : 252 + r - 8);
     }
-    if (!count) return name;
-    char* text = push_array<char>(w->arena, room);
-    u64 len = 0;
-    while (count-- > 0) {
-        memcpy(text + len, parts[count].data, parts[count].len);
-        len += parts[count].len;
-        text[len++] = ':';
-        text[len++] = ':';
+    static constexpr u16 low[4][8] = {
+        {1, 2, 3, 4, 327, 326, 324, 325}, {9, 10, 11, 12, 13, 14, 15, 16}, {17, 18, 19, 20, 21, 22, 23, 24}, {328, 330, 331, 329, 335, 334, 332, 333}};
+    static constexpr u16 high[4] = {344, 352, 360, 336};
+    u32 width = place.size == 1 ? 0 : place.size == 2 ? 1 : place.size <= 4 ? 2 : 3;
+    return static_cast<u16>(r < 8 ? low[width][r] : high[width] + r - 8);
+}
+
+// Where a variable is from `start` to `end` in the function's code. A record has 16 bits for how much code
+// that is, so there may be several.
+void put_range(Writer* w, u32 symbol, u16 kind, const void* header, u32 header_size, u32 start, u32 end) {
+    constexpr u32 LONGEST = 0xF000;
+    while (start < end) {
+        u32 size = min_of(end - start, LONGEST);
+        u32 record = begin_record(w, kind);
+        put(w, header, header_size);
+        put_place(w, symbol, start);
+        put16(w, static_cast<u16>(size));
+        end_record(w, record);
+        start += size;
     }
-    memcpy(text + len, name.data, name.len);
-    return Str{text, room};
+}
+
+void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlace& place) {
+    Str line = md_line(w->m, place.node & ~DEBUG_VAR_POINTER);
+    Str name = {};
+    u32 type = 0, argument = 0;
+    MdField field = {};
+    for (u64 at = 0; md_next(line, &at, &field);) {
+        if (str_eq(field.name, str_lit("name"))) name = md_string(w->arena, field.value);
+        else if (str_eq(field.name, str_lit("type"))) type = md_ref(field.value);
+        else if (str_eq(field.name, str_lit("arg"))) argument = md_u32(field.value);
+    }
+    type = place.node & DEBUG_VAR_POINTER ? types_reference_to(&w->types, type) : types_complete(&w->types, type);
+    bool nowhere = place.reg == VAR_NOWHERE || place.start >= place.end;
+    enum : u16 { IS_PARAMETER = 1, IS_OPTIMIZED_OUT = 0x100 };
+    u32 record = begin_record(w, S_LOCAL);
+    put32(w, type);
+    put16(w, static_cast<u16>((argument ? IS_PARAMETER : 0) | (nowhere ? IS_OPTIMIZED_OUT : 0)));
+    put_name(w, name);
+    end_record(w, record);
+    if (nowhere) return;
+    if (place.reg != VAR_IN_FRAME) {
+        u16 header[2] = {register_name(place), 0};
+        put_range(w, symbol, S_DEFRANGE_REGISTER, header, 4, place.start, place.end);
+        return;
+    }
+    put_range(w, symbol, S_DEFRANGE_FRAMEPOINTER_REL, &place.offset, 4, place.start, place.end);
+    // A funclet finds the function's frame by rbp, once its prologue is done.
+    for (u32 i = 1; i < code.part_count; i++) {
+        const CodePart& part = w->cg->parts.data[code.first_part + i];
+        constexpr u16 REGISTER_RBP = 334;
+        u16 header[4] = {REGISTER_RBP, 0, 0, 0};
+        memcpy(header + 2, &place.offset, 4);
+        put_range(w, symbol, S_DEFRANGE_REGISTER_REL, header, 8, part.start + part.prologue_size, part.end);
+    }
+}
+
+// The parameters in their order, then the variables in the order they are declared.
+void put_variables(Writer* w, const FunctionCode& code, u32 symbol) {
+    const VarPlace* vars = w->cg->vars.data + code.first_var;
+    Array<u64> parameters = {};  // the number of each, and where it is in `vars`
+    parameters.init(w->arena);
+    for (u32 i = 0; i < code.var_count; i++) {
+        u64 argument = md_u32(md_field(md_line(w->m, vars[i].node & ~DEBUG_VAR_POINTER), str_lit("arg")));
+        if (argument) parameters.push(argument << 32 | i);
+    }
+    std::sort(parameters.begin(), parameters.end());
+    for (u64 parameter : parameters) put_variable(w, code, symbol, vars[static_cast<u32>(parameter)]);
+    for (u32 i = 0; i < code.var_count; i++) {
+        if (!md_field(md_line(w->m, vars[i].node & ~DEBUG_VAR_POINTER), str_lit("arg")).len) put_variable(w, code, symbol, vars[i]);
+    }
+}
+
+// The types that can be asked for by name.
+void put_type_names(Writer* w, const Array<NamedType>& names) {
+    for (u32 i = 0; i < names.count; i++) {
+        NamedType named = names.data[i];
+        u32 type = types_complete(&w->types, named.node);
+        u32 record = begin_record(w, S_UDT);
+        put32(w, type);
+        put_name(w, named.name);
+        end_record(w, record);
+    }
 }
 
 u32 frame_options(const Writer* w, const FunctionCode& code, const Function& f, u32 attrs) {
@@ -300,8 +364,12 @@ void put_function(Writer* w, const FunctionCode& code) {
         else if (str_eq(field.name, str_lit("unit"))) unit = md_ref(field.value);
     }
     if (str_eq(md_field(md_line(m, unit), str_lit("emissionKind")), str_lit("NoDebug"))) return;
-    if (name.len) {
-        name = qualified_name(w, md_string(w->arena, name), scope);
+    types_begin_function(&w->types, f.subprogram);
+    bool is_thunk = md_has_flag(flags, str_lit("DIFlagThunk"));
+    if (is_thunk) {
+        name = Str{};
+    } else if (name.len) {
+        name = types_qualified_name(&w->types, md_string(w->arena, name), scope);
     } else {
         name = symbol_name(m, f.symbol);
         if (name.len && name.data[0] == 1) name = Str{name.data + 1, name.len - 1};
@@ -309,7 +377,7 @@ void put_function(Writer* w, const FunctionCode& code) {
 
     begin_piece(w, f.symbol);
     u32 symbols = begin_subsection(w, SUB_SYMBOLS);
-    if (md_has_flag(flags, str_lit("DIFlagThunk"))) {
+    if (is_thunk) {
         // A debugger steps through it, and does not stop here: it has no lines.
         u32 record = begin_record(w, S_THUNK32);
         put32(w, 0);
@@ -334,7 +402,7 @@ void put_function(Writer* w, const FunctionCode& code) {
     put32(w, code.code_size);
     put32(w, 0);  // (where the body starts and ends: LLVM does not say either)
     put32(w, 0);
-    put32(w, 0);  // (its type: none yet)
+    put32(w, types_function(&w->types, f.subprogram));
     put_place(w, f.symbol);
     put8(w, static_cast<u8>(PROC_OPTIMIZED | (code.frame_flags & FRAME_POINTER ? PROC_HAS_FP : 0) | (attrs & FA_NORETURN ? PROC_NORETURN : 0) |
                             (attrs & FA_NOINLINE ? PROC_NOINLINE : 0)));
@@ -349,6 +417,8 @@ void put_function(Writer* w, const FunctionCode& code) {
     put16(w, 0);
     put32(w, frame_options(w, code, f, attrs));
     end_record(w, record);
+    put_variables(w, code, f.symbol);
+    put_type_names(w, w->types.local_names);
     end_record(w, begin_record(w, S_PROC_ID_END));
     end_subsection(w, symbols);
 
@@ -419,11 +489,26 @@ void codeview_symbols(const Module* m, const Codegen* cg, Arena* arena, DebugSym
     w->files.init(arena, 16);
     w->file_index.init(arena, 16);
     w->file_of_scope = push_array_zero<u32>(arena, m->metadata.count);
+    types_begin(&w->types, m, arena);
     put_compiler(w);
     for (const FunctionCode& code : cg->functions) put_function(w, code);
+    types_retained(&w->types);
+    types_begin_function(&w->types, 0);
     begin_piece(w, 0);
+    if (w->types.global_names.count) {
+        u32 symbols = begin_subsection(w, SUB_SYMBOLS);
+        put_type_names(w, w->types.global_names);
+        end_subsection(w, symbols);
+    }
     put_files(w);
+    u32 symbols = begin_subsection(w, SUB_SYMBOLS);
+    u32 record = begin_record(w, S_BUILDINFO);
+    put32(w, types_build_info(&w->types));
+    end_record(w, record);
+    end_subsection(w, symbols);
     end_piece(w);
+    out->types = Str{reinterpret_cast<const char*>(w->types.bytes.data), w->types.bytes.count};
+    out->hashes = Str{reinterpret_cast<const char*>(w->types.hashes.data), u64{w->types.hashes.count} * 8};
 }
 
 }  // namespace uc::be

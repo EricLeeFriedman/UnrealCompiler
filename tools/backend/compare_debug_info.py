@@ -10,17 +10,21 @@ first, as compare_objects.py does; a module our backend does not compile is coun
 
 Of ours alone: every subsection and record has the length it says and starts at a multiple of four, a
 function's records are in the section that goes with its code, its size is inside that section, its lines
-start at 0 and go up.
+start at 0 and go up; a type names only types before it, and a variable is somewhere in its function.
 
 What must be the same as in LLVM's: the compiler record, the source files and their checksums, which functions
 are described, and of each its symbol, its name, whether others see it, what it says about itself
 (noreturn, noinline) and its frame (setjmp, alloca, assembly, exceptions), the line it starts on, and the
 line of every call: that is what a stack trace shows. Every line of ours must be one LLVM has, or the module.
+The same record of every type, in the same order, with the same hash; and of each function the type, the parameters
+and variables with their types, and the types it can name.
 
 What is not compared, as it follows from the code: sizes, offsets, frame registers, and a line that has no code
-in ours (counted: the variable it reads is in a register, or its branch goes to what comes next), and calls behind a branch on a
-constant that is never taken, which LLVM keeps at -O0 (counted too). What ours does
-not have yet: variables, types and their numbers. LLVM's records for inlined calls and jump tables are passed over.
+in ours (counted: the variable it reads is in a register, or its branch goes to what comes next), where a variable is,
+and calls behind a branch on a
+constant that is never taken, which LLVM keeps at -O0 (counted too). What ours does not have: global variables and
+constants, the blocks inside a function (its variables are all the function's), the variables of coroutines, the command line. LLVM's
+records for inlined calls and jump tables are passed over.
 
 Exit status 0 when nothing differs, 1 when something does, 2 when a file is not read.
 """
@@ -40,16 +44,23 @@ from compare_objects import BadObject
 SECTION, SECREL, REL32 = 10, 11, 4
 SYMBOLS, LINES, STRINGS, FILES = 0xF1, 0xF2, 0xF3, 0xF4
 S_FRAMEPROC, S_OBJNAME, S_THUNK32, S_COMPILE3, S_LPROC32_ID, S_GPROC32_ID, S_PROC_ID_END = 0x1012, 0x1101, 0x1102, 0x113C, 0x1146, 0x1147, 0x114F
+S_UDT, S_LOCAL, S_BUILDINFO, S_BLOCK32, S_END = 0x1108, 0x113E, 0x114C, 0x1103, 0x6
+# Where a variable is, by the size of what comes before the stretch of code: in a register, in the frame, near a register.
+PLACES = {0x1141: 4, 0x1142: 4, 0x1145: 8}
+S_PLACES = range(0x113F, 0x1146)
+IS_PARAMETER, IS_OPTIMIZED_OUT = 1, 0x100
+FIRST_TYPE = 0x1000
+LF_VTSHAPE, LF_POINTER, LF_STRUCTURE, LF_BUILDINFO, LF_STRING_ID = 0x000A, 0x1002, 0x1505, 0x1603, 0x1605
 FRAME_REGISTERS = 0xF << 14
 HAS_FRAME_POINTER = 1
 
 
 class Function:
-    __slots__ = ("symbol", "kind", "name", "size", "flags", "frame", "lines", "section", "start", "code")
+    __slots__ = ("symbol", "kind", "name", "size", "flags", "frame", "lines", "section", "start", "code", "type", "locals", "named")
 
 
 class DebugInfo:
-    """The .debug$S sections of an object. `strict`: refuse what we would not write."""
+    """The .debug$S, .debug$T and .debug$H sections of an object. `strict`: refuse what we would not write."""
 
     def __init__(self, data, strict):
         self.object = obj = compare_objects.Object(data)
@@ -58,6 +69,10 @@ class DebugInfo:
         self.functions = {}
         self.files = {}      # by offset in the table of files
         self.strings = b""
+        self.placeless = 0   # variables that are said to be optimized out
+        self.named = set()   # (name, type) that go with no function
+        self.build = None
+        self.read_types()
         tables = []
         for s in obj.sections[1:]:
             if s.name == ".debug$S":
@@ -76,6 +91,40 @@ class DebugInfo:
             offsets = [at for at, _, _ in f.lines]
             if offsets != sorted(offsets) or (strict and len(set(offsets)) != len(offsets)) or (offsets and offsets[-1] >= size):
                 raise BadObject("the lines of %s are not in order, or outside it" % symbol)
+
+    def read_types(self):
+        self.types, self.hashes = [], []
+        found = {name: [s for s in self.object.sections[1:] if s.name == name] for name in (".debug$T", ".debug$H")}
+        for s in found[".debug$T"]:
+            if s.selection or len(found[".debug$T"]) > 1 or struct.unpack_from("<I", s.data, 0)[0] != 4:
+                raise BadObject(".debug$T is not one section that starts with 4")
+            at = 4
+            while at < len(s.data):
+                length, kind = struct.unpack_from("<HH", s.data, at)
+                if length < 2 or (length + 2) & 3 or at + 2 + length > len(s.data):
+                    raise BadObject("a type's record that does not end where it should")
+                self.types.append((kind, s.data[at + 4:at + 2 + length]))
+                at += 2 + length
+        for s in found[".debug$H"]:
+            if struct.unpack_from("<IHH", s.data, 0) != (0x133C9C5, 0, 2) or len(s.data) != 8 + 8 * len(self.types):
+                raise BadObject(".debug$H does not have a hash for each type")
+            self.hashes = [s.data[i:i + 8] for i in range(8, len(s.data), 8)]
+        if self.strict and len(set(self.types)) != len(self.types):
+            raise BadObject("the same type twice")
+
+    def type_key(self, number):
+        """What a type is called in both objects."""
+        if number < FIRST_TYPE or not self.hashes:
+            return number
+        kind, data = self.types[number - FIRST_TYPE]
+        if kind == LF_POINTER and data[4] >> 5 == 1:   # (a reference, whatever its size)
+            return "reference to", self.type_key(struct.unpack_from("<I", data)[0])
+        return self.hashes[number - FIRST_TYPE].hex()
+
+    def type_number(self, number):
+        if number >= FIRST_TYPE + len(self.types):
+            raise BadObject("a type %#x that does not exist" % number)
+        return number
 
     def read_section(self, s, tables):
         data = s.data
@@ -137,7 +186,7 @@ class DebugInfo:
             raise BadObject("a relocation in .debug$S that is not a function's address")
 
     def read_symbols(self, s, data, at, end, place):
-        inside = None
+        inside, placed = None, True
         while at < end:
             length, kind = struct.unpack_from("<HH", data, at)
             p, following = at + 4, at + 2 + length
@@ -152,7 +201,7 @@ class DebugInfo:
 
             if kind in (S_GPROC32_ID, S_LPROC32_ID, S_THUNK32):
                 f = inside = Function()
-                f.kind, f.lines, f.frame, f.flags = kind, [], None, 0
+                f.kind, f.lines, f.frame, f.flags, f.type, f.locals, f.named = kind, [], None, 0, 0, [], set()
                 if kind == S_THUNK32:
                     symbol, offset = place(p + 12)
                     f.size, _ = struct.unpack_from("<HB", data, p + 18)
@@ -161,6 +210,7 @@ class DebugInfo:
                     f.size, = struct.unpack_from("<I", data, p + 12)
                     symbol, offset = place(p + 28)
                     f.flags = data[p + 34]
+                    f.type = self.type_number(struct.unpack_from("<I", data, p + 24)[0])
                     f.name = text(p + 35)
                 f.symbol, f.section = symbol.name, s.identity
                 if symbol.cls == 105:   # (weak: where it is, the symbol that stands in for it says)
@@ -177,6 +227,22 @@ class DebugInfo:
             elif kind == S_FRAMEPROC:
                 values = struct.unpack_from("<IIIIIHI", data, p)
                 inside.frame = values[6]
+            elif kind == S_LOCAL:
+                number, flags = struct.unpack_from("<IH", data, p)
+                inside.locals.append((text(p + 6), self.type_number(number), flags & IS_PARAMETER))
+                placed = bool(flags & IS_OPTIMIZED_OUT)
+                self.placeless += placed
+            elif kind in S_PLACES and (self.strict or kind in PLACES):
+                start = p + PLACES[kind]
+                symbol, offset = place(start)
+                size, = struct.unpack_from("<H", data, start + 6)
+                if self.strict and (symbol.name != inside.symbol or offset + size > inside.size):
+                    raise BadObject("%s: a variable is outside the function" % inside.symbol)
+                placed = True
+            elif kind == S_UDT:
+                (inside.named if inside else self.named).add((text(p + 4), self.type_number(struct.unpack_from("<I", data, p)[0])))
+            elif kind == S_BUILDINFO:
+                self.build = self.type_number(struct.unpack_from("<I", data, p)[0])
             elif kind == S_PROC_ID_END:
                 if inside is None:
                     raise BadObject("the end of no function")
@@ -189,6 +255,8 @@ class DebugInfo:
             elif self.strict:
                 raise BadObject("a record of kind %#x" % kind)
             at = following
+            if self.strict and not placed and struct.unpack_from("<HH", data, at)[1] not in PLACES:
+                raise BadObject("%s: a variable is nowhere, and is not said to be" % inside.symbol)
         if inside is not None:
             raise BadObject("%s has no end" % inside.symbol)
 
@@ -233,18 +301,55 @@ def module_lines(text):
             for quoted, bare, node in re.findall(r'^define [^@]*@(?:"([^"]*)"|([\w.$]+))\(.*!dbg !(\d+) .*\{$', text, re.M)}
 
 
+def same_type(ours, theirs):
+    # (LLVM writes 0 for each entry of a table of virtual functions, and has its kind in the hash as we do.)
+    return ours == theirs or (ours[0] == theirs[0] == LF_VTSHAPE and ours[1][:2] == theirs[1][:2])
+
+
+def too_large_pointer(record):
+    """A pointer's size is above bit 13. LLVM's to a variable of 64 bytes or more, which is reached by its address, does not fit there."""
+    return record[0] == LF_POINTER and struct.unpack_from("<I", record[1], 4)[0] >> 19 != 0
+
+
+def compare_types(ours, theirs, out):
+    """The types must be the same up to the last ones, which say how the object was made and are LLVM's own."""
+    if bool(ours.hashes) != bool(theirs.hashes):
+        out.append("only one has hashes of the types")
+    if any((kind == LF_STRUCTURE and b".coro_frame_ty" in data) or too_large_pointer((kind, data)) for kind, data in theirs.types):
+        # LLVM describes the frame of a coroutine too, among the others, so the numbers are not the same: the hashes are.
+        known = set(theirs.hashes)
+        for (kind, data), found in zip(ours.types, ours.hashes):
+            if found not in known and kind not in (LF_STRING_ID, LF_BUILDINFO, LF_POINTER):
+                out.append("a type that LLVM does not have: %#x %s" % (kind, data))
+        return
+    n = 0
+    while n < min(len(ours.types), len(theirs.types)) and same_type(ours.types[n], theirs.types[n]):
+        n += 1
+    for info in (ours, theirs):
+        if any(kind not in (LF_STRING_ID, LF_BUILDINFO) for kind, _ in info.types[n:]) or info.build is None or info.types[info.build - FIRST_TYPE][0] != LF_BUILDINFO:
+            out.append("types: %#x is %s, LLVM's %s (of %d and %d)" % (FIRST_TYPE + n, ours.types[n:n + 1], theirs.types[n:n + 1], len(ours.types), len(theirs.types)))
+            return
+    if ours.hashes[:n] != theirs.hashes[:n]:
+        out.append("the hashes of the types")
+
+
 def compare(ours, theirs, text=""):
     """The differences between two objects, how many functions were compared, how many lines, how many of LLVM's are not in ours,
-    and how many calls."""
+    how many calls, how many only LLVM's has, how many variables, and how many of those have no place in ours."""
     ours, theirs = DebugInfo(ours, True), DebugInfo(theirs, False)
     out = []
     if ours.compiler != theirs.compiler:
         out.append("the compiler is %s, not %s" % (ours.compiler, theirs.compiler))
     if set(ours.files.values()) != set(theirs.files.values()):
         out.append("source files: ours %s, theirs %s" % (sorted(ours.files.values()), sorted(theirs.files.values())))
-        return out, (len(ours.functions), 0, 0, 0, 0)   # (every line would differ)
+        return out, (len(ours.functions), 0, 0, 0, 0, 0, 0)   # (every line would differ)
     for symbol in sorted(set(ours.functions) ^ set(theirs.functions)):
         out.append("%s is described only by %s" % (symbol, "ours" if symbol in ours.functions else "LLVM"))
+    compare_types(ours, theirs, out)
+    x, y = ({(name, info.type_key(number)) for name, number in info.named} for info in (ours, theirs))
+    y = {named for named in y if not named[0].endswith(".coro_frame_ty")}
+    if x != y and "DIGlobalVariable(" not in text:
+        out.append("types that can be named: ours %s, LLVM's %s" % (sorted(x - y), sorted(y - x)))
     lines = absent = dropped = called = 0
     known = module_lines(text)
     for symbol in sorted(set(ours.functions) & set(theirs.functions)):
@@ -266,6 +371,14 @@ def compare(ours, theirs, text=""):
             out.append("%s: lines LLVM does not have: %s" % (symbol, sorted(wrong)))
         if split:
             continue
+        described = []
+        for info, f in ((ours, a), (theirs, b)):
+            variables = [(name, info.type_key(number), parameter) for name, number, parameter in f.locals]
+            described.append((("type", info.type_key(f.type)), ("types", {(name, info.type_key(number)) for name, number in f.named}),
+                              ("parameters", [v for v in variables if v[2]]), ("variables", sorted(variables, key=str))))
+        for (what, x), (_, y) in zip(*described):
+            if x != y:
+                out.append("%s: its %s: %s, not %s" % (symbol, what, x, y))
         x, y = ours.calls(a), theirs.calls(b)
         count_x, count_y = collections.Counter(), collections.Counter()
         for count, calls in ((count_x, x), (count_y, y)):
@@ -280,7 +393,7 @@ def compare(ours, theirs, text=""):
                 out.append("%s: %d calls of %s on %s, not %d" % (symbol, x[callee, line], callee, line, y[callee, line]))
         dropped += sum(n for callee, n in (count_y - count_x).items() if not runtime(callee))
         called += sum(x.values())
-    return out, (len(ours.functions), lines, absent, called, dropped)
+    return out, (len(ours.functions), lines, absent, called, dropped, sum(len(f.locals) for f in ours.functions.values()), ours.placeless)
 
 
 def compare_modules(modules, backend, clang, work, jobs):
@@ -299,7 +412,7 @@ def compare_modules(modules, backend, clang, work, jobs):
                 with open(module, encoding="utf-8", errors="surrogateescape") as f:
                     return module, compare(a.read(), b.read(), f.read()), None
         except (BadObject, struct.error, KeyError, IndexError, ValueError) as error:
-            return module, (["%s: %s" % (type(error).__name__, error)], (0, 0, 0, 0, 0)), None
+            return module, (["%s: %s" % (type(error).__name__, error)], (0,) * 7), None
 
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         return list(pool.map(one, modules))
@@ -330,7 +443,7 @@ def main():
         parser.error("two objects, or --backend with modules")
     shown = 10 ** 9 if args.v else 4
     different = refused = 0
-    totals = [0] * 5
+    totals = [0] * 7
     for module, result, why in results:
         if result is None:
             refused += 1
@@ -345,7 +458,7 @@ def main():
                     print("    " + text)
                 if len(differences) > shown:
                     print("    ... and %d more" % (len(differences) - shown))
-    print("%d modules compared, %d differ, %d not compiled by both; %d functions, %d lines (%d have no code in ours), %d calls (and %d only in LLVM's)"
+    print("%d modules compared, %d differ, %d not compiled by both; %d functions, %d lines (%d have no code in ours), %d calls (and %d only in LLVM's), %d variables (%d have no place in ours)"
           % (len(results) - refused, different, refused, *totals))
     return 1 if different or not totals[0] else 0
 

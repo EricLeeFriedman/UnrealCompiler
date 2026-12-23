@@ -1099,6 +1099,43 @@ namespace {
 
 void patch32(Asm* a, u32 offset, u32 value) { memcpy(a->start + offset, &value, 4); }
 
+// Where each variable of the program is, now that every block has its place. `shift`: the size of the prologue.
+void write_var_places(FnCg* c, u32 shift) {
+    const DebugVar* vars = c->m->debug_vars.data + c->f->first_debug_var;
+    for (u32 i = 0; i < c->f->debug_var_count; i++) {
+        VarPlace place = {};
+        place.node = vars[i].node;
+        place.reg = VAR_NOWHERE;
+        if (vars[i].slot == DEBUG_VAR_NO_SLOT) {
+            c->cg->vars.push(place);
+            continue;
+        }
+        const Value& v = c->values[vars[i].slot];
+        place.start = shift;
+        place.end = shift + c->body_end;
+        // (An alloca with neither a variable nor a fixed place is at an address found while the function runs.)
+        i32 slot = (v.flags & (VF_LAZY | VF_DEAD)) == VF_LAZY ? v.slot : NO_SLOT;
+        if (v.var && !(v.flags & (VF_LAZY | VF_DEAD))) {
+            // In a register only between the blocks that use it: others may have the register elsewhere.
+            const Var& var = c->vars[v.var];
+            slot = var.slot;
+            if (var.reg != NO_REG && var.first <= var.last) {
+                place.reg = var.reg;
+                place.size = static_cast<u8>(type_info(c, var.type).store);
+                place.is_float = var.cls == C_XMM;
+                place.start = shift + c->block_start[c->order[var.first]];
+                u32 next = var.last + 1;
+                if (next < (c->parts.count ? c->parts[0].last : c->order_count)) place.end = shift + c->block_start[c->order[next]];
+            }
+        }
+        if (place.reg == VAR_NOWHERE && slot != NO_SLOT) {
+            place.reg = VAR_IN_FRAME;
+            place.offset = slot;
+        }
+        c->cg->vars.push(place);
+    }
+}
+
 // Joins the prologue and the body, fills in what waited for the frame's size, and appends the
 // function to the module's code.
 void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& cases) {
@@ -1172,6 +1209,9 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     out.first_line = cg->lines.count;
     out.line_count = c->lines.count;
     for (const LineEntry& line : c->lines) cg->lines.push(LineEntry{shift + line.offset, line.loc});
+    out.first_var = cg->vars.count;
+    if (c->lines.count) write_var_places(c, shift);
+    out.var_count = cg->vars.count - out.first_var;
     out.frame_size = c->stack_bytes;
     out.pushed_size = pushed_bytes(c->saved);
     out.frame_flags = (c->dynamic_stack ? FRAME_POINTER | FRAME_ALLOCA : 0u) | (c->returns_twice ? u32{FRAME_SETJMP} : 0u) | (c->has_asm ? u32{FRAME_ASM} : 0u);
@@ -1248,7 +1288,7 @@ void note_line(FnCg* c, u32 i) {
 // After the blocks of the function itself: the code that returns. When funclets follow, which may take
 // more of the frame, its size is filled in later.
 void end_function_part(FnCg* c) {
-    c->line_from = asm_at(&c->a);
+    c->line_from = c->body_end = asm_at(&c->a);
     asm_bind(&c->a, c->epilogue);
     if (c->epilogue_used) {
         emit_epilogue(c);
@@ -1407,8 +1447,8 @@ bool fill_recovered(Codegen* cg, Module* m, CodegenError* error) {
 // ---- the module -----------------------------------------------------------------------------------
 
 bool codegen_init(Codegen* cg) {
-    static constexpr const char* names[] = {"code", "code relocations", "unwind codes", "function code", "constant pool", "constants", "constant relocations", "extern names", "block labels", "function parts", "exception tables", "exception relocations", "line numbers"};
-    for (u32 i = 0; i < 13; i++) {
+    static constexpr const char* names[] = {"code", "code relocations", "unwind codes", "function code", "constant pool", "constants", "constant relocations", "extern names", "block labels", "function parts", "exception tables", "exception relocations", "line numbers", "variables' places"};
+    for (u32 i = 0; i < 14; i++) {
         if (!arena_init(&cg->arenas[i], {.reserve_size = gigabytes(4), .name = names[i]})) return false;
     }
     if (!arena_init(&cg->misc, {.reserve_size = gigabytes(4), .name = "code generator"}) ||
@@ -1447,6 +1487,7 @@ void codegen_reset(Codegen* cg) {
     cg->eh_words.init(&cg->arenas[10]);
     cg->eh_relocs.init(&cg->arenas[11]);
     cg->lines.init(&cg->arenas[12]);
+    cg->vars.init(&cg->arenas[13]);
     cg->escaped.init(&cg->misc);
     cg->recovers.init(&cg->misc);
     cg->taken_blocks.init(&cg->misc);

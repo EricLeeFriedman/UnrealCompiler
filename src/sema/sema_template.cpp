@@ -629,6 +629,7 @@ bool default_arg(Sema* s, const TemplateInfo* ti, u32 parent, u32 index, const T
             raw.type = v.type;
             raw.value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
             if (is_function_address(s, v)) raw.reserved = kArgFunction;  // (a function's address)
+            if (v.type == 0) raw.reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));  // (for "auto V = 3u")
             return convert_arg(s, ti->key, parent, param, bound, count, raw, out, why);
         }
         if (sx == nullptr || sx->spec_first == 0) continue;

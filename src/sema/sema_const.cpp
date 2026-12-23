@@ -564,7 +564,8 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
     }
     *ok = true;
     QualType type = 0;
-    if (b == Builtin::Bool || b == Builtin::Char || b == Builtin::WChar || b == Builtin::Char8 || b == Builtin::Char16 || b == Builtin::Char32) {
+    // (Int, unsigned, long long and unsigned long long are what the width and the sign say.)
+    if (b != Builtin::Int && b != Builtin::UInt && b != Builtin::LongLong && b != Builtin::ULongLong) {
         type = type_of(s, t).canonical;
     }
     if (b == Builtin::Bool) {
@@ -656,6 +657,8 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 TArg arg = {};
                 if (!find_binding(s, e->env.inst, n.ref, &arg) || arg.kind != ArgKind::Value) return 0;
                 if (arg.reserved == kArgObject || (arg.reserved == kArgParamObject && arg.reserved2 == 0)) return arg.type;
+                // (One declared "auto": the value's own type, which an element of a pack of them has apart from the others.)
+                if (arg.reserved == 0 && arg.reserved2 == kArgAutoType) return arg.type;
                 if (arg.reserved != kArgVariable) return 0;
                 return canonical_type(s, arg.type).kind == TypeKind::Pointer ? 0 : arg.type;
             }
@@ -775,8 +778,31 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
     }
 }
 
+// What an operator makes of numbers of which one is a long, "2L + 1": a long, which is as wide as an int and so is not told by
+// the result's width.
+static void keep_long(Sema* s, const Value& a, const Value& b, Value* out) {
+    if ((a.type == 0 && b.type == 0) || out->type != 0 || out->width != 32 || out->object != 0) return;
+    const QualType types[2] = {a.type, b.type};
+    for (u32 i = 0; i < 2; ++i) {
+        if (types[i] == 0 || is_unresolved(s, types[i])) continue;
+        const Type& c = canonical_type(s, types[i]);
+        if (c.kind != TypeKind::Builtin || (c.builtin != Builtin::Long && c.builtin != Builtin::ULong)) continue;
+        out->type = type_builtin(s, out->is_unsigned ? Builtin::ULong : Builtin::Long);
+        return;
+    }
+}
+
+static bool apply_binary_numbers(Sema* s, Tok op, Value a, Value b, Value* out);
+
 // The result of a binary operator other than && and ||.
 bool apply_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
+    if (!apply_binary_numbers(s, op, a, b, out)) return false;
+    const bool shift = op == Tok::LessLess || op == Tok::GreaterGreater;
+    keep_long(s, a, shift ? a : b, out);
+    return true;
+}
+
+static bool apply_binary_numbers(Sema* s, Tok op, Value a, Value b, Value* out) {
     if (is_floating(s, a) || is_floating(s, b)) return floating_binary(s, op, a, b, out);
     if (op == Tok::LessLess || op == Tok::GreaterGreater) {
         u64 shift = b.bits;
@@ -7951,9 +7977,16 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             switch (static_cast<Tok>(n.op)) {
                 case Tok::Plus:
                     *out = make_value(v.bits, v.width, v.is_unsigned);
+                    keep_long(s, v, v, out);
                     return true;
-                case Tok::Minus: *out = make_value(0 - v.bits, v.width, v.is_unsigned); return true;
-                case Tok::Tilde: *out = make_value(~v.bits, v.width, v.is_unsigned); return true;
+                case Tok::Minus:
+                    *out = make_value(0 - v.bits, v.width, v.is_unsigned);
+                    keep_long(s, v, v, out);
+                    return true;
+                case Tok::Tilde:
+                    *out = make_value(~v.bits, v.width, v.is_unsigned);
+                    keep_long(s, v, v, out);
+                    return true;
                 case Tok::Exclaim: *out = bool_value(s, !is_true(s, v)); return true;
                 default: return fail(e, Why::Constant);
             }

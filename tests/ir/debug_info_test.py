@@ -28,8 +28,8 @@ def without_debug_info(text):
     return "\n".join(line for line in lines if line)
 
 
-def main():
-    frontend, work, only = sys.argv[1], pathlib.Path(sys.argv[2]).resolve(), sys.argv[3:]
+def write_modules(frontend, work, only):
+    """The cases, whose modules are now <work>/<index>.debug.ll and .plain.ll, and whether a run failed."""
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     (work / "predefines.h").write_text("")
@@ -48,9 +48,14 @@ def main():
         (work / kind).write_text("".join(lines), encoding="utf-8", newline="\n")
         flags = [] if kind == "debug" else ["--no-debug-info"]
         runs.append(subprocess.Popen([frontend, "--jobs", str(work / kind), "--ir", *flags], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-    failures = 0
-    for run in runs:
-        failures += run.wait(timeout=600) != 0
+    codes = [run.wait(timeout=600) for run in runs]
+    return cases, any(codes)
+
+
+def main():
+    frontend, work, only = sys.argv[1], pathlib.Path(sys.argv[2]).resolve(), sys.argv[3:]
+    cases, failed = write_modules(frontend, work, only)
+    failures = int(failed)
     described = 0
     for index, case in enumerate(cases):
         debug, plain = ((work / f"{index}.{kind}.ll").read_text(encoding="utf-8") for kind in ("debug", "plain"))

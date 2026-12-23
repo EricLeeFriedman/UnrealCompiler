@@ -1,0 +1,38 @@
+// A temporary is destroyed after those made from it: "T(U(1)).v" ends the T, then the U. One
+// that a reference or a range-based for is bound to a part of, "for (int x : make().items)", is
+// kept as long as that, and only that one. Each function gives the order things were destroyed in.
+namespace {
+unsigned done = 0;
+void note(unsigned id) { done = done * 16u + id; }
+struct U { int v; U(int v) : v(v) {} ~U() { note(1); } };
+struct T { int v; T(const U& u) : v(u.v) {} T(int v) : v(v) {} T(const T& o) : v(o.v) {} ~T() { note(2); } };
+struct W { ~W() { note(3); } operator U() const { return U(7); } };
+struct Items { int first; int items[3]; T t; Items(const U& u) : first(u.v), items{1, 2, 3}, t(4) {} ~Items() { note(5); } };
+struct Held { const T& t; ~Held() { note(6); } };
+struct V { int v; V(const Held& h) : v(h.t.v) {} ~V() { note(7); } };
+Items make(const U& u) { return Items(u); }
+const Items& same(const Items& i) { return i; }
+int by_reference(const T& t) { return t.v; }
+T&& passed(T&& t) { return static_cast<T&&>(t); }
+}
+unsigned taken() { unsigned was = done; done = 0; return was; }
+unsigned written() { int v = T(U(1)).v; return taken() + v; }
+unsigned converted() { int v = by_reference(U(1)); return taken() + v; }
+unsigned listed() { int v = T{U(1)}.v; return taken() + v; }
+unsigned cast() { int v = static_cast<T>(U(1)).v; return taken() + v; }
+unsigned conversion() { int v = U(W()).v; return taken() + v; }
+unsigned referred() { { const T& r = T(U(1)); note(r.v + 8); } return taken(); }
+unsigned part_referred() { { const int& r = make(U(1)).items[2]; note(r + 8); } return taken(); }
+unsigned member_referred() { { const T& r = (note(9), make(U(1))).t; note(r.v + 8); } return taken(); }
+unsigned passed_on() { { auto&& r = passed(T(1)); note(8); (void)&r; } return taken(); }
+unsigned looped() { for (int x : make(U(1)).items) note(x + 8); return taken(); }
+unsigned looped_after() { for (const int& x : same(make(U(1))).items) { note(8); (void)&x; break; } return taken(); }
+unsigned looped_chosen(bool c) { for (int x : c ? make(U(1)).items : make(U(2)).items) note(x + 8); return taken(); }
+unsigned held_in_a_list() { { const Held& h = Held{T(U(1))}; note(h.t.v + 8); } return taken(); }
+unsigned argument_in_a_list() { { V v{Held{T(1)}}; note(v.v + 8); } return taken(); }
+int run() {
+    unsigned h = 17;
+    const unsigned all[] = {written(), converted(), listed(), cast(), conversion(), referred(), part_referred(), member_referred(), passed_on(), looped(), looped_after(), looped_chosen(true), held_in_a_list(), argument_in_a_list()};
+    for (unsigned x : all) h = h * 31u + x;
+    return static_cast<int>(h & 0x7fffffffu);
+}

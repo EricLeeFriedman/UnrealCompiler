@@ -63,6 +63,8 @@ void look_keep(Parser* p, const Mark& mark);
 
 // At ( [ or {: skips to just after the matching closer. False at the end of the file.
 bool skip_balanced(Parser* p);
+bool at_gnu_asm(const Parser* p);  // (after "asm")
+bool skip_ms_asm(Parser* p);
 // True at a token that can close a template argument list: > and the tokens that start with it.
 bool at_greater(const Parser* p);
 // Takes one '>' off the current token.
@@ -140,6 +142,11 @@ u32 lookup_local(Parser* p, u32 scope, u32 name);
 // In `scope`, its bases, and the namespaces it uses or inlines; not in enclosing scopes.
 u32 lookup_member(Parser* p, u32 scope, u32 name);
 u32 lookup_unqualified(Parser* p, u32 name);
+// What a name is looked up as: anything, a name before "::", a namespace's, or the class or enum of "struct X".
+enum class NameFilter : u8 { None, BeforeScope, Namespace, Tag };
+// Keeps, in Parser::rivals, what else the name at `tok`, found to be `found`, is in another namespace that is seen along
+// with that one's: after "N::", N's scope in `qualifier`; else 0, from the current scope.
+void note_name_rivals(Parser* p, u32 name, u32 tok, u32 found, u32 qualifier, NameFilter filter);
 NameKind classify(const Parser* p, u32 decl);
 // The scope `decl` stands for before "::". 0 if there is none to look in; `*dependent` then
 // says whether that is because it depends on template parameters.
@@ -166,6 +173,7 @@ enum : u32 {
     kNameDeclarator = 1 << 3,      // a declarator-id: stop before "::*"
     kNameNoGuess = 1 << 4,         // do not take <...> after an undeclared name as template arguments
     kNameNamespace = 1 << 5,       // only a namespace is meant: "using namespace Generators;" in a class with a member Generators
+    kNameTag = 1 << 6,             // the name after "class" or "enum", which may be a new one: not checked for being ambiguous
 };
 
 enum : u32 {
@@ -197,6 +205,16 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode);
 // parse_name without moving.
 bool peek_name(Parser* p, NameInfo* out, u32 mode, u32* end_pos);
 bool parse_template_args(Parser* p);
+// "(name) {" after __if_exists or __if_not_exists.
+enum class NameExists : u8 {
+    NotKnown,  // the name depends on a template's parameters, or may be one the compiler provides
+    Yes,
+    No,
+};
+// Moves over "(name)", to the "{". False, with an error, where there is no such thing.
+bool parse_exists_condition(Parser* p, NameExists* exists);
+// At the "{" of a group that is not read: steps over it. `condition` is the token of the "(" before.
+bool skip_exists_group(Parser* p, u32 condition, bool known);
 
 // ---- declarations ---------------------------------------------------------------------------
 
@@ -243,6 +261,7 @@ enum : u32 {
     kDeclaratorMember = 1 << 5,
     kDeclaratorMaybeInit = 1 << 6,  // "(" after the name may start an initializer
     kDeclaratorStrict = 1 << 7,     // ... and in deciding, dependent names are not types
+    kDeclaratorParam = 1 << 8,      // a function's parameter: "[*]" is a bound
 };
 
 struct Declarator {
@@ -267,6 +286,8 @@ struct Declarator {
     bool is_binding;
     bool auto_params;     // a parameter's type is a placeholder: an abbreviated function template
     u32 first_bound;      // the Node of the first array bound that has one
+    u32 star_bound;       // a parameter's "*" of "[*]", or 0
+    u32 param_star;       // of the function's parameters' "[*]", the last one's "*", or 0: no function with a body has one
     u32 knr_open;         // in C, the "(" of an identifier list, "f(a, b)" (K&R), or 0
     u32 first_tok;        // where the declarator starts
     u32 end_tok;          // the token after it
@@ -291,6 +312,8 @@ bool starts_declaration(Parser* p);
 // "T x = init", "T x{init}" as an if/while/for condition; the caller has checked.
 bool parse_condition_declaration(Parser* p);
 bool parse_parameter_clause(Parser* p, Declarator* d, bool type_only);
+// Reports "[*]" in the parameters `d` holds, of a function with a body, a lambda or a requires-expression.
+void refuse_star_bound(Parser* p, const Declarator* d);
 bool parse_template_parameter_list(Parser* p, TemplateHead* head);
 bool parse_requires_clause(Parser* p);
 bool run_deferred(Parser* p, u32 from);

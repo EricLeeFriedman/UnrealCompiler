@@ -330,8 +330,8 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
         if (!expect(p, Tok::ColonColon, "expected '::' after __super")) return false;
         qualified = true;
         dependent = true;
-    } else if ((mode & kNameWantType) && at_kw(p, Kw::decltype_) && !(mode & kNameAfterDependent)) {
-        // "typename decltype(x)::type". (The operand is parsed, and kept for the type, as
+    } else if ((mode & (kNameWantType | kNameDeclarator)) != 0 && at_kw(p, Kw::decltype_) && !(mode & kNameAfterDependent)) {
+        // "typename decltype(x)::type", or "friend void decltype(x)::f()". (The operand is parsed, and kept for the type, as
         // "decltype(x)::type" without "typename" is.)
         u32 decltype_tok = p->pos;
         bump(p);
@@ -449,6 +449,8 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                     bool is_value = found_kind == DeclKind::Function || found_kind == DeclKind::FunctionTemplate || found_kind == DeclKind::Var ||
                                     found_kind == DeclKind::Field || found_kind == DeclKind::Param || found_kind == DeclKind::Enumerator ||
                                     found_kind == DeclKind::TemplateValueParam;
+                    // (Where only a namespace is meant, a class or another type too, [basic.lookup.udir].)
+                    if (mode & kNameNamespace) is_value = is_value || found_kind == DeclKind::Class || found_kind == DeclKind::Enum || found_kind == DeclKind::Typedef;
                     if (!is_value) break;
                     // (Past the scope it was found from: a member of a base is found from the
                     // derived class, whose namespace comes next, "Inputs::MonoIn" in a class
@@ -460,6 +462,17 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                             holder = sc;
                             break;
                         }
+                    }
+                    // (In a namespace that a using-directive there nominates, "ns1" of "struct ns1 {}; using namespace N;".)
+                    u32 nominated = 0;
+                    for (u32 l = p->scopes.data[holder].kind == ScopeKind::Namespace ? p->scopes.data[holder].first_link : 0; l != 0 && nominated == 0; l = p->links.data[l].next) {
+                        const u32 found = lookup_member(p, p->links.data[l].scope, name);
+                        const NameKind fk = classify(p, found);
+                        if (fk == NameKind::Namespace || (!(mode & kNameNamespace) && (fk == NameKind::Type || fk == NameKind::ClassTemplate))) nominated = found;
+                    }
+                    if (nominated != 0) {
+                        decl = nominated;
+                        break;
                     }
                     u32 outer = p->scopes.data[holder].parent;
                     if (outer == 0) {
@@ -493,6 +506,10 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             }
             // Also while looking ahead: a reading that is kept with look_keep is not parsed again.
             p->tok_ref.data[out->name_tok] = decl;
+            if (decl != 0 && !(mode & (kNameDeclarator | kNameTag))) {
+                const NameFilter filter = at(p, Tok::ColonColon) ? NameFilter::BeforeScope : (mode & kNameNamespace) ? NameFilter::Namespace : NameFilter::None;
+                note_name_rivals(p, name, out->name_tok, decl, qualified ? ctx : 0, filter);
+            }
             if (decl != 0) {
                 kind = classify(p, decl);
             } else if (p->lookup_dependent || through_template) {
@@ -641,6 +658,35 @@ bool peek_name(Parser* p, NameInfo* out, u32 mode, u32* end_pos) {
     if (end_pos != nullptr) *end_pos = p->pos;
     look_end(p, mark);
     return ok;
+}
+
+bool parse_exists_condition(Parser* p, NameExists* exists) {
+    *exists = NameExists::NotKnown;
+    if (!at(p, Tok::LParen)) return fail(p, "expected '('");
+    Mark mark = look_begin(p);
+    bump(p);
+    NameInfo name = {};
+    const bool named = parse_name(p, &name, kNameNoGuess) && at(p, Tok::RParen);
+    look_end(p, mark);
+    if (!skip_balanced(p)) return fail(p, "expected ')'");
+    if (!at(p, Tok::LBrace)) return fail(p, "expected '{'");
+    // (Operators, constructors and the like are not asked about here, nor members of a template's instance, which may be another's.)
+    if (!named || (name.flags & (kNameIsOperator | kNameIsConversion | kNameIsConstructor | kNameIsDestructor)) || name.kind == NameKind::Dependent || name.dependent_scope || name.template_qualifiers != 0) return true;
+    if (name.flags & kNameQualified) {
+        if (name.scope == 0 || scope_is_templated(p, name.scope)) return true;
+    }
+    if (name.decl != 0) {
+        *exists = NameExists::Yes;
+    } else if (name.kind == NameKind::Unknown) {
+        Str text = strtab_get(&p->pp->session->idents, StrId{name.name});
+        if (text.len != 0 && text.data[0] != '_') *exists = NameExists::No;
+    }
+    return true;
+}
+
+bool skip_exists_group(Parser* p, u32 condition, bool known) {
+    if (!known && p->tentative == 0) p->skipped_groups.push(condition);
+    return skip_balanced(p) || fail(p, "expected '}'");
 }
 
 // ---- expressions ----------------------------------------------------------------------------
@@ -898,7 +944,12 @@ bool parse_primary(Parser* p) {
         case Tok::Utf32StringLiteral: {
             u32 made = node_new(p, NodeKind::String, p->pos);
             Str suffix = {};
+            Tok prefixed = Tok::StringLiteral;  // the kind of the first literal with a prefix
             while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) {
+                if (is_string_literal(tk(p)) && tk(p) != Tok::StringLiteral) {
+                    if (prefixed != Tok::StringLiteral && prefixed != tk(p) && p->tentative == 0) fail(p, "adjacent string literals have different prefixes");
+                    prefixed = tk(p);
+                }
                 if ((cur(p).flags & kTokHasUdSuffix) && p->tentative == 0) {
                     // (Adjacent literals with user-defined suffixes must all have the same one.)
                     Str text = pp_spelling(p->pp, &p->arena, cur(p));
@@ -1077,6 +1128,14 @@ bool parse_primary(Parser* p) {
             }
             return parse_functional_cast_tail(p, node_type(p, first));
         }
+        case Kw::typeof_: {
+            // GNU's "typeof(x)(v)" in C++, as "decltype(x)(v)" is read.
+            if (p->lang_c) break;
+            DeclSpec ds = {};
+            if (!parse_decl_specifiers(p, &ds, DeclCtx::TypeOnly)) return false;
+            give(p, &ds.orphans);
+            return parse_functional_cast_tail(p, node_type(p, first));
+        }
         case Kw::static_cast_:
         case Kw::dynamic_cast_:
         case Kw::const_cast_:
@@ -1161,6 +1220,12 @@ bool parse_primary(Parser* p) {
         case Kw::builtin_va_arg: return parse_builtin_operands(p, NodeKind::Builtin, "et");
         case Kw::builtin_bit_cast: return parse_builtin_operands(p, NodeKind::Builtin, "te");
         case Kw::builtin_types_compatible_p: return parse_builtin_operands(p, NodeKind::Builtin, "tt");
+        case Kw::builtin_available:
+            // "__builtin_available(macos 10.12, *)": platforms and their versions, which name nothing.
+            p->node = node_new(p, NodeKind::Builtin, p->pos);
+            bump(p);
+            if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected ')' after the platforms of __builtin_available");
+            return true;
         case Kw::builtin_choose_expr: {
             u32 made = node_new(p, NodeKind::Builtin, p->pos);
             bump(p);
@@ -1218,7 +1283,7 @@ bool parse_primary(Parser* p) {
 
 // The C library functions clang knows by name, which "__builtin_<name>" calls too, by their
 // types: the result, then the parameters, each a letter (v void, c char, i int, l long, L long
-// long, z size_t, d double, f float), C after it for const, and * for each pointer; "." last
+// long, z size_t, d double, f float, e long double), C after it for const, and * for each pointer; "." last
 // for "...". (Those semantic analysis types itself, such as __builtin_memcpy, are not here.)
 struct CLibraryFunction {
     const char* name;
@@ -1237,8 +1302,39 @@ static const CLibraryFunction kCLibrary[] = {
     {"log", "dd"},           {"sin", "dd"},           {"cos", "dd"},             {"ldexp", "ddi"},
 };
 
+// The rest of <math.h> that "__builtin_<name>" calls by its own name, as clang does. A plain
+// call of one of these names that nothing declares, in C, is left an "int f()", as cl.exe and
+// clang with -fno-builtin have it.
+static const CLibraryFunction kCMath[] = {
+    {"expf", "ff"},            {"expl", "ee"},            {"logf", "ff"},            {"logl", "ee"},
+    {"sinf", "ff"},            {"sinl", "ee"},            {"cosf", "ff"},            {"cosl", "ee"},
+    {"sqrtl", "ee"},           {"powf", "fff"},           {"powl", "eee"},           {"fmodf", "fff"},
+    {"fmodl", "eee"},          {"exp2", "dd"},            {"exp2f", "ff"},           {"exp2l", "ee"},
+    {"expm1", "dd"},           {"expm1f", "ff"},          {"expm1l", "ee"},          {"log2", "dd"},
+    {"log2f", "ff"},           {"log2l", "ee"},           {"log10", "dd"},           {"log10f", "ff"},
+    {"log10l", "ee"},          {"log1p", "dd"},           {"log1pf", "ff"},          {"log1pl", "ee"},
+    {"logb", "dd"},            {"logbf", "ff"},           {"logbl", "ee"},           {"tan", "dd"},
+    {"tanf", "ff"},            {"tanl", "ee"},            {"asin", "dd"},            {"asinf", "ff"},
+    {"asinl", "ee"},           {"acos", "dd"},            {"acosf", "ff"},           {"acosl", "ee"},
+    {"atan", "dd"},            {"atanf", "ff"},           {"atanl", "ee"},           {"sinh", "dd"},
+    {"sinhf", "ff"},           {"sinhl", "ee"},           {"cosh", "dd"},            {"coshf", "ff"},
+    {"coshl", "ee"},           {"tanh", "dd"},            {"tanhf", "ff"},           {"tanhl", "ee"},
+    {"asinh", "dd"},           {"asinhf", "ff"},          {"asinhl", "ee"},          {"acosh", "dd"},
+    {"acoshf", "ff"},          {"acoshl", "ee"},          {"atanh", "dd"},           {"atanhf", "ff"},
+    {"atanhl", "ee"},          {"cbrt", "dd"},            {"cbrtf", "ff"},           {"cbrtl", "ee"},
+    {"erf", "dd"},             {"erff", "ff"},            {"erfl", "ee"},            {"erfc", "dd"},
+    {"erfcf", "ff"},           {"erfcl", "ee"},           {"lgamma", "dd"},          {"lgammaf", "ff"},
+    {"lgammal", "ee"},         {"tgamma", "dd"},          {"tgammaf", "ff"},         {"tgammal", "ee"},
+    {"atan2", "ddd"},          {"atan2f", "fff"},         {"atan2l", "eee"},         {"hypot", "ddd"},
+    {"hypotf", "fff"},         {"hypotl", "eee"},         {"fdim", "ddd"},           {"fdimf", "fff"},
+    {"fdiml", "eee"},          {"remainder", "ddd"},      {"remainderf", "fff"},     {"remainderl", "eee"},
+    {"nextafter", "ddd"},      {"nextafterf", "fff"},     {"nextafterl", "eee"},
+};
+
 const char* c_library_signature(u32 index) {
-    return index < sizeof(kCLibrary) / sizeof(kCLibrary[0]) ? kCLibrary[index].signature : nullptr;
+    u32 first = sizeof(kCLibrary) / sizeof(kCLibrary[0]);
+    if (index < first) return kCLibrary[index].signature;
+    return index - first < sizeof(kCMath) / sizeof(kCMath[0]) ? kCMath[index - first].signature : nullptr;
 }
 
 namespace {
@@ -1263,6 +1359,11 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
         Str rest = Str{text.data + 10, text.len - 10};
         for (u32 i = 0; i < sizeof(kCLibrary) / sizeof(kCLibrary[0]) && library == 0; ++i) {
             if (rest.len == std::strlen(kCLibrary[i].name) && std::memcmp(rest.data, kCLibrary[i].name, rest.len) == 0) library = i + 1;
+        }
+        for (u32 i = 0; i < sizeof(kCMath) / sizeof(kCMath[0]) && library == 0; ++i) {
+            if (rest.len == std::strlen(kCMath[i].name) && std::memcmp(rest.data, kCMath[i].name, rest.len) == 0) {
+                library = static_cast<u32>(sizeof(kCLibrary) / sizeof(kCLibrary[0])) + i + 1;
+            }
         }
         if (library == 0) return;
         name = strtab_intern(idents, rest).value;
@@ -1617,6 +1718,7 @@ bool parse_lambda(Parser* p) {
     Declarator d = {};
     if (ok && at(p, Tok::LParen)) {
         ok = parse_parameter_clause(p, &d, true);
+        if (ok) refuse_star_bound(p, &d);
         if (ok) {
             // The parameters are found again from the Lambda node: the first, and how many.
             if (made != 0) {
@@ -1717,6 +1819,7 @@ bool parse_requires_expression(Parser* p) {
     if (at(p, Tok::LParen)) {
         Declarator d = {};
         ok = parse_parameter_clause(p, &d, true);
+        if (ok) refuse_star_bound(p, &d);
         if (ok && d.proto_scope != 0 && p->tentative == 0) p->scopes.data[d.proto_scope].reserved = kScopeOfRequires;
         if (ok) {
             // clang's list has a requires-expression's parameters twice (once as the

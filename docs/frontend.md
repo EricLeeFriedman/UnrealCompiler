@@ -228,9 +228,9 @@ are gone over although they gave nothing when the image was made:
 Sema's own passes that gather something from the whole translation unit (members defined outside
 their class, specializations, explicit instantiations, exported classes) share one more such list,
 `noted_decls` (sema_internal.h), found in one pass over the declarations, or taken from the image.
-Three of them went over every declaration again and again: for each instance of a member class
-template, for each specialization of a member template, and (over every `decltype`) for each lambda
-named. That was 36% of the frontend's time on a sample of 20 unity files.
+So no pass goes over every declaration (or, for the lambdas of `decltype`s, every `decltype`)
+again for each specialization of a member template or each lambda named.
+
 With debug information the generator still goes over all of the prefix: what that makes is described.
 
 With `--pch-obj` (and `--ir`) on both steps, the prefix's exported functions are defined once,
@@ -662,9 +662,11 @@ expressions without one says how much is left. What it does:
   raw strings, adjacent literals and UTF-8, UTF-16 and UTF-32 encoding are all followed. One that
   initializes an array of characters is instead a prvalue of the array's type, as clang has it.
   `__FUNCTION__`, `__func__` and `L__FUNCTION__` are arrays as long as the function's name:
-  with its namespaces and classes for `__FUNCTION__`, as clang-cl spells it, alone for the
-  other two. That is for a function with a plain name, a constructor or a destructor, outside
-  templates and lambdas; `__FUNCSIG__` and the rest are not typed. A string literal with a
+  with its namespaces and classes for `__FUNCTION__`, as cl.exe spells it, alone for the
+  other two. In C++, `__FUNCSIG__` and `__FUNCDNAME__` are the function's signature and its mangled
+  name, also as cl.exe spells them (`tools/funcsig/funcsig.cpp` is the program its spellings
+  were read from). They have no type, and a function that uses them is not generated, in lambdas
+  and local classes and for a few kinds of signature. A string literal with a
   suffix of the program's own (`"..."_SV`) is a call of a literal operator: the one declared
   with that suffix that unqualified lookup finds, chosen for the string's first character and
   its length, and the literal's type is what it returns. A number or a character with such a
@@ -850,9 +852,10 @@ arguments, as the language does:
   aggregate's braces, a value of the class that simply is the object (`T x = f();`), a
   conversion function's result. A class that inherits its base's constructors
   (`using Base::Base;`, `using Super::Super;`, `using TBase<T>::TBase;`) has them as candidates
-  beside its own, all but the base's default, copy and move constructors; that is for a class
-  with one base, which is then the one meant, whose base inherits none itself. A class with a
-  constructor taking `std::initializer_list` initialized with braces is left undecided.
+  beside its own, all but the base's default, copy and move constructors. It may inherit from
+  several bases, and a constructor of its own hides an inherited one with the same parameters.
+  A class with a constructor taking `std::initializer_list` initialized with braces is left
+  undecided.
 
 A parameter nothing is deduced from, `TFoo<TIdentity<T>::Type>`, takes no part in deduction:
 the other arguments say what `T` is, and the argument is then converted to the parameter's
@@ -1152,6 +1155,10 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `-Wself-compare`): a variable or parameter compared with itself (not floating point or
   volatile), and a comparison of two different local arrays. The clang-verify harness passes it,
   as clang has it on by default.
+- **`-Winaccessible-base`** (in `-Wall`, `-Wextra` and `-Weverything`): a direct base class that
+  is also a base of another base (`struct D : B, A {}` where `B` has an `A`), so that no
+  conversion can name it. Not classes made from templates yet. The clang-verify harness passes
+  it, as clang has it on by default.
 - **`-Wimplicit-fallthrough`**: a case label reached by running on from the case before it;
   `[[fallthrough]]` stops it. Not part of `-Wall` or `-Wextra`, as in clang.
 - **`-Wdeprecated-copy`** and its `-with-dtor`, `-with-user-provided-copy` and
@@ -1178,7 +1185,7 @@ A name is `?`, the entity's own name (an operator's code for an operator functio
 `?1` for a constructor and a destructor), the names of what it is inside from the innermost
 out, `@`, and then what it is. For a function: `Y` for one that is not a member, or a letter
 for a member's access and whether it is static or virtual, then for a non-static member `E`
-and the qualifiers of `this`; the calling convention; the return type (a class or an enum
+and the qualifiers of `this`; the calling convention (`A`, or `Q` for `__vectorcall`); the return type (a class or an enum
 returned by value with its qualifiers before it, `?A`); and the parameter types, `X` if there
 are none, `Z` after an ellipsis. For a variable: `3`, or its access if it is a static member,
 its type, and after a pointer or a reference `E` and the qualifiers of what it points to. A
@@ -1450,10 +1457,11 @@ that type would be made; `new T[n]` calls the array form with n times the size, 
 pointer is the form that allocates nothing: the object is made at p. `delete p` does nothing
 for a null pointer; else it ends the object (its destructor, or its members' and bases') and
 gives the memory to the sized `operator delete`, as clang does here. `delete[] p` calls the
-array form. Not generated: a class with an operator new or delete of its own, deleting an
-object that has virtual functions (its own class says what is ended and how much is freed),
-arrays of objects with destructors (which keep their length before them), and types aligned
-more than 16.
+array form. `new T[n]{a, b}` makes the first objects from the initializers and the rest by the
+default constructor, and `new T[]{a, b}` takes its length from the list. Where the allocation
+function is declared `noexcept`, and so may return null (`new (std::nothrow) T`), a null
+pointer gets no object made at it. `::new` and `::delete` call the global functions even for
+a class with its own.
 
 Lambdas (`lambda_expr`, `emit_lambda`, `closure_call`). A lambda is a closure object and a
 function. The object holds what the lambda captures: for a variable captured by reference
@@ -1923,8 +1931,10 @@ first (in a loop past four); a member array of objects with constructors is made
 element by a class's implicit constructor (it was left unmade). "new" and "delete" of a type
 aligned more than 16 call the forms told the alignment ("std::align_val_t"). "__func__",
 "__FUNCTION__" and "L__FUNCTION__" are strings of the function's name ("operator()" in a
-lambda). A reference of a namespace bound to an object of the module made when the program
-starts holds its address. A function declared in a block is the namespace's, called and
+lambda), and "__FUNCSIG__" and "__FUNCDNAME__" of its signature and mangled name. All but
+"__func__" and "L__FUNCTION__" also join to the string literals beside them
+('L"" __FUNCTION__'). A reference of a namespace bound to an object of the module made when
+the program starts holds its address. A function declared in a block is the namespace's, called and
 named as that one.
 
 A constexpr object or array that is a static member or a variable of a namespace is the
@@ -2010,9 +2020,9 @@ constructor ("T() = default;") that is not deleted. "decltype(x)(v)" in an expre
 its operand, which a local or a member names.
 
 "return (T(a));" and "T x = (T(a));" make the object as without the parentheses. A class
-with several bases inherits the constructors of the one its using-declaration names
-("using TSlotBase<SlotType>::TSlotBase;" in TWidgetSlotWithAttributeSupport); where that base
-is its first, the others are made after it as with nothing written.
+with several bases inherits the constructors of each one a using-declaration names
+("using TSlotBase<SlotType>::TSlotBase;" in TWidgetSlotWithAttributeSupport); the other bases
+are made as with nothing written.
 
 A constructor declared "= default" makes the members from their initializers read as its
 own would be, in the class template's instance ("T DefaultValue = T();"). is_constructible
@@ -2815,8 +2825,8 @@ constructor's handler that ends throws again. Under `/EHsc` (which predefines `_
 which UBT gives every module of an editor build) an exception also destroys what it passes: a
 call made while locals, temporaries or a constructor's finished bases and members have
 destructors to run is an invoke whose cleanup pad destroys them, newest first, and goes on to
-the try's `catchswitch` or the caller (`eh_mark`, `eh_end`). Calls of destructors and, as `/EHsc`
-allows, of C functions are plain calls. `__try`/`__except`/`__leave` use `__C_specific_handler`.
+the try's `catchswitch` or the caller (`eh_mark`, `eh_end`). Calls of destructors, of functions
+declared `noexcept` and, as `/EHsc` allows, of C functions are plain calls. `__try`/`__except`/`__leave` use `__C_specific_handler`.
 Not yet: cleanups for an array of objects partly made, for `new` whose constructor throws, and for
 a function with both objects to destroy and a `__try` (which clang-cl refuses too); a destructor's
 function-try-block.
@@ -2845,7 +2855,10 @@ The compiler's own functions (`builtin_expr`, `vector_builtin`). Semantic analys
 call of one its type and names no function for it; the generator writes what the function
 means. `__builtin_expect` is its first argument, `__builtin_is_constant_evaluated` is false,
 `__builtin_unreachable` and `__builtin_trap` end the block, and the bit counts and rotations
-are LLVM's intrinsics (`llvm.ctpop`, `llvm.ctlz`, `llvm.cttz`, `llvm.fshl`, `llvm.fshr`). Of
+are LLVM's intrinsics (`llvm.ctpop`, `llvm.ctlz`, `llvm.cttz`, `llvm.fshl`, `llvm.fshr`). The C library's
+math functions may be called by their `__builtin_` names with no declaration: `__builtin_floor`,
+`ceil`, `fabs`, `fma` and others that round, compare or copy a sign are the LLVM intrinsics clang
+uses, and the rest (`__builtin_exp2`, `__builtin_log2`) are calls of the library function. Of
 those the vector headers are written with: `__builtin_ia32_shufps` and `shufpd` (128 and 256
 bits) are a `shufflevector` whose places are worked out from the immediate,
 `__builtin_shufflevector` one whose places are its arguments (-1 is any element), the square

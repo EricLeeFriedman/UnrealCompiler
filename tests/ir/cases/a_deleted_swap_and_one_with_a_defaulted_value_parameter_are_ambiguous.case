@@ -1,0 +1,52 @@
+// A concept asks for "swap(a, b)" where a deleted template and one found by argument-dependent lookup whose defaulted
+// value parameter has a type made of its other parameter fit equally well: the call is ambiguous, so the concept is false,
+// not unknown.
+namespace lib {
+template <bool B, class T = void> struct enable {};
+template <class T> struct enable<true, T> { using type = T; };
+template <class T, typename enable<(sizeof(T) > 0), int>::type = 0> void swap(T& a, T& b) {
+    T t = a;
+    a = b;
+    b = t;
+}
+struct Plain {
+    int v;
+};
+template <class T> struct Generic {
+    T v;
+};
+struct Own {
+    int v;
+};
+void swap(Own& a, Own& b) { a.v = b.v = 3; }
+
+namespace detail {
+template <class T> void swap(T&, T&) = delete;
+template <class A, class B> concept found = requires(A&& a, B&& b) { swap(static_cast<A&&>(a), static_cast<B&&>(b)); };
+struct Exchange {
+    template <class A, class B>
+        requires found<A, B>
+    int operator()(A&& a, B&& b) const {
+        swap(static_cast<A&&>(a), static_cast<B&&>(b));
+        return 1;
+    }
+    template <class T>
+        requires(!found<T&, T&>)
+    int operator()(T& a, T& b) const {
+        T t = a;
+        a = b;
+        b = t;
+        return 2;
+    }
+};
+}
+}
+
+int run() {
+    lib::detail::Exchange exchange{};
+    lib::Plain a{1}, b{2};
+    lib::Generic<int> c{4}, d{5};
+    lib::Own e{6}, f{7};
+    int r = exchange(a, b) + 10 * exchange(c, d) + 100 * exchange(e, f);
+    return r * 100 + a.v * 10 + c.v + e.v;
+}

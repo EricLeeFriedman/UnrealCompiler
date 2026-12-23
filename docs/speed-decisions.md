@@ -88,8 +88,10 @@ same bytes with and without them; run that check before suspecting them.
   the same scope, and a member of the class defined ([frontend.md](frontend.md#precompiled-headers)).
 - **Measured:** with the searches of all declarations that sema no longer repeats
   ([frontend.md](frontend.md#precompiled-headers)), which need no switch as they only look things up faster:
-  type checking and code generation of 63 of those files 78 s to 36 s of CPU (4 cores, no debug
-  information), all of the frontend 91 s to 45 s. With debug information, 42 files: 182 s to 89 s.
+  type checking and code generation of all 2,488 files 2,076 s to 1,407 s, and the whole frontend 2,466 s to
+  1,768 s (summed over the files, four at a time on 4 cores at 2.1 GHz, no debug information). Small files
+  gain the most: on every 40th file the frontend's CPU time went from 76 s to 46 s. With debug information,
+  where only sema's searches are saved, 42 files went from 94 s to 85 s.
 
 ### A PCH's debug types described once
 - **What it does:** the PCH's object describes every class the header defines, and compiles that

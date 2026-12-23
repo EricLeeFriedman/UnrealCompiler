@@ -173,11 +173,11 @@ enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as 
 // other one.
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
+void convert_concept_arg(Sema* s, u32 decl, u32 param, TArg* args, u32 i);
 // The word that ends type template parameter `param`'s constraint, the concept's name ("Col" of
 // "Col... Ts", "integral" of "std::integral T", "sentinel_for" of "sentinel_for<It> S"); 0 for
 // "class" and "typename", and for other parameters. `args`, `args_end`: the tokens of the
 // arguments given the concept, from its "<" to after its ">" (0 and 0 where there are none).
-void convert_concept_arg(Sema* s, u32 decl, u32 param, TArg* args, u32 i);
 u32 param_constraint_word(const Sema* s, u32 param, u32* args = nullptr, u32* args_end = nullptr);
 // Of two function templates alike but for their constraints, where only one has any: -1 if it
 // is `a`, 1 if `b` ([temp.func.order]: it is the more constrained). 0 otherwise, or where both
@@ -262,6 +262,14 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst);
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 // Whether member function `fn` is static: it says so, or it is an allocation or deallocation function.
 bool is_static_member(Sema* s, u32 fn);
+// The bases from the class `type` down to `home` (a tag key), whose constructor of instance `inst` the class inherits by
+// using-declarations: how many, in `path`. 0 if it does not, or they are more than `cap`.
+u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualType* path, u32 cap);
+// Whether an object of class `derived` certainly has more than one subobject of class `base` (a virtual base is one
+// however often it is named): no conversion to it is unambiguous, [conv.ptr]/3.
+bool base_is_repeated(Sema* s, Entity derived, Entity base);
+// Whether `base` is among the bases class `derived` itself names.
+bool is_direct_base(Sema* s, Entity derived, Entity base);
 // Whether `base` is `derived` or one of its bases. False with *why set if it cannot be told.
 bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
 
@@ -320,6 +328,11 @@ bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// The same where a number is wanted, an array's bound or a bit-field's width: of an object of a class, what its conversion
+// function that is not explicit gives.
+bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// The same of a condition, "if constexpr (c)" or "noexcept(c)": a bool, of an object by its explicit conversion function too.
+bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // The declaration and class instance a name node names, as a constant expression reads it.
 bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst);
 // The same, of a variable or parameter of a class with one constexpr conversion function to a
@@ -335,6 +348,8 @@ int noexcept_operand(Sema* s, u32 operand, Env env);
 int declared_noexcept(Sema* s, u32 fn);
 // Whether `fn` says outright that it may throw: "noexcept(false)" or "throw(...)".
 bool declared_may_throw(Sema* s, u32 fn);
+bool function_never_throws(Sema* s, u32 fn, u32 inst);
+bool allocation_is_global(const Sema* s, u32 node);
 bool declared_nothrow_spec(Sema* s, u32 fn);
 // The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when
 // it names no concept.
@@ -448,6 +463,10 @@ struct Expr {
                         // + 1 (255 for more); 0 if it is not that
     u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,
                         // + 1 (255 for more); 0 if they are not all lists
+    u8 list_widest;     // the most initializers one of its initializers that is a list has, of those
+                        // that hold no list, pack or designator: "{{1, 2}, {3}}" has 2
+    QualType list_rows; // every initializer of those inner lists is of this one type; 0 if not so, or not
+                        // looked into (more than 16 of them, or an inner list that is not flat)
     u32 list_elems;     // of a list of a few initializers none of which is a list but "{}", a pack
                         // or a null pointer constant: where their types start in Sema::type_lists,
                         // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an
@@ -491,6 +510,7 @@ struct Typer {
     u32 lambdas[kMaxLambdaDepth];  // the Lambda nodes the expression is in the body of, outermost first
     u32 lambda_count;
     u32 body_inst;      // typing a template's body in this instance; 0 for a body as it is written
+    bool clang_names;   // "__FUNCTION__" as clang-cl has it, for lambda_function_name
     bool in_template;   // inside a template with no arguments: what depends on its parameters has no type
     bool free_function; // a function with no "this": no member (in a namespace, not a friend), or a static member
     bool this_known;    // the class is not a template: "this" has a type that can be written
@@ -536,6 +556,10 @@ bool sema_declspec_own(Sema* s, u32 decl, Str word);
 // The declarations of the same function or variable as `decl` in its scope, `decl` first (a
 // member function's in its class among them): at most `cap` into `out`; returns how many.
 u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap);
+// Whether `decl` of instance `inst` is what a function or variable template of a namespace makes,
+// or an explicit specialization of one, and the template is declared static: this object file's alone,
+// "template <class T> static int Helper(T) {...}". (Not a static member of a class.)
+bool sema_static_template(Sema* s, u32 decl, u32 inst);
 // Whether class instance `inst` is a direct base of a class declared "__declspec(dllexport)"
 // here: Microsoft's compilers export such a base with the class.
 bool sema_exported_base(Sema* s, u32 inst);
@@ -586,6 +610,8 @@ void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 // The type and value category of the expression at `node` of that body; a type of 0 if it is
 // not known.
 Expr body_expr(Typer* t, u32 node);
+// Whether "return x;" at `node`, x typed as `value`, moves from x.
+bool moved_when_returned(Typer* t, u32 node, Expr value, u32 depth);
 // The expression whose value GNU statement expression `node`, "({ int t = 2; t; })", has: its
 // block's last statement, if that is an expression; else 0 (it is of type void).
 u32 stmt_expr_value(const Parser* p, u32 node);
@@ -602,6 +628,8 @@ struct PackUse {
 UC_ASSERT_PLAIN_DATA(PackUse);
 // False if the node is not such an argument, or its packs have no arguments here.
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
+// "throw x", in parentheses or not.
+bool is_throw_operand(const Parser* p, u32 node);
 // Whether the parameter type `pattern` certainly cannot be made the type `given`, whatever its
 // template parameters are (see its definition).
 bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth);
@@ -658,11 +686,16 @@ QualType decl_type_fresh(Sema* s, u32 decl, u32 inst);
 QualType body_lambda_local_type(Typer* t, u32 decl);
 // The template parameters of the lambda's own that its parameters' types name: how many (sema_expr.cpp).
 u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap);
-// "__FUNCTION__", "__func__" or "L__FUNCTION__" at `node`: the name it is, on `arena`; empty if
+// "__FUNCTION__", "__func__" or "L__FUNCTION__", token `tok` of the literal at `node`: the name it is, on `arena`; empty if
 // it has no type here.
-Str body_function_name(Typer* t, u32 node, Arena* arena);
+Str body_function_name(Typer* t, u32 node, u32 tok, Arena* arena);
 // "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it; empty where not followed.
 Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena);
+// __FUNCSIG__ as cl.exe writes it (sema_print.cpp); empty where it is not followed.
+Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena);
+// __FUNCTION__ as cl.exe writes it: the signature's name alone, without a function template's
+// arguments. Empty where cl_function_signature is, too.
+Str cl_function_full_name(Sema* s, u32 fn, u32 inst, Arena* arena);
 // A requires-expression in the body of function env.of (in instance env.inst), as that body's
 // typer judges it: 1 it holds, 0 it does not, -1 not decided.
 int function_requires(Sema* s, u32 node, Env env);
@@ -926,6 +959,10 @@ bool body_operator_reversed(Typer* t, u32 node);
 // The member the Member expression at `node` ("a.m", "p->m") names, and the instance it is in.
 // False if it is not decided.
 bool body_member(Typer* t, u32 node, u32* decl, u32* inst);
+// The class that the qualifier of the member named at `node` (a Name, or a Member) names, "B" of "B::x" and "a.B::x"; 0 if none.
+QualType body_named_class(Typer* t, u32 node);
+u32 member_qualifier_start(Sema* s, u32 after);
+QualType class_or_base_named(Sema* s, Entity cls, u32 ident);
 bool body_name(Typer* t, u32 node, u32* decl, u32* inst);  // the declaration a Name node names
 // The declaration of member function `fn` inside its class: itself, or for a definition
 // written outside the class, the declaration there. `fn` for what is not a member.
@@ -1137,6 +1174,8 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid);
 // The type of the expression at `node`, which is not evaluated ("sizeof(f((T*)nullptr))"),
 // read in `env`. 0 if it is not known; *invalid if it is ill-formed there.
 QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid);
+// Its value category (kLvalue, ...), or -1 where it is not known.
+int unevaluated_category(Sema* s, u32 node, Env env);
 
 // ---- C (sema_c_init.cpp) ----
 // Rewrites each initializer list of a C translation unit that has designators into a
@@ -1167,6 +1206,11 @@ int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr
 // (explicit ones too) or a lambda's closure it derives from: 1, 0, or -1 if that is not known.
 int class_scalar_conversion_to(Sema* s, const Expr& object, QualType to);
 u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
+// Whether `init`, the initializer of a variable or member, is written "x(a)" or "x{a}", not "x = a" or "x = {a}".
+bool direct_initialized(const Sema* s, u32 init);
+// Whether conversion function `a` binds an object of `cls` (a reference to the class where the object's category is known) better
+// than `b` does, which decides before what they convert to, [over.match.best].
+bool conversion_binds_better(Sema* s, QualType cls, u32 a, u32 a_inst, u32 b, u32 b_inst);
 // The one conversion function of class `cls` to a pointer that is not explicit, with the instance
 // it is a member in ("Ref == nullptr" beside its operator bool); 0 if none or several.
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst);
@@ -1178,6 +1222,12 @@ u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // the instance it is in; 0 if there is none.
 u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too);
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
+// Whether an object of a class is certainly converted to `to`, a number, an enumeration, a pointer or an lvalue reference to
+// one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.
+// (`direct`: "T x(object)" and a condition, which take an explicit function to that type too.)
+bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct);
+// The same of "delete object", which takes whichever pointer the class converts to: it converts to more than one, [conv]/5.
+bool class_conversion_several(Sema* s, const Expr& object);
 u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member
@@ -1192,6 +1242,8 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
 
 // __is_enum(T) and the like: the TypeTrait node's value.
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why);
+// Whether the trait at token `tok` is a size_t: __array_rank and __array_extent. The others are bool.
+bool trait_is_a_number(Sema* s, u32 tok);
 bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
 // Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
 bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc);

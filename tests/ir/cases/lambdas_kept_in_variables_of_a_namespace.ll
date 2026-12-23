@@ -5,9 +5,9 @@ target triple = "x86_64-pc-windows-msvc"
 
 $"?DefaultOp@@3V<lambda_1>@0@B" = comdat any
 
-@"?Twice@@3V<lambda_1>@0@B" = internal constant [1 x i8] zeroinitializer, align 1
+@"?Twice@@3V<lambda_1>@0?A0x74C3D617@@B" = internal constant [1 x i8] zeroinitializer, align 1
 
-@"?AddOne@@3V<lambda_1>@0@A" = internal global [1 x i8] zeroinitializer, align 1
+@"?AddOne@@3V<lambda_1>@0?A0x74C3D617@@A" = internal global [1 x i8] zeroinitializer, align 1
 
 @"?Plus@@3V<lambda_1>@0@A" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
 
@@ -79,10 +79,10 @@ L0:
   %t7 = call i32 %t6(i32 5)
   %t8 = mul nsw i32 %t7, 10
   %t9 = add nsw i32 %t5, %t8
-  %t10 = call i32 @"lambda.5"(ptr @"?AddOne@@3V<lambda_1>@0@A", i32 99)
+  %t10 = call i32 @"lambda.5"(ptr @"?AddOne@@3V<lambda_1>@0?A0x74C3D617@@A", i32 99)
   %t11 = mul nsw i32 %t10, 100
   %t12 = add nsw i32 %t9, %t11
-  %t13 = call i32 @"lambda.0"(ptr @"?Twice@@3V<lambda_1>@0@B", i32 3)
+  %t13 = call i32 @"lambda.0"(ptr @"?Twice@@3V<lambda_1>@0?A0x74C3D617@@B", i32 3)
   %t14 = add nsw i32 %t12, %t13
   %t15 = call i32 @"lambda.2"(ptr @"?Plus@@3V<lambda_1>@0@A", i32 1, i32 2)
   %t16 = mul nsw i32 %t15, 1000

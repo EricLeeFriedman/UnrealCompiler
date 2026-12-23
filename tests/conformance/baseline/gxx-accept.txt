@@ -945,6 +945,7 @@ cpp0x/lambda/lambda-variadic15.C
 cpp0x/lambda/lambda-variadic3.C
 cpp0x/lambda/lambda-variadic4.C
 cpp0x/lambda/lambda-variadic6.C
+cpp0x/lambda/lambda-variadic8.C
 cpp0x/lambda/lambda-variadic9.C
 cpp0x/lambda/lambda-vla1.C
 cpp0x/lambda/lambda-warn1.C
@@ -1172,6 +1173,7 @@ cpp0x/pr87012.C
 cpp0x/pr87125.C
 cpp0x/pr87476-1.C
 cpp0x/pr87476-2.C
+cpp0x/pr87539.C
 cpp0x/pr87750.C
 cpp0x/pr88120.C
 cpp0x/pr88410.C
@@ -1387,6 +1389,7 @@ cpp0x/variadic-unify-3.C
 cpp0x/variadic-unify.C
 cpp0x/variadic-unresolved.C
 cpp0x/variadic1.C
+cpp0x/variadic100.C
 cpp0x/variadic101.C
 cpp0x/variadic102.C
 cpp0x/variadic105.C
@@ -1499,6 +1502,7 @@ cpp0x/variadic92.C
 cpp0x/variadic93.C
 cpp0x/variadic94.C
 cpp0x/variadic95.C
+cpp0x/variadic96.C
 cpp0x/variadic98.C
 cpp0x/variadic99.C
 cpp0x/vt-34050.C
@@ -1535,6 +1539,7 @@ cpp1y/auto-fn3.C
 cpp1y/auto-fn30.C
 cpp1y/auto-fn32.C
 cpp1y/auto-fn33.C
+cpp1y/auto-fn36.C
 cpp1y/auto-fn39.C
 cpp1y/auto-fn4.C
 cpp1y/auto-fn40.C
@@ -1766,6 +1771,7 @@ cpp1y/paren5.C
 cpp1y/paren6.C
 cpp1y/pr57644.C
 cpp1y/pr59635.C
+cpp1y/pr60033.C
 cpp1y/pr60943.C
 cpp1y/pr61636-1.C
 cpp1y/pr64382.C
@@ -1782,6 +1788,7 @@ cpp1y/pr71875.C
 cpp1y/pr77446.C
 cpp1y/pr77539.C
 cpp1y/pr77591.C
+cpp1y/pr77739.C
 cpp1y/pr78523.C
 cpp1y/pr78550.C
 cpp1y/pr78551.C
@@ -1955,6 +1962,7 @@ cpp1z/class-deduction98.C
 cpp1z/class-deduction99.C
 cpp1z/constexpr-111284.C
 cpp1z/constexpr-83692.C
+cpp1z/constexpr-84684.C
 cpp1z/constexpr-96575.C
 cpp1z/constexpr-aggr-base1.C
 cpp1z/constexpr-array1.C
@@ -1969,6 +1977,7 @@ cpp1z/constexpr-if12.C
 cpp1z/constexpr-if14.C
 cpp1z/constexpr-if16.C
 cpp1z/constexpr-if18.C
+cpp1z/constexpr-if19.C
 cpp1z/constexpr-if2.C
 cpp1z/constexpr-if20.C
 cpp1z/constexpr-if21.C
@@ -1985,6 +1994,7 @@ cpp1z/constexpr-if31.C
 cpp1z/constexpr-if32.C
 cpp1z/constexpr-if33.C
 cpp1z/constexpr-if34.C
+cpp1z/constexpr-if35.C
 cpp1z/constexpr-if6.C
 cpp1z/constexpr-if7.C
 cpp1z/constexpr-lambda1.C
@@ -2166,6 +2176,7 @@ cpp23/constexpr-nonlit17.C
 cpp23/constexpr-nonlit7.C
 cpp23/cplusplus.C
 cpp23/decltype2.C
+cpp23/elision1.C
 cpp23/explicit-obj-basic1.C
 cpp23/explicit-obj-basic3.C
 cpp23/explicit-obj-basic4.C
@@ -2246,6 +2257,7 @@ cpp2a/concepts-fn8.C
 cpp2a/concepts-friend10.C
 cpp2a/concepts-friend13.C
 cpp2a/concepts-friend15.C
+cpp2a/concepts-friend16.C
 cpp2a/concepts-friend17.C
 cpp2a/concepts-friend7.C
 cpp2a/concepts-friend8.C
@@ -2262,6 +2274,7 @@ cpp2a/concepts-new1.C
 cpp2a/concepts-nodiscard1.C
 cpp2a/concepts-nondep2.C
 cpp2a/concepts-nondep4.C
+cpp2a/concepts-p2113b.C
 cpp2a/concepts-partial-spec10.C
 cpp2a/concepts-partial-spec11.C
 cpp2a/concepts-partial-spec12.C
@@ -2494,6 +2507,7 @@ cpp2a/lambda-uneval7.C
 cpp2a/lambda-uneval8.C
 cpp2a/lambda-uneval9.cc
 cpp2a/nested-inline-ns1.C
+cpp2a/new-array3.C
 cpp2a/no_unique_address10.C
 cpp2a/no_unique_address11.C
 cpp2a/no_unique_address12.C
@@ -2568,6 +2582,7 @@ cpp2a/paren-init15.C
 cpp2a/paren-init16.C
 cpp2a/paren-init17.C
 cpp2a/paren-init18.C
+cpp2a/paren-init20.C
 cpp2a/paren-init21.C
 cpp2a/paren-init22.C
 cpp2a/paren-init25.C
@@ -2665,6 +2680,7 @@ expr/cast6.C
 expr/cast7.C
 expr/cast8.C
 expr/cast9.C
+expr/composite-ptr-type.C
 expr/cond14.C
 expr/cond15.C
 expr/cond3.C
@@ -3182,6 +3198,7 @@ lookup/conv-5.C
 lookup/crash1.C
 lookup/crash4.C
 lookup/decl2.C
+lookup/delete1.C
 lookup/disamb1.C
 lookup/exception1.C
 lookup/extern-c-redecl2.C
@@ -3340,6 +3357,7 @@ overload/cond2.C
 overload/conv-op2.C
 overload/conv-op3.C
 overload/defarg11.C
+overload/defarg12.C
 overload/defarg2.C
 overload/defarg7.C
 overload/ellipsis4.C
@@ -3385,6 +3403,7 @@ parse/cast2.C
 parse/casting-operator1.C
 parse/comma1.C
 parse/cond2.C
+parse/cond5.C
 parse/condexpr1.C
 parse/constant2.C
 parse/constant3.C
@@ -3586,6 +3605,7 @@ rtti/crash2.C
 rtti/crash3.C
 rtti/crash4.C
 rtti/dyncast1.C
+rtti/dyncast5.C
 rtti/pr109042.C
 rtti/typeid13.C
 sso-1.C
@@ -3597,6 +3617,7 @@ tc1/dr161.C
 tc1/dr164.C
 tc1/dr188.C
 tc1/dr194.C
+tc1/dr213.C
 tc1/dr48.C
 tc1/dr68.C
 tc1/dr74.C
@@ -4168,7 +4189,9 @@ template/pr97460.C
 template/pr98115.C
 template/pr98372.C
 template/pr98538.C
+template/pseudodtor1.C
 template/pseudodtor5.C
+template/pseudodtor6.C
 template/ptrmem1.C
 template/ptrmem10.C
 template/ptrmem11.C
@@ -4553,6 +4576,7 @@ torture/pr57190.C
 torture/pr57235.C
 torture/pr57499.C
 torture/pr58201_0.C
+torture/pr58369.C
 torture/pr58380.C
 torture/pr58464.C
 torture/pr58555.C
@@ -4698,6 +4722,7 @@ tree-ssa/pr24238.C
 tree-ssa/pr24351-1.C
 tree-ssa/pr24351-2.C
 tree-ssa/pr24351-3.C
+tree-ssa/pr24439.C
 tree-ssa/pr25771.C
 tree-ssa/pr26140.C
 tree-ssa/pr26443.C

@@ -31,7 +31,7 @@ L0:
   ret i32 %t12
 }
 
-define linkonce_odr dso_local i32 @"??$read@H$1??_9Res@@$B7AA@@YAHAEBURes@@@Z"(ptr %a0) comdat {
+define internal i32 @"??$read@H$1??_9Res@@$B7AA@@YAHAEBURes@@@Z"(ptr %a0) {
 L0:
   %v23 = alloca ptr, align 8
   store ptr %a0, ptr %v23, align 8
@@ -40,9 +40,7 @@ L0:
   ret i32 %t1
 }
 
-$"??$read@H$1??_9Res@@$B7AA@@YAHAEBURes@@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$read@_N$1??_9Res@@$BBA@AA@@YAHAEBURes@@@Z"(ptr %a0) comdat {
+define internal i32 @"??$read@_N$1??_9Res@@$BBA@AA@@YAHAEBURes@@@Z"(ptr %a0) {
 L0:
   %v23 = alloca ptr, align 8
   store ptr %a0, ptr %v23, align 8
@@ -52,9 +50,7 @@ L0:
   ret i32 %t2
 }
 
-$"??$read@_N$1??_9Res@@$BBA@AA@@YAHAEBURes@@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$read@H$1?Plain@Res@@QEBAHXZ@@YAHAEBURes@@@Z"(ptr %a0) comdat {
+define internal i32 @"??$read@H$1?Plain@Res@@QEBAHXZ@@YAHAEBURes@@@Z"(ptr %a0) {
 L0:
   %v23 = alloca ptr, align 8
   store ptr %a0, ptr %v23, align 8
@@ -62,8 +58,6 @@ L0:
   %t1 = call i32 @"?Plain@Res@@QEBAHXZ"(ptr %t0)
   ret i32 %t1
 }
-
-$"??$read@H$1?Plain@Res@@QEBAHXZ@@YAHAEBURes@@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?of@?$Reader@$1??_9Base@@$B7AA@@SAHAEBUBase@@@Z"(ptr %a0) comdat {
 L0:

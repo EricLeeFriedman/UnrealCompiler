@@ -1,0 +1,13 @@
+// [temp.deduct.call]/1: a list given to a reference to an array deduces from each of its initializers against the element,
+// and one that is itself a list given to an array element is deduced from in the same way. The rows' bound, where it is a
+// parameter, needs them all of one length.
+template <int N, int M> int h(const int (&a)[N][M]) { return N * 10 + M + a[N - 1][M - 1]; }
+template <class T, int N> int j(const T (&a)[N][2]) { return N * 10 + (int)sizeof(T) + (int)a[0][1]; }
+template <class T, decltype(sizeof(0)) N, decltype(sizeof(0)) M> int moved(T (&&a)[N][M]) { return (int)(N * 10 + M + sizeof(T) + a[1][1]); }
+template <class T, int M> int fixed(const T (&a)[2][M]) { return M * 10 + (int)a[1][M - 1]; }
+
+int run() {
+    int i = 4;
+    return h({{1, 2, 3}, {4, 5, 6}}) + j({{1.5, 2.5}, {3.5, 1.0}, {1.0, 1.0}}) * 100 + moved({{1LL, 2LL}, {3LL, 4LL}}) * 10000 +
+           j({{i}, {i}}) * 7 + fixed({{1, 2}, {3, i}}) * 13;
+}

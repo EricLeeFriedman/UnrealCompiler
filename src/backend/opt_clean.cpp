@@ -4,9 +4,6 @@
 
 namespace uc::be {
 
-namespace {
-
-// Whether an instruction may go when nothing uses its value.
 bool is_removable(const Opt* o, const View& v, const Inst& inst) {
     switch (inst.op) {
         case OP_LOAD: return !(inst.flags & (MEM_VOLATILE | MEM_ORDER));
@@ -16,6 +13,8 @@ bool is_removable(const Opt* o, const View& v, const Inst& inst) {
         default: return (inst.op >= OP_ADD && inst.op <= OP_BITCAST) || (inst.op >= OP_EXTRACTVALUE && inst.op <= OP_SHUFFLEVECTOR);
     }
 }
+
+namespace {
 
 // Two tests of one number after each other that lead to one place, as in "c >= '0' && c <= '9'", which one test does.
 struct Merged {

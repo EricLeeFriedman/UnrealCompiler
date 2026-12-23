@@ -165,7 +165,6 @@ void gen_scalar_as_lane(FnCg* c, u32 i, u32 op, const CallArg* args, u32 count) 
 
 void gen_lane_call(FnCg* c, u32 i, const Inst& inst, u32 op, const CallWords* call, const CallArg* args) {
     Asm* a = &c->a;
-    // (Flags like "zero is poison" change nothing: what is done is right either way.)
     u32 count = op == LN_FSHL || op == LN_FSHR || op == LN_FMA || op == LN_FMULADD ? 3 : 2;
     if (op == LN_ABS || op == LN_CTLZ || op == LN_CTTZ || call->arg_count < 2) count = 1;
     bool overflow = op >= LN_UADD_O && op <= LN_SMUL_O;
@@ -218,13 +217,15 @@ void gen_lane_call(FnCg* c, u32 i, const Inst& inst, u32 op, const CallWords* ca
     }
     i64 poison = 0;
     const bool population = op == LN_CTPOP && has_feature(c, FA_POPCNT);
-    if ((ti.bits == 32 || ti.bits == 64) && (population || (op == LN_CTTZ && const_int(c, args[1].value, args[1].type, &poison) && poison))) {
-        // One instruction. (Where there is no tzcnt its bytes are bsf's, which only differs for a zero.)
+    const bool counts = (op == LN_CTTZ || op == LN_CTLZ) && const_int(c, args[1].value, args[1].type, &poison) && poison;
+    if ((ti.bits == 32 || ti.bits == 64) && (population || counts)) {
+        // One instruction, or two. (Where there is no tzcnt its bytes are bsf's, which only differs for a zero.)
         Reg x = use_reg(c, args[0].value, args[0].type);
         consume_args(c, call, args);
         Reg to = def_reg(c, i, x);
         if (to != x) alu_rr(a, ALU_XOR, 4, to, to);  // (some processors wait for what was there)
-        x_rr(a, x_size(population ? X_POPCNT : X_TZCNT, ti.size), to, x);
+        x_rr(a, x_size(population ? X_POPCNT : op == LN_CTTZ ? X_TZCNT : X_BSR, ti.size), to, x);
+        if (op == LN_CTLZ) alu_ri(a, ALU_XOR, 4, to, static_cast<i32>(ti.bits) - 1);
         def_done(c, i, VF_ZX);
         return;
     }

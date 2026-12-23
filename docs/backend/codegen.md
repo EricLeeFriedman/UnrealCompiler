@@ -30,10 +30,13 @@ parts are, what is not generated yet, and how it is tested.
   place of the reciprocal, or shifts, at every width, signed and unsigned, for the quotient and the remainder.
 - **Jumps** are written with a distance of four bytes, because the code they go to is mostly not there yet. When all
   of a function is, those that go less than 128 bytes are made two bytes long and the rest moves up
-  (`shorten_jumps` in `codegen.cpp`). A function with inline assembly keeps the long ones.
+  (`shorten_jumps` in `codegen.cpp`). The no-ops that put a loop at a multiple of 16 are counted anew there, from the
+  start of the prologue, so none are run on the way in. A function with inline assembly keeps the long ones.
 - **Loads and bit tests.** A load with one use is part of the instruction that uses it (`add`, `cmp`, `mulsd` and the like
-  can read memory), when nothing between the two writes memory (`used_from_memory` in `cg_analyze.cpp`). An `and` that is only
+  can read memory, and so can a widening with the sign), when nothing between the two writes memory (`used_from_memory` in `cg_analyze.cpp`). An `and` that is only
   compared with zero is a `test` (`only_tested`).
+- **Division of 64 bits** by a number that is not a constant looks first whether both fit in 32, which takes many
+  processors a fraction of the time.
 - **Compare-and-swap.** When all that is used of a `cmpxchg` is taken from it by the `extractvalue`s right after it, they
   are made with it (`takers_of` in `cg_memory.cpp`), and its result is never in memory. An `atomicrmw` whose old value
   nobody uses is one instruction with `lock`.

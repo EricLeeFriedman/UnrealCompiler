@@ -1311,8 +1311,9 @@ struct Edit {
 };
 
 // Jumps are written with a distance of four bytes, since most go to code that is not there yet. Now that
-// all of it is, those that go less than 128 bytes get the form with one, and everything after them moves up.
-void shorten_jumps(FnCg* c) {
+// all of it is, those that go less than 128 bytes get the form with one, and everything after them moves up. The code
+// goes `after` a prologue of that many bytes, so where a loop starts at a multiple of LOOP_ALIGN is known only now.
+void shorten_jumps(FnCg* c, u32 after) {
     Asm* a = &c->a;
     Edit* edits = push_array<Edit>(c->scratch, u64{a->fixups.count} + c->pads.count);
     u32 count = 0, pad = 0, may_grow = 0;
@@ -1350,7 +1351,7 @@ void shorten_jumps(FnCg* c) {
         e->new_size = 2;
         any = true;
     }
-    if (!any) return;
+    if (!any && (!c->pads.count || after % LOOP_ALIGN == 0)) return;
 
     u32 size = asm_at(a), done = 0;
     u8* old = push_array<u8>(c->scratch, size);
@@ -1368,7 +1369,7 @@ void shorten_jumps(FnCg* c) {
         Edit* e = &edits[i];
         if (e->is_pad) {
             copy_to(e->end - e->size);
-            pad_nops(a, (0u - asm_at(a)) & (LOOP_ALIGN - 1));
+            pad_nops(a, (0u - (after + asm_at(a))) & (LOOP_ALIGN - 1));
             done = e->end;
         } else if (e->new_size != e->size) {
             u32 from = e->end - e->size;
@@ -1410,8 +1411,15 @@ void shorten_jumps(FnCg* c) {
 void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& cases) {
     Codegen* cg = c->cg;
     Asm* a = &c->a;
-    // (Inline assembly may count on where its bytes are.)
-    if (!c->has_asm) shorten_jumps(c);
+    Asm prologue = {};
+    asm_begin(&prologue, &cg->prologue_code, c->scratch);
+    Unwind unwind = {};
+    write_prologue(c, &prologue, Prologue{0, c->saved, c->stack_bytes, c->xmm_saves, c->saves_arguments, c->dynamic_stack}, &unwind);
+    u32 prologue_size = asm_at(&prologue);
+    // (Inline assembly may count on where its bytes are. Loops are at a multiple of LOOP_ALIGN in the body then.)
+    if (c->has_asm && c->aligned) pad_nops(&prologue, (0u - prologue_size) & (LOOP_ALIGN - 1));
+    u32 shift = asm_at(&prologue);
+    if (!c->has_asm) shorten_jumps(c, shift);
     // Tables go after the code, four bytes for each value: how far its block is from the table.
     u32 body_size = asm_at(a);
     u32 own_size = c->parts.count ? c->parts[0].end : body_size;
@@ -1443,14 +1451,6 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
         patch32(a, offset, disp + above);
     }
     u32 size = asm_at(a);
-
-    Asm prologue = {};
-    asm_begin(&prologue, &cg->prologue_code, c->scratch);
-    Unwind unwind = {};
-    write_prologue(c, &prologue, Prologue{0, c->saved, c->stack_bytes, c->xmm_saves, c->saves_arguments, c->dynamic_stack}, &unwind);
-    u32 prologue_size = asm_at(&prologue);
-    if (c->aligned) pad_nops(&prologue, (0u - prologue_size) & (LOOP_ALIGN - 1));
-    u32 shift = asm_at(&prologue);
 
     FunctionCode out = {};
     out.function = static_cast<u32>(c->f - c->m->functions.data);

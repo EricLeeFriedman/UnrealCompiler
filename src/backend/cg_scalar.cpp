@@ -217,6 +217,19 @@ void gen_divide(FnCg* c, u32 i, const Inst& inst) {
     }
     consume(c, inst.a);
     consume(c, inst.b);
+    // Most numbers are small, and dividing 32 bits takes many processors a fraction of the time.
+    const bool either = ti.size == 8 && y != SCRATCH;
+    const u32 wide = either ? asm_label(a) : 0, done = either ? asm_label(a) : 0;
+    if (either) {
+        mov_rr(a, 8, SCRATCH, RAX);
+        alu_rr(a, ALU_OR, 8, SCRATCH, y);
+        shift_ri(a, SH_SHR, 8, SCRATCH, 32);
+        jcc_to(a, CC_NE, wide);
+        alu_rr(a, ALU_XOR, 4, RDX, RDX);
+        unary_r(a, UN_DIV, 4, y);
+        jmp_to(a, done);
+        asm_bind(a, wide);
+    }
     if (sign) {
         if (ti.size == 8) cqo(a);
         else cdq(a);
@@ -224,6 +237,7 @@ void gen_divide(FnCg* c, u32 i, const Inst& inst) {
         alu_rr(a, ALU_XOR, 4, RDX, RDX);
     }
     unary_r(a, sign ? UN_IDIV : UN_DIV, ti.size, y);
+    if (either) asm_bind(a, done);
     def_from(c, i, rest ? RDX : RAX, !sign || ti.bits == 32 ? VF_ZX : u8{0});
 }
 
@@ -247,6 +261,15 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
     if (inst.op != OP_SUB && const_i32(c, p, inst.type, &imm)) {
         p = inst.b;
         q = inst.a;
+    }
+    if (inst.op == OP_SUB && const_i32(c, p, inst.type, &imm) && imm == 0) {
+        const Reg x = use_reg(c, q, inst.type);
+        consume(c, q);
+        const Reg to = def_reg(c, i, x);
+        if (to != x) mov_rr(a, ti.size, to, x);
+        unary_r(a, UN_NEG, ti.size, to);
+        def_done(c, i, clean);
+        return;
     }
     if (const_i32(c, q, inst.type, &imm)) {
         Reg x = use_reg(c, p, inst.type);
@@ -717,6 +740,16 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
         case OP_TRUNC: case OP_ZEXT: case OP_SEXT: case OP_PTRTOINT: case OP_INTTOPTR: {
             Reg x = NO_REG;
             u8 clean = 0;
+            if (inst.op == OP_SEXT && is_memory(c, inst.a)) {
+                const Mem from = use_loaded(c, inst.a);
+                consume(c, inst.a);
+                const Reg to = def_reg(c, i);
+                const u32 size = to_type.bits > 32 ? 8 : 4;
+                if (from_type.bits == 32) x_rm(a, X_MOVSXD, to, from);
+                else x_rm(a, x_size(from_type.bits == 8 ? X_MOVSX8 : X_MOVSX16, size), to, from);
+                def_done(c, i, to_type.bits == 32 ? VF_ZX : u8{0});
+                return;
+            }
             // The same bits as a value that stays in its register: another name for it. (A phi's changes
             // at the end of a block, where this may still be wanted.)
             const bool cut = inst.op == OP_TRUNC && c->values[i].size > to_type.size;  // (wanted with zeroes above it)

@@ -1536,6 +1536,24 @@ bool write_index(Rebuild* r, u32 i) {
     return true;
 }
 
+Operand copy_settled(Rebuild* r, u32 i) {
+    const u32 before = r->out->extra.count, at = copy(r, i);
+    return settle(r, at, before);
+}
+
+// The remainder of a division by a constant is made from the quotient, which is often wanted too. (The code generator
+// would do the same.) 0 when it stays one: a power of two has a shorter way.
+Operand write_remainder(Rebuild* r, u32 i) {
+    const Inst inst = r->in.insts[i];
+    const Operand x = get(r, inst.a), by = get(r, inst.b);
+    i64 value = 0;
+    if (!is_value(x) || !int_value(r->m, by, inst.type, &value) || type_size(r->m, inst.type) > 8) return 0;
+    const u64 size = inst.op == OP_SREM && value < 0 ? 0 - static_cast<u64>(value) : static_cast<u64>(value);
+    if (size == 0 || is_pow2(size) || (inst.op == OP_UREM && value < 0)) return 0;
+    const Operand quotient = make(r, inst.op == OP_UREM ? OP_UDIV : OP_SDIV, inst.type, x, by);
+    return make(r, OP_SUB, inst.type, x, make(r, OP_MUL, inst.type, quotient, by));
+}
+
 void write_inst(Rebuild* r, u32 i) {
     const Inst& inst = r->in.insts[i];
     r->loc = r->in.locs ? r->in.locs[i] : 0;
@@ -1588,10 +1606,14 @@ void write_inst(Rebuild* r, u32 i) {
             return;
         case OP_GEP:
             if (opt_on(r->o, OPT_FOLD) && write_index(r, i)) return;
-            [[fallthrough]];
+            r->map[i] = copy_settled(r, i);
+            return;
+        case OP_UREM: case OP_SREM:
+            r->map[i] = opt_on(r->o, OPT_FOLD) ? write_remainder(r, i) : 0;
+            if (!r->map[i]) r->map[i] = copy_settled(r, i);
+            return;
         default: {
-            u32 before = r->out->extra.count, at = copy(r, i);
-            r->map[i] = op_is_terminator(inst.op) || inst.op == OP_FREEZE ? op_value(at + 1) : settle(r, at, before);
+            r->map[i] = op_is_terminator(inst.op) || inst.op == OP_FREEZE ? op_value(copy(r, i) + 1) : copy_settled(r, i);
             return;
         }
     }

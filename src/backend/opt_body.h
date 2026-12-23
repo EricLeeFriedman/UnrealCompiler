@@ -140,6 +140,8 @@ inline u8 callee_flags(const Opt* o, const CallWords* call) {
     return op_kind(call->callee) == OPK_GLOBAL && op_payload(call->callee) < o->sym_count ? o->sym[op_payload(call->callee)] : u8{0};
 }
 bool call_unwinds(const Opt* o, const CallWords* call);
+// Whether an instruction may go when nothing uses its value.
+bool is_removable(const Opt* o, const View& v, const Inst& inst);
 // The size of what is allocated, or false when it is not known here or not in the entry block.
 bool fixed_alloca(Opt* o, const Inst& inst, u64* size);
 

@@ -279,10 +279,13 @@ u32 registers_named(FnCg* c, const Inst& inst) {
             if (intrinsic_ignores_arguments(which)) return 0;
             const u32 kind = which && call->arg_count ? intrinsic_lane_kind(which) : u32{LN_NONE};
             if (kind == LN_NONE) return LENT;
-            const TyInfo ti = type_info(c, reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS)->type);
+            const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
+            const TyInfo ti = type_info(c, args->type);
             if (ti.kind == TY_FLOAT || ti.kind == TY_DOUBLE) return kind == LN_FABS || kind == LN_COPYSIGN || kind == LN_SQRT || kind == LN_FMULADD ? 0 : LENT;
             if (ti.kind != TY_INT || ti.cls != C_GPR) return LENT;
             if ((ti.bits == 32 || ti.bits == 64) && kind == LN_CTPOP && has_feature(c, FA_POPCNT)) return 0;
+            i64 poison = 0;
+            if ((ti.bits == 32 || ti.bits == 64) && (kind == LN_CTTZ || kind == LN_CTLZ) && const_int(c, args[1].value, args[1].type, &poison) && poison) return 0;
             return reg_bit(RDX) | reg_bit(R8);
         }
         case OP_SELECT: return is_vector(c, inst.type) ? LENT : 0;

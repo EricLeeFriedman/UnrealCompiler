@@ -113,7 +113,8 @@ For each function:
    - *folding*: constants, identities (`x + 0`), casts of casts and of numbers known to be small, shifts and masks of numbers put together from others (`bits_of`, `only_for`), address arithmetic added up, compares
      and selects with a known answer, conversions and shuffles of constant vectors. An index into structs of a size that is
      no power of two is multiplied by an instruction of its own (`write_index`), so another use of it is not another
-     multiplication;
+     multiplication. The remainder of a division by a constant is made from the quotient, which one of the two often
+     wants next to it (`write_remainder`);
    - *reuse*: an instruction with the same operation and operands as one that dominates it is that
      one. A load is the last value stored or loaded there, when nothing between can have changed it, and two halves
      loaded from beside each other are one load (`load_whole`). What is written to a slot nothing reads is not written;
@@ -147,7 +148,9 @@ of machine code can key on everything the code was made from.
 the test at its end (`opt_turn`), if the test is small and calls nothing. That is simple there because the
 variables are still in memory, so no value of the test is used outside it. After the rebuild, a block that holds only
 phis and a branch on one of them is passed by whoever comes to it with a constant (`opt_jumps`): that is what
-`a && b` leaves behind. Several such blocks may follow each other, and the last way in takes the branch along.
+`a && b` leaves behind. Several such blocks may follow each other, and the last way in takes the branch along. A phi of
+constants whose one use makes another number of it is a phi of those numbers (`compute_before`): a flag that is widened,
+compared and negated to mask something.
 
 **Ways that are known** (`opt_thread.cpp`). After cleaning, a block of a few instructions that decides where to go on by
 something that is known on the way to it (a phi of constants, a number that says which cleanup it was, a test that was

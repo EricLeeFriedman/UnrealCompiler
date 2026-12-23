@@ -1,0 +1,4 @@
+template <class F> int f(F g) { if constexpr (__is_trivially_copyable(F)) return g(); else return 50; }
+struct S { int v; S(int v) : v(v) {} S(const S& o) : v(o.v) {} };
+int run() { int x = 1; S s(2); auto a = [x] { return x; }; auto b = [s] { return s.v; }; auto c = [&s] { return s.v + 1; };
+  return __is_trivially_copyable(decltype(a)) * 100 + __is_trivially_copyable(decltype(b)) * 10 + f(a) + f(b) + f(c) + __is_trivially_copyable(decltype(c)); }

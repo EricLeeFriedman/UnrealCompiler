@@ -1233,14 +1233,14 @@ L0:
 L6:
   %t4 = load ptr, ptr %this.addr, align 8
   %t5 = getelementptr inbounds i8, ptr %t4, i64 8
-  %t6 = getelementptr inbounds i8, ptr %t4, i64 8
-  %t7 = invoke ptr @"??0Part@@QEAA@XZ"(ptr %t6)
+  %t6 = invoke ptr @"??0Part@@QEAA@XZ"(ptr %t5)
           to label %L7 unwind label %L2
 L7:
-  %t8 = getelementptr inbounds i8, ptr %t6, i64 4
-  %t9 = invoke ptr @"??0Part@@QEAA@XZ"(ptr %t8)
+  %t7 = getelementptr inbounds i8, ptr %t5, i64 4
+  %t8 = invoke ptr @"??0Part@@QEAA@XZ"(ptr %t7)
           to label %L8 unwind label %L3
 L8:
+  %t9 = getelementptr inbounds i8, ptr %t4, i64 8
   %t10 = getelementptr inbounds i8, ptr %t4, i64 16
   %t11 = invoke ptr @"??0Other@@QEAA@H@Z"(ptr %t10, i32 1)
           to label %L9 unwind label %L4
@@ -1257,13 +1257,13 @@ L2:
   cleanupret from %cl2 unwind label %L1
 L3:
   %cl3 = cleanuppad within none []
-  call void @"??1Part@@QEAA@XZ"(ptr %t6) [ "funclet"(token %cl3) ]
+  call void @"??1Part@@QEAA@XZ"(ptr %t5) [ "funclet"(token %cl3) ]
   cleanupret from %cl3 unwind label %L2
 L4:
   %cl4 = cleanuppad within none []
-  %t13 = getelementptr inbounds i8, ptr %t5, i64 4
+  %t13 = getelementptr inbounds i8, ptr %t9, i64 4
   call void @"??1Part@@QEAA@XZ"(ptr %t13) [ "funclet"(token %cl4) ]
-  call void @"??1Part@@QEAA@XZ"(ptr %t5) [ "funclet"(token %cl4) ]
+  call void @"??1Part@@QEAA@XZ"(ptr %t9) [ "funclet"(token %cl4) ]
   cleanupret from %cl4 unwind label %L2
 }
 
@@ -1305,14 +1305,14 @@ L9:
 L10:
   %t7 = getelementptr inbounds i8, ptr %t3, i64 4
   %t8 = getelementptr inbounds i8, ptr %t1, i64 12
-  %t9 = getelementptr inbounds i8, ptr %t1, i64 12
-  %t10 = invoke ptr @"??0Part@@QEAA@XZ"(ptr %t9)
+  %t9 = invoke ptr @"??0Part@@QEAA@XZ"(ptr %t8)
           to label %L11 unwind label %L4
 L11:
-  %t11 = getelementptr inbounds i8, ptr %t9, i64 4
-  %t12 = invoke ptr @"??0Part@@QEAA@XZ"(ptr %t11)
+  %t10 = getelementptr inbounds i8, ptr %t8, i64 4
+  %t11 = invoke ptr @"??0Part@@QEAA@XZ"(ptr %t10)
           to label %L12 unwind label %L5
 L12:
+  %t12 = getelementptr inbounds i8, ptr %t1, i64 12
   %t13 = getelementptr inbounds i8, ptr %t1, i64 20
   %t14 = invoke ptr @"??0Other@@QEAA@H@Z"(ptr %t13, i32 4)
           to label %L13 unwind label %L6
@@ -1339,13 +1339,13 @@ L4:
   cleanupret from %cl4 unwind label %L1
 L5:
   %cl5 = cleanuppad within none []
-  call void @"??1Part@@QEAA@XZ"(ptr %t9) [ "funclet"(token %cl5) ]
+  call void @"??1Part@@QEAA@XZ"(ptr %t8) [ "funclet"(token %cl5) ]
   cleanupret from %cl5 unwind label %L4
 L6:
   %cl6 = cleanuppad within none []
-  %t18 = getelementptr inbounds i8, ptr %t8, i64 4
+  %t18 = getelementptr inbounds i8, ptr %t12, i64 4
   call void @"??1Part@@QEAA@XZ"(ptr %t18) [ "funclet"(token %cl6) ]
-  call void @"??1Part@@QEAA@XZ"(ptr %t8) [ "funclet"(token %cl6) ]
+  call void @"??1Part@@QEAA@XZ"(ptr %t12) [ "funclet"(token %cl6) ]
   cleanupret from %cl6 unwind label %L4
 L7:
   %cl7 = cleanuppad within none []

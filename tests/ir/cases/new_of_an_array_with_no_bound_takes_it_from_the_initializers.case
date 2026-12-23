@@ -1,0 +1,33 @@
+// "new T[]{a, b}" is an array of as many elements as the list makes, from the array form of
+// operator new: a pack in the list adds each of its elements.
+struct P { int x; int y; };
+
+template <class... T> int made(T... t) {
+    int* a = new int[]{t...};
+    int* b = new int[]{9, t..., 8};
+    int* c = new int[6]{t...};
+    int r = a[sizeof...(T) - 1] * 1000 + b[0] * 100 + b[sizeof...(T) + 1] * 10 + c[5] + c[0];
+    delete[] a;
+    delete[] b;
+    delete[] c;
+    return r;
+}
+
+// "T x(args...)" with a pack of no elements is "T x{}": a number is zero.
+template <class T, class... A> int zeroed(A... a) {
+    T x(a...);
+    return x;
+}
+
+int run() {
+    int* one = new int[]{4};
+    long long* two = new long long[]{1, 2};
+    int* none = new int[]{};
+    P* plain = new P[]{P{1, 2}, P{3, 4}};
+    int r = one[0] * 100000 + static_cast<int>(two[1]) * 10000 + plain[1].y * 1000000;
+    delete[] one;
+    delete[] two;
+    delete[] none;
+    delete[] plain;
+    return r + made(1, 2, 3) + made(5) * 3 + zeroed<const int>() + zeroed<int>(6) * 7;
+}

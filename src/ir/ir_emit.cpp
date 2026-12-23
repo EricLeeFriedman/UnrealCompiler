@@ -13415,6 +13415,27 @@ Val new_expr(Emit* e, u32 node) {
         closure_into(e, init, memory.text, made);
         return memory;
     }
+    // "new int[]{a, b...}": no bound written, so as many elements as the initializers make.
+    bool listed = false;
+    u64 listed_count = 0;
+    if (bound == 0 && has_init) {
+        u32 open = p->nodes.data[init].tok;
+        listed = open >= 2 && tok_is(s, open - 1, Tok::RSquare) && tok_is(s, open - 2, Tok::LSquare);
+        for (u32 item = listed ? p->nodes.data[init].first : 0; item != 0; item = p->nodes.data[item].next) {
+            NodeKind item_kind = p->nodes.data[item].kind;
+            PackUse use = {};
+            // (A string initializes as many characters as it holds, not one.)
+            if (item_kind == NodeKind::String && canonical_type(s, made).kind == TypeKind::Builtin) return fail(e, "new of an array with initializers");
+            if (item_kind != NodeKind::Pack) {
+                ++listed_count;
+            } else if (body_pack_use(&e->typer, item, &use)) {
+                listed_count += use.count;
+            } else {
+                return fail(e, "new of an array with initializers");
+            }
+        }
+    }
+    bool array = bound != 0 || listed;
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
@@ -13440,7 +13461,7 @@ Val new_expr(Emit* e, u32 node) {
     if (placement != 0) {
         // The memory is given: one argument that is a pointer.
         u32 where = p->nodes.data[placement].first;
-        if (where == 0) return fail(e, "new with these placement arguments");
+        if (where == 0 || listed) return fail(e, "new with these placement arguments");
         Expr where_typed = body_expr(&e->typer, where);
         TypeKind where_kind = where_typed.type != 0 ? canonical_type(s, where_typed.type).kind : TypeKind::None;
         // (Not when the class has an operator new that takes the pointer: that one is called,
@@ -13560,7 +13581,7 @@ Val new_expr(Emit* e, u32 node) {
     } else {
         u32 allocator = 0;
         u32 allocator_inst = 0;
-        if (bound == 0 && own_allocation(s, made, kNameOperatorNew)) {
+        if (!array && own_allocation(s, made, kNameOperatorNew)) {
             // The class's own "operator new(size_t)": given the size, the memory is what it returns.
             if (!body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
                 return fail(e, "new of a class with its own operator new");
@@ -13601,7 +13622,7 @@ Val new_expr(Emit* e, u32 node) {
             if (e->why != nullptr) return Val{};
             if (memory.scalar.kind != kPointer) return fail(e, "new of a class with its own operator new");
             v.text = memory.text;
-        } else if (bound != 0) {
+        } else if (array) {
             // Objects of a class are each made by its default constructor, unless that does
             // nothing. An array of objects with destructors keeps its length before it, for
             // delete[], in 8 bytes or as many as the type aligns to. (A type aligned more than
@@ -13621,9 +13642,14 @@ Val new_expr(Emit* e, u32 node) {
                 // ("new T[n]()": each value-initialized, as "T()" is.)
                 if (made_each && has_init && p->nodes.data[init].first != 0) return fail(e, "new of an array of objects with a constructor, with initializers");
             }
-            Val count = rvalue(e, bound);
-            Str elements = to_scalar(e, count, Scalar{kInt, 64, false}, false);
-            if (e->why != nullptr) return Val{};
+            Str elements = {};
+            if (listed) {
+                elements = number_text(e, listed_count);
+            } else {
+                Val count = rvalue(e, bound);
+                elements = to_scalar(e, count, Scalar{kInt, 64, false}, false);
+                if (e->why != nullptr) return Val{};
+            }
             ensure_block(e);
             if (per != 1) {
                 Str all = temp_name(e);
@@ -13711,37 +13737,43 @@ Val new_expr(Emit* e, u32 node) {
             if (has_init && !made_each) {
                 // "new T[n]()": zeros.
                 if (p->nodes.data[init].first != 0 && p->nodes.data[init].kind != NodeKind::InitList) return fail(e, "new of an array with initializers");
-                if (p->nodes.data[init].first != 0 && is_class) {
-                    // "new Foo[1]{get_foo()}" of a plain class: each element a copy of the object its initializer is.
-                    u64 at_item = 0;
-                    for (u32 item = p->nodes.data[init].first; item != 0; item = p->nodes.data[item].next, ++at_item) {
-                        NodeKind item_kind = p->nodes.data[item].kind;
-                        if (item_kind == NodeKind::Pack || item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
-                    }
+                // "new char[n]{0}" of numbers or pointers, "new Foo[1]{get_foo()}" of a plain
+                // class (each element a copy of the object its initializer is): the first
+                // elements from the initializers, and the rest zeros.
+                if (!listed) {
+                    e->m->uses_memset = true;
+                    putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(v.text), S(bytes));
                 }
-                e->m->uses_memset = true;
-                putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(v.text), S(bytes));
-                // "new char[n]{0}" of numbers or pointers: the first elements from the
-                // initializers, and the rest zeros.
                 u64 at = 0;
-                for (u32 item = p->nodes.data[init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++at) {
+                for (u32 item = p->nodes.data[init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next) {
                     NodeKind item_kind = p->nodes.data[item].kind;
-                    if (item_kind == NodeKind::Pack || item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
-                    if (is_class) {
-                        Val object = expr(e, item);
-                        if (e->why != nullptr) return Val{};
-                        if (canonical_type(s, object.type).kind != TypeKind::Record || tag_key(s, canonical_type(s, object.type).a) != tag_key(s, canonical_type(s, made).a)) return fail(e, "new of an array with initializers");
-                        ensure_block(e);
-                        copy_object(e, at == 0 ? v.text : offset_address(e, v.text, at * size), object.text, made, false, 0);
-                        continue;
+                    if (item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
+                    // ("args...": each element of the pack in turn.)
+                    PackUse use = {};
+                    bool expanded = item_kind == NodeKind::Pack;
+                    if (expanded && !body_pack_use(&e->typer, item, &use)) return fail(e, "new of an array with initializers");
+                    for (u32 k = 0; k < (expanded ? use.count : 1) && e->why == nullptr; ++k, ++at) {
+                        u32 pack_before = expanded ? body_pack_begin(&e->typer, use, k) : 0;
+                        u32 value_node = expanded ? p->nodes.data[item].first : item;
+                        if (is_class) {
+                            Val object = expr(e, value_node);
+                            if (e->why == nullptr && (canonical_type(s, object.type).kind != TypeKind::Record || tag_key(s, canonical_type(s, object.type).a) != tag_key(s, canonical_type(s, made).a))) return fail(e, "new of an array with initializers");
+                            if (e->why == nullptr) {
+                                ensure_block(e);
+                                copy_object(e, at == 0 ? v.text : offset_address(e, v.text, at * size), object.text, made, false, 0);
+                            }
+                        } else {
+                            Val given = rvalue(e, value_node);
+                            Val value = e->why == nullptr ? convert(e, given, made, false) : Val{};
+                            if (e->why == nullptr) {
+                                ensure_block(e);
+                                store(e, value, at == 0 ? v.text : offset_address(e, v.text, at * size));
+                            }
+                        }
+                        if (expanded) body_pack_end(&e->typer, use, pack_before);
                     }
-                    Val given = rvalue(e, item);
-                    if (e->why != nullptr) return Val{};
-                    Val value = convert(e, given, made, false);
-                    if (e->why != nullptr) return Val{};
-                    ensure_block(e);
-                    store(e, value, at == 0 ? v.text : offset_address(e, v.text, at * size));
                 }
+                if (e->why != nullptr) return Val{};
             }
             return v;
         } else {
@@ -20109,7 +20141,9 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             if (ended) push_clean(e, Str{array_slot, static_cast<u64>(array_len)}, type & ~kQualMask);
             return;
         }
-        if (in->first == 0) {
+        // ("T x(args...)" where the pack has nothing here: "T x{}".)
+        PackUse use = {};
+        if (in->first == 0 || (in->first == in->last && p->nodes.data[in->first].kind == NodeKind::Pack && body_pack_use(&e->typer, in->first, &use) && use.count == 0)) {
             zero = true;
         } else if (in->first != in->last) {
             QualType referred = is_reference(s, type) ? canonical(s, canonical_type(s, type).a) : 0;

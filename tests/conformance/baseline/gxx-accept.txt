@@ -945,6 +945,7 @@ cpp0x/lambda/lambda-variadic15.C
 cpp0x/lambda/lambda-variadic3.C
 cpp0x/lambda/lambda-variadic4.C
 cpp0x/lambda/lambda-variadic6.C
+cpp0x/lambda/lambda-variadic8.C
 cpp0x/lambda/lambda-variadic9.C
 cpp0x/lambda/lambda-vla1.C
 cpp0x/lambda/lambda-warn1.C
@@ -1387,6 +1388,7 @@ cpp0x/variadic-unify-3.C
 cpp0x/variadic-unify.C
 cpp0x/variadic-unresolved.C
 cpp0x/variadic1.C
+cpp0x/variadic100.C
 cpp0x/variadic101.C
 cpp0x/variadic102.C
 cpp0x/variadic105.C
@@ -1766,6 +1768,7 @@ cpp1y/paren5.C
 cpp1y/paren6.C
 cpp1y/pr57644.C
 cpp1y/pr59635.C
+cpp1y/pr60033.C
 cpp1y/pr60943.C
 cpp1y/pr61636-1.C
 cpp1y/pr64382.C
@@ -1782,6 +1785,7 @@ cpp1y/pr71875.C
 cpp1y/pr77446.C
 cpp1y/pr77539.C
 cpp1y/pr77591.C
+cpp1y/pr77739.C
 cpp1y/pr78523.C
 cpp1y/pr78550.C
 cpp1y/pr78551.C
@@ -1986,6 +1990,7 @@ cpp1z/constexpr-if31.C
 cpp1z/constexpr-if32.C
 cpp1z/constexpr-if33.C
 cpp1z/constexpr-if34.C
+cpp1z/constexpr-if35.C
 cpp1z/constexpr-if6.C
 cpp1z/constexpr-if7.C
 cpp1z/constexpr-lambda1.C
@@ -2495,6 +2500,7 @@ cpp2a/lambda-uneval7.C
 cpp2a/lambda-uneval8.C
 cpp2a/lambda-uneval9.cc
 cpp2a/nested-inline-ns1.C
+cpp2a/new-array3.C
 cpp2a/no_unique_address10.C
 cpp2a/no_unique_address11.C
 cpp2a/no_unique_address12.C
@@ -3341,6 +3347,7 @@ overload/cond2.C
 overload/conv-op2.C
 overload/conv-op3.C
 overload/defarg11.C
+overload/defarg12.C
 overload/defarg2.C
 overload/defarg7.C
 overload/ellipsis4.C
@@ -3598,6 +3605,7 @@ tc1/dr161.C
 tc1/dr164.C
 tc1/dr188.C
 tc1/dr194.C
+tc1/dr213.C
 tc1/dr48.C
 tc1/dr68.C
 tc1/dr74.C
@@ -4169,7 +4177,9 @@ template/pr97460.C
 template/pr98115.C
 template/pr98372.C
 template/pr98538.C
+template/pseudodtor1.C
 template/pseudodtor5.C
+template/pseudodtor6.C
 template/ptrmem1.C
 template/ptrmem10.C
 template/ptrmem11.C

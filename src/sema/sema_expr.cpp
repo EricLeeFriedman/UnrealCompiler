@@ -12684,6 +12684,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (made != 0 && !is_unresolved(s, made) && (qt_quals(canonical(s, made)) & kQualConst)) {
                     TypeKind mk = canonical_type(s, made).kind;
                     if (mk == TypeKind::Builtin || mk == TypeKind::Pointer || mk == TypeKind::Enum) return 0;
+                    if (mk == TypeKind::Record && const_default_inits(s, made, 0) == 0) return 0;
                 }
             }
             {

@@ -1,0 +1,15 @@
+// noexcept(f(z)) takes the types of the lambda's call.
+void f(int) {}
+void f(double) noexcept {}
+int run() {
+  auto value = [](auto z) { return noexcept(f(z)) ? 1 : 2; };
+  auto branch = [](auto z) {
+    if constexpr (noexcept(f(z))) return 3;
+    else return 4;
+  };
+  auto constant = [](auto z) {
+    constexpr bool quiet = noexcept(f(z));
+    return quiet ? 5 : 6;
+  };
+  return value(1) + value(1.0) * 10 + branch(1) * 100 + branch(1.0) * 1000 + constant(1) * 10000 + constant(1.0) * 100000;
+}

@@ -4615,6 +4615,17 @@ QualType declared_type(Emit* e, u32 decl) {
     return type;
 }
 
+// "noexcept(f(z))" of a generic lambda's parameter, at `node` or in parentheses there, with
+// this call's types: 1 or 0, or -1 where it is not one or is not told.
+int noexcept_in_call(Emit* e, u32 node) {
+    const Parser* p = e->s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::Noexcept || n.first == 0 || (e->typer.auto_count == 0 && e->typer.auto_pack == 0)) return -1;
+    int throws = body_throws(&e->typer, n.first);
+    return throws < 0 ? -1 : throws == 0 ? 1 : 0;
+}
+
 // The value of a constant expression, as a constant of the node's type.
 Val constant_expr(Emit* e, u32 node, QualType type) {
     Value value = {};
@@ -17664,6 +17675,8 @@ static Val expr_here(Emit* e, u32 node) {
         case NodeKind::Noexcept: {
             Expr typed = body_expr(&e->typer, node);
             if (typed.type == 0) return fail(e, "a constant with no type");
+            int quiet = noexcept_in_call(e, node);
+            if (quiet >= 0) return constant(e, typed.type, static_cast<u64>(quiet));
             return constant_expr(e, node, typed.type);
         }
         case NodeKind::Nullptr: {
@@ -21943,6 +21956,11 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
         }
         known = *init == 0 && var != 0 && decl_value(s, var, e->typer.env.inst, &value, &why);
         if (known) *init = kids[at];
+    } else if (int quiet = noexcept_in_call(e, kids[at]); quiet >= 0) {
+        value = Value{};
+        value.bits = static_cast<u64>(quiet);
+        value.width = 32;
+        known = true;
     } else {
         known = eval_node(s, kids[at], e->typer.env, &value, &why);
         if (!known) {

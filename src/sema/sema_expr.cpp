@@ -13067,6 +13067,15 @@ static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
 
 // Whether evaluating the expression at `node`, typed by `t`, may throw: 0 if it certainly does
 // not, 1 if it certainly may (something in it may throw and is evaluated), -1 if not told.
+static int expression_throws(Typer* t, u32 node, u32 depth);
+
+int body_throws(Typer* t, u32 node) {
+    ++t->s->unevaluated;
+    int r = expression_throws(t, node, 0);
+    --t->s->unevaluated;
+    return r;
+}
+
 static int expression_throws(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;

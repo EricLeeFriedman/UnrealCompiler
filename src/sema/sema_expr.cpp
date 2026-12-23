@@ -13618,6 +13618,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
     }
 }
 
+static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t);
 int noexcept_operand(Sema* s, u32 operand, Env env) {
     const Parser* p = s->p;
     if (operand == 0 || unevaluated_too_deep(s)) return -1;
@@ -13628,13 +13629,17 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
     const DeclSyntax* sx = fn != 0 ? syntax_or_null(s, fn) : nullptr;
     if (fn == 0) {
         // In no function: a variable template's or a static member's initializer, a class
-        // template's base, in an instance.
-        if (env.inst == 0 || env.of == 0) return -1;
-        t.s = s;
-        t.env = env;
-        t.function = env.of;
-        t.body_inst = env.inst;
-        t.judging = true;
+        // template's base, in an instance. (Or the initializer of a variable of a namespace.)
+        if (env.of == 0) return -1;
+        if (env.inst == 0) {
+            if (!unevaluated_typer(s, operand, env, &t)) return -1;
+        } else {
+            t.s = s;
+            t.env = env;
+            t.function = env.of;
+            t.body_inst = env.inst;
+            t.judging = true;
+        }
     } else if (sx != nullptr && tok >= sx->spec_first && tok < sx->decl_end) {
         // In the function's own declaration: its noexcept condition or its trailing return type.
         if (!head_typer(s, tok, fn, env, &t)) return -1;

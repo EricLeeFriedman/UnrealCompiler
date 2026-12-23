@@ -51,7 +51,8 @@ bool declared_nothrow_spec(Sema* s, u32 fn) {
     const Parser* p = s->p;
     const DeclSyntax* sx = syntax_or_null(s, fn);
     if (sx == nullptr) return false;
-    for (u32 t = sx->decl_first; t < sx->decl_end; ++t) {
+    // (The attributes are before its type too, "__declspec(nothrow) int f();", or after it.)
+    for (u32 t = sx->spec_first != 0 && sx->spec_first < sx->decl_first ? sx->spec_first : sx->decl_first; t < sx->decl_end; ++t) {
         // (A "noexcept(condition)" passed over: "noexcept(N == nothrow::yes)" names an enumeration called nothrow.)
         if (kw_at(s, t) == Kw::noexcept_ && tok_is(s, t + 1, Tok::LParen)) {
             t = skip_group(s, t + 1, sx->decl_end);
@@ -60,7 +61,7 @@ bool declared_nothrow_spec(Sema* s, u32 fn) {
             continue;
         }
         const PpToken& at = tok_at(s, t);
-        if (at.kind == Tok::Identifier && str_eq(ident_text(s, at.ident), str_lit("nothrow"))) return true;
+        if (at.kind == Tok::Identifier && (str_eq(ident_text(s, at.ident), str_lit("nothrow")) || str_eq(ident_text(s, at.ident), str_lit("__nothrow__")))) return true;
     }
     u32 tok = p->decls.data[fn].tok;
     while (tok < sx->decl_end && !tok_is(s, tok, Tok::LParen)) ++tok;

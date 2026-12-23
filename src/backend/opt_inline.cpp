@@ -13,6 +13,9 @@ namespace {
 constexpr i32 SIZE_PLAIN = 30, SIZE_HINT = 45, SIZE_ONLY_ONCE = 400, SIZE_COLD = 0;
 // A function that has grown to this many takes in only what must be.
 constexpr u32 SIZE_CALLER = 20000;
+// Bytes of stack slots that a function takes in. A slot of a callee is there for as long as the caller runs, also when
+// the call is never reached: a report of an error with a buffer for its text would make every frame above it that large.
+constexpr u32 MOST_SLOTS = 4096;
 
 struct Site {
     u32 callee;       // in Module::functions
@@ -51,7 +54,7 @@ void put_br(Inliner* n, u32* to, u32 loc) {
 }
 
 // Whether a call is replaced by the body of what it calls. `cold`: where it is, the program seldom is.
-bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size, u32* callee) {
+bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size, u32 taken_in, u32* callee) {
     Module* m = o->m;
     const CallWords* call = call_words(v.extra, inst);
     if (op_kind(call->callee) != OPK_GLOBAL || inst.sub == TAIL_MUSTTAIL || call->cconv != 0) return false;
@@ -77,6 +80,7 @@ bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size,
     if (inst.op == OP_INVOKE && to.pad_calls && to.inner_unwind) return false;
     *callee = s.body;
     if (to.always) return true;
+    if (to.slots && (to.slots > MOST_SLOTS || taken_in + to.slots > MOST_SLOTS)) return false;
     i32 size = static_cast<i32>(to.size) - 4 - static_cast<i32>(call->arg_count);
     i32 most = cold ? SIZE_COLD : to.only_once ? SIZE_ONLY_ONCE : to.hint ? SIZE_HINT : SIZE_PLAIN;
     if (caller_size > SIZE_CALLER) most = SIZE_COLD;
@@ -279,14 +283,14 @@ bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality) {
     Array<u32> order = {};
     order.init(o->scratch, in.block_count);
     order_blocks(o, in, &order);
-    u32 size = in.inst_count, slots = 0;
+    u32 size = in.inst_count, slots = 0, taken_in = 0;
     for (u32 b : order) {
         const Block& block = in.blocks[b];
         bool cold = block_end(in, b).op == OP_UNREACHABLE;
         for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
             const Inst& inst = in.insts[i];
             u32 callee = 0;
-            if (!is_call(inst) || !wanted(o, in, inst, cold || call_words(in.extra, inst)->funclet, size, &callee) || !opt_may(o, OPT_INLINE)) continue;
+            if (!is_call(inst) || !wanted(o, in, inst, cold || call_words(in.extra, inst)->funclet, size, taken_in, &callee) || !opt_may(o, OPT_INLINE)) continue;
             if (!n->site_of) {
                 n->site_of = push_array_zero<u32>(o->scratch, in.inst_count);
                 n->sites.init(o->scratch, 16);
@@ -296,6 +300,7 @@ bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality) {
             const Block& entry = m->blocks.data[f.first_block];
             for (u32 k = entry.first_inst; k < entry.first_inst + entry.inst_count; k++) slots += m->insts.data[f.first_inst + k].op == OP_ALLOCA;
             size += f.inst_count;
+            taken_in = taken_in + o->info[callee].slots < taken_in ? 0xFFFFFFFF : taken_in + o->info[callee].slots;
             if (f.personality) *personality = f.personality;
         }
     }

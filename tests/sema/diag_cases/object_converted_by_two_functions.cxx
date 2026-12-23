@@ -104,3 +104,8 @@ void sized(Sizes s, NoSize n) {
   int* p = new int[s];
   p = new int[n];  // error
 }
+struct TwoPointers { operator int*() const; operator char*() const; };
+void thrown(TwoPointers t, int* p) {
+  if (p) throw t;
+  throw TwoPointers();
+}

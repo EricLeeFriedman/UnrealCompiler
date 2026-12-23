@@ -788,6 +788,10 @@ def run_accept_test(args, relative):
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
         for run in runs:
+            # (A RUN line with a word of its own for the errors that only it expects, "-verify=cxx20" and "cxx20-error".)
+            words = [w for value in re.findall(r"-verify=(\S+)", run) for w in value.split(",")]
+            if any(re.search(rf"\b{re.escape(w)}-error\b", text) for w in words):
+                continue
             cxx = bool(re.search(r"-x\s*c\+\+|-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
             extra = run_defines(run)
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))

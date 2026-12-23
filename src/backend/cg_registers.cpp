@@ -42,7 +42,8 @@ struct Registers {
     u32* piece_heads;        // by position
     u32* busy;               // by position: registers with a piece there
     // Of the variable at hand.
-    u32* seen;               // by position: the last variable that was live at the start of the block
+    u32 stamp;               // one for each time its parts are looked for
+    u32* seen;               // by position: the last stamp with which a variable was live at the start of the block
     u32* end;                // and to where in it
     Array<u32> work;
     Array<Part> parts;
@@ -104,12 +105,13 @@ void find_parts_of(Registers* r, u32 n) {
     u32 made_end = made;
     r->parts.clear();
     r->work.clear();
+    r->stamp++;
     auto live_in = [&](u32 position, u32 to) {
-        if (r->seen[position] == n) {
+        if (r->seen[position] == r->stamp) {
             r->end[position] = max_of(r->end[position], to);
             return;
         }
-        r->seen[position] = n;
+        r->seen[position] = r->stamp;
         r->end[position] = to;
         r->work.push(position);
         r->parts.push(Part{position, 0, 0, 0});
@@ -136,7 +138,7 @@ void find_parts_of(Registers* r, u32 n) {
     // It is written at the end of each block that leads to it.
     for (u32 k = r->first_pred[home]; k < r->first_pred[home + 1]; k++) {
         u32 from = r->preds[k], at = last_of(c, from);
-        bool there = from == home ? made_end == at : r->seen[from] == n && r->end[from] == at;
+        bool there = from == home ? made_end == at : r->seen[from] == r->stamp && r->end[from] == at;
         if (!there) r->parts.push(Part{from, at, at, written_on_the_way(c, from, home) ? home + 1 : 0});
     }
 }
@@ -211,7 +213,7 @@ u32 taken_registers(Registers* r, u32 n, u32 set) {
             if (part.way != piece.way) {
                 if (part.way && piece.way) continue;
                 const u32 way = max_of(part.way, piece.way) - 1, needed = part.way ? piece.var : n;
-                const bool live = part.way ? is_live_in(r, needed, way) : r->seen[way] == n;
+                const bool live = part.way ? is_live_in(r, needed, way) : r->seen[way] == r->stamp;
                 if (!live && !gives(c, needed, part.position, way)) continue;
             }
             taken |= bit;
@@ -317,6 +319,32 @@ u32* find_lendable(FnCg* c) {
     return lendable;
 }
 
+// The registers of `set` that are free wherever variable `n` is live, which is in `parts` then.
+u32 free_registers(Registers* r, u32 n, u32 set, const u32* lendable) {
+    find_parts_of(r, n);
+    for (const Part& p : r->parts) {
+        if (set & LENT) set &= ~LENT | (lendable ? lendable[p.position] : 0);
+    }
+    return set ? set & ~taken_registers(r, n, set) : 0;
+}
+
+// Those of `set`, which are free for variable `n`, that are free as well for the variables that become it, or that it
+// becomes, as far as those have no register yet: with one for all, nothing is copied from one to the next.
+u32 shared_registers(Registers* r, u32 n, u32 set, const u32* lendable) {
+    constexpr u32 MOST = 4;
+    FnCg* c = r->c;
+    u32 looked = 0, last = 0;
+    for (u32 k = r->first_use[n]; k < r->first_use[n + 1] && looked < MOST && std::popcount(set) > 1; k++) {
+        const u32 other = r->uses[k].other;
+        if (!other || other == n || other == last || c->vars[other].reg != NO_REG || c->vars[other].only_wanted) continue;
+        last = other;
+        looked++;
+        if (const u32 both = free_registers(r, other, set, lendable)) set = both;
+    }
+    if (looked) find_parts_of(r, n);
+    return set;
+}
+
 }  // namespace
 
 bool take_stretch(Stretches* s, Reg r, u32 first, u32 last) {
@@ -396,19 +424,19 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         }
         const bool pieces = exact && !v->is_alloca;
         if (pieces) {
-            const u32 wanted = wanted_registers(r, var);
-            if (v->only_wanted) set &= wanted;
+            if (v->only_wanted) set &= wanted_registers(r, var);
             if (!set) continue;
-            find_parts_of(r, var);
-            for (const Part& p : r->parts) {
-                if (set & LENT) set &= ~LENT | (lendable ? lendable[p.position] : 0);
-            }
+            set = free_registers(r, var, set, lendable);
+        } else {
+            set &= ~taken_registers(r, v->first, last, set);
         }
         if (!set) continue;
-        set &= ~(pieces ? taken_registers(r, var, set) : taken_registers(r, v->first, last, set));
-        if (!set) continue;
-        if (u32 wanted = pieces ? wanted_registers(r, var) & set : 0) set = wanted;
-        else if (set & ~set_to_save) set &= ~set_to_save;
+        if (u32 wanted = pieces ? wanted_registers(r, var) & set : 0) {
+            set = wanted;
+        } else {
+            if (pieces) set = shared_registers(r, var, set, lendable);
+            if (set & ~set_to_save) set &= ~set_to_save;
+        }
         for (Reg reg : order) {
             if (!(set & reg_bit(reg))) continue;
             v->reg = reg;

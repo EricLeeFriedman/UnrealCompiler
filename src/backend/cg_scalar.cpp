@@ -45,6 +45,7 @@ void alu_three(FnCg* c, Alu op, u32 size, Reg to, Reg x, Reg y) {
     if (to == y && to != x) {
         if (op != ALU_SUB) {
             alu_rr(a, op, size, to, x);
+            sets_zero_flag(c, size, to);
             return;
         }
         mov_rr(a, size, SCRATCH, y);
@@ -294,6 +295,7 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
             const Alu op = inst.op == OP_ADD ? ALU_ADD : inst.op == OP_SUB ? ALU_SUB : inst.op == OP_AND ? ALU_AND : inst.op == OP_OR ? ALU_OR : ALU_XOR;
             if (in_address) alu_rr(a, op, ti.size, to, SCRATCH);
             else alu_rm(a, op, ti.size, to, m);
+            sets_zero_flag(c, ti.size, to);
         }
         def_done(c, i, clean);
         return;

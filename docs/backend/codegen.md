@@ -103,7 +103,8 @@ in four steps, and a function in which nothing is caught or cleaned up skips the
 
 **Registers of variables.** A value used in several blocks has its register only where it is live, to the instruction,
 so a phi, its next value and what it started from are usually one register. Two may meet at an instruction that reads
-all its operands before it writes its result (`reads_first`), and where a phi is given that value. Variables may also
+all its operands before it writes its result (`reads_first`), and where a phi is given that value. The first
+of them to choose takes a register that is free for the others too, when there is one (`shared_registers`). Variables may also
 have `rdx` and `r8` to `r10` in blocks where no instruction names them (`registers_named`: a call names all, a division
 `rdx`) and the temporaries leave them free: `count_temporaries` finds how many each block has at once. Where an
 instruction has too few after all, the function is generated again with none lent in that block. A phi that is written

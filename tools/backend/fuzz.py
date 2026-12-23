@@ -25,7 +25,8 @@ LLVM -O0 by default), and run with the same patience. If that program ends, the 
 program had the time to end and did not: it is a "hang", a failure like a difference, saved and
 bisected the same way. If the slowest backend's program does not end either (or it is the backend
 under test), the program is "timed out", counted apart and not a failure.
-A module the other backend cannot compile is a "fallback", counted apart. A difference
+A module the other backend cannot compile is a "fallback", counted apart, but one that makes it
+crash is a "crash", a failure too. A difference
 is saved under <work>/failures/<generator>-<seed>-<frontend>, with the sources, the modules and
 what each program printed, then bisected to a function (bisect_backends.py): report.md there
 names it. With --file-issues <owner/repo>, the first few differences of a run are filed as
@@ -185,14 +186,14 @@ class Program:
 
 
 def compare(args, folder, modules):
-    """(verdict, detail, program): "same", "different", "hang", "fallback", "timed out" or "not counted"."""
+    """(verdict, detail, program): "same", "different", "hang", "crash", "fallback", "timed out" or "not counted"."""
     program = Program(args, folder, modules)
     good = program.build_and_run(args.good_backend, "good")
     if good[0] != "exit 0" and not (good[0].startswith("exit ") and args.any_exit):
         return "not counted", "the reference build: " + good[0], program
     bad = program.build_and_run(args.bad_backend, "bad")
     if bad[0] == "does not compile":
-        return "fallback", bad[1], program
+        return "crash" if backends.CRASHED in bad[1] else "fallback", bad[1], program
     if bad[0] == "timed out":
         # Slower is not different: the reference may have finished just inside the limit, or
         # have removed a loop the other backend runs (LLVM -O2 against -O0).
@@ -239,7 +240,7 @@ def one_program(args, generator, seed):
 
 # ---- a difference: saved, bisected, reduced, filed ---------------------------------------------------
 
-FAILURES = ("different", "hang")
+FAILURES = ("different", "hang", "crash")
 
 
 def save_failure(args, generator, seed, frontend, folder, sources, program, detail, verdict="different"):
@@ -253,6 +254,8 @@ def save_failure(args, generator, seed, frontend, folder, sources, program, deta
     modules = [os.path.join(kept, os.path.basename(m)) for m in program.modules]
     log = []
     try:
+        if verdict == "crash":
+            raise ValueError("a compiler that crashes has no program to compare")
         result = bisect_backends.Bisector(modules, args.good_backend, args.bad_backend, program.test, os.path.join(kept, "bisect"),
                                           jobs=2, log=log.append, max_tests=args.max_bisect_tests).run()
         found = bisect_backends.describe(result)
@@ -262,7 +265,7 @@ def save_failure(args, generator, seed, frontend, folder, sources, program, deta
     functions = [f for entry in result["found"] for f in (entry["functions"] or [])]
     title = "Backend fuzz: %s seed %d (%s's module): %s" % (generator, seed, frontend if frontend == "clang" else "our frontend",
                                                            ((("no end in " if verdict == "hang" else "wrong code in ") + ", ".join(functions[:3])) if functions
-                                                            else "the program does not end" if verdict == "hang" else "the programs differ"))
+                                                            else "the program does not end" if verdict == "hang" else "the compiler crashes" if verdict == "crash" else "the programs differ"))
     report = [title, "", "Backends: reference `%s`, other `%s`." % (args.good, args.bad), "", detail, "", "Bisected:", "", "```", found, "```", "",
               "Made again by: `python3 tools/backend/fuzz.py run --generator %s --seed %d --count 1%s --good ... --bad ...`"
               % (generator, seed, "" if frontend == "clang" else " --ucc-frontend <exe>"), ""]
@@ -366,8 +369,8 @@ def run(args):
                     counts.setdefault(key, {}).setdefault(verdict, 0)
                     counts[key][verdict] += 1
                     if verdict in FAILURES:
-                        different.append("%s seed %d (%s): %s%s" % (generator, seed, frontend, "does not end: " if verdict == "hang" else "", detail))
-                        print("%s: %s" % ("HANG" if verdict == "hang" else "DIFFERENT", different[-1]), flush=True)
+                        different.append("%s seed %d (%s): %s%s" % (generator, seed, frontend, {"hang": "does not end: ", "crash": "the compiler crashed: "}.get(verdict, ""), detail))
+                        print("%s: %s" % ({"different": "DIFFERENT"}.get(verdict, verdict.upper()), different[-1]), flush=True)
                     elif verdict != "same" and args.verbose:
                         print("%s seed %d (%s): %s: %s" % (generator, seed, frontend, verdict, detail.strip().split("\n")[-1][:200]), flush=True)
 
@@ -377,8 +380,8 @@ def run(args):
     took = time.monotonic() - started
     for key in sorted(counts):
         c = counts[key]
-        print("%-14s %5d programs: %d the same, %d different, %d that do not end, %d fallbacks, %d timed out, %d not counted"
-              % (key, sum(c.values()), c.get("same", 0), c.get("different", 0), c.get("hang", 0), c.get("fallback", 0), c.get("timed out", 0),
+        print("%-14s %5d programs: %d the same, %d different, %d that do not end, %d that crash the compiler, %d fallbacks, %d timed out, %d not counted"
+              % (key, sum(c.values()), c.get("same", 0), c.get("different", 0), c.get("hang", 0), c.get("crash", 0), c.get("fallback", 0), c.get("timed out", 0),
                  c.get("not counted", 0)))
     print("%d programs in %.0f s, seeds %d to %d" % (next_index[0], took, args.seed, args.seed + max(0, (next_index[0] - 1) // len(generators))))
     with open(os.path.join(args.work, "summary.json"), "w", encoding="utf-8") as f:

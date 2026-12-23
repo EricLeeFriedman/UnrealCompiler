@@ -264,7 +264,9 @@ bool check_uses(Unroll* u) {
                 const u32* x = in.extra + in.insts[i].a;
                 for (u32 e = 0; e < in.insts[i].b; e++) {
                     if (!is_value(x[2 * e]) || op_payload(x[2 * e]) - 1 < in.arg_count) continue;
-                    const u32 made_in = u->loop_of[u->block_of[op_payload(x[2 * e]) - 1]];
+                    const u32 home = u->block_of[op_payload(x[2 * e]) - 1];
+                    if (home == OPT_NONE) continue;  // (made where control never comes, like the block it is given by)
+                    const u32 made_in = u->loop_of[home];
                     if (made_in && made_in != u->loop_of[x[2 * e + 1]]) u->loops.data[made_in - 1].rounds = 0;
                 }
                 continue;

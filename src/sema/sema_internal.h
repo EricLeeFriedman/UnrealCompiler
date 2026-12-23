@@ -177,6 +177,7 @@ int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u3
 // "Col... Ts", "integral" of "std::integral T", "sentinel_for" of "sentinel_for<It> S"); 0 for
 // "class" and "typename", and for other parameters. `args`, `args_end`: the tokens of the
 // arguments given the concept, from its "<" to after its ">" (0 and 0 where there are none).
+void convert_concept_arg(Sema* s, u32 decl, u32 param, TArg* args, u32 i);
 u32 param_constraint_word(const Sema* s, u32 param, u32* args = nullptr, u32* args_end = nullptr);
 // Of two function templates alike but for their constraints, where only one has any: -1 if it
 // is `a`, 1 if `b` ([temp.func.order]: it is the more constrained). 0 otherwise, or where both

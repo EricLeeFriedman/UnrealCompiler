@@ -11,6 +11,7 @@
 #include <cstring>
 
 #include "sema/sema_internal.h"
+#include "lex/lexer.h"
 
 namespace uc {
 
@@ -1038,7 +1039,11 @@ Expr char_type(Sema* s, u32 tok) {
         if (text.data[i] == '\\') {
             // An escape is one character, whatever its length.
             ++i;
-            if (i + 1 < text.len && (text.data[i] == 'x' || (text.data[i] >= '0' && text.data[i] <= '7'))) {
+            u64 brace = i + 1;
+            u32 braced = 0;
+            if (brace < text.len && text.data[brace] == '{' && read_braced_escape(text.data[i], text.data, text.len, &brace, &braced)) {
+                i = brace - 1;
+            } else if (i + 1 < text.len && (text.data[i] == 'x' || (text.data[i] >= '0' && text.data[i] <= '7'))) {
                 while (i + 2 < text.len && text.data[i + 1] != '\\' && text.data[i + 1] != '\'') ++i;
             }
         }
@@ -1089,7 +1094,10 @@ bool string_units(Sema* s, const PpToken& t, u32 unit, u64* out) {
             char e = text.data[at];
             ++at;
             from_escape = true;
-            if (e == 'x') {
+            if (at < end && text.data[at] == '{' && (e == 'x' || e == 'u' || e == 'o')) {  // (not "\n{0}")
+                ok = read_braced_escape(e, text.data, end, &at, &code);
+                from_escape = e != 'u';  // (a code point, encoded like any other)
+            } else if (e == 'x') {
                 while (at < end && ((text.data[at] >= '0' && text.data[at] <= '9') || (text.data[at] >= 'a' && text.data[at] <= 'f') ||
                                     (text.data[at] >= 'A' && text.data[at] <= 'F'))) {
                     ++at;
@@ -6445,6 +6453,11 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
         Type pc = param != 0 ? type_of(s, param) : Type{};
         if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) {
             param = canonical(s, pc.a);
+            pc = type_of(s, param);
+        }
+        // (An array of unknown bound, "int (&&)[]": the list's count of elements bounds it.)
+        if (pc.kind == TypeKind::Array && pc.b == 0 && (pc.flags & kTypeIncomplete) && args[i].list_count != 0) {
+            param = type_array(s, pc.a, args[i].list_count, false) | qt_quals(param);
             pc = type_of(s, param);
         }
         // (A std::initializer_list is made from the elements by no constructor: chosen
@@ -12705,6 +12718,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (made != 0 && !is_unresolved(s, made) && (qt_quals(canonical(s, made)) & kQualConst)) {
                     TypeKind mk = canonical_type(s, made).kind;
                     if (mk == TypeKind::Builtin || mk == TypeKind::Pointer || mk == TypeKind::Enum) return 0;
+                    if (mk == TypeKind::Record && const_default_inits(s, made, 0) == 0) return 0;
                 }
             }
             {

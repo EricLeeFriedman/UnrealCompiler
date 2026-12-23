@@ -2951,7 +2951,9 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                     // one element for each of the pack's.
                     const Type array = canonical_type(s, type);
                     Cells* cells = e->cells;
-                    if (in.kind != NodeKind::InitList || cells == nullptr || cells->count >= cells->cap) {
+                    // (Or C++20's "int a[4](k, k + 1);".)
+                    bool from_items = in.kind == NodeKind::InitList || (in.kind == NodeKind::ParenInit && in.first != 0);
+                    if (!from_items || cells == nullptr || cells->count >= cells->cap) {
                         fail(e, Why::Call);
                         return Flow::Fail;
                     }

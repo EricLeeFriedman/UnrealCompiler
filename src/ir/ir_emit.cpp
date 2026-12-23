@@ -29203,8 +29203,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(place), align, S(made.text),
                  static_cast<unsigned long long>(size));
         }
-    } else if (init != 0 && canonical_type(s, held).kind == TypeKind::Array && p->nodes.data[init].kind == NodeKind::InitList) {
-        // An array from its list (UHT's metadata pairs).
+    } else if (init != 0 && canonical_type(s, held).kind == TypeKind::Array && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::ParenInit)) {
+        // An array from its list (UHT's metadata pairs), or C++20's "T a[](x, y)".
         e->static_members = per_thread ? Str{} : place;
         e->static_member_count = 0;
         array_into(e, init, place, held);

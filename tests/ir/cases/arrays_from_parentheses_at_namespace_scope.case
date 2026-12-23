@@ -1,0 +1,8 @@
+// C++20's "T a[](x, y)" made when the program starts, and in a constexpr function.
+constexpr int digits(int k) { int a[4](k, k + 1); int s = 0; for (int x : a) s = s * 10 + x; return s; }
+constexpr int known = digits(2);
+int seed = 3;
+int made[](seed, 7);
+int sized[3](seed + 1);
+int from_call[](digits(1), 5);
+int run() { return known + made[0] * 10 + made[1] + (int)sizeof(made) * 100 + sized[0] + sized[2] + from_call[0] + from_call[1]; }

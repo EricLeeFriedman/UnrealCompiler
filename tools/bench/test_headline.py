@@ -65,6 +65,28 @@ class RowTests(unittest.TestCase):
         self.assertEqual((result["package"], result["backend"]), ("/P", "ours"))
         self.assertNotIn("backend", dry_run("ours"))
 
+    def test_debug_info(self):
+        for row in ("msvc", "clang-cl"):
+            result = dry_run(row, "--debug-info")
+            self.assertTrue(result["debug_info"])
+            self.assertNotIn("-NoDebugInfo", result["reps"][0]["steps"][0]["command"])
+        export, plan, _ = (s["command"] for s in dry_run("ours", "--debug-info")["reps"][0]["steps"])
+        self.assertNotIn("-NoDebugInfo", export)
+        self.assertIn("--debug-info", plan)
+        self.assertFalse(dry_run("msvc")["debug_info"])
+
+    def test_package_debug_info_must_match(self):
+        with tempfile.TemporaryDirectory() as package, tempfile.TemporaryDirectory() as results:
+            cfg = Path(package) / "llvm" / "bin" / "ucc.cfg"
+            cfg.parent.mkdir(parents=True)
+            run = ["--engine", "/E", "--results", results, "--dry-run", "run", "ours", "--package", package]
+            for line, on in (("frontend_debug_info = 1", True), ("frontend = 1", False)):
+                cfg.write_text(line + "\n", encoding="utf-8")
+                self.assertIs(headline.package_debug_info(Path(package)), on)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(headline.main(run), 2 if on else 0)
+                    self.assertEqual(headline.main([*run, "--debug-info"]), 0 if on else 2)
+
     def test_counts_who_compiled(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "frontend.log"

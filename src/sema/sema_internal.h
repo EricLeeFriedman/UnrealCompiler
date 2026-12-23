@@ -1205,7 +1205,7 @@ int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr
 // What a built-in operator takes an operand of a class as, by the operator and the operand beside it: zero is a number before a
 // pointer.
 struct OperandWanted {
-    QualType beside;   // the other operand's type where that is a pointer, else 0
+    QualType beside;   // the other operand's type where that is a pointer or an enumeration it is compared with, else 0
     bool pointer;      // a pointer before a number: "*x", "x[i]", "x == p", "x - p"
     bool any_pointer;  // one to void too
 };

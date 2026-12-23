@@ -301,15 +301,13 @@ L0:
 
 $"??0M@@QEAA@AEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$moved@$$BY01UM@@@@YA$$QEAY01UM@@AEAY01U0@@Z"(ptr %a0) comdat {
+define internal ptr @"??$moved@$$BY01UM@@@@YA$$QEAY01UM@@AEAY01U0@@Z"(ptr %a0) {
 L0:
   %v43 = alloca ptr, align 8
   store ptr %a0, ptr %v43, align 8
   %t0 = load ptr, ptr %v43, align 8
   ret ptr %t0
 }
-
-$"??$moved@$$BY01UM@@@@YA$$QEAY01UM@@AEAY01U0@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0M@@QEAA@$$QEAU0@@Z"(ptr %this, ptr %a0) comdat {
 L0:
@@ -384,15 +382,13 @@ L0:
 
 $"??0N@@QEAA@AEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$moved@$$BY02UD@@@@YA$$QEAY02UD@@AEAY02U0@@Z"(ptr %a0) comdat {
+define internal ptr @"??$moved@$$BY02UD@@@@YA$$QEAY02UD@@AEAY02U0@@Z"(ptr %a0) {
 L0:
   %v43 = alloca ptr, align 8
   store ptr %a0, ptr %v43, align 8
   %t0 = load ptr, ptr %v43, align 8
   ret ptr %t0
 }
-
-$"??$moved@$$BY02UD@@@@YA$$QEAY02UD@@AEAY02U0@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0D@@QEAA@$$QEAU0@@Z"(ptr %this, ptr %other) comdat {
 L0:

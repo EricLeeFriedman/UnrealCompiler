@@ -5365,7 +5365,7 @@ static int operand_conversion(Sema* s, QualType from, OperandWanted wanted_as, u
     if (rvalue || lvalue) from = canonical_type(s, from).a;
     const Type fc = canonical_type(s, from);
     if (fc.kind != TypeKind::Record || (qt_quals(canonical(s, from)) & kQualVolatile)) return -1;
-    if (wanted_as.pointer && wanted_as.beside != 0) {
+    if (wanted_as.beside != 0) {
         // (To the other operand's own type first, which that operand needs no conversion for.)
         QualType holder = 0;
         const int own = value_conversion(s, type_reference(s, from, !lvalue), wanted_as.beside, false, fn_out, inst_out, &holder);
@@ -5451,6 +5451,11 @@ OperandWanted operand_wanted(Sema* s, Tok op, const Expr& other, bool first) {
     if (oc.kind == TypeKind::Pointer) wanted.beside = canonical(s, other.type) & ~kQualMask;
     if (oc.kind == TypeKind::Array) wanted.beside = type_pointer(s, canonical(s, oc.a) | (qt_quals(canonical(s, other.type)) & kQualMask));
     if (oc.kind == TypeKind::Function) wanted.beside = type_pointer(s, canonical(s, other.type) & ~kQualMask);
+    // (An enumeration, scoped or not, is compared as itself, "x == E::a".)
+    if (oc.kind == TypeKind::Enum && compares) {
+        wanted.beside = canonical(s, other.type) & ~kQualMask;
+        return wanted;
+    }
     wanted.pointer = wanted.beside != 0 || (compares && oc.kind == TypeKind::Builtin && oc.builtin == Builtin::NullPtr);
     wanted.any_pointer = compares;
     return wanted;
@@ -5463,7 +5468,9 @@ static int operand_function(Sema* s, QualType cls, bool explicit_too, OperandWan
     if (explicit_too || found == 0) return found;
     if (found == 1) {
         const Expr value = expr_of_declared(s, conversion_target(s, *fn, *inst), false);
-        if (value.type == 0 || (canonical_type(s, value.type).kind == TypeKind::Pointer) == wanted.pointer) return 1;
+        if (value.type == 0) return 1;
+        const bool enumeration = wanted.beside != 0 && !wanted.pointer;
+        if (enumeration ? (canonical(s, value.type) & ~kQualMask) == wanted.beside : (canonical_type(s, value.type).kind == TypeKind::Pointer) == wanted.pointer) return 1;
     }
     u32 better = 0;
     u32 better_inst = 0;

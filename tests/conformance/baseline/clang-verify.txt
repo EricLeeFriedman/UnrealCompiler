@@ -11,7 +11,6 @@ AST/fixed-point-zero-init.cpp
 AST/issue53742.cpp
 AST/nested-array-init-loop-in-lambda-capture.cpp
 C/C11/n1310.c
-C/C11/n1356.c
 C/C11/n1460.c
 C/C11/n1464.c
 C/C11/n1482.c
@@ -669,7 +668,6 @@ SemaCXX/thread-safety-reference-handling.cpp
 SemaCXX/trivial-constructor.cpp
 SemaCXX/trivial-destructor.cpp
 SemaCXX/try-print-as-string-literal-type-check.cpp
-SemaCXX/type-traits-ms-extensions.cpp
 SemaCXX/type-traits-nonobject.cpp
 SemaCXX/typeof.cpp
 SemaCXX/typo-correction-cxx17.cpp

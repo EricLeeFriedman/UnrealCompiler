@@ -6689,6 +6689,76 @@ static void judge_base_access(Typer* t, const OverloadResult& r, const Expr* arg
     }
 }
 
+// How many base class subobjects of class `base` an object of class `derived` has, counting a
+// virtual base once however many ways it is reached; false if that is not known.
+static bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bool* virtual_seen, u32 depth) {
+    if (base.decl == derived.decl && base.inst == derived.inst) {
+        *count += 1;
+        return true;
+    }
+    if (depth > 1000) return false;
+    Why why = Why::None;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 n = 0;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &n, &why)) return false;
+    for (u32 i = 0; i < n; ++i) {
+        if (bases[i].decl == 0) return false;
+        u32 before = *count;
+        if (!base_subobjects(s, base, Entity{bases[i].decl, bases[i].inst}, count, virtual_seen, depth + 1)) return false;
+        if (bases[i].is_virtual && *count > before) {
+            if (*virtual_seen) *count = before;  // (a virtual base is one object)
+            *virtual_seen = true;
+        }
+    }
+    return true;
+}
+
+// An object, or what a pointer or reference refers to, of class `from` converted to class `to`: an error where one is a base of
+// the other and it is not told which one ([class.member.lookup], [conv.ptr]/3), or, from the base down, where it is a virtual
+// base ([expr.static.cast]/11). `down` asks about the conversion from the base down, `exempt` says that a base the class itself
+// names is taken before one further away, as cl does and clang when it is compatible with cl.
+static bool report_base_not_told(Typer* t, u32 tok, QualType from, QualType to, bool down, bool exempt) {
+    Sema* s = t->s;
+    if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return false;
+    const Type f = canonical_type(s, from);
+    const Type c = canonical_type(s, to);
+    if (f.kind != TypeKind::Record || c.kind != TypeKind::Record || (f.a == c.a && f.d == c.d)) return false;
+    const Entity source = {f.a, f.d};
+    const Entity target = {c.a, c.d};
+    DiagCode code = DiagCode::BaseInTwoPlaces;
+    if (!down) {
+        if (!base_is_repeated(s, source, target) || (exempt && is_direct_base(s, source, target))) return false;
+    } else {
+        u32 count = 0;
+        bool is_virtual = false;
+        if (!base_subobjects(s, source, target, &count, &is_virtual, 0) || count == 0 || (count == 1 && !is_virtual)) return false;
+        if (count == 1) code = DiagCode::VirtualBaseToDerived;
+    }
+    sema_report(s, tok, DiagSeverity::Error, code);
+    return true;
+}
+
+// An expression converted to `to`, a pointer or a reference to a class or a pointer to member, without a cast or by a
+// `cast`: see report_base_not_told.
+static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType to, bool cast, bool dynamic) {
+    Sema* s = t->s;
+    if (value.type == 0 || value.is_list || is_unresolved(s, value.type) || is_unresolved(s, to)) return false;
+    const Type c = canonical_type(s, to);
+    const Type f = canonical_type(s, value.type);
+    if (c.kind == TypeKind::MemberPointer) {
+        // (The other way round: a member of the base is one of the derived class.)
+        if (f.kind != TypeKind::MemberPointer || is_unresolved(s, f.b) || is_unresolved(s, c.b)) return false;
+        return report_base_not_told(t, tok, f.b, c.b, true, false) || (cast && report_base_not_told(t, tok, c.b, f.b, true, false));
+    }
+    QualType from = 0;
+    if (c.kind == TypeKind::Pointer && f.kind == TypeKind::Pointer) from = f.a;
+    if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && f.kind == TypeKind::Record) from = value.type;
+    if (from == 0 || is_unresolved(s, from) || is_unresolved(s, c.a)) return false;
+    return report_base_not_told(t, tok, from, c.a, false, true) || (cast && !dynamic && report_base_not_told(t, tok, from, c.a, true, false));
+}
+
 // Where an object of a class is converted to `to` by two conversion functions that are equally good: an error, in code as it
 // is written.
 static bool report_ambiguous_conversion(Typer* t, u32 tok, const Expr& object, QualType to, bool direct) {
@@ -6700,14 +6770,17 @@ static bool report_ambiguous_conversion(Typer* t, u32 tok, const Expr& object, Q
 }
 
 // The argument at `at` of a call of `fn`, a function that is no template: an error where two conversion functions of its
-// class convert it to the parameter equally well.
+// class convert it to the parameter equally well, or the parameter is of a base its class has twice.
 static void report_ambiguous_argument(Typer* t, u32 tok, u32 fn, u32 at, const Expr& arg) {
     Sema* s = t->s;
-    if (arg.type == 0 || arg.is_list || canonical_type(s, arg.type).kind != TypeKind::Record) return;
+    if (arg.type == 0 || arg.is_list || canonical_type(s, arg.type).kind == TypeKind::Builtin) return;
     const QualType function = decl_type(s, fn, 0);
     if (function == 0 || is_unresolved(s, function)) return;
     const Type ft = canonical_type(s, function);
-    if (ft.kind == TypeKind::Function && at < ft.c) report_ambiguous_conversion(t, tok, arg, s->type_lists.data[ft.b + at], false);
+    if (ft.kind != TypeKind::Function || at >= ft.c) return;
+    if (!report_ambiguous_base(t, tok, arg, s->type_lists.data[ft.b + at], false, false) && canonical_type(s, arg.type).kind == TypeKind::Record) {
+        report_ambiguous_conversion(t, tok, arg, s->type_lists.data[ft.b + at], false);
+    }
 }
 
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
@@ -8970,6 +9043,9 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     if (value_node == 0 || t->in_template || t->judging || s->unevaluated != 0) return;
     if (p->nodes.data[value_node].kind == NodeKind::InitList) return;
     const Type to = canonical_type(s, type);
+    if (!p->lang_c && (to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef || to.kind == TypeKind::Pointer || to.kind == TypeKind::MemberPointer)) {
+        if (report_ambiguous_base(t, p->nodes.data[value_node].tok, type_expr(t, value_node, 0), type, false, false)) return;
+    }
     if (!p->lang_c && (to.kind == TypeKind::LValueRef || to.kind == TypeKind::Enum || to.kind == TypeKind::Pointer || to.kind == TypeKind::Builtin)) {
         Expr object = type_expr(t, value_node, 0);
         if (object.type != 0 && !object.is_list && canonical_type(s, object.type).kind == TypeKind::Record && report_ambiguous_conversion(t, p->nodes.data[value_node].tok, object, type, direct)) return;
@@ -9020,17 +9096,7 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
                    (from.kind == TypeKind::Record && (to_pointer || to_number));
         if (!bad) return;
     } else {
-        if (expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) {
-            // (A pointer to a class made one to a base the class has twice: the conversion is made, then ill-formed. Not where
-            // the base is one the class itself names: cl takes that one, and so does clang when it is compatible with cl.)
-            const Type derived = from_pointer ? canonical_type(s, from.a) : Type{};
-            const Type base = to_pointer ? canonical_type(s, to.a) : Type{};
-            if (derived.kind == TypeKind::Record && base.kind == TypeKind::Record && base_is_repeated(s, Entity{derived.a, derived.d}, Entity{base.a, base.d}) &&
-                !is_direct_base(s, Entity{derived.a, derived.d}, Entity{base.a, base.d})) {
-                sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::BaseInTwoPlaces);
-            }
-            return;
-        }
+        if (expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) return;
         // ("return x;" of a local of a class is first taken as an rvalue, [class.copy.elision]/3: by an
         // "operator int*() &&" of its class.)
         const Node& named = p->nodes.data[value_node];
@@ -10814,32 +10880,6 @@ bool deduced_class_fails(Typer* t, u32 type_node, u32 first_arg) {
     return class_deduction_fails(s, key, owner, args, argc, from_list);
 }
 
-// How many base class subobjects of class `base` an object of class `derived` has, counting a
-// virtual base once however many ways it is reached; false if that is not known.
-static bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bool* virtual_seen, u32 depth) {
-    if (base.decl == derived.decl && base.inst == derived.inst) {
-        *count += 1;
-        return true;
-    }
-    if (depth > 1000) return false;
-    Why why = Why::None;
-    u32 def = 0;
-    u32 env = 0;
-    const BaseSpec* bases = nullptr;
-    u32 n = 0;
-    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &n, &why)) return false;
-    for (u32 i = 0; i < n; ++i) {
-        if (bases[i].decl == 0) return false;
-        u32 before = *count;
-        if (!base_subobjects(s, base, Entity{bases[i].decl, bases[i].inst}, count, virtual_seen, depth + 1)) return false;
-        if (bases[i].is_virtual && *count > before) {
-            if (*virtual_seen) *count = before;  // (a virtual base is one object)
-            *virtual_seen = true;
-        }
-    }
-    return true;
-}
-
 // Whether "static_cast<To>(from)" of pointers is certainly not valid: to or from a pointer to a
 // class that is not the other's, or is an ambiguous base of it, or between pointers to
 // unrelated numbers, or to a number.
@@ -10895,6 +10935,13 @@ Expr cast_expr(Typer* t, const Node& n) {
         return unknown();
     }
     const Type c = canonical_type(s, type);
+    const Kw word = n.kind == NodeKind::NamedCast ? kw_at(s, n.tok) : Kw::static_cast_;
+    const u32 value_node = n.first != 0 ? s->p->nodes.data[n.first].next : 0;
+    if (!t->judging && !t->in_template && t->body_inst == 0 && !s->p->lang_c && (word == Kw::static_cast_ || word == Kw::dynamic_cast_) && value_node != 0 &&
+        s->p->nodes.data[value_node].next == 0 && s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack &&
+        (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer)) {
+        report_ambiguous_base(t, n.tok, type_expr(t, value_node, 1), type, true, word == Kw::dynamic_cast_);
+    }
     if (c.kind == TypeKind::LValueRef) return lvalue(canonical(s, c.a));
     if (c.kind == TypeKind::RValueRef) {
         Expr e = lvalue(canonical(s, c.a));
@@ -15261,6 +15308,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
         if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && d.init != 0 && canonical_type(s, c.a).kind == TypeKind::Record) {
             // A reference to a class: bound to the object written, or, if that is not of the
             // class or of one derived from it, to a temporary a constructor makes of it.
+            report_invalid_initialization(s, t, decl, type);
             Expr value = type_expr(t, d.init, 0);
             const Type vc = value.type != 0 ? canonical_type(s, value.type) : Type{};
             const Type rc = canonical_type(s, c.a);
@@ -18528,7 +18576,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
 }
 
 // The "return e;" statements of a function (not of a lambda in it), each value checked against the function's
-// return type where it is a number, an enumeration or a pointer: see report_invalid_conversion.
+// return type where it is a number, a pointer or a reference: see report_invalid_conversion.
 static void check_return_values(Sema* s, Typer* t, QualType type, u32 node, u32 depth) {
     const Parser* p = s->p;
     for (; node != 0; node = p->nodes.data[node].next) {
@@ -18599,7 +18647,8 @@ static void check_returns(Sema* s, u32 decl) {
     const Type f = canonical_type(s, ft);
     if (f.kind != TypeKind::Function || f.a == 0 || is_unresolved(s, f.a)) return;
     const Type r = canonical_type(s, f.a);
-    if (r.kind != TypeKind::Pointer && !(r.kind == TypeKind::Builtin && r.builtin != Builtin::Void)) return;
+    if (r.kind != TypeKind::Pointer && r.kind != TypeKind::LValueRef && r.kind != TypeKind::RValueRef && r.kind != TypeKind::MemberPointer &&
+        !(r.kind == TypeKind::Builtin && r.builtin != Builtin::Void)) return;
     Typer t = {};
     typer_begin(s, &t, decl);
     if (t.in_template) return;

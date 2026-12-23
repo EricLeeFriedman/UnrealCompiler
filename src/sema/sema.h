@@ -497,6 +497,7 @@ enum class DiagCode : u16 {
     AmbiguousConversion,
     AmbiguousSpecialization,
     BaseInTwoPlaces,
+    VirtualBaseToDerived,
     BaseInaccessible,
     AmbiguousReference,
     BitFieldTooWide,

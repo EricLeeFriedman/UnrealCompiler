@@ -1267,6 +1267,29 @@ static bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
 }
 
 static bool chosen_deleted(Sema* s, u32 fn);
+static Answer converts(Sema* s, QualType from, QualType to, Why* why);
+
+// Whether a value of type `from`, of another class, makes an object of class `cls` only through a conversion function that gives a
+// reference to such an object, one the class cannot be copied or moved from: then none is made. (`direct`: "T x(v)", for which an
+// explicit constructor or conversion function may be chosen too.)
+static bool converted_object_not_copied(Sema* s, QualType cls, QualType from, bool direct, Why* why) {
+    u32 converter_inst = 0;
+    const u32 converter = class_conversion_to(s, from, cls, &converter_inst, direct);
+    const QualType gives = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+    const Type given = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives) : Type{};
+    if (given.kind != TypeKind::LValueRef && given.kind != TypeKind::RValueRef) return false;
+    if ((canonical(s, given.a) & ~kQualMask) != cls || converts(s, gives, cls, why) != Answer::No) return false;
+    // (A constructor of the class's own that takes the value itself: that one makes it.)
+    const Expr value = expr_of_declared(s, from, false);
+    const OverloadResult r = value.type != 0 ? resolve_constructor(s, cls, &value, 1, !direct, false) : OverloadResult{};
+    if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone) return true;
+    const QualType type = decl_type(s, r.decl, r.inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c == 0) return false;
+    const Type first = canonical_type(s, s->type_lists.data[ft.b]);
+    return (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == cls;
+}
+
 Answer converts(Sema* s, QualType from, QualType to, Why* why) {
     QualType cf = canonical(s, from);
     QualType ct = canonical(s, to);
@@ -1381,6 +1404,7 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
                 // as an argument given to a parameter of that class is judged.
                 Expr value = expr_of_declared(s, from, false);
                 int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
+                if (judged == 1 && converted_object_not_copied(s, plain_to, from, false, why)) return Answer::No;
                 return judged < 0 ? Answer::Unknown : answer(judged == 1);
             }
         }
@@ -2614,6 +2638,14 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls) {
                 Type element = written;
                 while (element.kind == TypeKind::Array) element = canonical_type(s, element.a);
                 if (assign && element.kind == TypeKind::Closure && !lambda_captures_nothing(s, element.a)) return Answer::No;
+                if (!assign && element.kind == TypeKind::Closure) {
+                    // (Copied and moved as what it holds copies of is.)
+                    const u32 closure = closure_facts(s, type_closure(s, element.a, element.d, element.b), 0);
+                    if (closure & kClassUnknown) return Answer::Unknown;
+                    const bool as_const = copying != 0 || (qt_quals(canonical(s, type)) & kQualConst) != 0;
+                    if (as_const && (closure & kClassDeletedCopy)) all = false;
+                    if (closure & ((as_const ? kClassNonTrivialCopy : kClassNonTrivialMove) | kClassNonTrivialDtor)) all_trivial = false;
+                }
                 continue;
             }
             // (With the member's own qualifiers: a const member is moved as "const T&&". A
@@ -3317,6 +3349,11 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         converter_fn = class_conversion_to(s, canonical(s, source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? source.a : types[1]),
                                                            t0 & ~kQualMask, &converter_inst, true);
                         if (converter_fn != 0) usable = Answer::Yes;
+                    }
+                    // (Of another class whose conversion function gives a reference to an object that cannot be copied or moved.)
+                    if (usable == Answer::Yes && plain.kind == TypeKind::Record && (plain.a != c0.a || plain.d != c0.d) &&
+                        converted_object_not_copied(s, t0 & ~kQualMask, types[1], true, why)) {
+                        usable = Answer::No;
                     }
                     // (The copy the class does not declare, from an lvalue of itself, where a base
                     // or field has a deleted copy: deleted too if that one cannot copy, terse's

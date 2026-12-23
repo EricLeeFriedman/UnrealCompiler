@@ -1379,6 +1379,18 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         }
         if (distance >= 0) return qualified_enough ? bound : conv_of(Rank::None);
         Conv c = convert_value(s, arg, target, user_ok, contextual, depth);
+        if (c.rank == Rank::None && ft.kind == TypeKind::Record && tt.kind == TypeKind::Record && user_ok && depth <= 4) {
+            // (No object of the class can be made of it, as one that cannot be copied: the reference may still bind directly to
+            // the lvalue a conversion function gives, [dcl.init.ref]/5.1.2.)
+            bool any = false;
+            bool unknown = false;
+            u32 pick_fn = 0;
+            Conv pick = {};
+            QualType pick_target = 0;
+            conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, arg.category, fq);
+            if (unknown) c.rank = Rank::Unknown;
+            if (any && !unknown) c.rank = Rank::User;
+        }
         c.is_ref = true;
         c.ref_quals = static_cast<u8>(tq);
         c.perfect = false;

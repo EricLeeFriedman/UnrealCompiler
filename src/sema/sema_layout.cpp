@@ -149,6 +149,7 @@ bool read_bases(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, 
             spec.inst = c.d;
             spec.is_virtual = is_virtual ? 1 : 0;
             spec.access = access;
+            spec.at = name_first - sx->spec_first <= 0xffff ? static_cast<u16>(name_first - sx->spec_first) : 0;
             out[(*count)++] = spec;
         }
         if (t < end && tok_is(s, t, Tok::Comma)) {

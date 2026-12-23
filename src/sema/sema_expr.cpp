@@ -9000,7 +9000,17 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
                    (from.kind == TypeKind::Record && (to_pointer || to_number));
         if (!bad) return;
     } else {
-        if (expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) return;
+        if (expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) {
+            // (A pointer to a class made one to a base the class has twice: the conversion is made, then ill-formed. Not where
+            // the base is one the class itself names: cl takes that one, and so does clang when it is compatible with cl.)
+            const Type derived = from_pointer ? canonical_type(s, from.a) : Type{};
+            const Type base = to_pointer ? canonical_type(s, to.a) : Type{};
+            if (derived.kind == TypeKind::Record && base.kind == TypeKind::Record && base_is_repeated(s, Entity{derived.a, derived.d}, Entity{base.a, base.d}) &&
+                !is_direct_base(s, Entity{derived.a, derived.d}, Entity{base.a, base.d})) {
+                sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::BaseInTwoPlaces);
+            }
+            return;
+        }
         // ("return x;" of a local of a class is first taken as an rvalue, [class.copy.elision]/3: by an
         // "operator int*() &&" of its class.)
         const Node& named = p->nodes.data[value_node];
@@ -9337,6 +9347,14 @@ static void check_incomplete_object(Sema* s, u32 decl) {
         while (c.kind == TypeKind::Array && c.a != 0) c = canonical_type(s, c.a);
         if (c.kind == TypeKind::Record && c.a != 0 && !decl_is_dependent(s, c.a) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask)) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+        }
+        // An object of a class that two partial specializations define equally well. (Said once for each class.)
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        if (c.kind == TypeKind::Record && c.d != 0 && class_pattern(s, c.a, c.d, &def, &env, &why) && (s->insts.data[c.d].flags & kInstAmbiguous)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AmbiguousSpecialization);
+            s->insts.data[c.d].flags = static_cast<u8>(s->insts.data[c.d].flags & ~kInstAmbiguous);
         }
         return;
     }
@@ -11706,7 +11724,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Noexcept:
         case NodeKind::Requires:  // (a requires-expression, "requires(T& t) { t.fetch_add(p); }")
-        case NodeKind::TypeTrait: return prvalue(type_builtin(s, Builtin::Bool));
+            return prvalue(type_builtin(s, Builtin::Bool));
+        case NodeKind::TypeTrait: return prvalue(type_builtin(s, trait_is_a_number(s, n.tok) ? Builtin::ULongLong : Builtin::Bool));
         case NodeKind::Throw:
         case NodeKind::Delete: return prvalue(type_builtin(s, Builtin::Void));
         case NodeKind::New: return new_expr(t, node, depth);
@@ -13805,6 +13824,15 @@ QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid) {
     if (t.invalid) *invalid = true;
     if (e.type == 0 || is_unresolved(s, e.type)) return 0;
     return e.type;
+}
+
+int unevaluated_category(Sema* s, u32 node, Env env) {
+    Typer t = {};
+    if (!unevaluated_typer(s, node, env, &t)) return -1;
+    ++s->unevaluated;
+    Expr e = type_expr(&t, node, 0);
+    --s->unevaluated;
+    return e.type == 0 || is_unresolved(s, e.type) ? -1 : e.category;
 }
 
 // Whether the expression at `node` certainly is not valid where env says, as an operand that is
@@ -18380,6 +18408,50 @@ static void report_parameters_in_default(Sema* s, u32 node, u32 depth) {
     for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) report_parameters_in_default(s, c, depth + 1);
 }
 
+// What a using-declaration or a namespace alias stands for, through any others; 0 if that is not known.
+static u32 named_through(const Parser* p, u32 decl) {
+    for (u32 steps = 0; steps < 32 && decl != 0; ++steps) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::UsingDecl && d.kind != DeclKind::NamespaceAlias) return decl;
+        decl = d.target;
+    }
+    return 0;
+}
+
+// Reports a name that lookup finds in two namespaces, unless both name one entity, or functions that overload each
+// other, [namespace.udir]/6.
+static void check_name_rival(Sema* s, const NameRival& rival) {
+    const Parser* p = s->p;
+    if (rival.tok >= p->tok_ref.count) return;
+    const u32 taken = p->tok_ref.data[rival.tok];
+    if (taken != rival.decl) return;  // (read otherwise in the end)
+    const u32 a = named_through(p, rival.one);
+    const u32 b = named_through(p, rival.other);
+    if (a == 0 || b == 0 || a == b) return;
+    const Decl& ad = p->decls.data[a];
+    const Decl& bd = p->decls.data[b];
+    if ((ad.flags | bd.flags) & (kDeclHidden | kDeclFriend)) return;
+    if (ad.scope == bd.scope && ad.name == bd.name) return;
+    const bool a_function = ad.kind == DeclKind::Function || ad.kind == DeclKind::FunctionTemplate;
+    const bool b_function = bd.kind == DeclKind::Function || bd.kind == DeclKind::FunctionTemplate;
+    if (a_function && b_function) return;
+    if (ad.kind == DeclKind::Var && bd.kind == DeclKind::Var && (ad.reserved & bd.reserved & kDeclCLinkage)) return;
+    if (ad.kind == DeclKind::Namespace && bd.kind == DeclKind::Namespace && ad.own_scope == bd.own_scope) return;
+    auto type_named = [s](u32 decl, const Decl& d) -> QualType {
+        if (d.kind == DeclKind::Class) return type_record(s, decl, 0);
+        if (d.kind == DeclKind::Enum) return type_enum(s, decl, 0);
+        return d.kind == DeclKind::Typedef ? decl_type(s, decl, 0) : 0;
+    };
+    const bool a_type = ad.kind == DeclKind::Class || ad.kind == DeclKind::Enum || ad.kind == DeclKind::Typedef;
+    const bool b_type = bd.kind == DeclKind::Class || bd.kind == DeclKind::Enum || bd.kind == DeclKind::Typedef;
+    if (a_type && b_type) {
+        const QualType at = type_named(a, ad);
+        const QualType bt = type_named(b, bd);
+        if (at == 0 || bt == 0 || is_unresolved(s, at) || is_unresolved(s, bt) || canonical(s, at) == canonical(s, bt)) return;
+    }
+    sema_report(s, rival.tok, DiagSeverity::Error, DiagCode::AmbiguousReference);
+}
+
 static void check_global_initializer(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -18777,6 +18849,33 @@ static void check_using_declaration(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMember);
 }
 
+// "struct D : B, A {};" where B has an A too: nothing can convert a D to its own direct base A, a warning (-Winaccessible-base). (A class
+// that is no template's, as written.)
+static void check_bases_accessible(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Class || !(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclUnion)) || p->lang_c) return;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    // (Two bases are written with a comma between: most classes are done here.)
+    if (sx == nullptr || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    bool comma = false;
+    for (u32 t = sx->spec_first; t < sx->spec_end && !comma; ++t) comma = tok_is(s, t, Tok::Comma);
+    if (!comma || decl_is_dependent(s, decl)) return;
+    const u32 first = sx->spec_first;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (!class_bases(s, decl, 0, &bases, &count, &why)) return;
+    for (u32 i = 0; i < count && count > 1; ++i) {
+        // (Copied: asking about a base may read other classes' bases, and the list may move.)
+        if (!class_bases(s, decl, 0, &bases, &count, &why)) return;
+        const BaseSpec b = bases[i];
+        if (b.decl != 0 && b.at != 0 && base_is_repeated(s, Entity{decl, 0}, Entity{b.decl, b.inst})) {
+            sema_report(s, first + b.at, DiagSeverity::Warning, DiagCode::BaseInaccessible);
+        }
+    }
+}
+
 Str sema_print_expression_types(Sema* s, Arena* arena) {
     const Parser* p = s->p;
     expression_tables_begin(s);
@@ -18797,9 +18896,11 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_member_initializers(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_member_initializers(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);
+    for (u32 i = 0; i < p->rivals.count; ++i) check_name_rival(s, p->rivals.data[i]);
     for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_initializers(s, decl);
+    for (u32 decl = 1; decl < p->decls.count && (s->options.warnings & kWarnInaccessibleBase); ++decl) check_bases_accessible(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_string_fits(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_operator_parameters(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_only_attributes(s, decl);

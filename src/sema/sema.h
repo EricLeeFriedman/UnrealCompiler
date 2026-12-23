@@ -195,6 +195,7 @@ enum : u8 {
                                  // Why::Substitution if it does not hold. A class template's: its
                                  // requires-clause was checked, kInstClauseFails if it does not hold
     kInstClauseFails = 1 << 6,   // a class template's requires-clause does not hold for the arguments
+    kInstAmbiguous = 1 << 7,     // two partial specializations match and neither is the more specialized: using the class is an error
 };
 
 // A template with its arguments: a specialization of a class template, an alias template or a
@@ -371,7 +372,7 @@ struct BaseSpec {
     u32 inst;
     u8 is_virtual;
     u8 access;  // kBaseSpecPublic, kBaseSpecProtected or kBaseSpecPrivate
-    u16 reserved2;
+    u16 at;     // where its name is written, in tokens from the class's first specifier (0: too far to say)
 };
 UC_ASSERT_PLAIN_DATA(BaseSpec);
 inline constexpr u8 kBaseSpecPublic = 0;
@@ -505,6 +506,10 @@ enum class DiagCode : u16 {
     InvalidConversion,
     NoMember,
     MemberInTwoBases,
+    BaseInTwoPlaces,
+    BaseInaccessible,
+    AmbiguousSpecialization,
+    AmbiguousReference,
     BitFieldTooWide,
     ConstexprNotConstant,
     JumpOutsideLoop,

@@ -1524,6 +1524,15 @@ bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* 
         return true;
     }
     if (depth > kClassDepth) return false;
+    // (A base the class names itself before one inside another of its bases, "struct D : B, A" where B has an A too: cl's
+    // choice, and clang's when it is compatible with cl.)
+    for (u32 i = 0; layout->base_count > 1 && i + layout->vbase_count < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        if (layout_of(s, base.decl, base.inst, &why) != target) continue;
+        *offset = base.offset;
+        return true;
+    }
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
@@ -14136,7 +14145,8 @@ Val call_expr(Emit* e, u32 node) {
                     const Type pc = canonical_type(s, object.type);
                     if (pc.kind != TypeKind::Pointer) return fail(e, "-> on something that is not a pointer");
                     ended = pc.a;
-                } else if (!object.is_lvalue) {
+                } else if (!object.is_lvalue && (canonical_type(s, ended).kind == TypeKind::Record || canonical_type(s, ended).kind == TypeKind::Closure)) {
+                    // ("foo().~T()" of a number is nothing but the call of foo.)
                     return fail(e, "a destructor called on a value");
                 }
                 ended = canonical(s, ended) & ~kQualMask;

@@ -1,0 +1,22 @@
+// "foo().~T()" and "T().~T()" where T is a number: the operand is evaluated and nothing ends.
+int made = 0;
+struct A {
+    typedef int T;
+    T foo() { ++made; return 7; }
+    A() { foo().~T(); }
+};
+template <class S> struct D {
+    typedef int T;
+    S foo() { made += 10; return 1; }
+    D() { foo().~T(); }
+};
+template <class> struct E {
+    typedef double T;
+    E() { T().~T(); made += 100; }
+};
+int run() {
+    A a;
+    D<int> d;
+    E<int> e;
+    return made;
+}

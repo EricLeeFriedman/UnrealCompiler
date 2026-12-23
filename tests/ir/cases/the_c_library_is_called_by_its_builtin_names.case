@@ -1,0 +1,14 @@
+// No header declares these: "__builtin_<name>" calls the C library's function, or for a few
+// is LLVM's own, as clang has it.
+double mix(double x, float y) {
+    double n = __builtin_exp2(x) + __builtin_log2(x) + __builtin_log10(x) + __builtin_cbrt(x) + __builtin_expm1(x) + __builtin_log1p(x);
+    n += __builtin_atan2(x, 2.0) + __builtin_hypot(x, 4.0) + __builtin_tanh(x) + __builtin_erf(x) + __builtin_remainder(x, 3.0);
+    n += __builtin_fmax(x, 2.0) + __builtin_fmin(x, 2.0) + __builtin_rint(x) + __builtin_nearbyint(x) + __builtin_fma(x, x, x);
+    n += __builtin_fabsl(-x) + __builtin_fmaxl(x, 5) + __builtin_fmal(x, x, 1);
+    return n;
+}
+float narrow(float x, double y) {
+    return __builtin_exp2f(x) + __builtin_powf(x, 2) + __builtin_sqrtf(x) + __builtin_logf(x) + __builtin_fmaxf(x, 2) + __builtin_fminf(x, y) +
+           __builtin_rintf(x) + __builtin_fmaf(x, x, x) + __builtin_atanf(x) + __builtin_coshf(x);
+}
+int run() { return (int)(mix(2.0, 1.0f) * 1000) + (int)(narrow(3.0f, 2.5) * 1000); }

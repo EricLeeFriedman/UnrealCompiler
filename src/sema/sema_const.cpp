@@ -7731,7 +7731,11 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
 static u32 conversion_function(Eval* e, const Value& v, u32 node, QualType target, bool direct, u32* inst) {
     for (u32 steps = 0; node != kNodeUnknown && steps < 16 && node != 0 && e->s->p->nodes.data[node].kind == NodeKind::Paren; ++steps) node = e->s->p->nodes.data[node].first;
     const bool made = node != kNodeUnknown && node != 0 && e->s->p->nodes.data[node].kind == NodeKind::Construct;
-    return class_conversion_to(e->s, type_reference(e->s, canonical(e->s, v.type), made), target, inst, direct);
+    const QualType object = type_reference(e->s, canonical(e->s, v.type), made);
+    u32 fn = 0;
+    QualType holder = 0;
+    if (value_conversion(e->s, object, target, direct, &fn, inst, &holder) == 1) return fn;
+    return class_conversion_to(e->s, object, target, inst, direct);
 }
 
 static bool cast_by_conversion(Eval* e, const Value& v, u32 node, QualType target, bool direct, Value* out, u32 depth) {

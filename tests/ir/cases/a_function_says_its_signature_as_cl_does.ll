@@ -7,23 +7,23 @@ L0:
   %m1 = alloca [1 x i8], align 1
   %m2 = alloca [1 x i8], align 1
   %m3 = alloca [1 x i8], align 1
-  %v53 = alloca [4 x i8], align 4
-  %v54 = alloca [1 x i8], align 1
-  %v55 = alloca [1 x i8], align 1
-  %v56 = alloca i32, align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %v53, i8 0, i64 4, i1 false)
-  %t0 = call i32 @"?m@T@N@@QEBAHQEBHP6AXH@Z@Z"(ptr %v53, ptr null, ptr null)
-  %t1 = call i32 @"?f@?$W@US@@@N@@QEAAHPEAUS@@@Z"(ptr %v54, ptr null)
+  %v60 = alloca [4 x i8], align 4
+  %v61 = alloca [1 x i8], align 1
+  %v62 = alloca [1 x i8], align 1
+  %v63 = alloca i32, align 4
+  call void @llvm.memset.p0.i64(ptr align 4 %v60, i8 0, i64 4, i1 false)
+  %t0 = call i32 @"?m@T@N@@QEBAHQEBHP6AXH@Z@Z"(ptr %v60, ptr null, ptr null)
+  %t1 = call i32 @"?f@?$W@US@@@N@@QEAAHPEAUS@@@Z"(ptr %v61, ptr null)
   %t2 = add nsw i32 %t0, %t1
-  %t3 = call i32 @"?f@?$W@U?$W@H@N@@@N@@QEAAHPEAU?$W@H@2@@Z"(ptr %v55, ptr null)
+  %t3 = call i32 @"?f@?$W@U?$W@H@N@@@N@@QEAAHPEAU?$W@H@2@@Z"(ptr %v62, ptr null)
   %t4 = add nsw i32 %t2, %t3
   store float 0x3FF0000000000000, ptr %m0, align 4
   %t5 = call i32 @"?anon@?A0x74C3D617@@YAH$$QEAM@Z"(ptr %m0)
   %t6 = add nsw i32 %t4, %t5
-  store i32 %t6, ptr %v56, align 4
-  %t7 = call ptr @"??YT@N@@QEAAAEAU01@AEBU01@@Z"(ptr %v53, ptr %v53)
-  %t8 = load i32, ptr %v56, align 4
-  %t9 = load i32, ptr %v53, align 4
+  store i32 %t6, ptr %v63, align 4
+  %t7 = call ptr @"??YT@N@@QEAAAEAU01@AEBU01@@Z"(ptr %v60, ptr %v60)
+  %t8 = load i32, ptr %v63, align 4
+  %t9 = load i32, ptr %v60, align 4
   %t10 = add nsw i32 %t8, %t9
   %t11 = load i8, ptr %m1, align 1
   %t12 = call i32 @"??$type@US@@@@YAHUS@@@Z"(i8 %t11)
@@ -50,11 +50,13 @@ L0:
   %this.addr = alloca ptr, align 8
   %v18 = alloca ptr, align 8
   %v20 = alloca ptr, align 8
+  %v25 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v18, align 8
   store ptr %a1, ptr %v20, align 8
-  %t0 = sext i32 1 to i64
-  %t1 = icmp ugt i64 67, %t0
+  store ptr @.str.0, ptr %v25, align 8
+  %t0 = load atomic volatile ptr, ptr %v25 acquire, align 8
+  %t1 = icmp ne ptr %t0, null
   %t2 = zext i1 %t1 to i32
   ret i32 %t2
 }
@@ -64,11 +66,13 @@ $"?m@T@N@@QEBAHQEBHP6AXH@Z@Z" = comdat any
 define linkonce_odr dso_local i32 @"?f@?$W@US@@@N@@QEAAHPEAUS@@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v29 = alloca ptr, align 8
+  %v31 = alloca ptr, align 8
+  %v33 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v29, align 8
-  %t0 = sext i32 1 to i64
-  %t1 = icmp ugt i64 42, %t0
+  store ptr %a0, ptr %v31, align 8
+  store ptr @.str.1, ptr %v33, align 8
+  %t0 = load atomic volatile ptr, ptr %v33 acquire, align 8
+  %t1 = icmp ne ptr %t0, null
   %t2 = zext i1 %t1 to i32
   ret i32 %t2
 }
@@ -78,11 +82,13 @@ $"?f@?$W@US@@@N@@QEAAHPEAUS@@@Z" = comdat any
 define linkonce_odr dso_local i32 @"?f@?$W@U?$W@H@N@@@N@@QEAAHPEAU?$W@H@2@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v29 = alloca ptr, align 8
+  %v31 = alloca ptr, align 8
+  %v33 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v29, align 8
-  %t0 = sext i32 1 to i64
-  %t1 = icmp ugt i64 59, %t0
+  store ptr %a0, ptr %v31, align 8
+  store ptr @.str.2, ptr %v33, align 8
+  %t0 = load atomic volatile ptr, ptr %v33 acquire, align 8
+  %t1 = icmp ne ptr %t0, null
   %t2 = zext i1 %t1 to i32
   ret i32 %t2
 }
@@ -91,10 +97,12 @@ $"?f@?$W@U?$W@H@N@@@N@@QEAAHPEAU?$W@H@2@@Z" = comdat any
 
 define internal i32 @"?anon@?A0x74C3D617@@YAH$$QEAM@Z"(ptr %a0) {
 L0:
-  %v32 = alloca ptr, align 8
-  store ptr %a0, ptr %v32, align 8
-  %t0 = sext i32 1 to i64
-  %t1 = icmp ugt i64 59, %t0
+  %v35 = alloca ptr, align 8
+  %v37 = alloca ptr, align 8
+  store ptr %a0, ptr %v35, align 8
+  store ptr @.str.3, ptr %v37, align 8
+  %t0 = load atomic volatile ptr, ptr %v37 acquire, align 8
+  %t1 = icmp ne ptr %t0, null
   %t2 = zext i1 %t1 to i32
   ret i32 %t2
 }
@@ -103,10 +111,12 @@ define linkonce_odr dso_local ptr @"??YT@N@@QEAAAEAU01@AEBU01@@Z"(ptr %this, ptr
 L0:
   %this.addr = alloca ptr, align 8
   %v22 = alloca ptr, align 8
+  %v26 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v22, align 8
-  %t0 = sext i32 1 to i64
-  %t1 = icmp ugt i64 29, %t0
+  store ptr @.str.4, ptr %v26, align 8
+  %t0 = load atomic volatile ptr, ptr %v26 acquire, align 8
+  %t1 = icmp ne ptr %t0, null
   %t2 = load ptr, ptr %this.addr, align 8
   %t3 = load i32, ptr %t2, align 4
   %t4 = zext i1 %t1 to i32
@@ -120,10 +130,12 @@ $"??YT@N@@QEAAAEAU01@AEBU01@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$type@US@@@@YAHUS@@@Z"(i8 %a0) comdat {
 L0:
-  %v35 = alloca [1 x i8], align 1
-  store i8 %a0, ptr %v35, align 1
-  %t0 = sext i32 1 to i64
-  %t1 = icmp ugt i64 37, %t0
+  %v39 = alloca [1 x i8], align 1
+  %v42 = alloca ptr, align 8
+  store i8 %a0, ptr %v39, align 1
+  store ptr @.str.5, ptr %v42, align 8
+  %t0 = load atomic volatile ptr, ptr %v42 acquire, align 8
+  %t1 = icmp ne ptr %t0, null
   %t2 = zext i1 %t1 to i32
   ret i32 %t2
 }
@@ -132,10 +144,12 @@ $"??$type@US@@@@YAHUS@@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$type@W4F@@@@YAHW4F@@@Z"(i32 %a0) comdat {
 L0:
-  %v35 = alloca i32, align 4
-  store i32 %a0, ptr %v35, align 4
-  %t0 = sext i32 1 to i64
-  %t1 = icmp ugt i64 33, %t0
+  %v39 = alloca i32, align 4
+  %v42 = alloca ptr, align 8
+  store i32 %a0, ptr %v39, align 4
+  store ptr @.str.6, ptr %v42, align 8
+  %t0 = load atomic volatile ptr, ptr %v42 acquire, align 8
+  %t1 = icmp ne ptr %t0, null
   %t2 = zext i1 %t1 to i32
   ret i32 %t2
 }
@@ -144,10 +158,12 @@ $"??$type@W4F@@@@YAHW4F@@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$type@_K@@YAH_K@Z"(i64 %a0) comdat {
 L0:
-  %v35 = alloca i64, align 8
-  store i64 %a0, ptr %v35, align 8
-  %t0 = sext i32 1 to i64
-  %t1 = icmp ugt i64 53, %t0
+  %v39 = alloca i64, align 8
+  %v42 = alloca ptr, align 8
+  store i64 %a0, ptr %v39, align 8
+  store ptr @.str.7, ptr %v42, align 8
+  %t0 = load atomic volatile ptr, ptr %v42 acquire, align 8
+  %t1 = icmp ne ptr %t0, null
   %t2 = zext i1 %t1 to i32
   ret i32 %t2
 }
@@ -156,10 +172,12 @@ $"??$type@_K@@YAH_K@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$type@U?$Box@U?$Box@US@@U?$W@US@@@N@@@@U?$W@U?$Box@US@@U?$W@US@@@N@@@@@N@@@@@@YAHU?$Box@U?$Box@US@@U?$W@US@@@N@@@@U?$W@U?$Box@US@@U?$W@US@@@N@@@@@N@@@@@Z"(i8 %a0) comdat {
 L0:
-  %v35 = alloca [1 x i8], align 1
-  store i8 %a0, ptr %v35, align 1
-  %t0 = sext i32 1 to i64
-  %t1 = icmp ugt i64 249, %t0
+  %v39 = alloca [1 x i8], align 1
+  %v42 = alloca ptr, align 8
+  store i8 %a0, ptr %v39, align 1
+  store ptr @.str.8, ptr %v42, align 8
+  %t0 = load atomic volatile ptr, ptr %v42 acquire, align 8
+  %t1 = icmp ne ptr %t0, null
   %t2 = zext i1 %t1 to i32
   ret i32 %t2
 }
@@ -168,8 +186,10 @@ $"??$type@U?$Box@U?$Box@US@@U?$W@US@@@N@@@@U?$W@U?$Box@US@@U?$W@US@@@N@@@@@N@@@@
 
 define linkonce_odr dso_local i32 @"??$values@$0?0$0A@$0HI@@@YAHXZ"() comdat {
 L0:
-  %t0 = sext i32 1 to i64
-  %t1 = icmp ugt i64 56, %t0
+  %v53 = alloca ptr, align 8
+  store ptr @.str.9, ptr %v53, align 8
+  %t0 = load atomic volatile ptr, ptr %v53 acquire, align 8
+  %t1 = icmp ne ptr %t0, null
   %t2 = zext i1 %t1 to i32
   ret i32 %t2
 }
@@ -178,8 +198,10 @@ $"??$values@$0?0$0A@$0HI@@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$pack@$$V@@YAHXZ"() comdat {
 L0:
-  %t0 = sext i32 1 to i64
-  %t1 = icmp ugt i64 25, %t0
+  %v58 = alloca ptr, align 8
+  store ptr @.str.10, ptr %v58, align 8
+  %t0 = load atomic volatile ptr, ptr %v58 acquire, align 8
+  %t1 = icmp ne ptr %t0, null
   %t2 = zext i1 %t1 to i32
   ret i32 %t2
 }
@@ -188,19 +210,45 @@ $"??$pack@$$V@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$pack@HUS@@N@@YAHHUS@@N@Z"(i32 %a0, i8 %a1, double %a2) comdat {
 L0:
-  %v58 = alloca i32, align 4
-  %v59 = alloca [1 x i8], align 1
-  %v60 = alloca double, align 8
-  store i32 %a0, ptr %v58, align 4
-  store i8 %a1, ptr %v59, align 1
-  store double %a2, ptr %v60, align 8
-  %t0 = sext i32 1 to i64
-  %t1 = icmp ugt i64 59, %t0
+  %v65 = alloca i32, align 4
+  %v66 = alloca [1 x i8], align 1
+  %v67 = alloca double, align 8
+  %v58 = alloca ptr, align 8
+  store i32 %a0, ptr %v65, align 4
+  store i8 %a1, ptr %v66, align 1
+  store double %a2, ptr %v67, align 8
+  store ptr @.str.11, ptr %v58, align 8
+  %t0 = load atomic volatile ptr, ptr %v58 acquire, align 8
+  %t1 = icmp ne ptr %t0, null
   %t2 = zext i1 %t1 to i32
   ret i32 %t2
 }
 
 $"??$pack@HUS@@N@@YAHHUS@@N@Z" = comdat any
+
+@.str.0 = private unnamed_addr constant [67 x i8] c"int __cdecl N::T::m(const int *const ,void (__cdecl *)(int)) const\00", align 1
+
+@.str.1 = private unnamed_addr constant [42 x i8] c"int __cdecl N::W<struct S>::f(struct S *)\00", align 1
+
+@.str.2 = private unnamed_addr constant [59 x i8] c"int __cdecl N::W<struct N::W<int> >::f(struct N::W<int> *)\00", align 1
+
+@.str.3 = private unnamed_addr constant [59 x i8] c"int __cdecl `anonymous-namespace'::anon(float &&) noexcept\00", align 1
+
+@.str.4 = private unnamed_addr constant [29 x i8] c"??YT@N@@QEAAAEAU01@AEBU01@@Z\00", align 1
+
+@.str.5 = private unnamed_addr constant [37 x i8] c"int __cdecl type<struct S>(struct S)\00", align 1
+
+@.str.6 = private unnamed_addr constant [33 x i8] c"int __cdecl type<enum F>(enum F)\00", align 1
+
+@.str.7 = private unnamed_addr constant [53 x i8] c"int __cdecl type<unsigned __int64>(unsigned __int64)\00", align 1
+
+@.str.8 = private unnamed_addr constant [249 x i8] c"int __cdecl type<struct Box<struct Box<struct S,struct N::W<struct S> >,struct N::W<struct Box<struct S,struct N::W<struct S> > > >>(struct Box<struct Box<struct S,struct N::W<struct S> >,struct N::W<struct Box<struct S,struct N::W<struct S> > > >)\00", align 1
+
+@.str.9 = private unnamed_addr constant [56 x i8] c"int __cdecl values<0xffffffffffffffff,false,0x78>(void)\00", align 1
+
+@.str.10 = private unnamed_addr constant [25 x i8] c"int __cdecl pack<>(void)\00", align 1
+
+@.str.11 = private unnamed_addr constant [59 x i8] c"int __cdecl pack<int,struct S,double>(int,struct S,double)\00", align 1
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

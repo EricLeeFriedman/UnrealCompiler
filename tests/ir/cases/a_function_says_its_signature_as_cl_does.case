@@ -4,21 +4,21 @@ struct S {};
 enum class F { f0 };
 namespace N {
 struct T {
-    int m(const int* const, void (*)(int)) const { return sizeof(__FUNCSIG__) > 1; }
-    T& operator+=(const T&) { sum += sizeof(__FUNCDNAME__) > 1; return *this; }
+    int m(const int* const, void (*)(int)) const { const char* volatile text = __FUNCSIG__; return text != nullptr; }
+    T& operator+=(const T&) { const char* volatile text = __FUNCDNAME__; sum += text != nullptr; return *this; }
     int sum;
 };
 template <class X> struct W {
-    int f(X*) { return sizeof(__FUNCSIG__) > 1; }
+    int f(X*) { const char* volatile text = __FUNCSIG__; return text != nullptr; }
 };
 }
 namespace {
-int anon(float&&) noexcept { return sizeof(__FUNCSIG__) > 1; }
+int anon(float&&) noexcept { const char* volatile text = __FUNCSIG__; return text != nullptr; }
 }
-template <class T> int type(T) { return sizeof(__FUNCSIG__) > 1; }
+template <class T> int type(T) { const char* volatile text = __FUNCSIG__; return text != nullptr; }
 template <class T, class A = N::W<T>> struct Box {};
-template <int I, bool B, char C> int values() { return sizeof(__FUNCSIG__) > 1; }
-template <class... Ts> int pack(Ts...) { return sizeof(__FUNCSIG__) > 1; }
+template <int I, bool B, char C> int values() { const char* volatile text = __FUNCSIG__; return text != nullptr; }
+template <class... Ts> int pack(Ts...) { const char* volatile text = __FUNCSIG__; return text != nullptr; }
 int run() {
     N::T t = {};
     N::W<S> w;

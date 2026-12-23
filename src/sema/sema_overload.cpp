@@ -1877,6 +1877,20 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             // has elements converts to no row, "int[2][1]".
             const Type at = type_of(s, target);
             const Type row = canonical_type(s, at.a);
+            // (Nor does one of two make a number or a pointer, "{{'a', 'b'}, {'c'}}" to "const char* const (&)[2]".)
+            if (arg.list_widest >= 2 && at.b != 0 && (row.kind == TypeKind::Builtin || row.kind == TypeKind::Enum || row.kind == TypeKind::Pointer)) return conv_of(Rank::None);
+            // (Of one, "{{1}, {3}}", as what is in it.)
+            if (arg.list_widest == 1 && arg.list_lists == 2 && arg.list_rows != 0 && at.b != 0 && arg.list_count <= at.b && is_number(row) && is_number(canonical_type(s, arg.list_rows))) {
+                Conv c = convert(s, expr_of_declared(s, arg.list_rows, false), canonical(s, at.a) & ~kQualMask, false, false, 0);
+                if (c.rank != Rank::Unknown && c.rank != Rank::None) {
+                    Conv made = conv_of(c.rank);
+                    made.is_ref = is_ref;
+                    made.rref = tc.kind == TypeKind::RValueRef;
+                    made.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
+                    made.list_element = canonical(s, at.a) & ~kQualMask;
+                    return made;
+                }
+            }
             if (row.kind == TypeKind::Array && row.b != 0 && !(row.flags & kTypeIncomplete) && (canonical_type(s, row.a).kind == TypeKind::Builtin || canonical_type(s, row.a).kind == TypeKind::Enum)) {
                 if (arg.list_widest > row.b) return conv_of(Rank::None);
                 // (Rows all of one type, each no longer than the row: the conversion of

@@ -6558,10 +6558,9 @@ static bool implicit_assignment_call(Typer* t, u32 node, const Node& callee, con
 
 // Whether each list in braces among the arguments of a call, for which `r` chose a function,
 // makes the parameter it is given to. `list_nodes[i]` is argument i's node where it is a list.
-// Whether numbers of type `from`, the initializers of the list at `list`, are made into elements
-// of type `to` by a list's conversions: 1 if they are, 0 if one is ill-formed (a conversion that
-// narrows of a value that is no constant), -1 if that is not judged (not numbers, or constants).
-static int list_converts_to_numbers(Typer* t, u32 list, QualType from, QualType to) {
+// Whether the number `item` of type `from`, an initializer of a list, is made into an element of type `to`: 1 if it is, 0 if that is
+// ill-formed (a conversion that narrows, of a value that is no constant that fits, [dcl.init.list]/7), -1 if that is not judged.
+static int item_converts_to_number(Typer* t, u32 item, QualType from, QualType to) {
     Sema* s = t->s;
     const Type f = canonical_type(s, from);
     const Type e = canonical_type(s, to);
@@ -6570,40 +6569,56 @@ static int list_converts_to_numbers(Typer* t, u32 list, QualType from, QualType 
         return -1;
     }
     if (f.builtin == e.builtin) return 1;
-    bool from_int = builtin_is_integer(f.builtin);
-    bool to_int = builtin_is_integer(e.builtin);
-    u32 fs = builtin_size(f.builtin);
-    u32 es = builtin_size(e.builtin);
-    bool narrows;
+    const bool from_int = builtin_is_integer(f.builtin);
+    const bool to_int = builtin_is_integer(e.builtin);
+    const u32 fs = builtin_size(f.builtin);
+    const u32 es = builtin_size(e.builtin);
     if (from_int && to_int) {
-        bool fits = es > fs ? (builtin_is_signed(e.builtin) || !builtin_is_signed(f.builtin)) : es == fs && builtin_is_signed(e.builtin) == builtin_is_signed(f.builtin);
-        narrows = !fits;
+        const bool fits = es > fs ? (builtin_is_signed(e.builtin) || !builtin_is_signed(f.builtin)) : es == fs && builtin_is_signed(e.builtin) == builtin_is_signed(f.builtin);
+        if (fits) return 1;
     } else if (!from_int && !to_int) {
-        narrows = es < fs;
-    } else {
-        narrows = true;
+        if (es >= fs) return 1;
+    } else if (to_int) {
+        return 0;
     }
-    if (!narrows) return 1;
-    bool all_fit = from_int && to_int && es < 8;
+    if (s->p->nodes.data[item].kind == NodeKind::Pack) return -1;
+    Value v = {};
+    Why why = Why::None;
+    if (!eval_node(s, item, t->env, &v, &why)) return why == Why::Dependent ? -1 : 0;
+    // (A constant: its value says whether it fits, "{1, 2}" for "const unsigned (&)[2]". One of a wider floating type fits a
+    // narrower one's range, which is not looked at.)
+    if (!from_int) return -1;
+    const bool negative = !v.is_unsigned && (v.bits >> (v.width - 1) & 1) != 0;
+    const u64 magnitude = negative ? (~v.bits + 1) & (v.width == 64 ? ~u64{0} : (u64{1} << v.width) - 1) : v.bits;
+    if (!to_int) {
+        // (An integer: one every such floating type holds exactly.)
+        if (e.builtin != Builtin::Float && e.builtin != Builtin::Double && e.builtin != Builtin::LongDouble) return -1;
+        return magnitude <= u64{1} << (e.builtin == Builtin::Float ? 24 : 53) ? 1 : -1;
+    }
+    if (e.builtin == Builtin::Bool || es > 8) return -1;
+    const u32 bits = es * 8;
+    if (builtin_is_signed(e.builtin)) return (negative ? magnitude <= (u64{1} << (bits - 1)) : magnitude < (u64{1} << (bits - 1))) ? 1 : 0;
+    return !negative && (bits == 64 || magnitude < (u64{1} << bits)) ? 1 : 0;
+}
+
+// The same of each initializer of the list at `list`, whose types are `from`, or for 0 each its own.
+static int list_converts_to_numbers(Typer* t, u32 list, QualType from, QualType to, u32 depth) {
+    Sema* s = t->s;
+    int all = 1;
     for (u32 item = s->p->nodes.data[list].first; item != 0; item = s->p->nodes.data[item].next) {
-        Value v = {};
-        Why why = Why::None;
-        // (A constant: the value says whether it fits the element, "{1, 2}" for "const unsigned
-        // (&)[2]"; one that is no constant narrows.)
-        if (!eval_node(s, item, t->env, &v, &why)) {
-            if (why == Why::Dependent) return -1;
-            return 0;
+        const NodeKind kind = s->p->nodes.data[item].kind;
+        QualType type = from;
+        if (kind == NodeKind::InitList || kind == NodeKind::Designator) return -1;
+        if (type == 0) {
+            const Expr one = kind == NodeKind::Pack ? Expr{} : type_expr(t, item, depth + 1);
+            if (one.type == 0 || is_unresolved(s, one.type) || one.is_list || one.bit_width != 0) return -1;
+            type = one.type;
         }
-        if (!all_fit) return -1;
-        bool negative = !v.is_unsigned && (v.bits >> (v.width - 1) & 1) != 0;
-        u32 bits = es * 8;
-        u64 magnitude = negative ? (~v.bits + 1) & (v.width == 64 ? ~u64{0} : (u64{1} << v.width) - 1) : v.bits;
-        bool fits_item;
-        if (builtin_is_signed(e.builtin)) fits_item = negative ? magnitude <= (u64{1} << (bits - 1)) : magnitude < (u64{1} << (bits - 1));
-        else fits_item = !negative && magnitude < (u64{1} << bits);
-        if (!fits_item) return 0;
+        const int made = item_converts_to_number(t, item, type, to);
+        if (made == 0) return 0;
+        if (made < 0) all = -1;
     }
-    return 1;
+    return all;
 }
 
 static bool number_fits(const Type& from, u32 from_bits, const Type& to);
@@ -6742,6 +6757,23 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
                 continue;
             }
         }
+        // (Or of another type of number, each made the row's, "{{1.5, 2}, {3, 4}}" for "const double (&)[2][2]"; and "{{1}, {3}}" for
+        // "const long (&)[2]".)
+        if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_lists != 0 && args[i].list_count <= pc.b && args[i].list_widest != 0) {
+            const Type row = canonical_type(s, pc.a);
+            const bool rows = row.kind == TypeKind::Array && row.b != 0 && !(row.flags & kTypeIncomplete) && args[i].list_widest <= row.b;
+            if (rows || (row.kind == TypeKind::Builtin && args[i].list_widest == 1)) {
+                int judged = 1;
+                for (u32 item = p->nodes.data[list_nodes[i]].first; item != 0 && judged == 1; item = p->nodes.data[item].next) {
+                    judged = list_converts_to_numbers(t, item, args[i].list_rows, rows ? row.a : pc.a, depth);
+                }
+                if (judged == 1) continue;
+                if (judged == 0) {
+                    t->invalid = true;
+                    return false;
+                }
+            }
+        }
         if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_count != 0 && args[i].list_count <= pc.b &&
             (!args[i].list_uniform || args[i].type == 0 || is_unresolved(s, args[i].type) || canonical_type(s, args[i].type).kind != TypeKind::Builtin)) {
             // (Of any other initializers, each converting to the element: "make_shared<string[2]>({"a",
@@ -6764,7 +6796,7 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
             // (Numbers all of another type, "int (&&)[1]" given "{c}" of a char: each converts, and
             // none narrows. One that does is ill-formed unless it is a constant that fits,
             // which is not judged: [dcl.init.list]/3.)
-            int judged = list_converts_to_numbers(t, list_nodes[i], args[i].type, pc.a);
+            int judged = list_converts_to_numbers(t, list_nodes[i], args[i].type, pc.a, depth);
             if (judged == 1) continue;
             if (judged == 0) t->invalid = true;
             made = false;

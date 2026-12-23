@@ -8328,7 +8328,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             continue;
         }
         if (op == Tok::Comma || (op == Tok::Amp && count == 1)) continue;  // take a class as it is
-        int k = class_scalar_conversion(s, operands[i], to_bool, &plain[i]);
+        int k = class_operand_conversion(s, operands[i], to_bool, &plain[i], operand_as_pointer(s, op, count == 2 ? operands[1 - i] : Expr{}, i == 0));
         if (k == 0) possible = 0;
         if (k < 0 && possible != 0) possible = -1;
     }
@@ -10820,7 +10820,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 // converts to is what is chosen, "c ? c1 : c2" of two classes whose one conversion is to int.
                 Expr from_a = {};
                 Expr from_b = {};
-                if (class_scalar_conversion(s, a, false, &from_a) == 1 && class_scalar_conversion(s, b, false, &from_b) == 1 && from_a.type != 0 && from_b.type != 0 &&
+                if (class_operand_conversion(s, a, false, &from_a, false) == 1 && class_operand_conversion(s, b, false, &from_b, false) == 1 && from_a.type != 0 && from_b.type != 0 &&
                     !is_unresolved(s, from_a.type) && !is_unresolved(s, from_b.type)) {
                     const Type fa = canonical_type(s, from_a.type);
                     const Type fb = canonical_type(s, from_b.type);
@@ -11726,19 +11726,19 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     // conversion function makes it a pointer for the built-in one. view_interface's
                     // "template <random_access_range R = D> operator[]" of a view that is none.)
                     Expr pointer = {};
-                    if (r.kind == Overload::None && t->judging && class_scalar_conversion(s, object, false, &pointer) == 0) t->invalid = true;
+                    if (r.kind == Overload::None && t->judging && class_operand_conversion(s, object, false, &pointer, true) == 0) t->invalid = true;
                     return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : quick.type != 0 ? quick : unknown();
                 }
                 // A class with no operator[] of its own: "[]" is built in, of what its one
                 // conversion function to a pointer gives, "operator T*()" (rcScopedDelete).
                 Expr converted = {};
-                if (t->in_template || class_scalar_conversion(s, object, false, &converted) != 1) return unknown();
+                if (t->in_template || class_operand_conversion(s, object, false, &converted, true) != 1) return unknown();
                 if (canonical_type(s, converted.type).kind == TypeKind::Pointer) {
                     object = converted;
                 } else {
                     // ("t[u]" of a number's class and a pointer's: "u[t]", the index the object.)
                     Expr other = index;
-                    if (index.type != 0 && canonical_type(s, index.type).kind == TypeKind::Record && class_scalar_conversion(s, index, false, &other) != 1) return unknown();
+                    if (index.type != 0 && canonical_type(s, index.type).kind == TypeKind::Record && class_operand_conversion(s, index, false, &other, true) != 1) return unknown();
                     if (other.type == 0 || canonical_type(s, decayed(s, other)).kind != TypeKind::Pointer) return unknown();
                     object = other;
                     index = converted;
@@ -11749,7 +11749,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // conversion function to a number or an enum gives.)
             if (index.type != 0 && canonical_type(s, index.type).kind == TypeKind::Record) {
                 Expr converted = {};
-                if (class_scalar_conversion(s, index, false, &converted) != 1) return unknown();
+                if (class_operand_conversion(s, index, false, &converted, false) != 1) return unknown();
                 index = converted;
             }
             if (index.type == 0) return unknown();

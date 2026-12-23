@@ -20352,7 +20352,18 @@ bool has_label(const Parser* p, u32 node, u32 name, u32 depth) {
 
 // A statement: what it declares is destroyed when it is done, and so are the temporaries of
 // an expression or a declaration that is a statement of its own.
+// The statement, with the typer of the function being generated held for the constants it evaluates.
+void statement_in_typer(Emit* e, u32 node);
+
 void statement(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Typer* outer = s->emit_typer;
+    s->emit_typer = &e->typer;
+    statement_in_typer(e, node);
+    s->emit_typer = outer;
+}
+
+void statement_in_typer(Emit* e, u32 node) {
     if (e->why != nullptr || node == 0) return;
     if (e->s->p->nodes.data[node].tok != 0) e->at_tok = e->s->p->nodes.data[node].tok;
     NodeKind kind = e->s->p->nodes.data[node].kind;
@@ -21982,7 +21993,10 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
         value.width = 32;
         known = true;
     } else {
+        const Typer* outer = s->emit_typer;  // (asked outside any statement too)
+        s->emit_typer = &e->typer;
         known = eval_node(s, kids[at], e->typer.env, &value, &why);
+        s->emit_typer = outer;
         if (!known) {
             // (A variable or parameter of a class whose constexpr conversion reads nothing of it, "if constexpr (v)".)
             u32 named = kids[at];

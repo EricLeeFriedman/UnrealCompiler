@@ -3787,12 +3787,15 @@ OverloadResult choose(Set* set) {
         // (Or two functions each better for a different argument, "f(T&, const U&)" and "f(const T&, U&)" of two ints, or
         // "f(void*, int)" and "f(T*, long)": the conversions decide before whether one is a template, or the more
         // specialized, is asked, [over.match.best]/2.)
-        bool crossed = two && !a.reversed && !b.reversed && !a.has_object && !b.has_object && !a.inherited && !b.inherited &&
+        bool crossed = two && !a.reversed && !b.reversed && a.has_object == b.has_object && !a.static_object && !b.static_object && !a.inherited && !b.inherited &&
                        a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count;
         bool a_better = false;
         bool b_better = false;
         for (u32 i = 0; i < a.conv_count && crossed; ++i) {
-            crossed = a.conv[i].rank <= Rank::Conversion && b.conv[i].rank <= Rank::Conversion;
+            // (By a constructor or conversion function for one of them: worse than any standard conversion, whichever it is.)
+            const Rank low = min_of(a.conv[i].rank, b.conv[i].rank);
+            const Rank high = max_of(a.conv[i].rank, b.conv[i].rank);
+            crossed = low <= Rank::Conversion && high <= Rank::User;
             int order = compare_conv(a.conv[i], b.conv[i]);
             a_better = a_better || order < 0;
             b_better = b_better || order > 0;

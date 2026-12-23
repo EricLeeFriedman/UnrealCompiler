@@ -16452,6 +16452,14 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         if (written.kind == NodeKind::MemInit && written.first != 0 && written.first == written.last && p->nodes.data[written.first].kind != NodeKind::InitList) {
             init = written.first;
         }
+        // (Or "T x{T{a, b}}" with no constructor called for x: the object the one item makes is x.)
+        if (written.kind == NodeKind::InitList && written.first != 0 && written.first == written.last && p->nodes.data[written.first].kind == NodeKind::Construct) {
+            const Expr made = body_expr(&e->typer, written.first);
+            if (made.type != 0 && made.category == kPrvalue && canonical(s, made.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
+                construct_into(e, type, written.first, false, to);
+                return;
+            }
+        }
         value_into(e, init, to, type);
         return;
     }

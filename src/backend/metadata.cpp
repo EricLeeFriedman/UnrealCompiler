@@ -126,6 +126,24 @@ bool md_is_flag(Str line, Str name) {
     return at + 1 < line.len && md_u32(Str{line.data + at + 1, line.len - at - 1}) != 0;
 }
 
+Str md_list(const Module* m, Str value) {
+    u32 node = md_ref(value);
+    if (node) value = md_line(m, node);
+    u64 at = 0;
+    while (at < value.len && value.data[at] != '{') at++;
+    return Str{value.data + at, value.len - at};
+}
+
+bool md_list_next(Str list, u64* at, u32* node) {
+    u64 i = *at + 1;
+    while (i < list.len && (list.data[i] == ' ' || list.data[i] == ',')) i++;
+    if (i >= list.len || list.data[i] == '}') return false;
+    *node = md_ref(Str{list.data + i, list.len - i});
+    while (i < list.len && list.data[i] != ',' && list.data[i] != '}') i++;
+    *at = i - 1;
+    return true;
+}
+
 DebugLoc md_location(const Module* m, u32 node) {
     DebugLoc loc = {};
     // (Bounded, as nothing has checked that calls inlined into each other end.)

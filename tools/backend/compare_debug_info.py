@@ -17,13 +17,13 @@ are described, and of each its symbol, its name, whether others see it, what it 
 (noreturn, noinline) and its frame (setjmp, alloca, assembly, exceptions), the line it starts on, and the
 line of every call: that is what a stack trace shows. Every line of ours must be one LLVM has, or the module.
 The same record of every type, in the same order, with the same hash; and of each function the type, the parameters
-and variables with their types, and the types it can name.
+and variables with their types, and the types it can name. The global variables, with their names, types and symbols, and those declared
+in functions.
 
 What is not compared, as it follows from the code: sizes, offsets, frame registers, and a line that has no code
 in ours (counted: the variable it reads is in a register, or its branch goes to what comes next), where a variable is,
 and calls behind a branch on a
-constant that is never taken, which LLVM keeps at -O0 (counted too). What ours does not have: global variables and
-constants, the blocks inside a function (its variables are all the function's), the variables of coroutines, the command line. LLVM's
+constant that is never taken, which LLVM keeps at -O0 (counted too). What ours does not have: constants without storage, the blocks inside a function (its variables are all the function's), the variables of coroutines, the command line. LLVM's
 records for inlined calls and jump tables are passed over.
 
 Exit status 0 when nothing differs, 1 when something does, 2 when a file is not read.
@@ -47,6 +47,7 @@ S_FRAMEPROC, S_OBJNAME, S_THUNK32, S_COMPILE3, S_LPROC32_ID, S_GPROC32_ID, S_PRO
 S_UDT, S_LOCAL, S_BUILDINFO, S_BLOCK32, S_END = 0x1108, 0x113E, 0x114C, 0x1103, 0x6
 # Where a variable is, by the size of what comes before the stretch of code: in a register, in the frame, near a register.
 PLACES = {0x1141: 4, 0x1142: 4, 0x1145: 8}
+S_GLOBALS = {0x110C: "data of this module", 0x110D: "data", 0x1112: "thread data of this module", 0x1113: "thread data"}
 S_PLACES = range(0x113F, 0x1146)
 IS_PARAMETER, IS_OPTIMIZED_OUT = 1, 0x100
 FIRST_TYPE = 0x1000
@@ -56,7 +57,7 @@ HAS_FRAME_POINTER = 1
 
 
 class Function:
-    __slots__ = ("symbol", "kind", "name", "size", "flags", "frame", "lines", "section", "start", "code", "type", "locals", "named")
+    __slots__ = ("symbol", "kind", "name", "size", "flags", "frame", "lines", "section", "start", "code", "type", "locals", "named", "statics")
 
 
 class DebugInfo:
@@ -71,6 +72,7 @@ class DebugInfo:
         self.strings = b""
         self.placeless = 0   # variables that are said to be optimized out
         self.named = set()   # (name, type) that go with no function
+        self.globals = []    # (name, type, kind, symbol, offset, in a section that goes with another) of those outside functions
         self.build = None
         self.read_types()
         tables = []
@@ -201,7 +203,7 @@ class DebugInfo:
 
             if kind in (S_GPROC32_ID, S_LPROC32_ID, S_THUNK32):
                 f = inside = Function()
-                f.kind, f.lines, f.frame, f.flags, f.type, f.locals, f.named = kind, [], None, 0, 0, [], set()
+                f.kind, f.lines, f.frame, f.flags, f.type, f.locals, f.named, f.statics = kind, [], None, 0, 0, [], set(), []
                 if kind == S_THUNK32:
                     symbol, offset = place(p + 12)
                     f.size, _ = struct.unpack_from("<HB", data, p + 18)
@@ -239,6 +241,16 @@ class DebugInfo:
                 if self.strict and (symbol.name != inside.symbol or offset + size > inside.size):
                     raise BadObject("%s: a variable is outside the function" % inside.symbol)
                 placed = True
+            elif kind in S_GLOBALS:
+                symbol, offset = place(p + 4)
+                home = self.object.sections[symbol.section] if symbol.section > 0 else None
+                alone = s.selection == 5
+                if self.strict and not inside and alone != bool(home and home.selection):
+                    raise BadObject("%s is described in a section that does not go with it" % symbol.name)
+                if self.strict and home and symbol.value + offset >= home.size:
+                    raise BadObject("%s is described outside its section" % symbol.name)
+                variable = (text(p + 10), self.type_number(struct.unpack_from("<I", data, p)[0]), S_GLOBALS[kind], symbol.name, offset, alone)
+                (inside.statics if inside else self.globals).append(variable)
             elif kind == S_UDT:
                 (inside.named if inside else self.named).add((text(p + 4), self.type_number(struct.unpack_from("<I", data, p)[0])))
             elif kind == S_BUILDINFO:
@@ -348,8 +360,11 @@ def compare(ours, theirs, text=""):
     compare_types(ours, theirs, out)
     x, y = ({(name, info.type_key(number)) for name, number in info.named} for info in (ours, theirs))
     y = {named for named in y if not named[0].endswith(".coro_frame_ty")}
-    if x != y and "DIGlobalVariable(" not in text:
+    if x != y:
         out.append("types that can be named: ours %s, LLVM's %s" % (sorted(x - y), sorted(y - x)))
+    x, y = ([(v[0], info.type_key(v[1])) + v[2:] for v in info.globals] for info in (ours, theirs))
+    if x != y:
+        out.append("global variables: ours %s, LLVM's %s" % ([v for v in x if v not in y] or x, [v for v in y if v not in x] or y))
     lines = absent = dropped = called = 0
     known = module_lines(text)
     for symbol in sorted(set(ours.functions) & set(theirs.functions)):
@@ -375,7 +390,8 @@ def compare(ours, theirs, text=""):
         for info, f in ((ours, a), (theirs, b)):
             variables = [(name, info.type_key(number), parameter) for name, number, parameter in f.locals]
             described.append((("type", info.type_key(f.type)), ("types", {(name, info.type_key(number)) for name, number in f.named}),
-                              ("parameters", [v for v in variables if v[2]]), ("variables", sorted(variables, key=str))))
+                              ("parameters", [v for v in variables if v[2]]), ("variables", sorted(variables, key=str)),
+                              ("static variables", [(v[0], info.type_key(v[1])) + v[2:5] for v in f.statics])))
         for (what, x), (_, y) in zip(*described):
             if x != y:
                 out.append("%s: its %s: %s, not %s" % (symbol, what, x, y))

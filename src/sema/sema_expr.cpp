@@ -1844,6 +1844,114 @@ static bool call_returns(Sema* s, u32 node, u32 inst, QualType object) {
     return (canonical(s, result) & ~kQualMask) == (canonical(s, object) & ~kQualMask);
 }
 
+// Where a list of initializers that leaves braces out is read, for read_clauses_for.
+struct ClauseReader {
+    u32 clause;    // the next one, 0 at the end
+    u32 left;      // of a pack: how many more it gives; 0 before the first
+    u32 read;      // how many are read
+};
+UC_ASSERT_PLAIN_DATA(ClauseReader);
+
+// Whether the expression `clause` initializes an object of type `type`, an array or an aggregate, as a whole: the braces around the
+// object's own elements are not left out then, [dcl.init.aggr]/14.
+static bool clause_makes_whole(Sema* s, u32 clause, Env env, QualType type) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    const NodeKind k = p->nodes.data[clause].kind;
+    if (k == NodeKind::InitList) return true;
+    if (c.kind == TypeKind::Array) {
+        // (A string literal for an array of characters, "const char T[][64] = {"a", "b"}".)
+        u32 literal = clause;
+        while (p->nodes.data[literal].kind == NodeKind::Paren && p->nodes.data[literal].first != 0) literal = p->nodes.data[literal].first;
+        const Type of = canonical_type(s, c.a);
+        return p->nodes.data[literal].kind == NodeKind::String && of.kind == TypeKind::Builtin && builtin_is_integer(of.builtin) && builtin_size(of.builtin) <= 4 && of.builtin != Builtin::Bool;
+    }
+    if (k == NodeKind::Number || k == NodeKind::String) return false;
+    if (k == NodeKind::Call && call_returns(s, clause, env.inst, type)) return true;
+    bool invalid = false;
+    QualType made = unevaluated_type(s, clause, env, &invalid);
+    // (Of a type that is not known, "T(x)" is taken to be one, and another expression not.)
+    if (made == 0 || invalid || is_unresolved(s, made)) return k == NodeKind::Construct;
+    const Type mc = canonical_type(s, made);
+    if (mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef) made = mc.a;
+    if ((canonical(s, made) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) return true;
+    const Type held = canonical_type(s, made);
+    if (held.kind != TypeKind::Record) return false;
+    bool derived = false;
+    Why why = Why::None;
+    if (is_base_of(s, Entity{c.a, c.d}, Entity{held.a, held.d}, &derived, &why, 0) && derived) return true;
+    u32 inst = 0;
+    return class_conversion_to(s, made, type, &inst, false) != 0;
+}
+
+// Reads the initializers of one object of `type` that come next in a list, whose braces may be left out ([dcl.init.aggr]/14 to 16).
+// False where that is not told.
+static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, u32 depth) {
+    const Parser* p = s->p;
+    if (at->clause == 0) return true;
+    if (depth > 16 || type == 0 || is_unresolved(s, type)) return false;
+    u32 clause = at->clause;
+    const Node& n = p->nodes.data[clause];
+    if (n.kind == NodeKind::Designator) return false;
+    if (n.kind == NodeKind::Pack) {
+        if (at->left == 0) {
+            u32 packs[8] = {};
+            u32 found = 0;
+            u32 count = 0;
+            const u32 first = first_token(p, n.first, 0);
+            if (env.inst == 0 || first >= n.tok || !find_packs(s, first, n.tok, env, packs, 8, &found, &count)) return false;
+            if (count == 0) {
+                at->clause = n.next;
+                return read_clauses_for(s, at, env, type, depth + 1);
+            }
+            at->left = count;
+        }
+        clause = n.first;
+    }
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array && !clause_makes_whole(s, clause, env, type)) {
+        if (c.flags & kTypeIncomplete) return false;
+        for (u64 i = 0; i < c.b && at->clause != 0; ++i) {
+            if (!read_clauses_for(s, at, env, c.a, depth + 1)) return false;
+        }
+        return true;
+    }
+    if (c.kind == TypeKind::Record && plain_aggregate(s, type) && !clause_makes_whole(s, clause, env, type)) {
+        Why why = Why::None;
+        const RecordLayout* layout = sema_type_layout(s, type, &why);
+        if (layout == nullptr || layout->field_count == 0) return false;
+        const u32 count = (layout->flags & kLayoutUnion) != 0 ? 1 : layout->field_count;
+        const u32 first = layout->first_field;
+        const u32 inst = layout->inst;
+        for (u32 f = 0; f < count && at->clause != 0; ++f) {
+            const u32 field = s->field_decls.data[first + f];
+            if (p->decls.data[field].name == 0) return false;
+            if (!read_clauses_for(s, at, env, decl_type(s, field, inst), depth + 1)) return false;
+        }
+        return true;
+    }
+    if (c.kind == TypeKind::Record) {
+        // (An aggregate of another kind, with bases or an unnamed union: what its elements take is not told. One that declares a
+        // constructor is made from the one clause.)
+        u32 def = 0;
+        u32 def_env = 0;
+        Why why = Why::None;
+        if (!class_pattern(s, c.a, c.d, &def, &def_env, &why)) return false;
+        const u32 scope = p->decls.data[def].own_scope;
+        const bool constructor = scope != 0 && p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr;
+        if (!constructor && !clause_makes_whole(s, clause, env, type)) return false;
+    }
+    // One initializer for the whole of it.
+    ++at->read;
+    if (at->left > 1) {
+        --at->left;
+    } else {
+        at->left = 0;
+        at->clause = n.next;
+    }
+    return true;
+}
+
 // An array of unknown bound, `type`, given its bound by the initializer at `init`, read in `env`.
 static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
     const Parser* p = s->p;
@@ -1871,8 +1979,6 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
         // (Nor for a class that declares a constructor, which is no aggregate: each clause
         // makes one, "FAnsiStringView Names[] = {"a", "b"};".)
         bool whole = false;
-        bool elided = false;
-        bool whole_clause = false;
         u32 def = 0;
         u32 def_env = 0;
         Why def_why = Why::None;
@@ -1883,79 +1989,21 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
         // (A vector or a complex number is one clause too, "UV u[] = {(UV){1, 2}, ...}".)
         if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer && kind != TypeKind::Vector &&
             kind != TypeKind::Complex && !whole) {
-            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-                // ("T(x)" is one element too, and "T(xs)..." one for each.)
-                u32 clause = child;
-                if (p->nodes.data[clause].kind == NodeKind::Pack && p->nodes.data[clause].first != 0) clause = p->nodes.data[clause].first;
-                NodeKind k = p->nodes.data[clause].kind;
-                // (And a variable of the class, "SkPoint pts[] = {p0, p1};".)
-                u32 named = k == NodeKind::Name ? p->nodes.data[clause].ref : 0;
-                DeclKind named_kind = named != 0 ? p->decls.data[named].kind : DeclKind::None;
-                if ((named_kind == DeclKind::Var || named_kind == DeclKind::Param) && !(p->decls.data[named].flags & kDeclPack)) {
-                    QualType held = decl_type(s, named, inst);
-                    TypeKind held_kind = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held).kind : TypeKind::Builtin;
-                    if (held_kind == TypeKind::LValueRef || held_kind == TypeKind::RValueRef) held = canonical_type(s, held).a;
-                    if (held != 0 && !is_unresolved(s, held) && (canonical(s, held) & ~kQualMask) == (canonical(s, c.a) & ~kQualMask)) continue;
-                }
-                // (A string literal for an array of characters, "const char T[][64] = {"a", "b"}".)
-                u32 literal = clause;
-                while (p->nodes.data[literal].kind == NodeKind::Paren && p->nodes.data[literal].first != 0) literal = p->nodes.data[literal].first;
-                if (p->nodes.data[literal].kind == NodeKind::String && kind == TypeKind::Array) {
-                    const Type row = canonical_type(s, element.a);
-                    if (row.kind == TypeKind::Builtin && builtin_is_integer(row.builtin) && builtin_size(row.builtin) <= 4 && row.builtin != Builtin::Bool) continue;
-                }
-                // (A call of a function that returns the class, "FRange R[] = {Back(), Front()};".)
-                if (k == NodeKind::Call && call_returns(s, clause, inst, c.a)) continue;
-                // (Or of one of several overloads, chosen by the arguments: "MakeVectorRegister(+1.0f,
-                // ...)" beside those of uint32 and of double. Or an element of another array, "S d2[] = {d[0]}", or a
-                // member or a dereference of that class.)
-                if (k != NodeKind::InitList && k != NodeKind::Construct && k != NodeKind::Designator) {
-                    bool invalid = false;
-                    QualType made = unevaluated_type(s, clause, env, &invalid);
-                    const Type mt = made != 0 ? canonical_type(s, made) : Type{};
-                    if (mt.kind == TypeKind::LValueRef || mt.kind == TypeKind::RValueRef) made = mt.a;
-                    if (made != 0 && !invalid && (canonical(s, made) & ~kQualMask) == (canonical(s, c.a) & ~kQualMask)) continue;
-                }
-                if (k != NodeKind::InitList && k != NodeKind::Construct) {
-                    elided = true;
-                    continue;
-                }
-                whole_clause = true;
+            // (An aggregate whose braces may be left out: only a list each clause of which is one element, or a designator's, is counted
+            // below.)
+            bool each_whole = true;
+            for (u32 child = n.first; child != 0 && each_whole; child = p->nodes.data[child].next) {
+                const Node& clause = p->nodes.data[child];
+                if (clause.kind != NodeKind::Designator) each_whole = clause_makes_whole(s, clause.kind == NodeKind::Pack && clause.first != 0 ? clause.first : child, env, c.a);
             }
-            if (elided) {
-                // Braces left out around each element of an array of aggregates, "A x[] = {4, 8, 12, 18};"
-                // of "struct A { unsigned a; }": the initializers fill the members of one element after
-                // another. A member of a class takes a clause of its own type whole, "B x[] = {f()};"
-                // of "struct B { A a; int b; }" and "A f();". (Only where each clause is one of these.)
-                const RecordLayout* layout = nullptr;
-                if (element.kind == TypeKind::Record) {
-                    Why layout_why = Why::None;
-                    layout = sema_type_layout(s, c.a, &layout_why);
+            if (!each_whole) {
+                ClauseReader at = {n.first, 0, 0};
+                while (at.clause != 0) {
+                    const u32 before = at.read;
+                    if (!read_clauses_for(s, &at, env, c.a, 0) || (at.read == before && at.clause != 0)) return type;
+                    if (at.read != before) ++bound;  // (a pack with nothing in it is no element)
                 }
-                const u32 fields = layout != nullptr ? layout->field_count : 0;
-                for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-                    NodeKind ck = p->nodes.data[child].kind;
-                    if (ck == NodeKind::Pack || ck == NodeKind::Designator || ck == NodeKind::InitList) return type;
-                }
-                if (whole_clause || fields == 0 || n.first == 0 || !plain_aggregate(s, c.a)) return type;
-                const u32 first_field = layout->first_field;
-                const u32 layout_inst = layout->inst;
-                u64 elements = 0;
-                for (u32 child = n.first; child != 0; ++elements) {
-                    for (u32 f = 0; f < fields && child != 0; ++f, child = p->nodes.data[child].next) {
-                        u32 field = s->field_decls.data[first_field + f];
-                        QualType ft = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout_inst) : 0;
-                        TypeKind fk = ft != 0 && !is_unresolved(s, ft) ? canonical_type(s, ft).kind : TypeKind::Function;
-                        if (fk == TypeKind::Builtin || fk == TypeKind::Pointer || fk == TypeKind::Enum) continue;
-                        if (fk != TypeKind::Record) return type;
-                        bool invalid = false;
-                        QualType made = unevaluated_type(s, child, env, &invalid);
-                        const Type mt = made != 0 ? canonical_type(s, made) : Type{};
-                        if (mt.kind == TypeKind::LValueRef || mt.kind == TypeKind::RValueRef) made = mt.a;
-                        if (made == 0 || invalid || (canonical(s, made) & ~kQualMask) != (canonical(s, ft) & ~kQualMask)) return type;
-                    }
-                }
-                return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), elements, false);
+                return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), bound, false);
             }
         }
         // (A list of "[index] = value" clauses, clang's extension in C++: the bound is one past the
@@ -10888,6 +10936,12 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
     QualType tb = canonical(s, b.type);
     const Type ca = type_of(s, ta);
     const Type cb = type_of(s, tb);
+    if (s->p->lang_c && is_arithmetic(ca) && is_arithmetic(cb)) {
+        // C's is a value of the type the usual arithmetic conversions give, of two chars an int
+        // (C17 6.5.15p5).
+        const Builtin common = common_type(promoted(s, a), promoted(s, b));
+        if (common != Builtin::None) return prvalue(type_builtin(s, common));
+    }
     // Two lvalues, or two xvalues, of one type: one of it too. If only the qualifiers differ, it
     // has those of both.
     if ((ta & ~kQualMask) == (tb & ~kQualMask) && a.category == b.category && a.category != kPrvalue) {
@@ -12248,7 +12302,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // (In C it is an object of the block it is written in, an lvalue: "&(T){...}",
             // "(int[]){ 1, 2 }[i]".)
             TypeKind kind = canonical_type(s, type).kind;
-            if (p->lang_c && (kind == TypeKind::Record || kind == TypeKind::Array)) return lvalue(type);
+            if (p->lang_c && (kind == TypeKind::Record || kind == TypeKind::Array || kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer)) return lvalue(type);
             return prvalue(type);
         }
         case NodeKind::Sizeof:

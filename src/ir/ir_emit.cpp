@@ -9446,8 +9446,14 @@ Val increment(Emit* e, u32 operand, bool up, Val* old) {
         next.text = temp_name(e);
         putf(e->out, "  %.*s = fadd %s %.*s, %s\n", S(next.text), reg_type(sc), S(current.text), up ? "1.0" : "-1.0");
     } else if (sc.kind == kBool) {
-        // (Incrementing a bool makes it true; "--b" is an error, which semantic analysis reports: the object is left as it was.)
-        if (up) next.text = str_lit("true");
+        // (Incrementing a bool makes it true. In C "--b" is "b = b - 1", which is "!b"; in C++ it is an error,
+        // which semantic analysis reports.)
+        if (up) {
+            next.text = str_lit("true");
+        } else {
+            next.text = temp_name(e);
+            putf(e->out, "  %.*s = xor i1 %.*s, true\n", S(next.text), S(current.text));
+        }
     } else {
         return fail(e, "an increment of this type");
     }
@@ -15674,6 +15680,20 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             c = canonical_type(s, type);
         }
     }
+    if (c.kind == TypeKind::Array && !elided && canonical_type(s, c.a).kind == TypeKind::Array) {
+        // (Rows of numbers from an expansion, "T a[][2] = {V...}": the numbers one after another, whichever row each is in.)
+        bool packs = false;
+        bool numbers = true;
+        for (u32 item = first_item; item != 0 && numbers; item = p->nodes.data[item].next) {
+            const NodeKind kind = p->nodes.data[item].kind;
+            packs = packs || kind == NodeKind::Pack;
+            numbers = kind != NodeKind::InitList && kind != NodeKind::Designator && literal_for_array(e, item, c.a) == 0;
+        }
+        u64 total = 0;
+        const QualType innermost = packs && numbers ? innermost_element(s, type, &total) : 0;
+        const Scalar held = innermost != 0 ? scalar_of(s, innermost) : Scalar{};
+        if (total != 0 && total <= 0xFFFFFFFF && held.kind != kNone && held.kind != kVoid) return array_items_into(e, first_item, to, type_array(s, innermost, total, false), false);
+    }
     u64 size = 0;
     u64 element_size = 0;
     u32 align = 0;
@@ -15769,6 +15789,14 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             // here on ("ufbx_real_list v[3] = { 0 }").
             next = list_items_into(e, item, offset_address(e, to, index * element_size), c.a & ~kQualMask, true);
             element_made();
+            continue;
+        }
+        const NodeKind item_kind = p->nodes.data[item].kind;
+        if (canonical_type(s, c.a).kind == TypeKind::Array && index < c.b && item_kind != NodeKind::InitList && item_kind != NodeKind::Pack && item_kind != NodeKind::Designator &&
+            literal_for_array(e, item, c.a) == 0) {
+            // A row with its braces left out: its elements are the items from here on ("int a[2][3] = { 1, 2, 3, 4 }").
+            next = array_items_into(e, item, offset_address(e, to, index * element_size), c.a, true);
+            ++index;
             continue;
         }
         if (p->nodes.data[item].kind == NodeKind::Designator && !elided && tok_is(s, p->nodes.data[item].tok, Tok::LSquare) && p->nodes.data[item].first != 0 &&
@@ -19053,7 +19081,20 @@ static Val expr_here(Emit* e, u32 node) {
                 if (items.first == 0 || items.first != items.last) return fail(e, "a number made from a list of several");
                 Val value = rvalue(e, items.first);
                 if (e->why != nullptr) return Val{};
-                return convert(e, value, typed.type & ~kQualMask, true);
+                Val made = convert(e, value, typed.type & ~kQualMask, true);
+                if (typed.category != kLvalue || e->why != nullptr) return made;
+                // (C's is an object, whose address may be taken, "&(int){ 5 }".)
+                u64 size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                if (!sema_size_align(s, typed.type, &size, &align, &why)) return fail(e, "a compound literal of a type with no size");
+                Val object = {};
+                object.text = temp_slot(e, static_cast<u32>(size), align);
+                object.type = typed.type;
+                object.scalar = made.scalar;
+                object.is_lvalue = true;
+                store(e, made, object.text);
+                return object;
             }
             if (canonical_type(s, typed.type).kind == TypeKind::Array) {
                 // (C's array, "(int[]){ 1, 2 }", which C++ compilers take too: its elements in a slot of its own.)

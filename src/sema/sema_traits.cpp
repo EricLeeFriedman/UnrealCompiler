@@ -3689,6 +3689,46 @@ int constructor_usable(Sema* s, const OverloadResult& r) {
     return a == Answer::Yes ? 1 : a == Answer::No ? 0 : -1;
 }
 
+// Whether an object of `type` that is const may be default-initialized, "new const T", [dcl.init]/7:
+// each member has a default member initializer or is itself so, unless the class provides the default
+// constructor. 1, 0, or -1 if not told.
+int const_default_inits(Sema* s, QualType type, u32 depth) {
+    if (type == 0 || is_unresolved(s, type) || depth > 8) return -1;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum) return 0;
+    if (c.kind != TypeKind::Record) return -1;
+    OverloadResult r = resolve_constructor(s, type_record(s, c.a, c.d), nullptr, 0, false, false);
+    if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0) {
+        const DeclSyntax* sx = syntax_or_null(s, r.decl);
+        if (sx != nullptr && !(sx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) return 1;
+    }
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr) return -1;
+    bool is_union = (layout->flags & kLayoutUnion) != 0;
+    int all = 1;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        int one = const_default_inits(s, type_record(s, base.decl, base.inst), depth + 1);
+        if (one == 0) return 0;
+        if (one < 0) all = -1;
+    }
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        if (s->p->decls.data[field].kind != DeclKind::Field) return -1;
+        if (s->p->decls.data[field].init != 0) {
+            if (is_union) return 1;
+            continue;
+        }
+        if (is_union) continue;
+        int one = const_default_inits(s, decl_type(s, field, layout->inst), depth + 1);
+        if (one == 0) return 0;
+        if (one < 0) all = -1;
+    }
+    return is_union && layout->field_count != 0 ? 0 : all;
+}
+
 // Whether a member of class type `member` that no initializer reaches, "{}" of an aggregate's list,
 // is well-formed: it is copy-list-initialized from "{}", [dcl.init.aggr]/5.2. 0 where a constructor
 // the class declares is the only way and the default one is explicit, 1 where it certainly is,

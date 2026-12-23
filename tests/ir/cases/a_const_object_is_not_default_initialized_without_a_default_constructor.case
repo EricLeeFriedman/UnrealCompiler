@@ -1,0 +1,12 @@
+template <class T> concept N = requires { ::new T; };
+struct S { int x; };
+struct D : S {};
+struct I { int x = 1; };
+struct U { U() {} int x; };
+struct F { F() = default; int x; };
+struct E {};
+struct H { S s; };
+struct H2 { I i; U u; };
+int run() {
+    return N<const S> * 1 + N<const D> * 2 + N<const I> * 4 + N<const U> * 8 + N<const F> * 16 + N<const E> * 32 + N<const H> * 64 + N<const H2> * 128 + N<S> * 256;
+}

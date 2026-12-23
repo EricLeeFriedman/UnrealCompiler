@@ -71,6 +71,8 @@ struct Conv {
     // A list in braces made an array of this many elements (255 at most): of two such conversions
     // of the same rank, the one to the smaller array is better, [over.ics.rank]/3.1.
     u8 list_array_count;
+    bool list_unknown;  // ... of an array of unknown bound, whose bound the list gives: of the same size, one of a known bound is better
+    QualType list_element;  // the array's element type, unqualified: only arrays of one element type are compared by their size
 };
 UC_ASSERT_PLAIN_DATA(Conv);
 
@@ -103,7 +105,12 @@ static bool told_user(const Conv& a, const Conv& b) { return a.rank == Rank::Use
 int compare_conv(const Conv& a, const Conv& b) {
     if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
     if (a.to_initializer_list != b.to_initializer_list) return a.to_initializer_list ? -1 : 1;
-    if (a.list_array_count != 0 && b.list_array_count != 0 && a.list_array_count != b.list_array_count) return a.list_array_count < b.list_array_count ? -1 : 1;
+    // (Arrays of one element type: the smaller one, or of the same size the one of a known bound, whatever how a
+    // reference binds them would say, [over.ics.rank]/3.1: "const int (&)[2]" before "const int (&&)[]".)
+    if (a.list_array_count != 0 && b.list_array_count != 0 && a.list_element == b.list_element) {
+        if (a.list_array_count != b.list_array_count) return a.list_array_count < b.list_array_count ? -1 : 1;
+        if (a.list_unknown != b.list_unknown) return a.list_unknown ? 1 : -1;
+    }
     if (a.rank == Rank::Promotion && a.promotes_to_underlying != b.promotes_to_underlying) return a.promotes_to_underlying ? -1 : 1;
     // (Through a constructor or a conversion function: what it makes is a value, which an
     // rvalue reference takes before an lvalue reference does. That is the move constructor
@@ -1240,6 +1247,9 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         distance = base_distance(s, Entity{ft.a, ft.d}, Entity{tt.a, tt.d}, 0);
         if (distance == -2) return conv_of(Rank::Unknown);
     }
+    // A reference to a function that may throw binds to one that does not, [dcl.init.ref]/4.
+    bool throws_dropped = distance < 0 && noexcept_dropped(s, from, target);
+    if (throws_dropped) distance = 0;
     bool qualified_enough = (fq | tq) == tq;
     bool lvalue = arg.category == kLvalue;
     bool is_function = ft.kind == TypeKind::Function;
@@ -1251,7 +1261,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
     if (tc.kind == TypeKind::LValueRef) {
         bool const_ref = (tq & kQualConst) != 0 && (tq & kQualVolatile) == 0;
         if (distance >= 0 && qualified_enough && (lvalue || is_function) && (arg.bit_width == 0 || const_ref)) {
-            bound.perfect = distance == 0 && fq == tq;
+            bound.perfect = distance == 0 && fq == tq && !throws_dropped;
             return bound;
         }
         if (!const_ref) {
@@ -1551,6 +1561,16 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             element.category = arg.list_category;
             return convert(s, element, to, false, false, 0);
         }
+        // (To an array of unknown bound, "int (&&)[]": the list's own count of elements the array has, [dcl.init.list]/4.)
+        if (type_of(s, target).kind == TypeKind::Array && type_of(s, target).b == 0 && (type_of(s, target).flags & kTypeIncomplete) && arg.list_count != 0 &&
+            arg.designated == 0 && arg.list_count < 255) {  // (255 is "255 or more": longer ones are not judged.)
+            const Type at = type_of(s, target);
+            QualType bounded = type_array(s, at.a, arg.list_count, false);
+            bounded |= qt_quals(target);
+            Conv c = convert_argument(s, arg, is_ref ? type_reference(s, bounded, tc.kind == TypeKind::RValueRef) : bounded);
+            if (c.rank != Rank::None && c.rank != Rank::Unknown) c.list_unknown = true;
+            return c;
+        }
         // (An array of const elements is itself const, [basic.type.qualifier]/3: "const T (&)[N]".)
         u32 target_quals = qt_quals(target);
         if (type_of(s, target).kind == TypeKind::Array) target_quals |= qt_quals(canonical(s, type_of(s, target).a));
@@ -1585,6 +1605,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 c.is_ref = is_ref;
                 c.rref = tc.kind == TypeKind::RValueRef;
                 c.list_array_count = static_cast<u8>(min_of<u64>(type_of(s, target).b, 255));
+                c.list_element = canonical(s, type_of(s, target).a) & ~kQualMask;
                 return c;
             }
         }
@@ -1696,6 +1717,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 c.is_ref = is_ref;
                 c.rref = tc.kind == TypeKind::RValueRef;
                 c.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
+                c.list_element = canonical(s, at.a) & ~kQualMask;
                 return c;
             }
             const Type from_elem = canonical_type(s, arg.type);
@@ -1718,6 +1740,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     c.is_ref = is_ref;
                     c.rref = tc.kind == TypeKind::RValueRef;
                     c.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
+                    c.list_element = canonical(s, at.a) & ~kQualMask;
                 }
                 return c;
             }
@@ -1768,6 +1791,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 made.is_ref = is_ref;
                 made.rref = tc.kind == TypeKind::RValueRef;
                 made.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
+                made.list_element = canonical(s, at.a) & ~kQualMask;
                 return made;
             }
         }
@@ -3075,6 +3099,20 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
     }
 }
 
+// Whether the block `u` is written in is still open at token `before`, after it. Each token is read once,
+// however often it is asked: a directive outside any block would have the rest of the file read each time.
+static bool using_reaches(Sema* s, BlockUsing* u, u32 before) {
+    u32 tok = u->read_to != 0 ? u->read_to : s->p->decls.data[u->decl].tok;
+    for (; tok < before && u->closed == 0; ++tok) {
+        if (tok_is(s, tok, Tok::LBrace)) ++u->depth;
+        if (!tok_is(s, tok, Tok::RBrace)) continue;
+        if (u->depth == 0) u->closed = tok;
+        else --u->depth;
+    }
+    u->read_to = tok;
+    return u->closed == 0 || u->closed >= before;
+}
+
 // The functions named `name` that are not members: those unqualified lookup finds from
 // function `from` (the nearest namespace around it that declares the name, classes being
 // passed over as the rule for operators has it), and those in the namespaces of the arguments.
@@ -3085,22 +3123,19 @@ static u32 block_directives(Sema* s, u32 from, u32 before, u32* out, u32 cap) {
     const Parser* p = s->p;
     if (s->local_directives == 0) {
         s->local_directives = 1;
-        for (u32 x = 1; x < p->decls.count && s->local_directives == 1; ++x) {
-            if (p->decls.data[x].kind == DeclKind::UsingDirective && (p->decls.data[x].flags & kDeclLocal)) s->local_directives = 2;
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            if (p->decls.data[x].kind != DeclKind::UsingDirective) continue;
+            s->using_directives.push(BlockUsing{x, 0, 0, 0});
+            if (p->decls.data[x].flags & kDeclLocal) s->local_directives = 2;
         }
     }
     if (s->local_directives != 2 || from == 0 || before == 0) return 0;
     u32 count = 0;
-    for (u32 c = p->decls.data[from].first_child; c != 0 && count < cap; c = p->decls.data[c].next) {
-        const Decl& d = p->decls.data[c];
-        if (d.kind != DeclKind::UsingDirective || d.target == 0 || d.tok >= before) continue;
-        // (Not one in a block closed before the call.)
-        int depth = 0;
-        for (u32 tok = d.tok; tok < before && depth >= 0; ++tok) {
-            if (tok_is(s, tok, Tok::LBrace)) ++depth;
-            if (tok_is(s, tok, Tok::RBrace)) --depth;
-        }
-        if (depth >= 0) out[count++] = d.target;
+    // (Few, where `from` may have the whole translation unit's declarations.)
+    for (u32 i = 0; i < s->using_directives.count && count < cap; ++i) {
+        const Decl& d = p->decls.data[s->using_directives.data[i].decl];
+        if (d.parent != from || d.target == 0 || d.tok >= before) continue;
+        if (using_reaches(s, &s->using_directives.data[i], before)) out[count++] = d.target;
     }
     return count;
 }
@@ -3112,22 +3147,19 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, u32* o
     const Parser* p = s->p;
     if (s->local_operator_usings == 0) {
         s->local_operator_usings = 1;
-        for (u32 x = 1; x < p->decls.count && s->local_operator_usings == 1; ++x) {
+        for (u32 x = 1; x < p->decls.count; ++x) {
             const Decl& d = p->decls.data[x];
-            if (d.kind == DeclKind::UsingDecl && (d.flags & kDeclLocal) && d.name >= kNameSpecial && d.target != 0) s->local_operator_usings = 2;
+            if (d.kind != DeclKind::UsingDecl || !(d.flags & kDeclLocal) || d.name < kNameSpecial || d.target == 0) continue;
+            s->operator_usings.push(BlockUsing{x, 0, 0, 0});
+            s->local_operator_usings = 2;
         }
     }
     if (s->local_operator_usings != 2 || from == 0 || before == 0 || name < kNameSpecial) return 0;
     u32 count = 0;
-    for (u32 c = p->decls.data[from].first_child; c != 0 && count < cap; c = p->decls.data[c].next) {
-        const Decl& d = p->decls.data[c];
-        if (d.kind != DeclKind::UsingDecl || d.name != name || d.target == 0 || d.tok >= before || !(d.flags & kDeclLocal)) continue;
-        int depth = 0;
-        for (u32 tok = d.tok; tok < before && depth >= 0; ++tok) {
-            if (tok_is(s, tok, Tok::LBrace)) ++depth;
-            if (tok_is(s, tok, Tok::RBrace)) --depth;
-        }
-        if (depth >= 0) out[count++] = d.target;
+    for (u32 i = 0; i < s->operator_usings.count && count < cap; ++i) {
+        const Decl& d = p->decls.data[s->operator_usings.data[i].decl];
+        if (d.parent != from || d.name != name || d.tok >= before) continue;
+        if (using_reaches(s, &s->operator_usings.data[i], before)) out[count++] = d.target;
     }
     return count;
 }

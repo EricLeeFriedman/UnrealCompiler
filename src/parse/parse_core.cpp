@@ -409,18 +409,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->pp = pp;
     // In C every name a declaration gives linkage has C's linkage, as in extern "C".
     p->lang_c = pp->options.lang_c;
-    // C23: the value the last "#define __STDC_VERSION__" of the predefines gives, 202311 or later.
-    p->c23 = false;
-    if (p->lang_c) {
-        const Str& text = pp->options.predefines;
-        const Str key = str_lit("#define __STDC_VERSION__ ");
-        for (u64 i = 0; i + key.len < text.len; ++i) {
-            if (text.data[i] != '#' || memcmp(text.data + i, key.data, key.len) != 0) continue;
-            u64 value = 0;
-            for (u64 k = i + key.len; k < text.len && text.data[k] >= '0' && text.data[k] <= '9'; ++k) value = value * 10 + static_cast<u64>(text.data[k] - '0');
-            p->c23 = value >= 202311;
-        }
-    }
+    p->c23 = pp_is_c23(pp->options);
     p->c_linkage = p->lang_c ? 1 : 0;
 
     p->toks.init(&p->tok_arena, pp->out.count + 1);

@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?lam@@3V<lambda_1>@0@A" = internal global [1 x i8] zeroinitializer, align 1
+@"?lam@@3V<lambda_1>@0?A0x74C3D617@@A" = internal global [1 x i8] zeroinitializer, align 1
 
 define dso_local void @"?Make@@YA?AUR@@H@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) {
 L0:
@@ -27,7 +27,7 @@ L0:
   %v28 = alloca i32, align 4
   store i32 %a0, ptr %v28, align 4
   %t0 = load i32, ptr %v28, align 4
-  call void @"lambda.0"(ptr @"?lam@@3V<lambda_1>@0@A", ptr sret([4 x i8]) align 4 %ret, i32 %t0)
+  call void @"lambda.0"(ptr @"?lam@@3V<lambda_1>@0?A0x74C3D617@@A", ptr sret([4 x i8]) align 4 %ret, i32 %t0)
   ret void
 }
 

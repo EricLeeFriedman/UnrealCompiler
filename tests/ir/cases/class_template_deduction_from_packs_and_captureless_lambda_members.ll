@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?is_odd@@3V<lambda_1>@0@B" = internal constant [1 x i8] zeroinitializer, align 1
+@"?is_odd@@3V<lambda_1>@0?A0x74C3D617@@B" = internal constant [1 x i8] zeroinitializer, align 1
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -32,11 +32,11 @@ L0:
   %t15 = getelementptr inbounds i8, ptr %v65, i64 16
   store i32 8, ptr %t15, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v66, i8 0, i64 8, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v66, ptr align 1 @"?is_odd@@3V<lambda_1>@0@B", i64 1, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v66, ptr align 1 @"?is_odd@@3V<lambda_1>@0?A0x74C3D617@@B", i64 1, i1 false)
   %t16 = getelementptr inbounds i8, ptr %v66, i64 4
   store i32 20, ptr %t16, align 4
   %t17 = load i32, ptr %v64, align 4
-  %t18 = call i32 @"?count@?$Filter@$$CBV<lambda_1>@is_odd@@@@QEBAHPEBHH@Z"(ptr %v66, ptr %v65, i32 5)
+  %t18 = call i32 @"?count@?$Filter@$$CBV<lambda_1>@is_odd@?A0x74C3D617@@@@QEBAHPEBHH@Z"(ptr %v66, ptr %v65, i32 5)
   %t19 = add nsw i32 %t17, %t18
   %t20 = srem i32 %t19, 251
   ret i32 %t20
@@ -81,7 +81,7 @@ L0:
   ret i1 %t3
 }
 
-define linkonce_odr dso_local i32 @"?count@?$Filter@$$CBV<lambda_1>@is_odd@@@@QEBAHPEBHH@Z"(ptr %this, ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"?count@?$Filter@$$CBV<lambda_1>@is_odd@?A0x74C3D617@@@@QEBAHPEBHH@Z"(ptr %this, ptr %a0, i32 %a1) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v58 = alloca ptr, align 8
@@ -131,7 +131,7 @@ L4:
   ret i32 %t18
 }
 
-$"?count@?$Filter@$$CBV<lambda_1>@is_odd@@@@QEBAHPEBHH@Z" = comdat any
+$"?count@?$Filter@$$CBV<lambda_1>@is_odd@?A0x74C3D617@@@@QEBAHPEBHH@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

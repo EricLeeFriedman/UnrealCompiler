@@ -53,3 +53,15 @@ int run() { return 0; }
 struct Values { static constexpr int all[] = {1, 2}; static const int some[]; };
 const int Values::all[];
 const int Values::some[] = {3};
+
+// A member or a function with the "&" written out, no typedef named.
+struct WrittenOut {
+    int& *pointer;       // error
+    int&& *moved;        // error
+    int*& fine;
+    int** also_fine;
+    int& *returned();    // error
+    static int& *of_class(int);  // error
+};
+int& *in_namespace(int);  // error
+int*& fine_too(int*&, int&&);

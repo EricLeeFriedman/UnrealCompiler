@@ -711,7 +711,8 @@ bool plainly_right(const Sema* s, const Decl& d, const DeclSyntax& x, const Spec
                 break;
             case Tok::RParen: closed = true; break;
             case Tok::Amp: case Tok::AmpAmp:
-                if (closed && unqualified) return false;
+                // ("int& *p".)
+                if ((closed && unqualified) || tok_is(s, t + 1, Tok::Star) || tok_is(s, t + 1, Tok::Amp) || tok_is(s, t + 1, Tok::AmpAmp)) return false;
                 break;
             case Tok::LSquare: case Tok::LBrace: case Tok::Ellipsis: return false;
             case Tok::Colon: if (!function) return true; break;

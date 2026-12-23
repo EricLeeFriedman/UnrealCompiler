@@ -4943,8 +4943,11 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
     QualType target = end < limit ? read_type_id(s, op_tok + 1, end, t->env) : 0;
     if (target == 0 || is_unresolved(s, target)) return false;
     Entity stack[32] = {};
-    // (A function that is no template, of a base too, is the one named before a template that could be: two passes.)
-    for (u32 pass = 0; pass < 2; ++pass) {
+    // (A function that is no template is the one named before a template that could be, and one of the class itself before a base's:
+    // the class's functions, its templates, those of its bases in the same order, as clang looks.)
+    for (u32 pass = 0; pass < 4; ++pass) {
+        const DeclKind wanted = pass % 2 == 0 ? DeclKind::Function : DeclKind::FunctionTemplate;
+        const bool of_bases = pass >= 2;
         u32 count = 0;
         stack[count++] = cls;
         for (u32 next = 0; next < count; ++next) {
@@ -4953,28 +4956,28 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
             Why why = Why::None;
             if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why)) return false;
             u32 scope = p->decls.data[def].own_scope;
-            const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+            const u32* found = scope != 0 && of_bases == (next != 0) ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
             for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
                 const Decl& d = p->decls.data[x];
-                if (pass == 0 && !(d.scope == scope && d.kind == DeclKind::Function && !(d.flags & kDeclTemplated))) continue;
-                if (pass == 1 && !(d.scope == scope && d.kind == DeclKind::FunctionTemplate)) continue;
-                if (d.scope == scope && d.kind == DeclKind::FunctionTemplate && d.target != 0) {
+                if (d.scope != scope || d.kind != wanted) continue;
+                if (d.kind == DeclKind::FunctionTemplate) {
                     // "a.operator int()" of "template <class T> operator T()": its instance for it.
                     u32 made = 0;
-                    if (deduce_conversion(s, x, env, target, &made) == 1) {
+                    if (d.target != 0 && deduce_conversion(s, x, env, target, &made) == 1) {
                         *decl = d.target;
                         *inst = made;
                         return true;
                     }
                     continue;
                 }
-                if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
+                if (d.flags & kDeclTemplated) continue;
                 QualType converts_to = conversion_target(s, x, env);
                 if (converts_to == 0 || is_unresolved(s, converts_to) || canonical(s, converts_to) != canonical(s, target)) continue;
                 *decl = x;
                 *inst = env;
                 return true;
             }
+            if (!of_bases) break;
             const BaseSpec* bases = nullptr;
             u32 base_count = 0;
             if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;

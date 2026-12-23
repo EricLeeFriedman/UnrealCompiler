@@ -15,6 +15,14 @@ $"?Shared@@3V<lambda_1>@0@A" = comdat any
 
 @"?Deep@inner@@3V<lambda_1>@0?A0x74C3D617@1@A" = internal global [1 x i8] zeroinitializer, align 1
 
+@"?state@@3W4<unnamed-type-state>@?A0x74C3D617@@A" = dso_local global i32 0, align 4
+
+@"?pointer@inner@@3PEAW4<unnamed-type-pointer>@?A0x74C3D617@1@EA" = dso_local global ptr null, align 8
+
+@"?holder@@3UHolder@@A" = dso_local global [4 x i8] zeroinitializer, align 4
+
+@"?named_enum@@3W4NamedEnum@@A" = dso_local global i32 0, align 4
+
 @"?number@@3HA" = internal global i32 80, align 4
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -32,15 +40,15 @@ L0:
   %m10 = alloca [4 x i8], align 4
   %m11 = alloca [4 x i8], align 4
   %m12 = alloca [4 x i8], align 4
-  %v96 = alloca [8 x i8], align 4
-  %v97 = alloca [8 x i8], align 4
-  %v98 = alloca i32, align 4
+  %v119 = alloca [8 x i8], align 4
+  %v120 = alloca [8 x i8], align 4
+  %v121 = alloca i32, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 @"?Sorted@@3V<lambda_1>@0?A0x74C3D617@@A", i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
-  %t1 = call ptr @"??0?$Hold@V<lambda_1>@Sorted@?A0x74C3D617@@@@QEAA@V<lambda_1>@Sorted@?A0x74C3D617@@@Z"(ptr %v96, i8 %t0)
+  %t1 = call ptr @"??0?$Hold@V<lambda_1>@Sorted@?A0x74C3D617@@@@QEAA@V<lambda_1>@Sorted@?A0x74C3D617@@@Z"(ptr %v119, i8 %t0)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 @"?Const@@3V<lambda_1>@0?A0x74C3D617@@B", i64 1, i1 false)
   %t2 = load i8, ptr %m1, align 1
-  %t3 = call ptr @"??0?$Hold@V<lambda_1>@Const@?A0x74C3D617@@@@QEAA@V<lambda_1>@Const@?A0x74C3D617@@@Z"(ptr %v97, i8 %t2)
+  %t3 = call ptr @"??0?$Hold@V<lambda_1>@Const@?A0x74C3D617@@@@QEAA@V<lambda_1>@Const@?A0x74C3D617@@@Z"(ptr %v120, i8 %t2)
   %t4 = load i32, ptr @"?Unnamed@@3U<unnamed-type-Unnamed>@?A0x74C3D617@@A", align 4
   %t5 = load i32, ptr @"?count@?$Hold@U<unnamed-type-Unnamed>@?A0x74C3D617@@@@2HA", align 4
   %t6 = add nsw i32 %t5, %t4
@@ -75,17 +83,17 @@ L0:
   %t26 = load i8, ptr %m9, align 1
   %t27 = call i32 @"??$call@V<lambda_1>@Member@Class@@@@YAHV<lambda_1>@Member@Class@@@Z"(i8 %t26)
   %t28 = add nsw i32 %t25, %t27
-  store i32 %t28, ptr %v98, align 4
-  %t29 = call i32 @"?go@?$Hold@V<lambda_1>@Sorted@?A0x74C3D617@@@@QEAAHXZ"(ptr %v96)
-  %t30 = call i32 @"?go@?$Hold@V<lambda_1>@Const@?A0x74C3D617@@@@QEAAHXZ"(ptr %v97)
+  store i32 %t28, ptr %v121, align 4
+  %t29 = call i32 @"?go@?$Hold@V<lambda_1>@Sorted@?A0x74C3D617@@@@QEAAHXZ"(ptr %v119)
+  %t30 = call i32 @"?go@?$Hold@V<lambda_1>@Const@?A0x74C3D617@@@@QEAAHXZ"(ptr %v120)
   %t31 = add nsw i32 %t29, %t30
   %t32 = load i32, ptr @"?count@?$Hold@U<unnamed-type-Unnamed>@?A0x74C3D617@@@@2HA", align 4
   %t33 = add nsw i32 %t31, %t32
   %t34 = call i32 @"?local@@YAHXZ"()
   %t35 = add nsw i32 %t33, %t34
-  %t36 = load i32, ptr %v98, align 4
+  %t36 = load i32, ptr %v121, align 4
   %t37 = add nsw i32 %t36, %t35
-  store i32 %t37, ptr %v98, align 4
+  store i32 %t37, ptr %v121, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m10, i8 0, i64 4, i1 false)
   %t38 = call i32 @"?function@@YAHXZ"()
   store i32 %t38, ptr %m10, align 4
@@ -100,35 +108,44 @@ L0:
   store i32 %t43, ptr %m12, align 4
   %t44 = call i32 @"?read@?$At@$1?number@?A0x74C3D617@@3HA@@QEAAHXZ"(ptr %m12)
   %t45 = add nsw i32 %t42, %t44
-  %t46 = load i32, ptr %v98, align 4
+  %t46 = load i32, ptr %v121, align 4
   %t47 = add nsw i32 %t46, %t45
-  store i32 %t47, ptr %v98, align 4
+  store i32 %t47, ptr %v121, align 4
   %t48 = call i32 @"?thrown@@YAHH@Z"(i32 1)
   %t49 = call i32 @"?in_inline@@YAHXZ"()
   %t50 = add nsw i32 %t48, %t49
   %t51 = load i32, ptr @"?count@?$Hold@UTypedefed@@@@2HA", align 4
   %t52 = add nsw i32 %t50, %t51
-  %t53 = load i32, ptr %v98, align 4
+  %t53 = load i32, ptr %v121, align 4
   %t54 = add nsw i32 %t53, %t52
-  store i32 %t54, ptr %v98, align 4
-  %t55 = call i32 @"??$one@H@@YAHH@Z"(i32 1)
-  %t56 = call i32 @"??$one@D@@YAHD@Z"(i8 97)
-  %t57 = add nsw i32 %t55, %t56
-  %t58 = call i32 @"??$later@H@@YAHH@Z"(i32 2)
-  %t59 = add nsw i32 %t57, %t58
-  %t60 = load i32, ptr @"??$variable@H@?A0x74C3D617@@3HA", align 4
-  %t61 = add nsw i32 %t59, %t60
-  %t62 = load i32, ptr @"??$variable@D@?A0x74C3D617@@3HA", align 4
+  store i32 %t54, ptr %v121, align 4
+  %t55 = load i32, ptr @"?state@@3W4<unnamed-type-state>@?A0x74C3D617@@A", align 4
+  call void @"?takes@@YAXW4<unnamed-type-state>@?A0x74C3D617@@@Z"(i32 %t55)
+  %t56 = load i32, ptr @"?count@?$Hold@W4<unnamed-enum-C>@?A0x74C3D617@@@@2HA", align 4
+  %t57 = add nsw i32 %t56, 1
+  store i32 %t57, ptr @"?count@?$Hold@W4<unnamed-enum-C>@?A0x74C3D617@@@@2HA", align 4
+  %t58 = trunc i64 4 to i32
+  %t59 = load i32, ptr @"?count@?$Hold@W4NamedEnum@@@@2HA", align 4
+  %t60 = add nsw i32 %t59, %t58
+  store i32 %t60, ptr @"?count@?$Hold@W4NamedEnum@@@@2HA", align 4
+  %t61 = call i32 @"??$one@H@@YAHH@Z"(i32 1)
+  %t62 = call i32 @"??$one@D@@YAHD@Z"(i8 97)
   %t63 = add nsw i32 %t61, %t62
-  %t64 = load i32, ptr %v98, align 4
-  %t65 = add nsw i32 %t64, %t63
-  store i32 %t65, ptr %v98, align 4
-  %t66 = load i32, ptr %v98, align 4
-  %t67 = call i32 @"?read@@YAHPEBH@Z"(ptr @"??$constant@H@@3HB")
-  %t68 = add nsw i32 %t66, %t67
-  %t69 = call i32 @"?read@@YAHPEBH@Z"(ptr @"??$own_constant@H@?A0x74C3D617@@3HB")
-  %t70 = add nsw i32 %t68, %t69
-  ret i32 %t70
+  %t64 = call i32 @"??$later@H@@YAHH@Z"(i32 2)
+  %t65 = add nsw i32 %t63, %t64
+  %t66 = load i32, ptr @"??$variable@H@?A0x74C3D617@@3HA", align 4
+  %t67 = add nsw i32 %t65, %t66
+  %t68 = load i32, ptr @"??$variable@D@?A0x74C3D617@@3HA", align 4
+  %t69 = add nsw i32 %t67, %t68
+  %t70 = load i32, ptr %v121, align 4
+  %t71 = add nsw i32 %t70, %t69
+  store i32 %t71, ptr %v121, align 4
+  %t72 = load i32, ptr %v121, align 4
+  %t73 = call i32 @"?read@@YAHPEBH@Z"(ptr @"??$constant@H@@3HB")
+  %t74 = add nsw i32 %t72, %t73
+  %t75 = call i32 @"?read@@YAHPEBH@Z"(ptr @"??$own_constant@H@?A0x74C3D617@@3HB")
+  %t76 = add nsw i32 %t74, %t75
+  ret i32 %t76
 }
 
 define linkonce_odr dso_local ptr @"??0?$Hold@V<lambda_1>@Sorted@?A0x74C3D617@@@@QEAA@V<lambda_1>@Sorted@?A0x74C3D617@@@Z"(ptr %this, i8 %a0) comdat {
@@ -337,13 +354,13 @@ define internal i32 @"?local@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
-  %v58 = alloca [1 x i8], align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v58, ptr align 1 %m0, i64 1, i1 false)
+  %v81 = alloca [1 x i8], align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v81, ptr align 1 %m0, i64 1, i1 false)
   %t0 = load i32, ptr @"?count@?$Hold@UL@?1??local@?A0x74C3D617@@YAHXZ@@@2HA", align 4
   %t1 = load i32, ptr @"?count@?$Hold@PEAUL@?1??local@?A0x74C3D617@@YAHXZ@@@2HA", align 4
   %t2 = add nsw i32 %t1, %t0
   store i32 %t2, ptr @"?count@?$Hold@PEAUL@?1??local@?A0x74C3D617@@YAHXZ@@@2HA", align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %v58, i64 1, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %v81, i64 1, i1 false)
   %t3 = load i8, ptr %m1, align 1
   %t4 = call i32 @"??$call@V<lambda_1>@?1??local@?A0x74C3D617@@YAHXZ@@@YAHV<lambda_1>@?1??local@?A0x74C3D617@@YAHXZ@@Z"(i8 %t3)
   %t5 = load i32, ptr @"?count@?$Hold@UL@?1??local@?A0x74C3D617@@YAHXZ@@@2HA", align 4
@@ -367,9 +384,9 @@ L0:
 define internal i32 @"?thrown@@YAHH@Z"(i32 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %v59 = alloca i32, align 4
-  store i32 %a0, ptr %v59, align 4
-  %t0 = load i32, ptr %v59, align 4
+  %v82 = alloca i32, align 4
+  store i32 %a0, ptr %v82, align 4
+  %t0 = load i32, ptr %v82, align 4
   %t1 = icmp sgt i32 %t0, 1000
   br i1 %t1, label %L1, label %L2
 L1:
@@ -377,7 +394,7 @@ L1:
   call void @_CxxThrowException(ptr %m0, ptr @"_TI1?AU<unnamed-type-Unnamed>@?A0x74C3D617@@")
   unreachable
 L2:
-  %t2 = load i32, ptr %v59, align 4
+  %t2 = load i32, ptr %v82, align 4
   ret i32 %t2
 }
 
@@ -390,9 +407,9 @@ define linkonce_odr dso_local i32 @"?in_inline@@YAHXZ"() comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
-  %v68 = alloca [1 x i8], align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v68, ptr align 1 %m0, i64 1, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %v68, i64 1, i1 false)
+  %v91 = alloca [1 x i8], align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v91, ptr align 1 %m0, i64 1, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %v91, i64 1, i1 false)
   %t0 = load i8, ptr %m1, align 1
   %t1 = call i32 @"??$call@V<lambda_1>@?1??in_inline@@YAHXZ@@@YAHV<lambda_1>@?1??in_inline@@YAHXZ@@Z"(i8 %t0)
   %t2 = load i32, ptr @"?count@?$Hold@PEAUL@?1??in_inline@@YAHXZ@@@2HA", align 4
@@ -402,37 +419,46 @@ L0:
 
 $"?in_inline@@YAHXZ" = comdat any
 
+define linkonce_odr dso_local void @"?takes@@YAXW4<unnamed-type-state>@?A0x74C3D617@@@Z"(i32 %a0) comdat {
+L0:
+  %v72 = alloca i32, align 4
+  store i32 %a0, ptr %v72, align 4
+  ret void
+}
+
+$"?takes@@YAXW4<unnamed-type-state>@?A0x74C3D617@@@Z" = comdat any
+
 define internal i32 @"??$one@H@@YAHH@Z"(i32 %a0) {
 L0:
-  %v70 = alloca i32, align 4
-  store i32 %a0, ptr %v70, align 4
-  %t0 = load i32, ptr %v70, align 4
-  %t1 = load i32, ptr @"static.73.7", align 4
+  %v93 = alloca i32, align 4
+  store i32 %a0, ptr %v93, align 4
+  %t0 = load i32, ptr %v93, align 4
+  %t1 = load i32, ptr @"static.96.7", align 4
   %t2 = add nsw i32 %t0, %t1
   ret i32 %t2
 }
 
 define internal i32 @"??$one@D@@YAHD@Z"(i8 %a0) {
 L0:
-  %v82 = alloca i8, align 1
-  store i8 %a0, ptr %v82, align 1
+  %v105 = alloca i8, align 1
+  store i8 %a0, ptr %v105, align 1
   ret i32 6
 }
 
 define internal i32 @"??$later@H@@YAHH@Z"(i32 %a0) {
 L0:
-  %v79 = alloca i32, align 4
-  store i32 %a0, ptr %v79, align 4
-  %t0 = load i32, ptr %v79, align 4
+  %v102 = alloca i32, align 4
+  store i32 %a0, ptr %v102, align 4
+  %t0 = load i32, ptr %v102, align 4
   %t1 = add nsw i32 %t0, 4
   ret i32 %t1
 }
 
 define internal i32 @"?read@@YAHPEBH@Z"(ptr %a0) {
 L0:
-  %v93 = alloca ptr, align 8
-  store ptr %a0, ptr %v93, align 8
-  %t0 = load ptr, ptr %v93, align 8
+  %v116 = alloca ptr, align 8
+  store ptr %a0, ptr %v116, align 8
+  %t0 = load ptr, ptr %v116, align 8
   %t1 = load i32, ptr %t0, align 4
   ret i32 %t1
 }
@@ -480,6 +506,14 @@ $"?Member@Class@@2V<lambda_1>@01@A" = comdat any
 $"?count@?$Hold@UTypedefed@@@@2HA" = comdat any
 
 @"?count@?$Hold@UTypedefed@@@@2HA" = linkonce_odr dso_local global [4 x i8] c"\02\00\00\00", comdat, align 4
+
+$"?count@?$Hold@W4<unnamed-enum-C>@?A0x74C3D617@@@@2HA" = comdat any
+
+@"?count@?$Hold@W4<unnamed-enum-C>@?A0x74C3D617@@@@2HA" = linkonce_odr dso_local global [4 x i8] c"\02\00\00\00", comdat, align 4
+
+$"?count@?$Hold@W4NamedEnum@@@@2HA" = comdat any
+
+@"?count@?$Hold@W4NamedEnum@@@@2HA" = linkonce_odr dso_local global [4 x i8] c"\02\00\00\00", comdat, align 4
 
 $"??$variable@D@?A0x74C3D617@@3HA" = comdat any
 
@@ -553,7 +587,7 @@ $"?count@?$Hold@PEAUL@?1??in_inline@@YAHXZ@@@2HA" = comdat any
 
 @"?count@?$Hold@PEAUL@?1??in_inline@@YAHXZ@@@2HA" = linkonce_odr dso_local global [4 x i8] c"\02\00\00\00", comdat, align 4
 
-@"static.73.7" = internal global i32 3, align 4
+@"static.96.7" = internal global i32 3, align 4
 
 @"static.15.8" = internal global i32 0, align 4
 

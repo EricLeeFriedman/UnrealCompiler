@@ -284,8 +284,6 @@ u64 xxh3_64(const u8* in, u64 len) {
     return xxh3_avalanche(result);
 }
 
-void put_own_mark(Mangler* m);
-
 // What tells this translation unit's names from another's, as an unnamed namespace is written:
 // "?A0x" and clang's digits, the low 32 bits of xxh3_64 of the main file's name as it was given,
 // in hexadecimal without leading zeros ("0" with no file). Type descriptors' names carry them,
@@ -1674,6 +1672,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 if (by_variable.len != 0) {
                     put(m, str_lit("W4"));
                     put_name(m, by_variable);
+                    if (c.d == 0 && shared_namespace(p, d.scope)) put_own_mark(m);
                     return put_scope(m, c.a, c.d);
                 }
                 if (first == 0) return false;
@@ -1692,6 +1691,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                     put(m, '@');
                     return true;
                 }
+                if (c.d == 0 && shared_namespace(p, d.scope)) put_own_mark(m);
                 return put_scope(m, c.a, c.d);
             }
             if (own_name == 0 && c.kind == TypeKind::Record && c.d == 0) {

@@ -22,6 +22,15 @@ using Alias = decltype([] { return 50; });
 namespace inner { auto Deep = [] { return 60; }; }
 struct Class { static inline auto Member = [] { return 70; }; };
 
+// Enumerations with no name, and the one a typedef or a class names (which every file has alike).
+enum { A, B } state;
+namespace inner { enum : short { Deep1 } *pointer; }
+enum { C, D };
+typedef enum { E } NamedEnum;
+struct Holder { enum { F } member; } holder;
+inline void takes(decltype(state)) {}
+NamedEnum named_enum;
+
 static int number = 80;
 static int function() { return 90; }
 static int local() {
@@ -62,6 +71,9 @@ int run() {
     total += h.go() + c.go() + Hold<decltype(Unnamed)>::count + local();
     total += Run<function>().value + At<&number>().value + At<&number>().read();
     total += thrown(1) + in_inline() + Hold<Typedefed>::count;
+    takes(state);
+    Hold<decltype(C)>::count += 1;
+    Hold<NamedEnum>::count += static_cast<int>(sizeof(holder));
     total += one(1) + one('a') + later(2) + variable<int> + variable<char>;
     return total + read(&constant<int>) + read(&own_constant<int>);
 }

@@ -7,10 +7,10 @@ L0:
   %t1 = call i32 @"??$Eq@HW4<unnamed-enum-Flag>@Y@@@@YAHHW4<unnamed-enum-Flag>@Y@@@Z"(i32 2, i32 2)
   %t2 = mul nsw i32 %t1, 10
   %t3 = add nsw i32 %t0, %t2
-  %t4 = call i32 @"??$Eq@HW4<unnamed-enum-Global>@@@@YAHHW4<unnamed-enum-Global>@@@Z"(i32 3, i32 3)
+  %t4 = call i32 @"??$Eq@HW4<unnamed-enum-Global>@?A0x74C3D617@@@@YAHHW4<unnamed-enum-Global>@?A0x74C3D617@@@Z"(i32 3, i32 3)
   %t5 = mul nsw i32 %t4, 100
   %t6 = add nsw i32 %t3, %t5
-  %t7 = call i32 @"??$Eq@HW4<unnamed-enum-InN>@N@@@@YAHHW4<unnamed-enum-InN>@N@@@Z"(i32 4, i32 4)
+  %t7 = call i32 @"??$Eq@HW4<unnamed-enum-InN>@?A0x74C3D617@N@@@@YAHHW4<unnamed-enum-InN>@?A0x74C3D617@N@@@Z"(i32 4, i32 4)
   %t8 = mul nsw i32 %t7, 1000
   %t9 = add nsw i32 %t6, %t8
   ret i32 %t9
@@ -49,7 +49,7 @@ L0:
 
 $"??$Eq@HW4<unnamed-enum-Flag>@Y@@@@YAHHW4<unnamed-enum-Flag>@Y@@@Z" = comdat any
 
-define internal i32 @"??$Eq@HW4<unnamed-enum-Global>@@@@YAHHW4<unnamed-enum-Global>@@@Z"(i32 %a0, i32 %a1) {
+define internal i32 @"??$Eq@HW4<unnamed-enum-Global>@?A0x74C3D617@@@@YAHHW4<unnamed-enum-Global>@?A0x74C3D617@@@Z"(i32 %a0, i32 %a1) {
 L0:
   %v31 = alloca i32, align 4
   %v32 = alloca i32, align 4
@@ -62,7 +62,7 @@ L0:
   ret i32 %t3
 }
 
-define internal i32 @"??$Eq@HW4<unnamed-enum-InN>@N@@@@YAHHW4<unnamed-enum-InN>@N@@@Z"(i32 %a0, i32 %a1) {
+define internal i32 @"??$Eq@HW4<unnamed-enum-InN>@?A0x74C3D617@N@@@@YAHHW4<unnamed-enum-InN>@?A0x74C3D617@N@@@Z"(i32 %a0, i32 %a1) {
 L0:
   %v31 = alloca i32, align 4
   %v32 = alloca i32, align 4

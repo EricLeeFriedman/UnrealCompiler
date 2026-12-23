@@ -8353,10 +8353,19 @@ static bool static_cast_makes_temporary(Emit* e, u32 node, QualType from, const 
     return takes && from != to && is_arithmetic_scalar(scalar_of(s, from)) && is_arithmetic_scalar(scalar_of(s, to));
 }
 
-// Whether `node`, through parentheses, is such a cast.
+// Whether `node`, through parentheses and on the right of a comma, is such a cast.
 static bool casts_to_temporary(Emit* e, u32 node) {
     const Parser* p = e->s->p;
-    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    for (;;) {
+        const Node& at = p->nodes.data[node];
+        if (at.kind == NodeKind::Paren && at.first != 0) {
+            node = at.first;
+        } else if (at.kind == NodeKind::Comma && at.last != 0) {
+            node = at.last;
+        } else {
+            break;
+        }
+    }
     const Node& n = p->nodes.data[node];
     if (n.kind != NodeKind::NamedCast || n.last == 0) return false;
     Expr typed = body_expr(&e->typer, node);
@@ -14229,13 +14238,16 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                        ((bound == 0 && placement != 0 && (!has_init || p->nodes.data[init].kind == NodeKind::ParenInit)) || (bound != 0 && placement == 0 && (!has_init || p->nodes.data[init].kind == NodeKind::ParenInit)));
     // "new char[n][4]{{'a'}, "bc"}" and "new int[n][2]{1, 2, 3}": as many rows as the initializers
     // make, each as a variable of the row's type takes them, and zeros after.
-    u64 rows = canonical_type(s, made).kind == TypeKind::Array && bound != 0 && placement == 0 && !empty_init ? rows_initialized(e, init, made) : 0;
+    // (Rows of characters that are all string literals are copied one literal at a time, below.)
+    bool text_rows = canonical_type(s, made).kind == TypeKind::Array && bound != 0 && placement == 0 && !empty_init;
+    for (u32 item = text_rows ? p->nodes.data[init].first : 0; item != 0 && text_rows; item = p->nodes.data[item].next) text_rows = literal_for_array(e, item, made) != 0;
+    u64 rows = canonical_type(s, made).kind == TypeKind::Array && bound != 0 && placement == 0 && !empty_init && !text_rows ? rows_initialized(e, init, made) : 0;
     const bool by_rows = rows != 0;
-    if ((canonical_type(s, made).kind == TypeKind::Array && !plain_array && !by_rows) || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
+    if ((canonical_type(s, made).kind == TypeKind::Array && !plain_array && !by_rows && !text_rows) || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
     Scalar sc = scalar_of(s, made);
     bool is_class = canonical_type(s, made).kind == TypeKind::Record;
     if (is_class && plain_layout(s, made) == nullptr) return fail(e, "new of a class that is not plain");
-    if (!is_class && !plain_array && !by_rows && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
+    if (!is_class && !plain_array && !by_rows && !text_rows && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
     Val v = {};
     v.type = typed.type;
     v.scalar = Scalar{kPointer, 64, false};

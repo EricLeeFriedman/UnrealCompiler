@@ -47,6 +47,7 @@ L0:
   store i32 5, ptr %t13, align 4
   %t14 = mul i64 2, 8
   %t15 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t14)
+  call void @llvm.memset.p0.i64(ptr align 4 %t15, i8 0, i64 16, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t15, ptr align 4 %v33, i64 8, i1 false)
   %t16 = getelementptr inbounds i8, ptr %t15, i64 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t16, ptr align 4 %v34, i64 8, i1 false)

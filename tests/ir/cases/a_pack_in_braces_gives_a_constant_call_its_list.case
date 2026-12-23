@@ -20,6 +20,11 @@ template <class T> constexpr T max(std::initializer_list<T> i) {
 template <size_t N> struct Held { char bytes[N]; };
 struct Small { static constexpr size_t v = 2; };
 struct Large { static constexpr size_t v = 9; };
+template <class... A> int many() {
+  constexpr size_t m = max({size_t(0), size_t(1), size_t(2), size_t(3), size_t(4), size_t(5), size_t(6), size_t(7), size_t(8), size_t(9), size_t(10), size_t(11), size_t(12), size_t(13), size_t(14), size_t(15), size_t(16), size_t(17), size_t(18), size_t(19), size_t(20), size_t(21), size_t(22), size_t(23), size_t(24), size_t(25), size_t(26), size_t(27), size_t(28), size_t(29), size_t(30), size_t(31), size_t(32), size_t(33), size_t(34), size_t(35), size_t(36), size_t(37), size_t(38), size_t(39), size_t(40), size_t(41), size_t(42), size_t(43), size_t(44), size_t(45), size_t(46), size_t(47), size_t(48), size_t(49), size_t(0), size_t(1), size_t(2), size_t(3), size_t(4), size_t(5), size_t(6), size_t(7), size_t(8), size_t(9), size_t(10), size_t(11), size_t(12), size_t(13), size_t(14), size_t(15), size_t(16), size_t(17), size_t(18), size_t(19), size_t(20), size_t(21), size_t(22), size_t(23), size_t(24), size_t(25), size_t(26), size_t(27), size_t(28), size_t(29), A::v...});
+  Held<m> z{};
+  return static_cast<int>(sizeof(z));
+}
 template <class First, class... A> struct Sizes {
   static int of() {
     constexpr size_t a = max({A::v...});
@@ -29,4 +34,4 @@ template <class First, class... A> struct Sizes {
     return static_cast<int>(sizeof(x) * 100 + sizeof(y));
   }
 };
-int run() { return Sizes<Large, Small, Small>::of() * 10000 + Sizes<Small, Large, Small>::of() + Sizes<Small, Small>::of() * 100; }
+int run() { return Sizes<Large, Small, Small>::of() * 10000 + Sizes<Small, Large, Small>::of() + Sizes<Small, Small>::of() * 100 + many<Large>() * 3; }

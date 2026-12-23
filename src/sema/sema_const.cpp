@@ -5624,31 +5624,48 @@ static bool list_array(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     Cells* cells = e->cells;
-    Value items[64];  // plain-data-ok: filled below up to `count`
-    u32 count = 0;
+    // (Each pack expanded first, into a buffer of its own: how many elements there are says how
+    // many cells the array takes, and the other items are read straight into theirs.)
+    Value packed[64];  // plain-data-ok: filled below up to `expanded`
+    u32 ends[8] = {};  // where each pack's elements end in `packed`
+    u32 expanded = 0;
+    u32 packs = 0;
+    u32 plain = 0;
     for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next) {
-        if (p->nodes.data[item].kind == NodeKind::Pack) {
-            if (!expanded_args(e, item, items, nullptr, &count, 64, depth)) return fail(e, Why::Call);
+        if (p->nodes.data[item].kind != NodeKind::Pack) {
+            ++plain;
             continue;
         }
-        if (count >= 64) return fail(e, Why::Call);
-        if (!eval(e, item, &items[count], depth + 1)) return false;
-        ++count;
+        if (packs == 8 || !expanded_args(e, item, packed, nullptr, &expanded, 64, depth)) return fail(e, Why::Call);
+        ends[packs++] = expanded;
     }
+    u32 count = plain + expanded;
     if (cells == nullptr || count > cells->cap - cells->count - 1) return fail(e, Why::Call);
     u32 base = cells->count;
     cells->data[base] = make_value(count, 64, true);
     cells->count += 1 + count;
     QualType element = 0;
-    for (u32 i = 0; i < count; ++i) {
-        Value v = items[i];
-        if (v.object != 0 || v.width == 0) return fail(e, Why::Call);
-        QualType type = v.type != 0 ? canonical(s, v.type) & ~kQualMask
-                                    : type_builtin(s, v.width == 64 ? (v.is_unsigned ? Builtin::ULongLong : Builtin::LongLong) : (v.is_unsigned ? Builtin::UInt : Builtin::Int));
-        TypeKind kind = type_of(s, type).kind;
-        if ((kind != TypeKind::Builtin && kind != TypeKind::Enum) || (element != 0 && type != element)) return fail(e, Why::Call);
-        element = type;
-        cells->data[base + 1 + i] = v;
+    u32 i = 0;
+    u32 from = 0;
+    u32 pack = 0;
+    for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next) {
+        bool is_pack = p->nodes.data[item].kind == NodeKind::Pack;
+        u32 here = is_pack ? ends[pack++] - from : 1;
+        for (u32 k = 0; k < here; ++k, ++i) {
+            Value v = {};
+            if (is_pack) {
+                v = packed[from++];
+            } else if (!eval(e, item, &v, depth + 1)) {
+                return false;
+            }
+            if (v.object != 0 || v.width == 0) return fail(e, Why::Call);
+            QualType type = v.type != 0 ? canonical(s, v.type) & ~kQualMask
+                                        : type_builtin(s, v.width == 64 ? (v.is_unsigned ? Builtin::ULongLong : Builtin::LongLong) : (v.is_unsigned ? Builtin::UInt : Builtin::Int));
+            TypeKind kind = type_of(s, type).kind;
+            if ((kind != TypeKind::Builtin && kind != TypeKind::Enum) || (element != 0 && type != element)) return fail(e, Why::Call);
+            element = type;
+            cells->data[base + 1 + i] = v;
+        }
     }
     *out = make_value(0, 64, true);
     out->object = base + 1;

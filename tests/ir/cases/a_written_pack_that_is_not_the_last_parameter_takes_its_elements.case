@@ -16,5 +16,10 @@ template <class... Ts> int sized(typename Fixed<Ts>::name... n, int last) { retu
 
 int run() {
     Base b = {7};
-    return metric<int, const char*>("a", "b", b) + metric<int>("c", b) + metric<int, int, long>("d", "e", "f", b) + sized<int, int>("x", "y", 5) + sized<>(3);
+    // (The address, with no target type and with one: the pack written is all it has.)
+    auto p = &sized<int, char>;
+    using F = decltype(&sized<int, char>);
+    int (*q)(const char*, const char*, int) = &sized<int, char>;
+    F r = p;
+    return metric<int, const char*>("a", "b", b) + metric<int>("c", b) + metric<int, int, long>("d", "e", "f", b) + sized<int, int>("x", "y", 5) + sized<>(3) + p("a", "b", 1) + q("c", "d", 2) + r("e", "f", 3);
 }

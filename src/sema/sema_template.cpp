@@ -3971,9 +3971,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 elements = pack_count(d.slots[k]);
             }
             if (packs != 1) return -1;
-            if (argc < pack_at + elements) return 0;
-            skipped = elements;
-            argc -= elements;
+            // (Not where only the address is taken, "&g<int, char>": there are no arguments.)
+            if (!address) {
+                if (argc < pack_at + elements) return 0;
+                skipped = elements;
+                argc -= elements;
+            }
         }
         has_pack = false;
     } else if (has_pack && ft.c >= declared &&
@@ -4506,8 +4509,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // vector-extension alias: the argument may well deduce what is left.)
         if (filled == 0) {
             for (u32 i = 0; i < argc && i < ft.c; ++i) {
-                if (is_unresolved(s, s->type_lists.data[ft.b + i]) && args[skipped != 0 && i >= pack_at ? i + skipped : i].type != 0 && !is_unresolved(s, args[skipped != 0 && i >= pack_at ? i + skipped : i].type) &&
-                    canonical_type(s, args[skipped != 0 && i >= pack_at ? i + skipped : i].type).kind == TypeKind::Vector) {
+                const Expr& actual = args[skipped != 0 && i >= pack_at ? i + skipped : i];
+                if (is_unresolved(s, s->type_lists.data[ft.b + i]) && actual.type != 0 && !is_unresolved(s, actual.type) &&
+                    canonical_type(s, actual.type).kind == TypeKind::Vector) {
                     return -1;
                 }
             }

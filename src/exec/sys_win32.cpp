@@ -95,6 +95,19 @@ bool file_delete(Arena* scratch, Str path) {
     return gone;
 }
 
+bool file_touch(Arena* scratch, Str path) {
+    Temp temp = temp_begin(scratch);
+    HANDLE file = CreateFileW(wide(scratch, path).ptr, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    temp_end(temp);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    FILETIME now = {};
+    GetSystemTimeAsFileTime(&now);
+    bool ok = SetFileTime(file, nullptr, nullptr, &now) != 0;
+    CloseHandle(file);
+    return ok;
+}
+
 // Creates one directory whose parent exists. `*no_parent` reports that the parent does not.
 static bool make_dir(Arena* scratch, Str path, bool* no_parent) {
     Temp temp = temp_begin(scratch);

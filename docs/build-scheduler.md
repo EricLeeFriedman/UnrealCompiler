@@ -100,7 +100,8 @@ or load error, or UBT's own exit code if planning failed.
 Options: `--jobs <n>` (default one per physical core, raised while the CPU has idle time; a number
 fixes it), `--max-jobs <n>` and `--cpu-target <percent>` ([adaptive job count](#adaptive-job-count)),
 `--stop-on-error`, `--report <file>`,
-`--history <file>`, `--profile`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--server <exe>`,
+`--history <file>`, `--profile`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--no-ispc-once`,
+`--server <exe>`,
 `--frontend <ucc-shim>` ([packaging.md](packaging.md#how-it-fits-together)), `--quiet`, and for
 `ubt` `--keep-actions` and `--actions <file>`.
 
@@ -452,6 +453,26 @@ It is on by default. `--no-pch-debug-info` runs the PCH compiles as UBT wrote th
 one way and translation units built the other still compile and link, because only the PCH
 compile takes the argument. The next section checks the result in a debugger. Not checked yet:
 MSVC's `link.exe` (UBT links clang-cl objects with `lld-link`).
+
+## ISPC files compiled once
+
+UBT runs ISPC twice on every `.ispc` file. The first run (`-h`) writes the header the module's C++
+code includes; ISPC compiles the file for all of its targets to do that, and drops the code. The
+second (`-o`) compiles it again for the objects. In a clean editor build of 3,900 actions the 45
+header runs took 435 s of CPU time, a tenth of the build's.
+
+So in a build of at least 500 actions the header's action runs the object's command with `-h` and
+`-MMM` added, which writes everything at once. The object's action then starts nothing: it gives the
+objects the time of now. They need that because UBT has them depend on the dependency list, which
+ISPC writes last, and would otherwise build them again the next time.
+
+The module's C++ files then wait for the objects as well as the header. That costs nothing while
+there is other work for every job, but an edit of one `.ispc` file would wait longer. So in a smaller
+build, and when agents help (`--uba`), both commands run, and the header's gets `-O0`: the same 45
+headers then took 275 s in place of 376 s, and all 270 files they wrote were the same.
+
+Two commands are only joined if the tool, the directory and the arguments agree and the object's
+action waits on nothing the header's does not. `--no-ispc-once` runs both as UBT wrote them.
 
 ## Same output as UBT's executor
 

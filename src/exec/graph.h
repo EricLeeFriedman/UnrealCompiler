@@ -36,6 +36,7 @@ enum class Route : u8 {
     Spawn,     // start `command_path` with `command_args`: clang-cl, cl, the linker, anything else
     Server,    // the compile server runs the same command, in a process that stays up between builds
     Frontend,  // compile in our own frontend (not implemented)
+    Stamp,     // an action it waits on wrote its outputs too (graph_ispc_once): give them the time of now
 };
 
 constexpr u8 kActionDeleteOutputsOnError = 1;  // UBT: bDeleteProducedItemsOnError
@@ -169,6 +170,24 @@ void graph_analyze(Graph* graph);
 // every module that uses it. Returns how many compiles have the argument. Call after
 // graph_analyze.
 u32 graph_share_pch_debug_info(Graph* graph);
+
+// UBT compiles each .ispc file twice: once for the header the C++ code includes, dropping the code
+// it made, and once for the objects. With `merge`, the first command becomes the second with the
+// header asked for too, and the second action only stamps the objects (Route::Stamp), which UBT
+// wants newer than the dependency list the first writes. That is for a build with more work than
+// job slots: the C++ code waits for the objects as well. A header command that stays on its own
+// gets `-O0`, which the header does not depend on. Commands not of the form UBT writes are left
+// alone. Call once, after graph_link.
+struct IspcOnce {
+    u32 merged;    // files compiled once
+    u32 headers;   // header commands that stay, with -O0
+};
+UC_ASSERT_PLAIN_DATA(IspcOnce);
+IspcOnce graph_ispc_once(Graph* graph, bool merge);
+
+// How many actions a build has at least when graph_ispc_once should merge. An edit of one .ispc file
+// is under it: there both commands run at once, and the C++ code is better off with its header early.
+constexpr u32 kIspcMergeMinActions = 500;
 
 // Sends every compile through the compile server (docs/compile-server.md). The server runs the
 // command UBT wrote, so the outputs are the same; it is the warm process our own compiler will

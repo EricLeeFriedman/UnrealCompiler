@@ -148,6 +148,19 @@ same bytes with and without them; run that check before suspecting them.
   UBT's order happened to hide it. Behaviour and binary size: none.
 - **Measured:** [build-scheduler.md](build-scheduler.md).
 
+### ISPC files compiled once (`ucc-build`)
+- **What it does:** UBT compiles each `.ispc` file twice, for its header and for its objects. One run
+  writes both; the action for the objects only gives them a new time. Where the two runs stay apart,
+  the header's gets `-O0`.
+- **When it is on:** builds run through `ucc-build`: one run in builds of 500 actions or more without
+  agents, `-O0` in the others.
+- **Turn it off:** `ucc-build --no-ispc-once`, or `UCC_BUILD_DISABLE=1` for UBT's own executor.
+- **Effect on the output:** output-neutral: the objects come from UBT's own arguments, and ISPC's
+  headers do not depend on the optimisation level (45 of 45 the same).
+- **Risks:** correctness: a header that did depend on it would be the one the objects were made with.
+  Behaviour: a module's C++ files start after its ISPC objects. Binary size: none.
+- **Measured:** [build-scheduler.md](build-scheduler.md#ispc-files-compiled-once).
+
 ### Adaptive job count (`ucc-build`)
 - **What it does:** starts more actions than one per physical core while the machine's CPU is less
   than 100% busy and memory is 10 points or more short of the memory brake, up to two per logical

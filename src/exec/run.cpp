@@ -188,11 +188,30 @@ static bool fits_above_floor(const Runner* r, u32 action) {
 
 // ---------------------------------------------------------------- running one action
 
+// Route::Stamp: the action's outputs are there already. One that is not fails the action.
+static SpawnResult stamp_outputs(Arena* arena, const Graph& graph, const Action& action) {
+    SpawnResult result = {};
+    result.started = true;
+    Text missing = {};
+    text_init(&missing, arena);
+    for (u32 f = action.outputs.first, f_end = f + action.outputs.count; f < f_end; ++f) {
+        Str file = graph_str(&graph, graph.files[f]);
+        if (file_touch(arena, file)) continue;
+        put(&missing, "ucc-build: ");
+        put(&missing, file);
+        put(&missing, " was not written (--no-ispc-once runs ISPC's commands as UBT wrote them)\n");
+        result.exit_code = 1;
+    }
+    result.output = text_str(&missing);
+    return result;
+}
+
 SpawnResult run_action(void* context, Arena* arena, const Graph& graph, u32 index) {
     ActionRunner* runner = static_cast<ActionRunner*>(context);
     const Action& action = graph.actions[index];
+    if (action.route == Route::Stamp) return stamp_outputs(arena, graph, action);
     // Route::Frontend is where a compile will go to our own compiler. Nothing chooses it yet, so
-    // every action is the command UBT wrote, run as UBT would run it, here or in the server.
+    // every other action is the command UBT wrote, run as UBT would run it, here or in the server.
     SpawnDesc desc = {};
     desc.command_path = graph_str(&graph, action.command_path);
     desc.arguments = graph_str(&graph, action.command_args);

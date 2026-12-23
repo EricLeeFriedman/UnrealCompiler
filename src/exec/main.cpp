@@ -47,6 +47,7 @@ static const char kUsage[] =
     "  --memory-limit <p> start nothing new while p% of memory is in use (default 90, 100 = never hold)\n"
     "  --stop-on-error    start nothing new after the first failure\n"
     "  --no-pch-debug-info  run PCH compiles exactly as UBT wrote them\n"
+    "  --no-ispc-once     run ISPC's commands exactly as UBT wrote them: twice for each file\n"
     "  --share-inline     compile each inline function once per DLL: our frontend's compiles of a\n"
     "                     link run in two halves with a share step between them (not with --uba)\n"
     "  --server <exe>     send compiles to the compile server, starting this one if none runs\n"
@@ -82,6 +83,7 @@ struct Options {
     UbaOptions uba;
     bool keep_actions;
     bool no_pch_debug_info;
+    bool no_ispc_once;
     bool share_inline;
     bool profile;
     Slice<Str> ubt;  // the UBT executable and its arguments
@@ -153,6 +155,8 @@ static bool parse_options(Slice<Str> args, Options* options) {
             options->run.stop_on_error = true;
         } else if (str_eq(arg, str_lit("--no-pch-debug-info"))) {
             options->no_pch_debug_info = true;
+        } else if (str_eq(arg, str_lit("--no-ispc-once"))) {
+            options->no_ispc_once = true;
         } else if (str_eq(arg, str_lit("--profile"))) {
             options->profile = true;
         } else if (str_eq(arg, str_lit("--share-inline"))) {
@@ -235,6 +239,10 @@ static int build(Arena* arena, const Options& options, Str path) {
     }
     graph_analyze(graph);
     u32 pch_debug_info = options.no_pch_debug_info ? 0 : graph_share_pch_debug_info(graph);
+    // (Agents take the compiles this machine has no slot for, so with them nothing is gained by
+    // having the C++ code wait for the objects.)
+    IspcOnce ispc = {};
+    if (!options.no_ispc_once) ispc = graph_ispc_once(graph, options.uba.binaries_dir.len == 0 && graph->actions.count >= kIspcMergeMinActions);
     if (options.server_exe.len != 0) graph_route_to_server(graph);
     Str clang_cl = {};
     bool clang_cl_is_shim = false;
@@ -269,6 +277,11 @@ static int build(Arena* arena, const Options& options, Str path) {
     if (!options.run.quiet || !run) {
         put_analysis_summary(&text, *graph);
         put_timing_summary(&text, *graph);
+        if (ispc.merged != 0) {
+            put(&text, "ucc-build: ");
+            put_u64(&text, ispc.merged);
+            put(&text, " ISPC files are compiled once for their header and their objects\n");
+        }
         if (pch_debug_info != 0) {
             put(&text, "ucc-build: ");
             put_u64(&text, pch_debug_info);

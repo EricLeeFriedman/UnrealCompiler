@@ -15,6 +15,10 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <sys/time.h>
+#endif
 
 using namespace uc;
 using namespace uc::exec;
@@ -360,6 +364,99 @@ static void test_graph_msvc(Arena* arena) {
     CHECK(g->compiles[1].pch_action == 1 && g->compiles[2].pch_action == 1);
     CHECK(g->compiles[1].group == g->compiles[2].group && g->groups[g->compiles[1].group].count == 2);
     CHECK(g->groups.count == 1 + 2);
+    graph_destroy(g);
+}
+
+// UBT's two ISPC commands for a file, in one build: A is the usual pair. B's object command has other
+// definitions, C's waits on something its header's does not, D's has more than a response file. E's
+// header command also makes an object, F's says how to optimise, and G is not ISPC.
+static void test_graph_ispc(Arena* arena) {
+    static const char kIspc[] = R"json({ "Environment": {}, "Actions": [
+      { "Id": 0, "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "D:\\E\\ispc.exe",
+        "CommandArguments": "@\"Ah.rsp\"", "ResponseFileContents": [ "\"A.ispc\"", "-h \"../My Int/A.h\"", "-MMM \"../My Int/A.txt\"",
+          "--target=avx2-i32x8", "-I\"Runtime/Core\"", "-DO=1" ],
+        "PrerequisiteActions": [ 13 ], "bCanExecuteRemotely": true, "ProducedItems": [ "D:\\E\\My Int\\A.h", "D:\\E\\My Int\\A.txt" ] },
+      { "Id": 1, "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "D:\\E\\ispc.exe",
+        "CommandArguments": "@\"A.rsp\"", "ResponseFileContents": [ "\"A.ispc\"", "-o \"../My Int/A.obj\"",
+          "--target=avx2-i32x8", "-O3", "-I\"Runtime/Core\"", "-DO=1" ],
+        "PrerequisiteActions": [ 0, 13 ], "bCanExecuteRemotely": true, "ProducedItems": [ "D:\\E\\My Int\\A.obj" ] },
+      { "Id": 2, "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "D:\\E\\ispc.exe",
+        "CommandArguments": "@\"Bh.rsp\"", "ResponseFileContents": [ "\"B.ispc\"", "-h \"../Int/B.h\"", "-DX=1" ],
+        "PrerequisiteActions": [], "ProducedItems": [ "D:\\E\\Int\\B.h" ] },
+      { "Id": 3, "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "D:\\E\\ispc.exe",
+        "CommandArguments": "@\"B.rsp\"", "ResponseFileContents": [ "\"B.ispc\"", "-o \"../Int/B.obj\"", "-DX=2" ],
+        "PrerequisiteActions": [ 2 ], "ProducedItems": [ "D:\\E\\Int\\B.obj" ] },
+      { "Id": 4, "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "D:\\E\\ispc.exe",
+        "CommandArguments": "@\"Ch.rsp\"", "ResponseFileContents": [ "\"C.ispc\"", "-h \"../Int/C.h\"" ],
+        "PrerequisiteActions": [], "ProducedItems": [ "D:\\E\\Int\\C.h" ] },
+      { "Id": 5, "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "D:\\E\\ispc.exe",
+        "CommandArguments": "@\"C.rsp\"", "ResponseFileContents": [ "\"C.ispc\"", "-o \"../Int/C.obj\"" ],
+        "PrerequisiteActions": [ 4, 13 ], "ProducedItems": [ "D:\\E\\Int\\C.obj" ] },
+      { "Id": 6, "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "D:\\E\\ispc.exe",
+        "CommandArguments": "@\"Dh.rsp\"", "ResponseFileContents": [ "\"D.ispc\"", "-h \"../Int/D.h\"" ],
+        "PrerequisiteActions": [], "ProducedItems": [ "D:\\E\\Int\\D.h" ] },
+      { "Id": 7, "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "D:\\E\\ispc.exe",
+        "CommandArguments": "@\"D.rsp\" /EXTRACTEXPORTS", "ResponseFileContents": [ "\"D.ispc\"", "-o \"../Int/D.obj\"" ],
+        "PrerequisiteActions": [ 6 ], "ProducedItems": [ "D:\\E\\Int\\D.obj" ] },
+      { "Id": 8, "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "D:\\E\\ispc.exe",
+        "CommandArguments": "@\"E.rsp\"", "ResponseFileContents": [ "\"E.ispc\"", "-h \"../Int/E.h\"", "-o \"../Int/E.obj\"" ],
+        "PrerequisiteActions": [], "ProducedItems": [ "D:\\E\\Int\\E.h", "D:\\E\\Int\\E.obj" ] },
+      { "Id": 9, "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "D:\\E\\ispc.exe",
+        "CommandArguments": "@\"F.rsp\"", "ResponseFileContents": [ "\"F.ispc\"", "-h \"../Int/F.h\"", "-O1" ],
+        "PrerequisiteActions": [], "ProducedItems": [ "D:\\E\\Int\\F.h" ] },
+      { "Id": 10, "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "D:\\E\\other.exe",
+        "CommandArguments": "@\"G.rsp\"", "ResponseFileContents": [ "-h \"../Int/G.h\"" ],
+        "PrerequisiteActions": [], "ProducedItems": [ "D:\\E\\Int\\G.h" ] },
+      { "Id": 13, "Type": "Other", "CommandPath": "gen.exe", "CommandArguments": "", "PrerequisiteActions": [],
+        "ProducedItems": [ "D:\\E\\Source\\A.ispc" ] } ] })json";
+    const char* const as_written[11] = {"@\"Ah.rsp\"", "@\"A.rsp\"", "@\"Bh.rsp\"", "@\"B.rsp\"", "@\"Ch.rsp\"", "@\"C.rsp\"",
+                                        "@\"Dh.rsp\"", "@\"D.rsp\" /EXTRACTEXPORTS", "@\"E.rsp\"", "@\"F.rsp\"", "@\"G.rsp\""};
+    for (u32 merge = 0; merge < 2; ++merge) {
+        Graph* g = load(arena, kIspc);
+        IspcOnce once = graph_ispc_once(g, merge != 0);
+        CHECK(once.merged == merge && once.headers == 4 - merge);
+        for (u32 i = 0; i < 11; ++i) {
+            Text want = {};
+            text_init(&want, arena);
+            if (i == 0 && merge) put(&want, "@\"A.rsp\" -h \"../My Int/A.h\" -MMM \"../My Int/A.txt\"");
+            else put(&want, as_written[i]);
+            if ((i == 0 && !merge) || i == 2 || i == 4 || i == 6) put(&want, " -O0");
+            CHECK(str_eq(graph_str(g, g->actions[i].command_args), text_str(&want)));
+            bool stamp = i == 1 && merge;
+            CHECK(g->actions[i].route == (stamp ? Route::Stamp : Route::Spawn));
+        }
+        CHECK((g->actions[0].flags & kActionRemote) != 0 && ((g->actions[1].flags & kActionRemote) == 0) == (merge != 0));
+        graph_destroy(g);
+    }
+}
+
+// A stamped action starts nothing: its outputs get the time of now, and one that is missing fails it.
+static void test_run_stamp(Arena* arena) {
+    Graph* g = load(arena, R"json({"Actions":[ {"Id":0,"Type":"Compile","CommandPath":"no-such-program","CommandArguments":"",
+        "PrerequisiteActions":[],"ProducedItems":["exec_test_stamp_a.tmp","exec_test_stamp_b.tmp"]} ]})json");
+    g->actions[0].route = Route::Stamp;
+    Str a = graph_str(g, g->files[g->actions[0].outputs.first]);
+    Str b = graph_str(g, g->files[g->actions[0].outputs.first + 1]);
+    CHECK(file_write(arena, a, str_lit("a")) && file_delete(arena, b));
+    ActionRunner runner = {};
+    SpawnResult result = run_action(&runner, arena, *g, 0);
+    CHECK(result.started && result.exit_code == 1);
+    CHECK(strstr(push_str(arena, result.output).data, "exec_test_stamp_b.tmp was not written") != nullptr);
+    CHECK(strstr(push_str(arena, result.output).data, "exec_test_stamp_a.tmp") == nullptr);
+    CHECK(file_write(arena, b, str_lit("b")));
+#ifndef _WIN32
+    timeval old[2] = {{1000, 0}, {1000, 0}};
+    CHECK(utimes(push_str(arena, a).data, old) == 0);
+#endif
+    result = run_action(&runner, arena, *g, 0);
+    CHECK(result.started && result.exit_code == 0 && result.output.len == 0);
+#ifndef _WIN32
+    struct stat info = {};
+    CHECK(stat(push_str(arena, a).data, &info) == 0 && info.st_mtime > 1000);
+#endif
+    u64 size = 0;
+    CHECK(file_size(arena, a, &size) && size == 1);  // the contents stay
+    CHECK(file_delete(arena, a) && file_delete(arena, b));
     graph_destroy(g);
 }
 
@@ -1282,8 +1379,10 @@ int main() {
     test_graph_load(&arena);
     test_graph_analysis(&arena);
     test_graph_msvc(&arena);
+    test_graph_ispc(&arena);
     test_graph_errors(&arena);
     test_run_order(&arena);
+    test_run_stamp(&arena);
     test_run_priority(&arena);
     test_run_parallel(&arena);
     test_run_failure(&arena);

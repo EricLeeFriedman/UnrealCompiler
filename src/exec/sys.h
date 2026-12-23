@@ -20,6 +20,8 @@ bool file_write(Arena* scratch, Str path, Str data);
 bool file_size(Arena* scratch, Str path, u64* size);
 // Deletes a file. True if it is gone afterwards, including when it was never there.
 bool file_delete(Arena* scratch, Str path);
+// Makes a file's last write time now. False if the file is not there.
+bool file_touch(Arena* scratch, Str path);
 
 // Creates a directory and any parents it lacks. True if it exists afterwards.
 bool dir_create(Arena* scratch, Str path);

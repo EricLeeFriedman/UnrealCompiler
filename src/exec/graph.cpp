@@ -541,6 +541,19 @@ u32 graph_route_to_frontend(Graph* graph, Str clang_cl, Str shim) {
     return routed;
 }
 
+// `args`, a space and `suffix`, interned.
+static StrId with_suffix(Graph* graph, StrId args, Str suffix) {
+    Temp temp = temp_begin(&graph->scratch);
+    Str a = graph_str(graph, args);
+    char* text = push_array<char>(&graph->scratch, a.len + 1 + suffix.len);
+    if (a.len != 0) std::memcpy(text, a.data, a.len);
+    text[a.len] = ' ';
+    std::memcpy(text + a.len + 1, suffix.data, suffix.len);
+    StrId id = strtab_intern(&graph->strings, Str{text, a.len + 1 + suffix.len});
+    temp_end(temp);
+    return id;
+}
+
 u32 graph_share_pch_debug_info(Graph* graph) {
     const Str extra = str_lit(ucc::kPchDebugInfoArg);
     u32 changed = 0;
@@ -559,15 +572,88 @@ u32 graph_share_pch_debug_info(Graph* graph) {
         ++changed;
         Str args = graph_str(graph, action->command_args);
         if (args.len >= extra.len && str_eq(Str{args.data + args.len - extra.len, extra.len}, extra)) continue;
-        Temp temp = temp_begin(&graph->scratch);
-        char* with_extra = push_array<char>(&graph->scratch, args.len + 1 + extra.len);
-        std::memcpy(with_extra, args.data, args.len);
-        with_extra[args.len] = ' ';
-        std::memcpy(with_extra + args.len + 1, extra.data, extra.len);
-        action->command_args = strtab_intern(&graph->strings, Str{with_extra, args.len + 1 + extra.len});
-        temp_end(temp);
+        action->command_args = with_suffix(graph, action->command_args, extra);
     }
     return changed;
+}
+
+static Str rsp_arg(const Graph* graph, const Action& action, u32 k) { return graph_str(graph, graph->rsp_args[action.rsp.first + k]); }
+
+// Whether `object` compiles what `header` does, with objects as its output, and can run as soon as
+// `header` can: the same tool and directory, the header command's arguments, in order, all among the object
+// command's (but for the two outputs), and no other prerequisite.
+static bool ispc_pair(const Graph* graph, u32 header_index, const Action& object) {
+    const Action& header = graph->actions[header_index];
+    if (object.command_path != header.command_path || object.working_dir != header.working_dir) return false;
+    // Arguments go after the command's, so it has to be the response file and nothing else.
+    Str command = graph_str(graph, object.command_args);
+    if (command.len == 0 || command.data[0] != '@' || command.data[command.len - 1] != '"') return false;
+    for (u32 e = object.prereqs.first, e_end = e + object.prereqs.count; e < e_end; ++e) {
+        bool known = graph->edges[e] == header_index;
+        for (u32 h = header.prereqs.first, h_end = h + header.prereqs.count; h < h_end; ++h) known |= graph->edges[h] == graph->edges[e];
+        if (!known) return false;
+    }
+    bool writes_object = false;
+    u32 h = 0;
+    for (u32 k = 0; k < object.rsp.count; ++k) {
+        Str arg = rsp_arg(graph, object, k);
+        if (str_eq(arg, str_lit("-h")) || str_eq(arg, str_lit("-MMM"))) return false;
+        writes_object |= str_eq(arg, str_lit("-o"));
+        while (h < header.rsp.count && (str_eq(rsp_arg(graph, header, h), str_lit("-h")) || str_eq(rsp_arg(graph, header, h), str_lit("-MMM")))) h += 2;
+        if (h < header.rsp.count && str_eq(arg, rsp_arg(graph, header, h))) ++h;
+    }
+    while (h < header.rsp.count && (str_eq(rsp_arg(graph, header, h), str_lit("-h")) || str_eq(rsp_arg(graph, header, h), str_lit("-MMM")))) h += 2;
+    return writes_object && h == header.rsp.count;
+}
+
+IspcOnce graph_ispc_once(Graph* graph, bool merge) {
+    IspcOnce done = {};
+    for (u32 i = 0; i < graph->actions.count; ++i) {
+        Action* header = &graph->actions[i];
+        Str command = graph_str(graph, header->command_path);
+        if (!path_ends_with(command, str_lit("ispc.exe")) && !path_ends_with(command, str_lit("ispc"))) continue;
+        // Only a command that writes a header and no code. One that says how to optimise keeps that.
+        Temp temp = temp_begin(&graph->scratch);
+        Text outputs = {};  // its arguments that name the header and the dependency list
+        text_init(&outputs, &graph->scratch);
+        bool writes_header = false;
+        bool other = false;
+        for (u32 k = 0; k < header->rsp.count; ++k) {
+            Str arg = rsp_arg(graph, *header, k);
+            if (arg.len < 2 || arg.data[0] != '-') continue;
+            other |= arg.data[1] == 'o' || arg.data[1] == 'O' || str_eq(arg, str_lit("-g"));
+            bool is_header = str_eq(arg, str_lit("-h"));
+            if (!is_header && !str_eq(arg, str_lit("-MMM"))) continue;
+            writes_header |= is_header;
+            if (++k == header->rsp.count) {
+                other = true;
+                break;
+            }
+            put(&outputs, outputs.chars.count == 0 ? "" : " ");
+            put(&outputs, arg);
+            put(&outputs, " \"");
+            put(&outputs, rsp_arg(graph, *header, k));
+            put(&outputs, "\"");
+        }
+        if (writes_header && !other) {
+            Action* object = nullptr;
+            for (u32 e = header->dependents.first, e_end = e + header->dependents.count; merge && !object && e < e_end; ++e) {
+                Action* after = &graph->actions[graph->reverse_edges[e]];
+                if (after->route != Route::Stamp && ispc_pair(graph, i, *after)) object = after;
+            }
+            if (object) {
+                header->command_args = with_suffix(graph, object->command_args, text_str(&outputs));
+                object->route = Route::Stamp;
+                object->flags &= static_cast<u8>(~(kActionRemote | kActionInUba));
+                ++done.merged;
+            } else {
+                header->command_args = with_suffix(graph, header->command_args, str_lit("-O0"));
+                ++done.headers;
+            }
+        }
+        temp_end(temp);
+    }
+    return done;
 }
 
 // `prefix` and a space before `args`, interned.

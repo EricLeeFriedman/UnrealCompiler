@@ -87,6 +87,13 @@ bool file_delete(Arena* scratch, Str path) {
     return gone;
 }
 
+bool file_touch(Arena* scratch, Str path) {
+    Temp temp = temp_begin(scratch);
+    bool ok = utimes(push_str(scratch, path).data, nullptr) == 0;
+    temp_end(temp);
+    return ok;
+}
+
 // Creates one directory whose parent exists. `*no_parent` reports that the parent does not.
 static bool make_dir(Arena* scratch, Str path, bool* no_parent) {
     Temp temp = temp_begin(scratch);

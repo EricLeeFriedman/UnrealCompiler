@@ -1,0 +1,55 @@
+int g[3] = {1, 2, 3};
+auto [ga, gb, gc] = g;
+auto [ha, hb, hc](g);
+const auto [ca, cb, cc] = g;
+auto& [ra, rb, rc] = g;
+struct S { int low : 3; int high; };
+S s{2, 5};
+auto [p, q] = s;
+auto& [t, u] = s;
+namespace N {
+struct T { int a, b; };
+T make() { return {4, 6}; }
+auto [x, y] = make();
+int sum() { x += 1; return x + y; }
+}
+const auto& [ma, mb] = N::make();
+static auto [sa, sb, sc] = g;
+namespace std {
+template <class T> struct tuple_size;
+template <unsigned long long I, class T> struct tuple_element;
+}
+struct Values { int v[2]; template <int I> int get() { return v[I] + 1; } };
+struct Refs { int v[2]; template <int I> int& get() { return v[I]; } };
+namespace std {
+template <> struct tuple_size<Values> { static constexpr int value = 2; };
+template <unsigned long long I> struct tuple_element<I, Values> { using type = int; };
+template <> struct tuple_size<Refs> { static constexpr int value = 2; };
+template <unsigned long long I> struct tuple_element<I, Refs> { using type = int; };
+}
+auto [va, vb] = Values{{7, 8}};
+Refs refs{{3, 4}};
+auto& [rx, ry] = refs;
+int& bound_to_a_name = rx;
+struct Counted { int a, b; };
+Counted make_counted() { static int made; return Counted{++made, 5}; }
+int kept(int set) {
+    static auto [x, y, z] = g;
+    static auto [p, q] = make_counted();
+    static auto& [r, s, t] = g;
+    if (set) { x = set; p += set; r = set; }
+    return x + y + z + p + q + r;
+}
+int run() {
+    int total = 0;
+    ga = 40; ha = 50; rb = 20; p = 1; u = 9;
+    total = ga + g[0] + gb + ha + hb + ca + cc;
+    total = total * 100 + ra + g[1] + rb;
+    total = total * 100 + p + q + t + u + s.high + s.low;
+    total = total * 100 + N::sum() + N::y + ma + mb + sa + sb + sc;
+    va += 10; ry = 30; bound_to_a_name = 25;
+    total = total * 100 + va + vb + refs.v[0] + refs.v[1] + rx;
+    int first = kept(0), second = kept(10);
+    total += first * 10000 + second * 100 + kept(0);
+    return total;
+}

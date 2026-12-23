@@ -1,0 +1,19 @@
+// A union whose member is not copied or moved trivially has a deleted copy, and so does a class holding it.
+namespace anonA_ { struct A { int v; A& operator=(A&&) { return *this; } }; struct T { union { A a; int i; }; }; }
+namespace anonC_ { struct A { int v; A() {} A(const A&) {} }; struct T { union { A a; int i; }; T() : i(0) {} }; }
+namespace anonC2_ { struct A { int v; A(const A&) {} }; struct T { union { A a; int i; }; }; }
+namespace named_ { struct A { int v; A(const A&) {} }; union U { A a; int i; }; struct T { U u; }; }
+namespace uni_ { struct A { int v; A(const A&) {} }; union T { A a; int i; }; }
+namespace del_ { struct A { int v; A(const A&) = delete; }; struct T { union { A a; int i; }; }; }
+namespace ok_ { struct A { int v; }; struct T { union { A a; int i; }; }; }
+int run() {
+    int r = 0;
+    r = r * 4 + __is_constructible(anonA_::T, const anonA_::T&) + 2 * __is_constructible(anonA_::T, anonA_::T&&);
+    r = r * 4 + __is_constructible(anonC_::T, const anonC_::T&) + 2 * __is_constructible(anonC_::T, anonC_::T&&);
+    r = r * 4 + __is_constructible(anonC2_::T, const anonC2_::T&) + 2 * __is_constructible(anonC2_::T, anonC2_::T&&);
+    r = r * 4 + __is_constructible(named_::T, const named_::T&) + 2 * __is_constructible(named_::T, named_::T&&);
+    r = r * 4 + __is_constructible(uni_::T, const uni_::T&) + 2 * __is_constructible(uni_::T, uni_::T&&);
+    r = r * 4 + __is_constructible(del_::T, const del_::T&) + 2 * __is_constructible(del_::T, del_::T&&);
+    r = r * 4 + __is_constructible(ok_::T, const ok_::T&) + 2 * __is_constructible(ok_::T, ok_::T&&);
+    return r % 251;
+}

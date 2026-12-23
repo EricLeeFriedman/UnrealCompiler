@@ -5090,15 +5090,19 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
     u32 unit = scalar_of(s, array.a).bits / 8;
     if (unit != 1 && unit != 2 && unit != 4) return fail(e, "a string literal that is not an array of characters");
     u64 start = arena_pos(e->scratch);
-    if (n.extra == n.tok + 1 && kw_at(s, n.tok) == Kw::func_name) {
-        // "__func__", "__FUNCTION__", "L__FUNCTION__": the function's name, as semantic analysis spells it.
-        u64 name_at = arena_pos(&s->scratch);
-        Str name = body_function_name(&e->typer, node, &s->scratch);
-        if (name.len == 0) return fail(e, "a function's name where it is not known");
-        for (u64 i = 0; i < name.len; ++i) push_units(e->scratch, static_cast<u8>(name.data[i]), unit, true);
-        arena_reset_to(&s->scratch, name_at);
-    }
-    for (u32 t = n.tok; t < n.extra && kw_at(s, n.tok) != Kw::func_name; ++t) {
+    bool named = false;  // a function's name is among its pieces
+    for (u32 t = n.tok; t < n.extra; ++t) {
+        if (kw_at(s, t) == Kw::func_name) {
+            // "__func__", "__FUNCTION__", "L__FUNCTION__": the function's name, as semantic
+            // analysis spells it, alone or joined to literals.
+            named = true;
+            u64 name_at = arena_pos(&s->scratch);
+            Str name = body_function_name(&e->typer, node, t, &s->scratch);
+            if (name.len == 0) return fail(e, "a function's name where it is not known");
+            for (u64 i = 0; i < name.len; ++i) push_units(e->scratch, static_cast<u8>(name.data[i]), unit, true);
+            arena_reset_to(&s->scratch, name_at);
+            continue;
+        }
         const PpToken& tok = tok_at(s, t);
         bool is_string = tok.kind == Tok::StringLiteral || tok.kind == Tok::WideStringLiteral || tok.kind == Tok::Utf8StringLiteral ||
                          tok.kind == Tok::Utf16StringLiteral || tok.kind == Tok::Utf32StringLiteral;
@@ -5212,7 +5216,7 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
     if (bytes.len != array.b * unit) return fail(e, "a string literal whose length is not its type's");
     // (A literal is one object wherever its value is used: "= COLOR_DARK_WHITE" points where
     // COLOR_DARK_WHITE does. __func__ is each function's own.)
-    bool own = n.extra == n.tok + 1 && kw_at(s, n.tok) == Kw::func_name;
+    bool own = named;
     u32* known = own ? nullptr : e->m->string_of_node.find_or_add(u64{node}, 0);
     u32 index = 0;
     if (known != nullptr && *known != 0) {
@@ -9858,7 +9862,7 @@ Val conditional_made(Emit* e, u32 node, Str into) {
     ++e->conditional;
     for (u32 i = 0; i < 2; ++i) {
         begin_block(e, labels[i]);
-        if (made.len == 0 && s->p->nodes.data[operands[i]].kind == NodeKind::Throw) {
+        if (is_throw_operand(s->p, operands[i])) {
             // (An operand that throws, "c ? a : throw x": no value; its path never reaches the join.)
             expr(e, operands[i]);
             if (e->why != nullptr) return Val{};
@@ -11824,35 +11828,36 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     }
     if (name.len > 10 && std::memcmp(name.data, "__builtin_", 10) == 0) {
         Str rest = Str{name.data + 10, name.len - 10};
-        // ceil, floor, trunc, round and copysign: LLVM's own, on a float or a double (a long
-        // double is a double here).
-        static const char* const rounding[] = {"ceil", "floor", "trunc", "round", "copysign"};
-        for (u32 i = 0; i < 5; ++i) {
-            Str op = str_from_cstr(rounding[i]);
+        // ceil, floor, trunc, round, copysign and their like: LLVM's own, as clang has them, on a
+        // float or a double (a long double is a double here).
+        static const char* const math[][2] = {{"ceil", "ceil"},  {"floor", "floor"}, {"trunc", "trunc"}, {"round", "round"},
+                                              {"fabs", "fabs"},  {"rint", "rint"},   {"nearbyint", "nearbyint"},
+                                              {"copysign", "copysign"}, {"fmax", "maxnum"}, {"fmin", "minnum"}, {"fma", "fma"}};
+        for (u32 i = 0; i < sizeof(math) / sizeof(math[0]); ++i) {
+            Str op = str_from_cstr(math[i][0]);
             bool f32 = rest.len == op.len + 1 && rest.data[op.len] == 'f';
             bool long_double = rest.len == op.len + 1 && rest.data[op.len] == 'l';
             if ((rest.len != op.len && !f32 && !long_double) || std::memcmp(rest.data, op.data, op.len) != 0) continue;
-            u32 operands = i == 4 ? 2 : 1;
+            u32 operands = i >= 7 && i <= 9 ? 2 : i == 10 ? 3 : 1;
             if (argc != operands || v.scalar.kind != kFloat) break;
             Scalar wide = {kFloat, static_cast<u8>(f32 ? 32 : 64), true};
             const char* ty = f32 ? "float" : "double";
-            Str texts[2] = {};
+            Str texts[3] = {};
             for (u32 k = 0; k < operands; ++k) {
                 Val x = rvalue(e, args[k]);
                 if (e->why != nullptr) return Val{};
                 texts[k] = to_scalar(e, x, wide, false);
                 if (e->why != nullptr) return Val{};
             }
-            char* declaration = static_cast<char*>(arena_push(e->scratch, 96, 1));
-            std::snprintf(declaration, 96, "%s @llvm.%s.%s(%s%s%s)", ty, rounding[i], f32 ? "f32" : "f64", ty, operands == 2 ? ", " : "", operands == 2 ? ty : "");
+            char* declaration = static_cast<char*>(arena_push(e->scratch, 128, 1));
+            std::snprintf(declaration, 128, "%s @llvm.%s.%s(%s%s%s%s%s)", ty, math[i][1], f32 ? "f32" : "f64", ty, operands > 1 ? ", " : "", operands > 1 ? ty : "", operands > 2 ? ", " : "",
+                          operands > 2 ? ty : "");
             use_intrinsic(e, declaration);
             ensure_block(e);
             v.text = temp_name(e);
-            if (operands == 2) {
-                putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s, %s %.*s)\n", S(v.text), ty, rounding[i], f32 ? "f32" : "f64", ty, S(texts[0]), ty, S(texts[1]));
-            } else {
-                putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s)\n", S(v.text), ty, rounding[i], f32 ? "f32" : "f64", ty, S(texts[0]));
-            }
+            putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s", S(v.text), ty, math[i][1], f32 ? "f32" : "f64", ty, S(texts[0]));
+            for (u32 k = 1; k < operands; ++k) putf(e->out, ", %s %.*s", ty, S(texts[k]));
+            put(e->out, str_lit(")\n"));
             return v;
         }
         // isgreater, isgreaterequal, isless, islessequal, islessgreater and isunordered: an
@@ -13595,6 +13600,24 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         closure_into(e, init, memory.text, made);
         return memory;
     }
+    // "new T[]{a, b}": as many elements as the list gives, a pack's each one of them.
+    bool unsized = bound == 0 && init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].tok >= 2 &&
+                   tok_is(s, p->nodes.data[init].tok - 1, Tok::RSquare) && tok_is(s, p->nodes.data[init].tok - 2, Tok::LSquare);
+    u64 listed = 0;
+    if (unsized) {
+        if (placement != 0) return fail(e, "new of an array with initializers");
+        for (u32 item = p->nodes.data[init].first; item != 0; item = p->nodes.data[item].next) {
+            PackUse use = {};
+            if (p->nodes.data[item].kind == NodeKind::String) return fail(e, "new of an array with initializers");
+            if (p->nodes.data[item].kind != NodeKind::Pack) {
+                ++listed;
+            } else if (body_pack_use(&e->typer, item, &use)) {
+                listed += use.count;
+            } else {
+                return fail(e, "new of an array with initializers");
+            }
+        }
+    }
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
@@ -13743,7 +13766,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         u32 allocator = 0;
         u32 allocator_inst = 0;
         const bool global = allocation_is_global(s, node);
-        if (bound == 0 && !global && own_allocation(s, made, kNameOperatorNew)) {
+        if (bound == 0 && !unsized && !global && own_allocation(s, made, kNameOperatorNew)) {
             // The class's own "operator new(size_t)": given the size, the memory is what it returns.
             if (!body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
                 return fail(e, "new of a class with its own operator new");
@@ -13785,7 +13808,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             if (memory.scalar.kind != kPointer) return fail(e, "new of a class with its own operator new");
             v.text = memory.text;
             new_check_begin(e, allocator, allocator_inst, v.text, check);
-        } else if (bound != 0) {
+        } else if (bound != 0 || unsized) {
             // Objects of a class are each made by its default constructor, unless that does
             // nothing. An array of objects with destructors keeps its length before it, for
             // delete[], in 8 bytes or as many as the type aligns to. (A type aligned more than
@@ -13803,8 +13826,13 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                 }
                 counted = needs_destruction(s, made, 0);
             }
-            Val count = rvalue(e, bound);
-            Str elements = to_scalar(e, count, Scalar{kInt, 64, false}, false);
+            Val count = {};
+            if (unsized) {
+                count.text = number_text(e, listed);
+            } else {
+                count = rvalue(e, bound);
+            }
+            Str elements = unsized ? count.text : to_scalar(e, count, Scalar{kInt, 64, false}, false);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
             if (per != 1) {
@@ -13927,14 +13955,32 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                         if (item_kind == NodeKind::Pack || item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
                     }
                 }
-                e->m->uses_memset = true;
-                putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(v.text), S(bytes));
+                if (!unsized) {
+                    e->m->uses_memset = true;
+                    putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(v.text), S(bytes));
+                }
                 // "new char[n]{0}" of numbers or pointers: the first elements from the
                 // initializers, and the rest zeros.
                 u64 at = 0;
                 for (u32 item = p->nodes.data[init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++at) {
                     NodeKind item_kind = p->nodes.data[item].kind;
-                    if (item_kind == NodeKind::Pack || item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
+                    if (item_kind == NodeKind::InitList || item_kind == NodeKind::Designator || (is_class && item_kind == NodeKind::Pack)) return fail(e, "new of an array with initializers");
+                    if (item_kind == NodeKind::Pack) {
+                        PackUse use = {};
+                        if (!body_pack_use(&e->typer, item, &use)) return fail(e, "new of an array with initializers");
+                        for (u32 k = 0; k < use.count && e->why == nullptr; ++k, ++at) {
+                            u32 before = body_pack_begin(&e->typer, use, k);
+                            Val value = convert(e, rvalue(e, p->nodes.data[item].first), made, false);
+                            if (e->why == nullptr) {
+                                ensure_block(e);
+                                store(e, value, at == 0 ? v.text : offset_address(e, v.text, at * size));
+                            }
+                            flush_temps(e);
+                            body_pack_end(&e->typer, use, before);
+                        }
+                        --at;  // (the loop's step brings it back)
+                        continue;
+                    }
                     if (is_class) {
                         Val object = expr(e, item);
                         if (e->why != nullptr) return Val{};
@@ -16296,6 +16342,11 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         const Node& n = p->nodes.data[init];
         u32 inner = n.kind == NodeKind::Construct && n.first != 0 ? p->nodes.data[n.first].next : 0;
         bool list = n.kind == NodeKind::InitList || (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0);
+        // ("T x(1, {a})" and "new T(1, {a})": two or more, one of them a list, which no copy
+        // or move constructor takes.)
+        if ((n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit) && n.first != n.last) {
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) list = list || p->nodes.data[c].kind == NodeKind::InitList;
+        }
         if (list) r.kind = Overload::None;
         // ("T x({a, b})": the copy or move constructor of a T made from the list, which is the
         // T the list makes.)
@@ -16875,7 +16926,9 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
                 return;
             }
         }
-        if (n.kind == NodeKind::ParenInit && n.first != 0) {
+        // ("A(1, 2)" of an aggregate: the members in order, as from braces. No braces are left
+        // out in parentheses, so a program that compiles has a value for each member named.)
+        if (n.kind == NodeKind::ParenInit && n.first != 0 && ((layout->flags & (kLayoutUserCtor | kLayoutPolymorphic)) || layout->vbase_count != 0)) {
             fail(e, "an object made from arguments in parentheses");
             return;
         }

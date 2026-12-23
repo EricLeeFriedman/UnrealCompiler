@@ -5594,6 +5594,19 @@ static Expr no_such_call(Typer* t, u32 callee) {
     return unknown();
 }
 
+// Whether an operator() of class `c`, or one brought in from a base, is a template.
+static bool has_template_call(Sema* s, const Type& c) {
+    u32 decl = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || lookup_in_class(s, c.a, c.d, kNameOperatorCall, &decl, &inst, &why, 0) != Found::Yes) return true;
+    for (u32 x = decl, steps = 0; x != 0 && steps < 64; x = s->p->decls.data[x].prev_named, ++steps) {
+        const DeclKind kind = s->p->decls.data[x].kind;
+        if (kind == DeclKind::FunctionTemplate || kind == DeclKind::UsingDecl) return true;
+    }
+    return false;
+}
+
 Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object_node = 0) {
     Sema* s = t->s;
     Expr object = type_expr(t, object_node != 0 ? object_node : callee, depth + 1);
@@ -5781,7 +5794,8 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             // (Or one to something else, TUniquePtr's "explicit operator bool()" beside its
             // deleter base's "operator()(T*)": no surrogate either.)
             if (by_conversion == 0 || (target.kind != TypeKind::None && pointee.kind != TypeKind::Function && target.kind != TypeKind::Function)) {
-                if (r.why == kWhyNoCandidate && !any_list) return no_such_call(t, callee);
+                // (Not where an operator() is a template, a customization point's constrained ones: our answer for those is not certain.)
+                if (r.why == kWhyNoCandidate && !any_list && !has_template_call(s, canonical_type(s, object.type))) return no_such_call(t, callee);
                 t->invalid = true;
             }
         }

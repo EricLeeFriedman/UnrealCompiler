@@ -1961,6 +1961,7 @@ cpp1z/constexpr-array1.C
 cpp1z/constexpr-if-lambda1.C
 cpp1z/constexpr-if-lambda2.C
 cpp1z/constexpr-if-lambda4.C
+cpp1z/constexpr-if-lambda5.C
 cpp1z/constexpr-if-lambda6.C
 cpp1z/constexpr-if1.C
 cpp1z/constexpr-if10.C
@@ -1968,6 +1969,7 @@ cpp1z/constexpr-if12.C
 cpp1z/constexpr-if14.C
 cpp1z/constexpr-if16.C
 cpp1z/constexpr-if18.C
+cpp1z/constexpr-if19.C
 cpp1z/constexpr-if2.C
 cpp1z/constexpr-if20.C
 cpp1z/constexpr-if21.C
@@ -2129,6 +2131,7 @@ cpp1z/pr83644.C
 cpp1z/pr83918.C
 cpp1z/pr84325.C
 cpp1z/pr99790.C
+cpp1z/pr99833.C
 cpp1z/range-for1.C
 cpp1z/regress1.C
 cpp1z/regress2.C

@@ -18233,7 +18233,7 @@ static void debug_begin(Emit* e, u32 tok, Str name, Str linkage, u32 decl = 0, u
     if (!m->debug || tok == 0 || name.len == 0) return;
     Str file = {};
     u32 line = 0;
-    parse_token_place(e->s->p, tok, &file, &line);
+    parse_token_use(e->s->p, tok, &file, &line);
     if (line == 0) return;
     DebugFn f = {};
     f.file = debug_file_index(m, file);
@@ -18249,13 +18249,13 @@ static void debug_begin(Emit* e, u32 tok, Str name, Str linkage, u32 decl = 0, u
     putf(e->out, ";dbgfn %u\n", m->debug_fns.count - 1);
 }
 
-// What is generated next comes from the token `tok`: its line, if it is in the function's file
-// (a token of a macro's body is where the macro was used: the line before stays).
+// What is generated next comes from the token `tok`: its line, if it is in the function's file. (A token of a
+// macro's body is where the macro was used.)
 static void debug_at(Emit* e, u32 tok) {
     if (e->debug_fn == 0 || tok == 0 || e->why != nullptr) return;
     Str file = {};
     u32 line = 0;
-    parse_token_place(e->s->p, tok, &file, &line);
+    parse_token_use(e->s->p, tok, &file, &line);
     if (line == 0 || line == e->debug_line || !str_eq(file, e->debug_file)) return;
     e->debug_line = line;
     putf(e->out, "  ;loc %u\n", line);
@@ -18274,7 +18274,7 @@ static void debug_var(Emit* e, u32 decl, QualType type, u32 arg, bool deref) {
     if (decl != 0) {
         Str file = {};
         u32 line = 0;
-        parse_token_place(e->s->p, p->decls.data[decl].tok, &file, &line);
+        parse_token_use(e->s->p, p->decls.data[decl].tok, &file, &line);
         if (str_eq(file, e->debug_file)) v.line = line;
     }
     e->m->debug_vars.push(v);
@@ -18357,7 +18357,7 @@ static u32 debug_place(DebugTypes* t, u32 tok, u32* line) {
     *line = 0;
     if (tok == 0) return 0;
     Str file = {};
-    parse_token_place(t->s->p, tok, &file, line);
+    parse_token_use(t->s->p, tok, &file, line);
     return *line != 0 ? debug_file_id(t, file) : 0;
 }
 
@@ -18768,6 +18768,7 @@ static void debug_enum(DebugTypes* t, QualType type, u32 id) {
         putf(t->out, ", value: %lld)\n", static_cast<long long>(value.bits));
         elements.push(node);
     }
+    u32 base = debug_type(t, decl_type(s, def != 0 ? def : ec.a, ec.d));
     putf(t->out, "!%u = distinct !DICompositeType(tag: DW_TAG_enumeration_type, ", id);
     if (name.len != 0) {
         put_debug_name(t->out, "name", name);
@@ -18775,6 +18776,7 @@ static void debug_enum(DebugTypes* t, QualType type, u32 id) {
     }
     if (scope != 0) putf(t->out, "scope: !%u, ", scope);
     if (file != 0) putf(t->out, "file: !%u, line: %u, ", file, line);
+    if (base != 0) putf(t->out, "baseType: !%u, ", base);
     putf(t->out, "size: %llu, flags: DIFlagEnumClass, elements: !{", sized ? static_cast<unsigned long long>(size) * 8 : 32ull);
     for (u32 i = 0; i < elements.count; ++i) putf(t->out, "%s!%u", i != 0 ? ", " : "", elements.data[i]);
     put(t->out, str_lit("}"));
@@ -20583,6 +20585,8 @@ void statement_in_typer(Emit* e, u32 node) {
     if (scoped) --e->scope_depth;
     switch (kind) {
         case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do: case NodeKind::For: case NodeKind::RangeFor:
+            // (What ends a block's variables, and the return at a function's end, are on the line of its "}".)
+            if (kind == NodeKind::Compound && !e->terminated) debug_at(e, e->s->p->nodes.data[node].extra);
             if (!e->terminated) destroy_down_to(e, alive);
             e->clean_count = alive;
             eh_mark(e);
@@ -21099,6 +21103,7 @@ void range_for_statement(Emit* e, u32 node) {
     if (!e->terminated) destroy_down_to(e, alive);
     e->clean_count = alive;
     eh_mark(e);
+    debug_at(e, s->p->nodes.data[node].tok);
     begin_block(e, step);
     if (rf.next_fn == 0) {
         Val was = load(e, it);
@@ -23791,6 +23796,8 @@ bool call_needs_this(Emit* e, u32 node, u32 named) {
     return overloads_need_this(e, named, tok_is(s, p->nodes.data[callee].tok - 1, Tok::ColonColon));
 }
 
+bool lambda_body_names_this(Emit* e, u32 lambda, u32 depth);
+
 // Whether the tree at `node` names "this", or a member of the class that is not static by its
 // name ("m" is "this->m", "Base::f()" is "this->Base::f()").
 bool names_this(Emit* e, u32 node, u32 depth) {
@@ -23856,10 +23863,24 @@ bool names_this(Emit* e, u32 node, u32 depth) {
             }
         }
     }
+    bool is_lambda = n.kind == NodeKind::Lambda;
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-        if (names_this(e, child, depth + 1)) return true;
+        if (is_lambda && child == n.last ? lambda_body_names_this(e, node, depth + 1) : names_this(e, child, depth + 1)) return true;
     }
     return false;
+}
+
+// The same, for the body of the lambda at `lambda`: typed in that lambda, whose captures "[x = init]" have no type
+// outside it (and what is typed is kept, for when the body is generated).
+bool lambda_body_names_this(Emit* e, u32 lambda, u32 depth) {
+    if (e->typer.lambda_count == kMaxLambdaDepth) {
+        fail(e, "lambdas nested this deep");
+        return false;
+    }
+    e->typer.lambdas[e->typer.lambda_count++] = lambda;
+    bool names = names_this(e, e->s->p->nodes.data[lambda].last, depth);
+    --e->typer.lambda_count;
+    return names;
 }
 
 // Whether the lambda at `lambda` captures "this": written in its captures ("this", "*this"),
@@ -23880,7 +23901,7 @@ bool lambda_uses_this(Emit* e, u32 lambda) {
         if (depth == 0 && first && (kind == Tok::Equal || kind == Tok::Amp) && (tok_is(s, tok + 1, Tok::Comma) || tok_is(s, tok + 1, Tok::RSquare))) defaulted = true;
     }
     // (And, with a default capture, a lambda inside it that names it: its body is looked in too.)
-    return defaulted && names_this(e, ln.last, 0);
+    return defaulted && lambda_body_names_this(e, lambda, 0);
 }
 
 // The lambda at `lambda` as the function being generated has it: what it captures and how its
@@ -25619,6 +25640,22 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             // (A lambda of its own returned, "return [f]() {...};": its closure laid out now,
             // for how it is returned.)
             const Type rc = canonical_type(s, returned);
+            // ("return [&] { return f(ts...); };": its captures of this function's parameter pack are
+            // laid out here, before the parameters are.)
+            if (rc.kind == TypeKind::Closure && inst != 0) {
+                for (u32 child = d.first_child; child != 0 && e->pack_param == 0; child = p->decls.data[child].next) {
+                    const Decl& pd = p->decls.data[child];
+                    u32 first = 0;
+                    u32 elements = 0;
+                    u32 types = 0;
+                    if (pd.kind != DeclKind::Param || !(pd.flags & kDeclPack) || p->scopes.data[pd.scope].owner != fn) continue;
+                    if (!param_pack_range(s, child, inst, &first, &elements, &types) || elements == 0 || elements > kMaxCallArgs) continue;
+                    e->pack_param = child;
+                    e->pack_first_slot = p->decls.count + 1;
+                    e->pack_count = elements;
+                    e->pack_type_at = types + first;
+                }
+            }
             if (rc.kind == TypeKind::Closure && rc.d == e->typer.body_inst && rc.d != 0) lambda_info(e, rc.a);
             // (Or of a function of no template's, "static auto Make() { ...; return [x](...) {...}; }".)
             if (rc.kind == TypeKind::Closure && rc.d == 0 && e->typer.body_inst == 0) {
@@ -25631,6 +25668,11 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             u64 size = 0;
             u32 align = 0;
             if (rc.kind == TypeKind::Record && !sema_size_align(s, returned, &size, &align, &size_why) && size_why == Why::Closure) closures_in_args(e, returned, 0);
+            // (The parameters set them again.)
+            if (rc.kind == TypeKind::Closure) {
+                e->pack_param = 0;
+                e->pack_count = 0;
+            }
         }
         Passing result = result_passing(e->m, s, returned, has_this);
         bool is_constructor = d.name == kNameConstructor;

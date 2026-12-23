@@ -15,3 +15,11 @@ template <> int Counter<int>::count = 1;
 template <> int Counter<int>::next() { return ++count; }
 int Counter<char>::count = 2;
 int Counter<char>::next() { return ++count + prefix_static + prefix_constant; }
+MAKE_ADDER(add_three, 3)
+int use_macros(int x) {
+    int sum = add_one(x);
+    ADD_TWICE(sum, x);
+    sum += add_two(x);
+    ADD_TWICE(sum, 4);
+    return add_three(sum);
+}

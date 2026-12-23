@@ -687,8 +687,8 @@ Operand fold_cast(Folder* f) {
                 inst->b = x->b;
                 inst->flags = 0;
             } else if (from_bits && low_bits(f, inst->a, from) < from_bits) {
-                // (The sign is known to be 0.)
-                if (x->op == OP_TRUNC && x->b == to) return x->a;
+                // (The sign is known to be 0. What was cut off may not be.)
+                if (x->op == OP_TRUNC && x->b == to && low_bits(f, x->a, to) < from_bits) return x->a;
                 inst->op = OP_ZEXT;
                 inst->flags = 0;
             }

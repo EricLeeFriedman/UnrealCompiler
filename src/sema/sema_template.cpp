@@ -1819,6 +1819,19 @@ bool is_constrained_param(const Sema* s, u32 param) {
 
 }  // namespace
 
+// A value given to concept `decl` for its parameter at `i`, "D<1, X>" with X a char where the
+// parameter is an int: converted to that type, [temp.arg.nontype], as the arguments before it
+// give it ("template <auto T, decltype(T) U>"). Only between integral types.
+void convert_concept_arg(Sema* s, u32 decl, u32 param, TArg* args, u32 i) {
+    if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam || args[i].kind != ArgKind::Value || args[i].reserved != 0) return;
+    QualType type = value_param_type(s, decl, 0, param, args, i);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type& to = canonical_type(s, type);
+    if (to.kind != TypeKind::Builtin || !builtin_is_integer(to.builtin)) return;
+    TArg converted = {};
+    if (convert_value(s, type, args[i], &converted)) args[i] = converted;
+}
+
 u32 param_constraint_word(const Sema* s, u32 param, u32* args, u32* args_end) {
     if (args != nullptr) *args = 0;
     if (args_end != nullptr) *args_end = 0;

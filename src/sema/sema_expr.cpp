@@ -6536,21 +6536,25 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
         QualType at = arg_types[v.arg].type;
         const Type a = canonical_type(s, at);
         bool ok = true;
+        // (An unscoped enumeration is promoted to an integer; a scoped one is passed as it is, no integer.)
+        const bool scoped = is_scoped_enum(s, a);
         switch (v.kind) {
             case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': {
-                if (a.kind == TypeKind::Enum) break;
+                if (a.kind == TypeKind::Enum) { ok = !scoped; break; }
                 if (a.kind != TypeKind::Builtin) { ok = a.kind != TypeKind::Pointer && a.kind != TypeKind::Array && a.kind != TypeKind::Function; break; }
                 Builtin b = a.builtin;
                 bool floating = b == Builtin::Float || b == Builtin::Double || b == Builtin::LongDouble || b == Builtin::Float16 || b == Builtin::Float128;
                 if (floating) { ok = false; break; }
                 // (The rank of the integer after the promotions: int, long or long long.)
                 u32 rank = b == Builtin::Long || b == Builtin::ULong ? 1 : b == Builtin::LongLong || b == Builtin::ULongLong ? 2 : b == Builtin::Int128 || b == Builtin::UInt128 ? 3 : 0;
+                // (In C a bit-field of no more bits than an int has is promoted to one, whatever its type.)
+                if (p->lang_c && arg_types[v.arg].bit_width != 0 && arg_types[v.arg].bit_width <= 33) rank = 0;
                 if (v.length == 0 || v.length == 1 || v.length == 2) ok = rank == 0;
                 else if (v.length == 3) ok = rank == 1;
                 else if (v.length == 4) ok = rank == 2;
                 break;
             }
-            case 'c': case 'C': ok = a.kind == TypeKind::Enum || (a.kind == TypeKind::Builtin && a.builtin != Builtin::Float && a.builtin != Builtin::Double && a.builtin != Builtin::LongDouble); break;
+            case 'c': case 'C': ok = (a.kind == TypeKind::Enum && !scoped) || (a.kind == TypeKind::Builtin && a.builtin != Builtin::Float && a.builtin != Builtin::Double && a.builtin != Builtin::LongDouble); break;
             case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
                 ok = a.kind == TypeKind::Builtin && (a.builtin == Builtin::Float || a.builtin == Builtin::Double || a.builtin == Builtin::LongDouble);
                 if (ok && a.builtin == Builtin::LongDouble && v.length != 5 && builtin_size(Builtin::LongDouble) != builtin_size(Builtin::Double)) ok = false;

@@ -2504,6 +2504,7 @@ cpp2a/lambda-uneval7.C
 cpp2a/lambda-uneval8.C
 cpp2a/lambda-uneval9.cc
 cpp2a/nested-inline-ns1.C
+cpp2a/new-array3.C
 cpp2a/no_unique_address10.C
 cpp2a/no_unique_address11.C
 cpp2a/no_unique_address12.C

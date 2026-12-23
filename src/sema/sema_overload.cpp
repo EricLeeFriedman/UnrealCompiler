@@ -1247,6 +1247,9 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         distance = base_distance(s, Entity{ft.a, ft.d}, Entity{tt.a, tt.d}, 0);
         if (distance == -2) return conv_of(Rank::Unknown);
     }
+    // A reference to a function that may throw binds to one that does not, [dcl.init.ref]/4.
+    bool throws_dropped = distance < 0 && noexcept_dropped(s, from, target);
+    if (throws_dropped) distance = 0;
     bool qualified_enough = (fq | tq) == tq;
     bool lvalue = arg.category == kLvalue;
     bool is_function = ft.kind == TypeKind::Function;
@@ -1258,7 +1261,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
     if (tc.kind == TypeKind::LValueRef) {
         bool const_ref = (tq & kQualConst) != 0 && (tq & kQualVolatile) == 0;
         if (distance >= 0 && qualified_enough && (lvalue || is_function) && (arg.bit_width == 0 || const_ref)) {
-            bound.perfect = distance == 0 && fq == tq;
+            bound.perfect = distance == 0 && fq == tq && !throws_dropped;
             return bound;
         }
         if (!const_ref) {

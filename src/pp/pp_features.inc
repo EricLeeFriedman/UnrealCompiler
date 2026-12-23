@@ -702,7 +702,6 @@ const Feature kHasCppAttribute[] = {
     {"gnu::vector_size", 1},
     {"gnu::visibility", 1},
     {"gnu::warn_unused_result", 1},
-    {"gnu::weak", 1},
     {"likely", 201803},
     {"maybe_unused", 201603},
     {"msvc::ATTR", 0},

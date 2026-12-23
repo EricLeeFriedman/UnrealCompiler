@@ -1501,6 +1501,7 @@ cpp0x/variadic92.C
 cpp0x/variadic93.C
 cpp0x/variadic94.C
 cpp0x/variadic95.C
+cpp0x/variadic96.C
 cpp0x/variadic98.C
 cpp0x/variadic99.C
 cpp0x/vt-34050.C
@@ -1537,6 +1538,7 @@ cpp1y/auto-fn3.C
 cpp1y/auto-fn30.C
 cpp1y/auto-fn32.C
 cpp1y/auto-fn33.C
+cpp1y/auto-fn36.C
 cpp1y/auto-fn39.C
 cpp1y/auto-fn4.C
 cpp1y/auto-fn40.C

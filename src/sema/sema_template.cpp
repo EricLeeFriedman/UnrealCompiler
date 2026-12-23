@@ -5456,11 +5456,14 @@ static bool expanded_by_decltype(Sema* s, u32 t, u32 end) {
     return false;
 }
 
-static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count, bool skip_inner) {
+// `whole`: the pack's own arguments are read, past the element an expansion around this one has
+// it bound to.
+static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count, bool skip_inner, bool whole = false) {
     const Parser* p = s->p;
     *found = 0;
     *count = 0;
     bool ok = true;
+    bool bound_to_element = false;
     for (u32 t = first; t < end; ++t) {
         const PpToken& tok = tok_at(s, t);
         // (Or "auto" of an abbreviated function template's pack, "auto... xs": its invented parameter.)
@@ -5497,7 +5500,10 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         // after it, for a local alias that expands it: see read_decl_type.)
         for (u32 i = s->pack_subs.count; i-- > 0;) {
             if (s->pack_subs.data[i].param != decl) continue;
-            seen = seen || s->pack_subs.data[i].arg.kind != ArgKind::Pack;
+            if (s->pack_subs.data[i].arg.kind != ArgKind::Pack && !function_pack) {
+                bound_to_element = true;
+                seen = seen || !whole;
+            }
             break;
         }
         if (seen) continue;
@@ -5512,7 +5518,7 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
             if (*found < cap) out[(*found)++] = decl;
             continue;
         }
-        if (!find_binding(s, env.inst, decl, &arg) || arg.kind != ArgKind::Pack) {
+        if (!(whole ? find_whole_binding(s, env.inst, decl, &arg) : find_binding(s, env.inst, decl, &arg)) || arg.kind != ArgKind::Pack) {
             ok = false;
             if (*found < cap) out[(*found)++] = decl;
             continue;
@@ -5525,6 +5531,9 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         *count = pack_count(arg);
         if (*found < cap) out[(*found)++] = decl;
     }
+    // ("p<T, list<T...>>...": the inner expansion names only a pack the outer one has bound to
+    // an element, and expands the whole of it.)
+    if (*found == 0 && bound_to_element && !whole) return find_packs_in(s, first, end, env, out, cap, found, count, skip_inner, true);
     return ok && *found != 0;
 }
 
@@ -5568,7 +5577,9 @@ void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index) {
                     }
                 }
             }
-        } else if (find_binding(s, env.inst, packs[i], &arg) && arg.kind == ArgKind::Pack && index < pack_count(arg)) {
+        } else if (((find_binding(s, env.inst, packs[i], &arg) && arg.kind == ArgKind::Pack) ||
+                    (find_whole_binding(s, env.inst, packs[i], &arg) && arg.kind == ArgKind::Pack)) &&
+                   index < pack_count(arg)) {
             sub.arg = s->targs.data[pack_first(arg) + index];
         }
         s->pack_subs.push(sub);

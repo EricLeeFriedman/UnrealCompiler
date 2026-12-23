@@ -2315,9 +2315,25 @@ bool mangle_function(Mangler* m, u32 fn) {
 }  // namespace
 
 // Whether `tok` .. `end` hold "__declspec(<word>)".
-static bool declspec_in(Sema* s, u32 tok, u32 end, Str word) {
+// `attribute_only`: the GNU spelling alone, as after a declarator, where no __declspec of the
+// declaration's is written.
+static bool declspec_in(Sema* s, u32 tok, u32 end, Str word, bool attribute_only = false) {
+    bool braced = false;
     for (; tok + 1 < end; ++tok) {
-        if (kw_at(s, tok) != Kw::declspec || !tok_is(s, tok + 1, Tok::LParen)) continue;
+        // (GNU's "__attribute__((dllexport))" and "((selectany))" say the same. Not one inside
+        // braces, a member's or a body's; and after a declarator nothing is looked for past them.)
+        braced = braced || tok_is(s, tok, Tok::LBrace);
+        if (attribute_only && braced) break;
+        if (!braced && kw_at(s, tok) == Kw::attribute && tok_is(s, tok + 1, Tok::LParen) && (str_eq(word, str_lit("dllexport")) || str_eq(word, str_lit("dllimport")) || str_eq(word, str_lit("selectany")))) {
+            u32 depth = 0;
+            for (u32 at = tok + 1; at < end; ++at) {
+                if (tok_is(s, at, Tok::LParen)) ++depth;
+                else if (tok_is(s, at, Tok::RParen) && --depth == 0) break;
+                const PpToken& t = tok_at(s, at);
+                if (depth == 2 && t.kind == Tok::Identifier && str_eq(ident_text(s, t.ident), word)) return true;
+            }
+        }
+        if (attribute_only || kw_at(s, tok) != Kw::declspec || !tok_is(s, tok + 1, Tok::LParen)) continue;
         for (u32 at = tok + 2; at < end && !tok_is(s, at, Tok::RParen); ++at) {
             const PpToken& t = tok_at(s, at);
             if (t.kind == Tok::Identifier && str_eq(ident_text(s, t.ident), word)) return true;
@@ -2520,7 +2536,7 @@ bool sema_declspec(Sema* s, u32 decl, Str word) {
     u32 count = sema_redeclarations(s, decl, all, 16);
     for (u32 i = 0; i < count; ++i) {
         const DeclSyntax* sx = syntax_or_null(s, all[i]);
-        if (sx != nullptr && declspec_in(s, sx->spec_first, sx->spec_end, word)) return true;
+        if (sx != nullptr && (declspec_in(s, sx->spec_first, sx->spec_end, word) || declspec_in(s, sx->decl_first, sx->decl_end, word, true))) return true;
     }
     // A member of a class that says it: "class __declspec(dllexport) A". (Not a member
     // template's explicit specialization, which clang-cl exports only where it says so.)

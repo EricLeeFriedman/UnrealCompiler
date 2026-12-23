@@ -1,0 +1,57 @@
+// "return x;" of a local variable of any type, given to a constructor of the class returned, is an rvalue
+// ([class.copy.elision]/3, C++20): 2 where the constructor saw one.
+struct W { int k; template <class U> W(U&& u) : k(sizeof(u) * 10 + __is_same(U, U&&)) { if constexpr (__is_same(U, int&) || __is_lvalue_reference(U)) k = 1; else k = 2; } W(const W& w) : k(w.k) {} W(W&& w) : k(w.k) {} };
+enum E { e1 }; struct A { int a; };
+W w0() { int i = 3; return i; } W w1() { auto l = [] { return 1; }; return l; } W w2(E e) { return e; } W w3(A a) { return a; } W w4() { static int i = 3; return i; } W w5(int& r) { return r; } W w6(int&& r) { return r; } W w7(const int c) { return (c); }
+W w8() { int* p = nullptr; return p; } W w9() { const char* const p = "a"; return p; } W w10() { int A::* m = &A::a; return m; } W w11(volatile int v) { return v; } W w12() { int a[2] = {1, 2}; return a; }
+int g; W w13() { return g; } W w14(int k) { return k ? k : k; } int w15() { int i = 4; auto f = [i]() -> W { return i; }; return f().k; } int w16() { auto f = [](auto x) -> W { return x; }; return f(3).k; } template <class T> W w17(T t) { return t; } template <class T> W w18(T&& t) { return t; }
+struct F { int m; W f() { return m; } }; double d; W w19(double x) { double y = x; return {y}; }
+extern "C" {
+int t0() { return w0().k; }
+int t1() { return w1().k; }
+int t2() { return w2(e1).k; }
+int t3() { return w3(A{1}).k; }
+int t4() { return w4().k; }
+int t5() { int i = 1; return w5(i).k; }
+int t6() { return w6(1).k; }
+int t7() { return w7(1).k; }
+int t8() { return w8().k; }
+int t9() { return w9().k; }
+int t10() { return w10().k; }
+int t11() { return w11(1).k; }
+int t12() { return w12().k; }
+int t13() { return w13().k; }
+int t14() { return w14(1).k; }
+int t15() { return w15(); }
+int t16() { return w16(); }
+int t17() { return w17(1).k; }
+int t18() { return w18(1).k; }
+int t19() { return w19(1).k; }
+int t20() { return F{1}.f().k; }
+int t21() { int i = 1; return w18(i).k; } }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(t0());
+    h = h * 31 + static_cast<unsigned>(t1());
+    h = h * 31 + static_cast<unsigned>(t2());
+    h = h * 31 + static_cast<unsigned>(t3());
+    h = h * 31 + static_cast<unsigned>(t4());
+    h = h * 31 + static_cast<unsigned>(t5());
+    h = h * 31 + static_cast<unsigned>(t6());
+    h = h * 31 + static_cast<unsigned>(t7());
+    h = h * 31 + static_cast<unsigned>(t8());
+    h = h * 31 + static_cast<unsigned>(t9());
+    h = h * 31 + static_cast<unsigned>(t10());
+    h = h * 31 + static_cast<unsigned>(t11());
+    h = h * 31 + static_cast<unsigned>(t12());
+    h = h * 31 + static_cast<unsigned>(t13());
+    h = h * 31 + static_cast<unsigned>(t14());
+    h = h * 31 + static_cast<unsigned>(t15());
+    h = h * 31 + static_cast<unsigned>(t16());
+    h = h * 31 + static_cast<unsigned>(t17());
+    h = h * 31 + static_cast<unsigned>(t18());
+    h = h * 31 + static_cast<unsigned>(t19());
+    h = h * 31 + static_cast<unsigned>(t20());
+    h = h * 31 + static_cast<unsigned>(t21());
+    return static_cast<int>(h >> 1);
+}

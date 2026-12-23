@@ -15477,7 +15477,10 @@ bool moved_when_returned(Typer* t, u32 node, Expr value, u32 depth) {
     // (A variable that is an rvalue reference to an object is moved from too, as
     // C++20 has it.)
     if (declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::RValueRef) declared = canonical_type(s, declared).a;
-    bool plain = declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Record &&
+    // (Of any type: a lambda or a number given to a class made from it, "std::function<int()> f()
+    // { auto l = [] { ... }; return l; }", is an rvalue to its constructor.)
+    const TypeKind kind_of = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared).kind : TypeKind::None;
+    bool plain = kind_of != TypeKind::None && kind_of != TypeKind::LValueRef && kind_of != TypeKind::Function &&
                  !(qt_quals(canonical(s, declared)) & kQualVolatile);
     const DeclSyntax* vx = syntax_or_null(s, var);
     for (u32 tok = vx != nullptr ? vx->spec_first : 0; vx != nullptr && tok < vx->spec_end && plain; ++tok) {

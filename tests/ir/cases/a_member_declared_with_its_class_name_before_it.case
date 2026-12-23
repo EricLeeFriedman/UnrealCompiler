@@ -1,0 +1,24 @@
+// "struct S { int S::f(); };": the class's own name before a member it declares, as cl and clang-cl take it.
+struct S {
+    int a;
+    S::S(int x) : a(x) {}
+    int S::f();
+    int S::g(int x) { return a + x; }
+    static int S::h(int x);
+};
+
+int S::f() { return a * 2; }
+int S::h(int x) { return x - 1; }
+
+template <class T> struct V {
+    T v;
+    T V<T>::get() { return v; }
+    T V::twice();
+};
+template <class T> T V<T>::twice() { return v * 2; }
+
+int run() {
+    S s(5);
+    V<int> v = {4};
+    return s.f() + s.g(1) * 100 + S::h(3) * 1000 + v.get() * 10000 + v.twice() * 100000;
+}

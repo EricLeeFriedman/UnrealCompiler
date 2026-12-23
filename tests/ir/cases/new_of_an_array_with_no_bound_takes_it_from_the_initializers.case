@@ -19,6 +19,24 @@ template <class T, class... A> int zeroed(A... a) {
     return x;
 }
 
+// Objects made by constructors, or as aggregates, from the initializers, and destroyed once each.
+static int ended = 0;
+struct Made { int v; Made() : v(0) {} Made(int x) : v(x) {} };
+struct Ended { int v; Ended() : v(1) {} Ended(int x) : v(x) {} ~Ended() { ended += v; } };
+
+static int objects() {
+    Made* made = new Made[]{3, 4};
+    Ended* kept = new Ended[]{Ended(5), 6};
+    P* pairs = ::new P[]{{1, 2}, {7, 8}};
+    int* global = ::new int[]{2, 9};
+    int r = made[1].v * 1000 + kept[1].v * 100 + pairs[1].y * 10 + global[1];
+    delete[] made;
+    delete[] kept;
+    ::delete[] pairs;
+    ::delete[] global;
+    return r + ended;
+}
+
 int run() {
     int* one = new int[]{4};
     long long* two = new long long[]{1, 2};
@@ -29,5 +47,5 @@ int run() {
     delete[] two;
     delete[] none;
     delete[] plain;
-    return r + made(1, 2, 3) + made(5) * 3 + zeroed<const int>() + zeroed<int>(6) * 7;
+    return r + made(1, 2, 3) + made(5) * 3 + zeroed<const int>() + zeroed<int>(6) * 7 + objects() * 11;
 }

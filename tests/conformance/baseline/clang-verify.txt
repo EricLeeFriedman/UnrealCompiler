@@ -183,6 +183,7 @@ CXX/special/class.copy/p8-cxx11.cpp
 CXX/special/class.dtor/p2.cpp
 CXX/special/class.free/p1.cpp
 CXX/special/class.free/p6.cpp
+CXX/special/class.inhctor/p7.cpp
 CXX/stmt.stmt/stmt.ambig/p1-0x.cpp
 CXX/stmt.stmt/stmt.dcl/p3-0x.cpp
 CXX/stmt.stmt/stmt.label/p1.cpp
@@ -698,6 +699,7 @@ SemaTemplate/alias-template-nondependent.cpp
 SemaTemplate/alias-template-template-param.cpp
 SemaTemplate/alias-template-with-lambdas.cpp
 SemaTemplate/alignas.cpp
+SemaTemplate/ambiguous-ovl-print.cpp
 SemaTemplate/argument-dependent-lookup.cpp
 SemaTemplate/array-redeclaration.cpp
 SemaTemplate/array-to-pointer-decay.cpp
@@ -754,6 +756,7 @@ SemaTemplate/recursive-template-instantiation.cpp
 SemaTemplate/sugar-crashes.cpp
 SemaTemplate/temp-param-subst-linear.cpp
 SemaTemplate/temp_class_order.cpp
+SemaTemplate/temp_func_order.cpp
 SemaTemplate/template-args-deduction-aggregates.cpp
 SemaTemplate/template-class-traits.cpp
 SemaTemplate/template-friend-definition-in-template.cpp

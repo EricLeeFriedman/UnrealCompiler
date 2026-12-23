@@ -1,0 +1,18 @@
+// "c ? b : throw x" has the type and value of the arm that does not throw, a bool one too: the
+// throwing path never reaches the join.
+static int checked(bool x, int y) {
+    if (y < 10 && (x ? true : throw 1)) y++;
+    if (y > 20 || (x ? true : throw 2)) y++;
+    bool b = x ? y > 0 : throw 3;
+    return y * 10 + b;
+}
+
+static int caught(bool x, int y) {
+    try {
+        return checked(x, y);
+    } catch (int thrown) {
+        return thrown * 1000;
+    }
+}
+
+int run() { return caught(true, 0) + caught(true, 30) * 7 + caught(false, 0) * 3 + caught(false, 15) + caught(false, 30); }

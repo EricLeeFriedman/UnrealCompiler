@@ -262,6 +262,9 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst);
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 // Whether member function `fn` is static: it says so, or it is an allocation or deallocation function.
 bool is_static_member(Sema* s, u32 fn);
+// The bases from the class `type` down to `home` (a tag key), whose constructor of instance `inst` the class inherits by
+// using-declarations: how many, in `path`. 0 if it does not, or they are more than `cap`.
+u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualType* path, u32 cap);
 // Whether an object of class `derived` certainly has more than one subobject of class `base` (a virtual base is one
 // however often it is named): no conversion to it is unambiguous, [conv.ptr]/3.
 bool base_is_repeated(Sema* s, Entity derived, Entity base);
@@ -340,6 +343,8 @@ int noexcept_operand(Sema* s, u32 operand, Env env);
 int declared_noexcept(Sema* s, u32 fn);
 // Whether `fn` says outright that it may throw: "noexcept(false)" or "throw(...)".
 bool declared_may_throw(Sema* s, u32 fn);
+bool function_never_throws(Sema* s, u32 fn, u32 inst);
+bool allocation_is_global(const Sema* s, u32 node);
 bool declared_nothrow_spec(Sema* s, u32 fn);
 // The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when
 // it names no concept.
@@ -496,6 +501,7 @@ struct Typer {
     u32 lambdas[kMaxLambdaDepth];  // the Lambda nodes the expression is in the body of, outermost first
     u32 lambda_count;
     u32 body_inst;      // typing a template's body in this instance; 0 for a body as it is written
+    bool clang_names;   // "__FUNCTION__" as clang-cl has it, for lambda_function_name
     bool in_template;   // inside a template with no arguments: what depends on its parameters has no type
     bool free_function; // a function with no "this": no member (in a namespace, not a friend), or a static member
     bool this_known;    // the class is not a template: "this" has a type that can be written
@@ -663,11 +669,16 @@ QualType decl_type_fresh(Sema* s, u32 decl, u32 inst);
 QualType body_lambda_local_type(Typer* t, u32 decl);
 // The template parameters of the lambda's own that its parameters' types name: how many (sema_expr.cpp).
 u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap);
-// "__FUNCTION__", "__func__" or "L__FUNCTION__" at `node`: the name it is, on `arena`; empty if
+// "__FUNCTION__", "__func__" or "L__FUNCTION__", token `tok` of the literal at `node`: the name it is, on `arena`; empty if
 // it has no type here.
-Str body_function_name(Typer* t, u32 node, Arena* arena);
+Str body_function_name(Typer* t, u32 node, u32 tok, Arena* arena);
 // "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it; empty where not followed.
 Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena);
+// __FUNCSIG__ as cl.exe writes it (sema_print.cpp); empty where it is not followed.
+Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena);
+// __FUNCTION__ as cl.exe writes it: the signature's name alone, without a function template's
+// arguments. Empty where cl_function_signature is, too.
+Str cl_function_full_name(Sema* s, u32 fn, u32 inst, Arena* arena);
 // A requires-expression in the body of function env.of (in instance env.inst), as that body's
 // typer judges it: 1 it holds, 0 it does not, -1 not decided.
 int function_requires(Sema* s, u32 node, Env env);
@@ -931,6 +942,10 @@ bool body_operator_reversed(Typer* t, u32 node);
 // The member the Member expression at `node` ("a.m", "p->m") names, and the instance it is in.
 // False if it is not decided.
 bool body_member(Typer* t, u32 node, u32* decl, u32* inst);
+// The class that the qualifier of the member named at `node` (a Name, or a Member) names, "B" of "B::x" and "a.B::x"; 0 if none.
+QualType body_named_class(Typer* t, u32 node);
+u32 member_qualifier_start(Sema* s, u32 after);
+QualType class_or_base_named(Sema* s, Entity cls, u32 ident);
 bool body_name(Typer* t, u32 node, u32* decl, u32* inst);  // the declaration a Name node names
 // The declaration of member function `fn` inside its class: itself, or for a definition
 // written outside the class, the declaration there. `fn` for what is not a member.

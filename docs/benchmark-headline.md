@@ -9,8 +9,25 @@ row runs, and how to check that the build it made works.
 
 ## Results
 
-Benchmarks are being re-measured. The medians from the commands below will be published here
-once the new runs finish.
+Measured on 2026-12-22, two runs of each row, interleaved, 24 processes at once:
+
+| Row | Median | Run 1 | Run 2 |
+|---|---|---|---|
+| MSVC | 2,265.1 s | 2,268.0 | 2,262.2 |
+| clang-cl 20.1.8 | 2,260.6 s | 2,206.2 | 2,315.1 |
+| Ours: the package, with our own backend (`--package <folder> --backend ours`) | 281.2 s | 297.7 | 264.8 |
+
+- **What to know when comparing.** MSVC and clang-cl optimise and our backend does not yet: the code it makes takes
+  about 3 times as long in the engine's own core tests ([backend-testing.md](backend-testing.md#the-unreal-editor)).
+- **Who made the objects:** our backend, all 1,798 in both runs. Nothing went to LLVM or clang-cl.
+- **The editor it makes works:** `check` on our last run starts and quits it and passes 1,048 of the 1,049 tests. The
+  other one [needs line numbers](backend-testing.md#the-unreal-editor), which these builds do not have.
+- **What is timed:** every compile, precompiled headers included, and every link; for ours the export and the plan too. The
+  generated headers were up to date in all six runs, so Unreal's header tool is in none of them.
+- **Machine:** AMD Ryzen 9 5900X (12 cores, 24 threads), 64 GB, Windows. The power plan was Balanced and Defender was as
+  Windows sets it, not as [below](#the-machine): the same for every row, but not the fastest this machine can do.
+- **The command:** `headline.py --jobs 24 run all --repeat 2 --package <folder> --backend ours`. The package was made
+  from commit 981e45c0 with debug information turned off in its `ucc.cfg`, as the other rows have none.
 
 ## What is built
 

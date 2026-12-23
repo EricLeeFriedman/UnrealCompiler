@@ -213,3 +213,5 @@ several threads.
   all 23,336 modules of the editor's non-unity build, module files to objects with 24 processes at once on a 24-thread
   desktop, two runs each: 116 and 130 s, against 1,019 and 1,024 s for LLVM `-O2`; 1,058 and 1,041 CPU seconds against
   21,319 and 21,078. LLVM optimises and ours does not.
+  A clean unity build of the editor takes 281 s with it, 2,261 s with clang-cl and 2,265 s with MSVC
+  ([benchmark-headline.md](benchmark-headline.md#results)).

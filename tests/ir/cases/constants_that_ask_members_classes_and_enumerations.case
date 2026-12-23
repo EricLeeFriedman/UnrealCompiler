@@ -1,0 +1,52 @@
+struct Data { int first; int second; };
+constexpr bool named = &Data::first;
+constexpr bool compared = &Data::first != nullptr;
+
+constexpr int which(const char*) { return 1; }
+constexpr int which(long long) { return 2; }
+constexpr int literal = which("a") * 10 + which(0LL);
+
+struct Count { int i; };
+constexpr int raise(Count c) { ++c.i; return c.i; }
+constexpr int kept() { Count c = {5}; int n = raise(c); return n * 10 + c.i; }
+
+struct Shape {
+    constexpr virtual int sides() const { return 0; }
+    constexpr int twice() const { return sides() * 2; }
+};
+struct Square : Shape { constexpr int sides() const override { return 4; } };
+struct Holder { int before; Square square; };
+constexpr int ask(const Shape& s) { return s.sides() * 100 + s.twice() * 10 + s.Shape::sides(); }
+constexpr Square one = {};
+constexpr Holder held = {7, {}};
+constexpr int asked = ask(one);
+constexpr int asked_inside = ask(held.square);
+
+enum Flag : unsigned { Off = 0, On = 1 };
+constexpr bool operator!(Flag f) { return f == On; }
+constexpr bool inverted = !On;
+
+namespace impl {
+template <class T> constexpr int size_word = 1;
+template <class T> struct Kind { static constexpr int value = 1; };
+}
+using impl::size_word;
+template <> inline constexpr int size_word<int> = 2;
+
+typedef int Wide;
+typedef int Wide __attribute__((aligned(32)));
+typedef int Wide __attribute__((aligned(16)));
+struct Aligned { char c; Wide w; };
+
+int run() {
+    int r = named ? 1 : 0;
+    r = r * 2 + (compared ? 1 : 0);
+    r = r * 100 + literal;
+    r = r + kept() * 3;
+    r = r + asked + asked_inside;
+    r = r * 2 + (inverted ? 1 : 0);
+    r = r * 10 + size_word<int> * 3 + size_word<char>;
+    r = r + static_cast<int>(sizeof(Aligned)) + static_cast<int>(alignof(Wide));
+    static_assert(kept() == 65);
+    return r;
+}

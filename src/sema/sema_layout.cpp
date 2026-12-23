@@ -149,6 +149,7 @@ bool read_bases(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, 
             spec.inst = c.d;
             spec.is_virtual = is_virtual ? 1 : 0;
             spec.access = access;
+            spec.at = name_first - sx->spec_first <= 0xffff ? static_cast<u16>(name_first - sx->spec_first) : 0;
             out[(*count)++] = spec;
         }
         if (t < end && tok_is(s, t, Tok::Comma)) {
@@ -1348,7 +1349,14 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why) {
     RecordLayout layout = {};
     Why reason = Why::None;
     const u32 cuts = s->depth_cuts;
-    bool ok = build(s, def, env, class_decl, &layout, &reason);
+    // (An instance is called by its template, whoever asks first: by the partial specialization it is made from too, as a call of a
+    // member written in that one does.)
+    u32 name_decl = class_decl;
+    if (env != 0 && s->insts.data[env].pattern == def) {
+        const u32 tmpl = s->insts.data[env].tmpl;
+        if (tmpl != 0 && s->p->decls.data[tmpl].kind == DeclKind::ClassTemplate && s->p->decls.data[tmpl].target != 0) name_decl = s->p->decls.data[tmpl].target;
+    }
+    bool ok = build(s, def, env, name_decl, &layout, &reason);
     info = info_of(s, def, env);
     info->state = static_cast<u16>((info->state & ~kInfoLayoutBusy) | kInfoLayoutDone);
     if (!ok) {

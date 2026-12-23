@@ -1,0 +1,22 @@
+// The same of a function declared with "this const D&", in constants and in conditions.
+struct D { constexpr operator bool() const & { return true; } constexpr operator bool() && { return false; } };
+struct D2 { constexpr operator bool() const & { return true; } constexpr operator bool() const && { return false; } };
+struct D3 { explicit constexpr operator bool(this const D3&) { return true; } explicit constexpr operator bool(this const D3&&) { return false; } };
+constexpr D d; constexpr D2 d2; constexpr D3 d3;
+static_assert((bool)d); 
+static_assert(!(bool)D{}); 
+static_assert((bool)d2); 
+static_assert(!(bool)D2{}); 
+static_assert((bool)d3); 
+static_assert(!(bool)D3{}); 
+static_assert(!static_cast<bool>(D3{})); 
+static_assert(!D3{}); 
+int run() {
+  int bad = 0;
+  if (!(bool)d) bad += 1;
+  if ((bool)D{}) bad += 2;
+  if (!(bool)d2) bad += 4;
+  if ((bool)D2{}) bad += 8;
+  if (!(bool)d3) bad += 16;
+  if ((bool)D3{}) bad += 32;
+  if (D3{}) bad += 64; return bad; }

@@ -1,15 +1,54 @@
+namespace std { class type_info; }
 // "this" by a default capture: for a non-static member chosen, or one that may be.
 int seen = 0;
 struct O {
   void x(int) {}
   static void x(double) { seen += 5; }
 };
-struct A {
+struct B {
+  int m;
+  void h(int v) { seen += v + m; }
+  static void h(double) { seen += 300; }
+};
+struct A : B {
   int k;
   void f(int v) { seen += v + k; }
   static void f(double) { seen += 1000; }
   static void g(int v) { seen += v; }
   static void g(double) { seen += 2000; }
+  static int in_static() {
+    auto l = [&](auto) { f(2.4); };
+    l(0);
+    auto m = [&] { f(1.5); g(3); };
+    m();
+    return (sizeof l == 1) * 10 + (sizeof m == 1);
+  }
+  int others(double some) {
+    int sizes = 0;
+    double local = 2.0;
+    auto n0 = [&] { f(some); };  // the static one: only "some"
+    auto n1 = [&](auto) { f(local); };
+    auto n3 = [&](auto z) { decltype(f(z))* p = nullptr; (void)p; };
+    auto n4 = [&](auto z) { (void)typeid(f(z), 1); };
+    auto n5 = [&](auto) { B::h(1); };
+    auto n6 = [&](auto) { B::h(1.0); };
+    auto n7 = [&](auto z) { B::h(z); };
+    n0();
+    n1(0);
+    n3(0);
+    n4(0);
+    n5(0);
+    n6(0);
+    n7(4);
+    sizes = sizes * 10 + (sizeof n0 == sizeof(void*));
+    sizes = sizes * 10 + (sizeof n1 == sizeof(void*));
+    sizes = sizes * 10 + (sizeof n3 == 1);
+    sizes = sizes * 10 + (sizeof n4 == 1);
+    sizes = sizes * 10 + (sizeof n5 == sizeof(void*));
+    sizes = sizes * 10 + (sizeof n6 == 1);
+    sizes = sizes * 10 + (sizeof n7 == sizeof(void*));
+    return sizes;
+  }
   int b() {
     int sizes = 0;
     auto l0 = [&](auto z) { f(z); };
@@ -36,7 +75,9 @@ struct A {
   }
 };
 int run() {
-  A a{7};
+  A a{{3}, 7};
   int sizes = a.b();
-  return sizes * 100000 + seen;
+  int more = a.others(1.0);
+  int stat = A::in_static();
+  return (sizes + more * 7 + stat * 13) * 100000 + seen;
 }

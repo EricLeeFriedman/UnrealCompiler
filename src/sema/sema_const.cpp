@@ -2555,6 +2555,33 @@ static u32 switch_label(Eval* e, u32 node, u64 wanted, u32 pass, bool* failed, u
     return 0;
 }
 
+// An array of characters in e's cells from the string literal at `text`: its characters, the
+// terminating zero among them, and zeros after them ([dcl.init.string]). *out points to the first.
+static bool array_of_characters(Eval* e, const Type& array, u32 text, Value* out, u32 depth) {
+    Sema* s = e->s;
+    Cells* cells = e->cells;
+    Value literal = {};
+    if (!eval(e, text, &literal, depth)) return false;
+    u64 have = 0;
+    const Value* from = block_slots(e, literal.object, &have);
+    if (from == nullptr || literal.bits > have) return fail(e, Why::Call);
+    u64 length = have - literal.bits;
+    u64 count = (array.flags & kTypeIncomplete) ? length : array.b;
+    // (A zero that does not fit is left out, "char t[3] = "abc"" of C.)
+    if (count + 1 < length || cells->count + count + 1 > cells->cap) return fail(e, Why::Call);
+    u32 base = cells->count++;
+    for (u64 i = 0; i < count; ++i) {
+        bool ok = true;
+        Value given = i < length ? from[literal.bits + i] : make_value(0, 64, false);
+        cells->data[cells->count++] = convert_to(s, given, array.a, &ok);
+        if (!ok) return fail(e, Why::Call);
+    }
+    cells->data[base] = make_value(count, 64, true);
+    *out = make_value(0, 64, true);
+    out->object = base + 1;
+    return true;
+}
+
 // "unsigned w[4] = {1}": the elements of `array` past the `*length` listed, zero, appended to
 // the cells. (Out of exec, as exec_range_for is.)
 static bool zero_rest(Eval* e, const Type& array, u64* length) {
@@ -2951,6 +2978,19 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                     // one element for each of the pack's.
                     const Type array = canonical_type(s, type);
                     Cells* cells = e->cells;
+                    // (Characters from a string literal, "char c[] = "pq"" or in braces.)
+                    u32 text = init;
+                    if (in.kind == NodeKind::InitList && in.first != 0 && in.first == in.last) text = in.first;
+                    while (text != 0 && p->nodes.data[text].kind == NodeKind::Paren) text = p->nodes.data[text].first;
+                    if (cells != nullptr && text != 0 && p->nodes.data[text].kind == NodeKind::String && !is_unresolved(s, array.a) &&
+                        canonical_type(s, array.a).kind == TypeKind::Builtin) {
+                        Value pointer = {};
+                        if (!array_of_characters(e, array, text, &pointer, depth + 1)) return Flow::Fail;
+                        e->frame->decls[e->frame->count] = decl;
+                        e->frame->values[e->frame->count] = pointer;
+                        ++e->frame->count;
+                        continue;
+                    }
                     // (Or C++20's "int a[4](k, k + 1);".)
                     bool from_items = in.kind == NodeKind::InitList || (in.kind == NodeKind::ParenInit && in.first != 0);
                     if (!from_items || cells == nullptr || cells->count >= cells->cap) {

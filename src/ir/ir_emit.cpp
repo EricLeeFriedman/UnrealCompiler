@@ -23770,7 +23770,9 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             // ("Pad()": nothing in the parentheses, zeros.)
             bool empty = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first == 0;
             // ("Name("012")": an array of characters made from a string literal in parentheses, as "{"012"}".)
-            bool literal_only = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last && p->nodes.data[in.first].kind == NodeKind::String;
+            u32 text = in.first;
+            while (text != 0 && p->nodes.data[text].kind == NodeKind::Paren) text = p->nodes.data[text].first;
+            bool literal_only = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last && p->nodes.data[text].kind == NodeKind::String;
             // (And C++20's "a(1, 2)", the elements in order; not GNU's "a(other.a)", a copy of an array.)
             bool elements = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first != 0;
             if (elements && in.first == in.last) {

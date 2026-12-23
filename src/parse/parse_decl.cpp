@@ -1583,27 +1583,56 @@ bool at_binding(const Parser* p, const DeclSpec* ds) {
     return peek(p, i).kind == Tok::LSquare && is_ident(peek(p, i + 1));
 }
 
+// The string literal `node` is, in however many parentheses, or 0.
+static u32 string_in_parentheses(const Parser* p, u32 node) {
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    return node != 0 && p->nodes.data[node].kind == NodeKind::String ? node : 0;
+}
+
+// Whether the tokens before `at` end an array's bound, "x[]" or "x[4]" (or "x[] ="), and not an
+// attribute, "x [[maybe_unused]]".
+static bool follows_array_bound(const Parser* p, u32 at) {
+    if (at > 0 && p->toks.data[at - 1].kind == Tok::Equal) --at;
+    if (at == 0 || p->toks.data[at - 1].kind != Tok::RSquare) return false;
+    u32 depth = 0;
+    for (u32 t = at; t-- > 0;) {
+        if (p->toks.data[t].kind == Tok::RSquare) ++depth;
+        if (p->toks.data[t].kind == Tok::LSquare && --depth == 0) return p->toks.data[t + 1].kind != Tok::LSquare;
+    }
+    return false;
+}
+
 bool parse_initializer(Parser* p, u32 decl) {
     ParentSave saved = parent_begin(p, decl);
     bool ok = true;
     p->node = 0;
+    bool array = follows_array_bound(p, p->pos);
     if (eat(p, Tok::Equal)) {
         ok = parse_initializer_clause(p);
     } else if (at(p, Tok::LBrace)) {
         ok = parse_braced_init_list(p);
     } else if (at(p, Tok::LParen)) {
-        u32 made_tok = p->pos;
         u32 made = node_new(p, NodeKind::ParenInit, p->pos);
         bump(p);
         u32 saved_greater = nest_begin(p);
         ok = parse_expression_list(p, Tok::RParen);
         nest_end(p, saved_greater);
-        u32 list = p->node;
-        node_add(p, made, list);
+        node_add(p, made, p->node);
         p->node = made;
-        // (An array's string in parentheses, "char x[](\"hello\")": as "= \"hello\"".)
-        bool array = made_tok > 0 && p->toks.data[made_tok - 1].kind == Tok::RSquare;
-        if (ok && array && list != 0 && p->nodes.data[made].first == p->nodes.data[made].last && p->nodes.data[list].kind == NodeKind::String) p->node = list;
+    }
+    // (An array's one string in parentheses, "char x[](\"hello\")": as "{\"hello\"}". And the
+    // parentheses of one, "char x[](((\"hello\")))" or "{(\"hello\")}", say nothing: it is the
+    // string that gives the bound and the characters.)
+    if (ok && array && p->node != 0) {
+        Node& list = p->nodes.data[p->node];
+        if ((list.kind == NodeKind::ParenInit || list.kind == NodeKind::InitList) && list.first != 0 && list.first == list.last) {
+            u32 string = string_in_parentheses(p, list.first);
+            if (string != 0) {
+                list.kind = NodeKind::InitList;
+                list.first = string;
+                list.last = string;
+            }
+        }
     }
     if (ok && decl != 0) p->decls.data[decl].init = p->node;
     parent_end(p, saved);

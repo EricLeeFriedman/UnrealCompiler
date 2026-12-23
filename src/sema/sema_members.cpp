@@ -380,7 +380,7 @@ bool is_data_or_type(DeclKind kind) { return kind == DeclKind::Field || kind == 
 void check_member_again(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.name == 0 || d.name == kNameDeductionGuide || d.name == kNameLiteralOperator || d.name == kNameLiteralOperator || (d.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda))) return;
+    if (d.name == 0 || d.name == kNameDeductionGuide || d.name == kNameLiteralOperator || (d.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda))) return;
     if (d.kind != DeclKind::Field && d.kind != DeclKind::Var && d.kind != DeclKind::Function) return;
     u32 scope = d.scope;
     u32 owner = p->scopes.data[scope].owner;
@@ -598,6 +598,11 @@ static bool told_apart_otherwise(Sema* s, u32 fn) {
 
 // Whether two functions that no template is around have one type, parameters' own qualifiers aside.
 static bool one_function_type(Sema* s, u32 a, u32 b) {
+    if (s->p->decls.data[a].name == kNameConversion) {
+        const QualType to_a = conversion_target(s, a, 0);
+        const QualType to_b = conversion_target(s, b, 0);
+        if (to_a == 0 || to_b == 0 || is_unresolved(s, to_a) || is_unresolved(s, to_b) || canonical(s, to_a) != canonical(s, to_b)) return false;
+    }
     const QualType x = decl_type(s, a, 0);
     const QualType y = decl_type(s, b, 0);
     return x != 0 && y != 0 && !is_unresolved(s, x) && !is_unresolved(s, y) && canonical_type(s, x).kind == TypeKind::Function && canonical(s, x) == canonical(s, y);

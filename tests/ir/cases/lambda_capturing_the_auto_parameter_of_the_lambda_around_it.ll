@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?equals@@3V<lambda_1>@0@B" = internal constant [1 x i8] zeroinitializer, align 1
+@"?equals@@3V<lambda_1>@0?A0x74C3D617@@B" = internal constant [1 x i8] zeroinitializer, align 1
 
 define internal zeroext i1 @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
@@ -49,10 +49,10 @@ L0:
   %t5 = mul i64 %t4, 4
   %t6 = getelementptr inbounds i8, ptr %v29, i64 %t5
   %t7 = load i32, ptr %v30, align 4
-  call void @"lambda.2"(ptr @"?equals@@3V<lambda_1>@0@B", ptr sret([4 x i8]) align 4 %m1, i32 %t7)
+  call void @"lambda.2"(ptr @"?equals@@3V<lambda_1>@0?A0x74C3D617@@B", ptr sret([4 x i8]) align 4 %m1, i32 %t7)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 4, i1 false)
   %t8 = load i32, ptr %m0, align 4
-  %t9 = call i32 @"??$count@V<lambda_2>@equals@@@@YAHPEBH0V<lambda_2>@equals@@@Z"(ptr %v29, ptr %t6, i32 %t8)
+  %t9 = call i32 @"??$count@V<lambda_2>@equals@?A0x74C3D617@@@@YAHPEBH0V<lambda_2>@equals@?A0x74C3D617@@@Z"(ptr %v29, ptr %t6, i32 %t8)
   %t10 = mul nsw i32 %t9, 10
   %t11 = sext i32 5 to i64
   %t12 = mul i64 %t11, 4
@@ -62,7 +62,7 @@ L0:
   ret i32 %t15
 }
 
-define linkonce_odr dso_local i32 @"??$count@V<lambda_2>@equals@@@@YAHPEBH0V<lambda_2>@equals@@@Z"(ptr %a0, ptr %a1, i32 %a2) comdat {
+define linkonce_odr dso_local i32 @"??$count@V<lambda_2>@equals@?A0x74C3D617@@@@YAHPEBH0V<lambda_2>@equals@?A0x74C3D617@@@Z"(ptr %a0, ptr %a1, i32 %a2) comdat {
 L0:
   %v15 = alloca ptr, align 8
   %v16 = alloca ptr, align 8
@@ -101,7 +101,7 @@ L4:
   ret i32 %t11
 }
 
-$"??$count@V<lambda_2>@equals@@@@YAHPEBH0V<lambda_2>@equals@@@Z" = comdat any
+$"??$count@V<lambda_2>@equals@?A0x74C3D617@@@@YAHPEBH0V<lambda_2>@equals@?A0x74C3D617@@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$call@H@inst@@YAHPEBH0H@Z"(ptr %a0, ptr %a1, i32 %a2) comdat {
 L0:
@@ -116,10 +116,10 @@ L0:
   %t0 = load ptr, ptr %v23, align 8
   %t1 = load ptr, ptr %v24, align 8
   %t2 = load i32, ptr %v25, align 4
-  call void @"lambda.2"(ptr @"?equals@@3V<lambda_1>@0@B", ptr sret([4 x i8]) align 4 %m1, i32 %t2)
+  call void @"lambda.2"(ptr @"?equals@@3V<lambda_1>@0?A0x74C3D617@@B", ptr sret([4 x i8]) align 4 %m1, i32 %t2)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 4, i1 false)
   %t3 = load i32, ptr %m0, align 4
-  %t4 = call i32 @"??$count@V<lambda_2>@equals@@@@YAHPEBH0V<lambda_2>@equals@@@Z"(ptr %t0, ptr %t1, i32 %t3)
+  %t4 = call i32 @"??$count@V<lambda_2>@equals@?A0x74C3D617@@@@YAHPEBH0V<lambda_2>@equals@?A0x74C3D617@@@Z"(ptr %t0, ptr %t1, i32 %t3)
   ret i32 %t4
 }
 

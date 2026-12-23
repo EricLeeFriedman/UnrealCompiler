@@ -510,6 +510,7 @@ enum class DiagCode : u16 {
     NoMember,
     MemberInTwoBases,
     AmbiguousConstructor,
+    AmbiguousConversion,
     BaseInTwoPlaces,
     BaseInaccessible,
     AmbiguousSpecialization,
@@ -659,6 +660,9 @@ struct Sema {
     HashMap<u64, u64> static_closures;  // an instance to whether the generator finds it names a lambda or class
                                         //   of one object file alone (names_static_closure in ir_emit.cpp): 1 if
                                         //   so | lambda_functions.count << 1 when that was found
+    HashMap<u64, u32> static_templates;  // the first declaration of a namespace's function or variable template
+                                         //   to 1 if one of its name there is declared static, else 2
+                                         //   (sema_static_template)
     HashMap<u64, QualType> closure_results;  // a Lambda node | instance << 32 to what calling it returns;
                                              //   0 while that is worked out or if it is not known
     // The functions whose "auto" return type is being worked out, innermost last: deduction makes
@@ -925,7 +929,9 @@ bool sema_mangle_class(Sema* s, QualType record, Arena* out);
 bool sema_mangle_table(Sema* s, QualType record, const Entity* path, u32 path_len, bool vbtable, Arena* out);
 // The mangled name of type `type` as a type is written inside other names: "H", "PEAH",
 // "UFoo@@". False if it has none yet.
-bool sema_mangle_type(Sema* s, QualType type, Arena* out);
+// (`unmarked`: the name as clang writes it, without what tells this file's own types from another's:
+// for a type descriptor's string.)
+bool sema_mangle_type(Sema* s, QualType type, Arena* out, bool unmarked = false);
 // The mangled name of an implicitly declared special member of class type `record`: its
 // default, copy or move constructor, copy or move assignment, or destructor (virtual if it
 // overrides a base's). False if it has none yet.

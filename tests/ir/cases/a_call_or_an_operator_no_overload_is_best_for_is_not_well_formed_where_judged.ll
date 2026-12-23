@@ -6,7 +6,7 @@ L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [1 x i8], align 1
   store i32 4294967295, ptr %m0, align 4
-  %t0 = call i32 @"??$f@W4<unnamed-enum-NONE>@@@@YAHAEBW4<unnamed-enum-NONE>@@@Z"(ptr %m0)
+  %t0 = call i32 @"??$f@W4<unnamed-enum-NONE>@?A0x74C3D617@@@@YAHAEBW4<unnamed-enum-NONE>@?A0x74C3D617@@@Z"(ptr %m0)
   store i8 97, ptr %m1, align 1
   %t1 = call i32 @"??$f@D@@YAHAEBD@Z"(ptr %m1)
   %t2 = mul nsw i32 %t1, 1000
@@ -32,7 +32,7 @@ L0:
   ret i32 %t21
 }
 
-define internal i32 @"??$f@W4<unnamed-enum-NONE>@@@@YAHAEBW4<unnamed-enum-NONE>@@@Z"(ptr %a0) {
+define internal i32 @"??$f@W4<unnamed-enum-NONE>@?A0x74C3D617@@@@YAHAEBW4<unnamed-enum-NONE>@?A0x74C3D617@@@Z"(ptr %a0) {
 L0:
   %v82 = alloca ptr, align 8
   store ptr %a0, ptr %v82, align 8

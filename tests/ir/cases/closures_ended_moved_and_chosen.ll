@@ -9,12 +9,12 @@ target triple = "x86_64-pc-windows-msvc"
 
 define internal void @"global.init.0"() {
 L0:
-  call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 @"?gl@@3V<lambda_1>@?1??mk@@YA@H@Z@A", i32 3)
+  call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 @"?gl@@3V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A", i32 3)
   %t0 = call i32 @atexit(ptr @"static.end.0")
   ret void
 }
 
-@"?gl@@3V<lambda_1>@?1??mk@@YA@H@Z@A" = internal global [4 x i8] zeroinitializer, align 4
+@"?gl@@3V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A" = internal global [4 x i8] zeroinitializer, align 4
 
 @"?live@Th@@2HA" = dso_local global i32 0, align 4
 
@@ -60,11 +60,11 @@ define internal void @"global.init.5"() {
 L0:
   %m0 = alloca [8 x i8], align 8
   call void @"??$wr@N@@YA?A_PN@Z"(ptr sret([8 x i8]) align 8 %m0, double 0x400C000000000000)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 @"?g4@@3V<lambda_1>@?1???$wr@N@@YA?A_PN@Z@A", ptr align 1 %m0, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 @"?g4@@3V<lambda_1>@?1???$wr@N@?A0x74C3D617@@YA?A_PN@Z@A", ptr align 1 %m0, i64 8, i1 false)
   ret void
 }
 
-@"?g4@@3V<lambda_1>@?1???$wr@N@@YA?A_PN@Z@A" = internal global [8 x i8] zeroinitializer, align 8
+@"?g4@@3V<lambda_1>@?1???$wr@N@?A0x74C3D617@@YA?A_PN@Z@A" = internal global [8 x i8] zeroinitializer, align 8
 
 define internal i32 @"lambda.5"(ptr %closure) {
 L0:
@@ -78,23 +78,23 @@ L0:
 
 define internal void @"global.init.6"() {
 L0:
-  %t0 = call ptr @"??0T@@QEAA@H@Z"(ptr @"?g5@@3V<lambda_1>@0@A", i32 9)
+  %t0 = call ptr @"??0T@@QEAA@H@Z"(ptr @"?g5@@3V<lambda_1>@0?A0x74C3D617@@A", i32 9)
   %t1 = call i32 @atexit(ptr @"static.end.1")
   ret void
 }
 
-@"?g5@@3V<lambda_1>@0@A" = internal global [4 x i8] zeroinitializer, align 4
+@"?g5@@3V<lambda_1>@0?A0x74C3D617@@A" = internal global [4 x i8] zeroinitializer, align 4
 
 define internal void @"global.init.7"() {
 L0:
-  call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 @"?g6@@3V<lambda_1>@?1??mk@@YA@H@Z@A", i32 7)
+  call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 @"?g6@@3V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A", i32 7)
   %t0 = call i32 @atexit(ptr @"static.end.2")
   ret void
 }
 
-@"?g6@@3V<lambda_1>@?1??mk@@YA@H@Z@A" = internal global [4 x i8] zeroinitializer, align 4
+@"?g6@@3V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A" = internal global [4 x i8] zeroinitializer, align 4
 
-@"?g7@@3V<lambda_1>@0@A" = internal global [1 x i8] zeroinitializer, align 1
+@"?g7@@3V<lambda_1>@0?A0x74C3D617@@A" = internal global [1 x i8] zeroinitializer, align 1
 
 define internal void @"global.init.8"() {
 L0:
@@ -127,12 +127,12 @@ L0:
 
 define internal void @"global.init.11"() {
 L0:
-  call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 @"?g10@@3V<lambda_1>@?1??mk@@YA@H@Z@A", i32 11)
+  call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 @"?g10@@3V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A", i32 11)
   %t0 = call i32 @atexit(ptr @"static.end.5")
   ret void
 }
 
-@"?g10@@3V<lambda_1>@?1??mk@@YA@H@Z@A" = internal global [4 x i8] zeroinitializer, align 4
+@"?g10@@3V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A" = internal global [4 x i8] zeroinitializer, align 4
 
 @"?bad@Own@@2HA" = dso_local global i32 0, align 4
 
@@ -427,19 +427,19 @@ L2:
 
 define internal void @"static.end.0"() {
 L0:
-  call void @"??1T@@QEAA@XZ"(ptr @"?gl@@3V<lambda_1>@?1??mk@@YA@H@Z@A")
+  call void @"??1T@@QEAA@XZ"(ptr @"?gl@@3V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A")
   ret void
 }
 
 define internal void @"static.end.1"() {
 L0:
-  call void @"??1T@@QEAA@XZ"(ptr @"?g5@@3V<lambda_1>@0@A")
+  call void @"??1T@@QEAA@XZ"(ptr @"?g5@@3V<lambda_1>@0?A0x74C3D617@@A")
   ret void
 }
 
 define internal void @"static.end.2"() {
 L0:
-  call void @"??1T@@QEAA@XZ"(ptr @"?g6@@3V<lambda_1>@?1??mk@@YA@H@Z@A")
+  call void @"??1T@@QEAA@XZ"(ptr @"?g6@@3V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A")
   ret void
 }
 
@@ -459,7 +459,7 @@ L0:
 
 define internal void @"static.end.5"() {
 L0:
-  call void @"??1T@@QEAA@XZ"(ptr @"?g10@@3V<lambda_1>@?1??mk@@YA@H@Z@A")
+  call void @"??1T@@QEAA@XZ"(ptr @"?g10@@3V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A")
   ret void
 }
 
@@ -607,7 +607,7 @@ L0:
   ret double %t3
 }
 
-define linkonce_odr dso_local void @"??$wr@N@@YA?A_PN@Z"(ptr sret([8 x i8]) align 8 %ret, double %a0) comdat {
+define internal void @"??$wr@N@@YA?A_PN@Z"(ptr sret([8 x i8]) align 8 %ret, double %a0) {
 L0:
   %m0 = alloca [8 x i8], align 8
   %v107 = alloca double, align 8
@@ -617,8 +617,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %m0, i64 8, i1 false)
   ret void
 }
-
-$"??$wr@N@@YA?A_PN@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0T@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:
@@ -1065,7 +1063,7 @@ L0:
 
 define dso_local i32 @"t9"() {
 L0:
-  %t0 = call i32 @"lambda.0"(ptr @"?gl@@3V<lambda_1>@?1??mk@@YA@H@Z@A")
+  %t0 = call i32 @"lambda.0"(ptr @"?gl@@3V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A")
   %t1 = load i32, ptr @"?live@T@@2HA", align 4
   %t2 = mul nsw i32 %t1, 100
   %t3 = add nsw i32 %t0, %t2
@@ -1119,15 +1117,15 @@ L0:
 
 define dso_local i32 @"t13"() {
 L0:
-  %t0 = call double @"lambda.4"(ptr @"?g4@@3V<lambda_1>@?1???$wr@N@@YA?A_PN@Z@A")
+  %t0 = call double @"lambda.4"(ptr @"?g4@@3V<lambda_1>@?1???$wr@N@?A0x74C3D617@@YA?A_PN@Z@A")
   %t1 = fptosi double %t0 to i32
-  %t2 = call i32 @"lambda.5"(ptr @"?g5@@3V<lambda_1>@0@A")
+  %t2 = call i32 @"lambda.5"(ptr @"?g5@@3V<lambda_1>@0?A0x74C3D617@@A")
   %t3 = mul nsw i32 %t2, 10
   %t4 = add nsw i32 %t1, %t3
-  %t5 = call i32 @"lambda.0"(ptr @"?g6@@3V<lambda_1>@?1??mk@@YA@H@Z@A")
+  %t5 = call i32 @"lambda.0"(ptr @"?g6@@3V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A")
   %t6 = mul nsw i32 %t5, 100
   %t7 = add nsw i32 %t4, %t6
-  %t8 = call i32 @"lambda.15"(ptr @"?g7@@3V<lambda_1>@0@A")
+  %t8 = call i32 @"lambda.15"(ptr @"?g7@@3V<lambda_1>@0?A0x74C3D617@@A")
   %t9 = mul nsw i32 %t8, 1000
   %t10 = add nsw i32 %t7, %t9
   %t11 = call i32 @"lambda.3"(ptr @"?g8@@3V<lambda_1>@?1??st@G@@SA@H@Z@B")
@@ -1139,10 +1137,10 @@ L0:
 define dso_local i32 @"t14"() {
 L0:
   %t0 = call i32 @"lambda.6"(ptr @"?g9@@3V<lambda_1>@?1??get@Z@@QEAA@XZ@A")
-  %t1 = call i32 @"lambda.0"(ptr @"?g10@@3V<lambda_1>@?1??mk@@YA@H@Z@A")
+  %t1 = call i32 @"lambda.0"(ptr @"?g10@@3V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A")
   %t2 = mul nsw i32 %t1, 10
   %t3 = add nsw i32 %t0, %t2
-  %t4 = call i32 @"lambda.0"(ptr @"?m@SM@@2V<lambda_1>@?1??mk@@YA@H@Z@A")
+  %t4 = call i32 @"lambda.0"(ptr @"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A")
   %t5 = mul nsw i32 %t4, 1000
   %t6 = add nsw i32 %t3, %t5
   ret i32 %t6
@@ -1320,7 +1318,7 @@ L0:
 
 define internal void @"static.end.9"() {
 L0:
-  call void @"??1T@@QEAA@XZ"(ptr @"?m@SM@@2V<lambda_1>@?1??mk@@YA@H@Z@A")
+  call void @"??1T@@QEAA@XZ"(ptr @"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A")
   ret void
 }
 
@@ -1368,7 +1366,7 @@ L0:
   ret void
 }
 
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?m@SM@@2V<lambda_1>@?1??mk@@YA@H@Z@A@@YAXXZ", ptr @"?m@SM@@2V<lambda_1>@?1??mk@@YA@H@Z@A" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
+@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A@@YAXXZ", ptr @"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare dso_local i32 @atexit(ptr)
 
@@ -1390,18 +1388,18 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
 @"static.144.2.guard" = internal global i32 0, align 4
 
-define linkonce_odr dso_local void @"??__E?m@SM@@2V<lambda_1>@?1??mk@@YA@H@Z@A@@YAXXZ"() comdat {
+define linkonce_odr dso_local void @"??__E?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A@@YAXXZ"() comdat {
 L0:
-  call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 @"?m@SM@@2V<lambda_1>@?1??mk@@YA@H@Z@A", i32 12)
+  call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 @"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A", i32 12)
   %t0 = call i32 @atexit(ptr @"static.end.9")
   ret void
 }
 
-$"??__E?m@SM@@2V<lambda_1>@?1??mk@@YA@H@Z@A@@YAXXZ" = comdat any
+$"??__E?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A@@YAXXZ" = comdat any
 
-$"?m@SM@@2V<lambda_1>@?1??mk@@YA@H@Z@A" = comdat any
+$"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A" = comdat any
 
-@"?m@SM@@2V<lambda_1>@?1??mk@@YA@H@Z@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

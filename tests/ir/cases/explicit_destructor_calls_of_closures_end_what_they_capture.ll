@@ -387,7 +387,7 @@ L0:
 
 $"??0T@@QEAA@$$QEAU0@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$destruct_items@V<lambda_3>@?4??run@@YAHXZ@@@YAXPEAV<lambda_3>@?4??run@@YAHXZ@H@Z"(ptr %a0, i32 %a1) comdat {
+define internal void @"??$destruct_items@V<lambda_3>@?4??run@@YAHXZ@@@YAXPEAV<lambda_3>@?4??run@@YAHXZ@H@Z"(ptr %a0, i32 %a1) {
 L0:
   %v96 = alloca ptr, align 8
   %v97 = alloca i32, align 4
@@ -411,8 +411,6 @@ L2:
 L3:
   ret void
 }
-
-$"??$destruct_items@V<lambda_3>@?4??run@@YAHXZ@@@YAXPEAV<lambda_3>@?4??run@@YAHXZ@H@Z" = comdat any
 
 define internal i32 @"?digest@@YAHXZ"() {
 L0:

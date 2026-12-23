@@ -75,7 +75,7 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
   %t2 = load ptr, ptr %v76, align 8
-  %t3 = call ptr @"??B?$TObjectPtr@UUScriptStruct@@@@QEBAPEAUUScriptStruct@@XZ"(ptr %t2)
+  %t3 = call ptr @"??$?B$$CBUUField@@@?$TObjectPtr@UUScriptStruct@@@@QEBAPEBUUField@@XZ"(ptr %t2)
   store ptr %t3, ptr %t1, align 8
   %t4 = load ptr, ptr %this.addr, align 8
   ret ptr %t4
@@ -83,7 +83,7 @@ L0:
 
 $"??$?0AEBU?$TObjectPtr@UUScriptStruct@@@@@?$TNotNull@PEBUUField@@@@QEAA@AEBU?$TObjectPtr@UUScriptStruct@@@@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??B?$TObjectPtr@UUScriptStruct@@@@QEBAPEAUUScriptStruct@@XZ"(ptr %this) comdat {
+define linkonce_odr dso_local ptr @"??$?B$$CBUUField@@@?$TObjectPtr@UUScriptStruct@@@@QEBAPEBUUField@@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -92,7 +92,7 @@ L0:
   ret ptr %t1
 }
 
-$"??B?$TObjectPtr@UUScriptStruct@@@@QEBAPEAUUScriptStruct@@XZ" = comdat any
+$"??$?B$$CBUUField@@@?$TObjectPtr@UUScriptStruct@@@@QEBAPEBUUField@@XZ" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

@@ -135,7 +135,7 @@ L0:
   %t9 = add nsw i32 %t4, %t8
   call void @"?Weight@@YA@AEBUPrm@@M@Z"(ptr sret([40 x i8]) align 8 %m5, ptr %v34, float 0x3FF0000000000000)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m4, ptr align 8 %m5, i64 40, i1 false)
-  %t10 = call i32 @"??$Use@V<lambda_1>@?1??Weight@@YA@AEBUPrm@@M@Z@@@YAHV<lambda_1>@?1??Weight@@YA@AEBUPrm@@M@Z@@Z"(ptr %m4)
+  %t10 = call i32 @"??$Use@V<lambda_1>@?1??Weight@?A0x74C3D617@@YA@AEBUPrm@@M@Z@@@YAHV<lambda_1>@?1??Weight@?A0x74C3D617@@YA@AEBUPrm@@M@Z@@Z"(ptr %m4)
   %t11 = mul nsw i32 %t10, 10000
   %t12 = add nsw i32 %t9, %t11
   store i32 %t12, ptr %v36, align 4
@@ -153,7 +153,7 @@ L0:
 
 $"??$Use@V<lambda_1>@?1??Two@@YA@XZ@@@YAHV<lambda_1>@?1??Two@@YA@XZ@@Z" = comdat any
 
-define internal i32 @"??$Use@V<lambda_1>@?1??Weight@@YA@AEBUPrm@@M@Z@@@YAHV<lambda_1>@?1??Weight@@YA@AEBUPrm@@M@Z@@Z"(ptr %a0) {
+define internal i32 @"??$Use@V<lambda_1>@?1??Weight@?A0x74C3D617@@YA@AEBUPrm@@M@Z@@@YAHV<lambda_1>@?1??Weight@?A0x74C3D617@@YA@AEBUPrm@@M@Z@@Z"(ptr %a0) {
 L0:
   %v30 = alloca ptr, align 8
   store ptr %a0, ptr %v30, align 8

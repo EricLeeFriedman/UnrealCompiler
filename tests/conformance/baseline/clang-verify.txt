@@ -552,6 +552,7 @@ SemaCXX/constexpr-turing-cxx2a.cpp
 SemaCXX/constexpr-turing.cpp
 SemaCXX/constexpr-vectors.cpp
 SemaCXX/constructor-recovery.cpp
+SemaCXX/conversion-delete-expr.cpp
 SemaCXX/converting-constructor.cpp
 SemaCXX/coreturn-eh.cpp
 SemaCXX/coroutine-builtins.cpp

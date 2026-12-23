@@ -39,7 +39,7 @@ L0:
 
 $"??0?$Vec@$01H@@QEAA@HH@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$shuffle@$00$0A@$01H@@YA?AU?$Vec@$01H@@AEBU0@@Z"(ptr sret([8 x i8]) align 4 %ret, ptr %a0) comdat {
+define internal void @"??$shuffle@$00$0A@$01H@@YA?AU?$Vec@$01H@@AEBU0@@Z"(ptr sret([8 x i8]) align 4 %ret, ptr %a0) {
 L0:
   %m0 = alloca [16 x i8], align 8
   %m1 = alloca [8 x i8], align 4
@@ -61,8 +61,6 @@ L0:
   %t7 = call ptr @"??0?$Vec@$01H@@QEAA@V?$initializer_list@H@std@@@Z"(ptr %ret, ptr %m2)
   ret void
 }
-
-$"??$shuffle@$00$0A@$01H@@YA?AU?$Vec@$01H@@AEBU0@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$count_then@DFH@@YAHH@Z"(i32 %a0) comdat {
 L0:

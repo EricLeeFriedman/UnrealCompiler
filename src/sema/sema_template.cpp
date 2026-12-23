@@ -3339,6 +3339,28 @@ static bool clauses_alike(Sema* s, u32 a_tok, u32 a_end, const Deduction& da, u3
     }
 }
 
+// The token past a trailing requires-clause written from "requires" at `req`: the body, ';' or
+// '=' of its declaration, a requires-expression's braces being part of it. 0 where not found.
+static u32 trailing_clause_end(const Sema* s, u32 req) {
+    int depth = 0;
+    bool list_of_requires = false;  // the open parentheses are a requires-expression's parameters
+    bool body_next = false;         // and have closed: a '{' here is its body
+    for (u32 tok = req + 1; tok < s->p->toks.count && tok < req + 512; ++tok) {
+        Tok k = tok_at(s, tok).kind;
+        if (depth == 0) {
+            bool body = body_next || kw_at(s, tok - 1) == Kw::requires_;
+            if (k == Tok::Semi || k == Tok::Equal || k == Tok::Colon || (k == Tok::LBrace && !body)) return tok;
+            body_next = false;
+            if (k == Tok::LParen) list_of_requires = kw_at(s, tok - 1) == Kw::requires_;
+        }
+        if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++depth;
+        if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) {
+            if (--depth == 0 && k == Tok::RParen) body_next = list_of_requires;
+        }
+    }
+    return 0;
+}
+
 // The scope a function template is a member of: for a friend declared in a class, the
 // namespace around the class.
 static u32 template_home_scope(const Parser* p, u32 tmpl) {
@@ -3384,7 +3406,9 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     u32 a_fn = p->decls.data[a].target;
     u32 b_fn = p->decls.data[b].target;
     if (a_fn == 0 || b_fn == 0 || template_home_scope(p, a) != template_home_scope(p, b)) return false;
-    if (trailing_requires(s, a_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
+    u32 a_trailing = trailing_requires(s, a_fn);
+    u32 b_trailing = trailing_requires(s, b_fn);
+    if ((a_trailing != 0) != (b_trailing != 0)) return false;
     u32 a_clause = leading_requires(s, a_fn);
     u32 b_clause = leading_requires(s, b_fn);
     if ((a_clause != 0) != (b_clause != 0)) return false;
@@ -3413,6 +3437,7 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
         if (wa != wb || wa == ~0u) return false;
     }
     if (a_clause != 0 && !clauses_alike(s, a_clause, p->decls.data[a_fn].tok, da, b_clause, p->decls.data[b_fn].tok, db)) return false;
+    if (a_trailing != 0 && !clauses_alike(s, a_trailing, trailing_clause_end(s, a_trailing), da, b_trailing, trailing_clause_end(s, b_trailing), db)) return false;
     if (at.c == 0) return true;
     // (A parameter "T&" in one and "T&&" in the other: overloads, "Forward(RemoveRef<T>&)" and
     // "Forward(RemoveRef<T>&&)", each deducible from the other.)
@@ -3484,6 +3509,7 @@ bool function_template_redefined(Sema* s, u32 a, u32 b) {
         if (param_constraint_word(s, da.params[i]) != 0 || param_constraint_word(s, db.params[i]) != 0) return false;
     }
     if (leading_requires(s, p->decls.data[a].target) != 0 || leading_requires(s, p->decls.data[b].target) != 0) return false;
+    if (trailing_requires(s, p->decls.data[a].target) != 0) return false;
     if (!same_by_position(s, at.a, bt.a, da, db, 0)) return false;
     for (u32 i = 0; i < at.c; ++i) {
         if (!same_by_position(s, s->type_lists.data[at.b + i], s->type_lists.data[bt.b + i], da, db, 0)) return false;

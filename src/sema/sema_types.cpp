@@ -769,6 +769,14 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::OperatorAsParameterName: return "an operator used as the name of a parameter";
         case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
+        case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";
+        case DiagCode::CaseRepeated: return "a case of this value is in the switch already";
+        case DiagCode::CaseNotConstant: return "the value of a case is not a constant";
+        case DiagCode::CaseBypassesVariable: return "the switch jumps to this label past the declaration of a variable that is initialized or has a non-trivial constructor or destructor";
+        case DiagCode::SwitchNotOnInteger: return "a switch needs a value of an integer or enumeration type";
+        case DiagCode::HandlerAfterAll: return "catch (...) must be the last handler";
+        case DiagCode::ConstWithoutValue: return "a const variable is declared without a value";
+        case DiagCode::MemberWithoutValue: return "the constructor gives no value to a member that is const or a reference";
         case DiagCode::MemberNotAccessible: return "a private or protected member used where it is not accessible";
         case DiagCode::StaticMemberReinitialized: return "a static data member defined with an initializer outside its class, which has one inside";
         case DiagCode::SelfComparison: return "an object compared with itself";

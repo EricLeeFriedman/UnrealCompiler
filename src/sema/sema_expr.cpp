@@ -20079,17 +20079,22 @@ static void check_bases_accessible(Sema* s, u32 decl) {
 }
 
 // What constructor `decl` makes without saying so, the bases and members that neither it nor the class gives an initializer: an error
-// where their default constructor or destructor is not one it may use.
-static void check_parts_made_access(Sema* s, u32 decl) {
+// where they have no default constructor, or it or their destructor is not one it may use, and where a member must be given a value.
+static void check_parts_made(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[decl];
     if (p->lang_c || d.kind != DeclKind::Function || d.name != kNameConstructor || (d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization)) || d.scope == 0 || scope_is_templated(p, d.scope)) return;
     if (d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
     const u32 cls = p->scopes.data[d.scope].owner;
     if (p->decls.data[cls].flags & (kDeclUnion | kDeclTemplated | kDeclSpecialization)) return;
+    bool bases_given = false;
     for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
-        // (Not one that leaves it to another constructor, or whose initializer is of a base: which one is not looked at.)
-        if (p->nodes.data[child].kind == NodeKind::MemInit && (p->nodes.data[child].ref == 0 || p->decls.data[p->nodes.data[child].ref].kind != DeclKind::Field)) return;
+        const Node& init = p->nodes.data[child];
+        if (init.kind != NodeKind::MemInit || (init.ref != 0 && p->decls.data[init.ref].kind == DeclKind::Field)) continue;
+        // (Not one that leaves it to another constructor. Which base an initializer is of is not looked at.)
+        const u32 named = p->tok_ref.data[init.tok];
+        if (named == 0 || p->decls.data[named].kind != DeclKind::Class || p->decls.data[named].name == p->decls.data[cls].name || !(tok_is(s, init.tok + 1, Tok::LParen) || tok_is(s, init.tok + 1, Tok::LBrace))) return;
+        bases_given = true;
     }
     Typer t = {};
     typer_begin_body(s, &t, decl);
@@ -20099,7 +20104,7 @@ static void check_parts_made_access(Sema* s, u32 decl) {
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     Why why = Why::None;
-    for (u32 i = 0; class_bases(s, cls, 0, &bases, &count, &why) && i < count; ++i) {
+    for (u32 i = 0; !bases_given && class_bases(s, cls, 0, &bases, &count, &why) && i < count; ++i) {
         const Entity base = {bases[i].decl, bases[i].inst};
         if (base.decl == 0) return;
         const QualType type = type_record(s, base.decl, base.inst);
@@ -20108,16 +20113,29 @@ static void check_parts_made_access(Sema* s, u32 decl) {
         if ((own && member_hidden(s, r.decl, base, &self, c)) || member_hidden(s, only_own_function(s, type, kNameDestructor), base, &self, c)) {
             return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
         }
+        report_no_constructor(s, &t, d.tok, r);
+        report_deleted_constructor(s, &t, d.tok, r);
     }
     for (u32 m = p->decls.data[cls].first_child; m != 0; m = p->decls.data[m].next) {
         const Decl field = p->decls.data[m];
         if (field.kind != DeclKind::Field || field.init != 0) continue;
         const QualType type = objects_in(s, decl_type(s, m, 0));
-        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) continue;
+        if (type == 0 || is_unresolved(s, type)) continue;
         bool given = false;
         for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) given = given || (p->nodes.data[child].kind == NodeKind::MemInit && p->nodes.data[child].ref == m);
+        const TypeKind kind = canonical_type(s, type).kind;
+        const bool reference = kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
+        if (!given && field.name != 0 && (reference || ((canonical(s, type) & kQualConst) && const_default_inits(s, type, 0) == 0))) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberWithoutValue);
+            continue;
+        }
+        if (kind != TypeKind::Record) continue;
         if (report_destructor_access(&t, d.tok, type)) return;
-        if (!given) report_private_constructor(s, &t, d.tok, type, constructor_for(&t, type, 0, false, 0));
+        if (given) continue;
+        const OverloadResult r = constructor_for(&t, type, 0, false, 0);
+        report_no_constructor(s, &t, d.tok, r);
+        report_deleted_constructor(s, &t, d.tok, r);
+        report_private_constructor(s, &t, d.tok, type, r);
     }
 }
 
@@ -20227,7 +20245,9 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         arena_reset_to(arena, dropped);
     }
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_declared_expressions(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_parts_made_access(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_parts_made(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_statement_mistakes(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_const_variable_given_value(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_call(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_returns(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_c_function_bodies(s, decl);
@@ -20289,5 +20309,7 @@ QualType generic_control_type(Sema* s, u32 node, Env env) {
 }
 
 QualType lvalue_converted(Sema* s, const Expr& e) { return decayed(s, e); }
+
+void body_typer_begin(Sema* s, Typer* t, u32 function) { typer_begin_body(s, t, function); }
 
 }  // namespace uc

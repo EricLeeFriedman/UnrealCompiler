@@ -483,6 +483,7 @@ bool parse_statement(Parser* p) {
             bump(p);
             if (!parse_compound_statement(p)) return false;
             node_add(p, made, p->node);
+            if (!at_kw(p, Kw::catch_)) return fail(p, "expected catch after the try block");
             bool ok = parse_handlers(p, made);
             p->node = made;
             return ok;

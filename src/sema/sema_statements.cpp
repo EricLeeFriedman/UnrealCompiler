@@ -1,0 +1,189 @@
+// What is wrong with the statements of a function whatever the expressions in them do: a value returned from a function that gives none,
+// two equal case labels, one that jumps past a variable's initializer, a handler after "catch (...)".
+//
+// Each check reports only what is certain, and leaves alone what depends on a template parameter.
+#include "sema/sema_internal.h"
+
+namespace uc {
+
+namespace {
+
+const u32 kMaxCases = 512;  // of one switch: the labels after these are not compared
+
+struct StatementWalk {
+    Sema* s;
+    Typer* t;
+    bool gives_nothing;  // the function returns void, or is a constructor or destructor
+};
+
+// The case and default labels of one switch, not those of a switch in it.
+struct SwitchLabels {
+    u64 values[kMaxCases];
+    u32 count;
+};
+
+bool is_scalar_value(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    return (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || c.kind == TypeKind::Record || c.kind == TypeKind::MemberPointer;
+}
+
+// Whether the statement at `node`, "int x = 1;", declares a variable that a jump may not go past: one with an initializer, or one of a
+// type that is not trivial.
+bool declares_what_is_made(Sema* s, const Node& n) {
+    const Parser* p = s->p;
+    for (u32 x = n.ref; x < n.extra && x < p->decls.count; ++x) {
+        const Decl& v = p->decls.data[x];
+        if (v.kind != DeclKind::Var || v.parent != n.last || (v.flags & kDeclTemplated) || has_specifier(s, x, Kw::static_) || has_specifier(s, x, Kw::extern_) || has_specifier(s, x, Kw::typedef_)) continue;
+        if (v.init != 0) return true;
+        const QualType type = decl_type(s, x, 0);
+        if (type != 0 && !is_unresolved(s, type) && type_is_trivial(s, type) == 0) return true;
+    }
+    return false;
+}
+
+void case_label(StatementWalk* w, SwitchLabels* labels, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.op != 0 || n.first == 0) return;  // ("case 1 ... 3:")
+    Value v = {};
+    Why why = Why::None;
+    if (!eval_number_node(s, n.first, w->t->env, &v, &why)) {
+        // (A variable that is neither const nor a reference has no value here, whatever is in it.)
+        const Node& value = p->nodes.data[n.first];
+        if (value.kind != NodeKind::Name || value.ref == 0 || value.extra != value.tok) return;
+        const Decl& d = p->decls.data[value.ref];
+        if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization)) || has_specifier(s, value.ref, Kw::constexpr_)) return;
+        const QualType type = decl_type(s, value.ref, 0);
+        if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & kQualConst)) return;
+        const TypeKind kind = canonical_type(s, type).kind;
+        if (kind == TypeKind::Builtin || kind == TypeKind::Enum) sema_report(s, value.tok, DiagSeverity::Error, DiagCode::CaseNotConstant);
+        return;
+    }
+    if (v.object != 0) return;
+    const u64 bits = v.width == 32 ? (v.is_unsigned ? static_cast<u32>(v.bits) : static_cast<u64>(static_cast<i64>(static_cast<i32>(v.bits)))) : v.bits;
+    for (u32 i = 0; i < labels->count; ++i) {
+        if (labels->values[i] == bits) return sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::CaseRepeated);
+    }
+    if (labels->count < kMaxCases) labels->values[labels->count++] = bits;
+}
+
+void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32 depth);
+
+void switch_statement(StatementWalk* w, const Node& n, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    // The last part before the body is the condition.
+    u32 condition = 0;
+    for (u32 child = n.first; child != 0 && child != n.last; child = p->nodes.data[child].next) condition = child;
+    if (condition != 0 && !w->t->in_template && p->nodes.data[condition].kind != NodeKind::DeclStmt) {
+        const Expr value = body_expr(w->t, condition);
+        const Type c = value.type != 0 && !is_unresolved(s, value.type) ? canonical_type(s, value.type) : Type{};
+        const bool number = c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin);
+        if ((c.kind == TypeKind::Builtin && !number && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble || c.builtin == Builtin::NullPtr)) ||
+            c.kind == TypeKind::Pointer) {
+            sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Error, DiagCode::SwitchNotOnInteger);
+        }
+    }
+    SwitchLabels* own = static_cast<SwitchLabels*>(arena_push(&s->scratch, sizeof(SwitchLabels), alignof(SwitchLabels)));
+    own->count = 0;
+    statements(w, n.last, own, false, depth + 1);
+}
+
+// The statements from `node` on. `labels` is of the switch they are in, `past` says that one before them in it declares a variable that
+// a jump from the switch to here goes past.
+void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (depth > 200) return;
+    for (; node != 0; node = p->nodes.data[node].next) {
+        const Node& n = p->nodes.data[node];
+        // A label's statement stands where the label does: "case 1: int x = 1;" declares x for what follows.
+        u32 at = node;
+        for (u32 steps = 0; steps < 1024; ++steps) {
+            const Node& l = p->nodes.data[at];
+            if (l.kind != NodeKind::Case && l.kind != NodeKind::Default && l.kind != NodeKind::Label) break;
+            if (l.kind != NodeKind::Label && labels != nullptr) {
+                if (past && !p->lang_c) sema_report(s, l.tok, DiagSeverity::Error, DiagCode::CaseBypassesVariable);
+                if (l.kind == NodeKind::Case && !w->t->in_template) case_label(w, labels, at);
+            }
+            if (l.last == 0) break;
+            at = l.last;
+        }
+        const Node& a = p->nodes.data[at];
+        switch (a.kind) {
+            case NodeKind::DeclStmt: past = past || (labels != nullptr && !p->lang_c && declares_what_is_made(s, a)); break;
+            case NodeKind::Return:
+                if (w->gives_nothing && !w->t->in_template && a.first != 0 && p->nodes.data[a.first].kind != NodeKind::InitList) {
+                    const Expr value = body_expr(w->t, a.first);
+                    if (value.type != 0 && !is_unresolved(s, value.type) && is_scalar_value(s, value.type)) sema_report(s, a.tok, DiagSeverity::Error, DiagCode::ValueReturnedFromVoid);
+                }
+                break;
+            case NodeKind::Switch: {
+                Temp temp = temp_begin(&s->scratch);
+                switch_statement(w, a, depth);
+                temp_end(temp);
+                break;
+            }
+            case NodeKind::Try:
+                for (u32 child = a.first; child != 0; child = p->nodes.data[child].next) {
+                    const Node& handler = p->nodes.data[child];
+                    if (handler.kind == NodeKind::Handler && handler.next != 0 && tok_is(s, handler.tok + 1, Tok::LParen) && tok_is(s, handler.tok + 2, Tok::Ellipsis)) {
+                        sema_report(s, handler.tok, DiagSeverity::Error, DiagCode::HandlerAfterAll);
+                    }
+                }
+                statements(w, a.first, labels, past, depth + 1);
+                break;
+            case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::While: case NodeKind::Do: case NodeKind::For:
+            case NodeKind::RangeFor: case NodeKind::Handler: case NodeKind::SehTry: case NodeKind::SehExcept: case NodeKind::SehFinally:
+                // ("if constexpr": one branch is not taken.)
+                if (a.kind != NodeKind::If || a.op == 0) statements(w, a.first, labels, past, depth + 1);
+                break;
+            default: break;  // an expression: no statement of this function inside
+        }
+        if (n.next == 0) break;
+    }
+}
+
+}  // namespace
+
+void check_statement_mistakes(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || (d.flags & kDeclHidden)) return;
+    Typer t = {};
+    body_typer_begin(s, &t, decl);
+    StatementWalk w = {};
+    w.s = s;
+    w.t = &t;
+    if (d.name == kNameConstructor || d.name == kNameDestructor) {
+        w.gives_nothing = true;
+    } else if (!t.in_template && d.name != kNameConversion) {
+        const QualType type = decl_type(s, decl, 0);
+        const Type f = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        const Type r = f.kind == TypeKind::Function && f.a != 0 && !is_unresolved(s, f.a) ? canonical_type(s, f.a) : Type{};
+        w.gives_nothing = r.kind == TypeKind::Builtin && r.builtin == Builtin::Void;
+    }
+    statements(&w, d.init, nullptr, false, 0);
+}
+
+// "const int x;" of a variable: one that is const must be given a value, [dcl.init]/7, but for an object of a class that makes itself.
+void check_const_variable_given_value(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Var || d.init != 0 || d.name == 0 || d.name >= kNameSpecial) return;
+    if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack | kDeclLambda)) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || home.kind == ScopeKind::Class) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr || x->decl_end <= d.tok || (!tok_is(s, x->decl_end, Tok::Semi) && !tok_is(s, x->decl_end, Tok::Comma))) return;
+    // (With "__declspec(dllimport)" or "selectany" it may be defined elsewhere. "auto [a, b]" declares its names with no value of their own.)
+    if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_) || has_specifier(s, decl, Kw::declspec) || has_specifier(s, decl, Kw::auto_) || decl_is_dependent(s, decl)) return;
+    QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    while (!(canonical(s, type) & kQualConst) && canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
+    if (!(canonical(s, type) & kQualConst) || const_default_inits(s, type, 0) != 0) return;
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstWithoutValue);
+}
+
+}  // namespace uc

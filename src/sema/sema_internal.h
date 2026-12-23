@@ -276,6 +276,9 @@ bool is_static_member(Sema* s, u32 fn);
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
 // Reports what is wrong with `decl` whatever it is used for (sema_members.cpp).
 void check_declared(Sema* s, u32 decl);
+// sema_statements.cpp
+void check_statement_mistakes(Sema* s, u32 decl);
+void check_const_variable_given_value(Sema* s, u32 decl);
 // The bases from the class `type` down to `home` (a tag key), whose constructor of instance `inst` the class inherits by
 // using-declarations: how many, in `path`. 0 if it does not, or they are more than `cap`.
 u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualType* path, u32 cap);
@@ -553,6 +556,8 @@ struct Typer {
     bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
 };
 UC_ASSERT_PLAIN_DATA(Typer);
+// For a check of a function's statements (sema_statements.cpp): the typer of its body.
+void body_typer_begin(Sema* s, Typer* t, u32 function);
 
 // Starts on the body of `function`, typed in `inst` or, with 0, as it is written.
 // Whether the variable `var`, or a declaration of it before this one, is declared extern:

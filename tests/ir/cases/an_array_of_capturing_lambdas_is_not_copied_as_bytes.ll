@@ -26,7 +26,7 @@ L0:
   ret i32 1
 }
 
-define dso_local i32 @"?run@@YAHXZ"() personality ptr @__CxxFrameHandler3 {
+define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [1 x i8], align 1
@@ -40,21 +40,13 @@ L0:
   %t1 = load i32, ptr %v29, align 4
   store i32 %t1, ptr %m0, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v31, ptr align 4 %m0, i64 4, i1 false)
-  %t2 = invoke ptr @"??0S@@QEAA@AEBU0@@Z"(ptr %v32, ptr %v30)
-          to label %L3 unwind label %L1
-L3:
+  %t2 = call ptr @"??0S@@QEAA@AEBU0@@Z"(ptr %v32, ptr %v30)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v33, ptr align 1 %m1, i64 1, i1 false)
-  %t3 = invoke i32 @"??$bits@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %v31)
-          to label %L4 unwind label %L2
-L4:
-  %t4 = invoke i32 @"??$bits@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEBV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %v32)
-          to label %L5 unwind label %L2
-L5:
+  %t3 = call i32 @"??$bits@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %v31)
+  %t4 = call i32 @"??$bits@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEBV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %v32)
   %t5 = mul nsw i32 32, %t4
   %t6 = add nsw i32 %t3, %t5
-  %t7 = invoke i32 @"??$bits@V<lambda_3>@?1??run@@YAHXZ@@@YAHAEBV<lambda_3>@?1??run@@YAHXZ@@Z"(ptr %v33)
-          to label %L6 unwind label %L2
-L6:
+  %t7 = call i32 @"??$bits@V<lambda_3>@?1??run@@YAHXZ@@@YAHAEBV<lambda_3>@?1??run@@YAHXZ@@Z"(ptr %v33)
   %t8 = icmp eq i32 %t7, 31
   %t9 = zext i1 %t8 to i32
   %t10 = mul nsw i32 1024, %t9
@@ -62,14 +54,6 @@ L6:
   call void @"??1S@@QEAA@XZ"(ptr %v32)
   call void @"??1S@@QEAA@XZ"(ptr %v30)
   ret i32 %t11
-L1:
-  %cl1 = cleanuppad within none []
-  call void @"??1S@@QEAA@XZ"(ptr %v30) [ "funclet"(token %cl1) ]
-  cleanupret from %cl1 unwind to caller
-L2:
-  %cl2 = cleanuppad within none []
-  call void @"??1S@@QEAA@XZ"(ptr %v32) [ "funclet"(token %cl2) ]
-  cleanupret from %cl2 unwind label %L1
 }
 
 define linkonce_odr dso_local ptr @"??0S@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
@@ -176,15 +160,13 @@ define linkonce_odr dso_local void @"??1S@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  br label %L2
-L2:
+  br label %L1
+L1:
   %t0 = load ptr, ptr %this.addr, align 8
   ret void
 }
 
 $"??1S@@QEAA@XZ" = comdat any
-
-declare i32 @__CxxFrameHandler3(...)
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

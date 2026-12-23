@@ -1,0 +1,24 @@
+struct NCM { NCM(NCM&) {} NCM(NCM&&) {} };
+struct NCD { NCD(NCD&) = default; };
+struct D3 : NCM {};
+struct D4 : NCD {};
+struct D5 { NCD a[2]; };
+struct MA { MA(const MA&); MA& operator=(MA&&); };
+struct DM : MA { int x; };
+struct Emp {};
+struct DE : Emp { MA m; };
+struct DMO : MA { DMO& operator=(const DMO&); };
+int run() {
+  int r = 0;
+  r = r * 2 + __is_constructible(D3, const D3&);
+  r = r * 2 + __is_constructible(D3, D3&&);
+  r = r * 2 + __is_assignable(D3&, const D3&);
+  r = r * 2 + __is_trivially_copyable(NCD);
+  r = r * 2 + __is_trivially_copyable(D4);
+  r = r * 2 + __is_trivially_copyable(D5);
+  r = r * 2 + __is_assignable(DM&, const DM&);
+  r = r * 2 + __is_assignable(DM&, DM&&);
+  r = r * 2 + __is_assignable(DE&, const DE&);
+  r = r * 2 + __is_assignable(DMO&, const DMO&);
+  return r;
+}

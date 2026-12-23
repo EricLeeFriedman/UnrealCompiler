@@ -1,0 +1,22 @@
+// Explicit object functions of a base called in const and non-const members, private ones and those that use each other included.
+template <bool B, class T, class F> struct cond { using type = T; };
+template <class T, class F> struct cond<false, T, F> { using type = F; };
+template <class T> constexpr bool is_const = false; template <class T> constexpr bool is_const<const T> = true;
+struct prov { struct It { int v; explicit It(int a, int b) : v(a + b) {} It operator+(long long n) const { It r = *this; r.v += (int)n; return r; } }; };
+struct cprov { struct It { int v; explicit It(int a, int b) : v(a + b + 100) {} It operator+(long long n) const { It r = *this; r.v += (int)n; return r; } }; };
+template <class C> concept transparent = requires { typename C::is_transparent; };
+struct less { using is_transparent = int; }; struct plain {};
+template <class K, class C> struct base {
+    using iterator = prov::It; using const_iterator = cprov::It;
+    iterator begin() { return iterator(1, 2); } const_iterator begin() const { return const_iterator(1, 2); }
+    iterator end() { return iterator(0, 0); } const_iterator end() const { return const_iterator(0, 0); }
+    iterator find(const K& k) { return F(k); }
+    const_iterator find(const K& k) const { return F(k); }
+    template <class O> iterator find(const O& k) requires transparent<C> { return F(k); }
+    template <class O> const_iterator find(const O& k) const requires transparent<C> { return F(k); }
+private:
+    template <class S, class Q> auto F(this S& self, const Q& k) { if (k == 1) return self.from(3); else return self.end(); }
+    template <class S> typename cond<is_const<S>, const_iterator, iterator>::type from(this S& self, const int& i) { const long long off = i; return self.begin() + off; }
+};
+struct M : base<int, less> { int at(int k) { return find(k).v; } int at(int k) const { return find(k).v; } int u(long k) { return this->find(k).v; } };
+int run() { M m; const M c; return m.at(1) + m.at(2) + c.at(1) + 3 * c.at(2) - 100 - 200 + m.u(1) + m.find('c').v; }

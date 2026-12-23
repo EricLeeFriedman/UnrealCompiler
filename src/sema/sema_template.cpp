@@ -2418,12 +2418,12 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 const Type ht = type_of(s, held);
                 if (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst)) held = canonical(s, ht.a);
                 const Type lt = type_of(s, held);
-                if (!is_unresolved(s, param)) {
+                if (!args[i].list_whole && !is_unresolved(s, param)) {
                     // (A parameter that names none of the class's own: the list is converted to it.)
                     fits = expr_converts(s, args[i], param) != 0;
                     continue;
                 }
-                if (deduce_array_from_list(&deduction, param, args[i])) continue;
+                if (!args[i].list_whole && deduce_array_from_list(&deduction, param, args[i])) continue;
                 fits = false;
                 if ((args[i].list_uniform || args[i].list_elems != 0) && lt.kind == TypeKind::Record && lt.d != 0) {
                     const Inst& li = s->insts.data[lt.d];

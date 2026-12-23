@@ -2258,6 +2258,7 @@ static QualType list_deduced_class(Typer* t, u32 key, u32 owner, u32 list_node, 
     // (One element of the class's own specialization, or of a class derived from one, is a
     // copy of it, which the elements as arguments say.)
     if (list.list_count == 1 && copied_specialization(t->s, key, list.type) != 0) return 0;
+    list.list_whole = true;
     return deduce_class_arguments(t->s, key, owner, &list, 1, tok);
 }
 
@@ -4758,9 +4759,6 @@ Expr call_result(Sema* s, u32 fn, u32 inst) {
 
 }  // namespace
 
-// The result of calling the member operator `name` (operator[], operator(), operator->) of a
-// class object with `argc` arguments. Those are always members, so the class's own say.
-// `call`, if not 0, is the Call node this is the meaning of: the function is noted for it.
 // A member found as a using-declaration alone in its class ("using Super::operator->;",
 // "using Super::field;"): the base's members of that name, *decl and *inst made those.
 void base_members_of_using(Sema* s, u32* decl, u32* inst) {
@@ -4814,6 +4812,9 @@ static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, bool* certain) {
     return d.target;
 }
 
+// The result of calling the member operator `name` (operator[], operator(), operator->) of a
+// class object with `argc` arguments. Those are always members, so the class's own say.
+// `call`, if not 0, is the Call node this is the meaning of: the function is noted for it.
 Expr member_operator(Sema* s, Entity cls, u32 quals, u32 name, u32 argc, u64 call = 0) {
     u32 found = 0;
     u32 inst = 0;

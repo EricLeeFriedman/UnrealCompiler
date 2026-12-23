@@ -1,0 +1,10 @@
+// "T x{T{a, b}}" of a class with a constructor from an initializer list: x is the object the inner braces make, or what the class
+// makes a list of where its elements take a T.
+namespace std { template <class T> struct initializer_list { const T* b; decltype(sizeof 0) n; constexpr initializer_list(): b(0), n(0) {} constexpr const T* begin() const { return b; } constexpr decltype(sizeof 0) size() const { return n; } }; }
+struct any { int k; any(int) : k(1) {} template <class T> any(const T&) : k(2) {} any(const any& o) : k(o.k + 10) {} };
+template <class T> struct vec { int n; int f; vec(std::initializer_list<T> l) : n(l.size()), f(l.begin()->k) {} vec(const vec& o) : n(o.n + 1000), f(o.f) {} };
+struct Ag { int a, b; }; struct Nc { int a; Nc(int a) : a(a) {} Nc(const Nc&) = delete; };
+struct W { vec<any> v; Nc n; W() : v{vec<any>{1, 2}}, n{Nc{4}} {} };
+vec<any> mk() { return vec<any>{1, 2, 3, 4}; }
+int run() { vec<any> v{vec<any>{1, 2, 3}}; Ag a{Ag{1, 2}}; Nc n{Nc{5}}; Nc n2{Nc{Nc{6}}}; W w; Nc arr[2] = {Nc{Nc{1}}, Nc{2}}; vec<any> c{mk()};
+  return v.n + 3 * v.f + 5 * a.b + 7 * n.a + 11 * n2.a + 13 * w.v.n + 17 * w.n.a + 19 * arr[0].a + 23 * arr[1].a + 29 * (c.n % 251); }

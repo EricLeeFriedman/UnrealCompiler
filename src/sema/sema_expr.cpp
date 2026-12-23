@@ -9629,6 +9629,8 @@ static void check_redefinition(Sema* s, u32 decl) {
                 if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) continue;
                 if (!variable_types_conflict(s, mine, theirs, p->lang_c, 0)) continue;
                 sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TypedefConflicting);
+                // (What is declared with the name after this has the first type, as clang has it.)
+                info_of(s, decl, 0)->type = theirs;
                 return;
             }
         }

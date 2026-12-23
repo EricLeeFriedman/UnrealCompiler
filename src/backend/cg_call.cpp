@@ -41,7 +41,7 @@ constexpr u32 IN_MEMORY = ~0u;  // Part::arg of the pointer to a result returned
 // what lies in the aggregate.
 u32 part_bytes(FnCg* c, TypeId t, bool whole) {
     const TyInfo ti = type_info(c, t);
-    if (whole || (ti.kind == TY_VECTOR && vec_info(c, t).bits == 1)) return ti.cell;
+    if (whole || (ti.cls == C_MEM && ti.kind == TY_VECTOR && vec_info(c, t).bits == 1)) return ti.cell;
     return min_of(ti.cell, static_cast<u32>(type_size(c->m, t)));
 }
 

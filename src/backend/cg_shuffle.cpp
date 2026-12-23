@@ -1,0 +1,632 @@
+// Vectors: elements moved about. Shuffles, inserts and extracts.
+#include "backend/cg.h"
+
+#include <bit>
+
+namespace uc::be {
+
+// ---- shuffles of bytes ----------------------------------------------------------------------------
+
+namespace {
+
+constexpr u8 ANY = 0xFF;
+
+// The shuffle as one of lanes of `size` bytes: out[k] is a lane of x and y one after the other, or ANY.
+bool as_lanes(const u8* bytes, u32 size, u8* out) {
+    for (u32 k = 0; k < 16 / size; k++) {
+        out[k] = ANY;
+        for (u32 b = 0; b < size; b++) {
+            const u8 from = bytes[k * size + b];
+            if (from == ANY) continue;
+            if (from % size != b || (out[k] != ANY && out[k] != from / size)) return false;
+            out[k] = static_cast<u8>(from / size);
+        }
+    }
+    return true;
+}
+
+bool lane_is(u8 lane, u32 want) { return lane == ANY || lane == want; }
+
+// Lanes taken in turn from the low halves (or the high ones) of two operands: x and y, y and x, or one twice.
+// *first and *second: which.
+bool is_unpack(const u8* lanes, u32 count, bool high, bool* first, bool* second) {
+    for (u32 way = 0; way < 4; way++) {
+        const u32 p = way & 1 ? count : 0, q = way & 2 ? count : 0;
+        bool fits = true;
+        for (u32 k = 0; k < count && fits; k++) fits = lane_is(lanes[k], (k & 1 ? q : p) + k / 2 + (high ? count / 2 : 0));
+        if (!fits) continue;
+        *first = p != 0;
+        *second = q != 0;
+        return true;
+    }
+    return false;
+}
+
+u8 control(const u8* lanes) {
+    u32 imm = 0;
+    for (u32 k = 0; k < 4; k++) imm |= (lanes[k] == ANY ? k : lanes[k] & 3u) << (2 * k);
+    return static_cast<u8>(imm);
+}
+
+// Four lanes of 32 bits from both operands, with shufps, which takes two from each. Two at most: the first
+// brings together what the second puts in order.
+void shuffle_four(FnCg* c, Reg to, Reg x, Reg y, const u8* lanes) {
+    Asm* a = &c->a;
+    u32 from_y = 0, defined = 0;
+    for (u32 k = 0; k < 4; k++) {
+        if (lanes[k] == ANY) continue;
+        defined |= 1u << k;
+        if (lanes[k] >= 4) from_y |= 1u << k;
+    }
+    const auto pure = [&](u32 half) { return ((defined >> half) & 3 & ~(from_y >> half)) == 0 || ((from_y >> half) & 3) == 0; };
+    const auto pick = [](u32 p, u32 q, u32 r, u32 s) { return static_cast<i32>(p | q << 2 | r << 4 | s << 6); };
+    if (pure(0) && pure(2)) {
+        const Reg low = from_y & 3 ? y : x, high = from_y & 12 ? y : x;
+        sse_three(c, X_SHUFPS, to, low, high, control(lanes));
+        return;
+    }
+    const u32 count_y = static_cast<u32>(std::popcount(from_y)), count_x = static_cast<u32>(std::popcount(defined & ~from_y));
+    if (count_x <= 2 && count_y <= 2) {
+        // x's two at the bottom, y's two at the top, and then where they belong.
+        u32 at[4] = {}, nx = 0, ny = 2;
+        u8 order[4] = {ANY, ANY, ANY, ANY};
+        for (u32 k = 0; k < 4; k++) {
+            if (lanes[k] == ANY) continue;
+            u32* n = lanes[k] >= 4 ? &ny : &nx;
+            at[*n] = lanes[k] & 3;
+            order[k] = static_cast<u8>((*n)++);
+        }
+        sse_three(c, X_SHUFPS, to, x, y, pick(at[0], at[1], at[2], at[3]));
+        x_rri(a, X_SHUFPS, to, to, control(order));
+        return;
+    }
+    // Three of one and one of the other: that one and its neighbour first, then the half they are and the pure one.
+    const u32 lone = count_y == 1 ? from_y : defined & ~from_y;
+    const u32 at = static_cast<u32>(std::countr_zero(lone)), beside = at ^ 1;
+    const Reg most = count_y == 1 ? x : y, one = count_y == 1 ? y : x;
+    const auto lane = [&](u32 k) { return lanes[k] == ANY ? 0u : lanes[k] & 3u; };
+    x_rr(a, X_MOVAPS, XSCRATCH, one);
+    x_rri(a, X_SHUFPS, XSCRATCH, most, static_cast<u8>(pick(lane(at), lane(at), lane(beside), lane(beside))));
+    const u32 even = at & 1 ? 2 : 0, odd = at & 1 ? 0 : 2;
+    if (at < 2) {
+        x_rri(a, X_SHUFPS, XSCRATCH, most, static_cast<u8>(pick(even, odd, lane(2), lane(3))));
+        move_x(c, to, XSCRATCH);
+    } else {
+        move_x(c, to, most);
+        x_rri(a, X_SHUFPS, to, XSCRATCH, static_cast<u8>(pick(lane(0), lane(1), even, odd)));
+    }
+}
+
+// Eight lanes of 16 bits of one operand, each from its own half (or all four of a half the same).
+bool shuffle_eight(FnCg* c, Reg to, Reg x, const u8* w) {
+    Asm* a = &c->a;
+    bool own = true, same = true;
+    u8 the = ANY;
+    for (u32 k = 0; k < 8; k++) {
+        if (w[k] == ANY) continue;
+        own &= w[k] / 4 == k / 4;
+        same &= the == ANY || the == w[k];
+        the = w[k];
+    }
+    if (same) {
+        x_rri(a, the < 4 ? X_PSHUFLW : X_PSHUFHW, to, x, static_cast<u8>((the & 3) * 0x55));
+        x_rri(a, X_PSHUFD, to, to, the < 4 ? 0 : 0xAA);
+        return true;
+    }
+    if (!own) return false;
+    const u8 low = control(w), high = control(w + 4);
+    if (low != 0xE4) x_rri(a, X_PSHUFLW, to, x, low);
+    if (high != 0xE4) x_rri(a, X_PSHUFHW, to, low != 0xE4 ? to : x, high);
+    return true;
+}
+
+// Every second lane of `size` bytes of x, then of y: those at even places, or at odd ones.
+void pack_lanes(FnCg* c, Reg to, Reg x, Reg y, u32 size, bool odd) {
+    Asm* a = &c->a;
+    const bool twice = x == y;
+    if (!twice) x_rr(a, X_MOVAPS, XSCRATCH, y);
+    move_x(c, to, x);
+    const Reg both[] = {to, XSCRATCH};
+    for (Reg r : both) {
+        if (r == XSCRATCH && twice) break;
+        if (size == 2) {
+            if (!odd) x_vshift(a, VS_PSLLD, r, 16);
+            x_vshift(a, VS_PSRAD, r, 16);
+        } else if (odd) {
+            x_vshift(a, VS_PSRLW, r, 8);
+        } else {
+            x_ro(c, X_PAND, r, splat(c, 0x00FF00FF00FF00FF));
+        }
+    }
+    x_rr(a, size == 2 ? X_PACKSSDW : X_PACKUSWB, to, twice ? to : XSCRATCH);
+}
+
+}  // namespace
+
+bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* wanted, bool y_is_zero) {
+    Asm* a = &c->a;
+    u8 bytes[16] = {}, lanes[16] = {};
+    bool any_x = false, any_y = false;
+    for (u32 k = 0; k < 16; k++) {
+        bytes[k] = wanted[k];
+        if (bytes[k] == ANY) continue;
+        any_x |= bytes[k] < 16;
+        any_y |= bytes[k] >= 16;
+    }
+    if (any_y && !any_x) {
+        x = y;
+        for (u8& b : bytes) b = b == ANY ? ANY : static_cast<u8>(b & 15);
+        any_y = false;
+    }
+    if (!any_y) y = x;
+
+    static constexpr Enc unpack[2][4] = {{X_PUNPCKLBW, X_PUNPCKLWD, X_UNPCKLPS, X_UNPCKLPD}, {X_PUNPCKHBW, X_PUNPCKHWD, X_UNPCKHPS, X_UNPCKHPD}};
+    for (u32 log = 4; log-- > 0;) {
+        const u32 size = 1u << log, count = 16 / size;
+        if (!as_lanes(bytes, size, lanes)) continue;
+        // As it is.
+        bool still = true;
+        for (u32 k = 0; k < count; k++) still &= lane_is(lanes[k], k);
+        if (still) {
+            move_x(c, to, x);
+            return true;
+        }
+        if (log == 2 && !any_y) {
+            x_rri(a, X_PSHUFD, to, x, control(lanes));
+            return true;
+        }
+        if (log == 3 && any_y && lane_is(lanes[0], 2) && lane_is(lanes[1], 1)) {
+            sse_three(c, X_MOVSD, to, x, y);
+            return true;
+        }
+        if (log == 2 && lane_is(lanes[0], 4) && lane_is(lanes[1], 1) && lane_is(lanes[2], 2) && lane_is(lanes[3], 3)) {
+            sse_three(c, X_MOVSS, to, x, y);
+            return true;
+        }
+        for (u32 high = 0; high < 2 && (log != 3 || any_y); high++) {
+            bool first = false, second = false;
+            if (!is_unpack(lanes, count, high, &first, &second)) continue;
+            sse_three(c, unpack[high][log], to, first ? y : x, second ? y : x);
+            return true;
+        }
+        if (log == 2) {
+            shuffle_four(c, to, x, y, lanes);
+            return true;
+        }
+        if (log == 1 && !any_y && shuffle_eight(c, to, x, lanes)) return true;
+        if (log > 1) continue;
+        // Every second lane.
+        for (u32 odd = 0; odd < 2; odd++) {
+            for (u32 way = 0; way < (any_y ? 2u : 1u); way++) {
+                bool fits = true;
+                const u32 other = !any_y ? 0 : count;
+                for (u32 k = 0; k < count && fits; k++) fits = lane_is(lanes[k], 2 * (k % (count / 2)) + odd + ((k >= count / 2) != (way == 1) ? other : 0));
+                if (!fits) continue;
+                if (way && to == x) return false;  // (y's come first, and x would be gone)
+                pack_lanes(c, to, way ? y : x, way ? x : y, size, odd);
+                return true;
+            }
+        }
+    }
+    // The same byte everywhere.
+    u8 the = ANY;
+    bool same = true;
+    for (u8 b : bytes) {
+        if (b == ANY) continue;
+        same &= the == ANY || the == b;
+        the = b;
+    }
+    if (same) {
+        sse_three(c, the < 8 ? X_PUNPCKLBW : X_PUNPCKHBW, to, x, x);
+        u8 words[8] = {};
+        for (u8& w : words) w = the & 7;
+        return shuffle_eight(c, to, to, words);
+    }
+    // Moved along by some bytes: 16 from somewhere in the two after one another.
+    for (u32 way = 0; way < (any_y ? 2u : 1u); way++) {
+        u32 by = 0;
+        bool fits = true;
+        const auto place = [&](u8 b) { return way ? (b + 16u) & 31 : u32{b}; };
+        for (u32 k = 0; k < 16 && fits; k++) {
+            if (bytes[k] == ANY) continue;
+            const u32 at = any_y ? place(bytes[k]) : bytes[k] < k ? bytes[k] + 16u : u32{bytes[k]};
+            fits = at > k && (by == 0 || by == at - k);
+            by = at - k;
+        }
+        if (!fits || by >= 16) continue;
+        const Reg low = way ? y : x, high = way ? x : y;
+        if (y_is_zero && any_y) {
+            move_x(c, to, x);
+            x_vshift(a, way ? VS_PSLLDQ : VS_PSRLDQ, to, static_cast<u8>(way ? 16 - by : by));
+        } else if (has_feature(c, FA_SSSE3)) {
+            sse_three(c, X_PALIGNR, to, high, low, static_cast<i32>(by));
+        } else {
+            x_rr(a, X_MOVAPS, XSCRATCH, y);
+            move_x(c, to, x);
+            x_vshift(a, VS_PSRLDQ, way ? XSCRATCH : to, static_cast<u8>(by));
+            x_vshift(a, VS_PSLLDQ, way ? to : XSCRATCH, static_cast<u8>(16 - by));
+            x_rr(a, X_POR, to, XSCRATCH);
+        }
+        return true;
+    }
+    // Each in its own place, or zero.
+    bool in_place = true;
+    u8 keep[16] = {}, take[16] = {};
+    for (u32 k = 0; k < 16; k++) {
+        const u8 b = bytes[k];
+        if (b == ANY) continue;
+        in_place &= (b & 15) == k || (y_is_zero && b >= 16);
+        (b < 16 ? keep : take)[k] = 0xFF;
+    }
+    if (in_place) {
+        if (!y_is_zero) {
+            x_rr(a, X_MOVAPS, XSCRATCH, y);
+            x_ro(c, X_PAND, XSCRATCH, pool_value(c, pool_bytes(c, take, 16, 16)));
+        }
+        move_x(c, to, x);
+        x_ro(c, X_PAND, to, pool_value(c, pool_bytes(c, keep, 16, 16)));
+        if (!y_is_zero) x_rr(a, X_POR, to, XSCRATCH);
+        return true;
+    }
+    if (has_feature(c, FA_SSSE3)) {
+        // Any at all: what is not from the operand becomes zero.
+        for (u32 k = 0; k < 16; k++) {
+            keep[k] = bytes[k] < 16 ? bytes[k] : 0x80;
+            take[k] = bytes[k] >= 16 && bytes[k] != ANY ? bytes[k] & 15 : 0x80;
+        }
+        const bool both = any_y && !y_is_zero;
+        if (both) {
+            x_rr(a, X_MOVAPS, XSCRATCH, y);
+            x_ro(c, X_PSHUFB, XSCRATCH, pool_value(c, pool_bytes(c, take, 16, 16)));
+        }
+        move_x(c, to, x);
+        x_ro(c, X_PSHUFB, to, pool_value(c, pool_bytes(c, keep, 16, 16)));
+        if (both) x_rr(a, X_POR, to, XSCRATCH);
+        return true;
+    }
+    if (!as_lanes(bytes, 2, lanes)) return false;
+    // 16 bits at a time, through a general register.
+    for (u32 k = 0; k < 8; k++) {
+        if (lanes[k] == ANY) continue;
+        x_rri(a, X_PEXTRW, SCRATCH, lanes[k] < 8 ? x : y, lanes[k] & 7);
+        x_rri(a, X_PINSRW, XSCRATCH, SCRATCH, static_cast<u8>(k));
+    }
+    x_rr(a, X_MOVAPS, to, XSCRATCH);
+    return true;
+}
+
+// ---- shufflevector --------------------------------------------------------------------------------
+
+namespace {
+
+bool is_zero_vector(FnCg* c, Operand o) { return op_kind(o) == OPK_CONST && c->m->consts[op_payload(o)].kind == CK_ZERO; }
+
+// Every element copied through a general register, between vectors in memory (or stored for it).
+void shuffle_in_memory(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const u32* x = c->extra + inst.a;
+    const u32* mask = x + 3;
+    const VecInfo from = vec_info(c, x[2]), to_info = vec_info(c, inst.type);
+    Mem in[2] = {};
+    bool used[2] = {};
+    for (u32 k = 0; k < to_info.count; k++) {
+        if (mask[k] != ~0u) used[mask[k] >= from.count] = true;
+    }
+    for (u32 k = 0; k < 2; k++) {
+        if (used[k]) in[k] = use_any_mem(c, x[k], x[2]);
+    }
+    const bool in_reg = c->values[i].cls != C_MEM;
+    Mem to = in_reg ? frame_mem(c, temp_slot(c, 16)) : def_mem(c, i);
+    for (u32 k = 0; k < to_info.count; k++) {
+        if (mask[k] == ~0u) continue;
+        const Mem at = mem_plus(to, static_cast<i32>(k * to_info.stride)), source = mem_plus(in[mask[k] >= from.count], static_cast<i32>(mask[k] % from.count * from.stride));
+        if (from.bits != 1) {
+            copy_mem(c, at, source, from.stride);
+            continue;
+        }
+        // (An i1 fills more of one mask than of another.)
+        x_rm(a, X_MOVZX8, SCRATCH, source);
+        mov_mr(a, 1, at, SCRATCH);
+    }
+    consume(c, x[0]);
+    consume(c, x[1]);
+    if (!in_reg) return;
+    Reg r = def_reg(c, i);
+    x_load(a, 16, r, to);
+    if (to_info.bits == 1) spread_low_bits(c, r, to_info.stride);
+    def_done(c, i);
+}
+
+// What one 16 bytes of the result is made of: at most two 16 bytes of the operands.
+struct ChunkSource {
+    Operand o[2];
+    u32 at[2];      // which bytes of it
+    u32 count;
+    u8 bytes[16];
+};
+bool chunk_source(const u32* x, const VecInfo& from, const VecInfo& to, u32 n, ChunkSource* out) {
+    const u32* mask = x + 3;
+    memset(out->bytes, ANY, 16);
+    out->count = 0;
+    for (u32 k = 0; k < 16 / to.stride && n * (16 / to.stride) + k < to.count; k++) {
+        const u32 element = mask[n * (16 / to.stride) + k];
+        if (element == ~0u) continue;
+        const Operand o = x[element >= from.count];
+        const u32 byte = element % from.count * from.stride, at = byte & ~15u;
+        u32 s = 0;
+        while (s < out->count && (out->o[s] != o || out->at[s] != at)) s++;
+        if (s == 2) return false;
+        if (s == out->count) {
+            out->o[s] = o;
+            out->at[s] = at;
+            out->count++;
+        }
+        for (u32 b = 0; b < to.stride; b++) out->bytes[k * to.stride + b] = static_cast<u8>(16 * s + (byte & 15) + b);
+    }
+    return true;
+}
+
+}  // namespace
+
+void gen_shuffle(FnCg* c, u32 i, const Inst& inst) {
+    const u32* x = c->extra + inst.a;
+    const VecInfo from = lanes_of(c, x[2]), to_info = lanes_of(c, inst.type);
+    const bool direct = has_sse_lanes(from) && has_sse_lanes(to_info) && from.stride == to_info.stride;
+    ChunkSource s = {};
+    const u32 chunks = chunks_of(c, inst.type);
+    bool fits = direct;
+    for (u32 n = 0; n < chunks && fits; n++) fits = chunk_source(x, from, to_info, n, &s);
+    if (fits && c->values[i].cls == C_XMM) {
+        // (What the one chunk is made of is in `s`.)
+        const bool in_reg = type_info(c, x[2]).cls == C_XMM;
+        Reg r[2] = {NO_REG, NO_REG};
+        for (u32 k = 0; k < s.count; k++) {
+            if (in_reg) {
+                r[k] = use_reg(c, s.o[k], x[2]);
+            } else {
+                r[k] = take_x(c);
+                load_chunk(c, r[k], s.o[k], x[2], s.at[k]);
+            }
+        }
+        if (s.count == 0) {
+            r[0] = take_x(c);
+            x_rr(&c->a, X_XORPS, r[0], r[0]);
+        }
+        const bool zero = s.count == 2 && is_zero_vector(c, s.o[1]);
+        // (With zero first the shuffle is the other way round.)
+        if (s.count == 2 && is_zero_vector(c, s.o[0]) && !zero) {
+            Reg was = r[0];
+            r[0] = r[1];
+            r[1] = was;
+            for (u8& b : s.bytes) b = b == ANY ? ANY : static_cast<u8>(b ^ 16);
+        }
+        const bool second_zero = zero || (s.count == 2 && is_zero_vector(c, s.o[0]));
+        const Reg spare = has_feature(c, FA_SSSE3) ? NO_REG : take_x(c);
+        // (Only of bytes without SSSE3 can there be no way: that is asked with a register to spare.)
+        if (spare != NO_REG) {
+            if (!shuffle_bytes(c, spare, r[0], r[1], s.bytes, second_zero)) {
+                shuffle_in_memory(c, i, inst);
+                return;
+            }
+            consume(c, x[0]);
+            consume(c, x[1]);
+            def_from(c, i, spare);
+            return;
+        }
+        consume(c, x[0]);
+        consume(c, x[1]);
+        Reg to = def_reg(c, i, r[1] == NO_REG ? r[0] : NO_REG);
+        shuffle_bytes(c, to, r[0], r[1], s.bytes, second_zero);
+        def_done(c, i);
+        return;
+    }
+    if (!fits || (from.stride == 1 && !has_feature(c, FA_SSSE3))) {
+        shuffle_in_memory(c, i, inst);
+        return;
+    }
+    Reg first = take_x(c), second = take_x(c), to = take_x(c);
+    Mem out = def_mem(c, i);
+    for (u32 n = 0; n < chunks; n++) {
+        chunk_source(x, from, to_info, n, &s);
+        if (s.count == 0) continue;
+        load_chunk(c, first, s.o[0], x[2], s.at[0]);
+        if (s.count == 2) load_chunk(c, second, s.o[1], x[2], s.at[1]);
+        shuffle_bytes(c, to, first, second, s.bytes, false);
+        x_store(&c->a, 16, mem_plus(out, static_cast<i32>(16 * n)), to);
+    }
+    consume(c, x[0]);
+    consume(c, x[1]);
+}
+
+// ---- one element ----------------------------------------------------------------------------------
+
+namespace {
+
+// The element an index names in a vector at `m`.
+Mem indexed_lane(FnCg* c, const Mem& m, const VecInfo& v, Operand index, TypeId index_type) {
+    Asm* a = &c->a;
+    i64 at = 0;
+    if (const_int(c, index, index_type, &at)) return mem_plus(m, static_cast<i32>(static_cast<u32>(at) % max_of(v.count, 1u) * v.stride));
+    Reg base = take_g(c), n = take_g(c);
+    const TyInfo ti = type_info(c, index_type);
+    if (ti.cls == C_MEM) mov_rm(a, 8, n, use_mem(c, index, index_type));
+    else extend_reg(c, n, use_reg(c, index, index_type), ti.bits, false, 8);
+    // (One past the end is a mistake of the program's that must not become a write to the frame.)
+    if (is_pow2(v.count)) alu_ri(a, ALU_AND, 4, n, static_cast<i32>(v.count - 1));
+    if (v.stride != 1) imul_rri(a, 8, n, n, static_cast<i32>(v.stride));
+    lea(a, base, m);
+    return mem_index(base, n, 0, 0);
+}
+
+// The elements of `o` that may hold something: a bit for each of the first 32. Looks through a few inserts.
+u32 defined_lanes(FnCg* c, Operand o) {
+    u32 lanes = 0;
+    for (u32 depth = 0; depth < 16; depth++) {
+        if (is_undef(c, o)) return lanes;
+        if (!is_value(o)) return ~0u;
+        const Inst& inst = c->insts[op_payload(o) - 1];
+        if (inst.op != OP_INSERTELEMENT) return ~0u;
+        const u32* x = c->extra + inst.a;
+        i64 at = 0;
+        if (!const_int(c, x[2], x[3], &at) || at < 0 || at > 31) return ~0u;
+        lanes |= 1u << at;
+        o = x[0];
+    }
+    return ~0u;
+}
+
+// Element `at` of `to` = the number in `from`, a general register for an integer and an xmm one for the others. The
+// other elements stay, those in `defined` at least. Changes XSCRATCH and SCRATCH.
+void insert_lane(FnCg* c, Reg to, Reg from, const VecInfo& v, u32 at, u32 defined) {
+    Asm* a = &c->a;
+    const u32 others = defined & ((1u << v.count) - 1) & ~(1u << at);
+    const bool general = !is_xmm(from), sse41 = has_feature(c, FA_SSE41);
+    const Enc size = v.bits == 64 ? E_W : 0;
+    if (v.bits == 16) {
+        x_rri(a, X_PINSRW, to, from, static_cast<u8>(at));
+        return;
+    }
+    if (v.bits == 8) {
+        if (sse41) {
+            x_rri(a, X_PINSRB, to, from, static_cast<u8>(at));
+            return;
+        }
+        // The 16 bits it is half of: those of the other byte, and in their place the new one.
+        const Reg word = take_g(c);
+        x_rri(a, X_PEXTRW, word, to, static_cast<u8>(at / 2));
+        x_rr(a, X_MOVZX8, SCRATCH, from);
+        if (at & 1) shift_ri(a, SH_SHL, 4, SCRATCH, 8);
+        alu_ri(a, ALU_AND, 4, word, at & 1 ? 0xFF : 0xFF00);
+        alu_rr(a, ALU_OR, 4, word, SCRATCH);
+        x_rri(a, X_PINSRW, to, word, static_cast<u8>(at / 2));
+        return;
+    }
+    if (others == 0 && at == 0) {
+        if (general) x_rr(a, X_MOVD_TO_XMM | size, to, from);
+        else move_x(c, to, from);
+        return;
+    }
+    if (general && sse41) {
+        x_rri(a, X_PINSRD | size, to, from, static_cast<u8>(at));
+        return;
+    }
+    if (general) {
+        x_rr(a, X_MOVD_TO_XMM | size, XSCRATCH, from);
+        from = XSCRATCH;
+    }
+    if (v.bits == 64) {
+        x_rr(a, at == 0 ? X_MOVSD : X_MOVLHPS, to, from);
+        return;
+    }
+    if (at == 0) {
+        x_rr(a, X_MOVSS, to, from);
+    } else if (at == 1 && (others & ~1u) == 0) {
+        x_rr(a, X_UNPCKLPS, to, from);
+    } else if (at == 2 && (others & 8) == 0) {
+        x_rr(a, X_MOVLHPS, to, from);
+    } else if (sse41) {
+        x_rri(a, X_INSERTPS, to, from, static_cast<u8>(at << 4));
+    } else {
+        // To the bottom, exchanged with what is there, and back.
+        const u8 exchange = at == 1 ? 0xE1 : at == 2 ? 0xC6 : 0x27;
+        x_rri(a, X_SHUFPS, to, to, exchange);
+        x_rr(a, X_MOVSS, to, from);
+        x_rri(a, X_SHUFPS, to, to, exchange);
+    }
+}
+
+}  // namespace
+
+void gen_extractelement(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const u32* x = c->extra + inst.b;
+    const VecInfo v = lanes_of(c, x[0]);
+    Value* result = &c->values[i];
+    i64 at = 0;
+    if (type_info(c, x[0]).cls == C_XMM && const_int(c, x[1], x[2], &at) && at >= 0 && at < v.count) {
+        const bool mask = is_mask(type_info(c, x[0]));
+        Reg from = use_reg(c, inst.a, x[0]);
+        consume(c, inst.a);
+        Reg part = from;
+        if (result->cls == C_XMM) {
+            Reg to = def_reg(c, i, from);
+            if (at == 0) move_x(c, to, from);
+            else x_rri(a, X_PSHUFD, to, from, static_cast<u8>(v.bits == 64 ? 0xEE : at * 0x55));
+        } else if (v.bits >= 32 && !mask) {
+            if (at) {
+                part = XSCRATCH;
+                x_rri(a, X_PSHUFD, part, from, static_cast<u8>(v.bits == 64 ? 0xEE : at * 0x55));
+            }
+            Reg to = def_reg(c, i);
+            x_rr(a, v.bits == 64 ? X_MOVD_FROM_XMM | E_W : X_MOVD_FROM_XMM, part, to);
+        } else {
+            // (Of a mask, the first 16 bits of the element, or its byte.)
+            const u32 byte = static_cast<u32>(at) * v.stride;
+            Reg to = def_reg(c, i);
+            x_rri(a, X_PEXTRW, to, from, static_cast<u8>(byte / 2));
+            if (byte & 1) shift_ri(a, SH_SHR, 4, to, 8);
+            else if (v.bits == 8 && !mask) x_rr(a, X_MOVZX8, to, to);
+        }
+        def_done(c, i, result->cls == C_GPR && !mask ? VF_ZX : u8{0});
+        return;
+    }
+    Mem from = indexed_lane(c, use_any_mem(c, inst.a, x[0]), v, x[1], x[2]);
+    consume(c, inst.a);
+    consume(c, x[1]);
+    if (result->cls == C_MEM) {
+        copy_mem(c, def_mem(c, i), from, type_info(c, inst.type).store);
+        return;
+    }
+    Reg to = def_reg(c, i);
+    load_scalar(c, to, from, inst.type);
+    def_done(c, i, result->cls == C_GPR && type_info(c, v.elem).bits != 1 ? VF_ZX : u8{0});
+}
+
+void gen_insertelement(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const u32* x = c->extra + inst.a;
+    const TyInfo ti = type_info(c, inst.type);
+    const VecInfo v = vec_info(c, inst.type);
+    i64 at = 0;
+    if (ti.cls == C_XMM && !is_mask(ti) && const_int(c, x[2], x[3], &at) && at >= 0 && at < v.count) {
+        const u32 defined = defined_lanes(c, x[0]);
+        Reg part = use_reg(c, x[1], v.elem);
+        if (at == 0 && is_xmm(part) && (defined & ~1u & ((1u << v.count) - 1)) == 0) {
+            // The first of a new vector: the number's own register will do.
+            consume(c, x[0]);
+            consume(c, x[1]);
+            Reg to = def_reg(c, i, part);
+            move_x(c, to, part);
+            def_done(c, i);
+            return;
+        }
+        const bool fresh = is_undef(c, x[0]);
+        Reg base = fresh ? NO_REG : use_reg(c, x[0], inst.type);
+        const bool again = is_xmm(part) && part == base;  // (the vector's own first element)
+        consume(c, x[0]);
+        Reg to = again ? take_x(c) : def_reg(c, i, base);
+        if (!fresh) move_x(c, to, base);
+        else if (v.bits < 32) x_rr(a, X_PXOR, to, to);  // (or it would wait for whatever was there)
+        insert_lane(c, to, part, v, static_cast<u32>(at), defined);
+        consume(c, x[1]);
+        if (again) def_from(c, i, to);
+        else def_done(c, i);
+        return;
+    }
+    const bool in_reg = ti.cls != C_MEM;
+    Mem to = in_reg ? frame_mem(c, temp_slot(c, 16)) : def_mem(c, i);
+    if (!is_undef(c, x[0])) copy_mem(c, to, use_any_mem(c, x[0], inst.type), ti.cell);
+    Mem lane = indexed_lane(c, to, v, x[2], x[3]);
+    if (type_info(c, v.elem).cls == C_MEM) copy_mem(c, lane, use_mem(c, x[1], v.elem), type_info(c, v.elem).store);
+    else store_scalar(c, lane, use_reg(c, x[1], v.elem), v.elem);
+    consume(c, x[0]);
+    consume(c, x[1]);
+    consume(c, x[2]);
+    if (!in_reg) return;
+    Reg r = def_reg(c, i);
+    x_load(a, 16, r, to);
+    if (is_mask(ti)) spread_low_bits(c, r, v.stride);
+    def_done(c, i);
+}
+
+}  // namespace uc::be

@@ -121,6 +121,19 @@ bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, 
     switch (e->shape) {
         case XI_TWO: case XI_TWO_BYTE: {
             Reg x = use_reg(c, args[0].value, args[0].type), y = XSCRATCH;
+            if (e->shape == XI_TWO && type_info(c, args[1].type).cls == C_XMM && args[1].value != args[0].value) {
+                const XmmOrMem other = use_xmm_or_mem(c, args[1].value, args[1].type);
+                consume_all();
+                Reg to = def_reg(c, i, x);
+                if (other.reg == NO_REG) {
+                    move_x(c, to, x);
+                    x_rm(a, e->code, to, other.m);
+                } else {
+                    sse_three(c, e->code, to, x, other.reg);
+                }
+                def_done(c, i);
+                return true;
+            }
             if (type_info(c, args[1].type).cls == C_GPR) x_rr(a, X_MOVD_TO_XMM, XSCRATCH, use_reg(c, args[1].value, args[1].type));
             else y = use_reg(c, args[1].value, args[1].type);
             u8 byte = e->shape == XI_TWO_BYTE ? byte_of(2) : u8{0};

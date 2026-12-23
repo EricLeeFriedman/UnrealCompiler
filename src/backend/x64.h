@@ -111,12 +111,23 @@ constexpr Enc
     X_PSLLW = E_66 | E_0F | 0xF1, X_PSLLD = E_66 | E_0F | 0xF2, X_PSLLQ = E_66 | E_0F | 0xF3,  // by the low 64 bits of the second
     X_PSRLW = E_66 | E_0F | 0xD1, X_PSRLD = E_66 | E_0F | 0xD2, X_PSRLQ = E_66 | E_0F | 0xD3,
     X_PSRAW = E_66 | E_0F | 0xE1, X_PSRAD = E_66 | E_0F | 0xE2;
+// Those only a function with the feature may use (FA_SSSE3, FA_SSE41, FA_SSE42).
+constexpr Enc
+    X_PSHUFB = E_66 | E_0F38 | 0x00, X_PABSB = E_66 | E_0F38 | 0x1C, X_PABSW = E_66 | E_0F38 | 0x1D, X_PABSD = E_66 | E_0F38 | 0x1E,
+    X_PCMPEQQ = E_66 | E_0F38 | 0x29, X_PCMPGTQ = E_66 | E_0F38 | 0x37,  // (the second: SSE4.2)
+    X_PMINSB = E_66 | E_0F38 | 0x38, X_PMINSD = E_66 | E_0F38 | 0x39, X_PMINUW = E_66 | E_0F38 | 0x3A, X_PMINUD = E_66 | E_0F38 | 0x3B,
+    X_PMAXSB = E_66 | E_0F38 | 0x3C, X_PMAXSD = E_66 | E_0F38 | 0x3D, X_PMAXUW = E_66 | E_0F38 | 0x3E, X_PMAXUD = E_66 | E_0F38 | 0x3F;
 // SSE instructions with a byte after them (x_rri, x_rmi).
 constexpr Enc
     X_CMPPS = E_0F | 0xC2,  // (CMPSS, CMPSD, CMPPD: with E_F3, E_F2, E_66)
     X_SHUFPS = E_0F | 0xC6, X_SHUFPD = E_66 | E_0F | 0xC6,
     X_PSHUFD = E_66 | E_0F | 0x70, X_PSHUFHW = E_F3 | E_0F | 0x70, X_PSHUFLW = E_F2 | E_0F | 0x70,
     X_PINSRW = E_66 | E_0F | 0xC4, X_PEXTRW = E_66 | E_0F | 0xC5;  // (rm: general for the first; reg: general for the second)
+// With a feature: SSSE3 for the first, SSE4.1 for the others.
+constexpr Enc
+    X_PALIGNR = E_66 | E_0F3A | 0x0F,
+    X_ROUNDPS = E_66 | E_0F3A | 0x08, X_ROUNDPD = E_66 | E_0F3A | 0x09, X_ROUNDSS = E_66 | E_0F3A | 0x0A, X_ROUNDSD = E_66 | E_0F3A | 0x0B,
+    X_INSERTPS = E_66 | E_0F3A | 0x21, X_PINSRB = E_66 | E_0F3A | 0x20, X_PINSRD = E_66 | E_0F3A | 0x22;  // (rm: general for the last two; E_W: pinsrq)
 // Shifts of a vector by a constant: x_vshift(which, xmm, by).
 enum VShift : u16 {
     VS_PSRLW = 0x7102, VS_PSRAW = 0x7104, VS_PSLLW = 0x7106, VS_PSRLD = 0x7202, VS_PSRAD = 0x7204, VS_PSLLD = 0x7206,
@@ -225,6 +236,7 @@ void call_r(Asm* a, Reg r);
 void call_m(Asm* a, const Mem& m);
 void call_ref(Asm* a, u32 ref);
 void nops(Asm* a, u32 count);
+void pad_nops(Asm* a, u32 count);  // the same bytes in as few instructions as it takes, for code that runs through them
 // Between four halves and four floats, in xmm registers (F16C; only VEX forms exist).
 void vcvtph2ps(Asm* a, Reg to, Reg from);
 void vcvtps2ph(Asm* a, Reg to, Reg from, u8 rounding);

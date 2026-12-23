@@ -204,8 +204,8 @@ enum class Found : u8 { No, Yes, Unknown };
 // A member `name` of a class, looked for in its definition and then in its bases. With Yes,
 // *decl is the latest declaration of the name and *member_inst the instance it is in.
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth);
-// Whether a member `name` that the class does not declare is declared by two of its direct bases that
-// have nothing to do with one another (no virtual bases, no templates): the lookup is ambiguous.
+// Whether the lookup of a member `name` in a class is certainly ambiguous, [class.member.lookup]: it is declared in two of
+// the class's base subobjects, neither hiding the other, and the declarations differ or are of a member that is not static.
 bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name);
 void through_using(Sema* s, u32* decl, u32* inst);
 // A using-declaration in a class naming a member function of a base, "using FBase::Get;": that
@@ -721,7 +721,8 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
 // (also for a class with constructor templates only, or with deduction guides of its own,
 // which are not followed). `tok` is where the name is written. Of an alias template: the class
 // template it names, see deduce_alias_arguments.
-QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok);
+// (`guides_before`: only the deduction guides written before this token are there; 0 for all.)
+QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, u32 guides_before = 0);
 QualType copied_specialization(Sema* s, u32 tmpl, QualType type);
 // Whether class template `tmpl` has a parameter that is neither a pack nor given a default, and no deduction guide
 // written for it: "X x;" gives it no argument to deduce that parameter from.
@@ -733,8 +734,8 @@ bool class_arguments_not_deducible_from_nothing(Sema* s, u32 tmpl);
 bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots);
 
 // Whether deducing the class template's arguments from these certainly fails: no deduction guide
-// written for it, and no constructor, deduces them all.
-bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc);
+// written for it, and no constructor, deduces them all. (`from_list`: they are the elements of a list in braces.)
+bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, bool from_list, u32 guides_before = 0);
 // The type of variable `decl` declared with a class template's name and no arguments,
 // "TGuard guard(mutex);": see deduce_class_arguments. 0 if it is not declared so.
 QualType deduced_class_variable(Typer* t, u32 decl, u32 depth);

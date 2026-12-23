@@ -12088,7 +12088,8 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
     const Decl& d = p->decls.data[function];
     const Scope& scope = p->scopes.data[d.scope];
     const DeclSyntax* sx = syntax_or_null(s, function);
-    bool is_static = sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
+    // (Not a data member's, whose `extra` is its bit-field width's node.)
+    bool is_static = d.kind != DeclKind::Field && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
     // (Or a variable of a namespace, whose initializer has no object either: "int x = this;".)
     t->free_function = (d.kind == DeclKind::Function || (d.kind == DeclKind::Var && !(d.flags & kDeclLocal))) && scope.kind == ScopeKind::Namespace && !(d.flags & kDeclFriend);
     if (scope.kind == ScopeKind::Class && scope.owner != 0 && !(d.flags & kDeclFriend)) {
@@ -13114,7 +13115,7 @@ static bool head_typer(Sema* s, u32 tok, u32 fn, Env env, Typer* out) {
     const Decl& d = p->decls.data[fn];
     const Scope& scope = p->scopes.data[d.scope];
     const DeclSyntax* sx = syntax_or_null(s, fn);
-    bool is_static = sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
+    bool is_static = d.kind != DeclKind::Field && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
     if (scope.kind == ScopeKind::Class && scope.owner != 0 && !(d.flags & kDeclFriend) && !is_static) {
         bool outside = false;
         u32 cls_inst = owner_inst(s, fn, env.inst, &outside);

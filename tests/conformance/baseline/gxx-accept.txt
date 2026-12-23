@@ -2222,6 +2222,7 @@ cpp2a/bit-cast15.C
 cpp2a/bit-cast6.C
 cpp2a/bit-cast8.C
 cpp2a/bit-cast9.C
+cpp2a/bitfield3.C
 cpp2a/bitfield4.C
 cpp2a/char8_t1.C
 cpp2a/class-deduction-aggr10.C

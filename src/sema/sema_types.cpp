@@ -731,6 +731,7 @@ bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok) {
 
 const char* sema_diag_text(DiagCode code) {
     switch (code) {
+        case DiagCode::AmbiguousOperator: return "more than one operator function fits these operands equally well";
         case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
         case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
         case DiagCode::NoDeductionGuide: return "no viable constructor or deduction guide for deduction of template arguments";

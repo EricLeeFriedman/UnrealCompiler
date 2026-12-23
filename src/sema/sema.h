@@ -504,6 +504,7 @@ enum class DiagCode : u16 {
     UndeclaredIdentifier,
     UnknownTypeName,
     AmbiguousCall,
+    AmbiguousOperator,
     NoMatchingConstructor,
     NoDeductionGuide,
     InvalidConversion,

@@ -1,0 +1,19 @@
+// The functions of an "__interface" are pure virtual: it has a table of them, and a class that derives from it overrides them.
+__interface Base { int f(); };
+__interface I : Base { void g(int); int h() const; };
+struct C : I { int v; int f() override { return v; } void g(int n) override { v = n; } int h() const override { return v * 2; } };
+class D : public I { public: int f(); void g(int); int h() const; };
+int D::f() { return 7; } void D::g(int) {} int D::h() const { return 9; }
+int use(I* i) { i->g(4); return i->f() + i->h(); }
+__interface Of { int get(); };
+struct G : Of { int get() { return 11; } };
+int ask(Of* o) { return o->get(); }
+extern const int kTold[] = {__is_polymorphic(I), __is_abstract(I), __is_trivially_copyable(I), __is_trivially_assignable(I&,I&&), __has_virtual_destructor(I), __is_empty(I), __is_standard_layout(I), (int)sizeof(I), sizeof(C)};
+int run() {
+  C c;
+  D d;
+  G g;
+  int n = use(&c) + use(&d) * 100 + ask(&g) * 10000;
+  for (int one : kTold) n = n * 3 + one;
+  return n;
+}

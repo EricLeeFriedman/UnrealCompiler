@@ -365,6 +365,37 @@ TEST(ir_imports_function_template_instances_an_extern_template_imports) {
     fixture_end(&f);
 }
 
+TEST(ir_imports_many_function_template_instances) {
+    // More instances than the table of them starts with room for: one of Chaos's files names enough,
+    // and the table, grown where a name was being made, was written over (the compile went on without end).
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "template <int N> int f(int x);\n"
+                      "extern template __declspec(dllimport) int f<0>(int); extern template __declspec(dllimport) int f<1>(int); extern template __declspec(dllimport) int f<2>(int); extern template __declspec(dllimport) int f<3>(int);\n"
+                      "extern template __declspec(dllimport) int f<4>(int); extern template __declspec(dllimport) int f<5>(int); extern template __declspec(dllimport) int f<6>(int); extern template __declspec(dllimport) int f<7>(int);\n"
+                      "extern template __declspec(dllimport) int f<8>(int); extern template __declspec(dllimport) int f<9>(int); extern template __declspec(dllimport) int f<10>(int); extern template __declspec(dllimport) int f<11>(int);\n"
+                      "extern template __declspec(dllimport) int f<12>(int); extern template __declspec(dllimport) int f<13>(int); extern template __declspec(dllimport) int f<14>(int); extern template __declspec(dllimport) int f<15>(int);\n"
+                      "extern template __declspec(dllimport) int f<16>(int); extern template __declspec(dllimport) int f<17>(int); extern template __declspec(dllimport) int f<18>(int); extern template __declspec(dllimport) int f<19>(int);\n"
+                      "extern template __declspec(dllimport) int f<20>(int); extern template __declspec(dllimport) int f<21>(int); extern template __declspec(dllimport) int f<22>(int); extern template __declspec(dllimport) int f<23>(int);\n"
+                      "extern template __declspec(dllimport) int f<24>(int); extern template __declspec(dllimport) int f<25>(int); extern template __declspec(dllimport) int f<26>(int); extern template __declspec(dllimport) int f<27>(int);\n"
+                      "extern template __declspec(dllimport) int f<28>(int); extern template __declspec(dllimport) int f<29>(int); extern template __declspec(dllimport) int f<30>(int); extern template __declspec(dllimport) int f<31>(int);\n"
+                      "extern template __declspec(dllimport) int f<32>(int); extern template __declspec(dllimport) int f<33>(int); extern template __declspec(dllimport) int f<34>(int); extern template __declspec(dllimport) int f<35>(int);\n"
+                      "extern template __declspec(dllimport) int f<36>(int); extern template __declspec(dllimport) int f<37>(int); extern template __declspec(dllimport) int f<38>(int); extern template __declspec(dllimport) int f<39>(int);\n"
+                      "int use(int x) { return f<0>(x) + f<1>(x) + f<2>(x) + f<3>(x) + f<4>(x) + f<5>(x) + f<6>(x) + f<7>(x) + f<8>(x) + f<9>(x) +\n"
+                      "  f<10>(x) + f<11>(x) + f<12>(x) + f<13>(x) + f<14>(x) + f<15>(x) + f<16>(x) + f<17>(x) + f<18>(x) + f<19>(x) +\n"
+                      "  f<20>(x) + f<21>(x) + f<22>(x) + f<23>(x) + f<24>(x) + f<25>(x) + f<26>(x) + f<27>(x) + f<28>(x) + f<29>(x) +\n"
+                      "  f<30>(x) + f<31>(x) + f<32>(x) + f<33>(x) + f<34>(x) + f<35>(x) + f<36>(x) + f<37>(x) + f<38>(x) + f<39>(x); }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    u32 imported = 0;
+    for (const char* at = text; (at = std::strstr(at, "declare dllimport i32 @\"??$f@")) != nullptr; ++at) ++imported;
+    CHECK(imported == 40);
+    fixture_end(&f);
+}
+
 TEST(ir_imports_class_template_members_an_extern_template_imports) {
     // "extern template CORE_API void TSizedHeapAllocator<32, FMemory>::ForAnyElementType::
     // ResizeAllocation(...);" outside Core: that instance's member is called through its import
@@ -753,6 +784,7 @@ TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     w = sema_apply_warning_flag(w, str_lit("-Wno-format"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-unused-label"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-tautological-compare"));
+    w = sema_apply_warning_flag(w, str_lit("-Wno-inaccessible-base"));
     CHECK_EQ(w, 0u);
     w = sema_apply_warning_flag(w, str_lit("-Wunused"));
     CHECK((w & kWarnUnusedVariable) != 0);

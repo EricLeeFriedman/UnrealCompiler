@@ -13081,15 +13081,6 @@ static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
 
 // Whether evaluating the expression at `node`, typed by `t`, may throw: 0 if it certainly does
 // not, 1 if it certainly may (something in it may throw and is evaluated), -1 if not told.
-static int expression_throws(Typer* t, u32 node, u32 depth);
-
-int body_throws(Typer* t, u32 node) {
-    ++t->s->unevaluated;
-    int r = expression_throws(t, node, 0);
-    --t->s->unevaluated;
-    return r;
-}
-
 static int expression_throws(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -13589,12 +13580,20 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
     }
 }
 
+static bool emitted_lambda_typer(Sema* s, u32 node, Env env, Typer* t);
+
 int noexcept_operand(Sema* s, u32 operand, Env env) {
     const Parser* p = s->p;
     if (operand == 0 || unevaluated_too_deep(s)) return -1;
+    Typer t = {};
+    if (emitted_lambda_typer(s, operand, env, &t)) {
+        ++s->unevaluated;
+        int r = expression_throws(&t, operand, 0);
+        --s->unevaluated;
+        return r;
+    }
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
-    Typer t = {};
     u32 tok = p->nodes.data[operand].tok;
     const DeclSyntax* sx = fn != 0 ? syntax_or_null(s, fn) : nullptr;
     if (fn == 0) {
@@ -13624,8 +13623,22 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
 // A typer for the expression at `node` in `env`, as unevaluated_type types it. False if there
 // is none: in the function's own declaration, which the typer cannot begin in.
 static bool names_init_capture(Sema* s, u32 node, u32 depth);
+static bool emitted_lambda_typer(Sema* s, u32 node, Env env, Typer* t);
 static bool names_local_variable(Sema* s, u32 node, u32 depth);
 static u32 lambdas_around(Sema* s, u32 tok, u32* out);
+
+// While a lambda is generated, an expression written in it is typed in it, with its "auto"
+// parameters and locals as its body has them: *t the emitter's typer then.
+static bool emitted_lambda_typer(Sema* s, u32 node, Env env, Typer* t) {
+    const Typer* held = s->emit_typer;
+    if (held == nullptr || held->lambda_count == 0 || env.of != held->env.of || env.inst != held->env.inst) return false;
+    u32 lambdas[kMaxLambdaDepth] = {};
+    u32 count = lambdas_around(s, s->p->nodes.data[node].tok, lambdas);
+    if (count < held->lambda_count || lambdas[held->lambda_count - 1] != held->lambdas[held->lambda_count - 1]) return false;
+    *t = *held;
+    t->judging = true;
+    return true;
+}
 
 static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     const Parser* p = s->p;
@@ -13645,16 +13658,7 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     }
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
-    if (const Typer* held = s->emit_typer; held != nullptr && held->lambda_count != 0 && env.of == held->env.of && env.inst == held->env.inst) {
-        // ("sizeof(e)" of a lambda's "auto e = d;", while the lambda is generated: typed in it, as its body is.)
-        u32 lambdas[kMaxLambdaDepth] = {};
-        u32 count = lambdas_around(s, p->nodes.data[node].tok, lambdas);
-        if (count >= held->lambda_count && lambdas[held->lambda_count - 1] == held->lambdas[held->lambda_count - 1]) {
-            *t = *held;
-            t->judging = true;
-            return true;
-        }
-    }
+    if (emitted_lambda_typer(s, node, env, t)) return true;
     *t = {};
     if (fn == 0) {
         // In no function: a variable template's or a static member's initializer, in an instance.
@@ -14404,13 +14408,18 @@ int body_requires(Typer* t, u32 node) {
             // "typename T::X;"
             QualType type = read_type_id(s, r.tok, r.extra, t->env);
             holds = type == 0 ? -1 : !is_unresolved(s, type) ? 1 : unresolved_why(s, type) == Why::Substitution ? 0 : -1;
-        } else if (r.op == 0 && r.first != 0) {
-            // An expression: whether it is well-formed in the body.
+        } else if ((r.op == 0 || (r.op == 2 && r.ref == 0)) && r.first != 0) {
+            // An expression, or "{ e }" with no type constraint: whether it is well-formed in the
+            // body, and for "{ e } noexcept" whether it certainly throws nothing.
             Typer judge = *t;
             judge.judging = true;
             judge.invalid = false;
             ++s->unevaluated;
             holds = expr_valid(&judge, r.first, 0);
+            if (holds == 1 && (r.reserved & kRequirementNoexcept)) {
+                int throws = expression_throws(&judge, r.first, 0);
+                holds = throws < 0 ? -1 : throws == 0 ? 1 : 0;
+            }
             --s->unevaluated;
         }
         if (holds == 0) return 0;
@@ -14423,12 +14432,13 @@ int function_requires(Sema* s, u32 node, Env env) {
     const Parser* p = s->p;
     u32 fn = env.of;
     if (node == 0 || fn == 0 || p->decls.data[fn].kind != DeclKind::Function || unevaluated_too_deep(s)) return -1;
+    Typer t = {};
+    if (emitted_lambda_typer(s, node, env, &t)) return body_requires(&t, node);
     if (env.inst == 0 && decl_is_dependent(s, fn)) return -1;
     // (Not in the function's own declaration, which the typer reads to begin.)
     const DeclSyntax* sx = syntax_or_null(s, fn);
     u32 tok = p->nodes.data[node].tok;
     if (sx == nullptr || (tok >= sx->spec_first && tok < sx->decl_end)) return -1;
-    Typer t = {};
     if (env.inst != 0) {
         typer_begin_inst(s, &t, fn, env.inst);
     } else {

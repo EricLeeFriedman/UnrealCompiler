@@ -4517,9 +4517,10 @@ bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
 // each template's instance for those arguments, where its arguments are all known from them
 // ([over.over]: no more is deduced from a target). The templates of that name: one declared
 // again, with its definition, is one template; several, "requires (A) f" and "requires (B) f",
-// or overloads, are each tried. *none: the arguments were read and no template takes them.
+// or overloads, are each tried. *none: the arguments were read and no template takes them. *maybe: whether one of them takes them
+// is not known, as where its constraint has no value here.
 // False if the name is not that or the arguments are not read.
-static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u32* fns, u32* insts, u32* count, bool* none) {
+static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u32* fns, u32* insts, u32* count, bool* none, bool* maybe = nullptr) {
     Sema* s = t->s;
     const Parser* p = s->p;
     *count = 0;
@@ -4550,6 +4551,7 @@ static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u
         u32 one = 0;
         int r = deduce_call(s, x, inst, written.data, written.count, nullptr, kDeduceAddress, &one);
         if (r != 0) any = true;
+        if (r < 0 && maybe != nullptr) *maybe = true;
         if (r != 1 || p->decls.data[x].target == 0) continue;
         QualType type = expr_decl_type(s, p->decls.data[x].target, one);
         if (type == 0 || is_unresolved(s, type)) {
@@ -4739,7 +4741,8 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         u32 insts[4] = {};
         u32 taking = 0;
         bool none = false;
-        if (!template_id_functions(t, n, decl, inst, fns, insts, &taking, &none)) return unknown();
+        bool maybe = false;
+        if (!template_id_functions(t, n, decl, inst, fns, insts, &taking, &none, &maybe) || maybe) return unknown();
         if (none && t->judging) {
             // (No template of that name takes the arguments, its constraints not holding: the
             // expression is ill-formed, which a requires-expression asks.)

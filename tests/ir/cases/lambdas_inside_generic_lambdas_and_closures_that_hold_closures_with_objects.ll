@@ -163,13 +163,11 @@ L0:
 define dso_local i32 @"?holds26@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
   %v70 = alloca i32, align 4
   %v71 = alloca [4 x i8], align 4
   store i32 0, ptr %v70, align 4
   %t0 = call ptr @"??0Obj26@@QEAA@H@Z"(ptr %v71, i32 5)
-  %t1 = call ptr @"??0Obj26@@QEAA@AEBU0@@Z"(ptr %m1, ptr %v71)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 4, i1 false)
+  %t1 = call ptr @"??0Obj26@@QEAA@AEBU0@@Z"(ptr %m0, ptr %v71)
   %t2 = call i32 @"??$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV<lambda_1>@?2??holds26@@YAHXZ@@Z"(ptr %m0)
   store i32 %t2, ptr %v70, align 4
   call void @"??1Obj26@@QEAA@XZ"(ptr %v71)
@@ -346,23 +344,21 @@ L0:
 define linkonce_odr dso_local i32 @"??$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV<lambda_1>@?2??holds26@@YAHXZ@@Z"(ptr %a0) comdat {
 L0:
   %m0 = alloca [8 x i8], align 4
-  %m1 = alloca [8 x i8], align 4
   %v63 = alloca ptr, align 8
   %v66 = alloca i32, align 4
   %v67 = alloca [8 x i8], align 4
   store ptr %a0, ptr %v63, align 8
   store i32 2, ptr %v66, align 4
   %t0 = load i32, ptr %v66, align 4
-  store i32 %t0, ptr %m0, align 4
-  %t1 = getelementptr inbounds i8, ptr %m0, i64 4
+  store i32 %t0, ptr %v67, align 4
+  %t1 = getelementptr inbounds i8, ptr %v67, i64 4
   %t2 = load ptr, ptr %v63, align 8
   %t3 = call ptr @"??0Obj26@@QEAA@AEBU0@@Z"(ptr %t1, ptr %t2)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v67, ptr align 4 %m0, i64 8, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %v67, i64 4, i1 false)
-  %t4 = getelementptr inbounds i8, ptr %m1, i64 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v67, i64 4, i1 false)
+  %t4 = getelementptr inbounds i8, ptr %m0, i64 4
   %t5 = getelementptr inbounds i8, ptr %v67, i64 4
   %t6 = call ptr @"??0Obj26@@QEAA@AEBU0@@Z"(ptr %t4, ptr %t5)
-  %t7 = call i32 @"??$call26@V<lambda_1>@?1???$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV1?2??holds26@@YAHXZ@@Z@@@YAHV<lambda_1>@?1???$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV0?2??holds26@@YAHXZ@@Z@@Z"(ptr %m1)
+  %t7 = call i32 @"??$call26@V<lambda_1>@?1???$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV1?2??holds26@@YAHXZ@@Z@@@YAHV<lambda_1>@?1???$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV0?2??holds26@@YAHXZ@@Z@@Z"(ptr %m0)
   %t8 = getelementptr inbounds i8, ptr %v67, i64 4
   call void @"??1Obj26@@QEAA@XZ"(ptr %t8)
   call void @"??1Obj26@@QEAA@XZ"(ptr %a0)

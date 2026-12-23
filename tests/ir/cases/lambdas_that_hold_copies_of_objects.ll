@@ -53,10 +53,9 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [16 x i8], align 8
-  %m1 = alloca [24 x i8], align 8
-  %m2 = alloca [16 x i8], align 8
-  %m3 = alloca [1 x i8], align 1
-  store i8 0, ptr %m3, align 1
+  %m1 = alloca [16 x i8], align 8
+  %m2 = alloca [1 x i8], align 1
+  store i8 0, ptr %m2, align 1
   %v49 = alloca [16 x i8], align 8
   %v50 = alloca i32, align 4
   %v52 = alloca [24 x i8], align 8
@@ -67,11 +66,10 @@ L0:
   %t2 = call i32 @"??$apply@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@H@Z"(ptr %m0, i32 3)
   store i32 %t2, ptr %v50, align 4
   call void @"??1Arr@@QEAA@XZ"(ptr %m0)
-  %t3 = call ptr @"??0Arr@@QEAA@AEBU0@@Z"(ptr %m1, ptr %v49)
-  %t4 = getelementptr inbounds i8, ptr %m1, i64 16
+  %t3 = call ptr @"??0Arr@@QEAA@AEBU0@@Z"(ptr %v52, ptr %v49)
+  %t4 = getelementptr inbounds i8, ptr %v52, i64 16
   %t5 = load i32, ptr %v50, align 4
   store i32 %t5, ptr %t4, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v52, ptr align 8 %m1, i64 24, i1 false)
   %t6 = call i32 @"??$apply@V<lambda_2>@?2??run@@YAHXZ@@@YAHAEBV<lambda_2>@?2??run@@YAHXZ@H@Z"(ptr %v52, i32 5)
   %t7 = call i32 @"lambda.0"(ptr %v52, i32 1)
   %t8 = add nsw i32 %t6, %t7
@@ -97,9 +95,9 @@ L2:
   %t19 = trunc i8 %t18 to i1
   br i1 %t19, label %L3, label %L4
 L3:
-  %t20 = call ptr @"??0Arr@@QEAA@AEBU0@@Z"(ptr %m2, ptr %v49)
-  store i8 1, ptr %m3, align 1
-  %t21 = call i32 @"??$apply@V<lambda_3>@?1??run@@YAHXZ@@@YAHAEBV<lambda_3>@?1??run@@YAHXZ@H@Z"(ptr %m2, i32 100)
+  %t20 = call ptr @"??0Arr@@QEAA@AEBU0@@Z"(ptr %m1, ptr %v49)
+  store i8 1, ptr %m2, align 1
+  %t21 = call i32 @"??$apply@V<lambda_3>@?1??run@@YAHXZ@@@YAHAEBV<lambda_3>@?1??run@@YAHXZ@H@Z"(ptr %m1, i32 100)
   br label %L5
 L4:
   br label %L5
@@ -108,12 +106,12 @@ L5:
   %t23 = load i32, ptr %v50, align 4
   %t24 = add nsw i32 %t23, %t22
   store i32 %t24, ptr %v50, align 4
-  %t25 = load i8, ptr %m3, align 1
+  %t25 = load i8, ptr %m2, align 1
   %t26 = icmp ne i8 %t25, 0
   br i1 %t26, label %L6, label %L7
 L6:
-  call void @"??1Arr@@QEAA@XZ"(ptr %m2)
-  store i8 0, ptr %m3, align 1
+  call void @"??1Arr@@QEAA@XZ"(ptr %m1)
+  store i8 0, ptr %m2, align 1
   br label %L7
 L7:
   call void @llvm.memset.p0.i64(ptr align 4 %v56, i8 0, i64 4, i1 false)
@@ -469,8 +467,6 @@ $"?n@?1??live@@YAAEAHXZ@4HA" = comdat any
 $"?n@?1??copies@@YAAEAHXZ@4HA" = comdat any
 
 @"?n@?1??copies@@YAAEAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

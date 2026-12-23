@@ -30,65 +30,66 @@ L0:
   %t5 = icmp sgt i32 %t3, %t4
   br i1 %t5, label %L1, label %L2
 L1:
+  %t6 = load i32, ptr %v22, align 4
   br label %L3
 L2:
+  %t7 = load i32, ptr %v23, align 4
   br label %L3
 L3:
-  %t6 = phi ptr [ %v22, %L1 ], [ %v23, %L2 ]
-  %t7 = load i32, ptr %t6, align 4
-  store i32 %t7, ptr %v21, align 4
+  %t8 = phi i32 [ %t6, %L1 ], [ %t7, %L2 ]
+  store i32 %t8, ptr %v21, align 4
   store i32 7, ptr %v25, align 4
-  %t8 = getelementptr inbounds i8, ptr %v25, i64 4
-  %t9 = sext i32 2 to i64
-  %t10 = mul i64 %t9, 4
-  %t11 = getelementptr inbounds i8, ptr %t8, i64 %t10
-  store i32 9, ptr %t11, align 4
+  %t9 = getelementptr inbounds i8, ptr %v25, i64 4
+  %t10 = sext i32 2 to i64
+  %t11 = mul i64 %t10, 4
+  %t12 = getelementptr inbounds i8, ptr %t9, i64 %t11
+  store i32 9, ptr %t12, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v25, i64 40, i1 false)
-  %t12 = getelementptr inbounds i8, ptr %m0, i64 4
-  %t13 = sext i32 2 to i64
-  %t14 = mul i64 %t13, 4
-  %t15 = getelementptr inbounds i8, ptr %t12, i64 %t14
-  %t16 = load i32, ptr %t15, align 4
-  store i32 %t16, ptr %v24, align 4
-  %t17 = load i32, ptr @"calls", align 4
-  %t18 = add nsw i32 %t17, 10
-  store i32 %t18, ptr @"calls", align 4
-  %t19 = load i32, ptr @"calls", align 4
+  %t13 = getelementptr inbounds i8, ptr %m0, i64 4
+  %t14 = sext i32 2 to i64
+  %t15 = mul i64 %t14, 4
+  %t16 = getelementptr inbounds i8, ptr %t13, i64 %t15
+  %t17 = load i32, ptr %t16, align 4
+  store i32 %t17, ptr %v24, align 4
+  %t18 = load i32, ptr @"calls", align 4
+  %t19 = add nsw i32 %t18, 10
+  store i32 %t19, ptr @"calls", align 4
+  %t20 = load i32, ptr @"calls", align 4
   store i32 0, ptr %v27, align 4
   store i32 0, ptr %v28, align 4
   br label %L4
 L4:
-  %t20 = load i32, ptr %v28, align 4
-  %t21 = icmp slt i32 %t20, 4
-  br i1 %t21, label %L5, label %L7
+  %t21 = load i32, ptr %v28, align 4
+  %t22 = icmp slt i32 %t21, 4
+  br i1 %t22, label %L5, label %L7
 L5:
-  %t22 = call i32 @"next"()
-  %t23 = load i32, ptr %v27, align 4
-  %t24 = add nsw i32 %t23, %t22
-  store i32 %t24, ptr %v27, align 4
+  %t23 = call i32 @"next"()
+  %t24 = load i32, ptr %v27, align 4
+  %t25 = add nsw i32 %t24, %t23
+  store i32 %t25, ptr %v27, align 4
   br label %L6
 L6:
-  %t25 = load i32, ptr %v28, align 4
-  %t26 = add nsw i32 %t25, 1
-  store i32 %t26, ptr %v28, align 4
+  %t26 = load i32, ptr %v28, align 4
+  %t27 = add nsw i32 %t26, 1
+  store i32 %t27, ptr %v28, align 4
   br label %L4
 L7:
-  %t27 = load i32, ptr %v27, align 4
-  store i32 %t27, ptr %v26, align 4
-  %t28 = load i32, ptr %v18, align 4
-  %t29 = load i32, ptr %v21, align 4
-  %t30 = mul nsw i32 %t29, 10
-  %t31 = add nsw i32 %t28, %t30
-  %t32 = load i32, ptr %v24, align 4
-  %t33 = mul nsw i32 %t32, 100
-  %t34 = add nsw i32 %t31, %t33
-  %t35 = load i32, ptr %v26, align 4
-  %t36 = mul nsw i32 %t35, 1000
-  %t37 = add nsw i32 %t34, %t36
-  %t38 = load i32, ptr @"calls", align 4
-  %t39 = mul nsw i32 %t38, 100000
-  %t40 = add nsw i32 %t37, %t39
-  ret i32 %t40
+  %t28 = load i32, ptr %v27, align 4
+  store i32 %t28, ptr %v26, align 4
+  %t29 = load i32, ptr %v18, align 4
+  %t30 = load i32, ptr %v21, align 4
+  %t31 = mul nsw i32 %t30, 10
+  %t32 = add nsw i32 %t29, %t31
+  %t33 = load i32, ptr %v24, align 4
+  %t34 = mul nsw i32 %t33, 100
+  %t35 = add nsw i32 %t32, %t34
+  %t36 = load i32, ptr %v26, align 4
+  %t37 = mul nsw i32 %t36, 1000
+  %t38 = add nsw i32 %t35, %t37
+  %t39 = load i32, ptr @"calls", align 4
+  %t40 = mul nsw i32 %t39, 100000
+  %t41 = add nsw i32 %t38, %t40
+  ret i32 %t41
 }
 
 define internal i32 @"next"() {

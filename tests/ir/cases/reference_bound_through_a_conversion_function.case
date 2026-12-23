@@ -1,0 +1,10 @@
+// A const reference bound to the object a conversion function refers to, of a class with a base or one that cannot be copied; no
+// object of such a class is made from it.
+struct sp { int* p; }; struct B0 { int v; B0(int v) : v(v) {} B0(B0&& o) : v(o.v + 1000) {} }; struct D : B0 { using B0::B0; };
+struct N { int v = 5; N() {} N(const N&) = delete; };
+template <class E> struct X { E& r; operator E&() const { return r; } }; struct XD : X<const D> { };
+int g(const D& d) { return d.v; } int g(const N& d) { return d.v; }
+struct F { int f(const B0& b) const { return b.v * 2; } };
+struct Own { int v; explicit Own(const X<const Own>&); Own(const Own&) = delete; };
+int traits() { return __is_convertible(X<const D>, const D&) + 2 * __is_convertible(X<const D>, D) + 4 * __is_constructible(D, X<const D>) + 8 * __is_convertible(X<const N>, const N&) + 16 * __is_constructible(N, X<const N>) + 32 * __is_constructible(Own, X<const Own>) + 64 * __is_convertible(X<const B0>, const B0&); }
+int run() { D d(7); X<const D> x{d}; N n; X<const N> y{n}; XD z{{d}}; const D& r = x; const D& r2 = static_cast<const D&>(z); return g(x) + g(y) * 10 + g(z) + (&r == &d) * 3 + (&r2 == &d) * 5 + F().f(r) + traits(); }

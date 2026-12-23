@@ -76,12 +76,6 @@ L10:
   %t21 = phi i1 [ false, %L8 ], [ %t20, %L9 ]
   %t22 = zext i1 %t21 to i32
   ret i32 %t22
-L3:
-  %cl3 = cleanuppad within none []
-  %t23 = getelementptr inbounds i8, ptr %v29, i64 4
-  call void @"??1D@@QEAA@XZ"(ptr %t23) [ "funclet"(token %cl3) ]
-  call void @"??1D@@QEAA@XZ"(ptr %v29) [ "funclet"(token %cl3) ]
-  cleanupret from %cl3 unwind label %L1
 }
 
 define dso_local void @"c_thrower"(i32 %a0) {

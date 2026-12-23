@@ -1,0 +1,72 @@
+// Closures that hold objects: deleted, returned by name, made by one of two expressions, after a comma,
+// in static variables and those of a namespace, and holding a copy of *this. How many objects live, are copied and moved.
+struct T { int n; static int live, copies, moves; T(int k) : n(k) { ++live; } T(const T& o) : n(o.n) { ++live; ++copies; } T(T&& o) : n(o.n) { o.n = -1; ++live; ++moves; } ~T() { --live; } }; int T::live, T::copies, T::moves;
+struct M { int n; M(int k) : n(k) {} M(M&& o) : n(o.n) { o.n = 0; } ~M() { n = -5; } };
+static auto mk(int k) { T t(k); return [t] { return t.n; }; }
+static auto r1(int k) { T t(k); auto l = [t] { return t.n; }; return l; }
+static auto r2(int k, bool b) { T t(k); auto l = [t] { return t.n; }; if (b) return l; l(); return l; }
+static auto r3(int k) { auto l = [m = M(k)] { return m.n; }; return l; }
+struct Z { int z; T t; auto get() { return [*this] { return z + t.n; }; } };
+static auto gl = mk(3);
+extern "C" {
+int t0() { int r; { auto l = mk(1); auto* p = new auto(l); r = (*p)() * 100 + T::live * 10; delete p; r += T::live; } return r * 10 + T::live; }
+int t1() { T::copies = T::moves = 0; auto l = r1(4); return l() * 100 + T::copies * 10 + T::moves; }
+int t2() { T::copies = T::moves = 0; auto l = r2(4, true); return l() * 100 + T::copies * 10 + T::moves; }
+int t3() { auto l = r3(4); return l(); }
+int t4() { int n = 0; T t(5); T::copies = T::moves = 0; auto o = (n++, [t] { return t.n; }); return o() * 1000 + n * 100 + T::copies * 10 + T::moves; }
+int t5() { int b = 1; T::copies = T::moves = 0; auto l = b ? mk(1) : mk(2); return l() * 100 + T::copies * 10 + T::moves; }
+int t7() { static auto l = mk(3); return l() + T::live * 100; }
+int t8() { Z z{1, T(2)}; auto g = z.get(); return g() + T::live * 100; }
+int t9() { return gl() + T::live * 100; }
+int t10() { auto l = mk(6); auto m = static_cast<decltype(l)&&>(l); return m() * 10 + (l() + 1); }
+int t11() { auto l = r2(4, false); return l() + T::live * 100; }
+}
+struct Th { int n; static int live; static bool boom; Th(int k) : n(k) { ++live; } Th(const Th& o) : n(o.n) { ++live; } ~Th() { --live; } }; int Th::live;
+struct G { int g; G(int k) : g(k) {} auto get(int k) { return [this, k] { return g * 10 + k; }; } auto cp() { return [*this] { return g; }; } static auto st(int k) { return [k] { return k; }; } };
+template <class X> static auto wr(X x) { return [x] { return x + 1; }; }
+G gg(4); static auto g1 = gg.get(2); static auto g2 = gg.cp(); static auto g3 = G::st(8); static auto g4 = wr(3.5); static auto g5 = (gg.g, [t = T(9)] { return t.n; }); static auto g6{mk(7)}; static auto g7 = [] { return 5; }; static const auto g8 = g3; Z gz{1, T(2)}; static auto g9 = gz.get();
+static auto g10 = mk(11);
+struct SM { static inline auto m = mk(12); };
+extern "C" {
+int t12() { return g1() + g2() * 100 + g3() * 1000; }
+int t13() { return static_cast<int>(g4()) + g5() * 10 + g6() * 100 + g7() * 1000 + g8() * 10000; }
+int t14() { return g9() + g10() * 10 + SM::m() * 1000; }
+int t15() { Z z{1, T(2)}; int a = T::live; { auto g = z.get(); auto h = g; a = (T::live - a) * 100 + h(); } return a; }
+int t16() { int a = T::live; { T t(1); auto l = [t, u = T(2), &a] { return t.n + u.n; }; a = (T::live - a) * 10 + l(); } return a; }
+int t18() { int r = 0; for (int i = 0; i < 3; ++i) { static auto l = mk(i + 5); r = r * 10 + l(); } return r; }
+int t19() { static auto l = [n = 1]() mutable { return n++; }; return l() + l(); }
+int t20() { T a(1), b(2); int c = 0; T::copies = T::moves = 0; auto l = [a] { return a.n; }; auto m = c ? l : static_cast<decltype(l)&&>(l); return m() * 100 + T::copies * 10 + T::moves; }
+int t21() { int b = 0; int a = T::live; int r = (b ? mk(1) : mk(2))(); return r * 10 + T::live - a; }
+}
+struct Own { Own* me; static int bad; Own() : me(this) {} Own(const Own&) : me(this) {} ~Own() { if (me != this) ++bad; } }; int Own::bad;
+static auto own() { Own a, b; return [a, b] { return a.me == &a; }; }
+int in_place(int b) {
+    Own::bad = 0;
+    { auto l = b ? own() : own(); auto m = (b++, own()); if (!l() || !m()) return -1; }
+    return Own::bad;
+}
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(t0());
+    h = h * 31 + static_cast<unsigned>(t1());
+    h = h * 31 + static_cast<unsigned>(t2());
+    h = h * 31 + static_cast<unsigned>(t3());
+    h = h * 31 + static_cast<unsigned>(t4());
+    h = h * 31 + static_cast<unsigned>(t5());
+    h = h * 31 + static_cast<unsigned>(t7());
+    h = h * 31 + static_cast<unsigned>(t8());
+    h = h * 31 + static_cast<unsigned>(t9());
+    h = h * 31 + static_cast<unsigned>(t10());
+    h = h * 31 + static_cast<unsigned>(t11());
+    h = h * 31 + static_cast<unsigned>(t12());
+    h = h * 31 + static_cast<unsigned>(t13());
+    h = h * 31 + static_cast<unsigned>(t14());
+    h = h * 31 + static_cast<unsigned>(t15());
+    h = h * 31 + static_cast<unsigned>(t16());
+    h = h * 31 + static_cast<unsigned>(t18());
+    h = h * 31 + static_cast<unsigned>(t19());
+    h = h * 31 + static_cast<unsigned>(t20());
+    h = h * 31 + static_cast<unsigned>(t21());
+    if (in_place(1) != 0) return -1;
+    return static_cast<int>(h >> 1);
+}

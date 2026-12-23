@@ -1,0 +1,11 @@
+// "dynamic_cast<A*>(b)" of an array "B b[2]" is a pointer to its first element, or to that
+// element's base: no type information is asked at run time.
+struct A { int a = 1; virtual int get() { return a; } };
+struct B : A { int get() override { return 7; } };
+
+int run() {
+    B b[2];
+    A* base = dynamic_cast<A*>(b);
+    B* same = dynamic_cast<B*>(b);
+    return base->get() * 10 + same->a;
+}

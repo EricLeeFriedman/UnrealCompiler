@@ -32,6 +32,12 @@ int through_virtual() { W w; w.V::x = 5; w.B::x = 6; return w.in() * 100 + w.A::
 // Brought into the class by a using-declaration.
 struct Named : H<int>, H<double> { Named() : H<int>(1), H<double>(2.5) {} using H<double>::v; using H<int>::f; int in() { return (int)(v * 10) + f() * 1000; } };
 int brought_in() { Named n; return n.in() + (int)(n.v * 100) + n.f() * 10000; }
+// (Of a base's base, where the class itself has one base.)
+struct Both : H<int>, H<double> { Both() : H<int>(1), H<double>(2.5) {} };
+struct Far : Both { using H<double>::v; using H<double>::f; int in() { return (int)(v * 10) + f() * 100; } };
+struct Farther : Far { using H<int>::v; using H<int>::f; int in() { return v + f() * 10; } };
+template <class T> struct FarIn : Both { using H<T>::v; using H<T>::f; int in() { return (int)(v * 10) + this->f() * 100; } };
+int brought_from_afar() { Far a; Farther b; FarIn<double> c; FarIn<int> d; return a.in() + (int)(a.v * 1000) + b.in() + b.f() + c.in() + (int)(c.v * 1000) + d.in() * 10; }
 
 // In a template, and in a list of bases.
 template <class... Ts> struct All : H<Ts>... { All(Ts... t) : H<Ts>(t)... {} template <class T> T get() { return H<T>::v; } template <class T> T of() { return this->H<T>::v; } };
@@ -63,5 +69,6 @@ int run() {
   ok += (brought_in() == 22275) * 1024;
   ok += (in_template() == 97251) * 2048;
   ok += (kConstants[0] == 5 && kConstants[1] == 25 && kConstants[2] == 5) * 4096;
+  ok += (brought_from_afar() == 525 + 2500 + 21 + 2 + 525 + 2500 + 2100) * 8192;
   return ok;
 }

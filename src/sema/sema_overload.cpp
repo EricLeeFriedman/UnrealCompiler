@@ -3747,7 +3747,7 @@ static Found used_base_member(Sema* s, u32 decl, u32 inst, u32* found, u32* foun
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     if (!class_bases(s, p->scopes.data[d.scope].owner, inst, &bases, &count, &why)) return Found::Unknown;
-    if (count > 1 && tok_is(s, d.tok - 1, Tok::ColonColon) && !tok_is(s, d.tok + 1, Tok::Ellipsis)) {
+    if (count != 0 && tok_is(s, d.tok - 1, Tok::ColonColon) && !tok_is(s, d.tok + 1, Tok::Ellipsis)) {
         u32 head = d.tok;
         for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_ && !tok_is(s, head - 1, Tok::Semi); ++back) --head;
         if (kw_at(s, head) == Kw::typename_) ++head;

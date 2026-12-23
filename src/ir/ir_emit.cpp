@@ -67,6 +67,7 @@
 #include <cstring>
 
 #include "sema/sema_internal.h"
+#include "lex/lexer.h"
 
 namespace uc {
 
@@ -4892,7 +4893,14 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
                 char escape = text.data[at++];
                 u32 value = 0;
                 bool as_written = true;  // one unit of that value; a universal character name is a character
-                switch (escape) {
+                const bool in_braces = at < end && text.data[at] == '{' && (escape == 'x' || escape == 'u' || escape == 'o');
+                if (in_braces) {
+                    ok = read_braced_escape(escape, text.data, end, &at, &value);
+                    as_written = escape != 'u';
+                    if (!as_written && (value > 0x10FFFF || (value >= 0xD800 && value < 0xE000))) ok = false;
+                }
+                switch (in_braces ? 0 : escape) {
+                    case 0: break;
                     case 'n': value = 10; break;
                     case 't': value = 9; break;
                     case 'r': value = 13; break;

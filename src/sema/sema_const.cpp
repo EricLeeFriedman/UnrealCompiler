@@ -11,6 +11,7 @@
 #include <intrin.h>
 #endif
 #include "sema/sema_internal.h"
+#include "lex/lexer.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -372,7 +373,16 @@ static bool char_at(Str text, u64& i, bool narrow, u64* out) {
         ++i;
         ok = i < text.len;
         c = ok ? text.data[i] : 0;
+        u64 brace = i + 1;
+        u32 braced = 0;
+        if (brace < text.len && text.data[brace] == '{' && (c == 'x' || c == 'u' || c == 'o')) {
+            ok = read_braced_escape(c, text.data, text.len, &brace, &braced);
+            value = braced;
+            i = ok ? brace - 1 : i;
+            c = 0;
+        }
         switch (c) {
+            case 0: break;
             case 'n': value = '\n'; break;
             case 't': value = '\t'; break;
             case 'r': value = '\r'; break;
@@ -6591,7 +6601,15 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
             }
             char escape = text.data[at++];
             u64 value = 0;
-            switch (escape) {
+            const bool in_braces = text.data[at] == '{' && (escape == 'x' || escape == 'u' || escape == 'o');
+            if (in_braces) {
+                u32 braced = 0;
+                ok = read_braced_escape(escape, text.data, text.len - 1, &at, &braced);
+                value = braced;
+                if (!ok) break;
+            }
+            switch (in_braces && escape != 'u' ? 0 : escape) {
+                case 0: break;
                 case 'n': value = 10; break;
                 case 't': value = 9; break;
                 case 'r': value = 13; break;
@@ -6613,7 +6631,7 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
                 case 'U':
                     // (A universal character name in a wide string: its code point, in one or
                     // two units.)
-                    for (u32 k = 0; ok && k < (escape == 'u' ? 4u : 8u); ++k, ++at) {
+                    for (u32 k = 0; ok && !in_braces && k < (escape == 'u' ? 4u : 8u); ++k, ++at) {
                         char h = at + 1 < text.len ? text.data[at] : 'g';
                         u32 digit = h >= '0' && h <= '9' ? static_cast<u32>(h - '0') : h >= 'a' && h <= 'f' ? static_cast<u32>(h - 'a' + 10)
                                     : h >= 'A' && h <= 'F' ? static_cast<u32>(h - 'A' + 10) : 99u;

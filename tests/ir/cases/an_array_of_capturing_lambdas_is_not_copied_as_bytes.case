@@ -1,0 +1,9 @@
+// A class with an array of closures is copied, assigned and ended as its closures are.
+struct S { int v; S(int v) : v(v) {} S(const S& o) : v(o.v + 1) {} ~S() {} };
+template <class T> struct H { T t[2]; };
+template <class T> int bits(const T&) {
+    return __is_trivially_copyable(H<T>) + 2 * __is_assignable(H<T>&, const H<T>&) + 4 * __is_trivially_destructible(H<T>) +
+           8 * __is_trivially_constructible(H<T>, const H<T>&) + 16 * __is_constructible(H<T>);
+}
+int run() { int i = 1; S s(2); auto a = [i] { return i; }; auto b = [s] { return s.v; }; auto c = [] { return 1; };
+  return bits(a) + 32 * bits(b) + 1024 * (bits(c) == 31); }

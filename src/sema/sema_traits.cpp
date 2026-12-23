@@ -543,11 +543,12 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 if (ct.kind == TypeKind::RValueRef) facts |= kClassDeletedCopy;
             } else if ((qt_quals(canonical(s, type)) & kQualConst) && member.init == 0) {
                 facts |= kClassReferenceOrConst;
-            } else if (ct.kind == TypeKind::Closure) {
-                // (A lambda that captures has a deleted copy assignment, [expr.prim.lambda.closure]/13,
-                // so the class's defaulted one is deleted too. Nor has it a default constructor.)
-                facts |= closure_facts(s, type, depth + 1) & ~(member.init == 0 ? 0u : kClassDeletedDefault);
             }
+            // (A lambda that captures, or an array of them, has a deleted copy assignment, [expr.prim.lambda.closure]/13, so
+            // the class's defaulted one is deleted too. Nor has it a default constructor.)
+            QualType element = type;
+            while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+            if (canonical_type(s, element).kind == TypeKind::Closure) facts |= closure_facts(s, element, depth + 1) & ~(member.init == 0 ? 0u : kClassDeletedDefault);
             Entity cls = {};
             if (member_class(s, type, &cls)) {
                 u32 inner = 0;

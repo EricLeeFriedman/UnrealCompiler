@@ -44,7 +44,8 @@ python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.upr
 ```
 
 - **plan.** Each clang-cl compile of a C++ or C file (`.cpp`, `.cc`, `.cxx`, `.cp`, `.c++` or `.c`) becomes our frontend (`ucc-frontend --ir`), then
-  LLVM at the build's `/Ox` (`-O2`), writing the object where UBT expects it. Precompiled
+  LLVM at the build's `/Ox` (`-O2`) with the instruction sets the compile asks for (its `-m` flags
+  and `/arch`), writing the object where UBT expects it. Precompiled
   headers, resources and links run as UBT wrote them. A PCH's object still holds what
   the prefix exports, and our objects define everything else they use. The modules have no
   debug info unless `--debug-info` is given: with it they average about 32 MB of text a file, so
@@ -54,6 +55,8 @@ python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.upr
   rest can still be linked and run. The frontend pass also runs the actions that make headers
   the files include (ISPC headers, `.tlh` files). `plan-summary.json` and the log say how many files are ours.
 - **build --incremental.** For rounds after a frontend change (below).
+- **build --reuse-modules**, with `--fallback` or `--incremental`. Keeps the modules the last
+  frontend pass wrote and runs only the later steps, for when the frontend did not change.
 - **plan --share-inline** (off by default until the 5900X A/B). Each DLL or EXE compiles its
   shared inline functions once. After the frontends of a link's modules, a share action
   (`tools/bench/share_inline.py`) gives each inline function that more than one of them defines

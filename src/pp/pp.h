@@ -198,6 +198,10 @@ struct PpOptions {
 };
 UC_ASSERT_PLAIN_DATA(PpOptions);
 
+// Whether the translation unit is C23 or later: C, and the last "#define __STDC_VERSION__" of its predefines gives
+// 202311 or more.
+bool pp_is_c23(const PpOptions& options);
+
 struct PpDiag {
     u32 loc;
     Str message;

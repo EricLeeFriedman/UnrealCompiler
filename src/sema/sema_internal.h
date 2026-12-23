@@ -177,6 +177,7 @@ int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u3
 // "Col... Ts", "integral" of "std::integral T", "sentinel_for" of "sentinel_for<It> S"); 0 for
 // "class" and "typename", and for other parameters. `args`, `args_end`: the tokens of the
 // arguments given the concept, from its "<" to after its ">" (0 and 0 where there are none).
+void convert_concept_arg(Sema* s, u32 decl, u32 param, TArg* args, u32 i);
 u32 param_constraint_word(const Sema* s, u32 param, u32* args = nullptr, u32* args_end = nullptr);
 // Of two function templates alike but for their constraints, where only one has any: -1 if it
 // is `a`, 1 if `b` ([temp.func.order]: it is the more constrained). 0 otherwise, or where both
@@ -349,7 +350,7 @@ bool ends_trivially(Sema* s, QualType type);
 // The bool that an object of class `type` converts to by its constexpr conversion function, where the
 // object is a variable or parameter that is not a constant and the function reads nothing of it
 // ("if constexpr (v)" of a generic lambda's "auto v"; a program that reads it is ill-formed).
-bool object_condition(Sema* s, QualType type, Env env, bool* value);
+bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value);
 int ending_throws(Sema* s, QualType type);
 // Whether an object of type `type` is copied and moved by the plain copy (no constructor that
 // could throw), and ended trivially. False where not told.

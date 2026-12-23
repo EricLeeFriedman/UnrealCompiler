@@ -79,3 +79,13 @@ void crossed_templates(int i, const int c) {
     one_better(i, i);
     one_better(c, i);
 }
+
+// A function and a function template, each the better one for a different argument.
+void mixed(void*, int);
+template <class T> void mixed(T*, long) {}
+
+void crossed_mixed(int* ip, void* vp, int i) {
+    mixed(ip, i);       // error
+    mixed(ip, 1L);
+    mixed(vp, i);
+}

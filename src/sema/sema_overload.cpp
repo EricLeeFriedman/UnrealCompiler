@@ -3619,9 +3619,10 @@ OverloadResult choose(Set* set) {
             tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && compare_conv(a.conv[i], b.conv[i]) == 0;
         }
         if (tied && function_templates_surely_tied(s, a.tmpl, b.tmpl, a.conv_count)) out.surely_ambiguous = true;
-        // (Or two function templates each better for a different argument, "f(T&, const U&)" and "f(const T&, U&)" of two
-        // ints: the conversions decide before which is more specialized is asked, [over.match.best]/2.)
-        bool crossed = two && a.is_template && b.is_template && !a.reversed && !b.reversed && !a.has_object && !b.has_object && !a.inherited && !b.inherited &&
+        // (Or two functions each better for a different argument, "f(T&, const U&)" and "f(const T&, U&)" of two ints, or
+        // "f(void*, int)" and "f(T*, long)": the conversions decide before whether one is a template, or the more
+        // specialized, is asked, [over.match.best]/2.)
+        bool crossed = two && !a.reversed && !b.reversed && !a.has_object && !b.has_object && !a.inherited && !b.inherited &&
                        a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count;
         bool a_better = false;
         bool b_better = false;

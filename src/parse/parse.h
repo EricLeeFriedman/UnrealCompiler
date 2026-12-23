@@ -294,6 +294,16 @@ struct StaticAssertNote {
 };
 UC_ASSERT_PLAIN_DATA(StaticAssertNote);
 
+// A name that lookup finds in two namespaces that using-directives make visible together: what it was taken to name
+// (`decl`), what it names in that one's namespace and in the other. Kept for semantic analysis, which tells whether they are one entity ([namespace.udir]/6).
+struct NameRival {
+    u32 tok;
+    u32 decl;
+    u32 one;
+    u32 other;
+};
+UC_ASSERT_PLAIN_DATA(NameRival);
+
 struct ParseStats {
     u64 tokens;
     u64 declarations;
@@ -484,6 +494,7 @@ struct Parser {
                                     //   tentative parse (dropped from `closers` when it is ended)
     Array<ParseDiag> diags;
     Array<StaticAssertNote> static_asserts;
+    Array<NameRival> rivals;
     Array<u32> guesses;             // the first tokens a guess was made at, for looking into them
     // For semantic analysis:
     Array<u32> tok_ref;             // by token: the declaration lookup found for a name there; at a

@@ -53,15 +53,15 @@ L0:
   %t4 = trunc i8 %t3 to i1
   br i1 %t4, label %L1, label %L2
 L1:
-  store i8 1, ptr %m2, align 1
   %t5 = call ptr @"??0S@@QEAA@H@Z"(ptr %m1, i32 3)
+  store i8 1, ptr %m2, align 1
   call void @"?Name@@YA?AUS@@AEBU1@@Z"(ptr sret([4 x i8]) align 4 %m0, ptr %m1)
   br label %L3
 L2:
-  store i8 1, ptr %m4, align 1
   %t6 = call ptr @"??0S@@QEAA@H@Z"(ptr %m3, i32 6)
-  store i8 1, ptr %m6, align 1
+  store i8 1, ptr %m4, align 1
   call void @"?Name@@YA?AUS@@AEBU1@@Z"(ptr sret([4 x i8]) align 4 %m5, ptr %m3)
+  store i8 1, ptr %m6, align 1
   call void @"?Name@@YA?AUS@@AEBU1@@Z"(ptr sret([4 x i8]) align 4 %m0, ptr %m5)
   br label %L3
 L3:
@@ -102,15 +102,15 @@ L9:
   %t20 = xor i1 %t19, true
   br i1 %t20, label %L10, label %L11
 L10:
-  store i8 1, ptr %m9, align 1
   %t21 = call ptr @"??0S@@QEAA@H@Z"(ptr %m8, i32 3)
+  store i8 1, ptr %m9, align 1
   call void @"?Name@@YA?AUS@@AEBU1@@Z"(ptr sret([4 x i8]) align 4 %m7, ptr %m8)
   br label %L12
 L11:
-  store i8 1, ptr %m11, align 1
   %t22 = call ptr @"??0S@@QEAA@H@Z"(ptr %m10, i32 6)
-  store i8 1, ptr %m13, align 1
+  store i8 1, ptr %m11, align 1
   call void @"?Name@@YA?AUS@@AEBU1@@Z"(ptr sret([4 x i8]) align 4 %m12, ptr %m10)
+  store i8 1, ptr %m13, align 1
   call void @"?Name@@YA?AUS@@AEBU1@@Z"(ptr sret([4 x i8]) align 4 %m7, ptr %m12)
   br label %L12
 L12:

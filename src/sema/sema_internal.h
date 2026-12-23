@@ -173,11 +173,11 @@ enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as 
 // other one.
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
+void convert_concept_arg(Sema* s, u32 decl, u32 param, TArg* args, u32 i);
 // The word that ends type template parameter `param`'s constraint, the concept's name ("Col" of
 // "Col... Ts", "integral" of "std::integral T", "sentinel_for" of "sentinel_for<It> S"); 0 for
 // "class" and "typename", and for other parameters. `args`, `args_end`: the tokens of the
 // arguments given the concept, from its "<" to after its ">" (0 and 0 where there are none).
-void convert_concept_arg(Sema* s, u32 decl, u32 param, TArg* args, u32 i);
 u32 param_constraint_word(const Sema* s, u32 param, u32* args = nullptr, u32* args_end = nullptr);
 // Of two function templates alike but for their constraints, where only one has any: -1 if it
 // is `a`, 1 if `b` ([temp.func.order]: it is the more constrained). 0 otherwise, or where both
@@ -952,6 +952,37 @@ u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst);
 // Fills Sema::special_defs and special_list with the explicit specializations of function
 // templates, the first time it is called.
 void special_definitions(Sema* s);
+
+// ---- which declarations a pass goes over (sema_types.cpp) -----------------------------------
+
+// The declarations a pass over the translation unit goes over, in the order declared: every one,
+// or, of a precompiled prefix that was gone over when its image was made, those listed then.
+struct DeclWalk {
+    const u32* listed;
+    u32 listed_count;
+    u32 from;   // and every declaration from this one on
+    u32 count;  // of both
+};
+UC_ASSERT_PLAIN_DATA(DeclWalk);
+
+inline u32 walk_decl(const DeclWalk& w, u32 i) { return i < w.listed_count ? w.listed[i] : w.from + (i - w.listed_count); }
+
+// The walk over `list` (one of the parser's look_ lists) and the declarations after the prefix's
+// `looked_over` (the parser's; 0, over every declaration).
+// What a declaration of the prefix gives may change when the translation unit declares the same
+// name in the same scope again ("extern void F();" of an inline F the prefix defines, which then
+// is defined whether used or not), or defines a member of a class ("AInfo::AInfo(...) {...}", for
+// which the class has a constructor closure): those are gone over too. Into `scratch`.
+DeclWalk walk_decls(const Parser* p, u32 looked_over, const Array<u32>& list, Arena* scratch);
+
+// The declarations the passes that gather something from the whole translation unit look at (the
+// members defined outside their class, the specializations, the explicit instantiations, the
+// exported classes), in the order declared: found once, and of a precompiled prefix when its image
+// was made. A few thousand of an Unreal unit's 400,000.
+Slice<u32> noted_decls(Sema* s);
+
+// Whether the class `decl`, or the explicit instantiation, is written "__declspec(spec)" before its name.
+bool class_has_declspec(Sema* s, u32 decl, Str spec);
 
 // ---- overloads (sema_overload.cpp) ----------------------------------------------------------
 

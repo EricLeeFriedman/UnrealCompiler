@@ -473,7 +473,7 @@ struct Parser {
     const KeywordTable* keywords;
 
     Arena arena;  // everything below
-    Arena tok_arena;
+    Arena tok_arena;  // the tokens alone, so that those after a prefix's image go on from them in place
     Array<PpToken> toks;  // the translation unit without pragmas; `reserved` holds the Kw
     Arena decl_arena;
     Array<Decl> decls;    // [0] unused
@@ -498,6 +498,7 @@ struct Parser {
     Array<NameRival> rivals;
     Array<u32> guesses;             // the first tokens a guess was made at, for looking into them
     // For semantic analysis:
+    Arena ref_arena;                // tok_ref alone, likewise
     Array<u32> tok_ref;             // by token: the declaration lookup found for a name there; at a
                                     //   class-key or "enum", the class or enum the specifier names
     Array<DeclSyntax> syntax;       // by declaration, where it has one (may be shorter than decls)
@@ -536,6 +537,14 @@ struct Parser {
     Array<PpCall> calls;            // the macro calls the tokens come from, in token order
     u32 pp_calls;                   // how many of the preprocessor's were taken
     Array<u32> linker_pragmas;      // #pragma comment(lib | linker, ...) and detect_mismatch: first token in pp->out, count
+    // In a precompiled prefix's image (ir_look_over_prefix, ir/ir.h): the declarations before
+    // `looked_over` are the prefix's, and of those the generator goes over only the ones listed,
+    // the others having given a module nothing. 0 without an image: it goes over them all.
+    u32 looked_over;
+    Array<u32> look_variables;      // each list in the order declared
+    Array<u32> look_functions;
+    Array<u32> look_classes;
+    Array<u32> look_noted;          // and those the passes of sema that gather something go over (noted_decls)
 
     u32 pos;            // the current token
     u32 scope;          // the current scope

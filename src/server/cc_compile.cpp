@@ -413,6 +413,28 @@ static Str pch_header(Arena* arena, Str pch) {
     return push_str(arena, Str{pch.data, pch.len - suffix.len});
 }
 
+// Before a prefix's image is written: lists what its declarations give a module, so that the
+// compiles that start from the image do not each go over all of them (ir_look_over_prefix).
+static bool look_over_prefix(Arena* arena, const CcCompile& cc, Parser* parser) {
+    Sema* sema = push_struct_zero<Sema>(arena);
+    Arena* out = push_struct_zero<Arena>(arena);
+    Arena* scratch = push_struct_zero<Arena>(arena);
+    bool ok = arena_init(out, {.reserve_size = gigabytes(4), .name = "ucc prefix module"}) &&
+              arena_init(scratch, {.reserve_size = gigabytes(4), .name = "ucc prefix scratch"}) && sema_init(sema);
+    if (ok) {
+        SemaOptions options = {};
+        options.default_pack = cc.pack;
+        options.vtordisp = cc.vtordisp;
+        options.mark_defaulted_values = 1;
+        sema_begin(sema, parser, options);
+        ir_look_over_prefix(parser, sema, out, scratch);
+    }
+    sema_destroy(sema);
+    arena_destroy(scratch);
+    arena_destroy(out);
+    return ok;
+}
+
 // The image of the compile `cc`, which creates a PCH, with `options`: its predefines and `header`
 // as a forced include, alone, in a frontend of its own, written to `path` with `stamp`. Done
 // before the process sets up any other frontend. False, with nothing left at `path`, if not.
@@ -432,6 +454,7 @@ static bool write_image(Arena* arena, const CcSettings& settings, const CcCompil
             parser_begin(image.parser, image.pp);
             bool ok = parse_translation_unit_tokens(image.parser) && image.pp->error_count == 0 && image.parser->error_count == 0 &&
                       image.parser->pack_depth == 0;
+            if (ok) ok = look_over_prefix(arena, cc, image.parser);
             written = ok && pch_write(push_str(arena, path).data, image.pp, prefix, cc.pack, stamp);
             if (!written) os_delete_file(os_of(arena, path));
         }

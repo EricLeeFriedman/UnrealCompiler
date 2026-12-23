@@ -27,4 +27,30 @@ struct HoldsChain {
     Chain<int> chain;
 };
 struct Forward;
+// What the main file adds to these changes what the module has of the prefix, which was gone over
+// once, when the image was made (ir_look_over_prefix): the constructor of Closure, whose closure
+// is then all its DLL exports of itself; an extern declaration of an inline function, which then is defined though unused;
+// the definition of a class a variable is of; and a specialization's member.
+struct __declspec(dllexport) Closure {
+    Closure(int value = 3);
+    Closure(const Closure&) = delete;
+    Closure& operator=(const Closure&) = delete;
+    int value;
+};
+inline int inline_then_extern(int x) { return x + 11; }
+inline int inline_unused(int x) { return x + 12; }
+struct Later;
+extern Later later;
+template <typename T> struct Counter {
+    static int count;
+    int next();
+};
+template <> struct Counter<char> {
+    static int count;
+    int next();
+};
+inline int prefix_count = twice(21);
+static int prefix_static = twice(4);
+const int prefix_constant = 5;
+template struct __declspec(dllexport) Box<long>;
 #pragma pack(pop)

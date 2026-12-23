@@ -217,6 +217,10 @@ bool using_member_function(Sema* s, u32* decl, u32* inst);
 bool using_base_function(Sema* s, u32* decl, u32* inst);
 // A name that the classes around `env.of` inherit: looked for in their bases, as they are in `env.inst`.
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why);
+// Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.
+// The parser looks in every specialization of the template that a class inherits from, "struct D : A<char> { type x; };", so
+// that a name it found there may be another specialization's: it is to be looked up again in the bases as they are.
+bool in_other_specialization(const Sema* s, u32 decl, u32 of);
 // The template parameter packs named in tokens [first, end) that have arguments in `env`: their
 // declarations in `out`, and the number of elements they agree on in *count. False if a pack
 // there has no argument, the counts differ, or there is none.

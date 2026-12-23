@@ -4253,7 +4253,7 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                 if (type == 0 || is_unresolved(s, type)) return false;
                 const Type c = canonical_type(s, type);
                 if (c.kind == TypeKind::Enum) {
-                    if (n.ref == 0) {
+                    if (n.ref == 0 || in_other_specialization(s, n.ref, c.a)) {
                         // "T::x" where T is an enum here: one of its enumerators, or nothing
                         // at all ("T::StaticGetTypeLayout()" asked of an enum).
                         u32 definition = tag_definition(s, c.a);
@@ -4390,6 +4390,10 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                 return true;
             }
         }
+    }
+    if ((n.extra == 0 || n.extra == n.tok) && tok_at(s, n.tok).kind == Tok::Identifier && tok_at(s, n.tok).reserved == 0 && in_other_specialization(s, n.ref, t->env.of)) {
+        Why why = Why::None;
+        if (lookup_inherited(s, t->env, tok_at(s, n.tok).ident, decl, inst, &why) == Found::Yes) return true;
     }
     bool outside = false;
     *inst = owner_inst(s, n.ref, t->env.inst, &outside);

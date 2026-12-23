@@ -28,8 +28,9 @@ enum : u32 {
     kWarnFormat = 1u << 6,  // -Wformat: printf-like calls
     kWarnTautologicalCompare = 1u << 15,  // -Wtautological-compare (on in clang, so in -Wall and the harness): a comparison of an object with itself
     kWarnSignCompare = 1u << 14,  // -Wsign-compare: comparing a signed integer that may be negative with an unsigned one (-Wextra; -Wall in C++)
-    kWarnAll = kWarnUnusedVariable | kWarnFormat | kWarnTautologicalCompare,  // (-Wall, -Wextra)
-    kWarnEverything = kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType | kWarnUnusedLabel | kWarnUnusedParameter | kWarnSignCompare | kWarnTautologicalCompare,
+    kWarnInaccessibleBase = 1u << 16,  // -Winaccessible-base (on in clang, so in -Wall and the harness): a direct base that is also a base of another base
+    kWarnAll = kWarnUnusedVariable | kWarnFormat | kWarnTautologicalCompare | kWarnInaccessibleBase,  // (-Wall, -Wextra)
+    kWarnEverything = kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType | kWarnUnusedLabel | kWarnUnusedParameter | kWarnSignCompare | kWarnTautologicalCompare | kWarnInaccessibleBase,
 };
 
 // `flag` is one command-line argument ("-Wunused-variable", "-Wno-unused"); returns `warnings` with it applied.
@@ -41,7 +42,7 @@ inline u32 sema_apply_warning_flag(u32 warnings, Str flag) {
     static const Named kNamed[] = {
         {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable | kWarnUnusedValue | kWarnUnusedLabel}, {"unused-label", kWarnUnusedLabel}, {"unused-parameter", kWarnUnusedParameter}, {"unused-value", kWarnUnusedValue}, {"return-type", kWarnReturnType}, {"format", kWarnFormat}, {"format-insufficient-args", kWarnFormat},
         {"format-extra-args", kWarnFormat}, {"sign-compare", kWarnSignCompare}, {"tautological-compare", kWarnTautologicalCompare}, {"self-compare", kWarnTautologicalCompare}, {"all", kWarnAll | kWarnUnusedLabel}, {"extra", kWarnAll | kWarnUnusedLabel | kWarnUnusedParameter | kWarnSignCompare}, {"everything", kWarnEverything},
-        {"implicit-fallthrough", kWarnImplicitFallthrough}, {"ignored-attributes", kWarnIgnoredAttributes},
+        {"implicit-fallthrough", kWarnImplicitFallthrough}, {"ignored-attributes", kWarnIgnoredAttributes}, {"inaccessible-base", kWarnInaccessibleBase},
         {"deprecated", kWarnDeprecated}, {"deprecated-declarations", kWarnDeprecatedDeclarations}, {"deprecated-copy", kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided},
         {"deprecated-copy-with-user-provided-copy", kWarnDeprecatedCopyProvided},
         {"deprecated-copy-with-dtor", kWarnDeprecatedDtorDeclared | kWarnDeprecatedDtorProvided}, {"deprecated-copy-dtor", kWarnDeprecatedDtorDeclared | kWarnDeprecatedDtorProvided},

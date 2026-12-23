@@ -655,6 +655,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
         case DiagCode::NoMember: return "the class has no member of this name";
         case DiagCode::BitFieldTooWide: return "the width of a bit-field exceeds the width of its type";
+        case DiagCode::BaseInTwoPlaces: return "the class has more than one base of the class pointed to: which one is meant is ambiguous";
+        case DiagCode::BaseInaccessible: return "this base class is also a base of another base: no conversion can name it (it is ambiguous)";
+        case DiagCode::AmbiguousSpecialization: return "two partial specializations of the class template match, neither more specialized than the other";
+        case DiagCode::AmbiguousReference: return "a name that is in two namespaces that using-directives make visible here";
         case DiagCode::MemberInTwoBases: return "a member of this name is in two base classes of the object's class";
         case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
@@ -818,6 +822,9 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->body_insts.init(&s->arena, 64);
     s->body_inst_index.init(&s->arena, 1 << 8);
     s->body_inst_next.init(&s->arena, 64);
+    s->outside_templates.init(&s->arena);
+    s->operator_usings.init(&s->arena);
+    s->using_directives.init(&s->arena);
     s->outside_defs.init(&s->arena, 1 << 8);
     s->outside_list.init(&s->arena, 64);
     s->exported_bases.init(&s->arena, 16);

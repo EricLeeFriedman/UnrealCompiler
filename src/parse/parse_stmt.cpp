@@ -231,6 +231,7 @@ bool parse_compound_statement(Parser* p) {
             ok = true;
         }
     }
+    if (ok && made != 0) p->nodes.data[made].extra = p->pos;
     if (ok) bump(p);
     p->scope = outer_scope;
     nest_end(p, saved_greater);

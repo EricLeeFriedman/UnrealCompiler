@@ -1462,16 +1462,46 @@ bool better_spec(Sema* s, const Match& m, const Match& best) {
     return defined == best_defined && spec_written_noexcept(s, best.spec) && !spec_written_noexcept(s, m.spec);
 }
 
+// Whether a partial specialization's arguments are each a type parameter or builtin type with any pointers, a
+// reference and qualifiers around it, and nothing constrains its parameters.
+static bool spec_is_plain(Sema* s, const Match& m) {
+    if (leading_requires(s, m.spec) != 0) return false;
+    Deduction d = {};
+    deduction_begin(s, &d, m.spec);
+    for (u32 i = 0; i < d.count; ++i) {
+        if (is_constrained_param(s, d.params[i])) return false;
+    }
+    for (u32 i = 0; i < m.pattern.count; ++i) {
+        const TArg& arg = s->targs.data[m.pattern.first + i];
+        if (arg.kind != ArgKind::Type) return false;
+        Type t = canonical_type(s, arg.type);
+        for (u32 steps = 0; steps < 32 && (t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef); ++steps) {
+            t = canonical_type(s, t.a);
+        }
+        if (t.kind != TypeKind::Param && t.kind != TypeKind::Builtin) return false;
+    }
+    return true;
+}
+
+// Whether of two specializations that match neither is certainly the more specialized: neither can be deduced from
+// the other, told only of those plain enough that a deduction that fails has really failed.
+static bool specs_surely_tied(Sema* s, const Match& a, const Match& b) {
+    return spec_is_plain(s, a) && spec_is_plain(s, b) && !at_least_as_specialized(s, a, b) && !at_least_as_specialized(s, b, a);
+}
+
 // Among the specializations of `ti` (classes or variables, by `kind`), the one the arguments
 // select: 0 with Found::Yes if it is the template's own definition.
-Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, Why* why) {
+// `*ambiguous`: another matches that is certainly neither more nor less specialized than it, [temp.spec.partial.match]/1.
+Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, bool* ambiguous, Why* why) {
     const Parser* p = s->p;
     // The best match so far: each match is weighed against it as it is found, so there is no
     // limit on how many match (gtest's Types<T1, ..., T50> has 49 that match Types<A>).
     Match best = {};
+    Match rival = {};  // one that ties with it, where *ambiguous
     u32 n = 0;
     Why unknown = Why::None;
     *chosen = {};
+    *ambiguous = false;
     // An explicit specialization for exactly these arguments is the definition, and the partial
     // specializations are then not looked at: matching one can instantiate other templates,
     // which must not happen for a specialization that is written out.
@@ -1490,7 +1520,15 @@ Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args,
             Why w = Why::None;
             switch (match_spec(s, ti->key, parent, args, count, spec, &m, &w)) {
                 case Found::Yes:
-                    if (n++ == 0 || better_spec(s, m, best)) best = m;
+                    if (n++ == 0) {
+                        best = m;
+                    } else if (better_spec(s, m, best)) {
+                        best = m;
+                        *ambiguous = *ambiguous && specs_surely_tied(s, best, rival);
+                    } else if (pass == 1 && !*ambiguous && specs_surely_tied(s, best, m)) {
+                        rival = m;
+                        *ambiguous = true;
+                    }
                     break;
                 case Found::Unknown:
                     if (unknown == Why::None) unknown = w == Why::None ? Why::Template : w;
@@ -1818,6 +1856,19 @@ bool is_constrained_param(const Sema* s, u32 param) {
 }
 
 }  // namespace
+
+// A value given to concept `decl` for its parameter at `i`, "D<1, X>" with X a char where the
+// parameter is an int: converted to that type, [temp.arg.nontype], as the arguments before it
+// give it ("template <auto T, decltype(T) U>"). Only between integral types.
+void convert_concept_arg(Sema* s, u32 decl, u32 param, TArg* args, u32 i) {
+    if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam || args[i].kind != ArgKind::Value || args[i].reserved != 0) return;
+    QualType type = value_param_type(s, decl, 0, param, args, i);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type& to = canonical_type(s, type);
+    if (to.kind != TypeKind::Builtin || !builtin_is_integer(to.builtin)) return;
+    TArg converted = {};
+    if (convert_value(s, type, args[i], &converted)) args[i] = converted;
+}
 
 u32 param_constraint_word(const Sema* s, u32 param, u32* args, u32* args_end) {
     if (args != nullptr) *args = 0;
@@ -5318,15 +5369,17 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         // (Or a function's own parameter pack, in an instance whose type is made: "decltype(ts)..." names
         // each of its parameters' types.)
         bool function_pack = false;
+        // (And "sizeof(ts)", whose element's type is all that is read.)
+        const bool sized = t >= 2 && kw_at(s, t - 2) == Kw::sizeof_ && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t + 1, Tok::RParen);
         if (!bound_pack && env.inst != 0 && is_function_template_pack(s, decl) &&
-            expanded_by_decltype(s, t, end)) {
+            (sized || expanded_by_decltype(s, t, end))) {
             u32 at = 0;
             u32 types = 0;
             u32 length = 0;
             function_pack = param_pack_range(s, decl, env.inst, &at, &length, &types);
             // (Or where the function's type is being made, its trailing result's: the packs its declared type names.)
             bool bare = t >= 2 && kw_at(s, t - 2) == Kw::decltype_ && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t + 1, Tok::RParen);
-            if (!function_pack && bare) function_pack = param_pack_count(s, decl, env.inst, &length);
+            if (!function_pack && (bare || sized)) function_pack = param_pack_count(s, decl, env.inst, &length);
             if (!function_pack) continue;
         }
         if ((!is_template_param(d.kind) && !bound_pack && !function_pack) || !(d.flags & kDeclPack)) continue;
@@ -6010,10 +6063,18 @@ static u32 member_class_template_specialization(Sema* s, u32 tmpl, u32 parent) {
     if (parent == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate) return 0;
     const Decl& primary = p->decls.data[tmpl];
     if (primary.scope == 0 || p->scopes.data[primary.scope].kind != ScopeKind::Class) return 0;
-    for (u32 x = 1; x < p->decls.count; ++x) {
+    if (!s->outside_templates_built) {
+        s->outside_templates_built = true;
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            const Decl& xd = p->decls.data[x];
+            if (xd.kind != DeclKind::ClassTemplate || xd.target == 0 || p->scopes.data[xd.scope].kind != ScopeKind::Class) continue;
+            if (xd.parent == p->scopes.data[xd.scope].owner || (xd.flags & (kDeclHidden | kDeclFriend)) || !(p->decls.data[xd.target].flags & kDeclDefinition)) continue;
+            s->outside_templates.push(x);
+        }
+    }
+    for (u32 x : s->outside_templates) {
         const Decl& xd = p->decls.data[x];
-        if (x == tmpl || xd.kind != DeclKind::ClassTemplate || xd.name != primary.name || xd.scope != primary.scope || xd.target == 0) continue;
-        if (xd.parent == p->scopes.data[xd.scope].owner || (xd.flags & (kDeclHidden | kDeclFriend)) || !(p->decls.data[xd.target].flags & kDeclDefinition)) continue;
+        if (x == tmpl || xd.name != primary.name || xd.scope != primary.scope) continue;
         // The qualifier is written between the "struct" and the name: "A<int>::".
         u32 name = xd.tok;
         if (name < 3 || !tok_is(s, name - 1, Tok::ColonColon)) continue;
@@ -6059,7 +6120,8 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
     ++s->depth;
     Match chosen = {};
     Why reason = Why::None;
-    Found found = choose_spec(s, ti, copy.parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Class, &chosen, &reason);
+    bool ambiguous = false;
+    Found found = choose_spec(s, ti, copy.parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Class, &chosen, &ambiguous, &reason);
     --s->depth;
     if (found != Found::Yes) return fail_inst(s, inst, reason == Why::None ? Why::Template : reason, why);
     u32 pattern = 0;
@@ -6096,7 +6158,7 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
     in->pattern = pattern;
     in->first_bind = first_bind;
     in->bind_count = bind_count;
-    in->flags = static_cast<u8>((in->flags & ~kInstBusy) | kInstChosen);
+    in->flags = static_cast<u8>((in->flags & ~kInstBusy) | kInstChosen | (ambiguous ? kInstAmbiguous : 0));
     Entity made = {p->decls.data[in->tmpl].target, inst};
     s->completed.push(made);
     info_of(s, pattern, inst)->state |= kInfoListed;
@@ -6345,7 +6407,8 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
         Match chosen = {};
         Why reason = Why::None;
         ++s->depth;
-        Found found = s->depth > 1000 ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &reason);
+        bool ambiguous = false;  // (not reported of a variable template yet)
+        Found found = s->depth > 1000 ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &ambiguous, &reason);
         --s->depth;
         if (found != Found::Yes) return fail_inst(s, inst, reason == Why::None ? Why::Template : reason, why);
         Inst* in = &s->insts.data[inst];

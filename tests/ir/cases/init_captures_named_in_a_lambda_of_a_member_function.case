@@ -1,0 +1,29 @@
+// "[=, X = m]" in a member function: whether a call in the body needs "this" is asked before the
+// body is generated, and X has its type then too (as in UE's FAudioLoudnessMeter::InitLoudnessMeterWidgetView).
+struct N {
+  int i;
+  N(int v) : i(v) {}
+  N(const N& o) : i(o.i + 1) {}
+};
+struct W {
+  static int def(const N& n) { return n.i; }
+};
+struct Q {
+  int k;
+  int mine(const N& n) { return n.i * k; }
+  static int ours(const N& n) { return n.i * 100; }
+  int f(const N& m) {
+    int sum = [=, X = m] { return W::def(X); }();
+    sum += [=, X = m] { return mine(X); }();
+    sum += [=, X = m] { return ours(X); }();
+    sum += [=, X = m] { return [=, Y = X] { return W::def(Y) + mine(Y); }(); }();
+    sum += [=, X = m](auto a) { return W::def(X) + mine(X) + a; }(7);
+    auto without_this = [=, X = m] { return W::def(X); };
+    auto with_this = [=, X = m] { return mine(X); };
+    return sum + (int)sizeof(without_this) + (int)sizeof(with_this);
+  }
+};
+int run() {
+  Q q{3};
+  return q.f(N(5));
+}

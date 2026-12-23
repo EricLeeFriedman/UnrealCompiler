@@ -195,6 +195,7 @@ enum : u8 {
                                  // Why::Substitution if it does not hold. A class template's: its
                                  // requires-clause was checked, kInstClauseFails if it does not hold
     kInstClauseFails = 1 << 6,   // a class template's requires-clause does not hold for the arguments
+    kInstAmbiguous = 1 << 7,     // two partial specializations match and neither is the more specialized: using the class is an error
 };
 
 // A template with its arguments: a specialization of a class template, an alias template or a
@@ -371,7 +372,7 @@ struct BaseSpec {
     u32 inst;
     u8 is_virtual;
     u8 access;  // kBaseSpecPublic, kBaseSpecProtected or kBaseSpecPrivate
-    u16 reserved2;
+    u16 at;     // where its name is written, in tokens from the class's first specifier (0: too far to say)
 };
 UC_ASSERT_PLAIN_DATA(BaseSpec);
 inline constexpr u8 kBaseSpecPublic = 0;
@@ -446,6 +447,16 @@ struct PackSub {
 };
 UC_ASSERT_PLAIN_DATA(PackSub);
 
+// A using-directive or a using-declaration of an operator, and how far the block it is written in is
+// known to go (using_reaches, sema_overload.cpp).
+struct BlockUsing {
+    u32 decl;
+    u32 read_to;  // the tokens before this one are read, from the declaration's own. 0: none yet
+    u32 depth;    // how many blocks opened after it are open there
+    u32 closed;   // the "}" that ends its block, 0 while not met
+};
+UC_ASSERT_PLAIN_DATA(BlockUsing);
+
 // The types the "auto" parameters of the lambdas around a lambda had where its expression was
 // typed: what its body is typed with wherever its class is called (Sema::closure_binds).
 constexpr u32 kMaxAutoBound = 16;  // the "auto" parameters of the lambdas around one that are bound at once
@@ -495,6 +506,10 @@ enum class DiagCode : u16 {
     InvalidConversion,
     NoMember,
     MemberInTwoBases,
+    BaseInTwoPlaces,
+    BaseInaccessible,
+    AmbiguousSpecialization,
+    AmbiguousReference,
     BitFieldTooWide,
     ConstexprNotConstant,
     JumpOutsideLoop,
@@ -706,6 +721,10 @@ struct Sema {
                                         // 1 none, 2 some
     u8 local_directives;                // whether any using-directive is written in a block: 0 not known yet,
                                         //   1 none, 2 some
+    bool outside_templates_built;
+    Array<u32> outside_templates;       // the class templates defined outside the class they are members of, in order
+    Array<BlockUsing> operator_usings;  // those using-declarations, once local_operator_usings is known
+    Array<BlockUsing> using_directives; // every using-directive, once local_directives is known
     u32 deducing_fn;                    // the function whose result is being worked out from its body, its
     u32 deducing_inst;                  //   instance, and its type with that result not known yet: its
     QualType deducing_type;             //   parameters' types are there
@@ -745,7 +764,7 @@ struct Sema {
     HashMap<u32, u64> spec_args;  // a specialization at namespace scope to its own arguments: first << 32 | count
     Array<Entity> completed;      // classes in an instance whose definition was needed, in order
     Array<PackSub> pack_subs;
-    const struct Typer* emit_typer;     // while a statement is generated: an expression in the lambda being generated is
+    const struct Typer* emit_typer;     // while a statement or a local's type is worked out: an expression in that lambda is
                                         //   typed with its locals and "auto" parameters (unevaluated_typer)
     HashMap<u64, u32> closure_binds;     // a Lambda node written inside a lambda with "auto" parameters, the
                                          //   instance it is typed in and the types they had (hashed), to 1 + its

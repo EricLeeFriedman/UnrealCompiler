@@ -127,7 +127,10 @@ enum class Trait : u32 {
     IsConstructible, IsNothrowConstructible, IsConvertibleTo, IsDestructible, IsNothrowDestructible, HasVirtualDestructor,
     IsTriviallyAssignable, IsAssignable, IsNothrowAssignable, IsCompleteType, IsLiteral, IsAggregate, HasUniqueObjectRepresentations,
     IsTriviallyEqualityComparable, ReferenceConstructsFromTemporary, ReferenceConvertsFromTemporary, IsLayoutCompatible,
-    IsPointerInterconvertibleBaseOf, IsVirtualBaseOf, IsImplicitLifetime,
+    IsPointerInterconvertibleBaseOf, IsVirtualBaseOf, IsImplicitLifetime, IsReferenceable, IsInterfaceClass, HasTrivialMoveConstructor,
+    HasTrivialMoveAssign, HasNothrowConstructor, HasNothrowCopy, HasNothrowAssign,
+    ArrayRank, ArrayExtent,        // a size_t
+    IsLvalueExpr, IsRvalueExpr,    // of an expression
 };
 
 struct TraitName {
@@ -194,6 +197,18 @@ const TraitName kTraits[] = {
     {"__is_trivially_assignable", Trait::IsTriviallyAssignable},
     {"__is_assignable", Trait::IsAssignable},
     {"__is_nothrow_assignable", Trait::IsNothrowAssignable},
+    {"__is_complete_type", Trait::IsCompleteType},
+    {"__is_referenceable", Trait::IsReferenceable},
+    {"__is_interface_class", Trait::IsInterfaceClass},
+    {"__has_trivial_move_constructor", Trait::HasTrivialMoveConstructor},
+    {"__has_trivial_move_assign", Trait::HasTrivialMoveAssign},
+    {"__has_nothrow_constructor", Trait::HasNothrowConstructor},
+    {"__has_nothrow_copy", Trait::HasNothrowCopy},
+    {"__has_nothrow_assign", Trait::HasNothrowAssign},
+    {"__array_rank", Trait::ArrayRank},
+    {"__array_extent", Trait::ArrayExtent},
+    {"__is_lvalue_expr", Trait::IsLvalueExpr},
+    {"__is_rvalue_expr", Trait::IsRvalueExpr},
     {"__is_literal", Trait::IsLiteral},
     {"__is_literal_type", Trait::IsLiteral},
     {"__is_aggregate", Trait::IsAggregate},
@@ -987,6 +1002,8 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
             case Trait::IsLiteral: return answer(is_ref || c.kind != TypeKind::Function);
             case Trait::HasTrivialConstructor: return answer(scalar && !is_ref);
             case Trait::HasTrivialCopy: return answer(scalar || is_ref);
+            case Trait::HasTrivialMoveConstructor:
+            case Trait::HasTrivialMoveAssign: return answer(scalar && !is_ref);
             case Trait::HasTrivialAssign: return answer(scalar && !is_ref && !(quals & kQualConst));
             default: return Answer::Unknown;
         }
@@ -1714,7 +1731,8 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         u8 access = d.reserved & kDeclAccessMask;
         // (A base's protected one is the derived class's to call, as its own operator= does:
         // TDelegate's defaulted move beside TDelegateRegistration's protected one.)
-        if (access == kDeclPrivate || (access == kDeclProtected && !as_base)) return Answer::Unknown;
+        // (Asked from outside the class, as a trait asks: none. Of a member or base, whose holder may be a friend: not told.)
+        if (access == kDeclPrivate || (access == kDeclProtected && !as_base)) return depth == 0 && s->access_inside == 0 ? Answer::No : Answer::Unknown;
         const DeclSyntax* fx = syntax_or_null(s, r.decl);
         if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return Answer::No;
         if (!(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return Answer::Yes;
@@ -1890,6 +1908,27 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
     return own == Answer::Yes ? Answer::Yes : Answer::Unknown;
 }
 }  // namespace
+
+bool is_direct_base(Sema* s, Entity derived, Entity base) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].decl == base.decl && bases[i].inst == base.inst) return true;
+    }
+    return false;
+}
+
+bool base_is_repeated(Sema* s, Entity derived, Entity base) {
+    u32 count = 0;
+    bool hidden = false;
+    Entity seen[32] = {};
+    u32 seen_count = 0;
+    return base_subobjects(s, derived, base, 0, &count, &hidden, seen, &seen_count, false) && count > 1;
+}
 
 // Whether class `type` has a pure virtual function that is not overridden.
 bool class_is_abstract(Sema* s, QualType type) {
@@ -2116,7 +2155,9 @@ static Answer given_assignment_nothrow(Sema* s, const Type& tt, QualType target,
         QualType plain_part = canonical(s, part) & ~kQualMask;
         QualType types2[2] = {type_reference(s, plain_part, false), rvalue ? type_reference(s, plain_part, true) : type_reference(s, plain_part | kQualConst, false)};
         Value one = {};
-        if (!trait_value(s, Trait::IsNothrowAssignable, types2, 2, &one, why) || one.bits == 0) return Answer::Unknown;
+        if (!trait_value(s, Trait::IsNothrowAssignable, types2, 2, &one, why)) return Answer::Unknown;
+        // (One that may throw, or none at all, which leaves the class none either.)
+        if (one.bits == 0) return Answer::No;
     }
     return Answer::Yes;
 }
@@ -2354,6 +2395,11 @@ int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {
     return value.bits != 0 ? 1 : 0;
 }
 
+bool trait_is_a_number(Sema* s, u32 tok) {
+    Trait trait = trait_of(s, tok_at(s, tok).ident);
+    return trait == Trait::ArrayRank || trait == Trait::ArrayExtent;
+}
+
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[node];
@@ -2362,11 +2408,32 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
         *why = Why::Trait;
         return false;
     }
-    // The operands: types, a pack expansion opened up.
+    if (trait == Trait::IsLvalueExpr || trait == Trait::IsRvalueExpr) {
+        // (Of an expression. An xvalue is neither.)
+        const u32 operand = n.first;
+        int category = operand != 0 && p->nodes.data[operand].kind != NodeKind::Type ? unevaluated_category(s, operand, env) : -1;
+        if (category < 0) {
+            *why = Why::Trait;
+            return false;
+        }
+        *out = {};
+        out->bits = category == (trait == Trait::IsLvalueExpr ? kLvalue : kPrvalue) ? 1 : 0;
+        out->width = 32;
+        out->type = type_builtin(s, Builtin::Bool);
+        return true;
+    }
+    // The operands: types, a pack expansion opened up. "__array_extent(T, dimension)"'s second is a number.
+    u64 dimension = 0;
     QualType types[16] = {};
     u32 count = 0;
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
         const Node c = p->nodes.data[child];
+        if (trait == Trait::ArrayExtent && count == 1) {
+            Value index = {};
+            if (!eval_node(s, child, env, &index, why)) return false;
+            dimension = index.bits;
+            break;
+        }
         if (c.kind != NodeKind::Type) {
             *why = Why::Trait;
             return false;
@@ -2403,6 +2470,19 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
     if (count == 0) {
         *why = Why::Trait;
         return false;
+    }
+    if (trait == Trait::ArrayRank || trait == Trait::ArrayExtent) {
+        u64 rank = 0;
+        u64 extent = 0;
+        for (Type c = canonical_type(s, types[0]); c.kind == TypeKind::Array; c = canonical_type(s, c.a)) {
+            if (rank == dimension && !(c.flags & kTypeIncomplete)) extent = c.b;
+            ++rank;
+        }
+        *out = {};
+        out->bits = trait == Trait::ArrayRank ? rank : extent;
+        out->width = 64;
+        out->is_unsigned = true;
+        return true;
     }
     return trait_value(s, trait, types, count, out, why);
 }
@@ -2596,7 +2676,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     result = Answer::Yes;
                 } else {
                     // (Of an array, its element's: std::vector<int>[4].)
-                    result = class_value_init(s, c0.kind == TypeKind::Array ? type_record(s, element.a, element.d) : t0, element, trait, why, true);
+                    result = class_value_init(s, c0.kind == TypeKind::Array ? type_record(s, element.a, element.d) : t0, element, trait, why, s->access_inside == 0);
                 }
                 break;
             }
@@ -3045,6 +3125,12 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // default;" of a move-only type.)
                     if (move && (facts & kClassDefaultedMove)) against &= ~kClassDeletedCopy;
                     if (result != Answer::No && !(facts & against)) result = Answer::Yes;
+                    if (result == Answer::Unknown) {
+                        // (Not made from it at all, by a constructor that is deleted: so not trivially.)
+                        Value one = {};
+                        Why made_why = Why::None;
+                        if (trait_value(s, Trait::IsConstructible, types, 2, &one, &made_why) && one.bits == 0) result = Answer::No;
+                    }
                 } else if (plain.kind != TypeKind::Record) {
                     // From a number or a pointer: by a constructor of the class that takes it,
                     // never one of the trivial three ("string from const char*").
@@ -3236,6 +3322,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         !(layout->flags & kLayoutUnion)) {
                         bool special = false;
                         bool all = true;
+                        bool refused = false;  // a base or member is certainly not assigned trivially
                         for (u32 i = 0; i < layout->base_count + layout->field_count && all; ++i) {
                             QualType part = 0;
                             if (i < layout->base_count) {
@@ -3261,7 +3348,13 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                             if (assigned_by_base_alone(s, plain_part, &alone)) special = true;
                             QualType types2[2] = {type_reference(s, plain_part, false), from.kind == TypeKind::LValueRef ? type_reference(s, plain_part | kQualConst, false) : type_reference(s, plain_part, true)};
                             Value one = {};
-                            if (!trait_value(s, trait, types2, 2, &one, why) || one.bits == 0) all = false;
+                            bool told = trait_value(s, trait, types2, 2, &one, why);
+                            if (!told || one.bits == 0) all = false;
+                            if (told && one.bits == 0) refused = true;
+                        }
+                        if (refused) {
+                            result = Answer::No;
+                            break;
                         }
                         if (special) {
                             result = answer(all);
@@ -3352,6 +3445,12 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         int no_throw = noexcept_in(s, r.decl, r.inst);
                         if (no_throw >= 0) result = answer(no_throw == 1);
                     }
+                }
+                if (trait != Trait::IsAssignable && result != Answer::No) {
+                    // (Not at all, by an operator= that is deleted or private: so neither trivially nor without throwing.)
+                    Value one = {};
+                    Why assign_why = Why::None;
+                    if (trait_value(s, Trait::IsAssignable, types, 2, &one, &assign_why) && one.bits == 0) result = Answer::No;
                 }
                 break;
             }
@@ -3495,7 +3594,63 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             }
             break;
         }
-        case Trait::IsCompleteType: break;
+        case Trait::IsCompleteType: {
+            const Type element = element_type(s, t0, &q0);
+            if (is_void || (c0.kind == TypeKind::Array && (c0.flags & kTypeIncomplete))) {
+                result = Answer::No;
+            } else if (element.kind != TypeKind::Record) {
+                result = Answer::Yes;
+            } else {
+                u32 def = 0;
+                u32 env = 0;
+                Why pattern_why = Why::None;
+                bool defined = class_pattern(s, element.a, element.d, &def, &env, &pattern_why) && p->decls.data[def].kind == DeclKind::Class;
+                if (defined || pattern_why == Why::Incomplete) result = answer(defined);
+            }
+            break;
+        }
+        case Trait::IsReferenceable:
+            // (Whatever a reference can be made to: not void, nor a member function's type, "void() const".)
+            result = answer(!is_void && !(c0.kind == TypeKind::Function && (c0.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue))));
+            break;
+        case Trait::IsInterfaceClass: result = Answer::No; break;  // (C++/CLI's "interface class", which there is none of here: not "__interface".)
+        case Trait::HasTrivialMoveConstructor:
+        case Trait::HasTrivialMoveAssign: {
+            result = class_trait(s, trait, types[0], why);
+            const Type element = element_type(s, t0, &q0);
+            if (is_ref || element.kind != TypeKind::Record) break;
+            QualType cls = type_record(s, element.a, element.d);
+            bool assigns = trait == Trait::HasTrivialMoveAssign;
+            QualType operands[2] = {assigns ? type_reference(s, cls, false) : cls, type_reference(s, cls, true)};
+            Value one = {};
+            ++s->access_inside;
+            bool known = trait_value(s, assigns ? Trait::IsTriviallyAssignable : Trait::IsTriviallyConstructible, operands, 2, &one, why);
+            --s->access_inside;
+            result = known ? answer(one.bits != 0) : Answer::Unknown;
+            break;
+        }
+        case Trait::HasNothrowConstructor:
+        case Trait::HasNothrowCopy:
+        case Trait::HasNothrowAssign: {
+            // (The old spelling of three questions that ask of the class's own function whether it may throw,
+            // whatever its access is: a trivial one does not.)
+            bool assigns = trait == Trait::HasNothrowAssign;
+            Trait trivially = assigns ? Trait::HasTrivialAssign : trait == Trait::HasNothrowCopy ? Trait::HasTrivialCopy : Trait::HasTrivialConstructor;
+            result = class_trait(s, trivially, types[0], why);
+            const Type element = element_type(s, t0, &q0);
+            if (result == Answer::Yes || is_ref || element.kind != TypeKind::Record) break;
+            // (Of an array of classes, only the constructor is asked about.)
+            if ((assigns && (q0 & kQualConst)) || (trait != Trait::HasNothrowConstructor && c0.kind == TypeKind::Array)) break;
+            QualType cls = type_record(s, element.a, element.d);
+            QualType from = type_reference(s, cls | kQualConst, false);
+            QualType operands[2] = {assigns ? type_reference(s, cls, false) : cls, from};
+            Value one = {};
+            ++s->access_inside;
+            bool known = trait_value(s, assigns ? Trait::IsNothrowAssignable : Trait::IsNothrowConstructible, operands, trait == Trait::HasNothrowConstructor ? 1 : 2, &one, why);
+            --s->access_inside;
+            result = known ? answer(one.bits != 0) : Answer::Unknown;
+            break;
+        }
         case Trait::IsLiteral: {
             if (count != 1) break;
             result = class_trait(s, trait, types[0], why);

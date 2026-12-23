@@ -139,6 +139,8 @@ bool ttp_default_args(Sema* s, u32 ttp, u32 inst, const TArg* args, u32 count, A
 bool inst_complete(Sema* s, u32 inst, Why* why);
 // The definition of a record type (declaration, instance) and the instance its members are read in.
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why);
+// Whether the type is, or is an array of, a class the translation unit never defines.
+bool never_defined_class(Sema* s, QualType type);
 // A class written "template <> struct A<int>": a specialization with no parameters of its own,
 // outside every template.
 bool is_explicit_specialization(const Sema* s, u32 class_decl);

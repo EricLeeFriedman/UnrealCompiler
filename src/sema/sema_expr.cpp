@@ -6600,6 +6600,8 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
     }
 }
 
+static void require_complete(Typer* t, QualType type, u32 tok, DiagCode code);
+
 Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     // "(o.*m)(args)": the member function is named here, where it is called.
     const Parser* p = t->s->p;
@@ -6611,6 +6613,8 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     t->called_member = member ? bn.first : 0;
     Expr e = call_expr_inner(t, node, n, depth);
     t->called_member = outer;
+    // (The result by value must be of a complete class, [expr.call]; not asked inside decltype.)
+    if (e.type != 0 && e.category == kPrvalue) require_complete(t, e.type, n.tok, DiagCode::IncompleteCast);
     return e;
 }
 
@@ -8674,7 +8678,6 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
     if (bad) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
 }
 
-static bool never_defined_class(Sema* s, QualType type);
 
 // Whether an expression here is checked for its own errors: not one judged to see whether it is
 // valid, nor in a template or an operand that is not evaluated.
@@ -9503,6 +9506,18 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
     return true;
 }
 
+// Whether the type is, or is an array of, a class the translation unit never defines: not a
+// template, not a class made from one.
+bool never_defined_class(Sema* s, QualType type) {
+    const Parser* p = s->p;
+    Type c = canonical_type(s, type);
+    for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) c = canonical_type(s, c.a);
+    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0) return false;
+    const Decl& cls = p->decls.data[c.a];
+    if ((cls.kind != DeclKind::Class) || (cls.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[cls.scope].flags & kScopeTemplated)) return false;
+    return tag_definition(s, c.a) == 0;
+}
+
 namespace {
 
 // Whether every operator= class `self` declares that is no template takes the class itself (by
@@ -9959,18 +9974,6 @@ static void check_constexpr_import(Sema* s, u32 decl) {
     if (name.kind != NodeKind::Name || name.ref == 0 || name.ref >= p->decls.count) return;
     if (!declared_imported(s, name.ref)) return;
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
-}
-
-// Whether the type is, or is an array of, a class the translation unit never defines: not a
-// template, not a class made from one.
-static bool never_defined_class(Sema* s, QualType type) {
-    const Parser* p = s->p;
-    Type c = canonical_type(s, type);
-    for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) c = canonical_type(s, c.a);
-    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0) return false;
-    const Decl& cls = p->decls.data[c.a];
-    if ((cls.kind != DeclKind::Class) || (cls.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[cls.scope].flags & kScopeTemplated)) return false;
-    return tag_definition(s, c.a) == 0;
 }
 
 // A variable or field whose type is a class the translation unit never defines: an error, wherever
@@ -11818,6 +11821,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         }
     }
     if (type == 0 || is_unresolved(s, type)) return unknown();
+    require_complete(t, type, n.tok, DiagCode::IncompleteCast);
     // ("new T(v)" and "new T{v}" of a number or a pointer: the value must convert.)
     if (!array && !t->judging && t->body_inst == 0 && s->unevaluated == 0) {
         for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
@@ -19786,6 +19790,30 @@ static void check_c_function_bodies(Sema* s, u32 decl) {
     type_c_statements(s, &t, d.init, 0, returns_value);
 }
 
+// "I f() {...}", "void f(I i) {...}" of a class I never defined: a definition needs its result and
+// parameters complete ([dcl.fct.def.general]).
+static void check_definition_complete(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || p->lang_c) return;
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl) ||
+        pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    const QualType ft = decl_type(s, decl, 0);
+    if (ft == 0 || is_unresolved(s, ft)) return;
+    const Type f = canonical_type(s, ft);
+    if (f.kind != TypeKind::Function) return;
+    if (f.a != 0 && !is_unresolved(s, f.a) && canonical_type(s, f.a).kind == TypeKind::Record && never_defined_class(s, f.a)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+        return;
+    }
+    for (u32 param = d.first_child; param != 0; param = p->decls.data[param].next) {
+        if (p->decls.data[param].kind != DeclKind::Param) continue;
+        const QualType of = decl_type(s, param, 0);
+        if (of == 0 || is_unresolved(s, of) || canonical_type(s, of).kind != TypeKind::Record || !never_defined_class(s, of)) continue;
+        sema_report(s, p->decls.data[param].tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+    }
+}
+
 static void check_returns(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -20187,6 +20215,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     parse_print_bodies(s->p, arena, annotate_expression, &a);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_call(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_returns(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_definition_complete(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_c_function_bodies(s, decl);
     // The bodies of the template instances that calls resolved to: typing one may ask for more.
     for (u32 i = 0; i < s->body_insts.count; ++i) {

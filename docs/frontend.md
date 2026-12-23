@@ -208,6 +208,31 @@ assumes the whole translation unit is parsed (each main file completes classes a
 definitions the prefix only declares), so answers worked out for the prefix alone could be
 wrong for the compile. Debug information is the larger cost: 33 s of the 51.6 s.
 
+**Declarations gone over once.** A module's generator goes over every declaration, three times (the
+variables, the functions, the exported classes), to find those the module has whether used or not.
+For the largest shared PCH that is 395,000 declarations, about 0.25 s in each compile, however
+small. So the program that makes an image first goes over the prefix itself (`ir_look_over_prefix`,
+ir/ir.h) and lists, in the parser's arena, the declarations that gave the module anything (6,400
+of them); a compile goes over the listed ones and its own. Three kinds of the prefix's declarations
+are gone over although they gave nothing when the image was made:
+
+- what the prefix does not settle: specializations, members defined for one instance, variables of a
+  type that is not known yet. These are listed.
+- a declaration whose name the compile declares again in the same scope: `extern void F();` after
+  an inline `F` makes every module define it.
+- a class of the prefix with a member the compile defines: with its constructor, the module of
+  an exported class may have a constructor closure.
+
+`sema.pch` has one of each.
+
+Sema's own passes that gather something from the whole translation unit (members defined outside
+their class, specializations, explicit instantiations, exported classes) share one more such list,
+`noted_decls` (sema_internal.h), found in one pass over the declarations, or taken from the image.
+So no pass goes over every declaration (or, for the lambdas of `decltype`s, every `decltype`)
+again for each specialization of a member template or each lambda named.
+
+With debug information the generator still goes over all of the prefix: what that makes is described.
+
 With `--pch-obj` (and `--ir`) on both steps, the prefix's exported functions are defined once,
 as clang-cl does in a /Yc PCH's object: `--pch-out FILE` also writes `FILE.ll`, the module of
 the prefix alone with only those (functions declared `dllexport` or members of a `dllexport`

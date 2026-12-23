@@ -5,3 +5,13 @@ struct Forward {
     long long a;
 };
 int use(const Exported& e, Box<int> b, Forward f) { return e.get() + b.take() + twice(static_cast<int>(f.a)); }
+Closure::Closure(int v) : value(v) {}
+extern int inline_then_extern(int x);
+struct Later {
+    int value;
+};
+Later later;
+template <> int Counter<int>::count = 1;
+template <> int Counter<int>::next() { return ++count; }
+int Counter<char>::count = 2;
+int Counter<char>::next() { return ++count + prefix_static + prefix_constant; }

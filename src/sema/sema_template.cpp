@@ -5080,7 +5080,7 @@ bool sema_member_imported(Sema* s, u32 definition, u32 inst) {
     if (inst == 0) return false;
     if (!s->imported_members_built) {
         s->imported_members_built = true;
-        for (u32 x = 1; x < p->decls.count; ++x) {
+        for (u32 x : noted_decls(s)) {
             const Decl& d = p->decls.data[x];
             if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || !instantiation_imports(s, x)) continue;
             u32 made = 0;
@@ -5100,7 +5100,7 @@ u32 sema_instantiated_here(Sema* s, u32 inst) {
     if (inst == 0) return 0;
     if (!s->instantiated_here_built) {
         s->instantiated_here_built = true;
-        for (u32 x = 1; x < p->decls.count; ++x) {
+        for (u32 x : noted_decls(s)) {
             const Decl& d = p->decls.data[x];
             if (d.kind == DeclKind::Function && (d.reserved & kFunctionInstantiation) && !declared_extern(s, x)) {
                 // A function template's instance: "template void f<int>(int);".
@@ -5128,7 +5128,7 @@ bool sema_instantiated_extern(Sema* s, u32 inst) {
     if (inst == 0) return false;
     if (!s->extern_instances_built) {
         s->extern_instances_built = true;
-        for (u32 x = 1; x < p->decls.count; ++x) {
+        for (u32 x : noted_decls(s)) {
             const Decl& d = p->decls.data[x];
             if (d.kind != DeclKind::Class || !(d.reserved & kClassInstantiation) || !declared_extern(s, x)) continue;
             if (u32 made = specialization_inst(s, x)) s->extern_instances.push(made);
@@ -6027,7 +6027,7 @@ static u32 member_class_template_specialization(Sema* s, u32 tmpl, u32 parent) {
     if (primary.scope == 0 || p->scopes.data[primary.scope].kind != ScopeKind::Class) return 0;
     if (!s->outside_templates_built) {
         s->outside_templates_built = true;
-        for (u32 x = 1; x < p->decls.count; ++x) {
+        for (u32 x : noted_decls(s)) {
             const Decl& xd = p->decls.data[x];
             if (xd.kind != DeclKind::ClassTemplate || xd.target == 0 || p->scopes.data[xd.scope].kind != ScopeKind::Class) continue;
             if (xd.parent == p->scopes.data[xd.scope].owner || (xd.flags & (kDeclHidden | kDeclFriend)) || !(p->decls.data[xd.target].flags & kDeclDefinition)) continue;

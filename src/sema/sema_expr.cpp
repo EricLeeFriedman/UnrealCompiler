@@ -19451,11 +19451,36 @@ static void check_names_declared(Sema* s) {
                 attribute_end = closing_bracket(s, t + 1, end);
             } else if (kw == Kw::asm_) {
                 while (kw_at(s, t + 1) == Kw::volatile_ || kw_at(s, t + 1) == Kw::inline_ || kw_at(s, t + 1) == Kw::goto_) ++t;
-                if (tok_is(s, t + 1, Tok::LParen) || tok_is(s, t + 1, Tok::LBrace)) {
+                if (tok_is(s, t + 1, Tok::LParen)) {
                     t = closing_bracket(s, t + 1, end);
                 } else {
-                    // "__asm mov eax, x": to the end of the line, or as far as parse_statement reads it.
-                    while (t + 1 < end && !tok_is(s, t + 1, Tok::RBrace) && kw_at(s, t + 1) != Kw::asm_ && !(tok_at(s, t + 1).flags & kTokStartOfLine)) ++t;
+                    // Microsoft's form, as skip_ms_asm steps over it: "{ ... }" or the rest of the line, a ';' starting a comment
+                    // that ends with its line.
+                    const bool braces = tok_is(s, t + 1, Tok::LBrace);
+                    u32 depth = 0;
+                    bool comment = false;
+                    for (bool first = true; t + 1 < end; first = false) {
+                        if (!first && (tok_at(s, t + 1).flags & kTokStartOfLine)) {
+                            if (!braces) break;
+                            comment = false;
+                        }
+                        if (!comment) {
+                            if (tok_is(s, t + 1, Tok::Semi)) {
+                                comment = true;
+                            } else if (tok_is(s, t + 1, Tok::LBrace)) {
+                                ++depth;
+                            } else if (tok_is(s, t + 1, Tok::RBrace)) {
+                                if (depth == 0) break;
+                                if (--depth == 0 && braces) {
+                                    ++t;
+                                    break;
+                                }
+                            } else if (!braces && kw_at(s, t + 1) == Kw::asm_) {
+                                break;
+                            }
+                        }
+                        ++t;
+                    }
                 }
             } else if (kw == Kw::label) {
                 while (t + 1 < end && !tok_is(s, t + 1, Tok::Semi)) ++t;  // "__label__ a, b;"

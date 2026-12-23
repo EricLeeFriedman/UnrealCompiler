@@ -1,0 +1,25 @@
+// The operators a using-directive in a block names are found from there to the block's end, however many
+// expressions ask, and in the blocks inside it.
+struct V { int n; };
+namespace general { int operator+(V a, int b) { return a.n + b; } }
+namespace special { int operator+(V a, long b) { return a.n * 100 + static_cast<int>(b); } }
+using namespace general;
+int run() {
+    V v = {3};
+    int sum = v + 1L;
+    {
+        using namespace special;
+        sum = sum * 10 + (v + 1L);
+        if (sum != 0) {
+            sum += v + 2L;
+        }
+        { sum += v + 2; }
+        sum += v + 3L;
+    }
+    sum += v + 1L;
+    {
+        using namespace special;
+        sum += v + 4L;
+    }
+    return sum + (v + 5L);
+}

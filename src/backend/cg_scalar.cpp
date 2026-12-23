@@ -227,6 +227,13 @@ void gen_divide(FnCg* c, u32 i, const Inst& inst) {
     def_from(c, i, rest ? RDX : RAX, !sign || ti.bits == 32 ? VF_ZX : u8{0});
 }
 
+// Whether a value is only on the stack.
+bool in_frame(FnCg* c, Operand o) {
+    if (!is_value(o)) return false;
+    const Value& v = *value_of(c, o);
+    return v.cls == C_GPR && v.reg == NO_REG && (v.flags & (VF_IN_MEM | VF_LAZY | VF_FOLDED | VF_DEFERRED)) == VF_IN_MEM && home_reg(c, &v) == NO_REG;
+}
+
 }  // namespace
 
 void gen_binary(FnCg* c, u32 i, const Inst& inst) {
@@ -278,10 +285,11 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
         def_done(c, i, VF_ZX);
         return;
     }
-    if (inst.op != OP_SUB && is_memory(c, p)) std::swap(p, q);
-    if (is_memory(c, q)) {
+    if (inst.op != OP_SUB && (is_memory(c, p) || (in_frame(c, p) && !is_memory(c, q)))) std::swap(p, q);
+    if (is_memory(c, q) || (in_frame(c, q) && !in_frame(c, p) && (ti.bits == 32 || ti.bits == 64))) {
+        const bool loads = is_memory(c, q);
         Reg x = use_reg(c, p, inst.type);
-        const Mem m = use_loaded(c, q);
+        const Mem m = loads ? use_loaded(c, q) : frame_mem(c, value_of(c, q)->slot);
         consume(c, p);
         consume(c, q);
         Reg to = def_reg(c, i, x);
@@ -504,13 +512,6 @@ Flags fp_compare_flags(FnCg* c, u32 predicate, u32 size, Reg x, Reg y) {
     Flags fl = fp_flags(static_cast<u8>(predicate), &swap);
     x_rr(&c->a, fp_compare(size), swap ? y : x, swap ? x : y);
     return fl;
-}
-
-// Whether a value is only on the stack.
-bool in_frame(FnCg* c, Operand o) {
-    if (!is_value(o)) return false;
-    const Value& v = *value_of(c, o);
-    return v.cls == C_GPR && v.reg == NO_REG && (v.flags & (VF_IN_MEM | VF_LAZY | VF_FOLDED | VF_DEFERRED)) == VF_IN_MEM && home_reg(c, &v) == NO_REG;
 }
 
 Flags gen_compare(FnCg* c, const Inst& cmp) {

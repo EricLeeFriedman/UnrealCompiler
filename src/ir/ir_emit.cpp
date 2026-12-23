@@ -14708,30 +14708,48 @@ Val call_expr(Emit* e, u32 node) {
                 return nothing;
             }
         }
-        // "operator new (n)" and "operator delete (p)" with no declaration in sight: the global
-        // allocation functions every translation unit has.
-        if (p->nodes.data[n.first].next != 0 && p->nodes.data[p->nodes.data[n.first].next].next == 0) {
+        // "operator new (n)", "operator delete (p)" and "operator delete (p, size)", and their
+        // array forms, with no declaration in sight: the global allocation functions every
+        // translation unit has.
+        const u32 first_argument = p->nodes.data[n.first].next;
+        const u32 second_argument = first_argument != 0 ? p->nodes.data[first_argument].next : 0;
+        if (first_argument != 0 && (second_argument == 0 || p->nodes.data[second_argument].next == 0)) {
             u32 target = n.first;
             while (p->nodes.data[target].kind == NodeKind::Paren && p->nodes.data[target].first != 0) target = p->nodes.data[target].first;
             u32 op = p->nodes.data[target].kind == NodeKind::Name && p->nodes.data[target].ref == 0 ? operator_function_name(s, p->nodes.data[target].tok) : 0;
-            if (op == kNameOperatorNew || op == kNameOperatorDelete) {
-                Val arg = rvalue(e, p->nodes.data[n.first].next);
+            const bool allocates = op == kNameOperatorNew || op == kNameOperatorNewArray;
+            const bool frees = op == kNameOperatorDelete || op == kNameOperatorDeleteArray;
+            if ((allocates && second_argument == 0) || frees) {
+                const bool array = op == kNameOperatorNewArray || op == kNameOperatorDeleteArray;
+                Val arg = rvalue(e, first_argument);
                 if (e->why != nullptr) return Val{};
                 Val made = {};
-                if (op == kNameOperatorNew) {
+                if (allocates) {
                     Str bytes = to_scalar(e, arg, Scalar{kInt, 64, false}, false);
                     if (e->why != nullptr) return Val{};
                     ensure_block(e);
                     made.text = temp_name(e);
-                    putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %.*s)\n", S(made.text), S(bytes));
-                    e->m->uses_new = true;
+                    putf(e->out, "  %.*s = call noundef nonnull ptr @\"%s\"(i64 %.*s)\n", S(made.text), array ? "??_U@YAPEAX_K@Z" : "??2@YAPEAX_K@Z", S(bytes));
+                    (array ? e->m->uses_new_array : e->m->uses_new) = true;
                     made.type = type_pointer(s, type_builtin(s, Builtin::Void));
                     made.scalar = Scalar{kPointer, 64, false};
                     return made;
                 }
+                Str size = {};
+                if (second_argument != 0) {
+                    Val given = rvalue(e, second_argument);
+                    if (e->why != nullptr) return Val{};
+                    size = to_scalar(e, given, Scalar{kInt, 64, false}, false);
+                    if (e->why != nullptr) return Val{};
+                }
                 ensure_block(e);
-                putf(e->out, "  call void @\"??3@YAXPEAX@Z\"(ptr %.*s)\n", S(arg.text));
-                e->m->uses_delete_plain = true;
+                if (second_argument == 0) {
+                    putf(e->out, "  call void @\"%s\"(ptr %.*s)\n", array ? "??_V@YAXPEAX@Z" : "??3@YAXPEAX@Z", S(arg.text));
+                    (array ? e->m->uses_delete_array : e->m->uses_delete_plain) = true;
+                } else {
+                    putf(e->out, "  call void @\"%s\"(ptr %.*s, i64 %.*s)\n", array ? "??_V@YAXPEAX_K@Z" : "??3@YAXPEAX_K@Z", S(arg.text), S(size));
+                    (array ? e->m->uses_delete_array_sized : e->m->uses_delete) = true;
+                }
                 made.type = type_builtin(s, Builtin::Void);
                 made.scalar = Scalar{kVoid, 0, false};
                 return made;

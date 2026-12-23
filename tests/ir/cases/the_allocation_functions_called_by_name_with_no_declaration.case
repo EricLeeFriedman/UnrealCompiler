@@ -1,0 +1,18 @@
+// "operator new[](n)", "operator delete[](p)" and the sized forms with no <new>
+// ([basic.stc.dynamic]/2).
+int run() {
+    int* a = static_cast<int*>(::operator new[](8));
+    int* b = static_cast<int*>(operator new(4));
+    int* c = static_cast<int*>(operator new(4));
+    int* d = static_cast<int*>(operator new[](4));
+    a[0] = 1;
+    *b = 2;
+    *c = 3;
+    *d = 4;
+    int n = a[0] + *b + *c + *d;
+    ::operator delete[](a);
+    operator delete(b);
+    operator delete(c, sizeof(int));
+    ::operator delete[](d, 4);
+    return n;
+}

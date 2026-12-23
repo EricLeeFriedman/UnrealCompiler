@@ -1861,27 +1861,37 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
             if (elided) {
                 // Braces left out around each element of an array of aggregates, "A x[] = {4, 8, 12, 18};"
                 // of "struct A { unsigned a; }": the initializers fill the members of one element after
-                // another. (Only where every clause is such a value and the members are numbers.)
-                u32 slots = 0;
+                // another. A member of a class takes a clause of its own type whole, "B x[] = {f()};"
+                // of "struct B { A a; int b; }" and "A f();". (Only where each clause is one of these.)
+                const RecordLayout* layout = nullptr;
                 if (element.kind == TypeKind::Record) {
                     Why layout_why = Why::None;
-                    const RecordLayout* layout = sema_type_layout(s, c.a, &layout_why);
-                    slots = layout != nullptr ? layout->field_count : 0;
-                    for (u32 f = 0; layout != nullptr && f < layout->field_count; ++f) {
-                        u32 field = s->field_decls.data[layout->first_field + f];
-                        QualType ft = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
-                        TypeKind fk = ft != 0 && !is_unresolved(s, ft) ? canonical_type(s, ft).kind : TypeKind::Function;
-                        if (fk != TypeKind::Builtin && fk != TypeKind::Pointer && fk != TypeKind::Enum) slots = 0;
-                    }
+                    layout = sema_type_layout(s, c.a, &layout_why);
                 }
-                u32 clauses = 0;
+                const u32 fields = layout != nullptr ? layout->field_count : 0;
                 for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                     NodeKind ck = p->nodes.data[child].kind;
                     if (ck == NodeKind::Pack || ck == NodeKind::Designator || ck == NodeKind::InitList) return type;
-                    ++clauses;
                 }
-                if (whole_clause || slots == 0 || clauses == 0 || !plain_aggregate(s, c.a)) return type;
-                return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), (clauses + slots - 1) / slots, false);
+                if (whole_clause || fields == 0 || n.first == 0 || !plain_aggregate(s, c.a)) return type;
+                const u32 first_field = layout->first_field;
+                const u32 layout_inst = layout->inst;
+                u64 elements = 0;
+                for (u32 child = n.first; child != 0; ++elements) {
+                    for (u32 f = 0; f < fields && child != 0; ++f, child = p->nodes.data[child].next) {
+                        u32 field = s->field_decls.data[first_field + f];
+                        QualType ft = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout_inst) : 0;
+                        TypeKind fk = ft != 0 && !is_unresolved(s, ft) ? canonical_type(s, ft).kind : TypeKind::Function;
+                        if (fk == TypeKind::Builtin || fk == TypeKind::Pointer || fk == TypeKind::Enum) continue;
+                        if (fk != TypeKind::Record) return type;
+                        bool invalid = false;
+                        QualType made = unevaluated_type(s, child, env, &invalid);
+                        const Type mt = made != 0 ? canonical_type(s, made) : Type{};
+                        if (mt.kind == TypeKind::LValueRef || mt.kind == TypeKind::RValueRef) made = mt.a;
+                        if (made == 0 || invalid || (canonical(s, made) & ~kQualMask) != (canonical(s, ft) & ~kQualMask)) return type;
+                    }
+                }
+                return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), elements, false);
             }
         }
         // (A list of "[index] = value" clauses, clang's extension in C++: the bound is one past the
@@ -7267,9 +7277,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             } else {
                 r = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
             }
-            if (r.kind == Overload::None && operator_name >= kNameOperatorNew && operator_name <= kNameOperatorDeleteArray && argc == 1) {
+            if (r.kind == Overload::None && operator_name >= kNameOperatorNew && operator_name <= kNameOperatorDeleteArray &&
+                (argc == 1 || (argc == 2 && (operator_name == kNameOperatorDelete || operator_name == kNameOperatorDeleteArray)))) {
                 // The global allocation functions are declared in every translation unit
-                // ([basic.stc.dynamic]/2): "operator new(n)" and "operator delete(p)" with no <new>.
+                // ([basic.stc.dynamic]/2): "operator new(n)", "operator delete(p)" and
+                // "operator delete(p, size)", and their array forms, with no <new>.
                 bool allocates = operator_name == kNameOperatorNew || operator_name == kNameOperatorNewArray;
                 s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);
                 return allocates ? prvalue(type_pointer(s, type_builtin(s, Builtin::Void))) : prvalue(type_builtin(s, Builtin::Void));
@@ -12162,7 +12174,8 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
     const Decl& d = p->decls.data[function];
     const Scope& scope = p->scopes.data[d.scope];
     const DeclSyntax* sx = syntax_or_null(s, function);
-    bool is_static = sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
+    // (Not a data member's, whose `extra` is its bit-field width's node.)
+    bool is_static = d.kind != DeclKind::Field && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
     // (Or a variable of a namespace, whose initializer has no object either: "int x = this;".)
     t->free_function = (d.kind == DeclKind::Function || (d.kind == DeclKind::Var && !(d.flags & kDeclLocal))) && scope.kind == ScopeKind::Namespace && !(d.flags & kDeclFriend);
     if (scope.kind == ScopeKind::Class && scope.owner != 0 && !(d.flags & kDeclFriend)) {
@@ -13188,7 +13201,7 @@ static bool head_typer(Sema* s, u32 tok, u32 fn, Env env, Typer* out) {
     const Decl& d = p->decls.data[fn];
     const Scope& scope = p->scopes.data[d.scope];
     const DeclSyntax* sx = syntax_or_null(s, fn);
-    bool is_static = sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
+    bool is_static = d.kind != DeclKind::Field && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
     if (scope.kind == ScopeKind::Class && scope.owner != 0 && !(d.flags & kDeclFriend) && !is_static) {
         bool outside = false;
         u32 cls_inst = owner_inst(s, fn, env.inst, &outside);

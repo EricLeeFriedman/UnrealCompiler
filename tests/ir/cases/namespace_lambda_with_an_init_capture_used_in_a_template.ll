@@ -17,7 +17,7 @@ define internal void @"global.init.0"() {
 L0:
   %m0 = alloca [4 x i8], align 4
   store i32 0, ptr %m0, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 @"?iota_gen@@3V<lambda_1>@0@B", ptr align 4 %m0, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 @"?iota_gen@@3V<lambda_1>@0@B", ptr align 1 %m0, i64 4, i1 false)
   ret void
 }
 

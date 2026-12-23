@@ -33,7 +33,12 @@ int all(Vf& r) {
     return r.operator int() + (int)r.operator long long() * 3 + r.operator bool() * 5 + r.operator Cl().k * 7 + r.operator short() * 11 + (r.operator char*() == nullptr) * 13 + r.f(1) * 17 + r.f(1L) * 19;
 }
 template <class T, class U> int both(const Two<T, U>& r) { return r.operator T() * 100 + r.operator U(); }
+// (Of the second base: called through a thunk, which returns what the function does.)
+struct M { virtual operator int() const { return 51; } virtual operator Cl() const { return Cl{52}; } virtual operator bool() const { return true; } virtual operator double() const { return 1.5; } virtual operator P*() const { return nullptr; } };
+struct Vm : P, M { operator int() const override { return 71; } operator Cl() const override { return Cl{72}; } operator bool() const override { return false; } operator double() const override { return 2.5; } operator P*() const override { return const_cast<Vm*>(this); } };
+int each(const M& m) { return m.operator int() * 3 + m.operator Cl().k * 5 + m.operator bool() * 7 + int(m.operator double() * 10) + (m.operator P*() != nullptr) * 11; }
 int run() {
     Vf f; Vg g; Vh h; Tw t; Of<long> o;
-    return all(f) + all(g) * 7 + all(h) * 11 + both(t) * 13 + both(o) * 17;
+    M m; Vm vm;
+    return each(m) + each(vm) * 3 + all(f) + all(g) * 7 + all(h) * 11 + both(t) * 13 + both(o) * 17;
 }

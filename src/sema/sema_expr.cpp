@@ -13628,6 +13628,15 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
     *t = {};
+    if (const Typer* held = s->condition_typer; held != nullptr && held->lambda_count != 0 && env.of == held->env.of && env.inst == held->env.inst) {
+        // ("if constexpr (sizeof(e) > 0)" of a lambda's "auto e = d;": typed in that lambda, as its body is.)
+        u32 count = lambdas_around(s, p->nodes.data[node].tok, t->lambdas);
+        if (count >= held->lambda_count && t->lambdas[held->lambda_count - 1] == held->lambdas[held->lambda_count - 1]) {
+            *t = *held;
+            t->judging = true;
+            return true;
+        }
+    }
     if (fn == 0) {
         // In no function: a variable template's or a static member's initializer, in an instance.
         // (Or a variable's of a namespace or a class, "static constexpr FAsciiSet Path = Name |

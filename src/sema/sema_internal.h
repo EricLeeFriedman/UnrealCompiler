@@ -727,7 +727,9 @@ bool declares_comma_operator(Sema* s);
 bool has_trailing_requires(const Sema* s, u32 fn);
 // Whether functions `a_fn` and `b_fn` have the same requires-clause after their declarators, written
 // alike, or neither has one: two declarations of one function, as far as that tells.
-bool same_trailing_clause(const Sema* s, u32 a_fn, u32 b_fn);
+bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn);
+// Whether two partial specializations `a` and `b`, alike in their arguments, are certainly tied by their constraints.
+bool constrained_specs_tied(Sema* s, u32 a, u32 b);
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
 // Of two functions' trailing requires-clauses, which subsumes the other, written as a conjunction
 // of parts token for token the same in each: -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither is seen

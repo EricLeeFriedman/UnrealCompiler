@@ -7602,7 +7602,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
     }
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 &&
-        s->unevaluated == 0 && target->kind == NodeKind::Name && set_n == 0 && templates_at == ~0u && !any_list && written_less == 0) {
+        s->unevaluated == 0 && target->kind == NodeKind::Name && set_n == 0 && templates_at == ~0u && !any_list) {
         // (Two functions that are not templates, every argument by a standard conversion, and no
         // rule left out that would decide it: an error.)
         sema_report(s, target->tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
@@ -9309,6 +9309,17 @@ static bool never_defined_class(Sema* s, QualType type) {
     return tag_definition(s, c.a) == 0;
 }
 
+// An object, made at `tok`, of a class `c` that two partial specializations define equally well: an error, said once for
+// each class.
+static void report_ambiguous_specialization(Sema* s, u32 tok, const Type& c) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || c.d == 0 || !class_pattern(s, c.a, c.d, &def, &env, &why) || !(s->insts.data[c.d].flags & kInstAmbiguous)) return;
+    sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousSpecialization);
+    s->insts.data[c.d].flags = static_cast<u8>(s->insts.data[c.d].flags & ~kInstAmbiguous);
+}
+
 // A variable or field whose type is a class the translation unit never defines: an error, wherever
 // the object is. (A class defined later is incomplete up to its definition, which is not judged; nor are
 // templates, extern declarations, static data members that are not inline, or what is not plainly a class.)
@@ -9330,14 +9341,7 @@ static void check_incomplete_object(Sema* s, u32 decl) {
         if (c.kind == TypeKind::Record && c.a != 0 && !decl_is_dependent(s, c.a) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask)) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
         }
-        // An object of a class that two partial specializations define equally well. (Said once for each class.)
-        u32 def = 0;
-        u32 env = 0;
-        Why why = Why::None;
-        if (c.kind == TypeKind::Record && c.d != 0 && class_pattern(s, c.a, c.d, &def, &env, &why) && (s->insts.data[c.d].flags & kInstAmbiguous)) {
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AmbiguousSpecialization);
-            s->insts.data[c.d].flags = static_cast<u8>(s->insts.data[c.d].flags & ~kInstAmbiguous);
-        }
+        report_ambiguous_specialization(s, d.tok, c);
         return;
     }
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
@@ -15292,6 +15296,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, Arena* scratch) {
         }
         r = constructor_for(t, type, node, false, 0);
     }
+    if (!t->in_template && !t->judging && t->body_inst == 0) report_ambiguous_specialization(s, n.tok, canonical_type(s, type));
     if (r.kind == Overload::None) return Str{};
     report_no_constructor(s, t, n.tok, r);
     report_ambiguous_constructor(s, t, n.tok, r);

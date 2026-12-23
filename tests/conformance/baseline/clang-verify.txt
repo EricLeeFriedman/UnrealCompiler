@@ -222,6 +222,7 @@ CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p1-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p2.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p2.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p3.cpp
+CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p11.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p3.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p9-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p1.cpp
@@ -698,6 +699,7 @@ SemaTemplate/atomics.cpp
 SemaTemplate/class-template-noexcept.cpp
 SemaTemplate/concepts-GH53354.cpp
 SemaTemplate/concepts-GH86757.cpp
+SemaTemplate/concepts-PR54629.cpp
 SemaTemplate/concepts-no-early-substitution.cpp
 SemaTemplate/crash-unparsed-exception.cpp
 SemaTemplate/cxx17-inline-variables.cpp

@@ -1463,9 +1463,8 @@ bool better_spec(Sema* s, const Match& m, const Match& best) {
 }
 
 // Whether a partial specialization's arguments are each a type parameter or builtin type with any pointers, a
-// reference and qualifiers around it, and nothing constrains its parameters.
+// reference and qualifiers around it, and no concept constrains its parameters.
 static bool spec_is_plain(Sema* s, const Match& m) {
-    if (leading_requires(s, m.spec) != 0) return false;
     Deduction d = {};
     deduction_begin(s, &d, m.spec);
     for (u32 i = 0; i < d.count; ++i) {
@@ -1484,9 +1483,13 @@ static bool spec_is_plain(Sema* s, const Match& m) {
 }
 
 // Whether of two specializations that match neither is certainly the more specialized: neither can be deduced from
-// the other, told only of those plain enough that a deduction that fails has really failed.
+// the other, told only of those plain enough that a deduction that fails has really failed. Or each can, and neither's
+// constraints subsume the other's.
 static bool specs_surely_tied(Sema* s, const Match& a, const Match& b) {
-    return spec_is_plain(s, a) && spec_is_plain(s, b) && !at_least_as_specialized(s, a, b) && !at_least_as_specialized(s, b, a);
+    if (!spec_is_plain(s, a) || !spec_is_plain(s, b)) return false;
+    const bool from_a = at_least_as_specialized(s, a, b);
+    const bool from_b = at_least_as_specialized(s, b, a);
+    return from_a == from_b && (!from_a || constrained_specs_tied(s, a.spec, b.spec));
 }
 
 // Among the specializations of `ti` (classes or variables, by `kind`), the one the arguments
@@ -2721,20 +2724,31 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst) { return clause_holds(s, trailing_requires(s, fn), Env{inst, fn}); }
 bool has_trailing_requires(const Sema* s, u32 fn) { return trailing_requires(s, fn) != 0; }
 
-bool same_trailing_clause(const Sema* s, u32 a_fn, u32 b_fn) {
+bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn) {
     u32 a = trailing_requires(s, a_fn);
     u32 b = trailing_requires(s, b_fn);
     if (a == 0 || b == 0) return a == b;
     // Token by token, up to what ends the clause: its kind, and an identifier's name.
     int depth = 0;
+    bool body_next = false;
     for (u32 i = 1; i < 512 && a + i < s->p->toks.count && b + i < s->p->toks.count; ++i) {
         const PpToken& x = tok_at(s, a + i);
         const PpToken& y = tok_at(s, b + i);
         // (Both end where the clause does, one before a body and the other before a ';', a
         // declaration and its definition.)
         auto ends = [](Tok k) { return k == Tok::LBrace || k == Tok::Semi || k == Tok::Equal || k == Tok::Colon; };
-        if (depth == 0 && ends(x.kind) && ends(y.kind)) return true;
-        if (x.kind != y.kind || (x.kind == Tok::Identifier && x.ident != y.ident) || (x.kind == Tok::Number && x.length != y.length)) return false;
+        // (A "{" after a requires-expression's "requires (T t)" opens its body, part of the clause.)
+        if (kw_of(x) == Kw::requires_ && kw_of(y) == Kw::requires_) body_next = true;
+        const bool body = body_next && depth == 0 && x.kind == Tok::LBrace && y.kind == Tok::LBrace;
+        if (body) body_next = false;
+        if (depth == 0 && !body && ends(x.kind) && ends(y.kind)) return true;
+        if (x.kind != y.kind || (x.kind == Tok::Identifier && x.ident != y.ident)) return false;
+        if (x.kind >= Tok::Number && x.kind <= Tok::Utf32StringLiteral) {
+            Temp temp = temp_begin(&s->scratch);
+            const bool same = str_eq(pp_spelling(s->p->pp, &s->scratch, x), pp_spelling(s->p->pp, &s->scratch, y));
+            temp_end(temp);
+            if (!same) return false;
+        }
         if (x.kind == Tok::LParen || x.kind == Tok::LSquare || x.kind == Tok::LBrace) ++depth;
         if (x.kind == Tok::RParen || x.kind == Tok::RSquare || x.kind == Tok::RBrace) --depth;
     }
@@ -3520,6 +3534,28 @@ static bool constraint_has_own_atom(const Sema* s, u32 node, u32 depth) {
     return n.kind != NodeKind::Name;
 }
 
+// Whether each of two requires-clauses, by their tokens, has an atomic constraint of its own: neither subsumes the other.
+static bool clauses_have_own_atoms(Sema* s, u32 a_clause, u32 b_clause) {
+    const u32* a_node = s->p->requires_clauses.find(a_clause);
+    const u32* b_node = s->p->requires_clauses.find(b_clause);
+    return a_node != nullptr && b_node != nullptr && constraint_has_own_atom(s, *a_node, 0) && constraint_has_own_atom(s, *b_node, 0);
+}
+
+// Whether two partial specializations that match, each deducible from the other, are certainly tied: each constrained by
+// a requires-clause with a part of its own, and not one specialization declared twice.
+bool constrained_specs_tied(Sema* s, u32 a, u32 b) {
+    const Parser* p = s->p;
+    const u32 a_clause = leading_requires(s, a);
+    const u32 b_clause = leading_requires(s, b);
+    if (a_clause == 0 || b_clause == 0) return false;
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, a);
+    deduction_begin(s, &db, b);
+    if (da.count != db.count || clauses_alike(s, a_clause, p->decls.data[a].tok, da, b_clause, p->decls.data[b].tok, db)) return false;
+    return clauses_have_own_atoms(s, a_clause, b_clause);
+}
+
 // Whether the first `argc` parameter types of function `fn`, as written, are each a type parameter or builtin type
 // with any pointers, a reference and qualifiers around it.
 static bool parameters_are_plain(Sema* s, u32 fn, u32 argc) {
@@ -3536,11 +3572,42 @@ static bool parameters_are_plain(Sema* s, u32 fn, u32 argc) {
     return true;
 }
 
+// Whether type `t`, as a template writes it, is made of parameters, builtin types and classes, with nothing worked out
+// ("typename T::type", "decltype(...)", "S<sizeof(T)>") that substitution could find no answer to.
+static bool type_always_substitutes(Sema* s, QualType type, u32 depth) {
+    Type t = canonical_type(s, type);
+    for (u32 steps = 0; steps < 32 && (t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef); ++steps) t = canonical_type(s, t.a);
+    if (t.kind == TypeKind::Param || t.kind == TypeKind::Builtin || t.kind == TypeKind::Enum) return true;
+    if (t.kind != TypeKind::Record || depth > 8) return false;
+    if (t.d == 0) return true;
+    const Inst inst = s->insts.data[t.d];
+    for (u32 i = 0; i < inst.arg_count; ++i) {
+        const TArg arg = s->targs.data[inst.first_arg + i];
+        if (arg.kind == ArgKind::Type && !type_always_substitutes(s, arg.type, depth + 1)) return false;
+        if (arg.kind != ArgKind::Type && arg.kind != ArgKind::Value) return false;
+    }
+    return true;
+}
+
+// Whether the parameters of function `fn` after the first `argc`, left to their defaults, always substitute.
+static bool defaulted_parameters_substitute(Sema* s, u32 fn, u32 argc) {
+    const QualType written = decl_type_written(s, fn);
+    const Type ft = written != 0 ? canonical_type(s, written) : Type{};
+    if (ft.kind != TypeKind::Function) return false;
+    for (u32 i = argc; i < ft.c; ++i) {
+        const QualType param = s->type_lists.data[ft.b + i];
+        const Type pt = canonical_type(s, param);
+        if (!type_always_substitutes(s, pt.kind == TypeKind::PackExpansion ? pt.a : param, 0)) return false;
+    }
+    return true;
+}
+
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;
     u32 b_fn = p->decls.data[b].target;
     if (a == b || a_fn == 0 || b_fn == 0 || function_template_again(s, a, b)) return false;
+    if (!defaulted_parameters_substitute(s, a_fn, argc) || !defaulted_parameters_substitute(s, b_fn, argc)) return false;
     const bool from_b = deducible_from(s, a, b, argc);
     const bool from_a = deducible_from(s, b, a, argc);
     // (Each deducible from the other, or neither: "f(T*, U)" and "f(T, U*)". Neither is only told where every
@@ -3558,16 +3625,20 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     for (u32 i = 0; i < db.count; ++i) {
         if (is_constrained_param(s, db.params[i])) return false;
     }
-    if (trailing_requires(s, a_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
     // Neither constrained, or each by a requires-clause with a part of its own, which the
-    // other's does not imply.
-    u32 a_clause = leading_requires(s, a_fn);
-    u32 b_clause = leading_requires(s, b_fn);
+    // other's does not imply. (One clause each, before the declaration or after it.)
+    const u32 a_lead = leading_requires(s, a_fn);
+    const u32 b_lead = leading_requires(s, b_fn);
+    const u32 a_trail = trailing_requires(s, a_fn);
+    const u32 b_trail = trailing_requires(s, b_fn);
+    if ((a_lead != 0 && a_trail != 0) || (b_lead != 0 && b_trail != 0)) return false;
+    const u32 a_clause = a_lead != 0 ? a_lead : a_trail;
+    const u32 b_clause = b_lead != 0 ? b_lead : b_trail;
     if ((a_clause == 0) != (b_clause == 0)) return false;
     if (a_clause == 0) return true;
-    const u32* a_node = p->requires_clauses.find(a_clause);
-    const u32* b_node = p->requires_clauses.find(b_clause);
-    return a_node != nullptr && b_node != nullptr && constraint_has_own_atom(s, *a_node, 0) && constraint_has_own_atom(s, *b_node, 0);
+    // (Declared and then defined, with one clause: one template.)
+    if (a_trail != 0 && b_trail != 0 && same_trailing_clause(s, a_fn, b_fn)) return false;
+    return clauses_have_own_atoms(s, a_clause, b_clause);
 }
 
 int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc) {

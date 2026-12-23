@@ -1,0 +1,14 @@
+template <int N> struct S {
+  int f() requires (N == 1) { return 10; }
+  int f() requires (N == 2) { return 20; }
+  int g() requires requires(int (&a)[N]) { requires sizeof(a) == 4; } { return 1; }
+  int g() requires requires(int (&a)[N]) { requires sizeof(a) == 8; } { return 2; }
+};
+template <class T> int size() requires (sizeof(T) == 1) { return 100; }
+template <class T> int size() requires (sizeof(T) == 2) { return 200; }
+template <class T> int size() requires (sizeof(T) == 4) { return 400; }
+int run() {
+  S<1> a;
+  S<2> b;
+  return a.f() + b.f() + a.g() + b.g() + size<char>() + size<short>() + size<int>();
+}

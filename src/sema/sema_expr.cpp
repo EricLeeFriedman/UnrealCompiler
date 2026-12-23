@@ -18670,8 +18670,8 @@ static void check_name_rival(Sema* s, const NameRival& rival) {
     if (ad.kind == DeclKind::Var && bd.kind == DeclKind::Var && (ad.reserved & bd.reserved & kDeclCLinkage)) return;
     if (ad.kind == DeclKind::Namespace && bd.kind == DeclKind::Namespace && ad.own_scope == bd.own_scope) return;
     auto type_named = [s](u32 decl, const Decl& d) -> QualType {
-        if (d.kind == DeclKind::Class) return type_record(s, decl, 0);
-        if (d.kind == DeclKind::Enum) return type_enum(s, decl, 0);
+        if (d.kind == DeclKind::Class) return type_record(s, tag_key(s, decl), 0);
+        if (d.kind == DeclKind::Enum) return type_enum(s, tag_key(s, decl), 0);
         return d.kind == DeclKind::Typedef ? decl_type(s, decl, 0) : 0;
     };
     const bool a_type = ad.kind == DeclKind::Class || ad.kind == DeclKind::Enum || ad.kind == DeclKind::Typedef;

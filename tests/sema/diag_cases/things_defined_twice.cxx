@@ -94,3 +94,12 @@ struct Friendly {
 
 template <class T> __declspec(dllimport) int imported;
 template <class T> __declspec(dllimport) int imported;
+
+// Conversion functions to different types.
+struct Half {
+    operator float() const;
+    operator double() const;
+};
+Half::operator float() const { return 0; }
+Half::operator double() const { return 0; }
+Half::operator float() const { return 1; }  // error

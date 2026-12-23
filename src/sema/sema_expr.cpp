@@ -10465,6 +10465,28 @@ static QualType noexcept_composite(Sema* s, QualType a, QualType b) {
     return plain_a;
 }
 
+// What pointers to `a` and to `b` both convert to where those differ only in cv-qualifiers at
+// one or more levels of pointers ([conv.qual]/3): the qualifiers of both at each level, and
+// const above a level where one was added. 0 if they are not so. *added is set where the result
+// has a qualifier that `a` or `b` lacks here or below.
+static QualType qualification_composite(Sema* s, QualType a, QualType b, bool* added, u32 depth) {
+    u32 quals = qt_quals(a) | qt_quals(b);
+    QualType plain = a & ~kQualMask;
+    if (plain != (b & ~kQualMask)) {
+        const Type ta = canonical_type(s, a);
+        const Type tb = canonical_type(s, b);
+        if (depth > 32 || ta.kind != TypeKind::Pointer || tb.kind != TypeKind::Pointer) return 0;
+        bool below = false;
+        QualType inner = qualification_composite(s, canonical(s, ta.a), canonical(s, tb.a), &below, depth + 1);
+        if (inner == 0) return 0;
+        if (below) quals |= kQualConst;
+        plain = type_pointer(s, inner);
+        *added = *added || below;
+    }
+    *added = *added || quals != qt_quals(a) || quals != qt_quals(b);
+    return plain | quals;
+}
+
 Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 yes = s->p->nodes.data[n.first].next;
@@ -10774,6 +10796,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         const Type ca2 = type_of(s, to_a);
         const Type cb2 = type_of(s, to_b);
         if ((to_a & ~kQualMask) == (to_b & ~kQualMask)) return prvalue(type_pointer(s, (to_a & ~kQualMask) | quals));
+        if (bool added = false; !s->p->lang_c && ca2.kind == TypeKind::Pointer && cb2.kind == TypeKind::Pointer) {
+            if (QualType both = qualification_composite(s, to_a, to_b, &added, 0); both != 0) return prvalue(type_pointer(s, both));
+        }
         // (Functions that differ in noexcept: the one that may throw, [conv.fctptr].)
         if (QualType may_throw = noexcept_composite(s, to_a, to_b); may_throw != 0) return prvalue(type_pointer(s, may_throw | quals));
         if (ca2.kind == TypeKind::Builtin && ca2.builtin == Builtin::Void) return prvalue(type_pointer(s, (to_a & ~kQualMask) | quals));
@@ -10812,6 +10837,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         QualType to_b = canonical(s, pb.a);
         if ((to_a & ~kQualMask) == (to_b & ~kQualMask)) return prvalue(type_member_pointer(s, (to_a & ~kQualMask) | qt_quals(to_a) | qt_quals(to_b), canonical(s, pa.b)));
         if (QualType may_throw = noexcept_composite(s, to_a, to_b); may_throw != 0) return prvalue(type_member_pointer(s, may_throw | qt_quals(to_a) | qt_quals(to_b), canonical(s, pa.b)));
+        if (bool added = false; !s->p->lang_c) {
+            if (QualType both = qualification_composite(s, to_a, to_b, &added, 0); both != 0) return prvalue(type_member_pointer(s, both, canonical(s, pa.b)));
+        }
     }
     if (s->p->lang_c && ((ca.kind == TypeKind::Builtin && ca.builtin == Builtin::Void) || (cb.kind == TypeKind::Builtin && cb.builtin == Builtin::Void))) {
         // GNU C: one side void, "c ? abort() : 0": void.

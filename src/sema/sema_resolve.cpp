@@ -492,6 +492,38 @@ QualType hidden_typedef(Sema* s, u32 decl) {
     return type_typedef(s, decl, type_pointer(s, type_builtin(s, Builtin::Char)), 0);
 }
 
+// Whether `member`, a type alias declared private in its class, is named from where the class's members may not be: the
+// code (`env.of` and what it is in) is not in the class or in one that is inside it, and the class names no friend.
+static bool private_alias_hidden(Sema* s, Env env, u32 member) {
+    const Parser* p = s->p;
+    const Decl& m = p->decls.data[member];
+    if (m.kind != DeclKind::Typedef || (m.reserved & kDeclAccessMask) != kDeclPrivate || m.scope == 0 || p->scopes.data[m.scope].kind != ScopeKind::Class) return false;
+    u32 owner = p->scopes.data[m.scope].owner;
+    if (owner == 0 || p->lang_c || env.of == 0) return false;
+    // (A class with a friend declaration, anywhere in its body: not looked into.)
+    for (u32 c = p->decls.data[owner].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].flags & kDeclFriend) return false;
+    }
+    u32 at = p->decls.data[owner].tok;
+    while (at < p->toks.count && !tok_is(s, at, Tok::LBrace) && !tok_is(s, at, Tok::Semi)) ++at;
+    if (at >= p->toks.count || !tok_is(s, at, Tok::LBrace)) return false;
+    for (u32 level = 0; at < p->toks.count; ++at) {
+        if (tok_is(s, at, Tok::LBrace)) ++level;
+        else if (tok_is(s, at, Tok::RBrace) && --level == 0) break;
+        else if (kw_at(s, at) == Kw::friend_) return false;
+    }
+    u32 key = tag_key(s, owner);
+    for (u32 start = env.of, steps = 0; start != 0 && steps < 64; start = p->decls.data[start].parent, ++steps) {
+        const Decl& a = p->decls.data[start];
+        if (a.kind == DeclKind::Class && (start == owner || tag_key(s, start) == key)) return false;
+        for (u32 sc = a.scope, k = 0; sc != 0 && k < 64; sc = p->scopes.data[sc].parent, ++k) {
+            u32 o = p->scopes.data[sc].owner;
+            if (p->scopes.data[sc].kind == ScopeKind::Class && o != 0 && (o == owner || tag_key(s, o) == key)) return false;
+        }
+    }
+    return true;
+}
+
 // ---- names ----------------------------------------------------------------------------------
 
 enum class NamedKind : u8 { None, Type, Namespace, Template, Value };
@@ -1032,6 +1064,9 @@ Named read_name(Reader* r, bool* single_param) {
                             case Found::Yes:
                                 member = resolve_decl(s, found, found_inst, name_tok, less != 0);
                                 if (member.late) member = named_none(s, Why::Template, first);
+                                // (A private type alias named from outside its class: no such member for the name written, as in
+                                // "typename Traits::comparison_category" tried by a template that is not the class's own.)
+                                else if (private_alias_hidden(s, r->env, found)) member = named_none(s, Why::Substitution, first);
                                 break;
                             case Found::Unknown: member = named_none(s, why, first); break;
                             default: member = named_none(s, Why::Substitution, first); break;
@@ -2300,7 +2335,8 @@ bool read_qualifier(Sema* s, u32 first, u32 end, Env env, QualType* type, bool* 
             bare = canonical(s, c.a) & ~kQualMask;
             c = canonical_type(s, c.a);
         }
-        if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum) {
+        // (Or a lambda's closure, "decltype(f)::operator()".)
+        if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum && c.kind != TypeKind::Closure) {
             *why = invalid ? Why::Substitution : Why::Decltype;
             return false;
         }

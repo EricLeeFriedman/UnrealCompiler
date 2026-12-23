@@ -85,6 +85,7 @@ cpp0x/rv-reinterpret.C
 cpp0x/rv9p.C
 cpp0x/rvo.C
 cpp0x/temp-extend1.C
+cpp0x/temp-extend2.C
 cpp0x/union3.C
 cpp0x/variadic-init.C
 cpp0x/variadic-value1.C
@@ -156,6 +157,7 @@ cpp23/explicit-obj-lambda2.C
 cpp23/explicit-obj-lambda3.C
 cpp23/explicit-obj-lambda4.C
 cpp23/explicit-obj-lambda5.C
+cpp23/explicit-obj-lambda9.C
 cpp23/static-operator-call4.C
 cpp23/subscript1.C
 cpp23/subscript10.C
@@ -243,6 +245,7 @@ ext/is_pod_98.C
 ext/oper1.C
 ext/stmtexpr6.C
 ext/stmtexpr8.C
+ext/temp-extend1.C
 ext/tmplattr4.C
 ext/tmplattr5.C
 ext/vector30.C

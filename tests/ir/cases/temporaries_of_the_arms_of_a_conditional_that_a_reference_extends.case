@@ -1,0 +1,8 @@
+struct S { S() { ++s; } ~S() { --s; } S(int) { ++s; } static int s; };
+int S::s = 0;
+template<typename T> using id = T;
+int a1() { int i = 1; S&& a = id<S[3]>{1,2,3}[i]; return S::s; }
+int a2() { const S& b = static_cast<const S&>(0); return S::s; }
+int a3(bool c) { S&& r = c ? S(1) : S(2); return S::s; }
+int a4(bool c) { S&& r = c ? static_cast<S&&>(0) : S(2); return S::s; }
+int run() { int bad = 0; bad += a1() != 3; bad += a2() != 1; bad += a3(true) != 1; bad += a4(false) != 1; return bad + S::s; }

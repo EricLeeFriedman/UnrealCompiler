@@ -2146,7 +2146,9 @@ cpp23/auto-fncast14.C
 cpp23/auto-fncast16.C
 cpp23/auto-fncast17.C
 cpp23/auto-fncast18.C
+cpp23/auto-fncast2.C
 cpp23/auto-fncast4.C
+cpp23/auto-fncast8.C
 cpp23/auto-fncast9.C
 cpp23/consteval-if11.C
 cpp23/consteval-if13.C
@@ -2166,6 +2168,7 @@ cpp23/explicit-obj-basic7.C
 cpp23/explicit-obj-conv-op.C
 cpp23/explicit-obj-cxx-dialect-A.C
 cpp23/explicit-obj-lambda1.C
+cpp23/explicit-obj-ops-mem-arrow.C
 cpp23/explicit-obj-ops-mem-assignment.C
 cpp23/explicit-obj-ops-mem-call.C
 cpp23/explicit-obj-ops-mem-subscript.C
@@ -2328,6 +2331,7 @@ cpp2a/cond-triv3.C
 cpp2a/consteval-defarg1.C
 cpp2a/consteval-defarg2.C
 cpp2a/consteval-expinst1.C
+cpp2a/consteval-memfn2.C
 cpp2a/consteval-prop12.C
 cpp2a/consteval-prop13.C
 cpp2a/consteval-prop21.C
@@ -2471,6 +2475,7 @@ cpp2a/lambda-pack-init3.C
 cpp2a/lambda-pack-init6.C
 cpp2a/lambda-requires1.C
 cpp2a/lambda-targ2a.C
+cpp2a/lambda-targ3.C
 cpp2a/lambda-targ5.C
 cpp2a/lambda-this1.C
 cpp2a/lambda-this2.C
@@ -3996,7 +4001,9 @@ template/memclass5.C
 template/memfriend1.C
 template/memfriend12.C
 template/memfriend18.C
+template/memfriend2.C
 template/memfriend3.C
+template/memfriend4.C
 template/memfriend5.C
 template/memfriend9.C
 template/meminit3.C

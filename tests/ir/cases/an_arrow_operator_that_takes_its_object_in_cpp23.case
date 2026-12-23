@@ -1,0 +1,13 @@
+// "s->v" through "T *operator->(this S &self)": the object is passed as the explicit parameter.
+struct T {
+    int v;
+};
+struct S {
+    T t;
+    T *operator->(this S &self) { return &self.t; }
+};
+
+int run() {
+    S s = {{7}};
+    return s->v + (s->v = 3);
+}

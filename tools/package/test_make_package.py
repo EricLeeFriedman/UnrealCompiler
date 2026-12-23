@@ -85,6 +85,7 @@ class MakePackage(unittest.TestCase):
         for name in ("install-ucc.ps1", "install_ucc.py", "UccPackage.cs", "UccBuildExecutor.cs"):
             self.assertTrue((dest / "Engine" / name).is_file(), name)
         self.assertTrue((dest / "README.md").is_file())
+        self.assertIn("PolyForm Noncommercial", (dest / "LICENSE.md").read_text())
         # Nothing from Microsoft, and LLVM's clang only once.
         all_names = [p.name.lower() for p in dest.rglob("*")]
         self.assertFalse(set(all_names) & {"link.exe", "cl.exe", "clang.exe"})

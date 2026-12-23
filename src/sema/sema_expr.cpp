@@ -5173,7 +5173,8 @@ QualType decayed(Sema* s, const Expr& e);
 // known, the name right after the operator (not a destructor's, "p->T::~T()").
 static void report_member_of_non_class(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
-    if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0 || n.tok == 0 || tok_at(s, n.tok).kind != Tok::Identifier ||
+    // (Nor in a lambda: a generic one's body is read for a call's types, where "if constexpr (requires { x.m; })" asks.)
+    if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || t->lambda_count != 0 || s->unevaluated != 0 || n.tok == 0 || tok_at(s, n.tok).kind != Tok::Identifier ||
         !(tok_is(s, n.tok - 1, Tok::Period) || tok_is(s, n.tok - 1, Tok::Arrow))) {
         return;
     }
@@ -11990,7 +11991,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::TypeTrait: return prvalue(type_builtin(s, trait_is_a_number(s, n.tok) ? Builtin::ULongLong : Builtin::Bool));
         case NodeKind::Throw:
         case NodeKind::Delete: {
-            if (n.first != 0 && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0) {
+            if (n.first != 0 && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && t->lambda_count == 0 && s->unevaluated == 0) {
                 const Expr object = type_expr(t, n.first, depth + 1);
                 if (n.kind == NodeKind::Delete && object.type != 0 && !is_unresolved(s, object.type)) {
                     if (class_conversion_several(s, object)) sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);

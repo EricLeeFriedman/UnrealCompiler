@@ -7212,6 +7212,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // One that stands for a function here ("template <auto Fn>" given a function's name):
         // that function's address.
         TArg given = {};
+        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgLambda) {
+            // (The function a lambda given as "+[] { return 4; }" converts to.)
+            return closure_pointer(e, 0, given.type, static_cast<QualType>(given.value & 0xFFFFFFFFu));
+        }
         if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgFunction &&
             canonical_type(s, given.type).kind == TypeKind::Pointer) {
             const Type pointer = canonical_type(s, given.type);
@@ -7277,6 +7281,20 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             whole.scalar = scalar_of(s, whole.type);
             return whole;
         }
+    }
+    if (d.kind == DeclKind::TemplateValueParam && typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Closure) {
+        // A lambda's closure, "template <auto F = [] { return 4; }>": it holds nothing.
+        static const char kNothing[1] = {};
+        const u32 index = e->m->strings.push(Str{kNothing, 1});
+        e->m->string_units.push(0x81);
+        char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
+        const int len = std::snprintf(name, 24, "@.str.%u", index);
+        Val closure = {};
+        closure.text = Str{name, static_cast<u64>(len)};
+        closure.type = typed.type;
+        closure.scalar = scalar_of(s, typed.type);
+        closure.is_lvalue = true;
+        return closure;
     }
     if (d.kind == DeclKind::TemplateValueParam && typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Record) {
         // An object of a class, "template <TStaticArray A>": a constant with its bytes.
@@ -19147,7 +19165,9 @@ static Val expr_here(Emit* e, u32 node) {
                 push_temp(e, v.text, typed.type & ~kQualMask);
                 return v;
             }
-            if (canonical_type(s, typed.type).kind == TypeKind::Closure && (n.first == 0 || p->nodes.data[n.first].next == 0)) {
+            u32 given_first = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            if (given_first != 0 && p->nodes.data[given_first].kind == NodeKind::InitList && p->nodes.data[given_first].first == 0) given_first = p->nodes.data[given_first].next;  // ("L{}")
+            if (canonical_type(s, typed.type).kind == TypeKind::Closure && given_first == 0) {
                 // "L()" of a closure that captures nothing, "using L = decltype([] { ... });": an
                 // object with no bytes to set.
                 u32 size = 0;
@@ -25526,7 +25546,10 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
         e->s->p->decls.data[e->s->insts.data[c.d].tmpl].kind == DeclKind::AliasTemplate) {
         in_alias_template = true;
     }
-    if (c.kind == TypeKind::Closure && ((c.d == 0 && e->typer.body_inst != 0) || in_variable_template || in_alias_template)) {
+    // (Or one that is a template argument, or in a parameter's default, "class T = decltype([] { ... })".)
+    const u64* argument = c.kind == TypeKind::Closure ? e->s->argument_lambdas.find(c.a) : nullptr;
+    const bool in_argument = argument != nullptr && *argument == kLambdaWrittenThere;
+    if (c.kind == TypeKind::Closure && ((c.d == 0 && e->typer.body_inst != 0) || in_variable_template || in_alias_template || in_argument)) {
         // (One of a variable of a namespace or a class, "auto Get = [](int32 I) {...};", given by
         // a template's default argument: empty, generated as where it is written.)
         i32 index = namespace_lambda(e, c);
@@ -25966,10 +25989,13 @@ i32 namespace_lambda(Emit* e, const Type& c) {
     // closure is that instance's, `c.d`.)
     bool of_alias_template = vd.kind == DeclKind::Typedef && (vd.flags & kDeclTemplated) && c.d != 0 && p->scopes.data[vd.scope].kind == ScopeKind::Namespace;
     if (of_alias_template) in_type = true;
+    // (Or a template argument, "B<[] { return 4; }>", a parameter's default, or what a function's variable given as one holds.)
+    const bool in_argument = s->argument_lambdas.find(c.a) != nullptr;
+    if (in_argument) in_type = true;
     if (!in_type && (vd.kind != DeclKind::Var || vd.init != c.a || (p->scopes.data[vd.scope].kind != ScopeKind::Namespace && !in_class))) return -1;
     // (Or a variable template's specialization, "template <int X> constexpr auto F = [](auto& x) {...};".)
     bool of_variable_template = c.d != 0 && s->insts.data[c.d].tmpl != 0 && p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::VarTemplate;
-    if (c.d != 0 && !in_class && !of_variable_template && !of_alias_template) return -1;
+    if (c.d != 0 && !in_class && !of_variable_template && !of_alias_template && !in_argument) return -1;
     i32 known = -1;
     for (u32 i = 0; i < e->m->lambdas.count && known < 0; ++i) {
         if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == c.d) known = static_cast<i32>(i);

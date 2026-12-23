@@ -386,6 +386,12 @@ QualType class_param_type(Sema* s, u32 param, QualType type, const TArg& in, u32
     return deduce_class_arguments(s, template_key(s, named), owner, &arg, 1, name_tok);
 }
 
+// Whether template value parameter `param` is declared "auto", or "C auto" with a concept.
+static bool declared_auto(const Sema* s, u32 param) {
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    return sx != nullptr && sx->spec_end > sx->spec_first && kw_at(s, sx->spec_end - 1) == Kw::auto_ && (sx->decl_first >= sx->decl_end || !(tok_is(s, sx->decl_first, Tok::Star) || tok_is(s, sx->decl_first, Tok::Amp) || tok_is(s, sx->decl_first, Tok::AmpAmp)));
+}
+
 // Whether template value parameter `param` is declared a reference, "auto& E", "const T& R".
 static bool declared_reference(Sema* s, u32 param, QualType type) {
     if (type != 0 && !is_unresolved(s, type)) return canonical_type(s, type).kind == TypeKind::LValueRef || canonical_type(s, type).kind == TypeKind::RValueRef;
@@ -538,7 +544,21 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
             }
             if (in.reserved == kArgObject && parameter_object_arg(s, in, type, out)) return true;
             if (in.reserved == kArgObject && object_arg_converted(s, in, type, out)) return true;
+            if (in.reserved == kArgLambda) {
+                if (type == 0 || is_unresolved(s, type)) return true;
+                if ((canonical(s, type) & ~kQualMask) == in.type) return true;
+                *why = Why::Substitution;
+                return false;
+            }
+            if (in.reserved == kArgObject && type != 0 && !is_unresolved(s, type) && canonical_type(s, in.type).kind == TypeKind::Closure &&
+                canonical_type(s, type).kind == TypeKind::Pointer) {
+                // (A lambda for a parameter that is a pointer to a function: the function it converts to.)
+                if (lambda_pointer_arg(s, in, type, out)) return true;
+                *out = dependent_arg(Why::Constant);
+                return true;
+            }
             if (in.reserved == kArgObject) {
+                if (canonical_type(s, in.type).kind == TypeKind::Closure && declared_auto(s, param)) return true;  // (the closure itself)
                 // An object for a parameter of class type: the class's object made from it.
                 QualType record = class_param_type(s, param, type, in, parent);
                 TArg made = {};
@@ -609,7 +629,7 @@ bool default_arg(Sema* s, const TemplateInfo* ti, u32 parent, u32 index, const T
             bool evaluated = eval_node(s, pd.init, Env{temp, param}, &v, &w);
             TArg object = {};
             const bool made = evaluated && (v.object != 0 || (v.type != 0 && canonical_type(s, v.type).kind == TypeKind::Record));
-            if ((!evaluated || made) && w != Why::Dependent && object_value_arg(s, pd.init, Env{temp, param}, &object)) {
+            if (((!evaluated || made) && w != Why::Dependent && object_value_arg(s, pd.init, Env{temp, param}, &object)) || closure_value_arg(s, pd.init, Env{temp, param}, &object)) {
                 // An object of a class, "V Id = V{3}".
                 return convert_arg(s, ti->key, parent, param, bound, count, object, out, why);
             }
@@ -4379,6 +4399,32 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             // Its type first: "std::enable_if_t<C, int> = 0" takes the template away if C is false.
             QualType value_type = decl_type(s, param, temp);
             if (value_type == 0) return -1;
+            if (declared_auto(s, param) || (!is_unresolved(s, value_type) && canonical_type(s, value_type).kind == TypeKind::Record)) {
+                // (A value of a type of its own, "auto N = 3", "auto F = [](int v) { return v; }", or an object, "C V = C{5}".)
+                TArg raw = {};
+                Value v = {};
+                Why w = Why::None;
+                if (p->nodes.data[pd.init].kind == NodeKind::InitList) {
+                    raw.kind = ArgKind::Value;
+                    raw.reserved = kArgBraced;
+                    raw.value = u64{pd.init} | (u64{env.inst} << 32);
+                } else if (!closure_value_arg(s, pd.init, env, &raw) && !object_value_arg(s, pd.init, env, &raw)) {
+                    if (!eval_node(s, pd.init, env, &v, &w)) return w == Why::Substitution ? 0 : -1;
+                    if (v.object != 0) return -1;
+                    raw.kind = ArgKind::Value;
+                    raw.type = v.type;
+                    raw.value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+                    if (is_function_address(s, v)) raw.reserved = kArgFunction;  // (a function's address)
+                    if (v.type == 0) raw.reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
+                    const Type vc = v.type != 0 && !is_unresolved(s, v.type) ? canonical_type(s, v.type) : Type{};
+                    if (vc.kind == TypeKind::MemberPointer && canonical_type(s, vc.a).kind != TypeKind::Function) raw.reserved = kArgMember;  // (a pointer to a data member)
+                }
+                TArg given = {};
+                if (!convert_arg(s, tmpl, parent, param, d->slots, i, raw, &given, &w)) return w == Why::Substitution ? 0 : -1;
+                if (arg_is_dependent(s, given)) return -1;
+                d->slots[i] = given;
+                continue;
+            }
             if (is_unresolved(s, value_type)) return unresolved_why(s, value_type) == Why::Substitution ? 0 : -1;
             Value v = {};
             Why w = Why::None;
@@ -4567,6 +4613,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 TArg converted = {};
                 if (type != 0 && !is_unresolved(s, type) && convert_value(s, type, written[i], &converted)) d.slots[i] = converted;
             }
+        }
+        if (param_kind == DeclKind::TemplateValueParam && written[i].kind == ArgKind::Value &&
+            (written[i].reserved == kArgLambda || (written[i].reserved == kArgObject && canonical_type(s, written[i].type).kind == TypeKind::Closure))) {
+            // A lambda's closure, or the pointer to a function it converts to: as the parameter's type has it.
+            Why why = Why::None;
+            if (!convert_arg(s, tmpl, parent, d.params[i], d.slots, i, written[i], &d.slots[i], &why)) return 0;
+            if (d.slots[i].kind == ArgKind::Dependent) return -1;
+            continue;
         }
         if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam &&
             parameter_object_arg(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
@@ -6194,6 +6248,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             out->value = u64{*node} | (u64{env.inst} << 32);
             return true;
         }
+        if (closure_value_arg(s, *node, env, out)) return true;
         // A string literal, for a parameter of a class type made from one.
         if (string_arg(s, p->nodes.data[*node], false, out)) return true;
         // A variable, for a parameter that is a reference or a pointer (convert_arg makes it its

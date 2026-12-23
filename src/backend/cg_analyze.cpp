@@ -103,6 +103,86 @@ bool removable(const Inst& inst) {
     }
 }
 
+// Whether the code for `inst`, which makes 32 bits, always leaves zeroes above them in its register.
+bool leaves_zeroes(FnCg* c, const Inst& inst) {
+    switch (inst.op) {
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_AND: case OP_OR: case OP_XOR: case OP_SHL: case OP_LSHR: case OP_ASHR: return true;
+        case OP_ZEXT: return type_info(c, inst.b).cls == C_GPR;
+        case OP_LOAD: return true;
+        default: return false;
+    }
+}
+
+// A number of 32 bits that is widened with zeroes is there already, in the register of the narrow one, when that has
+// zeroes above it. So what uses the wide one gets the narrow one, which is then kept in 64 bits. A loop's counter that
+// indexes something is the usual case: the two would be a register each.
+void drop_widening(FnCg* c) {
+    if (c->f->personality) return;
+    Temp temp = temp_begin(c->scratch);
+    u32 phis = 0, widened = 0;
+    u8* clean = nullptr;
+    enum : u8 { CLEAN = 1, WIDENED = 2, CUT = 4, WANTED = 8 };
+    const u32 n = c->f->inst_count;
+    for (u32 i = c->f->arg_count; i < n && !widened; i++) widened += c->insts[i].op == OP_ZEXT && c->insts[i].b == T_I32 && c->insts[i].type == T_I64;
+    if (!widened) return temp_end(temp);
+    clean = push_array_zero<u8>(c->scratch, n);
+    u32* phi_list = push_array<u32>(c->scratch, n);
+    for (u32 i = c->f->arg_count; i < n; i++) {
+        const Inst& inst = c->insts[i];
+        if (inst.type != T_I32) continue;
+        if (inst.op == OP_PHI) phi_list[phis++] = i;
+        if (inst.op == OP_PHI || leaves_zeroes(c, inst)) clean[i] = CLEAN;
+        if (inst.op == OP_TRUNC && type_info(c, inst.b).cls == C_GPR) clean[i] = CUT;  // (a move makes it clean, once, where a phi is given it)
+    }
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (u32 k = 0; k < phis; k++) {
+            const Inst& phi = c->insts[phi_list[k]];
+            if (!clean[phi_list[k]]) continue;
+            for (u32 e = 0; e < phi.b; e++) {
+                const Operand o = c->extra[phi.a + 2 * e];
+                if (is_value(o) ? clean[op_payload(o) - 1] != 0 : !is_undef(c, o)) continue;
+                clean[phi_list[k]] = 0;
+                changed = true;
+                break;
+            }
+        }
+    }
+    widened = 0;
+    for (u32 i = c->f->arg_count; i < n; i++) {
+        const Inst& inst = c->insts[i];
+        if (inst.op != OP_ZEXT || inst.b != T_I32 || inst.type != T_I64 || !is_value(inst.a) || !(clean[op_payload(inst.a) - 1] & CLEAN)) continue;
+        clean[i] |= WIDENED;
+        clean[op_payload(inst.a) - 1] |= WANTED;
+        c->values[op_payload(inst.a) - 1].size = 8;
+        widened++;
+    }
+    for (bool changed = widened != 0; changed;) {
+        changed = false;
+        for (u32 k = 0; k < phis; k++) {
+            const Inst& phi = c->insts[phi_list[k]];
+            if (!(clean[phi_list[k]] & WANTED)) continue;
+            for (u32 e = 0; e < phi.b; e++) {
+                const Operand o = c->extra[phi.a + 2 * e];
+                if (!is_value(o) || (clean[op_payload(o) - 1] & WANTED)) continue;
+                clean[op_payload(o) - 1] |= WANTED;
+                c->values[op_payload(o) - 1].size = 8;
+                changed = true;
+            }
+        }
+    }
+    Array<Operand*> slots = {};
+    slots.init(c->scratch);
+    for (u32 i = c->f->arg_count; i < n && widened; i++) {
+        slots.clear();
+        inst_operand_slots(c->m, c->extra, const_cast<Inst*>(&c->insts[i]), &slots);
+        for (Operand* slot : slots) {
+            if (is_value(*slot) && (clean[op_payload(*slot) - 1] & WIDENED)) *slot = c->insts[op_payload(*slot) - 1].a;
+        }
+    }
+    temp_end(temp);
+}
+
 // Reverse postorder: every block after what leads to it, but for the edges that close loops.
 void order_blocks(FnCg* c) {
     u32 n = c->f->block_count;
@@ -342,7 +422,7 @@ bool only_tested(const Analysis* an, u32 i) {
     const u32 bits = type_info(c, inst.type).bits;
     const Inst& user = inst_at(c, an->only_user[i]);
     i64 zero = 1;
-    return user.op == OP_ICMP && (user.sub == P_EQ || user.sub == P_NE) && user.a == op_value(i + 1) && const_int(c, user.b, inst.type, &zero) && zero == 0 &&
+    return user.op == OP_ICMP && user.type == inst.type && (user.sub == P_EQ || user.sub == P_NE) && user.a == op_value(i + 1) && const_int(c, user.b, inst.type, &zero) && zero == 0 &&
            (bits == 8 || bits == 16 || bits == 32 || bits == 64) && generated_at(an, i) == i && generated_at(an, an->only_user[i]) - i <= FAR;
 }
 
@@ -356,6 +436,7 @@ bool used_from_memory(const Analysis* an, u32 i, u32 written) {
     const Inst& user = inst_at(c, by);
     const TyInfo& ti = type_info(c, load.type);
     if (ti.kind == TY_VECTOR || (ti.cls != C_GPR && ti.cls != C_XMM)) return false;
+    if (c->values[i].size != ti.size) return false;  // (wanted wider than it is in memory)
     const Operand other = user.a == op_value(i + 1) ? user.b : user.a;
     i32 imm = 0;
     // (`test` takes a byte of memory and a constant.)
@@ -520,10 +601,42 @@ void place_allocas(Analysis* an) {
 }
 
 // The operand whose register an instruction would like for its result.
-Operand first_operand(const FnCg* c, const Inst& inst) {
+Operand first_operand(FnCg* c, const Inst& inst) {
     if (inst.op == OP_SELECT) return c->extra[inst.b];
+    // (Of two that may change places, not the one that is there for longer: "mask & (n + 1)".)
+    const bool swaps = inst.op == OP_ADD || inst.op == OP_MUL || inst.op == OP_AND || inst.op == OP_OR || inst.op == OP_XOR || inst.op == OP_FADD || inst.op == OP_FMUL;
+    if (swaps && is_value(inst.a) && is_value(inst.b) && !is_vector(c, inst.type)) {
+        const Value& x = *value_of(c, inst.a);
+        const Value& y = *value_of(c, inst.b);
+        if ((x.flags & VF_CROSS) && c->insts[op_payload(inst.a) - 1].op != OP_PHI && y.uses == 1 && !(y.flags & (VF_CROSS | VF_DEFERRED))) return inst.b;
+    }
     if (inst.op == OP_PTRADD || inst.op == OP_FREEZE || (inst.op >= OP_ADD && inst.op <= OP_BITCAST)) return inst.a;
     return 0;
+}
+
+// Whether the result is made in the register of the first operand: any other costs a move.
+bool made_in_place(FnCg* c, const Inst& inst) {
+    if (inst.op < OP_ADD || inst.op > OP_FDIV || is_vector(c, inst.type)) return false;
+    return inst.op < OP_UDIV || inst.op > OP_SREM;
+}
+
+// How many general registers the temporaries of each block want at once.
+void count_temporaries(FnCg* c, const u32* last_use) {
+    c->temporaries = push_array<u32>(c->scratch, c->order_count);
+    Temp temp = temp_begin(c->scratch);
+    u32* ends = push_array_zero<u32>(c->scratch, c->f->inst_count);
+    for (u32 k = 0; k < c->order_count; k++) {
+        const Block& b = c->blocks[c->order[k]];
+        u32 live = 0, most = 0;
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) {
+            live -= ends[i];
+            if (last_use[i] <= i) continue;  // (a use in the block comes later; one of a value with none is 0)
+            ends[last_use[i]]++;
+            most = max_of(most, ++live);
+        }
+        c->temporaries[k] = most;
+    }
+    temp_end(temp);
 }
 
 // A variable for every value with a home, and the blocks and weight of each variable.
@@ -580,6 +693,20 @@ void find_live_ranges(Analysis* an) {
             }
         }
     }
+    // So may what such a value, or any other that has a register, is made from: "(n + 1) & mask".
+    for (u32 n = 1; n < c->vars.count && an->exact; n++) {
+        const Var v = c->vars[n];
+        const Inst& inst = inst_at(c, v.inst);
+        const Operand first = v.is_alloca || !made_in_place(c, inst) ? 0 : first_operand(c, inst);
+        if (!is_value(first)) continue;
+        const u32 from = op_payload(first) - 1;
+        const Value& operand = c->values[from];
+        const u8 op = inst_at(c, from).op;
+        if (operand.uses != 1 || operand.cls != v.cls || (operand.flags & (VF_CROSS | VF_DEFERRED)) || op == OP_PHI || op == OP_ARG || op == OP_CALL) continue;
+        add(from, c->position[c->block_of[from]], true);
+    }
+    // By instruction: where a temporary, which is a value without a variable, is used last.
+    u32* last_use = an->exact && c->vars.count > 1 ? push_array_zero<u32>(c->scratch, c->f->inst_count) : nullptr;
     // The use of a folded address is a use of its parts.
     auto use = [&](auto& self, Operand o, u32 position, u32 at, u32 other) -> void {
         if (!is_value(o)) return;
@@ -592,6 +719,7 @@ void find_live_ranges(Analysis* an) {
             return;
         }
         if (v.var) touch(v.var, position, at, other);
+        else if (last_use && v.cls == C_GPR) last_use[op_payload(o) - 1] = max_of(last_use[op_payload(o) - 1], at);
         // (What drops or adds the bits above a value may be another name for its register.)
         const Inst& made = inst_at(c, op_payload(o) - 1);
         if ((made.op == OP_TRUNC || made.op == OP_ZEXT) && !(v.flags & VF_CROSS) && an->exact) self(self, made.a, position, at, 0);
@@ -634,6 +762,7 @@ void find_live_ranges(Analysis* an) {
             visit_uses(c, inst, [&](Operand o, UseKind) { use(use, o, k, at, value && o == first ? v.var : 0); });
         }
     }
+    if (last_use) count_temporaries(c, last_use);
     // Live around the loops it is used in: a value made before a loop and used in it lives to the
     // loop's end; what a variable of the program holds may come from any round of any loop it is in.
     for (u32 n = 1; n < c->vars.count; n++) {
@@ -696,6 +825,7 @@ void analyze(FnCg* c) {
         v->reg = NO_REG;
         v->slot = NO_SLOT;
     }
+    drop_widening(c);
     order_blocks(c);
     find_loops(&an);
     if (c->f->personality) find_parts(c);

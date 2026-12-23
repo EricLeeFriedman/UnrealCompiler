@@ -170,6 +170,14 @@ struct EhTables;        // what cg_eh.cpp knows of the function's pads
 
 enum EhKind : u8 { EH_NONE = 0, EH_CXX /* __CxxFrameHandler3 */, EH_SEH /* __C_specific_handler */ };
 
+// Which registers of temporaries variables may have, and the blocks where they may not (by position).
+constexpr u32 MOST_FULL = 6;
+struct Lending {
+    u32 registers;
+    u32 full_count;
+    u32 full[MOST_FULL];
+};
+
 struct FnCg {
     Codegen* cg;
     Module* m;
@@ -207,7 +215,8 @@ struct FnCg {
     u32 temps;           // registers temporaries may take: the caller-saved ones, and what was taken of spare_xmms
     u32 spare_xmms;      // callee-saved ones no variable was given: for temporaries, in a loop that has too many
     u32* lent;           // by position: those they may not, which variables have there; or null
-    bool lend;           // variables may have some of those registers
+    Lending lend;
+    u32* temporaries;    // by position: how many general registers they want at once there; or null
     bool out_of_registers;
     u32 locked;          // registers this instruction is using
     u32 taken;           // registers this instruction took for itself: free again after it
@@ -260,6 +269,8 @@ struct FnCg {
     bool aligned;            // offsets in the body are aligned as they are in memory
     Array<LoopPad> pads;
 
+    u32 flags_at, flags_size;  // where in the code the flags say if register flags_of, of that size, is zero
+    Reg flags_of;
     bool flags_free;         // nobody reads the flags as they are now: zero is made by xor
     u32 epilogue;            // the label of the code that returns
     bool epilogue_used;

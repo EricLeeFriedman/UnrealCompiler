@@ -84,6 +84,9 @@ def default_ucc_backend():
     return "ucc-backend"
 
 
+CRASHED = "the compiler crashed (status"  # at the end of compile_module's log, when it did
+
+
 def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
     """(ok, log): `ll_path` compiled to the COFF object `obj_path` by `backend`."""
     opt_flags = shlex.split(os.environ.get("UCC_OPT_FLAGS", ""))
@@ -155,7 +158,10 @@ def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
         return False, "timed out"
     except OSError as e:
         return False, str(e)
-    return r.returncode == 0 and os.path.exists(obj_path), (r.stdout + r.stderr)
+    log = r.stdout + r.stderr
+    if r.returncode < 0 or r.returncode > 0xFFFF:  # a signal, or an exception's code on Windows
+        log += "\n%s %#x)" % (CRASHED, r.returncode & 0xFFFFFFFF)
+    return r.returncode == 0 and os.path.exists(obj_path), log
 
 
 def default_objrun():

@@ -33,18 +33,31 @@ void extend_reg(FnCg* c, Reg to, Reg from, u32 bits, bool sign, u32 size) {
 namespace {
 
 // `to` = x op y, where `to` may be either.
+// The flags say whether `r`, just written, is zero.
+void sets_zero_flag(FnCg* c, u32 size, Reg r) {
+    c->flags_at = asm_at(&c->a);
+    c->flags_size = size;
+    c->flags_of = r;
+}
+
 void alu_three(FnCg* c, Alu op, u32 size, Reg to, Reg x, Reg y) {
     Asm* a = &c->a;
     if (to == y && to != x) {
         if (op != ALU_SUB) {
             alu_rr(a, op, size, to, x);
+            sets_zero_flag(c, size, to);
             return;
         }
         mov_rr(a, size, SCRATCH, y);
         y = SCRATCH;
     }
+    if (to != x && op == ALU_ADD && size >= 4) {
+        x_rm(a, size == 8 ? X_LEA : 0x8D, to, mem_index(x, y, 0, 0));
+        return;
+    }
     if (to != x) mov_rr(a, size, to, x);
     alu_rr(a, op, size, to, y);
+    sets_zero_flag(c, size, to);
 }
 
 void gen_shift(FnCg* c, u32 i, const Inst& inst) {
@@ -59,8 +72,9 @@ void gen_shift(FnCg* c, u32 i, const Inst& inst) {
         Reg x = operand();
         consume(c, inst.a);
         Reg to = def_reg(c, i, x);
-        if (to != x) mov_rr(a, ti.size, to, x);
-        if (by & (ti.size * 8 - 1)) shift_ri(a, op, ti.size, to, static_cast<u8>(by & (ti.size * 8 - 1)));
+        const u8 count = static_cast<u8>(by & (ti.size * 8 - 1));
+        if (to != x || (!count && ti.bits == 32)) mov_rr(a, ti.size, to, x);  // (for the zeroes above 32 bits, when nothing else makes them)
+        if (count) shift_ri(a, op, ti.size, to, count);
         def_done(c, i, inst.op == OP_LSHR || ti.bits == 32 ? VF_ZX : u8{0});
         return;
     }
@@ -213,6 +227,13 @@ void gen_divide(FnCg* c, u32 i, const Inst& inst) {
     def_from(c, i, rest ? RDX : RAX, !sign || ti.bits == 32 ? VF_ZX : u8{0});
 }
 
+// Whether a value is only on the stack.
+bool in_frame(FnCg* c, Operand o) {
+    if (!is_value(o)) return false;
+    const Value& v = *value_of(c, o);
+    return v.cls == C_GPR && v.reg == NO_REG && (v.flags & (VF_IN_MEM | VF_LAZY | VF_FOLDED | VF_DEFERRED)) == VF_IN_MEM && home_reg(c, &v) == NO_REG;
+}
+
 }  // namespace
 
 void gen_binary(FnCg* c, u32 i, const Inst& inst) {
@@ -233,7 +254,7 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
         Reg to = def_reg(c, i, x);
         if (inst.op == OP_MUL) {
             if (is_pow2(static_cast<u32>(imm))) {
-                if (to != x) mov_rr(a, ti.size, to, x);
+                if (to != x || (imm == 1 && ti.bits == 32)) mov_rr(a, ti.size, to, x);
                 if (imm != 1) shift_ri(a, SH_SHL, ti.size, to, static_cast<u8>(std::countr_zero(static_cast<u32>(imm))));
                 if (imm < 0 && ti.size == 8) unary_r(a, UN_NEG, 8, to);  // (-2^31, sign-extended)
             } else {
@@ -246,7 +267,12 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
                 x_rm(a, ti.size == 8 ? X_LEA : 0x8D, to, mem_base(x, op == ALU_ADD ? imm : -imm));
             } else {
                 if (to != x) mov_rr(a, ti.size, to, x);
-                alu_ri(a, op, ti.size, to, imm);
+                if (op == ALU_XOR && imm == -1) {
+                    unary_r(a, UN_NOT, ti.size, to);  // (which leaves the flags as they are)
+                } else {
+                    alu_ri(a, op, ti.size, to, imm);
+                    sets_zero_flag(c, ti.size, to);
+                }
             }
         }
         def_done(c, i, clean);
@@ -259,10 +285,11 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
         def_done(c, i, VF_ZX);
         return;
     }
-    if (inst.op != OP_SUB && is_memory(c, p)) std::swap(p, q);
-    if (is_memory(c, q)) {
+    if (inst.op != OP_SUB && (is_memory(c, p) || (in_frame(c, p) && !is_memory(c, q)))) std::swap(p, q);
+    if (is_memory(c, q) || (in_frame(c, q) && !in_frame(c, p) && (ti.bits == 32 || ti.bits == 64))) {
+        const bool loads = is_memory(c, q);
         Reg x = use_reg(c, p, inst.type);
-        const Mem m = use_loaded(c, q);
+        const Mem m = loads ? use_loaded(c, q) : frame_mem(c, value_of(c, q)->slot);
         consume(c, p);
         consume(c, q);
         Reg to = def_reg(c, i, x);
@@ -276,6 +303,7 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
             const Alu op = inst.op == OP_ADD ? ALU_ADD : inst.op == OP_SUB ? ALU_SUB : inst.op == OP_AND ? ALU_AND : inst.op == OP_OR ? ALU_OR : ALU_XOR;
             if (in_address) alu_rr(a, op, ti.size, to, SCRATCH);
             else alu_rm(a, op, ti.size, to, m);
+            sets_zero_flag(c, ti.size, to);
         }
         def_done(c, i, clean);
         return;
@@ -565,6 +593,16 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
         consume(c, q);
         return one(int_cond(predicate));
     }
+    // One that is on the stack is compared there.
+    if (direct && size >= 4 && in_frame(c, p) != in_frame(c, q)) {
+        const Mem m = frame_mem(c, value_of(c, in_frame(c, p) ? p : q)->slot);
+        if (in_frame(c, q)) alu_rm(a, ALU_CMP, size, use_reg(c, p, cmp.type), m);
+        else if (const_i32(c, q, cmp.type, &imm)) alu_mi(a, ALU_CMP, size, m, imm);
+        else alu_mr(a, ALU_CMP, size, m, use_reg(c, q, cmp.type));
+        consume(c, p);
+        consume(c, q);
+        return one(int_cond(predicate));
+    }
     auto operand = [&](Operand o) { return direct ? use_reg(c, o, cmp.type) : sign ? use_sext(c, o, cmp.type) : use_zext(c, o, cmp.type); };
     Reg x = operand(p);
     if (const_i32(c, q, cmp.type, &imm)) {
@@ -576,7 +614,10 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
                 return one(int_cond(predicate));
             }
         }
-        if (imm == 0 && (predicate == P_EQ || predicate == P_NE || sign)) test_rr(a, size, x, x);
+        const bool known = imm == 0 && predicate <= P_NE && c->flags_at == asm_at(a) && c->flags_of == x && c->flags_size == size;
+        if (known) {
+            // (By the instruction before this one, which made x.)
+        } else if (imm == 0 && (predicate == P_EQ || predicate == P_NE || sign)) test_rr(a, size, x, x);
         else alu_ri(a, ALU_CMP, size, x, imm);
     } else {
         alu_rr(a, ALU_CMP, size, x, operand(q));
@@ -684,7 +725,8 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
             u8 clean = 0;
             // The same bits as a value that stays in its register: another name for it. (A phi's changes
             // at the end of a block, where this may still be wanted.)
-            if (is_value(inst.a) && !(c->values[i].flags & VF_CROSS) && (inst.op == OP_TRUNC || inst.op == OP_ZEXT)) {
+            const bool cut = inst.op == OP_TRUNC && c->values[i].size > to_type.size;  // (wanted with zeroes above it)
+            if (is_value(inst.a) && !cut && !(c->values[i].flags & VF_CROSS) && (inst.op == OP_TRUNC || inst.op == OP_ZEXT)) {
                 const Value from = *value_of(c, inst.a);
                 if (from.reg == NO_REG && home_reg(c, &from) != NO_REG && !(from.flags & VF_ALIAS) && !c->vars[from.var].is_alloca && !c->vars[from.var].doubled &&
                     c->insts[op_payload(inst.a) - 1].op != OP_PHI && (inst.op == OP_TRUNC || (from.flags & VF_ZX))) {
@@ -698,7 +740,8 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
                 x = use_reg(c, inst.a, inst.b);
                 consume(c, inst.a);
                 Reg to = def_reg(c, i, x);
-                if (to != x) mov_rr(a, to_type.size, to, x);
+                if (to != x || cut) mov_rr(a, to_type.size, to, x);
+                if (cut) clean = VF_ZX;
             } else {
                 bool sign = inst.op == OP_SEXT;
                 bool zx = is_value(inst.a) && (value_of(c, inst.a)->flags & VF_ZX);
@@ -848,7 +891,9 @@ void gen_select(FnCg* c, u32 i, const Inst& inst) {
         return;
     }
     // Both values are in registers before the compare: loading one could need the flags' place.
+    c->flags_free = true;
     Reg yes = use_reg(c, x[0], inst.type), no = use_reg(c, x[1], inst.type);
+    c->flags_free = false;
     Flags fl = gen_condition(c, inst.a);
     consume(c, x[0]);
     consume(c, x[1]);

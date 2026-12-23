@@ -92,7 +92,8 @@ For each function:
 
 1. **Inline.** The function is copied with the bodies of the calls it takes in spliced into place. The
    callee must be defined in the module. `__forceinline` is always taken; otherwise the callee's size
-   after its own optimization, less what the call itself costs, must be small. A callee's fixed stack
+   after its own optimization, less what the call itself costs, must be small: 45 instructions, 65 when the
+   programmer wrote `inline`, and half as many again when it is one block, as LLVM has it. A callee's fixed stack
    slots move to the caller's entry, and one with more than 4 KB of them, or that brings the caller past 4 KB
    taken in, is not inlined: they would be there for as long as the caller runs. In a caller that handles exceptions, the callee's calls unwind to
    where the call did, and inside a funclet they are given that funclet. Not taken in: `noinline`,
@@ -103,12 +104,17 @@ For each function:
    - *stack slots to values*: a slot, or a part of one (a member of a struct), that is only read and
      written as a scalar becomes values, with phis where paths meet. Copies of whole structs between
      slots are split into their parts first. Uses that overlap share a part (`add_part`): integers give way, so those of
-     a few bytes are put into and taken out of the larger one they are bytes of, one that is read over two floats is put
+     a few bytes (3, 5, 6 and 7 too, as bit-fields are read and written: `add_odd`) are put into and taken out of the larger one they are bytes of, one that is read over two floats is put
      together from them, and a number in a vector is an element of it. Left on the stack, a number written in pieces and
      read whole costs about 12 cycles, for which the processor waits until the pieces are in the cache. When an offset
-     turns out to be a constant only while the function is rebuilt, it is rebuilt once more;
+     turns out to be a constant only while the function is rebuilt, it is rebuilt once more. What is loaded from one of
+     two addresses, when both are of slots or were just read, is one of the two values (`load_either`): "the smaller of
+     two" takes and gives addresses, and would keep both on the stack;
    - *folding*: constants, identities (`x + 0`), casts of casts and of numbers known to be small, shifts and masks of numbers put together from others (`bits_of`, `only_for`), address arithmetic added up, compares
-     and selects with a known answer;
+     and selects with a known answer, conversions and shuffles of constant vectors. An index into structs of a size that is
+     no power of two is multiplied by an instruction of its own (`write_index`), so another use of it is not another
+     multiplication. The remainder of a division by a constant is made from the quotient, which one of the two often
+     wants next to it (`write_remainder`);
    - *reuse*: an instruction with the same operation and operands as one that dominates it is that
      one. A load is the last value stored or loaded there, when nothing between can have changed it, and two halves
      loaded from beside each other are one load (`load_whole`). What is written to a slot nothing reads is not written;
@@ -142,11 +148,22 @@ of machine code can key on everything the code was made from.
 the test at its end (`opt_turn`), if the test is small and calls nothing. That is simple there because the
 variables are still in memory, so no value of the test is used outside it. After the rebuild, a block that holds only
 phis and a branch on one of them is passed by whoever comes to it with a constant (`opt_jumps`): that is what
-`a && b` leaves behind. Several such blocks may follow each other, and the last way in takes the branch along.
+`a && b` leaves behind. Several such blocks may follow each other, and the last way in takes the branch along. A phi of
+constants whose one use makes another number of it is a phi of those numbers (`compute_before`): a flag that is widened,
+compared and negated to mask something.
+
+**Ways that are known** (`opt_thread.cpp`). After cleaning, a block of a few instructions that decides where to go on by
+something that is known on the way to it (a phi of constants, a number that says which cleanup it was, a test that was
+made before) is copied to the end of the blocks that know, and each goes where it leads. This is what a `return` or
+`break` inside a loop leaves: a flag, tested in every round and once more after the loop. It also gives a loop that still
+tests at its start its test at the end. A value that then has two definitions goes through a stack slot, and the rebuild
+that follows makes it a value again, with phis where they belong. That may show another such way, so it is done up to three
+times. It took `cull` from 1.37 to 1.05 times `-O2`'s time and `hash` from 1.23 to 1.14.
 
 **Tests and small ifs** (`opt_clean.cpp`). Two tests of one number that lead to one place are one test when the numbers
 that lead there are one row, going around: `c >= '0' && c <= '9'` is `c - '0' < 10`. An `if` whose sides only make
-numbers (two instructions together, no load, division or call) for at most two phis becomes selects. What is made on
+numbers (two instructions together, no load, division or call) for at most two phis becomes selects. One that chooses the smaller or the larger of two floats does too, which is one
+instruction (`minss`). What is made on
 a side that was not taken promises nothing, so it loses its `nsw` and `nuw`.
 
 **Short loops** (`opt_unroll.cpp`). Before that, a `for` loop whose counter starts, ends and steps by constants, and goes
@@ -189,7 +206,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_hoist.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_hoist.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## The code generator

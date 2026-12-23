@@ -237,6 +237,14 @@ const char* convention_not_done(u32 cconv) {
     return "a calling convention other than the usual ones";
 }
 
+// Whether an operand that is in a register, and came there from another when it is a value, has what `extend` asks for
+// above its width already.
+bool is_extended(FnCg* c, Operand o, TypeId t, u32 extend, bool from_register) {
+    i32 imm = 0;
+    if (const_i32(c, o, t, &imm)) return imm >= 0;
+    return from_register && is_value(o) && extend == PA_ZEROEXT && (value_of(c, o)->flags & VF_ZX);
+}
+
 }  // namespace
 
 Mem incoming_mem(FnCg* c, u32 slot) {
@@ -521,7 +529,9 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         else if (sources[n].kind == AT_MEM && p.vector) load_part16(c, to, sources[n].mem, p.size);
         else if (sources[n].kind == AT_MEM) load_scalar(c, to, sources[n].mem, p.type);
         else if (sources[n].kind == AT_OPERAND) load_to(c, to, args[p.arg].value, p.type);
-        if (u32 extend = extension(p)) extend_reg(c, to, to, type_info(c, p.type).bits, extend == PA_SIGNEXT, 4);
+        if (u32 extend = extension(p); extend && !is_extended(c, args[p.arg].value, p.type, extend, sources[n].kind == AT_REG)) {
+            extend_reg(c, to, to, type_info(c, p.type).bits, extend == PA_SIGNEXT, 4);
+        }
     }
     c->flags_free = false;
     if (!direct && callee.kind == AT_MEM) mov_rm(a, 8, RAX, callee.mem);
@@ -610,8 +620,10 @@ void gen_ret(FnCg* c, const Inst& inst) {
             c->flags_free = true;
             load_fixed(c, r, inst.a, inst.type);
             c->flags_free = false;
-            u32 flags = c->f->ret_attrs ? c->m->param_attrs[c->f->ret_attrs].flags : 0;
-            if (ti.cls == C_GPR && ti.bits < 32 && (flags & (PA_ZEROEXT | PA_SIGNEXT))) extend_reg(c, RAX, RAX, ti.bits, flags & PA_SIGNEXT, 4);
+            const u32 flags = c->f->ret_attrs ? c->m->param_attrs[c->f->ret_attrs].flags : 0, extend = flags & (PA_ZEROEXT | PA_SIGNEXT);
+            if (ti.cls == C_GPR && ti.bits < 32 && extend && !is_extended(c, inst.a, inst.type, extend, true)) {
+                extend_reg(c, RAX, RAX, ti.bits, extend & PA_SIGNEXT, 4);
+            }
         }
         consume(c, inst.a);
     }

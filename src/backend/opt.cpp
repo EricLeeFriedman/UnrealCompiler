@@ -474,6 +474,7 @@ void learn(Driver* d, u32 index) {
         }
     }
     info->size = size;
+    info->straight = f.block_count == 1;
     info->slots = slots < 0xFFFFFFFF ? static_cast<u32>(slots) : 0xFFFFFFFF;
     const Symbol& s = m->symbols.data[f.symbol];
     if (!unwinds && !edge_out && opt_on(o, OPT_UNWIND) && body_is_known(s)) o->sym[f.symbol] |= SYM_NOUNWIND;
@@ -494,6 +495,8 @@ void store_body(Opt* o, Function* f, const Body* b) {
     m->extra.append(b->extra.data, b->extra.count);
     if (b->locs.arena) m->inst_locs.append(b->locs.data, b->locs.count);
 }
+
+constexpr u32 MOST_THREADED = 3;  // times that ways through a function are sought, as one found may show another
 
 void optimize_function(Driver* d, u32 index) {
     Opt* o = &d->opt;
@@ -520,7 +523,19 @@ void optimize_function(Driver* d, u32 index) {
             opt_rebuild(o, body_view(&bodies[5], o), &bodies[1]);
         }
         opt_jumps(o, &bodies[1]);
-        opt_clean(o, body_view(&bodies[1], o), &bodies[2]);
+        bool chose = opt_clean(o, body_view(&bodies[1], o), &bodies[2]);
+        for (u32 round = 0; round < MOST_THREADED; round++) {
+            Body threaded = {}, cleaned = {}, rebuilt = {};
+            const bool found = opt_thread(o, body_view(&bodies[2], o), &threaded);
+            if (!found && !chose) break;
+            if (opt_rebuild(o, body_view(found ? &threaded : &bodies[2], o), &rebuilt)) {
+                opt_clean(o, body_view(&rebuilt, o), &cleaned);
+                rebuilt = {};
+                opt_rebuild(o, body_view(&cleaned, o), &rebuilt);
+            }
+            opt_jumps(o, &rebuilt);
+            chose = opt_clean(o, body_view(&rebuilt, o), &bodies[2]);
+        }
         const bool moved = opt_hoist(o, body_view(&bodies[2], o), &bodies[4]);
         store_body(o, f, &bodies[moved ? 4 : 2]);
         f->coro_frame = o->followed.data[0];

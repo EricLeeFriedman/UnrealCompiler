@@ -904,12 +904,25 @@ void gen_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
         cg_fail(c, "atomicrmw on this type");
         return;
     }
+    const bool plain = inst.sub == RMW_ADD || inst.sub == RMW_SUB || inst.sub == RMW_AND || inst.sub == RMW_OR || inst.sub == RMW_XOR;
+    if (plain && !c->values[i].uses && !(c->values[i].flags & VF_CROSS)) {
+        // What was there is not asked for.
+        const Alu op = inst.sub == RMW_ADD ? ALU_ADD : inst.sub == RMW_SUB ? ALU_SUB : inst.sub == RMW_AND ? ALU_AND : inst.sub == RMW_OR ? ALU_OR : ALU_XOR;
+        const Mem m = data_address(c, inst.a, inst.flags);
+        lock_alu_mr(a, op, size, m, use_reg(c, inst.b, inst.type));
+        consume_address(c, inst.a);
+        consume(c, inst.b);
+        return;
+    }
     if (inst.sub == RMW_XCHG || inst.sub == RMW_ADD || inst.sub == RMW_SUB) {
         Mem m = data_address(c, inst.a, inst.flags);
         Reg r = take_g(c);
+        i64 by = 0;
+        const bool less = inst.sub == RMW_SUB, known = less && const_int(c, inst.b, inst.type, &by);
         if (fp) x_rr(a, size == 8 ? X_MOVD_FROM_XMM | E_W : X_MOVD_FROM_XMM, use_reg(c, inst.b, inst.type), r);
+        else if (known) mov_ri(a, r, ti.size == 8 ? 0 - static_cast<u64>(by) : static_cast<u32>(0 - static_cast<u64>(by)));
         else load_to(c, r, inst.b, inst.type);
-        if (inst.sub == RMW_SUB) unary_r(a, UN_NEG, ti.size, r);
+        if (less && !known) unary_r(a, UN_NEG, ti.size, r);
         if (inst.sub == RMW_XCHG) xchg_mr(a, size, m, r);
         else lock_xadd(a, size, m, r);
         consume_address(c, inst.a);
@@ -967,6 +980,25 @@ void gen_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
     }
 }
 
+namespace {
+
+// How many instructions after a cmpxchg take what it gives apart, when nothing else uses it. It then never is in memory.
+u32 takers_of(const FnCg* c, u32 i) {
+    const Value& v = c->values[i];
+    const Block& b = c->blocks[c->block];
+    if (v.flags & VF_CROSS) return 0;
+    u32 uses = 0, count = 0;
+    while (uses < v.uses && i + count + 1 < b.first_inst + b.inst_count) {
+        const Inst& next = c->insts[i + count + 1];
+        if (next.op != OP_EXTRACTVALUE || next.a != op_value(i + 1) || c->extra[next.b + 1] != 1) return 0;
+        count++;
+        uses += !(c->values[i + count].flags & VF_DEAD);
+    }
+    return uses == v.uses ? count : 0;
+}
+
+}  // namespace
+
 void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     const u32* x = c->extra + inst.a;
@@ -1002,6 +1034,25 @@ void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
     Mem m = data_address(c, x[0], inst.flags);
     Reg next = use_reg(c, x[2], inst.type);
     lock_cmpxchg(a, ti.store, m, next);
+    if (const u32 after = takers_of(c, i)) {
+        setcc(a, CC_E, SCRATCH);
+        consume_address(c, x[0]);
+        consume(c, x[1]);
+        consume(c, x[2]);
+        for (u32 j = i + 1; j <= i + after; j++) {
+            if (c->values[j].flags & VF_DEAD) continue;
+            if (c->extra[c->insts[j].b + 2] == 0) {
+                def_from(c, j, RAX);
+                continue;
+            }
+            const Reg to = def_reg(c, j);
+            x_rr(a, X_MOVZX8, to, SCRATCH);
+            def_done(c, j, VF_ZX);
+        }
+        c->values[i].uses = 0;
+        c->skip = after;
+        return;
+    }
     Mem to = def_mem(c, i);
     x_rm(a, E_0F | 0x94, 0, mem_plus(to, flag_at));  // sete
     mov_mr(a, ti.store, to, RAX);

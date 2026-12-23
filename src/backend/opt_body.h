@@ -48,6 +48,7 @@ struct FnInfo {
     u8 has_pads;      // it handles exceptions
     u8 pad_calls;     // a handler or cleanup of its own makes a plain call that may throw
     u8 inner_unwind;  // one of its handlers or cleanups unwinds to another
+    u8 straight;      // it is one block: all of it runs when it is called
     u8 only_once;     // nothing but one call refers to it
     u8 skip;          // it is left as it is
 };
@@ -139,6 +140,8 @@ inline u8 callee_flags(const Opt* o, const CallWords* call) {
     return op_kind(call->callee) == OPK_GLOBAL && op_payload(call->callee) < o->sym_count ? o->sym[op_payload(call->callee)] : u8{0};
 }
 bool call_unwinds(const Opt* o, const CallWords* call);
+// Whether an instruction may go when nothing uses its value.
+bool is_removable(const Opt* o, const View& v, const Inst& inst);
 // The size of what is allocated, or false when it is not known here or not in the entry block.
 bool fixed_alloca(Opt* o, const Inst& inst, u64* size);
 
@@ -151,7 +154,9 @@ bool opt_turn(Opt* o, const View& in, Body* out);
 // Writes `out` always. True: with what it found out, more slots can be made into values another time.
 bool opt_rebuild(Opt* o, const View& in, Body* out);
 void opt_jumps(Opt* o, Body* b);  // (in place)
-void opt_clean(Opt* o, const View& in, Body* out);
+// Writes `out` always. True: an address is chosen from two now, so that opt_rebuild may find something.
+bool opt_clean(Opt* o, const View& in, Body* out);
+bool opt_thread(Opt* o, const View& in, Body* out);  // of what opt_clean wrote; opt_rebuild has to follow
 bool opt_hoist(Opt* o, const View& in, Body* out);  // of what opt_clean wrote
 
 // ---- constants (opt_fold.cpp) ---------------------------------------------------------------------

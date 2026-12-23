@@ -437,7 +437,7 @@ bool used_from_memory(const Analysis* an, u32 i, u32 written) {
     const TyInfo& ti = type_info(c, load.type);
     if (ti.kind == TY_VECTOR || (ti.cls != C_GPR && ti.cls != C_XMM)) return false;
     if (c->values[i].size != ti.size) return false;  // (wanted wider than it is in memory)
-    const Operand other = user.a == op_value(i + 1) ? user.b : user.a;
+    const Operand other = user.op != OP_SEXT && user.a == op_value(i + 1) ? user.b : user.a;
     i32 imm = 0;
     // (`test` takes a byte of memory and a constant.)
     if (user.op == OP_AND && (c->values[by].flags & VF_DEFERRED) && const_i32(c, other, load.type, &imm)) return imm >= 0 && imm <= 255;
@@ -445,6 +445,7 @@ bool used_from_memory(const Analysis* an, u32 i, u32 written) {
         case OP_ICMP: return ti.bits == 8 || ti.bits == 16 || ti.bits == 32 || ti.bits == 64;
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_AND: case OP_OR: case OP_XOR:
             return (ti.bits == 32 || ti.bits == 64) && !const_i32(c, other, load.type, &imm) && (user.op != OP_SUB || user.b == op_value(i + 1));
+        case OP_SEXT: return (ti.bits == 8 || ti.bits == 16 || ti.bits == 32) && type_info(c, user.type).cls == C_GPR;
         case OP_FCMP: case OP_FADD: case OP_FSUB: case OP_FMUL: case OP_FDIV: return ti.kind != TY_HALF;
         default: return false;
     }

@@ -217,6 +217,19 @@ void gen_divide(FnCg* c, u32 i, const Inst& inst) {
     }
     consume(c, inst.a);
     consume(c, inst.b);
+    // Most numbers are small, and dividing 32 bits takes many processors a fraction of the time.
+    const bool either = ti.size == 8 && y != SCRATCH;
+    const u32 wide = either ? asm_label(a) : 0, done = either ? asm_label(a) : 0;
+    if (either) {
+        mov_rr(a, 8, SCRATCH, RAX);
+        alu_rr(a, ALU_OR, 8, SCRATCH, y);
+        shift_ri(a, SH_SHR, 8, SCRATCH, 32);
+        jcc_to(a, CC_NE, wide);
+        alu_rr(a, ALU_XOR, 4, RDX, RDX);
+        unary_r(a, UN_DIV, 4, y);
+        jmp_to(a, done);
+        asm_bind(a, wide);
+    }
     if (sign) {
         if (ti.size == 8) cqo(a);
         else cdq(a);
@@ -224,6 +237,7 @@ void gen_divide(FnCg* c, u32 i, const Inst& inst) {
         alu_rr(a, ALU_XOR, 4, RDX, RDX);
     }
     unary_r(a, sign ? UN_IDIV : UN_DIV, ti.size, y);
+    if (either) asm_bind(a, done);
     def_from(c, i, rest ? RDX : RAX, !sign || ti.bits == 32 ? VF_ZX : u8{0});
 }
 
@@ -248,6 +262,15 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
         p = inst.b;
         q = inst.a;
     }
+    if (inst.op == OP_SUB && const_i32(c, p, inst.type, &imm) && imm == 0) {
+        const Reg x = use_reg(c, q, inst.type);
+        consume(c, q);
+        const Reg to = def_reg(c, i, x);
+        if (to != x) mov_rr(a, ti.size, to, x);
+        unary_r(a, UN_NEG, ti.size, to);
+        def_done(c, i, clean);
+        return;
+    }
     if (const_i32(c, q, inst.type, &imm)) {
         Reg x = use_reg(c, p, inst.type);
         consume(c, p);
@@ -257,6 +280,10 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
                 if (to != x || (imm == 1 && ti.bits == 32)) mov_rr(a, ti.size, to, x);
                 if (imm != 1) shift_ri(a, SH_SHL, ti.size, to, static_cast<u8>(std::countr_zero(static_cast<u32>(imm))));
                 if (imm < 0 && ti.size == 8) unary_r(a, UN_NEG, 8, to);  // (-2^31, sign-extended)
+            } else if (const i32 odd = imm > 0 ? imm >> std::countr_zero(static_cast<u32>(imm)) : 0; odd == 3 || odd == 5 || odd == 9) {
+                // (Two steps of one cycle, where a multiplication takes three.)
+                x_rm(a, ti.size == 8 ? X_LEA : 0x8D, to, mem_index(x, x, static_cast<u8>(odd == 3 ? 1 : odd == 5 ? 2 : 3), 0));
+                if (odd != imm) shift_ri(a, SH_SHL, ti.size, to, static_cast<u8>(std::countr_zero(static_cast<u32>(imm))));
             } else {
                 imul_rri(a, ti.size, to, x, imm);
             }
@@ -713,6 +740,16 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
         case OP_TRUNC: case OP_ZEXT: case OP_SEXT: case OP_PTRTOINT: case OP_INTTOPTR: {
             Reg x = NO_REG;
             u8 clean = 0;
+            if (inst.op == OP_SEXT && is_memory(c, inst.a)) {
+                const Mem from = use_loaded(c, inst.a);
+                consume(c, inst.a);
+                const Reg to = def_reg(c, i);
+                const u32 size = to_type.bits > 32 ? 8 : 4;
+                if (from_type.bits == 32) x_rm(a, X_MOVSXD, to, from);
+                else x_rm(a, x_size(from_type.bits == 8 ? X_MOVSX8 : X_MOVSX16, size), to, from);
+                def_done(c, i, to_type.bits == 32 ? VF_ZX : u8{0});
+                return;
+            }
             // The same bits as a value that stays in its register: another name for it. (A phi's changes
             // at the end of a block, where this may still be wanted.)
             const bool cut = inst.op == OP_TRUNC && c->values[i].size > to_type.size;  // (wanted with zeroes above it)
@@ -763,7 +800,7 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
                 if (to_type.cls == C_XMM) x_rr(a, X_MOVD_TO_XMM | wide, to, x);
                 else x_rr(a, X_MOVD_FROM_XMM | wide, x, to);
             }
-            def_done(c, i);
+            def_done(c, i, to_type.cls == C_GPR && from_type.kind == TY_FLOAT ? VF_ZX : u8{0});
             return;
         }
         case OP_FPEXT: case OP_FPTRUNC: {
@@ -856,6 +893,37 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
 
 // ---- select ---------------------------------------------------------------------------------------
 
+namespace {
+
+// The smaller or the larger of the two numbers that a compare is of: one instruction, which gives the second of its
+// operands when they are equal or one is not a number.
+bool gen_min_max(FnCg* c, u32 i, const Inst& inst) {
+    const u32* x = c->extra + inst.b;
+    if (!is_deferred(c, inst.a, OP_FCMP) || (inst.type != T_FLOAT && inst.type != T_DOUBLE)) return false;
+    const Inst compare = c->insts[op_payload(inst.a) - 1];
+    if (compare.type != inst.type) return false;
+    const bool straight = x[0] == compare.a && x[1] == compare.b, crossed = x[0] == compare.b && x[1] == compare.a;
+    if (!straight && !crossed) return false;
+    bool less = false, first_when_true = true;
+    switch (compare.sub) {
+        case P_OLT: less = true; break;
+        case P_OGT: break;
+        case P_FUGE: less = true; first_when_true = false; break;  // (not less)
+        case P_FULE: first_when_true = false; break;               // (not greater)
+        default: return false;
+    }
+    // Now: when compare.a is less (or greater) than compare.b it is `taken`, else the other.
+    const Operand taken = first_when_true ? x[0] : x[1], other = first_when_true ? x[1] : x[0];
+    const bool smaller = less == (taken == compare.a);
+    value_of(c, inst.a)->uses = 0;
+    consume(c, compare.a);
+    consume(c, compare.b);
+    gen_two(c, i, (smaller ? X_MINPS : X_MAXPS) | fp_scalar(inst.type == T_FLOAT ? 4 : 8), taken, other, inst.type, false);
+    return true;
+}
+
+}  // namespace
+
 void gen_select(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     const u32* x = c->extra + inst.b;
@@ -880,6 +948,7 @@ void gen_select(FnCg* c, u32 i, const Inst& inst) {
         consume(c, x[1]);
         return;
     }
+    if (v->cls == C_XMM && gen_min_max(c, i, inst)) return;
     // Both values are in registers before the compare: loading one could need the flags' place.
     c->flags_free = true;
     Reg yes = use_reg(c, x[0], inst.type), no = use_reg(c, x[1], inst.type);

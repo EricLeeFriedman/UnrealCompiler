@@ -381,6 +381,45 @@ void go_past(Jumps* j, u32 block, u32 phis, u32 decider) {
     }
 }
 
+// Whether a phi is given only constants, by few blocks.
+bool is_of_constants(const Body* b, const Inst& phi) {
+    if (phi.op != OP_PHI || phi.b == 0 || phi.b > 8) return false;
+    for (u32 e = 0; e < phi.b; e++) {
+        if (is_value(b->extra.data[phi.a + 2 * e])) return false;
+    }
+    return true;
+}
+
+// A phi of constants that is used once, by what makes another number of it alone, is a phi of those numbers: "was there
+// one" that is set to 0 or 1 and then widened, compared and negated.
+void compute_before(Jumps* j, u32 i, const u32* user) {
+    Body* b = j->b;
+    Opt* o = j->o;
+    Inst* phi = &b->insts.data[i];
+    for (u32 at = i; j->uses[i] == 1;) {
+        const u32 by = user[at];
+        const Inst use = b->insts.data[by];
+        const bool cast = use.op >= OP_TRUNC && use.op <= OP_BITCAST, two = (use.op >= OP_ADD && use.op <= OP_XOR) || use.op == OP_ICMP;
+        if (!cast && !two) return;  // (what `a` is depends on the operation)
+        const bool first = resolved(o, use.a) == op_value(i + 1), second = two && resolved(o, use.b) == op_value(i + 1);
+        const TypeId type = use.op == OP_ICMP ? T_I1 : use.type;
+        if (first == second || (two && is_value(first ? use.b : use.a)) || o->m->types.data[type].kind != TY_INT) return;
+        Operand made[8] = {};
+        for (u32 e = 0; e < phi->b; e++) {
+            Inst one = use;
+            (first ? one.a : one.b) = b->extra.data[phi->a + 2 * e];
+            made[e] = fold_inst(o, b, &one);
+            if (!made[e] || is_value(made[e])) return;
+        }
+        if (!opt_may(o, OPT_JUMP)) return;
+        for (u32 e = 0; e < phi->b; e++) b->extra.data[phi->a + 2 * e] = made[e];
+        phi->type = type;
+        o->replaced[by] = op_value(i + 1);
+        j->uses[i] = j->uses[by];
+        at = by;
+    }
+}
+
 }  // namespace
 
 void opt_jumps(Opt* o, Body* b) {
@@ -392,12 +431,13 @@ void opt_jumps(Opt* o, Body* b) {
     const u32 n = b->blocks.count;
     // Blocks that only go on to one without phis.
     u32* forward = push_array<u32>(o->scratch, n);
-    bool any = false, decides = false;
+    bool any = false, decides = false, constants = false;
     for (u32 k = 0; k < n; k++) {
         const Inst& end = *end_of(b, k);
         const bool empty = k != 0 && end.op == OP_BR && b->blocks.data[k].inst_count == 1 && end.a != k && count_phis(b, end.a) == 0 && opt_may(o, OPT_JUMP);
         forward[k] = empty ? end.a : k;
         any |= empty;
+        for (u32 i = b->blocks.data[k].first_inst; !constants && b->insts.data[i].op == OP_PHI; i++) constants = !o->replaced[i] && is_of_constants(b, b->insts.data[i]);
         decides |= (end.op == OP_CONDBR || end.op == OP_BR) && b->insts.data[b->blocks.data[k].first_inst].op == OP_PHI;
     }
     for (u32 k = 0; k < n && any; k++) {
@@ -407,17 +447,33 @@ void opt_jumps(Opt* o, Body* b) {
             // (Empty blocks may go around in a circle: that loop has nothing in it and never ends.)
             for (u32 steps = 0; forward[*slot] != *slot && steps < 16; steps++) *slot = forward[*slot];
         }
+        Inst* end = end_of(b, k);
+        if (end->op == OP_CONDBR && end->b == end->type && count_phis(b, end->b) == 0) *end = make_inst(OP_BR, T_VOID, end->b, 0);
     }
-    if (!decides) return;
+    if (!decides && !constants) return;
     j->uses = push_array_zero<u32>(o->scratch, b->insts.count);
-    for (u32 i = b->arg_count; i < b->insts.count; i++) {
-        if (o->replaced[i]) continue;
+    u32* user = push_array<u32>(o->scratch, b->insts.count);  // the last of them
+    const View view = body_view(b, o);
+    // (Backwards, so that what only something unused uses is not used either; the phis first, as they use what comes later.)
+    auto count_uses = [&](u32 i) {
         o->slots.clear();
         inst_operand_slots(o->m, b->extra.data, &b->insts.data[i], &o->slots);
         for (const Operand* slot : o->slots) {
             const Operand v = resolved(o, *slot);
-            if (is_value(v)) j->uses[op_payload(v) - 1]++;
+            if (!is_value(v)) continue;
+            j->uses[op_payload(v) - 1]++;
+            user[op_payload(v) - 1] = i;
         }
+    };
+    for (u32 i = b->arg_count; i < b->insts.count; i++) {
+        if (!o->replaced[i] && b->insts.data[i].op == OP_PHI) count_uses(i);
+    }
+    for (u32 i = b->insts.count; i-- > b->arg_count;) {
+        const Inst& inst = b->insts.data[i];
+        if (!o->replaced[i] && inst.op != OP_PHI && (j->uses[i] || !is_removable(o, view, inst))) count_uses(i);
+    }
+    for (u32 i = b->arg_count; i < b->insts.count && constants; i++) {
+        if (!o->replaced[i] && is_of_constants(b, b->insts.data[i])) compute_before(j, i, user);
     }
     for (u32 k = 1; k < n; k++) {
         const u32 phis = count_phis(b, k);

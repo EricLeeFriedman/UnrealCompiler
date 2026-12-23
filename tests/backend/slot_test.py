@@ -14,7 +14,7 @@ import random
 import subprocess
 import sys
 
-SIZES = {"i8": 1, "i16": 2, "i32": 4, "i64": 8, "float": 4, "double": 8, "ptr": 8, "<2 x float>": 8, "<4 x i8>": 4, "<2 x double>": 16,
+SIZES = {"i8": 1, "i16": 2, "i32": 4, "i64": 8, "i24": 3, "i40": 5, "i48": 6, "i56": 7, "float": 4, "double": 8, "ptr": 8, "<2 x float>": 8, "<4 x i8>": 4, "<2 x double>": 16,
          "<4 x float>": 16, "<2 x i64>": 16, "<4 x i32>": 16, "<8 x i16>": 16, "<16 x i8>": 16}
 MASK = (1 << 64) - 1
 DATA = bytes(random.Random(5).randrange(256) for _ in range(256))
@@ -52,12 +52,15 @@ class Maker:
         if not fits:
             return None
         slot = self.rng.choice(fits)
+        if size in (3, 5, 6, 7):
+            step = self.rng.choice([1, 2, 4, 8])
+            return slot, self.rng.randrange((self.slots[slot] - size) // step + 1) * step
         step = 1 if self.rng.random() < 0.1 else min(size, 8) if self.rng.random() < 0.3 else size
         return slot, self.rng.randrange((self.slots[slot] - size) // step + 1) * step
 
     def store(self, out, steps, slot, at, t):
         size = SIZES[t]
-        if t in ("i8", "i16", "i32", "i64") and self.rng.random() < 0.4:
+        if t.startswith("i") and self.rng.random() < 0.4:
             n = self.rng.choice([0, 1, self.rng.randrange(1 << 8 * size)])
             bytes_ = n.to_bytes(size, "little")
             value = str(n - (1 << 8 * size) if n >> (8 * size - 1) else n)
@@ -241,7 +244,7 @@ next.{k}:
     subprocess.run([args.backend, "opt", module, "-o", printed], check=True)
     with open(printed, encoding="utf-8") as f:
         free = sum(" alloca " not in body for body in f.read().split("\ndefine ") if "@f." in body.split("(")[0])
-    if free * 3 < args.functions:
+    if free * 4 < args.functions:
         print(f"only {free} of {args.functions} functions are left with no slot")
         failed += 1
     print(f"{args.functions} functions, {free} left with no slot, {failed} failures")

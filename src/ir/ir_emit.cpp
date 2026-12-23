@@ -13632,9 +13632,13 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         for (u32 item = listed ? p->nodes.data[init].first : 0; item != 0; item = p->nodes.data[item].next) {
             NodeKind item_kind = p->nodes.data[item].kind;
             PackUse use = {};
-            // (A string initializes as many characters as it holds, not one.)
-            if (item_kind == NodeKind::String && canonical_type(s, made).kind == TypeKind::Builtin) return fail(e, "new of an array with initializers");
-            if (item_kind != NodeKind::Pack) {
+            // (A string initializes as many characters as it holds, not one: "new char[]{"ab"}".)
+            const u32 literal = canonical_type(s, made).kind == TypeKind::Builtin ? literal_for_array(e, item, type_array(s, made, 1, false)) : 0;
+            if (literal != 0) {
+                const QualType held = body_expr(&e->typer, literal).type;
+                if (item != p->nodes.data[init].first || item != p->nodes.data[init].last || held == 0) return fail(e, "new of an array with initializers");
+                listed_count += canonical_type(s, held).b;
+            } else if (item_kind != NodeKind::Pack) {
                 ++listed_count;
             } else if (body_pack_use(&e->typer, item, &use)) {
                 listed_count += use.count;
@@ -13658,11 +13662,14 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
     }
     bool plain_array = canonical_type(s, made).kind == TypeKind::Array && !is_array_of_objects(s, made, bound != 0) && empty_init &&
                        ((bound == 0 && placement != 0 && (!has_init || p->nodes.data[init].kind == NodeKind::ParenInit)) || (bound != 0 && placement == 0 && (!has_init || p->nodes.data[init].kind == NodeKind::ParenInit)));
-    if ((canonical_type(s, made).kind == TypeKind::Array && !plain_array) || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
+    // "new char[2][4]{"ab", "cd"}": rows of characters, each from a string literal.
+    bool text_rows = canonical_type(s, made).kind == TypeKind::Array && bound != 0 && placement == 0 && !empty_init;
+    for (u32 item = text_rows ? p->nodes.data[init].first : 0; item != 0 && text_rows; item = p->nodes.data[item].next) text_rows = literal_for_array(e, item, made) != 0;
+    if ((canonical_type(s, made).kind == TypeKind::Array && !plain_array && !text_rows) || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
     Scalar sc = scalar_of(s, made);
     bool is_class = canonical_type(s, made).kind == TypeKind::Record;
     if (is_class && plain_layout(s, made) == nullptr) return fail(e, "new of a class that is not plain");
-    if (!is_class && !plain_array && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
+    if (!is_class && !plain_array && !text_rows && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
     Val v = {};
     v.type = typed.type;
     v.scalar = Scalar{kPointer, 64, false};
@@ -13887,6 +13894,15 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                     if (item_kind == NodeKind::Pack || item_kind == NodeKind::Designator) return fail(e, "new of an array of objects with a constructor, with these initializers");
                 }
             }
+            // "new char[n]{"ab"}": the literal's characters are as many initializers.
+            u32 literal = 0;
+            u64 literal_length = 0;
+            if (has_init && !made_each && per == 1 && canonical_type(s, made).kind == TypeKind::Builtin && p->nodes.data[init].first == p->nodes.data[init].last) {
+                literal = literal_for_array(e, p->nodes.data[init].first, type_array(s, made, 1, false));
+                const QualType held = literal != 0 ? body_expr(&e->typer, literal).type : 0;
+                if (literal != 0 && held == 0) return fail(e, "new of an array with initializers");
+                if (literal != 0) given_items = literal_length = canonical_type(s, held).b;
+            }
             u32 cookie = align > 8 ? align : 8;
             Str asked = bytes;
             if (counted) {
@@ -13991,10 +14007,8 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                 }
                 u64 at = 0;
                 // "new char[4]{"ab"}": the literal's characters, the zeros after them already there.
-                u32 first_item = p->nodes.data[init].first;
-                u32 literal = !listed && per == 1 && known != 0 && first_item == p->nodes.data[init].last ? literal_for_array(e, first_item, type_array(s, made, known, false)) : 0;
-                if (literal != 0) literal_into_array(e, literal, v.text, known * size, align);
-                for (u32 item = literal != 0 ? 0 : first_item; item != 0 && e->why == nullptr; item = p->nodes.data[item].next) {
+                if (literal != 0) literal_into_array(e, literal, v.text, literal_length * size, align);
+                for (u32 item = literal != 0 ? 0 : p->nodes.data[init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next) {
                     NodeKind item_kind = p->nodes.data[item].kind;
                     if (item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
                     // ("args...": each element of the pack in turn.)
@@ -14004,7 +14018,12 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                     for (u32 k = 0; k < (expanded ? use.count : 1) && e->why == nullptr; ++k, ++at) {
                         u32 pack_before = expanded ? body_pack_begin(&e->typer, use, k) : 0;
                         u32 value_node = expanded ? p->nodes.data[item].first : item;
-                        if (is_class) {
+                        // ("new char[2][4]{"ab", "cd"}": each literal's characters in its row.)
+                        const u32 row = literal_for_array(e, value_node, made);
+                        if (row != 0) {
+                            ensure_block(e);
+                            literal_into_array(e, row, at == 0 ? v.text : offset_address(e, v.text, at * size), size, align);
+                        } else if (is_class) {
                             Val object = expr(e, value_node);
                             if (e->why == nullptr && (canonical_type(s, object.type).kind != TypeKind::Record || tag_key(s, canonical_type(s, object.type).a) != tag_key(s, canonical_type(s, made).a))) return fail(e, "new of an array with initializers");
                             if (e->why == nullptr) {

@@ -195,6 +195,7 @@ enum : u8 {
                                  // Why::Substitution if it does not hold. A class template's: its
                                  // requires-clause was checked, kInstClauseFails if it does not hold
     kInstClauseFails = 1 << 6,   // a class template's requires-clause does not hold for the arguments
+    kInstAmbiguous = 1 << 7,     // two partial specializations match and neither is the more specialized: using the class is an error
 };
 
 // A template with its arguments: a specialization of a class template, an alias template or a
@@ -491,6 +492,7 @@ enum class DiagCode : u16 {
     InvalidConversion,
     NoMember,
     MemberInTwoBases,
+    AmbiguousSpecialization,
     BitFieldTooWide,
     ConstexprNotConstant,
     JumpOutsideLoop,

@@ -663,6 +663,8 @@ struct Sema {
     Array<Entity> exported_bases;       // the instances of class templates (`decl` their class, `inst`) that a class declared
     bool exported_bases_built;          //   "__declspec(dllexport)" here derives from directly: exported
                                         //   with it. Filled the first time one is asked about.
+    u32 gnu_words;                      // which of the words asked about on hot paths are written in an
+    bool gnu_words_built;               //   "__attribute__" here, one bit each. Filled the first time.
     Array<Entity> instantiated_here;    // the instances of class and function templates (`inst`) this translation
     bool instantiated_here_built;       //   unit explicitly instantiates, "template struct X<int>;" (`decl` that
                                         //   declaration), not extern. Filled the first time one is asked about.

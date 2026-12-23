@@ -2298,9 +2298,13 @@ bool mangle_function(Mangler* m, u32 fn) {
 // `attribute_only`: the GNU spelling alone, as after a declarator, where no __declspec of the
 // declaration's is written.
 static bool declspec_in(Sema* s, u32 tok, u32 end, Str word, bool attribute_only = false) {
+    bool braced = false;
     for (; tok + 1 < end; ++tok) {
-        // (GNU's "__attribute__((dllexport))" and "((selectany))" say the same.)
-        if (kw_at(s, tok) == Kw::attribute && tok_is(s, tok + 1, Tok::LParen) && (str_eq(word, str_lit("dllexport")) || str_eq(word, str_lit("dllimport")) || str_eq(word, str_lit("selectany")))) {
+        // (GNU's "__attribute__((dllexport))" and "((selectany))" say the same. Not one inside
+        // braces, a member's or a body's; and after a declarator nothing is looked for past them.)
+        braced = braced || tok_is(s, tok, Tok::LBrace);
+        if (attribute_only && braced) break;
+        if (!braced && kw_at(s, tok) == Kw::attribute && tok_is(s, tok + 1, Tok::LParen) && (str_eq(word, str_lit("dllexport")) || str_eq(word, str_lit("dllimport")) || str_eq(word, str_lit("selectany")))) {
             u32 depth = 0;
             for (u32 at = tok + 1; at < end; ++at) {
                 if (tok_is(s, at, Tok::LParen)) ++depth;

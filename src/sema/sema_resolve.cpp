@@ -326,10 +326,12 @@ static bool read_vector_attribute(Sema* s, u32 first, u32 end, Env env, u32* siz
 // integer type of the mode's size, signed or not as `type` is. `type` itself where there is none.
 static QualType apply_mode_attribute(Sema* s, u32 first, u32 end, QualType type) {
     if (type == 0 || is_unresolved(s, type)) return type;
+    // (Only an integer takes a mode: nothing is looked for otherwise, a class's specifiers
+    // being its whole body.)
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin) || c.builtin == Builtin::Bool) return type;
     for (u32 t = first; t + 2 < end; ++t) {
         if (!(text_is(s, t, "mode") || text_is(s, t, "__mode__")) || !tok_is(s, t + 1, Tok::LParen)) continue;
-        const Type c = canonical_type(s, type);
-        if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin) || c.builtin == Builtin::Bool) return type;
         u32 at = t + 2;
         bool qi = text_is(s, at, "QI") || text_is(s, at, "__QI__") || text_is(s, at, "byte") || text_is(s, at, "__byte__");
         bool hi = text_is(s, at, "HI") || text_is(s, at, "__HI__");

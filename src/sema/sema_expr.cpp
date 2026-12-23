@@ -4570,6 +4570,44 @@ static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u
     return ok;
 }
 
+// The place of a name nothing declares, as far as a template matters: whether it stands in one, and whether in a class
+// with a base that depends on its parameters (where the base may have it). Told by the two declarations before it.
+struct NamePlace {
+    bool templated;
+    bool dependent_base;
+};
+UC_ASSERT_PLAIN_DATA(NamePlace);
+
+static NamePlace name_place(Sema* s, u32 tok) {
+    const Parser* p = s->p;
+    u32 last = 0, home = 0;  // the last declaration of any kind, and the last function or class
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.tok >= tok || d.scope == 0) continue;
+        if (last == 0 || d.tok >= p->decls.data[last].tok) last = decl;
+        if (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate && d.kind != DeclKind::Class && d.kind != DeclKind::ClassTemplate) continue;
+        if (home == 0 || d.tok >= p->decls.data[home].tok) home = decl;
+    }
+    NamePlace place = {};
+    for (u32 pass = 0; pass < 2; ++pass) {
+        const u32 decl = pass == 0 ? last : home;
+        if (decl == 0) continue;
+        const Decl& d = p->decls.data[decl];
+        place.templated |= (d.flags & kDeclTemplated) != 0 || d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::ClassTemplate || d.kind == DeclKind::VarTemplate ||
+                           d.kind == DeclKind::AliasTemplate || d.kind == DeclKind::Concept;
+        if (d.kind == DeclKind::Class && d.own_scope != 0) place.dependent_base |= (p->scopes.data[d.own_scope].flags & kScopeDependentBase) != 0;
+        for (u32 scope = d.scope; scope != 0;) {
+            const Scope& at = p->scopes.data[scope];
+            place.templated |= (at.flags & kScopeTemplated) != 0;
+            const u32* lambda = at.reserved == kScopeOfLambda ? p->lambda_scopes.find(scope) : nullptr;
+            if (lambda != nullptr) place.templated |= lambda_generic(s, *lambda, 0) != 0;  // "[](auto x) { f(x); }"
+            place.dependent_base |= (at.flags & kScopeDependentBase) != 0;
+            scope = at.lexical != 0 ? at.lexical : at.parent;
+        }
+    }
+    return place;
+}
+
 // Whether the unqualified name at `n` is certainly declared nowhere: the parser found no declaration
 // for it, no declaration in the program has the name at all (so no base class, namespace or
 // argument-dependent lookup can find one), and it is not a name the compiler provides ("__builtin_FILE",
@@ -4599,7 +4637,10 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
         if (!strtab_find(&pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= pp->macro_of.count || pp->macro_of.data[version.value] == 0) return !sema_name_is_declared(s, word.ident);
         return true;
     }
-    if (!sema_name_is_declared_outside_blocks(s, word.ident)) return true;
+    if (!sema_name_is_declared_outside_blocks(s, word.ident)) {
+        // (Called in a generic lambda, it may be found by the types of the arguments then.)
+        return !tok_is(s, n.tok + 1, Tok::LParen) || !name_place(s, n.tok).templated;
+    }
     // (Or declared only further on, "void f() { g(1); } void g(int);": a name is found where it is
     // used from what is declared before it, outside a class, whose members are all seen in a member
     // function. Declared in a block, only that.)
@@ -19627,6 +19668,137 @@ static void check_function_only_attributes(Sema* s, u32 decl) {
     }
 }
 
+// An attribute whose arguments are expressions or names of the program's. The words of the others are not looked up.
+static bool attribute_takes_expression(Str name) {
+    static const Str kNames[] = {str_lit("aligned"), str_lit("__aligned__"), str_lit("align"), str_lit("cleanup"), str_lit("__cleanup__"), str_lit("vector_size"), str_lit("__vector_size__")};
+    for (const Str& known : kNames) {
+        if (str_eq(name, known)) return true;
+    }
+    return false;
+}
+
+// Whether "name:" is a label where `t` is the name.
+static bool is_label(Sema* s, u32 t) {
+    if (!tok_is(s, t + 1, Tok::Colon) || t == 0) return false;
+    switch (tok_at(s, t - 1).kind) {
+        case Tok::Semi: case Tok::LBrace: case Tok::RBrace: case Tok::Colon: case Tok::RParen: return true;
+        default: break;
+    }
+    const Kw before = kw_at(s, t - 1);
+    return before == Kw::else_ || before == Kw::do_;
+}
+
+// What is before "::name": whether nothing named `name` can be there, given that no declaration of the file has that name.
+static bool scope_has_no_other_names(Sema* s, u32 colons) {
+    const Parser* p = s->p;
+    const PpToken& before = tok_at(s, colons - 1);
+    if (before.kind != Tok::Identifier) return before.kind != Tok::Greater && before.kind != Tok::GreaterGreater && before.kind != Tok::RParen && before.kind != Tok::RSquare;
+    if (before.reserved != 0) return kw_at(s, colons - 1) != Kw::super;  // ("int ::x", "return ::x", "typename ::x")
+    u32 decl = p->tok_ref.data[colons - 1];
+    if (decl == 0) return false;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Namespace || d.kind == DeclKind::NamespaceAlias) return true;
+    if (d.kind != DeclKind::Class && d.kind != DeclKind::Enum && d.kind != DeclKind::Typedef) return false;
+    return !(d.flags & (kDeclTemplated | kDeclDependent)) && !scope_is_templated(p, d.scope) && !decl_is_dependent(s, decl);
+}
+
+// From an opening bracket: the token of the bracket that closes it, or `end`.
+static u32 closing_bracket(Sema* s, u32 t, u32 end) {
+    u32 depth = 0;
+    for (; t < end; ++t) {
+        switch (tok_at(s, t).kind) {
+            case Tok::LParen: case Tok::LSquare: case Tok::LBrace: ++depth; break;
+            case Tok::RParen: case Tok::RSquare: case Tok::RBrace:
+                if (--depth == 0) return t;
+                break;
+            default: break;
+        }
+    }
+    return end;
+}
+
+// A name that no declaration of the file declares, wherever it stands: in the parameters of a prototype, in the body of
+// a template that nothing uses, in an array's bound... What is no name to look up is left alone: a member after "."
+// or "->", a label, an attribute, the words of an asm statement, what follows "::" where the scope is not known.
+static void check_names_declared(Sema* s) {
+    const Parser* p = s->p;
+    if (p->module_unit != 0 || p->module_imported) return;  // (what a module exports is not read: any name may be declared there)
+    // By identifier: whether something declares it.
+    const u32 idents = p->pp->session->idents.entries.count;
+    u8* declared = static_cast<u8*>(arena_push_zero(&s->arena, idents, 1));
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        if (p->decls.data[decl].name < idents) declared[p->decls.data[decl].name] = 1;
+    }
+    // (After a parse error declarations may be missing.)
+    u32 end = p->toks.count;
+    for (u32 i = 0; i < p->diags.count; ++i) end = p->diags.data[i].tok < end ? p->diags.data[i].tok : end;
+    u32 attribute_end = 0;
+    u32 argument_end = 0;  // of an attribute whose arguments are looked at
+    for (u32 t = 0; t < end; ++t) {
+        const PpToken& tok = p->toks.data[t];
+        if (tok.kind == Tok::LSquare) {
+            if (tok_is(s, t + 1, Tok::LSquare)) attribute_end = closing_bracket(s, t, end);
+            continue;
+        }
+        if (tok.kind != Tok::Identifier) continue;
+        if (tok.reserved != 0) {
+            const Kw kw = kw_at(s, t);
+            if ((kw == Kw::attribute || kw == Kw::declspec) && tok_is(s, t + 1, Tok::LParen)) {
+                attribute_end = closing_bracket(s, t + 1, end);
+            } else if (kw == Kw::asm_) {
+                while (kw_at(s, t + 1) == Kw::volatile_ || kw_at(s, t + 1) == Kw::inline_ || kw_at(s, t + 1) == Kw::goto_) ++t;
+                if (tok_is(s, t + 1, Tok::LParen) || tok_is(s, t + 1, Tok::LBrace)) {
+                    t = closing_bracket(s, t + 1, end);
+                } else {
+                    // "__asm mov eax, x": to the end of the line, or as far as parse_statement reads it.
+                    while (t + 1 < end && !tok_is(s, t + 1, Tok::RBrace) && kw_at(s, t + 1) != Kw::asm_ && !(tok_at(s, t + 1).flags & kTokStartOfLine)) ++t;
+                }
+            } else if (kw == Kw::label) {
+                while (t + 1 < end && !tok_is(s, t + 1, Tok::Semi)) ++t;  // "__label__ a, b;"
+            } else if ((kw == Kw::if_exists || kw == Kw::if_not_exists) && tok_is(s, t + 1, Tok::LParen)) {
+                // (Neither the name asked about nor what depends on it: the parser steps over both.)
+                t = closing_bracket(s, t + 1, end);
+                if (tok_is(s, t + 1, Tok::LBrace)) t = closing_bracket(s, t + 1, end);
+            }
+            continue;
+        }
+        if (t < attribute_end) {
+            // (Of a word before "(" the arguments may be looked at: the word itself names an attribute.)
+            if (attribute_takes_expression(ident_text(s, tok.ident)) && tok_is(s, t + 1, Tok::LParen)) argument_end = closing_bracket(s, t + 1, end);
+            if (t >= argument_end || tok_is(s, t + 1, Tok::LParen)) continue;
+        }
+        if (t < 2 || tok.ident >= idents || declared[tok.ident] || p->tok_ref.data[t] != 0) continue;
+        Str text = ident_text(s, tok.ident);
+        if (str_eq(text, str_lit("__builtin_has_attribute")) && tok_is(s, t + 1, Tok::LParen)) t = closing_bracket(s, t + 1, end);  // (an attribute's name)
+        if (text.len == 0 || text.data[0] == '_') continue;  // (the compiler's own names)
+        if (kw_at(s, t - 2) == Kw::operator_ && tok_at(s, t - 1).kind == Tok::StringLiteral) continue;  // (a literal's suffix: "operator"" i")
+        const bool after_template = kw_at(s, t - 1) == Kw::template_;
+        const u32 before = after_template ? t - 2 : t - 1;
+        if (tok_is(s, before, Tok::Period) || tok_is(s, before, Tok::Arrow) || is_label(s, t) || kw_at(s, before) == Kw::goto_) continue;
+        const bool call = tok_is(s, t + 1, Tok::LParen) || tok_is(s, t + 1, Tok::Less);
+        if (p->lang_c && call) continue;  // (declared by the call, or reported as a call)
+        DiagCode code = DiagCode::UndeclaredIdentifier;
+        if (tok_is(s, before, Tok::ColonColon)) {
+            if (!scope_has_no_other_names(s, before)) continue;
+            if (tok_at(s, before - 1).kind == Tok::Identifier && tok_at(s, before - 1).reserved == 0) code = DiagCode::NoMember;
+        } else {
+            // "final", "override": words only where they stand.
+            if (str_eq(text, str_lit("override")) || str_eq(text, str_lit("final")) || str_eq(text, str_lit("sealed")) || str_eq(text, str_lit("abstract"))) continue;
+            // "&&name" may be the address of a label.
+            bool label = false;
+            for (u32 u = 1; u < end && !label && tok_is(s, before, Tok::AmpAmp); ++u) label = tok_at(s, u).kind == Tok::Identifier && tok_at(s, u).ident == tok.ident && is_label(s, u);
+            if (label) continue;
+            const NamePlace place = name_place(s, t);
+            // A base that is not known until the template is used may have the name (clang takes it so for this target);
+            // a function may be found by the types of the arguments then.
+            if (place.templated && (place.dependent_base || call)) continue;
+        }
+        bool reported = false;
+        for (u32 i = 0; i < s->diags.count && !reported; ++i) reported = s->diags.data[i].tok == t && s->diags.data[i].severity == static_cast<u8>(DiagSeverity::Error);
+        if (!reported) sema_report(s, t, DiagSeverity::Error, code);
+    }
+}
+
 static void check_unknown_type(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -19964,6 +20136,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         a.undecided = false;
         parse_print_body(s->p, arena, body.decl, annotate_expression, &a, annotate_branch);
     }
+    check_names_declared(s);  // (last: what a check above says about a name says more)
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 

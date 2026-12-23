@@ -2845,6 +2845,7 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
             // (A private module fragment is only in a module interface unit, "export module M;".)
             if (private_fragment && p->module_unit == 1) return fail(p, "private module fragment in module implementation unit");
             if (is_module && next.kind != Tok::Semi && !private_fragment) p->module_unit = exported ? 2 : 1;
+            if (!is_module) p->module_imported = true;
             while (!at(p, Tok::Semi) && !at(p, Tok::Eof)) bump(p);
             return expect(p, Tok::Semi, "expected ';' after the module declaration");
         }

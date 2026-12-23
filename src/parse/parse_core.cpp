@@ -314,8 +314,10 @@ void take_tokens(Parser* p, u32 from) {
     pack.value = p->pack_value;
     bool in_pragma = false;
     u32 pragma_first = 0;
+    u32 call = p->pp_calls;
     for (u32 i = from; i < pp->out.count; ++i) {
         const PpToken& token = pp->out.data[i];
+        if (call < pp->calls.count && pp->calls.data[call].tok == i) p->calls.push(PpCall{p->toks.count, pp->calls.data[call++].loc});
         if (token.kind == Tok::PragmaBegin) {
             in_pragma = true;
             pragma_first = i + 1;
@@ -358,6 +360,7 @@ void take_tokens(Parser* p, u32 from) {
     eof.kind = Tok::Eof;
     if (p->toks.count != 0) eof.loc = p->toks.last().loc;
     p->toks.push(eof);
+    p->pp_calls = call;
     p->stats.tokens = p->toks.count - 1;
     p->pack_value = pack.value;
     p->pack_depth = pack.depth;
@@ -421,6 +424,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->vtordisp_value = 0;
     p->vtordisp_depth = 0;
     p->linker_pragmas.init(&p->arena);
+    p->calls.init(&p->arena, pp->calls.count);
     take_tokens(p, 0);
     p->pp_count = pp->out.count;
     p->decls.init(&p->decl_arena);
@@ -493,6 +497,24 @@ void parse_token_place(Parser* p, u32 tok, Str* file, u32* line) {
     *file = str_lit("?");
     *line = 0;
     if (tok < p->toks.count) pp_presumed(p->pp, p->toks.data[tok].loc, file, line);
+}
+
+void parse_token_use(Parser* p, u32 tok, Str* file, u32* line) {
+    *file = str_lit("?");
+    *line = 0;
+    if (tok >= p->toks.count) return;
+    u32 loc = p->toks.data[tok].loc;
+    if (!(p->toks.data[tok].flags & kPpFileLoc)) {
+        // The last call that starts at the token or before it.
+        u32 low = 0, high = p->calls.count;
+        while (low < high) {
+            u32 mid = (low + high) / 2;
+            if (p->calls.data[mid].tok <= tok) low = mid + 1;
+            else high = mid;
+        }
+        if (low != 0) loc = p->calls.data[low - 1].loc;
+    }
+    pp_presumed(p->pp, loc, file, line);
 }
 
 // ---- tokens ---------------------------------------------------------------------------------

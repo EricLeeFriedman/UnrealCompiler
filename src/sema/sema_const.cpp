@@ -1021,6 +1021,16 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
         args = given;
         arg_count = count;
     }
+    for (u32 i = 0; i < fixed; ++i) {
+        if (args[i].kind != ArgKind::Value) continue;
+        // (Into a list of its own where the arguments are still the caller's.)
+        TArg* own = args == given ? given : filled;
+        if (args != own) {
+            for (u32 k = 0; k < arg_count; ++k) own[k] = args[k];
+            args = own;
+        }
+        convert_concept_arg(s, decl, params[i], own, i);
+    }
     u32 inst = function_template_inst(s, decl, 0, args, arg_count);
     Why inner = Why::None;
     if (!eval_constraint(s, init, Env{inst, decl}, out, &inner, 0)) return fail(e, inner == Why::None ? Why::Constraint : inner);
@@ -1103,6 +1113,8 @@ int requirement_holds(Eval* e, const Node& r) {
         QualType of_expression = 0;
         int holds = requirement_expr(s, r.first, e->env, &of_expression);
         if (holds == 0) return 0;
+        // ("{ e } noexcept": false where e certainly may throw. Where that is not told, as before.)
+        if (holds == 1 && (r.reserved & kRequirementNoexcept) && noexcept_operand(s, r.first, e->env) > 0) return 0;
         if (holds == 1 && (r.op != 2 || r.ref == 0)) return 1;
         if (holds == 1 && of_expression != 0) return type_constraint_holds(e, r, of_expression);
         fail(e, Why::Constraint);
@@ -8038,8 +8050,16 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u32 child = n.first;
             if (child == 0) return fail(e, Why::Constant);
             const Node c = s->p->nodes.data[child];
-            QualType type = c.kind == NodeKind::Type ? read_type_id(s, c.tok, c.extra, e->env) : expression_type(e, child, depth + 1);
             const Node named = c.kind == NodeKind::Paren && c.first != 0 ? s->p->nodes.data[c.first] : c;
+            QualType type = 0;
+            // ("sizeof(xs)" of a parameter pack read an element at a time: that element's type.)
+            if (named.kind == NodeKind::Name && named.ref != 0 && s->p->decls.data[named.ref].kind == DeclKind::Param && (s->p->decls.data[named.ref].flags & kDeclPack)) {
+                for (u32 i = s->pack_subs.count; i-- > 0 && type == 0;) {
+                    const PackSub& sub = s->pack_subs.data[i];
+                    if (sub.param == named.ref && sub.arg.kind == ArgKind::Type) type = sub.arg.type;
+                }
+            }
+            if (type == 0) type = c.kind == NodeKind::Type ? read_type_id(s, c.tok, c.extra, e->env) : expression_type(e, child, depth + 1);
             if (type == 0 && named.kind == NodeKind::Name && named.extra < named.tok && kw_at(s, named.extra) == Kw::decltype_) {
                 // A type the parser read as a qualified name, from its first token to its last:
                 // "sizeof(decltype(Segments)::SizeType)".
@@ -8357,7 +8377,8 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             // unless another is known not to hold.
             bool undecided = false;
             Why undecided_why = Why::Constraint;
-            if (e->frame != nullptr) {
+            if (e->frame != nullptr || (s->emit_typer != nullptr && s->emit_typer->lambda_count != 0)) {
+                // (Or in a lambda being generated.)
                 // In a constexpr function's body, run for a call: as its typer judges it, with
                 // the requires-expression's parameters and the function's names in scope.
                 int holds = function_requires(s, node, e->env);
@@ -8476,6 +8497,15 @@ bool enumerator_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
 bool local_of_bound_lambda(Sema* s, u32 decl) {
     const Parser* p = s->p;
     if (!(p->decls.data[decl].flags & kDeclLocal)) return false;
+    // (Or of the generic lambda being generated, its parameters bound in the typer: read as that call's too.)
+    if (const Typer* held = s->emit_typer; held != nullptr) {
+        for (u32 i = 0; i < held->auto_count; ++i) {
+            u32 owner = p->decls.data[held->auto_params[i]].parent;
+            for (u32 x = p->decls.data[decl].parent, steps = 0; owner != 0 && x != 0 && steps < 64; x = p->decls.data[x].parent, ++steps) {
+                if (x == owner) return true;
+            }
+        }
+    }
     for (u32 i = 0; i < s->pack_subs.count; ++i) {
         // (A lambda's parameters are declared in a function's body; those of a template's pack
         // being expanded are not, and are read as the packs are set aside below.)
@@ -8840,7 +8870,7 @@ bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out) {
     return true;
 }
 
-bool object_condition(Sema* s, QualType type, Env env, bool* value) {
+bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value) {
     Eval e = {s, env, Why::None, nullptr, 0};
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
@@ -8850,7 +8880,7 @@ bool object_condition(Sema* s, QualType type, Env env, bool* value) {
     Value object = {};
     Value result = {};
     bool ok = local_object(&e, canonical(s, type) & ~kQualMask, 0, &object, 0) && is_record_value(s, object) &&
-              cast_by_conversion(&e, object, type_builtin(s, Builtin::Bool), &result, 0) && result.object == 0 && !own_kind(s, result);
+              cast_by_conversion(&e, object, to, &result, 0) && result.object == 0 && !own_kind(s, result);
     if (ok) *value = result.bits != 0;
     temp_end(temp);
     return ok;

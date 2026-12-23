@@ -1,0 +1,22 @@
+// "return [&](auto v) { return f(ts...); };" in a function with a pack, its return type deduced:
+// the closure holds a capture for each element, by reference and by value.
+template <class... T> int count(T&&... ts) { return sizeof...(ts); }
+template <class... T> int sum(T... ts) { return (0 + ... + (int)ts); }
+template <class... T> auto by_value(T... ts) {
+    return [=] { return sum(ts...); };
+}
+template <class... T> auto by_reference(T&&... ts) {
+    return [&](auto v) { return count(ts...) * 100 + sum(ts...) * 10 + (int)v; };
+}
+template <class... T> auto named(T... ts) {
+    return [ts...] { return sum(ts...) * 2; };
+}
+int run() {
+    int a = 1, b = 2;
+    auto f = by_value(a, b, 3);
+    auto g = by_reference(a, b);
+    auto h = named('a', 1.5);
+    int before = f() + g(5) * 1000 + h() * 100000;
+    a = 9;
+    return before + g(5) + (int)sizeof(f) * 10000000 + (int)sizeof(g) * 100000000;
+}

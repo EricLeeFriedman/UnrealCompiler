@@ -2090,8 +2090,9 @@ without it, since it names the folder a case was in): the compile unit and its f
 "CodeView" and "CodeViewGHash" module flags (so LLVM writes .debug$S, .debug$T and
 .debug$H), and for each function written from source a DISubprogram (its own name in the
 scope of its namespaces and classes, its mangled name, its type, its file and line), each of
-its instructions the line of the statement it comes from (a token of a macro's body keeps
-the line before: where the macro was used), and its parameters, "this" and local variables
+its instructions the line of the statement it comes from (one a macro's body has is on the
+line the macro is used on: the preprocessor keeps which call each run of such tokens is from,
+`Pp::calls`; what ends with a block, its destructors, is on the line of its "}"), and its parameters, "this" and local variables
 (a DILocalVariable for each one's slot, declared by llvm.dbg.declare; a parameter passed by
 address through DW_OP_deref).
 
@@ -2114,7 +2115,13 @@ of text (166 MB before those), LLVM takes 4.8 s on it (7.5 s), and the sections 
 .debug$T 18.6 MB, .debug$H 2.6 MB and .debug$S 1.9 MB, against clang-cl's 24.7 MB, 3.3 MB
 and 3.6 MB (clang-cl describes more classes: those its globals and inlined functions' locals
 name). Writing all 72 modules takes 51 s with debug information and 32 s without. Not
-yet: global variables, lexical blocks, and lines for the expressions within a statement.
+yet: lexical blocks, lines for the expressions within a statement, and constants that have no
+storage ("constexpr int Limit = 100;" whose address nobody takes).
+
+Each variable the module defines is described too (a DIGlobalVariable attached to it, in the
+compile unit's list): those of namespaces, static members, static locals in their function's
+scope, and constants whose address is taken. `debug_global_of` finds the declaration of each
+definition by its mangled name, in the table of names the module uses.
 
 While a function is generated its text holds a line ";dbgfn <index>" before its
 definition, "  ;loc <line>" lines where the line changes and "  ;var <index>" after each

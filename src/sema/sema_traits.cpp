@@ -4092,6 +4092,7 @@ int const_default_inits(Sema* s, QualType type, u32 depth) {
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
         if (s->p->decls.data[field].kind != DeclKind::Field) return -1;
+        if (s->p->decls.data[field].name == 0 && canonical_type(s, decl_type(s, field, layout->inst)).kind != TypeKind::Record) continue;  // ("int : 8;" is no member)
         if (s->p->decls.data[field].init != 0) {
             if (is_union) return 1;
             continue;

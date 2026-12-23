@@ -34,6 +34,9 @@ bool declares_what_is_made(Sema* s, const Node& n) {
     for (u32 x = n.ref; x < n.extra && x < p->decls.count; ++x) {
         const Decl& v = p->decls.data[x];
         if (v.kind != DeclKind::Var || v.parent != n.last || (v.flags & kDeclTemplated) || has_specifier(s, x, Kw::static_) || has_specifier(s, x, Kw::extern_) || has_specifier(s, x, Kw::typedef_)) continue;
+        bool wrong = false;  // (one declared twice is nothing a jump goes past)
+        for (u32 i = 0; i < s->diags.count && !wrong; ++i) wrong = s->diags.data[i].tok == v.tok && static_cast<DiagCode>(s->diags.data[i].code) == DiagCode::LocalRedefined;
+        if (wrong) continue;
         if (v.init != 0) return true;
         const QualType type = decl_type(s, x, 0);
         if (type != 0 && !is_unresolved(s, type) && type_is_trivial(s, type) == 0) return true;
@@ -114,7 +117,7 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
         switch (a.kind) {
             case NodeKind::DeclStmt: past = past || (labels != nullptr && !p->lang_c && declares_what_is_made(s, a)); break;
             case NodeKind::Return:
-                if (w->gives_nothing && !w->t->in_template && a.first != 0 && p->nodes.data[a.first].kind != NodeKind::InitList) {
+                if (w->gives_nothing && !p->lang_c && !w->t->in_template && a.first != 0 && p->nodes.data[a.first].kind != NodeKind::InitList) {
                     const Expr value = body_expr(w->t, a.first);
                     if (value.type != 0 && !is_unresolved(s, value.type) && is_scalar_value(s, value.type)) sema_report(s, a.tok, DiagSeverity::Error, DiagCode::ValueReturnedFromVoid);
                 }
@@ -177,6 +180,8 @@ void check_const_variable_given_value(Sema* s, u32 decl) {
     if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || home.kind == ScopeKind::Class) return;
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr || x->decl_end <= d.tok || (!tok_is(s, x->decl_end, Tok::Semi) && !tok_is(s, x->decl_end, Tok::Comma))) return;
+    // ('extern "C" const int x;' only declares it, [dcl.link]/8.)
+    if (x->spec_first >= 2 && tok_is(s, x->spec_first - 1, Tok::StringLiteral) && kw_at(s, x->spec_first - 2) == Kw::extern_) return;
     // (With "__declspec(dllimport)" or "selectany" it may be defined elsewhere. "auto [a, b]" declares its names with no value of their own.)
     if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_) || has_specifier(s, decl, Kw::declspec) || has_specifier(s, decl, Kw::auto_) || decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);

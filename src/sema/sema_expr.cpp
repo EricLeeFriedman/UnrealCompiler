@@ -8300,7 +8300,6 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         }
         if (op == Tok::Comma || (op == Tok::Amp && count == 1)) continue;  // take a class as it is
         int k = class_scalar_conversion(s, operands[i], to_bool, &plain[i]);
-        if (to_bool && k != 0) report_ambiguous_conversion(t, t->op_tok, operands[i], type_builtin(s, Builtin::Bool), true);
         if (k == 0) possible = 0;
         if (k < 0 && possible != 0) possible = -1;
     }
@@ -8432,6 +8431,11 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     }
     switch (r.kind) {
         case Overload::None:
+            // The built-in "!", "&&" or "||", which takes a class as a bool. (Not where the class has an operator of its own, the
+            // "!" of _bstr_t, which converts to four pointers.)
+            for (u32 i = 0; to_bool && i < count; ++i) {
+                if (canonical_type(s, operands[i].type).kind == TypeKind::Record) report_ambiguous_conversion(t, t->op_tok, operands[i], type_builtin(s, Builtin::Bool), true);
+            }
             // No operator function, and no built-in operator takes the operands either.
             if (possible == 0) {
                 t->invalid = true;

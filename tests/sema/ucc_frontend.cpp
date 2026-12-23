@@ -203,11 +203,22 @@ int main(int argc, char** argv) {
             ok = false;
         }
         double parse_seconds = seconds_since(t0);
+        if (ok) {
+            // What the compiles that start from the image need not go over again.
+            SemaOptions options = {};
+            options.default_pack = job.pack;
+            options.mark_defaulted_values = 1;
+            sema_begin(&sema, &parser, options);
+            ir_look_over_prefix(&parser, &sema, &out_arena, &trace_arena);
+        }
+        double look_seconds = seconds_since(t0) - parse_seconds;
         if (!ok || !pch_write(pch_out, &pp, job.options, job.pack, 0)) {
             fprintf(stderr, "ucc-frontend: cannot precompile %s into %s (errors %u)\n", job.job_path.data, pch_out, parser.error_count + pp.error_count);
             return 1;
         }
-        printf("pch %s parse %.4f pp %.4f tokens %llu", pch_out, parse_seconds, pp_seconds, static_cast<unsigned long long>(parser.stats.tokens));
+        printf("pch %s parse %.4f pp %.4f look %.4f tokens %llu decls %u listed %u", pch_out, parse_seconds, pp_seconds, look_seconds,
+               static_cast<unsigned long long>(parser.stats.tokens), parser.decls.count,
+               parser.look_variables.count + parser.look_functions.count + parser.look_classes.count);
         if (pch_obj && ir) {
             // Its object: the module of the prefix alone, with only its exported functions.
             auto t1 = std::chrono::steady_clock::now();

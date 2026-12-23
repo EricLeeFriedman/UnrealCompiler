@@ -142,8 +142,8 @@ QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count,
 QualType type_without_noexcept(Sema* s, QualType type) {
     QualType c = canonical(s, type);
     const Type f = type_of(s, c);
-    if (f.kind != TypeKind::Function || !(f.flags & kTypeNoexcept) || (f.flags & kTypeUnresolvedPart)) return c;
-    return canonical(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~kTypeNoexcept)));
+    if (f.kind != TypeKind::Function || !(f.flags & (kTypeNoexcept | kTypeVectorcall)) || (f.flags & kTypeUnresolvedPart)) return c;
+    return canonical(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~(kTypeNoexcept | kTypeVectorcall))));
 }
 
 QualType type_record(Sema* s, u32 class_decl, u32 inst) {
@@ -600,6 +600,101 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
     s->error_count += severity == DiagSeverity::Error;
 }
 
+DeclWalk walk_decls(const Parser* p, u32 looked_over, const Array<u32>& list, Arena* scratch) {
+    DeclWalk w = {};
+    if (looked_over == 0) {
+        w.from = 1;
+        w.count = p->decls.count - 1;
+        return w;
+    }
+    Array<u32> again = {};
+    again.init(scratch, 64);
+    HashMap<u32, u32> seen = {};  // a declaration come to in a name's chain; | kOwner, a class come to as an owner
+    const u32 kOwner = 0x80000000u;
+    seen.init(scratch, 64);
+    for (u32 decl = looked_over; decl < p->decls.count; ++decl) {
+        u32 owner = p->scopes.data[p->decls.data[decl].scope].owner;
+        bool first = false;
+        if (owner != 0 && owner < looked_over && p->decls.data[owner].kind == DeclKind::Class) seen.find_or_add(owner | kOwner, 1, &first);
+        if (first) again.push(owner);
+        u32 x = p->decls.data[decl].prev_named;
+        for (; x != 0 && x < looked_over; x = p->decls.data[x].prev_named) {
+            bool added = false;
+            seen.find_or_add(x, 1, &added);
+            if (!added) break;  // (and so were those before it)
+            again.push(x);
+        }
+    }
+    for (u32 gap = again.count / 2; gap != 0; gap /= 2) {
+        for (u32 i = gap; i < again.count; ++i) {
+            u32 x = again.data[i];
+            u32 at = i;
+            for (; at >= gap && again.data[at - gap] > x; at -= gap) again.data[at] = again.data[at - gap];
+            again.data[at] = x;
+        }
+    }
+    u32* merged = push_array<u32>(scratch, u64{list.count} + again.count);
+    u32 count = 0;
+    for (u32 a = 0, b = 0; a < list.count || b < again.count;) {
+        u32 x = b == again.count || (a < list.count && list.data[a] <= again.data[b]) ? list.data[a] : again.data[b];
+        if (a < list.count && list.data[a] == x) ++a;
+        while (b < again.count && again.data[b] == x) ++b;
+        merged[count++] = x;
+    }
+    w.listed = merged;
+    w.listed_count = count;
+    w.from = looked_over;
+    w.count = count + (p->decls.count - looked_over);
+    return w;
+}
+
+// Whether the class `decl`, or the explicit instantiation, is written "__declspec(spec)" before its name.
+bool class_has_declspec(Sema* s, u32 decl, Str spec) {
+    u32 name_tok = s->p->decls.data[decl].tok;
+    for (u32 tok = name_tok; tok > 0 && name_tok - tok < 64;) {
+        --tok;
+        Kw k = kw_at(s, tok);
+        if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) return false;
+        const PpToken& word = tok_at(s, tok);
+        if (word.kind == Tok::Semi || word.kind == Tok::LBrace || word.kind == Tok::RBrace) return false;
+        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), spec)) return true;
+    }
+    return false;
+}
+
+// Whether one of the passes noted_decls is for may want `decl`: by its kind and where it is
+// declared, which nothing later in the translation unit changes, and for a class whether it is exported.
+static bool is_noted(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const Scope& scope = p->scopes.data[d.scope];
+    const bool outside = d.scope != 0 && d.parent != scope.owner && (scope.kind == ScopeKind::Class || scope.kind == ScopeKind::Namespace);
+    switch (d.kind) {
+        case DeclKind::Function: return outside || (d.flags & kDeclSpecialization) || (d.reserved & kFunctionInstantiation);
+        case DeclKind::FunctionTemplate:
+        case DeclKind::ClassTemplate:
+        case DeclKind::Var: return outside;
+        case DeclKind::Class:
+            if ((d.flags & kDeclSpecialization) || (d.reserved & kClassInstantiation)) return true;
+            return class_has_declspec(s, decl, str_lit("dllexport")) || (!(d.flags & (kDeclTemplated | kDeclLocal)) && sema_declspec(s, decl, str_lit("dllexport")));
+        default: return false;
+    }
+}
+
+Slice<u32> noted_decls(Sema* s) {
+    if (!s->noted_built) {
+        s->noted_built = true;
+        Temp temp = temp_begin(&s->scratch);
+        const DeclWalk walk = walk_decls(s->p, s->p->looked_over, s->p->look_noted, &s->scratch);
+        for (u32 i = 0; i < walk.count; ++i) {
+            u32 decl = walk_decl(walk, i);
+            if (is_noted(s, decl)) s->noted.push(decl);
+        }
+        temp_end(temp);
+    }
+    return Slice<u32>{s->noted.data, s->noted.count};
+}
+
 bool sema_name_is_declared(Sema* s, u32 ident) {
     const Parser* p = s->p;
     if (!s->declared_names_built) {
@@ -645,6 +740,11 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
         case DiagCode::NoMember: return "the class has no member of this name";
         case DiagCode::BitFieldTooWide: return "the width of a bit-field exceeds the width of its type";
+        case DiagCode::AmbiguousConstructor: return "the call of the class's constructors is ambiguous: two are equally good";
+        case DiagCode::BaseInTwoPlaces: return "the class has more than one base of the class pointed to: which one is meant is ambiguous";
+        case DiagCode::BaseInaccessible: return "this base class is also a base of another base: no conversion can name it (it is ambiguous)";
+        case DiagCode::AmbiguousSpecialization: return "two partial specializations of the class template match, neither more specialized than the other";
+        case DiagCode::AmbiguousReference: return "a name that is in two namespaces that using-directives make visible here";
         case DiagCode::MemberInTwoBases: return "a member of this name is in two base classes of the object's class";
         case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
@@ -819,6 +919,9 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->extern_instances.init(&s->arena, 4);
     s->special_defs.init(&s->arena, 1 << 6);
     s->special_list.init(&s->arena, 16);
+    s->noted.init(&s->arena, 1 << 10);
+    s->decltype_lambdas.init(&s->arena, 16);
+    s->decltype_roots.init(&s->arena, 16);
     s->deduction_insts.init(&s->arena);
     s->deductions.init(&s->arena, 1 << 10);
     s->assignable_members.init(&s->arena, 1 << 8);

@@ -52,6 +52,7 @@ CXX/basic/basic.lookup/basic.lookup.unqual/p12.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p13.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p14.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p15.cpp
+CXX/basic/basic.scope/basic.scope.hiding/p2.cpp
 CXX/basic/basic.scope/basic.scope.local/p2.cpp
 CXX/basic/basic.scope/basic.scope.local/p4-0x.cpp
 CXX/basic/basic.scope/basic.scope.pdecl/p9.cpp
@@ -182,6 +183,7 @@ CXX/special/class.copy/p8-cxx11.cpp
 CXX/special/class.dtor/p2.cpp
 CXX/special/class.free/p1.cpp
 CXX/special/class.free/p6.cpp
+CXX/special/class.inhctor/p7.cpp
 CXX/stmt.stmt/stmt.ambig/p1-0x.cpp
 CXX/stmt.stmt/stmt.dcl/p3-0x.cpp
 CXX/stmt.stmt/stmt.label/p1.cpp
@@ -462,6 +464,7 @@ Sema/suppress-deprecated.c
 Sema/thread_local.c
 Sema/transparent-union-pointer.c
 Sema/typedef-prototype.c
+Sema/typedef-redef.c
 Sema/typerep-typespec.c
 Sema/typo-correction-ambiguity.c
 Sema/typo-correction-ambiguity.cpp
@@ -576,6 +579,7 @@ SemaCXX/deleted-operator.cpp
 SemaCXX/deprecated-copy-with-dtor.cpp
 SemaCXX/deprecated-copy-with-user-provided-copy.cpp
 SemaCXX/deprecated-copy-with-user-provided-dtor.cpp
+SemaCXX/derived-to-base-ambig.cpp
 SemaCXX/devirtualize-vtable-marking.cpp
 SemaCXX/dllimport-memptr.cpp
 SemaCXX/do-while-scope.cpp
@@ -676,6 +680,7 @@ SemaCXX/unused-functions.cpp
 SemaCXX/unused-with-error.cpp
 SemaCXX/using-decl-pr4441.cpp
 SemaCXX/using-decl-pr4450.cpp
+SemaCXX/using-hiding.cpp
 SemaCXX/value-dependent-exprs.cpp
 SemaCXX/vararg-default-arg.cpp
 SemaCXX/virtual-function-in-union.cpp
@@ -749,6 +754,7 @@ SemaTemplate/pragma-ms_struct.cpp
 SemaTemplate/recursive-template-instantiation.cpp
 SemaTemplate/sugar-crashes.cpp
 SemaTemplate/temp-param-subst-linear.cpp
+SemaTemplate/temp_class_order.cpp
 SemaTemplate/template-args-deduction-aggregates.cpp
 SemaTemplate/template-class-traits.cpp
 SemaTemplate/template-friend-definition-in-template.cpp

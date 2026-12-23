@@ -74,6 +74,7 @@ enum : u16 {
     kTypeRefLValue = 1 << 4,   // Function: &
     kTypeRefRValue = 1 << 5,   // Function: &&
     kTypeNoProto = 1 << 6,     // Function: written with no parameter list at all (never in C++)
+    kTypeVectorcall = 1 << 10,  // Function: __vectorcall, a calling convention of its own (the others are one on x64)
     kTypeNoexcept = 1 << 8,    // Function: noexcept, noexcept(true), throw() (part of the type from C++17)
     kTypeNoexceptParam = 1 << 9,  // Function: noexcept(E) of a template value parameter E (d), whose value is not known
     kTypeVariable = 1 << 7,    // Array, in C: a variable-length array, b the node of its bound, which is
@@ -195,6 +196,7 @@ enum : u8 {
                                  // Why::Substitution if it does not hold. A class template's: its
                                  // requires-clause was checked, kInstClauseFails if it does not hold
     kInstClauseFails = 1 << 6,   // a class template's requires-clause does not hold for the arguments
+    kInstAmbiguous = 1 << 7,     // two partial specializations match and neither is the more specialized: using the class is an error
 };
 
 // A template with its arguments: a specialization of a class template, an alias template or a
@@ -371,7 +373,7 @@ struct BaseSpec {
     u32 inst;
     u8 is_virtual;
     u8 access;  // kBaseSpecPublic, kBaseSpecProtected or kBaseSpecPrivate
-    u16 reserved2;
+    u16 at;     // where its name is written, in tokens from the class's first specifier (0: too far to say)
 };
 UC_ASSERT_PLAIN_DATA(BaseSpec);
 inline constexpr u8 kBaseSpecPublic = 0;
@@ -505,6 +507,11 @@ enum class DiagCode : u16 {
     InvalidConversion,
     NoMember,
     MemberInTwoBases,
+    AmbiguousConstructor,
+    BaseInTwoPlaces,
+    BaseInaccessible,
+    AmbiguousSpecialization,
+    AmbiguousReference,
     BitFieldTooWide,
     ConstexprNotConstant,
     JumpOutsideLoop,
@@ -660,6 +667,12 @@ struct Sema {
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
+    HashMap<u32, u64> decltype_lambdas; // a Lambda node written in "decltype(...)" to that decltype's place in
+                                        //   decltype_roots << 32 | how many lambdas are written in it up to this one
+    Array<Entity> decltype_roots;       // each decltype with lambdas: its token in `decl`, how many in `inst`
+    bool decltype_lambdas_built;        //   Both are filled the first time one is asked about.
+    Array<u32> noted;                   // the declarations noted_decls gives, found the first time they are
+    bool noted_built;                   //   asked for
     HashMap<u64, u32> outside_defs;     // a class's scope << 32 | a name to the latest function or function
                                         //   template of that name defined outside the class, + 1: an index
                                         //   into outside_list. Filled the first time one is asked for.

@@ -187,7 +187,7 @@ enum class NodeKind : u8 {
     Extension,     // __extension__ x, __real x, __imag x
     Type,          // a type as written: tokens [tok, extra)
     // Statements.
-    Compound,
+    Compound,         // extra: its "}"
     Null,
     DeclStmt,      // declarations [ref, extra) of Parser::decls were made by it; it has no
                    // children, and `last` is the declaration its own are written inside
@@ -293,6 +293,16 @@ struct StaticAssertNote {
     u32 scope;
 };
 UC_ASSERT_PLAIN_DATA(StaticAssertNote);
+
+// A name that lookup finds in two namespaces that using-directives make visible together: what it was taken to name
+// (`decl`), what it names in that one's namespace and in the other. Kept for semantic analysis, which tells whether they are one entity ([namespace.udir]/6).
+struct NameRival {
+    u32 tok;
+    u32 decl;
+    u32 one;
+    u32 other;
+};
+UC_ASSERT_PLAIN_DATA(NameRival);
 
 struct ParseStats {
     u64 tokens;
@@ -463,7 +473,7 @@ struct Parser {
     const KeywordTable* keywords;
 
     Arena arena;  // everything below
-    Arena tok_arena;
+    Arena tok_arena;  // the tokens alone, so that those after a prefix's image go on from them in place
     Array<PpToken> toks;  // the translation unit without pragmas; `reserved` holds the Kw
     Arena decl_arena;
     Array<Decl> decls;    // [0] unused
@@ -484,8 +494,10 @@ struct Parser {
                                     //   tentative parse (dropped from `closers` when it is ended)
     Array<ParseDiag> diags;
     Array<StaticAssertNote> static_asserts;
+    Array<NameRival> rivals;
     Array<u32> guesses;             // the first tokens a guess was made at, for looking into them
     // For semantic analysis:
+    Arena ref_arena;                // tok_ref alone, likewise
     Array<u32> tok_ref;             // by token: the declaration lookup found for a name there; at a
                                     //   class-key or "enum", the class or enum the specifier names
     Array<DeclSyntax> syntax;       // by declaration, where it has one (may be shorter than decls)
@@ -521,7 +533,17 @@ struct Parser {
     u32 vtordisp_depth;
     u32 vtordisp_stack[16];
     u32 pp_count;                   // how many of the preprocessor's tokens were taken
+    Array<PpCall> calls;            // the macro calls the tokens come from, in token order
+    u32 pp_calls;                   // how many of the preprocessor's were taken
     Array<u32> linker_pragmas;      // #pragma comment(lib | linker, ...) and detect_mismatch: first token in pp->out, count
+    // In a precompiled prefix's image (ir_look_over_prefix, ir/ir.h): the declarations before
+    // `looked_over` are the prefix's, and of those the generator goes over only the ones listed,
+    // the others having given a module nothing. 0 without an image: it goes over them all.
+    u32 looked_over;
+    Array<u32> look_variables;      // each list in the order declared
+    Array<u32> look_functions;
+    Array<u32> look_classes;
+    Array<u32> look_noted;          // and those the passes of sema that gather something go over (noted_decls)
 
     u32 pos;            // the current token
     u32 scope;          // the current scope
@@ -595,6 +617,8 @@ Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annot
 
 // "file:line" of a token, for messages.
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);
+// The same, but for a token that a macro's body has, where the macro was used: what a debugger steps to.
+void parse_token_use(Parser* p, u32 tok, Str* file, u32* line);
 // The warnings #pragma diagnostic / #pragma warning have turned off at token `tok` (bit 0: -Wdeprecated-declarations).
 u32 parse_warnings_off_at(const Parser* p, u32 tok);
 

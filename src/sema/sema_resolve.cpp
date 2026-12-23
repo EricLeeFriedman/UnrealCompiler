@@ -2063,6 +2063,34 @@ bool number_expression(Sema* s, u32 node) {
     }
 }
 
+// Whether "__vectorcall" is written for the function whose parameters open at `open`: before it
+// back to where the declaration starts, "float __vectorcall f(", or in the parentheses of the
+// declarator before it, "(__vectorcall *p)(".
+static bool written_vectorcall(const Sema* s, u32 open) {
+    u32 depth = 0;
+    u32 angles = 0;
+    for (u32 t = open, steps = 0; t > 1 && steps < 64; ++steps) {
+        const PpToken& tok = tok_at(s, --t);
+        if (depth == 0 && (tok.kind == Tok::Greater || tok.kind == Tok::GreaterGreater)) {
+            angles += tok.kind == Tok::Greater ? 1 : 2;
+        } else if (depth == 0 && tok.kind == Tok::Less) {
+            // (A template's argument starts here: what is before it is another type's.)
+            if (angles == 0) return false;
+            --angles;
+        } else if (tok.kind == Tok::RParen) {
+            ++depth;
+        } else if (tok.kind == Tok::LParen) {
+            if (depth == 0) return false;
+            --depth;
+        } else if (depth == 0 && (tok.kind == Tok::Semi || tok.kind == Tok::LBrace || tok.kind == Tok::RBrace || tok.kind == Tok::Comma)) {
+            return false;
+        } else if (kw_of(tok) == Kw::vectorcall_) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QualType read_declarator(Reader* r, QualType base, bool* has_name) {
     Sema* s = r->s;
     // Pointer operators, applied in order.
@@ -2327,6 +2355,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     }
                 }
             }
+            if (!s->p->lang_c && written_vectorcall(s, one.open)) function_flags |= kTypeVectorcall;
             base = read_function(r, one.open, one.close - 1, ret, function_flags);
             if (noexcept_param != 0) {
                 const Type made = type_of(s, canonical(s, base));

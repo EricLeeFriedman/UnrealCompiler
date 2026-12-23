@@ -698,7 +698,53 @@ def compiles_nothing(text, skipped):
 # A test only for a host we do not run on ("REQUIRES: system-zos").
 OTHER_HOST = re.compile(r"REQUIRES:.*\bsystem-(?!windows|linux)\w+")
 
-UNSUPPORTED_MODE = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl)|-fobjc|-cl-std|-fopenmp|-fsycl|-fcuda|-emit-|-ast-|-fmodules|-triple\s+(?!x86_64|i[3-6]86)")
+# (What a RUN line asks for that we do not have: another language or target, Apple's blocks and clang's other
+# extensions off by default, and runs that do something else than compile.)
+UNSUPPORTED_MODE = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl)|-fobjc|-cl-std|-fopenmp|-fsycl|-fcuda|-emit-|-ast-|-fmodules|-triple\s+(?!x86_64|i[3-6]86)"
+                              r"|-funknown-anytype|-f(no-)?char8_t|-code-completion-at|\s-fixit\b")
+
+
+def preprocesses_only(run):
+    """Whether the RUN line stops after preprocessing ("-E", "-Eonly"): what the parser says of the file is not clang's concern."""
+    return re.search(r"\s-E(only)?(?=\s|$)", run) is not None
+
+
+def error_lines_of(output, run):
+    """The error lines the frontend printed, without the parser's ("expected ..., at: [tok]") for a run that only preprocesses."""
+    errors = [line.strip() for line in output.splitlines() if line.strip().startswith("error ")]
+    return [e for e in errors if ", at: " not in e] if preprocesses_only(run) else errors
+
+
+def optimize_defines(run):
+    """__OPTIMIZE__ and __OPTIMIZE_SIZE__, which clang predefines for -O1 and up and for -Os and -Oz."""
+    levels = re.findall(r"\s-O([0-3sz]?)(?=\s|$)", run)
+    if not levels or levels[-1] == "0":
+        return ""
+    return "#define __OPTIMIZE__ 1\n" + ("#define __OPTIMIZE_SIZE__ 1\n" if levels[-1] in ("s", "z") else "")
+
+
+def verify_prefixes(run):
+    """The names a RUN line's -verify flags check comments under ("expected" for a bare -verify)."""
+    prefixes = set()
+    for value in re.findall(r"-verify(?:=(\S+))?", run):
+        prefixes |= set(value.split(",")) if value else {"expected"}
+    return prefixes
+
+
+def runs_for_our_targets(runs):
+    """The RUN lines but those for another processor written "-triple=...", where the file has more: its other runs still count."""
+    ours = [r for r in runs if not re.search(r"-triple=(?!x86_64|i[3-6]86|%)", r)]
+    return ours
+
+
+def needs_blocks(run, errors):
+    """Whether what failed is a file's use of Apple's blocks ("^"), which -fblocks turns on and our target does not have."""
+    return "-fblocks" in run and any("^" in e or "__block" in e for e in errors)
+
+
+def asks_about_another_target(text, run):
+    """Whether the file tests __is_target_*() for a target the run names and we are not."""
+    return "__is_target_" in text and re.search(r"-triple[=\s]\s*(?!\S*windows)", run) is not None
 
 
 def compiles_as_cxx(run, path):
@@ -715,7 +761,10 @@ def run_verify_test(args, relative):
     runs = [r for r in run_lines(text) if "%clang_cc1" in r and "-verify" in r and "|" not in r and not r.strip().startswith("not ")]
     if not runs:
         return "not-counted", "no %clang_cc1 -verify RUN line"
-    if any(UNSUPPORTED_MODE.search(r) for r in runs):
+    runs = runs_for_our_targets(runs)
+    if not runs:
+        return "not-counted", "a language, target or mode we do not compile"
+    if any(UNSUPPORTED_MODE.search(r) or asks_about_another_target(text, r) for r in runs):
         return "not-counted", "a language, target or mode we do not compile"
     if OTHER_HOST.search(text):
         return "not-counted", "needs a host we do not run on"
@@ -725,13 +774,11 @@ def run_verify_test(args, relative):
     try:
         for run in runs:
             cxx = compiles_as_cxx(run, path)
-            prefixes = set()
-            for value in re.findall(r"-verify(?:=(\S+))?", run):
-                prefixes |= set(value.split(",")) if value else {"expected"}
+            prefixes = verify_prefixes(run)
             extra = run_defines(run)
             undefines = "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
             extra += undefines
-            extra = std_defines(run, cxx) + extra
+            extra = std_defines(run, cxx) + optimize_defines(run) + extra
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
             if "-ffreestanding" in run:  # (clang's own float.h, stdatomic.h and the like, which that option uses)
@@ -750,6 +797,8 @@ def run_verify_test(args, relative):
                 return "crash", out[-800:]
             got, other_files = collections.Counter(), 0
             for m in re.finditer(r"^\s*(error|warning) (.*?)\((\d+)\): (.*)$", out, re.M):
+                if preprocesses_only(run) and ", at: " in m.group(4):
+                    continue
                 if os.path.realpath(m.group(2)) == os.path.realpath(path):
                     got[(m.group(1), int(m.group(3)))] += 1
                 else:
@@ -764,13 +813,17 @@ def run_verify_test(args, relative):
                 if missing:
                     return "missing-" + severity, f"no {severity} on lines {missing[:12]}; we gave {sorted(got)[:12]}"
             if (set(got) - set(expected) or other_files) and not elsewhere:
+                if needs_blocks(run, [l for l in out.splitlines() if l.strip().startswith("error ")]):
+                    return "not-counted", "needs -fblocks, which our target does not enable"
                 return "unexpected-diagnostic", "\n".join(l.strip() for l in out.splitlines() if l.strip().startswith(("error ", "warning ")))[:800]
         return ("pass", "") if checked else ("not-counted", "no run compiles anything for our target")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
 
-EXPECTS_ERROR = re.compile(r"\bexpected-error(?:-re)?(?:@\S+)?\s*\d*\+?\s*\{\{")
+def expects_an_error(text, prefixes):
+    names = "|".join(map(re.escape, sorted(prefixes)))
+    return re.search(r"\b(?:%s)-error(?:-re)?(?:@\S+)?\s*\d*\+?\s*\{\{" % names, text) is not None
 
 
 def run_accept_test(args, relative):
@@ -781,7 +834,10 @@ def run_accept_test(args, relative):
     runs = [r for r in run_lines(text) if "%clang_cc1" in r and "-verify" in r and "|" not in r and not r.strip().startswith("not ")]
     if not runs:
         return "not-counted", "no %clang_cc1 -verify RUN line"
-    if any(UNSUPPORTED_MODE.search(r) for r in runs):
+    runs = runs_for_our_targets(runs)
+    if not runs:
+        return "not-counted", "a language, target or mode we do not compile"
+    if any(UNSUPPORTED_MODE.search(r) or asks_about_another_target(text, r) for r in runs):
         return "not-counted", "a language, target or mode we do not compile"
     if OTHER_HOST.search(text):
         return "not-counted", "needs a host we do not run on"
@@ -792,7 +848,7 @@ def run_accept_test(args, relative):
             cxx = compiles_as_cxx(run, path)
             extra = run_defines(run)
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
-            extra = std_defines(run, cxx) + extra
+            extra = std_defines(run, cxx) + optimize_defines(run) + extra
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
             if "-ffreestanding" in run:  # (clang's own float.h, stdatomic.h and the like, which that option uses)
@@ -802,24 +858,32 @@ def run_accept_test(args, relative):
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
             # (A run that expects no diagnostics in one language may expect some in the other.)
             # (Where it is not known which #if blocks are skipped, the run is taken as one that expects none.)
-            skipped = skipped_lines(args, folder, path, text, run, cxx, extra, includes) if EXPECTS_ERROR.search(text) else frozenset()
-            if skipped and expected_diagnostics(text, {"expected"}, skipped)[0]:
+            prefixes = verify_prefixes(run)
+            errors_elsewhere = expects_an_error(text, prefixes)
+            skipped = skipped_lines(args, folder, path, text, run, cxx, extra, includes) if errors_elsewhere else frozenset()
+            all_read = errors_elsewhere and not any(CONDITIONAL.match(line) for line in text.splitlines())
+            if (skipped or all_read) and expected_diagnostics(text, prefixes, skipped)[0]:
                 continue
             compiled = True
-            rc, out = run_frontend(args.ucc_frontend, folder, ir=True, warn_flags=re.findall(r"\s(-Wno-[\w+-]+)", run))
+            only_pp = preprocesses_only(run)
+            rc, out = run_frontend(args.ucc_frontend, folder, ir=not only_pp, check=only_pp, warn_flags=re.findall(r"\s(-Wno-[\w+-]+)", run))
             if rc is None:
                 return "crash", out[-800:]
-            errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+            errors = error_lines_of(out, run)
+            if needs_blocks(run, errors):
+                return "not-counted", "needs -fblocks, which our target does not enable"
             if errors:
                 return "error", "\n".join(errors)[:800]
             # (And the errors sema reports anywhere in the translation unit, in bodies it does not generate.)
             rc, out_check = run_frontend(args.ucc_frontend, folder, ir=False, check=True, warn_flags=re.findall(r"\s(-Wno-[\w+-]+)", run))
             if rc is None:
                 return "crash", out_check[-800:]
-            errors = [line.strip() for line in out_check.splitlines() if line.strip().startswith("error ")]
+            errors = error_lines_of(out_check, run)
+            if needs_blocks(run, errors):
+                return "not-counted", "needs -fblocks, which our target does not enable"
             if errors:
                 return "error", "\n".join(errors)[:800]
-            counts = re.search(r"functions (\d+) generated (\d+)", out)
+            counts = None if only_pp else re.search(r"functions (\d+) generated (\d+)", out)
             if counts and counts.group(1) != counts.group(2):
                 return "not-generated", not_generated_reasons(folder)
         return ("pass", "") if compiled else ("not-counted", "every run expects diagnostics")
@@ -869,7 +933,7 @@ def run_valid_test(args, relative):
             cxx = compiles_as_cxx(run, path)
             extra = run_defines(run)
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
-            extra = std_defines(run, cxx) + extra
+            extra = std_defines(run, cxx) + optimize_defines(run) + extra
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
             if "-ffreestanding" in run:

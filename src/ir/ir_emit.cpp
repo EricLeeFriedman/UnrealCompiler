@@ -316,6 +316,7 @@ struct Module {
     u32 eh_pool_used;              //   inside its function's): each function's from where it began
     Array<Str> intrinsics;         // the declarations of the LLVM intrinsics called, each once
     Array<LambdaInfo> lambdas;
+    Array<u32> lambda_order;       // those whose function is written, in the order each was begun
     Array<Capture> captures;
     Array<u64> static_keys;        // the static local variables defined: (instance << 32) | declaration,
     Array<Str> static_names;       //   each with the name it has in the module ("@" and all)
@@ -15688,6 +15689,24 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
     return written;
 }
 
+// The closure `node` is, where it is to be kept at `to`. One that holds objects and is written
+// here or returned by a call is made there ([dcl.init.general]/16.6.1), as clang makes it: an
+// object may know its own address. The value's address says whether it was.
+static Val closure_made(Emit* e, u32 node, Str to) {
+    const Parser* p = e->s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const NodeKind kind = p->nodes.data[node].kind;
+    if (kind == NodeKind::Lambda || kind == NodeKind::Call) {
+        const Expr typed = body_expr(&e->typer, node);
+        // (A lambda is laid out first, which says whether it holds any.)
+        if (kind == NodeKind::Lambda && lambda_info(e, node) < 0) return Val{};
+        if (typed.category == kPrvalue && closure_with_objects(e->m, e->s, typed.type) != nullptr) e->into = to;
+    }
+    Val made = expr(e, node);
+    e->into = Str{};
+    return made;
+}
+
 // A member that is a lambda's closure, at `address`, a copy of the closure `init` names
 // ("TPass{Lambda}", ": Lambda(InLambda)"): its bytes.
 void closure_into(Emit* e, u32 init, Str address, QualType type) {
@@ -15703,12 +15722,13 @@ void closure_into(Emit* e, u32 init, Str address, QualType type) {
         return;
     }
     Expr typed = body_expr(&e->typer, init);
-    Val from = expr(e, init);
+    Val from = closure_made(e, init, address);
     if (e->why != nullptr) return;
     if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
         fail(e, "a member that is a lambda's closure made from something else");
         return;
     }
+    if (str_eq(from.text, address)) return;
     if (closure_with_objects(e->m, s, type) != nullptr && e->temp_count != 0 && str_eq(e->stacks.temp_at[e->temp_count - 1], from.text) &&
         e->stacks.temp_flag[e->temp_count - 1].len == 0) {
         // The lambda written here: the objects it holds are the member's now, and the
@@ -20490,21 +20510,23 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         }
         // ("auto f = ([=] { ... });", Sequencer's DrawFrameMarkers: the lambda in parentheses.)
         while (p->nodes.data[init].kind == NodeKind::Paren && p->nodes.data[init].first != 0) init = p->nodes.data[init].first;
-        Val made = expr(e, init);
+        char* slot_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
+        int slot_len = std::snprintf(slot_text, 16, "%%v%u", decl);
+        Str slot = Str{slot_text, static_cast<u64>(slot_len)};
+        Val made = closure_made(e, init, slot);
         if (e->why != nullptr) return;
         if (!made.is_lvalue || canonical(s, made.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
             fail(e, "a variable of a lambda's type made from something else");
             return;
         }
         ensure_block(e);
-        char* slot_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
-        int slot_len = std::snprintf(slot_text, 16, "%%v%u", decl);
-        Str slot = Str{slot_text, static_cast<u64>(slot_len)};
         if (closure_with_objects(e->m, s, type) != nullptr) {
             // A temporary, the lambda itself or a closure a call returned ("auto m = w.Maker();"):
             // the objects it holds are the variable's now, the temporary is not ended, and the
             // variable is when its block is left.
-            if (e->temp_count != 0 && str_eq(e->stacks.temp_at[e->temp_count - 1], made.text) && e->stacks.temp_flag[e->temp_count - 1].len == 0) {
+            if (str_eq(made.text, slot)) {
+                // (Made where the variable is.)
+            } else if (e->temp_count != 0 && str_eq(e->stacks.temp_at[e->temp_count - 1], made.text) && e->stacks.temp_flag[e->temp_count - 1].len == 0) {
                 --e->temp_count;
                 eh_mark(e);
                 e->m->uses_memcpy = true;
@@ -22435,19 +22457,21 @@ void statement_inner(Emit* e, u32 node) {
                     fail(e, "a function that returns this type");
                     return;
                 }
-                Val from = expr(e, n.first);
+                Str into = pass.how == kPassAddress ? str_lit("%ret") : temp_slot(e, pass.size, pass.align);
+                Val from = closure_made(e, n.first, into);
                 if (e->why != nullptr) return;
                 if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, e->result & ~kQualMask)) {
                     fail(e, "a closure returned from another lambda's");
                     return;
                 }
-                Str into = pass.how == kPassAddress ? str_lit("%ret") : temp_slot(e, pass.size, pass.align);
                 // (A temporary, "return [t] { ... };": it is the result, its objects not copied
                 // or ended, as clang makes it where the result is.)
                 bool temporary = e->temp_count != 0 && str_eq(e->stacks.temp_at[e->temp_count - 1], from.text) && e->stacks.temp_flag[e->temp_count - 1].len == 0;
                 if (temporary) --e->temp_count;
                 eh_mark(e);
-                if (closure_with_objects(e->m, s, e->result) != nullptr && !temporary) {
+                if (str_eq(from.text, into)) {
+                    // (Made where the result is.)
+                } else if (closure_with_objects(e->m, s, e->result) != nullptr && !temporary) {
                     e->moving = body_expr(&e->typer, n.first).category == kXvalue;
                     copy_closure(e, into, from.text, e->result & ~kQualMask);
                     e->moving = false;
@@ -24799,7 +24823,12 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
                 }
             }
         }
-        fail(e, "a closure of a lambda written elsewhere");
+        if (e->m->closure_elsewhere && !e->lambdas_prepared && e->body != 0) {
+            // (That one may wait for this one's own closures, "auto w = wrap([n] {...});": laid out now.)
+            e->lambdas_prepared = true;
+            prepare_lambdas(e, e->body, 0);
+        }
+        if (e->why == nullptr) fail(e, "a closure of a lambda written elsewhere");
         return false;
     }
     i32 index = lambda_info(e, c.a);
@@ -24905,17 +24934,26 @@ Str local_address(Emit* e, u32 decl) {
 
 bool emit_lambda(Emit* outer, u32 index, const char** why);
 
+// The functions of the lambdas begun since lambda_order held `mark` are written no more: each is
+// generated again where it is next wanted.
+static void forget_lambdas(Module* m, u32 mark) {
+    for (u32 i = mark; i < m->lambda_order.count; ++i) m->lambdas.data[m->lambda_order.data[i]].emitted = false;
+    m->lambda_order.truncate(mark);
+}
+
 // A lambda where it is written: its closure, filled with what it captures. The lambda's
 // function is generated the first time.
 Val lambda_expr(Emit* e, u32 node) {
     Sema* s = e->s;
+    Str into = e->into;
+    e->into = Str{};
     const Parser* p = s->p;
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a lambda with no type");
     i32 index = lambda_info(e, node);
     if (index < 0) return Val{};
     LambdaInfo info = e->m->lambdas.data[index];
-    Str closure = temp_slot(e, info.size, info.align);
+    Str closure = into.len != 0 ? into : temp_slot(e, info.size, info.align);
     if (e->why != nullptr) return Val{};
     for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
         Capture c = e->m->captures.data[info.first_capture + i];
@@ -25019,7 +25057,7 @@ Val lambda_expr(Emit* e, u32 node) {
     }
     // (A closure that holds objects is ended with the expression it is written in, unless a
     // variable is made of it.)
-    if (info.has_objects) push_temp(e, closure, typed.type);
+    if (info.has_objects && into.len == 0) push_temp(e, closure, typed.type);
     Val v = {};
     v.text = closure;
     v.type = typed.type;
@@ -25050,7 +25088,17 @@ i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, 
             const TArg& b = explicit_types[k];
             same = a.kind == b.kind && a.value == b.value && (a.type == 0 ? b.type == 0 : b.type != 0 && canonical(s, a.type) == canonical(s, b.type));
         }
-        if (same) return static_cast<i32>(i);
+        if (!same) continue;
+        const char* again = nullptr;
+        if (!other.emitted) {
+            // (Generated before, in a function that could not be, and gone with it.)
+            e->m->lambdas.data[i].emitted = true;
+            if (!emit_lambda(e, i, &again)) {
+                fail(e, again != nullptr ? again : "a lambda");
+                return -1;
+            }
+        }
+        return static_cast<i32>(i);
     }
     LambdaInfo made = e->m->lambdas.data[index];
     made.generic = false;
@@ -25268,7 +25316,10 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     }
     if (info == nullptr || !info->emitted) {
         // (Its function may be among those still to be generated: this one is tried again then.)
-        if (closure_function_elsewhere(e, c) != 0) e->m->closure_elsewhere = true;
+        // (Or a function template's instance, which was called and laid the closure out.)
+        const bool in_other_instance = c.d != 0 && c.d != e->typer.body_inst && s->insts.data[c.d].tmpl != 0 &&
+                                       p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::FunctionTemplate;
+        if (in_other_instance || closure_function_elsewhere(e, c) != 0) e->m->closure_elsewhere = true;
         return fail(e, "a call of a closure of a lambda written elsewhere");
     }
     char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
@@ -25336,6 +25387,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     const Parser* p = s->p;
     const LambdaInfo info = m->lambdas.data[index];
     const Node& ln = p->nodes.data[info.node];
+    const u32 order = m->lambda_order.count;
+    m->lambda_order.push(index);
     u64 from = outer->fn_start;
     u64 kept = arena_pos(m->out) - from;
     char* saved = static_cast<char*>(arena_push(m->scratch, kept != 0 ? kept : 1, 1));
@@ -25588,8 +25641,10 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     if (e->eh_begun) e->m->eh_pool_used = e->eh_first;
     bool ok = e->why == nullptr;
     if (!ok) {
+        // (With those written in it, which may call it.)
         *why = e->why;
         arena_reset_to(m->out, from);
+        forget_lambdas(m, order);
     }
     // The function this one is in goes on after it.
     u64 added = arena_pos(m->out) - from;
@@ -26161,7 +26216,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     Sema* s = m->s;
     const Parser* p = s->p;
     u64 start = arena_pos(m->out);
-    u32 lambdas_before = m->lambdas.count;
+    const u32 order = m->lambda_order.count;
     // (The operands' names stay on `scratch` until the module is done: the module's own list
     // of what is used grows there too, while functions are generated.)
     Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
@@ -26605,10 +26660,15 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     bool ok = e->why == nullptr;
     if (!ok) {
         *why = e->why;
-        arena_reset_to(m->out, start);
-        // Its lambdas' functions went with it: a closure of one that reached another function
-        // is not called there.
-        for (u32 i = lambdas_before; i < m->lambdas.count; ++i) m->lambdas.data[i].emitted = false;
+        if (e->seh_filters == 0) {
+            // Its lambdas' functions stay, written before it and whole: another function may call
+            // one, "wrap(l)()" whose lambda calls l, that this one waits for to be tried again.
+            arena_reset_to(m->out, e->fn_start);
+        } else {
+            // (Not beside filters, which are written again with it.)
+            arena_reset_to(m->out, start);
+            forget_lambdas(m, order);
+        }
     }
     return ok;
 }
@@ -32760,6 +32820,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->tables.init(scratch, 64);
     m->intrinsics.init(scratch, 16);
     m->lambdas.init(scratch, 16);
+    m->lambda_order.init(scratch, 16);
     m->static_keys.init(scratch, 16);
     m->static_names.init(scratch, 16);
     m->static_definitions.init(scratch, 16);
@@ -33060,14 +33121,15 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         if (more_specials) continue;
         if (export_instance_specials(m, stats, &insts_scanned)) continue;
         // Those that needed a closure from a function not generated then, tried again: while one
-        // more is generated each time, and at last without deferring again.
+        // more is generated each time, or a lambda of one is or is laid out, and at last without deferring again.
         if (deferred_done == m->deferred.count) break;
         u32 generated_before = stats->generated;
+        const u32 lambdas_before = m->lambda_order.count + m->lambdas.count;
         u32 end = m->deferred.count;
         for (; deferred_done < end; ++deferred_done) emit_one(m, m->deferred.data[deferred_done].decl, m->deferred.data[deferred_done].inst, stats);
         // (One that asked for the function its closure is written in, not generated yet, waits
         // for that one.)
-        if (stats->generated == generated_before && wanted_done == m->wanted.count) {
+        if (stats->generated == generated_before && m->lambda_order.count + m->lambdas.count == lambdas_before && wanted_done == m->wanted.count) {
             m->no_deferring = true;
             for (u32 i = deferred_done; i < m->deferred.count; ++i) emit_one(m, m->deferred.data[i].decl, m->deferred.data[i].inst, stats);
             deferred_done = m->deferred.count;

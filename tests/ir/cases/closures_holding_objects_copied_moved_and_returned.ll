@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?N@@3HA" = internal global i32 0, align 4
 
-define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.2"(ptr %closure, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v44 = alloca ptr, align 8
@@ -29,15 +29,13 @@ L0:
 
 define linkonce_odr dso_local void @"?maker@Widget@@QEAA@XZ"(ptr %this, ptr sret([16 x i8]) align 8 %ret) comdat {
 L0:
-  %m0 = alloca [16 x i8], align 8
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %m0, ptr %t0)
+  %t1 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %ret, ptr %t0)
   %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t3 = getelementptr inbounds i8, ptr %ret, i64 8
   store ptr %t2, ptr %t3, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %m0, i64 16, i1 false)
   ret void
 }
 
@@ -115,9 +113,8 @@ L0:
   ret i32 %t4
 }
 
-define internal void @"lambda.2"(ptr %closure, ptr sret([8 x i8]) align 4 %ret) {
+define internal void @"lambda.1"(ptr %closure, ptr sret([8 x i8]) align 4 %ret) {
 L0:
-  %m0 = alloca [8 x i8], align 4
   %v54 = alloca ptr, align 8
   %v56 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -126,20 +123,15 @@ L0:
   store ptr %c1, ptr %v56, align 8
   %t0 = load ptr, ptr %v54, align 8
   %t1 = load i32, ptr %t0, align 4
-  store i32 %t1, ptr %m0, align 4
-  %t2 = getelementptr inbounds i8, ptr %m0, i64 4
+  store i32 %t1, ptr %ret, align 4
+  %t2 = getelementptr inbounds i8, ptr %ret, i64 4
   %t3 = load ptr, ptr %v56, align 8
   %t4 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %t2, ptr %t3)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 8, i1 false)
   ret void
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [16 x i8], align 8
-  %m2 = alloca [8 x i8], align 4
-  %m3 = alloca [8 x i8], align 4
   %v47 = alloca [4 x i8], align 4
   %v48 = alloca [4 x i8], align 4
   %v50 = alloca [4 x i8], align 4
@@ -150,8 +142,7 @@ L0:
   %v55 = alloca [8 x i8], align 4
   %v57 = alloca [8 x i8], align 4
   %t0 = call ptr @"??0T@@QEAA@H@Z"(ptr %v47, i32 1)
-  %t1 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %m0, ptr %v47)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v48, ptr align 4 %m0, i64 4, i1 false)
+  %t1 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %v48, ptr %v47)
   %t2 = call i32 @"lambda.0"(ptr %v48, i32 10)
   call void @"?put@@YAXH@Z"(i32 %t2)
   %t3 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %v50, ptr %v48)
@@ -168,22 +159,19 @@ L0:
   %t8 = call ptr @"??0T@@QEAA@H@Z"(ptr %v52, i32 70)
   %t9 = getelementptr inbounds i8, ptr %v52, i64 4
   store i32 3, ptr %t9, align 4
-  call void @"?maker@Widget@@QEAA@XZ"(ptr %v52, ptr sret([16 x i8]) align 8 %m1)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v53, ptr align 8 %m1, i64 16, i1 false)
+  call void @"?maker@Widget@@QEAA@XZ"(ptr %v52, ptr sret([16 x i8]) align 8 %v53)
   %t10 = getelementptr inbounds i8, ptr %v52, i64 4
   store i32 5, ptr %t10, align 4
-  %t11 = call i32 @"lambda.1"(ptr %v53, i32 2)
+  %t11 = call i32 @"lambda.2"(ptr %v53, i32 2)
   call void @"?put@@YAXH@Z"(i32 %t11)
   call void @"??1T@@QEAA@XZ"(ptr %v53)
   call void @"??1T@@QEAA@XZ"(ptr %v52)
   store i32 4, ptr %v54, align 4
   %t12 = load i32, ptr %v54, align 4
-  store i32 %t12, ptr %m2, align 4
-  %t13 = getelementptr inbounds i8, ptr %m2, i64 4
+  store i32 %t12, ptr %v55, align 4
+  %t13 = getelementptr inbounds i8, ptr %v55, i64 4
   %t14 = call ptr @"??0T@@QEAA@H@Z"(ptr %t13, i32 4)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v55, ptr align 4 %m2, i64 8, i1 false)
-  call void @"lambda.2"(ptr %v55, ptr sret([8 x i8]) align 4 %m3)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v57, ptr align 4 %m3, i64 8, i1 false)
+  call void @"lambda.1"(ptr %v55, ptr sret([8 x i8]) align 4 %v57)
   %t15 = call i32 @"lambda.3"(ptr %v57)
   call void @"?put@@YAXH@Z"(i32 %t15)
   %t16 = getelementptr inbounds i8, ptr %v57, i64 4
@@ -294,6 +282,4 @@ L4:
   %t15 = xor i32 %t13, %t14
   ret i32 %t15
 }
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

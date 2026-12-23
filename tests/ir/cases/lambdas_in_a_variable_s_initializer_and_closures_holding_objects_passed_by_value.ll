@@ -79,12 +79,10 @@ L0:
 define dso_local i32 @"?use@@YAHAEBUId@@@Z"(ptr %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
   %v45 = alloca ptr, align 8
   store ptr %a0, ptr %v45, align 8
   %t0 = load ptr, ptr %v45, align 8
-  %t1 = call ptr @"??0Id@@QEAA@AEBU0@@Z"(ptr %m1, ptr %t0)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 4, i1 false)
+  %t1 = call ptr @"??0Id@@QEAA@AEBU0@@Z"(ptr %m0, ptr %t0)
   %t2 = call i32 @"??$find@V<lambda_1>@?1??use@@YAHAEBUId@@@Z@@@YAHV<lambda_1>@?1??use@@YAHAEBUId@@@Z@@Z"(ptr %m0)
   ret i32 %t2
 }

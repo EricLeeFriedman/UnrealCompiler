@@ -1,0 +1,51 @@
+// A lambda that a function template returns calls the lambda it was given, which is written in
+// the function that calls the template: each is generated once the other is.
+struct R { int* p; int v; R(int* q) : p(q), v(1) { ++*p; } R(const R& o) : p(o.p), v(o.v + 1) { ++*p; } R(R&& o) : p(o.p), v(o.v + 100) { ++*p; } ~R() { --*p; } };
+template <class F, class G> auto compose(F f, G g) { return [f, g](auto x) { return f(g(x)); }; }
+template <class F> auto twice(F f) { return [f](int x) { return f(f(x)); }; }
+template <class F> auto curry(F f) { return [f](int a) { return [f, a](int b) { return f(a, b); }; }; }
+template <class F> struct Fin { F f; ~Fin() { f(); } };
+template <class F> auto fin(F f) { return Fin<F>{f}; }
+template <class F> auto byref(F& f) { return [&f] { return f() + 1; }; }
+template <class T> auto adder(T n) { return [n](T x) { return x + n; }; }
+template <class... F> auto sum(F... f) { return [=] { return (f() + ...); }; }
+template <class F> auto rec(F f, int n) { if constexpr (sizeof(F) > 24) return f; else return [f, n] { return f() + n; }; }
+template <class F> auto wrap(F f) { return [f] { return f() + 1000; }; }
+int t0() { return compose([](int x) { return x + 1; }, [](int x) { return x * 2; })(5); }
+int t1() { auto t = twice([](int x) { return x * 3; }); return t(2); }
+int t2() { return curry([](int a, int b) { return a * 10 + b; })(3)(4); }
+int t3() { int n = 0; { auto g = fin([&] { ++n; }); } return n; }
+int t4() { int n = 5; auto l = [&] { return ++n; }; auto w = byref(l); return w() * 10 + w(); }
+int t5() { return twice(adder(4))(1); }
+int t6() { return twice(twice(adder(4)))(1); }
+int t7() { int a = 1; return sum([] { return 7; }, [a] { return a; }, [&] { return a * 2; })(); }
+int t8() { auto c = compose(adder(1), twice(adder(2))); return c(3) + compose(c, c)(1); }
+int t9() { int n = 0; int r; { R x(&n); auto w = twice([x](int k) { return x.v + k; }); r = w(1); } return r * 10 + n; }
+int t10() { auto c = curry([](int a, int b) { return a * 10 + b; }); auto d = c(1); return d(2) + d(3); }
+int t20() { int n = 4; auto l = [n] { return n; }; return wrap(l)(); }
+int t21() { int n = 4; return wrap([n] { return n; })(); }
+int t22() { int n = 4; auto l = [n] { return n; }; auto w = wrap(l); return w(); }
+int t23() { int n = 4; auto l = [n] { return n; }; auto w = wrap(l); auto v = wrap(w); return v(); }
+int t24() { int n = 4; auto l = [n] { return n; }; return wrap(wrap(l))(); }
+int t25() { return wrap([] { return 3; })(); }
+
+int run() {
+    if (t0() != 11) return 1;
+    if (t1() != 18) return 2;
+    if (t2() != 34) return 3;
+    if (t3() != 1) return 4;
+    if (t4() != 78) return 5;
+    if (t5() != 9) return 6;
+    if (t6() != 17) return 7;
+    if (t7() != 10) return 8;
+    if (t8() != 19) return 9;
+    if (t9() != 70) return 10;
+    if (t10() != 25) return 11;
+    if (t20() != 1004) return 12;
+    if (t21() != 1004) return 13;
+    if (t22() != 1004) return 14;
+    if (t23() != 2004) return 15;
+    if (t24() != 2004) return 16;
+    if (t25() != 1003) return 17;
+    return 0;
+}

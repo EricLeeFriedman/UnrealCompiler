@@ -209,5 +209,7 @@ several threads.
   unless `frontend.log` is read (`ours-only` makes it an error). Binary size: the code is about twice LLVM
   `-O2`'s.
 - **Measured:** `tools/backend/compare_cost.py` on the ten largest recorded modules that compile (0.5 MB of
-  text): 4 ms, against 152 ms for clang `-O0` and 391 ms for `-O2`, or 47 and 273 ms without clang's start. Not
-  measured on a real build yet.
+  text): 4 ms, against 152 ms for clang `-O0` and 391 ms for `-O2`, or 47 and 273 ms without clang's start. On
+  all 23,336 modules of the editor's non-unity build, module files to objects with 24 processes at once on a 24-thread
+  desktop, two runs each: 116 and 130 s, against 1,019 and 1,024 s for LLVM `-O2`; 1,058 and 1,041 CPU seconds against
+  21,319 and 21,078. LLVM optimises and ours does not.

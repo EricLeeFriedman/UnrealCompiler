@@ -184,6 +184,8 @@ struct TArg {
 };
 UC_ASSERT_PLAIN_DATA(TArg);
 
+const u16 kArgAutoType = 8;  // TArg::reserved2 of a number given to a parameter declared "auto": `type` is its type, and part of it
+
 enum : u8 {
     kInstDependent = 1 << 0,   // an argument is not known: it is a type's name, never instantiated
     kInstBusy = 1 << 1,        // its definition is being chosen

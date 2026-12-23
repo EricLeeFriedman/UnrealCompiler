@@ -123,6 +123,7 @@ CXX/expr/expr.post/expr.ref/p3.cpp
 CXX/expr/expr.post/expr.static.cast/p3-0x.cpp
 CXX/expr/expr.post/expr.static.cast/p9-0x.cpp
 CXX/expr/expr.post/expr.type.conv/p1-0x.cpp
+CXX/expr/expr.post/expr.type.conv/p1.cpp
 CXX/expr/expr.prim/expr.prim.id/mixed-constraints.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p15.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p18.cpp
@@ -554,6 +555,7 @@ SemaCXX/coroutine-dealloc.cpp
 SemaCXX/coroutine-no-move-ctor.cpp
 SemaCXX/crash-GH10518.cpp
 SemaCXX/crash-GH121274.cpp
+SemaCXX/ctad.cpp
 SemaCXX/cv-unqual-rvalues.cpp
 SemaCXX/cxx0x-constexpr-const.cpp
 SemaCXX/cxx11-unused.cpp

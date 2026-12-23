@@ -507,6 +507,8 @@ enum class DiagCode : u16 {
     AmbiguousOperator,
     NoMatchingConstructor,
     NoDeductionGuide,
+    MemberOfNonClass,
+    NotDeletable,
     InvalidConversion,
     NoMember,
     MemberInTwoBases,

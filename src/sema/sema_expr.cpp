@@ -5173,6 +5173,27 @@ static bool qualified_member_class(Typer* t, const Node& n, u32 after, Entity* c
     return true;
 }
 
+QualType decayed(Sema* s, const Expr& e);
+
+// "x.y" of a number or a pointer, "n->y" of a number: a member is named of what has none. In code as written, the object's type
+// known, the name right after the operator (not a destructor's, "p->T::~T()").
+static void report_member_of_non_class(Typer* t, const Node& n, u32 depth) {
+    Sema* s = t->s;
+    // (Nor in a lambda: a generic one's body is read for a call's types, where "if constexpr (requires { x.m; })" asks.)
+    if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || t->lambda_count != 0 || s->unevaluated != 0 || n.tok == 0 || tok_at(s, n.tok).kind != Tok::Identifier ||
+        !(tok_is(s, n.tok - 1, Tok::Period) || tok_is(s, n.tok - 1, Tok::Arrow))) {
+        return;
+    }
+    const Expr object = type_expr(t, n.first, depth + 1);
+    if (object.type == 0 || is_unresolved(s, object.type)) return;
+    const bool arrow = n.op == static_cast<u16>(Tok::Arrow);
+    const Type c = canonical_type(s, arrow ? decayed(s, object) : object.type);
+    const bool number = (c.kind == TypeKind::Builtin && is_arithmetic(c)) || c.kind == TypeKind::Enum;
+    if (number || (!arrow && (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array || c.kind == TypeKind::MemberPointer))) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberOfNonClass);
+    }
+}
+
 bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth, u32* written_less = nullptr) {
     Sema* s = t->s;
     const PpToken& name = tok_at(s, n.tok);
@@ -5207,6 +5228,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
     if (after > 0 && tok_is(s, after - 1, Tok::ColonColon)) {
         if (!qualified_member_class(t, n, after, &cls, quals, category, depth)) return false;
     } else if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) {
+        report_member_of_non_class(t, n, depth);
         return false;
     }
     Why why = Why::None;
@@ -12050,9 +12072,15 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::TypeTrait: return prvalue(type_builtin(s, trait_is_a_number(s, n.tok) ? Builtin::ULongLong : Builtin::Bool));
         case NodeKind::Throw:
         case NodeKind::Delete: {
-            if (n.first != 0 && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0) {
-                Expr object = type_expr(t, n.first, depth + 1);
-                if (n.kind == NodeKind::Delete && object.type != 0 && class_conversion_several(s, object)) sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
+            if (n.first != 0 && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && t->lambda_count == 0 && s->unevaluated == 0) {
+                const Expr object = type_expr(t, n.first, depth + 1);
+                if (n.kind == NodeKind::Delete && object.type != 0 && !is_unresolved(s, object.type)) {
+                    if (class_conversion_several(s, object)) sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
+                    const Type c = canonical_type(s, object.type);
+                    if ((c.kind == TypeKind::Builtin && is_arithmetic(c)) || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer) {
+                        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotDeletable);
+                    }
+                }
             }
             return prvalue(type_builtin(s, Builtin::Void));
         }

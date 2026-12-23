@@ -30,7 +30,7 @@ parts are, what is not generated yet, and how it is tested.
   place of the reciprocal, or shifts, at every width, signed and unsigned, for the quotient and the remainder.
 - **Jumps** are written with a distance of four bytes, because the code they go to is mostly not there yet. When all
   of a function is, those that go less than 128 bytes are made two bytes long and the rest moves up
-  (`shorten_jumps` in `codegen.cpp`). The no-ops that put a loop at a multiple of 16 are counted anew there, from the
+  (`shorten_jumps` in `codegen.cpp`). One to what comes next is left out. The no-ops that put a loop at a multiple of 16 are counted anew there, from the
   start of the prologue, so none are run on the way in. A function with inline assembly keeps the long ones.
 - **Loads and bit tests.** A load with one use is part of the instruction that uses it (`add`, `cmp`, `mulsd` and the like
   can read memory, and so can a widening with the sign), when nothing between the two writes memory (`used_from_memory` in `cg_analyze.cpp`). An `and` that is only
@@ -114,11 +114,12 @@ in four steps, and a function in which nothing is caught or cleaned up skips the
 so a phi, its next value and what it started from are usually one register. Two may meet at an instruction that reads
 all its operands before it writes its result (`reads_first`), and where a phi is given that value. The first
 of them to choose takes a register that is free for the others too, when there is one (`shared_registers`). Variables may also
-have `rdx` and `r8` to `r10` in blocks where no instruction names them (`registers_named`: a call names all, a division
-`rdx`) and the temporaries leave them free: `count_temporaries` finds how many each block has at once. Where an
+have the registers calls change, `rax`, `rcx`, `rdx`, `r8` to `r10` and `xmm0` to `xmm4`, in blocks where no instruction
+names them (`registers_named`: a call names all, a division `rax` and `rdx`, a shift by a variable `rcx`) and the temporaries leave them free: `count_temporaries` finds how many each block has at once. Where an
 instruction has too few after all, the function is generated again with none lent in that block. A phi that is written
 after a branch has chosen its way (`written_on_the_way`) may have the register of what only the other way needs, so what
-follows a loop costs the loop no register. An operand that is used once, by an instruction that makes its result in
+follows a loop costs the loop no register. An argument stays where it arrives when it can (`arrives_in`), and what is
+returned is made in `rax` or `xmm0` (`returned_registers`), so a small function that calls nothing saves no register. An operand that is used once, by an instruction that makes its result in
 that operand's register, asks for the register the result will have. Of two operands that may change places it is
 the one that is not kept: `mask & (n + 1)`. A value that is only on the stack is used from there by arithmetic and compares. A number of 32 bits that is
 widened with zeroes is read from the narrow one's register or slot, kept in 64 bits, when nothing can be above it

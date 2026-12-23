@@ -19,7 +19,6 @@ namespace {
 constexpr Reg ARG_GPR[4] = {RCX, RDX, R8, R9};
 constexpr Reg ARG_XMM[4] = {XMM0, XMM1, XMM2, XMM3};
 
-constexpr u32 CC_VECTORCALL = 80;
 
 // What one slot (or, for a return value, one register) holds: a part of an argument.
 struct Part {
@@ -595,6 +594,12 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
 
 // ---- returns --------------------------------------------------------------------------------------
 
+bool is_simple_return(const FnCg* c, const Inst& inst) {
+    if (!is_value(inst.a)) return true;
+    const Value& v = c->values[op_payload(inst.a) - 1];
+    return v.var && !(v.flags & (VF_FOLDED | VF_LAZY | VF_DEFERRED));
+}
+
 void gen_ret(FnCg* c, const Inst& inst) {
     Asm* a = &c->a;
     if (inst.type != T_VOID) {
@@ -618,7 +623,9 @@ void gen_ret(FnCg* c, const Inst& inst) {
         } else if (!is_undef(c, inst.a)) {
             Reg r = ti.cls == C_GPR ? RAX : XMM0;
             c->flags_free = true;
-            load_fixed(c, r, inst.a, inst.type);
+            // (Some variable may have been there. Nothing but this value is needed any more.)
+            if (is_simple_return(c, inst)) load_to(c, r, inst.a, inst.type);
+            else load_fixed(c, r, inst.a, inst.type);
             c->flags_free = false;
             const u32 flags = c->f->ret_attrs ? c->m->param_attrs[c->f->ret_attrs].flags : 0, extend = flags & (PA_ZEROEXT | PA_SIGNEXT);
             if (ti.cls == C_GPR && ti.bits < 32 && extend && !is_extended(c, inst.a, inst.type, extend, true)) {
@@ -696,8 +703,8 @@ void gen_arguments(FnCg* c) {
         Value* v = &c->values[p.arg];
         Reg home = v->var ? c->vars[v->var].reg : NO_REG;
         if (home != NO_REG) {
-            if (p.fp) x_rr(a, X_MOVAPS, home, from);
-            else mov_rr(a, v->size, home, from);
+            if (p.fp && home != from) x_rr(a, X_MOVAPS, home, from);
+            else if (home != from) mov_rr(a, v->size, home, from);
             store_double(c, v);
             continue;
         }
@@ -708,6 +715,10 @@ void gen_arguments(FnCg* c) {
         c->owner[from] = p.arg + 1;
         v->reg = from;
         def_done(c, p.arg);
+        if (v->reg != NO_REG && !(c->temps & reg_bit(from))) {  // (some variable has this register here; the argument is in the frame)
+            c->owner[from] = 0;
+            v->reg = NO_REG;
+        }
     }
     if (in_xscratch != ~0u) {
         // (No value may stay there; one of those before it moves to the frame if it must.)

@@ -45,6 +45,7 @@ struct IrOptions {
     // The libraries clang-cl's runtime flags name for the linker (/MD: msvcrt and oldnames),
     // written as /DEFAULTLIB before those of #pragma comment(lib).
     Slice<Str> default_libs;
+    Parser* look_over;  // ir_look_over_prefix's own: nothing else sets it
 };
 UC_ASSERT_PLAIN_DATA(IrOptions);
 
@@ -55,5 +56,13 @@ UC_ASSERT_PLAIN_DATA(IrOptions);
 // out there is a comment, "; not generated: <name>: <what stopped it>". `scratch` is used and
 // left as it was.
 Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options = {});
+
+// Goes over the declarations of a precompiled prefix as ir_emit_module does, and lists in the
+// parser those a module has something of because they are there (a variable it defines, a function
+// that other object files can call), so that the modules made from the prefix's image
+// (src/parse/pch.h) go over those alone: Unreal's largest shared PCH has 395,000 declarations and
+// 6,400 of these. The parser has read the prefix and nothing else, and its own arena,
+// where the lists go, is in the image. `out` and `scratch` are used and left as they were.
+void ir_look_over_prefix(Parser* p, Sema* s, Arena* out, Arena* scratch);
 
 }  // namespace uc

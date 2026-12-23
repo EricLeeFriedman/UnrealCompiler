@@ -91,6 +91,14 @@ def main(frontend, work):
     if read("plain.ll") != read("pch.ll"):
         fail("the module made from the precompiled prefix differs: compare %s/plain.ll and %s/pch.ll" % (w, w))
 
+    # What main.cpp's own declarations make of the prefix's, which the image lists only as they were
+    # without them.
+    for name in (r"\?\?_FClosure@@QEAAXXZ", r"\?inline_then_extern@@YAHH@Z", r"\?prefix_count@@3HA", r"\?take@\?\$Box@J@@QEBAJXZ"):
+        if not has(read("pch.ll"), r'(?m)^(define [^\n]*@"%s"|@"%s" = )' % (name, name)):
+            fail("%s/pch.ll does not define %s" % (w, name.replace("\\", "")))
+    if has(read("pch.ll"), r"\?inline_unused@@"):
+        fail("%s/pch.ll should not have inline_unused" % w)
+
     # Exported::get, defined once: in the prefix's module, not in main.cpp's.
     get = r'@"\?get@Exported@@QEBAHXZ"'
     obj, module = read("t.pch.ll"), read("obj.ll")

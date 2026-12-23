@@ -169,6 +169,9 @@ cpp23/subscript3.C
 cpp23/subscript4.C
 cpp23/subscript9.C
 cpp2a/aggr2.C
+cpp2a/array-conv15.C
+cpp2a/array-conv5.C
+cpp2a/array-conv8.C
 cpp2a/bitfield1.C
 cpp2a/concepts-fn2.C
 cpp2a/concepts-pr84140.C

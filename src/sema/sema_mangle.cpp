@@ -416,11 +416,15 @@ bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened
 
 // How many lambdas are written in the tree at `node` before the one at `lambda`, itself
 // counted: *count is that when it is found. With `own`, not those inside another lambda,
-// which are numbered in its body (nor the one at `lambda` if it is inside one).
-bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth, bool own = false) {
+// which are numbered in its body (nor the one at `lambda` if it is inside one). Each one counted is
+// put on `all`, if given.
+bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth, bool own = false, Array<u32>* all = nullptr) {
     if (depth > 256) return false;
     for (u32 at = node; at != 0; at = p->nodes.data[at].next) {
-        if (p->nodes.data[at].kind == NodeKind::Lambda) ++*count;
+        if (p->nodes.data[at].kind == NodeKind::Lambda) {
+            ++*count;
+            if (all != nullptr) all->push(at);
+        }
         if (at == lambda) return true;
         if (p->nodes.data[at].kind == NodeKind::Lambda) {
             // (Its parameters' default arguments, "[](F x, TFunctionRef<...> Filter = [](...) {...})",
@@ -429,7 +433,7 @@ bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth
             u32 param = ln.ref;
             for (u32 i = 0; i < ln.op && param != 0; ++i, param = p->decls.data[param].next) {
                 if (p->decls.data[param].kind == DeclKind::Param && p->decls.data[param].init != 0 &&
-                    lambda_ordinal(p, p->decls.data[param].init, lambda, count, depth + 1, own)) {
+                    lambda_ordinal(p, p->decls.data[param].init, lambda, count, depth + 1, own, all)) {
                     return true;
                 }
             }
@@ -443,10 +447,10 @@ bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth
             const Node& n = p->nodes.data[at];
             for (u32 decl = n.ref; decl < n.extra; ++decl) {
                 const Decl& d = p->decls.data[decl];
-                if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.parent == n.last && d.init != 0 && lambda_ordinal(p, d.init, lambda, count, depth + 1, own)) return true;
+                if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.parent == n.last && d.init != 0 && lambda_ordinal(p, d.init, lambda, count, depth + 1, own, all)) return true;
             }
         }
-        if (p->nodes.data[at].first != 0 && lambda_ordinal(p, p->nodes.data[at].first, lambda, count, depth + 1, own)) return true;
+        if (p->nodes.data[at].first != 0 && lambda_ordinal(p, p->nodes.data[at].first, lambda, count, depth + 1, own, all)) return true;
         if (depth == 0) break;  // (the tree at `node`, not what follows it)
     }
     return false;
@@ -454,27 +458,34 @@ bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth
 
 // The ordinal cl.exe numbers a lambda written in "decltype(...)" with: counted through the whole file
 // in the order the decltype operators are written, from 1. (Of a lambda in no decltype, false.)
-static bool decltype_lambda_ordinal(const Parser* p, u32 lambda, u32* number) {
-    u32 own_tok = 0;
-    u32 own_root = 0;
-    p->decltypes.for_each([&](u32 tok, u32 root) {
-        u32 count = 0;
-        if (own_root == 0 && lambda_ordinal(p, root, lambda, &count, 0)) {
-            own_tok = tok;
-            own_root = root;
-        }
-    });
-    if (own_root == 0) return false;
+static bool decltype_lambda_ordinal(Sema* s, u32 lambda, u32* number) {
+    const Parser* p = s->p;
+    if (!s->decltype_lambdas_built) {
+        // All of them are found once: a header may have thousands of decltypes, and few have a lambda.
+        s->decltype_lambdas_built = true;
+        Temp temp = temp_begin(&s->scratch);
+        Array<u32> inside = {};
+        inside.init(&s->scratch, 16);
+        p->decltypes.for_each([&](u32 tok, u32 root) {
+            u32 count = 0;
+            inside.count = 0;
+            lambda_ordinal(p, root, 0xFFFFFFFFu, &count, 0, false, &inside);
+            if (count == 0) return;
+            s->decltype_roots.push(Entity{tok, count});
+            for (u32 i = 0; i < inside.count; ++i) {
+                s->decltype_lambdas.find_or_add(inside.data[i], (u64{static_cast<u32>(s->decltype_roots.count) - 1} << 32) | (i + 1));
+            }
+        });
+        temp_end(temp);
+    }
+    const u64* place = s->decltype_lambdas.find(lambda);
+    if (place == nullptr) return false;
+    u32 own_tok = s->decltype_roots.data[*place >> 32].decl;
     u32 before = 0;
-    p->decltypes.for_each([&](u32 tok, u32 root) {
-        if (tok >= own_tok) return;
-        u32 count = 0;
-        lambda_ordinal(p, root, 0xFFFFFFFFu, &count, 0);
-        before += count;
-    });
-    u32 within = 0;
-    lambda_ordinal(p, own_root, lambda, &within, 0);
-    *number = before + within;
+    for (u32 i = 0; i < s->decltype_roots.count; ++i) {
+        if (s->decltype_roots.data[i].decl < own_tok) before += s->decltype_roots.data[i].inst;
+    }
+    *number = before + static_cast<u32>(*place & 0xFFFFFFFFu);
     return true;
 }
 
@@ -1148,7 +1159,7 @@ static void put_written_result(Mangler* m, const WrittenResult& w) {
 // qualifiers it is declared with ("T* const p" is "Q"), which the function's type does not hold.
 bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templated, bool in_type) {
     Sema* s = m->s;
-    put(m, 'A');  // __cdecl, the only convention on x64
+    put(m, (ft.flags & kTypeVectorcall) ? 'Q' : 'A');  // __cdecl, the one convention on x64 beside __vectorcall
     WrittenResult deduced = fn != 0 && !special ? written_result(s, fn) : WrittenResult{};
     if (special || (deduced.placeholder != 0 && !templated)) {
         // (A function whose result is deduced, "auto f()", and is not a template's: "@" too.)
@@ -1698,7 +1709,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             u32 function = static_cast<u32>(*fn & 0xFFFFFFFFu);
             const Decl& fd = p->decls.data[function];
             u32 in_decltype = 0;
-            if ((fd.kind == DeclKind::Function || fd.kind == DeclKind::Typedef) && decltype_lambda_ordinal(p, c.a, &in_decltype)) {
+            if ((fd.kind == DeclKind::Function || fd.kind == DeclKind::Typedef) && decltype_lambda_ordinal(s, c.a, &in_decltype)) {
                 // Written in "decltype(...)": "<lambda_N_>" in a function (N counted through the
                 // file, as cl.exe does), "<lambda_N>" where a type is named at namespace scope.
                 char text[32] = {};
@@ -1999,6 +2010,14 @@ u32 in_class_declaration(Sema* s, u32 fn, u32 cls, u32 inst) {
 // The first declaration of function `fn` in its scope: the one with the same type declared
 // earliest. A function's name is its first declaration's: the parameters as written there, and
 // whether it is static.
+// A definition need not say "__vectorcall" again, "H S::m(H h) {...}": `ft` with what the
+// declaration `first` says.
+static Type with_convention_of(Sema* s, Type ft, u32 first, u32 inst) {
+    QualType type = decl_type(s, first, inst);
+    if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function) ft.flags |= canonical_type(s, type).flags & kTypeVectorcall;
+    return ft;
+}
+
 u32 first_declaration(Sema* s, u32 fn) {
     const Parser* p = s->p;
     QualType type = decl_type(s, fn, 0);
@@ -2223,7 +2242,8 @@ bool mangle_function(Mangler* m, u32 fn) {
     bool special = d.name == kNameConstructor || d.name == kNameDestructor;
     if (!is_member) {
         put(m, 'Y');
-        return put_function(m, ft, false, tmpl != 0 ? first_template_declaration(s, fn, m->inst) : first_declaration(s, fn), tmpl != 0);
+        u32 first = tmpl != 0 ? first_template_declaration(s, fn, m->inst) : first_declaration(s, fn);
+        return put_function(m, with_convention_of(s, ft, first, m->inst), false, first, tmpl != 0);
     }
     // A member: by its access, and whether it is static or virtual.
     u32 declared = 0;
@@ -2289,7 +2309,7 @@ bool mangle_function(Mangler* m, u32 fn) {
         if (ft.flags & kTypeRefRValue) put(m, 'H');
         put(m, qualifier_code(((ft.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((ft.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u)));
     }
-    return put_function(m, ft, special, declared, tmpl != 0);
+    return put_function(m, with_convention_of(s, ft, declared, m->inst), special, declared, tmpl != 0);
 }
 
 }  // namespace
@@ -2311,7 +2331,7 @@ bool sema_exported_base(Sema* s, u32 inst) {
     if (inst == 0) return false;
     if (!s->exported_bases_built) {
         s->exported_bases_built = true;
-        for (u32 x = 1; x < p->decls.count; ++x) {
+        for (u32 x : noted_decls(s)) {
             const Decl& d = p->decls.data[x];
             if (d.kind != DeclKind::Class || d.own_scope == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, x)) continue;
             if (!sema_declspec(s, x, str_lit("dllexport"))) continue;

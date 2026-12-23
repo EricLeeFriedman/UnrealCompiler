@@ -1969,6 +1969,7 @@ cpp1z/constexpr-if12.C
 cpp1z/constexpr-if14.C
 cpp1z/constexpr-if16.C
 cpp1z/constexpr-if18.C
+cpp1z/constexpr-if19.C
 cpp1z/constexpr-if2.C
 cpp1z/constexpr-if20.C
 cpp1z/constexpr-if21.C

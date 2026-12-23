@@ -195,6 +195,7 @@ cpp2a/nontype-class29.C
 cpp2a/paren-init2.C
 cpp2a/paren-init27.C
 cpp2a/paren-init5.C
+cpp2a/paren-init7.C
 cpp2a/range-for10.C
 cpp2a/range-for11.C
 cpp2a/range-for13.C

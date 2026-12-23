@@ -853,8 +853,6 @@ bool parse_new(Parser* p) {
             if (!typed && p->tentative == 0 && p->pos >= 2 && p->toks.data[p->pos - 1].kind == Tok::RSquare && p->toks.data[p->pos - 2].kind == Tok::LSquare && peek(p).kind == Tok::RParen) {
                 fail(p, "cannot determine allocated array size from initializer");
             }
-            // ("new int[3](1, 2)": as from braces, parse_initializer.)
-            if (!typed && p->pos >= 1 && p->toks.data[p->pos - 1].kind == Tok::RSquare && peek(p).kind != Tok::RParen) p->nodes.data[init].kind = NodeKind::InitList;
             bump(p);
             ok = parse_expression_list(p, Tok::RParen);
             if (ok) {

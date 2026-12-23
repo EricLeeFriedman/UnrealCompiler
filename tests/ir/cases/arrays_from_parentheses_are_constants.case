@@ -1,0 +1,8 @@
+// The same in constant expressions.
+constexpr int k[](1, 2, 3);
+static_assert(k[2] == 3 && sizeof(k) == 12);
+constexpr int f() { int a[3](4, 5); return a[0] + a[1] + a[2]; }
+static_assert(f() == 9);
+struct S { int v[2]; constexpr S() : v(7, 8) {} };
+static_assert(S().v[1] == 8);
+int run() { static constexpr int m[2](6, 7); return k[1] + f() + m[1] + S().v[0]; }

@@ -1604,9 +1604,6 @@ bool parse_initializer(Parser* p, u32 decl) {
         // (An array's string in parentheses, "char x[](\"hello\")": as "= \"hello\"".)
         bool array = made_tok > 0 && p->toks.data[made_tok - 1].kind == Tok::RSquare;
         if (ok && array && list != 0 && p->nodes.data[made].first == p->nodes.data[made].last && p->nodes.data[list].kind == NodeKind::String) p->node = list;
-        // (Any other list for an array, C++20's "int a[](1, 2, 3)": as from braces, but that it
-        // may narrow and leaves no braces out, which changes nothing in a program that compiles.)
-        else if (ok && array && list != 0) p->nodes.data[made].kind = NodeKind::InitList;
     }
     if (ok && decl != 0) p->decls.data[decl].init = p->node;
     parent_end(p, saved);

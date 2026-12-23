@@ -13557,7 +13557,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         return memory;
     }
     // "new T[]{a, b}": as many elements as the list gives, a pack's each one of them.
-    bool unsized = bound == 0 && init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].tok >= 2 &&
+    bool unsized = bound == 0 && init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].first != 0) && p->nodes.data[init].tok >= 2 &&
                    tok_is(s, p->nodes.data[init].tok - 1, Tok::RSquare) && tok_is(s, p->nodes.data[init].tok - 2, Tok::LSquare);
     u64 listed = 0;
     if (unsized) {
@@ -13902,7 +13902,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             }
             if (has_init && !made_each) {
                 // "new T[n]()": zeros.
-                if (p->nodes.data[init].first != 0 && p->nodes.data[init].kind != NodeKind::InitList) return fail(e, "new of an array with initializers");
+                // (Or C++20's "new int[3](7, 8)", which sets the elements as braces do.)
                 if (p->nodes.data[init].first != 0 && is_class) {
                     // "new Foo[1]{get_foo()}" of a plain class: each element a copy of the object its initializer is.
                     u64 at_item = 0;
@@ -20333,7 +20333,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     bool ended = canonical_type(s, type).kind == TypeKind::Array && needs_destruction(s, type, 0);
     char* ended_text = ended ? static_cast<char*>(arena_push(e->scratch, 16, 1)) : nullptr;
     int ended_len = ended ? std::snprintf(ended_text, 16, "%%v%u", decl) : 0;
-    if (ended && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::InitList) {
+    if (ended && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::InitList && p->nodes.data[d.init].kind != NodeKind::ParenInit) {
         fail(e, "an array of objects with destructors made from this");
         return;
     }
@@ -23690,7 +23690,13 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             bool empty = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first == 0;
             // ("Name("012")": an array of characters made from a string literal in parentheses, as "{"012"}".)
             bool literal_only = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last && p->nodes.data[in.first].kind == NodeKind::String;
-            if (in.kind != NodeKind::InitList && !empty && !literal_only) {
+            // (And C++20's "a(1, 2)", the elements in order; not GNU's "a(other.a)", a copy of an array.)
+            bool elements = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first != 0;
+            if (elements && in.first == in.last) {
+                Expr only = body_expr(&e->typer, in.first);
+                elements = only.type != 0 && !is_unresolved(s, only.type) && canonical_type(s, only.type).kind != TypeKind::Array;
+            }
+            if (in.kind != NodeKind::InitList && !empty && !literal_only && !elements) {
                 fail(e, "an array member with an initializer that is not a list");
                 return;
             }

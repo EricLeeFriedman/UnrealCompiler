@@ -1,0 +1,4 @@
+// An attribute's "]]" before the parentheses does not make the variable an array.
+namespace std { using size_t = decltype(sizeof(0)); template <class T> class initializer_list { const T* a; const T* b; public: constexpr const T* begin() const { return a; } constexpr size_t size() const { return b - a; } }; }
+struct V { int k; V(std::initializer_list<int> l) : k(100 + (int)l.size()) {} V(int a, int b) : k(a * 10 + b) {} V(int a) : k(a) {} };
+int run() { V v [[maybe_unused]](3, 1); V w [[maybe_unused]](4); int q [[maybe_unused]](5); V x(3, 1); return v.k * 10000 + w.k * 100 + q + x.k; }

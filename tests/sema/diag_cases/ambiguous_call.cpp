@@ -89,3 +89,17 @@ void crossed_mixed(int* ip, void* vp, int i) {
     mixed(ip, 1L);
     mixed(vp, i);
 }
+
+// Of two templates, the one whose value parameter's type is written out rather than another parameter is the better.
+template <class T, T V> long value_of(int (*)[V], T (*)[V]);
+template <class T, int V> int value_of(int (*)[V], T (*)[V]);
+struct Class {
+    void member();
+};
+template <class C, void (C::*F)()> void matched();
+template <class Any, Any V> void matched();
+
+void typed_values() {
+    value_of<int, 2>(0, 0);
+    matched<Class, &Class::member>();
+}

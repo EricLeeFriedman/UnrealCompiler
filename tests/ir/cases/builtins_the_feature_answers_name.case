@@ -1,5 +1,6 @@
 // The builtins that __has_builtin answers yes to and no header of the engine asks about: each gives what clang's gives.
-#if !__has_builtin(__builtin_mul_overflow) || !__has_builtin(__builtin_popcountl) || !__has_builtin(__array_rank) || !__has_attribute(cleanup) || !__has_attribute(__packed__) || __has_cpp_attribute(unlikely) < 201803
+#if !__has_builtin(__builtin_mul_overflow) || !__has_builtin(__builtin_popcountl) || !__has_builtin(__array_rank) || !__has_attribute(cleanup) || !__has_attribute(__packed__) || __has_cpp_attribute(unlikely) < 201803 || \
+  !__has_cpp_attribute(gnu::packed) || !__has_cpp_attribute(gnu::__cleanup__) || !__has_cpp_attribute(__gnu__::cold)
 #error a name that is supported is answered no
 #endif
 #if !__is_target_os(windows) || !__is_target_vendor(pc) || !__is_target_environment(msvc) || __is_target_os(linux)

@@ -222,8 +222,8 @@ several threads.
   whole object when our backend does not compile the module.
 - **When it is on:** only with `UCC_BACKEND=ours` or `ours-only` in the environment. Off by default.
 - **Turn it off:** unset `UCC_BACKEND`, and rebuild: Unreal Build Tool does not see that it changed.
-- **Effect on the output:** changes the objects (other code, unoptimised whatever `/O` says, and no
-  debug info).
+- **Effect on the output:** changes the objects (other code, and unoptimised whatever `/O` says, unless
+  `UCC_BACKEND_OPT=1` asks for our own optimizer: slower compiles, faster programs).
 - **Risks:** correctness: any miscompile of ours; one link holds objects of both backends, which
   must agree on calls, unwinding and COMDATs. Behaviour: the program runs slower and uses more stack; a debugger
   has no line numbers or types for these objects. The fallback hides what our backend does not compile

@@ -28,6 +28,8 @@
 //   UCC_BACKEND=ours      the frontend route makes the object with our own backend instead of LLVM,
 //                         and with LLVM where ours does not compile the module (cc_compile.h);
 //                         ours-only: that is an error instead. Unset, 0 or llvm: LLVM
+//   UCC_BACKEND_OPT=1     our own backend optimizes what is not compiled with /Od; or the optimizer's
+//                         flags, to find a pass that breaks something (docs/backend/optimizer.md)
 //   UCC_PROFILE=1         the frontend route appends each compile's phase times to
 //                         <object>.ucc.prof (docs/profiling.md; ucc-build --profile sets it)
 //   UCC_KEEP_IR=1         the frontend route leaves its module beside the object (<object>.ucc.ll)
@@ -91,6 +93,20 @@ static bool backend_setting(Arena* arena, u32* out) {
     return true;
 }
 
+// UCC_BACKEND_OPT: 1, or the flags `ucc-backend compile` takes for its optimizer, a space between. False for anything else.
+static bool optimizer_setting(Arena* arena, be::OptSettings* out) {
+    OsStr value = os_getenv(arena, "UCC_BACKEND_OPT");
+    if (value.empty() || env_off(arena, "UCC_BACKEND_OPT")) return true;
+    out->optimize = 1;
+    if (value.len == 1 && value.ptr[0] == '1') return true;
+    for (Str flag : cc_split(arena, str_from_cstr(os_to_utf8(arena, value)))) {
+        char* text = push_array_zero<char>(arena, flag.len + 1);
+        memcpy(text, flag.data, flag.len);
+        if (!be::backend_opt_argument(out, text)) return false;
+    }
+    return true;
+}
+
 static const char kFrontendFlag[] = "--ucc-frontend";
 static const char kStageIrFlag[] = "--ucc-stage=ir";
 static const char kStageLlvmFlag[] = "--ucc-stage=llvm";
@@ -111,6 +127,7 @@ struct Shim {
     bool require_server;
     bool uba;  // under Unreal Build Accelerator (see above)
     u32 backend;  // UCC_BACKEND: kCcBackend*
+    be::OptSettings optimizer;  // UCC_BACKEND_OPT
     u32 stage;  // 0, or the half of a split compile this is (kCcStageIr, kCcStageLlvm)
     Bytes args;  // the compile's command line (os_args), without the stage flag
     u64 started_ns;
@@ -219,6 +236,7 @@ static CcSettings frontend_settings(Shim* shim) {
     s.profile = shim->profile;
     s.stage = shim->stage;
     s.backend = shim->backend;
+    s.optimizer = shim->optimizer;
     return s;
 }
 
@@ -543,6 +561,11 @@ static int shim_main(int argc, char** argv) {
     shim.require_server = env_flag(&arena, "UCC_REQUIRE_SERVER");
     if (!backend_setting(&arena, &shim.backend)) {
         errf("ucc: UCC_BACKEND is '%s': it can be llvm, ours or ours-only\n", os_to_utf8(&arena, os_getenv(&arena, "UCC_BACKEND")));
+        return kShimFailure;
+    }
+    if (!optimizer_setting(&arena, &shim.optimizer)) {
+        errf("ucc: UCC_BACKEND_OPT is '%s': it can be 0, 1 or the optimizer's flags (--opt --no-pass=<letters> --opt-limit=<n> --opt-check)\n",
+             os_to_utf8(&arena, os_getenv(&arena, "UCC_BACKEND_OPT")));
         return kShimFailure;
     }
     shim.uba = env_flag(&arena, "UCC_UBA") || (!env_off(&arena, "UCC_UBA") && os_uba_detours_loaded());

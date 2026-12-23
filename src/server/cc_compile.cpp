@@ -391,6 +391,7 @@ static i32 run_ours(Arena* arena, const CcSettings& settings, const CcCompile& c
     be::BackendError error = {};
     bool ok = thread_arenas_init() && be::backend_init(backend);
     if (!ok) snprintf(error.message, sizeof(error.message), "no memory for it");
+    if (!cc.no_optimize) backend->opt = settings.optimizer;
     ok = ok && be::backend_read(backend, text, &error);
     prof->backend_read_ns = since(&mark);
     if (ok) {

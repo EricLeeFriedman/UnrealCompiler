@@ -66,8 +66,10 @@ Any other value is an error. What to know when it is on:
   `backend: ours`, or in `backend: LLVM: <reason>` and, after a tab, the function the reason is
   about. A compile that `ours-only` refused has a line that starts with `error`. A file our
   frontend gives up on goes to clang-cl and is logged as before.
-- **Optimisation flags do not matter.** Our backend has one mode, without optimisation, and `/O2`
-  modules go to it too.
+- **It optimises only if asked to.** With `UCC_BACKEND_OPT=1` as well, our optimizer
+  ([backend/optimizer.md](backend/optimizer.md)) runs on every compile without `/Od`. Without it, `/O2` modules get
+  the same code as any other. The variable can also hold the optimizer's flags (`--no-pass=h --opt-limit=200`), to
+  find the pass that breaks a program.
 - **Debug info** is written when `frontend_debug_info = 1`: lines, functions, types and local variables
   ([what is and is not](backend/codegen.md#debug-information)).
 - **`/arch` and `-m` flags** decide what the frontend declares, as before. Our backend uses only the

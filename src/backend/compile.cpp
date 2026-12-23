@@ -51,12 +51,12 @@ bool backend_read(Backend* b, Str text, BackendError* error) {
     return true;
 }
 
-bool backend_opt_argument(Backend* b, const char* argument) {
+bool backend_opt_argument(OptSettings* opt, const char* argument) {
     static const char passes[] = "--no-pass=", limit[] = "--opt-limit=";
-    if (strcmp(argument, "--opt") == 0) b->optimize = 1;
-    else if (strcmp(argument, "--opt-check") == 0) b->check_optimized = 1;
-    else if (strncmp(argument, passes, strlen(passes)) == 0) return opt_passes(argument + strlen(passes), &b->opt_options.off);
-    else if (strncmp(argument, limit, strlen(limit)) == 0) b->opt_options.limit = static_cast<u32>(strtoul(argument + strlen(limit), nullptr, 10));
+    if (strcmp(argument, "--opt") == 0) opt->optimize = 1;
+    else if (strcmp(argument, "--opt-check") == 0) opt->check = 1;
+    else if (strncmp(argument, passes, strlen(passes)) == 0) return opt_passes(argument + strlen(passes), &opt->options.off);
+    else if (strncmp(argument, limit, strlen(limit)) == 0) opt->options.limit = static_cast<u32>(strtoul(argument + strlen(limit), nullptr, 10));
     else return false;
     return true;
 }
@@ -68,11 +68,11 @@ bool backend_prepare(Backend* b, BackendError* error) {
         error->function = symbol_name(&b->module, b->module.functions[coro_error.function].symbol);
         return false;
     }
-    if (!b->optimize) return true;
+    if (!b->opt.optimize) return true;
     OptStats stats = {};
-    opt_module(&b->module, b->opt_options, &b->scratch, &stats);
+    opt_module(&b->module, b->opt.options, &b->scratch, &stats);
     VerifyError verify_error = {};
-    if (b->check_optimized && !(ir_verify(&b->module, &b->scratch, &verify_error) && ir_verify_flow(&b->module, &b->scratch, &verify_error))) {
+    if (b->opt.check && !(ir_verify(&b->module, &b->scratch, &verify_error) && ir_verify_flow(&b->module, &b->scratch, &verify_error))) {
         snprintf(error->message, sizeof(error->message), "not valid once optimized: %s", verify_error.message);
         return false;
     }
@@ -171,7 +171,7 @@ int compile_main(bool stubs, int argc, char** argv) {
     if (!b) return 1;
     int status = 0;
     int first = 0;
-    while (first < argc && backend_opt_argument(b, argv[first])) first++;
+    while (first < argc && backend_opt_argument(&b->opt, argv[first])) first++;
     for (int i = first; i < argc || i == first; i += 3) {
         if (i + 2 >= argc || strcmp(argv[i + 1], "-o") != 0) {
             fprintf(stderr, "usage: ucc-backend %s [--opt] [--no-pass=<letters>] [--opt-limit=<n>] [--opt-check] <module.ll> -o <out.obj> [<module.ll> -o <out.obj> ...]\n", stubs ? "object-stubs" : "compile");
@@ -190,9 +190,9 @@ int opt_main(int argc, char** argv) {
     Arena roots = {}, files = {};
     Backend* b = program_backend(&roots, &files);
     if (!b) return 1;
-    b->optimize = b->check_optimized = 1;
+    b->opt.optimize = b->opt.check = 1;
     int first = 0;
-    while (first < argc && backend_opt_argument(b, argv[first])) first++;
+    while (first < argc && backend_opt_argument(&b->opt, argv[first])) first++;
     int status = 0;
     if (argc - first != 3 || strcmp(argv[first + 1], "-o") != 0) {
         fprintf(stderr, "usage: ucc-backend opt [--no-pass=<letters>] [--opt-limit=<n>] <module.ll> -o <out.ll>\n");
@@ -226,7 +226,7 @@ int times_main(int argc, char** argv) {
     for (; at < argc && argv[at][0] == '-'; at++) {
         if (strcmp(argv[at], "--repeat") == 0 && at + 1 < argc) repeat = atoi(argv[++at]);
         else if (strcmp(argv[at], "-o") == 0 && at + 1 < argc) output = argv[++at];
-        else if (!backend_opt_argument(b, argv[at])) at = argc;
+        else if (!backend_opt_argument(&b->opt, argv[at])) at = argc;
     }
     if (at >= argc || !output || repeat < 1) {
         fprintf(stderr, "usage: ucc-backend times [--repeat N] -o <file for the objects, overwritten> <module.ll> ...\n");

@@ -7,8 +7,9 @@ r"""The two steps every backend test is made of: a module to an object, and obje
 A backend is "llvm-O0", "llvm-O1" or "llvm-O2" (clang compiling the module for
 x86_64-pc-windows-msvc at that level: the reference), "printed-O0" or "printed-O2" (the same after
 our reader and printer), "interp" (no object: ucc-objrun runs the module itself with the backend's
-interpreter, once ucc-backend has checked it), "ours" (our own backend), or a command with {in}
-and {out} in it:
+interpreter, once ucc-backend has checked it), "ours" (our own backend), "ours-on-O2" (our own
+backend on the module as LLVM's -O2 passes leave it: our code generator alone, on optimized IR), or a
+command with {in} and {out} in it:
 
     "build/release/bin/ucc-backend compile {in} -o {out}"
 
@@ -39,6 +40,8 @@ PRINTED_BACKENDS = {"printed-O0": "llvm-O0", "printed-O2": "llvm-O2"}
 INTERP_BACKEND = "interp"
 # Our own backend (src/backend/codegen.cpp), by `ucc-backend compile`.
 OUR_BACKEND = "ours"
+# The same on what LLVM's optimizer makes of the module: what our code generator does with optimized IR.
+OUR_BACKEND_ON_O2 = "ours-on-O2"
 REFUSED, UNSUPPORTED = 120, 121
 
 _clang_major = {}
@@ -98,6 +101,16 @@ def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
             return False, "ucc-backend print: " + (r.stdout + r.stderr)
         ll_path = source = printed
         backend = PRINTED_BACKENDS[backend]
+    if backend == OUR_BACKEND_ON_O2:
+        source = obj_path + ".O2.ll"
+        try:
+            r = subprocess.run([clang, f"--target={TRIPLE}", "-S", "-emit-llvm", "-O2", "-w", "-x", "ir", ll_path, "-o", source], capture_output=True,
+                               stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=timeout)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            return False, f"clang -O2: {e}"
+        if r.returncode != 0:
+            return False, "clang -O2: " + r.stderr
+        ll_path = source
     if backend in LLVM_BACKENDS:
         major = clang_major(clang)
         if major and major < 19:
@@ -108,7 +121,7 @@ def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
                 with open(source, "w", encoding="utf-8") as f:
                     f.write(adapted)
         command = [clang, f"--target={TRIPLE}", "-c", LLVM_BACKENDS[backend], "-w", "-x", "ir", source, "-o", obj_path]
-    elif backend == OUR_BACKEND:
+    elif backend in (OUR_BACKEND, OUR_BACKEND_ON_O2):
         command = [default_ucc_backend(), "compile", ll_path, "-o", obj_path]
     else:
         command = [part.replace("{in}", ll_path).replace("{out}", obj_path) for part in shlex.split(backend, posix=os.name != "nt")]

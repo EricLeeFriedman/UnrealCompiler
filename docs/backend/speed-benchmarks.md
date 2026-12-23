@@ -306,6 +306,12 @@ What this says:
 - `sort` and `blend.simd` were noisy on this machine and need a quiet one before their numbers
   mean anything.
 
+## Our backend, first look on Linux
+
+`tools/backend/data_bench_linux.py` runs `data` as each backend makes it under the object runner, on any
+Linux machine, in under a minute. On 2026-12-23 our unoptimized code took 5.9 times as long as LLVM `-O2`'s
+on the counted kernels. [optimizer.md](optimizer.md#where-the-time-goes) has the table and what it says.
+
 ## Not measured yet
 
-- Our backend, which does not write objects yet.
+- Our backend on Windows, on either program.

@@ -243,6 +243,19 @@ void nops(Asm* a, u32 count) {
         put8(a, 0x90);
     }
 }
+
+void pad_nops(Asm* a, u32 count) {
+    // (As the processors' manuals write them: a "nop" with an operand nobody reads.)
+    static constexpr u8 forms[9][9] = {
+        {0x90}, {0x66, 0x90}, {0x0F, 0x1F, 0x00}, {0x0F, 0x1F, 0x40, 0x00}, {0x0F, 0x1F, 0x44, 0x00, 0x00}, {0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00},
+        {0x0F, 0x1F, 0x80, 0, 0, 0, 0}, {0x0F, 0x1F, 0x84, 0, 0, 0, 0, 0}, {0x66, 0x0F, 0x1F, 0x84, 0, 0, 0, 0, 0}};
+    while (count) {
+        u32 n = min_of(count, 9u);
+        x_bytes(a, forms[n - 1], n);
+        count -= n;
+    }
+}
+
 void vcvtph2ps(Asm* a, Reg to, Reg from) {
     u32 r = to - XMM0, m = from - XMM0;
     const u8 bytes[] = {0xC4, static_cast<u8>((r < 8 ? 0x80 : 0) | 0x40 | (m < 8 ? 0x20 : 0) | 2), 0x79, 0x13, static_cast<u8>(0xC0 | (r & 7) << 3 | (m & 7))};

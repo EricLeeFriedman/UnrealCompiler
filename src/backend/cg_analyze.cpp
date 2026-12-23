@@ -150,8 +150,6 @@ void order_blocks(FnCg* c) {
     temp_end(temp);
 }
 
-struct Loop { u32 first, last; };  // positions: from where a back edge goes to where it leaves
-
 struct Analysis {
     FnCg* c;
     Array<Loop> loops;
@@ -215,6 +213,16 @@ void find_loop_depths(Analysis* an) {
         c->loop_depth[loop.last + 1]--;
     }
     for (u32 k = 1; k < c->order_count; k++) c->loop_depth[k] += c->loop_depth[k - 1];
+    if (c->m->fn_attrs[c->m->symbols[c->f->symbol].attrs].flags & FA_OPTNONE) return;
+    // The last loop to start before a place is the innermost there, if it has not ended.
+    Temp temp = temp_begin(c->scratch);
+    u32* starts = push_array_zero<u32>(c->scratch, u64{c->order_count} + 1);  // by position: how many loops start before it
+    for (const Loop& loop : an->loops) starts[loop.first + 1] = 1;
+    for (u32 k = 1; k <= c->order_count; k++) starts[k] += starts[k - 1];
+    for (const Loop& loop : an->loops) {
+        if (starts[loop.last + 1] == starts[loop.first + 1]) c->block_flags[c->order[loop.first]] |= BF_LOOP;
+    }
+    temp_end(temp);
 }
 
 // The compile-time distance `inst` (a ptradd or getelementptr) moves its base by, and its one index
@@ -333,12 +341,17 @@ void fold_addresses(Analysis* an) {
                 if (user.op == OP_CONDBR || (user.op == OP_SELECT && user.a == op_value(i + 1))) v->flags |= VF_DEFERRED;
                 continue;
             }
+            if (i64 by = 0; (inst.op == OP_SHL || inst.op == OP_LSHR || inst.op == OP_ASHR) && !const_int(c, inst.b, inst.type, &by)) c->block_flags[c->order[k]] |= BF_SHIFTS;
             if (inst.op != OP_PTRADD && inst.op != OP_GEP) continue;
             Operand base = 0, index = 0;
             u64 scale = 0;
             i64 disp = 0;
             if (!address_parts(c, inst, &base, &index, &scale, &disp) || disp != static_cast<i32>(disp)) continue;
-            bool in_use = v->uses == an->address_uses[i] && !(v->flags & VF_CROSS);
+            // (In other blocks too when it is a constant distance from a value: that value is then needed
+            // there instead, and often is for more than this address. An argument would be loaded each time.)
+            bool elsewhere = v->flags & VF_CROSS;
+            u8 from = is_value(base) ? inst_at(c, op_payload(base) - 1).op : u8{OP_ALLOCA};
+            bool in_use = v->uses == an->address_uses[i] && (!elsewhere || (!index && from != OP_ALLOCA && from != OP_ARG));
             if (index && (!in_use || (scale != 1 && scale != 2 && scale != 4 && scale != 8))) continue;
             if (!is_value(base) && op_kind(base) != OPK_GLOBAL) continue;
             if (!in_use && is_value(base)) continue;  // (lazy_addresses looks again, with the allocas known)
@@ -355,6 +368,7 @@ void fold_addresses(Analysis* an) {
             // Its uses are now uses of what it is made of.
             if (is_value(base)) {
                 c->values[op_payload(base) - 1].uses += v->uses - 1;
+                if (elsewhere) c->values[op_payload(base) - 1].flags |= VF_CROSS;
                 an->address_uses[op_payload(base) - 1] += v->uses;
             }
             if (index && is_value(index)) c->values[op_payload(index) - 1].uses += v->uses - 1;
@@ -540,14 +554,26 @@ void find_live_ranges(Analysis* an) {
     }
 }
 
-struct Stretch { u32 first, last, next; };  // blocks a register is taken for
+}  // namespace
 
-void choose_registers(FnCg* c) {
+bool take_stretch(Stretches* s, Reg r, u32 first, u32 last) {
+    for (u32 k = s->heads[r]; k; k = s->list[k].next) {
+        if (s->list[k].first <= last && first <= s->list[k].last) return false;
+    }
+    s->heads[r] = s->list.push(Stretch{first, last, s->heads[r]});
+    return true;
+}
+
+namespace {
+
+void choose_registers(Analysis* an) {
+    FnCg* c = an->c;
     u32 n = c->vars.count;
-    if (n <= 1) return;
     // The callee-saved registers, those that need no REX prefix first.
     static constexpr Reg general[] = {RBX, RSI, RDI, RBP, R14, R15, R12, R13};
     static constexpr Reg vector[] = {XMM6, XMM7, XMM8, XMM9, XMM10, XMM11, XMM12, XMM13, XMM14, XMM15};
+    // (What stays has its memory before what does not.)
+    if (an->loops.count) c->loop_consts.reserve(MOST_LOOP_CONSTS);
     Temp temp = temp_begin(c->scratch);
     if (!c->returns_twice) {
         struct Ranked { u32 weight, var; };
@@ -555,10 +581,9 @@ void choose_registers(FnCg* c) {
         u32 count = 0;
         for (u32 k = 1; k < n; k++) ranked[count++] = Ranked{c->vars[k].weight, k};
         std::sort(ranked, ranked + count, [](const Ranked& x, const Ranked& y) { return x.weight != y.weight ? x.weight > y.weight : x.var < y.var; });
-        Array<Stretch> stretches = {};
-        stretches.init(c->scratch);
-        stretches.push(Stretch{});
-        u32 heads[32] = {};
+        Stretches taken = {};
+        taken.list.init(c->scratch);
+        taken.list.push(Stretch{});
         // (Past the few hundred that matter most, a variable is looked for a register no longer.)
         for (u32 k = 0; k < count && k < 512; k++) {
             Var* v = &c->vars[ranked[k].var];
@@ -578,21 +603,14 @@ void choose_registers(FnCg* c) {
                 if (r == RBP && (c->dynamic_stack || part)) continue;
                 // A register not used yet costs a save and a restore.
                 if (!(*saved & reg_bit(r)) && v->weight < 4) continue;
-                bool free = true;
-                for (u32 s = heads[r]; s; s = stretches[s].next) {
-                    if (stretches[s].first <= last && v->first <= stretches[s].last) {
-                        free = false;
-                        break;
-                    }
-                }
-                if (!free) continue;
-                heads[r] = stretches.push(Stretch{v->first, last, heads[r]});
+                if (!take_stretch(&taken, r, v->first, last)) continue;
                 v->reg = r;
                 v->doubled = doubled;
                 *saved |= reg_bit(r);
                 break;
             }
         }
+        choose_loop_consts(c, Slice<const Loop>{an->loops.data, an->loops.count}, &taken);
     }
     temp_end(temp);
     for (u32 k = 1; k < n; k++) {
@@ -620,6 +638,7 @@ void analyze(FnCg* c) {
     c->vars.init(c->scratch);
     c->vars.push(Var{});
     c->overaligned.init(c->scratch);
+    c->loop_consts.init(c->scratch);
     for (u32 i = 0; i < c->f->arg_count; i++) c->block_of[i] = 0;
     for (u32 b = 0; b < c->f->block_count; b++) {
         for (u32 k = 0; k < c->blocks[b].inst_count; k++) c->block_of[c->blocks[b].first_inst + k] = b;
@@ -644,7 +663,7 @@ void analyze(FnCg* c) {
     if (c->failed) return;
     lazy_addresses(&an);
     find_live_ranges(&an);
-    choose_registers(c);
+    choose_registers(&an);
 }
 
 }  // namespace uc::be

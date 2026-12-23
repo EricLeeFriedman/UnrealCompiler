@@ -230,7 +230,7 @@ void gen_fp_binary(FnCg* c, u32 i, const Inst& inst) {
         consume(c, p);
         Reg to = def_reg(c, i, x);
         if (to != x) x_rr(a, X_MOVAPS, to, x);
-        x_rm(a, op, to, pool_mem(pool_operand(c, q, inst.type)));
+        x_ro(c, op, to, pool_value(c, pool_operand(c, q, inst.type)));
         def_done(c, i);
         return;
     }
@@ -251,13 +251,12 @@ void gen_fneg(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     // (Of a vector in a register as well.)
     const TyInfo ti = type_info(c, is_vector(c, inst.type) ? c->m->types[inst.type].elem : inst.type);
-    u64 signs[2] = {};
-    signs[0] = signs[1] = ti.kind == TY_DOUBLE ? 0x8000000000000000 : ti.kind == TY_FLOAT ? 0x8000000080000000 : 0x8000800080008000;
+    const u64 sign = ti.kind == TY_DOUBLE ? 0x8000000000000000 : ti.kind == TY_FLOAT ? 0x8000000080000000 : 0x8000800080008000;
     Reg x = use_reg(c, inst.a, inst.type);
     consume(c, inst.a);
     Reg to = def_reg(c, i, x);
     if (to != x) x_rr(a, X_MOVAPS, to, x);
-    x_rm(a, X_XORPS, to, pool_mem(pool_bytes(c, signs, 16, 16)));
+    x_ro(c, X_XORPS, to, splat(c, sign));
     def_done(c, i);
 }
 
@@ -371,7 +370,7 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
         Operand p = swap ? cmp.b : cmp.a, q = swap ? cmp.a : cmp.b;
         Reg x = use_reg(c, p, cmp.type);
         if (fp_constant(c, q)) {
-            x_rm(a, fp_compare(ti.size), x, pool_mem(pool_operand(c, q, cmp.type)));
+            x_ro(c, fp_compare(ti.size), x, pool_value(c, pool_operand(c, q, cmp.type)));
         } else {
             x_rr(a, fp_compare(ti.size), x, use_reg(c, q, cmp.type));
         }
@@ -507,6 +506,18 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
         case OP_TRUNC: case OP_ZEXT: case OP_SEXT: case OP_PTRTOINT: case OP_INTTOPTR: {
             Reg x = NO_REG;
             u8 clean = 0;
+            // The same bits as a value that stays in its register: another name for it. (A phi's changes
+            // at the end of a block, where this may still be wanted.)
+            if (is_value(inst.a) && !(c->values[i].flags & VF_CROSS) && (inst.op == OP_TRUNC || inst.op == OP_ZEXT)) {
+                const Value from = *value_of(c, inst.a);
+                if (from.reg == NO_REG && home_reg(c, &from) != NO_REG && !(from.flags & VF_ALIAS) && !c->vars[from.var].is_alloca && !c->vars[from.var].doubled &&
+                    c->insts[op_payload(inst.a) - 1].op != OP_PHI && (inst.op == OP_TRUNC || (from.flags & VF_ZX))) {
+                    c->values[i].flags |= VF_ALIAS | (inst.op == OP_ZEXT ? VF_ZX : 0);
+                    c->values[i].var = from.var;
+                    consume(c, inst.a);
+                    return;
+                }
+            }
             if (inst.op == OP_TRUNC || to_type.bits <= from_type.bits) {
                 x = use_reg(c, inst.a, inst.b);
                 consume(c, inst.a);

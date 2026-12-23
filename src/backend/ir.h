@@ -283,6 +283,7 @@ enum : u32 {
     FA_OPTNONE = 64, FA_NOBUILTIN = 128, FA_STRICTFP = 256,
     FA_F16C = 512, FA_AVX = 1024,  // the target features have +f16c, +avx or any later one
     FA_INLINEHINT = 2048, FA_SSP = 4096 /* ssp, sspstrong or sspreq */,
+    FA_SSSE3 = 8192, FA_SSE41 = 16384, FA_SSE42 = 32768, FA_POPCNT = 65536,  // the same: +ssse3 or any later one, ...
 };
 struct FnAttr {
     StrId text;  // the keywords and "#n" as written (a group's text is Module::attr_groups[n])

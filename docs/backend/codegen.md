@@ -11,7 +11,9 @@ parts are, what is not generated yet, and how it is tested.
 | `cg_analyze.cpp` | Before the pass: block order, use counts, and which variables get a callee-saved register |
 | `codegen.cpp`, `cg.h` | The pass itself: registers, frame slots, prologue, epilogue and unwind codes |
 | `cg_scalar.cpp`, `cg_memory.cpp`, `cg_call.cpp` | Integers and floats; loads, stores, atomics and block copies; calls, returns and variable arguments |
-| `cg_vector.cpp`, `cg_wide.cpp`, `cg_lane.cpp` | Vectors of 128 bits; integers over 64 bits and aggregates; everything else, a lane at a time |
+| `cg_vector.cpp`, `cg_vector_cast.cpp`, `cg_shuffle.cpp` | [Vectors](#vectors): arithmetic, compares and selects; conversions and masks; shuffles, inserts and extracts |
+| `cg_loop_const.cpp` | Which constants an innermost loop keeps in registers |
+| `cg_wide.cpp`, `cg_lane.cpp` | Integers over 64 bits and aggregates; everything else, a lane at a time |
 | `cg_intrinsic.cpp`, `cg_x86.cpp` | `llvm.*` and `llvm.x86.*` |
 | `cg_eh.cpp` | Exceptions: funclets, the states of calls, and the tables Windows unwinds by ([below](#exceptions)) |
 | `cg_asm.cpp`, `asm_text.cpp` | Inline assembly: its operands and registers; the assembler for its text |
@@ -20,6 +22,22 @@ parts are, what is not generated yet, and how it is tested.
 | `codeview.h`, `codeview.cpp`, `codeview_types.h`, `codeview_types.cpp`, `blake3.h`, `blake3.cpp`, `metadata.h`, `metadata.cpp` | [Debug information](#debug-information): the symbols, the types, the hash of a type, and reading the metadata nodes they come from |
 | `coro.h`, `coro.cpp` | Before all of it: coroutines made into ordinary functions ([coroutines.md](coroutines.md)) |
 | `compile.h`, `compile.cpp` | The steps in a row, as `ucc.exe` calls them with `UCC_BACKEND=ours` ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
+
+## Vectors
+
+A vector of 128 bits is in a register, and a longer or shorter one in the frame, where it is worked on
+16 bytes at a time. Which instructions may be used follows from the function's target features
+(SSSE3, SSE4.1, SSE4.2, POPCNT); with SSE2 alone the same results take a few instructions more.
+
+**Masks.** What a vector compare gives, `<N x i1>`, is in a register when N is 2, 4, 8 or 16: each
+i1 is all ones or all zeros in its share of the 16 bytes, which is what SSE compares make. So a
+compare and a select on it are the compare, `pand`, `pandn` and `por` (or less, when an arm is zero or
+the like). A mask becomes bits only where a program sees it as an integer or stores it: `movmskps`,
+`pmovmskb`. An i1 vector of another length has a byte for each element in the frame.
+
+**Shuffles** are matched to one instruction, then to two or three on each half or source, and with
+SSSE3 to `pshufb`. What nothing matches is made a lane at a time (`cg_lane.cpp`), as are operations
+SSE has no instruction for: division of integers, shifts by amounts that differ, `ctlz` and such.
 
 ## What is not generated yet
 
@@ -147,7 +165,7 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
 ```
 
 - **The encoder.** `tests/backend/encoder_forms.cpp` writes every instruction form the generator
-  uses, with every register where one can stand and every way to name memory: 138,465 instructions,
+  uses, with every register where one can stand and every way to name memory: 146737 instructions,
   each beside the text it should be. `asm_forms.txt` has 3,061 more, which the assembler of inline
   assembly reads. `encoder_test.py` has LLVM's `llvm-mc` disassemble the bytes and
   compares. **An instruction added to the generator is added there too.**
@@ -159,5 +177,8 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
   changes nothing else in the object. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too.
 - **`__vectorcall`.** `vectorcall_test.py` makes C functions with random parameters and results, and
   has our objects call LLVM's and LLVM's call ours.
+- **Vectors.** `vector_test.py` makes functions of one random vector operation each, and loops with more
+  vectors alive than there are registers, for a processor with SSE2, SSSE3 and SSE4.2. The
+  interpreter, our code and LLVM's must give the same.
 - **`tests/backend/codegen`** has a small program for each thing found that no suite has in it.
 - **CI** runs all of it in the job "Backend code generator".

@@ -1753,6 +1753,21 @@ u32 parse_fn_attrs(Reader* r) {
     return *slot & 0x7FFFFFFF;
 }
 
+// What a target feature lets the code generator use, itself and what every processor with it has.
+struct Feature {
+    const char* name;
+    u32 len;
+    u32 flags;
+};
+constexpr Feature FEATURES[] = {
+    {"+ssse3", 6, FA_SSSE3},
+    {"+sse4.1", 7, FA_SSSE3 | FA_SSE41},
+    {"+sse4.2", 7, FA_SSSE3 | FA_SSE41 | FA_SSE42},
+    {"+avx", 4, FA_SSSE3 | FA_SSE41 | FA_SSE42 | FA_AVX},
+    {"+f16c", 5, FA_SSSE3 | FA_SSE41 | FA_SSE42 | FA_F16C},
+    {"+popcnt", 7, FA_POPCNT},
+};
+
 // The FA_* flags the words of `text` set, groups followed.
 u32 fn_attr_flags(Module* m, Str text, u32 depth) {
     u32 flags = 0;
@@ -1767,8 +1782,10 @@ u32 fn_attr_flags(Module* m, Str text, u32 depth) {
         } else if (*p == '"') {
             p++;
             for (; p < end && *p != '"'; p++) {
-                if (*p == '+' && end - p >= 5 && memcmp(p, "+f16c", 5) == 0) flags |= FA_F16C;
-                if (*p == '+' && end - p >= 4 && memcmp(p, "+avx", 4) == 0) flags |= FA_AVX;
+                if (*p != '+') continue;
+                for (const Feature& f : FEATURES) {
+                    if (static_cast<u64>(end - p) >= f.len && memcmp(p, f.name, f.len) == 0) flags |= f.flags;
+                }
             }
             p++;
         } else if (is_ident(*p)) {

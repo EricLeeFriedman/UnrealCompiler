@@ -1,6 +1,7 @@
 // Inside the code generator: the state of the function being generated, and what its files
 // (codegen.cpp, cg_analyze.cpp, cg_scalar.cpp, cg_memory.cpp, cg_call.cpp, cg_intrinsic.cpp,
-// cg_vector.cpp, cg_wide.cpp, cg_lane.cpp, cg_x86.cpp, cg_asm.cpp) call in each other. The design is described at the top of codegen.cpp.
+// cg_vector.cpp, cg_vector_cast.cpp, cg_shuffle.cpp, cg_loop_const.cpp, cg_wide.cpp, cg_lane.cpp,
+// cg_x86.cpp, cg_asm.cpp) call in each other. The design is described at the top of codegen.cpp.
 #pragma once
 
 #include "backend/codegen.h"
@@ -14,7 +15,8 @@ enum ValueClass : u8 {
     C_VOID = 0,  // void
     C_GPR,       // an integer of up to 64 bits, or a pointer: a general register. The bits above the
                  // value's width are not defined unless the value is marked VF_ZX.
-    C_XMM,       // a float, a double, a half (its 16 bits at the bottom), a vector of exactly 16 bytes
+    C_XMM,       // a float, a double, a half (its 16 bits at the bottom), a vector of exactly 16 bytes, a
+                 // mask: 2, 4, 8 or 16 i1, each of them all ones or all zeros in its share of the 16 bytes
     C_MEM,       // anything else (wide integers, aggregates, other vectors): always in the frame, laid
                  // out as in memory, except that a vector of i1 has a byte for each element
 };
@@ -23,11 +25,12 @@ struct TyInfo {
     u8 size;      // C_GPR: 4 or 8, C_XMM: 4, 8 or 16: the operand size, and what a spill takes
     u8 kind;      // TypeKind
     u8 ready;
-    u32 bits;     // of an integer (64 for a pointer), or of a float or double
+    u32 bits;     // of an integer (64 for a pointer), or of a float or double; of a mask: how many i1
     u32 store;    // bytes a store writes
     u32 cell;     // bytes its place in the frame takes
 };
 UC_ASSERT_PLAIN_DATA(TyInfo);
+inline bool is_mask(const TyInfo& ti) { return ti.kind == TY_VECTOR && ti.bits != 0; }
 
 // ---- values ---------------------------------------------------------------------------------------
 
@@ -81,6 +84,33 @@ struct Var {
 };
 UC_ASSERT_PLAIN_DATA(Var);
 constexpr u32 NO_PART = 0xFFFFFFFF, SEVERAL_PARTS = 0xFFFFFFFE;
+
+// A constant of the pool that is in a register while an innermost loop runs. The block that goes to
+// the loop loads it.
+struct LoopConst {
+    u32 pool;
+    Reg reg;           // callee-saved
+    u32 before;        // positions: of the block that loads it,
+    u32 first, last;   // and of the loop's blocks
+    u32 uses;
+};
+UC_ASSERT_PLAIN_DATA(LoopConst);
+constexpr u32 MOST_LOOP_CONSTS = 256;  // in a function
+
+// Positions of blocks: from where a back edge goes to where it leaves.
+struct Loop { u32 first, last; };
+UC_ASSERT_PLAIN_DATA(Loop);
+
+// The stretches of blocks (by position) that registers are given away for. `heads`: by register, its
+// last one, each naming the one before it. Entry 0: none.
+struct Stretch { u32 first, last, next; };
+UC_ASSERT_PLAIN_DATA(Stretch);
+struct Stretches {
+    Array<Stretch> list;
+    u32 heads[32];
+};
+UC_ASSERT_PLAIN_DATA(Stretches);
+bool take_stretch(Stretches* s, Reg r, u32 first, u32 last);  // false: some of it is taken
 
 // An alloca aligned to more than the frame is: somewhere in `area` is an address that will do.
 struct Overaligned {
@@ -143,6 +173,8 @@ struct FnCg {
     Array<Fold> folds;
     Array<Var> vars;     // entry 0: none
     Array<Overaligned> overaligned;
+    Array<LoopConst> loop_consts;    // those of a loop one after the other, by where it starts
+    u32 loop_const, loop_const_end;  // those of the loop of the block being generated
     u32* order;          // the blocks in the order they are generated; order_count of them
     u32 order_count;
     u32* position;       // by block: its place in `order` (~0: not reachable)
@@ -155,7 +187,8 @@ struct FnCg {
 
     // Registers.
     u32 owner[32];       // the value (its instruction plus one) a temporary register holds, or 0
-    u32 temps;           // registers temporaries may take
+    u32 temps;           // registers temporaries may take: the caller-saved ones, and what was taken of spare_xmms
+    u32 spare_xmms;      // callee-saved ones no variable was given: for temporaries, in a loop that has too many
     u32 locked;          // registers this instruction is using
     u32 taken;           // registers this instruction took for itself: free again after it
     u32 next_victim;
@@ -204,6 +237,8 @@ struct FnCg {
     u32 body_end;            // where the code that returns starts
     bool has_asm;
 
+    bool aligned;            // offsets in the body are aligned as they are in memory
+
     u32 epilogue;            // the label of the code that returns
     bool epilogue_used;
     Array<EpilogueField> epilogue_fields;
@@ -213,6 +248,9 @@ UC_ASSERT_PLAIN_DATA(FnCg);
 enum : u8 {
     BF_SHADOW = 1,     // reached by indirectbr: its phis are written to shadow slots by every predecessor
     BF_ADDRESS = 2,    // its address is taken
+    BF_LOOP = 4,       // where a loop starts that has no other in it: its code is aligned
+    BF_LOOP_CONSTS = 8,  // loads the constants of the loop that comes after it
+    BF_SHIFTS = 16,    // shifts by a number that is not constant, which has to be in rcx
 };
 
 // ---- failure --------------------------------------------------------------------------------------
@@ -339,6 +377,7 @@ u32 pool_operand(FnCg* c, Operand o, TypeId t);
 // A constant in memory: in the pool, or in the frame when it holds addresses that only code can work
 // out, such as an imported one. Uses SCRATCH and XSCRATCH for those.
 Mem const_mem(FnCg* c, Operand o, TypeId t);
+u32 pool_splat(FnCg* c, u64 bits);  // 16 bytes: these eight, twice
 inline Mem pool_mem(u32 entry) { return mem_ref(ref_make(REF_POOL, entry), 0); }
 u32 extern_ref(FnCg* c, Str name);
 // Copies between places that do not overlap (or are the same). Uses SCRATCH and XSCRATCH.
@@ -426,6 +465,57 @@ void gen_wide_cast(FnCg* c, u32 i, const Inst& inst);
 
 // ---- vectors (cg_vector.cpp) ----------------------------------------------------------------------
 
+// The function may use the instructions of this feature (FA_SSSE3, FA_SSE41, FA_SSE42, FA_POPCNT).
+inline bool has_feature(const FnCg* c, u32 flag) { return c->m->fn_attrs[c->m->symbols[c->f->symbol].attrs].flags & flag; }
+
+// A vector as SSE instructions see it. A mask's elements are integers as wide as their share of the register.
+VecInfo lanes_of(FnCg* c, TypeId t);
+// Its elements are 8, 16, 32 or 64 bits that SSE can work on (not halves; not i1 that are bytes in memory).
+bool has_sse_lanes(const VecInfo& v);
+inline u32 lane_bytes(const VecInfo& v) { return v.bits / 8; }
+
+// An operand of an instruction `op xmm, xmm/mem`: a register, or 16 aligned bytes.
+struct XmmOrMem {
+    Mem m;
+    Reg reg;  // NO_REG: in memory
+};
+UC_ASSERT_PLAIN_DATA(XmmOrMem);
+// A constant, or a value that is in the frame and used once more, is left in memory.
+XmmOrMem use_xmm_or_mem(FnCg* c, Operand o, TypeId t);
+void x_ro(FnCg* c, Enc op, Reg to, const XmmOrMem& y);
+XmmOrMem pool_value(FnCg* c, u32 entry);  // a constant of the pool, in the register the loop keeps it in when it does
+XmmOrMem splat(FnCg* c, u64 bits);        // 16 bytes of the pool: these eight, twice
+void move_x(FnCg* c, Reg to, Reg from);
+void ones(FnCg* c, Reg r);
+// `to` = x op y (with a byte after it when imm is not -1), where `to` may be y. May change XSCRATCH.
+void sse_three(FnCg* c, Enc op, Reg to, Reg x, Reg y, i32 imm = -1);
+// The 16 bytes from `at` of a vector's cell or register, in `to`: a register of ours.
+void load_chunk(FnCg* c, Reg to, Operand o, TypeId t, u32 at);
+// 16 bytes each, `count` of them, in memory or (one) in a register.
+inline u32 chunks_of(FnCg* c, TypeId t) { return type_info(c, t).cell / 16; }
+
+// Operation `op` (an Opcode or LaneKind) on all lanes of x (in `to`), y and z, when there are SSE
+// instructions for it; false when not. `to` NO_REG only asks. Changes `spare` and XSCRATCH; `to` is
+// not y, z or `spare`.
+bool sse_lanes(FnCg* c, u32 op, const VecInfo& v, Reg to, Reg y, Reg z, Reg spare);
+// The same for a whole instruction, of any number of chunks; false (and nothing done) when there is no way.
+bool gen_sse_lanes(FnCg* c, u32 i, u32 op, const Operand* operands, TypeId t, u32 count);
+bool gen_sse_reduce(FnCg* c, u32 i, u32 op, Operand o, TypeId t, bool ordered, Operand start);
+u8 sse_rounding(u32 op);  // the byte roundps takes for LN_FLOOR and its like, or 0
+
+// (cg_vector_cast.cpp) Lanes of `from` bytes to lanes of `to`, wider: those that start `within` bytes into `r`.
+void widen_lanes(FnCg* c, Reg r, u32 from, u32 to, u32 within, bool sign);
+// The low parts of the lanes of `count` registers, all in regs[0]. `mask`: the lanes are all ones or zeros.
+void narrow_lanes(FnCg* c, Reg* regs, u32 count, u32 from, u32 to, bool mask);
+// Lanes of which the lowest bit counts: all of each becomes that bit.
+void spread_low_bits(FnCg* c, Reg r, u32 bytes);
+void mask_to_bits(FnCg* c, Reg to, Reg mask, u32 count);   // to the low bits of a general register, the others 0
+void bits_to_mask(FnCg* c, Reg to, Reg bits, u32 count);
+
+// (cg_shuffle.cpp) The bytes of `to`, each from x (0 to 15) or y (16 to 31), or any (0xFF). `to` may be x, not y.
+// False, and nothing done, when it would be no better than through memory. Changes XSCRATCH and SCRATCH.
+bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* bytes, bool y_is_zero);
+
 void gen_vector_binary(FnCg* c, u32 i, const Inst& inst);
 void gen_vector_fneg(FnCg* c, u32 i, const Inst& inst);
 void gen_vector_cmp(FnCg* c, u32 i, const Inst& inst);
@@ -435,8 +525,10 @@ void gen_vector_select(FnCg* c, u32 i, const Inst& inst);
 void gen_extractelement(FnCg* c, u32 i, const Inst& inst);
 void gen_insertelement(FnCg* c, u32 i, const Inst& inst);
 void gen_shuffle(FnCg* c, u32 i, const Inst& inst);
-void gen_bool_vector_load(FnCg* c, u32 i, const Inst& inst);
+void gen_bool_vector_load(FnCg* c, u32 i, const Inst& inst);   // (of those that are not masks)
 void gen_bool_vector_store(FnCg* c, const Inst& inst);
+void load_mask(FnCg* c, Reg to, const Mem& m, u32 count);        // between a mask and its bits in memory
+void store_mask(FnCg* c, const Mem& m, Reg from, u32 count);
 
 // ---- calls (cg_call.cpp) --------------------------------------------------------------------------
 
@@ -456,10 +548,17 @@ Mem incoming_mem(FnCg* c, u32 slot);
 u32 outgoing_size(FnCg* c);
 bool returns_in_memory(FnCg* c, TypeId t);
 
+// ---- constants kept in registers (cg_loop_const.cpp) ----------------------------------------------
+
+void choose_loop_consts(FnCg* c, Slice<const Loop> loops, Stretches* taken);  // after the variables have their registers
+void enter_loop_consts(FnCg* c);  // at the start of a block: which are in registers there
+void load_loop_consts(FnCg* c);   // those of a loop the current block goes to
+
 // ---- intrinsics (cg_intrinsic.cpp, cg_x86.cpp) ----------------------------------------------------
 
 // Fills Codegen::intrinsics: which symbols are functions named llvm.*, and which each one is.
 void find_intrinsics(const Module* m, Codegen* cg);
+u8 intrinsic_lane_kind(u32 which);  // the LaneKind (or Opcode) it does to each element, or LN_NONE
 // Of a call: the intrinsic it calls, or 0.
 inline u32 called_intrinsic(const FnCg* c, const CallWords* call) {
     return op_kind(call->callee) == OPK_GLOBAL ? c->cg->intrinsics.data[op_payload(call->callee)] : 0;

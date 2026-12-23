@@ -230,6 +230,7 @@ Preprocessor/hardware_interference.cpp
 Preprocessor/header_is_main_file.c
 Preprocessor/ignore-pragmas.c
 Preprocessor/include-next.c
+Preprocessor/is_target_environment_version.c
 Preprocessor/macro-reserved-ms.c
 Preprocessor/macro_paste_identifier_error.c
 Preprocessor/macro_redefined.c

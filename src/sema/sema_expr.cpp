@@ -4518,7 +4518,7 @@ bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
 // ([over.over]: no more is deduced from a target). The templates of that name: one declared
 // again, with its definition, is one template; several, "requires (A) f" and "requires (B) f",
 // or overloads, are each tried. *none: the arguments were read and no template takes them. *maybe: whether one of them takes them
-// is not known, as where its constraint has no value here.
+// is not known, its constraint having no value here.
 // False if the name is not that or the arguments are not read.
 static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u32* fns, u32* insts, u32* count, bool* none, bool* maybe = nullptr) {
     Sema* s = t->s;
@@ -4551,7 +4551,7 @@ static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u
         u32 one = 0;
         int r = deduce_call(s, x, inst, written.data, written.count, nullptr, kDeduceAddress, &one);
         if (r != 0) any = true;
-        if (r < 0 && maybe != nullptr) *maybe = true;
+        if (r < 0 && maybe != nullptr && p->decls.data[x].target != 0 && has_trailing_requires(s, p->decls.data[x].target)) *maybe = true;
         if (r != 1 || p->decls.data[x].target == 0) continue;
         QualType type = expr_decl_type(s, p->decls.data[x].target, one);
         if (type == 0 || is_unresolved(s, type)) {
@@ -9263,7 +9263,6 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
         wanted.member = true;
         Expr member = {};
         if (k1 == TypeKind::Record && class_operand_conversion(s, operands[1], false, &member, wanted) == 1 &&
-            canonical_type(s, canonical_type(s, member.type).a).kind != TypeKind::Function &&
             resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(op), operands, 2, false).kind == Overload::None) {
             operands[1] = member;
             user_member_op = false;

@@ -15029,6 +15029,15 @@ Val call_expr(Emit* e, u32 node) {
                 Tok op = tn.kind == NodeKind::Binary ? static_cast<Tok>(tn.op) : Tok::None;
                 u32 right = tn.first != 0 ? p->nodes.data[tn.first].next : 0;
                 Expr held = (op == Tok::ArrowStar || op == Tok::PeriodStar) && right != 0 ? body_expr(&e->typer, right) : Expr{};
+                // (Or an object, of a class that converts to a pointer to a member function.)
+                OperandWanted member_wanted = {};
+                member_wanted.member = true;
+                Expr as_member = {};
+                u32 user_fn = 0;
+                u32 user_inst = 0;
+                const bool converted = op == Tok::ArrowStar && held.type != 0 && canonical_type(s, held.type).kind == TypeKind::Record && !body_callee(&e->typer, through, &user_fn, &user_inst) &&
+                                       class_operand_conversion(s, held, false, &as_member, member_wanted) == 1;
+                if (converted) held = as_member;
                 if (held.type != 0 && canonical_type(s, held.type).kind == TypeKind::MemberPointer) {
                     const Type mc = canonical_type(s, held.type);
                     Scalar held_scalar = scalar_of(s, held.type);
@@ -15060,7 +15069,9 @@ Val call_expr(Emit* e, u32 node) {
                         }
                         by_vbtable = true;
                     }
-                    Val function = rvalue(e, right);
+                    Val function = converted ? expr(e, right) : rvalue(e, right);
+                    if (e->why == nullptr && converted) function = through_conversion(e, function, false, false, object_as(e, right, function), member_wanted);
+                    if (e->why == nullptr && converted && function.is_lvalue) function = load(e, function);
                     if (e->why != nullptr) return Val{};
                     Str on = by_vbtable ? virtual_base_part(e, object.text, canonical(s, object_class) & ~kQualMask, canonical(s, mc.b) & ~kQualMask) : offset_address(e, object.text, offset);
                     if (e->why != nullptr) return Val{};

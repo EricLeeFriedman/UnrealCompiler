@@ -5095,15 +5095,19 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
     u32 unit = scalar_of(s, array.a).bits / 8;
     if (unit != 1 && unit != 2 && unit != 4) return fail(e, "a string literal that is not an array of characters");
     u64 start = arena_pos(e->scratch);
-    if (n.extra == n.tok + 1 && kw_at(s, n.tok) == Kw::func_name) {
-        // "__func__", "__FUNCTION__", "L__FUNCTION__": the function's name, as semantic analysis spells it.
-        u64 name_at = arena_pos(&s->scratch);
-        Str name = body_function_name(&e->typer, node, &s->scratch);
-        if (name.len == 0) return fail(e, "a function's name where it is not known");
-        for (u64 i = 0; i < name.len; ++i) push_units(e->scratch, static_cast<u8>(name.data[i]), unit, true);
-        arena_reset_to(&s->scratch, name_at);
-    }
-    for (u32 t = n.tok; t < n.extra && kw_at(s, n.tok) != Kw::func_name; ++t) {
+    bool named = false;  // a function's name is among its pieces
+    for (u32 t = n.tok; t < n.extra; ++t) {
+        if (kw_at(s, t) == Kw::func_name) {
+            // "__func__", "__FUNCTION__", "L__FUNCTION__": the function's name, as semantic
+            // analysis spells it, alone or joined to literals.
+            named = true;
+            u64 name_at = arena_pos(&s->scratch);
+            Str name = body_function_name(&e->typer, node, t, &s->scratch);
+            if (name.len == 0) return fail(e, "a function's name where it is not known");
+            for (u64 i = 0; i < name.len; ++i) push_units(e->scratch, static_cast<u8>(name.data[i]), unit, true);
+            arena_reset_to(&s->scratch, name_at);
+            continue;
+        }
         const PpToken& tok = tok_at(s, t);
         bool is_string = tok.kind == Tok::StringLiteral || tok.kind == Tok::WideStringLiteral || tok.kind == Tok::Utf8StringLiteral ||
                          tok.kind == Tok::Utf16StringLiteral || tok.kind == Tok::Utf32StringLiteral;
@@ -5217,7 +5221,7 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
     if (bytes.len != array.b * unit) return fail(e, "a string literal whose length is not its type's");
     // (A literal is one object wherever its value is used: "= COLOR_DARK_WHITE" points where
     // COLOR_DARK_WHITE does. __func__ is each function's own.)
-    bool own = n.extra == n.tok + 1 && kw_at(s, n.tok) == Kw::func_name;
+    bool own = named;
     u32* known = own ? nullptr : e->m->string_of_node.find_or_add(u64{node}, 0);
     u32 index = 0;
     if (known != nullptr && *known != 0) {

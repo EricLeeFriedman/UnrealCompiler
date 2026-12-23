@@ -439,10 +439,16 @@ void learn(Driver* d, u32 index) {
     FnInfo* info = &o->info[index];
     bool unwinds = false, edge_out = false;
     u32 size = 0;
+    u64 slots = 0;
     for (u32 i = f.arg_count; i < f.inst_count; i++) {
         const Inst& inst = m->insts.data[f.first_inst + i];
         switch (inst.op) {
-            case OP_ALLOCA: case OP_BR: case OP_RET: case OP_UNREACHABLE: case OP_BITCAST: case OP_PTRTOINT: case OP_INTTOPTR: case OP_PHI: break;
+            case OP_ALLOCA: {
+                u64 bytes = 0;
+                if (fixed_alloca(o, inst, &bytes)) slots += bytes;
+                break;
+            }
+            case OP_BR: case OP_RET: case OP_UNREACHABLE: case OP_BITCAST: case OP_PTRTOINT: case OP_INTTOPTR: case OP_PHI: break;
             case OP_PTRADD: size += op_kind(inst.b) != OPK_IMM; break;
             case OP_CALL: case OP_INVOKE: {
                 const CallWords* call = call_words(extra, inst);
@@ -468,6 +474,7 @@ void learn(Driver* d, u32 index) {
         }
     }
     info->size = size;
+    info->slots = slots < 0xFFFFFFFF ? static_cast<u32>(slots) : 0xFFFFFFFF;
     const Symbol& s = m->symbols.data[f.symbol];
     if (!unwinds && !edge_out && opt_on(o, OPT_UNWIND) && body_is_known(s)) o->sym[f.symbol] |= SYM_NOUNWIND;
     if (d->uses[f.symbol] == 1 && d->called_only[f.symbol] && (s.linkage == L_INTERNAL || s.linkage == L_PRIVATE)) info->only_once = 1;

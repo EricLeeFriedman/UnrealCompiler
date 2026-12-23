@@ -93,7 +93,8 @@ For each function:
 1. **Inline.** The function is copied with the bodies of the calls it takes in spliced into place. The
    callee must be defined in the module. `__forceinline` is always taken; otherwise the callee's size
    after its own optimization, less what the call itself costs, must be small. A callee's fixed stack
-   slots move to the caller's entry. In a caller that handles exceptions, the callee's calls unwind to
+   slots move to the caller's entry, and one with more than 4 KB of them, or that brings the caller past 4 KB
+   taken in, is not inlined: they would be there for as long as the caller runs. In a caller that handles exceptions, the callee's calls unwind to
    where the call did, and inside a funclet they are given that funclet. Not taken in: `noinline`,
    `optnone`, naked and variadic functions, those that call `setjmp`, those with another personality,
    and recursion.

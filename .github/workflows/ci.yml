@@ -975,14 +975,19 @@ jobs:
       - name: Stage 1 (clang-cl), stage 2 and stage 3 (our frontend and our backend)
         shell: pwsh
         run: python build.py selfhost --compiler "$PWD\llvm\bin\clang-cl.exe" --real-clang-cl "$PWD\llvm\bin\clang-cl.exe" --out build\selfhost --backend ours-only
+      - name: The same with our optimizer
+        shell: pwsh
+        env:
+          UCC_BACKEND_OPT: "--opt-check"
+        run: python build.py selfhost --compiler "$PWD\llvm\bin\clang-cl.exe" --real-clang-cl "$PWD\llvm\bin\clang-cl.exe" --out build\selfhost-opt --backend ours-only
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: backend-self-host-logs
           path: |
-            build/selfhost/*/frontend.log
-            build/selfhost/differ/**
-            build/selfhost/*/obj/*.ucc.ll
+            build/selfhost*/*/frontend.log
+            build/selfhost*/differ/**
+            build/selfhost*/*/obj/*.ucc.ll
 
   backend-cxx-windows:
     name: Backend C++ programs (Windows)
@@ -1026,9 +1031,18 @@ jobs:
         run: |
           python tests/conformance/conformance.py run singlesource-cxx --backend ours --cache conformance-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out singlesource-cxx.json
           python tests/conformance/conformance.py check singlesource-cxx.json
+      - name: The same with our optimizer
+        shell: pwsh
+        env:
+          UCC_BACKEND_OPT: "--opt-check"
+        run: |
+          python tests/conformance/conformance.py run singlesource-cxx --backend ours --cache conformance-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out singlesource-cxx-opt.json
+          python tests/conformance/conformance.py check singlesource-cxx-opt.json
       - name: What does not pass, and why
         if: always()
-        run: python tests/conformance/conformance.py show singlesource-cxx.json
+        run: |
+          python tests/conformance/conformance.py show singlesource-cxx.json
+          python tests/conformance/conformance.py show singlesource-cxx-opt.json
       - name: A program with our debug information in the Windows debugger and Visual Studio's
         if: always()
         shell: pwsh

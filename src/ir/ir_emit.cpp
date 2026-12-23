@@ -23796,6 +23796,8 @@ bool call_needs_this(Emit* e, u32 node, u32 named) {
     return overloads_need_this(e, named, tok_is(s, p->nodes.data[callee].tok - 1, Tok::ColonColon));
 }
 
+bool lambda_body_names_this(Emit* e, u32 lambda, u32 depth);
+
 // Whether the tree at `node` names "this", or a member of the class that is not static by its
 // name ("m" is "this->m", "Base::f()" is "this->Base::f()").
 bool names_this(Emit* e, u32 node, u32 depth) {
@@ -23861,10 +23863,24 @@ bool names_this(Emit* e, u32 node, u32 depth) {
             }
         }
     }
+    bool is_lambda = n.kind == NodeKind::Lambda;
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-        if (names_this(e, child, depth + 1)) return true;
+        if (is_lambda && child == n.last ? lambda_body_names_this(e, node, depth + 1) : names_this(e, child, depth + 1)) return true;
     }
     return false;
+}
+
+// The same, for the body of the lambda at `lambda`: typed in that lambda, whose captures "[x = init]" have no type
+// outside it (and what is typed is kept, for when the body is generated).
+bool lambda_body_names_this(Emit* e, u32 lambda, u32 depth) {
+    if (e->typer.lambda_count == kMaxLambdaDepth) {
+        fail(e, "lambdas nested this deep");
+        return false;
+    }
+    e->typer.lambdas[e->typer.lambda_count++] = lambda;
+    bool names = names_this(e, e->s->p->nodes.data[lambda].last, depth);
+    --e->typer.lambda_count;
+    return names;
 }
 
 // Whether the lambda at `lambda` captures "this": written in its captures ("this", "*this"),
@@ -23885,7 +23901,7 @@ bool lambda_uses_this(Emit* e, u32 lambda) {
         if (depth == 0 && first && (kind == Tok::Equal || kind == Tok::Amp) && (tok_is(s, tok + 1, Tok::Comma) || tok_is(s, tok + 1, Tok::RSquare))) defaulted = true;
     }
     // (And, with a default capture, a lambda inside it that names it: its body is looked in too.)
-    return defaulted && names_this(e, ln.last, 0);
+    return defaulted && lambda_body_names_this(e, lambda, 0);
 }
 
 // The lambda at `lambda` as the function being generated has it: what it captures and how its

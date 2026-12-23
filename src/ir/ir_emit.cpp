@@ -30172,9 +30172,12 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
     char access = target.data[access_at];
     if (access != 'U' && access != 'M' && access != 'E') return Str{};
     QualType type = decl_type(s, fn, inst);
-    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    // (A conversion function returns what it converts to, which its type does not say.)
+    if (p->decls.data[fn].name == kNameConversion) ft.a = conversion_target(s, fn, inst);
     // (A thunk of a __vectorcall function would have to pass its arguments on in that convention: not generated.)
     if (ft.kind != TypeKind::Function || (ft.flags & kTypeVariadic) || declared_convention(s, fn, inst) != 0 || (ft.flags & kTypeVectorcall)) return Str{};
+    if (ft.a == 0 || is_unresolved(s, ft.a)) return Str{};
     Passing result = result_passing(m, s, ft.a, true);
     if (result.how == kPassBad) return Str{};
     // A covariant result: how it is moved, from the class `fn` returns to `sig`'s.

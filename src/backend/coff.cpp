@@ -1547,14 +1547,14 @@ Str write_object(Writer* w, Arena* out) {
     const Codegen* cg = w->cg;
     Arena* scratch = w->scratch;
     // Known before anything is made: at most this many sections and rows. (An unwind pair, a code
-    // section and one of debug information per function; a section per variable, constant and initializer; the fixed ones, .rdata,
-    // .drectve.)
+    // section and one of debug information per function; a section per variable, and one for what describes it; one per constant and
+    // initializer; the fixed ones, .rdata, .drectve.)
     u32 structors = 0;
     for (u32 i = 1; i < m->variables.count; i++) {
         const Variable& v = m->variables.data[i];
         if (m->symbols.data[v.symbol].linkage == L_APPENDING) structors += v.reloc_count;
     }
-    u64 capacity = 16 + (m->compile_unit ? 4 : 3) * u64{cg->functions.count} + m->variables.count + cg->pool.count + structors;
+    u64 capacity = 16 + (m->compile_unit ? 4 : 3) * u64{cg->functions.count} + m->variables.count + m->debug_globals.count + cg->pool.count + structors;
     if (capacity > 0x7FFFFFFF) {
         fail(w, "too many sections");
         return Str{};

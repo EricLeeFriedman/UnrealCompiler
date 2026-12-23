@@ -510,6 +510,7 @@ enum class DiagCode : u16 {
     NoMember,
     MemberInTwoBases,
     AmbiguousConstructor,
+    AmbiguousConversion,
     BaseInTwoPlaces,
     BaseInaccessible,
     AmbiguousSpecialization,

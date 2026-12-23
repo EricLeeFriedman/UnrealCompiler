@@ -1115,6 +1115,8 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid);
 // The type of the expression at `node`, which is not evaluated ("sizeof(f((T*)nullptr))"),
 // read in `env`. 0 if it is not known; *invalid if it is ill-formed there.
 QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid);
+// Its value category (kLvalue, ...), or -1 where it is not known.
+int unevaluated_category(Sema* s, u32 node, Env env);
 
 // ---- C (sema_c_init.cpp) ----
 // Rewrites each initializer list of a C translation unit that has designators into a
@@ -1170,6 +1172,8 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
 
 // __is_enum(T) and the like: the TypeTrait node's value.
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why);
+// Whether the trait at token `tok` is a size_t: __array_rank and __array_extent. The others are bool.
+bool trait_is_a_number(Sema* s, u32 tok);
 bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
 // Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
 bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc);

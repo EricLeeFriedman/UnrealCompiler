@@ -11733,7 +11733,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Noexcept:
         case NodeKind::Requires:  // (a requires-expression, "requires(T& t) { t.fetch_add(p); }")
-        case NodeKind::TypeTrait: return prvalue(type_builtin(s, Builtin::Bool));
+            return prvalue(type_builtin(s, Builtin::Bool));
+        case NodeKind::TypeTrait: return prvalue(type_builtin(s, trait_is_a_number(s, n.tok) ? Builtin::ULongLong : Builtin::Bool));
         case NodeKind::Throw:
         case NodeKind::Delete: return prvalue(type_builtin(s, Builtin::Void));
         case NodeKind::New: return new_expr(t, node, depth);
@@ -13742,6 +13743,15 @@ QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid) {
     if (t.invalid) *invalid = true;
     if (e.type == 0 || is_unresolved(s, e.type)) return 0;
     return e.type;
+}
+
+int unevaluated_category(Sema* s, u32 node, Env env) {
+    Typer t = {};
+    if (!unevaluated_typer(s, node, env, &t)) return -1;
+    ++s->unevaluated;
+    Expr e = type_expr(&t, node, 0);
+    --s->unevaluated;
+    return e.type == 0 || is_unresolved(s, e.type) ? -1 : e.category;
 }
 
 // Whether the expression at `node` certainly is not valid where env says, as an operand that is

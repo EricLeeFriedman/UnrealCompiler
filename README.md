@@ -19,7 +19,7 @@ runs a UBT build's whole action list with whatever compiler the build uses
   <img src="docs/images/build-flow.svg" width="680" alt="Unreal Build Tool with Compiler=Ucc contains UccBuildExecutor, which hands every action to ucc-build.exe, the build scheduler. ucc-build runs each compile as ucc.exe in driver mode, which picks a route: C++ and C files and PCH creation go to ucc.exe in frontend mode (parse, analyze, emit LLVM IR) and then the LLVM backend at -O2; fallbacks go to the bundled clang-cl. Both produce .obj files, which lld-link links into DLLs and EXEs.">
 </picture>
 
-- **Unreal Build Tool (UBT)** decides what has to run. `Compiler=Ucc` (a small patch to eight UBT
+- **Unreal Build Tool (UBT)** decides what has to run. `Compiler=Ucc` (a small patch to nine UBT
   files) makes it write each compile as a call to our `ucc.exe`, laid out like a clang-cl
   toolchain.
 - **Executors** are UBT's own concept: the class that runs a build's actions.

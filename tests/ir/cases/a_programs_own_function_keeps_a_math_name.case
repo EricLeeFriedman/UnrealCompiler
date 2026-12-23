@@ -1,0 +1,9 @@
+// The math names declared for their __builtin_ forms leave a program's own functions of those
+// names alone.
+static double hypot(double a, double b) { return a + b; }
+namespace N { float log2(int x) { return static_cast<float>(x) + 1; } }
+struct S { int erf; int nextafter(int x) const { return x + erf; } };
+int run() {
+  S s = {3};
+  return static_cast<int>(hypot(1.0, 2.0)) + static_cast<int>(N::log2(4)) * 10 + s.erf * 100 + s.nextafter(1) * 1000;
+}

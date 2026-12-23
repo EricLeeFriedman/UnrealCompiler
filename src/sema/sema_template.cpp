@@ -590,7 +590,8 @@ bool default_arg(Sema* s, const TemplateInfo* ti, u32 parent, u32 index, const T
             Why w = Why::None;
             bool evaluated = eval_node(s, pd.init, Env{temp, param}, &v, &w);
             TArg object = {};
-            if ((!evaluated || v.object != 0) && w != Why::Dependent && object_value_arg(s, pd.init, Env{temp, param}, &object)) {
+            const bool made = evaluated && (v.object != 0 || (v.type != 0 && canonical_type(s, v.type).kind == TypeKind::Record));
+            if ((!evaluated || made) && w != Why::Dependent && object_value_arg(s, pd.init, Env{temp, param}, &object)) {
                 // An object of a class, "V Id = V{3}".
                 return convert_arg(s, ti->key, parent, param, bound, count, object, out, why);
             }
@@ -1879,7 +1880,7 @@ int clause_holds(Sema* s, u32 tok, Env env) {
     if (node == nullptr || *node == 0) return -1;
     Value v = {};
     Why why = Why::None;
-    if (!eval_node(s, *node, env, &v, &why)) {
+    if (!eval_truth_node(s, *node, env, &v, &why)) {
         // (An expression that cannot be formed with these arguments, "T{} + T{}" of a class with no "operator+", is not satisfied.)
         return why == Why::Substitution || unevaluated_invalid(s, *node, env) ? 0 : -1;
     }
@@ -4067,7 +4068,7 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             if (p->nodes.data[pd.init].kind == NodeKind::Nullptr) {
                 v.width = 64;  // "T* = nullptr": a null pointer is the value 0
                 v.is_unsigned = true;
-            } else if (!eval_node(s, pd.init, env, &v, &w)) {
+            } else if (!(canonical_type(s, value_type).kind == TypeKind::Record ? eval_node(s, pd.init, env, &v, &w) : eval_number_node(s, pd.init, env, &v, &w))) {
                 return w == Why::Substitution ? 0 : -1;
             }
             TArg value = {};

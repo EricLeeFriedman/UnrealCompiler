@@ -3189,6 +3189,7 @@ lookup/conv-5.C
 lookup/crash1.C
 lookup/crash4.C
 lookup/decl2.C
+lookup/delete1.C
 lookup/disamb1.C
 lookup/exception1.C
 lookup/extern-c-redecl2.C

@@ -132,6 +132,7 @@ struct Used {
     bool is_function;
     bool defined;
     bool by_address;  // a table of virtual functions holds its address
+    u8 throws;        // 1: declared not to throw, 2: it may, 0: not asked yet
 };
 UC_ASSERT_PLAIN_DATA(Used);
 
@@ -5482,7 +5483,7 @@ u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function) {
 }
 
 // The place of `name` in Module::used, or null if the module does not use it.
-static const Used* find_used(const Module* m, Str name) {
+static Used* find_used(const Module* m, Str name) {
     const u32* at = m->used_index.find(hash_str(name));
     if (at == nullptr || *at == 0) return nullptr;
     if (str_eq(m->used.data[*at - 1].name, name)) return &m->used.data[*at - 1];
@@ -13388,10 +13389,11 @@ bool own_array_deleter(Sema* s, QualType type, bool over_aligned, OwnDeleter* ou
 // "operator new(size_t, void*)"); then the object is made there.
 // The objects of a new array, "new T[n]", each made by "init" (0: its default constructor), in
 // order from the first.
-void construct_each(Emit* e, QualType made, u32 init, Str first, Str elements, u64 size) {
+// (From the `from`th on; `zeroed`: with zeros written first where a value-initialized object has them.)
+void construct_each(Emit* e, QualType made, u32 init, Str first, Str elements, u64 size, u64 from = 0, bool zeroed = false) {
     Str index = temp_slot(e, 8, 8);
     if (e->why != nullptr) return;
-    putf(e->out, "  store i64 0, ptr %.*s, align 8\n", S(index));
+    putf(e->out, "  store i64 %llu, ptr %.*s, align 8\n", static_cast<unsigned long long>(from), S(index));
     u32 head = e->labels++;
     u32 body = e->labels++;
     u32 done = e->labels++;
@@ -13405,6 +13407,10 @@ void construct_each(Emit* e, QualType made, u32 init, Str first, Str elements, u
     begin_block(e, body);
     Str element = temp_name(e);
     putf(e->out, "  %.*s = getelementptr inbounds [%llu x i8], ptr %.*s, i64 %.*s\n", S(element), static_cast<unsigned long long>(size), S(first), S(at));
+    if (zeroed) {
+        e->m->uses_memset = true;
+        putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %llu, i1 false)\n", S(element), static_cast<unsigned long long>(size));
+    }
     construct_into(e, made & ~kQualMask, init, true, element);
     if (e->why != nullptr) return;
     ensure_block(e);
@@ -13439,7 +13445,52 @@ static bool is_array_of_objects(Sema* s, QualType type, bool ended_later = true)
     return kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum;
 }
 
+u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
+
+// Where what "new" makes is made only if its allocation function gave memory.
+struct NewCheck {
+    Str memory;  // empty: not checked
+    u32 from;    // the block the memory came in
+    u32 done;
+};
+
+// The memory `memory` is what `allocator` returned: null, if that is declared not to throw, says there is none, [expr.new]/20.
+static void new_check_begin(Emit* e, u32 allocator, u32 inst, Str memory, NewCheck* check) {
+    if (!function_never_throws(e->s, allocator, inst)) return;
+    ensure_block(e);
+    Str there = temp_name(e);
+    const u32 make = e->labels++;
+    check->memory = memory;
+    check->from = e->block;
+    check->done = e->labels++;
+    putf(e->out, "  %.*s = icmp ne ptr %.*s, null\n", S(there), S(memory));
+    branch_if(e, there, make, check->done);
+    begin_block(e, make);
+    ++e->conditional;
+}
+
+static Val new_checked(Emit* e, u32 node, NewCheck* check);
+
 Val new_expr(Emit* e, u32 node) {
+    NewCheck check = {};
+    Val v = new_checked(e, node, &check);
+    if (check.memory.len == 0) return v;
+    --e->conditional;
+    if (e->why != nullptr) return Val{};
+    ensure_block(e);
+    const u32 made_in = e->block;
+    branch(e, check.done);
+    begin_block(e, check.done);
+    if (!str_eq(v.text, check.memory)) {
+        // (An array's objects are after their count.)
+        Str either = temp_name(e);
+        putf(e->out, "  %.*s = phi ptr [ %.*s, %%L%u ], [ null, %%L%u ]\n", S(either), S(v.text), made_in, check.from);
+        v.text = either;
+    }
+    return v;
+}
+
+static Val new_checked(Emit* e, u32 node, NewCheck* check) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
@@ -13585,6 +13636,7 @@ Val new_expr(Emit* e, u32 node) {
                 if (e->why != nullptr) return Val{};
                 if (memory.scalar.kind != kPointer) return fail(e, "new with these placement arguments");
                 v.text = memory.text;
+                if (made_each || zeroed) new_check_begin(e, allocator, allocator_inst, v.text, check);
             }
             if (made_each) {
                 construct_each(e, made, has_init ? init : 0, v.text, elements, size);
@@ -13639,13 +13691,15 @@ Val new_expr(Emit* e, u32 node) {
             if (e->why != nullptr) return Val{};
             if (memory.scalar.kind != kPointer) return fail(e, "new with these placement arguments");
             v.text = memory.text;
+            if (is_class || has_init) new_check_begin(e, allocator, allocator_inst, v.text, check);
         } else {
             return fail(e, "new with these placement arguments");
         }
     } else {
         u32 allocator = 0;
         u32 allocator_inst = 0;
-        if (bound == 0 && own_allocation(s, made, kNameOperatorNew)) {
+        const bool global = allocation_is_global(s, node);
+        if (bound == 0 && !global && own_allocation(s, made, kNameOperatorNew)) {
             // The class's own "operator new(size_t)": given the size, the memory is what it returns.
             if (!body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
                 return fail(e, "new of a class with its own operator new");
@@ -13686,6 +13740,7 @@ Val new_expr(Emit* e, u32 node) {
             if (e->why != nullptr) return Val{};
             if (memory.scalar.kind != kPointer) return fail(e, "new of a class with its own operator new");
             v.text = memory.text;
+            new_check_begin(e, allocator, allocator_inst, v.text, check);
         } else if (bound != 0) {
             // Objects of a class are each made by its default constructor, unless that does
             // nothing. An array of objects with destructors keeps its length before it, for
@@ -13703,8 +13758,6 @@ Val new_expr(Emit* e, u32 node) {
                     made_each = !member_null_offsets(s, made, 0, nulls, &null_count, 1, 0) || null_count != 0;
                 }
                 counted = needs_destruction(s, made, 0);
-                // ("new T[n]()": each value-initialized, as "T()" is.)
-                if (made_each && has_init && p->nodes.data[init].first != 0) return fail(e, "new of an array of objects with a constructor, with initializers");
             }
             Val count = rvalue(e, bound);
             Str elements = to_scalar(e, count, Scalar{kInt, 64, false}, false);
@@ -13717,14 +13770,33 @@ Val new_expr(Emit* e, u32 node) {
             }
             Str bytes = temp_name(e);
             putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(elements), static_cast<unsigned long long>(size));
+            // ("new T[n]{a, b}" of objects made by constructors: the first ones from the initializers.)
+            u64 given_items = 0;
+            u64 known = 0;  // how many objects, where that is a constant
+            for (u64 i = 0; i < count.text.len && count.text.data[i] >= '0' && count.text.data[i] <= '9' && known < ~u32{0}; ++i) known = known * 10 + static_cast<u64>(count.text.data[i] - '0');
+            if (made_each && has_init) {
+                for (u32 item = p->nodes.data[init].first; item != 0; item = p->nodes.data[item].next, ++given_items) {
+                    const NodeKind item_kind = p->nodes.data[item].kind;
+                    if (item_kind == NodeKind::Pack || item_kind == NodeKind::Designator) return fail(e, "new of an array of objects with a constructor, with these initializers");
+                }
+            }
             u32 cookie = align > 8 ? align : 8;
             Str asked = bytes;
             if (counted) {
                 asked = temp_name(e);
                 putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(asked), S(bytes), cookie);
             }
+            if (given_items != 0 && known < given_items) {
+                // (Fewer than are given: no array is that large, and the allocation function says so, [expr.new]/8.)
+                Str few = temp_name(e);
+                Str or_none = temp_name(e);
+                putf(e->out, "  %.*s = icmp ult i64 %.*s, %llu\n", S(few), S(elements), static_cast<unsigned long long>(given_items));
+                putf(e->out, "  %.*s = select i1 %.*s, i64 -1, i64 %.*s\n", S(or_none), S(few), S(asked));
+                asked = or_none;
+            }
             Str memory = temp_name(e);
-            if (is_class && own_allocation(s, made, kNameOperatorNewArray)) {
+            const bool own_memory = is_class && !global && own_allocation(s, made, kNameOperatorNewArray);
+            if (own_memory) {
                 // The class's own "operator new[](size_t)": given the size (and the cookie).
                 Val alignment = {};
                 if (align > 16) {
@@ -13772,11 +13844,18 @@ Val new_expr(Emit* e, u32 node) {
                 e->m->uses_new_array = true;
             }
             v.text = memory;
+            if (own_memory && (counted || made_each || has_init)) new_check_begin(e, allocator, allocator_inst, memory, check);
             if (counted) {
                 putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(elements), S(memory));
                 v.text = offset_address(e, memory, cookie);
             }
-            if (made_each) construct_each(e, made, has_init ? init : 0, v.text, elements, size);
+            if (made_each && given_items != 0) {
+                if (array_items_into(e, p->nodes.data[init].first, v.text, type_array(s, made, given_items, false), false) != 0) return fail(e, "new of an array of objects with a constructor, with these initializers");
+                if (e->why != nullptr) return Val{};
+                if (known != given_items) construct_each(e, made, 0, v.text, elements, size, given_items, true);
+            } else if (made_each) {
+                construct_each(e, made, has_init ? init : 0, v.text, elements, size);
+            }
             if (e->why != nullptr) return Val{};
             if (canonical_type(s, made).kind == TypeKind::Array) {
                 // An array of arrays, "new Row[n]" of "using Row = T[89]": each object of the
@@ -13932,6 +14011,7 @@ Val delete_expr(Emit* e, u32 node) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
     bool is_array = n.op == 1;
+    const bool global = allocation_is_global(s, node);  // ("::delete p")
     Expr operand = n.first != 0 ? body_expr(&e->typer, n.first) : Expr{};
     // (An object of a class that converts to a pointer, "delete smart_pointer": the pointer it gives.)
     Val converted = {};
@@ -14029,7 +14109,7 @@ Val delete_expr(Emit* e, u32 node) {
             // each is ended by that class's destructor and the memory freed here, as clang does.)
             if (is_array) by_table = false;
         }
-        if (!by_table && !is_array && own_allocation(s, held, kNameOperatorDelete)) {
+        if (!by_table && !is_array && !global && own_allocation(s, held, kNameOperatorDelete)) {
             // The class's own operator delete: through the destructor "delete" calls, which
             // ends the object and calls it (the module defines that one for the class).
             Str deleter = deleter_name(e->m, held);
@@ -14058,7 +14138,7 @@ Val delete_expr(Emit* e, u32 node) {
     }
     // (An array of a class with its own operator delete[]: freed by that.)
     OwnDeleter own_deleter = {};
-    bool own_array = is_array && is_class && own_allocation(s, held, kNameOperatorDeleteArray);
+    bool own_array = is_array && is_class && !global && own_allocation(s, held, kNameOperatorDeleteArray);
     if (own_array && !own_array_deleter(s, held, align > 16, &own_deleter)) return fail(e, "delete of an array of a class with its own operator delete");
     Val pointer = through ? converted : rvalue(e, n.first);
     if (e->why != nullptr) return Val{};
@@ -14136,7 +14216,14 @@ Val delete_expr(Emit* e, u32 node) {
         putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(table), S(object));
         putf(e->out, "  %.*s = getelementptr inbounds ptr, ptr %.*s, i64 %u\n", S(place), S(table), table_slot);
         putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(deleter), S(place));
-        putf(e->out, "  %.*s = call ptr %.*s(ptr %.*s, i32 1)\n", S(ignored), S(deleter), S(object));
+        putf(e->out, "  %.*s = call ptr %.*s(ptr %.*s, i32 %d)\n", S(ignored), S(deleter), S(object), global ? 0 : 1);
+        if (global) {
+            // (Its class ends it and says where the whole object is, whose memory is freed here.)
+            ensure_block(e);
+            // (With no size: it may be of a class derived from this one.)
+            putf(e->out, "  call void @\"??3@YAXPEAX@Z\"(ptr %.*s)\n", S(ignored));
+            e->m->uses_delete_plain = true;
+        }
     } else {
         if (is_class) destroy_object(e, pointer.text, held, 0);
         if (e->why != nullptr) return Val{};
@@ -31233,7 +31320,14 @@ static bool eh_may_throw(const Emit* e, const char* line, u64 len, u64 call_at) 
         const Used& used = e->m->used.data[index];
         return used.is_function && used.decl != 0 && declared_may_throw(e->s, used.decl);
     }
-    return true;
+    // (A C++ function declared not to throw, "noexcept": whatever it does, nothing passes out of it.)
+    u64 n = static_cast<u64>(open - name);
+    if (n != 0 && name[n - 1] == '"') --n;
+    if (n == 0 || name[0] != '?') return true;
+    Used* used = find_used(e->m, Str{name, n});
+    if (used == nullptr || !used->is_function || used->decl == 0) return true;
+    if (used->throws == 0) used->throws = function_never_throws(e->s, used->decl, used->inst) ? 1 : 2;
+    return used->throws == 2;
 }
 
 // The function is done: each call after a ";eh" line that names somewhere to unwind to is an

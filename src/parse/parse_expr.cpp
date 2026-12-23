@@ -1242,7 +1242,7 @@ bool parse_primary(Parser* p) {
 
 // The C library functions clang knows by name, which "__builtin_<name>" calls too, by their
 // types: the result, then the parameters, each a letter (v void, c char, i int, l long, L long
-// long, z size_t, d double, f float), C after it for const, and * for each pointer; "." last
+// long, z size_t, d double, f float, e long double), C after it for const, and * for each pointer; "." last
 // for "...". (Those semantic analysis types itself, such as __builtin_memcpy, are not here.)
 struct CLibraryFunction {
     const char* name;
@@ -1261,8 +1261,39 @@ static const CLibraryFunction kCLibrary[] = {
     {"log", "dd"},           {"sin", "dd"},           {"cos", "dd"},             {"ldexp", "ddi"},
 };
 
+// The rest of <math.h> that "__builtin_<name>" calls by its own name, as clang does. A plain
+// call of one of these names that nothing declares, in C, is left an "int f()", as cl.exe and
+// clang with -fno-builtin have it.
+static const CLibraryFunction kCMath[] = {
+    {"expf", "ff"},            {"expl", "ee"},            {"logf", "ff"},            {"logl", "ee"},
+    {"sinf", "ff"},            {"sinl", "ee"},            {"cosf", "ff"},            {"cosl", "ee"},
+    {"sqrtl", "ee"},           {"powf", "fff"},           {"powl", "eee"},           {"fmodf", "fff"},
+    {"fmodl", "eee"},          {"exp2", "dd"},            {"exp2f", "ff"},           {"exp2l", "ee"},
+    {"expm1", "dd"},           {"expm1f", "ff"},          {"expm1l", "ee"},          {"log2", "dd"},
+    {"log2f", "ff"},           {"log2l", "ee"},           {"log10", "dd"},           {"log10f", "ff"},
+    {"log10l", "ee"},          {"log1p", "dd"},           {"log1pf", "ff"},          {"log1pl", "ee"},
+    {"logb", "dd"},            {"logbf", "ff"},           {"logbl", "ee"},           {"tan", "dd"},
+    {"tanf", "ff"},            {"tanl", "ee"},            {"asin", "dd"},            {"asinf", "ff"},
+    {"asinl", "ee"},           {"acos", "dd"},            {"acosf", "ff"},           {"acosl", "ee"},
+    {"atan", "dd"},            {"atanf", "ff"},           {"atanl", "ee"},           {"sinh", "dd"},
+    {"sinhf", "ff"},           {"sinhl", "ee"},           {"cosh", "dd"},            {"coshf", "ff"},
+    {"coshl", "ee"},           {"tanh", "dd"},            {"tanhf", "ff"},           {"tanhl", "ee"},
+    {"asinh", "dd"},           {"asinhf", "ff"},          {"asinhl", "ee"},          {"acosh", "dd"},
+    {"acoshf", "ff"},          {"acoshl", "ee"},          {"atanh", "dd"},           {"atanhf", "ff"},
+    {"atanhl", "ee"},          {"cbrt", "dd"},            {"cbrtf", "ff"},           {"cbrtl", "ee"},
+    {"erf", "dd"},             {"erff", "ff"},            {"erfl", "ee"},            {"erfc", "dd"},
+    {"erfcf", "ff"},           {"erfcl", "ee"},           {"lgamma", "dd"},          {"lgammaf", "ff"},
+    {"lgammal", "ee"},         {"tgamma", "dd"},          {"tgammaf", "ff"},         {"tgammal", "ee"},
+    {"atan2", "ddd"},          {"atan2f", "fff"},         {"atan2l", "eee"},         {"hypot", "ddd"},
+    {"hypotf", "fff"},         {"hypotl", "eee"},         {"fdim", "ddd"},           {"fdimf", "fff"},
+    {"fdiml", "eee"},          {"remainder", "ddd"},      {"remainderf", "fff"},     {"remainderl", "eee"},
+    {"nextafter", "ddd"},      {"nextafterf", "fff"},     {"nextafterl", "eee"},
+};
+
 const char* c_library_signature(u32 index) {
-    return index < sizeof(kCLibrary) / sizeof(kCLibrary[0]) ? kCLibrary[index].signature : nullptr;
+    u32 first = sizeof(kCLibrary) / sizeof(kCLibrary[0]);
+    if (index < first) return kCLibrary[index].signature;
+    return index - first < sizeof(kCMath) / sizeof(kCMath[0]) ? kCMath[index - first].signature : nullptr;
 }
 
 namespace {
@@ -1287,6 +1318,11 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
         Str rest = Str{text.data + 10, text.len - 10};
         for (u32 i = 0; i < sizeof(kCLibrary) / sizeof(kCLibrary[0]) && library == 0; ++i) {
             if (rest.len == std::strlen(kCLibrary[i].name) && std::memcmp(rest.data, kCLibrary[i].name, rest.len) == 0) library = i + 1;
+        }
+        for (u32 i = 0; i < sizeof(kCMath) / sizeof(kCMath[0]) && library == 0; ++i) {
+            if (rest.len == std::strlen(kCMath[i].name) && std::memcmp(rest.data, kCMath[i].name, rest.len) == 0) {
+                library = static_cast<u32>(sizeof(kCLibrary) / sizeof(kCLibrary[0])) + i + 1;
+            }
         }
         if (library == 0) return;
         name = strtab_intern(idents, rest).value;

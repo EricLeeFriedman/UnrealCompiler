@@ -512,6 +512,27 @@ u32 graph_route_to_server(Graph* graph) {
     return routed;
 }
 
+u32 graph_route_to_workers(Graph* graph, Slice<StrId> compilers, u32 min_compiles, StrId* program) {
+    // (A half of a split compile, or a share step, is the driver's own: its first argument says so.)
+    auto takes = [&](const Action& a, StrId compiler) {
+        return a.kind == ActionKind::Compile && a.route == Route::Spawn && a.command_path == compiler &&
+               !starts_with(graph_str(graph, a.command_args), str_lit("--ucc-"));
+    };
+    u32 most = 0;
+    for (StrId compiler : compilers) {
+        u32 count = 0;
+        for (const Action& a : graph->actions) count += takes(a, compiler);
+        if (count <= most) continue;
+        most = count;
+        *program = compiler;
+    }
+    if (most == 0 || most < min_compiles) return 0;
+    for (Action& a : graph->actions) {
+        if (takes(a, *program)) a.route = Route::Worker;
+    }
+    return most;
+}
+
 static bool is_clang_cl(Str command) {
     return path_ends_with(command, str_lit("clang-cl.exe")) || path_ends_with(command, str_lit("clang-cl"));
 }

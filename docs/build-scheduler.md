@@ -100,7 +100,7 @@ or load error, or UBT's own exit code if planning failed.
 Options: `--jobs <n>` (default one per physical core, raised while the CPU has idle time; a number
 fixes it), `--max-jobs <n>` and `--cpu-target <percent>` ([adaptive job count](#adaptive-job-count)),
 `--stop-on-error`, `--report <file>`,
-`--history <file>`, `--profile`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--no-ispc-once`,
+`--history <file>`, `--profile`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--no-ispc-once`, `--no-workers`,
 `--server <exe>`,
 `--frontend <ucc-shim>` ([packaging.md](packaging.md#how-it-fits-together)), `--quiet`, and for
 `ubt` `--keep-actions` and `--actions <file>`.
@@ -474,6 +474,33 @@ headers then took 275 s in place of 376 s, and all 270 files they wrote were the
 Two commands are only joined if the tool, the directory and the arguments agree and the object's
 action waits on nothing the header's does not. `--no-ispc-once` runs both as UBT wrote them.
 
+## Workers
+
+A compile UBT starts is two processes: the driver, and a second one it runs our frontend in, so that a
+crash or a hang there ends in a fallback and not in a failed build. Starting processes is not free: on the
+machine of the measurements in [backend/repeated-work.md](backend/repeated-work.md), the virus scanner and
+Windows' management service (WMI) used about 790 s of CPU time during one clean build, a fifth of what the
+build itself used, and both go up with the number of processes started.
+
+So with our own backend (`UCC_BACKEND=ours`), a build with at least 100 compiles of ours starts the compiler
+once for each job (`ucc.exe --ucc-worker`) and gives it one compile after another over a pipe
+(`src/server/worker.h`). A worker does what the two processes do, the log included, and gives back all of the
+memory of a compile that succeeded before the next one.
+
+**When a compile does not succeed,** for whatever reason, the worker ends, and `ucc-build` runs the command as UBT
+wrote it, which tries again, falls back and logs as ever. The same goes for a worker that crashes, or that is stopped because a compile took
+longer than `frontend_timeout_s`. The next compile starts a new one. So an error in a file costs one more try of that file;
+that is why a small build, such as an edit's, does not use workers.
+
+`--no-workers` turns them off. With `--uba` there are none, and none with LLVM, which is a process for every file
+in any case. The memory a compile peaked at is not known for one that ran in a worker, so the
+[adaptive job count](#adaptive-job-count) goes by the memory in use alone.
+
+Also for the number of processes: a program `ucc-build` starts shares its console, if it has one. With a console of its own,
+each would come with a `conhost.exe`.
+
+`exec.workers` builds the same 130 files with and without workers, some with errors, and compares all they leave.
+
 ## Same output as UBT's executor
 
 Three full clang unity builds of the editor from clean, run inside UBT (the installed UBT
@@ -567,8 +594,8 @@ output path, so it names the same action in every later export.
 
 ## Limits
 
-- `ucc-build` does not run our frontend itself: with `Compiler=Ucc` UBT's commands name our
-  frontend, which compiles one file per process. (`ucc-build --frontend <shim>` can also put it in
+- With `Compiler=Ucc` UBT's commands name our frontend, which compiles one file per process (but for
+  [workers](#workers)). (`ucc-build --frontend <shim>` can also put it in
   place of a clang-cl build's compiler by hand; `ucc-build` does not do that.) Through the compile server,
   compiles run the command UBT wrote.
 - Without `--history`, costs are a fixed one second per action and priority is chain length.

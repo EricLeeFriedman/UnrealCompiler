@@ -229,6 +229,16 @@ with the shared PCH image, cold code compiled without optimization, a fast path 
 files, per-module optimization tiers from UBT's settings, and functions of one module compiled on
 several threads.
 
+### One compiler process for many compiles (workers, `ucc-build`)
+- **What it does:** `ucc-build` keeps one process of our compiler per job and gives it one compile after another, in place of two
+  processes for each file.
+- **When it is on:** builds with our own backend (`UCC_BACKEND=ours`) through `ucc-build`, with at least 100 compiles of ours and no agents.
+- **Turn it off:** `ucc-build --no-workers`.
+- **Effect on the output:** output-neutral: `exec.workers` compares objects, dependency files and log with and without.
+- **Risks:** correctness: something one compile leaves in the process could change the next one's object; every arena of a compile is
+  given back, and a process whose compile did not succeed ends. Behaviour: a file with an error is tried once more. Binary size: none.
+- **Measured:** [build-scheduler.md](build-scheduler.md#workers).
+
 ### Our own backend in place of LLVM
 - **What it does:** our backend ([backend/codegen.md](backend/codegen.md)) makes the object from our
   frontend's module, in the same process and without writing the module to disk. LLVM makes the

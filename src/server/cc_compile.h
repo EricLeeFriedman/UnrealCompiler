@@ -108,6 +108,8 @@ struct CcSettings {
     bool profile;         // a phase record in <object>.ucc.prof (UCC_PROFILE, docs/profiling.md)
     u32 stage;            // 0: the whole compile; kCcStageIr or kCcStageLlvm: one half of it
     u32 backend;          // kCcBackend*
+    bool worker;          // the process compiles more after this (server/worker.h): a compile that succeeds gives
+                          //   back all its memory
 };
 UC_ASSERT_PLAIN_DATA(CcSettings);
 

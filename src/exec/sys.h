@@ -124,6 +124,7 @@ struct Spawner {
     void* job;  // Windows: a job that kills every child if this process dies
     void* nul;  // Windows: an inheritable handle to NUL, the children's stdin
     int null_fd;  // POSIX: /dev/null
+    bool console;  // Windows: this process has a console, which its children share
 };
 UC_ASSERT_PLAIN_DATA(Spawner);
 
@@ -156,6 +157,33 @@ UC_ASSERT_PLAIN_DATA(SpawnResult);
 // its own arena. Captured output is complete once the process itself has exited: a process it
 // left running that still holds the pipe does not keep the call waiting.
 SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc);
+
+// ---------------------------------------------------------------- workers
+
+// A worker process (server/worker.h): our compiler, started once for many compiles. All-zero is none.
+struct WorkerProcess {
+    void* process;    // Windows, as the next three
+    void* job;        // adds up the CPU time of the process and those it starts; may be null
+    void* requests;   // our end of its stdin
+    void* output;     // our end of its stdout and stderr
+    int pid;          // POSIX, as the next two
+    int request_fd;
+    int output_fd;
+    u32 timeout_s;    // the processor time a compile may take
+    bool running;
+};
+UC_ASSERT_PLAIN_DATA(WorkerProcess);
+
+// How long a worker that was just started gets to say it is ready.
+constexpr u32 kWorkerStartTimeoutMs = 60 * 1000;
+
+// Starts `desc`'s command as a worker and waits until it takes requests. False if it does not.
+bool worker_start(Spawner* spawner, Arena* arena, const SpawnDesc& desc, WorkerProcess* worker);
+// Has a running worker compile, and waits. True if it compiled the file: `*result` is then as spawn_and_wait
+// gives it. When false, `*result` is empty, and the worker may have ended (`running`).
+bool worker_run(WorkerProcess* worker, Arena* arena, ucc::Bytes request, SpawnResult* result);
+// Ends the worker, which has no compile, and waits for it.
+void worker_stop(WorkerProcess* worker);
 
 // ---------------------------------------------------------------- the compile server
 

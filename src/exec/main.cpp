@@ -10,7 +10,6 @@
 // Every action is run as the command UBT wrote, which is the fallback compiler (clang-cl or
 // cl) for compiles. With --frontend, clang-cl compiles go to ucc-shim instead, which compiles
 // each C++ file with our frontend and hands the rest to that clang-cl (docs/packaging.md).
-// Route::Frontend in exec/graph.h is where our own compiler will take whole groups at once.
 #include "base/arena.h"
 #include "exec/cmdline.h"
 #include "exec/graph.h"
@@ -23,6 +22,8 @@
 #include "exec/uba.h"
 #include "server/client.h"
 #include "server/os.h"
+
+#include <cstring>
 
 namespace uc::exec {
 
@@ -50,6 +51,8 @@ static const char kUsage[] =
     "  --no-ispc-once     run ISPC's commands exactly as UBT wrote them: twice for each file\n"
     "  --share-inline     compile each inline function once per DLL: our frontend's compiles of a\n"
     "                     link run in two halves with a share step between them (not with --uba)\n"
+    "  --no-workers       start our compiler for every file; without, a large build that uses our\n"
+    "                     backend (UCC_BACKEND=ours) keeps one process per job for all of its compiles\n"
     "  --server <exe>     send compiles to the compile server, starting this one if none runs\n"
     "  --frontend <shim>  clang-cl compiles go to this ucc-shim, which compiles C++ files with our\n"
     "                     frontend and passes the rest to the build's clang-cl\n"
@@ -84,6 +87,7 @@ struct Options {
     bool keep_actions;
     bool no_pch_debug_info;
     bool no_ispc_once;
+    bool no_workers;
     bool share_inline;
     bool profile;
     Slice<Str> ubt;  // the UBT executable and its arguments
@@ -157,6 +161,8 @@ static bool parse_options(Slice<Str> args, Options* options) {
             options->no_pch_debug_info = true;
         } else if (str_eq(arg, str_lit("--no-ispc-once"))) {
             options->no_ispc_once = true;
+        } else if (str_eq(arg, str_lit("--no-workers"))) {
+            options->no_workers = true;
         } else if (str_eq(arg, str_lit("--profile"))) {
             options->profile = true;
         } else if (str_eq(arg, str_lit("--share-inline"))) {
@@ -367,6 +373,19 @@ static int build(Arena* arena, const Options& options, Str path) {
             server.server_exe = ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(options.server_exe.data), options.server_exe.len});
             runner.server = &server;
         }
+        // Not with agents, which take compiles as processes. (With LLVM, a clang.exe runs for every file anyway.)
+        CompileWorkers* workers = nullptr;
+        const char* backend = ucc::os_to_utf8(arena, ucc::os_getenv(arena, "UCC_BACKEND"));
+        if (!options.no_workers && options.uba.binaries_dir.len == 0 && (std::strcmp(backend, "ours") == 0 || std::strcmp(backend, "ours-only") == 0)) {
+            StrId program = {};
+            u32 routed = graph_route_to_workers(graph, our_compilers(arena, graph, options.frontend_shim), kWorkerMinCompiles, &program);
+            if (routed != 0) {
+                workers = push_struct_zero<CompileWorkers>(arena);
+                lock_init(&workers->lock);
+                workers->program = graph_str(graph, program);
+                runner.workers = workers;
+            }
+        }
         // Opened after the environment is set: the agents' processes see this one's.
         Uba* uba = nullptr;
         UbaLocalRunner uba_local = {};
@@ -393,6 +412,20 @@ static int build(Arena* arena, const Options& options, Str path) {
         }
         put_run_summary(&text, summary);
         put_pch_images_summary(&text, images);
+        if (workers) {
+            compile_workers_stop(workers);
+            put(&text, "ucc-build: ");
+            put_u64(&text, workers->ran);
+            put(&text, " compiles in ");
+            put_u64(&text, workers->starts);
+            put(&text, " processes that stayed for the next");
+            if (workers->given_back != 0) {
+                put(&text, "; ");
+                put_u64(&text, workers->given_back);
+                put(&text, " ran on their own after all");
+            }
+            put_char(&text, '\n');
+        }
         if (uba) {
             UbaStats stats = uba_stop(uba, !options.run.quiet);
             put(&text, "ucc-build: Unreal Build Accelerator: ");

@@ -10,13 +10,16 @@
 #include "exec/cmdline.h"
 #include "exec/sys.h"
 #include "server/os.h"
+#include "server/worker.h"
 
 #include <cerrno>
 #include <dlfcn.h>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <spawn.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -241,12 +244,8 @@ SpawnResult compile_server_run(CompileServer*, Arena*, const SpawnDesc&, bool* r
     return SpawnResult{};
 }
 
-SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc) {
-    SpawnResult result = {};
-    result.exit_code = -1;
-    Temp temp = temp_begin(arena);
-
-    // argv: the program, then the command line split by the rules it was quoted with.
+// argv: the program, then the command line split by the rules it was quoted with.
+static char** make_argv(Arena* arena, const SpawnDesc& desc) {
     u32 argc = 1;
     {
         Temp count_temp = temp_begin(arena);
@@ -263,6 +262,15 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
         for (u32 i = 1; args_next(&cursor, arena, &arg); ++i) argv[i] = const_cast<char*>(arg.data);
     }
     argv[argc] = nullptr;
+    return argv;
+}
+
+SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc) {
+    SpawnResult result = {};
+    result.exit_code = -1;
+    Temp temp = temp_begin(arena);
+
+    char** argv = make_argv(arena, desc);
     const char* cwd = desc.working_dir.len ? push_str(arena, desc.working_dir).data : nullptr;
 
     int fds[2] = {-1, -1};
@@ -336,6 +344,119 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
     result.cpu_ns = timeval_ns(usage.ru_utime) + timeval_ns(usage.ru_stime);
     return result;
 }
+
+// ---------------------------------------------------------------- workers
+
+static void worker_close(WorkerProcess* worker, bool kill_it) {
+    close(worker->request_fd);  // the end of its input ends it
+    if (kill_it) kill(worker->pid, SIGKILL);
+    close(worker->output_fd);
+    while (waitpid(worker->pid, nullptr, 0) < 0 && errno == EINTR) {}
+    *worker = {};
+}
+
+// Reads what the worker prints, into `arena`, up to its reply. False if it ended without one, or if
+// `timeout_ms` (0: none) went by.
+static bool worker_read(WorkerProcess* worker, Arena* arena, u64 timeout_ms, Str* text, ucc::WorkerReply* reply) {
+    char* start = static_cast<char*>(arena_push(arena, 0, 1));
+    u64 len = 0;
+    u64 deadline = ucc::os_now_ns() + timeout_ms * 1000000;
+    const u64 kChunk = 64 * 1024;
+    for (;;) {
+        u64 now = ucc::os_now_ns();
+        if (timeout_ms != 0 && now >= deadline) return false;
+        pollfd waiting = {worker->output_fd, POLLIN, 0};
+        int ready = poll(&waiting, 1, timeout_ms != 0 ? static_cast<int>(min_of<u64>((deadline - now) / 1000000 + 1, 1000000)) : -1);
+        if (ready == 0 || (ready < 0 && errno == EINTR)) continue;
+        u64 before = arena_pos(arena);
+        char* chunk = push_array<char>(arena, kChunk);
+        ssize_t n = read(worker->output_fd, chunk, kChunk);
+        if (n < 0 && errno == EINTR) n = -2;
+        arena_reset_to(arena, before + (n > 0 ? static_cast<u64>(n) : 0));
+        if (n == -2) continue;
+        if (n <= 0) return false;
+        len += static_cast<u64>(n);
+        if (len < sizeof(*reply)) continue;
+        std::memcpy(reply, start + len - sizeof(*reply), sizeof(*reply));
+        if (reply->magic != ucc::kWorkerReplyMagic) continue;
+        *text = {start, len - sizeof(*reply)};
+        return true;
+    }
+}
+
+bool worker_start(Spawner*, Arena* arena, const SpawnDesc& desc, WorkerProcess* worker) {
+    signal(SIGPIPE, SIG_IGN);  // (a write to a worker that died fails instead)
+    int in[2] = {-1, -1};
+    int out[2] = {-1, -1};
+    if (pipe2(in, O_CLOEXEC) != 0) return false;
+    if (pipe2(out, O_CLOEXEC) != 0) {
+        close(in[0]);
+        close(in[1]);
+        return false;
+    }
+    Temp temp = temp_begin(arena);
+    char** argv = make_argv(arena, desc);
+    pid_t pid = 0;
+    heap_allow_begin("posix_spawn file actions allocate in glibc");
+    posix_spawn_file_actions_t actions;  // plain-data-ok: initialised by the call on the next line
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, in[0], 0);
+    posix_spawn_file_actions_adddup2(&actions, out[1], 1);
+    posix_spawn_file_actions_adddup2(&actions, out[1], 2);
+    int rc = posix_spawn(&pid, argv[0], &actions, nullptr, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    heap_allow_end();
+    close(in[0]);
+    close(out[1]);
+    if (rc != 0) {
+        close(in[1]);
+        close(out[0]);
+        temp_end(temp);
+        return false;
+    }
+    worker->pid = pid;
+    worker->request_fd = in[1];
+    worker->output_fd = out[0];
+    Str text = {};
+    ucc::WorkerReply hello = {};
+    bool ok = worker_read(worker, arena, kWorkerStartTimeoutMs, &text, &hello);
+    temp_end(temp);
+    if (!ok) {
+        worker_close(worker, true);
+        return false;
+    }
+    worker->timeout_s = static_cast<u32>(hello.code);
+    worker->running = true;
+    return true;
+}
+
+bool worker_run(WorkerProcess* worker, Arena* arena, ucc::Bytes request, SpawnResult* result) {
+    *result = {};
+    u64 started = ucc::os_now_ns();
+    u64 mark = arena_pos(arena);
+    ucc::WorkerReply reply = {};
+    bool sent = true;
+    for (u64 done = 0; done < request.size && sent;) {
+        ssize_t n = write(worker->request_fd, request.data + done, request.size - done);
+        if (n < 0 && errno == EINTR) continue;
+        sent = n > 0;
+        if (sent) done += static_cast<u64>(n);
+    }
+    Str text = {};
+    bool replied = sent && worker_read(worker, arena, u64{worker->timeout_s} * 1000, &text, &reply);
+    if (!replied || (reply.code != 0 && reply.code != ucc::kWorkerNotOurs)) worker_close(worker, !replied);
+    if (!replied || reply.code != 0) {
+        arena_reset_to(arena, mark);
+        return false;
+    }
+    result->started = true;
+    result->output = text;
+    result->wall_ns = ucc::os_now_ns() - started;
+    result->cpu_ns = reply.cpu_ns;
+    return true;
+}
+
+void worker_stop(WorkerProcess* worker) { worker_close(worker, false); }
 
 }  // namespace uc::exec
 

@@ -653,6 +653,7 @@ SemaCXX/qualified-member-enum.cpp
 SemaCXX/qualified-names-diag.cpp
 SemaCXX/rdar42746401.cpp
 SemaCXX/recursive-lambda.cpp
+SemaCXX/ref-init-ambiguous.cpp
 SemaCXX/restrict-this.cpp
 SemaCXX/short-wchar-sign.cpp
 SemaCXX/single-element-init-list.cpp

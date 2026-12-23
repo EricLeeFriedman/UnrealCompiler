@@ -1168,6 +1168,9 @@ QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid);
 // Its value category (kLvalue, ...), or -1 where it is not known.
 int unevaluated_category(Sema* s, u32 node, Env env);
 
+// Whether a using-directive is written in function `from`'s body before token `before`, in a block that is still open there.
+bool block_directives_open(Sema* s, u32 from, u32 before);
+
 // ---- C (sema_c_init.cpp) ----
 // Rewrites each initializer list of a C translation unit that has designators into a
 // positional one, as sema and the emitter read lists (sema_begin calls it).

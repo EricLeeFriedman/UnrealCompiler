@@ -6,7 +6,7 @@ L0:
   %t0 = call i32 @"??$sizes@$MH0A@$0A@$00@@YAHXZ"()
   %t1 = call i32 @"??$widths@$MH0A@@@YAHXZ"()
   %t2 = add nsw i32 %t0, %t1
-  %t3 = call i32 @"??$widths@$MH0A@@@YAHXZ"()
+  %t3 = call i32 @"??$widths@$MI0A@@@YAHXZ"()
   %t4 = add nsw i32 %t2, %t3
   %t5 = call i32 @"??$widths@$M_J0BCKAFPCAA@@@YAHXZ"()
   %t6 = add nsw i32 %t4, %t5
@@ -42,6 +42,16 @@ L0:
 }
 
 $"??$widths@$MH0A@@@YAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"??$widths@$MI0A@@@YAHXZ"() comdat {
+L0:
+  %v29 = alloca i32, align 4
+  store i32 0, ptr %v29, align 4
+  %t0 = trunc i64 4 to i32
+  ret i32 %t0
+}
+
+$"??$widths@$MI0A@@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$widths@$M_J0BCKAFPCAA@@@YAHXZ"() comdat {
 L0:

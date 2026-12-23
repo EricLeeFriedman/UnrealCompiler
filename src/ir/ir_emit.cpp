@@ -16252,6 +16252,11 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         const Node& n = p->nodes.data[init];
         u32 inner = n.kind == NodeKind::Construct && n.first != 0 ? p->nodes.data[n.first].next : 0;
         bool list = n.kind == NodeKind::InitList || (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0);
+        // ("T x(1, {a})" and "new T(1, {a})": two or more, one of them a list, which no copy
+        // or move constructor takes.)
+        if ((n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit) && n.first != n.last) {
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) list = list || p->nodes.data[c].kind == NodeKind::InitList;
+        }
         if (list) r.kind = Overload::None;
         // ("T x({a, b})": the copy or move constructor of a T made from the list, which is the
         // T the list makes.)
@@ -16831,7 +16836,9 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
                 return;
             }
         }
-        if (n.kind == NodeKind::ParenInit && n.first != 0) {
+        // ("A(1, 2)" of an aggregate: the members in order, as from braces. No braces are left
+        // out in parentheses, so a program that compiles has a value for each member named.)
+        if (n.kind == NodeKind::ParenInit && n.first != 0 && ((layout->flags & (kLayoutUserCtor | kLayoutPolymorphic)) || layout->vbase_count != 0)) {
             fail(e, "an object made from arguments in parentheses");
             return;
         }

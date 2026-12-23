@@ -238,7 +238,7 @@ int explicit_in(Sema* s, u32 fn, u32 inst) {
         const u32* condition = s->p->requires_clauses.find(tok);
         Value v = {};
         Why why = Why::None;
-        if (condition == nullptr || *condition == 0 || !eval_node(s, *condition, Env{inst, fn}, &v, &why)) return -1;
+        if (condition == nullptr || *condition == 0 || !eval_truth_node(s, *condition, Env{inst, fn}, &v, &why)) return -1;
         return v.bits != 0 ? 1 : 0;
     }
 }
@@ -5014,6 +5014,16 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     *fn = chosen;
     *inst = chosen_inst;
     return 1;
+}
+
+bool conversion_binds_better(Sema* s, QualType cls, u32 a, u32 a_inst, u32 b, u32 b_inst) {
+    const Type c = canonical_type(s, cls);
+    const bool rvalue = c.kind == TypeKind::RValueRef;
+    const QualType object = rvalue || c.kind == TypeKind::LValueRef ? canonical(s, c.a) : canonical(s, cls);
+    const QualType at = decl_type(s, a, a_inst);
+    const QualType bt = decl_type(s, b, b_inst);
+    if (at == 0 || bt == 0 || is_unresolved(s, at) || is_unresolved(s, bt)) return false;
+    return converts_better(object_flags(s, a, canonical_type(s, at)), object_flags(s, b, canonical_type(s, bt)), (qt_quals(object) & kQualConst) != 0, rvalue);
 }
 
 int class_scalar_conversion_to(Sema* s, const Expr& object, QualType to) {

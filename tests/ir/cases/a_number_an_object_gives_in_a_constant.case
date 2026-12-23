@@ -1,0 +1,55 @@
+// A constant number from an object of a class is what the class's conversion function gives: in static and constexpr variables,
+// arrays, members, enumerators, bounds, widths, case labels, conditions and default arguments ([expr.const], [conv]).
+struct Q { constexpr operator int() const { return 9; } };
+struct V { int v; constexpr operator int() const { return v; } };
+struct L { constexpr operator long long() const { return 5; } };
+struct B { constexpr explicit operator bool() const { return true; } };
+struct Z { constexpr operator int() const { return 0; } };
+struct Agg { int a, b; const char* c; };
+struct Init { int a, b; constexpr Init() : a(Q()), b{Q()} {} };
+struct S { static const int m = Q(); static constexpr int n{Q{}}; int bits : Q{}; int d = Q(); int own[m]; };
+template <class T> struct U { static const int m = T(); static constexpr int n = T(); static inline int z = T(); static const int w; int own[n]; };
+template <class T> const int U<T>::w = T();
+template <class T> constexpr int vt = T();
+template <int N = Q{}> int taken() { return N; }
+template <class T> int chosen() { if constexpr (T{}) return 1; else return 2; }
+static int numbers[2] = {Q(), 1};
+static int rows[2][2] = {{Q()}, Q(), Q()};
+static const double wide[2] = {Q(), 1};
+static Agg agg = {Q(), 2, nullptr};
+static Init made;
+static const int k = Q();
+static const int kv = V{6};
+constexpr V cv{7};
+int by_k[k];
+int by_v[cv];
+enum E { e1 = Q(), e2, e3 = cv };
+static int c1 = L{} ? 3 : 4, c2 = B{} ? 3 : 4, c3 = Z{} ? 3 : 4, c4 = !L{} ? 3 : 4, c5 = (L{} && B{}) ? 3 : 4;
+constexpr int body(int r) {
+  L l; Z z; B b;
+  if (l) r += 1;
+  if (z) r += 2;
+  if (b) r += 4;
+  while (l) { r += 8; if (r > 20) break; }
+  do { r += 100; } while (z);
+  switch (l) { case 5: r += 1000; break; default: r += 5000; }
+  return r + (l ? 10000 : 20000);
+}
+static int run_at_compile_time = body(0);
+int label(int x) { switch (x) { case Q{}: return 1; case Q() + 1: return 2; } return 3; }
+int given(int x = Q(), long long y = L()) { return x * 100 + static_cast<int>(y); }
+int run() {
+  int ok = 0;
+  S s;
+  s.bits = 255;
+  const int here = Q();
+  ok += (numbers[0] == 9) + (numbers[1] == 1) + (rows[0][0] == 9) + (rows[1][1] == 9) + (wide[0] == 9.0);
+  ok += (agg.a == 9) + (made.a == 9) + (made.b == 9) + (k == 9) + (kv == 6);
+  ok += (sizeof(by_k) == 36) + (sizeof(by_v) == 28) + (e1 == 9) + (e2 == 10) + (e3 == 7);
+  ok += (c1 == 3) + (c2 == 3) + (c3 == 4) + (c4 == 4) + (c5 == 3);
+  ok += (run_at_compile_time == body(0)) + (run_at_compile_time == 11121) + (label(9) == 1) + (label(10) == 2) + (label(0) == 3);
+  ok += (given() == 905) + (S::m == 9) + (S::n == 9) + (s.bits == 255) + (s.d == 9);
+  ok += (sizeof(s.own) == 36) + (U<Q>::m == 9) + (U<Q>::n == 9) + (U<Q>::z == 9) + (U<Q>::w == 9);
+  ok += (sizeof(U<Q>::own) == 36) + (vt<Q> == 9) + (taken() == 9) + (chosen<B>() == 1) + (here == 9);
+  return ok;
+}

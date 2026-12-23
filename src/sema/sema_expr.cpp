@@ -1820,7 +1820,7 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                 if (cn.kind == NodeKind::Designator && tok_is(s, cn.tok, Tok::LSquare) && cn.first != 0 && cn.first != cn.last && p->nodes.data[cn.first].next == cn.last) {
                     Value v = {};
                     Why why = Why::None;
-                    if (!eval_node(s, cn.first, env, &v, &why) || (!v.is_unsigned && value_signed(v) < 0)) {
+                    if (!eval_number_node(s, cn.first, env, &v, &why) || (!v.is_unsigned && value_signed(v) < 0)) {
                         indexed = false;
                         break;
                     }
@@ -2407,7 +2407,7 @@ Expr field_expr(Sema* s, u32 field, u32 inst, u32 object_quals) {
     if (sx != nullptr && sx->extra != 0) {
         Value width = {};
         Why why = Why::None;
-        if (!eval_node(s, sx->extra, Env{inst, field}, &width, &why)) return unknown();
+        if (!eval_number_node(s, sx->extra, Env{inst, field}, &width, &why)) return unknown();
         e.bit_width = static_cast<u8>(min_of<u64>(width.bits, 254) + 1);
     }
     return e;
@@ -2604,7 +2604,7 @@ u32 first_return(Sema* s, Env env, u32 node, bool* found, u32 depth) {
         u32 taken = condition != 0 ? p->nodes.data[condition].next : 0;
         Value value = {};
         Why why = Why::None;
-        if (taken != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && eval_node(s, condition, env, &value, &why)) {
+        if (taken != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && eval_truth_node(s, condition, env, &value, &why)) {
             skipped = value.bits != 0 ? p->nodes.data[taken].next : taken;
         }
     }
@@ -2996,7 +2996,7 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             QualType declared = sx != nullptr && sx->spec_end > sx->spec_first ? read_type_id(s, sx->spec_first, sx->spec_end, Env{inner->env.inst, written[k]}) : 0;
             Value v = {};
             Why why = Why::None;
-            bool ok = declared != 0 && !is_unresolved(s, declared) && eval_node(s, d.init, Env{inner->env.inst, written[k]}, &v, &why) && v.object == 0;
+            bool ok = declared != 0 && !is_unresolved(s, declared) && eval_number_node(s, d.init, Env{inner->env.inst, written[k]}, &v, &why) && v.object == 0;
             s->pack_subs.truncate(s->pack_subs.count - pushed);
             if (!ok || canonical_type(s, declared).kind != TypeKind::Builtin || !builtin_is_integer(canonical_type(s, declared).builtin)) continue;
             TArg arg = {};
@@ -6457,7 +6457,7 @@ static int list_converts_to_numbers(Typer* t, u32 list, QualType from, QualType 
         Why why = Why::None;
         // (A constant: the value says whether it fits the element, "{1, 2}" for "const unsigned
         // (&)[2]"; one that is no constant narrows.)
-        if (!eval_node(s, item, t->env, &v, &why)) {
+        if (!eval_number_node(s, item, t->env, &v, &why)) {
             if (why == Why::Dependent) return -1;
             return 0;
         }
@@ -9644,7 +9644,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         if (fc.kind == TypeKind::Builtin && builtin_is_integer(fc.builtin)) {
             Value written = {};
             Why width_why = Why::None;
-            bool is_bit_field = eval_node(s, bx->extra, Env{0, decl}, &written, &width_why);
+            bool is_bit_field = eval_number_node(s, bx->extra, Env{0, decl}, &written, &width_why);
             u64 width = written.bits;
             u64 size = 0;
             u32 align = 0;
@@ -11098,7 +11098,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             const u32* bound = s->p->bounds.find(opens[i]);
             Value v = {};
             Why why = Why::None;
-            if (bound == nullptr || !eval_node(s, *bound, t->env, &v, &why) || (!v.is_unsigned && value_signed(v) <= 0)) return unknown();
+            if (bound == nullptr || !eval_number_node(s, *bound, t->env, &v, &why) || (!v.is_unsigned && value_signed(v) <= 0)) return unknown();
             type = type_array(s, type, v.bits, false);
         }
     }
@@ -13113,7 +13113,7 @@ static int lambda_noexcept_for_call(Typer* t, u32 lambda, u32 call, QualType clo
     } else {
         Value value = {};
         Why why = Why::None;
-        if (eval_node(s, *condition, there.env, &value, &why)) result = value.bits != 0 ? 1 : 0;
+        if (eval_truth_node(s, *condition, there.env, &value, &why)) result = value.bits != 0 ? 1 : 0;
     }
     s->pack_subs.truncate(s->pack_subs.count - pushed);
     return result;
@@ -15623,7 +15623,7 @@ static int annotate_branch(void* context, u32 node, u32 function) {
     if (condition == 0 || p->nodes.data[condition].kind == NodeKind::DeclStmt) return 0;
     Value value = {};
     Why why = Why::None;
-    if (!eval_node(s, condition, a->typer.env, &value, &why)) {
+    if (!eval_truth_node(s, condition, a->typer.env, &value, &why)) {
         a->undecided = true;
         return 0;
     }
@@ -15867,7 +15867,7 @@ u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
     if (!*is_bit_field) return 0;
     Value width = {};
     Why why = Why::None;
-    if (!eval_node(s, sx->extra, Env{inst, field}, &width, &why) || width.bits > 64) return 0;
+    if (!eval_number_node(s, sx->extra, Env{inst, field}, &width, &why) || width.bits > 64) return 0;
     return static_cast<u32>(width.bits);
 }
 

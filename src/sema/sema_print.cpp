@@ -992,7 +992,7 @@ void print_record(Sema* s, Arena* out, u32 decl, u32 inst, u64 offset, u32 inden
         if (bitfield) {
             Value v = {};
             Why bit_why = Why::None;
-            eval_node(s, sx->extra, Env{member_inst, field}, &v, &bit_why);
+            eval_number_node(s, sx->extra, Env{member_inst, field}, &v, &bit_why);
             char field_text[40];
             u64 begin = bits % 8;
             if (v.bits == 0) {

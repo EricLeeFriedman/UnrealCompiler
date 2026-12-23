@@ -4,10 +4,10 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v33 = alloca [16 x i8], align 8
-  %t0 = fpext float 0x4028000000000000 to double
-  %t1 = call float @"??$Square@M@M@@YAMM@Z"(float 0x40B3880000000000)
-  %t2 = fpext float %t1 to double
-  %t3 = call ptr @"??0V2@@QEAA@NN@Z"(ptr %v33, double %t0, double %t2)
+  %t0 = call float @"??$Square@M@M@@YAMM@Z"(float 0x40B3880000000000)
+  %t1 = fpext float %t0 to double
+  %t2 = fpext float 0x4028000000000000 to double
+  %t3 = call ptr @"??0V2@@QEAA@NN@Z"(ptr %v33, double %t2, double %t1)
   %t4 = load double, ptr %v33, align 8
   %t5 = getelementptr inbounds i8, ptr %v33, i64 8
   %t6 = load double, ptr %t5, align 8

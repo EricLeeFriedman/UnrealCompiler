@@ -6,12 +6,12 @@ L0:
   %v31 = alloca ptr, align 8
   store ptr %a0, ptr %v31, align 8
   %t0 = load ptr, ptr %v31, align 8
-  %t1 = sext i32 1 to i64
-  %t2 = sext i32 2 to i64
+  %t1 = sext i32 2 to i64
+  %t2 = sext i32 1 to i64
   %t3 = load ptr, ptr %t0, align 8
   %t4 = getelementptr inbounds ptr, ptr %t3, i64 0
   %t5 = load ptr, ptr %t4, align 8
-  call void %t5(ptr %t0, i64 %t1, i64 %t2)
+  call void %t5(ptr %t0, i64 %t2, i64 %t1)
   %t6 = load ptr, ptr %v31, align 8
   %t7 = call zeroext i1 @"?IsLoading@State@@QEBA_NXZ"(ptr %t6)
   br i1 %t7, label %L1, label %L2
@@ -83,7 +83,7 @@ L0:
   %t3 = load ptr, ptr %t0, align 8
   %t4 = getelementptr inbounds ptr, ptr %t3, i64 0
   %t5 = load ptr, ptr %t4, align 8
-  call void %t5(ptr %t0, i64 %t1, i64 %t2)
+  call void %t5(ptr %t0, i64 %t2, i64 %t1)
   %t6 = load ptr, ptr %this.addr, align 8
   %t7 = call zeroext i1 @"?IsLoading@State@@QEBA_NXZ"(ptr %t6)
   br i1 %t7, label %L1, label %L2

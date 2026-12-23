@@ -164,31 +164,31 @@ L5:
   br label %L6
 L6:
   %t20 = load ptr, ptr %v57, align 8
-  %t21 = icmp eq ptr %t20, null
-  %t22 = getelementptr inbounds i8, ptr %t20, i64 16
-  %t23 = select i1 %t21, ptr null, ptr %t22
-  %t24 = load ptr, ptr %v57, align 8
-  %t25 = call zeroext i1 @"?eq@@YA_NPEBUI@@PEAUS@@@Z"(ptr %t23, ptr %t24)
+  %t21 = load ptr, ptr %v57, align 8
+  %t22 = icmp eq ptr %t21, null
+  %t23 = getelementptr inbounds i8, ptr %t21, i64 16
+  %t24 = select i1 %t22, ptr null, ptr %t23
+  %t25 = call zeroext i1 @"?eq@@YA_NPEBUI@@PEAUS@@@Z"(ptr %t24, ptr %t20)
   %t26 = xor i1 %t25, true
   br i1 %t26, label %L8, label %L7
 L7:
   %t27 = load ptr, ptr %v57, align 8
-  %t28 = load ptr, ptr %v57, align 8
-  %t29 = icmp eq ptr %t28, null
-  %t30 = getelementptr inbounds i8, ptr %t28, i64 16
-  %t31 = select i1 %t29, ptr null, ptr %t30
-  %t32 = call zeroext i1 @"?ne@@YA_NPEAUS@@PEAUI@@@Z"(ptr %t27, ptr %t31)
+  %t28 = icmp eq ptr %t27, null
+  %t29 = getelementptr inbounds i8, ptr %t27, i64 16
+  %t30 = select i1 %t28, ptr null, ptr %t29
+  %t31 = load ptr, ptr %v57, align 8
+  %t32 = call zeroext i1 @"?ne@@YA_NPEAUS@@PEAUI@@@Z"(ptr %t31, ptr %t30)
   br label %L8
 L8:
   %t33 = phi i1 [ true, %L6 ], [ %t32, %L7 ]
   br i1 %t33, label %L10, label %L9
 L9:
   %t34 = load ptr, ptr %v57, align 8
-  %t35 = icmp eq ptr %t34, null
-  %t36 = getelementptr inbounds i8, ptr %t34, i64 16
-  %t37 = select i1 %t35, ptr null, ptr %t36
-  %t38 = load ptr, ptr %v57, align 8
-  %t39 = call zeroext i1 @"?le@@YA_NPEAUI@@PEAUS@@@Z"(ptr %t37, ptr %t38)
+  %t35 = load ptr, ptr %v57, align 8
+  %t36 = icmp eq ptr %t35, null
+  %t37 = getelementptr inbounds i8, ptr %t35, i64 16
+  %t38 = select i1 %t36, ptr null, ptr %t37
+  %t39 = call zeroext i1 @"?le@@YA_NPEAUI@@PEAUS@@@Z"(ptr %t38, ptr %t34)
   %t40 = xor i1 %t39, true
   br label %L10
 L10:

@@ -24,16 +24,16 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %v45, i8 0, i64 4, i1 false)
   store i32 3, ptr %v45, align 4
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = trunc i32 1 to i8
-  %t3 = load i8, ptr %v43, align 1
-  %t4 = call i32 @"?Access@F@@QEAAHAEBUC@@EW4E@@@Z"(ptr %t1, ptr %v45, i8 %t2, i8 %t3)
+  %t2 = load i8, ptr %v43, align 1
+  %t3 = trunc i32 1 to i8
+  %t4 = call i32 @"?Access@F@@QEAAHAEBUC@@EW4E@@@Z"(ptr %t1, ptr %v45, i8 %t3, i8 %t2)
   %t5 = load i8, ptr %v44, align 1
   %t6 = trunc i8 %t5 to i1
   br i1 %t6, label %L1, label %L2
 L1:
-  %t7 = trunc i32 2 to i8
-  %t8 = load ptr, ptr %this.addr, align 8
-  %t9 = call i32 @"??$Access@UList@@@F@@SAHAEBUC@@EAEAUList@@@Z"(ptr %v45, i8 %t7, ptr %t8)
+  %t7 = load ptr, ptr %this.addr, align 8
+  %t8 = trunc i32 2 to i8
+  %t9 = call i32 @"??$Access@UList@@@F@@SAHAEBUC@@EAEAUList@@@Z"(ptr %v45, i8 %t8, ptr %t7)
   br label %L3
 L2:
   br label %L3
@@ -57,19 +57,19 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v42, ptr align 8 %m0, i64 8, i1 false)
   store i8 1, ptr %v46, align 1
   %t1 = call i32 @"lambda.0"(ptr %v42, i8 0, i1 zeroext true)
+  %t2 = load ptr, ptr %this.addr, align 8
+  %t3 = trunc i32 5 to i8
   call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 4, i1 false)
   store i32 4, ptr %m1, align 4
-  %t2 = trunc i32 5 to i8
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = call i32 @"??$Access@UList@@@F@@SAHAEBUC@@EAEAUList@@@Z"(ptr %m1, i8 %t2, ptr %t3)
+  %t4 = call i32 @"??$Access@UList@@@F@@SAHAEBUC@@EAEAUList@@@Z"(ptr %m1, i8 %t3, ptr %t2)
   %t5 = mul nsw i32 %t4, 10
   %t6 = add nsw i32 %t1, %t5
   %t7 = load ptr, ptr %this.addr, align 8
+  %t8 = load i8, ptr %v46, align 1
+  %t9 = trunc i32 0 to i8
   call void @llvm.memset.p0.i64(ptr align 4 %m2, i8 0, i64 4, i1 false)
   store i32 1, ptr %m2, align 4
-  %t8 = trunc i32 0 to i8
-  %t9 = load i8, ptr %v46, align 1
-  %t10 = call i32 @"?Access@F@@QEAAHAEBUC@@EW4E@@@Z"(ptr %t7, ptr %m2, i8 %t8, i8 %t9)
+  %t10 = call i32 @"?Access@F@@QEAAHAEBUC@@EW4E@@@Z"(ptr %t7, ptr %m2, i8 %t9, i8 %t8)
   %t11 = mul nsw i32 %t10, 1000
   %t12 = add nsw i32 %t6, %t11
   %t13 = load ptr, ptr %this.addr, align 8

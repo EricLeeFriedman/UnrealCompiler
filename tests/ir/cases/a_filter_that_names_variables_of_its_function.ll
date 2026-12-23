@@ -79,18 +79,18 @@ L0:
 
 define internal noundef i32 @"?filt$0@0@guarded@@"(ptr noundef %seh.info, ptr noundef %seh.frame) {
 L0:
-  %t0 = load ptr, ptr %seh.info, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = call ptr @llvm.eh.recoverfp(ptr @"?guarded@@YAHHPEBDAEBUInfo@@@Z", ptr %seh.frame)
-  %t3 = call ptr @llvm.localrecover(ptr @"?guarded@@YAHHPEBDAEBUInfo@@@Z", ptr %t2, i32 0)
-  %t4 = load i32, ptr %t3, align 4
-  %t5 = call ptr @llvm.localrecover(ptr @"?guarded@@YAHHPEBDAEBUInfo@@@Z", ptr %t2, i32 1)
+  %t0 = call ptr @llvm.eh.recoverfp(ptr @"?guarded@@YAHHPEBDAEBUInfo@@@Z", ptr %seh.frame)
+  %t1 = call ptr @llvm.localrecover(ptr @"?guarded@@YAHHPEBDAEBUInfo@@@Z", ptr %t0, i32 0)
+  %t2 = load ptr, ptr %t1, align 8
+  %t3 = call ptr @llvm.localrecover(ptr @"?guarded@@YAHHPEBDAEBUInfo@@@Z", ptr %t0, i32 1)
+  %t4 = load double, ptr %t3, align 8
+  %t5 = call ptr @llvm.localrecover(ptr @"?guarded@@YAHHPEBDAEBUInfo@@@Z", ptr %t0, i32 2)
   %t6 = load ptr, ptr %t5, align 8
-  %t7 = call ptr @llvm.localrecover(ptr @"?guarded@@YAHHPEBDAEBUInfo@@@Z", ptr %t2, i32 2)
-  %t8 = load double, ptr %t7, align 8
-  %t9 = call ptr @llvm.localrecover(ptr @"?guarded@@YAHHPEBDAEBUInfo@@@Z", ptr %t2, i32 3)
-  %t10 = load ptr, ptr %t9, align 8
-  %t11 = call i32 @"?decide@@YAHHHPEBDNAEBUInfo@@@Z"(i32 %t1, i32 %t4, ptr %t6, double %t8, ptr %t10)
+  %t7 = call ptr @llvm.localrecover(ptr @"?guarded@@YAHHPEBDAEBUInfo@@@Z", ptr %t0, i32 3)
+  %t8 = load i32, ptr %t7, align 4
+  %t9 = load ptr, ptr %seh.info, align 8
+  %t10 = load i32, ptr %t9, align 4
+  %t11 = call i32 @"?decide@@YAHHHPEBDNAEBUInfo@@@Z"(i32 %t10, i32 %t8, ptr %t6, double %t4, ptr %t2)
   ret i32 %t11
 }
 
@@ -101,7 +101,7 @@ L0:
   %v31 = alloca ptr, align 8
   %v33 = alloca double, align 8
   %v34 = alloca i32, align 4
-  call void (...) @llvm.localescape(ptr %v29, ptr %v30, ptr %v33, ptr %v31)
+  call void (...) @llvm.localescape(ptr %v31, ptr %v33, ptr %v30, ptr %v29)
   store i32 %a0, ptr %v29, align 4
   store ptr %a1, ptr %v30, align 8
   store ptr %a2, ptr %v31, align 8
@@ -139,7 +139,7 @@ L0:
   %v35 = alloca i32, align 4
   %v36 = alloca ptr, align 8
   %v38 = alloca i32, align 4
-  call void (...) @llvm.localescape(ptr %v35, ptr %v36)
+  call void (...) @llvm.localescape(ptr %v36, ptr %v35)
   store i32 %a0, ptr %v35, align 4
   store ptr %a1, ptr %v36, align 8
   store i32 3, ptr %v38, align 4

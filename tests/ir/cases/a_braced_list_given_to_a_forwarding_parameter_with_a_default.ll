@@ -3,8 +3,8 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [8 x i8], align 8
-  %m1 = alloca [16 x i8], align 8
+  %m0 = alloca [16 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
   %m2 = alloca [8 x i8], align 8
   %m3 = alloca [4 x i8], align 4
   %v33 = alloca i32, align 4
@@ -13,12 +13,12 @@ L0:
   store i32 4, ptr %v33, align 4
   call void @llvm.memset.p0.i64(ptr align 8 %v34, i8 0, i64 24, i1 false)
   %t0 = getelementptr inbounds i8, ptr %v34, i64 8
+  call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 16, i1 false)
   store ptr %v33, ptr %m0, align 8
-  call void @llvm.memset.p0.i64(ptr align 8 %m1, i8 0, i64 16, i1 false)
-  store ptr %v33, ptr %m1, align 8
-  %t1 = getelementptr inbounds i8, ptr %m1, i64 8
+  %t1 = getelementptr inbounds i8, ptr %m0, i64 8
   store i32 3, ptr %t1, align 4
-  %t2 = call ptr @"??$Emplace@PEAHUValue@@@?$Map@PEAHUValue@@@@QEAAAEAUValue@@$$QEAPEAH$$QEAU1@@Z"(ptr %v34, ptr %m0, ptr %m1)
+  store ptr %v33, ptr %m1, align 8
+  %t2 = call ptr @"??$Emplace@PEAHUValue@@@?$Map@PEAHUValue@@@@QEAAAEAUValue@@$$QEAPEAH$$QEAU1@@Z"(ptr %v34, ptr %m1, ptr %m0)
   %t3 = getelementptr inbounds i8, ptr %t2, i64 8
   %t4 = load i32, ptr %t3, align 4
   store i32 %t4, ptr %v35, align 4

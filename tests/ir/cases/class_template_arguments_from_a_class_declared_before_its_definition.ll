@@ -7,9 +7,9 @@ L0:
   %v38 = alloca double, align 8
   store double %a0, ptr %v37, align 8
   store double %a1, ptr %v38, align 8
-  %t0 = load double, ptr %v37, align 8
-  %t1 = load double, ptr %v38, align 8
-  %t2 = call ptr @"??0Animated@@QEAA@NN@Z"(ptr %ret, double %t0, double %t1)
+  %t0 = load double, ptr %v38, align 8
+  %t1 = load double, ptr %v37, align 8
+  %t2 = call ptr @"??0Animated@@QEAA@NN@Z"(ptr %ret, double %t1, double %t0)
   ret void
 }
 
@@ -48,9 +48,9 @@ L0:
   store double %a0, ptr %v34, align 8
   store double %a1, ptr %v35, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load double, ptr %v34, align 8
-  %t2 = load double, ptr %v35, align 8
-  %t3 = call ptr @"??0?$Range@N@@QEAA@NN@Z"(ptr %t0, double %t1, double %t2)
+  %t1 = load double, ptr %v35, align 8
+  %t2 = load double, ptr %v34, align 8
+  %t3 = call ptr @"??0?$Range@N@@QEAA@NN@Z"(ptr %t0, double %t2, double %t1)
   %t4 = load ptr, ptr %this.addr, align 8
   %t5 = getelementptr inbounds i8, ptr %t4, i64 16
   store i32 7, ptr %t5, align 4

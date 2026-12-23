@@ -67,26 +67,26 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [24 x i8], align 8
-  %m1 = alloca [24 x i8], align 8
-  %m2 = alloca [12 x i8], align 4
-  %m3 = alloca [24 x i8], align 8
-  %m4 = alloca [24 x i8], align 8
-  %m5 = alloca [12 x i8], align 4
-  %m6 = alloca [12 x i8], align 4
+  %m1 = alloca [12 x i8], align 4
+  %m2 = alloca [24 x i8], align 8
+  %m3 = alloca [12 x i8], align 4
+  %m4 = alloca [12 x i8], align 4
+  %m5 = alloca [24 x i8], align 8
+  %m6 = alloca [24 x i8], align 8
   %v24 = alloca { ptr, i32, i32, i32 }, align 8
   call void @"?give@@YAP8U@@EAAHH@ZXZ"(ptr sret([24 x i8]) align 8 %m0)
   %t0 = load { ptr, i32, i32, i32 }, ptr %m0, align 8
   store { ptr, i32, i32, i32 } %t0, ptr %v24, align 8
-  store { ptr, i32, i32, i32 } { ptr null, i32 0, i32 0, i32 -1 }, ptr %m1, align 8
-  store { i32, i32, i32 } { i32 0, i32 0, i32 -1 }, ptr %m2, align 4
-  %t1 = call i32 @"?use@@YAHP8U@@EAAHH@ZPEQ1@H@Z"(ptr %m1, ptr %m2)
-  call void @"?give@@YAP8U@@EAAHH@ZXZ"(ptr sret([24 x i8]) align 8 %m4)
-  %t2 = load { ptr, i32, i32, i32 }, ptr %m4, align 8
-  store { ptr, i32, i32, i32 } %t2, ptr %m3, align 8
-  call void @"?give_data@@YAPEQU@@HXZ"(ptr sret([12 x i8]) align 4 %m6)
-  %t3 = load { i32, i32, i32 }, ptr %m6, align 4
-  store { i32, i32, i32 } %t3, ptr %m5, align 4
-  %t4 = call i32 @"?use@@YAHP8U@@EAAHH@ZPEQ1@H@Z"(ptr %m3, ptr %m5)
+  store { i32, i32, i32 } { i32 0, i32 0, i32 -1 }, ptr %m1, align 4
+  store { ptr, i32, i32, i32 } { ptr null, i32 0, i32 0, i32 -1 }, ptr %m2, align 8
+  %t1 = call i32 @"?use@@YAHP8U@@EAAHH@ZPEQ1@H@Z"(ptr %m2, ptr %m1)
+  call void @"?give_data@@YAPEQU@@HXZ"(ptr sret([12 x i8]) align 4 %m4)
+  %t2 = load { i32, i32, i32 }, ptr %m4, align 4
+  store { i32, i32, i32 } %t2, ptr %m3, align 4
+  call void @"?give@@YAP8U@@EAAHH@ZXZ"(ptr sret([24 x i8]) align 8 %m6)
+  %t3 = load { ptr, i32, i32, i32 }, ptr %m6, align 8
+  store { ptr, i32, i32, i32 } %t3, ptr %m5, align 8
+  %t4 = call i32 @"?use@@YAHP8U@@EAAHH@ZPEQ1@H@Z"(ptr %m5, ptr %m3)
   %t5 = mul nsw i32 %t4, 10
   %t6 = add nsw i32 %t1, %t5
   %t7 = load { ptr, i32, i32, i32 }, ptr %v24, align 8

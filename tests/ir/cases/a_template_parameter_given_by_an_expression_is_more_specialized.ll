@@ -3,26 +3,26 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [8 x i8], align 8
-  %m1 = alloca [1 x i8], align 1
-  %m2 = alloca [8 x i8], align 8
-  %m3 = alloca [1 x i8], align 1
+  %m0 = alloca [1 x i8], align 1
+  %m1 = alloca [8 x i8], align 8
+  %m2 = alloca [1 x i8], align 1
+  %m3 = alloca [8 x i8], align 8
   %m4 = alloca [8 x i8], align 8
   %m5 = alloca [8 x i8], align 8
   %v58 = alloca [3 x i32], align 4
   %v59 = alloca [4 x i8], align 4
   %v60 = alloca [4 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v58, i8 0, i64 12, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 8, i1 false)
-  store ptr %v58, ptr %m0, align 8
-  %t0 = load i64, ptr %m0, align 8
-  %t1 = load i8, ptr %m1, align 1
-  %t2 = call ptr @"??$?0H$0A@$00@?$Extents@$02$0GD@$02$0GD@@@QEAA@U?$Span@H$01@@U?$Seq@$0A@$00@@@Z"(ptr %v59, i64 %t0, i8 %t1)
-  call void @llvm.memset.p0.i64(ptr align 8 %m2, i8 0, i64 8, i1 false)
-  store ptr %v58, ptr %m2, align 8
-  %t3 = load i64, ptr %m2, align 8
-  %t4 = load i8, ptr %m3, align 1
-  %t5 = call ptr @"??$?0H$03$0A@$00@?$Extents@$02$0GD@$02$0GD@@@QEAA@U?$Span@H$03@@U?$Seq@$0A@$00@@@Z"(ptr %v60, i64 %t3, i8 %t4)
+  %t0 = load i8, ptr %m0, align 1
+  call void @llvm.memset.p0.i64(ptr align 8 %m1, i8 0, i64 8, i1 false)
+  store ptr %v58, ptr %m1, align 8
+  %t1 = load i64, ptr %m1, align 8
+  %t2 = call ptr @"??$?0H$0A@$00@?$Extents@$02$0GD@$02$0GD@@@QEAA@U?$Span@H$01@@U?$Seq@$0A@$00@@@Z"(ptr %v59, i64 %t1, i8 %t0)
+  %t3 = load i8, ptr %m2, align 1
+  call void @llvm.memset.p0.i64(ptr align 8 %m3, i8 0, i64 8, i1 false)
+  store ptr %v58, ptr %m3, align 8
+  %t4 = load i64, ptr %m3, align 8
+  %t5 = call ptr @"??$?0H$03$0A@$00@?$Extents@$02$0GD@$02$0GD@@@QEAA@U?$Span@H$03@@U?$Seq@$0A@$00@@@Z"(ptr %v60, i64 %t4, i8 %t3)
   %t6 = load i32, ptr %v59, align 4
   %t7 = load i32, ptr %v60, align 4
   %t8 = mul nsw i32 %t7, 10

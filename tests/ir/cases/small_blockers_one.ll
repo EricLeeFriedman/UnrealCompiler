@@ -7,9 +7,9 @@ L0:
   %v30 = alloca ptr, align 8
   store ptr %a0, ptr %v29, align 8
   store ptr %a1, ptr %v30, align 8
-  %t0 = load ptr, ptr %v29, align 8
-  %t1 = load ptr, ptr %v30, align 8
-  %t2 = call zeroext i1 @"??8@YA_NAEBUKey@@0@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v30, align 8
+  %t1 = load ptr, ptr %v29, align 8
+  %t2 = call zeroext i1 @"??8@YA_NAEBUKey@@0@Z"(ptr %t1, ptr %t0)
   %t3 = xor i1 %t2, true
   ret i1 %t3
 }
@@ -372,13 +372,13 @@ L0:
   store ptr %a0, ptr %v105, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v105, align 8
-  %t2 = load float, ptr %t1, align 4
-  %t3 = fpext float %t2 to double
-  %t4 = load ptr, ptr %v105, align 8
-  %t5 = getelementptr inbounds i8, ptr %t4, i64 4
+  %t2 = getelementptr inbounds i8, ptr %t1, i64 4
+  %t3 = load float, ptr %t2, align 4
+  %t4 = fpext float %t3 to double
+  %t5 = load ptr, ptr %v105, align 8
   %t6 = load float, ptr %t5, align 4
   %t7 = fpext float %t6 to double
-  %t8 = call ptr @"??0?$V2@N@@QEAA@NN@Z"(ptr %t0, double %t3, double %t7)
+  %t8 = call ptr @"??0?$V2@N@@QEAA@NN@Z"(ptr %t0, double %t7, double %t4)
   %t9 = load ptr, ptr %this.addr, align 8
   ret ptr %t9
 }
@@ -393,13 +393,13 @@ L0:
   store ptr %a0, ptr %v105, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v105, align 8
-  %t2 = load double, ptr %t1, align 8
-  %t3 = fptosi double %t2 to i32
-  %t4 = load ptr, ptr %v105, align 8
-  %t5 = getelementptr inbounds i8, ptr %t4, i64 8
+  %t2 = getelementptr inbounds i8, ptr %t1, i64 8
+  %t3 = load double, ptr %t2, align 8
+  %t4 = fptosi double %t3 to i32
+  %t5 = load ptr, ptr %v105, align 8
   %t6 = load double, ptr %t5, align 8
   %t7 = fptosi double %t6 to i32
-  %t8 = call ptr @"??0?$V2@H@@QEAA@HH@Z"(ptr %t0, i32 %t3, i32 %t7)
+  %t8 = call ptr @"??0?$V2@H@@QEAA@HH@Z"(ptr %t0, i32 %t7, i32 %t4)
   %t9 = load ptr, ptr %this.addr, align 8
   ret ptr %t9
 }

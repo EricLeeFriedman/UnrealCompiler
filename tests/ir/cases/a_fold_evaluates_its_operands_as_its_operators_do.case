@@ -1,0 +1,47 @@
+int drawn;
+int next() { return ++drawn; }
+int right;
+void is(int got, int want) { right += got == want; drawn = 0; }
+
+struct Free { int v; Free(int x) : v(x) {} };
+Free operator+(const Free& a, const Free& b) { return Free(a.v * 10 + b.v); }
+Free operator<<(const Free& a, const Free& b) { return Free(a.v * 10 + b.v); }
+struct Member {
+    int v;
+    Member(int x) : v(x) {}
+    Member operator+(const Member& b) const { return Member(v * 10 + b.v); }
+    Member& operator+=(const Member& b) { v = v * 10 + b.v; return *this; }
+};
+// (Joined with a Free on its right by a function that is not a member, with a Member by one that is.)
+struct Mixed { int v; Mixed(int x) : v(x) {} Mixed operator+(const Member& b) const { return Mixed(v * 10 + b.v); } };
+Mixed operator+(const Mixed& a, const Free& b) { return Mixed(a.v * 10 + b.v); }
+
+template <int... N> int free_left() { return (... + Free(N + next())).v; }
+template <int... N> int free_right() { return (Free(N + next()) + ...).v; }
+template <int... N> int free_left_from() { return (Free(next()) + ... + Free(N + next())).v; }
+template <int... N> int free_right_to() { return (Free(N + next()) + ... + Free(next())).v; }
+template <int... N> int shifts_left() { return (Free(next()) << ... << Free(N + next())).v; }
+template <int... N> int shifts_right() { return (Free(N + next()) << ...).v; }
+template <int... N> int member_left() { return (... + Member(N + next())).v; }
+template <int... N> int member_right() { return (Member(N + next()) + ...).v; }
+template <int... N> int numbers_left() { return (... - (N + next())); }
+template <int... N> int numbers_right() { return ((N + next()) - ...); }
+template <int... N> int assigned() { return (Member(next()) += ... += Member(N + next())).v; }
+template <class... T> int mixed() { return (Mixed(next()) + ... + T(next())).v; }
+
+int run() {
+    is(free_left<0, 0, 0>(), 321);
+    is(free_right<0, 0, 0>(), 51);
+    is(free_left_from<0, 0, 0>(), 4321);
+    is(free_right_to<0, 0, 0>(), 91);
+    is(shifts_left<0, 0, 0>(), 1234);
+    is(shifts_right<0, 0, 0>(), 33);
+    is(member_left<0, 0, 0>(), 123);
+    is(member_right<0, 0, 0>(), 33);
+    is(numbers_left<0, 0, 0>(), -4);
+    is(numbers_right<0, 0, 0>(), 2);
+    is(assigned<0, 0>(), 321);
+    is(mixed<Free, Member>(), 213);
+    is(mixed<Member, Free>(), 231);
+    return right;
+}

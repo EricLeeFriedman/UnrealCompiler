@@ -100,11 +100,11 @@ L0:
   %v37 = alloca <4 x float>, align 16
   %v38 = alloca <4 x i32>, align 16
   %v39 = alloca <2 x i64>, align 16
-  %t0 = sitofp i32 1 to float
-  %t1 = sitofp i32 2 to float
-  %t2 = sitofp i32 3 to float
-  %t3 = sitofp i32 4 to float
-  %t4 = call <4 x float> @"?set@@YA?AT__m128@@MMMM@Z"(float %t0, float %t1, float %t2, float %t3)
+  %t0 = sitofp i32 4 to float
+  %t1 = sitofp i32 3 to float
+  %t2 = sitofp i32 2 to float
+  %t3 = sitofp i32 1 to float
+  %t4 = call <4 x float> @"?set@@YA?AT__m128@@MMMM@Z"(float %t3, float %t2, float %t1, float %t0)
   store <4 x float> %t4, ptr %v36, align 1
   %t5 = sitofp i32 9 to float
   %t6 = call <4 x float> @"?first@@YA?AT__m128@@M@Z"(float %t5)

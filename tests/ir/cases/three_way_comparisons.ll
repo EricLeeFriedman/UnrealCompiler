@@ -148,13 +148,13 @@ L0:
   %t35 = zext i1 %t34 to i32
   %t36 = mul nsw i32 %t35, 8000
   %t37 = add nsw i32 %t31, %t36
-  %t38 = sext i32 0 to i64
+  %t38 = sext i32 1 to i64
   %t39 = mul i64 %t38, 4
   %t40 = getelementptr inbounds i8, ptr %v57, i64 %t39
-  %t41 = sext i32 1 to i64
+  %t41 = sext i32 0 to i64
   %t42 = mul i64 %t41, 4
   %t43 = getelementptr inbounds i8, ptr %v57, i64 %t42
-  %t44 = call i32 @"?ptrs@@YAHPEBH0@Z"(ptr %t40, ptr %t43)
+  %t44 = call i32 @"?ptrs@@YAHPEBH0@Z"(ptr %t43, ptr %t40)
   %t45 = add nsw i32 %t44, 2
   %t46 = mul nsw i32 %t45, 10000
   %t47 = add nsw i32 %t37, %t46

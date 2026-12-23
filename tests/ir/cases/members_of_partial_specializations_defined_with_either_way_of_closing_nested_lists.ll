@@ -79,9 +79,9 @@ L7:
   ret i32 3
 L8:
   call void @llvm.memset.p0.i64(ptr align 4 %v153, i8 0, i64 8, i1 false)
-  %t29 = sext i32 2 to i64
-  %t30 = sitofp i32 3 to float
-  call void @"?run@?$gmvp@_JM$0A@$0A@@@SAX_JPEAMM@Z"(i64 %t29, ptr %v153, float %t30)
+  %t29 = sitofp i32 3 to float
+  %t30 = sext i32 2 to i64
+  call void @"?run@?$gmvp@_JM$0A@$0A@@@SAX_JPEAMM@Z"(i64 %t30, ptr %v153, float %t29)
   %t31 = sext i32 1 to i64
   %t32 = mul i64 %t31, 4
   %t33 = getelementptr inbounds i8, ptr %v153, i64 %t32
@@ -92,9 +92,9 @@ L8:
 L9:
   ret i32 4
 L10:
-  %t37 = sext i32 2 to i64
-  %t38 = sitofp i32 3 to float
-  call void @"?run@?$gmvp@_JM$00$0A@@@SAX_JPEAMM@Z"(i64 %t37, ptr %v153, float %t38)
+  %t37 = sitofp i32 3 to float
+  %t38 = sext i32 2 to i64
+  call void @"?run@?$gmvp@_JM$00$0A@@@SAX_JPEAMM@Z"(i64 %t38, ptr %v153, float %t37)
   %t39 = sext i32 1 to i64
   %t40 = mul i64 %t39, 4
   %t41 = getelementptr inbounds i8, ptr %v153, i64 %t40

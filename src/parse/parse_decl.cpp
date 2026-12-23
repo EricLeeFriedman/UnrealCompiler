@@ -1094,6 +1094,17 @@ bool looks_like_parameters(Parser* p, bool strict) {
     return ok;
 }
 
+// At "(T::x);": one qualified name alone, and nothing after the parentheses.
+static bool at_lone_qualified_name(Parser* p) {
+    u32 k = 1;
+    u32 parts = 0;
+    for (; peek(p, k).kind == Tok::Identifier; k += 2) {
+        ++parts;
+        if (peek(p, k + 1).kind != Tok::ColonColon) break;
+    }
+    return parts >= 2 && peek(p, k).kind == Tok::Identifier && peek(p, k + 1).kind == Tok::RParen && peek(p, k + 2).kind == Tok::Semi;
+}
+
 // At "decltype(x)::*", a pointer to a member of the class x's type is?
 static bool at_decltype_member_pointer(Parser* p) {
     if (!at_kw(p, Kw::decltype_) || peek(p).kind != Tok::LParen) return false;
@@ -1259,6 +1270,10 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
         if (at(p, Tok::LParen)) {
             if (flags & (kDeclaratorConversion | kDeclaratorNew)) break;
             bool strict = (flags & kDeclaratorStrict) != 0;
+            // ("template <class T> int v(T::n);" is a variable made from T::n: a declaration of
+            // a namespace with an unqualified name takes a dependent name for a type only with
+            // "typename". One followed by a name, "T::type x", is still read as a parameter.)
+            if ((flags & kDeclaratorMaybeInit) && d->redirect_scope == 0 && p->head_count != 0 && at_lone_qualified_name(p)) strict = true;
             // (After the parameters of a pointer to function, "void (*f)(int)(g)": an initializer too, a function returning a function being none.)
             if ((flags & kDeclaratorMaybeInit) && top && d->has_name && !looks_like_parameters(p, strict)) break;
             // (After an array's bound, "char x[](\"hello\")": an initializer, there being no arrays

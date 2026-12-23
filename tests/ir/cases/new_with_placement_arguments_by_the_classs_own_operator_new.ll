@@ -16,10 +16,10 @@ L0:
   %m0 = alloca [4 x i8], align 4
   %v42 = alloca ptr, align 8
   store ptr %a0, ptr %v42, align 8
-  %t0 = load ptr, ptr %v42, align 8
-  %t1 = call ptr @"??0Name@@QEAA@H@Z"(ptr %m0, i32 0)
-  %t2 = load i32, ptr %m0, align 4
-  %t3 = call ptr @"??2Object@@SAPEAX_KW4EInternal@@PEAU0@UName@@H@Z"(i64 12, i32 0, ptr %t0, i32 %t2, i32 0)
+  %t0 = call ptr @"??0Name@@QEAA@H@Z"(ptr %m0, i32 0)
+  %t1 = load i32, ptr %m0, align 4
+  %t2 = load ptr, ptr %v42, align 8
+  %t3 = call ptr @"??2Object@@SAPEAX_KW4EInternal@@PEAU0@UName@@H@Z"(i64 12, i32 0, ptr %t2, i32 %t1, i32 0)
   %t4 = call ptr @"??0Derived@@QEAA@H@Z"(ptr %t3, i32 6)
   ret ptr %t3
 }

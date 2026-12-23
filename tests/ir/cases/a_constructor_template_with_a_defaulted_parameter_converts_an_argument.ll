@@ -16,8 +16,8 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [8 x i8], align 4
   %m1 = alloca [4 x i8], align 4
-  %m2 = alloca [8 x i8], align 4
-  %m3 = alloca [4 x i8], align 4
+  %m2 = alloca [4 x i8], align 4
+  %m3 = alloca [8 x i8], align 4
   %m4 = alloca [4 x i8], align 4
   %m5 = alloca [1 x i8], align 1
   %m6 = alloca [1 x i8], align 1
@@ -29,11 +29,11 @@ L0:
   %t1 = load i64, ptr %m0, align 4
   %t2 = call i32 @"?Take@@YAHUFIdent@@@Z"(i64 %t1)
   store i32 %t2, ptr %v56, align 4
-  store i32 1, ptr %m3, align 4
-  %t3 = call ptr @"??$?0W4EName@@$00@FIdent@@QEAA@AEBW4EName@@H@Z"(ptr %m2, ptr %m3, i32 3)
-  %t4 = load i64, ptr %m2, align 4
-  store i32 5, ptr %m4, align 4
-  %t5 = call i32 @"??$TakeT@H@@YAHUFIdent@@AEBH@Z"(i64 %t4, ptr %m4)
+  store i32 5, ptr %m2, align 4
+  store i32 1, ptr %m4, align 4
+  %t3 = call ptr @"??$?0W4EName@@$00@FIdent@@QEAA@AEBW4EName@@H@Z"(ptr %m3, ptr %m4, i32 3)
+  %t4 = load i64, ptr %m3, align 4
+  %t5 = call i32 @"??$TakeT@H@@YAHUFIdent@@AEBH@Z"(i64 %t4, ptr %m2)
   store i32 %t5, ptr %v57, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m5, ptr align 1 %m6, i64 1, i1 false)
   %t6 = load i8, ptr %m5, align 1

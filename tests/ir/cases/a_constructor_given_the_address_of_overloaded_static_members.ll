@@ -29,16 +29,16 @@ L3:
   %t9 = call ptr @"??0FC@@QEAA@PEBD_KHPEAU0@P6AHAEBUV@@AEBUN@@@Z@Z"(ptr %v53, ptr @.str.1, i64 %t8, i32 0, ptr null, ptr @"?Construct@Fld@@SAHAEBUV@@AEBUN@@@Z")
   %t10 = load ptr, ptr @"static.52.0", align 8
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
-  store i32 4, ptr %m0, align 4
+  store i32 2, ptr %m0, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 4, i1 false)
-  store i32 2, ptr %m1, align 4
-  %t11 = call i32 %t10(ptr %m0, ptr %m1)
+  store i32 4, ptr %m1, align 4
+  %t11 = call i32 %t10(ptr %m1, ptr %m0)
   %t12 = load ptr, ptr %v53, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %m2, i8 0, i64 4, i1 false)
   store i32 1, ptr %m2, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m3, i8 0, i64 4, i1 false)
   store i32 1, ptr %m3, align 4
-  %t13 = call i32 %t12(ptr %m2, ptr %m3)
+  %t13 = call i32 %t12(ptr %m3, ptr %m2)
   %t14 = add nsw i32 %t11, %t13
   ret i32 %t14
 }

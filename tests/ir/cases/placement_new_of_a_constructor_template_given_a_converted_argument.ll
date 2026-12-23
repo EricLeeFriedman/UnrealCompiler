@@ -44,13 +44,13 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 8, i1 false)
   store ptr %v160, ptr %m0, align 8
   %t0 = call ptr @"??2@YAPEAX_KAEBUFPriv@@@Z"(i64 24, ptr %m0)
-  %t1 = load ptr, ptr %v149, align 8
-  call void @"?AsShared@?$TSharedFromThis@USWidget@@@@QEAA?AU?$TSharedRef@USWidget@@$00@@XZ"(ptr %t1, ptr sret([8 x i8]) align 8 %m2)
-  %t2 = call i64 @"??$StaticCastSharedRef@USPick@@USWidget@@$00@@YA?AU?$TSharedRef@USPick@@$00@@AEBU?$TSharedRef@USWidget@@$00@@@Z"(ptr %m2)
-  store i64 %t2, ptr %m3, align 8
-  %t3 = call ptr @"??$?0USPick@@@?$TSharedPtr@USPick@@$00@@QEAA@AEBU?$TSharedRef@USPick@@$00@@@Z"(ptr %m1, ptr %m3)
-  %t4 = load ptr, ptr %v152, align 8
-  %t5 = call ptr @"??$?0$$V@?$TInst@$0A@USPick@@$00$$A6AHH@ZUFPolicy@@$$V@@QEAA@AEBU?$TSharedPtr@USPick@@$00@@P8SPick@@EAAHH@Z@Z"(ptr %t0, ptr %m1, ptr %t4)
+  %t1 = load ptr, ptr %v152, align 8
+  %t2 = load ptr, ptr %v149, align 8
+  call void @"?AsShared@?$TSharedFromThis@USWidget@@@@QEAA?AU?$TSharedRef@USWidget@@$00@@XZ"(ptr %t2, ptr sret([8 x i8]) align 8 %m2)
+  %t3 = call i64 @"??$StaticCastSharedRef@USPick@@USWidget@@$00@@YA?AU?$TSharedRef@USPick@@$00@@AEBU?$TSharedRef@USWidget@@$00@@@Z"(ptr %m2)
+  store i64 %t3, ptr %m3, align 8
+  %t4 = call ptr @"??$?0USPick@@@?$TSharedPtr@USPick@@$00@@QEAA@AEBU?$TSharedRef@USPick@@$00@@@Z"(ptr %m1, ptr %m3)
+  %t5 = call ptr @"??$?0$$V@?$TInst@$0A@USPick@@$00$$A6AHH@ZUFPolicy@@$$V@@QEAA@AEBU?$TSharedPtr@USPick@@$00@@P8SPick@@EAAHH@Z@Z"(ptr %t0, ptr %m1, ptr %t1)
   ret void
 }
 

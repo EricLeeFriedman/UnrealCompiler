@@ -8,16 +8,16 @@ L0:
   %m2 = alloca [4 x i8], align 4
   %m3 = alloca [4 x i8], align 4
   %v47 = alloca i32, align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
-  store i32 3, ptr %m0, align 4
-  %t0 = call ptr @"??0SV@@QEAA@H@Z"(ptr %m1, i32 3)
-  %t1 = load i32, ptr %m1, align 4
-  %t2 = call zeroext i1 @"??$Matches@USV@@@@YA_NAEBUS@@USV@@@Z"(ptr %m0, i32 %t1)
+  %t0 = call ptr @"??0SV@@QEAA@H@Z"(ptr %m0, i32 3)
+  %t1 = load i32, ptr %m0, align 4
+  call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 4, i1 false)
+  store i32 3, ptr %m1, align 4
+  %t2 = call zeroext i1 @"??$Matches@USV@@@@YA_NAEBUS@@USV@@@Z"(ptr %m1, i32 %t1)
   call void @llvm.memset.p0.i64(ptr align 4 %m2, i8 0, i64 4, i1 false)
   store i32 1, ptr %m2, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m3, i8 0, i64 4, i1 false)
   store i32 1, ptr %m3, align 4
-  %t3 = call zeroext i1 @"??$?8US@@U0@@@YA_NAEBUS@@0@Z"(ptr %m2, ptr %m3)
+  %t3 = call zeroext i1 @"??$?8US@@U0@@@YA_NAEBUS@@0@Z"(ptr %m3, ptr %m2)
   %t4 = zext i1 %t3 to i32
   %t5 = mul nsw i32 %t4, 2
   %t6 = zext i1 %t2 to i32

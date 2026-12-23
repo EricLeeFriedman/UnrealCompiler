@@ -30,11 +30,11 @@ L0:
   store ptr %a0, ptr %v27, align 8
   store i32 %a1, ptr %v28, align 4
   store i32 0, ptr %v31, align 4
-  %t0 = load ptr, ptr %v27, align 8
-  %t1 = load i32, ptr %v28, align 4
-  %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = load i32, ptr %t2, align 4
-  call void @"??$add@UV@@@P@@SAXAEBUV@@HHPEAH@Z"(ptr %t0, i32 %t1, i32 %t3, ptr %v31)
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = load i32, ptr %v28, align 4
+  %t3 = load ptr, ptr %v27, align 8
+  call void @"??$add@UV@@@P@@SAXAEBUV@@HHPEAH@Z"(ptr %t3, i32 %t2, i32 %t1, ptr %v31)
   %t4 = load i32, ptr %v31, align 4
   %t5 = load ptr, ptr %this.addr, align 8
   store i32 %t4, ptr %t5, align 4

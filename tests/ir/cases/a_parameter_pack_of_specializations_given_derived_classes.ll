@@ -16,9 +16,9 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 8 %v45, i8 0, i64 16, i1 false)
   %t1 = getelementptr inbounds i8, ptr %v45, i64 8
   store i32 4, ptr %t1, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v44, i64 16, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v45, i64 16, i1 false)
-  %t2 = call i32 @"??$Go@HHM@@YAHAEAU?$Tracker@H@@U?$TRead@H@@U?$TRead@M@@@Z"(ptr %v43, ptr %m0, ptr %m1)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v45, i64 16, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v44, i64 16, i1 false)
+  %t2 = call i32 @"??$Go@HHM@@YAHAEAU?$Tracker@H@@U?$TRead@H@@U?$TRead@M@@@Z"(ptr %v43, ptr %m1, ptr %m0)
   %t3 = call i32 @"??$V@HM@@YAHHAEBU?$Ptr@$$CBH@@AEBU?$Ptr@$$CBM@@@Z"(i32 2, ptr %v44, ptr %v45)
   %t4 = mul nsw i32 %t3, 1000
   %t5 = add nsw i32 %t2, %t4
@@ -36,11 +36,11 @@ L0:
   store ptr %a1, ptr %v47, align 8
   store ptr %a2, ptr %v48, align 8
   %t0 = load ptr, ptr %v33, align 8
-  %t1 = load ptr, ptr %v47, align 8
+  %t1 = load ptr, ptr %v48, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t1, i64 16, i1 false)
-  %t2 = load ptr, ptr %v48, align 8
+  %t2 = load ptr, ptr %v47, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %t2, i64 16, i1 false)
-  call void @"??$Visit@HM@?$Tracker@H@@QEAAXHU?$Ptr@$$CBH@@U?$Ptr@$$CBM@@@Z"(ptr %t0, i32 1, ptr %m0, ptr %m1)
+  call void @"??$Visit@HM@?$Tracker@H@@QEAAXHU?$Ptr@$$CBH@@U?$Ptr@$$CBM@@@Z"(ptr %t0, i32 1, ptr %m1, ptr %m0)
   %t3 = load ptr, ptr %v33, align 8
   %t4 = load i32, ptr %t3, align 4
   ret i32 %t4

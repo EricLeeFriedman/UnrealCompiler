@@ -30,21 +30,21 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
+  %m0 = alloca [8 x i8], align 8
   %m1 = alloca [24 x i8], align 8
-  %m2 = alloca [8 x i8], align 8
-  %m3 = alloca [4 x i8], align 4
-  %m4 = alloca [24 x i8], align 8
-  %m5 = alloca [4 x i8], align 4
-  %m6 = alloca [24 x i8], align 8
+  %m2 = alloca [4 x i8], align 4
+  %m3 = alloca [24 x i8], align 8
+  %m4 = alloca [4 x i8], align 4
+  %m5 = alloca [24 x i8], align 8
+  %m6 = alloca [4 x i8], align 4
   %m7 = alloca [1 x i8], align 1
-  %m8 = alloca [8 x i8], align 8
+  %m8 = alloca [24 x i8], align 8
   %m9 = alloca [4 x i8], align 4
-  %m10 = alloca [24 x i8], align 8
+  %m10 = alloca [8 x i8], align 8
   %v43 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
-  store i32 1, ptr %m0, align 4
-  %t0 = load i32, ptr %m0, align 4
+  call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 8, i1 false)
+  store double 0x4010000000000000, ptr %m0, align 8
+  %t0 = load i64, ptr %m0, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %m1, i8 0, i64 24, i1 false)
   %t1 = sext i32 0 to i64
   store i64 %t1, ptr %m1, align 8
@@ -54,48 +54,48 @@ L0:
   %t4 = getelementptr inbounds i8, ptr %m1, i64 16
   %t5 = sext i32 3 to i64
   store i64 %t5, ptr %t4, align 8
-  call void @llvm.memset.p0.i64(ptr align 8 %m2, i8 0, i64 8, i1 false)
-  store double 0x4010000000000000, ptr %m2, align 8
-  %t6 = load i64, ptr %m2, align 8
-  %t7 = call i32 @"?take@@YAHUA@@HUB@@UC@@@Z"(i32 %t0, i32 2, ptr %m1, i64 %t6)
+  call void @llvm.memset.p0.i64(ptr align 4 %m2, i8 0, i64 4, i1 false)
+  store i32 1, ptr %m2, align 4
+  %t6 = load i32, ptr %m2, align 4
+  %t7 = call i32 @"?take@@YAHUA@@HUB@@UC@@@Z"(i32 %t6, i32 2, ptr %m1, i64 %t0)
   call void @"?put@@YAXH@Z"(i32 %t7)
-  call void @llvm.memset.p0.i64(ptr align 4 %m3, i8 0, i64 4, i1 false)
-  store i32 8, ptr %m3, align 4
-  %t8 = load i32, ptr %m3, align 4
-  call void @llvm.memset.p0.i64(ptr align 8 %m4, i8 0, i64 24, i1 false)
-  %t9 = call i32 @"?early@@YAHUA@@UB@@H@Z"(i32 %t8, ptr %m4, i32 1)
+  call void @llvm.memset.p0.i64(ptr align 8 %m3, i8 0, i64 24, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %m4, i8 0, i64 4, i1 false)
+  store i32 8, ptr %m4, align 4
+  %t8 = load i32, ptr %m4, align 4
+  %t9 = call i32 @"?early@@YAHUA@@UB@@H@Z"(i32 %t8, ptr %m3, i32 1)
   call void @"?put@@YAXH@Z"(i32 %t9)
-  call void @llvm.memset.p0.i64(ptr align 4 %m5, i8 0, i64 4, i1 false)
-  store i32 8, ptr %m5, align 4
-  %t10 = load i32, ptr %m5, align 4
-  call void @llvm.memset.p0.i64(ptr align 8 %m6, i8 0, i64 24, i1 false)
-  %t11 = sext i32 0 to i64
-  store i64 %t11, ptr %m6, align 8
-  %t12 = getelementptr inbounds i8, ptr %m6, i64 8
-  %t13 = sext i32 9 to i64
-  store i64 %t13, ptr %t12, align 8
-  %t14 = getelementptr inbounds i8, ptr %m6, i64 16
-  %t15 = sext i32 0 to i64
-  store i64 %t15, ptr %t14, align 8
-  %t16 = call i32 @"?early@@YAHUA@@UB@@H@Z"(i32 %t10, ptr %m6, i32 0)
+  call void @llvm.memset.p0.i64(ptr align 8 %m5, i8 0, i64 24, i1 false)
+  %t10 = sext i32 0 to i64
+  store i64 %t10, ptr %m5, align 8
+  %t11 = getelementptr inbounds i8, ptr %m5, i64 8
+  %t12 = sext i32 9 to i64
+  store i64 %t12, ptr %t11, align 8
+  %t13 = getelementptr inbounds i8, ptr %m5, i64 16
+  %t14 = sext i32 0 to i64
+  store i64 %t14, ptr %t13, align 8
+  call void @llvm.memset.p0.i64(ptr align 4 %m6, i8 0, i64 4, i1 false)
+  store i32 8, ptr %m6, align 4
+  %t15 = load i32, ptr %m6, align 4
+  %t16 = call i32 @"?early@@YAHUA@@UB@@H@Z"(i32 %t15, ptr %m5, i32 0)
   call void @"?put@@YAXH@Z"(i32 %t16)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v43, ptr align 1 %m7, i64 1, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 %m8, i8 0, i64 8, i1 false)
-  store double 0x4000000000000000, ptr %m8, align 8
-  %t17 = load i64, ptr %m8, align 8
-  call void @llvm.memset.p0.i64(ptr align 4 %m9, i8 0, i64 4, i1 false)
-  store i32 3, ptr %m9, align 4
-  %t18 = load i32, ptr %m9, align 4
-  call void @llvm.memset.p0.i64(ptr align 8 %m10, i8 0, i64 24, i1 false)
-  %t19 = sext i32 4 to i64
-  store i64 %t19, ptr %m10, align 8
-  %t20 = getelementptr inbounds i8, ptr %m10, i64 8
+  call void @llvm.memset.p0.i64(ptr align 8 %m8, i8 0, i64 24, i1 false)
+  %t17 = sext i32 4 to i64
+  store i64 %t17, ptr %m8, align 8
+  %t18 = getelementptr inbounds i8, ptr %m8, i64 8
+  %t19 = sext i32 0 to i64
+  store i64 %t19, ptr %t18, align 8
+  %t20 = getelementptr inbounds i8, ptr %m8, i64 16
   %t21 = sext i32 0 to i64
   store i64 %t21, ptr %t20, align 8
-  %t22 = getelementptr inbounds i8, ptr %m10, i64 16
-  %t23 = sext i32 0 to i64
-  store i64 %t23, ptr %t22, align 8
-  call void @"lambda.0"(ptr %v43, i64 %t17, i32 %t18, ptr %m10)
+  call void @llvm.memset.p0.i64(ptr align 4 %m9, i8 0, i64 4, i1 false)
+  store i32 3, ptr %m9, align 4
+  %t22 = load i32, ptr %m9, align 4
+  call void @llvm.memset.p0.i64(ptr align 8 %m10, i8 0, i64 8, i1 false)
+  store double 0x4000000000000000, ptr %m10, align 8
+  %t23 = load i64, ptr %m10, align 8
+  call void @"lambda.0"(ptr %v43, i64 %t23, i32 %t22, ptr %m8)
   %t24 = call i32 @"?digest@@YAHXZ"()
   ret i32 %t24
 }

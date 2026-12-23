@@ -2484,12 +2484,12 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     u32 quals = 0;
     bool is_auto = false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
-        if (tok_is(s, tok, Tok::LSquare) && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::LSquare)) {
-            // (An attribute, "[[maybe_unused]] constexpr auto x = ...;": nothing of the type.)
+        Kw k = kw_at(s, tok);
+        if ((tok_is(s, tok, Tok::LSquare) && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::LSquare)) || k == Kw::declspec || k == Kw::attribute || k == Kw::alignas_) {
+            // (An attribute, "[[maybe_unused]] constexpr auto x = ...;", "__declspec(align(16)) auto x = ...;": nothing of the type.)
             tok = skip_attribute(s, tok, sx->spec_end) - 1;
             continue;
         }
-        Kw k = kw_at(s, tok);
         u32 named = tok_at(s, tok).kind == Tok::Identifier ? s->p->tok_ref.data[tok] : 0;
         if (k == Kw::auto_ && !is_auto) {
             is_auto = true;
@@ -2508,7 +2508,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
             quals |= kQualConst;
         } else if (k == Kw::volatile_) {
             quals |= kQualVolatile;
-        } else if (k == Kw::static_ || k == Kw::constexpr_ || k == Kw::inline_) {
+        } else if (k == Kw::static_ || k == Kw::constexpr_ || k == Kw::inline_ || k == Kw::thread_local_ || k == Kw::extern_ || k == Kw::constinit_ || k == Kw::register_) {
             if (k == Kw::constexpr_) quals |= kQualConst;
         } else {
             return unknown();
@@ -3274,6 +3274,10 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
     bool constrained = false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         Kw k = kw_at(s, tok);
+        if (k == Kw::attribute || (tok_is(s, tok, Tok::LSquare) && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::LSquare))) {
+            tok = skip_attribute(s, tok, sx->spec_end) - 1;
+            continue;
+        }
         // (Or a template parameter of the lambda's own, "[]<typename T>(T* P)": deduced as
         // "auto" is, where the parameter's type is that name alone with what "auto" may have.)
         u32 named = tok_at(s, tok).kind == Tok::Identifier ? s->p->tok_ref.data[tok] : 0;
@@ -4253,7 +4257,7 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                 if (type == 0 || is_unresolved(s, type)) return false;
                 const Type c = canonical_type(s, type);
                 if (c.kind == TypeKind::Enum) {
-                    if (n.ref == 0) {
+                    if (n.ref == 0 || in_other_specialization(s, n.ref, c.a)) {
                         // "T::x" where T is an enum here: one of its enumerators, or nothing
                         // at all ("T::StaticGetTypeLayout()" asked of an enum).
                         u32 definition = tag_definition(s, c.a);
@@ -4390,6 +4394,10 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                 return true;
             }
         }
+    }
+    if ((n.extra == 0 || n.extra == n.tok) && tok_at(s, n.tok).kind == Tok::Identifier && tok_at(s, n.tok).reserved == 0 && in_other_specialization(s, n.ref, t->env.of)) {
+        Why why = Why::None;
+        if (lookup_inherited(s, t->env, tok_at(s, n.tok).ident, decl, inst, &why) == Found::Yes) return true;
     }
     bool outside = false;
     *inst = owner_inst(s, n.ref, t->env.inst, &outside);
@@ -20014,6 +20022,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_specifier_use(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_declaration_forms(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
+    check_declared(s);
     check_unused_variables(s, arena);
     check_unused_parameters(s, arena);
     if (s->options.warnings & kWarnDeprecated) {

@@ -46,9 +46,9 @@ L0:
   %v22 = alloca i32, align 4
   store i32 %a0, ptr %v19, align 4
   call void @llvm.va_start.p0(ptr %v21)
-  %t0 = load ptr, ptr %v21, align 8
-  %t1 = load i32, ptr %v19, align 4
-  %t2 = call i32 @"?read_slots@@YAHPEADH@Z"(ptr %t0, i32 %t1)
+  %t0 = load i32, ptr %v19, align 4
+  %t1 = load ptr, ptr %v21, align 8
+  %t2 = call i32 @"?read_slots@@YAHPEADH@Z"(ptr %t1, i32 %t0)
   store i32 %t2, ptr %v22, align 4
   call void @llvm.va_end.p0(ptr %v21)
   %t3 = load i32, ptr %v22, align 4
@@ -62,9 +62,9 @@ L0:
   %v26 = alloca i32, align 4
   store i32 %a0, ptr %v23, align 4
   call void @llvm.va_start.p0(ptr %v25)
-  %t0 = load ptr, ptr %v25, align 8
-  %t1 = load i32, ptr %v23, align 4
-  %t2 = call i32 @"?read_slots@@YAHPEADH@Z"(ptr %t0, i32 %t1)
+  %t0 = load i32, ptr %v23, align 4
+  %t1 = load ptr, ptr %v25, align 8
+  %t2 = call i32 @"?read_slots@@YAHPEADH@Z"(ptr %t1, i32 %t0)
   store i32 %t2, ptr %v26, align 4
   call void @llvm.va_end.p0(ptr %v25)
   %t3 = load i32, ptr %v26, align 4

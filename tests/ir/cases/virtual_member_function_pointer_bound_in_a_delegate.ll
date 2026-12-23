@@ -48,9 +48,9 @@ L1:
   br label %L2
 L2:
   %t7 = call noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64 24)
-  %t8 = load ptr, ptr %v46, align 8
-  %t9 = load ptr, ptr %v48, align 8
-  %t10 = call ptr @"??0?$TInst@UB@@@?$TDelegate@$$A6AHH@Z@@QEAA@PEAUB@@P82@EAAHH@Z@Z"(ptr %t7, ptr %t8, ptr %t9)
+  %t8 = load ptr, ptr %v48, align 8
+  %t9 = load ptr, ptr %v46, align 8
+  %t10 = call ptr @"??0?$TInst@UB@@@?$TDelegate@$$A6AHH@Z@@QEAA@PEAUB@@P82@EAAHH@Z@Z"(ptr %t7, ptr %t9, ptr %t8)
   %t11 = load ptr, ptr %this.addr, align 8
   store ptr %t7, ptr %t11, align 8
   ret void

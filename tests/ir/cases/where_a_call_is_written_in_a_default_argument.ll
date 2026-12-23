@@ -7,9 +7,9 @@ L0:
   %v27 = alloca [24 x i8], align 8
   %v28 = alloca i32, align 4
   %v29 = alloca i32, align 4
-  call void @"?here@Where@@SA?AU1@IIPEBD0@Z"(ptr sret([24 x i8]) align 8 %v27, i32 5, i32 15, ptr @.str.0, ptr @.str.1)
+  call void @"?here@Where@@SA?AU1@IIPEBD0@Z"(ptr sret([24 x i8]) align 8 %v27, i32 5, i32 15, ptr @.str.1, ptr @.str.0)
   store i32 6, ptr %v28, align 4
-  call void @"?here@Where@@SA?AU1@IIPEBD0@Z"(ptr sret([24 x i8]) align 8 %m0, i32 7, i32 13, ptr @.str.2, ptr @.str.3)
+  call void @"?here@Where@@SA?AU1@IIPEBD0@Z"(ptr sret([24 x i8]) align 8 %m0, i32 7, i32 13, ptr @.str.3, ptr @.str.2)
   %t0 = call i32 @"?note@@YAHHUWhere@@@Z"(i32 1, ptr %m0)
   store i32 %t0, ptr %v29, align 4
   %t1 = load i32, ptr %v27, align 4
@@ -101,13 +101,13 @@ L0:
 
 $"?note@@YAHHUWhere@@@Z" = comdat any
 
-@.str.0 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
+@.str.0 = private unnamed_addr constant [4 x i8] c"run\00", align 1
 
-@.str.1 = private unnamed_addr constant [4 x i8] c"run\00", align 1
+@.str.1 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
 
-@.str.2 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
+@.str.2 = private unnamed_addr constant [4 x i8] c"run\00", align 1
 
-@.str.3 = private unnamed_addr constant [4 x i8] c"run\00", align 1
+@.str.3 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

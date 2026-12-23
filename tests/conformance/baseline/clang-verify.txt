@@ -55,6 +55,7 @@ CXX/basic/basic.lookup/basic.lookup.unqual/p15.cpp
 CXX/basic/basic.scope/basic.scope.hiding/p2.cpp
 CXX/basic/basic.scope/basic.scope.local/p2.cpp
 CXX/basic/basic.scope/basic.scope.local/p4-0x.cpp
+CXX/basic/basic.scope/basic.scope.pdecl/p3.cpp
 CXX/basic/basic.scope/basic.scope.pdecl/p9.cpp
 CXX/basic/basic.start/basic.start.init/p2.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-nodef.cpp
@@ -111,6 +112,7 @@ CXX/dcl.decl/dcl.meaning/dcl.fct.default/p2.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p5.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p9.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct/p3.cpp
+CXX/dcl.decl/dcl.meaning/dcl.fct/p8-0x.cpp
 CXX/dcl.decl/dcl.name/p1.cpp
 CXX/drs/cwg273.cpp
 CXX/drs/cwg722.cpp
@@ -121,6 +123,7 @@ CXX/expr/expr.cast/p4-0x.cpp
 CXX/expr/expr.cond/p4.cpp
 CXX/expr/expr.const/p3-0x-nowarn.cpp
 CXX/expr/expr.const/p8-2a.cpp
+CXX/expr/expr.post/expr.call/p4.cpp
 CXX/expr/expr.post/expr.ref/p3.cpp
 CXX/expr/expr.post/expr.static.cast/p3-0x.cpp
 CXX/expr/expr.post/expr.static.cast/p9-0x.cpp
@@ -185,6 +188,8 @@ CXX/special/class.copy/p15-0x.cpp
 CXX/special/class.copy/p18-cxx11.cpp
 CXX/special/class.copy/p25-0x.cpp
 CXX/special/class.copy/p8-cxx11.cpp
+CXX/special/class.ctor/p4-0x.cpp
+CXX/special/class.dtor/p2-0x.cpp
 CXX/special/class.dtor/p2.cpp
 CXX/special/class.free/p1.cpp
 CXX/special/class.free/p6.cpp
@@ -292,6 +297,7 @@ Parser/cxx-ambig-paren-expr-asan.cpp
 Parser/cxx-bool.cpp
 Parser/cxx-concepts-ambig-constraint-expr.cpp
 Parser/cxx-extern-c-array.cpp
+Parser/cxx-extra-virtual-specifiers.cpp
 Parser/cxx-in-c.c
 Parser/cxx-namespace-after-missing-semicolon.cpp
 Parser/cxx-template-recovery.cpp
@@ -322,6 +328,7 @@ Parser/sizeof-missing-parens.c
 Parser/slh-asm-goto-no-warn.cpp
 Parser/top-level-semi-cxx0x.cpp
 Parser/traditional_arg_scope.c
+Parser/typeof.c
 Parser/types.c
 Parser/while-loop-outside-function.c
 Parser/x64-windows-calling-convention-handling.c
@@ -362,6 +369,7 @@ Preprocessor/include-header-missing-in-framework.c
 Preprocessor/include-leading-nonalpha-no-suggest.c
 Preprocessor/include-likely-typo.c
 Preprocessor/include-nonalpha-no-crash.c
+Preprocessor/is_target_environment_version.c
 Preprocessor/line-directive-system-headers.c
 Preprocessor/macro-reserved-ms.c
 Preprocessor/macro_expandloc.c
@@ -518,6 +526,7 @@ SemaCXX/PR57778.cpp
 SemaCXX/PR6562.cpp
 SemaCXX/PR6618.cpp
 SemaCXX/PR68885.cpp
+SemaCXX/PR7410.cpp
 SemaCXX/PR8012.cpp
 SemaCXX/PR86790.cpp
 SemaCXX/PR9884.cpp
@@ -604,6 +613,7 @@ SemaCXX/funcdname.cpp
 SemaCXX/function-overload-typo-crash.cpp
 SemaCXX/function-overloaded-redecl.cpp
 SemaCXX/function-pointer-arguments.cpp
+SemaCXX/gh102293.cpp
 SemaCXX/gh53815.cpp
 SemaCXX/gh84473.cpp
 SemaCXX/gnu-case-ranges.cpp
@@ -636,6 +646,7 @@ SemaCXX/member-pointer-size.cpp
 SemaCXX/ms-const-member-expr.cpp
 SemaCXX/ms-iunknown-template-function.cpp
 SemaCXX/ms_integer_suffix.cpp
+SemaCXX/ms_wide_bitfield.cpp
 SemaCXX/new-delete-predefined-decl-2.cpp
 SemaCXX/new-delete-predefined-decl.cpp
 SemaCXX/no-implicit-builtin-decls.cpp
@@ -698,7 +709,6 @@ SemaCXX/value-dependent-exprs.cpp
 SemaCXX/vararg-default-arg.cpp
 SemaCXX/virtual-function-in-union.cpp
 SemaCXX/vtordisp-mode.cpp
-SemaCXX/warn-new-overaligned-2.cpp
 SemaCXX/warn-throw-out-noexcept-coro.cpp
 SemaCXX/warn-unsequenced-coro.cpp
 SemaCXX/warn-unused-local-typedef-x86asm.cpp

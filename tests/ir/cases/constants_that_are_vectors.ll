@@ -47,7 +47,7 @@ L0:
   %t0 = load <4 x i32>, ptr %v33, align 1
   %t1 = xor i32 0, -1
   %t2 = xor i32 0, -1
-  %t3 = call <4 x i32> @"?make_i@@YA?AT?$__vector@H$03@__clang@@HHHH@Z"(i32 %t1, i32 0, i32 %t2, i32 0)
+  %t3 = call <4 x i32> @"?make_i@@YA?AT?$__vector@H$03@__clang@@HHHH@Z"(i32 %t2, i32 0, i32 %t1, i32 0)
   %t4 = and <4 x i32> %t0, %t3
   ret <4 x i32> %t4
 }
@@ -103,14 +103,14 @@ L0:
   %t14 = load <4 x i32>, ptr %v41, align 1
   %t15 = call <4 x i32> @"?masked@@YA?AT?$__vector@H$03@__clang@@T12@@Z"(<4 x i32> %t14)
   store <4 x i32> %t15, ptr %v42, align 1
-  %t16 = sext i32 0 to i64
-  %t17 = mul i64 %t16, 4
-  %t18 = getelementptr inbounds i8, ptr %v38, i64 %t17
-  %t19 = load float, ptr %t18, align 4
-  %t20 = sitofp i32 0 to float
-  %t21 = sitofp i32 0 to float
-  %t22 = sitofp i32 0 to float
-  %t23 = call <4 x float> @"?make@@YA?AT__m128@@MMMM@Z"(float %t19, float %t20, float %t21, float %t22)
+  %t16 = sitofp i32 0 to float
+  %t17 = sitofp i32 0 to float
+  %t18 = sitofp i32 0 to float
+  %t19 = sext i32 0 to i64
+  %t20 = mul i64 %t19, 4
+  %t21 = getelementptr inbounds i8, ptr %v38, i64 %t20
+  %t22 = load float, ptr %t21, align 4
+  %t23 = call <4 x float> @"?make@@YA?AT__m128@@MMMM@Z"(float %t22, float %t18, float %t17, float %t16)
   store <4 x float> %t23, ptr %v43, align 1
   %t24 = sext i32 0 to i64
   %t25 = mul i64 %t24, 4

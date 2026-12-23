@@ -6,8 +6,8 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
   %v75 = alloca [8 x i8], align 8
-  store i8 99, ptr %m0, align 1
-  %t0 = call ptr @"??0?$vec@DU?$alloc@D@@@@QEAA@_KAEBDAEBU?$alloc@D@@@Z"(ptr %v75, i64 3, ptr %m0, ptr %m1)
+  store i8 99, ptr %m1, align 1
+  %t0 = call ptr @"??0?$vec@DU?$alloc@D@@@@QEAA@_KAEBDAEBU?$alloc@D@@@Z"(ptr %v75, i64 3, ptr %m1, ptr %m0)
   %t1 = zext i1 true to i32
   %t2 = mul nsw i32 2, %t1
   %t3 = zext i1 false to i32

@@ -5,7 +5,7 @@ define internal void @"global.init.0"() {
 L0:
   %m0 = alloca [4 x i8], align 4
   store i32 100, ptr %m0, align 4
-  %t0 = call ptr @"??0?$Var@H@@QEAA@PEBDAEBH0I@Z"(ptr @"?Max@@3V?$Var@H@@A", ptr @.str.0, ptr %m0, ptr @.str.1, i32 0)
+  %t0 = call ptr @"??0?$Var@H@@QEAA@PEBDAEBH0I@Z"(ptr @"?Max@@3V?$Var@H@@A", ptr @.str.1, ptr %m0, ptr @.str.0, i32 0)
   ret void
 }
 
@@ -16,7 +16,7 @@ L0:
   %m0 = alloca [8 x i8], align 8
   %v33 = alloca [16 x i8], align 8
   store double 0x4004000000000000, ptr %m0, align 8
-  %t0 = call ptr @"??0?$Var@N@@QEAA@PEBDAEBN0I@Z"(ptr %v33, ptr @.str.2, ptr %m0, ptr @.str.3, i32 0)
+  %t0 = call ptr @"??0?$Var@N@@QEAA@PEBDAEBN0I@Z"(ptr %v33, ptr @.str.3, ptr %m0, ptr @.str.2, i32 0)
   %t1 = call i32 @"?Get@?$Var@H@@QEBAHXZ"(ptr @"?Max@@3V?$Var@H@@A")
   %t2 = getelementptr inbounds i8, ptr @"?Max@@3V?$Var@H@@A", i64 4
   %t3 = load i32, ptr %t2, align 4
@@ -113,11 +113,11 @@ L0:
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
-@.str.0 = private unnamed_addr constant [7 x i8] c"gc.Max\00", align 1
+@.str.0 = private unnamed_addr constant [5 x i8] c"help\00", align 1
 
-@.str.1 = private unnamed_addr constant [5 x i8] c"help\00", align 1
+@.str.1 = private unnamed_addr constant [7 x i8] c"gc.Max\00", align 1
 
-@.str.2 = private unnamed_addr constant [2 x i8] c"x\00", align 1
+@.str.2 = private unnamed_addr constant [2 x i8] c"h\00", align 1
 
-@.str.3 = private unnamed_addr constant [2 x i8] c"h\00", align 1
+@.str.3 = private unnamed_addr constant [2 x i8] c"x\00", align 1
 

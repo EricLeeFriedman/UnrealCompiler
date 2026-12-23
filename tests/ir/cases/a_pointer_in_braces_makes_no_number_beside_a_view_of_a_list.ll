@@ -3,28 +3,44 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [16 x i8], align 8
+  %m0 = alloca [4 x i8], align 4
   %m1 = alloca [16 x i8], align 8
-  %m2 = alloca [8 x i8], align 8
-  %m3 = alloca [16 x i8], align 8
-  %m4 = alloca [4 x i8], align 4
+  %m2 = alloca [16 x i8], align 8
+  %m3 = alloca [8 x i8], align 8
+  %m4 = alloca [16 x i8], align 8
   %v64 = alloca [4 x i8], align 4
   %v65 = alloca ptr, align 8
   %v66 = alloca [1 x i8], align 1
   call void @llvm.memset.p0.i64(ptr align 4 %v64, i8 0, i64 4, i1 false)
   store i32 4, ptr %v64, align 4
   store ptr %v64, ptr %v65, align 8
-  %t0 = load ptr, ptr %v65, align 8
-  store ptr %t0, ptr %m2, align 8
-  store ptr %m2, ptr %m1, align 8
-  %t1 = getelementptr inbounds i8, ptr %m1, i64 8
-  store i64 1, ptr %t1, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m3, ptr align 8 %m1, i64 16, i1 false)
-  %t2 = call ptr @"??0?$View@QEBUS@@@@QEAA@V?$initializer_list@QEBUS@@@std@@@Z"(ptr %m0, ptr %m3)
-  %t3 = call ptr @"??0Name@@QEAA@H@Z"(ptr %m4, i32 3)
-  %t4 = call i32 @"?reg@P@@QEAAHU?$View@QEBUS@@@@AEBUName@@@Z"(ptr %v66, ptr %m0, ptr %m4)
+  %t0 = call ptr @"??0Name@@QEAA@H@Z"(ptr %m0, i32 3)
+  %t1 = load ptr, ptr %v65, align 8
+  store ptr %t1, ptr %m3, align 8
+  store ptr %m3, ptr %m2, align 8
+  %t2 = getelementptr inbounds i8, ptr %m2, i64 8
+  store i64 1, ptr %t2, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m4, ptr align 8 %m2, i64 16, i1 false)
+  %t3 = call ptr @"??0?$View@QEBUS@@@@QEAA@V?$initializer_list@QEBUS@@@std@@@Z"(ptr %m1, ptr %m4)
+  %t4 = call i32 @"?reg@P@@QEAAHU?$View@QEBUS@@@@AEBUName@@@Z"(ptr %v66, ptr %m1, ptr %m0)
   ret i32 %t4
 }
+
+define linkonce_odr dso_local ptr @"??0Name@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v46 = alloca i32, align 4
+  store ptr %this, ptr %this.addr, align 8
+  store i32 %a0, ptr %v46, align 4
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = load i32, ptr %v46, align 4
+  store i32 %t2, ptr %t1, align 4
+  %t3 = load ptr, ptr %this.addr, align 8
+  ret ptr %t3
+}
+
+$"??0Name@@QEAA@H@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0?$View@QEBUS@@@@QEAA@V?$initializer_list@QEBUS@@@std@@@Z"(ptr %this, ptr %a0) comdat {
 L0:
@@ -47,22 +63,6 @@ L0:
 }
 
 $"??0?$View@QEBUS@@@@QEAA@V?$initializer_list@QEBUS@@@std@@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0Name@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v46 = alloca i32, align 4
-  store ptr %this, ptr %this.addr, align 8
-  store i32 %a0, ptr %v46, align 4
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load i32, ptr %v46, align 4
-  store i32 %t2, ptr %t1, align 4
-  %t3 = load ptr, ptr %this.addr, align 8
-  ret ptr %t3
-}
-
-$"??0Name@@QEAA@H@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?reg@P@@QEAAHU?$View@QEBUS@@@@AEBUName@@@Z"(ptr %this, ptr %a0, ptr %a1) comdat {
 L0:

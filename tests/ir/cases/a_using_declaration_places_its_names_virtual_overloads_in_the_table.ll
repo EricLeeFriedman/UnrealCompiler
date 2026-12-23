@@ -22,7 +22,7 @@ L0:
   %t2 = load ptr, ptr %t1, align 8
   %t3 = getelementptr inbounds ptr, ptr %t2, i64 5
   %t4 = load ptr, ptr %t3, align 8
-  call void %t4(ptr %t1, ptr %m0, ptr %m1)
+  call void %t4(ptr %t1, ptr %m1, ptr %m0)
   %t5 = getelementptr inbounds i8, ptr %v64, i64 8
   %t6 = load i32, ptr %t5, align 4
   %t7 = icmp eq i32 %t6, 30
@@ -37,7 +37,7 @@ L2:
   %t11 = load ptr, ptr %t10, align 8
   %t12 = getelementptr inbounds ptr, ptr %t11, i64 6
   %t13 = load ptr, ptr %t12, align 8
-  call void %t13(ptr %t10, ptr %m2, ptr %m3, i32 2)
+  call void %t13(ptr %t10, ptr %m3, ptr %m2, i32 2)
   %t14 = getelementptr inbounds i8, ptr %v64, i64 8
   %t15 = load i32, ptr %t14, align 4
   %t16 = icmp eq i32 %t15, 22
@@ -167,7 +167,7 @@ L0:
   %t1 = load ptr, ptr %t0, align 8
   %t2 = getelementptr inbounds ptr, ptr %t1, i64 3
   %t3 = load ptr, ptr %t2, align 8
-  call void %t3(ptr %t0, ptr %m0, ptr %m1)
+  call void %t3(ptr %t0, ptr %m1, ptr %m0)
   ret void
 }
 

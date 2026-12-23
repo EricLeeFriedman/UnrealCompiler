@@ -11771,6 +11771,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // (Or a concept's requires-expression, "requires(const T& o) { [](...) {}(o); }":
                 // its closure is the concept's, in the instance it is judged for.)
                 if (function == 0 && inside == 0 && site.kind == DeclKind::Concept) function = t->function;
+                // (Or a template parameter's default, "class T = decltype([] { ... })": named by where it is, as a lambda that is an argument.)
+                if (function == 0 && inside == 0 && site.kind == DeclKind::TemplateTypeParam) {
+                    function = t->function;
+                    s->argument_lambdas.put(node, kLambdaWrittenThere);
+                }
                 // (Or "decltype" where a type is named, "using L = decltype([] { ... });": its closure is that type's.)
                 if (function == 0 && inside == 0 && site.kind == DeclKind::Typedef && site_scope.kind == ScopeKind::Namespace && !(site.flags & (kDeclLocal | kDeclTemplated)) &&
                     !(site_scope.flags & kScopeTemplated) && t->body_inst == 0) {
@@ -17308,6 +17313,17 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name) { return capture_mode(s, la
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst) { return variable_instance(t, t->s->p->nodes.data[node], pattern, inst); }
 
 QualType body_closure_result(Typer* t, u32 lambda) { return closure_result(t, lambda); }
+
+void type_argument_lambda(Sema* s, u32 lambda, Env env) {
+    if (s->closure_results.find(closure_key(lambda, env.inst, 0)) != nullptr) return;
+    Typer t = {};
+    t.s = s;
+    t.env = env;
+    t.function = env.of;
+    t.body_inst = env.inst;
+    t.judging = true;
+    closure_result(&t, lambda);
+}
 
 // Whether lambda `inner`, written in lambda `outer`, names a parameter of outer or a variable
 // declared in outer before it with "auto" or "decltype": what it is typed with may depend on the

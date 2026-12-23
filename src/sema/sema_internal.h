@@ -282,6 +282,12 @@ bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u3
 // A string literal written as a template argument: the array of its characters, kept in
 // Sema::const_cells, as a kArgObject. False if `node` is not a string literal this reads.
 bool string_arg(Sema* s, u32 node, TArg* out);
+// "[] { return 4; }" as a template argument, a lambda that captures nothing and names no parameter of a template around it: the
+// object of its closure type, as a kArgObject.
+bool closure_value_arg(Sema* s, u32 node, Env env, TArg* out);
+// What a lambda that is a template argument, written in `env`, returns: worked out, for closure_function_type.
+void type_argument_lambda(Sema* s, u32 lambda, Env env);
+bool lambda_pointer_arg(Sema* s, const TArg& closure, QualType pointer, TArg* out);
 // A template argument that is an object (kArgObject), for a parameter of class type `record`:
 // the object of that class its constexpr constructor makes from it, as a kArgObject.
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out);

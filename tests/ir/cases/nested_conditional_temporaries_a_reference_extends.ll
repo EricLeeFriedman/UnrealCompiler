@@ -108,20 +108,20 @@ L1:
   %t14 = trunc i8 %t13 to i1
   br i1 %t14, label %L4, label %L5
 L4:
-  store i8 1, ptr %m3, align 1
   call void @llvm.memset.p0.i64(ptr align 1 %m2, i8 0, i64 3, i1 false)
   %t15 = call ptr @"??0S@@QEAA@H@Z"(ptr %m2, i32 1)
   %t16 = getelementptr inbounds i8, ptr %m2, i64 1
   %t17 = call ptr @"??0S@@QEAA@H@Z"(ptr %t16, i32 2)
   %t18 = getelementptr inbounds i8, ptr %m2, i64 2
   %t19 = call ptr @"??0S@@QEAA@H@Z"(ptr %t18, i32 3)
+  store i8 1, ptr %m3, align 1
   %t20 = load i32, ptr %v28, align 4
   %t21 = sext i32 %t20 to i64
   %t22 = getelementptr inbounds i8, ptr %m2, i64 %t21
   br label %L6
 L5:
-  store i8 1, ptr %m5, align 1
   %t23 = call ptr @"??0S@@QEAA@H@Z"(ptr %m4, i32 0)
+  store i8 1, ptr %m5, align 1
   br label %L6
 L6:
   %t24 = phi ptr [ %t22, %L4 ], [ %m4, %L5 ]
@@ -131,7 +131,6 @@ L2:
   %t26 = trunc i8 %t25 to i1
   br i1 %t26, label %L7, label %L8
 L7:
-  store i8 1, ptr %m7, align 1
   call void @llvm.memset.p0.i64(ptr align 1 %m6, i8 0, i64 4, i1 false)
   %t27 = call ptr @"??0S@@QEAA@H@Z"(ptr %m6, i32 1)
   %t28 = getelementptr inbounds i8, ptr %m6, i64 1
@@ -140,12 +139,12 @@ L7:
   %t31 = call ptr @"??0S@@QEAA@H@Z"(ptr %t30, i32 3)
   %t32 = getelementptr inbounds i8, ptr %m6, i64 3
   %t33 = call ptr @"??0S@@QEAA@H@Z"(ptr %t32, i32 4)
+  store i8 1, ptr %m7, align 1
   %t34 = load i32, ptr %v28, align 4
   %t35 = sext i32 %t34 to i64
   %t36 = getelementptr inbounds i8, ptr %m6, i64 %t35
   br label %L9
 L8:
-  store i8 1, ptr %m9, align 1
   call void @llvm.memset.p0.i64(ptr align 1 %m8, i8 0, i64 5, i1 false)
   %t37 = call ptr @"??0S@@QEAA@H@Z"(ptr %m8, i32 1)
   %t38 = getelementptr inbounds i8, ptr %m8, i64 1
@@ -156,6 +155,7 @@ L8:
   %t43 = call ptr @"??0S@@QEAA@H@Z"(ptr %t42, i32 4)
   %t44 = getelementptr inbounds i8, ptr %m8, i64 4
   %t45 = call ptr @"??0S@@QEAA@H@Z"(ptr %t44, i32 5)
+  store i8 1, ptr %m9, align 1
   %t46 = load i32, ptr %v28, align 4
   %t47 = sext i32 %t46 to i64
   %t48 = getelementptr inbounds i8, ptr %m8, i64 %t47

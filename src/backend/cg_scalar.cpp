@@ -156,6 +156,9 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
     Reg x = use_reg(c, p, inst.type), y = use_reg(c, q, inst.type);
     consume(c, p);
     consume(c, q);
+    // (Made in the operand whose register is free now, when only one's is.)
+    auto is_free = [&](Reg r) { return (c->temps & reg_bit(r)) && !c->owner[r]; };
+    if (inst.op != OP_SUB && !is_free(x) && is_free(y)) std::swap(x, y);
     Reg to = def_reg(c, i, x);
     if (inst.op == OP_MUL) {
         if (to == y) std::swap(x, y);
@@ -238,6 +241,7 @@ void gen_fp_binary(FnCg* c, u32 i, const Inst& inst) {
     consume(c, p);
     consume(c, q);
     Reg to = def_reg(c, i, x);
+    if (to == y && to != x && (inst.op == OP_FADD || inst.op == OP_FMUL)) std::swap(x, y);
     if (to == y && to != x) {
         x_rr(a, X_MOVAPS, XSCRATCH, y);
         y = XSCRATCH;

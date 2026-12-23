@@ -477,6 +477,7 @@ def tests(bin_dir, info, out):
     t["sema.unit"] = ([b("uc_sema_tests")], {})
     t["sema.pch"] = ([py, str(REPO / "tests/sema/pch_test/pch_test.py"), b("ucc-frontend"), str(out / "tests" / "pch")],
                      {"skip": "SKIPPED:"})
+    t["ir.debug_info"] = ([py, str(REPO / "tests/ir/debug_info_test.py"), b("ucc-frontend"), str(out / "tests" / "ir_debug_info")], {})
     t["sema.diag"] = ([py, str(REPO / "tests/sema/diag_test.py"), b("ucc-frontend")], {})
     t["exec.unit"] = ([b("uc_exec_test")], {})
     t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build"),

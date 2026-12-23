@@ -732,6 +732,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
         case DiagCode::VariableRedefined: return "a variable is defined twice with the same type";
         case DiagCode::AssignToConst: return "a const variable is assigned to";
+        case DiagCode::NotAnLvalue: return "the operator needs an lvalue that can be changed: a value or an array is none";
         case DiagCode::NegativeArraySize: return "an array is declared with a negative size";
         case DiagCode::AbstractClassObject: return "an object of an abstract class is made";
         case DiagCode::DeletedFunction: return "the function called is deleted";

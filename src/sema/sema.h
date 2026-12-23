@@ -554,6 +554,7 @@ enum class DiagCode : u16 {
     AbstractClassObject,
     InvalidOperands,
     AssignToConst,
+    NotAnLvalue,
     NegativeArraySize,
     ClassRedefined,
     UnionMembersInitialized,

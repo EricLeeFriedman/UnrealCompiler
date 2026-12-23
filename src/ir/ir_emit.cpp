@@ -13532,6 +13532,9 @@ static void new_check_begin(Emit* e, u32 allocator, u32 inst, Str memory, NewChe
 
 static Val new_checked(Emit* e, u32 node, NewCheck* check);
 
+u32 literal_for_array(Emit* e, u32 item, QualType type);
+void literal_into_array(Emit* e, u32 literal, Str to, u64 size, u32 align);
+
 Val new_expr(Emit* e, u32 node) {
     NewCheck check = {};
     Val v = new_checked(e, node, &check);
@@ -13979,7 +13982,11 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                     putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(v.text), S(bytes));
                 }
                 u64 at = 0;
-                for (u32 item = p->nodes.data[init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next) {
+                // "new char[4]{"ab"}": the literal's characters, the zeros after them already there.
+                u32 first_item = p->nodes.data[init].first;
+                u32 literal = !listed && per == 1 && known != 0 && first_item == p->nodes.data[init].last ? literal_for_array(e, first_item, type_array(s, made, known, false)) : 0;
+                if (literal != 0) literal_into_array(e, literal, v.text, known * size, align);
+                for (u32 item = literal != 0 ? 0 : first_item; item != 0 && e->why == nullptr; item = p->nodes.data[item].next) {
                     NodeKind item_kind = p->nodes.data[item].kind;
                     if (item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
                     // ("args...": each element of the pack in turn.)

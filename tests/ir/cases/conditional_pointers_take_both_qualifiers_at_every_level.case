@@ -1,0 +1,13 @@
+// The composite pointer type of pointers that differ in cv-qualifiers below the first level.
+int run() {
+  int value = 7;
+  int* p = &value;
+  int** a = &p;
+  const int* q = &value;
+  const int** b = &q;
+  volatile int* v = &value;
+  volatile int** c = &v;
+  const int* const* first = value ? a : b;
+  volatile int* const* second = value ? a : c;
+  return **first + **second * 10;
+}

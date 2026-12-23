@@ -10368,11 +10368,17 @@ static QualType noexcept_composite(Sema* s, QualType a, QualType b) {
     return plain_a;
 }
 
+// "throw x", in parentheses or not.
+static bool is_throw_operand(const Parser* p, u32 node) {
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    return p->nodes.data[node].kind == NodeKind::Throw;
+}
+
 Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 yes = s->p->nodes.data[n.first].next;
     u32 no = yes != 0 ? s->p->nodes.data[yes].next : 0;
-    if (yes != 0 && no == 0 && s->p->nodes.data[yes].kind != NodeKind::Throw) {
+    if (yes != 0 && no == 0 && !is_throw_operand(s->p, yes)) {
         // GNU's "a ?: b": a's value if it is true, else b.
         Expr a = type_expr(t, n.first, depth + 1);
         Expr b = type_expr(t, yes, depth + 1);
@@ -10388,8 +10394,8 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
         return e;
     }
     if (yes == 0 || no == 0) return unknown();
-    bool throw_yes = s->p->nodes.data[yes].kind == NodeKind::Throw;
-    bool throw_no = s->p->nodes.data[no].kind == NodeKind::Throw;
+    bool throw_yes = is_throw_operand(s->p, yes);
+    bool throw_no = is_throw_operand(s->p, no);
     if (throw_yes && throw_no) return prvalue(type_builtin(s, Builtin::Void));
     // A throw operand takes the type and category of the other one ([expr.cond]/2).
     if (throw_yes || throw_no) return type_expr(t, throw_yes ? no : yes, depth + 1);
@@ -12828,7 +12834,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             // have no type in common.
             int all = 1;
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-                if (p->nodes.data[child].kind == NodeKind::Throw) return -1;
+                if (is_throw_operand(p, child)) return -1;
                 int one = expr_valid(t, child, depth + 1);
                 if (one == 0) return 0;
                 if (one < 0) all = -1;

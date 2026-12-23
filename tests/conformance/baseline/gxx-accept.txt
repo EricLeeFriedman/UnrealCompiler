@@ -2253,6 +2253,7 @@ cpp2a/concepts-fn8.C
 cpp2a/concepts-friend10.C
 cpp2a/concepts-friend13.C
 cpp2a/concepts-friend15.C
+cpp2a/concepts-friend16.C
 cpp2a/concepts-friend17.C
 cpp2a/concepts-friend7.C
 cpp2a/concepts-friend8.C

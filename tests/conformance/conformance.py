@@ -861,7 +861,8 @@ def run_accept_test(args, relative):
             prefixes = verify_prefixes(run)
             errors_elsewhere = expects_an_error(text, prefixes)
             skipped = skipped_lines(args, folder, path, text, run, cxx, extra, includes) if errors_elsewhere else frozenset()
-            if skipped and expected_diagnostics(text, prefixes, skipped)[0]:
+            all_read = errors_elsewhere and not any(CONDITIONAL.match(line) for line in text.splitlines())
+            if (skipped or all_read) and expected_diagnostics(text, prefixes, skipped)[0]:
                 continue
             compiled = True
             only_pp = preprocesses_only(run)

@@ -763,7 +763,7 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
                 if (to_type.cls == C_XMM) x_rr(a, X_MOVD_TO_XMM | wide, to, x);
                 else x_rr(a, X_MOVD_FROM_XMM | wide, x, to);
             }
-            def_done(c, i);
+            def_done(c, i, to_type.cls == C_GPR && from_type.kind == TY_FLOAT ? VF_ZX : u8{0});
             return;
         }
         case OP_FPEXT: case OP_FPTRUNC: {

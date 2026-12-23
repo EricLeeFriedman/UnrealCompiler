@@ -380,6 +380,7 @@ void parser_append(Parser* p) {
 bool parser_init(Parser* p, const KeywordTable* keywords) {
     if (!arena_init(&p->arena, {.reserve_size = gigabytes(8), .name = "parser"}) ||
         !arena_init(&p->tok_arena, {.reserve_size = gigabytes(8), .name = "parser tokens"}) ||
+        !arena_init(&p->ref_arena, {.reserve_size = gigabytes(4), .name = "parser token names"}) ||
         !arena_init(&p->decl_arena, {.reserve_size = gigabytes(8), .name = "parser declarations"}) ||
         !arena_init(&p->scope_arena, {.reserve_size = gigabytes(4), .name = "parser scopes"}) ||
         !arena_init(&p->node_arena, {.reserve_size = gigabytes(8), .name = "parser nodes"})) {
@@ -394,6 +395,7 @@ void parser_begin(Parser* p, Pp* pp) {
     const KeywordTable* keywords = p->keywords;
     Arena arena = p->arena;
     Arena tok_arena = p->tok_arena;
+    Arena ref_arena = p->ref_arena;
     Arena decl_arena = p->decl_arena;
     Arena scope_arena = p->scope_arena;
     Arena node_arena = p->node_arena;
@@ -401,11 +403,13 @@ void parser_begin(Parser* p, Pp* pp) {
     p->keywords = keywords;
     p->arena = arena;
     p->tok_arena = tok_arena;
+    p->ref_arena = ref_arena;
     p->decl_arena = decl_arena;
     p->scope_arena = scope_arena;
     p->node_arena = node_arena;
     arena_reset(&p->arena);
     arena_reset(&p->tok_arena);
+    arena_reset(&p->ref_arena);
     arena_reset(&p->decl_arena);
     arena_reset(&p->scope_arena);
     arena_reset(&p->node_arena);
@@ -444,10 +448,10 @@ void parser_begin(Parser* p, Pp* pp) {
     p->static_asserts.init(&p->arena);
     p->rivals.init(&p->arena);
     p->guesses.init(&p->arena);
-    p->tok_ref.data = push_array_zero<u32>(&p->tok_arena, p->toks.count);
+    p->tok_ref.data = push_array_zero<u32>(&p->ref_arena, p->toks.count);
     p->tok_ref.count = p->toks.count;
     p->tok_ref.capacity = p->toks.count;
-    p->tok_ref.arena = &p->tok_arena;
+    p->tok_ref.arena = &p->ref_arena;
     p->syntax.init(&p->arena);
     p->closers.init(&p->arena, 1 << 14);
     p->bounds.init(&p->arena, 1 << 10);
@@ -488,6 +492,7 @@ void parser_begin(Parser* p, Pp* pp) {
 void parser_destroy(Parser* p) {
     if (p->arena.base) arena_destroy(&p->arena);
     if (p->tok_arena.base) arena_destroy(&p->tok_arena);
+    if (p->ref_arena.base) arena_destroy(&p->ref_arena);
     if (p->decl_arena.base) arena_destroy(&p->decl_arena);
     if (p->node_arena.base) arena_destroy(&p->node_arena);
     if (p->scope_arena.base) arena_destroy(&p->scope_arena);

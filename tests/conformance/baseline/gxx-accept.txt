@@ -1711,12 +1711,14 @@ cpp1y/lambda-generic-this5.C
 cpp1y/lambda-generic-trailing1.C
 cpp1y/lambda-generic-uneval1.C
 cpp1y/lambda-generic-variadic10.C
+cpp1y/lambda-generic-variadic11.C
 cpp1y/lambda-generic-variadic13.C
 cpp1y/lambda-generic-variadic14.C
 cpp1y/lambda-generic-variadic16.C
 cpp1y/lambda-generic-variadic17.C
 cpp1y/lambda-generic-variadic19.C
 cpp1y/lambda-generic-variadic20.C
+cpp1y/lambda-generic-variadic3.C
 cpp1y/lambda-generic-variadic4.C
 cpp1y/lambda-generic-variadic6.C
 cpp1y/lambda-generic-variadic7.C

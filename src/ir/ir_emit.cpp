@@ -20349,7 +20349,18 @@ bool has_label(const Parser* p, u32 node, u32 name, u32 depth) {
 
 // A statement: what it declares is destroyed when it is done, and so are the temporaries of
 // an expression or a declaration that is a statement of its own.
+// The statement, with the typer of the function being generated held for the constants it evaluates.
+void statement_in_typer(Emit* e, u32 node);
+
 void statement(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Typer* outer = s->emit_typer;
+    s->emit_typer = &e->typer;
+    statement_in_typer(e, node);
+    s->emit_typer = outer;
+}
+
+void statement_in_typer(Emit* e, u32 node) {
     if (e->why != nullptr || node == 0) return;
     if (e->s->p->nodes.data[node].tok != 0) e->at_tok = e->s->p->nodes.data[node].tok;
     NodeKind kind = e->s->p->nodes.data[node].kind;
@@ -21974,7 +21985,10 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
         known = *init == 0 && var != 0 && decl_value(s, var, e->typer.env.inst, &value, &why);
         if (known) *init = kids[at];
     } else {
+        const Typer* outer = s->emit_typer;  // (asked outside any statement too)
+        s->emit_typer = &e->typer;
         known = eval_node(s, kids[at], e->typer.env, &value, &why);
+        s->emit_typer = outer;
         if (!known) {
             // (A variable or parameter of a class whose constexpr conversion reads nothing of it, "if constexpr (v)".)
             u32 named = kids[at];
@@ -23427,7 +23441,9 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
         if (!is_init && d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
             // The enclosing function's parameter pack, "[&Args...]": each element, as a
             // variable of its own.
-            if (decl != e->pack_param) {
+            // (Or, laid out away from that function, the pack as the call bound it.)
+            bool bound = decl != e->pack_param && decl == e->typer.auto_pack;
+            if (decl != e->pack_param && !bound) {
                 fail(e, "a lambda that captures a parameter pack whose elements are not known");
                 return;
             }
@@ -23435,8 +23451,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
                 if (e->m->captures.data[i].decl == decl) return;
             }
             bool by_ref = body_capture_mode(s, lambda, d.name) == 2;
-            for (u32 k = 0; k < e->pack_count; ++k) {
-                QualType type = s->type_lists.data[e->pack_type_at + k];
+            for (u32 k = 0; k < (bound ? e->typer.auto_pack_count : e->pack_count); ++k) {
+                QualType type = s->type_lists.data[(bound ? e->typer.auto_pack_types : e->pack_type_at) + k];
                 if (type == 0 || is_unresolved(s, type)) {
                     fail(e, "a lambda that captures a variable with no type");
                     return;
@@ -23829,6 +23845,11 @@ i32 lambda_info(Emit* e, u32 lambda) {
         info.pack_param = p->decls.data[held].kind == DeclKind::Var ? held : e->pack_param;
         info.pack_count = e->pack_count;
         info.pack_type_at = e->pack_type_at;
+        if (held == e->typer.auto_pack && held != e->pack_param) {
+            info.pack_param = held;
+            info.pack_count = e->typer.auto_pack_count;
+            info.pack_type_at = e->typer.auto_pack_types;
+        }
     }
     // What it is called as.
     QualType params[kMaxCallArgs] = {};

@@ -55,7 +55,8 @@ static u32 closure_bind(Typer* t, u32 node) {
     const Parser* p = s->p;
     // (Written in "pattern...", a class for each element: "([&Values]() { ... }(), ...)" names
     // a different element in each.)
-    if ((t->auto_count == 0 && t->pack_at == 0) || t->auto_pack != 0) return 0;
+    bool pack = t->auto_pack != 0 && p->decls.data[t->auto_pack].tok < p->nodes.data[node].tok && names_a_pack(s, node);
+    if (t->auto_pack != 0 ? !pack : t->auto_count == 0 && t->pack_at == 0) return 0;
     // (Only the parameters of the lambdas it is written in, which come before it: not those of
     // one written after it that names it, "[&Get](auto X) { Get(0); }".)
     u32 count = 0;
@@ -63,13 +64,18 @@ static u32 closure_bind(Typer* t, u32 node) {
     // (Only one that names a pack: any other is the same class for every element, and may be
     // written before the pattern, "auto Sep = [&B]() {...}; ((Sep() << V), ...)".)
     u32 pack_at = t->pack_at != 0 && names_a_pack(s, node) ? t->pack_at : 0;
-    if (count == 0 && pack_at == 0) return 0;
+    if (count == 0 && pack_at == 0 && !pack) return 0;
     ClosureBind bind = {};
     bind.lambda = node;
     bind.inst = t->body_inst;
     bind.count = count;
-    bind.variant = count != 0 ? t->auto_variants[count - 1] : 0;
+    bind.variant = pack ? t->variant : count != 0 ? t->auto_variants[count - 1] : 0;
     bind.pack_at = pack_at;
+    if (pack) {
+        bind.pack_param = t->auto_pack;
+        bind.pack_types = t->auto_pack_types;
+        bind.pack_count = t->auto_pack_count;
+    }
     u64 key = hash_u64((u64{t->body_inst} << 32) | node) ^ bind.variant ^ (u64{pack_at} * 0xD6E8FEB86659FD93ull);
     for (u32 i = 0; i < count; ++i) {
         bind.params[i] = t->auto_params[i];
@@ -77,6 +83,7 @@ static u32 closure_bind(Typer* t, u32 node) {
         bind.variants[i] = t->auto_variants[i];
         key = hash_u64(key ^ bind.params[i]) ^ bind.types[i];
     }
+    for (u32 i = 0; i < bind.pack_count; ++i) key = hash_u64(key ^ bind.pack_param) ^ canonical(s, s->type_lists.data[bind.pack_types + i]);
     const u32* known = s->closure_binds.find(key);
     if (known != nullptr) return *known;
     s->closure_bind_list.push(bind);
@@ -13636,6 +13643,16 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     }
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
+    if (const Typer* held = s->emit_typer; held != nullptr && held->lambda_count != 0 && env.of == held->env.of && env.inst == held->env.inst) {
+        // ("sizeof(e)" of a lambda's "auto e = d;", while the lambda is generated: typed in it, as its body is.)
+        u32 lambdas[kMaxLambdaDepth] = {};
+        u32 count = lambdas_around(s, p->nodes.data[node].tok, lambdas);
+        if (count >= held->lambda_count && lambdas[held->lambda_count - 1] == held->lambdas[held->lambda_count - 1]) {
+            *t = *held;
+            t->judging = true;
+            return true;
+        }
+    }
     *t = {};
     if (fn == 0) {
         // In no function: a variable template's or a static member's initializer, in an instance.
@@ -16817,6 +16834,9 @@ static bool closure_site(Sema* s, Typer* there, QualType closure) {
         }
         there->variant = bind.variant;
         there->pack_at = bind.pack_at;
+        there->auto_pack = bind.pack_param;
+        there->auto_pack_types = bind.pack_types;
+        there->auto_pack_count = bind.pack_count;
     }
     return true;
 }
@@ -16887,7 +16907,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
         const Node& outer = p->nodes.data[there.lambdas[i]];
         for (u32 param = outer.ref, k = 0; param != 0 && k < outer.op; param = p->decls.data[param].next, ++k) {
             QualType type = expr_decl_type(s, param, there.body_inst != 0 ? there.env.inst : 0);
-            bool bound = false;
+            bool bound = param == there.auto_pack;
             for (u32 b = 0; b < there.auto_count; ++b) bound = bound || there.auto_params[b] == param;
             if ((type == 0 || is_unresolved(s, type)) && !bound && names_generic(s, c.a, there.lambdas[i])) return 0;
         }

@@ -363,7 +363,7 @@ L0:
 
 $"??$apply@V<lambda_3>@?1??run@@YAHXZ@@@YAHAEBV<lambda_3>@?1??run@@YAHXZ@H@Z" = comdat any
 
-define internal i32 @"lambda.4"(ptr %closure) {
+define internal i32 @"lambda.3"(ptr %closure) {
 L0:
   %v44 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -376,8 +376,8 @@ L0:
 
 define linkonce_odr dso_local i32 @"?total@Data@@QEAAHAEBUArr@@H@Z"(ptr %this, ptr %a0, i32 %a1) comdat {
 L0:
-  %m0 = alloca [32 x i8], align 8
-  %m1 = alloca [16 x i8], align 8
+  %m0 = alloca [16 x i8], align 8
+  %m1 = alloca [32 x i8], align 8
   %this.addr = alloca ptr, align 8
   %v44 = alloca ptr, align 8
   %v45 = alloca i32, align 4
@@ -386,15 +386,15 @@ L0:
   store i32 %a1, ptr %v45, align 4
   %t0 = load ptr, ptr %v44, align 8
   %t1 = call ptr @"??0Arr@@QEAA@AEBU0@@Z"(ptr %m0, ptr %t0)
-  %t2 = getelementptr inbounds i8, ptr %m0, i64 16
-  %t3 = load i32, ptr %v45, align 4
-  store i32 %t3, ptr %t2, align 4
-  %t4 = load ptr, ptr %this.addr, align 8
-  %t5 = getelementptr inbounds i8, ptr %m0, i64 24
-  store ptr %t4, ptr %t5, align 8
-  %t6 = load ptr, ptr %v44, align 8
-  %t7 = call ptr @"??0Arr@@QEAA@AEBU0@@Z"(ptr %m1, ptr %t6)
-  %t8 = call i32 @"??$both@V<lambda_1>@?1??total@Data@@QEAAHAEBUArr@@H@Z@V<lambda_2>@?1??23@QEAAH0H@Z@@@YAHAEBV<lambda_1>@?1??total@Data@@QEAAHAEBUArr@@H@Z@AEBV<lambda_2>@?1??12@QEAAH0H@Z@@Z"(ptr %m0, ptr %m1)
+  %t2 = load ptr, ptr %v44, align 8
+  %t3 = call ptr @"??0Arr@@QEAA@AEBU0@@Z"(ptr %m1, ptr %t2)
+  %t4 = getelementptr inbounds i8, ptr %m1, i64 16
+  %t5 = load i32, ptr %v45, align 4
+  store i32 %t5, ptr %t4, align 4
+  %t6 = load ptr, ptr %this.addr, align 8
+  %t7 = getelementptr inbounds i8, ptr %m1, i64 24
+  store ptr %t6, ptr %t7, align 8
+  %t8 = call i32 @"??$both@V<lambda_1>@?1??total@Data@@QEAAHAEBUArr@@H@Z@V<lambda_2>@?1??23@QEAAH0H@Z@@@YAHAEBV<lambda_1>@?1??total@Data@@QEAAHAEBUArr@@H@Z@AEBV<lambda_2>@?1??12@QEAAH0H@Z@@Z"(ptr %m1, ptr %m0)
   call void @"??1Arr@@QEAA@XZ"(ptr %m1)
   call void @"??1Arr@@QEAA@XZ"(ptr %m0)
   ret i32 %t8
@@ -449,7 +449,7 @@ L0:
   %t1 = call i32 @"lambda.5"(ptr %t0, ptr %v40)
   %t2 = mul nsw i32 %t1, 10
   %t3 = load ptr, ptr %v37, align 8
-  %t4 = call i32 @"lambda.4"(ptr %t3)
+  %t4 = call i32 @"lambda.3"(ptr %t3)
   %t5 = add nsw i32 %t2, %t4
   ret i32 %t5
 }

@@ -21,21 +21,21 @@ L0:
   store ptr %a0, ptr %v18, align 8
   store ptr %a1, ptr %v34, align 8
   store ptr %a2, ptr %v35, align 8
-  %t0 = load ptr, ptr %v34, align 8
-  %t1 = load ptr, ptr %v35, align 8
-  %t2 = call i32 @"lambda.3"(ptr %m0, ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v35, align 8
+  %t1 = load ptr, ptr %v34, align 8
+  %t2 = call i32 @"lambda.3"(ptr %m0, ptr %t1, ptr %t0)
   ret i32 %t2
 }
 
 define dso_local i32 @"?b@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [1 x i8], align 1
+  %m1 = alloca [4 x i8], align 4
   %m2 = alloca [4 x i8], align 4
-  %m3 = alloca [4 x i8], align 4
+  %m3 = alloca [1 x i8], align 1
+  store i32 2, ptr %m1, align 4
   store i32 1, ptr %m2, align 4
-  store i32 2, ptr %m3, align 4
-  %t0 = call i32 @"lambda.1"(ptr %m0, ptr %m1, ptr %m2, ptr %m3)
+  %t0 = call i32 @"lambda.1"(ptr %m0, ptr %m3, ptr %m2, ptr %m1)
   ret i32 %t0
 }
 
@@ -57,9 +57,9 @@ L0:
   %v35 = alloca ptr, align 8
   store ptr %a0, ptr %v34, align 8
   store ptr %a1, ptr %v35, align 8
-  %t0 = load ptr, ptr %v34, align 8
-  %t1 = load ptr, ptr %v35, align 8
-  %t2 = call i32 @"lambda.7"(ptr %m0, ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v35, align 8
+  %t1 = load ptr, ptr %v34, align 8
+  %t2 = call i32 @"lambda.7"(ptr %m0, ptr %t1, ptr %t0)
   ret i32 %t2
 }
 
@@ -68,9 +68,9 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [4 x i8], align 4
   %m2 = alloca [4 x i8], align 4
-  store i32 1, ptr %m1, align 4
-  store i32 2, ptr %m2, align 4
-  %t0 = call i32 @"lambda.5"(ptr %m0, ptr %m1, ptr %m2)
+  store i32 2, ptr %m1, align 4
+  store i32 1, ptr %m2, align 4
+  %t0 = call i32 @"lambda.5"(ptr %m0, ptr %m2, ptr %m1)
   ret i32 %t0
 }
 
@@ -93,11 +93,11 @@ L0:
   %v35 = alloca ptr, align 8
   store ptr %a0, ptr %v34, align 8
   store ptr %a1, ptr %v35, align 8
-  %t0 = load ptr, ptr %v34, align 8
+  %t0 = load ptr, ptr %v35, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = load ptr, ptr %v35, align 8
+  %t2 = load ptr, ptr %v34, align 8
   %t3 = load i32, ptr %t2, align 4
-  %t4 = call i32 @"lambda.10"(ptr %m0, i32 %t1, i32 %t3)
+  %t4 = call i32 @"lambda.10"(ptr %m0, i32 %t3, i32 %t1)
   ret i32 %t4
 }
 
@@ -106,9 +106,9 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [4 x i8], align 4
   %m2 = alloca [4 x i8], align 4
-  store i32 1, ptr %m1, align 4
-  store i32 2, ptr %m2, align 4
-  %t0 = call i32 @"lambda.9"(ptr %m0, ptr %m1, ptr %m2)
+  store i32 2, ptr %m1, align 4
+  store i32 1, ptr %m2, align 4
+  %t0 = call i32 @"lambda.9"(ptr %m0, ptr %m2, ptr %m1)
   ret i32 %t0
 }
 
@@ -140,9 +140,9 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [4 x i8], align 4
   %m2 = alloca [4 x i8], align 4
-  store i32 1, ptr %m1, align 4
-  store i32 2, ptr %m2, align 4
-  %t0 = call i32 @"lambda.12"(ptr %m0, ptr %m1, ptr %m2)
+  store i32 2, ptr %m1, align 4
+  store i32 1, ptr %m2, align 4
+  %t0 = call i32 @"lambda.12"(ptr %m0, ptr %m2, ptr %m1)
   ret i32 %t0
 }
 

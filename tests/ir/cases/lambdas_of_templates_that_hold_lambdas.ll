@@ -448,21 +448,21 @@ L0:
 
 $"??$wrap@V<lambda_1>@?1??t24@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t24@@YAHXZ@@Z" = comdat any
 
-define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
-L0:
-  %v73 = alloca i32, align 4
-  store i32 %a0, ptr %v73, align 4
-  %t0 = load i32, ptr %v73, align 4
-  %t1 = add nsw i32 %t0, 1
-  ret i32 %t1
-}
-
 define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
 L0:
   %v74 = alloca i32, align 4
   store i32 %a0, ptr %v74, align 4
   %t0 = load i32, ptr %v74, align 4
   %t1 = mul nsw i32 %t0, 2
+  ret i32 %t1
+}
+
+define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
+L0:
+  %v73 = alloca i32, align 4
+  store i32 %a0, ptr %v73, align 4
+  %t0 = load i32, ptr %v73, align 4
+  %t1 = add nsw i32 %t0, 1
   ret i32 %t1
 }
 
@@ -495,7 +495,7 @@ L0:
   %t0 = load i8, ptr %m0, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 %m3, i64 1, i1 false)
   %t1 = load i8, ptr %m2, align 1
-  call void @"??$compose@V<lambda_1>@?1??t0@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@YA?A_PV<lambda_1>@?1??t0@@YAHXZ@V<lambda_2>@?1??1@YAHXZ@@Z"(ptr sret([2 x i8]) align 1 %m4, i8 %t0, i8 %t1)
+  call void @"??$compose@V<lambda_1>@?1??t0@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@YA?A_PV<lambda_1>@?1??t0@@YAHXZ@V<lambda_2>@?1??1@YAHXZ@@Z"(ptr sret([2 x i8]) align 1 %m4, i8 %t1, i8 %t0)
   %t2 = call i32 @"lambda.52"(ptr %m4, i32 5)
   ret i32 %t2
 }
@@ -536,9 +536,16 @@ L0:
   ret i32 %t3
 }
 
-define internal i32 @"lambda.6"(ptr %closure) {
+define internal i32 @"lambda.8"(ptr %closure) {
 L0:
-  ret i32 7
+  %v91 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %r0 = load ptr, ptr %c0, align 8
+  store ptr %r0, ptr %v91, align 8
+  %t0 = load ptr, ptr %v91, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 2
+  ret i32 %t2
 }
 
 define internal i32 @"lambda.7"(ptr %closure) {
@@ -551,16 +558,9 @@ L0:
   ret i32 %t1
 }
 
-define internal i32 @"lambda.8"(ptr %closure) {
+define internal i32 @"lambda.6"(ptr %closure) {
 L0:
-  %v91 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  %r0 = load ptr, ptr %c0, align 8
-  store ptr %r0, ptr %v91, align 8
-  %t0 = load ptr, ptr %v91, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = mul nsw i32 %t1, 2
-  ret i32 %t2
+  ret i32 7
 }
 
 define internal i32 @"lambda.9"(ptr %closure, i32 %a0) {
@@ -738,10 +738,10 @@ L0:
   store ptr %c1, ptr %v38, align 8
   store i32 %a0, ptr %v39, align 4
   %t0 = load ptr, ptr %v35, align 8
-  %t1 = load ptr, ptr %v38, align 8
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = load i32, ptr %v39, align 4
-  %t4 = call i32 @"lambda.3"(ptr %t0, i32 %t2, i32 %t3)
+  %t1 = load i32, ptr %v39, align 4
+  %t2 = load ptr, ptr %v38, align 8
+  %t3 = load i32, ptr %t2, align 4
+  %t4 = call i32 @"lambda.3"(ptr %t0, i32 %t3, i32 %t1)
   ret i32 %t4
 }
 
@@ -949,10 +949,10 @@ L0:
   store ptr %c1, ptr %v38, align 8
   store i32 %a0, ptr %v39, align 4
   %t0 = load ptr, ptr %v35, align 8
-  %t1 = load ptr, ptr %v38, align 8
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = load i32, ptr %v39, align 4
-  %t4 = call i32 @"lambda.10"(ptr %t0, i32 %t2, i32 %t3)
+  %t1 = load i32, ptr %v39, align 4
+  %t2 = load ptr, ptr %v38, align 8
+  %t3 = load i32, ptr %t2, align 4
+  %t4 = call i32 @"lambda.10"(ptr %t0, i32 %t3, i32 %t1)
   ret i32 %t4
 }
 
@@ -1335,25 +1335,25 @@ L0:
 
 define dso_local i32 @"?t7@@YAHXZ"() {
 L0:
-  %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [1 x i8], align 1
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
   %m2 = alloca [4 x i8], align 4
   %m3 = alloca [4 x i8], align 4
-  %m4 = alloca [8 x i8], align 8
-  %m5 = alloca [8 x i8], align 8
+  %m4 = alloca [1 x i8], align 1
+  %m5 = alloca [1 x i8], align 1
   %m6 = alloca [16 x i8], align 8
   %v91 = alloca i32, align 4
   store i32 1, ptr %v91, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
-  %t0 = load i8, ptr %m0, align 1
+  store ptr %v91, ptr %m1, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
+  %t0 = load i64, ptr %m0, align 8
   %t1 = load i32, ptr %v91, align 4
   store i32 %t1, ptr %m3, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %m3, i64 4, i1 false)
   %t2 = load i32, ptr %m2, align 4
-  store ptr %v91, ptr %m5, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m4, ptr align 8 %m5, i64 8, i1 false)
-  %t3 = load i64, ptr %m4, align 8
-  call void @"??$sum@V<lambda_1>@?1??t7@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@YA?A_PV<lambda_1>@?1??t7@@YAHXZ@V<lambda_2>@?1??1@YAHXZ@V<lambda_3>@?1??1@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %m6, i8 %t0, i32 %t2, i64 %t3)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m4, ptr align 1 %m5, i64 1, i1 false)
+  %t3 = load i8, ptr %m4, align 1
+  call void @"??$sum@V<lambda_1>@?1??t7@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@YA?A_PV<lambda_1>@?1??t7@@YAHXZ@V<lambda_2>@?1??1@YAHXZ@V<lambda_3>@?1??1@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %m6, i8 %t3, i32 %t2, i64 %t0)
   %t4 = call i32 @"lambda.32"(ptr %m6)
   ret i32 %t4
 }
@@ -1837,23 +1837,23 @@ L0:
   %m8 = alloca [8 x i8], align 4
   %m9 = alloca [16 x i8], align 4
   %v93 = alloca [8 x i8], align 4
-  call void @"??$adder@H@@YA?A_PH@Z"(ptr sret([4 x i8]) align 4 %m1, i32 1)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 4, i1 false)
-  %t0 = load i32, ptr %m0, align 4
-  call void @"??$adder@H@@YA?A_PH@Z"(ptr sret([4 x i8]) align 4 %m4, i32 2)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m3, ptr align 4 %m4, i64 4, i1 false)
-  %t1 = load i32, ptr %m3, align 4
-  call void @"??$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@Z"(ptr sret([4 x i8]) align 4 %m5, i32 %t1)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %m5, i64 4, i1 false)
-  %t2 = load i32, ptr %m2, align 4
-  call void @"??$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_PV<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V0?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_P0@Z@@Z"(ptr sret([8 x i8]) align 4 %m6, i32 %t0, i32 %t2)
+  call void @"??$adder@H@@YA?A_PH@Z"(ptr sret([4 x i8]) align 4 %m2, i32 2)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %m2, i64 4, i1 false)
+  %t0 = load i32, ptr %m1, align 4
+  call void @"??$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@Z"(ptr sret([4 x i8]) align 4 %m3, i32 %t0)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m3, i64 4, i1 false)
+  %t1 = load i32, ptr %m0, align 4
+  call void @"??$adder@H@@YA?A_PH@Z"(ptr sret([4 x i8]) align 4 %m5, i32 1)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m4, ptr align 4 %m5, i64 4, i1 false)
+  %t2 = load i32, ptr %m4, align 4
+  call void @"??$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_PV<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V0?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_P0@Z@@Z"(ptr sret([8 x i8]) align 4 %m6, i32 %t2, i32 %t1)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v93, ptr align 4 %m6, i64 8, i1 false)
   %t3 = call i32 @"lambda.66"(ptr %v93, i32 3)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m7, ptr align 4 %v93, i64 8, i1 false)
   %t4 = load i64, ptr %m7, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m8, ptr align 4 %v93, i64 8, i1 false)
   %t5 = load i64, ptr %m8, align 4
-  call void @"??$compose@V<lambda_1>@?1???$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_P0@Z@@Z@V1?1???$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_P01@Z@@@YA?A_PV<lambda_1>@?1???$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_PV0?1???$adder@H@@YA?A_PH@Z@V0?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_P0@Z@@Z@2@Z"(ptr sret([16 x i8]) align 4 %m9, i64 %t4, i64 %t5)
+  call void @"??$compose@V<lambda_1>@?1???$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_P0@Z@@Z@V1?1???$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_P01@Z@@@YA?A_PV<lambda_1>@?1???$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_PV0?1???$adder@H@@YA?A_PH@Z@V0?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_P0@Z@@Z@2@Z"(ptr sret([16 x i8]) align 4 %m9, i64 %t5, i64 %t4)
   %t6 = call i32 @"lambda.69"(ptr %m9, i32 1)
   %t7 = add nsw i32 %t3, %t6
   ret i32 %t7

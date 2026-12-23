@@ -107,10 +107,10 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 8
   %t2 = load ptr, ptr %t1, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = load ptr, ptr %t3, align 8
-  %t5 = load ptr, ptr %v24, align 8
-  %t6 = call i32 %t2(ptr %t4, ptr %t5)
+  %t3 = load ptr, ptr %v24, align 8
+  %t4 = load ptr, ptr %this.addr, align 8
+  %t5 = load ptr, ptr %t4, align 8
+  %t6 = call i32 %t2(ptr %t5, ptr %t3)
   ret i32 %t6
 }
 

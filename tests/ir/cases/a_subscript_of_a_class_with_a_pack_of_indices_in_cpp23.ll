@@ -52,9 +52,9 @@ L0:
   store i32 %a1, ptr %v29, align 4
   store i32 %a2, ptr %v30, align 4
   %t0 = load ptr, ptr %v22, align 8
-  %t1 = load i32, ptr %v29, align 4
-  %t2 = load i32, ptr %v30, align 4
-  %t3 = call ptr @"??AS@@QEAAAEAHHJ@Z"(ptr %t0, i32 %t1, i32 %t2)
+  %t1 = load i32, ptr %v30, align 4
+  %t2 = load i32, ptr %v29, align 4
+  %t3 = call ptr @"??AS@@QEAAAEAHHJ@Z"(ptr %t0, i32 %t2, i32 %t1)
   ret ptr %t3
 }
 

@@ -7,14 +7,14 @@ L0:
   %v44 = alloca [16 x i8], align 8
   store ptr @.str.0, ptr %v43, align 8
   %t0 = load ptr, ptr %v43, align 8
-  %t1 = load ptr, ptr %v43, align 8
-  %t2 = sext i32 5 to i64
-  %t3 = getelementptr inbounds i8, ptr %t1, i64 %t2
-  %t4 = load ptr, ptr %v43, align 8
+  %t1 = sext i32 5 to i64
+  %t2 = getelementptr inbounds i8, ptr %t0, i64 %t1
+  %t3 = load ptr, ptr %v43, align 8
+  %t4 = ptrtoint ptr %t2 to i64
   %t5 = ptrtoint ptr %t3 to i64
-  %t6 = ptrtoint ptr %t4 to i64
-  %t7 = sub i64 %t5, %t6
-  %t8 = call ptr @"??$?0PEBD_J@View@@QEAA@PEBD_J@Z"(ptr %v44, ptr %t0, i64 %t7)
+  %t6 = sub i64 %t4, %t5
+  %t7 = load ptr, ptr %v43, align 8
+  %t8 = call ptr @"??$?0PEBD_J@View@@QEAA@PEBD_J@Z"(ptr %v44, ptr %t7, i64 %t6)
   %t9 = getelementptr inbounds i8, ptr %v44, i64 8
   %t10 = load i64, ptr %t9, align 8
   %t11 = trunc i64 %t10 to i32

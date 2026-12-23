@@ -32,10 +32,10 @@ L0:
   %t0 = call i32 @"?Id@Tag@@SAHXZ"()
   store i32 %t0, ptr %v48, align 4
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load i32, ptr %v45, align 4
-  %t3 = trunc i64 1 to i32
-  %t4 = call ptr @"??0?$View@H@@QEAA@PEBHH@Z"(ptr %m0, ptr %v48, i32 %t3)
-  %t5 = call zeroext i1 @"?Has@P@@QEBA_NHU?$View@H@@@Z"(ptr %t1, i32 %t2, ptr %m0)
+  %t2 = trunc i64 1 to i32
+  %t3 = call ptr @"??0?$View@H@@QEAA@PEBHH@Z"(ptr %m0, ptr %v48, i32 %t2)
+  %t4 = load i32, ptr %v45, align 4
+  %t5 = call zeroext i1 @"?Has@P@@QEBA_NHU?$View@H@@@Z"(ptr %t1, i32 %t4, ptr %m0)
   ret i1 %t5
 }
 

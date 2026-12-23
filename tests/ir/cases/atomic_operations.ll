@@ -219,9 +219,9 @@ L0:
   %t40 = load i32, ptr %v51, align 4
   %t41 = add nsw i32 %t40, %t39
   store i32 %t41, ptr %v51, align 4
-  %t42 = sext i32 5 to i64
-  %t43 = sext i32 1007 to i64
-  %t44 = call zeroext i1 @"?exchanged@@YA_NPEC_J_J1@Z"(ptr %v44, i64 %t42, i64 %t43)
+  %t42 = sext i32 1007 to i64
+  %t43 = sext i32 5 to i64
+  %t44 = call zeroext i1 @"?exchanged@@YA_NPEC_J_J1@Z"(ptr %v44, i64 %t43, i64 %t42)
   br i1 %t44, label %L1, label %L2
 L1:
   br label %L3
@@ -229,9 +229,9 @@ L2:
   br label %L3
 L3:
   %t45 = phi i32 [ 1000, %L1 ], [ 0, %L2 ]
-  %t46 = sext i32 6 to i64
-  %t47 = sext i32 1007 to i64
-  %t48 = call zeroext i1 @"?exchanged@@YA_NPEC_J_J1@Z"(ptr %v44, i64 %t46, i64 %t47)
+  %t46 = sext i32 1007 to i64
+  %t47 = sext i32 6 to i64
+  %t48 = call zeroext i1 @"?exchanged@@YA_NPEC_J_J1@Z"(ptr %v44, i64 %t47, i64 %t46)
   br i1 %t48, label %L4, label %L5
 L4:
   br label %L6

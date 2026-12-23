@@ -3,23 +3,23 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [8 x i8], align 8
-  %m2 = alloca [4 x i8], align 4
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [4 x i8], align 4
+  %m2 = alloca [1 x i8], align 1
   %m3 = alloca [8 x i8], align 8
-  %m4 = alloca [1 x i8], align 1
+  %m4 = alloca [4 x i8], align 4
   %m5 = alloca [4 x i8], align 4
   %v29 = alloca [1 x i8], align 1
   %v30 = alloca [4 x i8], align 4
   %v31 = alloca [4 x i8], align 4
   %v32 = alloca [4 x i8], align 4
-  store i32 0, ptr %m0, align 4
-  store double 0.0, ptr %m1, align 8
-  %t0 = call ptr @"??$?0UAl@@@?$S@HN@@QEAA@HAEBUAl@@AEBHAEBN@Z"(ptr %v30, i32 0, ptr %v29, ptr %m0, ptr %m1)
-  store i32 1, ptr %m2, align 4
+  store double 0.0, ptr %m0, align 8
+  store i32 0, ptr %m1, align 4
+  %t0 = call ptr @"??$?0UAl@@@?$S@HN@@QEAA@HAEBUAl@@AEBHAEBN@Z"(ptr %v30, i32 0, ptr %v29, ptr %m1, ptr %m0)
+  store i8 99, ptr %m2, align 1
   store double 0.0, ptr %m3, align 8
-  store i8 99, ptr %m4, align 1
-  %t1 = call ptr @"??$?0UAl@@@?$S@HND@@QEAA@HAEBUAl@@AEBHAEBNAEBD@Z"(ptr %v31, i32 0, ptr %v29, ptr %m2, ptr %m3, ptr %m4)
+  store i32 1, ptr %m4, align 4
+  %t1 = call ptr @"??$?0UAl@@@?$S@HND@@QEAA@HAEBUAl@@AEBHAEBNAEBD@Z"(ptr %v31, i32 0, ptr %v29, ptr %m4, ptr %m3, ptr %m2)
   store i32 0, ptr %m5, align 4
   %t2 = call ptr @"??$?0UAl@@@?$S@H$$V@@QEAA@HAEBUAl@@AEBH@Z"(ptr %v32, i32 0, ptr %v29, ptr %m5)
   %t3 = load i32, ptr %v30, align 4

@@ -25,13 +25,13 @@ L2:
   call void @_Init_thread_footer(ptr @"static.63.0.guard")
   br label %L3
 L3:
-  %t7 = load ptr, ptr %v73, align 8
-  %t8 = call i8 @"??$Fwd@AEAUTag@@@?$Traits@UTag@@@@SA?AUTag@@AEAU1@@Z"(ptr %t7)
-  store i8 %t8, ptr %m1, align 1
-  %t9 = load i8, ptr %m1, align 1
-  %t10 = load ptr, ptr %v74, align 8
-  %t11 = call i32 @"??$Fwd@AEAH@?$Traits@H@@SAHAEAH@Z"(ptr %t10)
-  %t12 = call ptr @"??0?$Tup@UTag@@H@@QEAA@UTag@@H@Z"(ptr %m0, i8 %t9, i32 %t11)
+  %t7 = load ptr, ptr %v74, align 8
+  %t8 = call i32 @"??$Fwd@AEAH@?$Traits@H@@SAHAEAH@Z"(ptr %t7)
+  %t9 = load ptr, ptr %v73, align 8
+  %t10 = call i8 @"??$Fwd@AEAUTag@@@?$Traits@UTag@@@@SA?AUTag@@AEAU1@@Z"(ptr %t9)
+  store i8 %t10, ptr %m1, align 1
+  %t11 = load i8, ptr %m1, align 1
+  %t12 = call ptr @"??0?$Tup@UTag@@H@@QEAA@UTag@@H@Z"(ptr %m0, i8 %t11, i32 %t8)
   %t13 = call ptr @"??0?$Tup@PEBU?$Desc@$02UTag@@H@@U?$Tup@UTag@@H@@H@@QEAA@PEBU?$Desc@$02UTag@@H@@U?$Tup@UTag@@H@@H@Z"(ptr %ret, ptr @"static.63.0", ptr %m0, i32 5)
   ret void
 }
@@ -108,9 +108,9 @@ L0:
   %t4 = call i32 @"lambda.5"(ptr %v65, double 0x4004000000000000)
   %t5 = mul nsw i32 %t4, 1000
   %t6 = add nsw i32 %t3, %t5
-  store i32 3, ptr %m2, align 4
-  store i32 1, ptr %m3, align 4
-  %t7 = call i32 @"lambda.6"(ptr %v69, ptr %m2, ptr %m3)
+  store i32 1, ptr %m2, align 4
+  store i32 3, ptr %m3, align 4
+  %t7 = call i32 @"lambda.6"(ptr %v69, ptr %m3, ptr %m2)
   %t8 = mul nsw i32 %t7, 10000
   %t9 = add nsw i32 %t6, %t8
   ret i32 %t9
@@ -135,6 +135,17 @@ L0:
 
 $"??0?$Desc@$02UTag@@H@@QEAA@H@Z" = comdat any
 
+define linkonce_odr dso_local i32 @"??$Fwd@AEAH@?$Traits@H@@SAHAEAH@Z"(ptr %a0) comdat {
+L0:
+  %v35 = alloca ptr, align 8
+  store ptr %a0, ptr %v35, align 8
+  %t0 = load ptr, ptr %v35, align 8
+  %t1 = load i32, ptr %t0, align 4
+  ret i32 %t1
+}
+
+$"??$Fwd@AEAH@?$Traits@H@@SAHAEAH@Z" = comdat any
+
 define linkonce_odr dso_local i8 @"??$Fwd@AEAUTag@@@?$Traits@UTag@@@@SA?AUTag@@AEAU1@@Z"(ptr %a0) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
@@ -146,17 +157,6 @@ L0:
 }
 
 $"??$Fwd@AEAUTag@@@?$Traits@UTag@@@@SA?AUTag@@AEAU1@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$Fwd@AEAH@?$Traits@H@@SAHAEAH@Z"(ptr %a0) comdat {
-L0:
-  %v35 = alloca ptr, align 8
-  store ptr %a0, ptr %v35, align 8
-  %t0 = load ptr, ptr %v35, align 8
-  %t1 = load i32, ptr %t0, align 4
-  ret i32 %t1
-}
-
-$"??$Fwd@AEAH@?$Traits@H@@SAHAEAH@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0?$Tup@UTag@@H@@QEAA@UTag@@H@Z"(ptr %this, i8 %a0, i32 %a1) comdat {
 L0:
@@ -193,10 +193,10 @@ L0:
   %t2 = load ptr, ptr %v22, align 8
   store ptr %t2, ptr %t1, align 8
   %t3 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t4 = load ptr, ptr %v73, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %t4, i64 12, i1 false)
-  %t5 = load i32, ptr %v74, align 4
-  %t6 = call ptr @"??0?$Tup@U?$Tup@UTag@@H@@H@@QEAA@U?$Tup@UTag@@H@@H@Z"(ptr %t3, ptr %m0, i32 %t5)
+  %t4 = load i32, ptr %v74, align 4
+  %t5 = load ptr, ptr %v73, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %t5, i64 12, i1 false)
+  %t6 = call ptr @"??0?$Tup@U?$Tup@UTag@@H@@H@@QEAA@U?$Tup@UTag@@H@@H@Z"(ptr %t3, ptr %m0, i32 %t4)
   %t7 = load ptr, ptr %this.addr, align 8
   ret ptr %t7
 }

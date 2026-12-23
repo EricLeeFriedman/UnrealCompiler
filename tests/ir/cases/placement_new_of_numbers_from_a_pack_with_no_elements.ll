@@ -51,11 +51,11 @@ L4:
   store ptr %t15, ptr %v40, align 8
   %t16 = call ptr @"??$make_array@UP@@$$V@@YAPEAUP@@PEAXH@Z"(ptr %v41, i32 3)
   store ptr %t16, ptr %v42, align 8
+  store i32 7, ptr %m3, align 4
+  store i32 5, ptr %m4, align 4
   %t17 = sext i32 32 to i64
   %t18 = getelementptr inbounds i8, ptr %v41, i64 %t17
-  store i32 5, ptr %m3, align 4
-  store i32 7, ptr %m4, align 4
-  %t19 = call ptr @"??$make_array@UP@@HH@@YAPEAUP@@PEAXH$$QEAH1@Z"(ptr %t18, i32 2, ptr %m3, ptr %m4)
+  %t19 = call ptr @"??$make_array@UP@@HH@@YAPEAUP@@PEAXH$$QEAH1@Z"(ptr %t18, i32 2, ptr %m4, ptr %m3)
   store ptr %t19, ptr %v43, align 8
   %t20 = load ptr, ptr %v38, align 8
   %t21 = sext i32 1 to i64
@@ -289,13 +289,13 @@ L2:
   %t6 = sext i32 %t5 to i64
   %t7 = mul i64 %t6, 8
   %t8 = getelementptr inbounds i8, ptr %t4, i64 %t7
-  %t9 = load ptr, ptr %v45, align 8
+  %t9 = load ptr, ptr %v46, align 8
   %t10 = call ptr @"??$fwd@H@@YA$$QEAHAEAH@Z"(ptr %t9)
   %t11 = load i32, ptr %t10, align 4
-  %t12 = load ptr, ptr %v46, align 8
+  %t12 = load ptr, ptr %v45, align 8
   %t13 = call ptr @"??$fwd@H@@YA$$QEAHAEAH@Z"(ptr %t12)
   %t14 = load i32, ptr %t13, align 4
-  %t15 = call ptr @"??0P@@QEAA@HH@Z"(ptr %t8, i32 %t11, i32 %t14)
+  %t15 = call ptr @"??0P@@QEAA@HH@Z"(ptr %t8, i32 %t14, i32 %t11)
   br label %L3
 L3:
   %t16 = load i32, ptr %v34, align 4

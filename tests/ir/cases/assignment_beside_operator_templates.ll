@@ -135,16 +135,16 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v29, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %t0, align 8
-  %t2 = load i32, ptr %v29, align 4
-  %t3 = sext i32 %t2 to i64
-  %t4 = getelementptr inbounds i8, ptr %t1, i64 %t3
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = load i32, ptr %v29, align 4
+  %t4 = sub nsw i32 %t2, %t3
   %t5 = load ptr, ptr %this.addr, align 8
-  %t6 = getelementptr inbounds i8, ptr %t5, i64 8
-  %t7 = load i32, ptr %t6, align 4
-  %t8 = load i32, ptr %v29, align 4
-  %t9 = sub nsw i32 %t7, %t8
-  %t10 = call ptr @"??0View@@QEAA@PEBDH@Z"(ptr %ret, ptr %t4, i32 %t9)
+  %t6 = load ptr, ptr %t5, align 8
+  %t7 = load i32, ptr %v29, align 4
+  %t8 = sext i32 %t7 to i64
+  %t9 = getelementptr inbounds i8, ptr %t6, i64 %t8
+  %t10 = call ptr @"??0View@@QEAA@PEBDH@Z"(ptr %ret, ptr %t9, i32 %t4)
   ret void
 }
 

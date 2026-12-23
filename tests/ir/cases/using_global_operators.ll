@@ -33,9 +33,9 @@ L0:
   %v59 = alloca ptr, align 8
   store ptr %a0, ptr %v58, align 8
   store ptr %a1, ptr %v59, align 8
-  %t0 = load ptr, ptr %v58, align 8
-  %t1 = load ptr, ptr %v59, align 8
-  %t2 = call zeroext i1 @"??$?PUG@N@@U01@@@YA_NAEBUG@N@@0@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v59, align 8
+  %t1 = load ptr, ptr %v58, align 8
+  %t2 = call zeroext i1 @"??$?PUG@N@@U01@@@YA_NAEBUG@N@@0@Z"(ptr %t1, ptr %t0)
   ret i1 %t2
 }
 
@@ -45,14 +45,14 @@ L0:
   %v62 = alloca ptr, align 8
   store ptr %a0, ptr %v61, align 8
   store ptr %a1, ptr %v62, align 8
-  %t0 = load ptr, ptr %v61, align 8
-  %t1 = load ptr, ptr %v62, align 8
-  %t2 = call zeroext i1 @"??PN@@YA_NAEBUOwn@0@0@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v62, align 8
+  %t1 = load ptr, ptr %v61, align 8
+  %t2 = call zeroext i1 @"??PN@@YA_NAEBUOwn@0@0@Z"(ptr %t1, ptr %t0)
   br i1 %t2, label %L1, label %L2
 L1:
-  %t3 = load ptr, ptr %v61, align 8
-  %t4 = load ptr, ptr %v62, align 8
-  %t5 = call zeroext i1 @"??8N@@YA_NAEBUOwn@0@0@Z"(ptr %t3, ptr %t4)
+  %t3 = load ptr, ptr %v62, align 8
+  %t4 = load ptr, ptr %v61, align 8
+  %t5 = call zeroext i1 @"??8N@@YA_NAEBUOwn@0@0@Z"(ptr %t4, ptr %t3)
   %t6 = xor i1 %t5, true
   br label %L2
 L2:
@@ -66,9 +66,9 @@ L0:
   %v65 = alloca ptr, align 8
   store ptr %a0, ptr %v64, align 8
   store ptr %a1, ptr %v65, align 8
-  %t0 = load ptr, ptr %v64, align 8
-  %t1 = load ptr, ptr %v65, align 8
-  %t2 = call zeroext i1 @"??8@YA_NAEBUPlain@@0@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v65, align 8
+  %t1 = load ptr, ptr %v64, align 8
+  %t2 = call zeroext i1 @"??8@YA_NAEBUPlain@@0@Z"(ptr %t1, ptr %t0)
   ret i1 %t2
 }
 

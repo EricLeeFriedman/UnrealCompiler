@@ -13,23 +13,23 @@ L0:
   store ptr @"??$sized@HD@@YAHPEBD0H@Z", ptr %v38, align 8
   %t0 = load ptr, ptr %v33, align 8
   store ptr %t0, ptr %v39, align 8
-  %t1 = call i32 @"??$metric@HPEBD@@YAHPEBD0AEBUBase@@@Z"(ptr @.str.0, ptr @.str.1, ptr %v32)
+  %t1 = call i32 @"??$metric@HPEBD@@YAHPEBD0AEBUBase@@@Z"(ptr @.str.1, ptr @.str.0, ptr %v32)
   %t2 = call i32 @"??$metric@H$$V@@YAHPEBDAEBUBase@@@Z"(ptr @.str.2, ptr %v32)
   %t3 = add nsw i32 %t1, %t2
-  %t4 = call i32 @"??$metric@HHJ@@YAHPEBD00AEBUBase@@@Z"(ptr @.str.3, ptr @.str.4, ptr @.str.5, ptr %v32)
+  %t4 = call i32 @"??$metric@HHJ@@YAHPEBD00AEBUBase@@@Z"(ptr @.str.5, ptr @.str.4, ptr @.str.3, ptr %v32)
   %t5 = add nsw i32 %t3, %t4
-  %t6 = call i32 @"??$sized@HH@@YAHPEBD0H@Z"(ptr @.str.6, ptr @.str.7, i32 5)
+  %t6 = call i32 @"??$sized@HH@@YAHPEBD0H@Z"(ptr @.str.7, ptr @.str.6, i32 5)
   %t7 = add nsw i32 %t5, %t6
   %t8 = call i32 @"??$sized@$$V@@YAHH@Z"(i32 3)
   %t9 = add nsw i32 %t7, %t8
   %t10 = load ptr, ptr %v33, align 8
-  %t11 = call i32 %t10(ptr @.str.8, ptr @.str.9, i32 1)
+  %t11 = call i32 %t10(ptr @.str.9, ptr @.str.8, i32 1)
   %t12 = add nsw i32 %t9, %t11
   %t13 = load ptr, ptr %v38, align 8
-  %t14 = call i32 %t13(ptr @.str.10, ptr @.str.11, i32 2)
+  %t14 = call i32 %t13(ptr @.str.11, ptr @.str.10, i32 2)
   %t15 = add nsw i32 %t12, %t14
   %t16 = load ptr, ptr %v39, align 8
-  %t17 = call i32 %t16(ptr @.str.12, ptr @.str.13, i32 3)
+  %t17 = call i32 %t16(ptr @.str.13, ptr @.str.12, i32 3)
   %t18 = add nsw i32 %t15, %t17
   ret i32 %t18
 }
@@ -150,33 +150,33 @@ L0:
 
 $"??$sized@$$V@@YAHH@Z" = comdat any
 
-@.str.0 = private unnamed_addr constant [2 x i8] c"a\00", align 1
+@.str.0 = private unnamed_addr constant [2 x i8] c"b\00", align 1
 
-@.str.1 = private unnamed_addr constant [2 x i8] c"b\00", align 1
+@.str.1 = private unnamed_addr constant [2 x i8] c"a\00", align 1
 
 @.str.2 = private unnamed_addr constant [2 x i8] c"c\00", align 1
 
-@.str.3 = private unnamed_addr constant [2 x i8] c"d\00", align 1
+@.str.3 = private unnamed_addr constant [2 x i8] c"f\00", align 1
 
 @.str.4 = private unnamed_addr constant [2 x i8] c"e\00", align 1
 
-@.str.5 = private unnamed_addr constant [2 x i8] c"f\00", align 1
+@.str.5 = private unnamed_addr constant [2 x i8] c"d\00", align 1
 
-@.str.6 = private unnamed_addr constant [2 x i8] c"x\00", align 1
+@.str.6 = private unnamed_addr constant [2 x i8] c"y\00", align 1
 
-@.str.7 = private unnamed_addr constant [2 x i8] c"y\00", align 1
+@.str.7 = private unnamed_addr constant [2 x i8] c"x\00", align 1
 
-@.str.8 = private unnamed_addr constant [2 x i8] c"a\00", align 1
+@.str.8 = private unnamed_addr constant [2 x i8] c"b\00", align 1
 
-@.str.9 = private unnamed_addr constant [2 x i8] c"b\00", align 1
+@.str.9 = private unnamed_addr constant [2 x i8] c"a\00", align 1
 
-@.str.10 = private unnamed_addr constant [2 x i8] c"c\00", align 1
+@.str.10 = private unnamed_addr constant [2 x i8] c"d\00", align 1
 
-@.str.11 = private unnamed_addr constant [2 x i8] c"d\00", align 1
+@.str.11 = private unnamed_addr constant [2 x i8] c"c\00", align 1
 
-@.str.12 = private unnamed_addr constant [2 x i8] c"e\00", align 1
+@.str.12 = private unnamed_addr constant [2 x i8] c"f\00", align 1
 
-@.str.13 = private unnamed_addr constant [2 x i8] c"f\00", align 1
+@.str.13 = private unnamed_addr constant [2 x i8] c"e\00", align 1
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

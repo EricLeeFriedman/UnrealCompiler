@@ -7,9 +7,9 @@ L0:
   %v28 = alloca i32, align 4
   store i64 %a0, ptr %v27, align 8
   store i32 %a1, ptr %v28, align 4
-  %t0 = load i32, ptr %v28, align 4
-  %t1 = call ptr @"??C?$Ref@UShader@@@@QEBAPEAUShader@@XZ"(ptr %v27)
-  %t2 = call i32 @"??$DivideAndRoundUp@I@@YAIII@Z"(i32 %t0, i32 64)
+  %t0 = call ptr @"??C?$Ref@UShader@@@@QEBAPEAUShader@@XZ"(ptr %v27)
+  %t1 = load i32, ptr %v28, align 4
+  %t2 = call i32 @"??$DivideAndRoundUp@I@@YAIII@Z"(i32 %t1, i32 64)
   %t3 = call ptr @"??C?$Ref@UShader@@@@QEBAPEAUShader@@XZ"(ptr %v27)
   br i1 true, label %L1, label %L2
 L1:

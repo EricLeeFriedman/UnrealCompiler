@@ -26,10 +26,10 @@ L0:
   %t0 = zext i1 %a0 to i8
   store i8 %t0, ptr %v15, align 1
   store i32 %a1, ptr %v16, align 4
-  %t1 = load i8, ptr %v15, align 1
-  %t2 = trunc i8 %t1 to i1
-  %t3 = load i32, ptr %v16, align 4
-  %t4 = invoke i32 @"?checked@@YAH_NH@Z"(i1 zeroext %t2, i32 %t3)
+  %t1 = load i32, ptr %v16, align 4
+  %t2 = load i8, ptr %v15, align 1
+  %t3 = trunc i8 %t2 to i1
+  %t4 = invoke i32 @"?checked@@YAH_NH@Z"(i1 zeroext %t3, i32 %t1)
           to label %L5 unwind label %L1
 L5:
   ret i32 %t4

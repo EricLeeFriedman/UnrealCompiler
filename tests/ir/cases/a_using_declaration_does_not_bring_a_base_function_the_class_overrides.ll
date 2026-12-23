@@ -60,8 +60,8 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v17, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v17, align 4
   store i32 100, ptr %m0, align 4
+  %t1 = load i32, ptr %v17, align 4
   %t2 = load ptr, ptr %t0, align 8
   %t3 = getelementptr inbounds ptr, ptr %t2, i64 1
   %t4 = load ptr, ptr %t3, align 8

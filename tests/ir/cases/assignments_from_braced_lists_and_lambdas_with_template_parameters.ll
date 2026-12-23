@@ -171,11 +171,11 @@ L0:
   store ptr %a0, ptr %v59, align 8
   %t0 = load ptr, ptr %v59, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load ptr, ptr %t1, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = getelementptr inbounds i8, ptr %t3, i64 16
-  %t5 = load i32, ptr %t4, align 4
-  %t6 = call ptr @"??$Ptr@H@Prop@@QEBAPEAHPEAXH@Z"(ptr %t0, ptr %t2, i32 %t5)
+  %t2 = getelementptr inbounds i8, ptr %t1, i64 16
+  %t3 = load i32, ptr %t2, align 4
+  %t4 = load ptr, ptr %this.addr, align 8
+  %t5 = load ptr, ptr %t4, align 8
+  %t6 = call ptr @"??$Ptr@H@Prop@@QEBAPEAHPEAXH@Z"(ptr %t0, ptr %t5, i32 %t3)
   ret ptr %t6
 }
 

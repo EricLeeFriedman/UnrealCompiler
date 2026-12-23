@@ -112,12 +112,12 @@ L0:
 L1:
   br label %L3
 L2:
-  %t5 = load ptr, ptr %v59, align 8
-  %t6 = load i64, ptr %t5, align 8
-  %t7 = load ptr, ptr %v60, align 8
-  %t8 = load i64, ptr %t7, align 8
-  %t9 = load ptr, ptr %v61, align 8
-  %t10 = call ptr @"??$Make@_K_K@@YAPEAUstring_@@_K0PEBD@Z"(i64 %t6, i64 %t8, ptr %t9)
+  %t5 = load ptr, ptr %v61, align 8
+  %t6 = load ptr, ptr %v60, align 8
+  %t7 = load i64, ptr %t6, align 8
+  %t8 = load ptr, ptr %v59, align 8
+  %t9 = load i64, ptr %t8, align 8
+  %t10 = call ptr @"??$Make@_K_K@@YAPEAUstring_@@_K0PEBD@Z"(i64 %t9, i64 %t7, ptr %t5)
   br label %L3
 L3:
   %t11 = phi ptr [ null, %L1 ], [ %t10, %L2 ]

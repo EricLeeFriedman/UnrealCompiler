@@ -47,9 +47,9 @@ L0:
   %t3 = zext i1 true to i8
   store i8 %t3, ptr %t2, align 1
   %t4 = getelementptr inbounds i8, ptr %t1, i64 16
-  %t5 = load ptr, ptr %v56, align 8
-  %t6 = load ptr, ptr %v57, align 8
-  call void @"??$CreateSP@U?$STableRow@H@@@?$TDelegate@$$A6APEBUFBrush@@XZ@@SA?AV0@PEAU?$STableRow@H@@P81@EBAPEBUFBrush@@XZ@Z"(ptr sret([16 x i8]) align 8 %t4, ptr %t5, ptr %t6)
+  %t5 = load ptr, ptr %v57, align 8
+  %t6 = load ptr, ptr %v56, align 8
+  call void @"??$CreateSP@U?$STableRow@H@@@?$TDelegate@$$A6APEBUFBrush@@XZ@@SA?AV0@PEAU?$STableRow@H@@P81@EBAPEBUFBrush@@XZ@Z"(ptr sret([16 x i8]) align 8 %t4, ptr %t6, ptr %t5)
   %t7 = load ptr, ptr %this.addr, align 8
   ret ptr %t7
 }

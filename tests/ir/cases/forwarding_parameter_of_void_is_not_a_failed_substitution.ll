@@ -3,11 +3,11 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [4 x i8], align 4
+  %m0 = alloca [4 x i8], align 4
+  %m1 = alloca [1 x i8], align 1
   %v43 = alloca [1 x i8], align 1
-  store i32 41, ptr %m1, align 4
-  %t0 = call i32 @"??$call@UFn@@H@Invoker@@SAH$$QEAUFn@@$$QEAH@Z"(ptr %m0, ptr %m1)
+  store i32 41, ptr %m0, align 4
+  %t0 = call i32 @"??$call@UFn@@H@Invoker@@SAH$$QEAUFn@@$$QEAH@Z"(ptr %m1, ptr %m0)
   ret i32 %t0
 }
 

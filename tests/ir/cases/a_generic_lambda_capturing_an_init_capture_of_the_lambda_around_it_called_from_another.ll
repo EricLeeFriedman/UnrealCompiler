@@ -45,10 +45,10 @@ L3:
   br label %L5
 L4:
   %t11 = load ptr, ptr %v27, align 8
-  %t12 = load ptr, ptr %v27, align 8
-  %t13 = load i32, ptr %v28, align 4
-  %t14 = add nsw i32 %t13, 1
-  %t15 = call i32 @"lambda.6"(ptr %t11, ptr %t12, i32 %t14)
+  %t12 = load i32, ptr %v28, align 4
+  %t13 = add nsw i32 %t12, 1
+  %t14 = load ptr, ptr %v27, align 8
+  %t15 = call i32 @"lambda.6"(ptr %t11, ptr %t14, i32 %t13)
   %t16 = add nsw i32 %t15, 1
   br label %L5
 L5:

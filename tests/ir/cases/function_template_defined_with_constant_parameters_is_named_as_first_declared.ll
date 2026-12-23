@@ -15,20 +15,20 @@ L0:
   store ptr %v51, ptr %v52, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v53, i8 0, i64 8, i1 false)
   store ptr null, ptr %v53, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v52, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v53, i64 8, i1 false)
   %t0 = load i64, ptr %m0, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v53, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v52, i64 8, i1 false)
   %t1 = load i64, ptr %m1, align 8
-  call void @"??$use@U?$A@H@@@@YAXU?$A@H@@0@Z"(i64 %t0, i64 %t1)
+  call void @"??$use@U?$A@H@@@@YAXU?$A@H@@0@Z"(i64 %t1, i64 %t0)
   %t2 = load i32, ptr %v51, align 4
   %t3 = icmp eq i32 %t2, 1
   br i1 %t3, label %L1, label %L2
 L1:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %v52, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %v53, i64 8, i1 false)
   %t4 = load i64, ptr %m2, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m3, ptr align 8 %v53, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m3, ptr align 8 %v52, i64 8, i1 false)
   %t5 = load i64, ptr %m3, align 8
-  %t6 = call i32 @"??$use2@U?$A@H@@@@YAHU?$A@H@@0@Z"(i64 %t4, i64 %t5)
+  %t6 = call i32 @"??$use2@U?$A@H@@@@YAHU?$A@H@@0@Z"(i64 %t5, i64 %t4)
   %t7 = icmp eq i32 %t6, 1
   br label %L2
 L2:
@@ -51,11 +51,11 @@ L0:
   %v30 = alloca [8 x i8], align 8
   store i64 %a0, ptr %v29, align 8
   store i64 %a1, ptr %v30, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v29, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v30, i64 8, i1 false)
   %t0 = load i64, ptr %m0, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v30, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v29, i64 8, i1 false)
   %t1 = load i64, ptr %m1, align 8
-  call void @"??$fillb@U?$A@H@@@@YAXU?$A@H@@0_N@Z"(i64 %t0, i64 %t1, i1 zeroext true)
+  call void @"??$fillb@U?$A@H@@@@YAXU?$A@H@@0_N@Z"(i64 %t1, i64 %t0, i1 zeroext true)
   ret void
 }
 
@@ -69,11 +69,11 @@ L0:
   %v35 = alloca [8 x i8], align 8
   store i64 %a0, ptr %v34, align 8
   store i64 %a1, ptr %v35, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v34, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v35, i64 8, i1 false)
   %t0 = load i64, ptr %m0, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v35, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v34, i64 8, i1 false)
   %t1 = load i64, ptr %m1, align 8
-  %t2 = call i32 @"??$countb@U?$A@H@@@@YAHU?$A@H@@0_N@Z"(i64 %t0, i64 %t1, i1 zeroext true)
+  %t2 = call i32 @"??$countb@U?$A@H@@@@YAHU?$A@H@@0_N@Z"(i64 %t1, i64 %t0, i1 zeroext true)
   ret i32 %t2
 }
 

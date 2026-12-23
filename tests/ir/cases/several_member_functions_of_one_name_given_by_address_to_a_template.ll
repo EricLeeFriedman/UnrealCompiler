@@ -131,10 +131,10 @@ L0:
   store i32 %t4, ptr %t5, align 4
   %t6 = load ptr, ptr %v38, align 8
   %t7 = load ptr, ptr %v40, align 8
-  %t8 = load i32, ptr %v80, align 4
-  %t9 = load i8, ptr %v81, align 1
-  %t10 = trunc i8 %t9 to i1
-  call void %t7(ptr %t6, i32 %t8, i1 zeroext %t10)
+  %t8 = load i8, ptr %v81, align 1
+  %t9 = trunc i8 %t8 to i1
+  %t10 = load i32, ptr %v80, align 4
+  call void %t7(ptr %t6, i32 %t10, i1 zeroext %t9)
   ret void
 }
 

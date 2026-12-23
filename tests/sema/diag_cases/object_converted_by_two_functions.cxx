@@ -86,3 +86,13 @@ void calls(Both both, Hides hides, Sees sees, Method m, Beside d) {
   m.take(both, d);  // error
   m.take(sees, d);
 }
+
+struct Pointers { operator const wchar_t*() const; operator wchar_t*() const; operator const char*() const; operator char*() const; };
+struct WithNot : Pointers { bool operator!() const; };
+bool operator&&(const Pointers&, int);
+bool negated(const Pointers& a, const WithNot& b) {
+  if (!b) return false;
+  wchar_t* text = static_cast<wchar_t*>(b);
+  if (a && 1) return text != nullptr;
+  return !a;  // error
+}

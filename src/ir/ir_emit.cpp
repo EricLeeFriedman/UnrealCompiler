@@ -21199,6 +21199,37 @@ static Str binding_address(Emit* e, const BindingOf& b, const Val& object, u32 n
     return address;
 }
 
+// The temporary what "get<i>" gives by value is in, [dcl.struct.bind]/4: ended with the scope.
+static Str binding_value(Emit* e, const BindingOf& b, const Val& object, u32 node) {
+    Sema* s = e->s;
+    QualType held = canonical(s, b.element) & ~kQualMask;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (b.element == 0 || !sema_size_align(s, held, &size, &align, &why) || size == 0 || size > 0xFFFFFFFFull) {
+        fail(e, "a structured binding to what get gives by value of this type");
+        return Str{};
+    }
+    Str slot = temp_slot(e, static_cast<u32>(size), align);
+    if (e->why != nullptr) return Str{};
+    if (canonical_type(s, held).kind == TypeKind::Record) {
+        if ((canonical(s, b.got.type) & ~kQualMask) != held || plain_layout(s, held) == nullptr) {
+            fail(e, "a structured binding to what get gives by value of this type");
+            return Str{};
+        }
+        call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, slot);
+    } else {
+        Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, Str{});
+        if (e->why != nullptr) return Str{};
+        store(e, convert(e, got, held, false), slot);
+    }
+    if (e->why != nullptr) return Str{};
+    flush_temps(e);
+    push_clean(e, slot, held);
+    eh_mark(e);
+    return slot;
+}
+
 // The names of the structured binding `whole`, once the object they are of is made: each one's
 // slot given the address of what it names, an element, a member, or what "get<i>" refers to.
 void bind_names(Emit* e, u32 whole, u32 node) {
@@ -21237,7 +21268,8 @@ void bind_names(Emit* e, u32 whole, u32 node) {
             object = local_value(e, whole, whole_type);
         }
         if (e->why != nullptr) return;
-        Str address = binding_address(e, b, object, node);
+        // (What "get<i>" gives by value is kept in a temporary that lasts as long as the name.)
+        Str address = b.kind == kBindTuple && b.got.category == kPrvalue ? binding_value(e, b, object, node) : binding_address(e, b, object, node);
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store ptr %.*s, ptr %%v%u, align 8\n", S(address), name);

@@ -8712,7 +8712,7 @@ Val binary_expr(Emit* e, u32 node) {
     }
     Tok op = tok_at(s, n.tok).kind;
     if ((op == Tok::AmpAmp || op == Tok::PipePipe) && scalar_of(s, typed.type).kind == kVector) return vector_logical(e, n, op == Tok::AmpAmp, typed.type);
-    if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical(e, n, op == Tok::AmpAmp, typed.type);
+    if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical(e, n, op == Tok::AmpAmp, type_builtin(s, Builtin::Bool));
     if ((op == Tok::ArrowStar || op == Tok::PeriodStar) && typed.type != 0) {
         Expr held = body_expr(&e->typer, n.last);
         Val object = op == Tok::ArrowStar ? arrow_star_object(e, n.first) : expr(e, n.first);
@@ -8720,6 +8720,8 @@ Val binary_expr(Emit* e, u32 node) {
         return data_member_access(e, op, object, Val{}, n.last, held.type, typed.type);
     }
     bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
+    // (What a comparison gives here is one bit, a bool: C's int is made from it where it is used.)
+    const QualType truth = s->p->lang_c && compares && scalar_of(s, typed.type).kind == kInt ? type_builtin(s, Builtin::Bool) : typed.type;
     Val a = compares ? pointer_operand(e, n.first, n.last) : rvalue(e, n.first);
     Val b = compares ? pointer_operand(e, n.last, n.first) : rvalue(e, n.last);
     if (e->why != nullptr) return Val{};
@@ -8805,7 +8807,7 @@ Val binary_expr(Emit* e, u32 node) {
             } else if (op != Tok::EqualEqual) {
                 return fail(e, "an ordering of pointers to members");
             }
-            return convert(e, result, typed.type, false);
+            return convert(e, result, truth, false);
         }
         if (a.scalar.kind == kPair || b.scalar.kind == kPair) {
             // Two pointers to member functions: the same function, and either null or with the
@@ -8843,7 +8845,7 @@ Val binary_expr(Emit* e, u32 node) {
             } else if (op != Tok::EqualEqual) {
                 return fail(e, "an ordering of pointers to member functions");
             }
-            return convert(e, result, typed.type, false);
+            return convert(e, result, truth, false);
         }
     }
     if ((op == Tok::EqualEqual || op == Tok::ExclaimEqual) && (a.scalar.kind == kComplex || b.scalar.kind == kComplex)) {
@@ -8852,11 +8854,11 @@ Val binary_expr(Emit* e, u32 node) {
         result.scalar = Scalar{kBool, 1, false};
         result.text = complex_equal(e, op, a, b);
         if (e->why != nullptr) return Val{};
-        return convert(e, result, typed.type, false);
+        return convert(e, result, truth, false);
     }
     switch (op) {
         case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual:
-            return comparison(e, op, a, b, typed.type);
+            return comparison(e, op, a, b, truth);
         case Tok::Spaceship: {
             // "a <=> b" of whole numbers, bools or pointers: a std::strong_ordering, which is one
             // signed byte: -1, 0 or 1. Of floating numbers a std::partial_ordering, the same
@@ -9479,6 +9481,8 @@ Val unary_expr(Emit* e, u32 node) {
             if (e->why != nullptr) return Val{};
             ensure_block(e);
             v.text = temp_name(e);
+            v.type = type_builtin(s, Builtin::Bool);  // (one bit, which C's int is made from where it is used)
+            v.scalar = Scalar{kBool, 8, false};
             putf(e->out, "  %.*s = xor i1 %.*s, true\n", S(v.text), S(bit));
             return v;
         }

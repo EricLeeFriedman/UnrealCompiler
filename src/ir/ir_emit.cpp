@@ -3419,6 +3419,7 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
 }
 
 static bool member_of_explicit_specialization(Sema* s, u32 decl);
+static bool gnu_attribute(Sema* s, u32 decl, Str word);
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
 // Whether the function `definition`, in `inst`, is generated only where it is used: one that
 // other object files may define too. (And a function template's instance the program
@@ -9833,6 +9834,16 @@ Val conditional_made(Emit* e, u32 node, Str into) {
     ++e->conditional;
     for (u32 i = 0; i < 2; ++i) {
         begin_block(e, labels[i]);
+        if (made.len == 0 && s->p->nodes.data[operands[i]].kind == NodeKind::Throw) {
+            // (An operand that throws, "c ? a : throw x": no value; its path never reaches the join.)
+            expr(e, operands[i]);
+            if (e->why != nullptr) return Val{};
+            values[i] = is_lvalue ? str_lit("null") : str_lit("poison");
+            ensure_block(e);
+            from[i] = e->block;
+            branch(e, end);
+            continue;
+        }
         if (is_lvalue) {
             // (An operand of another class than the result's, converted by its conversion
             // function to a reference to it, "c ? proxy : value": not followed; its own address
@@ -9847,16 +9858,6 @@ Val conditional_made(Emit* e, u32 node, Str into) {
                 if (to.kind != TypeKind::Record || !is_base_of(s, Entity{to.a, to.d}, Entity{operand_class.a, operand_class.d}, &derived, &why, 0) || !derived) {
                     return fail(e, "a conditional of lvalues of two classes, one converted by a conversion function");
                 }
-            }
-            if (s->p->nodes.data[operands[i]].kind == NodeKind::Throw) {
-                // (An operand that throws, "c ? a : throw x": no value; its path never reaches the join.)
-                expr(e, operands[i]);
-                if (e->why != nullptr) return Val{};
-                values[i] = str_lit("null");
-                ensure_block(e);
-                from[i] = e->block;
-                branch(e, end);
-                continue;
             }
             Val v = with_address(e, expr(e, operands[i]));
             if (e->why == nullptr && !v.is_lvalue) {
@@ -10450,6 +10451,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     // (A conversion function returns what it converts to, which its declaration's type does not say.)
     if (closure == nullptr && d.name == kNameConversion) ft.a = conversion_target(s, callee, callee_inst);
     if (ft.kind != TypeKind::Function) return fail(e, "a call of something that is not a function");
+    if (closure == nullptr && callee != 0 && gnu_attribute(s, callee, str_lit("sysv_abi"))) return fail(e, "a call of a __attribute__((sysv_abi)) function");
     if (closure == nullptr && callee != 0) ft.flags |= declared_convention(s, callee, callee_inst);
     Str name = closure != nullptr ? closure->name : is_virtual ? Str{} : mangled(e, callee, callee_inst);
     if (name.len == 0 && !is_virtual) return fail(e, "a call of a function with no mangled name yet");
@@ -17005,7 +17007,8 @@ Val cast_expr(Emit* e, u32 node) {
         const Type tc = canonical_type(s, to);
         if (tc.kind == TypeKind::Pointer) {
             const Type fc = canonical_type(s, from);
-            if (fc.kind != TypeKind::Pointer) return fail(e, "dynamic_cast");
+            // ("dynamic_cast<A*>(b)" of an array "B b[1]": a pointer to its first element.)
+            if (fc.kind != TypeKind::Pointer && fc.kind != TypeKind::Array) return fail(e, "dynamic_cast");
             from = canonical(s, fc.a) & ~kQualMask;
             to = canonical(s, tc.a) & ~kQualMask;
         }
@@ -23324,6 +23327,7 @@ static bool member_of_explicit_specialization(Sema* s, u32 decl) {
 // Where a declaration of `decl` says "__attribute__((word))" (or "__word__"), among its
 // specifiers or after its declarator: "weak", "constructor". The word's token, or 0.
 static u32 gnu_attribute_at(Sema* s, u32 decl, Str word) {
+    if (!sema_writes_gnu_attribute(s, word)) return 0;
     u32 all[16] = {};
     u32 count = sema_redeclarations(s, decl, all, 16);
     for (u32 i = 0; i < count; ++i) {
@@ -23350,6 +23354,16 @@ static bool gnu_attribute(Sema* s, u32 decl, Str word) {
     return gnu_attribute_at(s, decl, word) != 0;
 }
 
+// "section \"name\"" for "__attribute__((section("name")))" on `decl`, after `before`; empty without one.
+static Str section_text(Sema* s, Arena* out, u32 decl, const char* before) {
+    u32 tok = gnu_attribute_at(s, decl, str_lit("section"));
+    if (tok == 0 || !tok_is(s, tok + 1, Tok::LParen) || tok_at(s, tok + 2).kind != Tok::StringLiteral) return Str{};
+    Str quoted = pp_spelling(s->p->pp, out, tok_at(s, tok + 2));
+    char* text = static_cast<char*>(arena_push(out, quoted.len + 32, 1));
+    int length = std::snprintf(text, quoted.len + 32, "%ssection %.*s", before, static_cast<int>(quoted.len), quoted.data);
+    return Str{text, static_cast<u64>(length)};
+}
+
 // The priority of "__attribute__((constructor(101)))" or "destructor": 65535 if it gives none.
 static u32 gnu_attribute_priority(Sema* s, u32 tok) {
     if (!tok_is(s, tok + 1, Tok::LParen) || !tok_is(s, tok + 3, Tok::RParen)) return 65535;
@@ -23367,9 +23381,14 @@ static u32 gnu_attribute_priority(Sema* s, u32 tok) {
 
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     const char* plain = plain_linkage_of(s, decl, inst, is_function, comdat);
+    if (gnu_attribute(s, decl, str_lit("internal_linkage"))) {
+        *comdat = false;
+        return "internal ";
+    }
     // (A C function declared "__attribute__((weak))": one the linker drops for another
     // definition, as clang has it.)
-    if (s->p->lang_c && is_function && plain[0] == 'd' && gnu_attribute(s, decl, str_lit("weak"))) {
+    // (In C++ too, functions and variables.)
+    if (plain[0] == 'd' && gnu_attribute(s, decl, str_lit("weak"))) {
         *comdat = false;
         return "weak dso_local ";
     }
@@ -25965,6 +25984,12 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     }
     if (ft.kind != TypeKind::Function) {
         fail(e, "a function with no type");
+    } else if (gnu_attribute(s, fn, str_lit("sysv_abi"))) {
+        fail(e, "a __attribute__((sysv_abi)) function");
+    } else if (d.init != 0 && p->nodes.data[d.init].first != 0 && p->nodes.data[p->nodes.data[d.init].first].first != 0 &&
+               (gnu_attribute(s, fn, str_lit("naked")) || sema_declspec(s, fn, str_lit("naked")))) {
+        // (With a body of its own it cannot have the frame every function here is given.)
+        fail(e, "a naked function");
     } else if (has_this && e->this_class == 0) {
         fail(e, "a member function of a class that is not known");
     } else {
@@ -26129,7 +26154,8 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         e->coroutine = d.init != 0 && has_coroutine_operator(p, d.init, 0);
         if (e->coroutine) put(e->out, str_lit(" presplitcoroutine"));
         e->features_at = put_target_features(e, fn) ? 0 : arena_pos(e->out);
-        putf(e->out, "%s {\nL0:\n", comdat ? " comdat" : "");
+        Str section = section_text(s, m->scratch, fn, " ");
+        putf(e->out, "%.*s%s {\nL0:\n", S(section), comdat ? " comdat" : "");
         e->labels = 1;
         e->slots_at = arena_pos(e->out);  // where the temporaries' slots go once they are known
         // (Declared not to throw: "noexcept", or a destructor that is not noexcept(false), nor
@@ -26597,7 +26623,8 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         emit_global_made(m, var, type, 0);
         return;
     }
-    putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", max_of(scalar_align(sc), sema_decl_align(s, var, 0)));
+    Str section = section_text(s, m->scratch, var, ", ");
+    putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(scalar_align(sc), sema_decl_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
 
@@ -26889,7 +26916,8 @@ static void emit_variable_here(Module* m, u32 var) {
         Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, below_zero);
         put(m->out, text);
     }
-    putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", max_of(scalar_align(sc), sema_decl_align(s, var, 0)));
+    Str section = section_text(s, m->scratch, var, ", ");
+    putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(scalar_align(sc), sema_decl_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
 
@@ -28587,7 +28615,8 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
     Arena* out = e->m->out;
     if (comdat) putf(out, "$\"%.*s\" = comdat any\n\n", S(name));
     align = max_of(align, sema_decl_align(e->s, var, inst));  // (as declared, "alignas(16) static const float T[4]")
-    putf(out, "@\"%.*s\" = %s%s %.*s%s, align %u\n\n", S(name), linkage, is_constant ? "constant" : "global", S(value), comdat ? ", comdat" : "", align);
+    Str section = section_text(e->s, e->m->scratch, var, ", ");
+    putf(out, "@\"%.*s\" = %s%s %.*s%.*s%s, align %u\n\n", S(name), linkage, is_constant ? "constant" : "global", S(value), S(section), comdat ? ", comdat" : "", align);
     return true;
 }
 

@@ -2176,6 +2176,7 @@ cpp23/constexpr-nonlit17.C
 cpp23/constexpr-nonlit7.C
 cpp23/cplusplus.C
 cpp23/decltype2.C
+cpp23/elision1.C
 cpp23/explicit-obj-basic1.C
 cpp23/explicit-obj-basic3.C
 cpp23/explicit-obj-basic4.C
@@ -2273,6 +2274,7 @@ cpp2a/concepts-new1.C
 cpp2a/concepts-nodiscard1.C
 cpp2a/concepts-nondep2.C
 cpp2a/concepts-nondep4.C
+cpp2a/concepts-p2113b.C
 cpp2a/concepts-partial-spec10.C
 cpp2a/concepts-partial-spec11.C
 cpp2a/concepts-partial-spec12.C

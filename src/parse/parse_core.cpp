@@ -73,8 +73,11 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
             case Kw::public_: case Kw::reinterpret_cast_: case Kw::requires_: case Kw::static_cast_: case Kw::template_:
             case Kw::this_: case Kw::throw_: case Kw::true_: case Kw::try_: case Kw::typeid_: case Kw::typename_:
             case Kw::using_: case Kw::virtual_: case Kw::wchar_t_: case Kw::interface_: case Kw::super:
-            case Kw::if_exists: case Kw::if_not_exists: case Kw::type_trait:
+            case Kw::if_exists: case Kw::if_not_exists:
                 kw = Kw::none;
+                break;
+            case Kw::type_trait:  // (clang has these two in C, and no other)
+                if (!str_eq(str_from_cstr(s.text), str_lit("__is_destructible")) && !str_eq(str_from_cstr(s.text), str_lit("__is_nothrow_destructible"))) kw = Kw::none;
                 break;
             default: break;
         }
@@ -446,6 +449,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->closer_log.init(&p->arena);
     p->diags.init(&p->arena);
     p->static_asserts.init(&p->arena);
+    p->skipped_groups.init(&p->arena);
     p->rivals.init(&p->arena);
     p->guesses.init(&p->arena);
     p->tok_ref.data = push_array_zero<u32>(&p->ref_arena, p->toks.count);

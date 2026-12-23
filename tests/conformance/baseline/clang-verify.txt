@@ -708,6 +708,7 @@ SemaTemplate/class-template-noexcept.cpp
 SemaTemplate/concepts-GH53354.cpp
 SemaTemplate/concepts-GH86757.cpp
 SemaTemplate/concepts-no-early-substitution.cpp
+SemaTemplate/concepts-recursive-inst.cpp
 SemaTemplate/crash-unparsed-exception.cpp
 SemaTemplate/cxx17-inline-variables.cpp
 SemaTemplate/cxx2a-constraint-caching.cpp

@@ -509,6 +509,7 @@ enum class DiagCode : u16 {
     NoDeductionGuide,
     MemberOfNonClass,
     NotDeletable,
+    CastNotAllowed,
     InvalidConversion,
     NoMember,
     MemberInTwoBases,

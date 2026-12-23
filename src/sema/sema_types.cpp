@@ -747,6 +747,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberOfNonClass: return "a member is named of something that is not a class, or through the wrong one of '.' and '->'";
         case DiagCode::NotDeletable: return "what is deleted is not a pointer";
         case DiagCode::NoDeductionGuide: return "no viable constructor or deduction guide for deduction of template arguments";
+        case DiagCode::CastNotAllowed: return "this cast is not allowed between these types";
         case DiagCode::UndeclaredIdentifier: return "a name that is not declared";
         case DiagCode::UnknownTypeName: return "a type name that is not declared";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";

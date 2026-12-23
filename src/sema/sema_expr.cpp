@@ -11159,6 +11159,104 @@ static bool static_cast_certainly_invalid(Sema* s, QualType to, QualType from) {
     return up != 1 && down != 1;
 }
 
+// ---- named casts that no conversion answers, [expr.const.cast], [expr.reinterpret.cast], [expr.static.cast], [expr.dynamic.cast] ----
+
+// Whether the types are the same apart from the qualifiers at each level of pointers, arrays and pointers to members
+// ("similar", [conv.qual]); an array of unknown bound is similar to one of any.
+static bool similar_types(Sema* s, QualType a, QualType b) {
+    for (u32 depth = 0; depth < 32; ++depth) {
+        a = canonical(s, a) & ~kQualMask;
+        b = canonical(s, b) & ~kQualMask;
+        const Type at = canonical_type(s, a);
+        const Type bt = canonical_type(s, b);
+        if (at.kind != bt.kind) return a == b;
+        if (at.kind == TypeKind::Array) {
+            if (at.b != bt.b && !((at.flags | bt.flags) & kTypeIncomplete)) return false;
+        } else if (at.kind == TypeKind::MemberPointer) {
+            if ((canonical(s, at.b) & ~kQualMask) != (canonical(s, bt.b) & ~kQualMask)) return false;
+        } else if (at.kind != TypeKind::Pointer) {
+            return a == b;
+        }
+        a = at.a;
+        b = bt.a;
+    }
+    return true;
+}
+
+// The qualifiers of a type, an array's being those of its elements.
+static u32 object_qualifiers(Sema* s, QualType type) {
+    u32 quals = 0;
+    for (u32 depth = 0; depth < 32; ++depth) {
+        const QualType c = canonical(s, type);
+        quals |= qt_quals(c);
+        const Type t = canonical_type(s, c);
+        if (t.kind != TypeKind::Array) break;
+        type = t.a;
+    }
+    return quals;
+}
+
+// Whether a cast from a pointee of `from` to one of `to` drops const or volatile.
+static bool drops_qualifiers(Sema* s, QualType from, QualType to) {
+    return (object_qualifiers(s, from) & ~object_qualifiers(s, to) & (kQualConst | kQualVolatile)) != 0;
+}
+
+// Whether `word`_cast<`to`>(value) is certainly not a cast the language has, the value's type and the target known.
+static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& from) {
+    const Type tc = canonical_type(s, to);
+    const bool to_ref = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+    const bool glvalue = from.category == kLvalue || from.category == kXvalue;
+    const QualType source = decayed(s, from);
+    const Type fc = canonical_type(s, from.type);
+    const Type dc = canonical_type(s, source);
+    const bool from_null = from.is_null || (dc.kind == TypeKind::Builtin && dc.builtin == Builtin::NullPtr);
+    const bool to_number = is_arithmetic(tc) || tc.kind == TypeKind::Enum;
+    const bool from_number = is_arithmetic(dc) || dc.kind == TypeKind::Enum;
+    if (tc.kind == TypeKind::LValueRef && !glvalue && (word == Kw::const_cast_ || word == Kw::reinterpret_cast_)) return true;
+    if (word == Kw::const_cast_) {
+        if (tc.kind == TypeKind::MemberPointer) return canonical_type(s, tc.a).kind == TypeKind::Function;
+        if (to_ref) return canonical_type(s, tc.a).kind == TypeKind::Function || !similar_types(s, tc.a, from.type);
+        if (tc.kind != TypeKind::Pointer || canonical_type(s, tc.a).kind == TypeKind::Function) return true;
+        return !from_null && (dc.kind != TypeKind::Pointer || !similar_types(s, to, source));
+    }
+    if (word == Kw::reinterpret_cast_) {
+        if (to_ref) return glvalue && drops_qualifiers(s, from.type, tc.a);
+        if (tc.kind == TypeKind::Record || (tc.kind == TypeKind::Builtin && (tc.builtin == Builtin::Void || tc.builtin == Builtin::NullPtr || is_floating(tc.builtin)))) return true;
+        // (An integer or an enumeration is only cast to its own type.)
+        if (to_number) return from_number && (canonical(s, source) & ~kQualMask) != (canonical(s, to) & ~kQualMask);
+        if (tc.kind == TypeKind::Pointer) {
+            if (dc.kind == TypeKind::Record || (dc.kind == TypeKind::Builtin && (is_floating(dc.builtin) || dc.builtin == Builtin::NullPtr))) return true;
+            return dc.kind == TypeKind::Pointer && drops_qualifiers(s, dc.a, tc.a);
+        }
+        return false;
+    }
+    if (word == Kw::static_cast_) {
+        if (tc.kind == TypeKind::Pointer) {
+            if (from_null) return false;
+            if (from_number) return true;
+            if (dc.kind != TypeKind::Pointer) return false;
+            const Type tp = canonical_type(s, tc.a);
+            const Type fp = canonical_type(s, dc.a);
+            if (tp.kind == TypeKind::Function || fp.kind == TypeKind::Function) return false;
+            if (drops_qualifiers(s, dc.a, tc.a)) return true;
+            if ((tp.kind == TypeKind::Builtin && tp.builtin == Builtin::Void) || (fp.kind == TypeKind::Builtin && fp.builtin == Builtin::Void)) return false;
+            if (tp.kind == TypeKind::Record && fp.kind == TypeKind::Record) return static_cast_certainly_invalid(s, to, source);
+            return !similar_types(s, tc.a, dc.a);
+        }
+        // (To a number that is not bool: not from a pointer.)
+        if (to_number) return dc.kind == TypeKind::Pointer && !(tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Bool);
+        return false;
+    }
+    if (word == Kw::dynamic_cast_) {
+        if (to_ref) return canonical_type(s, tc.a).kind != TypeKind::Record || fc.kind != TypeKind::Record;
+        if (tc.kind != TypeKind::Pointer) return true;
+        const Type tp = canonical_type(s, tc.a);
+        if (tp.kind != TypeKind::Record && !(tp.kind == TypeKind::Builtin && tp.builtin == Builtin::Void)) return true;
+        return !from_null && (dc.kind != TypeKind::Pointer || canonical_type(s, dc.a).kind != TypeKind::Record || drops_qualifiers(s, dc.a, tc.a));
+    }
+    return false;
+}
+
 Expr cast_expr(Typer* t, const Node& n) {
     Sema* s = t->s;
     if (n.kind == NodeKind::Construct && n.first != 0 && kw_at(s, s->p->nodes.data[n.first].tok) == Kw::auto_) {
@@ -11193,6 +11291,15 @@ Expr cast_expr(Typer* t, const Node& n) {
         s->p->nodes.data[value_node].next == 0 && s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack &&
         (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer)) {
         report_ambiguous_base(t, n.tok, type_expr(t, value_node, 1), type, true, word == Kw::dynamic_cast_);
+    }
+    if (n.kind == NodeKind::NamedCast && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && value_node != 0 &&
+        s->p->nodes.data[value_node].next == 0 && s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack &&
+        !is_unresolved(s, type)) {
+        const Expr given = type_expr(t, value_node, 1);
+        // (An overloaded function's name has no type of its own here.)
+        if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind != TypeKind::Function && named_cast_not_allowed(s, kw_at(s, n.tok), type, given)) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+        }
     }
     if (c.kind == TypeKind::LValueRef) return lvalue(canonical(s, c.a));
     if (c.kind == TypeKind::RValueRef) {

@@ -127,6 +127,16 @@ int noexcept_in(Sema* s, u32 fn, u32 inst) {
 
 static bool implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
 
+// What a class declares that bears on how an object of its own is moved.
+struct MoveDeclared {
+    bool copy_or_move_ctor;  // a constructor taking the class by reference, or a constructor template
+    bool anything;           // one of those, an operator= or a destructor: it is not given the plain ones
+    bool hidden_ctor;        // a copy or move constructor that is private or protected
+    bool hidden_assign;      // such an operator=
+};
+
+static bool move_declared(Sema* s, u32 decl, u32 inst, MoveDeclared* out);
+
 namespace {
 
 enum class Trait : u32 {
@@ -400,8 +410,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         u32 base = 0;
         if (!class_facts(s, bases[i].decl, bases[i].inst, &base, &why, depth + 1)) return kClassUnknown;
         facts |= base & kClassInherited;
-        // (Copied only from a non-const object, and not moved: so is the class derived from it.)
-        if ((base & kClassCopyNonConst) && !(base & (kClassNonTrivialMove | kClassDefaultedMove))) facts |= kClassCopyNonConst;
+        // (Copied only from a non-const object: so is the class derived from it.)
+        facts |= base & kClassCopyNonConst;
+        // (A base with no copy assignment leaves the class none.)
+        if (base & kClassMoveNoCopyAssign) facts |= kClassDeletedCopyAssign;
         // A base that declares a move and no copy has its copy deleted, and so has the class's.
         if (base & kClassMoveNoCopy) facts |= kClassDeletedCopy;
         // A base's private destructor deletes the class's own, unless the base befriends it.
@@ -477,8 +489,9 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 }
                 facts |= inner & kClassInherited;
                 if (inner & kClassMoveNoCopy) facts |= kClassDeletedCopy;
-                // (Copied only from a non-const object, and not moved: so is what holds it.)
-                if ((inner & kClassCopyNonConst) && !(inner & (kClassNonTrivialMove | kClassDefaultedMove))) facts |= kClassCopyNonConst;
+                // (Copied only from a non-const object: so is what holds it.)
+                facts |= inner & kClassCopyNonConst;
+                if (inner & kClassMoveNoCopyAssign) facts |= kClassDeletedCopyAssign;
                 // (A union cannot tell which member it holds: one not copied trivially deletes its copy.)
                 if (p->decls.data[def].flags & kDeclUnion) {
                     if (inner & kClassNonTrivialCopy) facts |= kClassDeletedCopy;
@@ -1119,6 +1132,12 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
             return unknown ? Answer::Unknown : Answer::Yes;
         case Trait::IsTriviallyCopyable:
             if (!copyable) return Answer::No;
+            // (Copied only from a non-const object because of what it holds: as clang has it, not.)
+            if (!unknown && (facts & kClassCopyNonConst)) {
+                MoveDeclared declared = {};
+                if (!move_declared(s, c.a, c.d, &declared)) return Answer::Unknown;
+                if (!declared.copy_or_move_ctor) return Answer::No;
+            }
             return unknown ? Answer::Unknown : Answer::Yes;
         case Trait::IsTrivial:
             if (!copyable || !trivial_default) return Answer::No;
@@ -2185,6 +2204,8 @@ static Answer given_assignment_nothrow(Sema* s, const Type& tt, QualType target,
             if (s->p->decls.data[field].kind != DeclKind::Field) continue;
             part = decl_type(s, field, layout->inst);
             if (part == 0 || is_unresolved(s, part)) return Answer::Unknown;
+            // (An array member is assigned element by element.)
+            while (type_of(s, canonical(s, part)).kind == TypeKind::Array) part = type_of(s, canonical(s, part)).a;
             if (type_of(s, canonical(s, part)).kind != TypeKind::Record) continue;
         }
         QualType plain_part = canonical(s, part) & ~kQualMask;
@@ -2401,13 +2422,6 @@ bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst) {
     return (facts & kClassDeletedCopy) && !(facts & kClassUnknown) && implicit_copy_members(s, decl, inst) == Answer::No;
 }
 
-// What a class declares that bears on how an object of its own is moved.
-struct MoveDeclared {
-    bool copy_or_move_ctor;  // a constructor taking the class by reference, or a constructor template
-    bool anything;           // one of those, an operator= or a destructor: it is not given the plain ones
-    bool hidden_ctor;        // a copy or move constructor that is private or protected
-    bool hidden_assign;      // such an operator=
-};
 
 static bool move_declared(Sema* s, u32 decl, u32 inst, MoveDeclared* out) {
     const Parser* p = s->p;
@@ -2821,8 +2835,11 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
         const bool non_const_lvalue = source.kind == TypeKind::LValueRef && !(qt_quals(canonical(s, source.a)) & kQualConst);
         u32 facts = 0;
         MoveDeclared declared = {};
+        const bool rvalue = source.kind != TypeKind::LValueRef;
         if (!non_const_lvalue && plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d && class_facts(s, c0.a, c0.d, &facts, why, 0) &&
-            (facts & kClassCopyNonConst) && !(facts & kClassUnknown) && move_declared(s, c0.a, c0.d, &declared) && !declared.copy_or_move_ctor) {
+            (facts & kClassCopyNonConst) && !(facts & kClassUnknown) &&
+            // (An rvalue may be what a member's or base's move takes.)
+            !(rvalue && (facts & (kClassNonTrivialMove | kClassDefaultedMove))) && move_declared(s, c0.a, c0.d, &declared) && !declared.copy_or_move_ctor) {
             result = Answer::No;
         }
     }
@@ -3414,7 +3431,10 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     }
                     if (facts & kClassNonTrivialDtor) result = Answer::No;
                     // (A copy that takes a non-const reference, "T(T&)", is of a non-const lvalue alone.)
-                    if ((facts & kClassCopyNonConst) && !(facts & kClassMoveNoCopy) && (move || (qt_quals(source.a) & kQualConst))) result = Answer::No;
+                    if ((facts & kClassCopyNonConst) && !(facts & kClassMoveNoCopy) &&
+                        (move ? !(facts & (kClassNonTrivialMove | kClassDefaultedMove)) : (qt_quals(source.a) & kQualConst) != 0)) {
+                        result = Answer::No;
+                    }
                     // (A copy it deletes, or a base's deleted copy that deletes its own: no copy
                     // at all, "struct is_odd : no_copy" of a function object that must not be copied.)
                     if (!move && (facts & kClassDeletedCopy) && !(facts & kClassUnknown)) result = Answer::No;

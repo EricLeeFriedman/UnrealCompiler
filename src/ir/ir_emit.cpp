@@ -3414,10 +3414,11 @@ static bool instance_declspec(Module* m, Str name, u32 spec) {
             // (By its name: each deduction of an instance makes another number for it.)
             Temp temp = temp_begin(m->scratch);
             u64 at = arena_pos(m->scratch);
-            if (sema_mangle(s, fn, made, m->scratch)) {
-                m->declspec_instances.put(hash_str(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at}), says);
-            }
+            const bool named = sema_mangle(s, fn, made, m->scratch);
+            const u64 hash = named ? hash_str(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at}) : 0;
             temp_end(temp);
+            // (Only now: the table grows on `scratch` too, and would be given back with the name.)
+            if (named) m->declspec_instances.put(hash, says);
         }
     }
     const u32* says = m->declspec_instances.find(hash_str(name));

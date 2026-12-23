@@ -15030,6 +15030,9 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                         bool plain_auto = unresolved_why(s, declared) == Why::Auto && simple_declarator(s, var, &op) && op == Tok::None;
                         declared = plain_auto ? value.type : deduced_class_variable(t, var, depth + 1);
                     }
+                    // (A variable that is an rvalue reference to an object is moved from too, as
+                    // C++20 has it.)
+                    if (declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::RValueRef) declared = canonical_type(s, declared).a;
                     bool plain = declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Record &&
                                  !(qt_quals(canonical(s, declared)) & kQualVolatile);
                     const DeclSyntax* vx = syntax_or_null(s, var);

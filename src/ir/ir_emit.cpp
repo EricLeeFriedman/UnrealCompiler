@@ -22371,9 +22371,9 @@ void statement_inner(Emit* e, u32 node) {
                 // An object: made where the caller said, or handed back as an integer.
                 Passing pass = vectorcall_result(s, e->vectorcall, e->result, e->this_class != 0, result_passing(s, e->result, e->this_class != 0));
                 // (A local variable returned by its name is moved from.)
-                e->typer.returned = n.first;
                 u32 named = n.first;
                 while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+                e->typer.returned = named;  // ("return (x);" too)
                 if (pass.how == kPassAddress && named != 0 && p->nodes.data[named].kind == NodeKind::Name && made_in_result(e, p->nodes.data[named].ref)) {
                     // (A variable made where the result is: it is the result, not ended.)
                     e->typer.returned = 0;

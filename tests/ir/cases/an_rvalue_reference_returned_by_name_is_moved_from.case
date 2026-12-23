@@ -1,0 +1,9 @@
+// "return x;" of an rvalue reference variable moves from what it refers to, as C++20 has it.
+struct W { int v; W(int x) : v(x) {} W(W&& o) : v(o.v + 1) {} };
+W f(W&& w) { return w; }
+W g(W w) { return w; }
+struct C { int v; C(int x) : v(x) {} C(const C& o) : v(o.v + 10) {} C(C&& o) : v(o.v + 1) {} };
+C h(C&& c) { return c; }
+C k(C& c) { return c; }
+C l(C&& c) { C&& d = static_cast<C&&>(c); return (d); }
+int run() { C c(1); return f(W(1)).v + g(W(2)).v * 10 + h(C(3)).v * 100 + k(c).v * 1000 + l(C(5)).v * 10000; }

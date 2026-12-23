@@ -2795,8 +2795,9 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         }
         return false;
     }
+    // (Nor is a list in braces among the arguments.)
     for (u32 i = 0; i < argc; ++i) {
-        if (args[i].type == 0 || is_unresolved(s, args[i].type)) return false;
+        if (args[i].type == 0 || is_unresolved(s, args[i].type) || args[i].list_count != 0) return false;
     }
     // (An argument that is a specialization of it is copied, and one derived from a class may be
     // one derived from a specialization of it: neither is judged. A specialization of another
@@ -2890,6 +2891,15 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         }
         if (declared != ft.c) return false;
         if (argc < needed || (argc > ft.c && !(ft.flags & kTypeVariadic))) continue;
+        // (A parameter whose type is not followed, the class's own name in "C(const C&, const A&)", given a specialization of the
+        // class: what it tells is not known here.)
+        for (u32 i = 0; i < argc && i < ft.c; ++i) {
+            Type t = canonical_type(s, s->type_lists.data[ft.b + i]);
+            for (u32 n = 0; n < 32 && (t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef); ++n) t = canonical_type(s, t.a);
+            if (t.kind != TypeKind::Unresolved) continue;
+            const Type given = canonical_type(s, args[i].type);
+            if (given.kind == TypeKind::Record && ((given.d != 0 && s->insts.data[given.d].tmpl == tmpl) || derives_from_instance_of(s, given.a, given.d, tmpl, 0))) return false;
+        }
         Deduction deduction = {};
         deduction_begin(s, &deduction, tmpl);
         deduction.class_params = true;

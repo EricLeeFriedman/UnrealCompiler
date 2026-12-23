@@ -78,3 +78,17 @@ template <typename T> struct Variadic {
 };
 Variadic variadic(1.0, 2, 3);
 Variadic only_one(1);
+
+// A parameter that is the class's own name, given an object of the class, and an argument that is a list in braces: not judged.
+template <class T> struct TypeOf { typedef T type; };
+template <class T> struct Allocator { Allocator(); Allocator(int); };
+struct DerivedAlloc : Allocator<short> {};
+template <class T, class A = Allocator<T>> struct Vec {
+    Vec();
+    Vec(const Vec&, const typename TypeOf<A>::type&);
+};
+void copied_with_an_allocator(Vec<short>& v) {
+    Vec a(v, DerivedAlloc());
+    Vec b(v, {});
+    Vec c(v, {1});
+}

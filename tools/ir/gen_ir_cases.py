@@ -78,6 +78,7 @@ HOST_DIFFERENCES = {
     "an_exception_while_a_constructor_is_inherited_destroys_what_is_made": "catching needs the Windows runtime",
     "what_is_partly_made_is_destroyed_when_a_constructor_throws": "catching needs the Windows runtime",
     "memory_and_static_variables_are_given_back_when_a_constructor_throws": "catching needs the Windows runtime",
+    "elements_of_a_static_list_are_destroyed_when_a_later_one_throws": "catching needs the Windows runtime",
     "constructor_handlers_and_c_functions_that_may_throw": "catching needs the Windows runtime",
     "lambda_call_in_try_may_throw": "catching needs the Windows runtime",
     "a_throwing_arm_beside_a_class_object_or_in_parentheses": "catching needs the Windows runtime",

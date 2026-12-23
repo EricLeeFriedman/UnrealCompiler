@@ -17499,6 +17499,7 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     }
     u32 at = 0;
     u32 use = 0;
+    const u32 parts = e->temp_count;
     for (u32 i = 0; i < count && e->why == nullptr; ++i) {
         bool pack = p->nodes.data[nodes[i]].kind == NodeKind::Pack;
         u32 node = pack ? p->nodes.data[nodes[i]].first : nodes[i];
@@ -17521,6 +17522,8 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
                     push_clean(e, place, element);
                 } else if (!lasting) {
                     push_temp(e, place, element);
+                } else if (at + 1 < total) {
+                    made_part(e, array, size * at, element);
                 }
             } else {
                 Val value = convert(e, rvalue_for(e, node, element), element, false);
@@ -17534,7 +17537,10 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     if (e->why != nullptr) return;
     ensure_block(e);
     // (Elements that are ended, when the program ends, as the list's variable is.)
-    if (lasting) end_static_member_temporary(e, array, type_array(s, element, total, false));
+    if (lasting) {
+        parts_done(e, parts);
+        end_static_member_temporary(e, array, type_array(s, element, total, false));
+    }
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(array), S(made));
     Str after = offset_address(e, made, 8);
     if (ends) {

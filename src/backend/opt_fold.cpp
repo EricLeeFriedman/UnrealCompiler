@@ -79,10 +79,10 @@ Operand float_operand(Module* m, TypeId t, u64 bits) {
     return op_const(m->consts.push(c));
 }
 
-void address_of(const Module* m, const Body* b, Operand address, Operand* base, i64* offset) {
+void address_of(const Module* m, const Inst* insts, Operand address, Operand* base, i64* offset) {
     i64 at = 0;
     while (is_value(address)) {
-        const Inst& inst = b->insts.data[op_payload(address) - 1];
+        const Inst& inst = insts[op_payload(address) - 1];
         i64 by = 0;
         if (inst.op != OP_PTRADD || !int_value(m, inst.b, inst.type, &by)) break;
         at = static_cast<i64>(static_cast<u64>(at) + static_cast<u64>(by));
@@ -363,7 +363,7 @@ Operand fold_float(Folder* f) {
 bool never_null(const Folder* f, Operand o) {
     Operand base = 0;
     i64 offset = 0;
-    address_of(f->m, f->b, o, &base, &offset);
+    address_of(f->m, f->b->insts.data, o, &base, &offset);
     if (const Inst* made = made_by(f, base)) return made->op == OP_ALLOCA;
     if (op_kind(base) != OPK_GLOBAL || offset != 0) return false;
     return f->m->symbols.data[op_payload(base)].linkage != L_EXTERN_WEAK;

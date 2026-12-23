@@ -67,6 +67,78 @@ void order_blocks(Opt* o, const View& v, Array<u32>* order) {
     order->truncate(done);
 }
 
+void read_graph(Opt* o, const View& v, Graph* g) {
+    g->order.init(o->scratch, v.block_count);
+    order_blocks(o, v, &g->order);
+    u32 n = g->n = g->order.count;
+    g->place = push_array<u32>(o->scratch, v.block_count);
+    memset(g->place, 0xFF, u64{v.block_count} * 4);
+    for (u32 b = 0; b < n; b++) g->place[g->order.data[b]] = b;
+    g->first_succ = push_array<u32>(o->scratch, u64{n} + 1);
+    g->first_pred = push_array_zero<u32>(o->scratch, u64{n} + 2);
+    Array<u32> succs = {};
+    succs.init(o->scratch, n * 2 + 8);
+    for (u32 b = 0; b < n; b++) {
+        g->first_succ[b] = succs.count;
+        o->block_slots.clear();
+        inst_successor_slots(const_cast<u32*>(v.extra), const_cast<Inst*>(&block_end(v, g->order.data[b])), &o->block_slots);
+        for (u32* slot : o->block_slots) {
+            u32 s = g->place[*slot];
+            succs.push(s);
+            g->first_pred[s + 2]++;
+        }
+    }
+    g->first_succ[n] = succs.count;
+    g->succs = succs.data;
+    for (u32 b = 0; b < n; b++) g->first_pred[b + 2] += g->first_pred[b + 1];
+    g->preds = push_array<u32>(o->scratch, u64{succs.count} + 1);
+    for (u32 b = 0; b < n; b++) {
+        for (u32 k = g->first_succ[b]; k < g->first_succ[b + 1]; k++) g->preds[g->first_pred[g->succs[k] + 1]++] = b;
+    }
+    // Dominators (Cooper, Harvey and Kennedy).
+    g->idom = push_array<u32>(o->scratch, n);
+    memset(g->idom, 0xFF, u64{n} * 4);
+    g->idom[0] = 0;
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (u32 b = 1; b < n; b++) {
+            u32 dom = OPT_NONE;
+            for (u32 k = g->first_pred[b]; k < g->first_pred[b + 1]; k++) {
+                u32 p = g->preds[k];
+                if (g->idom[p] == OPT_NONE) continue;
+                if (dom == OPT_NONE) {
+                    dom = p;
+                    continue;
+                }
+                while (p != dom) {
+                    while (p > dom) p = g->idom[p];
+                    while (dom > p) dom = g->idom[dom];
+                }
+            }
+            if (g->idom[b] != dom) {
+                g->idom[b] = dom;
+                changed = true;
+            }
+        }
+    }
+    g->pre = push_array<u32>(o->scratch, n);
+    g->below = push_array<u32>(o->scratch, n);
+    g->walk = push_array<u32>(o->scratch, n);
+    u32* next = push_array<u32>(o->scratch, n);
+    for (u32 b = 0; b < n; b++) g->below[b] = 1;
+    for (u32 b = n; --b > 0;) g->below[g->idom[b]] += g->below[b];
+    g->pre[0] = 0;
+    next[0] = 1;
+    g->walk[0] = 0;
+    for (u32 b = 1; b < n; b++) {
+        u32 p = g->idom[b];
+        g->pre[b] = next[p];
+        next[p] += g->below[b];
+        next[b] = g->pre[b] + 1;
+        g->walk[g->pre[b]] = b;
+    }
+}
+
 bool fixed_alloca(Opt* o, const Inst& inst, u64* size) {
     i64 n = 1;
     if (inst.a && !int_value(o->m, inst.a, inst.b, &n)) return false;
@@ -426,13 +498,14 @@ void optimize_function(Driver* d, u32 index) {
         const DebugVar* vars = m->debug_vars.data + f->first_debug_var;
         for (u32 i = 0; i < f->debug_var_count; i++) o->followed.push(vars[i].slot & DEBUG_VAR_IN_CORO ? 0 : op_value(vars[i].slot + 1));
         View v = function_view(m, *f);
-        Body bodies[4] = {};
+        Body bodies[5] = {};
         if (opt_inline(o, v, &bodies[0], &f->personality)) v = body_view(&bodies[0], o);
         if (opt_turn(o, v, &bodies[3])) v = body_view(&bodies[3], o);
         opt_rebuild(o, v, &bodies[1]);
         opt_jumps(o, &bodies[1]);
         opt_clean(o, body_view(&bodies[1], o), &bodies[2]);
-        store_body(o, f, &bodies[2]);
+        const bool moved = opt_hoist(o, body_view(&bodies[2], o), &bodies[4]);
+        store_body(o, f, &bodies[moved ? 4 : 2]);
         f->coro_frame = o->followed.data[0];
         u32 first_var = m->debug_vars.count;
         for (u32 i = 0; i < f->debug_var_count; i++) {
@@ -516,7 +589,7 @@ void drop_functions(Driver* d) {
 }  // namespace
 
 bool opt_passes(const char* letters, u32* off) {
-    static constexpr char names[] = "ipfrlbudtj";
+    static constexpr char names[] = "ipfrlbudtjh";
     for (; *letters; letters++) {
         const char* at = strchr(names, *letters);
         if (!at) return false;

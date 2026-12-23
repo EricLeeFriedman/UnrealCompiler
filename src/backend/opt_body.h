@@ -120,6 +120,18 @@ inline bool is_call(const Inst& inst) { return inst.op == OP_CALL || inst.op == 
 
 // Reverse postorder of the blocks that can be reached.
 void order_blocks(Opt* o, const View& v, Array<u32>* order);
+// Which block leads to which, and which are on every way to another. A block is its place in `order`, 0 being the entry.
+struct Graph {
+    Array<u32> order;   // blocks of the view that can be reached, in reverse postorder
+    u32* place;         // by block of the view, or OPT_NONE
+    u32 n;
+    u32 *first_pred, *preds, *first_succ, *succs;
+    u32 *idom, *pre, *below;  // below: how many blocks it dominates, itself included
+    u32* walk;          // places, each after the one that dominates it
+};
+UC_ASSERT_PLAIN_DATA(Graph);
+void read_graph(Opt* o, const View& v, Graph* g);
+inline bool dominates(const Graph* g, u32 a, u32 b) { return g->pre[b] - g->pre[a] < g->below[a]; }
 // The function a call calls, as SYM_* say it is known, or 0 for one through a pointer.
 inline u8 callee_flags(const Opt* o, const CallWords* call) {
     return op_kind(call->callee) == OPK_GLOBAL && op_payload(call->callee) < o->sym_count ? o->sym[op_payload(call->callee)] : u8{0};
@@ -136,6 +148,7 @@ bool opt_turn(Opt* o, const View& in, Body* out);
 void opt_rebuild(Opt* o, const View& in, Body* out);
 void opt_jumps(Opt* o, Body* b);  // (in place)
 void opt_clean(Opt* o, const View& in, Body* out);
+bool opt_hoist(Opt* o, const View& in, Body* out);  // of what opt_clean wrote
 
 // ---- constants (opt_fold.cpp) ---------------------------------------------------------------------
 
@@ -151,6 +164,6 @@ inline bool is_undef(const Module* m, Operand o) {
 // that does the same; and it may only look at values, not use new instructions.
 Operand fold_inst(Opt* o, Body* b, Inst* inst);
 // An address as a base and a constant distance from it.
-void address_of(const Module* m, const Body* b, Operand address, Operand* base, i64* offset);
+void address_of(const Module* m, const Inst* insts, Operand address, Operand* base, i64* offset);
 
 }  // namespace uc::be

@@ -61,13 +61,7 @@ struct Rebuild {
     Arena* scratch;
     View in;
     Body* out;
-    // The graph. Blocks are places in `order` but where it says otherwise.
-    Array<u32> order;   // blocks of `in`
-    u32* place;         // by block of `in`, or OPT_NONE
-    u32 n;
-    u32 *first_pred, *preds, *first_succ, *succs;
-    u32 *idom, *pre, *below;  // below: how many blocks it dominates, itself included
-    u32* walk;          // places in the order they are written
+    Graph g;            // of `in`. Blocks are places in its order but where it says otherwise.
     // Slots.
     Array<Slot> slots;
     u32* root;          // by instruction of `in`: the slot it is an address in, plus one
@@ -99,84 +93,8 @@ struct Rebuild {
     u32 table_mask, table_used;
 };
 
-bool dominates(const Rebuild* r, u32 a, u32 b) { return r->pre[b] - r->pre[a] < r->below[a]; }
-u32 pred_count(const Rebuild* r, u32 b) { return r->first_pred[b + 1] - r->first_pred[b]; }
-
-// ---- the graph ------------------------------------------------------------------------------------
-
-void read_graph(Rebuild* r) {
-    Opt* o = r->o;
-    const View& v = r->in;
-    r->order.init(r->scratch, v.block_count);
-    order_blocks(o, v, &r->order);
-    u32 n = r->n = r->order.count;
-    r->place = push_array<u32>(r->scratch, v.block_count);
-    memset(r->place, 0xFF, u64{v.block_count} * 4);
-    for (u32 b = 0; b < n; b++) r->place[r->order.data[b]] = b;
-    r->first_succ = push_array<u32>(r->scratch, u64{n} + 1);
-    r->first_pred = push_array_zero<u32>(r->scratch, u64{n} + 2);
-    Array<u32> succs = {};
-    succs.init(r->scratch, n * 2 + 8);
-    for (u32 b = 0; b < n; b++) {
-        r->first_succ[b] = succs.count;
-        o->block_slots.clear();
-        inst_successor_slots(const_cast<u32*>(v.extra), const_cast<Inst*>(&block_end(v, r->order.data[b])), &o->block_slots);
-        for (u32* slot : o->block_slots) {
-            u32 s = r->place[*slot];
-            succs.push(s);
-            r->first_pred[s + 2]++;
-        }
-    }
-    r->first_succ[n] = succs.count;
-    r->succs = succs.data;
-    for (u32 b = 0; b < n; b++) r->first_pred[b + 2] += r->first_pred[b + 1];
-    r->preds = push_array<u32>(r->scratch, u64{succs.count} + 1);
-    for (u32 b = 0; b < n; b++) {
-        for (u32 k = r->first_succ[b]; k < r->first_succ[b + 1]; k++) r->preds[r->first_pred[r->succs[k] + 1]++] = b;
-    }
-    // Dominators (Cooper, Harvey and Kennedy).
-    r->idom = push_array<u32>(r->scratch, n);
-    memset(r->idom, 0xFF, u64{n} * 4);
-    r->idom[0] = 0;
-    for (bool changed = true; changed;) {
-        changed = false;
-        for (u32 b = 1; b < n; b++) {
-            u32 dom = OPT_NONE;
-            for (u32 k = r->first_pred[b]; k < r->first_pred[b + 1]; k++) {
-                u32 p = r->preds[k];
-                if (r->idom[p] == OPT_NONE) continue;
-                if (dom == OPT_NONE) {
-                    dom = p;
-                    continue;
-                }
-                while (p != dom) {
-                    while (p > dom) p = r->idom[p];
-                    while (dom > p) dom = r->idom[dom];
-                }
-            }
-            if (r->idom[b] != dom) {
-                r->idom[b] = dom;
-                changed = true;
-            }
-        }
-    }
-    r->pre = push_array<u32>(r->scratch, n);
-    r->below = push_array<u32>(r->scratch, n);
-    r->walk = push_array<u32>(r->scratch, n);
-    u32* next = push_array<u32>(r->scratch, n);
-    for (u32 b = 0; b < n; b++) r->below[b] = 1;
-    for (u32 b = n; --b > 0;) r->below[r->idom[b]] += r->below[b];
-    r->pre[0] = 0;
-    next[0] = 1;
-    r->walk[0] = 0;
-    for (u32 b = 1; b < n; b++) {
-        u32 p = r->idom[b];
-        r->pre[b] = next[p];
-        next[p] += r->below[b];
-        next[b] = r->pre[b] + 1;
-        r->walk[r->pre[b]] = b;
-    }
-}
+bool dominates(const Rebuild* r, u32 a, u32 b) { return dominates(&r->g, a, b); }
+u32 pred_count(const Rebuild* r, u32 b) { return r->g.first_pred[b + 1] - r->g.first_pred[b]; }
 
 // ---- stack slots ----------------------------------------------------------------------------------
 
@@ -309,8 +227,8 @@ void find_uses(Rebuild* r) {
     Opt* o = r->o;
     Module* m = r->m;
     const View& v = r->in;
-    for (u32 b = 0; b < r->n; b++) {
-        const Block& block = v.blocks[r->order.data[b]];
+    for (u32 b = 0; b < r->g.n; b++) {
+        const Block& block = v.blocks[r->g.order.data[b]];
         for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
             const Inst& inst = v.insts[i];
             switch (inst.op) {
@@ -484,7 +402,7 @@ void visit_parts(const Rebuild* r, u32 slot, u64 at, u64 size, Visit visit) {
 
 // Where a part has different values by the way a block was come from, and is used after.
 void place_phis(Rebuild* r) {
-    u32 parts = r->part_types.count, n = r->n;
+    u32 parts = r->part_types.count, n = r->g.n;
     r->first_part_phi = push_array_zero<u32>(r->scratch, u64{n} + 2);
     if (!parts) return;
     struct Event { u32 part, block; };
@@ -538,8 +456,8 @@ void place_phis(Rebuild* r) {
     u32* frontier = push_array_zero<u32>(r->scratch, n);
     for (u32 b = 0; b < n; b++) {
         if (pred_count(r, b) < 2) continue;
-        for (u32 k = r->first_pred[b]; k < r->first_pred[b + 1]; k++) {
-            for (u32 p = r->preds[k]; p != r->idom[b]; p = r->idom[p]) {
+        for (u32 k = r->g.first_pred[b]; k < r->g.first_pred[b + 1]; k++) {
+            for (u32 p = r->g.preds[k]; p != r->g.idom[b]; p = r->g.idom[p]) {
                 if (frontier[p] && links.data[frontier[p]].block == b) break;  // (the rest of the way was gone before)
                 frontier[p] = links.push(Link{b, frontier[p]});
             }
@@ -560,8 +478,8 @@ void place_phis(Rebuild* r) {
         }
         while (work.count) {
             u32 b = work.pop();
-            for (u32 k = r->first_pred[b]; k < r->first_pred[b + 1]; k++) {
-                u32 p = r->preds[k];
+            for (u32 k = r->g.first_pred[b]; k < r->g.first_pred[b + 1]; k++) {
+                u32 p = r->g.preds[k];
                 if (wrote[p] == mark || live[p] == mark) continue;
                 live[p] = mark;
                 work.push(p);
@@ -740,7 +658,7 @@ bool is_distinct(const Rebuild* r, Operand object) {
 struct Where { Operand base, object; i64 offset; u64 size; };
 Where where_is(const Rebuild* r, Operand address, u64 size) {
     Where w = {};
-    address_of(r->m, r->out, address, &w.base, &w.offset);
+    address_of(r->m, r->out->insts.data, address, &w.base, &w.offset);
     w.object = object_of(r, w.base);
     w.size = size;
     return w;
@@ -914,15 +832,15 @@ void learn(Rebuild* r, Operand condition, bool is_true, u32 depth) {
 
 // Whether an edge that closes a loop goes to the block, and one from a block it does not dominate.
 void loop_edges(const Rebuild* r, u32 b, bool* header, bool* irregular) {
-    for (u32 k = r->first_pred[b]; k < r->first_pred[b + 1]; k++) {
-        if (r->preds[k] < b) continue;
+    for (u32 k = r->g.first_pred[b]; k < r->g.first_pred[b + 1]; k++) {
+        if (r->g.preds[k] < b) continue;
         *header = true;
-        if (!dominates(r, b, r->preds[k])) *irregular = true;
+        if (!dominates(r, b, r->g.preds[k])) *irregular = true;
     }
 }
 
 TypeId phi_type(const Rebuild* r, u32 b, u32 k) {
-    if (k < r->in_phis[b]) return r->in.insts[r->in.blocks[r->order.data[b]].first_inst + k].type;
+    if (k < r->in_phis[b]) return r->in.insts[r->in.blocks[r->g.order.data[b]].first_inst + k].type;
     return r->part_types.data[r->part_phis[r->first_part_phi[b] + k - r->in_phis[b]]];
 }
 
@@ -953,7 +871,7 @@ Operand one_value(const Rebuild* r, u32 b, u32 k) {
 void write_phis(Rebuild* r, u32 b, bool header) {
     u32 count = r->phi_count[b], width = 1 + count;
     const Operand* edge = r->incoming + r->first_incoming[b];
-    u32 first = r->in.blocks[r->order.data[b]].first_inst;
+    u32 first = r->in.blocks[r->g.order.data[b]].first_inst;
     for (u32 k = 0; k < count; k++) {
         r->loc = k < r->in_phis[b] && r->in.locs ? r->in.locs[first + k] : 0;
         Operand value = header ? 0 : one_value(r, b, k);
@@ -1007,7 +925,7 @@ void arrive(Rebuild* r, u32 s) {
     UC_CHECK(e < pred_count(r, s));
     Operand* edge = r->incoming + r->first_incoming[s] + u64{e} * width;
     edge[0] = r->here;
-    u32 first = r->in.blocks[r->order.data[s]].first_inst, block = r->order.data[r->here], hint = 0;
+    u32 first = r->in.blocks[r->g.order.data[s]].first_inst, block = r->g.order.data[r->here], hint = 0;
     for (u32 k = 0; k < r->in_phis[s]; k++) {
         const Inst& phi = r->in.insts[first + k];
         const u32* x = r->in.extra + phi.a;
@@ -1030,7 +948,7 @@ void leave(Rebuild* r) {
     }
     o->block_slots.clear();
     inst_successor_slots(r->out->extra.data, &r->out->insts.last(), &o->block_slots);
-    for (u32* slot : o->block_slots) arrive(r, r->place[*slot]);
+    for (u32* slot : o->block_slots) arrive(r, r->g.place[*slot]);
     body_close(r->out);
 }
 
@@ -1175,8 +1093,8 @@ void write_condbr(Rebuild* r, const Inst& inst) {
     u32 at = put(r, make_inst(OP_CONDBR, no, condition, yes));
     r->out->insts.data[at].flags = inst.flags;
     if (yes == no) return;
-    if (u32 s = r->place[yes]; pred_count(r, s) == 1) r->facts[s] = Fact{condition, 2};
-    if (u32 s = r->place[no]; pred_count(r, s) == 1) r->facts[s] = Fact{condition, 1};
+    if (u32 s = r->g.place[yes]; pred_count(r, s) == 1) r->facts[s] = Fact{condition, 2};
+    if (u32 s = r->g.place[no]; pred_count(r, s) == 1) r->facts[s] = Fact{condition, 1};
 }
 
 void write_switch(Rebuild* r, u32 i) {
@@ -1265,7 +1183,7 @@ void write_block(Rebuild* r, u32 b, bool header) {
     if (r->facts[b].truth) learn(r, r->facts[b].condition, r->facts[b].truth == 2, 0);
     write_phis(r, b, header);
     enter_memory(r, b, header);
-    const Block& block = r->in.blocks[r->order.data[b]];
+    const Block& block = r->in.blocks[r->g.order.data[b]];
     for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) write_inst(r, i);
     leave(r);
 }
@@ -1274,8 +1192,8 @@ void walk(Rebuild* r) {
     struct Level { u32 place, parts, truths; };
     Array<Level> levels = {};
     levels.init(r->scratch, 64);
-    for (u32 k = 0; k < r->n; k++) {
-        u32 b = r->walk[k];
+    for (u32 k = 0; k < r->g.n; k++) {
+        u32 b = r->g.walk[k];
         while (levels.count && !dominates(r, levels.last().place, b)) {
             Level level = levels.pop();
             while (r->undo_parts.count > level.parts) {
@@ -1286,7 +1204,7 @@ void walk(Rebuild* r) {
         }
         bool header = false, irregular = false;
         loop_edges(r, b, &header, &irregular);
-        if (b != 0 && !r->arrived[b] && !(irregular && r->out_block[r->idom[b]] != OPT_NONE)) continue;
+        if (b != 0 && !r->arrived[b] && !(irregular && r->out_block[r->g.idom[b]] != OPT_NONE)) continue;
         levels.push(Level{b, r->undo_parts.count, r->undo_truths.count});
         write_block(r, b, header);
     }
@@ -1342,7 +1260,7 @@ void finish(Rebuild* r) {
         r->o->block_slots.clear();
         inst_successor_slots(out->extra.data, &out->insts.data[block.first_inst + block.inst_count - 1], &r->o->block_slots);
         for (u32* slot : r->o->block_slots) {
-            *slot = r->out_block[r->place[*slot]];
+            *slot = r->out_block[r->g.place[*slot]];
             UC_CHECK(*slot != OPT_NONE);
         }
     }
@@ -1360,8 +1278,8 @@ void opt_rebuild(Opt* o, const View& in, Body* out) {
     r->scratch = o->scratch;
     r->in = in;
     r->out = out;
-    read_graph(r);
-    u32 n = r->n;
+    read_graph(o, in, &r->g);
+    u32 n = r->g.n;
     r->root = push_array_zero<u32>(r->scratch, in.inst_count);
     r->at = push_array_zero<i64>(r->scratch, in.inst_count);
     r->copy_of = push_array_zero<u32>(r->scratch, in.inst_count);
@@ -1377,7 +1295,7 @@ void opt_rebuild(Opt* o, const View& in, Body* out) {
     r->first_incoming = push_array<u64>(r->scratch, n);
     u64 incoming = 0;
     for (u32 b = 0; b < n; b++) {
-        const Block& block = in.blocks[r->order.data[b]];
+        const Block& block = in.blocks[r->g.order.data[b]];
         while (in.insts[block.first_inst + r->in_phis[b]].op == OP_PHI) r->in_phis[b]++;
         r->phi_count[b] = r->in_phis[b] + r->first_part_phi[b + 1] - r->first_part_phi[b];
         r->first_incoming[b] = incoming;

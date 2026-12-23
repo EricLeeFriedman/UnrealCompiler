@@ -1099,8 +1099,8 @@ of its job line. The clang `-verify` conformance run uses it.
 
 Warnings are off by default, so an engine build prints none. clang-cl style flags turn them on,
 in a compile through `ucc.exe` and in `ucc-frontend` alike: `-W<name>`, `-Wno-<name>`, and the
-groups `-Wall` (unused variables and labels, printf formats), `-Wextra` (those and unused
-parameters), `-Wunused` (unused variables, labels and values) and `-Weverything`. `/W0` to `/W4`
+groups `-Wall` (unused variables and labels, printf formats, self-comparisons), `-Wextra` (those,
+unused parameters and signed/unsigned comparisons), `-Wunused` (unused variables, labels and values) and `-Weverything`. `/W0` to `/W4`
 change nothing yet. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
 compiler's own include directory, and so the MSVC STL), or included by a relative name from such a
 header, gets no warnings, as in clang; errors there are still reported. The warnings so far:
@@ -1121,6 +1121,12 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   statement made of names, literals and operators with no effect (`x + 1;`, `a ? : b;`,
   `(T *)0;`); not a volatile object, a call, an assignment, an increment or a cast to `void`.
   The clang-verify harness passes it, as clang has it on by default.
+- **`-Wsign-compare`** (in `-Wextra` and `-Weverything`): a comparison of a signed integer that
+  may be negative with an unsigned one, where the signed one is converted to unsigned.
+- **`-Wtautological-compare`** (in `-Wall`, `-Wextra` and `-Weverything`; also
+  `-Wself-compare`): a variable or parameter compared with itself (not floating point or
+  volatile), and a comparison of two different local arrays. The clang-verify harness passes it,
+  as clang has it on by default.
 - **`-Wimplicit-fallthrough`**: a case label reached by running on from the case before it;
   `[[fallthrough]]` stops it. Not part of `-Wall` or `-Wextra`, as in clang.
 - **`-Wdeprecated-copy`** and its `-with-dtor`, `-with-user-provided-copy` and
@@ -2206,11 +2212,10 @@ variable it always is; of a class template's instance, its initializer's value t
 a constant, else (declared with no value and defined by no template here) the variable some
 object file defines for that specialization, by its name.
 
-`std::is_invocable_v<F, Args...>` and `std::is_invocable_r_v<R, F, Args...>` are answered
-directly (`invocable_value`, as `TModels_V` is): the standard library works them out through
-many templates, and what they ask is whether a call is well-formed. `invocable_with` types
-that call: of a function, a pointer or reference to one, a lambda's object, or an object of a
-class with operator(). `TFunctionRef`'s constructor is constrained on it.
+`std::is_invocable_v<F, Args...>` and `std::is_invocable_r_v<R, F, Args...>` are worked out
+through the standard library's own templates, as any others are. What they ask is whether a call
+is well-formed: of a function, a pointer or reference to one, a lambda's object, or an object of
+a class with operator(). `TFunctionRef`'s constructor is constrained on it.
 
 "auto f(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...))", which is Unreal's `Invoke`: in a
 function's own declaration, where its type is not made yet, a parameter pack's element is of
@@ -2244,8 +2249,10 @@ not, is no part of an implicit conversion. `TObjectPtr` has four ("explicit oper
 "operator T*", "explicit operator T*&" and a template "explicit operator U*"), and
 "if (Ptr)", "Ptr ? a : b" and "return Ptr;" are each decided by these.
 
-`std::common_type_t<A, B>` is answered directly (`common_type_alias`, `common_type_of`): the
-type of "false ? a : b" for values of the two, decayed. The conditional operator has the
+`std::common_type_t<A, B>` is worked out through the standard library's own templates, so a
+specialization of `std::common_type` (`std::pair`'s, `std::tuple`'s or a program's own) counts.
+Without one it is the type of "false ? a : b" for values of the two, decayed. The conditional
+operator has the
 composite pointer type for pointers to different types: the one type with the qualifiers of
 both, void if one points to void, or the base if one's class is the other's base.
 

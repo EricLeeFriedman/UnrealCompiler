@@ -9839,7 +9839,7 @@ Val conditional_made(Emit* e, u32 node, Str into) {
     ++e->conditional;
     for (u32 i = 0; i < 2; ++i) {
         begin_block(e, labels[i]);
-        if (made.len == 0 && s->p->nodes.data[operands[i]].kind == NodeKind::Throw) {
+        if (is_throw_operand(s->p, operands[i])) {
             // (An operand that throws, "c ? a : throw x": no value; its path never reaches the join.)
             expr(e, operands[i]);
             if (e->why != nullptr) return Val{};

@@ -590,9 +590,53 @@ void look_keep(Parser* p, const Mark& mark) {
     restore_state(p, mark);
 }
 
+// After "asm": whether GNU's form follows, "asm volatile("...")".
+bool at_gnu_asm(const Parser* p) {
+    u32 i = 0;
+    while (kw_of(peek(p, i)) == Kw::volatile_ || kw_of(peek(p, i)) == Kw::inline_ || kw_of(peek(p, i)) == Kw::goto_) ++i;
+    return peek(p, i).kind == Tok::LParen;
+}
+
+// After "__asm", steps over Microsoft's form: "{ instructions }", or one line of them, which ends with the line, at the
+// next "__asm" or at the '}' of the block it sits in. A ';' starts a comment that ends with its line, whatever is in it.
+bool skip_ms_asm(Parser* p) {
+    bool braces = at(p, Tok::LBrace);
+    if (!braces && (at(p, Tok::RBrace) || at(p, Tok::Eof) || (cur(p).flags & kTokStartOfLine))) return false;
+    u32 depth = 0;
+    bool comment = false;
+    for (bool first = true;; first = false) {
+        if (at(p, Tok::Eof)) return !braces;
+        if (!first && (cur(p).flags & kTokStartOfLine)) {
+            if (!braces) return true;
+            comment = false;
+        }
+        if (!comment) {
+            if (at(p, Tok::Semi)) {
+                comment = true;
+            } else if (at(p, Tok::LBrace)) {
+                ++depth;
+            } else if (at(p, Tok::RBrace)) {
+                if (depth == 0) return true;
+                if (--depth == 0 && braces) {
+                    bump(p);
+                    return true;
+                }
+            } else if (!braces && at_kw(p, Kw::asm_)) {
+                return true;
+            }
+        }
+        bump(p);
+    }
+}
+
 bool skip_balanced(Parser* p) {
     u32 depth = 0;
     for (;;) {
+        if (depth != 0 && at_kw(p, Kw::asm_)) {
+            bump(p);
+            if (!at_gnu_asm(p) && !skip_ms_asm(p)) return false;
+            continue;
+        }
         switch (tk(p)) {
             case Tok::LParen:
             case Tok::LSquare:

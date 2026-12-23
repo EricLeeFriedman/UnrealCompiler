@@ -561,11 +561,17 @@ bool parse_statement(Parser* p) {
             return true;
         case Kw::if_exists:
         case Kw::if_not_exists:
-            p->node = node_new(p, NodeKind::MsIfExists, first);
-            bump(p);
-            if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '('");
-            if (!at(p, Tok::LBrace) || !skip_balanced(p)) return fail(p, "expected '{'");
-            return true;
+            {
+                // (Statements whose condition holds are not read yet: they are in no block of their own.)
+                const NameExists wanted = kw(p) == Kw::if_exists ? NameExists::Yes : NameExists::No;
+                bump(p);
+                const u32 condition = p->pos;
+                NameExists exists = NameExists::NotKnown;
+                if (!parse_exists_condition(p, &exists)) return false;
+                const bool nothing = exists != wanted && exists != NameExists::NotKnown;
+                p->node = node_new(p, nothing ? NodeKind::Null : NodeKind::MsIfExists, first);
+                return skip_exists_group(p, condition, nothing);
+            }
         case Kw::label:
             p->node = node_new(p, NodeKind::Null, first);
             while (!at(p, Tok::Semi) && !at(p, Tok::Eof)) bump(p);

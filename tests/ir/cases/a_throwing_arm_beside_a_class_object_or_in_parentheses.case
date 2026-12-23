@@ -1,0 +1,33 @@
+// A conditional arm that throws, in parentheses or not, takes no part in the result: beside a
+// class object the other arm makes the object in place, which is destroyed once.
+static int ended = 0;
+struct C {
+    int v;
+    C(int x) : v(x) {}
+    ~C() { ended += v; }
+};
+struct P { int v; };
+
+static int taken(C c) { return c.v; }
+static C returned(bool x) { return x ? C(6) : throw 1; }
+static C parenthesized(bool x) { return x ? (throw 1) : (C(5)); }
+static int number(bool x) { return x ? 4 : (throw 1); }
+
+static int checked(bool x) {
+    C local = x ? C(2) : ((throw 2));
+    P plain = x ? P{3} : (throw 3);
+    int member = (x ? C(4) : (throw 4)).v;
+    return local.v + plain.v * 10 + member * 100 + taken(x ? C(7) : throw 5) * 1000 + returned(x).v * 10000 +
+           parenthesized(!x).v * 100000 + number(x) * 1000000;
+}
+
+int run() {
+    int total = 0;
+    try {
+        total += checked(true);
+        total += checked(false);
+    } catch (int thrown) {
+        total += thrown;
+    }
+    return total + ended * 13;
+}

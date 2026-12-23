@@ -1,0 +1,81 @@
+// The concept written before "auto" in a parameter constrains it: two functions that differ only in it are two functions, and
+// one it does not hold for takes no call.
+template<typename T> concept character = __is_same(T, char);
+template<typename T> concept integer = __is_same(T, int) || __is_same(T, long);
+template<typename T> concept plain_int = integer<T> && __is_same(T, int);
+template<typename T, typename U> concept same = __is_same(T, U);
+namespace N { template<class T> concept big = sizeof(T) == 8; template <class T, class U> concept as_big = sizeof(T) == sizeof(U); }
+int a(integer auto x) { return 5; }
+int a(character auto x) { return 6; }
+int b(auto x) { return 1; }
+int b(integer auto x) { return 2; }
+int c(integer auto... xs) { return 3 + sizeof...(xs); }
+int c(character auto... xs) { return 6; }
+int d(N::big auto const& x) { return 7; }
+int d(const character auto& x) { return 8; }
+int e(N::as_big<long long> auto x) { return 9; }
+int e(same<int> auto x) { return 10; }
+int f(integer auto x); int f(character auto x); int f(integer auto x) { return 11; }
+int f(character auto x) { return 12; }
+struct S { int v; S(same<int> auto const x) : v(13) {} S(character auto const x) : v(14) {}
+int m(integer auto x); int m(character auto x); int operator+(integer auto x) { return 17; }
+int operator+(character auto x) { return 18; } };
+int S::m(integer auto x) { return 15; }
+int S::m(character auto x) { return 16; }
+int g(integer auto* x) { return 19; }
+int g(character auto* x) { return 20; }
+template <class U> int h(same<U> auto x, U) { return 21; }
+template <class U> int h(auto x, U) { return 22; }
+int k(integer auto x) requires (sizeof(x) == 4) { return 23; }
+int k(integer auto x) { return 24; }
+int l(integer auto x) { return 25; }
+int l(long long x) { return 26; }
+int o(integer auto x, character auto y) { return 27; }
+int o(character auto x, integer auto y) { return 28; }
+template <class T> struct Tm { int m(same<T> auto x) { return 29; }
+int m(auto x) { return 30; }
+int n(same<T> auto x); int n(auto x); };
+template <class T> int Tm<T>::n(same<T> auto x) { return 31; }
+template <class T> int Tm<T>::n(auto x) { return 32; }
+int pq(integer auto&& x) { return 33; }
+int pq(auto&& x) { return 34; }
+int run() {
+  int bad = 0;
+  int i = 0;
+  char ch = 0;
+#define CK(n, x) if ((x) != n) bad = bad * 100 + n
+  CK(5, a(1));
+  CK(6, a('a'));
+  CK(2, b(1));
+  CK(1, b('a'));
+  CK(5, c(1, 2));
+  CK(6, c('a'));
+  CK(7, d(1ll));
+  CK(8, d('a'));
+  CK(9, e(1ll));
+  CK(10, e(1));
+  CK(11, f(1));
+  CK(12, f('a'));
+  CK(13, S(1).v);
+  CK(14, S('a').v);
+  CK(15, S(1).m(1));
+  CK(16, S(1).m('a'));
+  CK(17, S(1) + 1);
+  CK(18, S(1) + 'a');
+  CK(19, g(&i));
+  CK(20, g(&ch));
+  CK(21, h(1, 2));
+  CK(22, h('a', 2));
+  CK(23, k(1));
+  CK(25, l(1));
+  CK(26, l(1ll));
+  CK(27, o(1, 'a'));
+  CK(28, o('a', 1));
+  CK(29, Tm<int>().m(1));
+  CK(30, Tm<int>().m('a'));
+  CK(31, Tm<int>().n(1));
+  CK(32, Tm<int>().n('a'));
+  CK(34, pq(i));
+  CK(33, pq(1));
+  return bad;
+}

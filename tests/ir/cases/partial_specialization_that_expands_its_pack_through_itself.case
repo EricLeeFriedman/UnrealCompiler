@@ -1,0 +1,49 @@
+// A partial specialization whose member names the same template for each element of its own pack: for an element the
+// specialization matches too, it is chosen again, not the primary template.
+extern "C" int printf(const char*, ...);
+
+template <class... T> struct List {};
+template <class A, class B> struct Pair {};
+struct Hole {};
+
+template <class A, class B> struct Fill { typedef B type; };
+template <class A> struct Fill<A, Hole> { typedef A type; };
+template <class A, template <class...> class T, class... P> struct Fill<A, T<P...>> { typedef T<typename Fill<A, P>::type...> type; };
+
+template <class T> struct Depth { static constexpr int value = 0; };
+template <class... P> struct Depth<List<P...>> { static constexpr int value = 1 + (0 + ... + Depth<P>::value); };
+
+template <class T> constexpr int leaves = 1;
+template <class... P> constexpr int leaves<List<P...>> = (0 + ... + leaves<P>);
+
+// (With two packs in one pattern, of which one is expanded.)
+template <class A, class B> struct Both { typedef B type; static constexpr int depth = 0; };
+template <class A> struct Both<A, Hole> { typedef A type; static constexpr int depth = 0; };
+template <class A, class... P, class... Q> struct Both<A, List<Pair<P, Q>...>> {
+    typedef List<typename Both<A, P>::type...> type;
+    static constexpr int depth = 1 + (0 + ... + Both<A, Q>::depth);
+};
+
+template <class T> int count(T) { return 1; }
+template <class... P> int count(List<P...>) { return 10 + (0 + ... + count(P())); }
+
+int name(int) { return 1; }
+int name(double) { return 2; }
+int name(Hole) { return 3; }
+template <class A, class B> int name(Pair<A, B>) { return name(A()) * 10 + name(B()); }
+template <class... P> int name(List<P...>) {
+    int all = 0;
+    ((all = all * 100 + name(P())), ...);
+    return all;
+}
+
+int run() {
+    printf("%d\n", name(Fill<int, List<Pair<Hole, double>, Pair<double, Hole>>>::type()));
+    printf("%d\n", name(Fill<int, List<double, List<Hole>, Hole>>::type()));
+    printf("%d %d\n", Depth<List<List<int>, List<List<int>>>>::value, Depth<List<int>>::value);
+    printf("%d\n", leaves<List<List<int, int>, List<List<int>, char>>>);
+    printf("%d\n", count(List<List<int, int>, List<List<int>, char>>()));
+    printf("%d\n", name(Both<int, List<Pair<List<Pair<Hole, char>>, char>, Pair<Hole, long>>>::type()));
+    printf("%d\n", Both<int, List<Pair<int, List<Pair<int, int>>>>>::depth);
+    return 0;
+}

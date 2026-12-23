@@ -1,0 +1,15 @@
+// A class with assignments of its own around a member that is not copy assigned: its holder's moves are its own.
+struct Owner { int* p = nullptr; Owner() = default; Owner(const Owner&) = delete; Owner& operator=(const Owner&) = delete; Owner(Owner&&) = default; Owner& operator=(Owner&&) = default; };
+struct Array {
+    Owner ptr;
+    int sz = 0;
+    Array() = default;
+    Array(const Array&) {}
+    Array& operator=(const Array&) { return *this; }
+    Array(Array&&) noexcept {}
+    Array& operator=(Array&&) noexcept { return *this; }
+};
+struct Twist { Array a; Array b; unsigned short axis; };
+int run() {
+    return __is_nothrow_assignable(Twist&, Twist&&) + 2 * __is_assignable(Twist&, const Twist&) + 4 * __is_nothrow_constructible(Twist, Twist&&) + 8;
+}

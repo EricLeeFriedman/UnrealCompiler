@@ -1,0 +1,18 @@
+struct NC { NC() {} NC(NC&) {} };
+struct H { NC n; };
+struct D : NC {};
+struct Both { NC n; Both() {} Both(const Both&) {} };
+struct MA { MA& operator=(MA&&) { return *this; } };
+struct DM : MA {};
+int run() {
+  int r = 0;
+  r = r * 2 + __is_constructible(H, const H&);
+  r = r * 2 + __is_constructible(H, H&&);
+  r = r * 2 + __is_constructible(H, H&);
+  r = r * 2 + __is_constructible(D, const D&);
+  r = r * 2 + __is_constructible(D, D&);
+  r = r * 2 + __is_constructible(Both, const Both&);
+  r = r * 2 + __is_assignable(DM&, DM&&);
+  r = r * 2 + __is_assignable(DM&, const DM&);
+  return r;
+}

@@ -568,7 +568,8 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
     }
     *ok = true;
     QualType type = 0;
-    if (b == Builtin::Bool || b == Builtin::Char || b == Builtin::WChar || b == Builtin::Char8 || b == Builtin::Char16 || b == Builtin::Char32) {
+    // (Int, unsigned, long long and unsigned long long are what the width and the sign say.)
+    if (b != Builtin::Int && b != Builtin::UInt && b != Builtin::LongLong && b != Builtin::ULongLong) {
         type = type_of(s, t).canonical;
     }
     if (b == Builtin::Bool) {
@@ -708,6 +709,8 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 TArg arg = {};
                 if (!find_binding(s, e->env.inst, n.ref, &arg) || arg.kind != ArgKind::Value) return 0;
                 if (arg.reserved == kArgObject || (arg.reserved == kArgParamObject && arg.reserved2 == 0)) return arg.type;
+                // (One declared "auto": the value's own type, which an element of a pack of them has apart from the others.)
+                if (arg.reserved == 0 && arg.reserved2 == kArgAutoType) return arg.type;
                 if (arg.reserved != kArgVariable) return 0;
                 return canonical_type(s, arg.type).kind == TypeKind::Pointer ? 0 : arg.type;
             }
@@ -827,8 +830,31 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
     }
 }
 
+// What an operator makes of numbers of which one is a long, "2L + 1": a long, which is as wide as an int and so is not told by
+// the result's width.
+static void keep_long(Sema* s, const Value& a, const Value& b, Value* out) {
+    if ((a.type == 0 && b.type == 0) || out->type != 0 || out->width != 32 || out->object != 0) return;
+    const QualType types[2] = {a.type, b.type};
+    for (u32 i = 0; i < 2; ++i) {
+        if (types[i] == 0 || is_unresolved(s, types[i])) continue;
+        const Type& c = canonical_type(s, types[i]);
+        if (c.kind != TypeKind::Builtin || (c.builtin != Builtin::Long && c.builtin != Builtin::ULong)) continue;
+        out->type = type_builtin(s, out->is_unsigned ? Builtin::ULong : Builtin::Long);
+        return;
+    }
+}
+
+static bool apply_binary_numbers(Sema* s, Tok op, Value a, Value b, Value* out);
+
 // The result of a binary operator other than && and ||.
 bool apply_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
+    if (!apply_binary_numbers(s, op, a, b, out)) return false;
+    const bool shift = op == Tok::LessLess || op == Tok::GreaterGreater;
+    keep_long(s, a, shift ? a : b, out);
+    return true;
+}
+
+static bool apply_binary_numbers(Sema* s, Tok op, Value a, Value b, Value* out) {
     if (is_floating(s, a) || is_floating(s, b)) return floating_binary(s, op, a, b, out);
     if (op == Tok::LessLess || op == Tok::GreaterGreater) {
         u64 shift = b.bits;
@@ -3826,7 +3852,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth) {
                 for (u32 k = 0; k < whole_count; ++k) to[e->this_value.bits + at + k] = from[one.bits + k % each];
                 continue;
             }
-            if (at_type.kind == TypeKind::Array && in.kind == NodeKind::InitList && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer)) {
+            if (at_type.kind == TypeKind::Array && (in.kind == NodeKind::InitList || (in.kind == NodeKind::ParenInit && in.first != 0)) && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer)) {
                 // "V{a, b}" or "V{{a}, {b}}" of an array of numbers or pointers: an element from
                 // each, the rest zeros.
                 u32 at = 0;
@@ -8186,9 +8212,16 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             switch (static_cast<Tok>(n.op)) {
                 case Tok::Plus:
                     *out = make_value(v.bits, v.width, v.is_unsigned);
+                    keep_long(s, v, v, out);
                     return true;
-                case Tok::Minus: *out = make_value(0 - v.bits, v.width, v.is_unsigned); return true;
-                case Tok::Tilde: *out = make_value(~v.bits, v.width, v.is_unsigned); return true;
+                case Tok::Minus:
+                    *out = make_value(0 - v.bits, v.width, v.is_unsigned);
+                    keep_long(s, v, v, out);
+                    return true;
+                case Tok::Tilde:
+                    *out = make_value(~v.bits, v.width, v.is_unsigned);
+                    keep_long(s, v, v, out);
+                    return true;
                 case Tok::Exclaim: *out = bool_value(s, !is_true(s, v)); return true;
                 default: return fail(e, Why::Constant);
             }
@@ -8880,7 +8913,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
             QualType record = is_auto ? 0 : canonical(s, type) & ~kQualMask;
             TypeKind kind = record != 0 ? canonical_type(s, record).kind : TypeKind::None;
             const Type array = kind == TypeKind::Array ? canonical_type(s, record) : Type{};
-            bool numbers = kind == TypeKind::Array && !is_unresolved(s, array.a) && in.kind == NodeKind::InitList;
+            bool numbers = kind == TypeKind::Array && !is_unresolved(s, array.a) && (in.kind == NodeKind::InitList || (in.kind == NodeKind::ParenInit && in.first != 0));
             if (numbers) {
                 // (Or arrays of them, "constexpr int perm4[][4] = {{0, 1, 2, 3}, ...};", whose
                 // bounds are known: their elements one after another.)
@@ -8938,7 +8971,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                     v.object = at;
                 }
                 reason = ok ? Why::None : e.why == Why::None ? Why::Constant : e.why;
-            } else if (kind == TypeKind::Array && in.kind == NodeKind::InitList && !(array.flags & kTypeIncomplete) && !is_unresolved(s, array.a) &&
+            } else if (kind == TypeKind::Array && (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && !(array.flags & kTypeIncomplete) && !is_unresolved(s, array.a) &&
                        canonical_type(s, array.a).kind == TypeKind::Record && addressable_array_var(s, decl, inst)) {
                 // An array of objects, "static inline constexpr FRigVMCompiledInFunctionArgument
                 // RigVMFunctionParameters_Execute[] = { { .Name = TEXT("Item"), ... }, ... };": its
@@ -9046,7 +9079,8 @@ int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
     if (argument.kind != ArgKind::Type) return -1;
     // "template <C T>" and "template <C<A> T>": the concept's name is what stands before the
     // parameter's name, or before the arguments written for it.
-    u32 end = d.name != 0 ? d.tok : d.tok + 1;
+    // (Or before the "auto" a parameter was invented for, "C auto x".)
+    u32 end = d.name != 0 || kw_at(s, d.tok) == Kw::auto_ ? d.tok : d.tok + 1;
     if (end == 0) return -1;
     u32 last = end - 1;
     if (tok_is(s, last, Tok::Ellipsis) && last > 0) --last;
@@ -10090,7 +10124,7 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     TypeKind kind = canonical_type(s, record).kind;
     // (Or an array of them from a list, "static constexpr FPoolDesc AllPoolDesc[N] = {
     // MakePoolDesc<64>(224), ...}": its elements' bytes too.)
-    bool array = kind == TypeKind::Array && d.init != 0 && s->p->nodes.data[d.init].kind == NodeKind::InitList;
+    bool array = kind == TypeKind::Array && d.init != 0 && (s->p->nodes.data[d.init].kind == NodeKind::InitList || s->p->nodes.data[d.init].kind == NodeKind::ParenInit);
     if (kind != TypeKind::Record && kind != TypeKind::Vector && !array) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};

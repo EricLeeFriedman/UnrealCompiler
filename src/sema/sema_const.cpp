@@ -7457,6 +7457,18 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
         return true;
     }
     bool ok = false;
+    const Type tc = canonical_type(s, to);
+    if (tc.kind == TypeKind::Enum && v.object == 0 && !function_address_value(s, v)) {
+        // To an enumeration: to its underlying type first, "(C)300" of an "enum class C : unsigned char" is 44.
+        const u32 def = tag_definition(s, tc.a);
+        const QualType held = decl_type(s, def != 0 ? def : tc.a, tc.d);
+        if (held != 0 && !is_unresolved(s, held)) {
+            const Value number = convert_to(s, v, held, &ok);
+            if (!ok) return fail(e, Why::Constant);
+            *out = convert_to(s, number, to, &ok);
+            return true;
+        }
+    }
     *out = convert_to(s, v, to, &ok);
     return ok || fail(e, Why::Constant);
 }

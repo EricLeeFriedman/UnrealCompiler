@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?shared@@3HA" = dso_local global i32 2, align 4
 
-@"?pick@@3V<lambda_1>@0@A" = internal global [1 x i8] zeroinitializer, align 1
+@"?pick@@3V<lambda_1>@0?A0x74C3D617@@A" = internal global [1 x i8] zeroinitializer, align 1
 
 define dso_local i32 @"?next@@YAHXZ"() {
 L0:
@@ -161,7 +161,7 @@ L2:
   %t72 = mul nsw i32 %t71, 1000
   %t73 = add nsw i32 %t68, %t72
   store double 0x4000000000000000, ptr %m0, align 8
-  %t74 = call i32 @"lambda.1"(ptr @"?pick@@3V<lambda_1>@0@A", i32 1, i8 97, ptr %m0)
+  %t74 = call i32 @"lambda.1"(ptr @"?pick@@3V<lambda_1>@0?A0x74C3D617@@A", i32 1, i8 97, ptr %m0)
   %t75 = mul nsw i32 %t74, 7
   %t76 = add nsw i32 %t73, %t75
   %t77 = call i32 @"?next@@YAHXZ"()

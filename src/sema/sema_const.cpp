@@ -2294,8 +2294,10 @@ static Value assigned_as(Eval* e, u32 node, const Value& was, const Value& v, u3
     }
     if (is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Builtin) return stored_as(was, v);
     bool ok = false;
-    const Value converted = convert_to(s, v, canonical(s, type) & ~kQualMask, &ok);
-    return ok ? converted : stored_as(was, v);
+    Value converted = convert_to(s, v, canonical(s, type) & ~kQualMask, &ok);
+    if (!ok) return stored_as(was, v);
+    if (!is_floating(s, converted)) converted.type = was.type;  // (which only a place that already said it has)
+    return converted;
 }
 
 // "x = v", "x += v", "++x", "x++": the place written, and the expression's own value in *out.

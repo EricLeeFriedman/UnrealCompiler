@@ -1,0 +1,29 @@
+// __FUNCSIG__ and __FUNCDNAME__ are cl.exe's words (tools/funcsig/funcsig.cpp), which clang's
+// own differ from: run() is the same either way, and the module beside this case holds them.
+struct S {};
+enum class F { f0 };
+namespace N {
+struct T {
+    int m(const int* const, void (*)(int)) const { return sizeof(__FUNCSIG__) > 1; }
+    T& operator+=(const T&) { sum += sizeof(__FUNCDNAME__) > 1; return *this; }
+    int sum;
+};
+template <class X> struct W {
+    int f(X*) { return sizeof(__FUNCSIG__) > 1; }
+};
+}
+namespace {
+int anon(float&&) noexcept { return sizeof(__FUNCSIG__) > 1; }
+}
+template <class T> int type(T) { return sizeof(__FUNCSIG__) > 1; }
+template <class T, class A = N::W<T>> struct Box {};
+template <int I, bool B, char C> int values() { return sizeof(__FUNCSIG__) > 1; }
+template <class... Ts> int pack(Ts...) { return sizeof(__FUNCSIG__) > 1; }
+int run() {
+    N::T t = {};
+    N::W<S> w;
+    N::W<N::W<int>> nested;
+    int n = t.m(nullptr, nullptr) + w.f(nullptr) + nested.f(nullptr) + anon(1.0f);
+    t += t;
+    return n + t.sum + type(S()) + type(F::f0) + type(1ull) + type(Box<Box<S>>()) + values<-1, false, 'x'>() + pack() + pack(1, S(), 2.0);
+}

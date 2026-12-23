@@ -668,6 +668,8 @@ u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap);
 Str body_function_name(Typer* t, u32 node, Arena* arena);
 // "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it; empty where not followed.
 Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena);
+// __FUNCSIG__ as cl.exe writes it (sema_print.cpp); empty where it is not followed.
+Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena);
 // A requires-expression in the body of function env.of (in instance env.inst), as that body's
 // typer judges it: 1 it holds, 0 it does not, -1 not decided.
 int function_requires(Sema* s, u32 node, Env env);

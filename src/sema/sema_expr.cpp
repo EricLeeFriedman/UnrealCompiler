@@ -1385,6 +1385,19 @@ static Str c_function_name(Sema* s, u32 fn, Str spelled, Arena* arena) {
     return push_str(arena, Str{text, n});
 }
 
+// In C++, "__FUNCSIG__" and "__FUNCDNAME__" in function `fn` of instance `inst`, as cl.exe has
+// them: its signature, and its symbol's name. Empty where one is not followed.
+static Str cl_function_name(Sema* s, u32 fn, u32 inst, Str spelled, Arena* arena) {
+    if (str_eq(spelled, str_lit("__FUNCSIG__"))) return cl_function_signature(s, fn, inst, arena);
+    if (!str_eq(spelled, str_lit("__FUNCDNAME__")) || fn == 0 || (s->p->decls.data[fn].flags & (kDeclLambda | kDeclLocal))) return Str{};
+    u64 at = arena->pos;
+    if (!sema_mangle(s, fn, inst, arena)) {
+        arena_reset_to(arena, at);
+        return Str{};
+    }
+    return Str{reinterpret_cast<const char*>(arena->base) + at, arena->pos - at};
+}
+
 // "__FUNCTION__", "__func__" and "L__FUNCTION__" alone: an array of as many characters as the
 // name of the function the expression is in has, and one. __FUNCTION__ is the name with its
 // namespaces and classes, as clang-cl has it; the other two are the name alone. Only for a
@@ -1408,6 +1421,13 @@ Expr function_name_type(Typer* t, const Node& n) {
     if (t->function != 0 && t->lambda_count != 0 && str_eq(spelled, str_lit("__FUNCTION__"))) {
         Temp temp = temp_begin(&s->scratch);
         u64 length = lambda_function_name(t, n, &s->scratch).len;
+        temp_end(temp);
+        return length != 0 ? lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length + 1, false)) : unknown();
+    }
+    if (!p->lang_c && (str_eq(spelled, str_lit("__FUNCSIG__")) || str_eq(spelled, str_lit("__FUNCDNAME__")))) {
+        if (t->function == 0 || t->lambda_count != 0 || t->in_template) return unknown();
+        Temp temp = temp_begin(&s->scratch);
+        u64 length = cl_function_name(s, t->function, t->body_inst, spelled, &s->scratch).len;
         temp_end(temp);
         return length != 0 ? lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length + 1, false)) : unknown();
     }
@@ -17572,6 +17592,7 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
         Str c_name = c_function_name(s, t->function, spelled, arena);
         if (c_name.len != 0) return c_name;
     }
+    if (!p->lang_c && (str_eq(spelled, str_lit("__FUNCSIG__")) || str_eq(spelled, str_lit("__FUNCDNAME__")))) return cl_function_name(s, t->function, t->body_inst, spelled, arena);
     if (str_eq(spelled, str_lit("__PRETTY_FUNCTION__"))) return pretty_function_text(s, t->function, t->body_inst, arena);
     if (t->lambda_count != 0 && str_eq(spelled, str_lit("__FUNCTION__"))) return lambda_function_name(t, n, arena);
     if (t->lambda_count != 0) {

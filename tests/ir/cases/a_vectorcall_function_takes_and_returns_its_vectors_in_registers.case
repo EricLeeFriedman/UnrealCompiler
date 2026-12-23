@@ -15,6 +15,19 @@ typedef H2 (__vectorcall *Swap)(H2);
 int call(Swap f, H2 h) { return (int)f(h).a[0]; }
 template <class T> struct kind { static const int value = 1; };
 template <class R, class... A> struct kind<R __vectorcall(A...)> { static const int value = 2; };
+// (One guide for each convention, as std::function has: the one whose convention the function has takes it.)
+template <class T> struct holds { holds(int*) {} };
+template <class R, class... A> struct holds<R(A...)> { template <class F> holds(F) {} static const int arity = sizeof...(A); };
+#define GUIDE(CC) template <class R, class... A> holds(R(CC*)(A...)) -> holds<R(A...)>;
+GUIDE(__cdecl)
+GUIDE(__vectorcall)
+int two(int, int) { return 0; }
+int __vectorcall one(int) { return 0; }
+int guided() {
+    holds a(two);
+    holds b(&one);
+    return a.arity * 10 + b.arity;
+}
 int run() {
     V a = {1, 2, 3, 4};
     V b = {5, 6, 7, 8};
@@ -26,5 +39,5 @@ int run() {
     H2 (__vectorcall S::*m)(H2) = &S::both;
     F3 g = bump(f, 10, 20.0);
     return call(swap, h) + spill(a, a, a, a, b, h) * 10 + (int)(g.x + g.y * 3 + g.z) * 1000 + (int)p->first(b) * 100000 +
-           (int)(p->*m)(h).a[0] * 100000000 + c_sum(3, h) + kind<int __vectorcall(int)>::value * 7 + kind<int(int)>::value;
+           (int)(p->*m)(h).a[0] * 100000000 + c_sum(3, h) + kind<int __vectorcall(int)>::value * 7 + kind<int(int)>::value + guided();
 }

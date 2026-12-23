@@ -351,6 +351,7 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
     }
     if (wide && !is_unsigned && value > 0x7FFFFFFFFFFFFFFFull) is_unsigned = true;
     *out = make_value(value, wide ? 64 : 32, is_unsigned);
+    if (longs == 1 && !wide) out->type = type_builtin(s, is_unsigned ? Builtin::ULong : Builtin::Long);  // (32 bits, but no int)
     return true;
 }
 

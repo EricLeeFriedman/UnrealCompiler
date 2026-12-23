@@ -463,6 +463,20 @@ static bool parameter_object_arg(Sema* s, const TArg& in, QualType type, TArg* o
     return true;
 }
 
+// A number given to a value parameter declared "auto" has the type it was written with: val<0> and val<0u> are two types, and f<0>
+// and f<0LL> two functions. (Marked, so that args_equal compares the types; for any other parameter they are the parameter's.)
+static void keep_auto_type(Sema* s, u32 param, TArg* arg) {
+    if (arg->kind != ArgKind::Value || arg->reserved != 0 || s->p->decls.data[param].kind != DeclKind::TemplateValueParam) return;
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    if (sx == nullptr || sx->spec_end <= sx->spec_first || (kw_at(s, sx->spec_end - 1) != Kw::auto_ && !(tok_is(s, sx->spec_end - 1, Tok::RParen) && kw_at(s, sx->spec_end - 2) == Kw::auto_))) return;
+    static const Builtin written[4] = {Builtin::Int, Builtin::UInt, Builtin::LongLong, Builtin::ULongLong};
+    if (arg->type == 0 && arg->reserved2 != 0) arg->type = type_builtin(s, written[(arg->reserved2 - 1) & 3]);
+    if (arg->type != 0 && !is_unresolved(s, arg->type)) {
+        arg->type = canonical(s, arg->type) & ~kQualMask;
+        arg->reserved2 = kArgAutoType;
+    }
+}
+
 // How one argument fills one parameter. False with *why if it cannot.
 bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, const TArg& in, TArg* out, Why* why) {
     *out = in;
@@ -539,6 +553,7 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 return true;
             }
             if (!convert_value(s, type, in, out)) *out = dependent_arg(Why::Constant);
+            keep_auto_type(s, param, out);
             return true;
         }
         case DeclKind::TemplateTemplateParam:
@@ -3853,7 +3868,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             for (u32 k = i; k < written_count; ++k) {
                 if (written[k].kind != ArgKind::Type && written[k].kind != ArgKind::Value && written[k].kind != ArgKind::Template) return -1;
             }
-            for (u32 k = i; k < written_count; ++k) s->targs.push(written[k]);
+            for (u32 k = i; k < written_count; ++k) {
+                TArg element = written[k];
+                keep_auto_type(s, d.params[i], &element);
+                s->targs.push(element);
+            }
             d.slots[i] = pack;
             if (i < 64) d.written_packs |= u64{1} << i;
             break;
@@ -3893,6 +3912,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             return 0;
         }
         d.slots[i] = written[i];
+        keep_auto_type(s, d.params[i], &d.slots[i]);
         if (written[i].reserved == kArgBraced) {
             // A list in braces, "f<{10, 20}>()": the object of the parameter's class its constructor makes of it.
             QualType record = param_kind == DeclKind::TemplateValueParam ? value_param_type(s, tmpl, parent, d.params[i], d.slots, i) : 0;
@@ -5247,8 +5267,9 @@ bool args_equal(const Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb) {
                 if (!args_equal(s, s->targs.data + a[i].value, 1, s->targs.data + b[i].value, 1)) return false;
                 break;
             case ArgKind::Value:
-                // The types are the parameter's on both sides, or not known on one.
+                // The types are the parameter's on both sides, or not known on one. (But a parameter declared "auto" has the value's.)
                 if (a[i].value != b[i].value) return false;
+                if (a[i].reserved == 0 && b[i].reserved == 0 && a[i].reserved2 == kArgAutoType && b[i].reserved2 == kArgAutoType && a[i].type != b[i].type) return false;
                 break;
             default:
                 if (a[i].value != b[i].value) return false;

@@ -1560,7 +1560,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         }
         // (To an array of unknown bound, "int (&&)[]": the list's own count of elements the array has, [dcl.init.list]/4.)
         if (type_of(s, target).kind == TypeKind::Array && type_of(s, target).b == 0 && (type_of(s, target).flags & kTypeIncomplete) && arg.list_count != 0 &&
-            arg.designated == 0 && arg.list_count <= 255) {
+            arg.designated == 0 && arg.list_count < 255) {  // (255 is "255 or more": longer ones are not judged.)
             const Type at = type_of(s, target);
             QualType bounded = type_array(s, at.a, arg.list_count, false);
             bounded |= qt_quals(target);

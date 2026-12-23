@@ -5063,6 +5063,212 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     return 1;
 }
 
+// Which of two conversion functions binds the object better, by the flags of object_flags: -1 the first, 1 the second, 0 neither.
+// (A "&&" one before a "const&" one for an rvalue, but not before one with no "&" or "&&", [over.ics.rank]/3.2.3; then the less
+// qualified, for any two.)
+static int compare_object(u32 a, u32 b) {
+    const u32 refs = kTypeRefLValue | kTypeRefRValue;
+    if ((a & refs) != 0 && (b & refs) != 0 && ((a ^ b) & kTypeRefRValue) != 0) return (a & kTypeRefRValue) != 0 ? -1 : 1;
+    if (((a ^ b) & kTypeConst) != 0) return (a & kTypeConst) != 0 ? 1 : -1;
+    return 0;
+}
+
+u32 conversion_named(Sema* s, u32 found, u32 inst, u32 quals, bool rvalue) {
+    const Parser* p = s->p;
+    const u32 scope = p->decls.data[found].scope;
+    const QualType gives = conversion_target(s, found, inst);
+    const u32* named = p->names.find((u64{scope} << 32) | kNameConversion);
+    if (gives == 0 || is_unresolved(s, gives) || named == nullptr) return found;
+    u32 best = 0;
+    u32 best_flags = 0;
+    for (u32 x = *named, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
+        const QualType target = x == found ? gives : conversion_target(s, x, inst);
+        const QualType type = decl_type(s, x, inst);
+        if (target == 0 || is_unresolved(s, target) || canonical(s, target) != canonical(s, gives)) continue;
+        // (With constraints, which are looked at is for the caller's lookup.)
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function || has_trailing_requires(s, x)) return found;
+        const u32 flags = object_flags(s, x, canonical_type(s, type));
+        if ((quals & kQualConst) != 0 && !(flags & kTypeConst)) continue;
+        if ((quals & kQualVolatile) != 0 && !(flags & kTypeVolatile)) continue;
+        if (rvalue ? (flags & kTypeRefLValue) != 0 && !(flags & kTypeConst) : (flags & kTypeRefRValue) != 0) continue;
+        const int order = best != 0 ? compare_object(flags, best_flags) : -1;
+        if (order < 0 || (order == 0 && x == found)) {
+            best = x;
+            best_flags = flags;
+        }
+    }
+    return best != 0 ? best : found;
+}
+
+int value_conversion(Sema* s, QualType from, QualType to, bool direct, u32* fn_out, u32* inst_out, QualType* holder_out) {
+    struct Choice {
+        Entity cls;     // the class it is a member of
+        u32 fn;
+        u32 inst;
+        u32 flags;      // what it binds the object by
+        QualType gives;
+        Conv second;    // what follows it, to `to`
+        bool is_template;
+        bool is_explicit;
+        bool deleted;
+    };
+    const Parser* p = s->p;
+    const TypeKind category = canonical_type(s, from).kind;
+    const bool rvalue = category == TypeKind::RValueRef;
+    const bool lvalue = category == TypeKind::LValueRef;
+    if (rvalue || lvalue) from = canonical_type(s, from).a;
+    const Type fc = canonical_type(s, from);
+    if (fc.kind != TypeKind::Record || to == 0 || is_unresolved(s, to)) return -1;
+    const u32 quals = qt_quals(canonical(s, from));
+    const bool is_const = (quals & kQualConst) != 0;
+    if (quals & kQualVolatile) return -1;
+    to = canonical(s, to) & ~kQualMask;
+    const Type tc = canonical_type(s, to);
+    if (tc.kind != TypeKind::Builtin && tc.kind != TypeKind::Enum && tc.kind != TypeKind::Pointer) return -1;
+    const bool to_bool = tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Bool;
+    Temp temp = temp_begin(&s->scratch);
+    const u32 kMostClasses = 64;
+    const u32 kMostFound = 64;
+    Entity* classes = push_array<Entity>(&s->scratch, kMostClasses);
+    Choice* list = push_array<Choice>(&s->scratch, kMostFound);
+    u32 class_count = 1;
+    u32 count = 0;
+    bool known = true;
+    classes[0] = Entity{fc.a, fc.d};
+    for (u32 next = 0; next < class_count && known; ++next) {
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        if (!class_pattern(s, classes[next].decl, classes[next].inst, &def, &env, &why)) {
+            known = false;
+            break;
+        }
+        const u32 scope = p->decls.data[def].own_scope;
+        const u32* named = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+        const u32 first_here = count;
+        for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0 && known; x = p->decls.data[x].prev_named) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope || (d.kind == DeclKind::Function && (d.flags & kDeclTemplated))) continue;
+            if (++steps > 128 || count == kMostFound || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) {
+                known = false;
+                break;
+            }
+            Choice one = {};
+            one.cls = classes[next];
+            one.fn = x;
+            one.inst = env;
+            one.is_template = d.kind == DeclKind::FunctionTemplate;
+            if (one.is_template) {
+                one.fn = d.target;
+                if (one.fn == 0) {
+                    known = false;
+                    break;
+                }
+                if (!direct && explicit_in(s, one.fn, env) == 1) continue;
+                const int made = deduce_conversion(s, x, env, to, &one.inst);
+                if (made == 0) continue;
+                if (made < 0) {
+                    known = false;
+                    break;
+                }
+            } else if (has_trailing_requires(s, x)) {
+                const int holds = trailing_clause_holds(s, x, env);
+                if (holds == 0) continue;
+                if (holds < 0) known = false;
+            }
+            const DeclSyntax* syntax = syntax_or_null(s, one.fn);
+            one.deleted = syntax != nullptr && (syntax->extra & kSyntaxDeleted);
+            const int is_explicit = explicit_in(s, one.fn, one.inst);
+            one.is_explicit = is_explicit != 0;
+            const QualType type = decl_type(s, one.fn, one.inst);
+            one.gives = conversion_target(s, one.fn, one.inst);
+            if (is_explicit < 0 || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function || one.gives == 0 || is_unresolved(s, one.gives)) {
+                known = false;
+                break;
+            }
+            one.flags = object_flags(s, one.fn, canonical_type(s, type));
+            // (Declared again where it is defined: one function, explicit if either says so.)
+            bool again = false;
+            for (u32 i = first_here; i < count && !again && !one.is_template && !has_trailing_requires(s, x); ++i) {
+                again = !list[i].is_template && list[i].flags == one.flags && canonical(s, list[i].gives) == canonical(s, one.gives) && !has_trailing_requires(s, list[i].fn);
+                if (again) {
+                    list[i].is_explicit = list[i].is_explicit || one.is_explicit;
+                    list[i].deleted = list[i].deleted || one.deleted;
+                }
+            }
+            if (!again) list[count++] = one;
+        }
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        if (known && !class_bases(s, def, env, &bases, &base_count, &why)) known = false;
+        for (u32 i = 0; i < base_count && known; ++i) {
+            // (A lambda's closure: what it converts to is for closure_base_converts.)
+            if (bases[i].decl == 0 || class_count == kMostClasses) {
+                known = false;
+                break;
+            }
+            bool seen = false;
+            for (u32 k = 0; k < class_count && !seen; ++k) seen = tag_key(s, classes[k].decl) == tag_key(s, bases[i].decl) && classes[k].inst == bases[i].inst;
+            if (!seen) classes[class_count++] = Entity{bases[i].decl, bases[i].inst};
+        }
+    }
+    // Which can be called and give what is wanted.
+    u32 kept = 0;
+    for (u32 i = 0; i < count && known; ++i) {
+        Choice& f = list[i];
+        // (One of a base is hidden by one to the same type of a class derived from it.)
+        bool hidden = false;
+        for (u32 k = 0; k < i && !hidden && !f.is_template; ++k) {
+            if (list[k].is_template || canonical(s, list[k].gives) != canonical(s, f.gives) || (list[k].cls.decl == f.cls.decl && list[k].cls.inst == f.cls.inst)) continue;
+            bool derived = false;
+            Why why = Why::None;
+            if (!is_base_of(s, f.cls, list[k].cls, &derived, &why, 0)) known = false;
+            hidden = derived;
+        }
+        f.second = conv_of(Rank::None);
+        if (hidden || (f.is_explicit && !direct)) continue;
+        if (is_const && !(f.flags & kTypeConst)) continue;
+        if (rvalue && (f.flags & kTypeRefLValue) && (!(f.flags & kTypeConst) || (f.flags & kTypeVolatile))) continue;
+        if (lvalue && (f.flags & kTypeRefRValue)) continue;
+        if (!rvalue && !lvalue && (f.flags & (kTypeRefLValue | kTypeRefRValue))) known = false;
+        if (f.flags & kTypeVolatile) known = false;
+        const Expr value = expr_of_declared(s, f.gives, false);
+        if (value.type == 0) known = false;
+        if (!known || canonical_type(s, value.type).kind == TypeKind::Record || canonical_type(s, value.type).kind == TypeKind::Closure) continue;
+        const QualType plain = canonical(s, value.type) & ~kQualMask;
+        f.second = plain == to ? conv_of(Rank::Exact) : convert_value(s, value, to, false, to_bool && direct, 0);
+        if (f.second.rank == Rank::Unknown) known = false;
+        // (An explicit one takes part only if it gives the type itself, or one a qualification conversion makes it.)
+        if (f.is_explicit && plain != to && !(f.second.rank == Rank::Exact && f.second.qualifies)) f.second = conv_of(Rank::None);
+        if (f.second.rank == Rank::User) f.second = conv_of(Rank::None);
+    }
+    for (u32 i = 0; i < count && known; ++i) {
+        if (list[i].second.rank != Rank::None) list[kept++] = list[i];
+    }
+    u32 best = ~0u;
+    for (u32 i = 0; i < kept && known && best == ~0u; ++i) {
+        bool wins = true;
+        for (u32 k = 0; k < kept && wins; ++k) {
+            if (k == i) continue;
+            int order = compare_object(list[i].flags, list[k].flags);
+            if (order == 0) order = compare_conv(list[i].second, list[k].second);
+            if (order == 0 && list[i].is_template != list[k].is_template) order = list[i].is_template ? 1 : -1;
+            wins = order < 0;
+        }
+        if (wins) best = i;
+    }
+    int answer = !known ? -1 : kept == 0 ? 0 : best == ~0u || list[best].deleted ? -1 : 1;
+    if (answer == 1) {
+        *fn_out = list[best].fn;
+        *inst_out = list[best].inst;
+        *holder_out = type_record(s, tag_key(s, list[best].cls.decl), list[best].cls.inst);
+    }
+    temp_end(temp);
+    return answer;
+}
+
 bool conversion_binds_better(Sema* s, QualType cls, u32 a, u32 a_inst, u32 b, u32 b_inst) {
     const Type c = canonical_type(s, cls);
     const bool rvalue = c.kind == TypeKind::RValueRef;

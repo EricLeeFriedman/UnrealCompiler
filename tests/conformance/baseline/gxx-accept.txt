@@ -2644,6 +2644,7 @@ eh/comdat1.C
 eh/cond2.C
 eh/cond3.C
 eh/crash1.C
+eh/ctor3.C
 eh/dead1.C
 eh/div.C
 eh/goto1.C

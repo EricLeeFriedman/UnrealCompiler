@@ -7391,7 +7391,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (!member_decl(t, *target, &found, &inst, &object_quals, &category, depth, &written_less)) return unknown();
         DeclKind kind = p->decls.data[found].kind;
         if (kind == DeclKind::Function && p->decls.data[found].name == kNameConversion) {
-            // "a.operator T()": that conversion function, which gives a T.
+            // "a.operator T()": that conversion function, which gives a T; of several, the one for the object.
+            found = conversion_named(s, found, inst, object_quals, category != kLvalue);
             QualType converts_to = argc == 0 ? conversion_target(s, found, inst) : 0;
             if (converts_to == 0 || is_unresolved(s, converts_to)) return unknown();
             judge_chosen(t, found);

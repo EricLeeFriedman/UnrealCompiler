@@ -6570,7 +6570,10 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
         // "const FValue*": the qualifiers are added to what it returns.)
         const Type target_c = canonical_type(s, target);
         QualType plainer = target_c.kind == TypeKind::Pointer && qt_quals(canonical(s, target_c.a)) != 0 ? type_pointer(s, canonical(s, target_c.a) & ~kQualMask) : 0;
-        for (u32 depth = 0; depth < 8 && holder != 0; ++depth) {
+        QualType told_holder = 0;
+        const bool told = value_conversion(s, type_reference(s, holder | holder_quals, rvalue), target, direct, &converter, &converter_inst, &told_holder) == 1;
+        if (told) holder = told_holder;
+        for (u32 depth = 0; !told && depth < 8 && holder != 0; ++depth) {
             converter = class_conversion_to(s, type_reference(s, holder | holder_quals, rvalue), target, &converter_inst, direct);
             if (plainer != 0 && (converter == 0 || !(qt_quals(typed.type) & kQualConst))) {
                 // (For an object that is not const, one that is not const before a const one, which
@@ -6621,7 +6624,7 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
         // (A reference to a number or a pointer too, from a template "operator T&()": the value it refers to.)
         bool gives_scalar_reference = made != 0 && !is_unresolved(s, made) && is_reference(s, made) && scalar_of(s, canonical_type(s, made).a).kind != kNone &&
                                       scalar_of(s, canonical_type(s, made).a).kind != kVoid && p->decls.data[converter].kind == DeclKind::Function &&
-                                      (p->decls.data[converter].flags & kDeclTemplated) != 0;
+                                      (told || (p->decls.data[converter].flags & kDeclTemplated) != 0);
         if (made != 0 && (!is_reference(s, made) || gives_scalar_reference)) {
             Val object = expr(e, node);
             if (e->why != nullptr) return Val{};
@@ -11052,6 +11055,9 @@ Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool, Qua
     if (e->why != nullptr) return Val{};
     if (as == 0) as = object.type;
     u32 inst = 0;
+    u32 told = 0;
+    QualType holder = 0;
+    if (to_bool && value_conversion(s, as, type_builtin(s, Builtin::Bool), true, &told, &inst, &holder) == 1) return member_result(e, object, told, inst, conversion_target(s, told, inst));
     u32 fn = class_scalar_function(s, as, explicit_too, &inst);
     // (With none that converts implicitly, an explicit one, which direct-initialization takes:
     // "ID(Forward<T>(Other))" of a member that is a number, given an object of the class.)
@@ -11107,6 +11113,9 @@ Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue, bool di
     if (e->why != nullptr) return Val{};
     u32 inst = 0;
     QualType cls = rvalue ? type_reference(s, object.type, true) : object.type;
+    u32 told = 0;
+    QualType holder = 0;
+    if (value_conversion(s, type_reference(s, canonical(s, object.type), rvalue), to, direct, &told, &inst, &holder) == 1) return member_result(e, object, told, inst, conversion_target(s, told, inst));
     u32 fn = scalar_of(s, to).kind != kBool ? class_scalar_function(s, cls, false, &inst) : 0;
     if (direct && fn != 0) {
         // (A cast: an explicit one to that very type before one whose result is converted again, "(int)x" by "explicit operator
@@ -11153,7 +11162,14 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     bool makes_object = !by_reference && sc.kind == kNone && canonical_type(s, value_type).kind == TypeKind::Record;
     if ((sc.kind == kNone && !refers_to_object && !makes_object) || sc.kind == kVoid) return fail(e, "a value of this type");
     bool unknown = false;
-    if ((function_facts(s, fn, inst, &unknown) & kFactVirtual) != 0 || unknown) return fail(e, "a conversion function that may be virtual");
+    const bool is_virtual = (function_facts(s, fn, inst, &unknown) & kFactVirtual) != 0;
+    if (unknown) return fail(e, "a conversion function that may be virtual");
+    if (is_virtual) {
+        // (Called through the object's table, as any virtual function is.)
+        Val made = call_given(e, 0, fn, inst, target, &object, 1, Str{});
+        if (e->why != nullptr || makes_object || refers_to_object || !made.is_lvalue) return made;
+        return load(e, made);
+    }
     // The function may be a base's: it is given that part of the object.
     Why why = Why::None;
     const RecordLayout* layout = sema_type_layout(s, object.type, &why);

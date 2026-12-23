@@ -538,6 +538,15 @@ bool number_bytes(Module* m, Operand o, TypeId t, u8* bytes) {
     else return false;
     return true;
 }
+Operand constant_vector(Module* m, TypeId t, const Operand* elems) {
+    Const c = {};
+    c.kind = CK_AGG;
+    c.type = t;
+    c.bits = m->const_elems.count;
+    m->const_elems.append(elems, static_cast<u32>(m->types.data[t].count));
+    return op_const(m->consts.push(c));
+}
+
 // And the number, or the vector, of bytes. 0 when it is of another kind.
 Operand number_of_bytes(Module* m, TypeId t, const u8* bytes) {
     const Type type = m->types.data[t];
@@ -549,12 +558,7 @@ Operand number_of_bytes(Module* m, TypeId t, const u8* bytes) {
             elems[k] = number_of_bytes(m, type.elem, bytes + k * each);
             if (!elems[k]) return 0;
         }
-        Const c = {};
-        c.kind = CK_AGG;
-        c.type = t;
-        c.bits = m->const_elems.count;
-        m->const_elems.append(elems, static_cast<u32>(type.count));
-        return op_const(m->consts.push(c));
+        return constant_vector(m, t, elems);
     }
     u64 bits = 0;
     if (type.kind == TY_INT && type.count % 8 == 0 && type.count <= 64) {
@@ -564,6 +568,26 @@ Operand number_of_bytes(Module* m, TypeId t, const u8* bytes) {
     if (t != T_FLOAT && t != T_DOUBLE) return 0;
     memcpy(&bits, bytes, t == T_FLOAT ? 4 : 8);
     return float_operand(m, t, bits);
+}
+
+Operand fold_cast(Folder* f);
+
+// A constant vector whose elements are converted.
+Operand cast_elements(Folder* f) {
+    Module* m = f->m;
+    const Inst inst = *f->inst;
+    const Type to = m->types.data[inst.type], from = m->types.data[inst.b];
+    if (to.kind != TY_VECTOR || from.kind != TY_VECTOR || to.count != from.count || to.count > 16) return 0;
+    Operand elems[16] = {};
+    for (u32 k = 0; k < to.count; k++) {
+        const Operand elem = constant_element(m, inst.a, k);
+        if (!elem) return 0;
+        Inst one = make_inst(inst.op, static_cast<TypeId>(to.elem), elem, from.elem);
+        Folder folder = {f->o, m, f->b, &one};
+        elems[k] = fold_cast(&folder);
+        if (!elems[k]) return 0;
+    }
+    return constant_vector(m, inst.type, elems);
 }
 
 Operand fold_cast(Folder* f) {
@@ -617,6 +641,7 @@ Operand fold_cast(Folder* f) {
         u8 bytes[16] = {};
         return number_bytes(m, inst->a, from, bytes) ? number_of_bytes(m, to, bytes) : 0;
     }
+    if (op_kind(inst->a) == OPK_CONST && !to_bits) return cast_elements(f);
     const Inst* x = made_by(f, inst->a);
     if (!x) return 0;
     switch (inst->op) {
@@ -741,6 +766,13 @@ Operand fold_select(Folder* f) {
     if (x[0] == x[1]) return x[0];
     if (x[2] != T_I1) return 0;
     if (int_value(m, inst->a, T_I1, &when)) return when ? x[0] : x[1];
+    // What a cmpxchg found, or what it was to find when that is what it found.
+    const Inst *way = made_by(f, inst->a), *found = made_by(f, x[1]);
+    if (way && found && way->op == OP_EXTRACTVALUE && found->op == OP_EXTRACTVALUE && way->a == found->a) {
+        const Inst* from = made_by(f, way->a);
+        const u32 *p = f->b->extra.data + way->b, *q = f->b->extra.data + found->b;
+        if (from && from->op == OP_CMPXCHG && p[1] == 1 && p[2] == 1 && q[1] == 1 && q[2] == 0 && f->b->extra.data[from->a + 1] == x[0]) return x[1];
+    }
     i64 yes = 0, no = 0;
     if (inst->type == T_I1 && int_value(m, x[0], T_I1, &yes) && int_value(m, x[1], T_I1, &no)) {
         if (yes && !no) return inst->a;
@@ -817,6 +849,27 @@ Operand fold_insertelement(Folder* f) {
     return op_const(m->consts.push(c));
 }
 
+// A shuffle that leaves a vector as it is, or one of constants.
+Operand fold_shuffle(Folder* f) {
+    Module* m = f->m;
+    const u32* x = f->b->extra.data + f->inst->a;
+    const TypeId type = f->inst->type;
+    const u64 count = m->types.data[type].count, from = m->types.data[x[2]].count;
+    if (type == x[2]) {
+        bool same = true;
+        for (u64 k = 0; k < count && same; k++) same = x[3 + k] == k;
+        if (same) return x[0];
+    }
+    if (count > 16 || is_value(x[0]) || is_value(x[1])) return 0;
+    Operand elems[16] = {};
+    for (u64 k = 0; k < count; k++) {
+        const u32 lane = x[3 + k];
+        elems[k] = lane == 0xFFFFFFFF ? op_const(C_UNDEF) : constant_element(m, x[lane >= from], static_cast<u32>(lane >= from ? lane - from : lane));
+        if (!elems[k]) return 0;
+    }
+    return constant_vector(m, type, elems);
+}
+
 Operand fold_extractvalue(Folder* f) {
     Module* m = f->m;
     const u32* x = f->b->extra.data + f->inst->b;
@@ -856,6 +909,7 @@ Operand fold_inst(Opt* o, Body* b, Inst* inst) {
         case OP_SELECT: return fold_select(f);
         case OP_EXTRACTELEMENT: return fold_extractelement(f);
         case OP_INSERTELEMENT: return fold_insertelement(f);
+        case OP_SHUFFLEVECTOR: return fold_shuffle(f);
         case OP_EXTRACTVALUE: return fold_extractvalue(f);
         default: return 0;
     }

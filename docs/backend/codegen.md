@@ -34,6 +34,12 @@ parts are, what is not generated yet, and how it is tested.
 - **Loads and bit tests.** A load with one use is part of the instruction that uses it (`add`, `cmp`, `mulsd` and the like
   can read memory), when nothing between the two writes memory (`used_from_memory` in `cg_analyze.cpp`). An `and` that is only
   compared with zero is a `test` (`only_tested`).
+- **Compare-and-swap.** When all that is used of a `cmpxchg` is taken from it by the `extractvalue`s right after it, they
+  are made with it (`takers_of` in `cg_memory.cpp`), and its result is never in memory. An `atomicrmw` whose old value
+  nobody uses is one instruction with `lock`.
+- **The smaller and the larger of two floats**, a select by a compare of the same two, is `minss` or `maxss` where the
+  answer for zeros and for what is not a number is the same (`gen_min_max` in `cg_scalar.cpp`).
+- **Multiplication by 3, 5 or 9** times a power of two is a `lea` and a shift.
 - **`getelementptr`** is one `lea` into the register the address is wanted in, when it has one index that changes.
 
 ## Vectors

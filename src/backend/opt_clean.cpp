@@ -57,6 +57,7 @@ struct Clean {
     u32* chooses;     // by block that ends with the branch of a choice: its entry in `choices`, plus one
     u32* chosen_end;  // and by the last side of one
     Array<Operand> given;  // what each choice gives the phis of the block it goes on to
+    bool chose_address;
 };
 enum : u8 { AT_CAN = 1, AT_ELSEWHERE = 2 };
 
@@ -262,6 +263,16 @@ Operand given_by(const Clean* c, const Inst& phi, u32 from) {
     return 0;
 }
 
+// Whether a choice between two floats by a compare of the two is one instruction: the smaller or the larger of them.
+bool is_min_max(const Clean* c, Operand condition, Operand x, Operand y) {
+    condition = resolve(c, condition);
+    if (!is_value(condition)) return false;
+    const Inst& test = c->in.insts[op_payload(condition) - 1];
+    if (test.op != OP_FCMP || (test.type != T_FLOAT && test.type != T_DOUBLE)) return false;
+    const Operand a = resolve(c, test.a), b = resolve(c, test.b);
+    return ((x == a && y == b) || (x == b && y == a)) && (test.sub == P_OLT || test.sub == P_OGT || test.sub == P_FUGE || test.sub == P_FULE);
+}
+
 // Whether what the branch at the end of block `b` decides can be a choice of numbers.
 bool find_choice(Clean* c, u32 b, Choice* choice) {
     Opt* o = c->o;
@@ -291,7 +302,8 @@ bool find_choice(Clean* c, u32 b, Choice* choice) {
         const Operand x = given_by(c, v.insts[i], choice->yes), y = given_by(c, v.insts[i], choice->no);
         if (x == y) continue;
         const Type& type = o->m->types.data[v.insts[i].type];
-        if ((type.kind != TY_PTR && (type.kind != TY_INT || type.count > 64)) || ++chosen > MOST_EITHER_WAY) return false;
+        const bool number = type.kind == TY_PTR || (type.kind == TY_INT && type.count <= 64) || (!test && is_min_max(c, end.a, x, y));
+        if (!number || ++chosen > MOST_EITHER_WAY) return false;
     }
     return opt_may(o, OPT_JUMP);
 }
@@ -322,6 +334,7 @@ void put_chosen(Clean* c, Choice* choice, u32 loc) {
             out->extra.push(y);
             out->extra.push(T_I1);
             made = make_inst(OP_SELECT, type, choice->condition, words);
+            c->chose_address |= type == T_PTR && is_value(x) && is_value(y);
         }
         *given = op_value(body_put(out, made, loc) + 1);
     }
@@ -361,7 +374,7 @@ Operand given_to(Clean* c, u32 i, u32 block, u32 k) {
 
 }  // namespace
 
-void opt_clean(Opt* o, const View& in, Body* out) {
+bool opt_clean(Opt* o, const View& in, Body* out) {
     Clean clean = {};
     Clean* c = &clean;
     c->o = o;
@@ -519,6 +532,7 @@ void opt_clean(Opt* o, const View& in, Body* out) {
         if (is_value(followed)) followed = c->map[op_payload(followed) - 1];
     }
     o->replaced = nullptr;
+    return c->chose_address;
 }
 
 }  // namespace uc::be

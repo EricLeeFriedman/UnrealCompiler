@@ -1688,6 +1688,10 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             const Inst& inst = c.insts[i];
             if ((c.block_flags[c.block] & BF_LOOP_CONSTS) && i + 1 == b.first_inst + b.inst_count) load_loop_consts(&c);
             c.inst = i;
+            if (c.skip) {
+                c.skip--;
+                continue;
+            }
             if (inst.op == OP_ARG || inst.op == OP_PHI || (c.values[i].flags & (VF_DEAD | VF_LAZY | VF_FOLDED | VF_DEFERRED))) continue;
             if (inst.op == OP_SWITCH) gen_switch(&c, inst, &tables, &cases);
             else gen_inst(&c, i, inst);

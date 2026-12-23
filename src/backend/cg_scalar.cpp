@@ -860,6 +860,37 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
 
 // ---- select ---------------------------------------------------------------------------------------
 
+namespace {
+
+// The smaller or the larger of the two numbers that a compare is of: one instruction, which gives the second of its
+// operands when they are equal or one is not a number.
+bool gen_min_max(FnCg* c, u32 i, const Inst& inst) {
+    const u32* x = c->extra + inst.b;
+    if (!is_deferred(c, inst.a, OP_FCMP) || (inst.type != T_FLOAT && inst.type != T_DOUBLE)) return false;
+    const Inst compare = c->insts[op_payload(inst.a) - 1];
+    if (compare.type != inst.type) return false;
+    const bool straight = x[0] == compare.a && x[1] == compare.b, crossed = x[0] == compare.b && x[1] == compare.a;
+    if (!straight && !crossed) return false;
+    bool less = false, first_when_true = true;
+    switch (compare.sub) {
+        case P_OLT: less = true; break;
+        case P_OGT: break;
+        case P_FUGE: less = true; first_when_true = false; break;  // (not less)
+        case P_FULE: first_when_true = false; break;               // (not greater)
+        default: return false;
+    }
+    // Now: when compare.a is less (or greater) than compare.b it is `taken`, else the other.
+    const Operand taken = first_when_true ? x[0] : x[1], other = first_when_true ? x[1] : x[0];
+    const bool smaller = less == (taken == compare.a);
+    value_of(c, inst.a)->uses = 0;
+    consume(c, compare.a);
+    consume(c, compare.b);
+    gen_two(c, i, (smaller ? X_MINPS : X_MAXPS) | fp_scalar(inst.type == T_FLOAT ? 4 : 8), taken, other, inst.type, false);
+    return true;
+}
+
+}  // namespace
+
 void gen_select(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     const u32* x = c->extra + inst.b;
@@ -884,6 +915,7 @@ void gen_select(FnCg* c, u32 i, const Inst& inst) {
         consume(c, x[1]);
         return;
     }
+    if (v->cls == C_XMM && gen_min_max(c, i, inst)) return;
     // Both values are in registers before the compare: loading one could need the flags' place.
     c->flags_free = true;
     Reg yes = use_reg(c, x[0], inst.type), no = use_reg(c, x[1], inst.type);

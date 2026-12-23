@@ -10,7 +10,7 @@ namespace uc::be {
 namespace {
 
 // Instructions of a callee, less what the call itself would take, up to which it is copied.
-constexpr i32 SIZE_PLAIN = 30, SIZE_HINT = 45, SIZE_ONLY_ONCE = 400, SIZE_COLD = 0;
+constexpr i32 SIZE_PLAIN = 45, SIZE_HINT = 65, SIZE_ONLY_ONCE = 400, SIZE_COLD = 0;
 // A function that has grown to this many takes in only what must be.
 constexpr u32 SIZE_CALLER = 20000;
 // Bytes of stack slots that a function takes in. A slot of a callee is there for as long as the caller runs, also when
@@ -83,6 +83,7 @@ bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size,
     if (to.slots && (to.slots > MOST_SLOTS || taken_in + to.slots > MOST_SLOTS)) return false;
     i32 size = static_cast<i32>(to.size) - 4 - static_cast<i32>(call->arg_count);
     i32 most = cold ? SIZE_COLD : to.only_once ? SIZE_ONLY_ONCE : to.hint ? SIZE_HINT : SIZE_PLAIN;
+    if (to.straight) most += most / 2;
     if (caller_size > SIZE_CALLER) most = SIZE_COLD;
     return size <= most;
 }

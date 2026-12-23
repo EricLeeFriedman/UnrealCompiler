@@ -407,6 +407,8 @@ void opt_jumps(Opt* o, Body* b) {
             // (Empty blocks may go around in a circle: that loop has nothing in it and never ends.)
             for (u32 steps = 0; forward[*slot] != *slot && steps < 16; steps++) *slot = forward[*slot];
         }
+        Inst* end = end_of(b, k);
+        if (end->op == OP_CONDBR && end->b == end->type && count_phis(b, end->b) == 0) *end = make_inst(OP_BR, T_VOID, end->b, 0);
     }
     if (!decides) return;
     j->uses = push_array_zero<u32>(o->scratch, b->insts.count);

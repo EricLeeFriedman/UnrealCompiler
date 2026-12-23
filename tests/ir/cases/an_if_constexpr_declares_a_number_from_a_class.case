@@ -1,0 +1,21 @@
+// "if constexpr (constexpr int k = known);", a class whose constexpr conversion reads nothing of
+// it: the variable's value decides, for each of the lambda's parameter types.
+struct Zero { constexpr operator int() const { return 0; } };
+struct Five { constexpr operator int() const { return 5; } };
+struct Yes { constexpr operator bool() const { return true; } };
+struct Letter { constexpr operator char() const { return 'a'; } };
+int run() {
+    auto f = [](auto known) {
+        if constexpr (constexpr int k = known) return k * 10;
+        else return 1;
+    };
+    auto g = [](auto known) {
+        if constexpr (constexpr bool b = known) return b + 2;
+        else return 7;
+    };
+    auto h = [](auto known) {
+        if constexpr (constexpr char c = known) return (int)c + 3;
+        else return 9;
+    };
+    return f(Zero{}) + f(Five{}) * 3 + g(Yes{}) * 1000 + h(Letter{}) * 100000;
+}

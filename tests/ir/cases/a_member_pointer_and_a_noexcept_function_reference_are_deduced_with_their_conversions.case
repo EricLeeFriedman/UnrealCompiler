@@ -1,0 +1,9 @@
+template <typename S> int fun(const int* const S::*) { return 1; }
+template <typename R> int baz(R (&)()) { return 2; }
+int takes(void (&)()) { return 4; }
+struct A { int* x; };
+void f() noexcept {}
+int g() noexcept { return 0; }
+int run() {
+    return fun(&A::x) + baz(g) * 10 + takes(f) * 100;
+}

@@ -220,8 +220,11 @@ enum class NodeKind : u8 {
     Requirement,   // one requirement of a Requires. `op` 0: an expression that must be valid, the
                    // child. 1: "typename T::X;", the type's tokens are [tok, extra). 2: "{ e } ->
                    // C<A>;", the child is e and the constraint's tokens are [ref, extra), none if
-                   // ref is 0. 3: "requires e;", the child must be true.
+                   // ref is 0. 3: "requires e;", the child must be true. `reserved` has
+                   // kRequirementNoexcept for "{ e } noexcept".
 };
+
+enum : u8 { kRequirementNoexcept = 1 };
 
 struct Node {
     NodeKind kind;

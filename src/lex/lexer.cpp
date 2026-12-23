@@ -772,4 +772,23 @@ const char* tok_name(Tok kind) {
     return kind < Tok::Count ? kTokNames[static_cast<u8>(kind)] : "invalid";
 }
 
+bool read_braced_escape(char letter, const char* text, u64 end, u64* at, u32* value) {
+    if (letter != 'x' && letter != 'u' && letter != 'o') return false;
+    const u32 radix = letter == 'o' ? 8 : 16;
+    u64 result = 0;
+    u64 i = *at + 1;
+    const u64 first = i;
+    for (; i < end && text[i] != '}'; ++i) {
+        const char c = text[i];
+        const u32 digit = c >= '0' && c <= '9' ? static_cast<u32>(c - '0') : c >= 'a' && c <= 'f' ? static_cast<u32>(c - 'a' + 10) : c >= 'A' && c <= 'F' ? static_cast<u32>(c - 'A' + 10) : 99u;
+        if (digit >= radix) return false;
+        result = result * radix + digit;
+        if (result > 0xFFFFFFFFu) return false;
+    }
+    if (i == first || i >= end) return false;
+    *at = i + 1;
+    *value = static_cast<u32>(result);
+    return true;
+}
+
 }  // namespace uc

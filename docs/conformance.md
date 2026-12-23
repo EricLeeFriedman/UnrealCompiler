@@ -117,8 +117,9 @@ with that line's `-D`, `-U` and `-I`, as C or C++. The test's `expected-error` a
 `expected-warning` directives (with the prefixes that line's `-verify=` names, and `@+N`, `@-N`
 and `@N` line offsets) are compared with what we report: every line that expects an error or a
 warning must get one of that kind from us, no other line may, and a test that says
-`expected-no-diagnostics` must get none. Notes and the wording of messages are not compared yet
-(the stages below).
+`expected-no-diagnostics` must get none. What a test expects inside an `#if` block that its RUN
+line does not compile is not looked for, as clang does not read it either. Notes and the wording of
+messages are not compared yet (the stages below).
 
 Not counted: RUN lines in a language or mode we do not compile (Objective-C, OpenCL, CUDA, HIP,
 HLSL, OpenMP, SYCL, clang modules, `-ast-dump`, `-emit-llvm`), RUN lines for a target other than

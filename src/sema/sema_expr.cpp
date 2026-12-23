@@ -1866,6 +1866,17 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
         }
         return true;
     }
+    if (c.kind == TypeKind::Record) {
+        // (An aggregate of another kind, with bases or an unnamed union: what its elements take is not told. One that declares a
+        // constructor is made from the one clause.)
+        u32 def = 0;
+        u32 def_env = 0;
+        Why why = Why::None;
+        if (!class_pattern(s, c.a, c.d, &def, &def_env, &why)) return false;
+        const u32 scope = p->decls.data[def].own_scope;
+        const bool constructor = scope != 0 && p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr;
+        if (!constructor && !clause_makes_whole(s, clause, env, type)) return false;
+    }
     // One initializer for the whole of it.
     ++at->read;
     if (at->left > 1) {

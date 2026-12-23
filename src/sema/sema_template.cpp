@@ -3948,7 +3948,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         declared = ft.c - expansions;
         needed = declared;
     }
-    Expr rest_args[kMaxCallArgs] = {};
+    u32 skipped = 0;  // (the elements of a written pack that is not last: parameter i after it takes argument i + skipped)
     if (mid_pack) {
         // ([temp.deduct.type]/10: a pack that is not last takes no part in deduction, and is empty
         // unless it is written: each argument is then for the parameter it stands in line with.)
@@ -3972,13 +3972,8 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
             if (packs != 1) return -1;
             if (argc < pack_at + elements) return 0;
-            if (argc - elements > kMaxCallArgs) return -1;
-            u32 kept = 0;
-            for (u32 a = 0; a < argc; ++a) {
-                if (a < pack_at || a >= pack_at + elements) rest_args[kept++] = args[a];
-            }
-            args = rest_args;
-            argc = kept;
+            skipped = elements;
+            argc -= elements;
         }
         has_pack = false;
     } else if (has_pack && ft.c >= declared &&
@@ -4098,13 +4093,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         }
     }
     for (u32 i = 0; i < argc && i < declared; ++i) {
+        const Expr& actual = args[skipped != 0 && i >= pack_at ? i + skipped : i];
         QualType param = s->type_lists.data[ft.b + i + (mid_pack && i >= pack_at ? 1u : 0u)];
         // (A list in braces is converted to a parameter that names none of the template's
         // parameters, "std::initializer_list<FRDGResourceRef>"; what else it may be given to,
         // and deduce, is not followed here.)
         if (!is_unresolved(s, param)) continue;
         // (Unless every parameter is written, "MakeMemoryView<uint8>({1, 2})": nothing is deduced.)
-        if (args[i].is_list) {
+        if (actual.is_list) {
             if (written_count >= d.count) continue;
             // (A list of initializers all of one type, for "std::initializer_list<E>", by value
             // or by const reference: E is deduced from them, each as an argument by value is,
@@ -4113,7 +4109,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             const Type ht = type_of(s, held);
             if (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst)) held = canonical(s, ht.a);
             const Type lt = type_of(s, held);
-            if (args[i].list_uniform && args[i].type != 0 && !is_unresolved(s, args[i].type) && lt.kind == TypeKind::Record && lt.d != 0 &&
+            if (actual.list_uniform && actual.type != 0 && !is_unresolved(s, actual.type) && lt.kind == TypeKind::Record && lt.d != 0 &&
                 ht.kind != TypeKind::RValueRef) {
                 const Inst& li = s->insts.data[lt.d];
                 const Decl& ld = p->decls.data[li.tmpl];
@@ -4123,7 +4119,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 bool in_std = lscope.kind == ScopeKind::Namespace && lscope.owner != 0 && lns.name != 0 && lns.name < kNameSpecial &&
                               str_eq(ident_text(s, lns.name), str_lit("std"));
                 if (str_eq(lname, str_lit("initializer_list")) && in_std && li.arg_count == 1 && s->targs.data[li.first_arg].kind == ArgKind::Type) {
-                    Expr element = expr_of_declared(s, args[i].type, false);
+                    Expr element = expr_of_declared(s, actual.type, false);
                     element.category = kLvalue;
                     if (deduce_from_argument(&d, s->targs.data[li.first_arg].type, element)) continue;
                 }
@@ -4131,8 +4127,8 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // (A list of initializers all of one type given to a reference to an array whose bound
             // is a parameter, "const T (&)[N]": T from them as from an array's elements, N from how
             // many there are, [temp.deduct.call]/1. "MakeStaticArray<E>({A, B, C})".)
-            if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && args[i].list_uniform && args[i].list_count != 0 && args[i].type != 0 &&
-                !is_unresolved(s, args[i].type)) {
+            if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && actual.list_uniform && actual.list_count != 0 && actual.type != 0 &&
+                !is_unresolved(s, actual.type)) {
                 QualType referred = canonical(s, ht.a);
                 const Type rt = type_of(s, referred);
                 if (rt.kind == TypeKind::DependentArray) {
@@ -4140,7 +4136,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     // converted to it and only N comes from how many there are: not their own
                     // type, which may be a function's.)
                     QualType spelled = canonical(s, rt.a);
-                    QualType element = !is_unresolved(s, spelled) ? spelled : (canonical(s, args[i].type) & ~kQualMask) | qt_quals(spelled);
+                    QualType element = !is_unresolved(s, spelled) ? spelled : (canonical(s, actual.type) & ~kQualMask) | qt_quals(spelled);
                     // (Where the element is a parameter already given a type, "f<wchar_t>({..})",
                     // each initializer is converted to that type.)
                     const Type element_type = type_of(s, spelled);
@@ -4148,11 +4144,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                         int element_slot = slot_of(&d, element_type.a);
                         if (element_slot >= 0 && d.slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d.slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
                     }
-                    QualType made = type_array(s, element, args[i].list_count, false) | qt_quals(referred);
+                    QualType made = type_array(s, element, actual.list_count, false) | qt_quals(referred);
                     if (deduce_type(&d, referred, made, 0)) continue;
                 }
             }
-            if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && !args[i].list_uniform && args[i].list_count != 0) {
+            if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && !actual.list_uniform && actual.list_count != 0) {
                 // (Of initializers that are lists themselves, to an array whose element is a
                 // parameter written, "to_array<tuple<int, int>>({{1, 3}, {3, 5}})": N from how
                 // many there are, each made an element as the call converts it.)
@@ -4165,7 +4161,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 if (rt.kind == TypeKind::DependentArray && slot < 0 && !is_unresolved(s, rt.a) && et.kind != TypeKind::Param) known = rt.a;
                 if (known != 0) {
                     QualType element = (canonical(s, known) & ~kQualMask) | qt_quals(canonical(s, rt.a));
-                    QualType made = type_array(s, element, args[i].list_count, false) | qt_quals(referred);
+                    QualType made = type_array(s, element, actual.list_count, false) | qt_quals(referred);
                     if (deduce_type(&d, referred, made, 0)) continue;
                 }
             }
@@ -4189,7 +4185,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if (!names_deducible(s, param, 0)) continue;
             return -1;
         }
-        if (args[i].type == 0) return -1;
+        if (actual.type == 0) return -1;
         {
             // (A parameter declared as an array is a pointer to its element, whatever its bound
             // says: "int Map[TNum<T>::Value]" takes part in deduction as an "int*".)
@@ -4201,13 +4197,13 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // void: T would be void and "void&&" is a reference to void, a failed substitution.
             // No reference binds a void either.)
             const Type rp = canonical_type(s, param);
-            const Type vt = canonical_type(s, args[i].type);
+            const Type vt = canonical_type(s, actual.type);
             if ((rp.kind == TypeKind::LValueRef || rp.kind == TypeKind::RValueRef) && vt.kind == TypeKind::Builtin && vt.builtin == Builtin::Void &&
-                args[i].category == kPrvalue) {
+                actual.category == kPrvalue) {
                 return 0;
             }
         }
-        if (deduce_from_argument(&d, param, args[i])) continue;
+        if (deduce_from_argument(&d, param, actual)) continue;
         if (d.ambiguous_base) return 0;
         // Not matched, where nothing is deduced: the argument is converted to the parameter's
         // type once the other arguments have said what that is.
@@ -4221,7 +4217,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // considered, "Invoke(ReturnType ObjType::*pdm, ...)" given a lambda.)
             const Type pt = canonical_type(s, param);
             const Type want = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef ? canonical_type(s, pt.a) : pt;
-            const Type gt = canonical_type(s, args[i].type);
+            const Type gt = canonical_type(s, actual.type);
             const Type given = gt.kind == TypeKind::LValueRef || gt.kind == TypeKind::RValueRef ? canonical_type(s, gt.a) : gt;
             if ((want.kind == TypeKind::MemberPointer || want.kind == TypeKind::Pointer) && (given.kind == TypeKind::Record || given.kind == TypeKind::Closure) &&
                 names_undeduced(&d, param, 0)) {
@@ -4233,7 +4229,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 const Type element = type_of(s, canonical(s, want.a));
                 int element_slot = element.kind == TypeKind::Param ? slot_of(&d, element.a) : -1;
                 if (element_slot >= 0 && d.slots[element_slot].kind == ArgKind::Type && !is_unresolved(s, d.slots[element_slot].type) &&
-                    canonical(s, d.slots[element_slot].type) != (canonical(s, given.a) | qt_quals(canonical(s, args[i].type)))) {
+                    canonical(s, d.slots[element_slot].type) != (canonical(s, given.a) | qt_quals(canonical(s, actual.type)))) {
                     return 0;
                 }
             }
@@ -4245,14 +4241,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             QualType wanted = canonical(s, param);
             const Type wt = type_of(s, wanted);
             if (wt.kind == TypeKind::LValueRef || wt.kind == TypeKind::RValueRef) wanted = canonical(s, wt.a);
-            const Type given = canonical_type(s, args[i].type);
+            const Type given = canonical_type(s, actual.type);
             // (Only between two specializations of one class template: a conversion to a
             // class may take the argument once the type is known, but not to a template's
             // specialization from that template's other one.)
             const Type want = type_of(s, wanted);
             // (Or the parameter is the template's parameter itself, "const T", deduced as another
             // type from an argument before: "Clamp(int, int, EnumValue)".)
-            if (want.kind == TypeKind::Param && args[i].type != 0) return 0;
+            if (want.kind == TypeKind::Param && actual.type != 0) return 0;
             // (Likewise through a pointer: "const E*" given an int*, after E took a char from
             // "basic_ostream<E, T>&". Only a qualification is added to what a pointer points to.)
             // (A function is a pointer to it here: "const E*" given a manipulator like "hex".)
@@ -4261,7 +4257,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 const Type named = type_of(s, pointee);
                 int slot = named.kind == TypeKind::Param ? slot_of(&d, named.a) : -1;
                 QualType known = slot >= 0 && d.slots[slot].kind == ArgKind::Type ? d.slots[slot].type : 0;
-                QualType given_pointee = given.kind == TypeKind::Function ? canonical(s, args[i].type) : canonical(s, given.a);
+                QualType given_pointee = given.kind == TypeKind::Function ? canonical(s, actual.type) : canonical(s, given.a);
                 if (known != 0 && !is_unresolved(s, known) && !is_unresolved(s, given_pointee) &&
                     (canonical(s, known) & ~kQualMask) != (given_pointee & ~kQualMask)) {
                     return 0;
@@ -4280,15 +4276,15 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             const Type wt = type_of(s, wanted);
             if (wt.kind == TypeKind::LValueRef || wt.kind == TypeKind::RValueRef) wanted = canonical(s, wt.a);
             const Type want = type_of(s, wanted);
-            const Type given = canonical_type(s, args[i].type);
+            const Type given = canonical_type(s, actual.type);
             // (A pointer to a bare parameter, "const E*" or "E*", given a function, a pointer or an
             // array: E is what that points to or holds, which another parameter took as something
             // else, "operator<<(basic_ostream<E, T>&, const E*)" of a stream and "std::hex", or
             // "operator>>(basic_istream<E, T>&, E*)" of a stream of char and an unsigned char
             // array. No call.)
-            if (want.kind == TypeKind::Pointer && args[i].type != 0 && !is_unresolved(s, args[i].type)) {
+            if (want.kind == TypeKind::Pointer && actual.type != 0 && !is_unresolved(s, actual.type)) {
                 const Type pointee = canonical_type(s, want.a);
-                QualType held = given.kind == TypeKind::Function                             ? canonical(s, args[i].type)
+                QualType held = given.kind == TypeKind::Function                             ? canonical(s, actual.type)
                                 : given.kind == TypeKind::Pointer || given.kind == TypeKind::Array ? canonical(s, given.a)
                                                                                                    : 0;
                 int slot = pointee.kind == TypeKind::Param ? slot_of(&d, pointee.a) : -1;
@@ -4349,11 +4345,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // const TArray: deduction fails, if it would succeed but for the qualifiers.
             const Type rt = canonical_type(s, param);
             QualType referred = rt.kind == TypeKind::LValueRef || rt.kind == TypeKind::RValueRef ? canonical(s, rt.a) : 0;
-            u32 extra = referred != 0 ? qt_quals(canonical(s, args[i].type)) & ~qt_quals(referred) & (kQualConst | kQualVolatile) : 0;
+            u32 extra = referred != 0 ? qt_quals(canonical(s, actual.type)) & ~qt_quals(referred) & (kQualConst | kQualVolatile) : 0;
             bool forwarding = rt.kind == TypeKind::RValueRef && type_of(s, referred).kind == TypeKind::Param;
             if (extra != 0 && !forwarding) {
-                Expr plain = args[i];
-                plain.type = canonical(s, args[i].type) & ~extra;
+                Expr plain = actual;
+                plain.type = canonical(s, actual.type) & ~extra;
                 if (deduce_from_argument(&d, param, plain)) return 0;
             }
         }
@@ -4368,13 +4364,13 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             const Type wt = type_of(s, wanted);
             if (wt.kind == TypeKind::LValueRef || wt.kind == TypeKind::RValueRef) wanted = canonical(s, wt.a);
             TypeKind wanted_kind = type_of(s, wanted).kind;
-            TypeKind given_kind = canonical_type(s, args[i].type).kind;
+            TypeKind given_kind = canonical_type(s, actual.type).kind;
             if (wanted_kind == TypeKind::Record && given_kind != TypeKind::Record) return 0;
             // (Nor a pointer to a member of a type written out from one to a member of another:
             // "FText C::*" given an "FString FColumn::*".)
             if (wanted_kind == TypeKind::MemberPointer && given_kind == TypeKind::MemberPointer) {
                 QualType member = type_of(s, wanted).a;
-                QualType given_member = canonical_type(s, args[i].type).a;
+                QualType given_member = canonical_type(s, actual.type).a;
                 // (A member's type that names no parameter at all: "int T::*" given a "UObject* C::*".)
                 if (member != 0 && given_member != 0 && !is_unresolved(s, member) &&
                     canonical_type(s, member).kind != TypeKind::Function && (canonical(s, member) & ~kQualMask) != (canonical(s, given_member) & ~kQualMask)) {
@@ -4393,7 +4389,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // char8_t (&)[N]" given a "const char[5]".)
             if ((wanted_kind == TypeKind::Array || wanted_kind == TypeKind::DependentArray) && given_kind == TypeKind::Array) {
                 QualType element = canonical(s, type_of(s, wanted).a);
-                QualType given_element = canonical(s, canonical_type(s, args[i].type).a);
+                QualType given_element = canonical(s, canonical_type(s, actual.type).a);
                 if (element != 0 && given_element != 0 && !is_unresolved(s, element) && !is_unresolved(s, given_element) &&
                     (element & ~kQualMask) != (given_element & ~kQualMask)) {
                     return 0;
@@ -4401,7 +4397,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 // (Or of a bound another argument fixed to another one: "T (&)[N], T (&)[N]" given a
                 // "char[3]" and a "char[4]".)
                 const Type wanted_array = type_of(s, wanted);
-                const Type given_array = canonical_type(s, args[i].type);
+                const Type given_array = canonical_type(s, actual.type);
                 if (wanted_array.kind == TypeKind::DependentArray && wanted_array.b != 0 && !(given_array.flags & kTypeIncomplete)) {
                     int bound_slot = slot_of(&d, wanted_array.b);
                     if (bound_slot >= 0 && d.slots[bound_slot].kind == ArgKind::Value && d.slots[bound_slot].value != given_array.b) return 0;
@@ -4422,7 +4418,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // (The same of what pointers point to: "const TPlane<T>*" given a "const TVector4<float>*",
             // or a "const float*".)
             QualType wanted_class = wanted;
-            Type given = canonical_type(s, args[i].type);
+            Type given = canonical_type(s, actual.type);
             // (An array given to a pointer by value is a pointer to its first element: "const TQuat<T>*"
             // given a "double[4]".)
             bool by_value = wt.kind != TypeKind::LValueRef && wt.kind != TypeKind::RValueRef;
@@ -4491,14 +4487,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // TArray<FVector>.)
             if (type_of(s, wanted_class).kind == TypeKind::Record && given.kind == TypeKind::Record && type_of(s, wanted_class).d != 0 && given.d != 0 &&
                 s->insts.data[type_of(s, wanted_class).d].tmpl != 0 && s->insts.data[given.d].tmpl == s->insts.data[type_of(s, wanted_class).d].tmpl) {
-                QualType given_class = canonical(s, args[i].type) & ~kQualMask;
-                if (wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Pointer) given_class = canonical(s, canonical_type(s, args[i].type).a) & ~kQualMask;
+                QualType given_class = canonical(s, actual.type) & ~kQualMask;
+                if (wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Pointer) given_class = canonical(s, canonical_type(s, actual.type).a) & ~kQualMask;
                 if (certainly_differs(s, wanted_class, given_class, 0)) return 0;
             }
             // (Nor is what a pointer points to deduced from an object or a number: "const C*"
             // given a string view.)
             // (A null pointer is any pointer: "f<int>(nullptr)".)
-            bool null = args[i].is_null || (given_kind == TypeKind::Builtin && canonical_type(s, args[i].type).builtin == Builtin::NullPtr);
+            bool null = actual.is_null || (given_kind == TypeKind::Builtin && canonical_type(s, actual.type).builtin == Builtin::NullPtr);
             if (wanted_kind == TypeKind::Pointer && !null && (given_kind == TypeKind::Record || given_kind == TypeKind::Enum || given_kind == TypeKind::Builtin)) return 0;
         }
         if (written_count == 0) return -1;
@@ -4510,8 +4506,8 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // vector-extension alias: the argument may well deduce what is left.)
         if (filled == 0) {
             for (u32 i = 0; i < argc && i < ft.c; ++i) {
-                if (is_unresolved(s, s->type_lists.data[ft.b + i]) && args[i].type != 0 && !is_unresolved(s, args[i].type) &&
-                    canonical_type(s, args[i].type).kind == TypeKind::Vector) {
+                if (is_unresolved(s, s->type_lists.data[ft.b + i]) && args[skipped != 0 && i >= pack_at ? i + skipped : i].type != 0 && !is_unresolved(s, args[skipped != 0 && i >= pack_at ? i + skipped : i].type) &&
+                    canonical_type(s, args[skipped != 0 && i >= pack_at ? i + skipped : i].type).kind == TypeKind::Vector) {
                     return -1;
                 }
             }

@@ -1,0 +1,11 @@
+int run() {
+    int* p = static_cast<int*>(::operator new(sizeof(int)));
+    *p = 5;
+    int total = *p;
+    ::operator delete(p);
+    char* q = static_cast<char*>(::operator new[](4));
+    q[0] = 2;
+    total += q[0];
+    ::operator delete[](q);
+    return total;
+}

@@ -14744,7 +14744,9 @@ Val call_expr(Emit* e, u32 node) {
         if (first_argument != 0 && (second_argument == 0 || p->nodes.data[second_argument].next == 0)) {
             u32 target = n.first;
             while (p->nodes.data[target].kind == NodeKind::Paren && p->nodes.data[target].first != 0) target = p->nodes.data[target].first;
-            u32 op = p->nodes.data[target].kind == NodeKind::Name && p->nodes.data[target].ref == 0 ? operator_function_name(s, p->nodes.data[target].tok) : 0;
+            u32 name_tok = p->nodes.data[target].tok;
+            if (tok_is(s, name_tok, Tok::ColonColon)) ++name_tok;  // "::operator delete(p)"
+            u32 op = p->nodes.data[target].kind == NodeKind::Name && p->nodes.data[target].ref == 0 ? operator_function_name(s, name_tok) : 0;
             const bool allocates = op == kNameOperatorNew || op == kNameOperatorNewArray;
             const bool frees = op == kNameOperatorDelete || op == kNameOperatorDeleteArray;
             if ((allocates && second_argument == 0) || frees) {

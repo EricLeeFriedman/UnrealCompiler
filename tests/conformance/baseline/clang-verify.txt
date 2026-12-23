@@ -186,12 +186,14 @@ CXX/special/class.copy/p15-0x.cpp
 CXX/special/class.copy/p18-cxx11.cpp
 CXX/special/class.copy/p25-0x.cpp
 CXX/special/class.copy/p8-cxx11.cpp
+CXX/special/class.ctor/p1.cpp
 CXX/special/class.ctor/p4-0x.cpp
 CXX/special/class.dtor/p2-0x.cpp
 CXX/special/class.dtor/p2.cpp
 CXX/special/class.free/p1.cpp
 CXX/special/class.free/p6.cpp
 CXX/special/class.inhctor/p7.cpp
+CXX/special/class.inhctor/p8.cpp
 CXX/stmt.stmt/stmt.ambig/p1-0x.cpp
 CXX/stmt.stmt/stmt.dcl/p3-0x.cpp
 CXX/stmt.stmt/stmt.label/p1.cpp
@@ -263,7 +265,9 @@ CXX/temp/temp.spec/temp.explicit/p6.cpp
 FixIt/fixit-nullability-declspec.cpp
 FixIt/fixit-static-assert.cpp
 FixIt/fixit-unrecoverable.cpp
+FixIt/member-mismatch.cpp
 FixIt/no-typo.c
+FixIt/typo-crash.cpp
 FixIt/typo-using.cpp
 Lexer/badstring_in_if0.c
 Lexer/comment-utf8.c
@@ -652,6 +656,7 @@ SemaCXX/no-warn-composite-pointer-type.cpp
 SemaCXX/nothrow-as-noexcept-ctor.cpp
 SemaCXX/nullability-declspec.cpp
 SemaCXX/nullptr-98.cpp
+SemaCXX/out-of-line-def-mismatch.cpp
 SemaCXX/overload-bitint.cpp
 SemaCXX/overload-value-dep-arg.cpp
 SemaCXX/overloaded-builtin-operators-0x.cpp

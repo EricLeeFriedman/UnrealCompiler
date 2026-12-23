@@ -989,10 +989,8 @@ static u32 add_decl(Parser* p, DeclKind kind, u32 name, u32 tok, u32 scope, u16 
     d.tok = tok;
     d.scope = scope;
     if (scope_is_local(p, scope)) d.flags |= kDeclLocal;
+    if (scope != 0 && p->scopes.data[scope].kind == ScopeKind::Class) d.reserved = static_cast<u8>(d.reserved | ((p->scopes.data[scope].flags & kScopeAccessMask) >> 2));
     if (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate || kind == DeclKind::Var || kind == DeclKind::Field || kind == DeclKind::UsingDecl || kind == DeclKind::Typedef) {
-        if (scope != 0 && p->scopes.data[scope].kind == ScopeKind::Class) {
-            d.reserved = static_cast<u8>(d.reserved | ((p->scopes.data[scope].flags & kScopeAccessMask) >> 2));
-        }
         if (p->c_linkage != 0) d.reserved = static_cast<u8>(d.reserved | kDeclCLinkage);
     }
     u32 id = p->decls.count;

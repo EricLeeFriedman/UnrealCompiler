@@ -1689,6 +1689,7 @@ bool parse_lambda(Parser* p) {
     Declarator d = {};
     if (ok && at(p, Tok::LParen)) {
         ok = parse_parameter_clause(p, &d, true);
+        if (ok) refuse_star_bound(p, &d);
         if (ok) {
             // The parameters are found again from the Lambda node: the first, and how many.
             if (made != 0) {
@@ -1789,6 +1790,7 @@ bool parse_requires_expression(Parser* p) {
     if (at(p, Tok::LParen)) {
         Declarator d = {};
         ok = parse_parameter_clause(p, &d, true);
+        if (ok) refuse_star_bound(p, &d);
         if (ok && d.proto_scope != 0 && p->tentative == 0) p->scopes.data[d.proto_scope].reserved = kScopeOfRequires;
         if (ok) {
             // clang's list has a requires-expression's parameters twice (once as the

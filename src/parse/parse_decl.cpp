@@ -502,6 +502,7 @@ bool skip_function_body(Parser* p) {
 
 bool function_definition(Parser* p, Declarator* d, u32 decl, DeclCtx ctx) {
     if (p->tentative != 0) return skip_function_body(p);
+    refuse_star_bound(p, d);
     p->decls.data[decl].flags |= kDeclDefinition;
     u32 body_scope = d->proto_scope != 0 ? d->proto_scope : p->scope;
     if (p->class_depth != 0 && ctx == DeclCtx::Class) {
@@ -1042,10 +1043,12 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
             break;
         }
         Declarator pd = {};
-        if (!parse_declarator(p, &pd, strict ? u32{kDeclaratorStrict} : 0u)) {
+        if (!parse_declarator(p, &pd, kDeclaratorParam | (strict ? u32{kDeclaratorStrict} : 0u))) {
             ok = false;
             break;
         }
+        // (Not those of the function a function returns a pointer to, "void (*f())(int a[*]) {...}".)
+        if (pd.star_bound != 0 && d->proto_scope == proto) d->param_star = pd.star_bound;
         skip_attributes(p);
         // ("auto (*p)() -> R" is a pointer to a function that returns R: its "auto" is no placeholder for a parameter.)
         if (ds.is_auto && !pd.has_trailing_return) d->auto_params = true;
@@ -1329,7 +1332,11 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             if (p->lang_c) {
                 while (at_kw(p, Kw::static_) || at_kw(p, Kw::const_) || at_kw(p, Kw::volatile_) || at_kw(p, Kw::restrict_)) bump(p);
             }
-            if (at(p, Tok::Star) && peek(p).kind == Tok::RSquare) bump(p);  // ("[*]": clang has it in C++ too)
+            if ((p->lang_c || (flags & kDeclaratorParam)) && at(p, Tok::Star) && peek(p).kind == Tok::RSquare) {
+                // ("[*]": clang has it in C++ too.)
+                if (flags & kDeclaratorParam) d->star_bound = p->pos;
+                bump(p);
+            }
             bool ok = at(p, Tok::RSquare) || (((flags & kDeclaratorNew) && d->first_bound == 0) ? parse_expression(p) : parse_assignment_expression(p));
             nest_end(p, saved);
             if (!ok || !expect(p, Tok::RSquare, "expected ']' after the array bound")) return false;
@@ -1926,6 +1933,14 @@ void declarator_leave(Parser* p, Declarator* d) {
         p->scope = d->outer_scope;
         d->redirect_scope = 0;
     }
+}
+
+void refuse_star_bound(Parser* p, const Declarator* d) {
+    if (d->param_star == 0) return;
+    u32 at_tok = p->pos;
+    p->pos = d->param_star;
+    fail(p, "variable length array must be bound in function definition");
+    p->pos = at_tok;
 }
 
 bool parse_parameter_clause(Parser* p, Declarator* d, bool type_only) { return parameter_clause(p, d, !type_only, nullptr); }

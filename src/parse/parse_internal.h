@@ -251,6 +251,7 @@ enum : u32 {
     kDeclaratorMember = 1 << 5,
     kDeclaratorMaybeInit = 1 << 6,  // "(" after the name may start an initializer
     kDeclaratorStrict = 1 << 7,     // ... and in deciding, dependent names are not types
+    kDeclaratorParam = 1 << 8,      // a function's parameter: "[*]" is a bound
 };
 
 struct Declarator {
@@ -275,6 +276,8 @@ struct Declarator {
     bool is_binding;
     bool auto_params;     // a parameter's type is a placeholder: an abbreviated function template
     u32 first_bound;      // the Node of the first array bound that has one
+    u32 star_bound;       // a parameter's "*" of "[*]", or 0
+    u32 param_star;       // of the function's parameters' "[*]", the last one's "*", or 0: no function with a body has one
     u32 knr_open;         // in C, the "(" of an identifier list, "f(a, b)" (K&R), or 0
     u32 first_tok;        // where the declarator starts
     u32 end_tok;          // the token after it
@@ -299,6 +302,8 @@ bool starts_declaration(Parser* p);
 // "T x = init", "T x{init}" as an if/while/for condition; the caller has checked.
 bool parse_condition_declaration(Parser* p);
 bool parse_parameter_clause(Parser* p, Declarator* d, bool type_only);
+// Reports "[*]" in the parameters `d` holds, of a function with a body, a lambda or a requires-expression.
+void refuse_star_bound(Parser* p, const Declarator* d);
 bool parse_template_parameter_list(Parser* p, TemplateHead* head);
 bool parse_requires_clause(Parser* p);
 bool run_deferred(Parser* p, u32 from);

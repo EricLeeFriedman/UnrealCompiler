@@ -41,15 +41,20 @@ DESCRIBED = {("Count", "Vec", False), ("Rate", "Vec", False), ("Score", "Game", 
              ("Wave", "", False), ("calls", "next", True), ("last", "next", True)}
 
 
+def module_of(frontend, work, name, source):
+    """The text of the module made of a source file, and its numbered metadata."""
+    (work / f"{name}.cpp").write_text(source, encoding="utf-8", newline="\n")
+    (work / f"{name}.job").write_text(f"cwd {work}\nmain {name}.cpp\npredefines {work / 'predefines.h'}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n",
+                                      encoding="utf-8", newline="\n")
+    (work / f"{name}.list").write_text(f"{work / f'{name}.job'}\t{work / name}\n", encoding="utf-8", newline="\n")
+    subprocess.run([frontend, "--jobs", str(work / f"{name}.list"), "--ir"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    text = (work / f"{name}.ll").read_text(encoding="utf-8")
+    return text, dict(re.findall(r"^(!\d+) = (.*)$", text, re.M))
+
+
 def globals_described(frontend, work):
     """What is wrong with the descriptions of GLOBALS' variables, or None."""
-    (work / "globals.cpp").write_text(GLOBALS, encoding="utf-8", newline="\n")
-    (work / "globals.job").write_text(f"cwd {work}\nmain globals.cpp\npredefines {work / 'predefines.h'}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n",
-                                      encoding="utf-8", newline="\n")
-    (work / "globals.list").write_text(f"{work / 'globals.job'}\t{work / 'globals'}\n", encoding="utf-8", newline="\n")
-    subprocess.run([frontend, "--jobs", str(work / "globals.list"), "--ir"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
-    text = (work / "globals.ll").read_text(encoding="utf-8")
-    nodes = dict(re.findall(r"^(!\d+) = (.*)$", text, re.M))
+    text, nodes = module_of(frontend, work, "globals", GLOBALS)
 
     def name_of(node):
         if "!DICompileUnit(" in nodes[node]:
@@ -69,6 +74,69 @@ def globals_described(frontend, work):
             return "no type: " + variable
         found.add((re.search(r'name: "([^"]*)"', variable).group(1), name_of(re.search(r"scope: (!\d+)", variable).group(1)), "isLocal: true" in variable))
     return None if found == DESCRIBED else f"described: {sorted(found ^ DESCRIBED, key=str)} differ"
+
+
+# A call of g with a line's number is on that line, and each destructor is run on the line of the brace that ends its block.
+LINES_H = """\
+#define TWICE(x) g(x); \\
+    g(x)
+#define MAKE(name, line) int name() { \\
+        return g(line); \\
+    }
+"""
+LINES = """\
+#include "lines.h"
+int g(int);
+struct D { ~D(); };
+struct R { int d[3]; int* begin(); int* end(); };
+#define HERE(line) \\
+    if (g(line)) \\
+        g(line)
+MAKE(made, 8)
+int f(R& r) {
+    TWICE(10);
+    HERE(11);
+    { D d; g(12);
+    }
+    for (int x : r) {
+        g(15);
+    }
+    { D d;
+        HERE(18); }
+    return g(19);
+}
+enum Colour : unsigned char { Red, Green } colour;
+enum class Wide : long long { One } wide;
+enum Plain { Zero } plain;
+"""
+ENDS = [13, 18]
+STEPS = [14]
+ENUMS = {"Colour": "unsigned char", "Wide": "long long", "Plain": "int"}
+
+
+def lines_described(frontend, work):
+    """What is wrong with the lines of LINES' statements and its enumerations' types, or None."""
+    (work / "lines.h").write_text(LINES_H, encoding="utf-8", newline="\n")
+    text, nodes = module_of(frontend, work, "lines", LINES)
+
+    def line_of(instruction):
+        return int(re.search(r"line: (\d+)", nodes[re.search(r"!dbg (!\d+)", instruction).group(1)]).group(1))
+
+    found = [(int(m.group(1)), line_of(m.group())) for m in re.finditer(r"^.* call i32 @\"\?g@@YAHH@Z\"\(i32 (\d+)\).*$", text, re.M)]
+    if len(found) != 10 or any(want != line for want, line in found):
+        return f"calls of g, the line wanted and the line had: {found}"
+    ends = [line_of(m.group()) for m in re.finditer(r"^.* call void @\"\?\?1D@@QEAA@XZ\".*$", text, re.M)]
+    if ends != ENDS:
+        return f"destructors are run on lines {ends}, not {ENDS}"
+    steps = [line_of(m.group()) for m in re.finditer(r"^.* = getelementptr inbounds i8, ptr %t\d+, i64 4, .*$", text, re.M)]
+    if steps != STEPS:
+        return f"the range-based for steps on lines {steps}, not {STEPS}"
+    for name, underlying in ENUMS.items():
+        described = next((n for n in nodes.values() if "DW_TAG_enumeration_type" in n and f'name: "{name}"' in n), "")
+        kind = re.search(r"baseType: (!\d+)", described)
+        if not kind or f'name: "{underlying}"' not in nodes[kind.group(1)]:
+            return f"enum {name} is not described as one of {underlying}: {described}"
+    return None
 
 
 def without_debug_info(text):
@@ -119,6 +187,10 @@ def main():
         if wrong:
             failures += 1
             print("global variables: " + wrong)
+        wrong = lines_described(frontend, work)
+        if wrong:
+            failures += 1
+            print("lines and enumerations: " + wrong)
     print(f"{len(cases)} modules, {described} variables described, {failures} failures")
     return 1 if failures or not described else 0
 

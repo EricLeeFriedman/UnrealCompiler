@@ -92,11 +92,15 @@ struct Numbers {
     std::coroutine_handle<promise_type> handle;
 };
 
+static int noted(int i) {
+    return i;                 // noted-return
+}
+
 static Numbers sums(int limit) {
     Counter running = {0};
     for (int i = 1; i <= limit; i++) {
         co_yield running.total;   // sums-yield
-        running.total += i;   // sums-add
+        running.total += noted(i);  // sums-add
     }
 }
 
@@ -204,8 +208,8 @@ def session():
     s.step("leaf-of-handler", f"bp `prog!prog.cpp:{LINE['leaf-return']}`", "g", "k")
     s.step("after-handler", f"bp `prog!prog.cpp:{LINE['guarded-after']}`", "g", "k", "?? seen", "?? code")
     s.step("globals", "?? Counter::made", "?? prog!world::origin.y", "dt prog!world::origin", "?? prog!world::title", "x prog!world::spare*", "?? prog!world::depth", "?? visits")
-    # (With i = 1 and 2 added; its value is read once this breakpoint is met a third time.)
-    s.step("coroutine", f"bp `prog!prog.cpp:{LINE['sums-add']}`", "g", "g", "g", "k 1", "?? limit", "?? i", "?? running.total", "dt running")
+    # The third call, with 1 and 2 added already. (A coroutine's line is in several of its parts, and cdb takes no breakpoint on such a one.)
+    s.step("coroutine", f"bp `prog!prog.cpp:{LINE['noted-return']}`", "g", "g", "g", "gu", "k 1", "?? limit", "?? i", "?? running.total", "dt running")
     s.step("names", "x prog!leaf", "x prog!Counter::add", "x prog!main")
     s.step("to-the-end", "bc *", "g")
     return s

@@ -6615,6 +6615,19 @@ static int list_converts_to_numbers(Typer* t, u32 list, QualType from, QualType 
     return 1;
 }
 
+// Whether every value of `from` is one of `to`, both numbers: a list's initializer of that type
+// does not narrow whatever its value, [dcl.init.list]/7.
+static bool number_widens(Sema* s, QualType from, QualType to) {
+    const Type f = canonical_type(s, from);
+    const Type t = canonical_type(s, to);
+    if (f.kind != TypeKind::Builtin || t.kind != TypeKind::Builtin) return false;
+    if (f.builtin == Builtin::Float) return t.builtin == Builtin::Float || t.builtin == Builtin::Double || t.builtin == Builtin::LongDouble;
+    if (f.builtin == Builtin::Double) return t.builtin == Builtin::Double || t.builtin == Builtin::LongDouble;
+    if (!builtin_is_integer(f.builtin) || !builtin_is_integer(t.builtin) || t.builtin == Builtin::Bool) return false;
+    if (builtin_is_signed(f.builtin) == builtin_is_signed(t.builtin)) return builtin_size(f.builtin) <= builtin_size(t.builtin);
+    return !builtin_is_signed(f.builtin) && builtin_size(f.builtin) < builtin_size(t.builtin);
+}
+
 static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr* args, const u32* list_nodes, u32 listed, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -6686,7 +6699,7 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
         if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_count != 0 && args[i].list_count <= pc.b && args[i].list_rows != 0) {
             const Type row = canonical_type(s, pc.a);
             if (row.kind == TypeKind::Array && row.b != 0 && !(row.flags & kTypeIncomplete) && args[i].list_widest <= row.b &&
-                (canonical(s, row.a) & ~kQualMask) == args[i].list_rows) {
+                ((canonical(s, row.a) & ~kQualMask) == args[i].list_rows || number_widens(s, args[i].list_rows, row.a))) {
                 continue;
             }
         }
@@ -15148,7 +15161,13 @@ static bool list_makes_array(Typer* t, u32 list, const Type& array, u32 depth) {
     u32 count = 0;
     for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
         NodeKind kind = p->nodes.data[item].kind;
-        if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return false;
+        if (kind == NodeKind::InitList) {
+            // (A row of an array of arrays, "M(const int (&)[2][2])" given {{1, 2}, {3}}.)
+            const Type row = canonical_type(s, element);
+            if (row.kind != TypeKind::Array || ++count > array.b || depth > 16 || !list_makes_array(t, item, row, depth + 1)) return false;
+            continue;
+        }
+        if (kind == NodeKind::Pack || kind == NodeKind::Designator) return false;
         Expr one = type_expr(t, item, depth + 1);
         if (one.type == 0 || ++count > array.b || expr_converts(s, one, element) != 1) return false;
     }

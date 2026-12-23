@@ -2169,6 +2169,7 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
         const Type c = canonical_type(s, holder.type);
         u32 member_inst = 0;
         Why why = Why::None;
+        if (c.kind != TypeKind::Record) return fail(e, Why::Constant);  // ("v.xy" of a vector)
         if (lookup_in_class(s, c.a, c.d, name.ident, &field, &member_inst, &why, 0) != Found::Yes) return fail(e, Why::Constant);
         if (p->decls.data[field].kind == DeclKind::UsingDecl) through_using(s, &field, &member_inst);
     } else {
@@ -2371,8 +2372,9 @@ static Value* class_element(Eval* e, u32 base_node, u32 index_node, u32 depth, b
     Value object = {};
     Eval probe = *e;
     if (!eval(&probe, base_node, &object, depth + 1) || !is_record_value(s, object)) return nullptr;
-    *handled = true;
     const Type bc = canonical_type(s, object.type);
+    if (bc.kind != TypeKind::Record) return nullptr;  // (a vector)
+    *handled = true;
     u32 found = 0;
     u32 inst = 0;
     u32 chosen = 0;
@@ -7501,6 +7503,21 @@ static bool class_unary(Eval* e, u32 node, const Value& object, Value* out, u32 
     return run_function(e, fn, fn_inst, fn_type, &arg, 1, Value{}, out, depth);
 }
 
+// The same, with cells of its own for the object it may return where there are none, which is then kept.
+static bool class_unary_kept(Eval* e, u32 node, const Value& object, Value* out, u32 depth) {
+    if (e->cells != nullptr) return class_unary(e, node, object, out, depth);
+    Temp temp = temp_begin(&e->s->scratch);
+    Cells own = {};
+    own.cap = kEvalCells;
+    own.data = push_array<Value>(&e->s->scratch, own.cap);
+    e->cells = &own;
+    bool ok = class_unary(e, node, object, out, depth);
+    if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+    e->cells = nullptr;
+    temp_end(temp);
+    return ok;
+}
+
 static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     Tok op = static_cast<Tok>(n.op);
@@ -8291,17 +8308,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             }
             if ((static_cast<Tok>(n.op) == Tok::Star || static_cast<Tok>(n.op) == Tok::Minus || static_cast<Tok>(n.op) == Tok::Tilde) && is_record_value(s, v)) {
                 // "*it" of an iterator: its operator*.
-                if (e->cells != nullptr) return class_unary(e, node, v, out, depth);
-                Temp temp = temp_begin(&s->scratch);
-                Cells own = {};
-                own.cap = kEvalCells;
-                own.data = push_array<Value>(&s->scratch, own.cap);
-                e->cells = &own;
-                bool ok = class_unary(e, node, v, out, depth);
-                if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
-                e->cells = nullptr;
-                temp_end(temp);
-                return ok;
+                return class_unary_kept(e, node, v, out, depth);
             }
             if (static_cast<Tok>(n.op) == Tok::Star) {
                 // What a pointer into an array points to.
@@ -8317,7 +8324,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 // (An enumeration's: the program's own operator for it, where there is one.)
                 u32 own_fn = 0;
                 u32 own_inst = 0;
-                if (operator_function(s, node, e->env, &own_fn, &own_inst, nullptr)) return class_unary(e, node, v, out, depth);
+                if (operator_function(s, node, e->env, &own_fn, &own_inst, nullptr)) return class_unary_kept(e, node, v, out, depth);
             }
             // (A lambda's closure: "+[] {...}" is a pointer to its function, which is not a number
             // here, and "!" of it is of that pointer.)

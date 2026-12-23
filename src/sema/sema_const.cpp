@@ -1935,6 +1935,82 @@ Value slot_value(Sema* s, Value* slots, u32 object, u32 at, QualType type) {
     return slots[at];
 }
 
+// Where the slots of base class `base` begin among those of an object of class `derived` (or, `bytes`, how far into it it is).
+static bool base_slot_of(Sema* s, QualType derived, QualType base, u32* at, u32 depth, bool bytes = false) {
+    if ((canonical(s, derived) & ~kQualMask) == (canonical(s, base) & ~kQualMask)) {
+        *at = 0;
+        return true;
+    }
+    const Type c = canonical_type(s, derived);
+    Why why = Why::None;
+    const RecordLayout* layout = c.kind == TypeKind::Record && depth < 8 ? layout_of(s, c.a, c.d, &why) : nullptr;
+    if (layout == nullptr || layout->vbase_count != 0) return false;
+    u32 offset = 0;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace b = s->bases.data[layout->first_base + i];
+        QualType bt = type_record(s, b.decl, b.inst);
+        u32 inner = 0;
+        if (base_slot_of(s, bt, base, &inner, depth + 1, bytes)) {
+            *at = (bytes ? static_cast<u32>(b.offset) : offset) + inner;
+            return true;
+        }
+        if (!bytes) offset += slot_count(s, bt, 0);
+    }
+    return false;
+}
+
+// The class that the qualifier of the member named by `n` names, "B" of "B::x" and of "a.B::x" with an object of class `object`; 0 if none.
+static QualType named_class(Eval* e, const Node& n, QualType object) {
+    Sema* s = e->s;
+    if (n.tok < 2 || !tok_is(s, n.tok - 1, Tok::ColonColon)) return 0;
+    const u32 end = n.tok - 1;
+    const u32 start = n.kind == NodeKind::Member ? member_qualifier_start(s, n.tok) : n.extra;
+    if (start == 0 || start >= end) return 0;
+    const Type oc = canonical_type(s, object);
+    QualType named = n.kind == NodeKind::Member && start + 1 == end && oc.kind == TypeKind::Record ? class_or_base_named(s, Entity{oc.a, oc.d}, tok_at(s, start).ident) : 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (named == 0 && (!read_qualifier(s, start, end, e->env, &named, &is_namespace, &why) || is_namespace)) return 0;
+    if (named == 0 || is_unresolved(s, named) || canonical_type(s, named).kind != TypeKind::Record) return 0;
+    return canonical(s, named) & ~kQualMask;
+}
+
+// Makes `object` the part of it that is its base `base`, if that is one.
+static void part_of_base(Sema* s, QualType base, Value* object) {
+    u32 at = 0;
+    if (base == 0 || !is_record_value(s, *object) || !base_slot_of(s, object->type, base, &at, 0)) return;
+    object->bits += at;
+    object->type = base;
+}
+
+// How many of the objects in one of class `derived` are of the class (or an instance of the class template) `key`.
+static u32 parts_of_class(Sema* s, QualType derived, u32 key, u32 depth) {
+    const Type c = canonical_type(s, derived);
+    if (c.kind != TypeKind::Record) return 0;
+    if (tag_key(s, c.a) == key) return 1;
+    Why why = Why::None;
+    const RecordLayout* layout = depth < 8 ? layout_of(s, c.a, c.d, &why) : nullptr;
+    u32 count = 0;
+    for (u32 i = 0; layout != nullptr && i < layout->base_count; ++i) {
+        const BasePlace b = s->bases.data[layout->first_base + i];
+        count += parts_of_class(s, type_record(s, b.decl, b.inst), key, depth + 1);
+    }
+    return count;
+}
+
+// Object `v` as a reference or a variable of `type` names it: whole, though `type` is a base's, as a cast back finds the rest of it;
+// but where the object has several parts of that class, the one that is meant.
+static Value as_named(Sema* s, QualType type, const Value& v) {
+    if (type == 0 || !is_record_value(s, v) || is_unresolved(s, type)) return v;
+    Type c = canonical_type(s, type);
+    if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && !is_unresolved(s, c.a)) c = canonical_type(s, canonical(s, c.a) & ~kQualMask);
+    const QualType named = c.kind == TypeKind::Record ? c.canonical & ~kQualMask : 0;
+    if (named == 0 || named == (canonical(s, v.type) & ~kQualMask) || parts_of_class(s, v.type, tag_key(s, c.a), 0) < 2) return v;
+    Value part = v;
+    part_of_base(s, named, &part);
+    return part;
+}
+
 // "o.f", "this->f", or "f" naming a field of the object a constructor makes: the block the
 // member is in, the slot it starts at and its type. False if the object is not one held here.
 bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 depth, u32* bit_width = nullptr) {
@@ -1946,6 +2022,7 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
     if (n.kind == NodeKind::Name) {
         if (!is_record_value(s, e->this_value) || n.ref == 0) return fail(e, Why::Constant);
         holder = e->this_value;
+        part_of_base(s, named_class(e, n, holder.type), &holder);
         field = n.ref;
         // ("using _Mybase::_Mysize;": the base's field it names.)
         u32 field_inst = canonical_type(s, holder.type).d;
@@ -1954,6 +2031,7 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
         if (!eval(e, n.first, &holder, depth + 1)) return false;
         const PpToken& name = tok_at(s, n.tok);
         if (!is_record_value(s, holder) || name.kind != Tok::Identifier || name.reserved != 0) return fail(e, Why::Constant);
+        part_of_base(s, named_class(e, n, holder.type), &holder);
         const Type c = canonical_type(s, holder.type);
         u32 member_inst = 0;
         Why why = Why::None;
@@ -2888,7 +2966,7 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                 // basic_string: that object, which writes through it change. Never a copy.)
                 if (type != 0 && is_record_value(s, v) && (type_of(s, type).kind == TypeKind::LValueRef || type_of(s, type).kind == TypeKind::RValueRef)) {
                     e->frame->decls[e->frame->count] = decl;
-                    e->frame->values[e->frame->count++] = v;
+                    e->frame->values[e->frame->count++] = as_named(s, type, v);
                     continue;
                 }
                 // (A reference to const, "const T& Value = InArray[i];": what it refers to, which it
@@ -2897,7 +2975,7 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                     !is_unresolved(s, canonical_type(s, type).a)) {
                     if (is_record_value(s, v)) {
                         e->frame->decls[e->frame->count] = decl;
-                        e->frame->values[e->frame->count++] = v;
+                        e->frame->values[e->frame->count++] = as_named(s, type, v);
                         continue;
                     }
                     type = canonical_type(s, type).a;
@@ -3056,6 +3134,7 @@ bool is_constexpr_function(const Sema* s, u32 fn) {
 
 // A parameter's argument as the parameter's type holds it, where that is an integer type.
 Value as_param(Sema* s, u32 param, u32 inst, const Value& v) {
+    if (is_record_value(s, v)) return as_named(s, decl_type(s, param, inst), v);
     if (v.object != 0 || v.width == 0) return v;
     QualType type = decl_type(s, param, inst);
     if (type == 0 || is_unresolved(s, type)) return v;
@@ -3220,6 +3299,16 @@ static u32 base_mem_init(Sema* s, u32 body, u32 base, u32 base_inst, Env env, Ba
                 }
             }
             continue;
+        }
+        if (base_inst != 0 && written.extra > written.tok && tok_is(s, written.extra - 1, Tok::Greater)) {
+            // (With its arguments written, "H<int>(5), H<double>(2.5)": the instance they name, as the class may have bases that
+            // are others of the template.)
+            const QualType named = read_type_id(s, written.tok, written.extra, env);
+            const Type c = named != 0 && !is_unresolved(s, named) ? canonical_type(s, named) : Type{};
+            if (c.kind == TypeKind::Record && tag_key(s, c.a) == key && c.d != 0) {
+                if (c.d == base_inst) return child;
+                continue;
+            }
         }
         if (written.ref != 0) {
             DeclKind kind = p->decls.data[written.ref].kind;
@@ -4945,7 +5034,7 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
         u32 taken = (p->decls.data[c].flags & kDeclPack) ? argc - frame.count : 1;
         for (u32 k = 0; k < taken && frame.count < frame.cap; ++k) {
             frame.decls[frame.count] = c;
-            frame.values[frame.count] = args[frame.count];
+            frame.values[frame.count] = frame.count < ft.c ? as_named(s, s->type_lists.data[ft.b + frame.count], args[frame.count]) : args[frame.count];
             ++frame.count;
         }
     }
@@ -5900,6 +5989,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         // ("f()" naming a member function, in another of the same object's: that object.)
         if (found != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && is_record_value(s, e->this_value)) {
             this_value = e->this_value;
+            part_of_base(s, named_class(e, callee, this_value.type), &this_value);
             // (Its object is that function's, const in a const member function.)
             u32 of = e->env.of;
             if (of != 0 && p->decls.data[of].kind == DeclKind::Function) {
@@ -7066,30 +7156,6 @@ static bool class_assign(Eval* e, u32 node, const Node& n, Value* out, u32 depth
     return true;
 }
 
-// Where the slots of base class `base` begin among those of an object of class `derived`.
-static bool base_slot_of(Sema* s, QualType derived, QualType base, u32* at, u32 depth) {
-    if ((canonical(s, derived) & ~kQualMask) == (canonical(s, base) & ~kQualMask)) {
-        *at = 0;
-        return true;
-    }
-    const Type c = canonical_type(s, derived);
-    Why why = Why::None;
-    const RecordLayout* layout = c.kind == TypeKind::Record && depth < 8 ? layout_of(s, c.a, c.d, &why) : nullptr;
-    if (layout == nullptr || layout->vbase_count != 0) return false;
-    u32 offset = 0;
-    for (u32 i = 0; i < layout->base_count; ++i) {
-        const BasePlace b = s->bases.data[layout->first_base + i];
-        QualType bt = type_record(s, b.decl, b.inst);
-        u32 inner = 0;
-        if (base_slot_of(s, bt, base, &inner, depth + 1)) {
-            *at = offset + inner;
-            return true;
-        }
-        offset += slot_count(s, bt, 0);
-    }
-    return false;
-}
-
 // Whether objects `a` and `b` are equal member by member as objects of class `cls` (theirs, or
 // a base of theirs), as a defaulted operator== compares them.
 static bool objects_equal(Eval* e, QualType cls, const Value& a, const Value& b, bool* equal) {
@@ -7628,6 +7694,11 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
         QualType at_type = pc.a;
         for (u32 i = member_count; i-- > 0;) {
             const PpToken& name = tok_at(s, p->nodes.data[members[i]].tok);
+            u32 part = 0;
+            if (const QualType named = named_class(&probe, p->nodes.data[members[i]], at_type); named != 0 && base_slot_of(s, at_type, named, &part, 0, true)) {
+                offset += part;
+                at_type = named;
+            }
             const Type c = canonical_type(s, at_type);
             if (c.kind != TypeKind::Record || name.kind != Tok::Identifier || name.reserved != 0) return false;
             u32 field = 0;
@@ -7681,6 +7752,11 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
     // Its members named, outermost last: each found in the class of the one before.
     for (u32 i = member_count; i-- > 0;) {
         const PpToken& name = tok_at(s, p->nodes.data[members[i]].tok);
+        u32 part = 0;
+        if (const QualType base = named_class(e, p->nodes.data[members[i]], at_type); base != 0 && base_slot_of(s, at_type, base, &part, 0, true)) {
+            offset += part;
+            at_type = base;
+        }
         const Type c = canonical_type(s, at_type);
         if (c.kind != TypeKind::Record || name.kind != Tok::Identifier || name.reserved != 0) return false;
         u32 field = 0;

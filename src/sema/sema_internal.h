@@ -926,6 +926,10 @@ bool body_operator_reversed(Typer* t, u32 node);
 // The member the Member expression at `node` ("a.m", "p->m") names, and the instance it is in.
 // False if it is not decided.
 bool body_member(Typer* t, u32 node, u32* decl, u32* inst);
+// The class that the qualifier of the member named at `node` (a Name, or a Member) names, "B" of "B::x" and "a.B::x"; 0 if none.
+QualType body_named_class(Typer* t, u32 node);
+u32 member_qualifier_start(Sema* s, u32 after);
+QualType class_or_base_named(Sema* s, Entity cls, u32 ident);
 bool body_name(Typer* t, u32 node, u32* decl, u32* inst);  // the declaration a Name node names
 // The declaration of member function `fn` inside its class: itself, or for a definition
 // written outside the class, the declaration there. `fn` for what is not a member.

@@ -3738,6 +3738,32 @@ OverloadResult choose(Set* set) {
 
 }  // namespace
 
+// What using-declaration `decl` of a class (in `inst`) names: the member of the base its qualifier names, "using H<double>::v;", or
+// where that is not read, of the first base that has the name.
+static Found used_base_member(Sema* s, u32 decl, u32 inst, u32* found, u32* found_inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, p->scopes.data[d.scope].owner, inst, &bases, &count, &why)) return Found::Unknown;
+    if (count > 1 && tok_is(s, d.tok - 1, Tok::ColonColon) && !tok_is(s, d.tok + 1, Tok::Ellipsis)) {
+        u32 head = d.tok;
+        for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_ && !tok_is(s, head - 1, Tok::Semi); ++back) --head;
+        if (kw_at(s, head) == Kw::typename_) ++head;
+        QualType base = 0;
+        bool is_namespace = false;
+        if (kw_at(s, head - 1) == Kw::using_ && read_qualifier(s, head, d.tok - 1, Env{inst, decl}, &base, &is_namespace, &why) && !is_namespace && base != 0 && !is_unresolved(s, base)) {
+            const Type b = canonical_type(s, base);
+            if (b.kind == TypeKind::Record && lookup_in_class(s, b.a, b.d, d.name, found, found_inst, &why, 0) == Found::Yes) return Found::Yes;
+        }
+        if (!class_bases(s, p->scopes.data[d.scope].owner, inst, &bases, &count, &why)) return Found::Unknown;
+    }
+    Found in_base = Found::No;
+    for (u32 i = 0; i < count && in_base == Found::No; ++i) in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, found, found_inst, &why, 0);
+    return in_base;
+}
+
 // "using Base::x;" in a class, where x is not a function: *decl and *inst become the base's
 // member itself. Functions are left to overload resolution, which follows the declaration
 // (add_scope_candidates). Unchanged if the bases do not have the name.
@@ -3746,17 +3772,9 @@ void through_using(Sema* s, u32* decl, u32* inst) {
     for (u32 steps = 0; steps < 8; ++steps) {
         const Decl& d = p->decls.data[*decl];
         if (d.kind != DeclKind::UsingDecl || p->scopes.data[d.scope].kind != ScopeKind::Class || p->scopes.data[d.scope].owner == 0) return;
-        const BaseSpec* bases = nullptr;
-        u32 count = 0;
-        Why why = Why::None;
-        if (!class_bases(s, p->scopes.data[d.scope].owner, *inst, &bases, &count, &why)) return;
         u32 found = 0;
         u32 found_inst = 0;
-        Found in_base = Found::No;
-        for (u32 i = 0; i < count && in_base == Found::No; ++i) {
-            in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, &found, &found_inst, &why, 0);
-        }
-        if (in_base != Found::Yes) return;
+        if (used_base_member(s, *decl, *inst, &found, &found_inst) != Found::Yes) return;
         DeclKind kind = p->decls.data[found].kind;
         if (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate) return;
         *decl = found;
@@ -3768,15 +3786,9 @@ bool using_base_function(Sema* s, u32* decl, u32* inst) {
     const Parser* p = s->p;
     const Decl& u = p->decls.data[*decl];
     if (u.kind != DeclKind::UsingDecl || p->scopes.data[u.scope].kind != ScopeKind::Class || p->scopes.data[u.scope].owner == 0) return true;
-    const BaseSpec* bases = nullptr;
-    u32 count = 0;
-    Why why = Why::None;
-    if (!class_bases(s, p->scopes.data[u.scope].owner, *inst, &bases, &count, &why)) return false;
     u32 found = 0;
     u32 found_inst = 0;
-    Found in_base = Found::No;
-    for (u32 i = 0; i < count && in_base == Found::No; ++i) in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, u.name, &found, &found_inst, &why, 0);
-    if (in_base != Found::Yes || p->decls.data[found].kind != DeclKind::Function) return false;
+    if (used_base_member(s, *decl, *inst, &found, &found_inst) != Found::Yes || p->decls.data[found].kind != DeclKind::Function) return false;
     *decl = found;
     *inst = found_inst;
     return true;

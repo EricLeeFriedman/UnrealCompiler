@@ -4971,10 +4971,11 @@ static bool class_defined(Sema* s, u32 decl, u32 inst) {
     return class_pattern(s, decl, inst, &def, &env, &why) && def != 0;
 }
 
-// The class (or other type) that one name written before "::" after "." or "->" stands for, which
-// the parser does not look up: "Base" of "this->Base::f()", with `cls` the object's class. 0 if none.
-static QualType object_qualifier_named(Typer* t, Entity cls, u32 ident) {
-    Sema* s = t->s;
+}  // namespace
+
+// The type that a member's qualifier of one name stands for by the object's class `cls` alone, "Base" of "this->Base::f()": a typedef
+// it has, the class itself or a base. 0 if none.
+QualType class_or_base_named(Sema* s, Entity cls, u32 ident) {
     // A type the object's class has ("_Base", a typedef of its base).
     u32 named = 0;
     u32 named_inst = 0;
@@ -5004,11 +5005,69 @@ static QualType object_qualifier_named(Typer* t, Entity cls, u32 ident) {
             if (count < 32) stack[count++] = Entity{bases[b].decl, bases[b].inst};
         }
     }
+    return 0;
+}
+
+namespace {
+
+// The class (or other type) that one name written before "::" after "." or "->" stands for, which
+// the parser does not look up: "Base" of "this->Base::f()", with `cls` the object's class. 0 if none.
+static QualType object_qualifier_named(Typer* t, Entity cls, u32 ident) {
+    if (const QualType named = class_or_base_named(t->s, cls, ident); named != 0) return named;
     // (Or a type the context names, "p->ArrayType::f()" with ArrayType a member of the
     // class the function is in.)
     QualType qualifier = context_type_named(t, ident);
     // (Or a template's type parameter, "a.TGeometryA::BoundingBox()": what it is here.)
     return qualifier != 0 ? qualifier : template_param_named(t, ident);
+}
+
+}  // namespace
+
+// Where the qualifier of a member that ends before token `after` begins, "A" of "a.A::B<T>::x": only one of names, with arguments or not.
+u32 member_qualifier_start(Sema* s, u32 after) {
+    u32 start = after - 1;
+    for (u32 steps = 0; steps < 16 && start >= 2 && tok_is(s, start, Tok::ColonColon); ++steps) {
+        if (tok_at(s, start - 1).kind == Tok::Identifier) {
+            start -= 2;
+            continue;
+        }
+        // ("this->SListView<ItemType>::GetItems()": a template's name and its arguments.)
+        if (!tok_is(s, start - 1, Tok::Greater)) break;
+        u32 at = start - 1;
+        int depth_angle = 0;
+        for (u32 limit = 0; at > 0 && limit < 256; --at, ++limit) {
+            depth_angle += static_cast<int>(angles_closed(tok_at(s, at)));
+            if (tok_is(s, at, Tok::Less) && --depth_angle == 0) break;
+        }
+        if (depth_angle != 0 || at < 2 || tok_at(s, at - 1).kind != Tok::Identifier || skip_template_args(s, at) != start) break;
+        start = at - 2;
+        // ("d.template B<T>::foo()": the keyword before the name, which the qualifier begins at.)
+        if (kw_at(s, start) == Kw::template_ && start >= 1) --start;
+    }
+    return start + 1;
+}
+
+namespace {
+
+// The class that a member access names its member in, "this->_Base::fetch_add(x)" (a base of the object's class), into `cls`: only a
+// qualifier of names, "A::B::". `after` is the token past the qualifier.
+static bool qualified_member_class(Typer* t, const Node& n, u32 after, Entity* cls, u32* quals, u8* category, u32 depth) {
+    Sema* s = t->s;
+    const u32 start = member_qualifier_start(s, after);
+    if (start >= after - 1 || !(tok_is(s, start - 1, Tok::Arrow) || tok_is(s, start - 1, Tok::Period))) return false;
+    if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), cls, quals, category, depth)) return false;
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why qualifier_why = Why::None;
+    if (start + 1 == after - 1) {
+        qualifier = object_qualifier_named(t, *cls, tok_at(s, start).ident);
+    }
+    if (qualifier == 0 && !read_qualifier(s, start, after - 1, t->env, &qualifier, &is_namespace, &qualifier_why)) return false;
+    if (is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return false;
+    const Type qc = canonical_type(s, qualifier);
+    if (qc.kind != TypeKind::Record) return false;
+    *cls = Entity{qc.a, qc.d};
+    return true;
 }
 
 bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth, u32* written_less = nullptr) {
@@ -5043,41 +5102,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
     // (After "template", "p->B::template f<T>()": the qualifier ends before it.)
     u32 after = n.tok >= 2 && kw_at(s, n.tok - 1) == Kw::template_ && tok_is(s, n.tok - 2, Tok::ColonColon) ? n.tok - 1 : n.tok;
     if (after > 0 && tok_is(s, after - 1, Tok::ColonColon)) {
-        // "this->_Base::fetch_add(x)": the member as the class the qualifier names has it (a
-        // base of the object's class). Only a qualifier of names, "A::B::".
-        u32 start = after - 1;
-        for (u32 steps = 0; steps < 16 && start >= 2 && tok_is(s, start, Tok::ColonColon); ++steps) {
-            if (tok_at(s, start - 1).kind == Tok::Identifier) {
-                start -= 2;
-                continue;
-            }
-            // ("this->SListView<ItemType>::GetItems()": a template's name and its arguments.)
-            if (!tok_is(s, start - 1, Tok::Greater)) break;
-            u32 at = start - 1;
-            int depth_angle = 0;
-            for (u32 limit = 0; at > 0 && limit < 256; --at, ++limit) {
-                depth_angle += static_cast<int>(angles_closed(tok_at(s, at)));
-                if (tok_is(s, at, Tok::Less) && --depth_angle == 0) break;
-            }
-            if (depth_angle != 0 || at < 2 || tok_at(s, at - 1).kind != Tok::Identifier || skip_template_args(s, at) != start) break;
-            start = at - 2;
-            // ("d.template B<T>::foo()": the keyword before the name, which the qualifier begins at.)
-            if (kw_at(s, start) == Kw::template_ && start >= 1) --start;
-        }
-        ++start;
-        if (start >= after - 1 || !(tok_is(s, start - 1, Tok::Arrow) || tok_is(s, start - 1, Tok::Period))) return false;
-        if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) return false;
-        QualType qualifier = 0;
-        bool is_namespace = false;
-        Why qualifier_why = Why::None;
-        if (start + 1 == after - 1) {
-            qualifier = object_qualifier_named(t, cls, tok_at(s, start).ident);
-        }
-        if (qualifier == 0 && !read_qualifier(s, start, after - 1, t->env, &qualifier, &is_namespace, &qualifier_why)) return false;
-        if (is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return false;
-        const Type qc = canonical_type(s, qualifier);
-        if (qc.kind != TypeKind::Record) return false;
-        cls = Entity{qc.a, qc.d};
+        if (!qualified_member_class(t, n, after, &cls, quals, category, depth)) return false;
     } else if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) {
         return false;
     }
@@ -17786,6 +17811,26 @@ bool body_member(Typer* t, u32 node, u32* decl, u32* inst) {
     u8 category = kLvalue;
     u32 written_less = 0;
     return member_decl(t, t->s->p->nodes.data[node], decl, inst, &quals, &category, 0, &written_less);
+}
+
+QualType body_named_class(Typer* t, u32 node) {
+    Sema* s = t->s;
+    const Node& n = s->p->nodes.data[node];
+    // (After "template", "p->B::template f<T>()": the qualifier ends before it.)
+    const u32 after = n.tok >= 2 && kw_at(s, n.tok - 1) == Kw::template_ ? n.tok - 1 : n.tok;
+    if (after < 2 || !tok_is(s, after - 1, Tok::ColonColon)) return 0;
+    if (n.kind == NodeKind::Member && n.first != 0) {
+        Entity cls = {};
+        u32 quals = 0;
+        u8 category = kLvalue;
+        return qualified_member_class(t, n, after, &cls, &quals, &category, 0) ? type_record(s, cls.decl, cls.inst) : 0;
+    }
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (n.kind != NodeKind::Name || n.extra == 0 || n.extra >= after - 1 || !read_qualifier(s, n.extra, after - 1, t->env, &qualifier, &is_namespace, &why)) return 0;
+    if (is_namespace || qualifier == 0 || is_unresolved(s, qualifier) || canonical_type(s, qualifier).kind != TypeKind::Record) return 0;
+    return canonical(s, qualifier) & ~kQualMask;
 }
 
 bool body_name(Typer* t, u32 node, u32* decl, u32* inst) { return resolve_name(t, t->s->p->nodes.data[node], decl, inst); }

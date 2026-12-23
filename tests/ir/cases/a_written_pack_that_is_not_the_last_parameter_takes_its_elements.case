@@ -1,0 +1,25 @@
+// A function parameter pack that is not last is not deduced: with its template pack written, it has that
+// many elements, and the arguments after them are the parameters after it, "typename Fixed<Fields>::name...".
+template <class T> struct Fixed {
+    typedef const char* name;
+};
+struct Base {
+    int b;
+};
+
+template <class VT, class... Fields>
+int metric(const char* name, typename Fixed<Fields>::name... field_names, const Base& base) {
+    return name[0] + static_cast<int>(sizeof...(Fields)) * 100 + base.b;
+}
+
+template <class... Ts> int sized(typename Fixed<Ts>::name... n, int last) { return last + static_cast<int>(sizeof...(Ts)); }
+
+int run() {
+    Base b = {7};
+    // (The address, with no target type and with one: the pack written is all it has.)
+    auto p = &sized<int, char>;
+    using F = decltype(&sized<int, char>);
+    int (*q)(const char*, const char*, int) = &sized<int, char>;
+    F r = p;
+    return metric<int, const char*>("a", "b", b) + metric<int>("c", b) + metric<int, int, long>("d", "e", "f", b) + sized<int, int>("x", "y", 5) + sized<>(3) + p("a", "b", 1) + q("c", "d", 2) + r("e", "f", 3);
+}

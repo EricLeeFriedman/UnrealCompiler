@@ -10,7 +10,12 @@ const char32_t* utf32 = U"\u{1F921}";
 constexpr const char* text = "\x{43}\x{44}";
 static_assert(text[0] == 'C' && text[1] == 'D' && text[2] == 0);
 static_assert(sizeof("\x{41}\u{1F921}") == 6 && sizeof('\x{41}') == 1);
+// (A brace that follows another escape is a character of its own.)
+const wchar_t* format = L"{0} Bodies{1}\n{2}\0{";
+static_assert(sizeof("\n{0}\t{") == 7);
+constexpr int two = '\n{';
+static_assert(two == 0x0a7b);
 #if '\x{41}' != 'A' || L'\u{3a9}' != 0x3a9 || '\o{101}' != 65
 #error an escape with braces is read wrongly in a condition
 #endif
-int run() { return narrow[0] + narrow[3] * 100 + (hex == 'A') * 7 + (octal == 'B') * 11 + (wide == 0x3a9) * 13 + utf16[2] % 100; }
+int run() { return format[13] + format[14] + narrow[0] + narrow[3] * 100 + (hex == 'A') * 7 + (octal == 'B') * 11 + (wide == 0x3a9) * 13 + utf16[2] % 100; }

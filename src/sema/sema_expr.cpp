@@ -14967,6 +14967,61 @@ static bool constructs_self(Typer* t, u32 node, QualType self, u32 depth) {
     return made.type == 0 || is_unresolved(s, made.type) || (canonical(s, made.type) & ~kQualMask) == self;
 }
 
+// Whether "return x;" moves from x: a variable or a parameter of the function, not a reference
+// to an lvalue and not static. It is about to end, and the object is made from it as from
+// something that is. `value` is x as typed.
+bool moved_when_returned(Typer* t, u32 node, Expr value, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (value.category != kLvalue) return false;
+    // "return x;" where x is a variable or a parameter of the function, not a
+    // reference and not static: it is about to end, and the object is made from
+    // it as from something that is.
+    u32 named = node;
+    while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+    u32 var = p->nodes.data[named].kind == NodeKind::Name ? p->nodes.data[named].ref : 0;
+    const Decl* vd = var != 0 ? &p->decls.data[var] : nullptr;
+    // (Only a variable of the function or lambda whose body holds the return: one of
+    // around the lambda, or one its captures declare, is a member of the closure or
+    // somebody else's, and lives on.)
+    bool its_own = vd != nullptr && (t->lambda_count == 0 || (s->p->nodes.data[t->lambdas[t->lambda_count - 1]].tok < vd->tok && !is_init_capture(s, var)));
+    if (!its_own || (vd->kind != DeclKind::Var && vd->kind != DeclKind::Param) || !(vd->flags & kDeclLocal)) return false;
+    QualType declared = expr_decl_type(s, var, t->body_inst != 0 ? t->env.inst : 0);
+    // (Its type deduced, "TUniquePtr PaintScope = MakeUnique<D>(...)": the one
+    // the name has.)
+    if (declared != 0 && is_unresolved(s, declared)) {
+        // (Or "auto x = ...", no reference: the type the name has.)
+        Tok op = Tok::None;
+        bool is_auto = unresolved_why(s, declared) == Why::Auto;
+        bool plain_auto = is_auto && simple_declarator(s, var, &op) && op == Tok::None;
+        // ("auto&& r = static_cast<C&&>(c);" is an rvalue reference, as what it
+        // is deduced from says.)
+        Expr from = {};
+        if (is_auto && !plain_auto && op == Tok::AmpAmp && vd->init != 0) {
+            u32 written = vd->init;
+            const Node in = p->nodes.data[written];
+            if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last) written = in.first;
+            from = type_expr(t, written, depth + 1);
+        }
+        declared = plain_auto ? value.type
+                   : from.type != 0 && from.category != kLvalue ? canonical(s, from.type) & ~kQualMask
+                   : deduced_class_variable(t, var, depth + 1);
+    }
+    // (A variable that is an rvalue reference to an object is moved from too, as
+    // C++20 has it.)
+    if (declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::RValueRef) declared = canonical_type(s, declared).a;
+    bool plain = declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Record &&
+                 !(qt_quals(canonical(s, declared)) & kQualVolatile);
+    const DeclSyntax* vx = syntax_or_null(s, var);
+    for (u32 tok = vx != nullptr ? vx->spec_first : 0; vx != nullptr && tok < vx->spec_end && plain; ++tok) {
+        Tok kind = tok_at(s, tok).kind;
+        if (kind == Tok::Less || kind == Tok::LParen) break;
+        Kw k = kw_at(s, tok);
+        if (k == Kw::static_ || k == Kw::thread_local_ || k == Kw::extern_) plain = false;
+    }
+    return plain;
+}
+
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -15028,39 +15083,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             if (value.type == 0) return unknown_result;
             // A value of the class itself: the object is that value, no constructor between.
             if (value.category == kPrvalue && (canonical(s, value.type) & ~kQualMask) == self) return none;
-            if (t->returned == init && value.category == kLvalue) {
-                // "return x;" where x is a variable or a parameter of the function, not a
-                // reference and not static: it is about to end, and the object is made from
-                // it as from something that is.
-                u32 named = init;
-                while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
-                u32 var = p->nodes.data[named].kind == NodeKind::Name ? p->nodes.data[named].ref : 0;
-                const Decl* vd = var != 0 ? &p->decls.data[var] : nullptr;
-                if (vd != nullptr && (vd->kind == DeclKind::Var || vd->kind == DeclKind::Param) && (vd->flags & kDeclLocal)) {
-                    QualType declared = expr_decl_type(s, var, t->body_inst != 0 ? t->env.inst : 0);
-                    // (Its type deduced, "TUniquePtr PaintScope = MakeUnique<D>(...)": the one
-                    // the name has.)
-                    if (declared != 0 && is_unresolved(s, declared)) {
-                        // (Or "auto x = ...", no reference: the type the name has.)
-                        Tok op = Tok::None;
-                        bool plain_auto = unresolved_why(s, declared) == Why::Auto && simple_declarator(s, var, &op) && op == Tok::None;
-                        declared = plain_auto ? value.type : deduced_class_variable(t, var, depth + 1);
-                    }
-                    // (A variable that is an rvalue reference to an object is moved from too, as
-                    // C++20 has it.)
-                    if (declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::RValueRef) declared = canonical_type(s, declared).a;
-                    bool plain = declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Record &&
-                                 !(qt_quals(canonical(s, declared)) & kQualVolatile);
-                    const DeclSyntax* vx = syntax_or_null(s, var);
-                    for (u32 tok = vx != nullptr ? vx->spec_first : 0; vx != nullptr && tok < vx->spec_end && plain; ++tok) {
-                        Tok kind = tok_at(s, tok).kind;
-                        if (kind == Tok::Less || kind == Tok::LParen) break;
-                        Kw k = kw_at(s, tok);
-                        if (k == Kw::static_ || k == Kw::thread_local_ || k == Kw::extern_) plain = false;
-                    }
-                    if (plain) value.category = kXvalue;
-                }
-            }
+            if (t->returned == init && moved_when_returned(t, init, value, depth)) value.category = kXvalue;
             args[argc++] = value;
             copy_init = !direct;
             if (copy_init) {

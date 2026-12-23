@@ -610,6 +610,7 @@ enum class DiagCode : u16 {
     ClassRedefined,
     UnionMembersInitialized,
     NarrowingConversion,
+    TooManyInitializers,
     DeclaresNothing,
     TypedefConflicting,
     InlineInBlock,

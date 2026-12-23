@@ -1,0 +1,35 @@
+// Direct-initialization of a number considers explicit conversion functions too, and the one to that very type is better than one whose
+// result is converted again; "int x = e" does not consider them ([over.match.conv], [over.match.best]).
+struct Ex { constexpr explicit operator int() const { return 1; } constexpr operator long long() const { return 5; } };
+struct Re { constexpr operator long long() const { return 5; } constexpr explicit operator int() const { return 1; } };
+struct Ei { constexpr explicit operator bool() const { return false; } constexpr operator int() const { return 7; } };
+struct Eb { constexpr explicit operator bool() const { return true; } constexpr operator const char*() const { return nullptr; } };
+struct Tm { template <class T> constexpr explicit operator T() const { return T(6); } constexpr operator long long() const { return 5; } };
+struct Nc { operator long long() { return 5; } explicit operator int() const { return 1; } };
+struct M { int a, b; bool c; bool d{Eb()}; int e{Ex()}; int f = Ex(); M() : a(Ex()), b{Re()}, c(Eb()) {} };
+template <class T> int both(T x) { return static_cast<int>(x) * 10 + (int)x; }
+static int g1(Ex{});
+static int g2 = Ex{};
+static int g3{Re{}};
+struct W { static int s; static const int t; };
+int W::s(Tm{});
+const int W::t = Tm{};
+constexpr int c1 = (int)Ex{}, c2 = static_cast<int>(Ex{}), c3(Ex{});
+int run() {
+  Ex e;
+  Re r;
+  Ei i;
+  Tm t;
+  Nc n;
+  M m;
+  int a(e), b = e, c{int(r)}, d(t), f = t;
+  int* p = new int(e);
+  int ok = 0;
+  ok += (a == 1) + (b == 5) + (c == 1) + (d == 6) + (f == 5) + (*p == 1);
+  ok += (both(e) == 11) + (both(r) == 11) + (both(i) == 77) + (static_cast<bool>(i) == false) + ((int)n == 5);
+  ok += (m.a == 1) + (m.b == 1) + m.c + m.d + (m.e == 1) + (m.f == 5);
+  ok += (g1 == 1) + (g2 == 5) + (g3 == 1) + (W::s == 6) + (W::t == 5);
+  ok += (c1 == 1) + (c2 == 1) + (c3 == 1) + ((int)(short)e == 5);
+  delete p;
+  return ok;
+}

@@ -91,6 +91,15 @@ static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout);
 
 namespace {
 
+// The value of `node` as a number or a pointer, where it is a constant. (Not of an object of a class, which something other than
+// `node` says what it is converted to: "static int n = Q();" by Q's conversion function.)
+bool scalar_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
+    if (!eval_node(s, node, env, out, why)) return false;
+    if (out->type == 0 || canonical_type(s, out->type).kind != TypeKind::Record) return true;
+    *why = Why::Constant;
+    return false;
+}
+
 // kPair: a pointer to a member function of a class with more than one base, the function's address
 // and the adjustment of "this", { ptr, i32 }. kComplex: C's "_Complex T", its real and imaginary
 // parts side by side, { T, T }. kMember: a pointer to a member of the Microsoft ABI's virtual or
@@ -3706,7 +3715,7 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
             Scalar sc = ptype != 0 && !is_unresolved(s, ptype) ? scalar_of(s, ptype) : Scalar{};
             Value dv = {};
             Why dwhy = Why::None;
-            if (pd.init == 0 || sc.kind == kNone || sc.kind == kVoid || sc.kind == kPointer || !eval_node(s, pd.init, Env{inst, fn}, &dv, &dwhy)) {
+            if (pd.init == 0 || sc.kind == kNone || sc.kind == kVoid || sc.kind == kPointer || !scalar_node(s, pd.init, Env{inst, fn}, &dv, &dwhy)) {
                 fail(e, "a copy or move whose other parameters are not numbers");
                 return;
             }
@@ -4557,7 +4566,9 @@ void prepare_lambdas(Emit* e, u32 node, u32 depth);
 bool closures_wanted(Emit* e, QualType type);
 Val conditional_made(Emit* e, u32 node, Str into);
 void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 count, Str to);
-Val rvalue_for(Emit* e, u32 node, QualType target);
+// The value of `node` as a variable, member or parameter of type `target` is given it. `direct`: in "x(a)" or "x{a}", where an
+// object's explicit conversion function is one to choose too.
+Val rvalue_for(Emit* e, u32 node, QualType target, bool direct = false);
 
 // The type of the temporary that the list `list` makes for a reference to the array `type`: with
 // no bound written, "const int (&)[]", the list's number of elements is its bound
@@ -4728,7 +4739,7 @@ Val member_expr(Emit* e, u32 node) {
         // the enumerator of the instance the member was found in.)
         Value value = {};
         Why why = Why::None;
-        if (eval_node(s, node, e->typer.env, &value, &why) || decl_value(s, decl, inst, &value, &why)) return constant_of(e, typed.type, value);
+        if (scalar_node(s, node, e->typer.env, &value, &why) || decl_value(s, decl, inst, &value, &why)) return constant_of(e, typed.type, value);
         return fail(e, "an expression that should be a constant and has no value here");
     }
     if (d.kind == DeclKind::Var || d.kind == DeclKind::VarTemplate || (d.kind == DeclKind::Function && is_static_member(s, decl))) {
@@ -4757,9 +4768,9 @@ Val member_expr(Emit* e, u32 node) {
 Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool = false, QualType as = 0);
 QualType object_as(Emit* e, u32 node, const Val& object);
 static QualType referred_by(Sema* s, const Expr& of);
-Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue);
+Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue, bool direct);
 Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target);
-Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue);
+Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue, bool direct);
 
 // An operand of a comparison at `node`, beside the one at `other`: where it is an object of a
 // class and the other is a pointer or nullptr, the class's conversion to a pointer, the one
@@ -4778,7 +4789,7 @@ Val pointer_operand(Emit* e, u32 node, u32 other) {
         if (fn != 0) return member_result(e, v, fn, inst, conversion_target(s, fn, inst));
         // (Beside a pointer, of a class whose conversion is a template, "operator T*()": its
         // instance for that pointer's type, "ptr == null".)
-        if (bt.kind == TypeKind::Pointer) return through_conversion_to(e, v, beside.type, canonical_type(s, as).kind == TypeKind::RValueRef);
+        if (bt.kind == TypeKind::Pointer) return through_conversion_to(e, v, beside.type, canonical_type(s, as).kind == TypeKind::RValueRef, false);
         return through_conversion(e, v, false, false, as);
     }
     return v.is_lvalue ? load(e, v) : v;
@@ -4903,7 +4914,7 @@ Val constant_expr(Emit* e, u32 node, QualType type) {
     // (Not inside an expansion of their pack, whose element is bound already.)
     bool bind = (e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0;
     u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
-    bool known = eval_node(e->s, node, e->typer.env, &value, &why);
+    bool known = scalar_node(e->s, node, e->typer.env, &value, &why);
     if (pushed != 0) e->s->pack_subs.truncate(e->s->pack_subs.count - pushed);
     if (!known) return fail(e, "an expression that should be a constant and has no value here");
     return constant_of(e, type, value);
@@ -5623,7 +5634,7 @@ bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
     Value value = {};
     Why why = Why::None;
     // (A pointer only a null one: not one to an object, "= T" of a template parameter object.)
-    if (!eval_node(s, init, Env{inst, decl}, &value, &why) || (sc.kind == kPointer && (value.bits != 0 || value.object != 0))) return false;
+    if (!scalar_node(s, init, Env{inst, decl}, &value, &why) || (sc.kind == kPointer && (value.bits != 0 || value.object != 0))) return false;
     *bits = constant_bits(value, sc);
     return true;
 }
@@ -6035,7 +6046,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
             const Node& in = p->nodes.data[init];
             if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) init = in.first == in.last ? in.first : 0;
             Value v = {};
-            ok = init == 0 ? in.first == 0 : p->nodes.data[init].kind == NodeKind::Nullptr || eval_node(s, init, e->typer.env, &v, &why);
+            ok = init == 0 ? in.first == 0 : p->nodes.data[init].kind == NodeKind::Nullptr || scalar_node(s, init, e->typer.env, &v, &why);
             if (ok && sc.kind == kPointer) {
                 // (Only a null pointer: an address the evaluator keeps in its cells, "static const
                 // TCHAR* OnValue = TEXT("1");", is made the first time through.)
@@ -6492,14 +6503,14 @@ static bool anonymous_member_defaults(Sema* s, const RecordLayout* layout, u64 b
         if ((scalar.kind != kInt && scalar.kind != kBool) || bits % 8 != 0 || bits / 8 + scalar.bits / 8u > size || scalar.bits % 8u != 0 || is_reference(s, type)) return false;
         Value value = {};
         Why why = Why::None;
-        if (!eval_node(s, hd.init, Env{layout->inst, here}, &value, &why) || value.object != 0) return false;
+        if (!scalar_node(s, hd.init, Env{layout->inst, here}, &value, &why) || value.object != 0) return false;
         const u32 width_bytes = scalar.bits / 8u;
         for (u32 b = 0; b < width_bytes; ++b) bytes[bits / 8 + b] = static_cast<u8>(value.bits >> (8 * b));
     }
     return true;
 }
 
-Val rvalue_for(Emit* e, u32 node, QualType target) {
+Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
     Sema* s = e->s;
     const Parser* p = s->p;
     u32 decl = 0;
@@ -6509,7 +6520,7 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
         const Node& list = p->nodes.data[node];
         Scalar scalar = scalar_of(s, target);
         if (scalar.kind == kNone || scalar.kind == kVoid || list.first != list.last) return fail(e, "a list of initializers");
-        if (list.first != 0) return rvalue_for(e, list.first, target);
+        if (list.first != 0) return rvalue_for(e, list.first, target, direct);
         Val zero = {};
         zero.type = target;
         zero.scalar = scalar;
@@ -6541,14 +6552,14 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
         const Type target_c = canonical_type(s, target);
         QualType plainer = target_c.kind == TypeKind::Pointer && qt_quals(canonical(s, target_c.a)) != 0 ? type_pointer(s, canonical(s, target_c.a) & ~kQualMask) : 0;
         for (u32 depth = 0; depth < 8 && holder != 0; ++depth) {
-            converter = class_conversion_to(s, type_reference(s, holder | holder_quals, rvalue), target, &converter_inst, false);
+            converter = class_conversion_to(s, type_reference(s, holder | holder_quals, rvalue), target, &converter_inst, direct);
             if (plainer != 0 && (converter == 0 || !(qt_quals(typed.type) & kQualConst))) {
                 // (For an object that is not const, one that is not const before a const one, which
                 // the implicit object's binding decides before what follows the conversion
                 // ([over.match.best]): "operator FEntityAllocation*()" before "operator const
                 // FEntityAllocation*() const" for a "const FEntityAllocation*".)
                 u32 less_inst = 0;
-                u32 less = class_conversion_to(s, type_reference(s, holder | holder_quals, rvalue), plainer, &less_inst, false);
+                u32 less = class_conversion_to(s, type_reference(s, holder | holder_quals, rvalue), plainer, &less_inst, direct);
                 bool less_better = less != 0 && (converter == 0 || (!function_is_const(s, less, less_inst) && function_is_const(s, converter, converter_inst)));
                 if (less_better) {
                     converter = less;
@@ -7043,7 +7054,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // parameters, so the enumerator is taken from the instance the name was typed in.)
         Value value = {};
         Why why = Why::None;
-        if (eval_node(s, node, e->typer.env, &value, &why)) return constant_of(e, typed.type, value);
+        if (scalar_node(s, node, e->typer.env, &value, &why)) return constant_of(e, typed.type, value);
         u32 named = 0;
         u32 named_inst = 0;
         if (body_name(&e->typer, node, &named, &named_inst) && named == decl && decl_value(s, decl, named_inst, &value, &why)) return constant_of(e, typed.type, value);
@@ -7119,7 +7130,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         Value known = {};
         Why known_why = Why::None;
         Scalar known_scalar = scalar_of(s, typed.type);
-        if ((known_scalar.kind == kInt || known_scalar.kind == kBool) && eval_node(s, node, e->typer.env, &known, &known_why)) return constant_expr(e, node, typed.type);
+        if ((known_scalar.kind == kInt || known_scalar.kind == kBool) && scalar_node(s, node, e->typer.env, &known, &known_why)) return constant_expr(e, node, typed.type);
         // ("using N::v;" in a namespace or a block: the variable it names.)
         for (u32 steps = 0; steps < 8 && p->decls.data[named].kind == DeclKind::UsingDecl && p->decls.data[named].target != 0; ++steps) {
             named = p->decls.data[named].target;
@@ -7191,12 +7202,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // A constant whose value is known where it is named is that value ("TIsX_V<T>").
             Value known = {};
             Why known_why = Why::None;
-            if (eval_node(s, node, e->typer.env, &known, &known_why)) return constant_of(e, typed.type, known);
+            if (scalar_node(s, node, e->typer.env, &known, &known_why)) return constant_of(e, typed.type, known);
             // (Or as the specialization's own initializer gives it, where the name is read with
             // arguments only the typer has, "std::is_trivially_copyable_v<T>" in a generic
             // lambda's call for one T.)
             u32 own = p->decls.data[pattern].init;
-            if (own != 0 && p->nodes.data[own].kind != NodeKind::InitList && eval_node(s, own, Env{var_inst, pattern}, &known, &known_why)) {
+            if (own != 0 && p->nodes.data[own].kind != NodeKind::InitList && scalar_node(s, own, Env{var_inst, pattern}, &known, &known_why)) {
                 u64 bits = known.is_unsigned || known.width == 64 ? known.bits : static_cast<u64>(value_signed(known));
                 return constant(e, typed.type, var_scalar.kind == kBool ? u64{bits != 0} : bits);
             }
@@ -7223,7 +7234,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             NodeKind init_kind = p->nodes.data[init].kind;
-            bool zero = !array && (init_kind == NodeKind::Nullptr || (eval_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0 && value.object == 0));
+            bool zero = !array && (init_kind == NodeKind::Nullptr || (scalar_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0 && value.object == 0));
             if (!zero && !made_at_start(e, pattern, var_inst, var_type)) return fail(e, "a variable template's specialization that is not made when the program starts");
         }
         Str name = mangled(e, pattern, var_inst);
@@ -7341,7 +7352,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         Value known = {};
         Why known_why = Why::None;
         Scalar known_as = scalar_of(s, declared);
-        if ((known_as.kind == kInt || known_as.kind == kBool) && d.init != 0 && eval_node(s, d.init, e->typer.env, &known, &known_why)) return constant_of(e, typed.type, known);
+        if ((known_as.kind == kInt || known_as.kind == kBool) && d.init != 0 && scalar_node(s, d.init, e->typer.env, &known, &known_why)) return constant_of(e, typed.type, known);
     }
     if (!local && d.init != 0 && is_reference(s, declared) && d.kind == DeclKind::Var && !variable_is_extern(s, decl)) {
         // A reference bound to a string literal, "static inline decltype(auto) Format =
@@ -7370,7 +7381,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 bool is_const = (qt_quals(canonical(s, declared)) & kQualConst) != 0;
                 // (Not where its object is wanted: "return Buffer::sOn;" returning a reference.)
                 bool value_wanted = node != e->place_of;
-                if (value_wanted && is_const && (known_as.kind == kInt || known_as.kind == kBool) && eval_node(s, node, e->typer.env, &known, &known_why)) {
+                if (value_wanted && is_const && (known_as.kind == kInt || known_as.kind == kBool) && scalar_node(s, node, e->typer.env, &known, &known_why)) {
                     return constant_of(e, typed.type, known);
                 }
                 // The instance of the class it is a member of, where it is named alone.
@@ -7380,7 +7391,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 if (placed && named != decl) through_using(s, &named, &member_inst);
                 placed = placed && named == decl && member_inst != 0;
                 if (value_wanted && placed && is_const && d.init != 0 && (known_as.kind == kInt || known_as.kind == kBool) &&
-                    eval_node(s, d.init, Env{member_inst, decl}, &known, &known_why)) {
+                    scalar_node(s, d.init, Env{member_inst, decl}, &known, &known_why)) {
                     // Its initializer's value, in that instance.
                     return constant_of(e, typed.type, known);
                 }
@@ -7525,7 +7536,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Scalar sc = scalar_of(s, declared);
             // (Not where its object is wanted, "&V" of "inline const int V = 16;": the variable
             // the program keeps one of.)
-            if (sc.kind != kNone && node != e->place_of && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant_of(e, typed.type, value);
+            if (sc.kind != kNone && node != e->place_of && scalar_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant_of(e, typed.type, value);
         }
         if (node == e->place_of && p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner &&
             (qt_quals(canonical(s, declared)) & kQualConst) &&
@@ -7572,7 +7583,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // (Not a pointer to an object, "inline static const TCHAR* const Flag = TEXT("X");" or
             // "= &G": the evaluator holds such an address in its cells, which is no number, and
             // the variable the program keeps holds it.)
-            if (sc.kind != kNone && (qt_quals(canonical(s, declared)) & kQualConst) && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) {
+            if (sc.kind != kNone && (qt_quals(canonical(s, declared)) & kQualConst) && scalar_node(s, node, e->typer.env, &value, &why) && value.object == 0) {
                 return constant_of(e, typed.type, value);
             }
             if (!made_at_start(e, decl, 0, declared)) return fail(e, "a static inline member that is not made when the program starts");
@@ -7650,7 +7661,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // (A floating one, "&K" of "const double K = 0.9;": its bytes as that type's.)
             bool floating = sc.kind == kFloat && (sc.bits == 32 || sc.bits == 64);
             double number = 0;
-            bool known = floating ? eval_floating_node(s, node, e->typer.env, &number) : (sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer) && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0;
+            bool known = floating ? eval_floating_node(s, node, e->typer.env, &number) : (sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer) && scalar_node(s, node, e->typer.env, &value, &why) && value.object == 0;
             if (known && sema_size_align(s, declared, &size, &align, &why) && size != 0 && size <= 8) {
                 u64 bits = value.bits;
                 if (floating && sc.bits == 32) {
@@ -7704,7 +7715,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 v.scalar = sc;
                 return v;
             }
-            if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant_of(e, typed.type, value);
+            if (sc.kind != kNone && scalar_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant_of(e, typed.type, value);
             // (A static member named through an object the evaluator does not follow, "Shader->ThreadGroupSizeX"
             // by an operator->: the member's own value. The object is still computed, by the caller.)
             value = Value{};
@@ -7765,7 +7776,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             for (u32 item = plain_vector ? p->nodes.data[d.init].first : 0; item != 0 && plain_vector; item = p->nodes.data[item].next) {
                 Value lane_value = {};
                 Why lane_why = Why::None;
-                plain_vector = literal_arithmetic(p, item, 0) || (eval_node(s, item, e->typer.env, &lane_value, &lane_why) && lane_value.object == 0);
+                plain_vector = literal_arithmetic(p, item, 0) || (scalar_node(s, item, e->typer.env, &lane_value, &lane_why) && lane_value.object == 0);
             }
             // (Or of a namespace, whose initializer is computed alike wherever it is: "const float
             // Log10Scale = 1.0f / FMath::Loge(10.f);". It has no name of its own in the module
@@ -7808,7 +7819,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     u32 operand = p->nodes.data[p->nodes.data[inner].first].next;
                     Value marker = {};
                     Why marker_why = Why::None;
-                    plain_address = operand != 0 && eval_node(s, operand, e->typer.env, &marker, &marker_why) &&
+                    plain_address = operand != 0 && scalar_node(s, operand, e->typer.env, &marker, &marker_why) &&
                                     marker.object == 0;
                 }
                 // (Or a lambda's function, "int (*const F)(int) = [](int x) {...};": the address
@@ -7830,7 +7841,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                         Why element_why = Why::None;
                         plain_address = array_decl != 0 && p->decls.data[array_decl].kind == DeclKind::Var && p->scopes.data[p->decls.data[array_decl].scope].kind == ScopeKind::Namespace &&
                                         index_node != 0 && p->nodes.data[index_node].next == 0 && canonical_type(s, decl_type(s, array_decl, 0)).kind == TypeKind::Array &&
-                                        eval_node(s, index_node, e->typer.env, &element_value, &element_why) && element_value.object == 0;
+                                        scalar_node(s, index_node, e->typer.env, &element_value, &element_why) && element_value.object == 0;
                     }
                 }
             }
@@ -10164,7 +10175,7 @@ Val referent_for(Emit* e, Val v, QualType referred) {
             return object;
         }
     }
-    return through_conversion_to(e, v, to, v.rvalue);
+    return through_conversion_to(e, v, to, v.rvalue, false);
 }
 
 Str converted_for_reference(Emit* e, u32 arg, QualType to) {
@@ -11070,13 +11081,23 @@ Val arrow_star_object(Emit* e, u32 node) {
 // The object `object` cast to the type `to`, a number or a pointer: through the conversion
 // function that is not explicit, if its class has one ("operator T*()" beside "explicit operator
 // bool()", for a cast to a pointer); else as a condition takes it. (`rvalue`: the object is
-// one, "static_cast<int>(std::move(Index))", which "operator int() &&" converts.)
-Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue) {
+// one, "static_cast<int>(std::move(Index))", which "operator int() &&" converts. `direct`: a cast, or "T(x)".)
+Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue, bool direct) {
     Sema* s = e->s;
     if (e->why != nullptr) return Val{};
     u32 inst = 0;
     QualType cls = rvalue ? type_reference(s, object.type, true) : object.type;
     u32 fn = scalar_of(s, to).kind != kBool ? class_scalar_function(s, cls, false, &inst) : 0;
+    if (direct && fn != 0) {
+        // (A cast: an explicit one to that very type before one whose result is converted again, "(int)x" by "explicit operator
+        // int()" beside "operator long long()", where the object binds no worse to it.)
+        u32 exact_inst = 0;
+        const u32 exact = class_conversion_to(s, cls, to, &exact_inst, true);
+        if (exact != 0 && exact != fn && !conversion_binds_better(s, cls, fn, inst, exact, exact_inst)) {
+            fn = exact;
+            inst = exact_inst;
+        }
+    }
     if (fn == 0 && scalar_of(s, to).kind != kBool) {
         // (Of several, the one to that very type, callable on the object: "(byte*) Bitmap"
         // beside "operator const T*() const".)
@@ -11219,7 +11240,7 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
     auto immediate = [&](u32 node, u64* out) -> bool {
         Value value = {};
         Why why = Why::None;
-        if (!eval_node(s, node, e->typer.env, &value, &why)) return false;
+        if (!scalar_node(s, node, e->typer.env, &value, &why)) return false;
         *out = value.bits;
         return true;
     };
@@ -11689,7 +11710,7 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
                 // "_MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC" computed here.)
                 Value known = {};
                 Why known_why = Why::None;
-                if (eval_node(s, args[i], e->typer.env, &known, &known_why)) {
+                if (scalar_node(s, args[i], e->typer.env, &known, &known_why)) {
                     char* digits = static_cast<char*>(arena_push(e->scratch, 24, 1));
                     u64 mask = d.immediate_bits == 8 ? 0xFFull : 0xFFFFFFFFull;
                     int digits_len = std::snprintf(digits, 24, "%llu", static_cast<unsigned long long>(known.bits & mask));
@@ -11881,7 +11902,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             if (aligned) {
                 Value bits = {};
                 Why why = Why::None;
-                if (!eval_node(s, args[1], e->typer.env, &bits, &why) || bits.bits < 8) return fail(e, "an alloca whose alignment is no constant");
+                if (!scalar_node(s, args[1], e->typer.env, &bits, &why) || bits.bits < 8) return fail(e, "an alloca whose alignment is no constant");
                 align = bits.bits / 8;
             }
             Val size = rvalue(e, args[0]);
@@ -11896,7 +11917,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             // The class of the argument's type, a constant (see the evaluator). Not evaluated.
             Value value = {};
             Why why = Why::None;
-            if (!eval_node(s, node, e->typer.env, &value, &why)) return fail(e, "a __builtin_classify_type of this type");
+            if (!scalar_node(s, node, e->typer.env, &value, &why)) return fail(e, "a __builtin_classify_type of this type");
             return constant(e, type, value.bits);
         }
         if (str_eq(rest, str_lit("constant_p")) && argc == 1) {
@@ -11909,7 +11930,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             if (inner != 0 && p->nodes.data[inner].kind == NodeKind::String) return constant(e, type, 1);
             Value value = {};
             Why why = Why::None;
-            bool known = !names_changing(s, args[0], 0) && eval_node(s, args[0], e->typer.env, &value, &why) && value.object == 0;
+            bool known = !names_changing(s, args[0], 0) && scalar_node(s, args[0], e->typer.env, &value, &why) && value.object == 0;
             return constant(e, type, known ? 1 : 0);
         }
         // isnan, isinf, isfinite, isnormal and signbit of a float or a double: an int, 1 or 0.
@@ -11968,7 +11989,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                 if (by_mask) {
                     Value given = {};
                     Why why = Why::None;
-                    if (!eval_node(s, args[1], e->typer.env, &given, &why) || given.bits == 0 || given.bits > 1023) return fail(e, "an isfpclass whose classes are no constant");
+                    if (!scalar_node(s, args[1], e->typer.env, &given, &why) || given.bits == 0 || given.bits > 1023) return fail(e, "an isfpclass whose classes are no constant");
                     mask = given.bits;
                 }
                 Val x = rvalue(e, args[0]);
@@ -12030,7 +12051,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (str_eq(rest, str_lit("object_size")) && argc == 2) {
             Value kind = {};
             Why why = Why::None;
-            if (!eval_node(s, args[1], e->typer.env, &kind, &why)) return fail(e, "__builtin_object_size of a kind that is not a constant");
+            if (!scalar_node(s, args[1], e->typer.env, &kind, &why)) return fail(e, "__builtin_object_size of a kind that is not a constant");
             v.text = (kind.bits & 2) != 0 ? str_lit("0") : str_lit("-1");
             return v;
         }
@@ -12100,7 +12121,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         for (u32 i = 1; i < argc && e->why == nullptr; ++i) {
             Value hint = {};
             Why hint_why = Why::None;
-            if (!eval_node(s, args[i], e->typer.env, &hint, &hint_why)) return fail(e, "a prefetch with a hint that is not a constant");
+            if (!scalar_node(s, args[i], e->typer.env, &hint, &hint_why)) return fail(e, "a prefetch with a hint that is not a constant");
             hints[i - 1] = hint.bits;
         }
         if (e->why != nullptr) return Val{};
@@ -12463,7 +12484,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         // level 0, as clang-cl emits it.)
         Value level = {};
         Why why = Why::None;
-        if (argc == 1 && !eval_node(s, args[0], e->typer.env, &level, &why)) return fail(e, "a return or frame address of a level that is not a constant");
+        if (argc == 1 && !scalar_node(s, args[0], e->typer.env, &level, &why)) return fail(e, "a return or frame address of a level that is not a constant");
         bool frame = str_eq(name, str_lit("__builtin_frame_address"));
         use_intrinsic(e, frame ? "ptr @llvm.frameaddress.p0(i32)" : "ptr @llvm.returnaddress(i32)");
         ensure_block(e);
@@ -12846,7 +12867,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         Value hint = {};
         Why hint_why = Why::None;
         if (e->why != nullptr) return Val{};
-        if (where.scalar.kind != kPointer || !eval_node(s, args[1], e->typer.env, &hint, &hint_why)) return fail(e, "a prefetch with a hint that is not a constant");
+        if (where.scalar.kind != kPointer || !scalar_node(s, args[1], e->typer.env, &hint, &hint_why)) return fail(e, "a prefetch with a hint that is not a constant");
         use_intrinsic(e, "void @llvm.prefetch.p0(ptr, i32, i32, i32)");
         ensure_block(e);
         putf(e->out, "  call void @llvm.prefetch.p0(ptr %.*s, i32 %u, i32 %u, i32 1)\n", S(where.text), static_cast<u32>((hint.bits >> 2) & 1), static_cast<u32>(hint.bits & 3));
@@ -12910,7 +12931,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         Value from = {};
         Why why = Why::None;
         if (e->why != nullptr) return Val{};
-        if (!eval_node(s, args[1], e->typer.env, &align, &why) || !eval_node(s, args[2], e->typer.env, &from, &why)) return fail(e, "a coroutine's promise asked with no constant alignment");
+        if (!scalar_node(s, args[1], e->typer.env, &align, &why) || !scalar_node(s, args[2], e->typer.env, &from, &why)) return fail(e, "a coroutine's promise asked with no constant alignment");
         use_intrinsic(e, "ptr @llvm.coro.promise(ptr, i32, i1)");
         ensure_block(e);
         v.text = temp_name(e);
@@ -13984,7 +14005,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         // type too, "new bool(SharedPtr)".)
         Val given = expr(e, in.first);
         if (e->why == nullptr && given.is_lvalue && given.scalar.kind == kNone && canonical_type(s, given.type).kind == TypeKind::Record) {
-            given = through_conversion_to(e, given, made, body_expr(&e->typer, in.first).category != kLvalue);
+            given = through_conversion_to(e, given, made, body_expr(&e->typer, in.first).category != kLvalue, true);
         } else if (given.is_lvalue) {
             given = load(e, given);
         }
@@ -14714,7 +14735,7 @@ Val call_expr(Emit* e, u32 node) {
         Scalar scalar = scalar_of(s, type);
         Value value = {};
         Why why = Why::None;
-        if ((scalar.kind == kInt || scalar.kind == kBool) && eval_node(s, node, e->typer.env, &value, &why)) return constant_of(e, type, value);
+        if ((scalar.kind == kInt || scalar.kind == kBool) && scalar_node(s, node, e->typer.env, &value, &why)) return constant_of(e, type, value);
         if (scalar.kind == kVoid) {
             // (Returning nothing, it has no effect a program can see: the call is judged where it
             // is written, "static_assert"s in it included, and leaves no code.)
@@ -15232,7 +15253,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             Why index_why = Why::None;
             const RecordLayout* gap_layout = canonical_type(s, c.a).kind == TypeKind::Record ? plain_layout(s, c.a) : nullptr;
             bool gaps_plain = canonical_type(s, c.a).kind != TypeKind::Record || (gap_layout != nullptr && special_trivial(s, gap_layout, kSpecialDefault, 0));
-            if (!gaps_plain || !eval_node(s, dn.first, e->typer.env, &at_index, &index_why) || at_index.object != 0 || at_index.bits < index || at_index.bits >= c.b) {
+            if (!gaps_plain || !scalar_node(s, dn.first, e->typer.env, &at_index, &index_why) || at_index.object != 0 || at_index.bits < index || at_index.bits >= c.b) {
                 fail(e, "a list of initializers of this form");
                 return 0;
             }
@@ -16077,7 +16098,7 @@ void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualTyp
             value.scalar = sc;
             value.text = zero_text(s, field_type, sc);
         } else {
-            value = convert(e, rvalue_for(e, init, field_type & ~kQualMask), field_type & ~kQualMask, false);
+            value = convert(e, rvalue_for(e, init, field_type & ~kQualMask, direct_initialized(s, fd.init)), field_type & ~kQualMask, false);
         }
         store_member(e, value, address, layout, field, bits);
     }
@@ -17379,7 +17400,7 @@ Val cast_expr(Emit* e, u32 node) {
     if (e->why != nullptr) return Val{};
     if (operand.is_lvalue && operand.scalar.kind == kNone && canonical_type(s, operand.type).kind == TypeKind::Record) {
         // An object cast to a number or a pointer: its conversion function, an explicit one too.
-        operand = through_conversion_to(e, operand, typed.type, body_expr(&e->typer, operand_node).category != kLvalue);
+        operand = through_conversion_to(e, operand, typed.type, body_expr(&e->typer, operand_node).category != kLvalue, true);
     } else if (operand.is_lvalue) {
         operand = load(e, operand);
     }
@@ -18210,7 +18231,7 @@ static Val expr_here(Emit* e, u32 node) {
                 // (In a lambda with "auto" parameters or template parameters of its own, a type
                 // that names them is read with this call's types: "sizeof(V)".)
                 u32 pushed = (e->typer.auto_count != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0 ? bind_auto_subs(&e->typer) : 0;
-                bool evaluated = eval_node(s, node, e->typer.env, &value, &why);
+                bool evaluated = scalar_node(s, node, e->typer.env, &value, &why);
                 s->pack_subs.truncate(s->pack_subs.count - pushed);
                 if (evaluated) return constant_of(e, typed.type, value);
             }
@@ -18359,7 +18380,7 @@ static Val expr_here(Emit* e, u32 node) {
                 if (packed) body_pack_end(&e->typer, one_pack, before);
                 if (e->why != nullptr) return Val{};
                 if (value.is_lvalue && value.scalar.kind == kNone && canonical_type(s, value.type).kind == TypeKind::Record) {
-                    value = through_conversion_to(e, value, typed.type, rvalue);
+                    value = through_conversion_to(e, value, typed.type, rvalue, true);
                 } else if (value.is_lvalue) {
                     value = load(e, value);
                 }
@@ -18508,7 +18529,7 @@ static Val expr_here(Emit* e, u32 node) {
             if (kw_at(s, n.tok) == Kw::builtin_types_compatible_p) {
                 Value value = {};
                 Why why = Why::None;
-                if (!eval_node(s, node, e->typer.env, &value, &why)) return fail(e, "a __builtin_types_compatible_p of these types");
+                if (!scalar_node(s, node, e->typer.env, &value, &why)) return fail(e, "a __builtin_types_compatible_p of these types");
                 return constant(e, type_builtin(s, Builtin::Int), value.bits);
             }
             if (kw_at(s, n.tok) == Kw::generic_) {
@@ -18545,7 +18566,7 @@ static Val expr_here(Emit* e, u32 node) {
                     s->p->decls.data[member].kind != DeclKind::Field) {
                     // (A member of a member, "offsetof(S, Position.High)": the constant it is.)
                     Value known = {};
-                    if (eval_node(s, node, e->typer.env, &known, &why)) return constant(e, type_builtin(s, Builtin::ULongLong), known.bits);
+                    if (scalar_node(s, node, e->typer.env, &known, &why)) return constant(e, type_builtin(s, Builtin::ULongLong), known.bits);
                     return fail(e, "an offsetof of this form");
                 }
                 QualType member_type = decl_type(s, member, member_inst);
@@ -20842,10 +20863,10 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         // instances the call names, "const int32 OldNum = WithScriptArray([this](auto* A) {...})",
         // and what it cannot type of them there would be kept.)
         if ((has_specifier(s, decl, Kw::constexpr_) || const_number) && (sc.kind == kInt || sc.kind == kBool) && p->nodes.data[init].kind == NodeKind::Call &&
-            body_expr(&e->typer, init).type != 0 && eval_node(s, init, e->typer.env, &known, &known_why) && known.object == 0) {
+            body_expr(&e->typer, init).type != 0 && scalar_node(s, init, e->typer.env, &known, &known_why) && known.object == 0) {
             value = convert(e, constant_of(e, canonical(s, type) & ~kQualMask, known), type & ~kQualMask, false);
         } else {
-            value = convert(e, rvalue_for(e, init, type), type & ~kQualMask, false);
+            value = convert(e, rvalue_for(e, init, type, direct_initialized(s, d.init)), type & ~kQualMask, false);
         }
     }
     store(e, value, address);
@@ -21134,7 +21155,7 @@ Str declared_condition(Emit* e, u32 node) {
         Why why = Why::None;
         QualType type = declared_type(e, variable);
         Scalar sc = type != 0 ? scalar_of(s, type) : Scalar{};
-        if (has_specifier(s, variable, Kw::constexpr_) && d.init != 0 && (sc.kind == kInt || sc.kind == kBool) && eval_node(s, d.init, e->typer.env, &known, &why) &&
+        if (has_specifier(s, variable, Kw::constexpr_) && d.init != 0 && (sc.kind == kInt || sc.kind == kBool) && scalar_node(s, d.init, e->typer.env, &known, &why) &&
             known.object == 0) {
             declaration_statement(e, n);
             if (e->why != nullptr) return Str{};
@@ -22688,7 +22709,7 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
     } else {
         const Typer* outer = s->emit_typer;  // (asked outside any statement too)
         s->emit_typer = &e->typer;
-        known = eval_node(s, kids[at], e->typer.env, &value, &why);
+        known = eval_truth_node(s, kids[at], e->typer.env, &value, &why);
         s->emit_typer = outer;
         if (!known) {
             // (A variable or parameter of a class whose constexpr conversion reads nothing of it, "if constexpr (v)".)
@@ -22756,7 +22777,7 @@ void collect_cases(Emit* e, u32 node, Scalar sc, u32* default_label, CaseRanges*
             Value high = {};
             Why why = Why::None;
             u32 high_node = n.op != 0 && n.first != 0 ? p->nodes.data[n.first].next : 0;
-            if (!eval_node(e->s, n.first, e->typer.env, &value, &why) || (n.op != 0 && !eval_node(e->s, high_node, e->typer.env, &high, &why))) {
+            if (!eval_number_node(e->s, n.first, e->typer.env, &value, &why) || (n.op != 0 && !eval_number_node(e->s, high_node, e->typer.env, &high, &why))) {
                 fail(e, "a case whose value is not known here");
                 return;
             }
@@ -23758,7 +23779,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             value.scalar = sc;
             value.text = zero_text(s, field_type, sc);
         } else {
-            value = convert(e, rvalue_for(e, value_node, field_type & ~kQualMask), field_type & ~kQualMask, false);
+            value = convert(e, rvalue_for(e, value_node, field_type & ~kQualMask, direct_initialized(s, init)), field_type & ~kQualMask, false);
         }
         store_member(e, value, address, layout, field, bits);
     }
@@ -25081,7 +25102,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
             Scalar scalar = scalar_of(s, type);
             Value value = {};
             Why why = Why::None;
-            if ((scalar.kind == kInt || scalar.kind == kBool) && eval_node(s, node, e->typer.env, &value, &why)) return constant_of(e, type, value);
+            if ((scalar.kind == kInt || scalar.kind == kBool) && scalar_node(s, node, e->typer.env, &value, &why)) return constant_of(e, type, value);
         }
     }
     // (The closure first: a lambda called where it is written is made, and generated, here.)
@@ -26723,7 +26744,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             NodeKind kind = p->nodes.data[item].kind;
             Str address = sc.kind == kPointer ? address_constant(m, item, c.a) : Str{};
             ok = listed < c.b && kind != NodeKind::Designator && kind != NodeKind::InitList &&
-                 (address.len != 0 || kind == NodeKind::Nullptr || eval_node(s, item, Env{0, var}, &value, &why));
+                 (address.len != 0 || kind == NodeKind::Nullptr || scalar_node(s, item, Env{0, var}, &value, &why));
             u64 bits = constant_bits(value, sc);
             // (An address the evaluator keeps into an object of its own, a string literal's: not
             // a null pointer.)
@@ -26965,10 +26986,11 @@ static void emit_variable_here(Module* m, u32 var) {
             // (A null pointer: nothing to evaluate.)
         } else if (is_literal && float_text(s, m->scratch, p->nodes.data[literal].tok, sc.bits, negative, &floating)) {
             // (Written below.)
-        } else if (sc.kind == kFloat || !eval_node(s, value_node, Env{0, var}, &value, &why) || value.object != 0) {
+        } else if (sc.kind == kFloat || (!scalar_node(s, value_node, Env{0, var}, &value, &why) && !decl_value(s, var, 0, &value, &why)) || value.object != 0) {
             // A value that is not a constant, or an address the evaluator keeps as one into an
             // object of its own (a string literal's): computed when the program starts, or
-            // written as a constant there if it is one.
+            // written as a constant there if it is one. (An object of a class too: what its
+            // conversion function gives.)
             if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member) {
                 emit_global_made(m, var, type);
             } else {
@@ -27195,7 +27217,7 @@ static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth
             Why why = Why::None;
             Value index = {};
             if (ac.kind != TypeKind::Array || !sema_size_align(s, ac.a, &element_size, &element_align, &why)) return false;
-            if (!eval_node(s, n.last, e->typer.env, &index, &why) || index.object != 0) return false;
+            if (!scalar_node(s, n.last, e->typer.env, &index, &why) || index.object != 0) return false;
             i64 k = index.is_unsigned || index.width == 64 ? static_cast<i64>(index.bits) : value_signed(index);
             if (k < 0 || static_cast<u64>(k) > ac.b || !constant_lvalue(e, n.first, base, offset, depth + 1)) return false;
             *offset += static_cast<u64>(k) * element_size;
@@ -27336,7 +27358,7 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
                 u32 element_align = 0;
                 const Type ec = canonical_type(s, pc.a);
                 bool bytes = ec.kind == TypeKind::Function || (ec.kind == TypeKind::Builtin && ec.builtin == Builtin::Void);
-                if ((bytes || sema_size_align(s, pc.a, &element_size, &element_align, &why)) && eval_node(s, right, e->typer.env, &index, &why) && index.object == 0) {
+                if ((bytes || sema_size_align(s, pc.a, &element_size, &element_align, &why)) && scalar_node(s, right, e->typer.env, &index, &why) && index.object == 0) {
                     i64 k = index.is_unsigned || index.width == 64 ? static_cast<i64>(index.bits) : value_signed(index);
                     if (minus) k = -k;
                     Str base = image_address(e, left, canonical(s, lt.type) & ~kQualMask);
@@ -27409,7 +27431,7 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
             u64 element_size = 0;
             u32 element_align = 0;
             if (ac.kind == TypeKind::Array && !(ac.flags & kTypeIncomplete) && sema_size_align(s, ac.a, &element_size, &element_align, &why) &&
-                eval_node(s, index_node, e->typer.env, &index, &why) && index.object == 0) {
+                scalar_node(s, index_node, e->typer.env, &index, &why) && index.object == 0) {
                 i64 k = index.is_unsigned || index.width == 64 ? static_cast<i64>(index.bits) : value_signed(index);
                 if (k >= 0 && static_cast<u64>(k) <= ac.b) {
                     Str base = image_address(e, array_name, pointer);
@@ -27530,7 +27552,7 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
                 u32 element_align = 0;
                 Why why = Why::None;
                 Value index = {};
-                if (!sema_size_align(s, lt.a, &element_size, &element_align, &why) || !eval_node(s, in.last, e->typer.env, &index, &why) || index.object != 0) return Str{};
+                if (!sema_size_align(s, lt.a, &element_size, &element_align, &why) || !scalar_node(s, in.last, e->typer.env, &index, &why) || index.object != 0) return Str{};
                 i64 k = index.is_unsigned || index.width == 64 ? static_cast<i64>(index.bits) : value_signed(index);
                 if (k < 0 || static_cast<u64>(k) > lt.b) return Str{};
                 at += static_cast<u64>(k) * element_size;
@@ -27751,7 +27773,7 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         if (p->nodes.data[inner].kind == NodeKind::Nullptr) {
             v = 0xFFFFFFFFu;
         } else if (p->nodes.data[inner].kind == NodeKind::Number && scalar_of(s, body_expr(&e->typer, inner).type).kind == kInt &&
-                   eval_node(s, inner, e->typer.env, &zero, &zero_why) && zero.bits == 0) {
+                   scalar_node(s, inner, e->typer.env, &zero, &zero_why) && zero.bits == 0) {
             v = 0xFFFFFFFFu;  // (a null pointer constant, "{ 0 }")
         } else if (function_address_to(s, inner, e->typer.env, 0, &given, 0) && given.reserved == kArgMember &&
                    canonical_type(s, given.type).kind == TypeKind::MemberPointer &&
@@ -27951,7 +27973,7 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         Expr from = by_cast ? body_expr(&e->typer, cn.last) : Expr{};
         const Type fc = from.type != 0 && !is_unresolved(s, from.type) ? canonical_type(s, from.type) : Type{};
         if ((fc.kind == TypeKind::Builtin && builtin_is_integer(fc.builtin)) || fc.kind == TypeKind::Enum) {
-            if (!eval_node(s, cn.last, e->typer.env, &value, &why) || value.object != 0) return false;
+            if (!scalar_node(s, cn.last, e->typer.env, &value, &why) || value.object != 0) return false;
             Scalar wide = {};
             wide.kind = kInt;
             wide.bits = 64;
@@ -27960,7 +27982,7 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
             return true;
         }
     }
-    if (!eval_node(s, node, e->typer.env, &value, &why)) {
+    if (!scalar_node(s, node, e->typer.env, &value, &why)) {
         // A number of floating type for an integer, "static int32 GNetPingICMPInterval = 5.0;":
         // its whole part, where it fits (the evaluator keeps floating values to itself).
         double d = 0;
@@ -28490,7 +28512,7 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
                 item = p->nodes.data[item].next;
                 continue;
             }
-            if (!eval_node(s, value_node, e->typer.env, &value, &why) || value.object != 0) return false;
+            if (!scalar_node(s, value_node, e->typer.env, &value, &why) || value.object != 0) return false;
             u64 v = width == 64 ? value.bits : value.bits & ((u64{1} << width) - 1);
             u64 at = offset * 8 + bits;
             for (u32 k = 0; k < width; ++k) {
@@ -29151,7 +29173,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     } else if (init != 0) {
         const Node& in = p->nodes.data[init];
         if ((in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) && in.first != 0 && in.first == in.last) init = in.first;
-        Val value = convert(e, rvalue(e, init), held, false);
+        Val value = convert(e, rvalue_for(e, init, held, direct_initialized(s, d.init)), held, false);
         store(e, value, place);
     } else if (canonical_type(s, held).kind == TypeKind::Array && canonical_type(s, canonical_type(s, held).a).kind == TypeKind::Record &&
                canonical_type(s, held).b <= 256) {
@@ -30174,7 +30196,7 @@ static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth) {
             if (p->nodes.data[init].kind == NodeKind::Nullptr) continue;
             Value v = {};
             Why why = Why::None;
-            if (!eval_node(s, init, Env{copy.inst, child}, &v, &why) || v.bits != 0 || v.object != 0) return false;
+            if (!scalar_node(s, init, Env{copy.inst, child}, &v, &why) || v.bits != 0 || v.object != 0) return false;
             continue;
         }
         if (canonical_type(s, q).kind != TypeKind::Record) continue;
@@ -31789,7 +31811,7 @@ void seh_try_statement(Emit* e, u32 node) {
     }
     Value known = {};
     Why known_why = Why::None;
-    bool catch_all = eval_node(s, filter, e->typer.env, &known, &known_why) && known.bits == 1;
+    bool catch_all = scalar_node(s, filter, e->typer.env, &known, &known_why) && known.bits == 1;
     Str filter_name = {};
     u64 filter_from = 0;  // where the filter's function was written, and how long it is
     u64 filter_len = 0;
@@ -32896,7 +32918,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                 Why value_why = Why::None;
                 bool zero = init == 0 ? zero_object(s, type, 0) || scalar_of(s, type).kind != kNone
                                       : p->nodes.data[init].kind == NodeKind::Nullptr ||
-                                            (scalar_of(s, type).kind != kNone && eval_node(s, init, Env{base.inst, child}, &value, &value_why) && value.bits == 0 && value.object == 0);
+                                            (scalar_of(s, type).kind != kNone && scalar_node(s, init, Env{base.inst, child}, &value, &value_why) && value.bits == 0 && value.object == 0);
                 if (!zero) continue;
                 u64 at = arena_pos(m->scratch);
                 if (!sema_mangle(s, child, base.inst, m->scratch)) continue;

@@ -121,7 +121,7 @@ int noexcept_in(Sema* s, u32 fn, u32 inst) {
     if (condition == 0 || unevaluated_too_deep(s)) return -1;
     Value value = {};
     Why why = Why::None;
-    if (!eval_node(s, condition, Env{inst, fn}, &value, &why)) return -1;
+    if (!eval_truth_node(s, condition, Env{inst, fn}, &value, &why)) return -1;
     return value.bits != 0 ? 1 : 0;
 }
 
@@ -2632,7 +2632,7 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
         const Node c = p->nodes.data[child];
         if (trait == Trait::ArrayExtent && count == 1) {
             Value index = {};
-            if (!eval_node(s, child, env, &index, why)) return false;
+            if (!eval_number_node(s, child, env, &index, why)) return false;
             dimension = index.bits;
             break;
         }

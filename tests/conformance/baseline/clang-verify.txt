@@ -61,6 +61,7 @@ CXX/basic/basic.stc/basic.stc.dynamic/p2-nodef.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-noexceptions.cpp
 CXX/class.access/class.protected/p1-cxx11.cpp
 CXX/class.derived/class.abstract/p5.cpp
+CXX/class.derived/class.member.lookup/p9.cpp
 CXX/class.derived/p2.cpp
 CXX/class/class.base/class.base.init/p5-0x.cpp
 CXX/class/class.bit/p1.cpp
@@ -124,6 +125,7 @@ CXX/expr/expr.post/expr.ref/p3.cpp
 CXX/expr/expr.post/expr.static.cast/p3-0x.cpp
 CXX/expr/expr.post/expr.static.cast/p9-0x.cpp
 CXX/expr/expr.post/expr.type.conv/p1-0x.cpp
+CXX/expr/expr.post/expr.type.conv/p1.cpp
 CXX/expr/expr.prim/expr.prim.id/mixed-constraints.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p15.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p18.cpp
@@ -137,6 +139,9 @@ CXX/expr/p3.cpp
 CXX/expr/p8.cpp
 CXX/expr/p9.cpp
 CXX/lex/lex.literal/lex.ccon/p1.cpp
+CXX/lex/lex.literal/lex.ext/p2.cpp
+CXX/lex/lex.literal/lex.ext/p6.cpp
+CXX/lex/lex.literal/lex.ext/p7.cpp
 CXX/lex/lex.literal/lex.ext/p8.cpp
 CXX/lex/lex.literal/lex.ext/p9.cpp
 CXX/lex/lex.literal/lex.string/p4.cpp
@@ -222,6 +227,7 @@ CXX/temp/temp.fct.spec/temp.deduct/sfinae-1.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/basic.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p1-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p2.cpp
+CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p3-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p4.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p2.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p3.cpp
@@ -356,6 +362,7 @@ Preprocessor/include-header-missing-in-framework.c
 Preprocessor/include-leading-nonalpha-no-suggest.c
 Preprocessor/include-likely-typo.c
 Preprocessor/include-nonalpha-no-crash.c
+Preprocessor/is_target_environment_version.c
 Preprocessor/line-directive-system-headers.c
 Preprocessor/macro-reserved-ms.c
 Preprocessor/macro_expandloc.c
@@ -564,6 +571,7 @@ SemaCXX/coroutine-dealloc.cpp
 SemaCXX/coroutine-no-move-ctor.cpp
 SemaCXX/crash-GH10518.cpp
 SemaCXX/crash-GH121274.cpp
+SemaCXX/ctad.cpp
 SemaCXX/cv-unqual-rvalues.cpp
 SemaCXX/cxx0x-constexpr-const.cpp
 SemaCXX/cxx11-unused.cpp
@@ -657,6 +665,7 @@ SemaCXX/qualified-member-enum.cpp
 SemaCXX/qualified-names-diag.cpp
 SemaCXX/rdar42746401.cpp
 SemaCXX/recursive-lambda.cpp
+SemaCXX/ref-init-ambiguous.cpp
 SemaCXX/restrict-this.cpp
 SemaCXX/short-wchar-sign.cpp
 SemaCXX/single-element-init-list.cpp

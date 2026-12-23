@@ -36,11 +36,10 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
-  %m2 = alloca [8 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
+  %m2 = alloca [4 x i8], align 4
   %m3 = alloca [4 x i8], align 4
-  %m4 = alloca [4 x i8], align 4
-  %m5 = alloca [8 x i8], align 8
+  %m4 = alloca [8 x i8], align 8
   %v23 = alloca i32, align 4
   %v24 = alloca [4 x i8], align 4
   %v25 = alloca [4 x i8], align 4
@@ -51,24 +50,23 @@ L0:
   %t1 = load i32, ptr %v23, align 4
   store i32 %t1, ptr %m0, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v25, ptr align 4 %m0, i64 4, i1 false)
-  %t2 = call ptr @"??0S@@QEAA@AEBU0@@Z"(ptr %m1, ptr %v24)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v26, ptr align 4 %m1, i64 4, i1 false)
-  store ptr %v24, ptr %m2, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v27, ptr align 8 %m2, i64 8, i1 false)
+  %t2 = call ptr @"??0S@@QEAA@AEBU0@@Z"(ptr %v26, ptr %v24)
+  store ptr %v24, ptr %m1, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v27, ptr align 8 %m1, i64 8, i1 false)
   %t3 = zext i1 true to i32
   %t4 = mul nsw i32 %t3, 100
   %t5 = zext i1 false to i32
   %t6 = mul nsw i32 %t5, 10
   %t7 = add nsw i32 %t4, %t6
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m3, ptr align 4 %v25, i64 4, i1 false)
-  %t8 = load i32, ptr %m3, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %v25, i64 4, i1 false)
+  %t8 = load i32, ptr %m2, align 4
   %t9 = call i32 @"??$f@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 %t8)
   %t10 = add nsw i32 %t7, %t9
-  %t11 = call ptr @"??0S@@QEAA@AEBU0@@Z"(ptr %m4, ptr %v26)
-  %t12 = call i32 @"??$f@V<lambda_2>@?1??run@@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %m4)
+  %t11 = call ptr @"??0S@@QEAA@AEBU0@@Z"(ptr %m3, ptr %v26)
+  %t12 = call i32 @"??$f@V<lambda_2>@?1??run@@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %m3)
   %t13 = add nsw i32 %t10, %t12
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m5, ptr align 8 %v27, i64 8, i1 false)
-  %t14 = load i64, ptr %m5, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m4, ptr align 8 %v27, i64 8, i1 false)
+  %t14 = load i64, ptr %m4, align 8
   %t15 = call i32 @"??$f@V<lambda_3>@?1??run@@YAHXZ@@@YAHV<lambda_3>@?1??run@@YAHXZ@@Z"(i64 %t14)
   %t16 = add nsw i32 %t13, %t15
   %t17 = zext i1 true to i32

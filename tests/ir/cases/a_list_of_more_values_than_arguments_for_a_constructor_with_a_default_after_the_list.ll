@@ -1067,61 +1067,60 @@ L1:
   %t3 = icmp ult i64 %t2, 128
   br i1 %t3, label %L2, label %L3
 L2:
-  %t4 = mul i64 %t2, 528
-  %t5 = getelementptr inbounds i8, ptr %t1, i64 %t4
-  %t7 = call ptr @"??0?$Vec@H@@QEAA@XZ"(ptr %t5)
+  %t4 = getelementptr inbounds [528 x i8], ptr %t1, i64 %t2
+  %t5 = call ptr @"??0?$Vec@H@@QEAA@XZ"(ptr %t4)
   %t6 = add i64 %t2, 1
   store i64 %t6, ptr %m0, align 8
   br label %L1
 L3:
-  %t8 = getelementptr inbounds i8, ptr %t1, i64 67584
-  %t9 = sext i32 0 to i64
-  store i64 %t9, ptr %t8, align 8
-  %t10 = getelementptr inbounds i8, ptr %t1, i64 67592
-  %t11 = load ptr, ptr %v33, align 8
-  %t12 = load i32, ptr %t11, align 4
-  store i32 %t12, ptr %t10, align 4
-  %t13 = sext i32 0 to i64
-  store i64 %t13, ptr %v38, align 8
+  %t7 = getelementptr inbounds i8, ptr %t1, i64 67584
+  %t8 = sext i32 0 to i64
+  store i64 %t8, ptr %t7, align 8
+  %t9 = getelementptr inbounds i8, ptr %t1, i64 67592
+  %t10 = load ptr, ptr %v33, align 8
+  %t11 = load i32, ptr %t10, align 4
+  store i32 %t11, ptr %t9, align 4
+  %t12 = sext i32 0 to i64
+  store i64 %t12, ptr %v38, align 8
   br label %L4
 L4:
-  %t14 = load i64, ptr %v38, align 8
-  %t15 = load ptr, ptr %v32, align 8
-  %t16 = call i64 @"?size@?$initializer_list@U?$Vec@H@@@std@@QEBA_KXZ"(ptr %t15)
-  %t17 = icmp ult i64 %t14, %t16
-  br i1 %t17, label %L5, label %L7
+  %t13 = load i64, ptr %v38, align 8
+  %t14 = load ptr, ptr %v32, align 8
+  %t15 = call i64 @"?size@?$initializer_list@U?$Vec@H@@@std@@QEBA_KXZ"(ptr %t14)
+  %t16 = icmp ult i64 %t13, %t15
+  br i1 %t16, label %L5, label %L7
 L5:
-  %t18 = load ptr, ptr %v32, align 8
-  %t19 = call ptr @"?begin@?$initializer_list@U?$Vec@H@@@std@@QEBAPEBU?$Vec@H@@XZ"(ptr %t18)
-  %t20 = load i64, ptr %v38, align 8
-  %t21 = mul i64 %t20, 528
-  %t22 = getelementptr inbounds i8, ptr %t19, i64 %t21
+  %t17 = load ptr, ptr %v32, align 8
+  %t18 = call ptr @"?begin@?$initializer_list@U?$Vec@H@@@std@@QEBAPEBU?$Vec@H@@XZ"(ptr %t17)
+  %t19 = load i64, ptr %v38, align 8
+  %t20 = mul i64 %t19, 528
+  %t21 = getelementptr inbounds i8, ptr %t18, i64 %t20
+  %t22 = load ptr, ptr %this.addr, align 8
   %t23 = load ptr, ptr %this.addr, align 8
-  %t24 = load ptr, ptr %this.addr, align 8
-  %t25 = getelementptr inbounds i8, ptr %t24, i64 67584
-  %t26 = load i64, ptr %t25, align 8
-  %t27 = add i64 %t26, 1
-  store i64 %t27, ptr %t25, align 8
-  %t28 = mul i64 %t26, 528
-  %t29 = getelementptr inbounds i8, ptr %t23, i64 %t28
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t29, ptr align 4 %t22, i64 512, i1 false)
-  %t30 = getelementptr inbounds i8, ptr %t29, i64 512
-  %t31 = getelementptr inbounds i8, ptr %t22, i64 512
-  %t32 = load i64, ptr %t31, align 8
-  store i64 %t32, ptr %t30, align 8
-  %t33 = getelementptr inbounds i8, ptr %t29, i64 520
-  %t34 = getelementptr inbounds i8, ptr %t22, i64 520
-  %t35 = load i32, ptr %t34, align 4
-  store i32 %t35, ptr %t33, align 4
+  %t24 = getelementptr inbounds i8, ptr %t23, i64 67584
+  %t25 = load i64, ptr %t24, align 8
+  %t26 = add i64 %t25, 1
+  store i64 %t26, ptr %t24, align 8
+  %t27 = mul i64 %t25, 528
+  %t28 = getelementptr inbounds i8, ptr %t22, i64 %t27
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t28, ptr align 4 %t21, i64 512, i1 false)
+  %t29 = getelementptr inbounds i8, ptr %t28, i64 512
+  %t30 = getelementptr inbounds i8, ptr %t21, i64 512
+  %t31 = load i64, ptr %t30, align 8
+  store i64 %t31, ptr %t29, align 8
+  %t32 = getelementptr inbounds i8, ptr %t28, i64 520
+  %t33 = getelementptr inbounds i8, ptr %t21, i64 520
+  %t34 = load i32, ptr %t33, align 4
+  store i32 %t34, ptr %t32, align 4
   br label %L6
 L6:
-  %t36 = load i64, ptr %v38, align 8
-  %t37 = add i64 %t36, 1
-  store i64 %t37, ptr %v38, align 8
+  %t35 = load i64, ptr %v38, align 8
+  %t36 = add i64 %t35, 1
+  store i64 %t36, ptr %v38, align 8
   br label %L4
 L7:
-  %t38 = load ptr, ptr %this.addr, align 8
-  ret ptr %t38
+  %t37 = load ptr, ptr %this.addr, align 8
+  ret ptr %t37
 }
 
 $"??0?$Vec@U?$Vec@H@@@@QEAA@V?$initializer_list@U?$Vec@H@@@std@@AEBUAlloc@@@Z" = comdat any

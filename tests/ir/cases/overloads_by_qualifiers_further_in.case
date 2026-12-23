@@ -1,0 +1,20 @@
+// Two functions a pointer to a pointer converts to by adding qualifiers: the one that adds fewer, at every level, is the better,
+// [over.ics.rank]/3.2.5.
+int one(int* const* const&) { return 1; }
+int one(const int* const*) { return 2; }
+int two(const int* const* const&) { return 1; }
+int two(int* const*) { return 2; }
+int three(const int* const* const*) { return 1; }
+int three(int* const* const*) { return 2; }
+int three(const volatile int* const* const*) { return 4; }
+int four(int* const volatile*) { return 1; }
+int four(int* const*) { return 2; }
+int five(void* const*) { return 1; }
+int five(void* const volatile* const&) { return 2; }
+int run() {
+  int value = 0;
+  int* p = &value;
+  int** pp = &p;
+  void* v = &value;
+  return one(&p) + 10 * two(&p) + 100 * three(&pp) + 1000 * four(&p) + 10000 * five(&v);
+}

@@ -66,74 +66,73 @@ L1:
   %t3 = icmp ult i64 %t2, 12
   br i1 %t3, label %L2, label %L3
 L2:
-  %t4 = mul i64 %t2, 4
-  %t5 = getelementptr inbounds i8, ptr %t1, i64 %t4
-  %t6 = add i64 %t2, 1
-  store i64 %t6, ptr %m0, align 8
+  %t4 = getelementptr inbounds [4 x i8], ptr %t1, i64 %t2
+  %t5 = add i64 %t2, 1
+  store i64 %t5, ptr %m0, align 8
   br label %L1
 L3:
   store ptr %t0, ptr %v37, align 8
   store i32 0, ptr %v38, align 4
   br label %L4
 L4:
-  %t7 = load i32, ptr %v38, align 4
-  %t8 = icmp slt i32 %t7, 12
-  br i1 %t8, label %L5, label %L7
+  %t6 = load i32, ptr %v38, align 4
+  %t7 = icmp slt i32 %t6, 12
+  br i1 %t7, label %L5, label %L7
 L5:
-  %t9 = load i32, ptr %v38, align 4
-  %t10 = add nsw i32 %t9, 1
-  %t11 = load ptr, ptr %v37, align 8
-  %t12 = getelementptr inbounds i8, ptr %t11, i64 8
-  %t13 = load i32, ptr %v38, align 4
-  %t14 = sext i32 %t13 to i64
-  %t15 = mul i64 %t14, 4
-  %t16 = getelementptr inbounds i8, ptr %t12, i64 %t15
-  store i32 %t10, ptr %t16, align 4
+  %t8 = load i32, ptr %v38, align 4
+  %t9 = add nsw i32 %t8, 1
+  %t10 = load ptr, ptr %v37, align 8
+  %t11 = getelementptr inbounds i8, ptr %t10, i64 8
+  %t12 = load i32, ptr %v38, align 4
+  %t13 = sext i32 %t12 to i64
+  %t14 = mul i64 %t13, 4
+  %t15 = getelementptr inbounds i8, ptr %t11, i64 %t14
+  store i32 %t9, ptr %t15, align 4
   br label %L6
 L6:
-  %t17 = load i32, ptr %v38, align 4
-  %t18 = add nsw i32 %t17, 1
-  store i32 %t18, ptr %v38, align 4
+  %t16 = load i32, ptr %v38, align 4
+  %t17 = add nsw i32 %t16, 1
+  store i32 %t17, ptr %v38, align 4
   br label %L4
 L7:
-  %t19 = load ptr, ptr %v37, align 8
-  %t20 = icmp ne ptr %t19, null
-  br i1 %t20, label %L8, label %L9
+  %t18 = load ptr, ptr %v37, align 8
+  %t19 = icmp ne ptr %t18, null
+  br i1 %t19, label %L8, label %L9
 L8:
-  %t21 = load ptr, ptr %t19, align 8
-  %t22 = getelementptr inbounds ptr, ptr %t21, i64 0
-  %t23 = load ptr, ptr %t22, align 8
-  %t24 = call ptr %t23(ptr %t19, i32 1)
+  %t20 = load ptr, ptr %t18, align 8
+  %t21 = getelementptr inbounds ptr, ptr %t20, i64 0
+  %t22 = load ptr, ptr %t21, align 8
+  %t23 = call ptr %t22(ptr %t18, i32 1)
   br label %L9
 L9:
   store ptr @"??_7First@@6B@", ptr %v39, align 8
-  %t25 = getelementptr inbounds i8, ptr %v39, i64 16
-  store ptr @"??_7Second@@6B@", ptr %t25, align 8
+  %t24 = getelementptr inbounds i8, ptr %v39, i64 16
+  store ptr @"??_7Second@@6B@", ptr %t24, align 8
   store ptr @"??_7Both@@6BFirst@@@", ptr %v39, align 8
-  %t26 = getelementptr inbounds i8, ptr %v39, i64 16
-  store ptr @"??_7Both@@6BSecond@@@", ptr %t26, align 8
-  %t27 = getelementptr inbounds i8, ptr %v39, i64 8
+  %t25 = getelementptr inbounds i8, ptr %v39, i64 16
+  store ptr @"??_7Both@@6BSecond@@@", ptr %t25, align 8
+  %t26 = getelementptr inbounds i8, ptr %v39, i64 8
+  store i32 2, ptr %t26, align 4
+  %t27 = getelementptr inbounds i8, ptr %v39, i64 24
   store i32 2, ptr %t27, align 4
-  %t28 = getelementptr inbounds i8, ptr %v39, i64 24
-  store i32 2, ptr %t28, align 4
-  %t29 = load i32, ptr @"?ended@@3HA", align 4
-  %t30 = mul nsw i32 %t29, 10
-  %t31 = icmp eq ptr %v39, null
-  %t32 = getelementptr inbounds i8, ptr %v39, i64 16
-  %t33 = select i1 %t31, ptr null, ptr %t32
-  %t34 = call zeroext i1 @"?ask@@YA_NPEBUSecond@@@Z"(ptr %t33)
-  br i1 %t34, label %L10, label %L11
+  %t28 = load i32, ptr @"?ended@@3HA", align 4
+  %t29 = mul nsw i32 %t28, 10
+  %t30 = icmp eq ptr %v39, null
+  %t31 = getelementptr inbounds i8, ptr %v39, i64 16
+  %t32 = select i1 %t30, ptr null, ptr %t31
+  %t33 = call zeroext i1 @"?ask@@YA_NPEBUSecond@@@Z"(ptr %t32)
+  br i1 %t33, label %L10, label %L11
 L10:
   br label %L12
 L11:
   br label %L12
 L12:
-  %t35 = phi i32 [ 1, %L10 ], [ 0, %L11 ]
-  %t36 = add nsw i32 %t30, %t35
-  %t37 = call i32 @"?statics@@YAHH@Z"(i32 0)
-  %t38 = mul nsw i32 %t37, 1000
-  %t39 = add nsw i32 %t36, %t38
-  ret i32 %t39
+  %t34 = phi i32 [ 1, %L10 ], [ 0, %L11 ]
+  %t35 = add nsw i32 %t29, %t34
+  %t36 = call i32 @"?statics@@YAHH@Z"(i32 0)
+  %t37 = mul nsw i32 %t36, 1000
+  %t38 = add nsw i32 %t35, %t37
+  ret i32 %t38
 }
 
 define internal void @"static.end.0"() {

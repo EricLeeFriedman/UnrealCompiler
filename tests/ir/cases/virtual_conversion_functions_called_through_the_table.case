@@ -1,0 +1,7 @@
+// A conversion of an object by a virtual conversion function calls the one its class has.
+struct Cl { int k; };
+struct Vf { virtual ~Vf() {} virtual operator int() { return 1; } virtual operator long() const { return 2; } virtual operator int*() { static int a = 4; return &a; } virtual explicit operator bool() const { return false; } virtual operator Cl() const { return Cl{5}; } };
+struct P { int q; virtual void o() {} };
+struct Vg : P, virtual Vf { operator int() override { return 11; } operator long() const override { return 12; } explicit operator bool() const override { return true; } operator Cl() const override { return Cl{15}; } };
+struct Vi { virtual operator int&() { return m; } int m = 21; }; struct Vj : P, Vi {};
+int run() { Vg g; Vf f; Vf& r = g; const Vf& cr = g; Vj j; long v1 = r, v2 = cr, v3 = f, v4 = g; int* p = r; Cl c = r; Cl d = f; int& i = j; i++; int k = j; return v1 + v2*3 + v3*7 + v4*11 + *p*13 + (r ? 100 : 0) + (f ? 1000 : 0) + c.k * 17 + d.k * 19 + k * 23; }

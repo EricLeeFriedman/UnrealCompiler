@@ -1,0 +1,111 @@
+// The elements of a std::initializer_list that a variable holds, in a member, an element or a base of it, or that
+// an object bound to a reference holds, last as long as the variable: [dcl.init.list]/6 with [class.temporary].
+namespace std { template <class E> class initializer_list { const E* a; const E* b; public: constexpr initializer_list() noexcept : a(nullptr), b(nullptr) {} constexpr initializer_list(const E* x, const E* y) noexcept : a(x), b(y) {} constexpr const E* begin() const noexcept { return a; } constexpr const E* end() const noexcept { return b; } constexpr decltype(sizeof(0)) size() const noexcept { return static_cast<decltype(sizeof(0))>(b - a); } }; }
+template <class T> using L = std::initializer_list<T>;
+struct S { int a; L<int> l; };
+int sum(const S& s) { int t = s.a; for (int x : s.l) t = t * 10 + x; return t; }
+int f(int x) { return x; }
+int v = 7;
+void smash() { volatile int a[64]; for (int i = 0; i < 64; ++i) a[i] = 99; }
+S one = {4, {5, 6}}; S dyn = {4, {f(5), v}};
+S arr[] = {{4, {5, 6}}, {1, {f(2)}}};
+L<S> ls = {{1, {2, f(3)}}, {4, {5}}};
+struct D { S s; int k; }; D nest = {{1, {2, f(3)}}, 9};
+struct B : S { int z; }; B based = {{1, {f(2), 3}}, 5};
+constexpr S cs = {4, {5, 6}}; const S ks = {3, {f(1), 1}};
+struct H { static S held; static inline S inl = {2, {f(3), 4}}; }; S H::held = {1, {f(1), 1}};
+template <class T> struct TH { static S held; }; template <class T> S TH<T>::held = {1, {f(6), 1}};
+template <int N> S vt = {N, {f(N), N}};
+struct E { int n; static int live; E(int k) : n(k) { ++live; } E(const E& o) : n(o.n) { ++live; } ~E() { --live; n = -1; } }; int E::live;
+struct SE { L<E> l; }; SE se = {{E(1), E(2)}};
+struct RR { const L<int>& r; }; RR rr = {L<int>{f(1), 2}};
+struct P { L<const char*> n; L<L<int>> d; }; P pp = {{"ab", "cd"}, {{f(1)}, {2, 3}}};
+const S& ref = {4, {f(5), 6}}; const S& ref2 = S{4, {f(5), 7}};
+struct Vec2 { int n; Vec2(L<E> l) : n(0) { for (auto& s : l) n = n * 10 + s.n; } }; struct HW { Vec2 v; L<int> l; int live = E::live; }; HW hv2 = {{E(4), E(5)}, {f(8), 9}};
+extern "C" {
+int t0() { smash(); return sum(one) + sum(dyn); }
+int t1() { smash(); return sum(arr[0]) + sum(arr[1]); }
+int t2() { smash(); int t = 0; for (auto& s : ls) t = t * 10 + sum(s); return t; }
+int t3() { smash(); return sum(nest.s) + nest.k; }
+int t4() { smash(); return sum(based) + based.z; }
+int t6() { smash(); return sum(cs) + sum(ks); }
+int t7() { smash(); return sum(H::held) + sum(H::inl); }
+int t8() { smash(); return sum(TH<int>::held) + sum(vt<3>); }
+int t9() { smash(); return se.l.begin()[0].n * 10 + se.l.begin()[1].n + E::live * 100; }
+int t10() { smash(); return rr.r.begin()[0] * 10 + rr.r.begin()[1]; }
+int t11() { smash(); return pp.n.begin()[1][0] + pp.d.begin()[1].begin()[1] + pp.d.begin()[0].begin()[0] * 1000; }
+}
+static S& loc(int k) { static S s = {k, {f(k), 2}}; return s; }
+static const S& locc() { static const S s = {3, {4, 5}}; return s; }
+static S* arrl() { static S a[2] = {{1, {f(1), 2}}, {2, {f(3)}}}; return a; }
+extern "C" {
+int t12() { S& s = loc(3); smash(); return sum(s); }
+int t14() { const S& s = locc(); smash(); return sum(s); }
+int t15() { S* a = arrl(); smash(); return sum(a[0]) * 100 + sum(a[1]); }
+int t16() { S s = {1, {f(2), 3}}; smash(); return sum(s); }
+int t17() { int r; { SE s = {{E(1), E(2)}}; r = E::live * 10 + s.l.begin()[1].n; } return r * 10 + E::live; }
+int t18() { S s[2] = {{1, {f(2), 3}}, {2, {4}}}; smash(); return sum(s[0]) * 100 + sum(s[1]); }
+int t20() { int r = 0; for (int i = 0; i < 3; ++i) { S s = {i, {f(i)}}; r = r * 100 + sum(s); } return r; }
+int t21() { const S& s = S{1, {f(2), 3}}; smash(); return sum(s); }
+}
+extern "C" {
+int t22() { static const S& s = {4, {f(5), 6}}; smash(); return sum(s) + sum(ref) * 1000; }
+int t23() { static const S& s = S{4, {f(5), 6}}; smash(); return sum(s) + sum(ref2) * 1000; }
+int t25() { smash(); return hv2.v.n + hv2.l.begin()[1] * 100 + hv2.live * 1000; }
+int t26() { int r = E::live; { SE a[2] = {{{E(1), E(2)}}, {{E(3)}}}; smash(); r = (E::live - r) * 100 + a[0].l.begin()[1].n * 10 + a[1].l.begin()->n; } return r * 100 + E::live; }
+int t27() { const S& s = {4, {f(5), 6}}; smash(); return sum(s); }
+int t28() { const S& s = S{4, {f(5), 6}}; smash(); return sum(s); }
+int t29() { int r = E::live; { const SE& a = SE{{E(1), E(2)}}; smash(); r = (E::live - r) * 100 + a.l.begin()[1].n; } return r * 100 + E::live; }
+int t30() { int r = E::live; { const SE& a = {{E(1), E(2)}}; smash(); r = (E::live - r) * 100 + a.l.begin()[1].n; } return r * 100 + E::live; }
+int t31() { int b = f(1); S s = b ? S{1, {f(2)}} : S{2, {f(3)}}; smash(); return sum(s); }
+int t32() { int r = E::live; HW h = {{E(4), E(5)}, {f(8), 9}}; return h.live - r; }
+int t33() { int r = E::live; { static SE a[] = {{{E(1), E(2)}}, {{E(3)}}}; smash(); r = (E::live - r) * 100 + a[0].l.begin()[1].n * 10 + a[1].l.begin()->n; } return r * 100 + E::live; }
+int t34() { L<S> l = {{1, {f(2)}}, {3, {4}}}; smash(); int t = 0; for (auto& s : l) t = t * 100 + sum(s); return t; }
+int t35() { static L<S> l = {{1, {f(2)}}, {3, {4}}}; smash(); int t = 0; for (auto& s : l) t = t * 100 + sum(s); return t; }
+int t36() { int t = 0; for (S s : {S{1, {f(2)}}, S{3, {4}}}) t = t * 100 + sum(s); return t; }
+int t37() { auto s = S{1, {f(2), 3}}; smash(); return sum(s); }
+int t39() { int r; { SE s = {{E(1), E(2)}}; auto k = [&] { SE q = {{E(3)}}; return E::live; }; r = k() - E::live; } return r; }
+int t40() { thread_local S a = {1, {f(2), 3}}; thread_local S* p = &a; smash(); return sum(*p); }
+int t41() { thread_local L<int> a = {f(2), 3}; smash(); return a.begin()[1]; }
+}
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(t0());
+    h = h * 31 + static_cast<unsigned>(t1());
+    h = h * 31 + static_cast<unsigned>(t2());
+    h = h * 31 + static_cast<unsigned>(t3());
+    h = h * 31 + static_cast<unsigned>(t4());
+    h = h * 31 + static_cast<unsigned>(t6());
+    h = h * 31 + static_cast<unsigned>(t7());
+    h = h * 31 + static_cast<unsigned>(t8());
+    h = h * 31 + static_cast<unsigned>(t9());
+    h = h * 31 + static_cast<unsigned>(t10());
+    h = h * 31 + static_cast<unsigned>(t11());
+    h = h * 31 + static_cast<unsigned>(t12());
+    h = h * 31 + static_cast<unsigned>(t14());
+    h = h * 31 + static_cast<unsigned>(t15());
+    h = h * 31 + static_cast<unsigned>(t16());
+    h = h * 31 + static_cast<unsigned>(t17());
+    h = h * 31 + static_cast<unsigned>(t18());
+    h = h * 31 + static_cast<unsigned>(t20());
+    h = h * 31 + static_cast<unsigned>(t21());
+    h = h * 31 + static_cast<unsigned>(t22());
+    h = h * 31 + static_cast<unsigned>(t23());
+    h = h * 31 + static_cast<unsigned>(t25());
+    h = h * 31 + static_cast<unsigned>(t26());
+    h = h * 31 + static_cast<unsigned>(t27());
+    h = h * 31 + static_cast<unsigned>(t28());
+    h = h * 31 + static_cast<unsigned>(t29());
+    h = h * 31 + static_cast<unsigned>(t30());
+    h = h * 31 + static_cast<unsigned>(t31());
+    h = h * 31 + static_cast<unsigned>(t32());
+    h = h * 31 + static_cast<unsigned>(t33());
+    h = h * 31 + static_cast<unsigned>(t34());
+    h = h * 31 + static_cast<unsigned>(t35());
+    h = h * 31 + static_cast<unsigned>(t36());
+    h = h * 31 + static_cast<unsigned>(t37());
+    h = h * 31 + static_cast<unsigned>(t39());
+    h = h * 31 + static_cast<unsigned>(t40());
+    h = h * 31 + static_cast<unsigned>(t41());
+    return static_cast<int>(h >> 1);
+}

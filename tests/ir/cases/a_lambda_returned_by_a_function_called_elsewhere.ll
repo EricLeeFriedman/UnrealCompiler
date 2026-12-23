@@ -98,8 +98,8 @@ define linkonce_odr dso_local i8 @"?Two@@YA@XZ"() comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %m0, i64 1, i1 false)
-  %t0 = load i8, ptr %m1, align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
+  %t0 = load i8, ptr %m0, align 1
   ret i8 %t0
 }
 

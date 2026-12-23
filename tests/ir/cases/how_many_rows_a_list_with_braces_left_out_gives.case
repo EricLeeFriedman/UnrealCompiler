@@ -1,0 +1,54 @@
+// "int a[][2] = {{1}, 2, 3, {4, 5}}": how many rows a list gives an array whose braces are left out around some of them, where an
+// element is written "T(1)", "(1)", as an object that converts to one, or is one of an expansion; and arrays of classes that way.
+// [dcl.init.aggr]/14 to 16
+struct C { int v = 7; operator int() const { return v; } };
+struct P { int a, b; };
+struct K { int v; K(int n) : v(n) {} };
+struct S { int a[2][2]; int z; };
+int a1[][2] = {int(1), int(2), int(3)};
+int a3[][2] = {{1}, 2, 3, {4, 5}};
+int a4[][2] = {{1}, 2, 3};
+int a5[][2] = {(1), (2), (3)};
+int a6[][2] = {'a', char('b'), 'c'};
+P a7[][2] = {1, 2, 3, 4, 5};
+template <class T> int tt() { T a[][2] = {T(1), T(2), T(3)}; return sizeof a / sizeof(T) * 100 + (int)a[1][0]; }
+template <class T, T... V> int tv() { T a[][2] = {V...}; return sizeof a / sizeof(T) * 100 + (int)a[1][0]; }
+template <class T, T... V> int tw() { T a[][2] = {V..., 9}; T b[][2] = {V...}; T c[][2] = {7, V...}; return sizeof a + sizeof b * 10 + sizeof c * 100 + (int)a[0][0]; }
+extern "C" {
+int t1() { return sizeof a1 / 4 * 100 + a1[1][0]; }
+int t2() { int a2[][2] = {C{}, C{}, C{}}; return sizeof a2 / 4 * 100 + a2[1][0]; }
+int t3() { return sizeof a3 / 4 * 100 + a3[2][0] * 10 + a3[1][1]; }
+int t4() { return sizeof a4 / 4 * 100 + a4[1][1]; }
+int t5() { return sizeof a5 / 4 * 100 + a5[1][0]; }
+int t6() { return sizeof a6 / 4 * 100 + a6[1][0]; }
+int t7() { return sizeof a7 / 8 * 100 + a7[1][0].a; }
+int t8() { K a8[][2] = {1, 2, 3, 4}; return sizeof a8 / 4 * 100 + a8[1][0].v; }
+int t9() { return tt<int>() + tt<double>(); }
+int t10() { return tv<int, 1, 2, 3>(); }
+int t11() { S s = {1, 2, 3, 4, 5}; return s.a[1][0] * 10 + s.z; }
+int t13() { int l[][2] = {int(1), int(2), int(3)}; int m[][2] = {{1}, 2, 3, {4, 5}}; return sizeof l + sizeof m + m[2][1]; }
+int t12() { return tw<int>() ? tw<int, 1>() + tw<int, 1, 2, 3>() : 0; }
+int t16() { P q = {8, 9}; P l[][2] = {q, 1, 2, q, {3}, 4}; return sizeof l / 8 * 1000 + l[1][0].a * 100 + l[2][0].a * 10; }
+int t14() { C c; int l[][2][2] = {c, c, {3, 4}, 5, 6}; return sizeof l / 4; }
+int t15() { int l[2][2] = {{1}, 2, 3}; P p[] = {1, 2, {3}, 4, 5}; return l[1][1] * 100 + sizeof p + p[2].a; }
+}
+
+int run() {
+    if (t1() != 403) return 1;
+    if (t2() != 407) return 2;
+    if (t3() != 643) return 3;
+    if (t4() != 403) return 4;
+    if (t5() != 403) return 5;
+    if (t6() != 499) return 6;
+    if (t7() != 405) return 7;
+    if (t8() != 403) return 8;
+    if (t9() != 806) return 9;
+    if (t10() != 403) return 10;
+    if (t11() != 35) return 11;
+    if (t13() != 45) return 12;
+    if (t12() != 2666) return 13;
+    if (t16() != 6840) return 14;
+    if (t14() != 8) return 15;
+    if (t15() != 328) return 16;
+    return 0;
+}

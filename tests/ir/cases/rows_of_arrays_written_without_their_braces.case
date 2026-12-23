@@ -1,0 +1,43 @@
+// "int a[2][3] = {1, 2, 3, 4}": each row takes as many of the initializers as it has elements,
+// and "int a[][2] = {1, 2, 3}" has as many rows as they fill.
+struct S { int m[2]; int k; };
+extern "C" {
+int t0() { int a[2][3] = {1, 2, 3, 4}; return a[1][0]; }
+int t1() { S s[2] = {1, 2, 3, 4, 5, 6}; return s[1].m[1]; }
+int t2() { int a[2][2][2] = {{1, 2, 3}, 5, 6, 7}; return a[0][1][0] * 10 + a[1][1][0]; }
+int t3() { int a[][2] = {1, 2, 3}; return sizeof(a) + a[1][0]; }
+int t4() { static int a[2][3] = {1, 2, 3, 4}; return a[1][0]; }
+int t5() { S s = {1, 2, 3}; return s.k; }
+int t6() { int a[2][3] = {{1}, 2, 3, 4}; return a[1][2] * 10 + a[0][1]; }
+int t7() { char c[2][4] = {"abc", 'x', 'y'}; return c[1][1] - c[0][0]; }
+}
+extern "C" {
+int t8() { int a[][2][2] = {1, 2, 3, 4, 5}; return sizeof(a) * 10 + a[1][0][0]; }
+int t9() { const char* a[][2] = {"ab", "cd", "ef"}; return a[1][0][1] + (a[1][1] == nullptr) + sizeof(a) / sizeof(a[0]); }
+int t10() { char a[][3] = {"ab", "cd"}; return sizeof(a) * 10 + a[1][0]; }
+int t11() { float a[2][2] = {1, 2.5f, 3}; const int b[2][1] = {4, 5}; return (int)(a[0][1] * 10) + (int)a[1][0] + b[1][0]; }
+struct W { int g[2][2]; int z; };
+int t12() { W w = {1, 2, 3, 4, 5}; W v[2] = {1, 2, 3, 4, 5, 6, 7}; return w.g[1][1] * 100 + w.z * 10 + v[1].g[0][1]; }
+int t13() { int i = 3; int a[2][3] = {i++, i++, i++, i++}; return a[1][0] * 10 + i; }
+}
+int ga[][2] = {1, 2, 3}; int gb[2][3] = {1, 2, 3, 4};
+extern "C" int t14() { return sizeof(ga); }
+
+int run() {
+    if (t0() != 4) return 1;
+    if (t1() != 5) return 2;
+    if (t2() != 37) return 3;
+    if (t3() != 19) return 4;
+    if (t4() != 4) return 5;
+    if (t5() != 3) return 6;
+    if (t6() != 40) return 7;
+    if (t7() != 24) return 8;
+    if (t8() != 325) return 9;
+    if (t9() != 105) return 10;
+    if (t10() != 159) return 11;
+    if (t11() != 33) return 12;
+    if (t12() != 457) return 13;
+    if (t13() != 67) return 14;
+    if (t14() != 16) return 15;
+    return 0;
+}

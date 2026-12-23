@@ -1,0 +1,39 @@
+// A class with several conversion functions. A built-in operator takes the one to a number before the one to a pointer unless the
+// other operand is a pointer, "*x" and "x[i]" the one to a pointer to an object; a temporary may be converted by an "operator T()
+// const &"; "const T&" binds to an lvalue of its type before a temporary is made; "c ? x : 3" is what the other operand is; and
+// "x.operator T()" names a base's function before the class's own template. [over.built], [over.match.ref], [expr.cond]/4
+static int pool[100];
+static int at(const void* p) { return static_cast<int>(static_cast<const int*>(p) - pool); }
+template <class T> static T&& moved(T& t) { return static_cast<T&&>(t); }
+struct Kept { int v = 3; operator const int&() const & { return v; } };
+struct Place { operator int*() const & { return pool + 4; } };
+struct Mixed { operator const int*() && { return pool + 5; } operator long long() const { return 6; } };
+struct Both { operator int() const { return 7; } operator int*() const { return pool + 8; } operator const void*() const { return pool + 9; } };
+struct Refs { int v = 10; operator int() const { return 11; } operator const int&() const { return v; } };
+struct Named { operator const int*() const { return pool + 12; } };
+struct Pattern : Named { template <class U> operator U*() const { return reinterpret_cast<U*>(pool + 13); } };
+struct Two { operator int() const { return 14; } operator double() const { return 15.5; } };
+struct Any { operator int() const { return 16; } template <class U> operator U*() const { return reinterpret_cast<U*>(pool + 17); } };
+struct Quals { operator unsigned char() & { return 18; } operator short() const & { return 19; } operator int() && { return 20; } };
+enum class Scope { a, b = 23 }; enum Plain { c, d = 24 };
+struct Enums { operator Scope() const { return Scope::b; } operator Plain() const { return d; } operator int() const { return 25; } };
+static int number(int i) { return i; }
+static int longer(long long i) { return static_cast<int>(i); }
+static int place(const void* p) { return at(p); }
+static int bound(const int& i) { return i; }
+static int moving(int&& i) { return i; }
+static int sum;
+static void add(int value) { sum = (sum * 31 + value) % 1000003; }
+int run() {
+  Kept k; Place p; Mixed m; Both b; Refs r; Pattern n; Two t; Any a; Quals q;
+  add(number(moved(k))); add(number(Kept())); add(place(moved(p))); add(Kept() + 1); add(static_cast<int>(moved(k)));
+  add(Mixed() == 6); add(static_cast<int>(Mixed() + 1)); add(at(&*moved(m))); add(longer(m));
+  add(b + 1); add(at(&*b)); add(at(&b[2])); add(b == pool + 8); add(b != 7); add(static_cast<int>(b - pool)); add(static_cast<int>(3 - b));
+  add(bound(r)); add(moving(r)); add(&static_cast<const int&>(r) == &r.v);
+  add(at(n.operator const int*())); add(at(n.operator int*()));
+  add(sum % 2 ? t : 3); add(sum % 2 ? 3 : t); add(at(sum % 2 ? b : pool + 1));
+  add(a * 2); add(a == pool + 17);
+  add(q + 0); add(moved(q) + 0); add(bound(q)); add(moving(moved(q))); add(q ? 5 : 6);
+  Enums en; add(en == Scope::b); add(en == d); add(d != en); add(en < Scope::b);
+  return sum;
+}

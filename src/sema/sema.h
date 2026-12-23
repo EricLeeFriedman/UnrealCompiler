@@ -590,6 +590,7 @@ enum class DiagCode : u16 {
     LocalRedefined,
     VariableConflicting,
     FunctionConflicting,
+    DefinesNoMember,
     FunctionWithoutType,
     FunctionOnlyAttribute,
     IgnoredFunctionAttribute,

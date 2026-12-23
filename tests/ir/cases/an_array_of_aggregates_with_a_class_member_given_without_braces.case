@@ -1,0 +1,10 @@
+// "B x[] = {f(), 1, g(), 2}" of "struct B { A a; int n; }": braces are left out around each
+// B, and each A is taken whole, so the bound is 2.
+struct A { int x; int y; };
+struct B { A a; int n; };
+A make(int v) { return {v, v + 1}; }
+int run() {
+    B one[] = {make(1)};
+    B two[]{make(2), 7, make(4), 8};
+    return sizeof(one) * 1000 + sizeof(two) * 100 + one[0].a.y + one[0].n + two[1].a.x + two[1].n;
+}

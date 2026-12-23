@@ -589,7 +589,8 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
     // where the tokens before it are.
     while (tok != 0 && tok < s->p->toks.count && s->p->toks.data[tok].loc >= kPpScratchBase) --tok;
     // A warning in a system header is not the project's to fix (clang does the same).
-    if (severity == DiagSeverity::Warning && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
+    // (Narrowing is a warning of clang's that is an error unless told otherwise.)
+    if ((severity == DiagSeverity::Warning || code == DiagCode::NarrowingConversion) && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
     if (s->diags.arena == nullptr) s->diags.init(&s->arena);
     if (s->diags.count >= kMaxDiags) return;
     for (u32 i = 0; i < s->diags.count; ++i) {

@@ -264,9 +264,10 @@ STOPS = (
     ("in-leaf", "leaf-return", {"x": "5", "doubled": "10", "doubled + 1": "11"}),
     ("in-handler", "handler-call", {"problem.code": "200", "seen": "0"}),
     ("after-handler", "guarded-after", {"seen": "100", "code": "200", "visits": "41", "Counter::made": "3", "world::origin.y": "22", "world::depth": "82",
-                                        "world::title": '"planet"'}),
+                                        "world::title[0]": "'p'"}),   # (Of a string its automation gives only the address.)
     ("coroutine", "sums-yield", {"limit": "7", "i": "1", "running.total": "0"}),
     ("resumed", "sums-add", {"limit": "7", "i": "1", "running.total": "0"}),
+    ("resumed-again", "sums-add", {"limit": "7", "i": "2", "running.total": "1"}),
 )
 
 
@@ -291,7 +292,7 @@ def visual_studio(folders, work):
     wrong = []
     for folder in folders:
         for name, _, values in STOPS:
-            if folder.name == "llvm" and name in ("coroutine", "resumed"):
+            if folder.name == "llvm" and name in ("coroutine", "resumed", "resumed-again"):
                 values = {}   # (see judge)
             if (folder.name, name, "stack") not in seen:
                 wrong.append(f"{folder.name}: {name}: it does not stop there")
@@ -311,7 +312,7 @@ def main():
     args = parser.parse_args()
     args.ucc, args.clang_cl = os.path.abspath(args.ucc), os.path.abspath(args.clang_cl)
     cdb = args.cdb or find_cdb()
-    if not cdb:
+    if not cdb and not args.visual_studio:
         raise SystemExit("cdb.exe is not there: it comes with the Windows SDK's Debugging Tools")
     work = pathlib.Path(args.work).resolve()
     if work.exists():
@@ -320,6 +321,9 @@ def main():
     failed = False
     for name, backend, linker, debug in BUILDS:
         make(args, work / name, backend, linker, debug)
+        if not cdb:
+            print(f"{name}: there is no cdb here, so only Visual Studio looks at it", flush=True)
+            continue
         out, parts = session().run(cdb, work / name)
         wrong = judge(out, parts, backend)
         print(f"{name}: " + ("the session is as it should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)

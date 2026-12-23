@@ -565,7 +565,7 @@ void choose_registers(FnCg* c) {
             // (A coroutine's variables are found from the address of its frame, by its code and by a debugger, so
             // that is in a register also when funclets use it. Nothing changes it.)
             bool doubled = v->part == SEVERAL_PARTS && is_value(c->f->coro_frame) && v->inst == op_payload(c->f->coro_frame) - 1 &&
-                           inst_at(c, v->inst).op != OP_PHI && !c->part_of[c->block_of[v->inst]];
+                           !c->part_of[c->block_of[v->inst]];
             u32 last = doubled ? min_of(v->last, c->parts[0].last - 1) : v->last;
             // What more than one part uses is in the frame, where each finds it. So is a variable of the
             // program that only a funclet uses: it may expect what it was when the funclet last ran.

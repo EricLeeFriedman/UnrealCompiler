@@ -617,6 +617,7 @@ void write_phi(FnCg* c, u32 i, Operand o, TypeId t, bool shadow, const Mem* from
     if (home != NO_REG && !shadow) {
         if (from) x_load(&c->a, v->size, home, *from);
         else peek_to(c, home, o, t);
+        store_double(c, v);
         return;
     }
     if (from) {

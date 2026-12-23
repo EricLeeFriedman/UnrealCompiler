@@ -1113,6 +1113,8 @@ int requirement_holds(Eval* e, const Node& r) {
         QualType of_expression = 0;
         int holds = requirement_expr(s, r.first, e->env, &of_expression);
         if (holds == 0) return 0;
+        // ("{ e } noexcept": false where e certainly may throw. Where that is not told, as before.)
+        if (holds == 1 && (r.reserved & kRequirementNoexcept) && noexcept_operand(s, r.first, e->env) > 0) return 0;
         if (holds == 1 && (r.op != 2 || r.ref == 0)) return 1;
         if (holds == 1 && of_expression != 0) return type_constraint_holds(e, r, of_expression);
         fail(e, Why::Constraint);
@@ -8375,7 +8377,8 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             // unless another is known not to hold.
             bool undecided = false;
             Why undecided_why = Why::Constraint;
-            if (e->frame != nullptr) {
+            if (e->frame != nullptr || (s->emit_typer != nullptr && s->emit_typer->lambda_count != 0)) {
+                // (Or in a lambda being generated.)
                 // In a constexpr function's body, run for a call: as its typer judges it, with
                 // the requires-expression's parameters and the function's names in scope.
                 int holds = function_requires(s, node, e->env);

@@ -7111,11 +7111,13 @@ static bool subscript_row(Eval* e, const Node& n, Value* out, u32 depth) {
     if (bc.kind == TypeKind::LValueRef || bc.kind == TypeKind::RValueRef) bc = canonical_type(s, bc.a);
     if (bc.kind != TypeKind::Array) return false;
     const Type row = canonical_type(s, bc.a);
-    if (row.kind != TypeKind::Array) return false;
-    QualType element = row.a;
+    // (An element that is an object of a class, "arr[1]": the object, where it is.)
+    const bool object = row.kind == TypeKind::Record;
+    if (row.kind != TypeKind::Array && !object) return false;
+    QualType element = object ? bc.a : row.a;
     while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
     TypeKind ek = canonical_type(s, element).kind;
-    if (ek != TypeKind::Builtin && ek != TypeKind::Enum && ek != TypeKind::Pointer) return false;
+    if (ek != TypeKind::Builtin && ek != TypeKind::Enum && ek != TypeKind::Pointer && ek != TypeKind::Record) return false;
     Eval probe = *e;
     Value base = {};
     Value index = {};
@@ -7124,11 +7126,12 @@ static bool subscript_row(Eval* e, const Node& n, Value* out, u32 depth) {
     Value* slots = block_slots(&probe, base.object, &length);
     u64 i = index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index));
     // (Rows that are arrays of their own hold pointers to them: not this.)
-    if (slots == nullptr || base.bits + i >= length || slots[base.bits + i].object != 0) return false;
+    if (slots == nullptr || base.bits + i >= length || (ek != TypeKind::Record && slots[base.bits + i].object != 0)) return false;
     u64 stride = slot_count(s, bc.a, 0);
     if (stride == 0 || i >= bc.b || base.bits + (i + 1) * stride > length) return fail(e, Why::Constant);
     *out = make_value(base.bits + i * stride, 64, true);
     out->object = base.object;
+    if (object) out->type = canonical(s, bc.a) & ~kQualMask;
     return true;
 }
 
@@ -9089,7 +9092,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 }
                 reason = ok ? Why::None : e.why == Why::None ? Why::Constant : e.why;
             } else if (kind == TypeKind::Array && (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && !(array.flags & kTypeIncomplete) && !is_unresolved(s, array.a) &&
-                       canonical_type(s, array.a).kind == TypeKind::Record && addressable_array_var(s, decl, inst)) {
+                       canonical_type(s, innermost_element(s, array.a)).kind == TypeKind::Record) {
                 // An array of objects, "static inline constexpr FRigVMCompiledInFunctionArgument
                 // RigVMFunctionParameters_Execute[] = { { .Name = TEXT("Item"), ... }, ... };": its
                 // elements made in cells of their own, and kept as its own storage, which a pointer
@@ -9105,7 +9108,9 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 u64 have = 0;
                 const Value* slots = ok ? block_slots(&e, made.object, &have) : nullptr;
                 ok = ok && slots != nullptr && made.bits + length <= have;
-                u32 at = ok ? persist_variable_block(s, decl, record, slots + made.bits, length) : 0;
+                // (Its own storage, where a pointer into it is its address; else the constants'.)
+                u32 at = !ok ? 0 : addressable_array_var(s, decl, inst) ? persist_variable_block(s, decl, record, slots + made.bits, length)
+                                                                       : persist_block(s, record, slots + made.bits, length);
                 temp_end(temp);
                 ok = at != 0;
                 if (ok) {

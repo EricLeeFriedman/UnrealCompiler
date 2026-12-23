@@ -1,0 +1,33 @@
+// Copies and moves that are defaulted and deleted for what the class holds: a member with a move constructor alone is
+// not assigned, one copied only from a non-const object is not moved, and a class that is given no move is trivially
+// copyable though a member moves in a way of its own.
+struct NC { NC(NC&) {} NC& operator=(NC&) { return *this; } }; struct MV { MV(MV&&); }; struct MO { MO(MO&&) noexcept; MO& operator=(MO&&) noexcept; };
+template <class T> struct Tm { T a; Tm& operator=(Tm&&) = default; Tm(Tm&&) = default; };
+template <class T> struct Tw { T a; T b; Tw& operator=(const Tw&) = default; Tw(const Tw&) = default; };
+struct Um { MV a; Um& operator=(Um&&) = default; Um(Um&&) = default; };
+struct Un { NC a; Un& operator=(Un&&) = default; Un(Un&&) = default; };
+struct Uw { MO a, b; Uw& operator=(const Uw&) = default; Uw(const Uw&) = default; };
+struct Ux { MO a, b; }; struct Uy { NC a; Uy& operator=(const Uy&) = default; Uy(const Uy&) = default; };
+template <class T> struct Uz { T a; Uz(const Uz&) = default; };
+template <class T> struct Va { T a; Va(Va&&) = default; Va(const Va&) = default; Va& operator=(Va&&) = default; Va& operator=(const Va&) = default; };
+template <class T> struct Vb { T a; Vb(Vb&) = default; Vb& operator=(Vb&) = default; };
+template <class T> constexpr int traits() {
+    return __is_constructible(T, T&&) + __is_constructible(T, const T&) * 2 + __is_constructible(T, T&) * 4 + __is_assignable(T&, T&&) * 8 + __is_assignable(T&, const T&) * 16 +
+           __is_trivially_copyable(T) * 32 + __is_trivially_assignable(T&, T&&) * 64 + __is_trivially_constructible(T, T&&) * 128 + __is_nothrow_assignable(T&, T&&) * 256;
+}
+int run() {
+    int n = 0;
+    n = n * 7 + traits<Um>();
+    n = n * 7 + traits<Un>();
+    n = n * 7 + traits<Uw>();
+    n = n * 7 + traits<Uy>();
+    n = n * 7 + traits<Tm<MV>>();
+    n = n * 7 + traits<Tm<NC>>();
+    n = n * 7 + traits<Tw<MO>>();
+    n = n * 7 + traits<Uz<MO>>();
+    n = n * 7 + traits<Uz<NC>>();
+    n = n * 7 + traits<Va<MV>>();
+    n = n * 7 + traits<Vb<MO>>();
+    n = n * 7 + traits<Vb<MV>>();
+    return n;
+}

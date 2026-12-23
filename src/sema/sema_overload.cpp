@@ -3619,6 +3619,19 @@ OverloadResult choose(Set* set) {
             tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && compare_conv(a.conv[i], b.conv[i]) == 0;
         }
         if (tied && function_templates_surely_tied(s, a.tmpl, b.tmpl, a.conv_count)) out.surely_ambiguous = true;
+        // (Or two function templates each better for a different argument, "f(T&, const U&)" and "f(const T&, U&)" of two
+        // ints: the conversions decide before which is more specialized is asked, [over.match.best]/2.)
+        bool crossed = two && a.is_template && b.is_template && !a.reversed && !b.reversed && !a.has_object && !b.has_object && !a.inherited && !b.inherited &&
+                       a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count;
+        bool a_better = false;
+        bool b_better = false;
+        for (u32 i = 0; i < a.conv_count && crossed; ++i) {
+            crossed = a.conv[i].rank <= Rank::Conversion && b.conv[i].rank <= Rank::Conversion;
+            int order = compare_conv(a.conv[i], b.conv[i]);
+            a_better = a_better || order < 0;
+            b_better = b_better || order > 0;
+        }
+        if (crossed && a_better && b_better) out.surely_ambiguous = true;
         // (Or two functions that are no templates, each argument converted alike, better than
         // every other candidate: a stream's member "operator<<(unsigned long long)" and a
         // namespace's "operator<<(std::ostream&, unsigned long long)", as abseil's

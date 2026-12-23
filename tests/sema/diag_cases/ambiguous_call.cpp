@@ -65,3 +65,17 @@ void templates(int* ip, const int* cp) {
     second(1, 1L);
     second(1, 1);       // error
 }
+
+// Two function templates, each the better one for a different argument.
+template <class T, class U> void crossed(T&, const U&) {}
+template <class T, class U> void crossed(const T&, U&) {}
+template <class T, class U> void one_better(T&, const U&) {}
+template <class T, class U> void one_better(const T&, const U&) {}
+
+void crossed_templates(int i, const int c) {
+    crossed(i, i);      // error
+    crossed(i, c);
+    crossed(c, i);
+    one_better(i, i);
+    one_better(c, i);
+}

@@ -4529,6 +4529,30 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     if (deduce_type(&d, referred, made, 0)) continue;
                 }
             }
+            // (Rows given to a reference to an array of arrays, "const T (&)[N][M]": each row is
+            // deduced from as a list of its own, so a bound of the rows that is a parameter needs
+            // them all of one length, [temp.deduct.type]/2.)
+            if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && actual.list_lists != 0 && actual.list_rows != 0 && actual.list_count != 0) {
+                QualType referred = canonical(s, ht.a);
+                const Type rt = type_of(s, referred);
+                const bool rows = rt.kind == TypeKind::Array || rt.kind == TypeKind::DependentArray;
+                const Type row = rows ? type_of(s, canonical(s, rt.a)) : Type{};
+                u32 length = 0;
+                if (row.kind == TypeKind::DependentArray && actual.list_lists - 1u == actual.list_widest) length = actual.list_widest;
+                if (row.kind == TypeKind::Array && actual.list_widest <= row.b) length = row.b;
+                if (length != 0 && (rt.kind == TypeKind::DependentArray || actual.list_count <= rt.b)) {
+                    QualType spelled = canonical(s, row.a);
+                    QualType element = !is_unresolved(s, spelled) ? spelled : (actual.list_rows & ~kQualMask) | qt_quals(spelled);
+                    const Type element_type = type_of(s, spelled);
+                    if (element_type.kind == TypeKind::Param) {
+                        int element_slot = slot_of(&d, element_type.a);
+                        if (element_slot >= 0 && d.slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d.slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
+                    }
+                    QualType line = type_array(s, element, length, false) | qt_quals(canonical(s, rt.a));
+                    QualType made = type_array(s, line, rt.kind == TypeKind::Array ? rt.b : actual.list_count, false) | qt_quals(referred);
+                    if (deduce_type(&d, referred, made, 0)) continue;
+                }
+            }
             if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && !actual.list_uniform && actual.list_count != 0) {
                 // (Of initializers that are lists themselves, to an array whose element is a
                 // parameter written, "to_array<tuple<int, int>>({{1, 3}, {3, 5}})": N from how

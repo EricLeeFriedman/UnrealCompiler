@@ -276,7 +276,7 @@ Operand fold_int(Folder* f) {
                 if ((static_cast<u64>(b) & has) == has) return inst->a;
             } else if (x && x->op == OP_ZEXT && (b & 1)) {
                 return inst->a;
-            } else if (x && b > 0 && (b & (b + 1)) == 0 && low_bits(f, inst->a, t, 0) <= static_cast<u32>(std::countr_one(static_cast<u64>(b)))) {
+            } else if (x && b > 0 && (static_cast<u64>(b) & (static_cast<u64>(b) + 1)) == 0 && low_bits(f, inst->a, t, 0) <= static_cast<u32>(std::countr_one(static_cast<u64>(b)))) {
                 return inst->a;
             }
             return 0;

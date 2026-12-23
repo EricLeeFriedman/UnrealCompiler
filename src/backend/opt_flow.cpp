@@ -400,9 +400,10 @@ void compute_before(Jumps* j, u32 i, const u32* user) {
         const u32 by = user[at];
         const Inst use = b->insts.data[by];
         const bool cast = use.op >= OP_TRUNC && use.op <= OP_BITCAST, two = (use.op >= OP_ADD && use.op <= OP_XOR) || use.op == OP_ICMP;
+        if (!cast && !two) return;  // (what `a` is depends on the operation)
         const bool first = resolved(o, use.a) == op_value(i + 1), second = two && resolved(o, use.b) == op_value(i + 1);
         const TypeId type = use.op == OP_ICMP ? T_I1 : use.type;
-        if ((!cast && !two) || first == second || (two && is_value(first ? use.b : use.a)) || o->m->types.data[type].kind != TY_INT) return;
+        if (first == second || (two && is_value(first ? use.b : use.a)) || o->m->types.data[type].kind != TY_INT) return;
         Operand made[8] = {};
         for (u32 e = 0; e < phi->b; e++) {
             Inst one = use;

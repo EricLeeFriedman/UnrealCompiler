@@ -22311,7 +22311,16 @@ void find_named_returns(Emit* e, u32 body) {
 
 // The slots of the variables a body declares, however deep: all at the function's start,
 // where LLVM makes registers of them.
+void put_local_slots_in_typer(Emit* e, u32 node, u32 depth);
 void put_local_slots(Emit* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Typer* outer = s->emit_typer;
+    s->emit_typer = &e->typer;
+    put_local_slots_in_typer(e, node, depth);
+    s->emit_typer = outer;
+}
+
+void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
     if (e->why != nullptr || node == 0) return;
     if (depth > 400) {
         fail(e, "statements nested this deep");

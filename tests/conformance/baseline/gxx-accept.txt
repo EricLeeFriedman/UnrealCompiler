@@ -1725,6 +1725,7 @@ cpp1y/lambda-generic-variadic6.C
 cpp1y/lambda-generic-variadic7.C
 cpp1y/lambda-generic-variadic8.C
 cpp1y/lambda-generic-variadic9.C
+cpp1y/lambda-generic.C
 cpp1y/lambda-ice2.C
 cpp1y/lambda-init-vla1.C
 cpp1y/lambda-init.C

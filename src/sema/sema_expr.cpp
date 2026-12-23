@@ -5498,6 +5498,16 @@ static bool operators_tied(const Typer* t, const OverloadResult& r) {
     return r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && !t->judging && !t->in_template && t->body_inst == 0 && t->s->unevaluated == 0 && !t->s->p->lang_c;
 }
 
+// A call of an object that its class's operator(), or the lambda, does not take: no expression, and for code as it is written an
+// error.
+static Expr no_such_call(Typer* t, u32 callee) {
+    if (!t->judging && !t->in_template && t->body_inst == 0 && t->s->unevaluated == 0 && !t->s->p->lang_c) {
+        sema_report(t->s, t->s->p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+    }
+    t->invalid = true;
+    return unknown();
+}
+
 Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object_node = 0) {
     Sema* s = t->s;
     Expr object = type_expr(t, object_node != 0 ? object_node : callee, depth + 1);
@@ -5538,10 +5548,12 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         if (lambda_pack_param(s, c.a) == 0 ? ((argc > s->p->nodes.data[c.a].op && !any_more) || argc < required) : argc + 1 < s->p->nodes.data[c.a].op) {
             // (A lambda does not take that many: no call, which a requirement or a
             // substitution asks about, "can TUniqueFunction<void(A, B)> hold []() {}".)
-            t->invalid = true;
-            return unknown();
+            return no_such_call(t, callee);
         }
-        if (t->judging && !explicit_object && result != nullptr && *result != 0 && lambda_pack_param(s, c.a) == 0 && c.b == 0) {
+        // (The call operator is const unless the lambda is mutable, and never volatile.)
+        const u32 object_quals = qt_quals(canonical(s, object.type));
+        if (!explicit_object && ((object_quals & kQualVolatile) || ((object_quals & kQualConst) && lambda_is_mutable(s, c.a)))) return no_such_call(t, callee);
+        if (!t->in_template && !explicit_object && result != nullptr && *result != 0 && lambda_pack_param(s, c.a) == 0 && c.b == 0) {
             // (Judged: an argument that certainly does not convert to its parameter, "is
             // [](A&){} invocable with a B&", makes no call. Not of a lambda written in one with
             // template parameters, "[](const ProxyType* Proxy)" in "[]<typename ProxyType>(...)":
@@ -5559,10 +5571,7 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
                 QualType declared = expr_decl_type(s, param, c.d);
                 if (declared == 0 || is_unresolved(s, declared)) continue;
                 if (given.type == 0 || is_unresolved(s, given.type)) continue;
-                if (expr_converts(s, given, declared) == 0) {
-                    t->invalid = true;
-                    return unknown();
-                }
+                if (expr_converts(s, given, declared) == 0) return no_such_call(t, callee);
             }
         }
         if (result == nullptr || *result == 0) {
@@ -5616,7 +5625,10 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         bool chosen = call == 0 || s->callees.find(call) != nullptr;
         // (Not where judged, "is F invocable with these": one operator() that takes that many arguments may still not take these,
         // "int&&" given an lvalue.)
-        if ((quick.type != 0 && chosen && !t->judging) || argc > kMaxCallArgs) return quick;
+        // (For code as it is written the arguments are looked at all the same: one that no operator() takes is an error.)
+        const bool written = !t->in_template && t->body_inst == 0 && s->unevaluated == 0;
+        const bool settled = quick.type != 0 && chosen && !t->judging;
+        if ((settled && !written) || argc > kMaxCallArgs) return quick;
         // Not told by the number of arguments: the class's operator() chosen for their types.
         const Parser* p = s->p;
         Expr args[kMaxCallArgs] = {};
@@ -5682,8 +5694,12 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             const Type pointee = target.kind == TypeKind::Pointer ? canonical_type(s, target.a) : Type{};
             // (Or one to something else, TUniquePtr's "explicit operator bool()" beside its
             // deleter base's "operator()(T*)": no surrogate either.)
-            if (by_conversion == 0 || (target.kind != TypeKind::None && pointee.kind != TypeKind::Function && target.kind != TypeKind::Function)) t->invalid = true;
+            if (by_conversion == 0 || (target.kind != TypeKind::None && pointee.kind != TypeKind::Function && target.kind != TypeKind::Function)) {
+                if (r.why == kWhyNoCandidate && !any_list) return no_such_call(t, callee);
+                t->invalid = true;
+            }
         }
+        if (settled) return quick;
         if (r.kind == Overload::Chosen && any_list && !lists_make_parameters(t, r, args, list_nodes, at, depth)) return quick;
         // (Not of a class that converts to something else as well: a pointer to a function would be a candidate too.)
         Expr surrogate = {};
@@ -14271,7 +14287,7 @@ static QualType qualified_field_type(Sema* s, const Node& n, Env env) {
     return type != 0 && !is_unresolved(s, type) ? type : 0;
 }
 
-QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
+static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
     const Parser* p = s->p;
     *invalid = false;
     const u32* kept = p->decltypes.find(tok);
@@ -14636,6 +14652,20 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     }
     --s->unevaluated;
     return out;
+}
+
+QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
+    const Parser* p = s->p;
+    const QualType type = decltype_operand(s, tok, env, invalid);
+    // (Written in no template, class template or generic lambda: nothing is left to substitute, so an operand that is no
+    // expression is an error where it stands and not a failed deduction.)
+    if (!*invalid || env.inst != 0 || env.of == 0 || p->lang_c || s->unevaluated != 0 || s->pack_subs.count != 0 || decl_is_dependent(s, env.of) ||
+        (p->decls.data[env.of].flags & (kDeclTemplated | kDeclLambda | kDeclLocal)) || (p->scopes.data[p->decls.data[env.of].scope].flags & kScopeTemplated)) {
+        return type;
+    }
+    const u32* kept = p->decltypes.find(tok);
+    if (kept != nullptr && p->nodes.data[*kept].kind == NodeKind::Call) sema_report(s, p->nodes.data[*kept].tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+    return type;
 }
 
 int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
@@ -18871,6 +18901,16 @@ static void check_c_function_bodies(Sema* s, u32 decl) {
     type_c_statements(s, &t, d.init, 0, returns_value);
 }
 
+// A type named for a decltype, "using X = decltype(f(1));", not in a template: the operand is an expression whether X is used or not.
+static void check_decltype_alias(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Typedef || p->lang_c || (d.flags & (kDeclTemplated | kDeclHidden | kDeclLocal)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr || kw_at(s, x->spec_first + (kw_at(s, x->spec_first) == Kw::typedef_ ? 1u : 0u)) != Kw::decltype_) return;
+    decl_type(s, decl, 0);
+}
+
 static void check_returns(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -19242,6 +19282,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_declaration_forms(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_declared(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_decltype_alias(s, decl);
     check_unused_variables(s, arena);
     check_unused_parameters(s, arena);
     if (s->options.warnings & kWarnDeprecated) {

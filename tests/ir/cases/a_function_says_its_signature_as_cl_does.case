@@ -12,6 +12,9 @@ template <class X> struct W {
     int f(X*) { const char* volatile text = __FUNCSIG__; return text != nullptr; }
 };
 }
+namespace N { inline namespace v1 {
+int versioned() { const char* volatile text = __FUNCSIG__; return text != nullptr; }
+} }
 namespace {
 int anon(float&&) noexcept { const char* volatile text = __FUNCSIG__; return text != nullptr; }
 }
@@ -23,7 +26,7 @@ int run() {
     N::T t = {};
     N::W<S> w;
     N::W<N::W<int>> nested;
-    int n = t.m(nullptr, nullptr) + w.f(nullptr) + nested.f(nullptr) + anon(1.0f);
+    int n = t.m(nullptr, nullptr) + w.f(nullptr) + nested.f(nullptr) + anon(1.0f) + N::versioned();
     t += t;
     return n + t.sum + type(S()) + type(F::f0) + type(1ull) + type(Box<Box<S>>()) + values<-1, false, 'x'>() + pack() + pack(1, S(), 2.0);
 }

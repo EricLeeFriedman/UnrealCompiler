@@ -1110,8 +1110,7 @@ bool cl_scoped_name(Sema* s, Buf* out, u32 decl, u32 inst, u32 depth) {
         if (scope.kind == ScopeKind::Function || scope.kind == ScopeKind::Block || count == 32) return false;
         u32 owner = scope.owner;
         if (scope.kind == ScopeKind::Namespace) {
-            const Decl& ns = p->decls.data[owner];
-            if (!(ns.flags & kDeclInline)) parts[count++] = NamePart{owner, 0};
+            parts[count++] = NamePart{owner, 0};
             sc = scope.parent;
             continue;
         }
@@ -1420,7 +1419,7 @@ Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena) {
             for (u32 n = scope; n > 1 && ok; n = p->scopes.data[n].parent) {
                 if (p->scopes.data[n].kind != ScopeKind::Namespace) continue;
                 if (count == 32) ok = false;
-                else if (!(p->decls.data[p->scopes.data[n].owner].flags & kDeclInline)) chain[count++] = p->scopes.data[n].owner;
+                else chain[count++] = p->scopes.data[n].owner;
             }
             for (u32 i = count; i-- > 0;) {
                 const Decl& ns = p->decls.data[chain[i]];

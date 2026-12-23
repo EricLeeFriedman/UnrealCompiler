@@ -3606,6 +3606,12 @@ static void template_argument_expansions(Sema* s, u32 first, u32 end, InnerExpan
 
 bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner);
 
+// "throw x", in parentheses or not.
+bool is_throw_operand(const Parser* p, u32 node) {
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    return p->nodes.data[node].kind == NodeKind::Throw;
+}
+
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out) {
     const Parser* p = t->s->p;
     const Node n = p->nodes.data[pack_node];
@@ -5793,6 +5799,22 @@ Expr builtin_call(Sema* s, u32 tok) {
         // What the standard library's strings and <cmath> are written with, for clang.
         {"__builtin_strlen", Builtin::ULongLong}, {"__builtin_wcslen", Builtin::ULongLong},
         {"__builtin_memcmp", Builtin::Int},       {"__builtin_wmemcmp", Builtin::Int},
+        {"__builtin_fabsl", Builtin::LongDouble},
+        {"__builtin_rint", Builtin::Double},
+        {"__builtin_rintf", Builtin::Float},
+        {"__builtin_rintl", Builtin::LongDouble},
+        {"__builtin_nearbyint", Builtin::Double},
+        {"__builtin_nearbyintf", Builtin::Float},
+        {"__builtin_nearbyintl", Builtin::LongDouble},
+        {"__builtin_fmax", Builtin::Double},
+        {"__builtin_fmaxf", Builtin::Float},
+        {"__builtin_fmaxl", Builtin::LongDouble},
+        {"__builtin_fmin", Builtin::Double},
+        {"__builtin_fminf", Builtin::Float},
+        {"__builtin_fminl", Builtin::LongDouble},
+        {"__builtin_fma", Builtin::Double},
+        {"__builtin_fmaf", Builtin::Float},
+        {"__builtin_fmal", Builtin::LongDouble},
         {"__builtin_ceil", Builtin::Double},      {"__builtin_ceilf", Builtin::Float},     {"__builtin_ceill", Builtin::LongDouble},
         {"__builtin_floor", Builtin::Double},     {"__builtin_floorf", Builtin::Float},    {"__builtin_floorl", Builtin::LongDouble},
         {"__builtin_trunc", Builtin::Double},     {"__builtin_truncf", Builtin::Float},    {"__builtin_truncl", Builtin::LongDouble},
@@ -10468,11 +10490,33 @@ static QualType noexcept_composite(Sema* s, QualType a, QualType b) {
     return plain_a;
 }
 
+// What pointers to `a` and to `b` both convert to where those differ only in cv-qualifiers at
+// one or more levels of pointers ([conv.qual]/3): the qualifiers of both at each level, and
+// const above a level where one was added. 0 if they are not so. *added is set where the result
+// has a qualifier that `a` or `b` lacks here or below.
+static QualType qualification_composite(Sema* s, QualType a, QualType b, bool* added, u32 depth) {
+    u32 quals = qt_quals(a) | qt_quals(b);
+    QualType plain = a & ~kQualMask;
+    if (plain != (b & ~kQualMask)) {
+        const Type ta = canonical_type(s, a);
+        const Type tb = canonical_type(s, b);
+        if (depth > 32 || ta.kind != TypeKind::Pointer || tb.kind != TypeKind::Pointer) return 0;
+        bool below = false;
+        QualType inner = qualification_composite(s, canonical(s, ta.a), canonical(s, tb.a), &below, depth + 1);
+        if (inner == 0) return 0;
+        if (below) quals |= kQualConst;
+        plain = type_pointer(s, inner);
+        *added = *added || below;
+    }
+    *added = *added || quals != qt_quals(a) || quals != qt_quals(b);
+    return plain | quals;
+}
+
 Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 yes = s->p->nodes.data[n.first].next;
     u32 no = yes != 0 ? s->p->nodes.data[yes].next : 0;
-    if (yes != 0 && no == 0 && s->p->nodes.data[yes].kind != NodeKind::Throw) {
+    if (yes != 0 && no == 0 && !is_throw_operand(s->p, yes)) {
         // GNU's "a ?: b": a's value if it is true, else b.
         Expr a = type_expr(t, n.first, depth + 1);
         Expr b = type_expr(t, yes, depth + 1);
@@ -10488,8 +10532,8 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
         return e;
     }
     if (yes == 0 || no == 0) return unknown();
-    bool throw_yes = s->p->nodes.data[yes].kind == NodeKind::Throw;
-    bool throw_no = s->p->nodes.data[no].kind == NodeKind::Throw;
+    bool throw_yes = is_throw_operand(s->p, yes);
+    bool throw_no = is_throw_operand(s->p, no);
     if (throw_yes && throw_no) return prvalue(type_builtin(s, Builtin::Void));
     // A throw operand takes the type and category of the other one ([expr.cond]/2).
     if (throw_yes || throw_no) return type_expr(t, throw_yes ? no : yes, depth + 1);
@@ -10777,6 +10821,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         const Type ca2 = type_of(s, to_a);
         const Type cb2 = type_of(s, to_b);
         if ((to_a & ~kQualMask) == (to_b & ~kQualMask)) return prvalue(type_pointer(s, (to_a & ~kQualMask) | quals));
+        if (bool added = false; !s->p->lang_c && ca2.kind == TypeKind::Pointer && cb2.kind == TypeKind::Pointer) {
+            if (QualType both = qualification_composite(s, to_a, to_b, &added, 0); both != 0) return prvalue(type_pointer(s, both));
+        }
         // (Functions that differ in noexcept: the one that may throw, [conv.fctptr].)
         if (QualType may_throw = noexcept_composite(s, to_a, to_b); may_throw != 0) return prvalue(type_pointer(s, may_throw | quals));
         if (ca2.kind == TypeKind::Builtin && ca2.builtin == Builtin::Void) return prvalue(type_pointer(s, (to_a & ~kQualMask) | quals));
@@ -10815,6 +10862,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         QualType to_b = canonical(s, pb.a);
         if ((to_a & ~kQualMask) == (to_b & ~kQualMask)) return prvalue(type_member_pointer(s, (to_a & ~kQualMask) | qt_quals(to_a) | qt_quals(to_b), canonical(s, pa.b)));
         if (QualType may_throw = noexcept_composite(s, to_a, to_b); may_throw != 0) return prvalue(type_member_pointer(s, may_throw | qt_quals(to_a) | qt_quals(to_b), canonical(s, pa.b)));
+        if (bool added = false; !s->p->lang_c) {
+            if (QualType both = qualification_composite(s, to_a, to_b, &added, 0); both != 0) return prvalue(type_member_pointer(s, both, canonical(s, pa.b)));
+        }
     }
     if (s->p->lang_c && ((ca.kind == TypeKind::Builtin && ca.builtin == Builtin::Void) || (cb.kind == TypeKind::Builtin && cb.builtin == Builtin::Void))) {
         // GNU C: one side void, "c ? abort() : 0": void.
@@ -12929,7 +12979,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             // have no type in common.
             int all = 1;
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-                if (p->nodes.data[child].kind == NodeKind::Throw) return -1;
+                if (is_throw_operand(p, child)) return -1;
                 int one = expr_valid(t, child, depth + 1);
                 if (one == 0) return 0;
                 if (one < 0) all = -1;

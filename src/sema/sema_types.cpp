@@ -753,6 +753,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AmbiguousConversion: return "the class converts to the type wanted here by two conversion functions that are equally good";
         case DiagCode::AmbiguousConstructor: return "the call of the class's constructors is ambiguous: two are equally good";
         case DiagCode::BaseInTwoPlaces: return "the class has more than one base of the class pointed to: which one is meant is ambiguous";
+        case DiagCode::VirtualBaseToDerived: return "a virtual base cannot be converted to a class derived from it";
         case DiagCode::BaseInaccessible: return "this base class is also a base of another base: no conversion can name it (it is ambiguous)";
         case DiagCode::AmbiguousSpecialization: return "two partial specializations of the class template match, neither more specialized than the other";
         case DiagCode::AmbiguousReference: return "a name that is in two namespaces that using-directives make visible here";

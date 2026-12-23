@@ -1,0 +1,14 @@
+namespace std { template <class E> class initializer_list { const E* a; const E* b; public: constexpr initializer_list() noexcept : a(nullptr), b(nullptr) {} constexpr initializer_list(const E* x, const E* y) noexcept : a(x), b(y) {} constexpr const E* begin() const noexcept { return a; } constexpr const E* end() const noexcept { return b; } constexpr decltype(sizeof(0)) size() const noexcept { return static_cast<decltype(sizeof(0))>(b - a); } }; }
+using L = std::initializer_list<int>;
+constexpr std::initializer_list<std::initializer_list<L>> deep = {{{1, 2}, {3}}, {{4}, {}}, {}};
+std::initializer_list<L> plain = {{5}, {6, 7}};
+constexpr std::initializer_list<std::initializer_list<int>> nn = {{1, 2}, {3}, {}};
+template <class X> int add(const X& list) { int t = 0; for (auto& r : list) { t = t * 10 + (int)r.size(); for (int x : r) t += x; } return t; }
+int twice() { static std::initializer_list<L> s = {{8}, {9}}; return add(s); }
+int local() { std::initializer_list<L> a = {{1, 2}, {3}}; int junk[8] = {9, 9, 9, 9, 9, 9, 9, 9}; return add(a) + junk[0]; }
+int local_constexpr() { static constexpr std::initializer_list<L> a = {{4}, {5, 6}}; int junk[8] = {7, 7}; return add(a) + junk[0]; }
+int run() {
+  int d = 0;
+  for (auto& a : deep) for (auto& b : a) { d = d * 10 + (int)b.size(); for (int x : b) d += x; }
+  return d + add(plain) * 100 + twice() + twice() + local() * 1000 + local_constexpr() + add(nn) * 3;
+}

@@ -1,0 +1,16 @@
+using size_t = decltype(sizeof 0);
+namespace std {
+template <class E> struct initializer_list {
+  const E* _M_array;
+  size_t _M_len;
+  constexpr size_t size() const { return _M_len; }
+};
+}
+template <int N> struct Array { static const int value = N; };
+constexpr std::initializer_list<int> g = {4, 5, 6};
+template <int> struct Foo {
+  static constexpr std::initializer_list<int> num = {1, 2};
+  Array<num.size()> ctx;
+};
+constexpr int k = g.size() * 10 + g._M_array[1];
+int run() { return k * 100 + Array<g.size()>::value * 10 + sizeof(Foo<5>) + (int)Foo<5>::num.size(); }

@@ -3762,7 +3762,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth) {
                 for (u32 k = 0; k < whole_count; ++k) to[e->this_value.bits + at + k] = from[one.bits + k % each];
                 continue;
             }
-            if (at_type.kind == TypeKind::Array && in.kind == NodeKind::InitList && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer)) {
+            if (at_type.kind == TypeKind::Array && (in.kind == NodeKind::InitList || (in.kind == NodeKind::ParenInit && in.first != 0)) && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer)) {
                 // "V{a, b}" or "V{{a}, {b}}" of an array of numbers or pointers: an element from
                 // each, the rest zeros.
                 u32 at = 0;
@@ -8789,7 +8789,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
             QualType record = is_auto ? 0 : canonical(s, type) & ~kQualMask;
             TypeKind kind = record != 0 ? canonical_type(s, record).kind : TypeKind::None;
             const Type array = kind == TypeKind::Array ? canonical_type(s, record) : Type{};
-            bool numbers = kind == TypeKind::Array && !is_unresolved(s, array.a) && in.kind == NodeKind::InitList;
+            bool numbers = kind == TypeKind::Array && !is_unresolved(s, array.a) && (in.kind == NodeKind::InitList || (in.kind == NodeKind::ParenInit && in.first != 0));
             if (numbers) {
                 // (Or arrays of them, "constexpr int perm4[][4] = {{0, 1, 2, 3}, ...};", whose
                 // bounds are known: their elements one after another.)
@@ -8847,7 +8847,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                     v.object = at;
                 }
                 reason = ok ? Why::None : e.why == Why::None ? Why::Constant : e.why;
-            } else if (kind == TypeKind::Array && in.kind == NodeKind::InitList && !(array.flags & kTypeIncomplete) && !is_unresolved(s, array.a) &&
+            } else if (kind == TypeKind::Array && (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && !(array.flags & kTypeIncomplete) && !is_unresolved(s, array.a) &&
                        canonical_type(s, array.a).kind == TypeKind::Record && addressable_array_var(s, decl, inst)) {
                 // An array of objects, "static inline constexpr FRigVMCompiledInFunctionArgument
                 // RigVMFunctionParameters_Execute[] = { { .Name = TEXT("Item"), ... }, ... };": its
@@ -9965,7 +9965,7 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     TypeKind kind = canonical_type(s, record).kind;
     // (Or an array of them from a list, "static constexpr FPoolDesc AllPoolDesc[N] = {
     // MakePoolDesc<64>(224), ...}": its elements' bytes too.)
-    bool array = kind == TypeKind::Array && d.init != 0 && s->p->nodes.data[d.init].kind == NodeKind::InitList;
+    bool array = kind == TypeKind::Array && d.init != 0 && (s->p->nodes.data[d.init].kind == NodeKind::InitList || s->p->nodes.data[d.init].kind == NodeKind::ParenInit);
     if (kind != TypeKind::Record && kind != TypeKind::Vector && !array) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};

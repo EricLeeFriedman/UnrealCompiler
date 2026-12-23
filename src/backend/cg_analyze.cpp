@@ -156,6 +156,8 @@ struct Analysis {
     u32* address_uses;  // by instruction: how many of its uses are as the address of a load or store
     u32* only_user;     // by instruction: the last instruction seen to use it (its only one when uses is 1)
     u8* index_depth;    // by instruction: how many registers the addresses it is folded into take for their indexes
+    Array<VarUse> var_uses;
+    bool exact;         // where values are live is found to the instruction
     u32* access_type;   // by alloca: the type it is loaded and stored as; ~0: not only loaded and stored whole
 };
 
@@ -317,15 +319,71 @@ bool constant_alloca(FnCg* c, const Inst& inst) {
     return !inst.a || const_int(c, inst.a, inst.b, &n);
 }
 
+// What a load may not be moved past.
+bool may_write(const Inst& inst) {
+    return inst.op == OP_STORE || inst.op == OP_CALL || inst.op == OP_INVOKE || inst.op == OP_ATOMICRMW || inst.op == OP_CMPXCHG || inst.op == OP_FENCE || inst.op == OP_VA_ARG ||
+           (inst.op == OP_LOAD && (inst.flags & (MEM_VOLATILE | MEM_ORDER)));
+}
+
+// Where a value that waits for its one use is generated.
+u32 generated_at(const Analysis* an, u32 i) {
+    while (an->c->values[i].flags & VF_DEFERRED) i = an->only_user[i];
+    return i;
+}
+
+constexpr u32 FAR = 16;  // instructions that something may be moved down
+
+// Whether `i` is an `and` of which only one compare wants to know whether it is zero: that can be a `test`.
+bool only_tested(const Analysis* an, u32 i) {
+    FnCg* c = an->c;
+    const Inst& inst = inst_at(c, i);
+    const Value& v = c->values[i];
+    if (inst.op != OP_AND || v.uses != 1 || (v.flags & VF_CROSS) || v.cls != C_GPR || is_vector(c, inst.type)) return false;
+    const u32 bits = type_info(c, inst.type).bits;
+    const Inst& user = inst_at(c, an->only_user[i]);
+    i64 zero = 1;
+    return user.op == OP_ICMP && (user.sub == P_EQ || user.sub == P_NE) && user.a == op_value(i + 1) && const_int(c, user.b, inst.type, &zero) && zero == 0 &&
+           (bits == 8 || bits == 16 || bits == 32 || bits == 64) && generated_at(an, i) == i && generated_at(an, an->only_user[i]) - i <= FAR;
+}
+
+// Whether load `i` can be part of the instruction that uses its value: one with a form that reads memory,
+// not far, with nothing before it that writes any.
+bool used_from_memory(const Analysis* an, u32 i, u32 written) {
+    FnCg* c = an->c;
+    const Inst& load = inst_at(c, i);
+    const u32 by = an->only_user[i], at = generated_at(an, by);
+    if (at > written || at - i > FAR || (load.flags & (MEM_VOLATILE | MEM_ORDER)) || !is_value(load.a) || inst_at(c, op_payload(load.a) - 1).op == OP_ALLOCA) return false;
+    const Inst& user = inst_at(c, by);
+    const TyInfo& ti = type_info(c, load.type);
+    if (ti.kind == TY_VECTOR || (ti.cls != C_GPR && ti.cls != C_XMM)) return false;
+    const Operand other = user.a == op_value(i + 1) ? user.b : user.a;
+    i32 imm = 0;
+    // (`test` takes a byte of memory and a constant.)
+    if (user.op == OP_AND && (c->values[by].flags & VF_DEFERRED) && const_i32(c, other, load.type, &imm)) return imm >= 0 && imm <= 255;
+    switch (user.op) {
+        case OP_ICMP: return ti.bits == 8 || ti.bits == 16 || ti.bits == 32 || ti.bits == 64;
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_AND: case OP_OR: case OP_XOR:
+            return (ti.bits == 32 || ti.bits == 64) && !const_i32(c, other, load.type, &imm) && (user.op != OP_SUB || user.b == op_value(i + 1));
+        case OP_FCMP: case OP_FADD: case OP_FSUB: case OP_FMUL: case OP_FDIV: return ti.kind != TY_HALF;
+        default: return false;
+    }
+}
+
 // Backwards over the function, so that an instruction is seen after everything that uses it (but
 // for phis): drops what nothing uses, and folds addresses into what loads and stores through them.
 void fold_addresses(Analysis* an) {
     FnCg* c = an->c;
     for (u32 k = c->order_count; k-- > 0;) {
         const Block& b = c->blocks[c->order[k]];
+        u32 written = ~0u;  // the next instruction that may write memory
         for (u32 i = b.first_inst + b.inst_count; i-- > b.first_inst;) {
             const Inst& inst = inst_at(c, i);
             Value* v = &c->values[i];
+            if (may_write(inst)) written = i;
+            if (inst.op == OP_LOAD && v->uses == 1 && !(v->flags & VF_CROSS) && used_from_memory(an, i, written)) {
+                v->flags |= VF_DEFERRED;
+                an->index_depth[op_payload(inst.a) - 1] = 1;  // (the instruction has another operand to keep in a register)
+            }
             if (v->uses == 0 && removable(inst)) {
                 v->flags |= VF_DEAD;
                 if (inst.op == OP_PHI) continue;  // (what it would have been given stays, as used in vain)
@@ -334,6 +392,10 @@ void fold_addresses(Analysis* an) {
                     c->values[op_payload(o) - 1].uses--;
                     if (kind == USE_ADDRESS) an->address_uses[op_payload(o) - 1]--;
                 });
+                continue;
+            }
+            if (only_tested(an, i)) {
+                v->flags |= VF_DEFERRED;
                 continue;
             }
             if ((inst.op == OP_ICMP || inst.op == OP_FCMP) && v->uses == 1 && !(v->flags & VF_CROSS) && !is_vector(c, inst.type)) {
@@ -457,11 +519,22 @@ void place_allocas(Analysis* an) {
     }
 }
 
+// The operand whose register an instruction would like for its result.
+Operand first_operand(const FnCg* c, const Inst& inst) {
+    if (inst.op == OP_SELECT) return c->extra[inst.b];
+    if (inst.op == OP_PTRADD || inst.op == OP_FREEZE || (inst.op >= OP_ADD && inst.op <= OP_BITCAST)) return inst.a;
+    return 0;
+}
+
 // A variable for every value with a home, and the blocks and weight of each variable.
 void find_live_ranges(Analysis* an) {
     FnCg* c = an->c;
     bool passed = false;  // a use where unwinding passes a catchswitch: in any funclet that ends there
-    auto touch = [&](u32 var, u32 position) {
+    // (Not where control goes from one part of the function to another, or to a block whose phis are written early.)
+    an->exact = !c->part_of;
+    for (u32 k = 0; k < c->order_count; k++) an->exact &= !(c->block_flags[c->order[k]] & BF_SHADOW);
+    an->var_uses.init(c->scratch);
+    auto weigh = [&](u32 var, u32 position) {
         Var* v = &c->vars[var];
         v->first = min_of(v->first, position);
         v->last = max_of(v->last, position);
@@ -470,9 +543,13 @@ void find_live_ranges(Analysis* an) {
         v->part = v->part == NO_PART || v->part == part ? part : SEVERAL_PARTS;
         if (passed) v->part = SEVERAL_PARTS;
     };
-    auto add = [&](u32 i, u32 position) {
+    auto touch = [&](u32 var, u32 position, u32 at, u32 other) {
+        weigh(var, position);
+        if (an->exact && !c->vars[var].is_alloca) an->var_uses.push(VarUse{var, position, at, other});
+    };
+    auto add = [&](u32 i, u32 position, bool only_wanted) {
         Value* v = &c->values[i];
-        if (!(v->flags & VF_CROSS) || (v->flags & (VF_DEAD | VF_LAZY | VF_FOLDED)) || (v->cls != C_GPR && v->cls != C_XMM) || v->var) return;
+        if (!(v->flags & VF_CROSS || only_wanted) || (v->flags & (VF_DEAD | VF_LAZY | VF_FOLDED)) || (v->cls != C_GPR && v->cls != C_XMM) || v->var) return;
         Var var = {};
         var.inst = i;
         var.reg = NO_REG;
@@ -482,27 +559,42 @@ void find_live_ranges(Analysis* an) {
         var.first = var.last = position;
         var.type = inst_result_type(c->m, c->f, &inst_at(c, i));
         var.part = NO_PART;
+        var.only_wanted = only_wanted;
         v->var = c->vars.push(var);
     };
-    // (A parameter is in its slot: our frontend's functions use one only to store it. But a coroutine that is resumed
-    // is given its frame, which every access to a variable starts from.)
-    if (is_value(c->f->coro_frame) && op_payload(c->f->coro_frame) - 1 < c->f->arg_count) add(op_payload(c->f->coro_frame) - 1, 0);
+    for (u32 i = 0; i < c->f->arg_count; i++) add(i, 0, false);
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
-        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) add(i, k);
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) add(i, k, false);
+    }
+    // What a phi is given may be made where the phi is.
+    for (u32 k = 0; k < c->order_count && an->exact; k++) {
+        const Block& b = c->blocks[c->order[k]];
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && inst_at(c, i).op == OP_PHI; i++) {
+            const Inst& phi = inst_at(c, i);
+            const u32* x = c->extra + phi.a;
+            for (u32 e = 0; e < phi.b && c->values[i].var; e++) {
+                if (!is_value(x[2 * e]) || c->position[x[2 * e + 1]] == ~0u) continue;
+                const u32 from = op_payload(x[2 * e]) - 1;
+                if (!(c->values[from].flags & (VF_CROSS | VF_DEFERRED))) add(from, c->position[x[2 * e + 1]], true);
+            }
+        }
     }
     // The use of a folded address is a use of its parts.
-    auto use = [&](auto& self, Operand o, u32 position) -> void {
+    auto use = [&](auto& self, Operand o, u32 position, u32 at, u32 other) -> void {
         if (!is_value(o)) return;
         const Value& v = *value_of(c, o);
         if (v.flags & (VF_FOLDED | VF_LAZY)) {
             if (!v.var) return;
             const Fold fold = c->folds[v.var];
-            self(self, fold.base, position);
-            self(self, fold.index, position);
+            self(self, fold.base, position, at, 0);
+            self(self, fold.index, position, at, 0);
             return;
         }
-        if (v.var) touch(v.var, position);
+        if (v.var) touch(v.var, position, at, other);
+        // (What drops or adds the bits above a value may be another name for its register.)
+        const Inst& made = inst_at(c, op_payload(o) - 1);
+        if ((made.op == OP_TRUNC || made.op == OP_ZEXT) && !(v.flags & VF_CROSS) && an->exact) self(self, made.a, position, at, 0);
     };
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
@@ -515,22 +607,31 @@ void find_live_ranges(Analysis* an) {
                 for (u32 e = 0; e < inst.b; e++) {
                     u32 from = c->position[x[2 * e + 1]];
                     if (from == ~0u) continue;
-                    if (v.var) touch(v.var, from);  // (written at the end of each block it comes from)
                     const Block& source = c->blocks[x[2 * e + 1]];
-                    passed = c->part_of && inst_at(c, source.first_inst + source.inst_count - 1).op == OP_CATCHSWITCH;
-                    use(use, x[2 * e], from);
+                    const u32 at = source.first_inst + source.inst_count - 1;
+                    if (v.var) weigh(v.var, from);  // (written at the end of each block it comes from)
+                    passed = c->part_of && inst_at(c, at).op == OP_CATCHSWITCH;
+                    use(use, x[2 * e], from, at, v.var);
                     passed = false;
+                    // (What it comes from may choose its register first.)
+                    if (an->exact && v.var && is_value(x[2 * e]) && !(value_of(c, x[2 * e])->flags & (VF_FOLDED | VF_LAZY))) {
+                        an->var_uses.push(VarUse{v.var, k, b.first_inst, value_of(c, x[2 * e])->var});
+                    }
                 }
-                if (v.var) touch(v.var, k);
+                if (v.var) touch(v.var, k, b.first_inst, 0);
                 // (A catchswitch has no code: the funclets reached through it write what its phis are.)
                 if (v.var && c->part_of && inst_at(c, b.first_inst + b.inst_count - 1).op == OP_CATCHSWITCH) c->vars[v.var].part = SEVERAL_PARTS;
                 continue;
             }
             // (A folded address is not an instruction any more; what uses it counts.)
             if (v.flags & (VF_FOLDED | VF_LAZY)) continue;
-            if (v.var && !c->vars[v.var].is_alloca) touch(v.var, k);
-            // (A deferred compare is generated in the block of its user, which is its own.)
-            visit_uses(c, inst, [&](Operand o, UseKind) { use(use, o, k); });
+            const bool value = v.var && !c->vars[v.var].is_alloca;
+            const u32 first = value ? first_operand(c, inst) : 0;
+            const u32 comes_from = is_value(first) && !(value_of(c, first)->flags & (VF_FOLDED | VF_LAZY)) ? value_of(c, first)->var : 0;
+            if (value) touch(v.var, k, i, comes_from);
+            // (A deferred compare or load is generated where it is used, in its own block.)
+            const u32 at = generated_at(an, i);
+            visit_uses(c, inst, [&](Operand o, UseKind) { use(use, o, k, at, value && o == first ? v.var : 0); });
         }
     }
     // Live around the loops it is used in: a value made before a loop and used in it lives to the
@@ -538,6 +639,7 @@ void find_live_ranges(Analysis* an) {
     for (u32 n = 1; n < c->vars.count; n++) {
         Var* v = &c->vars[n];
         if (v->first == ~0u) v->first = v->last = 0;
+        if (an->exact && !v->is_alloca) continue;
         for (bool changed = true; changed;) {
             changed = false;
             for (const Loop& loop : an->loops) {
@@ -554,68 +656,11 @@ void find_live_ranges(Analysis* an) {
     }
 }
 
-}  // namespace
-
-bool take_stretch(Stretches* s, Reg r, u32 first, u32 last) {
-    for (u32 k = s->heads[r]; k; k = s->list[k].next) {
-        if (s->list[k].first <= last && first <= s->list[k].last) return false;
-    }
-    s->heads[r] = s->list.push(Stretch{first, last, s->heads[r]});
-    return true;
-}
-
-namespace {
-
-void choose_registers(Analysis* an) {
-    FnCg* c = an->c;
-    u32 n = c->vars.count;
-    // The callee-saved registers, those that need no REX prefix first.
-    static constexpr Reg general[] = {RBX, RSI, RDI, RBP, R14, R15, R12, R13};
-    static constexpr Reg vector[] = {XMM6, XMM7, XMM8, XMM9, XMM10, XMM11, XMM12, XMM13, XMM14, XMM15};
-    // (What stays has its memory before what does not.)
-    if (an->loops.count) c->loop_consts.reserve(MOST_LOOP_CONSTS);
-    Temp temp = temp_begin(c->scratch);
-    if (!c->returns_twice) {
-        struct Ranked { u32 weight, var; };
-        Ranked* ranked = push_array<Ranked>(c->scratch, n);
-        u32 count = 0;
-        for (u32 k = 1; k < n; k++) ranked[count++] = Ranked{c->vars[k].weight, k};
-        std::sort(ranked, ranked + count, [](const Ranked& x, const Ranked& y) { return x.weight != y.weight ? x.weight > y.weight : x.var < y.var; });
-        Stretches taken = {};
-        taken.list.init(c->scratch);
-        taken.list.push(Stretch{});
-        // (Past the few hundred that matter most, a variable is looked for a register no longer.)
-        for (u32 k = 0; k < count && k < 512; k++) {
-            Var* v = &c->vars[ranked[k].var];
-            // (A coroutine's variables are found from the address of its frame, by its code and by a debugger, so
-            // that is in a register also when funclets use it. Nothing changes it.)
-            bool doubled = v->part == SEVERAL_PARTS && is_value(c->f->coro_frame) && v->inst == op_payload(c->f->coro_frame) - 1 &&
-                           !c->part_of[c->block_of[v->inst]];
-            u32 last = doubled ? min_of(v->last, c->parts[0].last - 1) : v->last;
-            // What more than one part uses is in the frame, where each finds it. So is a variable of the
-            // program that only a funclet uses: it may expect what it was when the funclet last ran.
-            u32 part = v->part == NO_PART || doubled ? 0 : v->part;
-            if (part == SEVERAL_PARTS || (part && v->is_alloca)) continue;
-            u32* saved = saved_registers(c, part);
-            bool xmm = v->cls == C_XMM;
-            Slice<const Reg> set = xmm ? Slice<const Reg>{vector, 10} : Slice<const Reg>{general, 8};
-            for (Reg r : set) {
-                if (r == RBP && (c->dynamic_stack || part)) continue;
-                // A register not used yet costs a save and a restore.
-                if (!(*saved & reg_bit(r)) && v->weight < 4) continue;
-                if (!take_stretch(&taken, r, v->first, last)) continue;
-                v->reg = r;
-                v->doubled = doubled;
-                *saved |= reg_bit(r);
-                break;
-            }
-        }
-        choose_loop_consts(c, Slice<const Loop>{an->loops.data, an->loops.count}, &taken);
-    }
-    temp_end(temp);
-    for (u32 k = 1; k < n; k++) {
+// Those without a register of their own have a place in the frame.
+void place_vars(FnCg* c) {
+    for (u32 k = 1; k < c->vars.count; k++) {
         Var* v = &c->vars[k];
-        if (v->reg != NO_REG && !v->doubled) continue;
+        if (v->only_wanted || (v->reg != NO_REG && !v->doubled)) continue;
         v->slot = frame_alloc(c, max_of<u32>(v->size, 4), max_of<u32>(v->size, 4));
         if (!v->is_alloca) c->values[v->inst].slot = v->slot;
     }
@@ -663,7 +708,8 @@ void analyze(FnCg* c) {
     if (c->failed) return;
     lazy_addresses(&an);
     find_live_ranges(&an);
-    choose_registers(&an);
+    if (c->vars.count > 1 && !c->returns_twice) choose_registers(c, Slice<const VarUse>{an.var_uses.data, an.var_uses.count}, an.exact, Slice<const Loop>{an.loops.data, an.loops.count});
+    place_vars(c);
 }
 
 }  // namespace uc::be

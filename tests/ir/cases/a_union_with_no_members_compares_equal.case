@@ -1,0 +1,2 @@
+union A { bool operator==(const A&) const = default; };
+int run() { A a; A b; return (a == b) * 10 + (a != b); }

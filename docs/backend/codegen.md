@@ -8,7 +8,8 @@ parts are, what is not generated yet, and how it is tested.
 
 | File in `src/backend` | What it does |
 |---|---|
-| `cg_analyze.cpp` | Before the pass: block order, use counts, and which variables get a callee-saved register |
+| `cg_analyze.cpp` | Before the pass: block order, use counts, and which values and slots are variables |
+| `cg_registers.cpp` | Which variables get a register of their own, and where each value is live |
 | `codegen.cpp`, `cg.h` | The pass itself: registers, frame slots, prologue, epilogue and unwind codes |
 | `cg_scalar.cpp`, `cg_memory.cpp`, `cg_call.cpp` | Integers and floats; loads, stores, atomics and block copies; calls, returns and variable arguments |
 | `cg_vector.cpp`, `cg_vector_cast.cpp`, `cg_shuffle.cpp` | [Vectors](#vectors): arithmetic, compares and selects; conversions and masks; shuffles, inserts and extracts |
@@ -22,6 +23,18 @@ parts are, what is not generated yet, and how it is tested.
 | `codeview.h`, `codeview.cpp`, `codeview_types.h`, `codeview_types.cpp`, `blake3.h`, `blake3.cpp`, `metadata.h`, `metadata.cpp` | [Debug information](#debug-information): the symbols, the types, the hash of a type, and reading the metadata nodes they come from |
 | `coro.h`, `coro.cpp` | Before all of it: coroutines made into ordinary functions ([coroutines.md](coroutines.md)) |
 | `compile.h`, `compile.cpp` | The steps in a row, as `ucc.exe` calls them with `UCC_BACKEND=ours` ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
+
+## Smaller and faster forms
+
+- **Division by a constant** (`gen_divide_constant` in `cg_scalar.cpp`) multiplies by a number that takes the
+  place of the reciprocal, or shifts, at every width, signed and unsigned, for the quotient and the remainder.
+- **Jumps** are written with a distance of four bytes, because the code they go to is mostly not there yet. When all
+  of a function is, those that go less than 128 bytes are made two bytes long and the rest moves up
+  (`shorten_jumps` in `codegen.cpp`). A function with inline assembly keeps the long ones.
+- **Loads and bit tests.** A load with one use is part of the instruction that uses it (`add`, `cmp`, `mulsd` and the like
+  can read memory), when nothing between the two writes memory (`used_from_memory` in `cg_analyze.cpp`). An `and` that is only
+  compared with zero is a `test` (`only_tested`).
+- **`getelementptr`** is one `lea` into the register the address is wanted in, when it has one index that changes.
 
 ## Vectors
 
@@ -87,6 +100,13 @@ in four steps, and a function in which nothing is caught or cleaned up skips the
 4. **Tables** (`write_eh_tables`), into `.xdata` after the unwind information: `FuncInfo` with its
    unwind, try, handler and ip-to-state maps for `__CxxFrameHandler3`; a scope table for
    `__C_specific_handler`, whose entries go from the innermost `__try` out.
+
+**Registers of variables.** A value used in several blocks has its register only where it is live, to the instruction,
+so a phi, its next value and what it started from are usually one register. Two may meet at an instruction that reads
+all its operands before it writes its result (`reads_first`), and where a phi is given that value. Variables may also
+have `r9` and `r10` in blocks without a call or anything else that names registers (`needs_all`); temporaries do
+without them there, and a function in which that leaves an instruction too few is generated again without. A function
+that handles exceptions keeps the older rule: a register from the first to the last block that uses the value.
 
 **What may be in a register.** A value or variable that only the function itself uses keeps its
 callee-saved register: the unwinder brings those back to what they were at the call before it goes on.
@@ -180,5 +200,9 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
 - **Vectors.** `vector_test.py` makes functions of one random vector operation each, and loops with more
   vectors alive than there are registers, for a processor with SSE2, SSSE3 and SSE4.2. The
   interpreter, our code and LLVM's must give the same.
+- **Division.** `divide_test.py` divides numbers near every edge by some hundred constants, and by the same numbers
+  from memory with the processor's own instruction.
+- **Loops and jumps.** `loop_test.py` makes 400 loops, each with its limit in the code and with it in memory, and
+  bodies whose size puts the jumps over them on either side of 128 bytes.
 - **`tests/backend/codegen`** has a small program for each thing found that no suite has in it.
 - **CI** runs all of it in the job "Backend code generator".

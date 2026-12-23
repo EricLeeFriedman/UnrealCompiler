@@ -1,5 +1,5 @@
 // Inside the code generator: the state of the function being generated, and what its files
-// (codegen.cpp, cg_analyze.cpp, cg_scalar.cpp, cg_memory.cpp, cg_call.cpp, cg_intrinsic.cpp,
+// (codegen.cpp, cg_analyze.cpp, cg_registers.cpp, cg_scalar.cpp, cg_memory.cpp, cg_call.cpp, cg_intrinsic.cpp,
 // cg_vector.cpp, cg_vector_cast.cpp, cg_shuffle.cpp, cg_loop_const.cpp, cg_wide.cpp, cg_lane.cpp,
 // cg_x86.cpp, cg_asm.cpp) call in each other. The design is described at the top of codegen.cpp.
 #pragma once
@@ -40,7 +40,8 @@ constexpr u8
     VF_ZX = 4,       // the bits above its width are zero
     VF_LAZY = 8,     // an address that is a constant distance from the frame or a symbol: computed where used
     VF_FOLDED = 16,  // an address only used as one, in its own block: part of the using instruction
-    VF_DEFERRED = 32,  // a compare whose one use is the branch or select that consumes the flags
+    VF_DEFERRED = 32,  // made by what uses it: a compare whose one use is the branch or select that consumes the flags,
+                       // a load whose one use can read memory itself, or an `and` that is only compared with zero
     VF_ALIAS = 64,   // read from a promoted variable's register, which still holds it
     VF_DEAD = 128;   // not used by anything, and nothing is lost without it
 
@@ -77,12 +78,22 @@ struct Var {
     u8 is_alloca;
     i32 slot;          // when it has no register, or is `doubled`
     u32 first, last;   // the blocks (by position) between which it is live
+    bool gaps;         // a value: but not in all of them
+    bool only_wanted;  // a value of one block that a phi is given: it is a variable only in that phi's register
     u32 weight;        // accesses, eight times as many for each loop they are in
     TypeId type;
     u32 part;          // the only part of the function it is used in, or SEVERAL_PARTS
     bool doubled;      // in its register for the function itself, and in its slot for the funclets
 };
 UC_ASSERT_PLAIN_DATA(Var);
+// Where a value that is a variable is used or made.
+struct VarUse {
+    u32 var;
+    u32 position;      // of the block
+    u32 at;            // the instruction
+    u32 other;         // a variable it becomes there, or comes from, or 0
+};
+UC_ASSERT_PLAIN_DATA(VarUse);
 constexpr u32 NO_PART = 0xFFFFFFFF, SEVERAL_PARTS = 0xFFFFFFFE;
 
 // A constant of the pool that is in a register while an innermost loop runs. The block that goes to
@@ -149,6 +160,12 @@ struct EhCall {
 };
 UC_ASSERT_PLAIN_DATA(EhCall);
 
+// No-ops before a loop, so that it starts at a multiple of LOOP_ALIGN.
+struct LoopPad {
+    u32 offset, size;  // in the body
+};
+UC_ASSERT_PLAIN_DATA(LoopPad);
+
 struct EhTables;        // what cg_eh.cpp knows of the function's pads
 
 enum EhKind : u8 { EH_NONE = 0, EH_CXX /* __CxxFrameHandler3 */, EH_SEH /* __C_specific_handler */ };
@@ -189,6 +206,9 @@ struct FnCg {
     u32 owner[32];       // the value (its instruction plus one) a temporary register holds, or 0
     u32 temps;           // registers temporaries may take: the caller-saved ones, and what was taken of spare_xmms
     u32 spare_xmms;      // callee-saved ones no variable was given: for temporaries, in a loop that has too many
+    u32* lent;           // by position: those they may not, which variables have there; or null
+    bool lend;           // variables may have some of those registers
+    bool out_of_registers;
     u32 locked;          // registers this instruction is using
     u32 taken;           // registers this instruction took for itself: free again after it
     u32 next_victim;
@@ -238,7 +258,9 @@ struct FnCg {
     bool has_asm;
 
     bool aligned;            // offsets in the body are aligned as they are in memory
+    Array<LoopPad> pads;
 
+    bool flags_free;         // nobody reads the flags as they are now: zero is made by xor
     u32 epilogue;            // the label of the code that returns
     bool epilogue_used;
     Array<EpilogueField> epilogue_fields;
@@ -283,6 +305,9 @@ inline bool is_vector(FnCg* c, TypeId t) { return c->m->types.data[t].kind == TY
 // ---- analysis (cg_analyze.cpp) --------------------------------------------------------------------
 
 void analyze(FnCg* c);
+// (cg_registers.cpp) Gives registers to the variables that matter most. `exact`: a value has its own
+// only where `uses` say that it is live, and else in every block from its first to its last.
+void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const Loop> loops);
 
 // Calls visit(operand, type) for every value `inst` uses (not a phi's), and use_kind as below.
 enum UseKind : u8 { USE_PLAIN = 0, USE_ADDRESS /* of a load or store */, USE_STORED, USE_CONDITION, USE_PTR_BASE };
@@ -387,6 +412,10 @@ void zero_mem(FnCg* c, const Mem& to, u32 size);
 void break_aliases(FnCg* c, u32 var);
 void gen_load(FnCg* c, u32 i, const Inst& inst);
 void gen_store(FnCg* c, u32 i, const Inst& inst);
+// Whether the operand is a load that waits for this use, and then the memory it reads. `consume` is as for any value.
+bool is_memory(FnCg* c, Operand o);
+bool is_deferred(FnCg* c, Operand o, u8 op);  // whether `o` is an instruction of this kind that its use makes
+Mem use_loaded(FnCg* c, Operand o);
 void gen_alloca(FnCg* c, u32 i, const Inst& inst);
 void gen_ptradd(FnCg* c, u32 i, const Inst& inst);
 void gen_gep(FnCg* c, u32 i, const Inst& inst);
@@ -586,7 +615,7 @@ inline const Str* called_asm(const FnCg* c, const CallWords* call) {
 
 // ---- the function (codegen.cpp) -------------------------------------------------------------------
 
-void gen_edge(FnCg* c, u32 to);  // what the phis of block `to` get when control comes from the current block
+void gen_edge(FnCg* c, u32 to, bool flags_wanted = false);  // flags_wanted: a jump after it reads them  // what the phis of block `to` get when control comes from the current block
 bool edge_has_moves(FnCg* c, u32 to);
 void jump_to_block(FnCg* c, u32 to);  // nothing when it is generated next
 void emit_epilogue(FnCg* c);  // up to the return, without it

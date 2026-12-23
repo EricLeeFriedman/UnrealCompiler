@@ -1,0 +1,4 @@
+// The same in C, where a call of an undeclared name takes the library's declaration.
+double logb(double x) { return x + 7; }
+static int cbrt(int x) { return x * 2; }
+int run(void) { volatile double one = 1.0; return (int)logb(one) + cbrt(5) * 100; }

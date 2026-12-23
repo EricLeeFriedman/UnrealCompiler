@@ -38,7 +38,7 @@ How programs run, one of:
   (default)     The module is retargeted to this machine and linked by clang, as
                 tests/conformance/conformance.py runs programs off Windows.
   --runner CMD  The objects are made for Windows and CMD runs them, with {objects} in it. When one
-                of the backends is our own (`ours`), CMD is ucc-objrun unless given.
+                of the backends is our own (`ours`, `ours-opt`), CMD is ucc-objrun unless given.
 
 `check` does one program from its source files: exit status 0 when the backends differ and 1 when
 they agree. It is the test a source reducer (cvise, creduce) wants: `--reduce` on `run` starts one
@@ -332,7 +332,7 @@ def ready(args):
     args.slowest_backend = bisect_backends.backend_from(args.slowest, args.clang)
     if getattr(args, "ucc_frontend", None):
         args.ucc_frontend = os.path.abspath(args.ucc_frontend)
-    if not args.runner and backends.OUR_BACKEND in (args.good, args.bad, args.slowest):
+    if not args.runner and any(b in backends.OURS for b in (args.good, args.bad, args.slowest)):
         args.runner = '"%s" {objects}' % backends.default_objrun()   # (our own backend writes Windows objects only)
     args.frontends = ["clang"] + (["ucc"] if getattr(args, "ucc_frontend", None) else [])
 

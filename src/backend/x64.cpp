@@ -219,7 +219,7 @@ void pop_r(Asm* a, Reg r) {
 
 namespace {
 void put_target(Asm* a, u32 target) {
-    a->fixups.push(Fixup{asm_at(a), target});
+    a->fixups.push(Fixup{asm_at(a), target | JUMP_BIT});
     put32(a, 0);
 }
 void put_ref(Asm* a, u32 ref) {

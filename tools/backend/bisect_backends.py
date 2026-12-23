@@ -20,7 +20,7 @@ the failure going, which is one function when one function is wrong, found in ab
 2 x log2(count) tests, and is still right when the failure needs two.
 
 A backend is a command that makes an object from a module, with {in} and {out} in it, or one of
-llvm-O0, llvm-O1, llvm-O2 (clang, as --clang names it, on the module), ours (our own backend).
+llvm-O0, llvm-O1, llvm-O2 (clang, as --clang names it, on the module), ours (our own backend), ours-opt (with its optimizer).
 
 How a mixture is tested, one of:
   --test CMD    CMD is run with {objects} (the objects, in the modules' order) or {rsp} (a file
@@ -99,7 +99,7 @@ def backend_from(spec, clang="clang", timeout=600):
             rc, out = run_command([clang, "-c", "-w", level] + (["--target=" + triple.group(1)] if triple else []) + [module, "-o", obj], timeout)
             return rc == 0 and os.path.exists(obj), out
         return clang_module
-    if spec == backends.OUR_BACKEND:
+    if spec in backends.OURS:
         return lambda module, obj: backends.compile_module(spec, module, obj, clang, timeout)
     if "{in}" not in spec or "{out}" not in spec:
         raise ValueError("a backend's command needs {in} and {out}: " + spec)

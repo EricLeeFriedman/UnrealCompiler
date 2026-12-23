@@ -51,7 +51,7 @@ L0:
   ret i1 %t2
 }
 
-define internal i32 @"??$call@V<lambda_1>@same@Holder@@@@YAHV<lambda_1>@same@Holder@@@Z"(i8 %a0) {
+define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@same@Holder@@@@YAHV<lambda_1>@same@Holder@@@Z"(i8 %a0) comdat {
 L0:
   %v21 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v21, align 1
@@ -65,6 +65,8 @@ L3:
   %t1 = phi i32 [ 7, %L1 ], [ 1, %L2 ]
   ret i32 %t1
 }
+
+$"??$call@V<lambda_1>@same@Holder@@@@YAHV<lambda_1>@same@Holder@@@Z" = comdat any
 
 @"?same@Holder@@2V<lambda_1>@01@B" = linkonce_odr dso_local constant [1 x i8] zeroinitializer, comdat, align 1
 

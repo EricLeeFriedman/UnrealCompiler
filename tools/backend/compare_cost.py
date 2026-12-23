@@ -21,6 +21,7 @@ The return address and space allocated while the function runs (alloca) are not 
 
 Options:
     --backend EXE    ucc-backend (default: the one in build/)
+    --opt            our backend with its optimizer
     --levels L,...   LLVM's levels (default O0,O2)
     --repeat N       runs of each compile, the quickest counts (default 3)
     --worst N        how many of the largest frame differences to list (default 20)
@@ -149,7 +150,7 @@ def llvm(args, level, module, out):
 
 def ours(args, module, out):
     """({step: ms}, functions, instructions, bytes of the module), or (None, reason, function)."""
-    r = subprocess.run([args.backend, "times", "--repeat", str(args.repeat), "-o", out, module],
+    r = subprocess.run([args.backend, "times", *args.opt, "--repeat", str(args.repeat), "-o", out, module],
                        capture_output=True, encoding="utf-8", errors="replace")
     fields = r.stdout.rstrip("\n").split("\t")
     if r.returncode < 0 or len(fields) < 2:
@@ -250,6 +251,7 @@ def main(argv=None, out=sys.stdout):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--clang", required=True)
     parser.add_argument("--backend", default=backends.default_ucc_backend())
+    parser.add_argument("--opt", action="store_const", const=["--opt"], default=[])
     parser.add_argument("--levels", default="O0,O2", type=lambda s: s.split(","))
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--worst", type=int, default=20)

@@ -142,8 +142,8 @@ QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count,
 QualType type_without_noexcept(Sema* s, QualType type) {
     QualType c = canonical(s, type);
     const Type f = type_of(s, c);
-    if (f.kind != TypeKind::Function || !(f.flags & kTypeNoexcept) || (f.flags & kTypeUnresolvedPart)) return c;
-    return canonical(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~kTypeNoexcept)));
+    if (f.kind != TypeKind::Function || !(f.flags & (kTypeNoexcept | kTypeVectorcall)) || (f.flags & kTypeUnresolvedPart)) return c;
+    return canonical(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~(kTypeNoexcept | kTypeVectorcall))));
 }
 
 QualType type_record(Sema* s, u32 class_decl, u32 inst) {
@@ -712,6 +712,16 @@ bool sema_name_is_declared(Sema* s, u32 ident) {
             const u32* have = s->declared_names.find(decl.name);
             if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
         }
+        // (What an __if_exists that was stepped over may declare.)
+        for (u32 i = 0; i < p->skipped_groups.count; ++i) {
+            u32 depth = 0;
+            for (u32 t = p->skipped_groups.data[i]; t < p->toks.count; ++t) {
+                const PpToken& tok = p->toks.data[t];
+                depth += tok.kind == Tok::LBrace;
+                if (tok.kind == Tok::RBrace && --depth == 0) break;
+                if (tok.kind == Tok::Identifier && tok.reserved == 0) s->declared_names.put(tok.ident, 1);
+            }
+        }
     }
     if (p->module_unit != 0) return true;  // (what a module exports is not read: any name may be declared there)
     return s->declared_names.find(ident) != nullptr;
@@ -740,6 +750,12 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
         case DiagCode::NoMember: return "the class has no member of this name";
         case DiagCode::BitFieldTooWide: return "the width of a bit-field exceeds the width of its type";
+        case DiagCode::AmbiguousConversion: return "the class converts to the type wanted here by two conversion functions that are equally good";
+        case DiagCode::AmbiguousConstructor: return "the call of the class's constructors is ambiguous: two are equally good";
+        case DiagCode::BaseInTwoPlaces: return "the class has more than one base of the class pointed to: which one is meant is ambiguous";
+        case DiagCode::BaseInaccessible: return "this base class is also a base of another base: no conversion can name it (it is ambiguous)";
+        case DiagCode::AmbiguousSpecialization: return "two partial specializations of the class template match, neither more specialized than the other";
+        case DiagCode::AmbiguousReference: return "a name that is in two namespaces that using-directives make visible here";
         case DiagCode::MemberInTwoBases: return "a member of this name is in two base classes of the object's class";
         case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
@@ -900,6 +916,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->mangled.init(&s->arena, 1 << 10);
     s->mangled_text.init(&s->arena);
     s->static_closures.init(&s->arena, 1 << 8);
+    s->static_templates.init(&s->arena, 1 << 8);
     s->body_insts.init(&s->arena, 64);
     s->body_inst_index.init(&s->arena, 1 << 8);
     s->body_inst_next.init(&s->arena, 64);
@@ -920,6 +937,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->deduction_insts.init(&s->arena);
     s->deductions.init(&s->arena, 1 << 10);
     s->assignable_members.init(&s->arena, 1 << 8);
+    s->moved_members.init(&s->arena, 1 << 8);
     s->lambda_functions.init(&s->arena, 1 << 8);
     s->models.init(&s->arena, 1 << 8);
     s->operator_results.init(&s->arena, 1 << 10);

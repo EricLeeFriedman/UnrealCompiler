@@ -214,6 +214,8 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     const char* other = nullptr;  // something besides compiling to an object
     for (Str a : args) {
         if (is(a, "/c") || is(a, "-c")) compile_only = true;
+        else if (is(a, "/Od") || is(a, "-Od")) cc.no_optimize = true;
+        else if (starts_with(a, "/O") || starts_with(a, "-O")) cc.no_optimize = false;
         else if (starts_with(a, "/Fo") || starts_with(a, "-Fo")) cc.object = after(a, 3);
         else if (starts_with(a, "/Yc") || starts_with(a, "-Yc")) creates_pch = true;
         else if (starts_with(a, "/Fp") || starts_with(a, "-Fp")) pch = after(a, 3);

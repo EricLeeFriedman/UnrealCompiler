@@ -102,6 +102,19 @@ class Test:
             r = subprocess.run([self.args.objrun, str(self.root / "ours" / "unit.obj")], capture_output=True, text=True, timeout=60)
             self.check((r.returncode, r.stdout) == (0, "answer 42\n"), "the program runs: %d %r %r" % (r.returncode, r.stdout, r.stderr))
 
+        print("- the optimizer", flush=True)
+        code, err, smaller, log = self.compile("optimized", GOOD, backend="ours", UCC_BACKEND_OPT="1")
+        self.check(code == 0 and ours(smaller) and smaller != first and log[0][3] == "backend: ours", "UCC_BACKEND_OPT=1: other code: %d %s %s" % (code, err, log))
+        if sys.platform.startswith("linux") and os.uname().machine == "x86_64":
+            r = subprocess.run([self.args.objrun, str(self.root / "optimized" / "unit.obj")], capture_output=True, text=True, timeout=60)
+            self.check((r.returncode, r.stdout) == (0, "answer 42\n"), "which does the same: %d %r %r" % (r.returncode, r.stdout, r.stderr))
+        for flags, setting, same, what in ((["/O2", "/Od"], "1", True, "not with /Od"), (["/Od", "/O2"], "1", False, "but when /O2 comes after it"),
+                                           ([], "0", True, "not when it is 0"), ([], "--opt-limit=1 --opt-check", False, "with flags of its own")):
+            code, err, obj, _ = self.compile("optimized", GOOD, *flags, backend="ours", UCC_BACKEND_OPT=setting)
+            self.check(code == 0 and ours(obj) and (obj == first) == same, "%s: %d %s" % (what, code, err))
+        code, err, obj, _ = self.compile("typo", GOOD, backend="ours", UCC_BACKEND_OPT="yes")
+        self.check(code == FAILURE and obj is None and "UCC_BACKEND_OPT" in err, "a value that means nothing is an error: %d %r" % (code, err))
+
         print("- a server started without the switch", flush=True)
         # A compile that needs the server starts one with the environment it has: no UCC_BACKEND.
         e = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}

@@ -1,0 +1,13 @@
+// "decltype(T(), char())" has no type where T is only declared: the first overload is out.
+struct Declared;
+struct Defined {};
+template <class T> struct Makes {
+  typedef char yes;
+  template <class U, class> static decltype(U(), yes()) ask(int);
+  template <class, class> static int ask(...);
+  static const bool value = sizeof(ask<T, int>(0)) == 1;
+};
+template <bool B> int which() { return B ? 2 : 3; }
+int run() {
+  return which<Makes<Declared>::value>() * 100 + which<Makes<Defined>::value>() * 10 + (Makes<Declared>::value ? 5 : 7);
+}

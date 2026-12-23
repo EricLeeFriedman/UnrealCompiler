@@ -1,0 +1,49 @@
+// The type of a number given to a template parameter declared "auto" where it isn't a literal's: a long (as wide as an int), a
+// short, an enumerator, what an operator makes of them, a default argument, another parameter, an element of a pack; and the specializations for one type.
+extern "C" int printf(const char*, ...);
+
+template <class T> struct Name { enum : int { value = 0 }; };
+template <> struct Name<int> { enum : int { value = 1 }; };
+template <> struct Name<unsigned> { enum : int { value = 2 }; };
+template <> struct Name<long> { enum : int { value = 3 }; };
+template <> struct Name<unsigned long> { enum : int { value = 4 }; };
+template <> struct Name<long long> { enum : int { value = 5 }; };
+template <> struct Name<short> { enum : int { value = 6 }; };
+template <> struct Name<char> { enum : int { value = 7 }; };
+template <> struct Name<bool> { enum : int { value = 8 }; };
+
+enum E : long { e = 2 };
+template <> struct Name<E> { enum : int { value = 9 }; };
+
+template <auto V> struct Num { static constexpr int n = Name<decltype(V)>::value; };
+template <auto V> using Next = Num<V + 1>;
+template <auto V = 3u> struct Default { static constexpr int n = Name<decltype(V)>::value; };
+template <auto V> int number(Num<V>*) { return Name<decltype(V)>::value * 100 + V; }
+
+template <auto V> struct Pick { static constexpr int n = 0; };
+template <> struct Pick<2> { static constexpr int n = 1; };
+template <> struct Pick<2u> { static constexpr int n = 2; };
+template <long L> struct Pick<L> { static constexpr int n = 30 + L; };
+
+template <auto... V> int sizes() {
+    int all = 0;
+    ((all = all * 10 + sizeof(V)), ...);
+    return all;
+}
+
+int run() {
+    constexpr long constant = 2;
+    printf("%d %d %d %d\n", Num<2>::n, Num<2L>::n, Num<2ul>::n, Num<constant>::n);
+    printf("%d %d %d %d\n", Num<(short)2>::n, Num<(char)2>::n, Num<-2L>::n, Num<~2ul>::n);
+    printf("%d %d %d %d\n", Next<2>::n, Next<2L>::n, Next<(short)2>::n, Next<2ul>::n);
+    printf("%d %d %d\n", Num<(2L << 1)>::n, Num<(2 << 1L)>::n, Num<(2L < 3)>::n);
+    printf("%d %d %d\n", Num<(true ? 2L : 1)>::n, Num<-(short)2>::n, Num<(short)1 + (short)1>::n);
+    printf("%d %d %d %d\n", Num<2L + 1u>::n, Num<2L + 1ll>::n, Num<e>::n, Num<sizeof(int) + 0L>::n);
+    printf("%d %d %d\n", Num<((short)2 | (short)1)>::n, Num<(2L | 1L)>::n, Num<~(short)2>::n);
+    printf("%d %d %d\n", Num<+(char)2>::n, Num<(2ul & 3L)>::n, Num<((void)0, 2L)>::n);
+    printf("%d %d\n", Default<>::n, Default<3>::n);
+    printf("%d %d %d\n", number(static_cast<Num<2>*>(nullptr)), number(static_cast<Num<2L>*>(nullptr)), number(static_cast<Num<2ll>*>(nullptr)));
+    printf("%d %d %d %d\n", Pick<2>::n, Pick<2u>::n, Pick<2L>::n, Pick<2ll>::n);
+    printf("%d %d\n", sizes<(char)2, 2, 3ll>(), sizes<2ll, (short)2>());
+    return 0;
+}

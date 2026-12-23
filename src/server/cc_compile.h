@@ -51,11 +51,12 @@
 // this process inherits: the compile server is not on this route, so what it was started with does
 // not matter. Nothing kept between compiles depends on it: the predefined macros and a precompiled
 // header's image are the same for both backends, and a split compile's module is too. The object is
-// the module's at -O0 whatever /O says, has no debug info, and has a zero time stamp, as LLVM's
-// here. A module our backend does not compile goes to LLVM whole, as if the switch were off, and
+// the module's at -O0 whatever /O says, unless UCC_BACKEND_OPT turns our optimizer on for compiles
+// without /Od, and has a zero time stamp, as LLVM's here. A module our backend does not compile goes to LLVM whole, as if the switch were off, and
 // the compile's line in the frontend log says so and why; with kCcBackendOursOnly it is an error.
 #pragma once
 
+#include "backend/compile.h"
 #include "server/cc_args.h"
 
 namespace uc::ucc {
@@ -108,6 +109,7 @@ struct CcSettings {
     bool profile;         // a phase record in <object>.ucc.prof (UCC_PROFILE, docs/profiling.md)
     u32 stage;            // 0: the whole compile; kCcStageIr or kCcStageLlvm: one half of it
     u32 backend;          // kCcBackend*
+    be::OptSettings optimizer;  // our backend's, for a compile without /Od (UCC_BACKEND_OPT)
     bool worker;          // the process compiles more after this (server/worker.h): a compile that succeeds gives
                           //   back all its memory
 };

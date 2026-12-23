@@ -75,6 +75,104 @@ void gen_shift(FnCg* c, u32 i, const Inst& inst) {
     def_done(c, i, inst.op == OP_LSHR || ti.bits == 32 ? VF_ZX : u8{0});
 }
 
+// 2^(64 + shift) / by, whose quotient fits 64 bits: that is, by > 2^shift.
+u64 divide_power(u32 shift, u64 by, u64* rest) {
+    u64 left = u64{1} << shift, quotient = 0;
+    for (u32 k = 0; k < 64; k++) {
+        const bool over = left >> 63;
+        left <<= 1;
+        quotient <<= 1;
+        if (over || left >= by) {
+            left -= by;
+            quotient |= 1;
+        }
+    }
+    *rest = left;
+    return quotient;
+}
+
+// x / by for a constant without dividing: the high half of x times 2^64 / by, rounded up, where the rounding
+// is too small to show in the quotient (Granlund and Montgomery, 1994). x is in rax with 64 bits, extended.
+// Leaves the quotient in rdx, and x in SCRATCH. `by` is neither 0 nor a power of 2; of a signed division, its magnitude.
+void multiply_to_divide(FnCg* c, u64 by, u32 bits, bool sign) {
+    Asm* a = &c->a;
+    u64 rest = 0;
+    mov_rr(a, 8, SCRATCH, RAX);
+    if (bits <= 32) {
+        mov_ri(a, RDX, divide_power(0, by, &rest) + 1);
+        unary_r(a, sign ? UN_IMUL : UN_MUL, 8, RDX);
+    } else {
+        const u32 log = 63 - static_cast<u32>(std::countl_zero(by));
+        u32 shift = sign ? log - 1 : log;
+        u64 factor = divide_power(shift, by, &rest) + 1;
+        const bool exact = by - rest <= u64{1} << (sign ? shift + 1 : shift);
+        if (!exact && sign) factor = divide_power(++shift, by, &rest) + 1;
+        if (!exact && !sign) {
+            // The factor takes 65 bits: 2^64 and what is left of 2^(65 + log) / by. Its quotient is added without a carry out.
+            const u64 half = divide_power(log, by, &rest);
+            factor = half * 2 + (rest >= by - rest ? 1 : 0) + 1;
+        }
+        mov_ri(a, RDX, factor);
+        unary_r(a, sign ? UN_IMUL : UN_MUL, 8, RDX);
+        if (!exact && sign) alu_rr(a, ALU_ADD, 8, RDX, SCRATCH);  // (a factor of 2^63 and more was negative)
+        if (!exact && !sign) {
+            mov_rr(a, 8, RAX, SCRATCH);
+            alu_rr(a, ALU_SUB, 8, RAX, RDX);
+            shift_ri(a, SH_SHR, 8, RAX, 1);
+            alu_rr(a, ALU_ADD, 8, RDX, RAX);
+        }
+        if (shift) shift_ri(a, sign ? SH_SAR : SH_SHR, 8, RDX, static_cast<u8>(shift));
+    }
+    if (sign) {  // towards zero
+        mov_rr(a, 8, RAX, SCRATCH);
+        shift_ri(a, SH_SHR, 8, RAX, 63);
+        alu_rr(a, ALU_ADD, 8, RDX, RAX);
+    }
+}
+
+// Division by a constant that is no power of 2, or signed by one. False: it is not one this does.
+bool gen_divide_constant(FnCg* c, u32 i, const Inst& inst, i64 value, bool sign, bool rest) {
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, inst.type);
+    if (ti.bits > 64 || value == 0) return false;
+    u64 by = static_cast<u64>(value);
+    if (!sign && ti.bits < 64) by &= (u64{1} << ti.bits) - 1;
+    if (sign && value < 0) by = 0 - by;
+    if (by == 1 || (!sign && is_pow2(by)) || by >> 63) return false;
+    claim(c, RDX);
+    load_fixed(c, RAX, inst.a, inst.type);
+    if (ti.bits < 64) extend_reg(c, RAX, RAX, ti.bits, sign, 8);
+    consume(c, inst.a);
+    if (is_pow2(by)) {
+        // What a shift would round down is moved up first, when negative.
+        const u8 log = static_cast<u8>(std::countr_zero(by));
+        mov_rr(a, 8, SCRATCH, RAX);
+        mov_rr(a, 8, RDX, RAX);
+        if (log > 1) shift_ri(a, SH_SAR, 8, RDX, 63);
+        shift_ri(a, SH_SHR, 8, RDX, static_cast<u8>(64 - log));
+        alu_rr(a, ALU_ADD, 8, RDX, RAX);
+        shift_ri(a, SH_SAR, 8, RDX, log);
+    } else {
+        multiply_to_divide(c, by, ti.bits, sign);
+    }
+    if (rest) {
+        if (by <= INT32_MAX) {
+            imul_rri(a, ti.size, RDX, RDX, static_cast<i32>(by));
+        } else {
+            mov_ri(a, RAX, by);
+            x_rr(a, x_size(X_IMUL, ti.size), RDX, RAX);
+        }
+        mov_rr(a, ti.size, RAX, SCRATCH);
+        alu_rr(a, ALU_SUB, ti.size, RAX, RDX);
+        def_from(c, i, RAX, !sign || ti.bits == 32 ? VF_ZX : u8{0});
+        return true;
+    }
+    if (sign && value < 0) unary_r(a, UN_NEG, ti.size, RDX);
+    else if (sign && ti.bits == 32) mov_rr(a, 4, RDX, RDX);
+    def_from(c, i, RDX, !sign || ti.bits == 32 ? VF_ZX : u8{0});
+    return true;
+}
+
 void gen_divide(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     const TyInfo ti = type_info(c, inst.type);
@@ -93,6 +191,7 @@ void gen_divide(FnCg* c, u32 i, const Inst& inst) {
             return;
         }
     }
+    if (const_int(c, inst.b, inst.type, &by) && gen_divide_constant(c, i, inst, by, sign, rest)) return;
     claim(c, RDX);
     load_fixed(c, RAX, inst.a, inst.type);
     if (ti.bits != u32{ti.size} * 8) extend_reg(c, RAX, RAX, ti.bits, sign, ti.size);
@@ -153,9 +252,40 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
         def_done(c, i, clean);
         return;
     }
+    if (i64 mask = 0; inst.op == OP_AND && ti.bits == 64 && const_int(c, q, inst.type, &mask) && mask == 0xFFFFFFFF) {
+        Reg x = use_reg(c, p, inst.type);
+        consume(c, p);
+        mov_rr(a, 4, def_reg(c, i, x), x);
+        def_done(c, i, VF_ZX);
+        return;
+    }
+    if (inst.op != OP_SUB && is_memory(c, p)) std::swap(p, q);
+    if (is_memory(c, q)) {
+        Reg x = use_reg(c, p, inst.type);
+        const Mem m = use_loaded(c, q);
+        consume(c, p);
+        consume(c, q);
+        Reg to = def_reg(c, i, x);
+        const bool in_address = to != x && (to == m.base || to == m.index);
+        if (in_address) mov_rm(a, ti.size, SCRATCH, m);
+        if (to != x) mov_rr(a, ti.size, to, x);
+        if (inst.op == OP_MUL) {
+            if (in_address) x_rr(a, x_size(X_IMUL, ti.size), to, SCRATCH);
+            else x_rm(a, x_size(X_IMUL, ti.size), to, m);
+        } else {
+            const Alu op = inst.op == OP_ADD ? ALU_ADD : inst.op == OP_SUB ? ALU_SUB : inst.op == OP_AND ? ALU_AND : inst.op == OP_OR ? ALU_OR : ALU_XOR;
+            if (in_address) alu_rr(a, op, ti.size, to, SCRATCH);
+            else alu_rm(a, op, ti.size, to, m);
+        }
+        def_done(c, i, clean);
+        return;
+    }
     Reg x = use_reg(c, p, inst.type), y = use_reg(c, q, inst.type);
     consume(c, p);
     consume(c, q);
+    // (Made in the operand whose register is free now, when only one's is.)
+    auto is_free = [&](Reg r) { return (c->temps & reg_bit(r)) && !c->owner[r]; };
+    if (inst.op != OP_SUB && !is_free(x) && is_free(y)) std::swap(x, y);
     Reg to = def_reg(c, i, x);
     if (inst.op == OP_MUL) {
         if (to == y) std::swap(x, y);
@@ -225,7 +355,18 @@ void gen_fp_binary(FnCg* c, u32 i, const Inst& inst) {
         p = inst.b;
         q = inst.a;
     }
+    if ((inst.op == OP_FADD || inst.op == OP_FMUL) && is_memory(c, p) && !fp_constant(c, q)) std::swap(p, q);
     Reg x = use_reg(c, p, inst.type);
+    if (is_memory(c, q)) {
+        const Mem m = use_loaded(c, q);
+        consume(c, p);
+        consume(c, q);
+        Reg to = def_reg(c, i, x);
+        if (to != x) x_rr(a, X_MOVAPS, to, x);
+        x_rm(a, op, to, m);
+        def_done(c, i);
+        return;
+    }
     if (fp_constant(c, q)) {
         consume(c, p);
         Reg to = def_reg(c, i, x);
@@ -238,6 +379,7 @@ void gen_fp_binary(FnCg* c, u32 i, const Inst& inst) {
     consume(c, p);
     consume(c, q);
     Reg to = def_reg(c, i, x);
+    if (to == y && to != x && (inst.op == OP_FADD || inst.op == OP_FMUL)) std::swap(x, y);
     if (to == y && to != x) {
         x_rr(a, X_MOVAPS, XSCRATCH, y);
         y = XSCRATCH;
@@ -371,6 +513,8 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
         Reg x = use_reg(c, p, cmp.type);
         if (fp_constant(c, q)) {
             x_ro(c, fp_compare(ti.size), x, pool_value(c, pool_operand(c, q, cmp.type)));
+        } else if (is_memory(c, q)) {
+            x_rm(a, fp_compare(ti.size), x, use_loaded(c, q));
         } else {
             x_rr(a, fp_compare(ti.size), x, use_reg(c, q, cmp.type));
         }
@@ -389,6 +533,38 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
     bool direct = ti.bits == 8 || ti.bits == 16 || ti.bits == 32 || ti.bits == 64;
     bool sign = predicate >= P_SGT;
     u32 size = direct ? ti.bits / 8 : ti.size;
+    if (is_deferred(c, p, OP_AND)) {
+        const Inst& mask = c->insts[op_payload(p) - 1];
+        Operand k = mask.a, l = mask.b;
+        if (const_i32(c, k, cmp.type, &imm) || is_memory(c, l)) std::swap(k, l);
+        if (const_i32(c, l, cmp.type, &imm)) {
+            if (is_memory(c, k) && imm >= 0 && imm <= 255) test_mi8(a, use_loaded(c, k), static_cast<u8>(imm));
+            else test_ri(a, imm >= 0 && imm <= 255 ? 1 : size, use_reg(c, k, cmp.type), imm);
+        } else if (is_memory(c, k)) {
+            Reg y = use_reg(c, l, cmp.type);
+            x_rm(a, x_wide(0x84, size), y, use_loaded(c, k));
+        } else {
+            Reg x = use_reg(c, k, cmp.type);
+            test_rr(a, size, x, use_reg(c, l, cmp.type));
+        }
+        consume(c, p);
+        consume(c, q);
+        return one(int_cond(predicate));
+    }
+    if (is_memory(c, p) || is_memory(c, q)) {  // (only when `direct`)
+        if (const_i32(c, q, cmp.type, &imm)) {
+            alu_mi(a, ALU_CMP, size, use_loaded(c, p), imm);
+        } else if (is_memory(c, q)) {
+            Reg x = use_reg(c, p, cmp.type);
+            alu_rm(a, ALU_CMP, size, x, use_loaded(c, q));
+        } else {
+            Reg y = use_reg(c, q, cmp.type);
+            alu_mr(a, ALU_CMP, size, use_loaded(c, p), y);
+        }
+        consume(c, p);
+        consume(c, q);
+        return one(int_cond(predicate));
+    }
     auto operand = [&](Operand o) { return direct ? use_reg(c, o, cmp.type) : sign ? use_sext(c, o, cmp.type) : use_zext(c, o, cmp.type); };
     Reg x = operand(p);
     if (const_i32(c, q, cmp.type, &imm)) {

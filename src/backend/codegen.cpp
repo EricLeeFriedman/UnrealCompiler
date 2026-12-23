@@ -216,6 +216,7 @@ Reg take_reg(FnCg* c, u8 cls) {
     } else {
         if (!set) {
             cg_fail(c, "an instruction that needs more registers than there are");
+            c->out_of_registers = true;
             return cls == C_XMM ? XMM0 : RAX;
         }
         // One whose value is in memory as well, else each in turn.
@@ -414,7 +415,8 @@ void peek_to(FnCg* c, Reg to, Operand o, TypeId t) {
     }
     i64 value = 0;
     if (const_int(c, o, t, &value)) {
-        mov_ri(a, to, ti.size == 4 ? static_cast<u32>(value) : static_cast<u64>(value));
+        if (value == 0 && c->flags_free) alu_rr(a, ALU_XOR, 4, to, to);
+        else mov_ri(a, to, ti.size == 4 ? static_cast<u32>(value) : static_cast<u64>(value));
     } else if (op_kind(o) == OPK_GLOBAL) {
         load_symbol(c, to, op_payload(o), 0);
     } else if (op_kind(o) == OPK_CONST && c->m->consts[op_payload(o)].kind == CK_ADDR) {
@@ -429,7 +431,7 @@ void peek_to(FnCg* c, Reg to, Operand o, TypeId t) {
 void load_to(FnCg* c, Reg to, Operand o, TypeId t) {
     if (is_value(o) && (value_of(c, o)->flags & VF_DEFERRED)) {
         Reg r = use_reg(c, o, t);
-        mov_rr(&c->a, 4, to, r);
+        move_reg(c, value_of(c, o)->cls, value_of(c, o)->size, to, r);
         return;
     }
     peek_to(c, to, o, t);
@@ -460,7 +462,16 @@ Reg use_reg(FnCg* c, Operand o, TypeId t) {
     Value* v = value_of(c, o);
     if (v->flags & VF_DEFERRED) {
         // (Used by something that wants the value, not the flags.)
+        const bool loads = is_memory(c, o), masks = is_deferred(c, o, OP_AND);
         v->flags = static_cast<u8>(v->flags & ~VF_DEFERRED);
+        if (loads) {
+            gen_load(c, op_payload(o) - 1, c->insts[op_payload(o) - 1]);
+            return use_reg(c, o, t);
+        }
+        if (masks) {
+            gen_binary(c, op_payload(o) - 1, c->insts[op_payload(o) - 1]);
+            return use_reg(c, o, t);
+        }
         Flags fl = gen_compare(c, c->insts[op_payload(o) - 1]);
         Reg r = take_g(c);
         flags_to_reg(c, fl, r);
@@ -520,6 +531,12 @@ void consume(FnCg* c, Operand o) {
     Value* v = value_of(c, o);
     if (v->uses == 0) return;  // (a phi's operands are not consumed, so a count can only be too high)
     if (--v->uses != 0 || (v->flags & VF_LAZY)) return;
+    if (is_memory(c, o)) return consume_address(c, c->insts[op_payload(o) - 1].a);
+    if (is_deferred(c, o, OP_AND)) {
+        consume(c, c->insts[op_payload(o) - 1].a);
+        consume(c, c->insts[op_payload(o) - 1].b);
+        return;
+    }
     if (v->reg != NO_REG) {
         c->owner[v->reg] = 0;
         v->reg = NO_REG;
@@ -650,6 +667,10 @@ void write_phi(FnCg* c, u32 i, Operand o, TypeId t, bool shadow, const Mem* from
         store_double(c, v);
         return;
     }
+    if (i64 bits = 0; !from && !shadow && ti.cls == C_GPR && const_int(c, o, t, &bits) && bits == static_cast<i32>(bits)) {
+        mov_mi(&c->a, ti.size, frame_mem(c, v->slot), static_cast<i32>(bits));
+        return;
+    }
     if (from) {
         x_load(&c->a, v->size, via, *from);
     } else if (is_value(o) && value_of(c, o)->reg != NO_REG && !(value_of(c, o)->flags & VF_LAZY)) {
@@ -677,12 +698,18 @@ bool edge_has_moves(FnCg* c, u32 to) {
     for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && c->insts[i].op == OP_PHI; i++) {
         if (c->values[i].flags & VF_DEAD) continue;
         Operand o = phi_source(c, c->insts[i]);
-        if (!is_undef(c, o) && o != op_value(i + 1)) return true;
+        if (is_undef(c, o) || o == op_value(i + 1)) continue;
+        // (What is in the phi's own register already is not moved.)
+        const Value* v = &c->values[i];
+        const Reg home = home_reg(c, v);
+        if (is_value(o) && home != NO_REG && !c->vars[v->var].doubled && !(value_of(c, o)->flags & VF_DEFERRED) && home_reg(c, value_of(c, o)) == home) continue;
+        return true;
     }
     return false;
 }
 
-void gen_edge(FnCg* c, u32 to) {
+void gen_edge(FnCg* c, u32 to, bool flags_wanted) {
+    c->flags_free = !flags_wanted;
     const Block& b = c->blocks[to];
     bool shadow = c->block_flags[to] & BF_SHADOW;
     u32 end = b.first_inst + b.inst_count;
@@ -721,6 +748,7 @@ void gen_edge(FnCg* c, u32 to) {
         if (shadow) need_shadow(c, i);
         write_phi(c, i, o, c->insts[i].type, shadow, nullptr);
     }
+    c->flags_free = false;
 }
 
 void jump_to_block(FnCg* c, u32 to) {
@@ -742,11 +770,12 @@ void enter_block(FnCg* c) {
         follows = (t.op == OP_BR && t.a == c->block) || (t.op == OP_INVOKE && reinterpret_cast<const CallWords*>(c->extra + t.a)->normal == c->block);
         if (t.op == OP_CONDBR) visit_successors(c, t, [&](u32 to) { follows |= to == c->block; });
     }
-    for (u32 left = c->temps; left; left &= left - 1) {
+    c->temps = (c->temps | TEMP_GPRS) & ~(c->lent ? c->lent[c->at] & TEMP_GPRS : 0);
+    for (u32 left = c->temps | TEMP_GPRS; left; left &= left - 1) {
         u32 r = static_cast<u32>(std::countr_zero(left));
         if (!c->owner[r]) continue;
         Value* v = &c->values[c->owner[r] - 1];
-        if (follows && (v->flags & VF_CROSS) && v->uses) continue;
+        if (follows && (c->temps & (1u << r)) && (v->flags & VF_CROSS) && v->uses) continue;
         v->reg = NO_REG;
         c->owner[r] = 0;
     }
@@ -785,7 +814,7 @@ bool reads_no_phi(FnCg* c, Operand o, u32 block) {
     if (!(value_of(c, o)->flags & VF_DEFERRED)) return true;
     const Inst& compare = c->insts[op_payload(o) - 1];
     for (Operand x : {compare.a, compare.b}) {
-        if (is_value(x) && (is_phi_of(c, x, block) || (value_of(c, x)->flags & VF_FOLDED))) return false;
+        if (is_value(x) && (is_phi_of(c, x, block) || (value_of(c, x)->flags & (VF_FOLDED | VF_DEFERRED)))) return false;
     }
     return true;
 }
@@ -832,7 +861,7 @@ void gen_condbr(FnCg* c, const Inst& inst) {
         bool first = reads_no_phi(c, inst.a, to);
         if (first) gen_edge(c, to);
         Flags fl = gen_condition(c, inst.a);
-        if (!first) gen_edge(c, to);
+        if (!first) gen_edge(c, to, true);
         jump_if(c, fl, when, to);
         if (when ? no_moves : yes_moves) gen_edge(c, other);
         jump_to_block(c, other);
@@ -1203,7 +1232,7 @@ void write_var_places(FnCg* c, u32 shift) {
             // In a register only between the blocks that use it: others may have the register elsewhere.
             const Var& var = c->vars[v.var];
             slot = var.slot;
-            if (var.reg != NO_REG && var.first <= var.last) {
+            if (var.reg != NO_REG && !var.gaps && var.first <= var.last) {
                 place.reg = var.reg;
                 place.size = static_cast<u8>(type_info(c, var.type).store);
                 place.is_float = var.cls == C_XMM;
@@ -1224,11 +1253,124 @@ void write_var_places(FnCg* c, u32 shift) {
     }
 }
 
+constexpr u32 SHORT_BIT = 0x20000000;  // in Fixup::target, beside JUMP_BIT: the field is one byte
+
+u32 fixup_place(const FnCg* c, u32 target) {
+    u32 index = target & ~(LABEL_BIT | JUMP_BIT | SHORT_BIT);
+    return (target & LABEL_BIT) ? c->a.labels[index] : c->block_start[index];
+}
+
+// Bytes of the body that become fewer, or, before a loop, sometimes more.
+struct Edit {
+    u32 end;           // of the bytes, as the body is
+    u8 size, new_size;
+    bool is_pad;
+    u32 may_grow;      // how much the paddings up to here can grow, all together
+    i32 moved;         // how far what follows moves
+};
+
+// Jumps are written with a distance of four bytes, since most go to code that is not there yet. Now that
+// all of it is, those that go less than 128 bytes get the form with one, and everything after them moves up.
+void shorten_jumps(FnCg* c) {
+    Asm* a = &c->a;
+    Edit* edits = push_array<Edit>(c->scratch, u64{a->fixups.count} + c->pads.count);
+    u32 count = 0, pad = 0, may_grow = 0;
+    auto add_pads = [&](u32 before) {
+        for (; pad < c->pads.count && c->pads[pad].offset < before; pad++) {
+            u32 size = c->pads[pad].size;
+            may_grow += LOOP_ALIGN - 1 - size;
+            edits[count++] = Edit{c->pads[pad].offset + size, static_cast<u8>(size), static_cast<u8>(size), true, may_grow, 0};
+        }
+    };
+    for (const Fixup& fix : a->fixups) {
+        if (!(fix.target & JUMP_BIT)) continue;
+        add_pads(fix.offset);
+        u8 size = a->start[fix.offset - 1] == 0xE9 ? 5 : 6;
+        edits[count++] = Edit{fix.offset + 4, size, size, false, may_grow, 0};
+    }
+    if (count == pad) return;
+    add_pads(~0u);
+    auto edits_before = [&](u32 offset) {
+        return static_cast<u32>(std::upper_bound(edits, edits + count, offset, [](u32 at, const Edit& e) { return at < e.end; }) - edits);
+    };
+    // A jump is short if it is when no other one is, and the paddings it goes over are as large as they get.
+    u32 k = 0;
+    bool any = false;
+    for (Fixup& fix : a->fixups) {
+        if (!(fix.target & JUMP_BIT)) continue;
+        while (edits[k].is_pad) k++;
+        Edit* e = &edits[k++];
+        u32 to = fixup_place(c, fix.target), n = edits_before(to);
+        u32 grown = n ? edits[n - 1].may_grow : 0;
+        bool is_short = to >= e->end ? to - e->end + (grown - e->may_grow) <= 127 : e->end - e->size + 2 - to + (e->may_grow - grown) <= 128;
+        if (!is_short) continue;
+        fix.target |= SHORT_BIT;
+        fix.offset -= e->size - 5;  // (the field comes after one byte now)
+        e->new_size = 2;
+        any = true;
+    }
+    if (!any) return;
+
+    u32 size = asm_at(a), done = 0;
+    u8* old = push_array<u8>(c->scratch, size);
+    memcpy(old, a->start, size);
+    a->p = a->start;
+    auto copy_to = [&](u32 end) {
+        for (u32 n = 0; done < end; done += n) {
+            n = min_of(end - done, 4096u);
+            while (static_cast<u64>(a->limit - a->p) < n) asm_grow(a);
+            memcpy(a->p, old + done, n);
+            a->p += n;
+        }
+    };
+    for (u32 i = 0; i < count; i++) {
+        Edit* e = &edits[i];
+        if (e->is_pad) {
+            copy_to(e->end - e->size);
+            pad_nops(a, (0u - asm_at(a)) & (LOOP_ALIGN - 1));
+            done = e->end;
+        } else if (e->new_size != e->size) {
+            u32 from = e->end - e->size;
+            copy_to(from);
+            asm_room(a);
+            put8(a, e->size == 5 ? 0xEB : 0x70 | (old[from + 1] & 15));
+            put8(a, 0);
+            done = e->end;
+        }
+        e->moved = static_cast<i32>(asm_at(a)) - static_cast<i32>(done);
+    }
+    copy_to(size);
+
+    auto moved = [&](u32 offset) {
+        u32 n = edits_before(offset);
+        return n ? offset + static_cast<u32>(edits[n - 1].moved) : offset;
+    };
+    for (u32 b = 0; b < c->f->block_count; b++) c->block_start[b] = moved(c->block_start[b]);
+    for (u32& label : a->labels) label = label == ~0u ? label : moved(label);
+    for (Fixup& fix : a->fixups) fix.offset = moved(fix.offset);
+    for (CodeReloc& reloc : a->relocs) reloc.offset = moved(reloc.offset);
+    for (u32& offset : a->incoming) offset = moved(offset);
+    for (EpilogueField& field : c->epilogue_fields) field.offset = moved(field.offset);
+    for (FnPart& part : c->parts) {
+        part.start = moved(part.start);
+        part.end = moved(part.end);
+    }
+    for (EhCall& call : c->eh_calls) {
+        call.start = moved(call.start);
+        call.end = moved(call.end - 1) + 1;  // (not after the padding that may follow it)
+    }
+    for (EscapedSlot& r : c->recovers) r.at = moved(r.at);
+    for (LineEntry& line : c->lines) line.offset = moved(line.offset);
+    c->body_end = moved(c->body_end);
+}
+
 // Joins the prologue and the body, fills in what waited for the frame's size, and appends the
 // function to the module's code.
 void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& cases) {
     Codegen* cg = c->cg;
     Asm* a = &c->a;
+    // (Inline assembly may count on where its bytes are.)
+    if (!c->has_asm) shorten_jumps(c);
     // Tables go after the code, four bytes for each value: how far its block is from the table.
     u32 body_size = asm_at(a);
     u32 own_size = c->parts.count ? c->parts[0].end : body_size;
@@ -1248,8 +1390,9 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
         }
     }
     for (const Fixup& fix : a->fixups) {
-        u32 to = (fix.target & LABEL_BIT) ? a->labels[fix.target & ~LABEL_BIT] : c->block_start[fix.target];
-        patch32(a, fix.offset, to - (fix.offset + 4));
+        u32 to = fixup_place(c, fix.target);
+        if (fix.target & SHORT_BIT) a->start[fix.offset] = static_cast<u8>(to - (fix.offset + 1));
+        else patch32(a, fix.offset, to - (fix.offset + 4));
     }
     for (const EpilogueField& field : c->epilogue_fields) patch32(a, field.offset, field.what ? c->xmm_saves + 16 * (field.what - 1) : c->stack_bytes);
     u32 above = c->stack_bytes + 8 + pushed_bytes(c->saved);
@@ -1393,7 +1536,9 @@ void end_function_part(FnCg* c) {
     if (c->parts.count) c->parts[0].end = asm_at(&c->a);
 }
 
-bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* error) {
+// `lend`: variables may have registers that temporaries take, in blocks where nothing needs them.
+// `again`: it failed for want of those, and may do without.
+bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* error, bool lend, bool* again) {
     arena_reset(&cg->scratch);
     FnCg c = {};
     c.cg = cg;
@@ -1406,6 +1551,8 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     c.types = keep->types;
     c.type_capacity = keep->type_capacity;
     c.error = error;
+    c.lend = lend;
+    c.temps = TEMP_GPRS | TEMP_XMMS;
     c.sret_slot = c.forward_slot = NO_SLOT;
     for (u32 k = 0; k < 2; k++) {
         c.free_slots[k].init(c.scratch);
@@ -1417,6 +1564,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     c.eh_calls.init(c.scratch);
     c.recovers.init(c.scratch);
     c.lines.init(c.scratch);
+    c.pads.init(c.scratch);
     if (c.f->subprogram && m->inst_locs.count) c.locs = m->inst_locs.data + c.f->first_inst;
     c.passed.init(c.scratch);
     c.last_call = ~0u;
@@ -1436,7 +1584,6 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
         c.saved = c.outgoing = c.frame_size = 0;
     }
     if (c.dynamic_stack) c.saved |= reg_bit(RBP);
-    c.temps = TEMP_GPRS | TEMP_XMMS;
     // (A funclet saves what it uses itself, and longjmp brings no register back.)
     if (!naked && !c.returns_twice && !c.parts.count) c.spare_xmms = SAVED_XMMS & ~c.saved;
     for (const BlockLabel& taken : cg->taken_blocks) {
@@ -1485,7 +1632,9 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             begin_funclet(&c);
         }
         if (c.block_flags[c.block] & BF_LOOP) {
-            pad_nops(&c.a, (0u - asm_at(&c.a)) & (LOOP_ALIGN - 1));
+            u32 at = asm_at(&c.a), size = (0u - at) & (LOOP_ALIGN - 1);
+            c.pads.push(LoopPad{at, size});
+            pad_nops(&c.a, size);
             c.aligned = true;
         }
         c.block_start[c.block] = asm_at(&c.a);
@@ -1524,6 +1673,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     keep->types = c.types;
     keep->type_capacity = c.type_capacity;
     if (c.failed) error->function = index;
+    *again = c.out_of_registers && lend;
     return !c.failed;
 }
 
@@ -1602,7 +1752,11 @@ bool codegen_module(Codegen* cg, Module* m, CodegenError* error) {
     find_intrinsics(m, cg);
     FnCg keep = {};
     for (u32 i = 1; i < m->functions.count; i++) {
-        if (!gen_function(cg, m, i, &keep, error)) return false;
+        const u32 escaped = cg->escaped.count;
+        bool again = false;
+        if (gen_function(cg, m, i, &keep, error, true, &again)) continue;
+        cg->escaped.truncate(escaped);
+        if (!again || !gen_function(cg, m, i, &keep, error, false, &again)) return false;
     }
     return fill_recovered(cg, m, error);
 }

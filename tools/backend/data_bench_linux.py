@@ -43,6 +43,7 @@ def main():
     p.add_argument("--objrun")
     p.add_argument("--scale", type=int, default=20)
     p.add_argument("--reps", type=int, default=3)
+    p.add_argument("--rounds", type=int, default=3, help="how often each program runs, in turn with the others; the best time counts")
     p.add_argument("--only", default="")
     p.add_argument("--jobs", type=int, default=1, help="programs run at once (more: sooner, and noisier)")
     p.add_argument("--keep")
@@ -75,7 +76,13 @@ def main():
         with ThreadPoolExecutor(4) as pool:
             objects = list(pool.map(build, enumerate(args.backends)))
         with ThreadPoolExecutor(args.jobs) as pool:
-            results = list(pool.map(run, objects))
+            # (In turn, so that a slow moment of the machine does not fall on one backend alone.)
+            runs = list(pool.map(run, objects * max(args.rounds, 1)))
+        results = []
+        for k in range(len(objects)):
+            of_one = runs[k::len(objects)]
+            results.append({name: (checksum if all(r[name][0] == checksum for r in of_one) else "differs", min(r[name][1] for r in of_one))
+                            for name, (checksum, _) in of_one[0].items()})
     reference, wrong = results[0], False
     print("%-16s" % "" + "".join("%14s" % name[-13:] for name in args.backends))
     for kernel, (checksum, ms) in reference.items():

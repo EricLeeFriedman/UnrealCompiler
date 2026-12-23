@@ -1,0 +1,43 @@
+// A move assignment or constructor written "= delete" with a requires-clause that does not hold in the instance is not one it has:
+// the class is moved by its other one, before or after it, and trivially where that one is defaulted.
+template <class T> struct Before {
+  T v;
+  Before() : v(3) {}
+  Before(Before&&) requires (sizeof(T) != 4) = delete;
+  Before(Before&&) requires (sizeof(T) == 4) = default;
+  Before& operator=(Before&&) requires (sizeof(T) != 4) = delete;
+  Before& operator=(Before&&) requires (sizeof(T) == 4) = default;
+  Before& operator=(const Before&) = default;
+};
+template <class T> struct After {
+  T v;
+  After() : v(3) {}
+  After(After&&) requires (sizeof(T) == 4) = default;
+  After(After&&) requires (sizeof(T) != 4) = delete;
+  After& operator=(After&&) requires (sizeof(T) == 4) = default;
+  After& operator=(After&&) requires (sizeof(T) != 4) = delete;
+  After& operator=(const After&) = default;
+};
+template <class T> struct Written {
+  T v;
+  Written() : v(3) {}
+  Written& operator=(Written&& other) requires (sizeof(T) == 4) { v = other.v + 1; return *this; }
+  Written& operator=(Written&&) requires (sizeof(T) != 4) = delete;
+};
+template <class T> struct Holder { int n; T held; };
+template <class T> int moved() {
+  return __is_assignable(T&, T&&) + 2 * __is_trivially_assignable(T&, T&&) + 4 * __is_constructible(T, T&&) + 8 * __is_trivially_constructible(T, T&&);
+}
+template <class T> int all() { return moved<T>() + 16 * moved<Holder<T>>(); }
+int run() {
+  int answers[] = {all<Before<int>>(), all<After<int>>(), all<Written<int>>(), all<Before<char>>(), all<After<char>>(), all<Written<char>>()};
+  Holder<After<int>> a = {}, b = {};
+  Holder<Written<int>> c = {}, d = {};
+  b.held.v = 9;
+  a = static_cast<Holder<After<int>>&&>(b);
+  d.held.v = 20;
+  c = static_cast<Holder<Written<int>>&&>(d);
+  int r = a.held.v * 7 + c.held.v;
+  for (int answer : answers) r = r * 5 + answer;
+  return r;
+}

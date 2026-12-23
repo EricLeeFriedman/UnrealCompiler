@@ -17,11 +17,11 @@ define internal void @"global.init.0"() {
 L0:
   %m0 = alloca [4 x i8], align 4
   store i32 0, ptr %m0, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 @"?iota_gen@@3V<lambda_1>@0@B", ptr align 4 %m0, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 @"?iota_gen@@3V<lambda_1>@0?A0x74C3D617@@B", ptr align 4 %m0, i64 4, i1 false)
   ret void
 }
 
-@"?iota_gen@@3V<lambda_1>@0@B" = internal global [4 x i8] zeroinitializer, align 4
+@"?iota_gen@@3V<lambda_1>@0?A0x74C3D617@@B" = internal global [4 x i8] zeroinitializer, align 4
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -32,15 +32,15 @@ L0:
 define linkonce_odr dso_local i32 @"??$call@H@inst@@SAHXZ"() comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 @"?iota_gen@@3V<lambda_1>@0@B", i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 @"?iota_gen@@3V<lambda_1>@0?A0x74C3D617@@B", i64 4, i1 false)
   %t0 = load i32, ptr %m0, align 4
-  %t1 = call i32 @"??$use@V<lambda_1>@iota_gen@@@@YAHV<lambda_1>@iota_gen@@@Z"(i32 %t0)
+  %t1 = call i32 @"??$use@V<lambda_1>@iota_gen@?A0x74C3D617@@@@YAHV<lambda_1>@iota_gen@?A0x74C3D617@@@Z"(i32 %t0)
   ret i32 %t1
 }
 
 $"??$call@H@inst@@SAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$use@V<lambda_1>@iota_gen@@@@YAHV<lambda_1>@iota_gen@@@Z"(i32 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$use@V<lambda_1>@iota_gen@?A0x74C3D617@@@@YAHV<lambda_1>@iota_gen@?A0x74C3D617@@@Z"(i32 %a0) comdat {
 L0:
   %v14 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v14, align 4
@@ -54,7 +54,7 @@ L0:
   ret i32 %t6
 }
 
-$"??$use@V<lambda_1>@iota_gen@@@@YAHV<lambda_1>@iota_gen@@@Z" = comdat any
+$"??$use@V<lambda_1>@iota_gen@?A0x74C3D617@@@@YAHV<lambda_1>@iota_gen@?A0x74C3D617@@@Z" = comdat any
 
 define internal void @"global.init.ordered"() {
 L0:

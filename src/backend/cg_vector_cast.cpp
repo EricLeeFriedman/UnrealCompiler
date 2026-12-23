@@ -177,7 +177,8 @@ void gen_bitcast(FnCg* c, u32 i, const Inst& inst) {
         def_done(c, i);
         return;
     }
-    if (!from_bools && !to_bools && from_mask == to_mask && to_type.cls == C_XMM && from_type.cls == C_XMM) {
+    // (A constant is read as the type it is of.)
+    if (!from_bools && !to_bools && from_mask == to_mask && to_type.cls == C_XMM && from_type.cls == C_XMM && op_kind(inst.a) != OPK_CONST) {
         Inst same = inst;
         same.op = OP_FREEZE;
         gen_freeze(c, i, same);

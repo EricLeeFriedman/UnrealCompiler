@@ -1,9 +1,12 @@
 name: CI
 
 # Runs on every pull request, so that "CI passed" (the check main requires before a merge) always
-# reports. The builds run only when something they build or test changed.
+# reports. The builds run only when something they build or test changed. A draft runs nothing:
+# marking it ready for review starts the run, and until then "CI passed" does not report at all (a
+# skipped check would count as passed), so nothing can merge.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -17,6 +20,7 @@ permissions:
 jobs:
   changes:
     name: What changed
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     outputs:
       build: ${{ steps.diff.outputs.build }}
@@ -847,14 +851,14 @@ jobs:
             fuzz-work/failures
             fuzz-work/summary.json
             eh-fuzz-work
-  # Our code generator on what LLVM's optimizer makes of each module (docs/backend/optimizer.md): phis,
-  # selects and values that live across blocks, which no frontend writes.
+  # Optimized modules (docs/backend/optimizer.md): our code generator on what LLVM's optimizer makes of each
+  # module (phis, selects and values that live across blocks, which no frontend writes), and on what ours makes.
   backend-optimized-ir:
     name: Backend on optimized modules
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       LLVM_VERSION: "20.1.8"
     steps:
@@ -863,6 +867,14 @@ jobs:
         with:
           path: ~/conformance-cache
           key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+      - uses: actions/cache@v4
+        id: fuzz-tools
+        with:
+          path: ~/fuzz-tools
+          key: fuzz-tools-${{ hashFiles('tools/backend/fuzz.py') }}
+      - name: Build Csmith and YARPGen at their pinned commits
+        if: steps.fuzz-tools.outputs.cache-hit != 'true'
+        run: python3 tools/backend/fuzz.py setup --tools ~/fuzz-tools
       - uses: actions/cache@v4
         id: llvm
         with:
@@ -893,14 +905,43 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run backend-singlesource --candidate ours-on-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-on-O2.json
           python3 tests/conformance/conformance.py check backend-singlesource-on-O2.json
+      - name: "The suites with our optimizer"
+        if: always()
+        run: |
+          status=0
+          for suite in backend-cases backend-torture backend-singlesource backend-singlesource-cxx; do
+            python3 tests/conformance/conformance.py run $suite --candidate ours-opt --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out $suite-ours-opt.json
+            python3 tests/conformance/conformance.py check $suite-ours-opt.json || status=1
+          done
+          exit $status
+      - name: "And with LLVM at -O0 in place of our code generator: what our optimizer wrote is what LLVM reads"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --candidate opt-O0 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture-opt-O0.json
+          python3 tests/conformance/conformance.py check backend-torture-opt-O0.json
+      - name: Random C++ programs that throw, with our optimizer
+        if: always()
+        run: |
+          python3 tests/backend/eh_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work eh-fuzz-work --optimize --seeds "$(( GITHUB_RUN_NUMBER * 1000 + 100 ))" "$(( GITHUB_RUN_NUMBER * 1000 + 400 ))"
+      - name: Fuzz our backend with its optimizer against LLVM -O2
+        if: always()
+        run: >
+          python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work fuzz-work-opt --good llvm-O2 --bad ours-opt --clang "$PWD/llvm/bin/clang"
+          --seconds 240 --seed "$(( GITHUB_RUN_NUMBER * 100000 + 70000 ))" --ucc-frontend build/bin/ucc-frontend --require-same
       - name: "The speed of the `data` benchmark's code (reported, not judged; the answers are checked)"
         if: always()
-        run: UCC_BACKEND_EXE=build/bin/ucc-backend python3 tools/backend/data_bench_linux.py --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" llvm-O2 llvm-O0 ours ours-on-O2
+        run: UCC_BACKEND_EXE=build/bin/ucc-backend python3 tools/backend/data_bench_linux.py --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" llvm-O2 llvm-O0 ours ours-on-O2 ours-opt opt-O0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: backend-optimized-ir-results
-          path: "*-on-O2.json"
+          path: |
+            *-on-O2.json
+            *-ours-opt.json
+            eh-fuzz-work
+            fuzz-work-opt/failures
+            fuzz-work-opt/summary.json
+            *-opt-O0.json
 
   # Our own backend on Windows (docs/backend-testing.md, "On Windows"): the self-build and the C++
   # suites again, each with UCC_BACKEND=ours, so our backend makes the objects and LLVM only those
@@ -938,14 +979,19 @@ jobs:
       - name: Stage 1 (clang-cl), stage 2 and stage 3 (our frontend and our backend)
         shell: pwsh
         run: python build.py selfhost --compiler "$PWD\llvm\bin\clang-cl.exe" --real-clang-cl "$PWD\llvm\bin\clang-cl.exe" --out build\selfhost --backend ours-only
+      - name: The same with our optimizer
+        shell: pwsh
+        env:
+          UCC_BACKEND_OPT: "--opt-check"
+        run: python build.py selfhost --compiler "$PWD\llvm\bin\clang-cl.exe" --real-clang-cl "$PWD\llvm\bin\clang-cl.exe" --out build\selfhost-opt --backend ours-only
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: backend-self-host-logs
           path: |
-            build/selfhost/*/frontend.log
-            build/selfhost/differ/**
-            build/selfhost/*/obj/*.ucc.ll
+            build/selfhost*/*/frontend.log
+            build/selfhost*/differ/**
+            build/selfhost*/*/obj/*.ucc.ll
 
   backend-cxx-windows:
     name: Backend C++ programs (Windows)
@@ -989,9 +1035,18 @@ jobs:
         run: |
           python tests/conformance/conformance.py run singlesource-cxx --backend ours --cache conformance-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out singlesource-cxx.json
           python tests/conformance/conformance.py check singlesource-cxx.json
+      - name: The same with our optimizer
+        shell: pwsh
+        env:
+          UCC_BACKEND_OPT: "--opt-check"
+        run: |
+          python tests/conformance/conformance.py run singlesource-cxx --backend ours --cache conformance-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out singlesource-cxx-opt.json
+          python tests/conformance/conformance.py check singlesource-cxx-opt.json
       - name: What does not pass, and why
         if: always()
-        run: python tests/conformance/conformance.py show singlesource-cxx.json
+        run: |
+          python tests/conformance/conformance.py show singlesource-cxx.json
+          python tests/conformance/conformance.py show singlesource-cxx-opt.json
       - name: A program with our debug information in the Windows debugger and Visual Studio's
         if: always()
         shell: pwsh
@@ -1115,7 +1170,7 @@ jobs:
           path: "*.json"
 
   passed:
-    name: CI passed
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'Not run for a draft' || 'CI passed' }}
     needs: [changes, windows, linux, self-host, ubt, package, conformance, backend, conformance-windows, conformance-msvc-stl, backend-fuzz, backend-mixed, backend-interp, backend-ours, backend-optimized-ir, backend-self-host, backend-cxx-windows, backend-c-windows, backend-msvc-stl]
     if: always()
     runs-on: ubuntu-24.04

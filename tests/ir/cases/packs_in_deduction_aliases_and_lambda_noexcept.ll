@@ -1,13 +1,13 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?sum_as_common@@3V<lambda_1>@0@B" = internal constant [1 x i8] zeroinitializer, align 1
+@"?sum_as_common@@3V<lambda_1>@0?A0x74C3D617@@B" = internal constant [1 x i8] zeroinitializer, align 1
 
-@"?deref@@3V<lambda_1>@0@B" = internal constant [1 x i8] zeroinitializer, align 1
+@"?deref@@3V<lambda_1>@0?A0x74C3D617@@B" = internal constant [1 x i8] zeroinitializer, align 1
 
-@"?deref_t@@3V<lambda_1>@0@B" = internal constant [1 x i8] zeroinitializer, align 1
+@"?deref_t@@3V<lambda_1>@0?A0x74C3D617@@B" = internal constant [1 x i8] zeroinitializer, align 1
 
-@"?own_constant@@3V<lambda_1>@0@B" = internal constant [1 x i8] zeroinitializer, align 1
+@"?own_constant@@3V<lambda_1>@0?A0x74C3D617@@B" = internal constant [1 x i8] zeroinitializer, align 1
 
 define internal i32 @"lambda.1"(ptr %closure, ptr %a0) {
 L0:
@@ -109,9 +109,9 @@ L15:
   br label %L16
 L16:
   store i32 0, ptr %v117, align 4
-  %t23 = call i32 @"lambda.1"(ptr @"?own_constant@@3V<lambda_1>@0@B", ptr %v112)
+  %t23 = call i32 @"lambda.1"(ptr @"?own_constant@@3V<lambda_1>@0?A0x74C3D617@@B", ptr %v112)
   %t24 = mul nsw i32 %t23, 512
-  %t25 = call i32 @"lambda.2"(ptr @"?own_constant@@3V<lambda_1>@0@B", ptr %v117)
+  %t25 = call i32 @"lambda.2"(ptr @"?own_constant@@3V<lambda_1>@0?A0x74C3D617@@B", ptr %v117)
   %t26 = mul nsw i32 %t25, 1024
   %t27 = add nsw i32 %t24, %t26
   %t28 = load i32, ptr %v114, align 4

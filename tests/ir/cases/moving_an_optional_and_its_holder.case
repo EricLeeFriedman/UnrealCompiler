@@ -1,0 +1,25 @@
+template <bool B> struct U {};
+struct Guid { unsigned a, b, c, d; Guid() : a(0), b(0), c(0), d(0) {} explicit constexpr Guid(unsigned x) : a(x), b(0), c(0), d(0) {} };
+template <class T> struct Opt {
+  union { T v; char c; }; bool set;
+  constexpr Opt() : c(0), set(false) {}
+  Opt(const T& t) : v(t), set(true) {}
+  Opt(T&& t) : v(t), set(true) {}
+  Opt(const Opt&) requires (__is_constructible(T, const T&) && !__is_trivially_constructible(T, const T&)) : c(0) {}
+  Opt(const Opt&) requires (__is_constructible(T, const T&) && __is_trivially_constructible(T, const T&)) = default;
+  Opt(const Opt&) requires (!__is_constructible(T, const T&)) = delete;
+  Opt(Opt&&) requires (__is_constructible(T, T&&) && !__is_trivially_constructible(T, T&&)) : c(0) {}
+  Opt(Opt&&) requires (__is_constructible(T, T&&) && __is_trivially_constructible(T, T&&)) = default;
+  Opt(Opt&&) requires (!__is_constructible(T, T&&)) = delete;
+  Opt& operator=(const Opt&) requires (__is_constructible(T, const T&) && (!__is_trivially_constructible(T, const T&) || !__is_trivially_assignable(T&, const T&))) { return *this; }
+  Opt& operator=(const Opt&) requires (__is_assignable(T&, const T&) && __is_trivially_constructible(T, const T&) && __is_trivially_assignable(T&, const T&)) = default;
+  Opt& operator=(const Opt&) requires (!__is_constructible(T, const T&)) = delete;
+  Opt& operator=(Opt&&) requires (__is_constructible(T, T&&) && (!__is_trivially_constructible(T, T&&) || !__is_trivially_assignable(T&, T&&))) { return *this; }
+  Opt& operator=(Opt&&) requires (__is_assignable(T&, T&&) && __is_trivially_constructible(T, T&&) && __is_trivially_assignable(T&, T&&)) = default;
+  Opt& operator=(Opt&&) requires (!__is_constructible(T, T&&)) = delete;
+  Opt& operator=(const T& t) { v = t; return *this; }
+  Opt& operator=(T&& t) { v = t; return *this; }
+};
+template <class G> int bits() { return __is_trivially_assignable(G&, G&&)*1 + __is_trivially_constructible(G, G&&)*2 + __is_trivially_assignable(G&, const G&)*4 + __is_trivially_constructible(G, const G&)*8 + __is_assignable(G&, G&&)*16; }
+struct Holder { int n; Opt<Guid> g; };
+int run() { return bits<Opt<Guid>>() + 32 * bits<Opt<int>>() + 1024 * bits<Holder>(); }

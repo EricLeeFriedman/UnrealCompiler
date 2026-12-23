@@ -35,7 +35,9 @@ Options:
 - `--reference B` and `--candidate B`: a backend is `llvm-O0`, `llvm-O1`, `llvm-O2`, `printed-O0`,
   `printed-O2` ([our IR in the middle](#our-ir-in-the-middle)), `interp`
   ([the interpreter](#the-interpreter)), `ours` ([our code generator](#our-own-backend)), `ours-on-O2` (the same, given
-  each module as LLVM's `-O2` passes leave it: optimized code, before we have an optimizer), or a command with `{in}` and `{out}` in it, such as `"build/release/bin/ucc-backend {in} -o {out}"`. A command
+  each module as LLVM's `-O2` passes leave it: our code generator alone, on optimized code), `ours-opt` (our own backend with
+  [its optimizer](backend/optimizer.md)), `opt-O0` and `opt-interp` (the module our optimizer made, compiled by LLVM at `-O0` or
+  interpreted: our optimizer alone; `UCC_OPT_FLAGS=--no-pass=ir` and the like go to it), or a command with `{in}` and `{out}` in it, such as `"build/release/bin/ucc-backend {in} -o {out}"`. A command
   needs `--candidate-name`, which names its baseline. The defaults are `llvm-O2` and `llvm-O0`.
 - `--ir clang` (the default) or `--ir ucc`: whose module of each program the backends compile.
   With clang's module a backend fault cannot be taken for a frontend fault. With ours

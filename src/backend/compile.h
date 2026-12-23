@@ -6,8 +6,17 @@
 #include "backend/coff.h"
 #include "backend/codegen.h"
 #include "backend/ir.h"
+#include "backend/opt.h"
 
 namespace uc::be {
+
+// The optimizer (opt.h). Zero: the code is generated from the module as it is.
+struct OptSettings {
+    OptOptions options;
+    u8 optimize;
+    u8 check;  // verify what it made, for tests
+};
+UC_ASSERT_PLAIN_DATA(OptSettings);
 
 // What compiling a module needs. backend_init reserves it all; a Backend compiles any number of
 // modules, one after another.
@@ -16,6 +25,7 @@ struct Backend {
     Codegen codegen;
     Arena scratch;  // the reader's, the verifier's and the object writer's; empty between them
     Arena object;   // the object's bytes
+    OptSettings opt;
 };
 UC_ASSERT_PLAIN_DATA(Backend);
 
@@ -41,9 +51,18 @@ bool backend_generate(Backend* b, BackendError* error);
 // The object file's bytes, valid until the next module. Data null if it could not be written.
 Str backend_object(Backend* b, BackendError* error);
 
-// `argv` holds the arguments after the command: a module, -o, its object, any number of times.
+// Reads one argument that says how to optimize: --opt, --no-pass=<letters>, --opt-limit=<n>, --opt-check. False when
+// it is not one of them.
+bool backend_opt_argument(OptSettings* opt, const char* argument);
+// Makes the module's coroutines ordinary functions and, if asked for, optimizes it: what backend_generate does
+// before it generates code.
+bool backend_prepare(Backend* b, BackendError* error);
+
+// `argv` holds the arguments after the command, those of backend_opt_argument first: a module, -o, its object, any number of times.
 // Returns the exit status.
 int compile_main(bool stubs, int argc, char** argv);
+// `ucc-backend opt`: a module's text to the text of the module the code would be generated from.
+int opt_main(int argc, char** argv);
 
 // `ucc-backend times`: how long each step takes for each module (compile.cpp).
 int times_main(int argc, char** argv);

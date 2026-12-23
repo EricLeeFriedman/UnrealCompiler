@@ -39,6 +39,38 @@ Two things follow.
   `ours-on-O2` was 1.1 to 20 times LLVM's time on the `.simd` kernels, and is 0.97 to 1.20 times now.
   What is left of the gap is in the scalar kernels, and is who gets a register.
 
+## What the first passes give
+
+The same benchmark with our optimizer (`ours-opt`), and with our optimizer before LLVM's `-O0` code generator
+(`opt-O0`), which keeps nothing in a register from one block to the next:
+
+| Kernel | ours | ours-opt | opt-O0 | ours-on-O2 |
+|---|---|---|---|---|
+| (`transform`) | 6.56x | 4.91x | 8.00x | 0.99x |
+| (`integrate`) | 1.37x | 1.52x | 2.93x | 1.79x |
+| (`cull`) | 1.63x | 1.44x | 1.88x | 1.13x |
+| (`blend`) | 1.96x | 2.97x | 2.33x | 1.23x |
+| `transform.simd` | 21.25x | 1.00x | 2.00x | 1.01x |
+| `integrate.simd` | 18.20x | 1.14x | 1.65x | 1.08x |
+| `cull.simd` | 9.46x | 1.29x | 1.43x | 0.97x |
+| `blend.simd` | 15.92x | 1.00x | 1.10x | 1.19x |
+| (`bits`) | 3.76x | 2.79x | 2.95x | 1.22x |
+| `bits.simd` | 2.18x | 1.42x | 1.63x | 1.10x |
+| `sort` | 1.04x | 1.05x | 1.13x | 0.99x |
+| `hash` | 1.23x | 1.31x | 1.43x | 1.29x |
+| `sweep` | 1.30x | 1.03x | 1.52x | 1.17x |
+| `tokenize` | 1.28x | 1.13x | 1.61x | 1.05x |
+| Geometric mean, counted | 4.02x | 1.14x | 1.48x | 1.09x |
+
+With the first passes alone `ours-opt` was at 3.11. Vectors in registers, values that have a register only where
+they are live, and loops that test at their end brought it to 1.09 and 1.14 in two runs, inside the gate of 1.25.
+(The programs run in turn, three rounds, and the best time counts; one after another, a slow moment of the machine
+moved a kernel by a third.) The kernels in parentheses are not counted: there `-O2` makes vector code of plain loops,
+which we do not.
+
+What it costs: six modules of ordinary C++ (6.3 MB of text) take our backend 102 ms with the optimizer and clang
+4,865 ms at `-O2`: 48 times less (`compare_cost.py --opt`). The code is 1.48 times as large as `-O2`'s.
+
 As a check of correctness, the suites run on optimized modules too (`--candidate ours-on-O2`). Code
 in SSA form, with phis, selects and values that live across many blocks, is what the optimizer will
 hand over, and the code generator has only seen what a frontend writes. All but a handful of the
@@ -84,7 +116,9 @@ For each function:
 At the end, `linkonce_odr` and internal functions nothing refers to any more are dropped, which is
 where inlining pays back its cost: they are not generated, written or linked.
 
-Later, and only if the measurements ask: loop-invariant code, strength reduction. Vectorizing plain
+Not there yet: empty blocks and small `if`s of 3, "only reads memory" of 4, the list of functions inlined.
+
+Later, and only if the measurements ask: strength reduction. Vectorizing plain
 loops is not planned; the target does not count them.
 
 **What it may assume.** Only what LLVM IR promises. A pass that uses a flag (`nuw`, `inbounds`) or drops
@@ -98,13 +132,54 @@ says that it is optimized out.
 **Later stages use this too.** Each function keeps a list of the functions inlined into it, so a store
 of machine code can key on everything the code was made from.
 
+**Loops and jumps** (`opt_flow.cpp`). Before a function is rebuilt, a loop that tests at its start gets a copy of
+the test at its end (`opt_turn`), if the test is small and calls nothing. That is simple there because the
+variables are still in memory, so no value of the test is used outside it. After the rebuild, a block that holds only
+phis and a branch on one of them is passed by whoever comes to it with a constant (`opt_jumps`): that is what
+`a && b` leaves behind.
+
+**Short loops** (`opt_unroll.cpp`). Before that, a `for` loop whose counter starts, ends and steps by constants, and goes
+around at most 16 times, is written out: one copy of its body for each round, when all copies together are small (160
+instructions that will still be there, counted without what folds in each copy). The test may be the first half of
+`a && b`, and the loop may be left early. Loops inside go first, three deep, so a product of 4x4 matrices has no
+loop left. The counter is a constant in each copy, so what was computed from it folds. It took `cull.simd` from 1.31 to
+1.03 times `-O2`'s time. A loop that calls a function that was not inlined stays one.
+
+**What a loop need not repeat** (`opt_hoist.cpp`). Last, on the cleaned code, what gives the same in every round is
+computed before the loop, from the innermost loop out. A load moves only when a round cannot end without it (or its
+memory is known to be there) and nothing in the loop may write what it reads; a division, only by a constant. A value
+kept through a loop takes a register, so an address that a load adds up itself stays, and so does one cheap step that
+not every round takes. It took `hash` from 1.29 to 1.14 times `-O2`'s time and `bits.simd` from 1.41 to 1.28.
+
 ## Switching passes off
 
-Each pass has a letter, for `ucc-backend compile --passes=`, and every change a pass makes counts
-against `--opt-limit=N`. With a limit the optimizer stops changing anything after the Nth change, so a
-fault is bisected to the single change that causes it. `ucc-backend opt module.ll -o out.ll`
+The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass has a letter, and
+`--no-pass=` leaves out those it names:
+
+| Letter | Without it |
+|---|---|
+| `i` | no call is replaced by the function's body |
+| `p` | stack slots stay in memory |
+| `f` | nothing is folded |
+| `r` | what was computed before is computed again |
+| `l` | what was loaded or stored before is loaded again, and small copies stay calls of `memcpy` |
+| `b` | branches on a known condition stay, and blocks are not joined |
+| `u` | nothing is learned of whether a function throws |
+| `d` | functions nothing refers to stay |
+| `t` | loops that test at their start keep doing so |
+| `w` | short loops with a known number of rounds are not written out |
+| `h` | what does not change in a loop is computed in every round |
+| `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays |
+
+Changes the passes make count against `--opt-limit=N`. With a limit the optimizer stops changing things after
+the Nth, so a fault is bisected to the change that causes it. `ucc-backend opt module.ll -o out.ll`
 writes the optimized module as LLVM IR, so LLVM or the interpreter can run what our passes made
-without our code generator, and a fault can be placed on one side or the other.
+without our code generator, and a fault can be placed on one side or the other. After it, `ir_verify_flow` has
+checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
+
+The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
+`opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_hoist.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+modules made for each pass, with each pass off and with several limits.
 
 ## The code generator
 

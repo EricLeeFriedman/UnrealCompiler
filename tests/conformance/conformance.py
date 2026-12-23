@@ -750,6 +750,14 @@ OTHER_HOST = re.compile(r"REQUIRES:.*\bsystem-(?!windows|linux)\w+")
 UNSUPPORTED_MODE = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl)|-fobjc|-cl-std|-fopenmp|-fsycl|-fcuda|-emit-|-ast-|-fmodules|-triple\s+(?!x86_64|i[3-6]86)")
 
 
+def compiles_as_cxx(run, path):
+    """Whether the RUN line compiles the file as C++: as its -x says ("-x c" of a .cpp file is C), else its -std or its name."""
+    language = re.search(r"-x\s*(c\+\+|c)(?=[\s-]|$)", run)
+    if language:
+        return language.group(1) == "c++"
+    return bool(re.search(r"-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
+
+
 def run_verify_test(args, relative):
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
@@ -765,7 +773,7 @@ def run_verify_test(args, relative):
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
         for run in runs:
-            cxx = bool(re.search(r"-x\s*c\+\+|-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
+            cxx = compiles_as_cxx(run, path)
             prefixes = set()
             for value in re.findall(r"-verify(?:=(\S+))?", run):
                 prefixes |= set(value.split(",")) if value else {"expected"}
@@ -785,7 +793,7 @@ def run_verify_test(args, relative):
             # (What is expected only in blocks no run compiles, with no code around them, is no check of anything.)
             if expected or elsewhere or not compiles_nothing(text, skipped) or not expected_diagnostics(text, prefixes)[0]:
                 checked = True
-            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations", "-Wtautological-compare"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
+            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations", "-Wtautological-compare", "-Winaccessible-base"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
             rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True, warn_flags=warn_flags)
             if rc is None:
                 return "crash", out[-800:]
@@ -811,6 +819,9 @@ def run_verify_test(args, relative):
         shutil.rmtree(folder, ignore_errors=True)
 
 
+EXPECTS_ERROR = re.compile(r"\bexpected-error(?:-re)?(?:@\S+)?\s*\d*\+?\s*\{\{")
+
+
 def run_accept_test(args, relative):
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
@@ -823,10 +834,11 @@ def run_accept_test(args, relative):
         return "not-counted", "a language, target or mode we do not compile"
     if OTHER_HOST.search(text):
         return "not-counted", "needs a host we do not run on"
+    compiled = False
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
         for run in runs:
-            cxx = bool(re.search(r"-x\s*c\+\+|-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
+            cxx = compiles_as_cxx(run, path)
             extra = run_defines(run)
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
             extra = std_defines(run, cxx) + extra
@@ -837,6 +849,12 @@ def run_accept_test(args, relative):
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
+            # (A run that expects no diagnostics in one language may expect some in the other.)
+            # (Where it is not known which #if blocks are skipped, the run is taken as one that expects none.)
+            skipped = skipped_lines(args, folder, path, text, run, cxx, extra, includes) if EXPECTS_ERROR.search(text) else frozenset()
+            if skipped and expected_diagnostics(text, {"expected"}, skipped)[0]:
+                continue
+            compiled = True
             rc, out = run_frontend(args.ucc_frontend, folder, ir=True, warn_flags=re.findall(r"\s(-Wno-[\w+-]+)", run))
             if rc is None:
                 return "crash", out[-800:]
@@ -853,7 +871,7 @@ def run_accept_test(args, relative):
             counts = re.search(r"functions (\d+) generated (\d+)", out)
             if counts and counts.group(1) != counts.group(2):
                 return "not-generated", not_generated_reasons(folder)
-        return "pass", ""
+        return ("pass", "") if compiled else ("not-counted", "every run expects diagnostics")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -897,7 +915,7 @@ def run_valid_test(args, relative):
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
         for run in runs:
-            cxx = bool(re.search(r"-x\s*c\+\+|-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
+            cxx = compiles_as_cxx(run, path)
             extra = run_defines(run)
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
             extra = std_defines(run, cxx) + extra
@@ -1355,7 +1373,7 @@ def mixed_pieces(args, folder, modules):
 
 
 # The backends that are ours. The interpreter has no reader of assembly text.
-OUR_OWN = (backends.INTERP_BACKEND, backends.OUR_BACKEND, backends.OUR_BACKEND_ON_O2)
+OUR_OWN = (backends.INTERP_BACKEND, *backends.OURS, *backends.OPTIMIZED_BACKENDS)
 # `asm "text", "constraints"` in a call, with the words that may stand before the text.
 ASSEMBLY = re.compile(r'\basm\s+(?:(?:sideeffect|alignstack|inteldialect|unwind)\s+)*"([^"]*)"')
 # The assembly the interpreter does itself: none (clang's way to hide a value from the optimiser) and `nop`.

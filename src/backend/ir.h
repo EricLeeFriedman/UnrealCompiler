@@ -238,7 +238,7 @@ static_assert(sizeof(Inst) == 16);
 // The header of a call's extra words; `arg_count` CallArg follow it.
 struct CallWords {
     Operand callee;
-    TypeId fn_type;   // the callee's function type
+    TypeId fn_type;   // the callee's function type, when the call writes it (it must for `...`); else 0
     u32 ret_attrs;    // a ParamAttr
     u32 fn_attrs;     // a FnAttr
     u32 arg_count;

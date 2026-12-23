@@ -1,0 +1,789 @@
+// Folding: what an instruction is known to be from its operands alone.
+//
+// Only what holds for every value: floating point is computed as the program would, to the last bit, and a
+// result that is not defined (a shift by too much, a division by zero) is left to the program.
+#include "backend/opt_body.h"
+
+#include <bit>
+#include <cmath>
+
+namespace uc::be {
+
+// ---- constants ------------------------------------------------------------------------------------
+
+namespace {
+
+u32 int_bits(const Module* m, TypeId t) {
+    const Type& type = m->types.data[t];
+    return type.kind == TY_INT ? static_cast<u32>(type.count) : type.kind == TY_PTR ? 64 : 0;
+}
+u64 mask_of(u32 bits) { return bits >= 64 ? ~u64{0} : (u64{1} << bits) - 1; }
+i64 extend(u64 v, u32 bits) {
+    if (bits == 1) return static_cast<i64>(v & 1);
+    return bits >= 64 ? static_cast<i64>(v) : static_cast<i64>(v << (64 - bits)) >> (64 - bits);
+}
+
+}  // namespace
+
+bool int_value(const Module* m, Operand o, TypeId t, i64* out) {
+    u32 bits = int_bits(m, t);
+    if (!bits || bits > 64) return false;
+    if (op_kind(o) == OPK_IMM) {
+        *out = extend(static_cast<u64>(op_imm_value(o)), bits);
+        return true;
+    }
+    if (op_kind(o) != OPK_CONST) return false;
+    const Const& k = m->consts.data[op_payload(o)];
+    if (k.kind == CK_INT) *out = extend(k.bits, bits);
+    else if (k.kind == CK_ZERO) *out = 0;
+    else return false;
+    return true;
+}
+
+Operand int_operand(Module* m, TypeId t, i64 value) {
+    u32 bits = int_bits(m, t);
+    value = extend(static_cast<u64>(value), bits);
+    if (fits_imm(value) && (m->types.data[t].kind != TY_PTR || value == 0)) return op_imm(value);
+    Const c = {};
+    c.kind = CK_INT;
+    c.type = t;
+    c.bits = static_cast<u64>(value) & mask_of(bits);
+    // (The same number is often asked for again at once.)
+    u32 n = m->consts.count;
+    for (u32 k = n; k-- > C_FIXED_COUNT && k + 16 > n;) {
+        const Const& old = m->consts.data[k];
+        if (old.kind == CK_INT && old.type == t && old.bits == c.bits) return op_const(k);
+    }
+    return op_const(m->consts.push(c));
+}
+
+bool float_value(const Module* m, Operand o, TypeId t, u64* bits) {
+    if ((t != T_FLOAT && t != T_DOUBLE) || op_kind(o) != OPK_CONST) return false;
+    const Const& k = m->consts.data[op_payload(o)];
+    if (k.kind == CK_FP) *bits = k.bits;
+    else if (k.kind == CK_ZERO) *bits = 0;
+    else return false;
+    return true;
+}
+
+Operand float_operand(Module* m, TypeId t, u64 bits) {
+    Const c = {};
+    c.kind = CK_FP;
+    c.type = t;
+    c.bits = bits;
+    u32 n = m->consts.count;
+    for (u32 k = n; k-- > C_FIXED_COUNT && k + 16 > n;) {
+        const Const& old = m->consts.data[k];
+        if (old.kind == CK_FP && old.type == t && old.bits == bits) return op_const(k);
+    }
+    return op_const(m->consts.push(c));
+}
+
+void address_of(const Module* m, const Inst* insts, Operand address, Operand* base, i64* offset) {
+    i64 at = 0;
+    while (is_value(address)) {
+        const Inst& inst = insts[op_payload(address) - 1];
+        i64 by = 0;
+        if (inst.op != OP_PTRADD || !int_value(m, inst.b, inst.type, &by)) break;
+        at = static_cast<i64>(static_cast<u64>(at) + static_cast<u64>(by));
+        address = inst.a;
+    }
+    *base = address;
+    *offset = at;
+}
+
+bool compare_ints(u8 predicate, i64 a, i64 b) {
+    u64 ua = static_cast<u64>(a), ub = static_cast<u64>(b);
+    switch (predicate) {
+        case P_EQ: return a == b;
+        case P_NE: return a != b;
+        case P_UGT: return ua > ub;
+        case P_UGE: return ua >= ub;
+        case P_ULT: return ua < ub;
+        case P_ULE: return ua <= ub;
+        case P_SGT: return a > b;
+        case P_SGE: return a >= b;
+        case P_SLT: return a < b;
+        default: return a <= b;
+    }
+}
+
+// ---- folding --------------------------------------------------------------------------------------
+
+namespace {
+
+struct Folder {
+    Opt* o;
+    Module* m;
+    Body* b;
+    Inst* inst;
+};
+
+const Inst* made_by(const Folder* f, Operand o) { return is_value(o) ? &f->b->insts.data[op_payload(o) - 1] : nullptr; }
+
+bool compare_float(u8 predicate, double a, double b) {
+    bool unordered = a != a || b != b;
+    switch (predicate) {
+        case P_FALSE: return false;
+        case P_OEQ: return !unordered && a == b;
+        case P_OGT: return !unordered && a > b;
+        case P_OGE: return !unordered && a >= b;
+        case P_OLT: return !unordered && a < b;
+        case P_OLE: return !unordered && a <= b;
+        case P_ONE: return !unordered && a != b;
+        case P_ORD: return !unordered;
+        case P_UEQ: return unordered || a == b;
+        case P_FUGT: return unordered || a > b;
+        case P_FUGE: return unordered || a >= b;
+        case P_FULT: return unordered || a < b;
+        case P_FULE: return unordered || a <= b;
+        case P_UNE: return unordered || a != b;
+        case P_UNO: return unordered;
+        default: return true;
+    }
+}
+u8 opposite(u8 predicate) {
+    static constexpr u8 of[] = {P_NE, P_EQ, P_ULE, P_ULT, P_UGE, P_UGT, P_SLE, P_SLT, P_SGE, P_SGT,
+                                P_TRUE, P_UNE, P_FULE, P_FULT, P_FUGE, P_FUGT, P_UEQ, P_UNO, P_ONE, P_OLE, P_OLT, P_OGE, P_OGT, P_OEQ, P_ORD, P_FALSE};
+    return of[predicate];
+}
+u8 swapped(u8 predicate) {
+    static constexpr u8 of[] = {P_EQ, P_NE, P_ULT, P_ULE, P_UGT, P_UGE, P_SLT, P_SLE, P_SGT, P_SGE};
+    return of[predicate];
+}
+
+double as_double(TypeId t, u64 bits) { return t == T_FLOAT ? static_cast<double>(std::bit_cast<float>(static_cast<u32>(bits))) : std::bit_cast<double>(bits); }
+u64 float_bits(TypeId t, double v) { return t == T_FLOAT ? std::bit_cast<u32>(static_cast<float>(v)) : std::bit_cast<u64>(v); }
+
+// Both operands are constants.
+bool compute(u8 op, u32 bits, i64 a, i64 b, i64* out) {
+    u64 mask = mask_of(bits), ua = static_cast<u64>(a) & mask, ub = static_cast<u64>(b) & mask;
+    if (bits == 1) a = -a, b = -b;
+    switch (op) {
+        case OP_ADD: *out = static_cast<i64>(ua + ub); return true;
+        case OP_SUB: *out = static_cast<i64>(ua - ub); return true;
+        case OP_MUL: *out = static_cast<i64>(ua * ub); return true;
+        case OP_AND: *out = static_cast<i64>(ua & ub); return true;
+        case OP_OR: *out = static_cast<i64>(ua | ub); return true;
+        case OP_XOR: *out = static_cast<i64>(ua ^ ub); return true;
+        case OP_SHL: *out = static_cast<i64>(ub < bits ? ua << ub : 0); return ub < bits;
+        case OP_LSHR: *out = static_cast<i64>(ub < bits ? ua >> ub : 0); return ub < bits;
+        case OP_ASHR: *out = ub < bits ? a >> ub : 0; return ub < bits;
+        case OP_UDIV: *out = ub ? static_cast<i64>(ua / ub) : 0; return ub != 0;
+        case OP_UREM: *out = ub ? static_cast<i64>(ua % ub) : 0; return ub != 0;
+        case OP_SDIV: case OP_SREM:
+            if (b == 0 || b == -1) return false;
+            *out = op == OP_SDIV ? a / b : a % b;
+            return true;
+        default: return false;
+    }
+}
+
+bool commutes(u8 op) { return op == OP_ADD || op == OP_MUL || op == OP_AND || op == OP_OR || op == OP_XOR || op == OP_FADD || op == OP_FMUL; }
+
+Operand fold_int(Folder* f) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    TypeId t = inst->type;
+    if (m->types.data[t].kind != TY_INT) return 0;
+    u32 bits = int_bits(m, t);
+    if (bits > 64) return 0;
+    i64 a = 0, b = 0;
+    bool has_a = int_value(m, inst->a, t, &a), has_b = int_value(m, inst->b, t, &b);
+    if (has_a && has_b) {
+        i64 r = 0;
+        return compute(inst->op, bits, a, b, &r) ? int_operand(m, t, r) : 0;
+    }
+    if (commutes(inst->op) && (has_a || (!has_b && is_value(inst->a) && is_value(inst->b) && op_payload(inst->a) > op_payload(inst->b)))) {
+        Operand x = inst->a;
+        inst->a = inst->b;
+        inst->b = x;
+        bool h = has_a;
+        has_a = has_b;
+        has_b = h;
+        b = a;
+    }
+    if (is_value(inst->a) && inst->a == inst->b) {
+        switch (inst->op) {
+            case OP_SUB: case OP_XOR: return op_imm(0);
+            case OP_AND: case OP_OR: return inst->a;
+            default: return 0;
+        }
+    }
+    if (!has_b) return 0;
+    i64 ones = bits == 1 ? 1 : -1;
+    const Inst* x = made_by(f, inst->a);
+    i64 inner = 0;
+    switch (inst->op) {
+        case OP_ADD: case OP_SUB:
+            if (b == 0) return inst->a;
+            if (inst->op == OP_SUB) {
+                inst->op = OP_ADD;
+                inst->flags = 0;
+                b = extend(u64{0} - static_cast<u64>(b), bits);
+                inst->b = int_operand(m, t, b);
+            }
+            if (x && x->op == OP_ADD && int_value(m, x->b, t, &inner)) {
+                b = extend(static_cast<u64>(b) + static_cast<u64>(inner), bits);
+                if (b == 0) return x->a;
+                inst->a = x->a;
+                inst->b = int_operand(m, t, b);
+                inst->flags = 0;
+            }
+            return 0;
+        case OP_MUL:
+            if (b == 0) return op_imm(0);
+            if (b == 1) return inst->a;
+            if (b > 0 && is_pow2(static_cast<u64>(b))) {
+                inst->op = OP_SHL;
+                inst->flags = static_cast<u16>(inst->flags & F_NUW);
+                inst->b = op_imm(std::countr_zero(static_cast<u64>(b)));
+            }
+            return 0;
+        case OP_AND:
+            if (b == 0) return op_imm(0);
+            if (b == ones) return inst->a;
+            if (x && x->op == OP_AND && int_value(m, x->b, t, &inner)) {
+                inst->a = x->a;
+                inst->b = int_operand(m, t, b & inner);
+                if ((b & inner) == 0) return op_imm(0);
+            } else if (x && x->op == OP_ZEXT && x->b != T_I1) {
+                // The bits a widened number has.
+                u64 has = mask_of(int_bits(m, x->b));
+                if ((static_cast<u64>(b) & has) == has) return inst->a;
+            } else if (x && x->op == OP_ZEXT && (b & 1)) {
+                return inst->a;
+            }
+            return 0;
+        case OP_OR:
+            if (b == 0) return inst->a;
+            if (b == ones) return int_operand(m, t, ones);
+            return 0;
+        case OP_XOR:
+            if (b == 0) return inst->a;
+            if (x && x->op == OP_XOR && int_value(m, x->b, t, &inner)) {
+                if (b == inner) return x->a;
+                inst->a = x->a;
+                inst->b = int_operand(m, t, b ^ inner);
+            } else if (bits == 1 && x && (x->op == OP_ICMP || x->op == OP_FCMP) && m->types.data[x->type].kind != TY_VECTOR) {
+                // The opposite comparison.
+                Inst turned = *x;
+                turned.sub = opposite(x->sub);
+                *inst = turned;
+            }
+            return 0;
+        case OP_SHL: case OP_LSHR: case OP_ASHR:
+            if (b == 0) return inst->a;
+            // Out and back again: the low or the high bits alone.
+            if (x && inst->op == OP_LSHR && x->op == OP_SHL && x->b == inst->b && b > 0 && b < static_cast<i64>(bits)) {
+                *inst = make_inst(OP_AND, t, x->a, int_operand(m, t, static_cast<i64>(mask_of(bits) >> b)));
+            } else if (x && x->op == inst->op && int_value(m, x->b, t, &inner) && inner >= 0 && b >= 0 && inner + b < static_cast<i64>(bits)) {
+                inst->a = x->a;
+                inst->b = int_operand(m, t, inner + b);
+                inst->flags = 0;
+            }
+            return 0;
+        case OP_UDIV: case OP_UREM: {
+            u64 by = static_cast<u64>(b) & mask_of(bits);
+            if (by == 1) return inst->op == OP_UDIV ? inst->a : op_imm(0);
+            if (!is_pow2(by)) return 0;
+            bool divides = inst->op == OP_UDIV;
+            inst->op = divides ? OP_LSHR : OP_AND;
+            inst->b = divides ? op_imm(std::countr_zero(by)) : int_operand(m, t, static_cast<i64>(by - 1));
+            inst->flags = 0;
+            return 0;
+        }
+        case OP_SDIV:
+            if (b == 1) return inst->a;
+            // (Nothing is lost, so there is nothing to round.)
+            if ((inst->flags & F_EXACT) && b > 1 && is_pow2(static_cast<u64>(b))) {
+                inst->op = OP_ASHR;
+                inst->b = op_imm(std::countr_zero(static_cast<u64>(b)));
+            }
+            return 0;
+        case OP_SREM:
+            if (b == 1) return op_imm(0);
+            return 0;
+        default: return 0;
+    }
+}
+
+Operand fold_float(Folder* f) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    TypeId t = inst->type;
+    if (t != T_FLOAT && t != T_DOUBLE) return 0;
+    u64 a = 0, b = 0;
+    bool has_a = float_value(m, inst->a, t, &a);
+    if (inst->op == OP_FNEG) return has_a ? float_operand(m, t, a ^ (t == T_FLOAT ? u64{1} << 31 : u64{1} << 63)) : 0;
+    bool has_b = float_value(m, inst->b, t, &b);
+    double x = as_double(t, a), y = as_double(t, b), r = 0;
+    if (has_a && has_b) {
+        // (A float's sum, product or quotient rounded once more from the double is the same number: a double has
+        // more than twice the digits.)
+        switch (inst->op) {
+            case OP_FADD: r = x + y; break;
+            case OP_FSUB: r = x - y; break;
+            case OP_FMUL: r = x * y; break;
+            case OP_FDIV: r = x / y; break;
+            default: return 0;
+        }
+        if (r != r) return 0;  // (which NaN is the processor's to say)
+        return float_operand(m, t, float_bits(t, r));
+    }
+    if (has_a && commutes(inst->op)) {
+        Operand first = inst->a;
+        inst->a = inst->b;
+        inst->b = first;
+        has_b = true;
+        b = a;
+        y = x;
+    }
+    if (!has_b) return 0;
+    u64 sign = t == T_FLOAT ? u64{1} << 31 : u64{1} << 63;
+    switch (inst->op) {
+        case OP_FADD: return b == sign ? inst->a : 0;
+        case OP_FSUB: return b == 0 ? inst->a : 0;
+        case OP_FMUL: return y == 1.0 ? inst->a : 0;
+        case OP_FDIV: {
+            if (y == 1.0) return inst->a;
+            // By a power of two is times its reciprocal, which is exact.
+            int exponent = 0;
+            double part = std::frexp(y, &exponent);
+            if ((part == 0.5 || part == -0.5) && exponent > -120 && exponent < 120) {
+                inst->op = OP_FMUL;
+                inst->b = float_operand(m, t, float_bits(t, 1.0 / y));
+            }
+            return 0;
+        }
+        default: return 0;
+    }
+}
+
+// An address that cannot be null: of a variable, a function, or a stack slot.
+bool never_null(const Folder* f, Operand o) {
+    Operand base = 0;
+    i64 offset = 0;
+    address_of(f->m, f->b->insts.data, o, &base, &offset);
+    if (const Inst* made = made_by(f, base)) return made->op == OP_ALLOCA;
+    if (op_kind(base) != OPK_GLOBAL || offset != 0) return false;
+    return f->m->symbols.data[op_payload(base)].linkage != L_EXTERN_WEAK;
+}
+
+Operand fold_icmp(Folder* f) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    TypeId t = inst->type;
+    u32 bits = int_bits(m, t);
+    if (!bits || bits > 64) return 0;
+    i64 a = 0, b = 0;
+    bool has_a = int_value(m, inst->a, t, &a), has_b = int_value(m, inst->b, t, &b);
+    if (has_a && has_b) {
+        if (bits == 1 && inst->sub >= P_SGT) a = -a, b = -b;
+        return op_imm(compare_ints(inst->sub, a, b));
+    }
+    if (has_a) {
+        Operand x = inst->a;
+        inst->a = inst->b;
+        inst->b = x;
+        inst->sub = swapped(inst->sub);
+        b = a;
+        has_b = true;
+    }
+    if (is_value(inst->a) && inst->a == inst->b) {
+        u8 p = inst->sub;
+        return op_imm(p == P_EQ || p == P_UGE || p == P_ULE || p == P_SGE || p == P_SLE);
+    }
+    if (!has_b) return 0;
+    bool equality = inst->sub == P_EQ || inst->sub == P_NE;
+    if (b == 0) {
+        if (inst->sub == P_ULT) return op_imm(0);
+        if (inst->sub == P_UGE) return op_imm(1);
+        if (inst->sub == P_UGT) inst->sub = P_NE, equality = true;
+        if (inst->sub == P_ULE) inst->sub = P_EQ, equality = true;
+        if (equality && t == T_PTR && never_null(f, inst->a)) return op_imm(inst->sub == P_NE);
+    }
+    if (inst->sub == P_ULT && b == 1) inst->sub = P_EQ, inst->b = op_imm(0), b = 0, equality = true;
+    const Inst* x = made_by(f, inst->a);
+    if (!x || !equality) return 0;
+    i64 inner = 0;
+    if (t == T_I1) {
+        // x == true, x != false; and the two that are its opposite.
+        if ((inst->sub == P_EQ) == (b != 0)) return inst->a;
+        *inst = make_inst(OP_XOR, T_I1, inst->a, op_imm(1));
+        f->inst = inst;
+        return fold_int(f);
+    }
+    if (x->op == OP_ZEXT && int_bits(m, x->b)) {
+        u32 from = int_bits(m, x->b);
+        if (b < 0 || (static_cast<u64>(b) & ~mask_of(from))) return op_imm(inst->sub == P_NE);
+        inst->a = x->a;
+        inst->type = x->b;
+        inst->b = int_operand(m, x->b, b);
+        return fold_icmp(f);
+    }
+    if (x->op == OP_SEXT && int_bits(m, x->b) > 1 && extend(static_cast<u64>(b), int_bits(m, x->b)) == b) {
+        inst->a = x->a;
+        inst->type = x->b;
+        inst->b = int_operand(m, x->b, b);
+        return fold_icmp(f);
+    }
+    if (x->op == OP_ADD && int_value(m, x->b, t, &inner)) {
+        inst->a = x->a;
+        inst->b = int_operand(m, t, extend(static_cast<u64>(b) - static_cast<u64>(inner), bits));
+        return 0;
+    }
+    if (x->op == OP_SUB && b == 0) {
+        inst->b = x->b;
+        inst->a = x->a;
+        return 0;
+    }
+    if (x->op == OP_XOR && int_value(m, x->b, t, &inner)) {
+        inst->a = x->a;
+        inst->b = int_operand(m, t, b ^ inner);
+    }
+    return 0;
+}
+
+// The element of a constant vector, or 0.
+Operand constant_element(const Module* m, Operand vector, u32 at) {
+    if (op_kind(vector) != OPK_CONST) return 0;
+    const Const& k = m->consts.data[op_payload(vector)];
+    if (k.kind == CK_AGG) return m->const_elems.data[k.bits + at];
+    if (k.kind == CK_ZERO || k.kind == CK_UNDEF || k.kind == CK_POISON) return vector;
+    return 0;
+}
+
+// The bytes of a constant number, or of a vector of numbers, of up to 16. False when they are not known here.
+bool number_bytes(Module* m, Operand o, TypeId t, u8* bytes) {
+    const Type type = m->types.data[t];
+    i64 v = 0;
+    u64 bits = 0;
+    if (type.kind == TY_VECTOR) {
+        u64 each = type_size(m, type.elem);
+        if (type.count * each > 16 || type.elem == T_I1) return false;
+        for (u32 k = 0; k < type.count; k++) {
+            Operand elem = constant_element(m, o, k);
+            if (!elem || !number_bytes(m, elem, type.elem, bytes + k * each)) return false;
+        }
+        return true;
+    }
+    if (type.kind == TY_INT && type.count % 8 == 0 && int_value(m, o, t, &v)) memcpy(bytes, &v, type.count / 8);
+    else if (float_value(m, o, t, &bits)) memcpy(bytes, &bits, t == T_FLOAT ? 4 : 8);
+    else return false;
+    return true;
+}
+// And the number, or the vector, of bytes. 0 when it is of another kind.
+Operand number_of_bytes(Module* m, TypeId t, const u8* bytes) {
+    const Type type = m->types.data[t];
+    if (type.kind == TY_VECTOR) {
+        u64 each = type_size(m, type.elem);
+        Operand elems[16] = {};
+        if (type.count > 16 || type.elem == T_I1) return 0;
+        for (u32 k = 0; k < type.count; k++) {
+            elems[k] = number_of_bytes(m, type.elem, bytes + k * each);
+            if (!elems[k]) return 0;
+        }
+        Const c = {};
+        c.kind = CK_AGG;
+        c.type = t;
+        c.bits = m->const_elems.count;
+        m->const_elems.append(elems, static_cast<u32>(type.count));
+        return op_const(m->consts.push(c));
+    }
+    u64 bits = 0;
+    if (type.kind == TY_INT && type.count % 8 == 0 && type.count <= 64) {
+        memcpy(&bits, bytes, type.count / 8);
+        return int_operand(m, t, static_cast<i64>(bits));
+    }
+    if (t != T_FLOAT && t != T_DOUBLE) return 0;
+    memcpy(&bits, bytes, t == T_FLOAT ? 4 : 8);
+    return float_operand(m, t, bits);
+}
+
+Operand fold_cast(Folder* f) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    TypeId to = inst->type, from = inst->b;
+    if (is_undef(m, inst->a) && inst->op != OP_ZEXT && inst->op != OP_SEXT) return op_const(C_UNDEF);
+    if (inst->op == OP_BITCAST && to == from) return inst->a;
+    u32 to_bits = int_bits(m, to), from_bits = int_bits(m, from);
+    i64 v = 0;
+    u64 fp = 0;
+    if (int_value(m, inst->a, from, &v)) {
+        switch (inst->op) {
+            case OP_TRUNC: case OP_SEXT:
+                if (!to_bits || to_bits > 64) return 0;
+                return int_operand(m, to, from_bits == 1 && inst->op == OP_SEXT ? -v : v);
+            case OP_ZEXT:
+                if (!to_bits || to_bits > 64) return 0;
+                return int_operand(m, to, static_cast<i64>(static_cast<u64>(v) & mask_of(from_bits)));
+            case OP_INTTOPTR: return from_bits == 64 ? int_operand(m, to, v) : int_operand(m, to, static_cast<i64>(static_cast<u64>(v) & mask_of(from_bits)));
+            case OP_PTRTOINT: return to_bits <= 64 ? int_operand(m, to, v) : 0;
+            case OP_SITOFP: case OP_UITOFP: {
+                if (to != T_FLOAT && to != T_DOUBLE) return 0;
+                // (Rounded once, straight from the integer.)
+                bool sign = inst->op == OP_SITOFP;
+                if (sign && from_bits == 1) v = -v;
+                u64 u = static_cast<u64>(v) & mask_of(from_bits);
+                u64 made = to == T_FLOAT ? std::bit_cast<u32>(sign ? static_cast<float>(v) : static_cast<float>(u))
+                                         : std::bit_cast<u64>(sign ? static_cast<double>(v) : static_cast<double>(u));
+                return float_operand(m, to, made);
+            }
+            case OP_BITCAST:
+                if ((to == T_FLOAT && from_bits == 32) || (to == T_DOUBLE && from_bits == 64)) return float_operand(m, to, static_cast<u64>(v) & mask_of(from_bits));
+                return 0;
+            default: return 0;
+        }
+    }
+    if (float_value(m, inst->a, from, &fp)) {
+        double d = as_double(from, fp);
+        switch (inst->op) {
+            case OP_FPEXT: return to == T_DOUBLE && d == d ? float_operand(m, to, std::bit_cast<u64>(d)) : 0;
+            case OP_FPTRUNC: return to == T_FLOAT && d == d ? float_operand(m, to, float_bits(T_FLOAT, d)) : 0;
+            case OP_BITCAST: return to_bits == (from == T_FLOAT ? 32u : 64u) ? int_operand(m, to, static_cast<i64>(fp)) : 0;
+            case OP_FPTOSI:
+                if (to_bits < 8 || to_bits > 64 || !(std::fabs(d) < std::ldexp(1.0, static_cast<int>(to_bits) - 1))) return 0;
+                return int_operand(m, to, static_cast<i64>(d));
+            default: return 0;
+        }
+    }
+    if (inst->op == OP_BITCAST && op_kind(inst->a) == OPK_CONST) {
+        u8 bytes[16] = {};
+        return number_bytes(m, inst->a, from, bytes) ? number_of_bytes(m, to, bytes) : 0;
+    }
+    const Inst* x = made_by(f, inst->a);
+    if (!x) return 0;
+    switch (inst->op) {
+        case OP_TRUNC:
+            if (x->op == OP_TRUNC) {
+                inst->a = x->a;
+                inst->b = x->b;
+                inst->flags = 0;
+            } else if ((x->op == OP_ZEXT || x->op == OP_SEXT) && int_bits(m, x->b)) {
+                u32 start = int_bits(m, x->b);
+                if (start == to_bits) return x->a;
+                Inst made = make_inst(start < to_bits ? x->op : u8{OP_TRUNC}, to, x->a, x->b);
+                *inst = made;
+            }
+            return 0;
+        case OP_ZEXT:
+            if (x->op == OP_ZEXT) {
+                inst->a = x->a;
+                inst->b = x->b;
+            } else if (x->op == OP_TRUNC && x->b == to && to_bits && to_bits <= 64) {
+                *inst = make_inst(OP_AND, to, x->a, int_operand(m, to, static_cast<i64>(mask_of(from_bits))));
+                return fold_int(f);
+            }
+            return 0;
+        case OP_SEXT:
+            if (x->op == OP_SEXT || (x->op == OP_ZEXT && x->b != from)) {
+                inst->op = x->op;
+                inst->a = x->a;
+                inst->b = x->b;
+                inst->flags = 0;
+            }
+            return 0;
+        case OP_BITCAST:
+            if (x->op == OP_BITCAST) {
+                if (x->b == to) return x->a;
+                inst->a = x->a;
+                inst->b = x->b;
+            }
+            return 0;
+        case OP_INTTOPTR: return x->op == OP_PTRTOINT && from == T_I64 && x->b == to ? x->a : 0;
+        case OP_PTRTOINT: return x->op == OP_INTTOPTR && x->b == to && to == T_I64 ? x->a : 0;
+        default: return 0;
+    }
+}
+
+Operand fold_ptradd(Folder* f) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    i64 by = 0;
+    if (int_value(m, inst->b, inst->type, &by)) {
+        if (by == 0) return inst->a;
+        const Inst* x = made_by(f, inst->a);
+        i64 inner = 0;
+        if (x && x->op == OP_PTRADD && int_value(m, x->b, x->type, &inner)) {
+            i64 sum = static_cast<i64>(static_cast<u64>(by) + static_cast<u64>(inner));
+            if (sum == 0) return x->a;
+            inst->flags = static_cast<u16>(inst->flags & x->flags);
+            inst->a = x->a;
+            inst->type = T_I64;
+            inst->b = int_operand(m, T_I64, sum);
+        } else if (inst->type != T_I64) {
+            inst->type = T_I64;
+            inst->b = int_operand(m, T_I64, by);
+        }
+        return 0;
+    }
+    // A number times 2, 4 or 8 is an index: the processor does the multiplication in the address.
+    const Inst* x = made_by(f, inst->b);
+    i64 shift = 0;
+    if (inst->type == T_I64 && x && x->op == OP_SHL && int_value(m, x->b, x->type, &shift) && shift >= 1 && shift <= 3) {
+        u32 at = f->b->extra.count;
+        f->b->extra.push(inst->a);
+        f->b->extra.push(T_I64);
+        f->b->extra.push(x->a);
+        *inst = make_inst(OP_GEP, shift == 1 ? T_I16 : shift == 2 ? T_I32 : T_I64, at, 1);
+    }
+    return 0;
+}
+
+// An index list with nothing in it but constants is a distance.
+Operand fold_gep(Folder* f) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    const u32* x = f->b->extra.data + inst->a;
+    TypeId t = inst->type;
+    i64 distance = 0;
+    for (u32 k = 0; k < inst->b; k++) {
+        i64 v = 0;
+        if (!int_value(m, x[2 + 2 * k], x[1 + 2 * k], &v)) return 0;
+        if (k == 0) {
+            distance += v * static_cast<i64>(type_size(m, t));
+        } else if (m->types.data[t].kind == TY_STRUCT) {
+            distance += static_cast<i64>(type_member_offset(m, t, static_cast<u64>(v)));
+            t = type_member(m, t, static_cast<u64>(v));
+        } else {
+            bool vector = m->types.data[t].kind == TY_VECTOR;
+            t = m->types.data[t].elem;
+            distance += v * static_cast<i64>(vector ? type_store_size(m, t) : type_size(m, t));
+        }
+    }
+    u16 flags = inst->flags;
+    *inst = make_inst(OP_PTRADD, T_I64, x[0], int_operand(m, T_I64, distance));
+    inst->flags = flags;
+    return fold_ptradd(f);
+}
+
+Operand fold_select(Folder* f) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    const u32* x = f->b->extra.data + inst->b;
+    i64 when = 0;
+    if (x[0] == x[1]) return x[0];
+    if (x[2] != T_I1) return 0;
+    if (int_value(m, inst->a, T_I1, &when)) return when ? x[0] : x[1];
+    i64 yes = 0, no = 0;
+    if (inst->type == T_I1 && int_value(m, x[0], T_I1, &yes) && int_value(m, x[1], T_I1, &no)) {
+        if (yes && !no) return inst->a;
+        *inst = make_inst(OP_XOR, T_I1, inst->a, op_imm(1));
+        return fold_int(f);
+    }
+    return 0;
+}
+
+Operand fold_extractelement(Folder* f) {
+    Module* m = f->m;
+    const u32* x = f->b->extra.data + f->inst->b;
+    i64 at = 0;
+    if (!int_value(m, x[1], x[2], &at) || at < 0 || static_cast<u64>(at) >= m->types.data[x[0]].count) return 0;
+    Operand vector = f->inst->a;
+    for (u32 steps = 0; steps < 32; steps++) {
+        if (Operand k = constant_element(m, vector, static_cast<u32>(at))) return k;
+        const Inst* made = made_by(f, vector);
+        if (!made || made->op != OP_INSERTELEMENT) return 0;
+        const u32* y = f->b->extra.data + made->a;
+        i64 put = 0;
+        if (!int_value(m, y[2], y[3], &put)) return 0;
+        if (put == at) return y[1];
+        vector = y[0];
+    }
+    return 0;
+}
+
+// The last of the inserts that put one number in every element of a vector: a shuffle of the one that put it in
+// element 0, which is one instruction.
+bool spread(Folder* f) {
+    Module* m = f->m;
+    const TypeId type = f->inst->type;
+    const u64 count = m->types.data[type].count;
+    const Operand element = f->b->extra.data[f->inst->a + 1];
+    if (count < 2 || count > 32) return false;
+    u32 lanes = 0;
+    Operand low = 0, vector = 0;
+    const Inst* inst = f->inst;
+    for (u32 steps = 0; steps < 32 && lanes != static_cast<u32>((u64{1} << count) - 1); steps++) {
+        if (!inst || inst->op != OP_INSERTELEMENT) return false;
+        const u32* x = f->b->extra.data + inst->a;
+        i64 at = 0;
+        if (x[1] != element || !int_value(m, x[2], x[3], &at) || at < 0 || static_cast<u64>(at) >= count) return false;
+        lanes |= 1u << at;
+        if (at == 0 && !low) low = vector;
+        vector = x[0];
+        inst = made_by(f, vector);
+    }
+    if (!low || lanes != static_cast<u32>((u64{1} << count) - 1)) return false;
+    Array<u32>* extra = &f->b->extra;
+    const u32 words = extra->count;
+    extra->push(low);
+    extra->push(op_const(C_UNDEF));
+    extra->push(type);
+    for (u64 k = 0; k < count; k++) extra->push(0);
+    *f->inst = make_inst(OP_SHUFFLEVECTOR, type, words, 0);
+    return true;
+}
+
+Operand fold_insertelement(Folder* f) {
+    Module* m = f->m;
+    const u32* x = f->b->extra.data + f->inst->a;
+    const Type type = m->types.data[f->inst->type];
+    i64 at = 0;
+    if (is_value(x[1]) && spread(f)) return 0;
+    if (op_kind(x[0]) != OPK_CONST || is_value(x[1]) || x[1] == 0 || !int_value(m, x[2], x[3], &at) || at < 0 || static_cast<u64>(at) >= type.count) return 0;
+    if (type.count > 16 || !constant_element(m, x[0], 0)) return 0;
+    Const c = {};
+    c.kind = CK_AGG;
+    c.type = f->inst->type;
+    c.bits = m->const_elems.count;
+    for (u32 k = 0; k < type.count; k++) m->const_elems.push(k == static_cast<u32>(at) ? x[1] : constant_element(m, x[0], k));
+    return op_const(m->consts.push(c));
+}
+
+Operand fold_extractvalue(Folder* f) {
+    Module* m = f->m;
+    const u32* x = f->b->extra.data + f->inst->b;
+    if (x[1] != 1) return 0;
+    Operand from = f->inst->a;
+    for (u32 steps = 0; steps < 32; steps++) {
+        if (op_kind(from) == OPK_CONST) return is_undef(m, from) || op_payload(from) == C_ZERO ? from : 0;
+        const Inst* made = made_by(f, from);
+        if (!made || made->op != OP_INSERTVALUE) return 0;
+        const u32* y = f->b->extra.data + made->a;
+        if (y[3] != 1) return 0;
+        if (y[4] == x[2]) return y[1];
+        from = y[0];
+    }
+    return 0;
+}
+
+}  // namespace
+
+Operand fold_inst(Opt* o, Body* b, Inst* inst) {
+    Folder folder = {o, o->m, b, inst};
+    Folder* f = &folder;
+    switch (inst->op) {
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_UDIV: case OP_SDIV: case OP_UREM: case OP_SREM: case OP_SHL: case OP_LSHR: case OP_ASHR:
+        case OP_AND: case OP_OR: case OP_XOR: return fold_int(f);
+        case OP_FADD: case OP_FSUB: case OP_FMUL: case OP_FDIV: case OP_FNEG: return fold_float(f);
+        case OP_ICMP: return fold_icmp(f);
+        case OP_FCMP: {
+            u64 x = 0, y = 0;
+            if (!float_value(f->m, inst->a, inst->type, &x) || !float_value(f->m, inst->b, inst->type, &y)) return 0;
+            return op_imm(compare_float(inst->sub, as_double(inst->type, x), as_double(inst->type, y)));
+        }
+        case OP_TRUNC: case OP_ZEXT: case OP_SEXT: case OP_FPTRUNC: case OP_FPEXT: case OP_FPTOUI: case OP_FPTOSI: case OP_UITOFP: case OP_SITOFP:
+        case OP_PTRTOINT: case OP_INTTOPTR: case OP_BITCAST: return fold_cast(f);
+        case OP_PTRADD: return fold_ptradd(f);
+        case OP_GEP: return fold_gep(f);
+        case OP_SELECT: return fold_select(f);
+        case OP_EXTRACTELEMENT: return fold_extractelement(f);
+        case OP_INSERTELEMENT: return fold_insertelement(f);
+        case OP_EXTRACTVALUE: return fold_extractvalue(f);
+        default: return 0;
+    }
+}
+
+}  // namespace uc::be

@@ -4,6 +4,8 @@
 
 #include "base/hash.h"
 
+#include <bit>
+
 namespace uc::be {
 
 // ---- symbols --------------------------------------------------------------------------------------
@@ -560,6 +562,14 @@ void gen_load(FnCg* c, u32 i, const Inst& inst) {
     def_done(c, i, v->cls == C_GPR ? VF_ZX : u8{0});
 }
 
+bool is_deferred(FnCg* c, Operand o, u8 op) { return is_value(o) && (value_of(c, o)->flags & VF_DEFERRED) && c->insts[op_payload(o) - 1].op == op; }
+bool is_memory(FnCg* c, Operand o) { return is_deferred(c, o, OP_LOAD); }
+
+Mem use_loaded(FnCg* c, Operand o) {
+    const Inst& load = c->insts[op_payload(o) - 1];
+    return data_address(c, load.a, load.flags);
+}
+
 void gen_store(FnCg* c, u32 i, const Inst& inst) {
     (void)i;
     Asm* a = &c->a;
@@ -726,9 +736,15 @@ void gen_gep(FnCg* c, u32 i, const Inst& inst) {
         cg_fail(c, "a getelementptr of vectors");
         return;
     }
-    Reg sum = take_g(c);
-    Reg base = use_reg(c, x[0], T_PTR);
-    mov_rr(a, 8, sum, base);
+    // The address so far is `sum` + `index` << `scale` + `disp`. The last step puts it together, in the
+    // register the result is wanted in. `sum` is the base itself until something is added to it.
+    Reg sum = use_reg(c, x[0], T_PTR), index = NO_REG, own = NO_REG;
+    u8 scale = 0;
+    auto add_up = [&](Reg r, u8 by) {
+        if (own == NO_REG) own = take_g(c);
+        lea(a, own, mem_index(sum, r, by, 0));
+        sum = own;
+    };
     i64 disp = 0;
     TypeId t = inst.type;
     for (u32 k = 0; k < inst.b; k++) {
@@ -753,29 +769,34 @@ void gen_gep(FnCg* c, u32 i, const Inst& inst) {
         Reg r = use_reg(c, o, index_type);
         u32 bits = type_info(c, index_type).bits;
         if ((step == 1 || step == 2 || step == 4 || step == 8) && bits == 64) {
-            lea(a, sum, mem_index(sum, r, step == 8 ? 3 : step == 4 ? 2 : step == 2 ? 1 : 0, 0));
+            if (index != NO_REG) add_up(index, scale);
+            index = r;
+            scale = static_cast<u8>(std::countr_zero(step));
             continue;
         }
         extend_reg(c, SCRATCH, r, min_of<u32>(bits, 64), true, 8);
         if (step == static_cast<u64>(static_cast<i32>(step))) {
             imul_rri(a, 8, SCRATCH, SCRATCH, static_cast<i32>(step));
-            alu_rr(a, ALU_ADD, 8, sum, SCRATCH);
         } else {
             Reg by = take_g(c);
             mov_ri(a, by, step);
             x_rr(a, X_IMUL | E_W, SCRATCH, by);
-            alu_rr(a, ALU_ADD, 8, sum, SCRATCH);
         }
+        add_up(SCRATCH, 0);
     }
-    if (disp == static_cast<i32>(disp)) {
-        if (disp) alu_ri(a, ALU_ADD, 8, sum, static_cast<i32>(disp));
-    } else {
+    if (disp != static_cast<i32>(disp)) {
         mov_ri(a, SCRATCH, static_cast<u64>(disp));
-        alu_rr(a, ALU_ADD, 8, sum, SCRATCH);
+        add_up(SCRATCH, 0);
+        disp = 0;
     }
     consume(c, x[0]);
     for (u32 k = 0; k < inst.b; k++) consume(c, x[2 + 2 * k]);
-    def_from(c, i, sum);
+    Reg to = def_reg(c, i, sum);
+    if (index != NO_REG) lea(a, to, mem_index(sum, index, scale, static_cast<i32>(disp)));
+    else if (to == sum && disp) alu_ri(a, ALU_ADD, 8, to, static_cast<i32>(disp));
+    else if (disp) lea(a, to, mem_base(sum, static_cast<i32>(disp)));
+    else if (to != sum) mov_rr(a, 8, to, sum);
+    def_done(c, i);
 }
 
 // ---- atomics --------------------------------------------------------------------------------------

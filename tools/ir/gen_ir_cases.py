@@ -174,7 +174,13 @@ DEFINE = re.compile(r'^define\s+(.*?)@"?([^"(]+)"?\((.*)\)[^)]*\{\s*$')
 MACHINE_TYPE = re.compile(r"(?:hva$)|^(ptr|void|float|double|i\d+)$")
 
 
-HVA = re.compile(r"%(?:struct|class)\.[\w.:]+(?= inreg| @|\s*$)|\[\d+ x (?:float|double|<[^>]+>)\](?= inreg| @|\s*$)")
+HVA = re.compile(r"%(?:struct|class|union)\.[\w.:]+(?= inreg| @|\s*$)|\[\d+ x (?:float|double|<[^>]+>)\](?= inreg| @|\s*$)")
+
+
+def symbol(name):
+    """clang writes the name of an extern "C" __vectorcall function out in full, "\\01f@@24"; ours is
+    "f", and LLVM adds the rest to it in the object file."""
+    return re.sub(r"^(?:\\01|\x01)([^?].*)@@\d+$", r"\1", name)
 
 
 def signatures(text):
@@ -210,7 +216,7 @@ def signatures(text):
         for piece in pieces:
             words = piece.split()
             shape.append("sret" if any(word.startswith("sret") for word in words) else words[0])
-        found[name] = shape
+        found[symbol(name)] = shape
     return found
 
 
@@ -242,7 +248,7 @@ def linkages(text):
             kind = "strong"
         # (clang writes a byte that is not ASCII as "\\C3"; ours may write it as it is.)
         name = re.sub(r"\\([0-9A-Fa-f]{2})", lambda x: bytes([int(x.group(1), 16)]).decode("latin-1"), name.encode("utf-8").decode("latin-1") if any(ord(ch) > 127 for ch in name) else name)
-        found[name] = kind + ("+dllexport" if "dllexport" in words else "")
+        found[symbol(name)] = kind + ("+dllexport" if "dllexport" in words else "")
     return found
 
 

@@ -2645,6 +2645,8 @@ Passing param_passing(const Module* m, Sema* s, QualType type) {
     return pass;
 }
 
+bool aggregate_for_return(Sema* s, QualType type);
+
 // The number of the element `type` is of a homogeneous aggregate, -1 if it cannot be one: float,
 // double, or a 128- or 256-bit vector.
 int hva_element(Sema* s, QualType type) {
@@ -2658,8 +2660,15 @@ int hva_element(Sema* s, QualType type) {
     return at == 2 ? 8 : at == 3 ? 9 : at + 6;
 }
 
-// Adds what an object of `type` holds to `count` elements all of kind `element` (-1: none yet).
-// False where the object is not made of such elements only.
+// Which elements go together in one aggregate: floats, doubles, and vectors of one size whatever
+// their own elements are.
+int hva_class(int element) {
+    return element < 2 ? element : element < 8 ? 2 : 8;
+}
+
+// Adds what an object of `type` holds to `count` elements all of kind `element` (-1: none yet),
+// as clang's isHomogeneousAggregate has it. False where the object is not made of such elements
+// only, a class with padding included (an empty member or an alignment leaves some).
 bool hva_members(Sema* s, QualType type, int* element, u32* count, u32 depth) {
     if (type == 0 || is_unresolved(s, type) || depth > 8) return false;
     const Type c = canonical_type(s, type);
@@ -2672,23 +2681,51 @@ bool hva_members(Sema* s, QualType type, int* element, u32* count, u32 depth) {
     }
     if (c.kind == TypeKind::Record) {
         const RecordLayout* layout = plain_layout(s, type);
-        if (layout == nullptr || (layout->flags & kLayoutUnion) != 0) return false;
-        for (u32 i = 0; i < layout->base_count; ++i) {
-            const BasePlace base = s->bases.data[layout->first_base + i];
+        if (layout == nullptr) return false;
+        const bool is_union = (layout->flags & kLayoutUnion) != 0;
+        const u32 size = layout->size;
+        const u32 base_count = layout->base_count;
+        const u32 field_count = layout->field_count;
+        const u32 first_field = layout->first_field;
+        const u32 first_base = layout->first_base;
+        const u32 inst = layout->inst;
+        const u32 before = *count;
+        u32 most = before;
+        for (u32 i = 0; i < base_count; ++i) {
+            const BasePlace base = s->bases.data[first_base + i];
             if (!hva_members(s, type_record(s, base.decl, base.inst), element, count, depth + 1)) return false;
         }
-        for (u32 i = 0; i < layout->field_count; ++i) {
-            u32 field = s->field_decls.data[layout->first_field + i];
-            if (s->p->decls.data[field].kind != DeclKind::Field || !hva_members(s, decl_type(s, field, layout->inst), element, count, depth + 1)) return false;
-            // (The layout may have moved: the element's type can be laid out for the first time.)
-            layout = plain_layout(s, type);
+        for (u32 i = 0; i < field_count; ++i) {
+            u32 field = s->field_decls.data[first_field + i];
+            if (s->p->decls.data[field].kind != DeclKind::Field) return false;
+            bool is_bit_field = false;
+            if (field_bit_width(s, field, inst, &is_bit_field) == 0 && is_bit_field) continue;
+            // (A union holds as many as its largest member does.)
+            u32 held = is_union ? before : *count;
+            if (!hva_members(s, decl_type(s, field, inst), element, &held, depth + 1)) return false;
+            if (!is_union) *count = held;
+            if (held > most) most = held;
         }
-        return true;
+        if (is_union) *count = most;
+        if (size == 0) return false;
+        // (An empty class holds nothing: as a base it takes no room, and a member of its type
+        // shows as padding in the class around it.)
+        if (*count == before) return size == 1;
+        const u32 bytes = *element == 0 ? 4u : *element == 1 ? 8u : *element < 8 ? 16u : 32u;
+        return (*count - before) * bytes == size;
     }
-    int own = hva_element(s, type);
-    if (own < 0 || (*element >= 0 && own != *element) || *count >= 4) return false;
-    *element = own;
-    ++*count;
+    int own = -1;
+    u32 parts = 1;
+    Scalar sc = scalar_of(s, type);
+    if (sc.kind == kComplex && sc.lane_float) {
+        own = sc.bits == 32 ? 0 : sc.bits == 64 ? 1 : -1;
+        parts = 2;
+    } else {
+        own = hva_element(s, type);
+    }
+    if (own < 0 || (*element >= 0 && hva_class(own) != hva_class(*element)) || *count + parts > 4) return false;
+    if (*element < 0) *element = own;
+    *count += parts;
     return true;
 }
 
@@ -2706,14 +2743,14 @@ bool hva_of(Sema* s, QualType type, Scalar* out, u32* count) {
 
 // How a __vectorcall function of type `ft` takes its parameter `index`, which otherwise would
 // travel as `pass`: a homogeneous aggregate in registers where enough of the six are left after
-// every float and vector parameter has its own (and the aggregates before it theirs), else by
-// address.
-Passing vectorcall_param(Sema* s, const Type ft, u32 index, Passing pass) {
+// every float and vector parameter among the first six arguments has its own (and the aggregates
+// before it theirs), else by address. `instance`: "this" is the first argument.
+Passing vectorcall_param(Sema* s, const Type ft, u32 index, bool instance, Passing pass) {
     Scalar carried = {};
     u32 count = 0;
     if ((ft.flags & kTypeVectorcall) == 0 || !hva_of(s, s->type_lists.data[ft.b + index], &carried, &count)) return pass;
     u32 free = 6;
-    for (u32 i = 0; i < ft.c && free != 0; ++i) {
+    for (u32 i = 0; i < ft.c && i + (instance ? 1u : 0u) < 6 && free != 0; ++i) {
         Scalar own = scalar_of(s, s->type_lists.data[ft.b + i]);
         if (own.kind == kFloat || own.kind == kVector) --free;
     }
@@ -2731,7 +2768,7 @@ Passing vectorcall_param(Sema* s, const Type ft, u32 index, Passing pass) {
 Passing vectorcall_result(Sema* s, bool vectorcall, QualType returned, bool instance, Passing pass) {
     Scalar carried = {};
     u32 count = 0;
-    if (!vectorcall || instance || !hva_of(s, returned, &carried, &count)) return pass;
+    if (!vectorcall || instance || !hva_of(s, returned, &carried, &count) || !aggregate_for_return(s, returned)) return pass;
     pass.how = kPassCoerced;
     pass.scalar = carried;
     return pass;
@@ -2827,6 +2864,30 @@ bool copy_assignment_simple(Sema* s, QualType type, u32 depth) {
     return true;
 }
 
+// Whether a class may be returned in registers: only if it is an aggregate as C++14 had it, as clang's Microsoft ABI
+// has it (isTrivialForMSVC): no base, no member that is not public, no constructor the
+// program provides (one "= default" or "= delete" where it is declared is not), no
+// constructor template but a deleted one, and a copy assignment that is simple.
+bool aggregate_for_return(Sema* s, QualType type) {
+    const RecordLayout* layout = plain_layout(s, type);
+    bool aggregate = layout != nullptr && layout->base_count == 0;
+    for (u32 child = s->p->decls.data[layout->decl].first_child; child != 0 && aggregate; child = s->p->decls.data[child].next) {
+        const Decl& d = s->p->decls.data[child];
+        if (d.kind == DeclKind::Field && (d.reserved & kDeclAccessMask) != kDeclPublic) aggregate = false;
+        if (d.name != kNameConstructor || (d.flags & kDeclFriend)) continue;
+        // (A deleted one is no matter, template or not: "template <int> strong_ordering() =
+        // delete;" of MSVC's <compare>, there to keep the class returned in a register.)
+        const DeclSyntax* sx = syntax_or_null(s, d.kind == DeclKind::FunctionTemplate ? d.target : child);
+        if (d.kind == DeclKind::FunctionTemplate && !(sx != nullptr && (sx->extra & kSyntaxDeleted))) aggregate = false;
+        if (d.kind != DeclKind::Function) continue;
+        if (sx == nullptr || !(sx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) aggregate = false;
+    }
+    if (aggregate) aggregate = copy_assignment_simple(s, canonical(s, type) & ~kQualMask, 0);
+    // (And a destructor that does nothing.)
+    if (aggregate) aggregate = !needs_destruction(s, type, 0);
+    return aggregate;
+}
+
 Passing result_passing(Sema* s, QualType type, bool with_this) {
     Passing pass = {};
     if (type == 0 || is_unresolved(s, type)) return pass;
@@ -2855,27 +2916,7 @@ Passing result_passing(Sema* s, QualType type, bool with_this) {
     }
     pass = param_passing(s, type);
     if (pass.how != kPassCoerced) return pass;
-    // In a register only if the class is an aggregate as C++14 had it, as clang's Microsoft ABI
-    // has it (isTrivialForMSVC): no base, no member that is not public, no constructor the
-    // program provides (one "= default" or "= delete" where it is declared is not), no
-    // constructor template but a deleted one, and a copy assignment that is simple.
-    const RecordLayout* layout = plain_layout(s, type);
-    bool aggregate = !with_this && layout->base_count == 0;
-    for (u32 child = s->p->decls.data[layout->decl].first_child; child != 0 && aggregate; child = s->p->decls.data[child].next) {
-        const Decl& d = s->p->decls.data[child];
-        if (d.kind == DeclKind::Field && (d.reserved & kDeclAccessMask) != kDeclPublic) aggregate = false;
-        if (d.name != kNameConstructor || (d.flags & kDeclFriend)) continue;
-        // (A deleted one is no matter, template or not: "template <int> strong_ordering() =
-        // delete;" of MSVC's <compare>, there to keep the class returned in a register.)
-        const DeclSyntax* sx = syntax_or_null(s, d.kind == DeclKind::FunctionTemplate ? d.target : child);
-        if (d.kind == DeclKind::FunctionTemplate && !(sx != nullptr && (sx->extra & kSyntaxDeleted))) aggregate = false;
-        if (d.kind != DeclKind::Function) continue;
-        if (sx == nullptr || !(sx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) aggregate = false;
-    }
-    if (aggregate) aggregate = copy_assignment_simple(s, canonical(s, type) & ~kQualMask, 0);
-    // (And a destructor that does nothing.)
-    if (aggregate) aggregate = !needs_destruction(s, type, 0);
-    if (!aggregate) {
+    if (with_this || !aggregate_for_return(s, type)) {
         pass.how = kPassAddress;
         pass.scalar = Scalar{};
     }
@@ -10373,6 +10414,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         }
     }
     if (given != nullptr) all_count = given_count < kMaxCallArgs ? given_count : u32{kMaxCallArgs};  // (no nodes: the values are at hand)
+    const bool takes_this = closure != nullptr ? closure->with_this : has_object;
     u32 written_count = all_count;
     u32 default_owner = 0;  // the declaration the defaults are written in: they are typed there
     if (leading.len != 0) {
@@ -10380,7 +10422,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         if (ft.c == 0 || scalar_of(s, s->type_lists.data[ft.b]).kind != kInt || scalar_of(s, s->type_lists.data[ft.b]).bits != 64) {
             return fail(e, "an operator new whose first parameter is not a size");
         }
-        passed[0] = vectorcall_param(s, ft, 0, param_passing(e->m, s, s->type_lists.data[ft.b]));
+        passed[0] = vectorcall_param(s, ft, 0, takes_this, param_passing(e->m, s, s->type_lists.data[ft.b]));
         args[0].text = leading;
         args[0].scalar = Scalar{kInt, 64, false};
         argc = 1;
@@ -10474,7 +10516,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 if (!closure_size(e, param, &closure_bytes, &closure_align)) return Val{};
                 pass = param_passing(e->m, s, param);
             }
-            pass = vectorcall_param(s, ft, argc, pass);
+            pass = vectorcall_param(s, ft, argc, takes_this, pass);
             passed[argc] = pass;
             if (pass.how == kPassBad) return fail(e, "an argument of this type");
             // (A reference to a function is the function's address, which its name's value is.)
@@ -10696,7 +10738,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (extra_zero && argc < ft.c && argc < kMaxCallArgs) {
         args[argc].text = str_lit("0");
         args[argc].scalar = Scalar{kInt, 32, true};
-        passed[argc] = vectorcall_param(s, ft, argc, param_passing(e->m, s, s->type_lists.data[ft.b + argc]));
+        passed[argc] = vectorcall_param(s, ft, argc, takes_this, param_passing(e->m, s, s->type_lists.data[ft.b + argc]));
         ++argc;
     }
     if (argc < ft.c) return fail(e, "a call that leaves arguments to their defaults");
@@ -25845,7 +25887,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 u32 align = 0;
                 if (closure_size(e, s->type_lists.data[ft.b + i], &size, &align)) passed[i] = param_passing(e->m, s, s->type_lists.data[ft.b + i]);
             }
-            passed[i] = vectorcall_param(s, ft, i, passed[i]);
+            passed[i] = vectorcall_param(s, ft, i, has_this, passed[i]);
             if (passed[i].how == kPassBad && e->why == nullptr) {
                 fail(e, "a parameter of this type");
             } else if (passed[i].how == kPassScalar) {
@@ -28913,7 +28955,7 @@ void declare_function(Module* m, const Used& used) {
     for (u32 i = 0; i < ft.c; ++i) {
         if (!first) put(m->out, str_lit(", "));
         first = false;
-        Passing pass = vectorcall_param(s, ft, i, param_passing(m, s, s->type_lists.data[ft.b + i]));
+        Passing pass = vectorcall_param(s, ft, i, has_object, param_passing(m, s, s->type_lists.data[ft.b + i]));
         if (pass.how == kPassScalar) {
             put_signature_type(&emit, s->type_lists.data[ft.b + i], false);
         } else {

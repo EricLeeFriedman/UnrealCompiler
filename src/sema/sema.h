@@ -558,6 +558,8 @@ enum class DiagCode : u16 {
     UnusedResult,
     ImplicitFallthrough,
     IncompleteType,
+    IncompletePointee,
+    IncompleteCast,
     MemberWithoutObject,
     MemberInitializerName,
     ThisOutsideMember,

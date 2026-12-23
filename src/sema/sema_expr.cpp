@@ -8676,6 +8676,19 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
 
 static bool never_defined_class(Sema* s, QualType type);
 
+// Whether an expression here is checked for its own errors: not one judged to see whether it is
+// valid, nor in a template or an operand that is not evaluated.
+static bool checked_here(Typer* t) {
+    return !t->in_template && !t->judging && t->body_inst == 0 && t->s->unevaluated == 0;
+}
+
+// A class that is never defined, used where a complete one is needed: reported at `tok`.
+static void require_complete(Typer* t, QualType type, u32 tok, DiagCode code) {
+    Sema* s = t->s;
+    if (tok == 0 || !checked_here(t) || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return;
+    if (never_defined_class(s, type)) sema_report(s, tok, DiagSeverity::Error, code);
+}
+
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
     // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
@@ -8786,6 +8799,15 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         }
     }
     if (!any_class && !any_enum) {
+        const bool steps = op == Tok::PlusPlus || op == Tok::MinusMinus;
+        const bool adds = count == 2 && (op == Tok::Plus || op == Tok::Minus || op == Tok::PlusEqual || op == Tok::MinusEqual);
+        for (u32 i = 0; i < count && (steps || adds); ++i) {
+            if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) continue;
+            const Type pc = canonical_type(s, operands[i].type);
+            if (pc.kind != TypeKind::Pointer) continue;
+            require_complete(t, canonical(s, pc.a), t->op_tok, DiagCode::IncompletePointee);
+            break;
+        }
         report_scalar_operands(t, op, operands, count);
         return builtin;
     }
@@ -11616,6 +11638,7 @@ Expr cast_expr(Typer* t, const Node& n) {
     }
     const Type c = canonical_type(s, type);
     const u32 value_node = n.first != 0 ? s->p->nodes.data[n.first].next : 0;
+    require_complete(t, type, n.tok, DiagCode::IncompleteCast);
     if (n.kind == NodeKind::NamedCast && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && value_node != 0 &&
         s->p->nodes.data[value_node].next == 0 && s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack &&
         !is_unresolved(s, type)) {
@@ -12229,6 +12252,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Expr index = comma_index.type != 0 ? comma_index : type_expr(t, index_node, depth + 1);
             if (object.type == 0) return unknown();
             const Type oc = canonical_type(s, object.type);
+            if (oc.kind == TypeKind::Pointer) require_complete(t, canonical(s, oc.a), n.tok, DiagCode::IncompletePointee);
             if (oc.kind == TypeKind::Record && index.type == 0 && !t->in_template && p->nodes.data[index_node].kind == NodeKind::InitList) {
                 // "m[{a, b}]": the operator[] the list makes an argument for (fTetWild's
                 // "map_edge_to_intersecting_point[{{v1_id, v2_id}}]").

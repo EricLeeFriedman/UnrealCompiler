@@ -205,6 +205,7 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
   interpreter, our code and LLVM's must give the same.
 - **Division.** `divide_test.py` divides numbers near every edge by some hundred constants, and by the same numbers
   from memory with the processor's own instruction.
+- **Tests of one number.** `range_test.py` asks 900 functions that test a number twice about the numbers near every edge.
 - **Loops and jumps.** `loop_test.py` makes 400 loops, each with its limit in the code and with it in memory, and
   bodies whose size puts the jumps over them on either side of 128 bytes.
 - **`tests/backend/codegen`** has a small program for each thing found that no suite has in it.

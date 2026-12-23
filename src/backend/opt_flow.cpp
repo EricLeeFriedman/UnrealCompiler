@@ -267,17 +267,31 @@ u32 count_edges(Jumps* j, u32 from, u32 to) {
     return n;
 }
 
-// Whether `block` has nothing but phis and a branch on one of them, and only the phis of the blocks it goes to use them too.
-bool only_decides(Jumps* j, u32 block, u32 phis) {
+// The phi that `block` decides on, or OPT_NONE. It has nothing but phis and a branch on one of them, and only the phis of the
+// blocks it goes to use them too. Or it goes on to one block like that, which decides on what this phi is given.
+u32 decides_on(Jumps* j, u32 block, u32 phis) {
     Body* b = j->b;
     const u32 first = b->blocks.data[block].first_inst;
     const Inst& end = *end_of(b, block);
-    if (end.op != OP_CONDBR || b->blocks.data[block].inst_count != phis + 1 || end.b == end.type || end.b == block || end.type == block) return false;
-    const Operand condition = resolved(j->o, end.a);
-    if (!is_value(condition) || op_payload(condition) - 1 < first || op_payload(condition) - 1 >= first + phis) return false;
-    u32 known = 1, total = 0;  // the branch's own use
-    const u32 ways[] = {end.b, end.type};
+    if ((end.op != OP_CONDBR && end.op != OP_BR) || b->blocks.data[block].inst_count != phis + 1) return OPT_NONE;
+    const bool branch = end.op == OP_CONDBR;
+    const u32 ways[] = {branch ? end.b : end.a, branch ? end.type : OPT_NONE};
+    if (ways[0] == ways[1] || ways[0] == block || ways[1] == block) return OPT_NONE;
+    Operand condition = branch ? resolved(j->o, end.a) : 0;
+    if (!branch) {
+        const Inst& next = *end_of(b, end.a);
+        const u32 next_phis = count_phis(b, end.a), next_first = b->blocks.data[end.a].first_inst;
+        if (next.op != OP_CONDBR || b->blocks.data[end.a].inst_count != next_phis + 1) return OPT_NONE;
+        const Operand decider = resolved(j->o, next.a);
+        if (!is_value(decider) || op_payload(decider) - 1 < next_first || op_payload(decider) - 1 >= next_first + next_phis) return OPT_NONE;
+        const Inst& phi = b->insts.data[op_payload(decider) - 1];
+        const u32 e = entry_from(b, phi, block);
+        condition = e == OPT_NONE ? 0 : resolved(j->o, b->extra.data[phi.a + 2 * e]);
+    }
+    if (!is_value(condition) || op_payload(condition) - 1 < first || op_payload(condition) - 1 >= first + phis) return OPT_NONE;
+    u32 known = branch, total = 0;  // the branch's own use
     for (u32 to : ways) {
+        if (to == OPT_NONE) continue;
         for (u32 i = b->blocks.data[to].first_inst; b->insts.data[i].op == OP_PHI; i++) {
             if (j->o->replaced[i]) continue;
             const u32 e = entry_from(b, b->insts.data[i], block);
@@ -286,29 +300,53 @@ bool only_decides(Jumps* j, u32 block, u32 phis) {
         }
     }
     for (u32 k = 0; k < phis; k++) {
-        if (j->o->replaced[first + k]) return false;
+        if (j->o->replaced[first + k]) return OPT_NONE;
         total += j->uses[first + k];
     }
-    return known == total;
+    return known == total ? op_payload(condition) - 1 : OPT_NONE;
 }
 
-// A block that comes to `block` with what it decides on known goes where that leads at once.
-void go_past(Jumps* j, u32 block, u32 phis) {
+// The one block that still comes to `block`, if it does nothing else at its end, decides itself.
+void decide_before(Jumps* j, u32 block, u32 phis) {
     Body* b = j->b;
     Opt* o = j->o;
     const u32 first = b->blocks.data[block].first_inst;
-    const u32 decider = op_payload(resolved(o, end_of(b, block)->a)) - 1;
+    const Inst end = *end_of(b, block);
+    if (end.op != OP_CONDBR || b->insts.data[first].b != 1) return;
+    const u32 from = b->extra.data[b->insts.data[first].a + 1];
+    if (from == block || end_of(b, from)->op != OP_BR) return;
+    for (u32 k = 0; k < phis; k++) {
+        const Operand given = resolved(o, b->extra.data[b->insts.data[first + k].a]);
+        if (given == op_value(first + k + 1)) return;
+        o->replaced[first + k] = given;
+    }
+    const u32 ways[] = {end.b, end.type};
+    for (u32 to : ways) {
+        for (u32 i = b->blocks.data[to].first_inst; b->insts.data[i].op == OP_PHI; i++) {
+            const Inst& phi = b->insts.data[i];
+            b->extra.data[phi.a + 2 * entry_from(b, phi, block) + 1] = from;
+        }
+    }
+    *end_of(b, from) = end;
+}
+
+// A block that comes to `block` with what it decides on known goes where that leads at once.
+void go_past(Jumps* j, u32 block, u32 phis, u32 decider) {
+    Body* b = j->b;
+    Opt* o = j->o;
+    const u32 first = b->blocks.data[block].first_inst;
     for (u32 e = 0; e < b->insts.data[decider].b;) {
         i64 value = 0;
         const u32 from = b->extra.data[b->insts.data[decider].a + 2 * e + 1];
         const Operand given = resolved(o, b->extra.data[b->insts.data[decider].a + 2 * e]);
         const Inst& end = *end_of(b, block);
-        if (from == block || !int_value(o->m, given, T_I1, &value) || (end_of(b, from)->op != OP_BR && end_of(b, from)->op != OP_CONDBR) ||
-            count_edges(j, from, block) != 1 || count_edges(j, from, value & 1 ? end.b : end.type) != 0 || !opt_may(o, OPT_JUMP)) {
+        const bool is_known = int_value(o->m, given, T_I1, &value);
+        const u32 to = end.op == OP_BR ? end.a : value & 1 ? end.b : end.type;
+        if (from == block || !is_known || (end_of(b, from)->op != OP_BR && end_of(b, from)->op != OP_CONDBR) ||
+            count_edges(j, from, block) != 1 || count_edges(j, from, to) != 0 || !opt_may(o, OPT_JUMP)) {
             e++;
             continue;
         }
-        const u32 to = value & 1 ? end.b : end.type;
         for (u32 i = b->blocks.data[to].first_inst; b->insts.data[i].op == OP_PHI; i++) {
             const Inst phi = b->insts.data[i];
             const u32 through = entry_from(b, phi, block);
@@ -360,7 +398,7 @@ void opt_jumps(Opt* o, Body* b) {
         const bool empty = k != 0 && end.op == OP_BR && b->blocks.data[k].inst_count == 1 && end.a != k && count_phis(b, end.a) == 0 && opt_may(o, OPT_JUMP);
         forward[k] = empty ? end.a : k;
         any |= empty;
-        decides |= end.op == OP_CONDBR && b->insts.data[b->blocks.data[k].first_inst].op == OP_PHI;
+        decides |= (end.op == OP_CONDBR || end.op == OP_BR) && b->insts.data[b->blocks.data[k].first_inst].op == OP_PHI;
     }
     for (u32 k = 0; k < n && any; k++) {
         o->block_slots.clear();
@@ -383,7 +421,10 @@ void opt_jumps(Opt* o, Body* b) {
     }
     for (u32 k = 1; k < n; k++) {
         const u32 phis = count_phis(b, k);
-        if (phis && only_decides(j, k, phis)) go_past(j, k, phis);
+        const u32 decider = phis ? decides_on(j, k, phis) : OPT_NONE;
+        if (decider == OPT_NONE) continue;
+        go_past(j, k, phis, decider);
+        decide_before(j, k, phis);
     }
 }
 

@@ -116,7 +116,7 @@ For each function:
 At the end, `linkonce_odr` and internal functions nothing refers to any more are dropped, which is
 where inlining pays back its cost: they are not generated, written or linked.
 
-Not there yet: empty blocks and small `if`s of 3, "only reads memory" of 4, the list of functions inlined.
+Not there yet: "only reads memory" of 4, the list of functions inlined.
 
 Later, and only if the measurements ask: strength reduction. Vectorizing plain
 loops is not planned; the target does not count them.
@@ -136,7 +136,12 @@ of machine code can key on everything the code was made from.
 the test at its end (`opt_turn`), if the test is small and calls nothing. That is simple there because the
 variables are still in memory, so no value of the test is used outside it. After the rebuild, a block that holds only
 phis and a branch on one of them is passed by whoever comes to it with a constant (`opt_jumps`): that is what
-`a && b` leaves behind.
+`a && b` leaves behind. Several such blocks may follow each other, and the last way in takes the branch along.
+
+**Tests and small ifs** (`opt_clean.cpp`). Two tests of one number that lead to one place are one test when the numbers
+that lead there are one row, going around: `c >= '0' && c <= '9'` is `c - '0' < 10`. An `if` whose sides only make
+numbers (two instructions together, no load, division or call) for at most two phis becomes selects. What is made on
+a side that was not taken promises nothing, so it loses its `nsw` and `nuw`.
 
 **Short loops** (`opt_unroll.cpp`). Before that, a `for` loop whose counter starts, ends and steps by constants, and goes
 around at most 16 times, is written out: one copy of its body for each round, when all copies together are small (160

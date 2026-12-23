@@ -18369,6 +18369,50 @@ static void report_parameters_in_default(Sema* s, u32 node, u32 depth) {
     for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) report_parameters_in_default(s, c, depth + 1);
 }
 
+// What a using-declaration or a namespace alias stands for, through any others; 0 if that is not known.
+static u32 named_through(const Parser* p, u32 decl) {
+    for (u32 steps = 0; steps < 32 && decl != 0; ++steps) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::UsingDecl && d.kind != DeclKind::NamespaceAlias) return decl;
+        decl = d.target;
+    }
+    return 0;
+}
+
+// Reports a name that lookup finds in two namespaces, unless both name one entity, or functions that overload each
+// other, [namespace.udir]/6.
+static void check_name_rival(Sema* s, const NameRival& rival) {
+    const Parser* p = s->p;
+    if (rival.tok >= p->tok_ref.count) return;
+    const u32 taken = p->tok_ref.data[rival.tok];
+    if (taken != rival.decl) return;  // (read otherwise in the end)
+    const u32 a = named_through(p, rival.one);
+    const u32 b = named_through(p, rival.other);
+    if (a == 0 || b == 0 || a == b) return;
+    const Decl& ad = p->decls.data[a];
+    const Decl& bd = p->decls.data[b];
+    if ((ad.flags | bd.flags) & (kDeclHidden | kDeclFriend)) return;
+    if (ad.scope == bd.scope && ad.name == bd.name) return;
+    const bool a_function = ad.kind == DeclKind::Function || ad.kind == DeclKind::FunctionTemplate;
+    const bool b_function = bd.kind == DeclKind::Function || bd.kind == DeclKind::FunctionTemplate;
+    if (a_function && b_function) return;
+    if (ad.kind == DeclKind::Var && bd.kind == DeclKind::Var && (ad.reserved & bd.reserved & kDeclCLinkage)) return;
+    if (ad.kind == DeclKind::Namespace && bd.kind == DeclKind::Namespace && ad.own_scope == bd.own_scope) return;
+    auto type_named = [s](u32 decl, const Decl& d) -> QualType {
+        if (d.kind == DeclKind::Class) return type_record(s, decl, 0);
+        if (d.kind == DeclKind::Enum) return type_enum(s, decl, 0);
+        return d.kind == DeclKind::Typedef ? decl_type(s, decl, 0) : 0;
+    };
+    const bool a_type = ad.kind == DeclKind::Class || ad.kind == DeclKind::Enum || ad.kind == DeclKind::Typedef;
+    const bool b_type = bd.kind == DeclKind::Class || bd.kind == DeclKind::Enum || bd.kind == DeclKind::Typedef;
+    if (a_type && b_type) {
+        const QualType at = type_named(a, ad);
+        const QualType bt = type_named(b, bd);
+        if (at == 0 || bt == 0 || is_unresolved(s, at) || is_unresolved(s, bt) || canonical(s, at) == canonical(s, bt)) return;
+    }
+    sema_report(s, rival.tok, DiagSeverity::Error, DiagCode::AmbiguousReference);
+}
+
 static void check_global_initializer(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -18834,6 +18878,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_member_initializers(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_member_initializers(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);
+    for (u32 i = 0; i < p->rivals.count; ++i) check_name_rival(s, p->rivals.data[i]);
     for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_initializers(s, decl);

@@ -449,6 +449,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->closer_log.init(&p->arena);
     p->diags.init(&p->arena);
     p->static_asserts.init(&p->arena);
+    p->rivals.init(&p->arena);
     p->guesses.init(&p->arena);
     p->tok_ref.data = push_array_zero<u32>(&p->tok_arena, p->toks.count);
     p->tok_ref.count = p->toks.count;
@@ -1195,6 +1196,150 @@ u32 lookup_unqualified(Parser* p, u32 name) {
         if (u32 found = lookup_linked(p, scope, name)) return found;
     }
     return 0;
+}
+
+// The namespace scopes a lookup sees, each with the namespace around the name it counts as declared in.
+struct SeenNamespaces {
+    u32 scope[32];
+    u32 level[32];
+    u32 count;
+};
+
+static u32 namespace_depth(const Parser* p, u32 scope) {
+    u32 depth = 0;
+    for (; scope != 0; scope = p->scopes.data[scope].parent) ++depth;
+    return depth;
+}
+
+// Adds namespace `to`, which a using-directive (or an inline or unnamed namespace) in namespace `from` nominates, and
+// those it nominates itself: their names count as declared in the innermost namespace around both, [namespace.udir]/2.
+static void see_namespace(const Parser* p, SeenNamespaces* seen, u32 to, u32 from) {
+    for (u32 i = 0; i < seen->count; ++i) {
+        if (seen->scope[i] == to) return;
+    }
+    if (seen->count == 32) return;
+    u32 a = to;
+    u32 b = from;
+    u32 da = namespace_depth(p, a);
+    u32 db = namespace_depth(p, b);
+    for (; da > db; --da) a = p->scopes.data[a].parent;
+    for (; db > da; --db) b = p->scopes.data[b].parent;
+    while (a != b && a != 0 && b != 0) {
+        a = p->scopes.data[a].parent;
+        b = p->scopes.data[b].parent;
+    }
+    seen->scope[seen->count] = to;
+    seen->level[seen->count] = a;
+    ++seen->count;
+    for (u32 l = p->scopes.data[to].first_link; l != 0; l = p->links.data[l].next) {
+        const u32 next = p->links.data[l].scope;
+        if (p->scopes.data[next].kind == ScopeKind::Namespace) see_namespace(p, seen, next, from);
+    }
+}
+
+// The namespaces that "N::name" finds `name` in: N and its inline namespaces, or, where none of those declares it, the
+// namespaces that using-directives in them nominate, each likewise, [namespace.qual]/2.
+static void see_qualified(Parser* p, SeenNamespaces* seen, u32 scope, u32 name, u32 depth) {
+    if (depth > 16) return;
+    u32 around[16] = {};
+    u32 count = 0;
+    around[count++] = scope;
+    bool any = false;
+    for (u32 i = 0; i < count; ++i) {
+        if (lookup_local(p, around[i], name) != 0) {
+            any = true;
+            bool known = false;
+            for (u32 k = 0; k < seen->count; ++k) known |= seen->scope[k] == around[i];
+            if (!known && seen->count < 32) seen->scope[seen->count++] = around[i];
+        }
+        for (u32 l = p->scopes.data[around[i]].first_link; l != 0 && count < 16; l = p->links.data[l].next) {
+            const u32 to = p->links.data[l].scope;
+            const u32 owner = p->scopes.data[to].owner;
+            if (p->scopes.data[to].parent == around[i] && owner != 0 && p->decls.data[owner].kind == DeclKind::Namespace && (p->decls.data[owner].flags & kDeclInline)) around[count++] = to;
+        }
+    }
+    if (any) return;
+    for (u32 i = 0; i < count; ++i) {
+        for (u32 l = p->scopes.data[around[i]].first_link; l != 0; l = p->links.data[l].next) {
+            const u32 to = p->links.data[l].scope;
+            if (p->scopes.data[to].kind == ScopeKind::Namespace) see_qualified(p, seen, to, name, depth + 1);
+        }
+    }
+}
+
+// What `name` is in namespace `scope`: the class or enum of that name before "::" or after "struct", the namespace where one is meant, else the function, variable or other
+// that hides one there, [basic.scope.hiding]/2, a using-declaration's as what it names. 0 if it declares none.
+static u32 shown_name(Parser* p, u32 scope, u32 name, NameFilter filter) {
+    const bool tag = filter == NameFilter::BeforeScope || filter == NameFilter::Tag;
+    const u32 latest = lookup_local(p, scope, name);
+    for (u32 d = latest, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        if (p->decls.data[d].scope != scope || (p->decls.data[d].flags & (kDeclHidden | kDeclFriend))) continue;
+        u32 of = d;
+        for (u32 through = 0; through < 32 && of != 0 && p->decls.data[of].kind == DeclKind::UsingDecl; ++through) of = p->decls.data[of].target;
+        const DeclKind kind = p->decls.data[of].kind;
+        if (filter == NameFilter::Namespace) {
+            if (kind == DeclKind::Namespace || kind == DeclKind::NamespaceAlias) return d;
+            continue;
+        }
+        if ((kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Typedef) == tag) return d;
+    }
+    return latest;
+}
+
+void note_name_rivals(Parser* p, u32 name, u32 tok, u32 found, u32 qualifier, NameFilter filter) {
+    if (p->lang_c || found == 0 || name >= p->name_scopes.count) return;
+    const u32 holder = p->decls.data[found].scope;
+    if (p->scopes.data[holder].kind != ScopeKind::Namespace) return;
+    // Most names are declared in one namespace.
+    const NameScopes& in = p->name_scopes.data[name];
+    if (in.count < 2) return;
+    if (in.count <= 3) {
+        bool other = false;
+        for (u32 i = 0; i < in.count; ++i) other |= in.scopes[i] != holder && p->scopes.data[in.scopes[i]].kind == ScopeKind::Namespace;
+        if (!other) return;
+    }
+    SeenNamespaces seen = {};
+    if (qualifier != 0) {
+        if (p->scopes.data[qualifier].kind != ScopeKind::Namespace) return;
+        see_qualified(p, &seen, qualifier, name, 0);
+    } else {
+        for (u32 scope = p->scope; scope != 0; scope = p->scopes.data[scope].parent) {
+            u32 around = scope;
+            while (around != 0 && p->scopes.data[around].kind != ScopeKind::Namespace) around = p->scopes.data[around].parent;
+            if (around == 0) break;
+            if (around == scope) see_namespace(p, &seen, scope, scope);
+            for (u32 l = p->scopes.data[scope].first_link; around != scope && l != 0; l = p->links.data[l].next) {
+                const u32 to = p->links.data[l].scope;
+                if (p->scopes.data[to].kind == ScopeKind::Namespace) see_namespace(p, &seen, to, around);
+            }
+        }
+    }
+    // The innermost namespace that a declaration of the name counts as being in, and the others that count there.
+    u32 level = 0;
+    for (u32 i = 0; i < seen.count; ++i) {
+        if (seen.scope[i] == holder) level = seen.level[i];
+    }
+    const u32 depth = namespace_depth(p, level);
+    if (qualifier == 0 && level == 0) return;
+    const u32 first = p->rivals.count;
+    const u32 one = shown_name(p, holder, name, filter);
+    for (u32 i = 0; i < seen.count; ++i) {
+        if (seen.scope[i] == holder) continue;
+        const u32 other = shown_name(p, seen.scope[i], name, filter);
+        if (other == 0 || (p->decls.data[other].flags & (kDeclHidden | kDeclFriend))) continue;
+        if (qualifier == 0 && namespace_depth(p, seen.level[i]) > depth) {
+            p->rivals.truncate(first);  // (hidden by that one: `found` is not what the name is)
+            return;
+        }
+        if (seen.level[i] != level) continue;
+        const NameKind kind = classify(p, other);
+        const DeclKind of = p->decls.data[other].kind;
+        const bool names_scope = kind == NameKind::Namespace || kind == NameKind::Type || kind == NameKind::ClassTemplate;
+        if (filter == NameFilter::BeforeScope && !names_scope) continue;
+        if (filter == NameFilter::Namespace && kind != NameKind::Namespace) continue;
+        if (filter == NameFilter::Tag && of != DeclKind::Class && of != DeclKind::Enum && of != DeclKind::Typedef && of != DeclKind::UsingDecl) continue;
+        p->rivals.push(NameRival{tok, found, one, other});
+    }
 }
 
 static NameKind classify_one(const Parser* p, const Decl& d) {

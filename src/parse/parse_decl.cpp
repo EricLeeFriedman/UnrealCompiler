@@ -597,7 +597,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     NameInfo n = {};
     bool named = false;
     if (at_ident(p) || at(p, Tok::ColonColon)) {
-        if (!parse_name(p, &n, kNameWantType)) return false;
+        if (!parse_name(p, &n, kNameWantType | kNameTag)) return false;
         named = true;
     }
     skip_attributes(p);
@@ -655,6 +655,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         }
         // A friend names a class declared before without declaring it again.
         if (ds->is_friend && found != 0 && p->head_count == 0) declares = false;
+        if (elaborated && !declares && !qualified) note_name_rivals(p, n.name, tok, found, 0, NameFilter::Tag);
         if (!declares || p->tentative != 0) return true;
         p->parent = outer.parent;
         // "void f(class U* u)" declares U next to f, not among f's parameters.
@@ -857,7 +858,7 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     NameInfo n = {};
     bool named = false;
     if (at_ident(p) || at(p, Tok::ColonColon)) {
-        if (!parse_name(p, &n, kNameNoGuess)) return false;
+        if (!parse_name(p, &n, kNameNoGuess | kNameTag)) return false;
         named = true;
     }
     skip_attributes(p);
@@ -1616,7 +1617,7 @@ bool parse_namespace(Parser* p) {
         bump(p);
         bump(p);
         NameInfo n = {};
-        if (!parse_name(p, &n, kNameNoGuess)) return false;
+        if (!parse_name(p, &n, kNameNoGuess | kNameNamespace)) return false;
         u32 alias = declare(p, DeclKind::NamespaceAlias, name, name_tok, scope_for_declaration(p, p->scope), 0);
         if (alias != 0) p->decls.data[alias].target = n.decl;
         return expect(p, Tok::Semi, "expected ';' after the namespace alias");

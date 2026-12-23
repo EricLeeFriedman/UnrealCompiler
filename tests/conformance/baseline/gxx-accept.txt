@@ -3404,6 +3404,7 @@ parse/casting-operator1.C
 parse/comma1.C
 parse/cond2.C
 parse/cond5.C
+parse/cond7.C
 parse/condexpr1.C
 parse/constant2.C
 parse/constant3.C

@@ -437,6 +437,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool plain_deleted_copy = false;  // a deleted copy constructor with no requires-clause
     bool constrained_deleted_copy = false;  // a deleted one whose requires-clause holds
     bool provided_copy = false;       // a copy constructor of its own with a body, not deleted
+    bool provided_copy_assign = false;  // a copy assignment of its own with a body
     bool constrained_dtor = false;    // a destructor whose requires-clause holds
     u32 plain_dtor = 0;               // the facts of its destructor with no requires-clause
     bool declares_copy_assign = false;
@@ -605,6 +606,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     if (holds < 0) facts |= kClassUnknown;
                     if (holds == 0) continue;
                     u32 adds = 0;
+                    if (provided && !move) provided_copy_assign = true;
                     if (provided) adds |= move ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign;
                     if ((extra & kSyntaxDefaulted) && !(extra & kSyntaxDeleted) && move) adds |= kClassDefaultedMoveAssign;
                     // (Not "operator=(const volatile T&) = delete": a volatile source is no copy of the usual kind.)
@@ -621,6 +623,9 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
             facts |= kClassUserCtor;
         }
     }
+    // (A copy assignment with a body assigns as it says: a base's or member's deleted one deletes
+    // only the one the class would be given.)
+    if (provided_copy_assign) facts &= ~kClassDeletedCopyAssign;
     for (u32 i = 0; i < assign_count; ++i) {
         const AssignSeen& a = assigns[i];
         bool beaten = false;

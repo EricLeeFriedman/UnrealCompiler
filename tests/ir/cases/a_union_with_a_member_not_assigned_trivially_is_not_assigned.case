@@ -12,6 +12,10 @@ union UD { D d; int i; };
 struct HB { UB u; };
 struct HD { UD u; int n; };
 struct WB { union { B b; int i; }; WB& operator=(const WB&) { return *this; } };
+// (One whose own operator= assigns as it says is assigned, and so is a class holding it.)
+struct NT { int v; NT& operator=(const NT&) { return *this; } };
+struct Own { union { NT a; int i; }; Own& operator=(const Own&) { return *this; } };
+struct Holds { Own a; Own b[2]; };
 int run() {
     int r = 0;
     r = r * 4 + __is_assignable(AnB&, const AnB&) + 2 * __is_assignable(AnB&, AnB&&);
@@ -21,5 +25,6 @@ int run() {
     r = r * 4 + __is_assignable(UD&, const UD&) + 2 * __is_assignable(UD&, UD&&);
     r = r * 4 + __is_assignable(HB&, const HB&) + 2 * __is_assignable(HB&, HB&&);
     r = r * 4 + __is_assignable(HD&, const HD&) + 2 * __is_assignable(HD&, HD&&);
+    r = r * 4 + __is_assignable(Own&, const Own&) + 2 * __is_assignable(Holds&, const Holds&);
     return r % 251;
 }

@@ -21,3 +21,8 @@ local:
     asm("nop" : [out] "=r"(c) : [in] "r"(c));
     return __builtin_offsetof(struct S, v);
 }
+
+void available_platforms(void) {
+    if (__builtin_available(driverkit 19.1, *)) {
+    }
+}

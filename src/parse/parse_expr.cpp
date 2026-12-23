@@ -915,7 +915,12 @@ bool parse_primary(Parser* p) {
         case Tok::Utf32StringLiteral: {
             u32 made = node_new(p, NodeKind::String, p->pos);
             Str suffix = {};
+            Tok prefixed = Tok::StringLiteral;  // the kind of the first literal with a prefix
             while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) {
+                if (is_string_literal(tk(p)) && tk(p) != Tok::StringLiteral) {
+                    if (prefixed != Tok::StringLiteral && prefixed != tk(p) && p->tentative == 0) fail(p, "adjacent string literals have different prefixes");
+                    prefixed = tk(p);
+                }
                 if ((cur(p).flags & kTokHasUdSuffix) && p->tentative == 0) {
                     // (Adjacent literals with user-defined suffixes must all have the same one.)
                     Str text = pp_spelling(p->pp, &p->arena, cur(p));

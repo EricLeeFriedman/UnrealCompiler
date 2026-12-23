@@ -1,0 +1,6 @@
+// __builtin_FUNCSIG is what __FUNCSIG__ is in the function it is written in, or in the one that leaves out the argument it
+// is the default of.
+struct SL { const char* f; static constexpr SL current(const char* f = __builtin_FUNCSIG()) { return SL{f}; } };
+static int same(const char* a, const char* b) { while (*a != 0 && *a == *b) { ++a; ++b; } return *a == *b; }
+void local_test(int& r) { r += same(SL::current().f, "void __cdecl local_test(int &)"); r += 2 * same(__builtin_FUNCSIG(), __FUNCSIG__); }
+int run() { int r = 0; local_test(r); return r * 10 + same(SL::current().f, "int __cdecl run(void)"); }

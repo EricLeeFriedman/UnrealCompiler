@@ -13036,9 +13036,12 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             if (!pp_column(p->pp, p->toks.data[at].loc, &column)) return fail(e, "the place of a call that is not known");
             return constant(e, type, column);
         }
-        if (wants_function) {
-            // The function the call is in, by its name alone. (clang writes its whole
-            // signature for __builtin_FUNCSIG; that is not composed here.)
+        // (__builtin_FUNCSIG is what __FUNCSIG__ is in that function, as cl.exe writes it.)
+        const bool wants_signature = str_eq(name, str_lit("__builtin_FUNCSIG")) && !p->lang_c;
+        Str signature = wants_signature ? cl_function_signature(s, e->fn, e->inst, e->scratch) : Str{};
+        if (signature.len != 0) file = signature;
+        if (wants_function && signature.len == 0) {
+            // The function the call is in, by its name alone, where its signature is not composed.
             const Decl& in = p->decls.data[e->fn];
             file = in.name != 0 && in.name < kNameSpecial ? ident_text(s, in.name) : str_lit("");
             if (in.name == kNameConstructor || in.name == kNameDestructor) {

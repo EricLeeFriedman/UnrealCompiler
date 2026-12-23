@@ -193,6 +193,14 @@ struct FnCg {
     u32 last_call;           // where the last call returns to
     i32 unwind_help;         // eight bytes the C++ handler keeps in the frame
 
+    // Line numbers.
+    const u32* locs;         // beside insts: entries of Module::debug_locs. Null: none are wanted
+    Array<LineEntry> lines;  // offsets in the body
+    u32 line_from;           // code from here on is not in `lines` yet
+    u32 ret_loc;             // the return's furthest down the source: the epilogue is on its line
+    bool block_has_line;     // something in this block was
+    bool has_asm;
+
     u32 epilogue;            // the label of the code that returns
     bool epilogue_used;
     Array<EpilogueField> epilogue_fields;

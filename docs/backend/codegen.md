@@ -17,6 +17,7 @@ parts are, what is not generated yet, and how it is tested.
 | `cg_asm.cpp`, `asm_text.cpp` | Inline assembly: its operands and registers; the assembler for its text |
 | `x64.h`, `x64.cpp` | The encoder: a function for each shape of instruction |
 | `coff.h`, `coff.cpp` | The object writer: sections, COMDATs, symbols, relocations, `.pdata` and `.xdata` |
+| `codeview.h`, `codeview.cpp`, `metadata.h`, `metadata.cpp` | [Debug information](#debug-information); reading the metadata nodes it comes from |
 | `coro.h`, `coro.cpp` | Before all of it: coroutines made into ordinary functions ([coroutines.md](coroutines.md)) |
 | `compile.h`, `compile.cpp` | The steps in a row, as `ucc.exe` calls them with `UCC_BACKEND=ours` ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
 
@@ -85,6 +86,26 @@ generated, because either may come first.
 Against LLVM's objects: the states and tables describe the same tries, handlers and cleanups
 (`compare_objects.py`); the funclets have no symbols of their own (`?catch$2@...`), which LLVM names for people to read.
 
+## Debug information
+
+A module whose flags ask for CodeView (`frontend_debug_info = 1`, or clang's `-g -gcodeview`) gets
+`.debug$S` sections, from which the linker makes the PDB. The code and everything else in the object
+are the same with and without them.
+
+While the generator writes a function it notes the offset at which each new line starts
+(`Codegen::lines`), as LLVM does at `-O0`: an instruction with no line of its own goes with the one
+before, the prologue has the line the function starts on, and the epilogue the line of the last
+`return`. `codeview.cpp` turns that into, for each function, a record with its name, size and frame, and its
+line table. A function in a COMDAT has them in a section that goes with the COMDAT, so the linker drops
+both together. The table of source files comes last.
+
+**What is not written yet.** Types and variables: a debugger shows none, and the type of every
+function is 0. Also not: columns, the build record (`S_BUILDINFO`), which calls were inlined into a function by the
+module's maker (the line is that of the outermost call), annotations, heap allocation sites and jump table records.
+
+**One thing differs from LLVM's on purpose:** a variable read from its register has no code, so a line
+that does only that has no entry. A breakpoint there stops at the next line that has one.
+
 ## How it is tested
 
 [backend-testing.md](../backend-testing.md) has the suites and the numbers. The backend is `ours` to
@@ -107,6 +128,10 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
   compares. **An instruction added to the generator is added there too.**
 - **Objects.** `compare_objects.py` compares everything in the object that does not follow from the
   code with LLVM's object: data bytes, relocations, sections, COMDATs, symbols.
+- **Debug information.** `compare_debug_info.py` compares it with LLVM's for the same module: the
+  functions, their names and flags, the source files, the first line of each function and the line of
+  every call. `debug_info_test.py`, one of the repository's tests, checks on every recorded module that it is well formed and
+  changes nothing else in the object. `debugger_test.py` runs a program in the Windows debugger.
 - **`__vectorcall`.** `vectorcall_test.py` makes C functions with random parameters and results, and
   has our objects call LLVM's and LLVM's call ours.
 - **`tests/backend/codegen`** has a small program for each thing found that no suite has in it.

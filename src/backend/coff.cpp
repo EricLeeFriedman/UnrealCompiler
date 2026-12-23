@@ -18,6 +18,8 @@
 // relocations come out sorted within a section.
 #include "backend/coff.h"
 
+#include "backend/codeview.h"
+
 #include "base/hash.h"
 
 #include <algorithm>
@@ -31,15 +33,16 @@ namespace {
 
 enum : u32 {
     SCN_CODE = 0x20, SCN_INIT = 0x40, SCN_UNINIT = 0x80, SCN_INFO = 0x200, SCN_REMOVE = 0x800, SCN_COMDAT = 0x1000,
-    SCN_NRELOC_OVFL = 0x01000000, SCN_EXECUTE = 0x20000000, SCN_READ = 0x40000000, SCN_WRITE = 0x80000000,
+    SCN_NRELOC_OVFL = 0x01000000, SCN_DISCARDABLE = 0x02000000, SCN_EXECUTE = 0x20000000, SCN_READ = 0x40000000, SCN_WRITE = 0x80000000,
     FLAGS_TEXT = SCN_CODE | SCN_EXECUTE | SCN_READ,
     FLAGS_DATA = SCN_INIT | SCN_READ | SCN_WRITE,
     FLAGS_RDATA = SCN_INIT | SCN_READ,
     FLAGS_BSS = SCN_UNINIT | SCN_READ | SCN_WRITE,
+    FLAGS_DEBUG = SCN_INIT | SCN_READ | SCN_DISCARDABLE,
     FLAGS_DRECTVE = SCN_INFO | SCN_REMOVE,
 };
 enum : u8 { SEL_NONE = 0, SEL_NODUPLICATES, SEL_ANY, SEL_SAMESIZE, SEL_EXACTMATCH, SEL_ASSOCIATIVE, SEL_LARGEST };
-enum : u16 { REL_ADDR64 = 1, REL_ADDR32 = 2, REL_ADDR32NB = 3, REL_REL32 = 4, REL_SECREL = 11 };
+enum : u16 { REL_ADDR64 = 1, REL_ADDR32 = 2, REL_ADDR32NB = 3, REL_REL32 = 4, REL_SECTION = 10, REL_SECREL = 11 };
 enum : u8 { CLASS_EXTERNAL = 2, CLASS_STATIC = 3, CLASS_FILE = 103, CLASS_WEAK_EXTERNAL = 105 };
 constexpr u16 TYPE_FUNCTION = 0x20;
 constexpr u32 WEAK_SEARCH_ALIAS = 3;
@@ -175,6 +178,8 @@ struct Writer {
     u32* aliases;            // the module's aliases, in its order
     u32 alias_count;
     Array<Structor> structors;
+    DebugSymbols debug;
+    Place* debug_places;     // by DebugSymbols::pieces: section and offset
     u32 drectve;             // the section
     Array<char> directives;
     u32 feat00;
@@ -402,6 +407,26 @@ void place_functions(Writer* w) {
         if (!s.section) align = max_of(align, FUNCTION_ALIGN_LOG2);
         w->places[symbol].section = section;
         w->places[symbol].value = section_take(w, section, align, f.code_size);
+    }
+}
+
+// What debuggers read, last: the module's own section, and one that goes with each COMDAT of code. Each
+// starts with four bytes that say what format it is.
+void place_debug(Writer* w) {
+    const Module* m = w->m;
+    if (!m->compile_unit) return;
+    codeview_symbols(m, w->cg, w->scratch, &w->debug);
+    w->debug_places = push_array_zero<Place>(w->scratch, w->debug.pieces.count);
+    u32 name = name_id(w, str_lit(".debug$S"));
+    for (u32 i = 0; i < w->debug.pieces.count; i++) {
+        const DebugPiece& piece = w->debug.pieces.data[i];
+        const Section& code = w->sections[piece.symbol ? w->places[piece.symbol].section : 0];
+        u32 section = code.selection ? section_shared(w, name, FLAGS_DEBUG | SCN_COMDAT, SEL_ASSOCIATIVE, code.key)
+                                     : section_shared(w, name, FLAGS_DEBUG, SEL_NONE, 0);
+        if (!w->sections[section].size) section_take(w, section, 2, 4);
+        w->debug_places[i].section = section;
+        w->debug_places[i].value = section_take(w, section, 2, piece.size);
+        w->sections[section].reloc_count += 2 * piece.reloc_count;
     }
 }
 
@@ -1276,6 +1301,24 @@ void fill_unwind(Writer* w) {
     }
 }
 
+void fill_debug(Writer* w) {
+    for (u32 i = 0; i < w->debug.pieces.count; i++) {
+        const DebugPiece& piece = w->debug.pieces.data[i];
+        Section* s = &w->sections[w->debug_places[i].section];
+        if (!s->filled) put32(fill_at(w, s, 0, 4), CODEVIEW_SIGNATURE);
+        u32 offset = w->debug_places[i].value;
+        u8* at = fill_at(w, s, offset, piece.size);
+        memcpy(at, w->debug.bytes.data + piece.first, piece.size);
+        for (const DebugReloc *r = w->debug.relocs.data + piece.first_reloc, *end = r + piece.reloc_count; r < end; r++) {
+            // The function's offset in its section, and after it the section's number.
+            const Place& place = w->places[r->symbol];
+            put32(at + r->offset, place.bias);
+            put_reloc(w, s, offset + r->offset, place.row - 1, REL_SECREL);
+            put_reloc(w, s, offset + r->offset + 4, place.row - 1, REL_SECTION);
+        }
+    }
+}
+
 void fill_structors(Writer* w) {
     for (const Structor& entry : w->structors) {
         Section* s = &w->sections[entry.section];
@@ -1482,14 +1525,14 @@ Str write_object(Writer* w, Arena* out) {
     const Codegen* cg = w->cg;
     Arena* scratch = w->scratch;
     // Known before anything is made: at most this many sections and rows. (An unwind pair, a code
-    // section per function; a section per variable, constant and initializer; the fixed ones, .rdata,
+    // section and one of debug information per function; a section per variable, constant and initializer; the fixed ones, .rdata,
     // .drectve.)
     u32 structors = 0;
     for (u32 i = 1; i < m->variables.count; i++) {
         const Variable& v = m->variables.data[i];
         if (m->symbols.data[v.symbol].linkage == L_APPENDING) structors += v.reloc_count;
     }
-    u64 capacity = 16 + 3 * u64{cg->functions.count} + m->variables.count + cg->pool.count + structors;
+    u64 capacity = 16 + (m->compile_unit ? 4 : 3) * u64{cg->functions.count} + m->variables.count + cg->pool.count + structors;
     if (capacity > 0x7FFFFFFF) {
         fail(w, "too many sections");
         return Str{};
@@ -1529,6 +1572,7 @@ Str write_object(Writer* w, Arena* out) {
     place_aliases(w);
     read_module_lines(w);
     make_directives(w);
+    place_debug(w);
     if (w->failed) return Str{};
     for (u32 i = 1; i < w->section_count; i++) {
         const Section& s = w->sections[i];
@@ -1563,6 +1607,7 @@ Str write_object(Writer* w, Arena* out) {
     fill_unwind(w);
     fill_structors(w);
     fill_variables(w);
+    fill_debug(w);
     if (w->drectve) {
         Section* s = &w->sections[w->drectve];
         memcpy(fill_at(w, s, 0, w->directives.count), w->directives.data, w->directives.count);

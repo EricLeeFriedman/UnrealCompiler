@@ -5,6 +5,7 @@
 #include "backend/ir_print.h"
 #include "backend/ir_read.h"
 #include "backend/ir_verify.h"
+#include "backend/metadata.h"
 #include "base/thread_arenas.h"
 #include "test.h"
 
@@ -177,6 +178,57 @@ TEST(ir_names_survive_the_name_table_growing) {
     REQUIRE(verify(&fx));
     CHECK_EQ(fx.module.functions.data[1].block_count, u32{blocks + 2});
     arena_destroy(&text);
+    end(&fx);
+}
+
+// Two lines, one of them of a call inlined into the other; a node numbered far above the rest, as the
+// linker options of cc_compile.cpp are; and a name with escapes.
+const char* const LINES = R"(define dso_local i32 @f(i32 %n) !dbg !4 {
+  %a = add i32 %n, 1
+  %b = add i32 %a, 2, !dbg !7
+  %c = add i32 %b, 3, !dbg !8
+  ret i32 %c, !dbg !7
+}
+!llvm.dbg.cu = !{!0}
+!llvm.module.flags = !{!1}
+!llvm.linker.options = !{!1073741824}
+!8 = !DILocation(line: 90, scope: !5, inlinedAt: !7)
+!0 = distinct !DICompileUnit(language: DW_LANG_C_plus_plus_14, file: !2, producer: "uc")
+!1 = !{i32 2, !"CodeView", i32 1}
+!2 = !DIFile(filename: "a\5Cb, (c).cpp", directory: "/d")
+!4 = distinct !DISubprogram(name: "f", scope: !2, file: !2, line: 3, flags: DIFlagPrototyped | DIFlagThunk, unit: !0)
+!5 = distinct !DISubprogram(name: "g", scope: !2, file: !2, line: 80, unit: !0)
+!7 = !DILocation(line: 12, column: 5, scope: !4)
+!1073741824 = !{!"/DEFAULTLIB:libcmt.lib"}
+)";
+
+TEST(ir_reader_keeps_lines_and_metadata) {
+    Fixture fx = {};
+    CHECK(read(&fx, LINES));
+    const Module& m = fx.module;
+    CHECK_EQ(m.compile_unit, 1u);
+    CHECK_EQ(m.functions.data[1].subprogram, 5u);
+    CHECK_EQ(m.metadata.count, 9u);
+    CHECK_EQ(m.inst_locs.count, m.insts.count);
+    u32 first = m.functions.data[1].first_inst, count = m.functions.data[1].inst_count;
+    const u32 wanted[4] = {0, 12, 12, 12};
+    for (u32 i = 0; i < 4; i++) CHECK_EQ(m.debug_locs.data[m.inst_locs.data[first + count - 4 + i]].line, wanted[i]);
+    CHECK_EQ(m.debug_locs.data[m.inst_locs.data[first + count - 2]].scope, 5u);
+
+    Str file = md_line(&m, 3);
+    CHECK(str_eq(md_kind(file), str_lit("DIFile")));
+    CHECK(str_eq(md_string(&fx.arena, md_field(file, str_lit("filename"))), str_lit("a\\b, (c).cpp")));
+    CHECK(str_eq(md_field(file, str_lit("directory")), str_lit("/d")));
+    CHECK_EQ(md_field(file, str_lit("line")).len, 0u);
+    Str flags = md_field(md_line(&m, 5), str_lit("flags"));
+    CHECK(md_has_flag(flags, str_lit("DIFlagThunk")) && !md_has_flag(flags, str_lit("DIFlag")));
+    CHECK_EQ(md_line(&m, 4).len, 0u);     // no such node
+    CHECK_EQ(md_line(&m, 1000).len, 0u);  // nor this one
+
+    // Not a module for CodeView: nothing is kept, in tables that were used before.
+    CHECK(read(&fx, SUM));
+    CHECK_EQ(m.compile_unit, 0u);
+    CHECK_EQ(m.inst_locs.count + m.metadata.count + m.debug_locs.count, 0u);
     end(&fx);
 }
 

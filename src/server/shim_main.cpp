@@ -326,7 +326,6 @@ static void log_backend(Shim* shim, Slice<Str> args, const CcBackendReport& repo
     if (!cc_expand(shim->arena, args, &expanded, &unreadable)) return;
     CcCompile cc = cc_read(shim->arena, expanded);
     Str why = report.asked ? str_lit("backend: ours") : str_lit("");
-    if (report.no_debug_info) why = concat_cstr(shim->arena, why, " (without the debug info)");
     if (report.asked && !report.ours) {
         why = concat_cstr(shim->arena, code == 0 ? str_lit("backend: LLVM: ") : str_lit("backend: "), report.why);
         why = concat_cstr(shim->arena, concat_cstr(shim->arena, why, "\t"), report.function);

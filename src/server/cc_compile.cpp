@@ -407,7 +407,6 @@ static i32 run_ours(Arena* arena, const CcSettings& settings, const CcCompile& c
         }
         prof->object_bytes = object.len;
         report->ours = code == 0;
-        report->no_debug_info = settings.debug_info;
     } else {
         code = kCcBackendRefused;
         static_assert(sizeof(report->why) == sizeof(error.message));

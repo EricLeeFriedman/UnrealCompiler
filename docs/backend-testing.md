@@ -360,7 +360,8 @@ and the Smoke filter, 1,049 tests. LLVM `-O2` on the same modules passes all of 
 - **The one that does not pass** is `System.Core.Cooker.DiffWriterArchive.Basic`. It counts two writes from one
   function as two differences only if their call stacks read differently, by function and line. These builds have no
   debug information, so no lines. LLVM `-O2` passes because one of the two calls is a tail call, which takes a function off
-  the stack. With that file at LLVM `-O0` it fails as with ours. It should pass once we write line tables.
+  the stack. With that file at LLVM `-O0` it fails as with ours. Our backend
+  writes line tables since then, in builds with debug information; the test has not been run again.
 - **What the ramp found:** a closure given by value with the size of another instance of its lambda (a fault of the
   frontend that LLVM hid by inlining the call), branches on constants around another processor's inline assembly, and
   modules with debug information, which our reader refused.

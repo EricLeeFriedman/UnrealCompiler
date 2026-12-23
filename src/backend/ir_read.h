@@ -1,9 +1,10 @@
 // The reader: LLVM IR text to a Module (ir.h).
 //
 // It reads the LLVM IR our frontend writes and the IR clang writes for C and C++ programs at -O0
-// for x86_64-pc-windows-msvc, in one pass over the text and without building tokens. Metadata on
-// instructions and debug records are skipped: they change nothing a program does. What it does
-// not read (inline assembly bodies are kept as text; scalable vectors, landing pads, constant
+// for x86_64-pc-windows-msvc, in one pass over the text and without building tokens. Of a module with
+// CodeView debug information it keeps the line of every instruction and the metadata nodes as text
+// (Module::inst_locs, metadata); debug records (which variable is where) and other metadata on
+// instructions are skipped. What it does not read (inline assembly bodies are kept as text; scalable vectors, landing pads, constant
 // expressions other than address arithmetic) stops the read with a message that names the line.
 #pragma once
 

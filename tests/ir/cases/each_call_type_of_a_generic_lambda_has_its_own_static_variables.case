@@ -1,0 +1,18 @@
+// From TextureGraphEngine on UE 5.9: UE_LOGF's static log record in a generic lambda
+// ("[..](auto Promise)") was one variable for both of the lambda's functions, so the second
+// skipped its constructor and, beside a thread_local, took its guard for a thread_local's.
+// Each call's types make a function of their own, with static variables of their own.
+struct Rec { int line; Rec(int l) : line(l) {} ~Rec() {} };
+int next() { static int n = 0; return ++n; }
+int run() {
+    auto g = [](auto w) {
+        static thread_local int seen = 0;
+        static Rec r(next());
+        static int count = 0;
+        ++count;
+        ++seen;
+        return r.line * 100 + count * 10 + seen + (int)w * 0;
+    };
+    int a = g(1), b = g(2.0), c = g(3), d = g(4.0);
+    return (a == 111) + (b == 211) * 2 + (c == 122) * 4 + (d == 222) * 8;
+}

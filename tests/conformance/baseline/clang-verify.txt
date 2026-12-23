@@ -353,6 +353,7 @@ Preprocessor/include-header-missing-in-framework.c
 Preprocessor/include-leading-nonalpha-no-suggest.c
 Preprocessor/include-likely-typo.c
 Preprocessor/include-nonalpha-no-crash.c
+Preprocessor/is_target_environment_version.c
 Preprocessor/line-directive-system-headers.c
 Preprocessor/macro-reserved-ms.c
 Preprocessor/macro_expandloc.c
@@ -552,6 +553,7 @@ SemaCXX/constexpr-turing-cxx2a.cpp
 SemaCXX/constexpr-turing.cpp
 SemaCXX/constexpr-vectors.cpp
 SemaCXX/constructor-recovery.cpp
+SemaCXX/conversion-delete-expr.cpp
 SemaCXX/converting-constructor.cpp
 SemaCXX/coreturn-eh.cpp
 SemaCXX/coroutine-builtins.cpp

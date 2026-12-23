@@ -48,8 +48,8 @@ struct Conv {
     bool implicit_object;  // the implicit object parameter of a member declared with no ref-qualifier
     u8 ref_quals;    // the qualifiers of the type the reference is to
     bool qualifies;  // a qualification conversion ("T*" to "const T*")
-    bool pointee_told;  // that one of a pointer, at one level: `pointee_quals` are what its pointee gets
-    u8 pointee_quals;
+    bool pointee_told;  // that one of a pointer: `pointee_quals` are what its pointee gets, and four bits up what that one's does, to four levels
+    u16 pointee_quals;
     bool function;   // binds a reference to a function lvalue
     u8 depth;        // derived-to-base: how many classes up, 0 if none
     bool to_bool;    // a pointer to bool
@@ -978,7 +978,7 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 Conv c = conv_of(Rank::Exact);
                 c.qualifies = true;
                 c.pointee_told = true;
-                c.pointee_quals = static_cast<u8>(tq);
+                c.pointee_quals = static_cast<u16>(tq);
                 return c;
             }
             if (tpt.kind == TypeKind::Builtin && tpt.builtin == Builtin::Void) {
@@ -1008,12 +1008,16 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 QualType b = tp;
                 bool ok = adds;
                 bool all_const = true;  // of the levels gone through, in the target
+                u32 levels = 0;
+                bool deeper = false;
                 for (u32 level = 0; level < 16 && ok; ++level) {
                     u32 qa = qt_quals(a);
                     u32 qb = qt_quals(b);
                     if ((qa | qb) != qb) ok = false;
                     if (qa != qb && !all_const) ok = false;
                     if (!(qb & kQualConst)) all_const = false;
+                    if (level < 4) levels |= qb << (4 * level);
+                    else deeper = true;
                     const Type ta = type_of(s, a);
                     const Type tb = type_of(s, b);
                     if (ta.kind != TypeKind::Pointer || tb.kind != TypeKind::Pointer) {
@@ -1026,6 +1030,8 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 if (!ok) return conv_of(Rank::None);
                 Conv c = conv_of(Rank::Exact);
                 c.qualifies = true;
+                c.pointee_told = !deeper;
+                c.pointee_quals = static_cast<u16>(levels);
                 return c;
             }
             // A pointer to a function that does not throw converts to one to the same function that
@@ -1992,7 +1998,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.user_at_best = (bits >> 30 & 1) != 0;
         c.function = (bits >> 31 & 1) != 0;
         c.pointee_told = (bits >> 32 & 1) != 0;
-        c.pointee_quals = static_cast<u8>((bits >> 33) & kQualMask);
+        c.pointee_quals = static_cast<u16>((bits >> 43) & 0xFFFF);
         c.promotes_to_underlying = (bits >> 40 & 1) != 0;
         c.deleted_copy = (bits >> 41 & 1) != 0;
         c.user_several = (bits >> 42 & 1) != 0;
@@ -2002,7 +2008,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     if (c.user_fn != 0) return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
                (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30) |
-               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 33) | (u64{c.promotes_to_underlying} << 40) | (u64{c.deleted_copy} << 41) | (u64{c.user_several} << 42);
+               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 43) | (u64{c.promotes_to_underlying} << 40) | (u64{c.deleted_copy} << 41) | (u64{c.user_several} << 42);
     s->conversions[arg.category].put(key, bits);
     return c;
 }

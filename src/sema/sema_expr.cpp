@@ -3954,6 +3954,11 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 u32 parent = d.parent;
                 if (parent == 0 || p->decls.data[parent].kind != DeclKind::Enum) return unknown();
                 if (inst == 0 && decl_is_dependent(s, parent)) return unknown();  // an enum of a template: another in each instance
+                // (In the enum's own list, "A = 1, B = A | 2", one named before is a number yet, [dcl.enum]/5.)
+                if (p->decls.data[t->function].kind == DeclKind::Enumerator && p->decls.data[t->function].parent == parent) {
+                    const QualType under = expr_decl_type(s, parent, inst);
+                    return under == 0 || is_unresolved(s, under) ? unknown() : prvalue(canonical(s, under));
+                }
                 return prvalue(type_enum(s, tag_key(s, parent), inst));
             }
             case DeclKind::Function: {
@@ -5261,7 +5266,8 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         for (u32 c = s->p->decls.data[cls.decl].first_child; c != 0 && !using_enum; c = s->p->decls.data[c].next) using_enum = s->p->decls.data[c].kind == DeclKind::UsingEnum;
         // (In a template too, where the object is of a class that is not a template's or in one, with nothing dependent: no base
         // could bring the member in at instantiation.)
-        bool concrete = cls.inst == 0 && !decl_is_dependent(s, cls.decl) && !(s->p->scopes.data[s->p->decls.data[cls.decl].scope].flags & kScopeTemplated) &&
+        // (One never defined is left alone: clang takes "f()->x" of a member function there.)
+        bool concrete = cls.inst == 0 && class_defined(s, cls.decl, 0) && !decl_is_dependent(s, cls.decl) && !(s->p->scopes.data[s->p->decls.data[cls.decl].scope].flags & kScopeTemplated) &&
                         !(s->p->decls.data[cls.decl].flags & (kDeclTemplated | kDeclSpecialization));
         // (In an instance of a template: where the class is known whole, not a placeholder of arguments not known.)
         bool in_instance = t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
@@ -16119,8 +16125,8 @@ static void type_written_operand(Typer* t, u32 node, u32 depth) {
         return;
     }
     if (n.kind == NodeKind::Type || n.kind == NodeKind::Pack || n.kind == NodeKind::None) return;
-    // (1: tried and not known, maybe where nothing was reported.)
-    if (node >= s->expr_types.count || s->expr_types.data[node] <= 1) type_expr(t, node, 0);
+    // (1: tried and not known, maybe where nothing was reported. In a template most are not known.)
+    if (node >= s->expr_types.count || s->expr_types.data[node] <= (t->in_template ? 0u : 1u)) type_expr(t, node, 0);
 }
 
 static Str annotate_expression(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch) {

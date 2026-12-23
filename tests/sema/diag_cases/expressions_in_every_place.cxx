@@ -62,6 +62,9 @@ template <class T> int unused() { return a + b; }  // error
 template <class T> void unused_too() { *a; }  // error
 
 // ---- all well ----
+constexpr int twice(int n) { return n * 2; }
+enum class Scoped : unsigned char { One = 1, Two = 2, Both = One | Two, Shifted = 1 << Two, Called = twice(Scoped::Both) };
+enum Plain { first, second = first + 1, third = second | first };
 struct Pointer { A& operator*(); A* operator->(); int operator[](A); bool operator!(); Pointer& operator++(); Pointer operator++(int); int operator-(); };
 struct Converts { operator int*(); operator int() const; };
 template <class T> struct Holder {

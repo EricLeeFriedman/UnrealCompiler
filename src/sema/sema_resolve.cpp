@@ -322,6 +322,84 @@ static bool read_vector_attribute(Sema* s, u32 first, u32 end, Env env, u32* siz
     return false;
 }
 
+// Whether `name` is `word`, plain or as "__word__".
+static bool attribute_spells(Str name, Str word) {
+    if (name.len == word.len + 4 && name.data[0] == '_' && name.data[1] == '_' && name.data[name.len - 1] == '_' && name.data[name.len - 2] == '_') name = Str{name.data + 2, word.len};
+    return str_eq(name, word);
+}
+
+// The first name in [first, end) that is written as an attribute of an "__attribute__((...))" and
+// has a "(" after it: "mode" of "__attribute__((mode(DI)))". `end` where there is none.
+static u32 gnu_attribute_in(Sema* s, u32 first, u32 end, Str word) {
+    for (u32 tok = first; tok < end; ++tok) {
+        if (kw_at(s, tok) != Kw::attribute) continue;
+        u32 depth = 0;
+        for (u32 i = tok + 1; i < end; ++i) {
+            const PpToken& t = tok_at(s, i);
+            if (t.kind == Tok::LParen) ++depth;
+            else if (depth == 0 || (t.kind == Tok::RParen && --depth == 0)) break;
+            else if (depth == 2 && t.kind == Tok::Identifier && i + 1 < end && tok_is(s, i + 1, Tok::LParen) && attribute_spells(ident_text(s, t.ident), word)) return i;
+        }
+    }
+    return end;
+}
+
+bool sema_writes_gnu_attribute(Sema* s, Str word) {
+    static const char* const kWords[] = {"weak", "internal_linkage", "section", "sysv_abi", "naked", "mode"};
+    constexpr u32 kCount = sizeof(kWords) / sizeof(kWords[0]);
+    u32 at = 0;
+    while (at < kCount && !str_eq(word, str_from_cstr(kWords[at]))) ++at;
+    if (at == kCount) return true;
+    if (!s->gnu_words_built) {
+        s->gnu_words_built = true;
+        u32 count = s->p->toks.count;
+        for (u32 tok = 0; tok < count; ++tok) {
+            if (kw_at(s, tok) != Kw::attribute) continue;
+            u32 depth = 0;
+            for (u32 i = tok + 1; i < count; ++i) {
+                const PpToken& t = tok_at(s, i);
+                if (t.kind == Tok::LParen) ++depth;
+                else if (depth == 0 || (t.kind == Tok::RParen && --depth == 0)) break;
+                else if (depth == 2 && t.kind == Tok::Identifier) {
+                    Str name = ident_text(s, t.ident);
+                    for (u32 k = 0; k < kCount; ++k) {
+                        if (attribute_spells(name, str_from_cstr(kWords[k]))) s->gnu_words |= 1u << k;
+                    }
+                }
+            }
+        }
+    }
+    return (s->gnu_words & (1u << at)) != 0;
+}
+
+// GNU's "__attribute__((mode(DI)))" between `first` and `end`, on the integer type `type`: the
+// integer type of the mode's size, signed or not as `type` is. `type` itself where there is none.
+static QualType apply_mode_attribute(Sema* s, u32 first, u32 end, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return type;
+    // (Only an integer takes a mode: nothing is looked for otherwise, a class's specifiers
+    // being its whole body.)
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin) || c.builtin == Builtin::Bool) return type;
+    if (!sema_writes_gnu_attribute(s, str_lit("mode"))) return type;
+    u32 t = gnu_attribute_in(s, first, end, str_lit("mode"));
+    if (t < end) {
+        u32 at = t + 2;
+        bool qi = text_is(s, at, "QI") || text_is(s, at, "__QI__") || text_is(s, at, "byte") || text_is(s, at, "__byte__");
+        bool hi = text_is(s, at, "HI") || text_is(s, at, "__HI__");
+        bool si = text_is(s, at, "SI") || text_is(s, at, "__SI__");
+        bool di = text_is(s, at, "DI") || text_is(s, at, "__DI__") || text_is(s, at, "word") || text_is(s, at, "__word__") || text_is(s, at, "pointer") || text_is(s, at, "__pointer__");
+        // (A mode not followed, "TI": the type is not known.)
+        if (!(qi || hi || si || di)) return type_unresolved(s, Why::Syntax, t);
+        bool is_signed = builtin_is_signed(c.builtin);
+        Builtin b = qi   ? (is_signed ? Builtin::SChar : Builtin::UChar)
+                    : hi ? (is_signed ? Builtin::Short : Builtin::UShort)
+                    : si ? (is_signed ? Builtin::Int : Builtin::UInt)
+                         : (is_signed ? Builtin::LongLong : Builtin::ULongLong);
+        return type_builtin(s, b) | (type & kQualMask);
+    }
+    return type;
+}
+
 u32 written_name_end(const Sema* s, u32 tok) {
     u32 end = tok;
     u32 limit = s->p->toks.count;
@@ -1827,6 +1905,7 @@ QualType read_parameter(Reader* r, u32 start, u32 stop, bool* expands) {
     if (spec == 0) return type_unresolved(s, Why::Syntax, start);
     bool named = false;
     QualType type = read_declarator(&sub, spec, &named);
+    type = apply_mode_attribute(s, start, stop, type);
     // (GNU's "float __attribute__((vector_size(16))) v": a vector of the number type.)
     // (Of a type not known, "T __attribute__((vector_size(2 * sizeof(T)))) v": not the type itself.)
     {
@@ -1996,6 +2075,34 @@ bool number_expression(Sema* s, u32 node) {
         case NodeKind::Binary: return n.first != 0 && s->p->nodes.data[n.first].next != 0 && number_expression(s, n.first) && number_expression(s, s->p->nodes.data[n.first].next);
         default: return false;
     }
+}
+
+// Whether "__vectorcall" is written for the function whose parameters open at `open`: before it
+// back to where the declaration starts, "float __vectorcall f(", or in the parentheses of the
+// declarator before it, "(__vectorcall *p)(".
+static bool written_vectorcall(const Sema* s, u32 open) {
+    u32 depth = 0;
+    u32 angles = 0;
+    for (u32 t = open, steps = 0; t > 1 && steps < 64; ++steps) {
+        const PpToken& tok = tok_at(s, --t);
+        if (depth == 0 && (tok.kind == Tok::Greater || tok.kind == Tok::GreaterGreater)) {
+            angles += tok.kind == Tok::Greater ? 1 : 2;
+        } else if (depth == 0 && tok.kind == Tok::Less) {
+            // (A template's argument starts here: what is before it is another type's.)
+            if (angles == 0) return false;
+            --angles;
+        } else if (tok.kind == Tok::RParen) {
+            ++depth;
+        } else if (tok.kind == Tok::LParen) {
+            if (depth == 0) return false;
+            --depth;
+        } else if (depth == 0 && (tok.kind == Tok::Semi || tok.kind == Tok::LBrace || tok.kind == Tok::RBrace || tok.kind == Tok::Comma)) {
+            return false;
+        } else if (kw_of(tok) == Kw::vectorcall_) {
+            return true;
+        }
+    }
+    return false;
 }
 
 QualType read_declarator(Reader* r, QualType base, bool* has_name) {
@@ -2262,6 +2369,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     }
                 }
             }
+            if (!s->p->lang_c && written_vectorcall(s, one.open)) function_flags |= kTypeVectorcall;
             base = read_function(r, one.open, one.close - 1, ret, function_flags);
             if (noexcept_param != 0) {
                 const Type made = type_of(s, canonical(s, base));
@@ -2291,6 +2399,7 @@ QualType read_type_id(Sema* s, u32 first, u32 end, Env env) {
         spec = type_vector(s, spec, vector_size);
     }
     bool named = false;
+    spec = apply_mode_attribute(s, first, r.pos, spec);
     QualType type = read_declarator(&r, spec, &named);
     if (r.pos < end) return type_unresolved(s, Why::Syntax, r.pos);
     return type;
@@ -2747,6 +2856,9 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                         if (tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LSquare)) tok = skip_group(s, tok, s->p->toks.count) - 1;
                     }
                 }
+                result = apply_mode_attribute(s, syntax->spec_first, syntax->spec_end, result);
+                result = apply_mode_attribute(s, syntax->decl_first, syntax->decl_end, result);
+                if (alias_end != 0) result = apply_mode_attribute(s, d.tok + 1, alias_end, result);
                 if (read_vector_attribute(s, syntax->spec_first, syntax->spec_end, env, &size, &elements) ||
                     read_vector_attribute(s, syntax->decl_first, syntax->decl_end, env, &size, &elements) ||
                     (alias_end != 0 && read_vector_attribute(s, d.tok + 1, alias_end, env, &size, &elements))) {

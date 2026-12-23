@@ -1,0 +1,46 @@
+// In "pattern<T, list<T...>>...", each step of the outer expansion has one element for T, and the
+// inner "T..." is all of them again: among bases, template arguments and expressions.
+template <class... T> struct list { static const int n = sizeof...(T); };
+template <class T, class L> struct pair { T v; int count() { return L::n; } };
+template <class... T> struct derived : pair<T, list<T...>>... {};
+template <class... A> struct sizes { static const int total = (sizeof(A) + ...); };
+template <class... T> struct wrapped { typedef sizes<pair<T, list<T...>>...> type; };
+template <class... T> struct count { static const int n = sizeof...(T); };
+template <class... T> int folded() { return (count<T, T...>::n + ...); }
+
+// A function's parameter pack in the inner expansion, "g(t, t...)".
+int g(int a, int b) { return a * 10 + b; }
+int g(int a, int b, int c) { return a * 100 + b * 10 + c; }
+template <class... T> int applied(T... t) { return (g(t, t...) + ...); }
+
+// A value pack.
+template <int... N> struct values { static const int n = sizeof...(N); };
+template <int M, class L> struct numbered { int v = M * 10 + L::n; };
+template <int... N> struct numbers : numbered<N, values<N...>>... {};
+
+// A pack named only outside the inner expansion, and "sizeof...(T)" in an outer one.
+template <class T, class U, class L> struct three { char c[sizeof(T) * 100 + sizeof(U) * 10 + L::n]; };
+template <class... T> struct two_packs {
+    template <class... U> static int f() { return sizes<three<T, U, list<T...>>...>::total; }
+};
+template <class T, int N> struct counted { char c[sizeof(T) * 10 + N]; };
+template <class... T> struct with_count { typedef sizes<counted<T, sizeof...(T)>...> type; };
+
+// Nested once more.
+template <class... T> struct bytes { static const int n = (sizeof(T) + ...); };
+template <class T, class L> struct inner { char c[sizeof(T) * 100 + L::n]; };
+template <class T, class L> struct outer { char c[sizeof(T) * 1000 + L::n]; };
+template <class... T> struct nested { typedef sizes<outer<T, bytes<inner<T, bytes<T...>>...>>...> type; };
+
+int more() {
+    numbers<3, 4, 5> x;
+    int v = static_cast<numbered<4, values<3, 4, 5>>&>(x).v;
+    return applied(1, 2) + v * 1000 + static_cast<int>(sizeof(x)) + two_packs<char, int>::f<short, char>() * 3 +
+           with_count<char, int, short>::type::total * 5 + nested<char, int>::type::total * 7;
+}
+
+int run() {
+    derived<char, int> d;
+    pair<char, list<char, int>>& first = d;
+    return static_cast<int>(sizeof(d)) * 10000 + first.count() * 1000 + wrapped<char, int>::type::total * 100 + folded<char, int, short>() + more() * 13;
+}

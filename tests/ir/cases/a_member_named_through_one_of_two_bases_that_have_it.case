@@ -1,0 +1,74 @@
+// A member whose name says which base it is of, where two bases have it: bases from one template, or one class twice.
+template <class T> struct H {
+  T v;
+  constexpr H(T x) : v(x) {}
+  constexpr int f() const { return (int)(v * 2); }
+};
+struct D : H<int>, H<double> {
+  constexpr D() : H<int>(5), H<double>(2.5) {}
+  int in() { return H<int>::v * 100 + (int)H<double>::v; }
+  int in_call() { return H<int>::f() * 100 + H<double>::f(); }
+};
+int of_template() { D a; D* p = &a; p->H<double>::v += 1; return a.H<int>::v * 100 + (int)(a.H<double>::v * 10); }
+int calls() { D a; D* p = &a; return a.H<int>::f() * 100 + p->H<double>::f(); }
+
+struct X { int x; unsigned low : 4, high : 4; union { int u; float w; }; int f() { return x; } virtual int g() { return x + 1; } };
+struct A : X {};
+struct B : X { int own; };
+struct Twice : A, B {
+  int in() { return A::x * 10 + B::x; }
+  int in_call() { return A::f() * 10 + B::f(); }
+  int pointer() { int* p = &(B::x); return *p; }
+};
+void set(Twice* t) { t->A::x = 3; t->B::x = 4; t->A::high = 5; t->B::high = 6; t->A::u = 7; t->B::u = 8; t->B::own = 9; }
+int read(Twice& t) { return t.A::x + t.B::x * 10 + t.A::high * 100 + t.B::high * 1000 + t.A::u * 10000 + t.B::u * 100000 + t.own * 1000000; }
+int called(Twice& t) { return t.A::f() + t.B::f() * 10 + t.A::g() * 100 + t.B::g() * 1000; }
+
+// Through a virtual base.
+struct V : virtual A { int v; };
+struct W : V, B { int in() { return V::x * 10 + B::x; } };
+int through_virtual() { W w; w.V::x = 5; w.B::x = 6; return w.in() * 100 + w.A::x * 10 + w.B::f(); }
+
+// Brought into the class by a using-declaration.
+struct Named : H<int>, H<double> { Named() : H<int>(1), H<double>(2.5) {} using H<double>::v; using H<int>::f; int in() { return (int)(v * 10) + f() * 1000; } };
+int brought_in() { Named n; return n.in() + (int)(n.v * 100) + n.f() * 10000; }
+// (Of a base's base, where the class itself has one base.)
+struct Both : H<int>, H<double> { Both() : H<int>(1), H<double>(2.5) {} };
+struct Far : Both { using H<double>::v; using H<double>::f; int in() { return (int)(v * 10) + f() * 100; } };
+struct Farther : Far { using H<int>::v; using H<int>::f; int in() { return v + f() * 10; } };
+template <class T> struct FarIn : Both { using H<T>::v; using H<T>::f; int in() { return (int)(v * 10) + this->f() * 100; } };
+int brought_from_afar() { Far a; Farther b; FarIn<double> c; FarIn<int> d; return a.in() + (int)(a.v * 1000) + b.in() + b.f() + c.in() + (int)(c.v * 1000) + d.in() * 10; }
+
+// In a template, and in a list of bases.
+template <class... Ts> struct All : H<Ts>... { All(Ts... t) : H<Ts>(t)... {} template <class T> T get() { return H<T>::v; } template <class T> T of() { return this->H<T>::v; } };
+int in_template() { All<int, double, char> a(1, 2.5, 'a'); return a.get<int>() + (int)(a.get<double>() * 10) * 10 + a.of<char>() * 1000; }
+
+static Twice whole;
+int* kSecond = &whole.B::x;
+int* kFirst = &whole.A::x;
+constexpr D kD;
+constexpr int by_reference(const H<double>& h) { return h.f(); }
+static_assert(by_reference(kD) == 5);
+extern const int kConstants[] = {kD.H<int>::v, (int)(kD.H<double>::v * 10), by_reference(kD)};
+static_assert(kD.H<int>::v == 5 && kD.H<double>::v == 2.5 && kD.H<double>::f() == 5);
+
+int run() {
+  D a;
+  set(&whole);
+  int ok = 0;
+  ok += of_template() == 535;
+  ok += (calls() == 1005) * 2;
+  ok += (a.in() == 502) * 4;
+  ok += (a.in_call() == 1005) * 8;
+  ok += (read(whole) == 9876543) * 16;
+  ok += (called(whole) == 5443) * 32;
+  ok += (whole.in() == 34) * 64;
+  ok += (whole.in_call() == 34) * 128;
+  ok += (through_virtual() == 5656) * 256;
+  ok += (*kSecond == 4 && *kFirst == 3 && whole.pointer() == 4) * 512;
+  ok += (brought_in() == 22275) * 1024;
+  ok += (in_template() == 97251) * 2048;
+  ok += (kConstants[0] == 5 && kConstants[1] == 25 && kConstants[2] == 5) * 4096;
+  ok += (brought_from_afar() == 525 + 2500 + 21 + 2 + 525 + 2500 + 2100) * 8192;
+  return ok;
+}

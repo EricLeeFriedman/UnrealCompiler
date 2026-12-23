@@ -331,16 +331,14 @@ u32 required_params(Sema* s, u32 fn, u32* count, bool* pack) {
 // Whether `arg` can be made into class `to` (a Record type) by one of its constructors.
 // Whether class definition `def` has a using-declaration that inherits a base's constructors:
 // "using Base::Base;", or through a typedef of the base, "using Super::Super;".
-// (*named, if given: the base's name the using-declaration ends in, "TSlotBase" of
-// "using TSlotBase<SlotType>::TSlotBase;", which tells which of several bases it is.)
-bool inherits_constructors(Sema* s, u32 def, u32* named = nullptr) {
+// the first of them after its member `after` (0: of all its members), or 0.
+u32 inheriting_using(Sema* s, u32 def, u32 after = 0) {
     const Parser* p = s->p;
-    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+    for (u32 child = after != 0 ? p->decls.data[after].next : p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& u = p->decls.data[child];
         if (u.kind != DeclKind::UsingDecl) continue;
         const PpToken& last = tok_at(s, u.tok);
-        if (named != nullptr) *named = last.kind == Tok::Identifier ? last.ident : 0;
-        if (u.flags & kDeclInheriting) return true;
+        if (u.flags & kDeclInheriting) return child;
         if (u.tok >= 2 && last.kind == Tok::Identifier && tok_is(s, u.tok - 1, Tok::ColonColon)) {
             // "Base::Base", or "TBase<T>::TBase": the name before the template arguments.
             u32 at = u.tok - 2;
@@ -353,7 +351,7 @@ bool inherits_constructors(Sema* s, u32 def, u32* named = nullptr) {
                 if (at > 0) --at;
             }
             const PpToken& before = tok_at(s, at);
-            if (before.kind == Tok::Identifier && before.ident == last.ident) return true;
+            if (before.kind == Tok::Identifier && before.ident == last.ident) return child;
             // (Through an alias of the base, "using Base = ConstArrayView<char>; using
             // Base::ArrayView;": a base of that name, in a class that is no template's.)
             const BaseSpec* bases = nullptr;
@@ -362,39 +360,137 @@ bool inherits_constructors(Sema* s, u32 def, u32* named = nullptr) {
             if (before.kind == Tok::Identifier && !(u.flags & kDeclTypename) && !(p->decls.data[def].flags & (kDeclTemplated | kDeclSpecialization)) &&
                 class_bases(s, def, 0, &bases, &base_count, &why)) {
                 for (u32 i = 0; i < base_count; ++i) {
-                    if (p->decls.data[bases[i].decl].name == last.ident) return true;
+                    if (p->decls.data[bases[i].decl].name == last.ident) return child;
                 }
             }
         }
     }
-    return false;
+    return 0;
 }
 
+bool inherits_constructors(Sema* s, u32 def) { return inheriting_using(s, def) != 0; }
 
-// The base whose constructors class definition `from_def` (of `from_env`) inherits: its one base,
-// or of several the one its using-declaration names. False where that is not known.
-bool inherited_base(Sema* s, u32 from_def, u32 from_env, u32* def, u32* env, QualType* self, Why* why) {
+// A base whose constructors a class inherits.
+struct InheritedBase {
+    u32 def;
+    u32 env;
+    QualType self;
+    u32 through;  // the entry of the base that inherits them in turn, + 1; 0: the class itself does
+};
+UC_ASSERT_PLAIN_DATA(InheritedBase);
+enum : u32 { kMaxInheritedBases = 16 };
+
+// The base that using-declaration `use` of class definition `def` (of `env`) inherits the constructors of: its one
+// base, or of several the one the declaration names. False where that is not known.
+static bool inherited_base(Sema* s, u32 def, u32 env, u32 use, InheritedBase* out, Why* why) {
     const Parser* p = s->p;
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
-    if (!class_bases(s, from_def, from_env, &bases, &base_count, why) || base_count == 0) return false;
+    if (!class_bases(s, def, env, &bases, &base_count, why) || base_count == 0) return false;
     u32 which = 0;
     if (base_count != 1) {
-        u32 named = 0;
-        inherits_constructors(s, from_def, &named);
+        // "using TSlotBase<SlotType>::TSlotBase;": the last name tells which.
+        const u32 at = p->decls.data[use].tok;
+        const PpToken& last = tok_at(s, at);
         u32 matches = 0;
-        for (u32 i = 0; i < base_count && named != 0; ++i) {
-            if (p->decls.data[bases[i].decl].name == named) {
+        for (u32 i = 0; i < base_count && last.kind == Tok::Identifier; ++i) {
+            if (p->decls.data[bases[i].decl].name == last.ident) {
                 which = i;
                 ++matches;
             }
         }
-        if (matches != 1) return false;
+        if (matches != 1) {
+            // (Two of one template, or a base named through an alias: the class the qualifier names.)
+            u32 head = at;
+            for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_; ++back) --head;
+            if (kw_at(s, head) == Kw::typename_) ++head;
+            QualType named = 0;
+            bool is_namespace = false;
+            if (at < 2 || head >= at || tok_is(s, at + 1, Tok::Ellipsis) || !read_qualifier(s, head, at - 1, Env{env, use}, &named, &is_namespace, why) || named == 0 ||
+                is_unresolved(s, named)) {
+                return false;
+            }
+            const Type nt = canonical_type(s, named);
+            // (Read again: reading the name may have read other classes' bases.)
+            if (nt.kind != TypeKind::Record || !class_bases(s, def, env, &bases, &base_count, why)) return false;
+            matches = 0;
+            for (u32 i = 0; i < base_count; ++i) {
+                if (bases[i].decl == nt.a && bases[i].inst == nt.d) {
+                    which = i;
+                    ++matches;
+                }
+            }
+            if (matches != 1) return false;
+        }
     }
-    if (!class_pattern(s, bases[which].decl, bases[which].inst, def, env, why)) return false;
-    *self = canonical(s, type_record(s, bases[which].decl, bases[which].inst)) & ~kQualMask;
-    return p->decls.data[*def].own_scope != 0;
+    const BaseSpec base = bases[which];
+    if (!class_pattern(s, base.decl, base.inst, &out->def, &out->env, why)) return false;
+    out->self = canonical(s, type_record(s, base.decl, base.inst)) & ~kQualMask;
+    return p->decls.data[out->def].own_scope != 0;
 }
+
+// Whether an inherited constructor of `base` whose first parameter is of type `first` is no candidate for an object of
+// class `self` made from one argument, [over.match.funcs]/8: a reference to the base, to the class or to one between.
+static bool copies_the_class(Sema* s, QualType first, QualType base, QualType self) {
+    const Type ref = canonical_type(s, first);
+    if (ref.kind != TypeKind::LValueRef && ref.kind != TypeKind::RValueRef) return false;
+    const QualType taken = canonical(s, ref.a) & ~kQualMask;
+    if (taken == base || taken == self) return true;
+    const Type t = type_of(s, taken);
+    const Type b = type_of(s, base);
+    const Type c = type_of(s, self);
+    if (t.kind != TypeKind::Record || b.kind != TypeKind::Record || c.kind != TypeKind::Record) return false;
+    bool above = false;
+    bool below = false;
+    Why why = Why::None;
+    return is_base_of(s, Entity{t.a, t.d}, Entity{c.a, c.d}, &below, &why, 0) && below && is_base_of(s, Entity{b.a, b.d}, Entity{t.a, t.d}, &above, &why, 0) && above;
+}
+
+// The bases whose constructors class definition `def` (of `env`) inherits, and the ones those inherit in turn, each
+// after the one it is inherited through. False where they are not all known.
+static bool inherited_bases(Sema* s, u32 def, u32 env, InheritedBase* out, u32* count, Why* why) {
+    *count = 0;
+    for (u32 from = 0; from <= *count; ++from) {
+        const u32 of = from == 0 ? def : out[from - 1].def;
+        const u32 of_env = from == 0 ? env : out[from - 1].env;
+        for (u32 use = inheriting_using(s, of); use != 0; use = inheriting_using(s, of, use)) {
+            InheritedBase base = {};
+            if (*count == kMaxInheritedBases || !inherited_base(s, of, of_env, use, &base, why)) return false;
+            base.through = from;
+            // (One base written twice, or a base two bases have in common: its constructors are the same ones.)
+            bool again = false;
+            for (u32 i = 0; i < *count && !again; ++i) again = out[i].def == base.def && out[i].env == base.env;
+            if (!again) out[(*count)++] = base;
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualType* path, u32 cap) {
+    const Type c = canonical_type(s, type);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return 0;
+    InheritedBase bases[kMaxInheritedBases];  // plain-data-ok: inherited_bases fills `count`
+    u32 count = 0;
+    if (!inherited_bases(s, def, env, bases, &count, &why)) return 0;
+    for (u32 i = 0; i < count; ++i) {
+        // (Of a constructor template: the instance its own is inside.)
+        if (tag_key(s, bases[i].def) != home || (bases[i].env != inst && (inst == 0 || bases[i].env != s->insts.data[inst].parent))) continue;
+        u32 length = 0;
+        for (u32 up = i + 1; up != 0; up = bases[up - 1].through) ++length;
+        if (length > cap) return 0;
+        u32 at = length;
+        for (u32 up = i + 1; up != 0; up = bases[up - 1].through) path[--at] = bases[up - 1].self;
+        return length;
+    }
+    return 0;
+}
+
+namespace {
 
 Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth) {
     const Parser* p = s->p;
@@ -515,19 +611,12 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
     scan(def, env, 0);
     // A using-declaration that inherits a base's constructors: the base's, and its own base's if
     // it inherits them in turn.
-    u32 from_def = def;
-    u32 from_env = env;
-    for (u32 levels = 0; !unknown && !any && inherits_constructors(s, from_def); ++levels) {
-        u32 base_def = 0;
-        u32 base_env = 0;
-        QualType base_self = 0;
-        if (levels == 8 || !inherited_base(s, from_def, from_env, &base_def, &base_env, &base_self, &why)) {
-            unknown = true;
-            break;
-        }
-        scan(base_def, base_env, base_self);
-        from_def = base_def;
-        from_env = base_env;
+    if (!unknown && !any && inherits_constructors(s, def)) {
+        InheritedBase inherited[kMaxInheritedBases] = {};
+        u32 inherited_count = 0;
+        const bool all = inherited_bases(s, def, env, inherited, &inherited_count, &why);
+        for (u32 i = 0; i < inherited_count && !unknown && !any; ++i) scan(inherited[i].def, inherited[i].env, inherited[i].self);
+        if (!all && !any) unknown = true;
     }
     // One constructor that takes it is enough for a conversion by a constructor: if others may
     // too, the conversion is ambiguous, which ranks as one by a constructor all the same
@@ -3375,6 +3464,32 @@ static bool same_params(Sema* s, const Candidate& a, const Candidate& b) {
     return true;
 }
 
+// Of two constructors a class has, one of them inherited through the class (or base) the other is of: that other one,
+// where both take the arguments by parameters of the same types, [over.match.best]/2. -1 if `a`, 1 if `b`, 0 if neither.
+static int inheriting_constructor_order(Sema* s, const Candidate& a, const Candidate& b) {
+    const Parser* p = s->p;
+    if (a.decl == 0 || b.decl == 0 || a.conv_count != b.conv_count || p->decls.data[a.decl].name != kNameConstructor || p->decls.data[b.decl].name != kNameConstructor) return 0;
+    const Entity ac = class_as_named(s, p->scopes.data[p->decls.data[a.decl].scope].owner, a.tmpl != 0 ? a.tmpl_owner : a.inst);
+    const Entity bc = class_as_named(s, p->scopes.data[p->decls.data[b.decl].scope].owner, b.tmpl != 0 ? b.tmpl_owner : b.inst);
+    if (ac.decl == bc.decl && ac.inst == bc.inst) return 0;
+    const QualType at = decl_type(s, a.decl, a.inst);
+    const QualType bt = decl_type(s, b.decl, b.inst);
+    if (at == 0 || bt == 0) return 0;
+    const Type af = canonical_type(s, at);
+    const Type bf = canonical_type(s, bt);
+    if (af.kind != TypeKind::Function || bf.kind != TypeKind::Function) return 0;
+    for (u32 i = 0; i < a.conv_count; ++i) {
+        if (i >= af.c || i >= bf.c || canonical(s, s->type_lists.data[af.b + i]) != canonical(s, s->type_lists.data[bf.b + i])) return 0;
+    }
+    bool is_base = false;
+    Why why = Why::None;
+    if (is_base_of(s, bc, ac, &is_base, &why, 0) && is_base) return -1;
+    if (is_base_of(s, ac, bc, &is_base, &why, 0) && is_base) return 1;
+    return 0;
+}
+
+static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Candidate& b);
+
 // Whether two functions that are not templates take alike parameters after the object, one of them
 // declared with an explicit object ("int f(this S&) requires C" beside "static int f()" or the
 // member "int f() &"): the object, however it is written, is not a parameter to compare.
@@ -3399,6 +3514,11 @@ static bool same_params_after_object(Sema* s, const Candidate& a, const Candidat
 }
 
 int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
+    const int order = compare_candidates_as_functions(s, a, b);
+    return order != 0 ? order : inheriting_constructor_order(s, a, b);
+}
+
+static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Candidate& b) {
     // One function, as written and with its operands swapped ("a == b" by a base's member
     // operator==, where each operand becomes the base once as the object and once as the
     // argument): the operator as written. (Of a member template, the instance deduced alike
@@ -3595,7 +3715,9 @@ OverloadResult choose(Set* set) {
             // (Of a result deduced from the body, "constexpr auto f(...)" declared and then defined,
             // each declaration's instance has a result of its own, a local class's among them: one
             // template all the same.)
-            if (k > i && c.tmpl != 0 && other.tmpl != 0 && c.reversed == other.reversed && c.result != 0 && other.result != 0 &&
+            // (Not a constructor template inherited from two instances of a class template: one of each.)
+            const bool two_classes = c.tmpl == other.tmpl && c.tmpl_owner != other.tmpl_owner && c.decl != 0 && s->p->decls.data[c.decl].name == kNameConstructor;
+            if (k > i && !two_classes && c.tmpl != 0 && other.tmpl != 0 && c.reversed == other.reversed && c.result != 0 && other.result != 0 &&
                 (canonical(s, c.result) == canonical(s, other.result) || (deduced_result(s, c.tmpl) && deduced_result(s, other.tmpl))) &&
                 function_template_again(s, c.tmpl, other.tmpl)) {
                 continue;
@@ -3691,6 +3813,20 @@ OverloadResult choose(Set* set) {
             tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && compare_conv(a.conv[i], b.conv[i]) == 0;
         }
         if (tied && function_templates_surely_tied(s, a.tmpl, b.tmpl, a.conv_count)) out.surely_ambiguous = true;
+        // (Or two functions each better for a different argument, "f(T&, const U&)" and "f(const T&, U&)" of two ints, or
+        // "f(void*, int)" and "f(T*, long)": the conversions decide before whether one is a template, or the more
+        // specialized, is asked, [over.match.best]/2.)
+        bool crossed = two && !a.reversed && !b.reversed && !a.has_object && !b.has_object && !a.inherited && !b.inherited &&
+                       a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count;
+        bool a_better = false;
+        bool b_better = false;
+        for (u32 i = 0; i < a.conv_count && crossed; ++i) {
+            crossed = a.conv[i].rank <= Rank::Conversion && b.conv[i].rank <= Rank::Conversion;
+            int order = compare_conv(a.conv[i], b.conv[i]);
+            a_better = a_better || order < 0;
+            b_better = b_better || order > 0;
+        }
+        if (crossed && a_better && b_better) out.surely_ambiguous = true;
         // (Or two functions that are no templates, each argument converted alike, better than
         // every other candidate: a stream's member "operator<<(unsigned long long)" and a
         // namespace's "operator<<(std::ostream&, unsigned long long)", as abseil's
@@ -3740,6 +3876,32 @@ OverloadResult choose(Set* set) {
 
 }  // namespace
 
+// What using-declaration `decl` of a class (in `inst`) names: the member of the base its qualifier names, "using H<double>::v;", or
+// where that is not read, of the first base that has the name.
+static Found used_base_member(Sema* s, u32 decl, u32 inst, u32* found, u32* found_inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, p->scopes.data[d.scope].owner, inst, &bases, &count, &why)) return Found::Unknown;
+    if (count != 0 && tok_is(s, d.tok - 1, Tok::ColonColon) && !tok_is(s, d.tok + 1, Tok::Ellipsis)) {
+        u32 head = d.tok;
+        for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_ && !tok_is(s, head - 1, Tok::Semi); ++back) --head;
+        if (kw_at(s, head) == Kw::typename_) ++head;
+        QualType base = 0;
+        bool is_namespace = false;
+        if (kw_at(s, head - 1) == Kw::using_ && read_qualifier(s, head, d.tok - 1, Env{inst, decl}, &base, &is_namespace, &why) && !is_namespace && base != 0 && !is_unresolved(s, base)) {
+            const Type b = canonical_type(s, base);
+            if (b.kind == TypeKind::Record && lookup_in_class(s, b.a, b.d, d.name, found, found_inst, &why, 0) == Found::Yes) return Found::Yes;
+        }
+        if (!class_bases(s, p->scopes.data[d.scope].owner, inst, &bases, &count, &why)) return Found::Unknown;
+    }
+    Found in_base = Found::No;
+    for (u32 i = 0; i < count && in_base == Found::No; ++i) in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, found, found_inst, &why, 0);
+    return in_base;
+}
+
 // "using Base::x;" in a class, where x is not a function: *decl and *inst become the base's
 // member itself. Functions are left to overload resolution, which follows the declaration
 // (add_scope_candidates). Unchanged if the bases do not have the name.
@@ -3748,17 +3910,9 @@ void through_using(Sema* s, u32* decl, u32* inst) {
     for (u32 steps = 0; steps < 8; ++steps) {
         const Decl& d = p->decls.data[*decl];
         if (d.kind != DeclKind::UsingDecl || p->scopes.data[d.scope].kind != ScopeKind::Class || p->scopes.data[d.scope].owner == 0) return;
-        const BaseSpec* bases = nullptr;
-        u32 count = 0;
-        Why why = Why::None;
-        if (!class_bases(s, p->scopes.data[d.scope].owner, *inst, &bases, &count, &why)) return;
         u32 found = 0;
         u32 found_inst = 0;
-        Found in_base = Found::No;
-        for (u32 i = 0; i < count && in_base == Found::No; ++i) {
-            in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, &found, &found_inst, &why, 0);
-        }
-        if (in_base != Found::Yes) return;
+        if (used_base_member(s, *decl, *inst, &found, &found_inst) != Found::Yes) return;
         DeclKind kind = p->decls.data[found].kind;
         if (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate) return;
         *decl = found;
@@ -3770,15 +3924,9 @@ bool using_base_function(Sema* s, u32* decl, u32* inst) {
     const Parser* p = s->p;
     const Decl& u = p->decls.data[*decl];
     if (u.kind != DeclKind::UsingDecl || p->scopes.data[u.scope].kind != ScopeKind::Class || p->scopes.data[u.scope].owner == 0) return true;
-    const BaseSpec* bases = nullptr;
-    u32 count = 0;
-    Why why = Why::None;
-    if (!class_bases(s, p->scopes.data[u.scope].owner, *inst, &bases, &count, &why)) return false;
     u32 found = 0;
     u32 found_inst = 0;
-    Found in_base = Found::No;
-    for (u32 i = 0; i < count && in_base == Found::No; ++i) in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, u.name, &found, &found_inst, &why, 0);
-    if (in_base != Found::Yes || p->decls.data[found].kind != DeclKind::Function) return false;
+    if (used_base_member(s, *decl, *inst, &found, &found_inst) != Found::Yes || p->decls.data[found].kind != DeclKind::Function) return false;
     *decl = found;
     *inst = found_inst;
     return true;
@@ -4243,26 +4391,14 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             }
         }
     }
-    // A using-declaration that inherits a base's constructors: they are candidates too, where
-    // the class has one base, which is then the one meant, and that base inherits none itself.
-    // (A base that inherits its own base's in the same way hands those on too.)
+    // A using-declaration that inherits a base's constructors: they are candidates too, and the
+    // ones that base inherits in the same way.
     bool inherits = inherits_constructors(s, def);
-    enum : u32 { kMaxLevels = 8 };
-    u32 base_defs[kMaxLevels] = {};
-    u32 base_envs[kMaxLevels] = {};
-    QualType base_selves[kMaxLevels] = {};
+    InheritedBase bases[kMaxInheritedBases];  // plain-data-ok: inherited_bases fills `levels`
     u32 levels = 0;
     if (inherits) {
         out.why = kWhyInherited;
-        u32 from_def = def;
-        u32 from_env = env;
-        for (;;) {
-            if (levels == kMaxLevels || !inherited_base(s, from_def, from_env, &base_defs[levels], &base_envs[levels], &base_selves[levels], &why)) return out;
-            from_def = base_defs[levels];
-            from_env = base_envs[levels];
-            ++levels;
-            if (!inherits_constructors(s, from_def)) break;
-        }
+        if (!inherited_bases(s, def, env, bases, &levels, &why)) return out;
         out.why = kWhyTooMany;
     }
     u32 list_env = env;
@@ -4270,7 +4406,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         // (Inherited, a base's constructor from a std::initializer_list: braces mean it as they
         // would the class's own, "FGLTFMaterialArray({ Material })" of "using TArray::TArray".)
         for (u32 level = 0; level < levels; ++level) {
-            u32 base_scope = p->decls.data[base_defs[level]].own_scope;
+            u32 base_scope = p->decls.data[bases[level].def].own_scope;
             const u32* base_found = base_scope != 0 ? p->names.find((u64{base_scope} << 32) | kNameConstructor) : nullptr;
             u32 base_steps = 0;
             for (u32 x = base_found != nullptr ? *base_found : 0; x != 0 && base_steps < 256; x = p->decls.data[x].prev_named) {
@@ -4281,7 +4417,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 // (An explicit one makes no argument's conversion, "explicit TStructTypeBitSet(
                 // std::initializer_list<...>)" beside a TConstArrayView.)
                 if (copy_init && has_keyword(s, x, Kw::explicit_)) continue;
-                QualType type = decl_type(s, x, base_envs[level]);
+                QualType type = decl_type(s, x, bases[level].env);
                 if (type == 0 || is_unresolved(s, type)) continue;
                 const Type ft = canonical_type(s, type);
                 if (ft.kind != TypeKind::Function || ft.c == 0) continue;
@@ -4305,7 +4441,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                     ++list_alone;
                     list_constructor = x;
                     list_element = element.type;
-                    list_env = base_envs[level];
+                    list_env = bases[level].env;
                 }
             }
         }
@@ -4456,10 +4592,9 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     }
     // The base's constructors it inherits: all but the ones that copy or move the base.
     for (u32 level = 0; level < levels; ++level) {
-        u32 base_def = base_defs[level];
-        u32 base_env = base_envs[level];
-        QualType base_self = base_selves[level];
-        u32 base_scope = p->decls.data[base_def].own_scope;
+        u32 base_env = bases[level].env;
+        QualType base_self = bases[level].self;
+        u32 base_scope = p->decls.data[bases[level].def].own_scope;
         const u32* base_found = p->names.find((u64{base_scope} << 32) | kNameConstructor);
         u32 base_steps = 0;
         for (u32 x = base_found != nullptr ? *base_found : 0; x != 0; x = p->decls.data[x].prev_named) {
@@ -4480,21 +4615,22 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 }
                 const Type ft = canonical_type(s, type);
                 if (ft.kind == TypeKind::Function && ft.c != 0) {
-                    const Type first = canonical_type(s, s->type_lists.data[ft.b]);
                     u32 count = 0;
                     bool pack = false;
                     u32 needed = required_params(s, x, &count, &pack);
-                    if ((first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && needed <= 1 &&
-                        (canonical(s, first.a) & ~kQualMask) == base_self) {
-                        continue;
-                    }
+                    if (needed <= 1 && argc == 1 && copies_the_class(s, s->type_lists.data[ft.b], base_self, self)) continue;
                     // (Nor its default constructor where the class is given its own.)
                     if (needed == 0 && argc == 0 && !any_declared) continue;
                 }
                 if (ft.kind == TypeKind::Function && ft.c == 0 && !any_declared) continue;
+                // (Hidden by one with the same parameters of the class, or of a base it is inherited through. Two
+                // bases side by side each give theirs.)
                 for (u32 i = 0; i < set.list.count; ++i) {
                     const Candidate& have = set.list.data[i];
                     if (have.is_template || have.decl == 0) continue;
+                    bool above = p->decls.data[have.decl].scope == scope;
+                    for (u32 up = bases[level].through; up != 0 && !above; up = bases[up - 1].through) above = p->decls.data[have.decl].scope == p->decls.data[bases[up - 1].def].own_scope;
+                    if (!above && p->decls.data[have.decl].scope != base_scope) continue;
                     QualType other = decl_type(s, have.decl, have.inst);
                     if (other != 0 && type_without_noexcept(s, other) == type_without_noexcept(s, type)) again = true;
                 }
@@ -4509,8 +4645,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 const Candidate& added = set.list.data[before];
                 QualType type = added.decl != 0 && added.inst != 0 ? decl_type(s, added.decl, added.inst) : 0;
                 const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-                const Type first = ft.kind == TypeKind::Function && ft.c != 0 ? canonical_type(s, s->type_lists.data[ft.b]) : Type{};
-                if ((first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == base_self) {
+                if (ft.kind == TypeKind::Function && ft.c != 0 && copies_the_class(s, s->type_lists.data[ft.b], base_self, self)) {
                     --set.list.count;
                 }
             }

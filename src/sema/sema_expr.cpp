@@ -4671,37 +4671,71 @@ static void report_enclosing_local(Typer* t, const Node& n, u32 decl) {
     }
 }
 
-// Whether `decl`, or an earlier declaration of the same name in its scope, is written with a
-// "deprecated" attribute: "[[deprecated]]", "__attribute__((deprecated))" or "__declspec(deprecated)".
-static bool decl_is_deprecated(Sema* s, u32 decl) {
+// Whether an attribute written in the tokens [first, end) is named `name` or `other`: "[[name]]",
+// "__attribute__((name))", "__declspec(name)". Not one inside parentheses or braces: a parameter's is the
+// parameter's and a member's of a class defined there the member's.
+static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other) {
     const Parser* p = s->p;
-    for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
-        const DeclSyntax* x = syntax_or_null(s, d);
-        if (x == nullptr) continue;
-        bool in_attribute = false;
-        for (u32 t = x->spec_first; t < x->decl_end && t < p->toks.count; ++t) {
-            if (kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec || (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare))) in_attribute = true;
-            if (!in_attribute || t == 0 || tok_at(s, t).kind != Tok::Identifier) continue;
+    if (end > p->toks.count) end = p->toks.count;
+    u32 nested = 0;  // parentheses and braces around the token, outside attributes
+    for (u32 t = first; t < end; ++t) {
+        if (tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LBrace)) ++nested;
+        if ((tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::RBrace)) && nested != 0) --nested;
+        const bool word = kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec;
+        if (!word && !(tok_is(s, t, Tok::LSquare) && t + 1 < end && tok_is(s, t + 1, Tok::LSquare))) continue;
+        // To the bracket that ends it.
+        const Tok open = word ? Tok::LParen : Tok::LSquare;
+        const Tok close = word ? Tok::RParen : Tok::RSquare;
+        u32 depth = 0;
+        for (t += word ? 1u : 0u; t < end; ++t) {
+            if (tok_is(s, t, open)) ++depth;
+            if (tok_is(s, t, close) && (depth == 0 || --depth == 0)) break;
+            if (nested != 0 || tok_at(s, t).kind != Tok::Identifier) continue;
             if (!tok_is(s, t - 1, Tok::LParen) && !tok_is(s, t - 1, Tok::LSquare) && !tok_is(s, t - 1, Tok::Comma) && !tok_is(s, t - 1, Tok::ColonColon)) continue;
             Str text = ident_text(s, tok_at(s, t).ident);
-            if (str_eq(text, str_lit("deprecated")) || str_eq(text, str_lit("__deprecated__"))) return true;
+            if (str_eq(text, name) || str_eq(text, other)) return true;
         }
     }
     return false;
 }
 
-// -Wdeprecated-declarations: a function or variable marked deprecated is used by name, outside a
-// deprecated function (which may use it, as it may use itself).
-static void report_deprecated_use(Typer* t, const Node& n, u32 decl) {
+// Whether `decl`, or an earlier declaration of the same name in its scope, is written with a
+// "deprecated" attribute: "[[deprecated]]", "__attribute__((deprecated))" or "__declspec(deprecated)".
+static bool decl_is_deprecated(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    if (p->decls.data[decl].kind == DeclKind::Enumerator) {
+        // "A [[deprecated]]" and "A __attribute__((deprecated))": the attribute follows the name, before any value.
+        u32 after = p->decls.data[decl].tok + 1;
+        if (!(kw_at(s, after) == Kw::attribute || (tok_is(s, after, Tok::LSquare) && tok_is(s, after + 1, Tok::LSquare)))) return false;
+        for (u32 t = after; t < after + 8 && t < p->toks.count; ++t) {
+            if (tok_at(s, t).kind == Tok::Identifier && (str_eq(ident_text(s, tok_at(s, t).ident), str_lit("deprecated")) || str_eq(ident_text(s, tok_at(s, t).ident), str_lit("__deprecated__")))) return true;
+        }
+        return false;
+    }
+    for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        const DeclSyntax* x = syntax_or_null(s, d);
+        if (x == nullptr) continue;
+        // (The declarations of one name before a function's include its other overloads: only one of its type is it again.)
+        if (d != decl && p->decls.data[d].kind == DeclKind::Function && canonical(s, decl_type(s, d, 0)) != canonical(s, decl_type(s, decl, 0))) continue;
+        if (attribute_names(s, x->spec_first, x->decl_end, str_lit("deprecated"), str_lit("__deprecated__"))) return true;
+    }
+    return false;
+}
+
+// -Wdeprecated-declarations: a function, variable, member or enumerator marked deprecated is used by name,
+// outside a deprecated function (which may use it, as it may use itself).
+static void report_deprecated_use(Typer* t, u32 tok, u32 decl) {
     Sema* s = t->s;
     if (!(s->options.warnings & kWarnDeprecatedDeclarations) || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
     const Decl& d = s->p->decls.data[decl];
-    if (d.kind != DeclKind::Function && d.kind != DeclKind::Var) return;
+    if (d.kind != DeclKind::Function && d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Enumerator) return;
     if (!decl_is_deprecated(s, decl)) return;
     if (t->function != 0 && decl_is_deprecated(s, t->function)) return;
-    if (parse_warnings_off_at(s->p, n.tok) & 1) return;
-    sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::DeprecatedDeclaration);
+    if (parse_warnings_off_at(s->p, tok) & 1) return;
+    sema_report(s, tok, DiagSeverity::Warning, DiagCode::DeprecatedDeclaration);
 }
+
+static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool skip_templates = false);
 
 Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 decl = 0;
@@ -4711,7 +4745,10 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         report_missing_namespace_member(t, n);
         return unknown();
     }
-    report_deprecated_use(t, n, decl);
+    // (A function by name may be one of several: the one a call chooses is reported there.)
+    u32 alone[8] = {};
+    u32 overloads = 0;
+    if (t->s->p->decls.data[decl].kind != DeclKind::Function || (function_overloads(t->s, decl, alone, &overloads) && overloads == 1)) report_deprecated_use(t, n.tok, decl);
     through_variable_template_using(t->s->p, &decl);
     if (t->s->p->decls.data[decl].kind == DeclKind::VarTemplate) {
         // A variable template's specialization is a variable of the type declared, with the arguments.
@@ -5432,6 +5469,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         // Plain code is not reported for now: an access error on real engine code was wrong (see docs), so only the judged
         // contexts (SFINAE) use the result until a full-corpus sweep shows no false errors.
     }
+    if (found == Found::Yes && s->p->decls.data[*decl].kind != DeclKind::Function) report_deprecated_use(t, n.tok, *decl);
     return found == Found::Yes;
 }
 
@@ -5530,7 +5568,6 @@ bool lambda_explicit_args(Typer* t, const Node& member, TArg* out, u32* count) {
 // `object_node`: the object, where it is not `callee` itself ("f.operator()<T>(args)", whose
 // callee is the member).
 static bool member_overloads(Sema* s, u32 decl, u32 inst, u32* fns, QualType* pointers, u32* count);
-static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool skip_templates = false);
 
 // The type of the pointer "&C::f" (or "&f"), the name of several functions, is where it is given
 // to a lambda's parameter `param` declared with "auto" inside, "auto* (C::*Make)(int)": that of
@@ -7865,6 +7902,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             judge_chosen(t, fn);
             if (!t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && member_access_denied(t, fn, 0))
                 sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+            report_deprecated_use(t, target->tok, fn);
             note_callee(s, node_key(t, node), fn, inst);
             return call_result(s, fn, inst);
         }
@@ -8210,6 +8248,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     // function overload resolution picked, not the first one found by name.)
     if (r.kind == Overload::Chosen && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && member_access_denied(t, r.decl, 0))
         sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    if (r.kind == Overload::Chosen) report_deprecated_use(t, target->tok, r.decl);
     if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
     if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
     if (r.kind == Overload::Chosen && r.value.category == kPrvalue && r.value.type != 0 && !is_unresolved(s, r.value.type) && canonical_type(s, r.value.type).kind == TypeKind::Function) {
@@ -19336,6 +19375,164 @@ static void check_self_comparisons(Sema* s, u32 node, u32 depth) {
     }
 }
 
+// -Wunused-result: whether an attribute of declaration `decl` (any of its declarations) says "nodiscard" or, unless only that
+// one counts (a constructor's), "warn_unused_result".
+// A class's or an enumeration's stands between its key and its name, so nothing of its body is read.
+static bool says_nodiscard(Sema* s, u32 decl, bool warn_too = true) {
+    const Parser* p = s->p;
+    for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        const Decl& r = p->decls.data[d];
+        // (The declarations of one name before a function's include its other overloads: only one of its type is it again.)
+        if (d != decl && r.kind == DeclKind::Function && canonical(s, decl_type(s, d, 0)) != canonical(s, decl_type(s, decl, 0))) continue;
+        u32 first = 0;
+        u32 end = 0;
+        if (r.kind == DeclKind::Class || r.kind == DeclKind::Enum) {
+            end = r.tok;
+            first = end > 24 ? end - 24 : 0;
+            for (u32 t = end; t > first; --t) {
+                Kw key = kw_at(s, t - 1);
+                if (key == Kw::struct_ || key == Kw::class_ || key == Kw::union_ || key == Kw::enum_) {
+                    first = t;
+                    break;
+                }
+            }
+        } else {
+            const DeclSyntax* x = syntax_or_null(s, d);
+            if (x == nullptr) continue;
+            first = x->spec_first;
+            end = x->decl_end;
+        }
+        if (attribute_names(s, first, end, str_lit("nodiscard"), str_lit("nodiscard"))) return true;
+        if (warn_too && attribute_names(s, first, end, str_lit("warn_unused_result"), str_lit("__warn_unused_result__"))) return true;
+    }
+    return false;
+}
+
+// Whether a value of `type`, made and then thrown away, was of a class or enumeration marked so.
+static bool type_says_nodiscard(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum) return false;
+    u32 definition = tag_definition(s, c.a);
+    return says_nodiscard(s, c.a) || (definition != 0 && definition != c.a && says_nodiscard(s, definition));
+}
+
+// An expression whose value nothing takes.
+static void check_discarded(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return;
+    const Node& n = p->nodes.data[node];
+    bool warn = false;
+    switch (n.kind) {
+        case NodeKind::Paren: check_discarded(t, n.first, depth + 1); return;
+        case NodeKind::Comma:
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) check_discarded(t, c, depth + 1);
+            return;
+        case NodeKind::Call: {
+            Expr made = type_expr(t, node, 0);
+            if (made.type == 0 || is_unresolved(s, made.type)) return;
+            const Type result = canonical_type(s, made.type);
+            if (result.kind == TypeKind::Builtin && result.builtin == Builtin::Void) return;
+            const u64* chosen = s->callees.find(node_key(t, node));
+            u32 fn = chosen != nullptr ? static_cast<u32>(*chosen) : 0;
+            if (fn >= p->decls.count || p->decls.data[fn].kind != DeclKind::Function) fn = 0;
+            if (fn == 0) {
+                // A call through a variable, "[[nodiscard]] int (*fp)();".
+                const Node& callee = p->nodes.data[n.first];
+                if (callee.kind == NodeKind::Name && callee.ref != 0 && p->decls.data[callee.ref].kind == DeclKind::Var) fn = callee.ref;
+            }
+            warn = (fn != 0 && says_nodiscard(s, fn)) || (made.category == kPrvalue && type_says_nodiscard(s, made.type));
+            break;
+        }
+        case NodeKind::Unary:
+        case NodeKind::Postfix:
+        case NodeKind::Binary:
+        case NodeKind::Assign: {
+            // What an overloaded operator gives. (A built-in one gives no object of a class.)
+            Expr made = type_expr(t, node, 0);
+            warn = made.type != 0 && !is_unresolved(s, made.type) && made.category == kPrvalue && canonical_type(s, made.type).kind == TypeKind::Record &&
+                   type_says_nodiscard(s, made.type);
+            break;
+        }
+        case NodeKind::Construct: {
+            Expr made = type_expr(t, node, 0);
+            if (made.type == 0 || is_unresolved(s, made.type)) return;
+            // ("R(R(1))" makes nothing of its own: clang says nothing of it.)
+            const u32 first_arg = p->nodes.data[n.first].next;
+            if (first_arg != 0 && p->nodes.data[first_arg].next == 0) {
+                Expr arg = type_expr(t, first_arg, 0);
+                if (arg.type != 0 && arg.category == kPrvalue && (canonical(s, arg.type) & ~kQualMask) == (canonical(s, made.type) & ~kQualMask)) return;
+            }
+            warn = type_says_nodiscard(s, made.type);
+            if (!warn && canonical_type(s, made.type).kind == TypeKind::Record) {
+                OverloadResult r = constructor_for(t, canonical(s, made.type), node, false, 0);
+                warn = r.kind == Overload::Chosen && r.implicit == kImplicitNone && says_nodiscard(s, r.decl, false);
+            }
+            break;
+        }
+        case NodeKind::CStyleCast:
+        case NodeKind::NamedCast: {
+            // "(void)f();" says the result is not wanted. A cast to another number or pointer throws the call's away all the same.
+            Expr made = type_expr(t, node, 0);
+            if (made.type == 0 || is_unresolved(s, made.type)) return;
+            const Type to = canonical_type(s, made.type);
+            if (to.kind == TypeKind::Record) {
+                warn = made.category == kPrvalue && type_says_nodiscard(s, made.type);
+                break;
+            }
+            if (to.kind == TypeKind::Builtin && to.builtin == Builtin::Void) return;
+            check_discarded(t, p->nodes.data[n.first].next, depth + 1);
+            return;
+        }
+        default: return;
+    }
+    if (warn && !(parse_warnings_off_at(s->p, n.tok) & 1)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::UnusedResult);
+}
+
+// The expression statements among statement `node` and those inside it.
+static void check_unused_results(Typer* t, u32 node, u32 depth) {
+    const Parser* p = t->s->p;
+    if (node == 0 || depth > 200) return;
+    const Node& n = p->nodes.data[node];
+    u32 at = 0;
+    switch (n.kind) {
+        case NodeKind::Compound:
+        case NodeKind::Body:
+        case NodeKind::Label:
+        case NodeKind::Do:
+        case NodeKind::Try:
+        case NodeKind::Handler:
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next, ++at) {
+                // (A "do" statement's condition follows its body; a handler's declaration comes before its block.)
+                if (n.kind == NodeKind::Do && at != 0) break;
+                check_unused_results(t, c, depth + 1);
+            }
+            return;
+        case NodeKind::Case:
+        case NodeKind::Default:
+        case NodeKind::Switch:
+        case NodeKind::While:
+        case NodeKind::RangeFor:
+            check_unused_results(t, n.last, depth + 1);
+            return;
+        case NodeKind::If: {
+            // [init] condition then [else]; "if consteval" has no condition.
+            u32 first_branch = n.op >= 2 ? 0 : (n.reserved & 1) + 1;
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next, ++at) {
+                if (at >= first_branch) check_unused_results(t, c, depth + 1);
+            }
+            return;
+        }
+        case NodeKind::For:
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next, ++at) {
+                if (at != 1 && at < 4) check_unused_results(t, c, depth + 1);
+            }
+            return;
+        default: check_discarded(t, node, 0); return;
+    }
+}
+
 static void check_function_statements(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -19344,6 +19541,11 @@ static void check_function_statements(Sema* s, u32 decl) {
     c.s = s;
     check_statements(&c, d.init, 0, 0, 0);
     if ((s->options.warnings & kWarnTautologicalCompare) && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) check_self_comparisons(s, p->nodes.data[d.init].first, 0);
+    if ((s->options.warnings & kWarnUnusedResult) && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
+        Typer typer = {};
+        typer_begin_body(s, &typer, decl);
+        check_unused_results(&typer, d.init, 0);
+    }
     if (c.overflow) return;
     if (!c.local_labels) {
         for (u32 k = 0; k < c.repeated_count; ++k) sema_report(s, c.repeated[k], DiagSeverity::Error, DiagCode::LabelRedefined);

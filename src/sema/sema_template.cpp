@@ -1593,6 +1593,18 @@ static QualType with_pattern_pointee_quals(Sema* s, QualType pattern, QualType f
     return type_pointer(s, canonical(s, ft.a) | more) | qt_quals(from);
 }
 
+// `from` with the qualifiers `pattern` has added, level by level through pointers, [conv.qual]:
+// below a level that gains one, each level above must be const. 0 where that does not hold.
+static QualType with_pattern_quals(Sema* s, QualType from, QualType pattern, u32 depth) {
+    const Type ft = canonical_type(s, from);
+    const Type pt = canonical_type(s, pattern);
+    u32 quals = qt_quals(canonical(s, pattern)) | qt_quals(canonical(s, from));
+    if (depth > 8 || ft.kind != TypeKind::Pointer || pt.kind != TypeKind::Pointer) return canonical(s, from) | quals;
+    QualType inner = with_pattern_quals(s, ft.a, pt.a, depth + 1);
+    if (inner == 0 || (inner != canonical(s, ft.a) && !(quals & kQualConst))) return 0;
+    return type_pointer(s, inner) | quals;
+}
+
 bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
     Sema* s = d->s;
     // ("&f" of function templates: the parameter is not deduced from it, [temp.deduct.call]/6.)
@@ -1645,9 +1657,10 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
     }
     if (ppt.kind == TypeKind::MemberPointer && fpt.kind == TypeKind::MemberPointer && qt_quals(canonical(s, ppt.a)) != 0) {
-        // "const E S::*" from "V C::*": likewise, a qualification added to the member's type.
-        QualType member = canonical(s, fpt.a) | qt_quals(canonical(s, ppt.a));
-        if (deduce_type(d, pattern, type_member_pointer(s, member, fpt.b) | qt_quals(from), 0)) return true;
+        // "const E S::*" from "V C::*": likewise, a qualification added to the member's type, and
+        // below its pointers where each level above is const, "const int* const S::*" from "int* C::*".
+        QualType member = with_pattern_quals(s, fpt.a, ppt.a, 0);
+        if (member != 0 && deduce_type(d, pattern, type_member_pointer(s, member, fpt.b) | qt_quals(from), 0)) return true;
         std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
     }
     // (Through a pointer too: "const TArray<T, A>*" from a pointer to a class derived from a TArray.)

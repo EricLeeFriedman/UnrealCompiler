@@ -3546,51 +3546,21 @@ static bool constraint_has_own_atom(const Sema* s, u32 node, u32 depth) {
     return n.kind != NodeKind::Name;
 }
 
-// Whether the first `argc` parameter types of function `fn`, as written, are each a type parameter or builtin type
-// with any pointers, a reference and qualifiers around it.
-static bool parameters_are_plain(Sema* s, u32 fn, u32 argc) {
-    QualType written = decl_type_written(s, fn);
-    const Type ft = written != 0 ? canonical_type(s, written) : Type{};
-    if (ft.kind != TypeKind::Function || ft.c < argc || (ft.flags & kTypeVariadic)) return false;
-    for (u32 i = 0; i < argc; ++i) {
-        Type t = canonical_type(s, s->type_lists.data[ft.b + i]);
-        for (u32 steps = 0; steps < 32 && (t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef); ++steps) {
-            t = canonical_type(s, t.a);
-        }
-        if (t.kind != TypeKind::Param && t.kind != TypeKind::Builtin) return false;
-    }
-    return true;
-}
-
-// Whether template parameter `param` is a value whose type names another parameter, "template <class T, T V>": a value of
-// a type that is written out orders it, [temp.func.order], which deducing one from the other does not show.
-static bool value_of_dependent_type(Sema* s, u32 param) {
-    if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam) return false;
-    const QualType type = decl_type(s, param, 0);
-    return type == 0 || is_unresolved(s, type);
-}
-
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;
     u32 b_fn = p->decls.data[b].target;
     if (a == b || a_fn == 0 || b_fn == 0 || function_template_again(s, a, b)) return false;
-    const bool from_b = deducible_from(s, a, b, argc);
-    const bool from_a = deducible_from(s, b, a, argc);
-    // (Each deducible from the other, or neither: "f(T*, U)" and "f(T, U*)". Neither is only told where every
-    // parameter type is made of the template's parameters, pointers, references and builtin types, so that a
-    // deduction that fails has really failed.)
-    if (from_a != from_b || reference_qualifier_order(s, a, b, argc) != 0) return false;
-    if (!from_a && (!parameters_are_plain(s, a_fn, argc) || !parameters_are_plain(s, b_fn, argc))) return false;
+    if (!deducible_from(s, a, b, argc) || !deducible_from(s, b, a, argc) || reference_qualifier_order(s, a, b, argc) != 0) return false;
     Deduction da = {};
     Deduction db = {};
     deduction_begin(s, &da, a);
     deduction_begin(s, &db, b);
     for (u32 i = 0; i < da.count; ++i) {
-        if (is_constrained_param(s, da.params[i]) || value_of_dependent_type(s, da.params[i])) return false;
+        if (is_constrained_param(s, da.params[i])) return false;
     }
     for (u32 i = 0; i < db.count; ++i) {
-        if (is_constrained_param(s, db.params[i]) || value_of_dependent_type(s, db.params[i])) return false;
+        if (is_constrained_param(s, db.params[i])) return false;
     }
     if (trailing_requires(s, a_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
     // Neither constrained, or each by a requires-clause with a part of its own, which the
@@ -5399,15 +5369,17 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         // (Or a function's own parameter pack, in an instance whose type is made: "decltype(ts)..." names
         // each of its parameters' types.)
         bool function_pack = false;
+        // (And "sizeof(ts)", whose element's type is all that is read.)
+        const bool sized = t >= 2 && kw_at(s, t - 2) == Kw::sizeof_ && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t + 1, Tok::RParen);
         if (!bound_pack && env.inst != 0 && is_function_template_pack(s, decl) &&
-            expanded_by_decltype(s, t, end)) {
+            (sized || expanded_by_decltype(s, t, end))) {
             u32 at = 0;
             u32 types = 0;
             u32 length = 0;
             function_pack = param_pack_range(s, decl, env.inst, &at, &length, &types);
             // (Or where the function's type is being made, its trailing result's: the packs its declared type names.)
             bool bare = t >= 2 && kw_at(s, t - 2) == Kw::decltype_ && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t + 1, Tok::RParen);
-            if (!function_pack && bare) function_pack = param_pack_count(s, decl, env.inst, &length);
+            if (!function_pack && (bare || sized)) function_pack = param_pack_count(s, decl, env.inst, &length);
             if (!function_pack) continue;
         }
         if ((!is_template_param(d.kind) && !bound_pack && !function_pack) || !(d.flags & kDeclPack)) continue;

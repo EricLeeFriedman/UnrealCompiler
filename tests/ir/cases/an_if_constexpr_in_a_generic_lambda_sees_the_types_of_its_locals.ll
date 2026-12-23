@@ -3,18 +3,14 @@ target triple = "x86_64-pc-windows-msvc"
 
 define internal i32 @"lambda.3"(ptr %closure, i32 %a0) {
 L0:
-  %v40 = alloca ptr, align 8
   %v50 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  %r0 = load ptr, ptr %c0, align 8
-  store ptr %r0, ptr %v40, align 8
   store i32 %a0, ptr %v50, align 4
   ret i32 256
 }
 
 define internal i32 @"lambda.1"(ptr %closure, i16 %a0) {
 L0:
-  %m0 = alloca [8 x i8], align 8
+  %m0 = alloca [1 x i8], align 1
   %v39 = alloca [2 x i8], align 1
   %v40 = alloca [2 x i8], align 1
   %v41 = alloca i64, align 8
@@ -25,7 +21,7 @@ L0:
   %v46 = alloca [2 x i8], align 1
   %v47 = alloca ptr, align 8
   %v48 = alloca ptr, align 8
-  %v49 = alloca [8 x i8], align 8
+  %v49 = alloca [1 x i8], align 1
   store i16 %a0, ptr %v39, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v40, ptr align 1 %v39, i64 2, i1 false)
   store i64 2, ptr %v41, align 8
@@ -47,8 +43,7 @@ L0:
   store ptr %v46, ptr %v47, align 8
   %t7 = getelementptr inbounds i8, ptr %v46, i64 1
   store ptr %t7, ptr %v48, align 8
-  store ptr %v40, ptr %m0, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v49, ptr align 8 %m0, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v49, ptr align 1 %m0, i64 1, i1 false)
   %t8 = trunc i64 2 to i32
   switch i32 %t8, label %L3 [
     i32 2, label %L2
@@ -69,18 +64,14 @@ L1:
 
 define internal i32 @"lambda.6"(ptr %closure, i32 %a0) {
 L0:
-  %v40 = alloca ptr, align 8
   %v50 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  %r0 = load ptr, ptr %c0, align 8
-  store ptr %r0, ptr %v40, align 8
   store i32 %a0, ptr %v50, align 4
   ret i32 128
 }
 
 define internal i32 @"lambda.4"(ptr %closure, i64 %a0) {
 L0:
-  %m0 = alloca [8 x i8], align 8
+  %m0 = alloca [1 x i8], align 1
   %v39 = alloca [8 x i8], align 4
   %v40 = alloca [8 x i8], align 4
   %v41 = alloca i64, align 8
@@ -91,7 +82,7 @@ L0:
   %v46 = alloca [8 x i8], align 4
   %v47 = alloca ptr, align 8
   %v48 = alloca ptr, align 8
-  %v49 = alloca [8 x i8], align 8
+  %v49 = alloca [1 x i8], align 1
   store i64 %a0, ptr %v39, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v40, ptr align 4 %v39, i64 8, i1 false)
   store i64 8, ptr %v41, align 8
@@ -122,8 +113,7 @@ L0:
   %t14 = load i32, ptr %v42, align 4
   %t15 = add nsw i32 %t14, %t13
   store i32 %t15, ptr %v42, align 4
-  store ptr %v40, ptr %m0, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v49, ptr align 8 %m0, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v49, ptr align 1 %m0, i64 1, i1 false)
   %t16 = trunc i64 8 to i32
   switch i32 %t16, label %L3 [
     i32 8, label %L2
@@ -222,14 +212,8 @@ $"??$in_template@H@@YAHH@Z" = comdat any
 
 define internal i32 @"lambda.11"(ptr %closure, i32 %a0) {
 L0:
-  %v52 = alloca ptr, align 8
-  %v53 = alloca ptr, align 8
   %v35 = alloca i32, align 4
   %v36 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v52, align 8
-  %c1 = getelementptr inbounds i8, ptr %closure, i64 4
-  store ptr %c1, ptr %v53, align 8
   store i32 %a0, ptr %v35, align 4
   store i32 0, ptr %v36, align 4
   %t0 = trunc i64 4 to i32
@@ -243,20 +227,15 @@ L0:
 
 define linkonce_odr dso_local i32 @"??$folded@HD@@YAHHD@Z"(i32 %a0, i8 %a1) comdat {
 L0:
-  %m0 = alloca [8 x i8], align 4
+  %m0 = alloca [1 x i8], align 1
   %v52 = alloca i32, align 4
   %v53 = alloca i8, align 1
-  %v34 = alloca [8 x i8], align 4
+  %v34 = alloca [1 x i8], align 1
   store i32 %a0, ptr %v52, align 4
   store i8 %a1, ptr %v53, align 1
-  %t0 = load i32, ptr %v52, align 4
-  store i32 %t0, ptr %m0, align 4
-  %t1 = getelementptr inbounds i8, ptr %m0, i64 4
-  %t2 = load i8, ptr %v53, align 1
-  store i8 %t2, ptr %t1, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v34, ptr align 4 %m0, i64 8, i1 false)
-  %t3 = call i32 @"lambda.11"(ptr %v34, i32 0)
-  ret i32 %t3
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v34, ptr align 1 %m0, i64 1, i1 false)
+  %t0 = call i32 @"lambda.11"(ptr %v34, i32 0)
+  ret i32 %t0
 }
 
 $"??$folded@HD@@YAHHD@Z" = comdat any

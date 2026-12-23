@@ -5532,6 +5532,15 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
     return found == Found::Yes;
 }
 
+// "__declspec(property(get=f, put=g)) int x;": a field that is none, whose uses are calls.
+static bool field_is_property(Sema* s, u32 decl) {
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    for (u32 t = x != nullptr ? x->spec_first : 0; x != nullptr && t + 2 < x->decl_end; ++t) {
+        if (kw_at(s, t) == Kw::declspec && tok_at(s, t + 2).kind == Tok::Identifier && str_eq(ident_text(s, tok_at(s, t + 2).ident), str_lit("property"))) return true;
+    }
+    return false;
+}
+
 Expr member_expr(Typer* t, const Node& n, u32 depth) {
     {
         // "v.xy", "v.s01": some lanes of an ext_vector_type vector (a single one is its element).
@@ -5550,7 +5559,8 @@ Expr member_expr(Typer* t, const Node& n, u32 depth) {
             u32 picked[16] = {};
             u32 count = 0;
             if (!vector_swizzle_lanes(ident_text(sw, tok_at(sw, n.tok).ident), static_cast<u32>(vc.b / element_size), picked, &count)) goto not_swizzle;
-            if (count == 1) return prvalue(vc.a);
+            // (One lane is an lvalue as the vector is.)
+            if (count == 1) return Expr{vc.a | qt_quals(canonical(sw, object.type)), object.category};
             return prvalue(type_vector(sw, vc.a, static_cast<u32>(count * element_size)));
         }
     }
@@ -5570,7 +5580,8 @@ not_swizzle:
             Expr e = field_expr(s, decl, inst, quals);
             QualType declared = expr_decl_type(s, decl, inst);
             TypeKind kind = declared != 0 ? canonical_type(s, declared).kind : TypeKind::None;
-            if (e.type != 0 && category != kLvalue && kind != TypeKind::LValueRef && kind != TypeKind::RValueRef) e.category = kXvalue;
+            // ("__declspec(property(put=f)) int x;": "g().x = 1" is a call of the object's f.)
+            if (e.type != 0 && category != kLvalue && kind != TypeKind::LValueRef && kind != TypeKind::RValueRef && !field_is_property(s, decl)) e.category = kXvalue;
             return e;
         }
         case DeclKind::Var: return of_declared(s, expr_decl_type(s, decl, inst), true);
@@ -9123,6 +9134,33 @@ static bool modifies_const_scalar(Typer* t, const Expr& e) {
     return k == TypeKind::Builtin || k == TypeKind::Pointer || k == TypeKind::Enum || k == TypeKind::MemberPointer;
 }
 
+// What "=", the other assignments, "++" and "--" change, and what "&" is given: an lvalue, and for all but "&" one that is not
+// const and no array. An error where `e` is certainly none, in code as it is written. (An enumeration may have an operator function,
+// but for "=".)
+static void report_not_an_lvalue(Typer* t, const Node& n, const Expr& e) {
+    Sema* s = t->s;
+    const u32 tok = n.tok;
+    const Tok op = static_cast<Tok>(n.op);
+    if (t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0 || e.type == 0 || is_unresolved(s, e.type)) return;
+    const Type c = canonical_type(s, e.type);
+    const bool number = c.kind == TypeKind::Builtin && (builtin_is_integer(c.builtin) || c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble || c.builtin == Builtin::NullPtr);
+    if (c.kind == TypeKind::Array && op != Tok::Amp) {
+        sema_report(s, tok, DiagSeverity::Error, DiagCode::NotAnLvalue);
+        return;
+    }
+    if (!number && c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && !(c.kind == TypeKind::Enum && (op == Tok::Equal || s->p->lang_c))) return;
+    // (In C an assignment, "++x", "a, b" and "c ? a : b" are values whatever their operands are.)
+    const Node* operand = &s->p->nodes.data[n.first];
+    while (operand->kind == NodeKind::Paren && operand->first != 0) operand = &s->p->nodes.data[operand->first];
+    const bool value_in_c = s->p->lang_c && (operand->kind == NodeKind::Assign || operand->kind == NodeKind::Conditional || operand->kind == NodeKind::Comma ||
+                                             (operand->kind == NodeKind::Unary && (operand->op == static_cast<u16>(Tok::PlusPlus) || operand->op == static_cast<u16>(Tok::MinusMinus))));
+    if (e.category != kLvalue || value_in_c) {
+        sema_report(s, tok, DiagSeverity::Error, DiagCode::NotAnLvalue);
+    } else if (op != Tok::Amp && (qt_quals(canonical(s, e.type)) & kQualConst)) {
+        sema_report(s, tok, DiagSeverity::Error, DiagCode::AssignToConst);
+    }
+}
+
 // "--b" and "b--" of a bool (C++): an error, though incrementing one only was.
 static void report_bool_decrement(Typer* t, const Node& n, const Expr& operand) {
     Sema* s = t->s;
@@ -9273,6 +9311,7 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     if (e.type == 0) return unknown();
     if (op == Tok::MinusMinus) report_bool_decrement(t, n, e);
     report_invalid_unary_operand(t, n, op, e);
+    if (op == Tok::PlusPlus || op == Tok::MinusMinus || op == Tok::Amp) report_not_an_lvalue(t, n, e);
     if ((op == Tok::PlusPlus || op == Tok::MinusMinus) && modifies_const_scalar(t, e)) {
         t->invalid = true;
         return unknown();
@@ -10737,24 +10776,6 @@ static void check_redefinition(Sema* s, u32 decl) {
     }
 }
 
-// "x = 1;" or "x += 1;" where x is a variable or parameter declared with a const number, pointer
-// or enumeration type: an error. Only the plain name of such a variable, and not in a template.
-static void report_const_assignment(Typer* t, const Node& n) {
-    Sema* s = t->s;
-    const Parser* p = s->p;
-    if (t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
-    const Node& left = p->nodes.data[n.first];
-    if (left.kind != NodeKind::Name || left.ref == 0 || left.ref >= p->decls.count) return;
-    const Decl& d = p->decls.data[left.ref];
-    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, left.ref)) return;
-    if (p->scopes.data[d.scope].kind == ScopeKind::Class || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
-    QualType type = decl_type(s, left.ref, 0);
-    if (type == 0 || is_unresolved(s, type) || !(qt_quals(canonical(s, type)) & kQualConst)) return;
-    const TypeKind k = canonical_type(s, type).kind;
-    if (k != TypeKind::Builtin && k != TypeKind::Pointer && k != TypeKind::Enum) return;
-    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AssignToConst);
-}
-
 // -Wdeprecated-copy and its relatives: a variable made by copying a variable of its own class (not a template, not a
 // union), where the class declares no copy or move constructor and no move assignment, but declares a copy assignment
 // operator or a destructor. Reported at that member, as clang does.
@@ -10900,7 +10921,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         t->invalid = true;
         return unknown();
     }
-    report_const_assignment(t, n);
+    report_not_an_lvalue(t, n, operands[0]);
     operands[1] = type_expr(t, right_node, depth + 1);
     if (static_cast<Tok>(n.op) == Tok::Equal && operands[0].category == kLvalue) report_invalid_conversion(s, t, operands[0].type, right_node);
     // (The operator's token, where the using-directives of the blocks around it are found: "using
@@ -12545,6 +12566,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Expr operands[2] = {type_expr(t, n.first, depth + 1), prvalue(type_builtin(s, Builtin::Int))};
             if (operands[0].type == 0) return unknown();
             if (static_cast<Tok>(n.op) == Tok::MinusMinus) report_bool_decrement(t, n, operands[0]);
+            report_not_an_lvalue(t, n, operands[0]);
             if (modifies_const_scalar(t, operands[0])) {
                 t->invalid = true;
                 return unknown();

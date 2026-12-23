@@ -130,6 +130,7 @@ struct Used {
     bool is_function;
     bool defined;
     bool by_address;  // a table of virtual functions holds its address
+    u8 throws;        // 1: declared not to throw, 2: it may, 0: not asked yet
 };
 UC_ASSERT_PLAIN_DATA(Used);
 
@@ -5262,7 +5263,7 @@ u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function) {
 }
 
 // The place of `name` in Module::used, or null if the module does not use it.
-static const Used* find_used(const Module* m, Str name) {
+static Used* find_used(const Module* m, Str name) {
     const u32* at = m->used_index.find(hash_str(name));
     if (at == nullptr || *at == 0) return nullptr;
     if (str_eq(m->used.data[*at - 1].name, name)) return &m->used.data[*at - 1];
@@ -30871,7 +30872,14 @@ static bool eh_may_throw(const Emit* e, const char* line, u64 len, u64 call_at) 
         const Used& used = e->m->used.data[index];
         return used.is_function && used.decl != 0 && declared_may_throw(e->s, used.decl);
     }
-    return true;
+    // (A C++ function declared not to throw, "noexcept": whatever it does, nothing passes out of it.)
+    u64 n = static_cast<u64>(open - name);
+    if (n != 0 && name[n - 1] == '"') --n;
+    if (n == 0 || name[0] != '?') return true;
+    Used* used = find_used(e->m, Str{name, n});
+    if (used == nullptr || !used->is_function || used->decl == 0) return true;
+    if (used->throws == 0) used->throws = function_never_throws(e->s, used->decl, used->inst) ? 1 : 2;
+    return used->throws == 2;
 }
 
 // The function is done: each call after a ";eh" line that names somewhere to unwind to is an

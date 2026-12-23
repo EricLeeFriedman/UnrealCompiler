@@ -13090,6 +13090,8 @@ static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
     return declared < 0 ? -1 : declared == 1 ? 0 : 1;
 }
 
+bool function_never_throws(Sema* s, u32 fn, u32 inst) { return function_throws(s, fn, inst, 0) == 0; }
+
 // Whether evaluating the expression at `node`, typed by `t`, may throw: 0 if it certainly does
 // not, 1 if it certainly may (something in it may throw and is evaluated), -1 if not told.
 static int expression_throws(Typer* t, u32 node, u32 depth) {

@@ -2192,6 +2192,14 @@ static Answer given_assignment_nothrow(Sema* s, const Type& tt, QualType target,
         (layout->flags & kLayoutUnion)) {
         return Answer::Unknown;
     }
+    // (The members of an anonymous struct or union are not asked here.)
+    u32 def = 0;
+    u32 env = 0;
+    Why def_why = Why::None;
+    if (!class_pattern(s, tt.a, tt.d, &def, &env, &def_why)) return Answer::Unknown;
+    for (u32 c = s->p->decls.data[def].first_child; c != 0; c = s->p->decls.data[c].next) {
+        if (s->p->decls.data[c].kind == DeclKind::Class && s->p->decls.data[c].reserved == kClassAnonymousMember) return Answer::Unknown;
+    }
     for (u32 i = 0; i < layout->base_count + layout->field_count; ++i) {
         QualType part = 0;
         if (i < layout->base_count) {
@@ -3758,7 +3766,8 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 // class wrote, and whether it is declared noexcept: "N& operator=(const N&)
                 // noexcept" of a class with no move, which std::swap asks about.)
                 if (result == Answer::Unknown && trait == Trait::IsNothrowAssignable && from_plain.kind == TypeKind::Record && from_plain.a == tt.a && from_plain.d == tt.d &&
-                    !(facts & (kClassUnknown | kClassDeletedCopy | kClassDeletedCopyAssign))) {
+                    // (A deleted copy is no matter to an rvalue: its move may be given.)
+                    !(facts & (kClassUnknown | (from.kind == TypeKind::LValueRef ? kClassDeletedCopy | kClassDeletedCopyAssign : 0u)))) {
                     result = given_assignment_nothrow(s, tt, target, from.kind != TypeKind::LValueRef, why);
                 }
                 if (result == Answer::Unknown && trait == Trait::IsNothrowAssignable) {

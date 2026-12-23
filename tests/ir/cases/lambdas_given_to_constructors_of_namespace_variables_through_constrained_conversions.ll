@@ -10,7 +10,7 @@ define internal void @"global.init.0"() {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [1 x i8], align 1
-  %t0 = call ptr @"??$?0V<lambda_1>@a@@H@?$Fn@$$A6AHXZ@@QEAA@$$QEAV<lambda_1>@a@@@Z"(ptr %m0, ptr %m1)
+  %t0 = call ptr @"??$?0V<lambda_1>@a@?A0x74C3D617@@H@?$Fn@$$A6AHXZ@@QEAA@$$QEAV<lambda_1>@a@?A0x74C3D617@@@Z"(ptr %m0, ptr %m1)
   %t1 = load i64, ptr %m0, align 8
   %t2 = call ptr @"??0H@@QEAA@U?$Fn@$$A6AHXZ@@@Z"(ptr @"?a@@3UH@@B", i64 %t1)
   ret void
@@ -27,7 +27,7 @@ define internal void @"global.init.1"() {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [1 x i8], align 1
-  %t0 = call ptr @"??$?0V<lambda_1>@b@@H@?$Fn@$$A6AHXZ@@QEAA@$$QEAV<lambda_1>@b@@@Z"(ptr %m0, ptr %m1)
+  %t0 = call ptr @"??$?0V<lambda_1>@b@?A0x74C3D617@@H@?$Fn@$$A6AHXZ@@QEAA@$$QEAV<lambda_1>@b@?A0x74C3D617@@@Z"(ptr %m0, ptr %m1)
   %t1 = load i64, ptr %m0, align 8
   %t2 = call ptr @"??0H@@QEAA@U?$Fn@$$A6AHXZ@@@Z"(ptr @"?b@@3UH@@B", i64 %t1)
   ret void
@@ -43,7 +43,7 @@ L0:
   ret i32 %t2
 }
 
-define internal ptr @"??$?0V<lambda_1>@a@@H@?$Fn@$$A6AHXZ@@QEAA@$$QEAV<lambda_1>@a@@@Z"(ptr %this, ptr %a0) {
+define internal ptr @"??$?0V<lambda_1>@a@?A0x74C3D617@@H@?$Fn@$$A6AHXZ@@QEAA@$$QEAV<lambda_1>@a@?A0x74C3D617@@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v23 = alloca ptr, align 8
@@ -74,7 +74,7 @@ L0:
 
 $"??0H@@QEAA@U?$Fn@$$A6AHXZ@@@Z" = comdat any
 
-define internal ptr @"??$?0V<lambda_1>@b@@H@?$Fn@$$A6AHXZ@@QEAA@$$QEAV<lambda_1>@b@@@Z"(ptr %this, ptr %a0) {
+define internal ptr @"??$?0V<lambda_1>@b@?A0x74C3D617@@H@?$Fn@$$A6AHXZ@@QEAA@$$QEAV<lambda_1>@b@?A0x74C3D617@@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v23 = alloca ptr, align 8

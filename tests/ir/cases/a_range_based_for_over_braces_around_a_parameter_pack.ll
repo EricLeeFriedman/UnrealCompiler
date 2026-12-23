@@ -189,7 +189,7 @@ L4:
 
 $"??$Sum@$$V@Field@@QEAAHH@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$boxes@HHH@@YAHHHH@Z"(i32 %a0, i32 %a1, i32 %a2) comdat {
+define internal i32 @"??$boxes@HHH@@YAHHHH@Z"(i32 %a0, i32 %a1, i32 %a2) {
 L0:
   %m0 = alloca [12 x i8], align 4
   %m1 = alloca [8 x i8], align 8
@@ -242,8 +242,6 @@ L4:
   %t20 = load i32, ptr %v58, align 4
   ret i32 %t20
 }
-
-$"??$boxes@HHH@@YAHHHH@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0Box@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:

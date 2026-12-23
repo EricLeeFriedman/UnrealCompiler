@@ -1,9 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?sum232@@3V<lambda_1>@0@B" = internal constant [1 x i8] zeroinitializer, align 1
+@"?sum232@@3V<lambda_1>@0?A0x74C3D617@@B" = internal constant [1 x i8] zeroinitializer, align 1
 
-@"?first23@@3V<lambda_1>@0@B" = internal constant [1 x i8] zeroinitializer, align 1
+@"?first23@@3V<lambda_1>@0?A0x74C3D617@@B" = internal constant [1 x i8] zeroinitializer, align 1
 
 define internal i64 @"lambda.1"(ptr %closure, ptr %a0) {
 L0:
@@ -151,9 +151,9 @@ L0:
   %t20 = getelementptr inbounds i8, ptr %t16, i64 4
   %t21 = trunc i32 6 to i16
   store i16 %t21, ptr %t20, align 2
-  %t22 = call i64 @"lambda.1"(ptr @"?sum232@@3V<lambda_1>@0@B", ptr %v20)
+  %t22 = call i64 @"lambda.1"(ptr @"?sum232@@3V<lambda_1>@0?A0x74C3D617@@B", ptr %v20)
   %t23 = trunc i64 %t22 to i32
-  %t24 = call i16 @"lambda.3"(ptr @"?first23@@3V<lambda_1>@0@B", ptr %v21)
+  %t24 = call i16 @"lambda.3"(ptr @"?first23@@3V<lambda_1>@0?A0x74C3D617@@B", ptr %v21)
   %t25 = sext i16 %t24 to i32
   %t26 = mul nsw i32 %t25, 100
   %t27 = add nsw i32 %t23, %t26

@@ -1967,6 +1967,32 @@ static bool array_rows(Eval* e, const Node& in, QualType element_type, u64* leng
     return true;
 }
 
+static QualType list_element(Sema* s, QualType param);
+
+// A std::initializer_list's array lives as long as the list does: kept among the constants'
+// objects, and the arrays of its own elements first where they are lists too. `slots` are the
+// list's two members, which then point to the kept array.
+static bool keep_list_array(Eval* e, QualType list, Value* slots, u32 depth) {
+    Sema* s = e->s;
+    const u32 from = slots[0].object;
+    if (from == 0 || (from & kValuePersist)) return true;
+    const QualType element = list_element(s, list);
+    u64 count = 0;
+    Value* elements = block_slots(e, from, &count);
+    const u32 stride = element != 0 ? slot_count(s, element, 0) : 0;
+    if (elements == nullptr || stride == 0 || depth > 8) return false;
+    if (stride == 2 && list_element(s, element) != 0) {
+        for (u64 i = 0; i + stride <= count; i += stride) {
+            if (!keep_list_array(e, element, elements + i, depth + 1)) return false;
+        }
+    }
+    const u32 array = persist_block(s, type_array(s, element | kQualConst, static_cast<u32>(count / stride), false), elements, static_cast<u32>(count));
+    if (array == 0) return false;
+    if (slots[1].object == from) slots[1].object = array;  // (its end, where it has one)
+    slots[0].object = array;
+    return true;
+}
+
 // An object made by a call that is ending, or by the outermost evaluation, as one that outlives
 // it: moved down to `keep`, the first cell the call made, or into Sema::const_cells if `keep`
 // is ~0u. A pointer into older cells, or into const_cells, stays as it is. The call's cells
@@ -1986,6 +2012,7 @@ bool keep_result(Eval* e, Value* v, u32 keep) {
     slots += v->bits;
     QualType type = canonical(s, v->type) & ~kQualMask;
     if (keep == ~0u) {
+        if (length == 2 && list_element(s, type) != 0 && !keep_list_array(e, type, slots, 0)) return false;
         u32 at = persist_block(s, type, slots, length);
         if (at == 0) return false;
         v->object = at;
@@ -2636,6 +2663,33 @@ static u32 switch_label(Eval* e, u32 node, u64 wanted, u32 pass, bool* failed, u
     return 0;
 }
 
+// An array of characters in e's cells from the string literal at `text`: its characters, the
+// terminating zero among them, and zeros after them ([dcl.init.string]). *out points to the first.
+static bool array_of_characters(Eval* e, const Type& array, u32 text, Value* out, u32 depth) {
+    Sema* s = e->s;
+    Cells* cells = e->cells;
+    Value literal = {};
+    if (!eval(e, text, &literal, depth)) return false;
+    u64 have = 0;
+    const Value* from = block_slots(e, literal.object, &have);
+    if (from == nullptr || literal.bits > have) return fail(e, Why::Call);
+    u64 length = have - literal.bits;
+    u64 count = (array.flags & kTypeIncomplete) ? length : array.b;
+    // (A zero that does not fit is left out, "char t[3] = "abc"" of C.)
+    if (count + 1 < length || cells->count + count + 1 > cells->cap) return fail(e, Why::Call);
+    u32 base = cells->count++;
+    for (u64 i = 0; i < count; ++i) {
+        bool ok = true;
+        Value given = i < length ? from[literal.bits + i] : make_value(0, 64, false);
+        cells->data[cells->count++] = convert_to(s, given, array.a, &ok);
+        if (!ok) return fail(e, Why::Call);
+    }
+    cells->data[base] = make_value(count, 64, true);
+    *out = make_value(0, 64, true);
+    out->object = base + 1;
+    return true;
+}
+
 // "unsigned w[4] = {1}": the elements of `array` past the `*length` listed, zero, appended to
 // the cells. (Out of exec, as exec_range_for is.)
 static bool zero_rest(Eval* e, const Type& array, u64* length) {
@@ -3034,7 +3088,22 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                     // one element for each of the pack's.
                     const Type array = canonical_type(s, type);
                     Cells* cells = e->cells;
-                    if (in.kind != NodeKind::InitList || cells == nullptr || cells->count >= cells->cap) {
+                    // (Characters from a string literal, "char c[] = "pq"" or in braces.)
+                    u32 text = init;
+                    if (in.kind == NodeKind::InitList && in.first != 0 && in.first == in.last) text = in.first;
+                    while (text != 0 && p->nodes.data[text].kind == NodeKind::Paren) text = p->nodes.data[text].first;
+                    if (cells != nullptr && text != 0 && p->nodes.data[text].kind == NodeKind::String && !is_unresolved(s, array.a) &&
+                        canonical_type(s, array.a).kind == TypeKind::Builtin) {
+                        Value pointer = {};
+                        if (!array_of_characters(e, array, text, &pointer, depth + 1)) return Flow::Fail;
+                        e->frame->decls[e->frame->count] = decl;
+                        e->frame->values[e->frame->count] = pointer;
+                        ++e->frame->count;
+                        continue;
+                    }
+                    // (Or C++20's "int a[4](k, k + 1);".)
+                    bool from_items = in.kind == NodeKind::InitList || (in.kind == NodeKind::ParenInit && in.first != 0);
+                    if (!from_items || cells == nullptr || cells->count >= cells->cap) {
                         fail(e, Why::Call);
                         return Flow::Fail;
                     }
@@ -4607,6 +4676,38 @@ bool local_object(Eval* e, QualType type, u32 init, Value* out, u32 depth) {
 }
 
 static bool list_array(Eval* e, u32 node, Value* out, u32 depth);
+static bool list_object(Eval* e, QualType param, Value array, Value* out);
+
+// Braces of braces, the array of lists they make for a list of lists: each made as a list of
+// its own, and copied into one block.
+static bool lists_array(Eval* e, QualType element, u32 node, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 items = 0;
+    for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next) {
+        if (p->nodes.data[item].kind != NodeKind::InitList) return fail(e, Why::Call);
+        ++items;
+    }
+    const u32 length = items * 2;
+    Cells* cells = e->cells;
+    if (cells == nullptr || depth > 16 || slot_count(s, element, 0) != 2 || u64{cells->count} + length + 1 > cells->cap) return fail(e, Why::Call);
+    const u32 base = cells->count;
+    cells->data[base] = make_value(length, 64, true);
+    cells->count += length + 1;
+    u32 at = base + 1;
+    for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next, at += 2) {
+        Value one = {};
+        if (!local_object(e, element, item, &one, depth + 1)) return false;
+        u64 have = 0;
+        const Value* slots = block_slots(e, one.object, &have);
+        if (slots == nullptr || one.bits + 2 > have) return fail(e, Why::Call);
+        cells->data[at] = slots[one.bits];
+        cells->data[at + 1] = slots[one.bits + 1];
+    }
+    *out = make_value(0, 64, true);
+    out->object = base + 1;
+    return true;
+}
 
 static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 depth, Value* args, Expr* typed) {
     Sema* s = e->s;
@@ -4633,6 +4734,13 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         }
     }
     bool vector = canonical_type(s, type).kind == TypeKind::Vector;
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && list_element(s, type) != 0) {
+        // (A std::initializer_list from braces: of an array they make.)
+        Value array = {};
+        const QualType element = list_element(s, type);
+        bool made = list_element(s, element) != 0 ? lists_array(e, element, init, &array, depth) : list_array(e, init, &array, depth);
+        return made && list_object(e, type, array, out);
+    }
     if (init != 0 && (in.kind == NodeKind::InitList || (vector && in.kind == NodeKind::ParenInit)) && (vector || plain_aggregate(s, type))) {
         // "{a, b}" of an aggregate: its members from those.
         return aggregate_object(e, canonical(s, type) & ~kQualMask, in.first, out, depth);
@@ -5818,7 +5926,9 @@ static bool list_object(Eval* e, QualType param, Value array, Value* out) {
     const RecordLayout* layout = layout_of(s, pt.a, pt.d, &why);
     if (element == 0 || cells == nullptr || array.object == 0 || layout == nullptr || layout->field_count != 2 || layout->base_count != 0) return fail(e, Why::Call);
     u32 count = static_cast<u32>(cells->data[array.object - 1].bits);
-    for (u32 i = 0; i < count; ++i) {
+    // (Elements that are lists themselves are objects already, of two slots each.)
+    const u32 stride = list_element(s, element) != 0 ? 2 : 1;
+    for (u32 i = 0; stride == 1 && i < count; ++i) {
         bool ok = false;
         Value& v = cells->data[array.object + i];
         v = convert_to(s, v, element, &ok);
@@ -5832,7 +5942,7 @@ static bool list_object(Eval* e, QualType param, Value array, Value* out) {
     if (canonical_type(s, second).kind == TypeKind::Pointer) {
         rest.bits = count;
     } else {
-        rest = make_value(count, 64, true);
+        rest = make_value(count / stride, 64, true);
         rest.type = canonical(s, second) & ~kQualMask;
     }
     cells->data[out->object] = first;

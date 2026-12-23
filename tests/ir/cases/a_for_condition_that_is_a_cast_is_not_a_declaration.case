@@ -1,0 +1,10 @@
+// A for loop's condition that is a cast of a call, "bool(more())", declares nothing.
+int left = 3;
+int more() { return left--; }
+int run() {
+    int sum = 0;
+    for (; bool(more());) sum += 10;
+    left = 2;
+    for (int i = 0; int(more()); ++i) sum += i + 1;
+    return sum;
+}

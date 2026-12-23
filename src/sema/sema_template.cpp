@@ -3485,13 +3485,13 @@ static bool has_own_atom(Sema* s, const Normalized* a, const Normalized* b, cons
         const u32* atom = a->toks + a->starts[i];
         const u32 n = a->counts[i];
         bool own = n != 0 && angles_closed(tok_at(s, atom[n - 1])) == 0;
-        for (u32 k = 0; k < n && own; ++k) own = !tok_is(s, atom[k], Tok::PipePipe) && kw_at(s, atom[k]) != Kw::auto_;
+        for (u32 k = 0; k < n && own; ++k) own = !tok_is(s, atom[k], Tok::PipePipe);
         for (u32 j = 0; j < b->count && own; ++j) {
             const u32* other = b->toks + b->starts[j];
             bool alike = b->counts[j] == n;
             for (u32 k = 0; k < n && own; ++k) {
                 alike = alike && same_tokens(s, atom[k], other[k], 1);
-                bool parameter = false;
+                bool parameter = kw_at(s, atom[k]) == Kw::auto_;  // (one invented for it)
                 for (u32 x = 0; x < stand_count && !parameter; ++x) parameter = stand[x] == atom[k];
                 for (u32 x = 0; x < b->counts[j] && own && !parameter; ++x) own = other[x] != atom[k];
             }
@@ -3599,7 +3599,7 @@ static u32 templated_function(const Parser* p, u32 tmpl) {
     return 0;
 }
 
-bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = false, u32 general_inst = 0, u32 special_inst = 0) {
+bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = false, u32 general_inst = 0, u32 special_inst = 0, u32 first = 0) {
     const Parser* p = s->p;
     u32 general_fn = templated_function(p, general);
     u32 special_fn = templated_function(p, special);
@@ -3614,7 +3614,7 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
     if (d.count == 0 || d.count >= kMaxParams) return false;
     d.ordering = true;
     bool non_deduced = false;
-    for (u32 i = 0; i < argc; ++i) {
+    for (u32 i = first; i < argc; ++i) {
         if (i >= gt.c || i >= st.c || (swap && st.c != 2)) return false;
         QualType pattern = canonical(s, s->type_lists.data[gt.b + i]);
         QualType from = canonical(s, s->type_lists.data[st.b + (swap ? 1 - i : i)]);
@@ -3677,13 +3677,13 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
 // reference where the other has an rvalue one). -1 if `a` has more
 // somewhere and fewer nowhere, which makes it the more specialized (`const volatile T&` takes
 // less than `const T&` does); 1 if `b`; 0 if they are alike; 2 if each has more somewhere.
-int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false) {
+int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false, u32 first = 0) {
     const Parser* p = s->p;
     const Type at = type_of(s, type_of(s, decl_type_written(s, templated_function(p, a))).canonical);
     const Type bt = type_of(s, type_of(s, decl_type_written(s, templated_function(p, b))).canonical);
     bool a_fewer = false;
     bool b_fewer = false;
-    for (u32 i = 0; i < argc && i < at.c && i < bt.c; ++i) {
+    for (u32 i = first; i < argc && i < at.c && i < bt.c; ++i) {
         const Type ap = type_of(s, canonical(s, s->type_lists.data[at.b + i]));
         const Type bp = type_of(s, canonical(s, s->type_lists.data[bt.b + (swap && bt.c == 2 ? 1 - i : i)]));
         bool a_ref = ap.kind == TypeKind::LValueRef || ap.kind == TypeKind::RValueRef;
@@ -4079,8 +4079,14 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     // (Each deducible from the other, or neither: "f(T*, U)" and "f(T, U*)". Neither is only told where every
     // parameter type is made of the template's parameters, pointers, references and builtin types, so that a
     // deduction that fails has really failed.)
-    if (from_a != from_b || reference_qualifier_order(s, a, b, argc) != 0) return false;
-    if (!from_a && (!parameters_are_plain(s, a_fn, argc) || !parameters_are_plain(s, b_fn, argc))) return false;
+    // (Or one is, but for a parameter whose reference is the more qualified in the other: see function_template_order. The one that is not is
+    // told by parameters the other has that are plain.)
+    if (from_a != from_b) {
+        if (function_template_order(s, a, b, argc) != 0 || !parameters_are_plain(s, from_b ? a_fn : b_fn, argc)) return false;
+    } else if (reference_qualifier_order(s, a, b, argc) != 0) {
+        return false;
+    }
+    if (!from_a && !from_b && (!parameters_are_plain(s, a_fn, argc) || !parameters_are_plain(s, b_fn, argc))) return false;
     Deduction da = {};
     Deduction db = {};
     deduction_begin(s, &da, a);
@@ -4130,7 +4136,15 @@ int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc) {
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap) {
     bool a_from_b = deducible_from(s, a, b, argc, swap);  // b is at least as specialized as a
     bool b_from_a = deducible_from(s, b, a, argc, swap);
-    if (a_from_b != b_from_a) return b_from_a ? -1 : 1;
+    if (a_from_b != b_from_a) {
+        // (Not where a parameter that each is deduced from the other's has the more qualified reference in the other one, "f(T&, U)" and
+        // "f(T&&, A<U>)": neither is at least as specialized in all, [temp.deduct.partial]/9 to /11.)
+        const int better = b_from_a ? -1 : 1;
+        for (u32 i = 0; i < argc && argc > 1 && !swap; ++i) {
+            if (reference_qualifier_order(s, a, b, i + 1, false, i) == -better && deducible_from(s, a, b, i + 1, false, 0, 0, i) && deducible_from(s, b, a, i + 1, false, 0, 0, i)) return 0;
+        }
+        return better;
+    }
     if (!a_from_b) return 0;
     int order = reference_qualifier_order(s, a, b, argc, swap);
     return order == 2 ? 0 : order;

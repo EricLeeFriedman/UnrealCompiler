@@ -451,6 +451,7 @@ struct Expr {
     u8 list_count; // how many initializers such a list has, 255 for more
     bool list_uniform;  // they all have `type`, the first one's, as far as that was looked into
     u8 list_category;   // the first initializer's category, as `category` is
+    QualType list_quals; // its only initializer is const or volatile: `type` has none of that; 0 for a longer list
     u8 list_nulls;      // bit i set: the i-th initializer of `list_elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
     bool list_zero;     // its only initializer is the literal 0 of a number's type: it fits any number, so it never narrows
     bool list_literal;  // its only initializer is an integer literal, "{1}": it fits any integer type, so it never narrows to one

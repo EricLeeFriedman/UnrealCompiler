@@ -1663,6 +1663,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         if (is_ref && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && (canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) {
             Expr element = expr_of_declared(s, arg.type, false);
             element.category = arg.list_category;
+            element.type |= arg.list_quals;
             return convert(s, element, to, false, false, 0);
         }
         // (To an array of unknown bound, "int (&&)[]": the list's own count of elements the array has, [dcl.init.list]/4.)
@@ -1732,19 +1733,25 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             // function is chosen, and the call is then an error.)
             Expr element = expr_of_declared(s, arg.type, false);
             element.category = arg.list_category;
+            element.type |= arg.list_quals;
             element.is_null = arg.list_zero;
             return convert(s, element, to, false, false, 0);
         }
         if (arg.list_count == 1 && !is_ref && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void &&
             (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer)) {
             // One initializer of a number or a pointer: its own conversion, [over.ics.list]. (One
-            // that narrows is not allowed: a pointer is not made a bool.)
+            // that narrows, a pointer made a bool, is an error once the function is chosen.)
             Expr element = expr_of_declared(s, arg.type, false);
             if (target_kind == TypeKind::Builtin) {
                 if ((canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) return conv_of(Rank::Exact);
-                // (A pointer makes no number but a bool: "uint64" given {StaticStruct()}.)
+                // (A pointer, or what becomes one, makes no number but a bool: "uint64" given {StaticStruct()}.
+                // A bool narrows, which is an error once that function is chosen, [over.ics.list]/9.)
                 TypeKind from_kind = canonical_type(s, arg.type).kind;
-                if ((from_kind == TypeKind::Pointer || from_kind == TypeKind::MemberPointer) && type_of(s, target).builtin != Builtin::Bool) return conv_of(Rank::None);
+                if (from_kind == TypeKind::Pointer || from_kind == TypeKind::MemberPointer || from_kind == TypeKind::Array || from_kind == TypeKind::Function) {
+                    if (type_of(s, target).builtin != Builtin::Bool) return conv_of(Rank::None);
+                    element.category = arg.list_category;
+                    return convert(s, element, target, false, false, 0);
+                }
                 // (An object of a class with no conversion function to a number or a pointer
                 // makes none, "bool" given {FName}.)
                 if (canonical_type(s, arg.type).kind == TypeKind::Record) {
@@ -1776,9 +1783,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 }
                 return conv_of(Rank::Unknown);
             }
-            Conv c = convert(s, element, target, false, false, 0);
-            if (c.to_bool) return conv_of(Rank::Unknown);
-            return c;
+            return convert(s, element, target, false, false, 0);
         }
         if (arg.list_count == 1 && is_ref && target_kind == TypeKind::Pointer && arg.type != 0 && !is_unresolved(s, arg.type) &&
             canonical_type(s, arg.type).kind == TypeKind::Pointer) {
@@ -1997,6 +2002,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             if (et.a == rc.a && et.d == rc.d) {
                 Expr element = expr_of_declared(s, arg.type, false);
                 element.category = arg.list_category;
+                element.type |= arg.list_quals;
                 return convert(s, element, to, false, false, 0);
             }
         }
@@ -2615,7 +2621,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             if (args[i].is_list) {
                 key = hash_u64(key ^ (u64{1} << 63) ^ (u64{args[i].list_count} << 8) ^ (u64{args[i].list_uniform} << 16) ^ (u64{args[i].list_category} << 17) ^
                                (u64{args[i].list_nested} << 24) ^ (u64{args[i].list_lists} << 32) ^ (u64{args[i].list_inner} << 40) ^ (u64{args[i].list_widest} << 56));
-                key = hash_u64(key ^ args[i].list_rows);
+                key = hash_u64(key ^ args[i].list_rows ^ (u64{args[i].list_quals} << 32));
             }
         }
         const u64* known = set->written_count == 0 ? s->deductions.find(key) : nullptr;
@@ -4305,6 +4311,7 @@ static OverloadResult list_template_constructor(Sema* s, QualType cls, const Exp
     list.is_list = true;
     list.list_count = static_cast<u8>(argc);
     list.list_category = args[0].category;
+    if (argc == 1) list.list_quals = qt_quals(canonical(s, args[0].type));
     bool uniform = true;
     for (u32 i = 0; i < argc; ++i) {
         if (args[i].is_list || args[i].is_null || args[i].address_set != 0 || args[i].bit_width != 0) return out;

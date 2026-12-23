@@ -1,0 +1,44 @@
+// A list of one initializer converts as that initializer does, const and all; of a pointer, to a
+// bool too; and an array parameter of a known bound deduces its element from a list.
+namespace std { template <class E> class initializer_list { const E* b; const E* e; public: constexpr initializer_list() : b(nullptr), e(nullptr) {} constexpr const E* begin() const { return b; } constexpr const E* end() const { return e; } constexpr decltype(sizeof(0)) size() const { return e - b; } }; }
+int h(const int&) { return 1; } int h(int&) { return 2; }
+int g(const int* const&) { return 1; } int g(const int*&) { return 2; }
+int m(bool) { return 1; } int m(std::initializer_list<const char*>) { return 2; }
+template <class T> int j(const T (&)[3]) { return sizeof(T); }
+int l(std::initializer_list<const int*> x) { return (int)x.size(); }
+struct Q { int v; }; int q(const Q&) { return 1; } int q(Q&&) { return 2; } int q2(const Q&) { return 1; } int q2(Q&) { return 2; }
+int n(bool) { return 1; } int n(...) { return 2; }
+int k(std::initializer_list<const char*>) { return 1; } int k(...) { return 2; }
+int u(bool) { return 1; } int u(int*) { return 2; }
+int t0() { const int ci = 3; return h({ci}); }
+int t1() { int i = 3; return h({i}); }
+int t2() { const int c = 1; const int* const p = &c; return g({p}); }
+int t3() { const int c = 1; const int* p = &c; return g({p}); }
+int t4() { return m({"a"}); }
+int t5() { return j({1, 2, 3}) * 10 + j({1.5, 2.5, 3.5}); }
+int t6() { const int lo = 1; return l({&lo, nullptr}); }
+int t7() { const Q c{1}; Q d{2}; return q({c}) * 1000 + q({d}) * 100 + q2({c}) * 10 + q2({d}); }
+int t10() { const char* p = "a"; return m({p}); }
+int t12() { return k({"a"}); }
+int t13() { const char* p = "a"; return k({p}); }
+int t15() { return m({"a", "b"}); }
+int t16() { return m({nullptr}); }
+int t17() { int i = 0; return u({&i}); }
+
+int run() {
+    if (t0() != 1) return 1;
+    if (t1() != 2) return 2;
+    if (t2() != 1) return 3;
+    if (t3() != 2) return 4;
+    if (t4() != 2) return 5;
+    if (t5() != 48) return 6;
+    if (t6() != 2) return 7;
+    if (t7() != 1112) return 8;
+    if (t10() != 2) return 9;
+    if (t12() != 1) return 10;
+    if (t13() != 1) return 11;
+    if (t15() != 2) return 12;
+    if (t16() != 2) return 13;
+    if (t17() != 2) return 14;
+    return 0;
+}

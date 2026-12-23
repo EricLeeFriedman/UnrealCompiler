@@ -4512,7 +4512,8 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 !is_unresolved(s, actual.type)) {
                 QualType referred = canonical(s, ht.a);
                 const Type rt = type_of(s, referred);
-                if (rt.kind == TypeKind::DependentArray) {
+                const bool bounded = rt.kind == TypeKind::Array && !(rt.flags & kTypeIncomplete);  // ("const T (&)[3]": T alone)
+                if (rt.kind == TypeKind::DependentArray || bounded) {
                     // (Where the element is written out, "const fn_t (&)[N]", each initializer is
                     // converted to it and only N comes from how many there are: not their own
                     // type, which may be a function's.)
@@ -4525,7 +4526,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                         int element_slot = slot_of(&d, element_type.a);
                         if (element_slot >= 0 && d.slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d.slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
                     }
-                    QualType made = type_array(s, element, actual.list_count, false) | qt_quals(referred);
+                    QualType made = type_array(s, element, bounded ? rt.b : actual.list_count, false) | qt_quals(referred);
                     if (deduce_type(&d, referred, made, 0)) continue;
                 }
             }

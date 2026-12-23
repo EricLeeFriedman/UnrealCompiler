@@ -6478,6 +6478,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         if (items++ == 0) {
             if (type != 0) list.type = type;
             list.list_category = one.category;
+            if (type != 0) list.list_quals = qt_quals(canonical(s, one.type));
             list.list_zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
             list.list_literal = p->nodes.data[item].kind == NodeKind::Number && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin &&
                                 builtin_is_integer(canonical_type(s, type).builtin) && canonical_type(s, type).builtin != Builtin::Bool;
@@ -6487,6 +6488,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     }
     list.list_count = static_cast<u8>(items < 255 ? items : 255);
     if (items != 1) {
+        list.list_quals = 0;
         list.list_zero = false;
         list.list_literal = false;
     }

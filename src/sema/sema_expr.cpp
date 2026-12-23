@@ -9750,10 +9750,25 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     }
     bool to_pointer = to.kind == TypeKind::Pointer;
     bool to_number = to.kind == TypeKind::Builtin && to.builtin != Builtin::Void;
-    if (!to_pointer && !to_number) return;
+    const bool to_enum = to.kind == TypeKind::Enum && !p->lang_c;
+    const bool to_reference = (to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef) && !p->lang_c;
+    if (!to_pointer && !to_number && !to_enum && !to_reference) return;
     Expr value = type_expr(t, value_node, 0);
     if (value.type == 0 || is_unresolved(s, value.type) || value.is_list) return;
     const Type from = canonical_type(s, value.type);
+    if (to_enum || to_reference) {
+        // (A class that may be converted to it, a function whose overload the type chooses and an array are left alone.)
+        const bool number = from.kind == TypeKind::Builtin && from.builtin != Builtin::Void;
+        if (to_enum && !number && from.kind != TypeKind::Enum && from.kind != TypeKind::Pointer) return;
+        if (to_reference) {
+            if (!number && from.kind != TypeKind::Enum && from.kind != TypeKind::Record) return;
+            const Type bound = canonical_type(s, to.a);
+            if (bound.kind == TypeKind::Function || bound.kind == TypeKind::Array || (from.kind == TypeKind::Record && bound.kind != TypeKind::Record)) return;
+        }
+        if (to_enum ? (canonical(s, value.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask) : expr_converts(s, value, canonical(s, type)) != 0) return;
+        if (returned && to_reference && value.category == kLvalue && to.kind == TypeKind::RValueRef) return;  // (it may be taken as an rvalue)
+        return sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+    }
     // "bool b = nullptr;" is no conversion a copy-initialization has ([conv.bool]: direct-initialization only).
     if (value.is_null && !(to_number && to.builtin == Builtin::Bool && from.kind == TypeKind::Builtin && from.builtin == Builtin::NullPtr && !direct && !p->lang_c)) return;
     // ("int j(a);" may use an explicit conversion function of a class, which "=" may not.)
@@ -9907,21 +9922,126 @@ static void report_narrowing(Sema* s, Typer* t, QualType type, u32 node) {
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
 }
 
-// "T x{e};", "T x = {e};" and "T a[] = {e, ...};" of numbers: see report_narrowing.
-static void report_narrowing_list(Sema* s, Typer* t, QualType type, u32 list, u32 depth) {
+// Whether the constant `v` is a value of the number type `to`: 1 if it is, 0 if not, -1 if that is not judged.
+static int constant_fits(const Value& v, const Type& to) {
+    if (v.object != 0 || to.kind != TypeKind::Builtin || (v.width != 32 && v.width != 64)) return -1;
+    const u64 all = v.width == 64 ? ~u64{0} : (u64{1} << v.width) - 1;
+    const bool negative = !v.is_unsigned && ((v.bits >> (v.width - 1)) & 1) != 0;
+    const u64 magnitude = negative ? (~v.bits + 1) & all : v.bits & all;
+    if (to.builtin == Builtin::Bool) return !negative && magnitude <= 1;
+    const u32 bits = builtin_size(to.builtin) * 8;
+    if (builtin_is_integer(to.builtin)) {
+        if (bits == 0 || bits > 64) return -1;
+        if (!builtin_is_signed(to.builtin)) return !negative && (bits == 64 || magnitude < (u64{1} << bits));
+        const u64 half = u64{1} << (bits - 1);
+        return negative ? magnitude <= half : magnitude < half;
+    }
+    // (A float holds a whole number whose bits from the first set to the last set are no more than its own.)
+    const u32 held = to.builtin == Builtin::Float ? 24 : to.builtin == Builtin::Double || to.builtin == Builtin::LongDouble ? 53 : 0;
+    if (held == 0) return -1;
+    if (magnitude == 0) return 1;
+    u64 rest = magnitude;
+    while ((rest & 1) == 0) rest >>= 1;
+    return rest < (u64{1} << held);
+}
+
+// A number written in braces, "char c{300};", that is a constant the type does not hold, or a float made a whole number.
+static bool report_constant_narrowing(Sema* s, Typer* t, QualType type, u32 node) {
     const Parser* p = s->p;
-    if (list == 0 || depth > 4 || p->nodes.data[list].kind != NodeKind::InitList || p->lang_c) return;
-    const Type c = canonical_type(s, type);
-    if (c.kind == TypeKind::Builtin) {
-        u32 only = p->nodes.data[list].first;
-        if (only != 0 && p->nodes.data[only].next == 0) report_narrowing(s, t, type, only);
-    } else if (c.kind == TypeKind::Array) {
-        const Type e = canonical_type(s, c.a);
-        for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
-            if (p->nodes.data[item].kind == NodeKind::Designator) return;
-            if (e.kind == TypeKind::Builtin) report_narrowing(s, t, c.a, item);
-            else if (e.kind == TypeKind::Array && p->nodes.data[item].kind == NodeKind::InitList) report_narrowing_list(s, t, c.a, item, depth + 1);
+    if (p->lang_c || t->in_template || t->judging || s->unevaluated != 0 || (s->options.warnings & kWarnNarrowingOff)) return false;
+    const Type to = canonical_type(s, type);
+    const Expr value = type_expr(t, node, 0);
+    if (to.kind != TypeKind::Builtin || value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.is_null) return false;
+    const Type from = canonical_type(s, value.type);
+    if (from.kind != TypeKind::Builtin) return false;
+    const bool from_floating = from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble;
+    const bool to_floating = to.builtin == Builtin::Float || to.builtin == Builtin::Double || to.builtin == Builtin::LongDouble;
+    bool narrows = false;
+    Why why = Why::None;
+    Value v = {};
+    double number = 0;
+    if (from_floating && !to_floating) {
+        narrows = builtin_is_integer(to.builtin);
+    } else if (from_floating) {
+        if (to.builtin == Builtin::Float && from.builtin != Builtin::Float && eval_floating_node(s, node, t->env, &number)) {
+            const double size = number < 0 ? -number : number;
+            narrows = size > 3.4028235677973366e38 && size <= 1.7976931348623157e308;
         }
+    } else if (builtin_is_integer(from.builtin) && eval_number_node(s, node, t->env, &v, &why)) {
+        narrows = constant_fits(v, to) == 0;
+    }
+    if (narrows) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
+    return narrows;
+}
+
+// An object of `type` from the braces at `list`, "T x{a, b};", "T x = {a, {b, c}};": too many initializers, one that cannot be made
+// what it is for, or a conversion that narrows ([dcl.init.list]). Followed as far as each initializer is for the member or element in
+// its place: not where the braces around an aggregate in it are left out.
+static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 depth) {
+    const Parser* p = s->p;
+    if (list == 0 || depth > 16 || p->nodes.data[list].kind != NodeKind::InitList || p->lang_c || t->in_template || t->judging || s->unevaluated != 0) return;
+    const u32 first = p->nodes.data[list].first;
+    if (first == 0) return;
+    const Type c = canonical_type(s, type);
+    const bool scalar = c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer;
+    const RecordLayout* layout = nullptr;
+    u32 count = 1;
+    if (scalar) {
+        if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) return;
+    } else if (c.kind == TypeKind::Array) {
+        count = c.b;
+        const NodeKind kind = p->nodes.data[first].kind;
+        if ((kind == NodeKind::String || kind == NodeKind::Paren) && canonical_type(s, c.a).kind != TypeKind::Pointer) return;  // (the characters of an array)
+    } else if (c.kind == TypeKind::Record) {
+        Why why = Why::None;
+        if (!plain_aggregate(s, type)) return;
+        layout = layout_of(s, c.a, c.d, &why);
+        if (layout == nullptr || (layout->flags & kLayoutUnion)) return;
+        count = layout->field_count;
+        // (An object of the class itself, "T x{other};", or of one that converts to it.)
+        if (p->nodes.data[first].kind != NodeKind::InitList && p->nodes.data[first].next == 0) {
+            const Expr value = type_expr(t, first, 0);
+            if (value.type == 0 || is_unresolved(s, value.type) || canonical_type(s, value.type).kind == TypeKind::Record) return;
+        }
+    } else {
+        return;
+    }
+    u32 at = 0;
+    for (u32 item = first; item != 0; item = p->nodes.data[item].next, ++at) {
+        const NodeKind kind = p->nodes.data[item].kind;
+        if (kind == NodeKind::Designator || kind == NodeKind::Pack) return;
+        if (at >= count && !(c.kind == TypeKind::Array && count == 0)) {
+            return sema_report(s, p->nodes.data[item].tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
+        }
+        QualType part = scalar ? type : c.a;
+        if (layout != nullptr) {
+            const u32 field = s->field_decls.data[layout->first_field + at];
+            if (p->decls.data[field].name == 0) return;
+            part = decl_type(s, field, layout->inst);
+        }
+        if (part == 0 || is_unresolved(s, part)) return;
+        const Type pc = canonical_type(s, part);
+        if (kind == NodeKind::InitList) {
+            if (scalar && p->nodes.data[item].first != 0 && p->nodes.data[p->nodes.data[item].first].kind == NodeKind::InitList) return;
+            report_invalid_list(s, t, part, item, depth + 1);
+            continue;
+        }
+        if (pc.kind == TypeKind::Array) {
+            if (kind != NodeKind::String) return;
+            continue;
+        }
+        if (pc.kind == TypeKind::Record) {
+            const Expr value = type_expr(t, item, 0);
+            if (value.type == 0 || is_unresolved(s, value.type)) return;
+            if ((canonical(s, value.type) & ~kQualMask) != (canonical(s, part) & ~kQualMask) && expr_converts(s, value, canonical(s, part) & ~kQualMask) != 1) return;
+            continue;
+        }
+        // (An enumeration with a type of its own may be made of a number in its own braces.)
+        if (pc.kind == TypeKind::Enum && scalar) return;
+        if (report_constant_narrowing(s, t, part, item)) continue;
+        const u32 before = static_cast<u32>(s->diags.count);
+        report_invalid_conversion(s, t, part, item);
+        if (s->diags.count == before) report_narrowing(s, t, part, item);
     }
 }
 
@@ -9931,7 +10051,7 @@ void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     const Decl& d = p->decls.data[decl];
     if (d.init == 0) return;
     if (p->nodes.data[d.init].kind == NodeKind::InitList) {
-        report_narrowing_list(s, t, type, d.init, 0);
+        report_invalid_list(s, t, type, d.init, 0);
         return;
     }
     u32 value_node = d.init;
@@ -16194,11 +16314,12 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
         }
         if (c.kind != TypeKind::Record) {
             if (!is_array) report_invalid_initialization(s, t, decl, type);
-            else report_narrowing_list(s, t, canonical(s, declared), d.init, 0);
+            else report_invalid_list(s, t, canonical(s, declared), d.init, 0);
             put_text(scratch, str_lit("-"));
             continue;
         }
         if (!(d.flags & kDeclHidden)) report_destructor_access(t, d.tok, type);
+        if (d.init != 0) report_invalid_list(s, t, canonical(s, declared), d.init, 0);
         if (is_array && d.init != 0) {
             put_text(scratch, str_lit("-"));  // the elements are initialized one by one
             continue;
@@ -19505,7 +19626,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
         Typer nt = {};
         typer_begin(s, &nt, decl);
         QualType nty = decl_type(s, decl, 0);
-        if (!nt.in_template && nty != 0 && !is_unresolved(s, nty)) report_narrowing_list(s, &nt, nty, d.init, 0);
+        if (!nt.in_template && nty != 0 && !is_unresolved(s, nty)) report_invalid_list(s, &nt, nty, d.init, 0);
         return;
     }
     if (k == NodeKind::InitList || k == NodeKind::Body || k == NodeKind::Lambda) return;
@@ -19640,7 +19761,7 @@ static void check_returns(Sema* s, u32 decl) {
     const Type f = canonical_type(s, ft);
     if (f.kind != TypeKind::Function || f.a == 0 || is_unresolved(s, f.a)) return;
     const Type r = canonical_type(s, f.a);
-    if (r.kind != TypeKind::Pointer && r.kind != TypeKind::LValueRef && r.kind != TypeKind::RValueRef && r.kind != TypeKind::MemberPointer &&
+    if (r.kind != TypeKind::Pointer && r.kind != TypeKind::Enum && r.kind != TypeKind::LValueRef && r.kind != TypeKind::RValueRef && r.kind != TypeKind::MemberPointer &&
         !(r.kind == TypeKind::Builtin && r.builtin != Builtin::Void)) return;
     Typer t = {};
     typer_begin(s, &t, decl);

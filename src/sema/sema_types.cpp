@@ -821,6 +821,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::OperatorNeedsClassParameter: return "an operator function needs a parameter of class or enumeration type";
         case DiagCode::DeclaresNothing: return "a declaration that declares nothing";
         case DiagCode::NarrowingConversion: return "non-constant-expression cannot be narrowed in initializer list";
+        case DiagCode::TooManyInitializers: return "more initializers than there is something to initialize";
         case DiagCode::UnionMembersInitialized: return "more than one member of a union has a default member initializer";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
         case DiagCode::AnonymousBitFieldInit: return "an unnamed bit-field cannot have a default member initializer";

@@ -1,5 +1,5 @@
 // Inside the code generator: the state of the function being generated, and what its files
-// (codegen.cpp, cg_analyze.cpp, cg_scalar.cpp, cg_memory.cpp, cg_call.cpp, cg_intrinsic.cpp,
+// (codegen.cpp, cg_analyze.cpp, cg_registers.cpp, cg_scalar.cpp, cg_memory.cpp, cg_call.cpp, cg_intrinsic.cpp,
 // cg_vector.cpp, cg_wide.cpp, cg_lane.cpp, cg_x86.cpp, cg_asm.cpp) call in each other. The design is described at the top of codegen.cpp.
 #pragma once
 
@@ -74,12 +74,22 @@ struct Var {
     u8 is_alloca;
     i32 slot;          // when it has no register, or is `doubled`
     u32 first, last;   // the blocks (by position) between which it is live
+    bool gaps;         // a value: but not in all of them
+    bool only_wanted;  // a value of one block that a phi is given: it is a variable only in that phi's register
     u32 weight;        // accesses, eight times as many for each loop they are in
     TypeId type;
     u32 part;          // the only part of the function it is used in, or SEVERAL_PARTS
     bool doubled;      // in its register for the function itself, and in its slot for the funclets
 };
 UC_ASSERT_PLAIN_DATA(Var);
+// Where a value that is a variable is used or made.
+struct VarUse {
+    u32 var;
+    u32 position;      // of the block
+    u32 at;            // the instruction
+    u32 other;         // a variable it becomes there, or comes from, or 0
+};
+UC_ASSERT_PLAIN_DATA(VarUse);
 constexpr u32 NO_PART = 0xFFFFFFFF, SEVERAL_PARTS = 0xFFFFFFFE;
 
 // An alloca aligned to more than the frame is: somewhere in `area` is an address that will do.
@@ -155,7 +165,10 @@ struct FnCg {
 
     // Registers.
     u32 owner[32];       // the value (its instruction plus one) a temporary register holds, or 0
-    u32 temps;           // registers temporaries may take
+    u32 temps;           // registers temporaries may take in this block
+    u32* lent;           // by position: those they may not, which variables have there; or null
+    bool lend;           // variables may have some of those registers
+    bool out_of_registers;
     u32 locked;          // registers this instruction is using
     u32 taken;           // registers this instruction took for itself: free again after it
     u32 next_victim;
@@ -245,6 +258,9 @@ inline bool is_vector(FnCg* c, TypeId t) { return c->m->types.data[t].kind == TY
 // ---- analysis (cg_analyze.cpp) --------------------------------------------------------------------
 
 void analyze(FnCg* c);
+// (cg_registers.cpp) Gives registers to the variables that matter most. `exact`: a value has its own
+// only where `uses` say that it is live, and else in every block from its first to its last.
+void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact);
 
 // Calls visit(operand, type) for every value `inst` uses (not a phi's), and use_kind as below.
 enum UseKind : u8 { USE_PLAIN = 0, USE_ADDRESS /* of a load or store */, USE_STORED, USE_CONDITION, USE_PTR_BASE };

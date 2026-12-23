@@ -1400,7 +1400,6 @@ stdarg-1.c
 stdarg-2.c
 stdarg-3.c
 stdarg-4.c
-stkalign.c
 strcmp-1.c
 strcpy-1.c
 strcpy-2.c

@@ -153,7 +153,7 @@ i32 temp_slot(FnCg* c, u32 size) {
 
 namespace {
 
-inline u32 class_mask(u8 cls) { return cls == C_XMM ? TEMP_XMMS : TEMP_GPRS; }
+inline u32 class_mask(const FnCg* c, u8 cls) { return c->temps & (cls == C_XMM ? TEMP_XMMS : TEMP_GPRS); }
 
 // A value in a temporary register moves to memory: nothing to do when it is there already.
 void spill(FnCg* c, Reg r) {
@@ -176,7 +176,7 @@ inline void move_reg(FnCg* c, u8 cls, u32 size, Reg to, Reg from) {
 }  // namespace
 
 Reg take_reg(FnCg* c, u8 cls) {
-    u32 set = class_mask(cls) & ~c->locked & ~c->taken;
+    u32 set = class_mask(c, cls) & ~c->locked & ~c->taken;
     u32 free = 0;
     for (u32 left = set; left; left &= left - 1) {
         u32 r = static_cast<u32>(std::countr_zero(left));
@@ -191,6 +191,7 @@ Reg take_reg(FnCg* c, u8 cls) {
     } else {
         if (!set) {
             cg_fail(c, "an instruction that needs more registers than there are");
+            c->out_of_registers = true;
             return cls == C_XMM ? XMM0 : RAX;
         }
         // One whose value is in memory as well, else each in turn.
@@ -218,7 +219,7 @@ Reg take_reg(FnCg* c, u8 cls) {
 void claim(FnCg* c, Reg r) {
     if (c->owner[r]) {
         Value* v = &c->values[c->owner[r] - 1];
-        u32 free = class_mask(v->cls) & ~c->locked & ~c->taken & ~reg_bit(r);
+        u32 free = class_mask(c, v->cls) & ~c->locked & ~c->taken & ~reg_bit(r);
         Reg to = NO_REG;
         for (u32 left = free; left; left &= left - 1) {
             u32 n = static_cast<u32>(std::countr_zero(left));
@@ -508,7 +509,7 @@ Reg def_reg(FnCg* c, u32 i, Reg prefer) {
     Reg home = home_reg(c, v);
     if (home != NO_REG) return home;
     Reg r = prefer;
-    bool ours = r != NO_REG && r != SCRATCH && r != XSCRATCH && (class_mask(v->cls) & reg_bit(r)) && !c->owner[r];
+    bool ours = r != NO_REG && r != SCRATCH && r != XSCRATCH && (class_mask(c, v->cls) & reg_bit(r)) && !c->owner[r];
     if (!ours) r = take_reg(c, v->cls);
     c->taken &= ~reg_bit(r);
     c->locked |= reg_bit(r);
@@ -620,6 +621,10 @@ void write_phi(FnCg* c, u32 i, Operand o, TypeId t, bool shadow, const Mem* from
         store_double(c, v);
         return;
     }
+    if (i64 bits = 0; !from && !shadow && ti.cls == C_GPR && const_int(c, o, t, &bits) && bits == static_cast<i32>(bits)) {
+        mov_mi(&c->a, ti.size, frame_mem(c, v->slot), static_cast<i32>(bits));
+        return;
+    }
     if (from) {
         x_load(&c->a, v->size, via, *from);
     } else if (is_value(o) && value_of(c, o)->reg != NO_REG && !(value_of(c, o)->flags & VF_LAZY)) {
@@ -712,11 +717,12 @@ void enter_block(FnCg* c) {
         follows = (t.op == OP_BR && t.a == c->block) || (t.op == OP_INVOKE && reinterpret_cast<const CallWords*>(c->extra + t.a)->normal == c->block);
         if (t.op == OP_CONDBR) visit_successors(c, t, [&](u32 to) { follows |= to == c->block; });
     }
+    c->temps = (TEMP_GPRS | TEMP_XMMS) & ~(c->lent ? c->lent[c->at] : 0);
     for (u32 left = TEMP_GPRS | TEMP_XMMS; left; left &= left - 1) {
         u32 r = static_cast<u32>(std::countr_zero(left));
         if (!c->owner[r]) continue;
         Value* v = &c->values[c->owner[r] - 1];
-        if (follows && (v->flags & VF_CROSS) && v->uses) continue;
+        if (follows && (c->temps & (1u << r)) && (v->flags & VF_CROSS) && v->uses) continue;
         v->reg = NO_REG;
         c->owner[r] = 0;
     }
@@ -1124,7 +1130,7 @@ void write_var_places(FnCg* c, u32 shift) {
             // In a register only between the blocks that use it: others may have the register elsewhere.
             const Var& var = c->vars[v.var];
             slot = var.slot;
-            if (var.reg != NO_REG && var.first <= var.last) {
+            if (var.reg != NO_REG && !var.gaps && var.first <= var.last) {
                 place.reg = var.reg;
                 place.size = static_cast<u8>(type_info(c, var.type).store);
                 place.is_float = var.cls == C_XMM;
@@ -1312,7 +1318,9 @@ void end_function_part(FnCg* c) {
     if (c->parts.count) c->parts[0].end = asm_at(&c->a);
 }
 
-bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* error) {
+// `lend`: variables may have registers that temporaries take, in blocks where nothing needs them.
+// `again`: it failed for want of those, and may do without.
+bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* error, bool lend, bool* again) {
     arena_reset(&cg->scratch);
     FnCg c = {};
     c.cg = cg;
@@ -1325,6 +1333,8 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     c.types = keep->types;
     c.type_capacity = keep->type_capacity;
     c.error = error;
+    c.lend = lend;
+    c.temps = TEMP_GPRS | TEMP_XMMS;
     c.sret_slot = c.forward_slot = NO_SLOT;
     for (u32 k = 0; k < 2; k++) {
         c.free_slots[k].init(c.scratch);
@@ -1434,6 +1444,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     keep->types = c.types;
     keep->type_capacity = c.type_capacity;
     if (c.failed) error->function = index;
+    *again = c.out_of_registers && lend;
     return !c.failed;
 }
 
@@ -1512,7 +1523,11 @@ bool codegen_module(Codegen* cg, Module* m, CodegenError* error) {
     find_intrinsics(m, cg);
     FnCg keep = {};
     for (u32 i = 1; i < m->functions.count; i++) {
-        if (!gen_function(cg, m, i, &keep, error)) return false;
+        const u32 escaped = cg->escaped.count;
+        bool again = false;
+        if (gen_function(cg, m, i, &keep, error, true, &again)) continue;
+        cg->escaped.truncate(escaped);
+        if (!again || !gen_function(cg, m, i, &keep, error, false, &again)) return false;
     }
     return fill_recovered(cg, m, error);
 }

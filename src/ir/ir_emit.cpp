@@ -287,6 +287,7 @@ struct Module {
     Array<u32> special_kinds;      //   classes with virtual bases the module defines (called by name): the
     Array<u32> special_decls;      //   class, the kSpecial kind, and the declaration that is "= default", or 0
     bool uses_delete;
+    bool uses_delete_plain_aligned;  // "operator delete(void*, std::align_val_t)"
     bool uses_delete_plain;       // "operator delete(void*)", called by name
     bool uses_new;                 // "operator new(size_t)", and the three below: the array form, and the two that free
     bool uses_new_array;
@@ -332,7 +333,9 @@ struct Module {
     Array<Str> attribute_dtors;    // C functions declared "__attribute__((destructor))", which run when it ends
     Array<u32> attribute_dtor_priorities;
     u32 compound_literals;         // C's compound literals of a namespace whose addresses are constants, ".compoundliteral.<n>"
+    Array<Entity> given_back_by;   // the program's "operator delete"s that a constructor that throws may need (kCallFirstDelete)
     bool uses_guards;              // _Init_thread_header and its kind
+    bool uses_guard_abort;         // _Init_thread_abort
     bool uses_atexit;
     bool uses_tls_guard;           // __tls_guard and __dyn_tls_on_demand_init, which make a thread's thread_local objects late
     bool uses_tlregdtor;           // __tlregdtor, which ends a thread's thread_local objects with it
@@ -345,7 +348,17 @@ struct Module {
 enum : u32 { kMaxTemps = 2048 };
 // EmitStacks::temp_part. (kPartElements: the elements of an array made so far, as many as the slot `temp_flag` says, `temp_type` the
 // type of one.)
-enum : u8 { kPartNone = 0, kPartObject = 1, kPartElements = 2 };
+// kPartCall: a call to make as an exception passes, `temp_type` which function (kCall...), `temp_at` what is after "call void ".
+enum : u8 { kPartNone = 0, kPartObject = 1, kPartElements = 2, kPartCall = 3 };
+enum : u32 {
+    kCallDelete = 1,
+    kCallDeleteAligned = 2,
+    kCallDeleteArray = 3,
+    kCallDeleteArrayAligned = 4,
+    kCallGuardAbort = 5,
+    kCallClearBit = 6,      // none: this thread's bit for a thread_local variable is cleared, `temp_at` the instruction
+    kCallFirstDelete = 16,  // and on: Module::given_back_by's, `temp_at` its arguments in their parentheses
+};
 
 // The labels a function may have (C's, a goto to each, as SQLite's interpreter loop has them).
 const u32 kMaxGotoLabels = 128;
@@ -3500,19 +3513,12 @@ bool constructor_takes_flag(Sema* s, u32 fn, u32 inst) {
     return layout != nullptr && layout->vbase_count != 0;
 }
 
-// A call of a class's own destructor, copy constructor or copy assignment, `fn`, for the
-// object at `object`, with the object at `other` for the two that take one.
-void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
+// The mangled name of `fn` in `inst`, which is called: the module declares it, or defines it where only it can. Empty if it
+// has none yet.
+static Str called_function(Emit* e, u32 fn, u32 inst) {
     Sema* s = e->s;
-    const Parser* p = s->p;
-    bool part = e->part_call;
-    e->part_call = false;
-    if (e->why != nullptr) return;
     u64 start = arena_pos(e->scratch);
-    if (!sema_mangle(s, fn, inst, e->scratch)) {
-        fail(e, "a destructor or a copy with no mangled name yet");
-        return;
-    }
+    if (!sema_mangle(s, fn, inst, e->scratch)) return Str{};
     Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + start, arena_pos(e->scratch) - start};
     note_used(e->m, name, fn, inst, true);
     u32 definition = definition_of(s, fn, inst);
@@ -3521,6 +3527,22 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
         bool added = false;
         e->m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
         if (added) e->m->wanted.push(Entity{definition, inst});
+    }
+    return name;
+}
+
+// A call of a class's own destructor, copy constructor or copy assignment, `fn`, for the
+// object at `object`, with the object at `other` for the two that take one.
+void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    bool part = e->part_call;
+    e->part_call = false;
+    if (e->why != nullptr) return;
+    Str name = called_function(e, fn, inst);
+    if (name.len == 0) {
+        fail(e, "a destructor or a copy with no mangled name yet");
+        return;
     }
     ensure_block(e);
     bool is_destructor = p->decls.data[fn].name == kNameDestructor;
@@ -4293,6 +4315,34 @@ static void made_part(Emit* e, Str to, u64 offset, QualType type, Str made = Str
     e->stacks.temp_part[i] = made.len != 0 ? kPartElements : kPartObject;
     e->stacks.temp_eh_key[i] = nullptr;
     eh_mark(e);
+}
+
+// An exception from here on makes the call `call` of the function `which` says (kCall...), until parts_done.
+static void call_if_thrown(Emit* e, u32 which, Str call) {
+    if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr) return;
+    if (e->temp_count == kMaxTemps) return (void)fail(e, "this many things to undo as an exception passes");
+    const u32 i = e->temp_count++;
+    e->stacks.temp_at[i] = call;
+    e->stacks.temp_type[i] = which;
+    e->stacks.temp_flag[i] = Str{};
+    e->stacks.temp_held[i] = Str{};
+    e->stacks.temp_part[i] = kPartCall;
+    e->stacks.temp_eh_key[i] = nullptr;
+    eh_mark(e);
+}
+
+// What `format` writes, kept as long as the function's text.
+static Str kept_text(Emit* e, const char* format, ...) {
+    va_list args;
+    va_start(args, format);
+    va_list again;
+    va_copy(again, args);
+    const int len = std::vsnprintf(nullptr, 0, format, args);
+    va_end(args);
+    char* text = static_cast<char*>(arena_push(e->scratch, static_cast<u64>(len) + 1, 1));
+    std::vsnprintf(text, static_cast<size_t>(len) + 1, format, again);
+    va_end(again);
+    return Str{text, static_cast<u64>(len)};
 }
 
 // The object whose parts are those listed from the `first`th on (to before the `end`th) is whole, or another's to end: they are listed no
@@ -13325,11 +13375,124 @@ static void new_check_begin(Emit* e, u32 allocator, u32 inst, Str memory, NewChe
     ++e->conditional;
 }
 
+// The form of the program's operator delete that gives back the memory of a "new" whose constructor throws, [expr.new]/28: for
+// one with no placement arguments (`allocator` 0), of the class's own ones the one told the alignment for a type aligned more than
+// the allocator aligns, and one not told the size before one that is. For one with them, the one with the same parameters after the
+// first. 1 if found, 0 if it is the global one that is called, -1 for none.
+static int matching_delete(Sema* s, QualType made, bool is_array, bool global, bool over_aligned, u32 allocator, u32 allocator_inst, Entity* out) {
+    const Parser* p = s->p;
+    const u32 name = is_array ? kNameOperatorDeleteArray : kNameOperatorDelete;
+    const Type c = canonical_type(s, made);
+    u32 scope = 0;
+    u32 inst = 0;
+    u32 found = 0;
+    if (!global && c.kind == TypeKind::Record) {
+        Why why = Why::None;
+        const Found in_class = lookup_in_class(s, c.a, c.d, name, &found, &inst, &why, 0);
+        if (in_class == Found::Yes) scope = p->decls.data[found].scope;
+        else if (in_class != Found::No) return -1;
+    }
+    if (found == 0) {
+        if (allocator == 0) return 0;
+        if (home_scope(p, allocator).kind == ScopeKind::Class) return -1;  // (its class has none: the global ones take no such arguments)
+        scope = p->decls.data[allocator].scope;
+        inst = 0;
+    }
+    const u32* latest = p->names.find((u64{scope} << 32) | name);
+    Type like = {};
+    if (allocator != 0) {
+        const QualType at = decl_type(s, allocator, allocator_inst);
+        if (at == 0 || is_unresolved(s, at)) return -1;
+        like = canonical_type(s, at);
+    }
+    int best = 0;
+    for (u32 x = latest != nullptr ? *latest : found, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].scope != scope || p->decls.data[x].kind != DeclKind::Function) continue;
+        const QualType xt = decl_type(s, x, inst);
+        const Type xf = xt != 0 && !is_unresolved(s, xt) ? canonical_type(s, xt) : Type{};
+        if (xf.kind != TypeKind::Function || xf.c == 0) continue;
+        int fits = 0;
+        if (allocator != 0) {
+            bool same = xf.c == like.c;
+            for (u32 k = 1; k < xf.c && same; ++k) same = canonical(s, s->type_lists.data[xf.b + k]) == canonical(s, s->type_lists.data[like.b + k]);
+            fits = same ? 1 : 0;
+        } else if (xf.c == 1) {
+            fits = 3;
+        } else if (xf.c <= 3) {
+            const Type second = canonical_type(s, s->type_lists.data[xf.b + 1]);
+            const Type last = canonical_type(s, s->type_lists.data[xf.b + xf.c - 1]);
+            const bool told = last.kind == TypeKind::Enum;
+            const bool sized = second.kind == TypeKind::Builtin && builtin_is_integer(second.builtin);
+            if ((xf.c == 2 && (told || sized)) || (xf.c == 3 && told && sized)) fits = (sized ? 2 : 3) + (told ? (over_aligned ? 2 : -2) : 0);
+        }
+        if (fits <= best) continue;
+        best = fits;
+        *out = Entity{x, inst};
+    }
+    return best > 0 ? 1 : -1;
+}
+
+// `memory` was allocated for `made` (an array's elements): an exception until it is whole gives it back. `allocator` is the program's
+// operator new that was called with placement arguments, just now, or 0; `bytes` how many were asked for.
+static void give_back_if_thrown(Emit* e, QualType made, bool is_array, bool global, u32 align, u32 allocator, u32 allocator_inst, Str memory, Str bytes) {
+    Sema* s = e->s;
+    if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr) return;
+    Entity by = {};
+    const int found = matching_delete(s, made, is_array, global, align > 16, allocator, allocator_inst, &by);
+    if (found < 0) return;
+    if (found == 0) {
+        if (align > 16) {
+            call_if_thrown(e, is_array ? kCallDeleteArrayAligned : kCallDeleteAligned,
+                           kept_text(e, "@\"%s@YAXPEAXW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u)", is_array ? "??_V" : "??3", S(memory), align));
+        } else {
+            call_if_thrown(e, is_array ? kCallDeleteArray : kCallDelete, kept_text(e, "@\"%s@YAXPEAX@Z\"(ptr %.*s)", is_array ? "??_V" : "??3", S(memory)));
+        }
+        return;
+    }
+    Str args = {};
+    const Type ft = canonical_type(s, decl_type(s, by.decl, by.inst));
+    if (allocator != 0) {
+        // (The arguments the allocation function was called with after the size, as they are in that call.)
+        for (u32 k = 1; k < ft.c; ++k) {
+            if (canonical_type(s, s->type_lists.data[ft.b + k]).kind == TypeKind::Record) return;  // (an object by value was its to end)
+        }
+        const char* text = reinterpret_cast<const char*>(e->out->base);
+        u64 end = arena_pos(e->out);
+        u64 line = 0;
+        while (end > e->fn_start && line == 0) {
+            u64 from = end - 1;
+            while (from > e->fn_start && text[from - 1] != '\n') --from;
+            if (end - from > memory.len + 9 && std::memcmp(text + from + 2, memory.data, memory.len) == 0 && std::memcmp(text + from + 2 + memory.len, " = call ", 8) == 0) line = from;
+            else end = from;
+        }
+        if (line == 0) return;
+        const char* close = nullptr;
+        const char* open = static_cast<const char*>(std::memchr(text + line, '@', end - line));
+        if (open != nullptr) open = static_cast<const char*>(std::memchr(open, '(', static_cast<u64>(text + end - open)));
+        for (const char* at = text + end; at > open && close == nullptr; --at) {
+            if (at[-1] == ')') close = at - 1;
+        }
+        if (open == nullptr || close == nullptr) return;
+        const char* rest = static_cast<const char*>(std::memchr(open, ',', static_cast<u64>(close - open)));
+        args = rest != nullptr ? kept_text(e, "(ptr %.*s%.*s)", S(memory), static_cast<int>(close - rest), rest) : kept_text(e, "(ptr %.*s)", S(memory));
+    } else {
+        args = kept_text(e, "(ptr %.*s", S(memory));
+        for (u32 k = 1; k < ft.c; ++k) {
+            const bool told = canonical_type(s, s->type_lists.data[ft.b + k]).kind == TypeKind::Enum;
+            args = told ? kept_text(e, "%.*s, i64 %u", S(args), align) : kept_text(e, "%.*s, i64 %.*s", S(args), S(bytes));
+        }
+        args = kept_text(e, "%.*s)", S(args));
+    }
+    call_if_thrown(e, kCallFirstDelete + e->m->given_back_by.push(by), args);
+}
+
 static Val new_checked(Emit* e, u32 node, NewCheck* check);
 
 Val new_expr(Emit* e, u32 node) {
     NewCheck check = {};
+    const u32 parts = e->temp_count;
     Val v = new_checked(e, node, &check);
+    parts_done(e, parts);
     if (check.memory.len == 0) return v;
     --e->conditional;
     if (e->why != nullptr) return Val{};
@@ -13353,6 +13516,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0 || canonical_type(s, typed.type).kind != TypeKind::Pointer) return fail(e, "new with no type");
     QualType made = canonical_type(s, typed.type).a & ~kQualMask;
+    const bool global = allocation_is_global(s, node);
     u32 placement = 0;
     u32 bound = 0;
     u32 init = 0;
@@ -13402,6 +13566,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             memory.text = temp_name(e);
             putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %u)\n", S(memory.text), bytes);
             e->m->uses_new = true;
+            give_back_if_thrown(e, made, false, global, 0, 0, 0, memory.text, Str{});
         }
         if (e->why != nullptr) return Val{};
         closure_into(e, init, memory.text, made);
@@ -13493,6 +13658,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                 if (memory.scalar.kind != kPointer) return fail(e, "new with these placement arguments");
                 v.text = memory.text;
                 if (made_each || zeroed) new_check_begin(e, allocator, allocator_inst, v.text, check);
+                if (made_each) give_back_if_thrown(e, made, true, global, align, allocator, allocator_inst, v.text, bytes);
             }
             if (made_each) {
                 construct_each(e, made, has_init ? init : 0, v.text, elements, size);
@@ -13548,13 +13714,13 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             if (memory.scalar.kind != kPointer) return fail(e, "new with these placement arguments");
             v.text = memory.text;
             if (is_class || has_init) new_check_begin(e, allocator, allocator_inst, v.text, check);
+            give_back_if_thrown(e, made, false, global, align, allocator, allocator_inst, v.text, Str{});
         } else {
             return fail(e, "new with these placement arguments");
         }
     } else {
         u32 allocator = 0;
         u32 allocator_inst = 0;
-        const bool global = allocation_is_global(s, node);
         if (bound == 0 && !global && own_allocation(s, made, kNameOperatorNew)) {
             // The class's own "operator new(size_t)": given the size, the memory is what it returns.
             if (!body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
@@ -13597,6 +13763,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             if (memory.scalar.kind != kPointer) return fail(e, "new of a class with its own operator new");
             v.text = memory.text;
             new_check_begin(e, allocator, allocator_inst, v.text, check);
+            give_back_if_thrown(e, made, false, global, align, 0, 0, v.text, number_text(e, size));
         } else if (bound != 0) {
             // Objects of a class are each made by its default constructor, unless that does
             // nothing. An array of objects with destructors keeps its length before it, for
@@ -13701,6 +13868,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             }
             v.text = memory;
             if (own_memory && (counted || made_each || has_init)) new_check_begin(e, allocator, allocator_inst, memory, check);
+            give_back_if_thrown(e, made, true, global, align, 0, 0, memory, asked);
             if (counted) {
                 putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(elements), S(memory));
                 v.text = offset_address(e, memory, cookie);
@@ -13776,6 +13944,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                 putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %llu)\n", S(v.text), static_cast<unsigned long long>(size));
                 e->m->uses_new = true;
             }
+            give_back_if_thrown(e, made, false, global, align, 0, 0, v.text, number_text(e, size));
         }
     }
     if (is_class) {
@@ -20077,8 +20246,11 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             putf(e->out, "  store i32 %.*s, ptr %.*s, align 4\n", S(marked), S(word_at));
             putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
             u32 alive = e->clean_count;
+            const u32 parts = e->temp_count;
+            call_if_thrown(e, kCallClearBit, kept_text(e, "atomicrmw and ptr %.*s, i32 %d monotonic, align 4", S(word_at), static_cast<int>(~bit)));
             if (!bytes_made) declare_local(e, decl, true);  // (one whose bytes are its value: only its end)
             flush_temps(e);  // (its initializer's temporaries are made only on this path)
+            parts_done(e, parts);
             if (e->why != nullptr) return;
             e->clean_count = alive;  // it is ended when the thread is, not with the block
             eh_mark(e);
@@ -20149,6 +20321,9 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         // (Made as a local of the frame would be, in the module's variable instead of a slot.)
         putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
         u32 alive = e->clean_count;
+        // (An exception leaves it unmade, for the next time through to make, and lets the threads waiting for it go on.)
+        const u32 parts = e->temp_count;
+        call_if_thrown(e, kCallGuardAbort, kept_text(e, "@_Init_thread_abort(ptr %.*s)", S(guard)));
         QualType element = 0;
         if (is_initializer_list(s, declared_type(e, decl), &element)) e->list_backing = name;
         e->static_members = name;
@@ -20157,6 +20332,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         e->static_members = Str{};
         e->list_backing = Str{};
         flush_temps(e);  // (its initializer's temporaries are made only on this path)
+        parts_done(e, parts);
         if (e->why != nullptr) return;
         e->clean_count = alive;  // it is ended when the program is, not with the block
         eh_mark(e);
@@ -31036,7 +31212,7 @@ static u32 eh_target_now(Emit* e) {
         if (e->stacks.temp_eh_key[i] != e->stacks.temp_at[i].data || e->stacks.temp_eh_in[i] != code) {
             e->stacks.temp_eh_key[i] = e->stacks.temp_at[i].data;
             e->stacks.temp_eh_in[i] = code;
-            e->stacks.temp_eh_out[i] = eh_node(e, e->stacks.temp_at[i], e->stacks.temp_flag[i], e->stacks.temp_held[i], e->stacks.temp_type[i], r.pad, code, e->stacks.temp_part[i] == kPartElements ? kPartElements : kPartNone);
+            e->stacks.temp_eh_out[i] = eh_node(e, e->stacks.temp_at[i], e->stacks.temp_flag[i], e->stacks.temp_held[i], e->stacks.temp_type[i], r.pad, code, e->stacks.temp_part[i] == kPartObject ? u8{kPartNone} : e->stacks.temp_part[i]);
         }
         code = e->stacks.temp_eh_out[i];
     }
@@ -31064,6 +31240,24 @@ void eh_part(Emit* e, Str at, QualType type) {
     e->part_type[e->part_count] = type;
     e->part_region[e->part_count++] = e->eh_region_count - 1;
     eh_mark(e);
+}
+
+// The call of a cleanup that is a call (kPartCall).
+static void call_undoing(Emit* e, u32 which, Str call) {
+    Module* m = e->m;
+    if (which >= kCallFirstDelete) {
+        const Entity fn = m->given_back_by.data[which - kCallFirstDelete];
+        Str name = called_function(e, fn.decl, fn.inst);
+        if (name.len == 0) return (void)fail(e, "an operator delete with no mangled name yet");
+        putf(e->out, "  call void @\"%.*s\"%.*s\n", S(name), S(call));
+        return;
+    }
+    m->uses_delete_plain = m->uses_delete_plain || which == kCallDelete;
+    m->uses_delete_plain_aligned = m->uses_delete_plain_aligned || which == kCallDeleteAligned;
+    m->uses_delete_array = m->uses_delete_array || which == kCallDeleteArray;
+    m->uses_delete_array_aligned = m->uses_delete_array_aligned || which == kCallDeleteArrayAligned;
+    m->uses_guard_abort = m->uses_guard_abort || which == kCallGuardAbort;
+    putf(e->out, "  %s%.*s\n", which == kCallClearBit ? "" : "call void ", S(call));
 }
 
 // A part of the function an exception leaves through `next`, within funclet `pad`, begins.
@@ -31248,7 +31442,9 @@ static void eh_end(Emit* e) {
         u64 from = arena_pos(e->out) - e->fn_start;
         e->block = n.label;
         e->terminated = false;
-        if (n.type == 0) {
+        if (n.part == kPartCall) {
+            call_undoing(e, n.type, n.at);
+        } else if (n.type == 0) {
             use_intrinsic(e, "void @__std_terminate()");
             putf(e->out, "  call void @__std_terminate() [ \"funclet\"(token %%cl%u) ]\n  unreachable\n", n.label);
             e->terminated = true;
@@ -31271,7 +31467,7 @@ static void eh_end(Emit* e) {
         }
         if (n.part == kPartElements) {
             destroy_counted(e, at, n.type, n.flag, 0);
-        } else {
+        } else if (n.part != kPartCall) {
             destroy_object(e, at, n.type, 0);
         }
         if (e->why != nullptr) return;
@@ -32335,6 +32531,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->const_object_of_decl.init(scratch, 16);
     m->under_aligned.init(scratch, 16);
     m->wanted.init(scratch, 64);
+    m->given_back_by.init(scratch, 8);
     m->is_wanted.init(scratch, 64);
     m->instantiated_names.init(scratch, 16);
     m->declspec_instances.init(scratch, 8);
@@ -32643,6 +32840,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     if (m->uses_guards) {
         put(out, str_lit("@_Init_thread_epoch = external thread_local global i32, align 4\n\ndeclare dso_local void @_Init_thread_header(ptr)\n\n"
                          "declare dso_local void @_Init_thread_footer(ptr)\n\n"));
+        if (m->uses_guard_abort) put(out, str_lit("declare dso_local void @_Init_thread_abort(ptr)\n\n"));
     }
     if (m->global_inits != 0 || m->attribute_ctors.count != 0) {
         // What runs when the program starts: those of inline and selectany variables, each kept
@@ -32747,6 +32945,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     if (m->uses_delete) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)"));
     if (m->uses_new_aligned) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)"));
     if (m->uses_delete_aligned) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr, i64, i64)"));
+    if (m->uses_delete_plain_aligned) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAXW4align_val_t@std@@@Z\"(ptr, i64)"));
     if (m->uses_delete_plain) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX@Z\"(ptr)"));
     if (m->uses_new) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64)"));
     if (m->uses_new_array) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64)"));

@@ -95,8 +95,8 @@ L2:
   %t10 = icmp ne ptr %t9, null
   br i1 %t10, label %L3, label %L4
 L3:
-  store i8 1, ptr %m1, align 1
   %t11 = call ptr @"??0Text@@QEAA@H@Z"(ptr %m0, i32 4)
+  store i8 1, ptr %m1, align 1
   %t12 = call ptr @"??0Thing@@QEAA@AEBUText@@@Z"(ptr %t9, ptr %m0)
   br label %L4
 L4:

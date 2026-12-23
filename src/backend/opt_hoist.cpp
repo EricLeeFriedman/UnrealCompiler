@@ -456,16 +456,16 @@ void rewrite(Hoist* h, Body* out) {
                 for (u32 e = 0; e < phi->b; e++) {
                     const u32 from = out->extra.data[phi->a + 2 * e + 1];
                     Operand value = out->extra.data[phi->a + 2 * e];
-                    u32 number = w->block[from];
+                    u32 from_now = w->block[from];
                     if (loop && !is_new && !is_inside(h, h->loop_of[h->g.place[from]], loop - 1)) {
                         if (entered) continue;
                         entered = true;
-                        number = w->block[b] - 1;
+                        from_now = w->block[b] - 1;
                         // (Of several ways in, the new block's phi has the values: its phis are in the same order.)
-                        if (h->loops.data[loop - 1].outside > 1) value = op_value(out->blocks.data[number].first_inst + i - block.first_inst + 1);
+                        if (h->loops.data[loop - 1].outside > 1) value = op_value(out->blocks.data[from_now].first_inst + i - block.first_inst + 1);
                     }
                     out->extra.data[phi->a + 2 * kept] = value;
-                    out->extra.data[phi->a + 2 * kept + 1] = number;
+                    out->extra.data[phi->a + 2 * kept + 1] = from_now;
                     kept++;
                 }
                 phi->b = kept;

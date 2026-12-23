@@ -1399,10 +1399,9 @@ static Str cl_function_name(Sema* s, u32 fn, u32 inst, Str spelled, Arena* arena
 }
 
 // "__FUNCTION__", "__func__" and "L__FUNCTION__" alone: an array of as many characters as the
-// name of the function the expression is in has, and one. __FUNCTION__ is the name with its
-// namespaces and classes, as clang-cl has it; the other two are the name alone. Only for a
-// function with a plain name, or a constructor or destructor, in named namespaces and classes
-// that are not templates, and not in a lambda: the other names are spelled in ways not followed.
+// name of the function the expression is in has, and one. In C++, __FUNCTION__ is the name with
+// its namespaces and classes as cl.exe has it (cl_function_full_name), and as clang-cl has it
+// where that is not followed; the other two are the name alone.
 Expr function_name_type(Typer* t, const Node& n) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -1430,6 +1429,12 @@ Expr function_name_type(Typer* t, const Node& n) {
         u64 length = cl_function_name(s, t->function, t->body_inst, spelled, &s->scratch).len;
         temp_end(temp);
         return length != 0 ? lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length + 1, false)) : unknown();
+    }
+    if (!p->lang_c && !t->clang_names && t->function != 0 && t->lambda_count == 0 && str_eq(spelled, str_lit("__FUNCTION__"))) {
+        Temp temp = temp_begin(&s->scratch);
+        u64 length = cl_function_full_name(s, t->function, t->body_inst, &s->scratch).len;
+        temp_end(temp);
+        if (length != 0) return lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length + 1, false));
     }
     if (str_eq(spelled, str_lit("__PRETTY_FUNCTION__"))) {
         if (t->function == 0 || t->lambda_count != 0 || t->in_template) return unknown();
@@ -17270,6 +17275,7 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
     if (t->function != 0 && p->decls.data[t->function].kind == DeclKind::Var) return initializer_lambda_name(t, arena);
     Typer outer = *t;
     outer.lambda_count = 0;
+    outer.clang_names = true;
     if (function_name_type(&outer, n).type == 0) return Str{};
     u64 start = arena->pos;
     Str name = function_name_of(&outer, n, arena);
@@ -17639,6 +17645,10 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     }
     if (!p->lang_c && (str_eq(spelled, str_lit("__FUNCSIG__")) || str_eq(spelled, str_lit("__FUNCDNAME__")))) return cl_function_name(s, t->function, t->body_inst, spelled, arena);
     if (str_eq(spelled, str_lit("__PRETTY_FUNCTION__"))) return pretty_function_text(s, t->function, t->body_inst, arena);
+    if (!p->lang_c && !t->clang_names && t->lambda_count == 0 && str_eq(spelled, str_lit("__FUNCTION__"))) {
+        Str cl = cl_function_full_name(s, t->function, t->body_inst, arena);
+        if (cl.len != 0) return cl;
+    }
     if (t->lambda_count != 0 && str_eq(spelled, str_lit("__FUNCTION__"))) return lambda_function_name(t, n, arena);
     if (t->lambda_count != 0) {
         u64 at = arena->pos;

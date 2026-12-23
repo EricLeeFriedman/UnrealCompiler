@@ -2,7 +2,7 @@
 // workflow compiles and runs this, and the log is what ucc's spellings are checked against.
 #include <stdio.h>
 
-#define SAY() printf("%s | %s | %s | %s | %ls\n", __FUNCSIG__, __FUNCTION__, __FUNCDNAME__, __func__, L"" __FUNCTION__)
+#define SAY() printf("%s | %s | %s | %s | %ls | %ls\n", __FUNCSIG__, __FUNCTION__, __FUNCDNAME__, __func__, L"" __FUNCTION__, L__FUNCTION__)
 
 struct S {};
 class C {};

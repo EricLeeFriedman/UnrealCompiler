@@ -1371,7 +1371,7 @@ void sema_print_type(Sema* s, QualType t, Arena* out) {
 // __FUNCSIG__ of function `fn` in instance `inst` (0: no template's), as cl.exe writes it.
 // Empty for a function this does not follow: a lambda's, one declared in a function, a member of
 // a class template's partial specialization.
-Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena) {
+static Str cl_function_text(Sema* s, u32 fn, u32 inst, bool name_only, Arena* arena) {
     const Parser* p = s->p;
     if (fn == 0) return Str{};
     const Decl& d = p->decls.data[fn];
@@ -1453,10 +1453,10 @@ Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena) {
     } else {
         put(&name, ident_text(s, d.name));
     }
-    if (ok && own != nullptr && !conversion && !structor) ok = cl_args(s, &name, inst, s->targs.data + own->first_bind, own->bind_count, true, 0);
+    if (ok && !name_only && own != nullptr && !conversion && !structor) ok = cl_args(s, &name, inst, s->targs.data + own->first_bind, own->bind_count, true, 0);
     // The result, which a constructor, a destructor and a conversion have none of; "auto" as
     // it is declared.
-    if (ok && !structor && !conversion) {
+    if (ok && !name_only && !structor && !conversion) {
         const DeclSyntax* sx = syntax_or_null(s, fn);
         bool deduced = false;
         for (u32 t = sx != nullptr ? sx->spec_first : 0; sx != nullptr && t != 0 && t < sx->spec_end; ++t) deduced = deduced || kw_at(s, t) == Kw::auto_;
@@ -1467,11 +1467,15 @@ Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena) {
             if (ok && out.len != 0 && out.data[out.len - 1] != '*' && out.data[out.len - 1] != '&') put(&out, " ");
         }
     }
-    put(&out, cl_convention(ft.flags));
-    put(&out, " ");
+    if (!name_only) {
+        put(&out, cl_convention(ft.flags));
+        put(&out, " ");
+    }
     put(&out, text_of(&name));
-    ok = ok && cl_parameters(s, &out, ft, 0);
-    cl_function_qualifiers(&out, ft.flags);
+    if (!name_only) {
+        ok = ok && cl_parameters(s, &out, ft, 0);
+        cl_function_qualifiers(&out, ft.flags);
+    }
     Str result = {};
     ok = ok && out.len < out.cap;
     u32 len = out.len;
@@ -1485,6 +1489,10 @@ Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena) {
     }
     return result;
 }
+
+Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena) { return cl_function_text(s, fn, inst, false, arena); }
+
+Str cl_function_full_name(Sema* s, u32 fn, u32 inst, Arena* arena) { return cl_function_text(s, fn, inst, true, arena); }
 
 u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap) {
     Temp temp = temp_begin(&s->scratch);

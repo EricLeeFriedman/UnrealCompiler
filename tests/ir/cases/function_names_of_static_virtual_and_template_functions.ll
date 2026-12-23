@@ -10,17 +10,17 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
+  %v49 = alloca [8 x i8], align 8
   %v50 = alloca [8 x i8], align 8
-  %v51 = alloca [8 x i8], align 8
-  %v52 = alloca ptr, align 8
+  %v51 = alloca ptr, align 8
+  store ptr @"??_7Base@N@@6B@", ptr %v49, align 8
+  store ptr @"??_7S@N@@6B@", ptr %v49, align 8
   store ptr @"??_7Base@N@@6B@", ptr %v50, align 8
-  store ptr @"??_7S@N@@6B@", ptr %v50, align 8
-  store ptr @"??_7Base@N@@6B@", ptr %v51, align 8
-  store ptr @"??_7Implicit@N@@6B@", ptr %v51, align 8
-  store ptr %v50, ptr %v52, align 8
+  store ptr @"??_7Implicit@N@@6B@", ptr %v50, align 8
+  store ptr %v49, ptr %v51, align 8
   %t0 = call ptr @"?make@S@N@@SAPEBDH@Z"(i32 1)
   %t1 = call i32 @"?length@@YAHPEBD@Z"(ptr %t0)
-  %t2 = load ptr, ptr %v52, align 8
+  %t2 = load ptr, ptr %v51, align 8
   %t3 = load ptr, ptr %t2, align 8
   %t4 = getelementptr inbounds ptr, ptr %t3, i64 0
   %t5 = load ptr, ptr %t4, align 8
@@ -28,7 +28,7 @@ L0:
   %t7 = call i32 @"?length@@YAHPEBD@Z"(ptr %t6)
   %t8 = mul nsw i32 %t7, 2
   %t9 = add nsw i32 %t1, %t8
-  %t10 = call ptr @"?plain@S@N@@QEAAPEBDXZ"(ptr %v50)
+  %t10 = call ptr @"?plain@S@N@@QEAAPEBDXZ"(ptr %v49)
   %t11 = call i32 @"?length@@YAHPEBD@Z"(ptr %t10)
   %t12 = mul nsw i32 %t11, 3
   %t13 = add nsw i32 %t9, %t12
@@ -48,10 +48,10 @@ L0:
   %t27 = call i32 @"?length@@YAHPEBD@Z"(ptr %t26)
   %t28 = mul nsw i32 %t27, 13
   %t29 = add nsw i32 %t25, %t28
-  %t30 = load ptr, ptr %v51, align 8
+  %t30 = load ptr, ptr %v50, align 8
   %t31 = getelementptr inbounds ptr, ptr %t30, i64 0
   %t32 = load ptr, ptr %t31, align 8
-  %t33 = call ptr %t32(ptr %v51)
+  %t33 = call ptr %t32(ptr %v50)
   %t34 = call i32 @"?length@@YAHPEBD@Z"(ptr %t33)
   %t35 = mul nsw i32 %t34, 17
   %t36 = add nsw i32 %t29, %t35
@@ -64,8 +64,8 @@ L0:
   %t41 = call i32 @"??$logged@H@@YAHAEBH@Z"(ptr %m1)
   %t42 = mul nsw i32 %t41, 23
   %t43 = add nsw i32 %t40, %t42
-  call void @"??1Base@N@@UEAA@XZ"(ptr %v51)
   call void @"??1Base@N@@UEAA@XZ"(ptr %v50)
+  call void @"??1Base@N@@UEAA@XZ"(ptr %v49)
   ret i32 %t43
 }
 
@@ -81,26 +81,15 @@ $"?make@S@N@@SAPEBDH@Z" = comdat any
 define internal i32 @"?length@@YAHPEBD@Z"(ptr %a0) {
 L0:
   %v46 = alloca ptr, align 8
-  %v48 = alloca i32, align 4
   store ptr %a0, ptr %v46, align 8
-  store i32 0, ptr %v48, align 4
-  br label %L1
-L1:
   %t0 = load ptr, ptr %v46, align 8
-  %t1 = load i32, ptr %v48, align 4
-  %t2 = sext i32 %t1 to i64
-  %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
-  %t4 = load i8, ptr %t3, align 1
-  %t5 = icmp ne i8 %t4, 0
-  br i1 %t5, label %L2, label %L3
-L2:
-  %t6 = load i32, ptr %v48, align 4
-  %t7 = add nsw i32 %t6, 1
-  store i32 %t7, ptr %v48, align 4
-  br label %L1
-L3:
-  %t8 = load i32, ptr %v48, align 4
-  ret i32 %t8
+  %t1 = sext i32 0 to i64
+  %t2 = getelementptr inbounds i8, ptr %t0, i64 %t1
+  %t3 = load i8, ptr %t2, align 1
+  %t4 = sext i8 %t3 to i32
+  %t5 = icmp ne i32 %t4, 0
+  %t6 = zext i1 %t5 to i32
+  ret i32 %t6
 }
 
 define linkonce_odr dso_local ptr @"?plain@S@N@@QEAAPEBDXZ"(ptr %this) comdat {
@@ -278,9 +267,9 @@ $"?who@Implicit@N@@UEAAPEBDXZ" = comdat any
 
 declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
-@.str.0 = private unnamed_addr constant [21 x i8] c"static N::S::outside\00", align 1
+@.str.0 = private unnamed_addr constant [14 x i8] c"N::S::outside\00", align 1
 
-@.str.1 = private unnamed_addr constant [18 x i8] c"static N::S::make\00", align 1
+@.str.1 = private unnamed_addr constant [11 x i8] c"N::S::make\00", align 1
 
 @.str.2 = private unnamed_addr constant [12 x i8] c"N::S::plain\00", align 1
 
@@ -288,15 +277,15 @@ declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
 @.str.4 = private unnamed_addr constant [11 x i8] c"short_name\00", align 1
 
-@.str.5 = private unnamed_addr constant [18 x i8] c"static N::S::tmpl\00", align 1
+@.str.5 = private unnamed_addr constant [11 x i8] c"N::S::tmpl\00", align 1
 
 @.str.6 = private unnamed_addr constant [6 x i8] c"named\00", align 1
 
 @.str.7 = private unnamed_addr constant [7 x i8] c"logged\00", align 1
 
-@.str.8 = private unnamed_addr constant [21 x i8] c"virtual N::Base::who\00", align 1
+@.str.8 = private unnamed_addr constant [13 x i8] c"N::Base::who\00", align 1
 
-@.str.9 = private unnamed_addr constant [18 x i8] c"virtual N::S::who\00", align 1
+@.str.9 = private unnamed_addr constant [10 x i8] c"N::S::who\00", align 1
 
-@.str.10 = private unnamed_addr constant [25 x i8] c"virtual N::Implicit::who\00", align 1
+@.str.10 = private unnamed_addr constant [17 x i8] c"N::Implicit::who\00", align 1
 

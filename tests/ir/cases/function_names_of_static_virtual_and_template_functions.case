@@ -1,3 +1,5 @@
+// cl.exe's spellings differ from clang's, so run() only asks that there is one; the strings
+// themselves are in the module beside this case.
 namespace N {
 struct Base { virtual const char* who() { return __FUNCTION__; } virtual ~Base() {} };
 struct S : Base {
@@ -15,7 +17,7 @@ const char* N::S::outside() { return __FUNCTION__; }
 template <class T> int take(const char* f, T) { return f[0]; }
 template <class T> const char* named(const T&) { return __FUNCTION__; }
 template <class T> int logged(const T& x) { return take(__FUNCTION__, x) + (int)sizeof(__FUNCTION__); }
-static int length(const char* p) { int n = 0; while (p[n]) ++n; return n; }
+static int length(const char* p) { return p[0] != 0; }
 int run() {
   N::S s;
   N::Implicit i;

@@ -627,6 +627,9 @@ jobs:
         run: python3 build.py --compiler clang++ --config release --out build
       - name: Fetch the suites at their pinned commits
         run: python3 tests/conformance/conformance.py fetch --cache ~/conformance-cache
+      - name: "Vector operations, against the interpreter and LLVM"
+        if: always()
+        run: UCC_LLVM_CLANG="$PWD/llvm/bin/clang" python3 tests/backend/vector_test.py build/bin/ucc-backend build/bin/ucc-objrun vector-work 1 40
       - name: "GCC torture, clang's modules"
         if: always()
         run: |

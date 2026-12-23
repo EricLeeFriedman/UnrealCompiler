@@ -150,8 +150,6 @@ void order_blocks(FnCg* c) {
     temp_end(temp);
 }
 
-struct Loop { u32 first, last; };  // positions: from where a back edge goes to where it leaves
-
 struct Analysis {
     FnCg* c;
     Array<Loop> loops;
@@ -217,6 +215,16 @@ void find_loop_depths(Analysis* an) {
         c->loop_depth[loop.last + 1]--;
     }
     for (u32 k = 1; k < c->order_count; k++) c->loop_depth[k] += c->loop_depth[k - 1];
+    if (c->m->fn_attrs[c->m->symbols[c->f->symbol].attrs].flags & FA_OPTNONE) return;
+    // The last loop to start before a place is the innermost there, if it has not ended.
+    Temp temp = temp_begin(c->scratch);
+    u32* starts = push_array_zero<u32>(c->scratch, u64{c->order_count} + 1);  // by position: how many loops start before it
+    for (const Loop& loop : an->loops) starts[loop.first + 1] = 1;
+    for (u32 k = 1; k <= c->order_count; k++) starts[k] += starts[k - 1];
+    for (const Loop& loop : an->loops) {
+        if (starts[loop.last + 1] == starts[loop.first + 1]) c->block_flags[c->order[loop.first]] |= BF_LOOP;
+    }
+    temp_end(temp);
 }
 
 // The compile-time distance `inst` (a ptradd or getelementptr) moves its base by, and its one index
@@ -335,12 +343,17 @@ void fold_addresses(Analysis* an) {
                 if (user.op == OP_CONDBR || (user.op == OP_SELECT && user.a == op_value(i + 1))) v->flags |= VF_DEFERRED;
                 continue;
             }
+            if (i64 by = 0; (inst.op == OP_SHL || inst.op == OP_LSHR || inst.op == OP_ASHR) && !const_int(c, inst.b, inst.type, &by)) c->block_flags[c->order[k]] |= BF_SHIFTS;
             if (inst.op != OP_PTRADD && inst.op != OP_GEP) continue;
             Operand base = 0, index = 0;
             u64 scale = 0;
             i64 disp = 0;
             if (!address_parts(c, inst, &base, &index, &scale, &disp) || disp != static_cast<i32>(disp)) continue;
-            bool in_use = v->uses == an->address_uses[i] && !(v->flags & VF_CROSS);
+            // (In other blocks too when it is a constant distance from a value: that value is then needed
+            // there instead, and often is for more than this address. An argument would be loaded each time.)
+            bool elsewhere = v->flags & VF_CROSS;
+            u8 from = is_value(base) ? inst_at(c, op_payload(base) - 1).op : u8{OP_ALLOCA};
+            bool in_use = v->uses == an->address_uses[i] && (!elsewhere || (!index && from != OP_ALLOCA && from != OP_ARG));
             if (index && (!in_use || (scale != 1 && scale != 2 && scale != 4 && scale != 8))) continue;
             if (!is_value(base) && op_kind(base) != OPK_GLOBAL) continue;
             if (!in_use && is_value(base)) continue;  // (lazy_addresses looks again, with the allocas known)
@@ -357,6 +370,7 @@ void fold_addresses(Analysis* an) {
             // Its uses are now uses of what it is made of.
             if (is_value(base)) {
                 c->values[op_payload(base) - 1].uses += v->uses - 1;
+                if (elsewhere) c->values[op_payload(base) - 1].flags |= VF_CROSS;
                 an->address_uses[op_payload(base) - 1] += v->uses;
             }
             if (index && is_value(index)) c->values[op_payload(index) - 1].uses += v->uses - 1;
@@ -518,6 +532,9 @@ void find_live_ranges(Analysis* an) {
             return;
         }
         if (v.var) touch(v.var, position, at, other);
+        // (What drops or adds the bits above a value may be another name for its register.)
+        const Inst& made = inst_at(c, op_payload(o) - 1);
+        if ((made.op == OP_TRUNC || made.op == OP_ZEXT) && !(v.flags & VF_CROSS) && an->exact) self(self, made.a, position, at, 0);
     };
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
@@ -606,6 +623,7 @@ void analyze(FnCg* c) {
     c->vars.init(c->scratch);
     c->vars.push(Var{});
     c->overaligned.init(c->scratch);
+    c->loop_consts.init(c->scratch);
     for (u32 i = 0; i < c->f->arg_count; i++) c->block_of[i] = 0;
     for (u32 b = 0; b < c->f->block_count; b++) {
         for (u32 k = 0; k < c->blocks[b].inst_count; k++) c->block_of[c->blocks[b].first_inst + k] = b;
@@ -630,7 +648,7 @@ void analyze(FnCg* c) {
     if (c->failed) return;
     lazy_addresses(&an);
     find_live_ranges(&an);
-    if (c->vars.count > 1 && !c->returns_twice) choose_registers(c, Slice<const VarUse>{an.var_uses.data, an.var_uses.count}, an.exact);
+    if (c->vars.count > 1 && !c->returns_twice) choose_registers(c, Slice<const VarUse>{an.var_uses.data, an.var_uses.count}, an.exact, Slice<const Loop>{an.loops.data, an.loops.count});
     place_vars(c);
 }
 

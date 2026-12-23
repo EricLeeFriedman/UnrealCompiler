@@ -176,8 +176,13 @@ const Form FORMS[] = {
     SSE(X_PCMPGTB, "pcmpgtb", 16), SSE(X_PCMPGTW, "pcmpgtw", 16), SSE(X_PCMPGTD, "pcmpgtd", 16),
     SSE(X_PSLLW, "psllw", 16), SSE(X_PSLLD, "pslld", 16), SSE(X_PSLLQ, "psllq", 16), SSE(X_PSRLW, "psrlw", 16), SSE(X_PSRLD, "psrld", 16),
     SSE(X_PSRLQ, "psrlq", 16), SSE(X_PSRAW, "psraw", 16), SSE(X_PSRAD, "psrad", 16),
+    SSE(X_PABSB, "pabsb", 16), SSE(X_PABSW, "pabsw", 16), SSE(X_PABSD, "pabsd", 16), SSE(X_PCMPEQQ, "pcmpeqq", 16), SSE(X_PCMPGTQ, "pcmpgtq", 16),
+    SSE(X_PMINSB, "pminsb", 16), SSE(X_PMINSD, "pminsd", 16), SSE(X_PMINUW, "pminuw", 16), SSE(X_PMINUD, "pminud", 16),
+    SSE(X_PMAXSB, "pmaxsb", 16), SSE(X_PMAXSD, "pmaxsd", 16), SSE(X_PMAXUW, "pmaxuw", 16), SSE(X_PMAXUD, "pmaxud", 16),
     SSE_IMM(X_SHUFPS, "shufps", 16), SSE_IMM(X_SHUFPD, "shufpd", 16), SSE_IMM(X_PSHUFD, "pshufd", 16), SSE_IMM(X_PSHUFHW, "pshufhw", 16), SSE_IMM(X_PSHUFLW, "pshuflw", 16),
     {X_PINSRW, "pinsrw", 'x', '4', 2, false, true, false}, {X_PEXTRW, "pextrw", '4', 'x', 0, false, true, false},
+    SSE_IMM(X_PALIGNR, "palignr", 16), SSE_IMM(X_INSERTPS, "insertps", 4), {X_PINSRB, "pinsrb", 'x', '4', 1, false, true, false},
+    {X_PINSRD, "pinsrd", 'x', '4', 4, false, true, false}, {X_PINSRD | E_W, "pinsrq", 'x', '8', 8, false, true, false},
     // The llvm.x86.* instructions that have no name in x64.h: cg_x86.cpp writes these from its table.
     SSE(E_66 | E_0F38 | 0xDC, "aesenc", 16), SSE(E_66 | E_0F38 | 0xDD, "aesenclast", 16), SSE(E_66 | E_0F38 | 0xDE, "aesdec", 16),
     SSE(E_66 | E_0F38 | 0xDF, "aesdeclast", 16), SSE(E_66 | E_0F38 | 0xDB, "aesimc", 16), SSE_IMM(E_66 | E_0F3A | 0xDF, "aeskeygenassist", 16),
@@ -456,6 +461,12 @@ void write_integer() {
     line("ud2");
     nops(a, 1);
     line("nop");
+    static constexpr const char* padding[] = {"nop", "nop", "nop dword ptr [rax]", "nop dword ptr [rax]", "nop dword ptr [rax + rax]", "nop word ptr [rax + rax]",
+                                              "nop dword ptr [rax]", "nop dword ptr [rax + rax]", "nop word ptr [rax + rax]"};
+    for (u32 n = 1; n <= 9; n++) {
+        pad_nops(a, n);
+        line("%s", padding[n - 1]);
+    }
     rep_movsb(a);
     line("rep movsb byte ptr es:[rdi], byte ptr [rsi]");
     rep_stosb(a);

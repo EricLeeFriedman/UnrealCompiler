@@ -218,7 +218,8 @@ void lane_int(FnCg* c, u32 op, u32 sub, u32 bits) {
         case LN_UADD_O: case LN_SADD_O: case LN_USUB_O: case LN_SSUB_O: case LN_UMUL_O: case LN_SMUL_O: overflowing(c, op, bits, size); break;
         case LN_CTPOP:
             widen(c, RAX, bits, size, false);
-            count_bits(c, size);
+            if (has_feature(c, FA_POPCNT)) x_rr(a, x_size(X_POPCNT, size), RAX, RAX);
+            else count_bits(c, size);
             break;
         case LN_CTLZ:
             widen(c, RAX, bits, size, false);
@@ -295,19 +296,17 @@ void lane_fp(FnCg* c, u32 op, u32 sub, u8 kind) {
     }
     u32 size = kind == TY_DOUBLE ? 8 : 4;
     Enc scalar = size == 8 ? E_F2 : E_F3;
-    u64 sign[2] = {}, rest[2] = {};
-    sign[0] = sign[1] = size == 8 ? 0x8000000000000000 : 0x8000000080000000;
-    rest[0] = rest[1] = ~sign[0];
+    const u64 sign = size == 8 ? 0x8000000000000000 : 0x8000000080000000;
     switch (op) {
         case OP_FADD: x_rr(a, X_ADDPS | scalar, XMM0, XMM1); return;
         case OP_FSUB: x_rr(a, X_SUBPS | scalar, XMM0, XMM1); return;
         case OP_FMUL: x_rr(a, X_MULPS | scalar, XMM0, XMM1); return;
         case OP_FDIV: x_rr(a, X_DIVPS | scalar, XMM0, XMM1); return;
-        case OP_FNEG: x_rm(a, X_XORPS, XMM0, pool_mem(pool_bytes(c, sign, 16, 16))); return;
-        case LN_FABS: x_rm(a, X_ANDPS, XMM0, pool_mem(pool_bytes(c, rest, 16, 16))); return;
+        case OP_FNEG: x_ro(c, X_XORPS, XMM0, splat(c, sign)); return;
+        case LN_FABS: x_ro(c, X_ANDPS, XMM0, splat(c, ~sign)); return;
         case LN_COPYSIGN:
-            x_rm(a, X_ANDPS, XMM0, pool_mem(pool_bytes(c, rest, 16, 16)));
-            x_rm(a, X_ANDPS, XMM1, pool_mem(pool_bytes(c, sign, 16, 16)));
+            x_ro(c, X_ANDPS, XMM0, splat(c, ~sign));
+            x_ro(c, X_ANDPS, XMM1, splat(c, sign));
             x_rr(a, X_ORPS, XMM0, XMM1);
             return;
         case LN_SQRT: x_rr(a, X_SQRTPS | scalar, XMM0, XMM0); return;
@@ -417,6 +416,7 @@ void gen_lanes(FnCg* c, u32 i, u32 op, u32 sub, const Operand* operands, const T
     if (in_reg) {
         Reg r = def_reg(c, i);
         x_load(&c->a, 16, r, out);
+        if (to.bits == 1) spread_low_bits(c, r, to.stride);
         def_done(c, i);
     }
 }

@@ -23,7 +23,6 @@ namespace {
 constexpr u32 LENT = reg_bit(R9) | reg_bit(R10);
 constexpr u32 MOST_VARS = 512;  // past the few hundred that matter most, no register is looked for
 
-struct Stretch { u32 first, last, next; };  // blocks (positions) a register is taken for whole
 // Instructions of one block, both ends included, that a register is taken for.
 struct Piece { u32 first, last, var, next; };
 // Instructions of the block at `position` where the variable at hand is live.
@@ -35,8 +34,7 @@ struct Registers {
     u32* first_use;
     u32* first_pred;         // by position: where its predecessors start in `preds`, one more at the end
     u32* preds;              // positions
-    Array<Stretch> stretches;
-    u32 heads[32];           // by register: the last of its stretches
+    Stretches stretches;     // whole blocks a register is taken for
     Array<Piece> pieces;
     u32* piece_heads;        // by position
     u32* busy;               // by position: registers with a piece there
@@ -115,11 +113,14 @@ void find_parts_of(Registers* r, u32 n) {
 }
 
 // Whether the instruction has read its operands when it writes its result, if that goes to a register.
-bool reads_first(const FnCg* c, u32 i) {
+bool reads_first(FnCg* c, u32 i) {
     const Inst& inst = c->insts[i];
+    if (inst.op >= OP_ADD && inst.op <= OP_BITCAST && (is_vector(c, inst.type) || (inst.op >= OP_TRUNC && is_vector(c, inst.b)))) {
+        return (inst.op >= OP_FADD && inst.op <= OP_FDIV) || inst.op == OP_ADD || inst.op == OP_SUB || inst.op == OP_AND || inst.op == OP_OR || inst.op == OP_XOR;
+    }
     switch (inst.op) {
         case OP_PTRADD: case OP_GEP: case OP_LOAD: case OP_FREEZE: return true;
-        case OP_SELECT: return !is_vector(const_cast<FnCg*>(c), c->extra[inst.b + 2]);
+        case OP_SELECT: return !is_vector(c, c->extra[inst.b + 2]);
         case OP_CALL: {
             const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
             return !called_intrinsic(c, call) && !called_asm(c, call);
@@ -141,7 +142,7 @@ bool is_given(const FnCg* c, u32 phi, u32 value, u32 at) {
 }
 
 // Whether variables n and m can have one register although both are live at `at`, where n starts to be and m ends.
-bool may_meet(const FnCg* c, u32 n, u32 m, u32 at) {
+bool may_meet(FnCg* c, u32 n, u32 m, u32 at) {
     const u32 made = c->vars[n].inst, ends = c->vars[m].inst;
     return made == at ? c->insts[at].op != OP_PHI && at >= c->f->arg_count && reads_first(c, at) : is_given(c, made, ends, at);
 }
@@ -165,9 +166,9 @@ u32 taken_registers(Registers* r, u32 n, u32 set) {
     }
     for (u32 left = set & ~taken; left; left &= left - 1) {
         u32 reg = static_cast<u32>(std::countr_zero(left));
-        for (u32 s = r->heads[reg]; s && !(taken & (1u << reg)); s = r->stretches[s].next) {
+        for (u32 s = r->stretches.heads[reg]; s && !(taken & (1u << reg)); s = r->stretches.list[s].next) {
             for (const Part& part : r->parts) {
-                if (part.position >= r->stretches[s].first && part.position <= r->stretches[s].last) taken |= 1u << reg;
+                if (part.position >= r->stretches.list[s].first && part.position <= r->stretches.list[s].last) taken |= 1u << reg;
             }
         }
     }
@@ -177,8 +178,8 @@ u32 taken_registers(Registers* r, u32 first, u32 last, u32 set) {
     u32 taken = 0;
     for (u32 left = set; left; left &= left - 1) {
         u32 reg = static_cast<u32>(std::countr_zero(left));
-        for (u32 s = r->heads[reg]; s; s = r->stretches[s].next) {
-            if (r->stretches[s].first <= last && first <= r->stretches[s].last) taken |= 1u << reg;
+        for (u32 s = r->stretches.heads[reg]; s; s = r->stretches.list[s].next) {
+            if (r->stretches.list[s].first <= last && first <= r->stretches.list[s].last) taken |= 1u << reg;
         }
     }
     if (r->busy) {
@@ -248,7 +249,15 @@ u32* find_lendable(FnCg* c) {
 
 }  // namespace
 
-void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact) {
+bool take_stretch(Stretches* s, Reg r, u32 first, u32 last) {
+    for (u32 k = s->heads[r]; k; k = s->list[k].next) {
+        if (s->list[k].first <= last && first <= s->list[k].last) return false;
+    }
+    s->heads[r] = s->list.push(Stretch{first, last, s->heads[r]});
+    return true;
+}
+
+void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const Loop> loops) {
     u32 n = c->vars.count;
     // The callee-saved registers, those that need no REX prefix first.
     // Then two that calls change, for what is not live at any.
@@ -266,8 +275,8 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact) {
         values |= !c->vars[k].is_alloca;
     }
     std::sort(ranked, ranked + count, [](const Ranked& x, const Ranked& y) { return x.weight != y.weight ? x.weight > y.weight : x.var < y.var; });
-    r->stretches.init(c->scratch);
-    r->stretches.push(Stretch{});
+    r->stretches.list.init(c->scratch);
+    r->stretches.list.push(Stretch{});
     exact = exact && values;
     u32* lendable = nullptr;
     u32 lent = 0;
@@ -343,7 +352,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact) {
             c->values[v->inst].flags |= VF_CROSS;
         }
         if (!pieces) {
-            r->heads[v->reg] = r->stretches.push(Stretch{v->first, last, r->heads[v->reg]});
+            take_stretch(&r->stretches, v->reg, v->first, last);
             continue;
         }
         v->first = ~0u;
@@ -358,9 +367,18 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact) {
         v->gaps = v->last - v->first + 1 > r->parts.count;
         lent |= reg_bit(v->reg) & LENT;
     }
-    if (!lent) return;
-    c->lent = r->busy;
-    c->temps &= ~c->lent[0];
+    if (lent) {
+        c->lent = r->busy;
+        c->temps &= ~(lent & c->lent[0]);
+    }
+    // (Constants are kept in what is left, for whole loops.)
+    for (u32 k = 1; k < n && loops.count; k++) {
+        const Var& v = c->vars[k];
+        if (exact && !v.is_alloca && v.reg != NO_REG && v.cls == C_XMM) {
+            r->stretches.heads[v.reg] = r->stretches.list.push(Stretch{v.first, v.last, r->stretches.heads[v.reg]});
+        }
+    }
+    choose_loop_consts(c, loops, &r->stretches);
 }
 
 }  // namespace uc::be

@@ -143,6 +143,26 @@ void gen_memset(FnCg* c, const CallArg* args) {
     for (u32 k = 0; k < 3; k++) consume(c, args[k].value);
 }
 
+// A float or double, for which there are the instructions of a vector: it is the first lane of one.
+void gen_scalar_as_lane(FnCg* c, u32 i, u32 op, const CallArg* args, u32 count) {
+    const TyInfo ti = type_info(c, args[0].type);
+    Reg x = use_reg(c, args[0].value, args[0].type), to = take_x(c);
+    if (sse_rounding(op)) {
+        x_rri(&c->a, ti.size == 8 ? X_ROUNDSD : X_ROUNDSS, to, x, sse_rounding(op));
+    } else {
+        Reg y = use_reg(c, args[1].value, args[1].type), spare = take_x(c);
+        VecInfo v = {};
+        v.kind = ti.kind;
+        v.count = 1;
+        v.bits = ti.bits;
+        v.stride = ti.size;
+        move_x(c, to, x);
+        sse_lanes(c, op, v, to, y, NO_REG, spare);
+    }
+    for (u32 k = 0; k < count; k++) consume(c, args[k].value);
+    def_from(c, i, to);
+}
+
 void gen_lane_call(FnCg* c, u32 i, const Inst& inst, u32 op, const CallWords* call, const CallArg* args) {
     Asm* a = &c->a;
     // (Flags like "zero is poison" change nothing: what is done is right either way.)
@@ -160,10 +180,15 @@ void gen_lane_call(FnCg* c, u32 i, const Inst& inst, u32 op, const CallWords* ca
             operands[k] = args[k].value;
             types[k] = args[k].type;
         }
+        if (gen_sse_lanes(c, i, op, operands, args[0].type, count)) return;
         gen_lanes(c, i, op, 0, operands, types, count);
         return;
     }
     const TyInfo ti = type_info(c, args[0].type);
+    if ((ti.kind == TY_FLOAT || ti.kind == TY_DOUBLE) && (op == LN_MAXNUM || op == LN_MINNUM || (sse_rounding(op) && has_feature(c, FA_SSE41)))) {
+        gen_scalar_as_lane(c, i, op, args, count);
+        return;
+    }
     if (ti.cls == C_XMM) {
         static constexpr Reg registers[] = {XMM0, XMM1, XMM2};
         for (u32 k = 0; k < count; k++) load_fixed(c, type_info(c, args[k].type).cls == C_XMM ? registers[k] : RDX, args[k].value, args[k].type);
@@ -191,6 +216,18 @@ void gen_lane_call(FnCg* c, u32 i, const Inst& inst, u32 op, const CallWords* ca
         def_done(c, i, ti.bits == 32 ? VF_ZX : u8{0});
         return;
     }
+    i64 poison = 0;
+    const bool population = op == LN_CTPOP && has_feature(c, FA_POPCNT);
+    if ((ti.bits == 32 || ti.bits == 64) && (population || (op == LN_CTTZ && const_int(c, args[1].value, args[1].type, &poison) && poison))) {
+        // One instruction. (Where there is no tzcnt its bytes are bsf's, which only differs for a zero.)
+        Reg x = use_reg(c, args[0].value, args[0].type);
+        consume_args(c, call, args);
+        Reg to = def_reg(c, i, x);
+        if (to != x) alu_rr(a, ALU_XOR, 4, to, to);  // (some processors wait for what was there)
+        x_rr(a, x_size(population ? X_POPCNT : X_TZCNT, ti.size), to, x);
+        def_done(c, i, VF_ZX);
+        return;
+    }
     static constexpr Reg registers[] = {RAX, RCX, RDX};
     for (u32 k = 0; k < count; k++) load_fixed(c, registers[k], args[k].value, args[k].type);
     for (u32 k = count; k < 3; k++) claim(c, registers[k]);
@@ -216,6 +253,7 @@ void gen_reduce(FnCg* c, u32 i, u32 op, const CallArg* args) {
         cg_fail(c, "a reduction of this type");
         return;
     }
+    if (gen_sse_reduce(c, i, op, vector.value, vector.type, start, start ? args[0].value : 0)) return;
     Mem in = use_any_mem(c, vector.value, vector.type), first = in;
     if (start) first = use_any_mem(c, args[0].value, args[0].type);
     for (u32 k = 0; k <= u32{start}; k++) consume(c, args[k].value);
@@ -285,15 +323,23 @@ void gen_is_fpclass(FnCg* c, u32 i, const CallArg* args) {
     };
     if (vector) {
         const VecInfo v = vec_info(c, args[0].type);
-        Mem in = use_any_mem(c, args[0].value, args[0].type), to = def_mem(c, i);
+        const bool in_reg = c->values[i].cls != C_MEM;
+        const u32 share = in_reg ? 16 / v.count : 1;
+        Mem in = use_any_mem(c, args[0].value, args[0].type), to = in_reg ? frame_mem(c, temp_slot(c, 16)) : def_mem(c, i);
         for (u32 lane = 0; lane < v.count; lane++) {
             Mem at = mem_plus(in, static_cast<i32>(lane * v.stride));
             if (ti.store == 2) x_rm(a, X_MOVZX16, bits, at);
             else mov_rm(a, ti.store, bits, at);
             test();
-            mov_mr(a, 1, mem_plus(to, static_cast<i32>(lane)), sum);
+            mov_mr(a, 1, mem_plus(to, static_cast<i32>(lane * share)), sum);
         }
         consume(c, args[0].value);
+        if (in_reg) {
+            Reg r = def_reg(c, i);
+            x_load(a, 16, r, to);
+            spread_low_bits(c, r, share);
+            def_done(c, i);
+        }
         return;
     }
     x_rr(a, size == 8 ? X_MOVD_FROM_XMM | E_W : X_MOVD_FROM_XMM, use_reg(c, args[0].value, args[0].type), bits);
@@ -417,6 +463,11 @@ void find_intrinsics(const Module* m, Codegen* cg) {
 bool intrinsic_ignores_arguments(u32 which) {
     u8 special = entry_of(which).special;
     return special == IN_NOTHING || special == IN_ZERO;
+}
+
+u8 intrinsic_lane_kind(u32 which) {
+    const Entry e = entry_of(which);
+    return e.special == IN_LANE ? e.op : u8{LN_NONE};
 }
 
 bool intrinsic_calls(u32 which) {

@@ -13,30 +13,31 @@ were as good as LLVM's.
 
 | Kernel | LLVM `-O0` | ours | ours-on-O2 |
 |---|---|---|---|
-| (`transform`) | 7.98x | 5.42x | 0.93x |
-| (`integrate`) | 2.16x | 1.01x | 1.47x |
-| (`cull`) | 1.95x | 1.95x | 1.23x |
-| (`blend`) | 3.26x | 1.96x | 1.40x |
-| `transform.simd` | 8.15x | 20.70x | 1.33x |
-| `integrate.simd` | 8.92x | 37.23x | 18.64x |
-| `cull.simd` | 5.74x | 66.13x | 4.30x |
-| `blend.simd` | 8.72x | 18.65x | 6.62x |
-| (`bits`) | 4.51x | 4.20x | 2.30x |
-| `bits.simd` | 3.01x | 3.57x | 1.89x |
-| `sort` | 1.31x | 1.06x | 1.01x |
-| `hash` | 1.63x | 1.31x | 1.27x |
-| `sweep` | 1.90x | 1.32x | 1.30x |
-| `tokenize` | 2.34x | 1.31x | 1.18x |
-| Geometric mean, counted | 3.61x | 5.86x | 2.40x |
+| (`transform`) | 7.98x | 6.06x | 1.06x |
+| (`integrate`) | 2.16x | 1.31x | 1.50x |
+| (`cull`) | 1.95x | 1.64x | 1.15x |
+| (`blend`) | 3.26x | 1.96x | 1.27x |
+| `transform.simd` | 8.15x | 17.91x | 0.97x |
+| `integrate.simd` | 8.92x | 19.05x | 1.06x |
+| `cull.simd` | 5.74x | 9.06x | 1.08x |
+| `blend.simd` | 8.72x | 15.42x | 1.04x |
+| (`bits`) | 4.51x | 3.68x | 1.17x |
+| `bits.simd` | 3.01x | 2.46x | 1.20x |
+| `sort` | 1.31x | 1.05x | 1.02x |
+| `hash` | 1.63x | 1.35x | 1.32x |
+| `sweep` | 1.90x | 1.39x | 1.24x |
+| `tokenize` | 2.34x | 1.29x | 1.21x |
+| Geometric mean, counted | 3.61x | 4.06x | 1.12x |
 
 Two things follow.
 
-- **There are two separate gaps.** The passes (inlining, values out of memory) are one. The code
-  generator is the other: on perfectly optimized input it is still well outside the target. Neither can be
-  measured by the other's work, so they are worked on side by side, each with a yardstick of its own.
-- **The worst of the code generator is vectors.** A vector compare, a select on its result, an
-  insert, a conversion, and most shuffles of 8 and 16-bit elements go through memory an element at a time
-  (`cg_lane.cpp`). A loop with one compare and select in it is ten and more times slower for that.
+- **There are two separate gaps.** The passes (inlining, values out of memory) are one, and by far the
+  larger now. The code generator is the other. Neither can be measured by the other's work, so they are
+  worked on side by side, each with a yardstick of its own.
+- **Vectors were the worst of the code generator, and are done.** A compare, a select, an insert, a
+  conversion and most shuffles of 8 and 16-bit elements went through memory an element at a time:
+  `ours-on-O2` was 1.1 to 20 times LLVM's time on the `.simd` kernels, and is 0.97 to 1.20 times now.
+  What is left of the gap is in the scalar kernels, and is who gets a register.
 
 ## What the first passes give
 
@@ -161,7 +162,7 @@ It stays one pass ([codegen.md](codegen.md)). What optimized code needs of it:
 
 | Work | Why | Yardstick |
 |---|---|---|
-| Vector masks in registers; compares, selects, inserts, shuffles, conversions, min/max as SSE instructions | the 3 to 18 times on the `.simd` kernels | `ours-on-O2`, `.simd` rows |
+| Vector masks in registers; compares, selects, inserts, shuffles, conversions, min/max as SSE instructions; a loop's constants in registers. Done: [codegen.md](codegen.md#vectors) | it was up to 20 times on the `.simd` kernels | `ours-on-O2`, `.simd` rows |
 | Function arguments in registers | a parameter is stored in its slot and loaded at each use; after inlining that is most small functions' memory traffic | `ours-on-O2`, `ue-core` `calls` |
 | Values of several blocks in caller-saved registers when no call is in their way | only callee-saved ones are given out today, 8 general and 10 vector | `ours-on-O2`, scalar rows |
 | Phi and its next value in one register | a move each time round a loop | the same |

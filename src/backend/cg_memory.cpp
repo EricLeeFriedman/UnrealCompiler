@@ -215,11 +215,12 @@ u32 pool_const(FnCg* c, Operand o, TypeId t, Array<LateAddress>* late) {
     relocs.init(c->scratch);
     const Type type = c->m->types[t];
     if (type.kind == TY_VECTOR && type_info(c, type.elem).bits == 1) {
-        // (A byte for each element, as such a vector is in the frame.)
+        // (A byte for each element, or all of a mask's lanes, as such a vector is in the frame.)
+        const u32 share = is_mask(ti) ? 16 / ti.bits : 1;
         const Const k = op_kind(o) == OPK_CONST ? c->m->consts[op_payload(o)] : Const{};
         for (u64 i = 0; k.kind == CK_AGG && i < type.count; i++) {
             i64 v = 0;
-            if (const_int(c, c->m->const_elems[static_cast<u32>(k.bits + i)], type.elem, &v)) bytes[i] = v & 1;
+            if (const_int(c, c->m->const_elems[static_cast<u32>(k.bits + i)], type.elem, &v) && (v & 1)) memset(bytes + i * share, is_mask(ti) ? 0xFF : 1, share);
         }
     } else {
         write_const(c, bytes, 0, o, t, &relocs, late);
@@ -254,6 +255,11 @@ Mem const_mem(FnCg* c, Operand o, TypeId t) {
 }
 
 u32 pool_bytes(FnCg* c, const void* bytes, u32 size, u32 align) { return pool_add(c, static_cast<const u8*>(bytes), size, align, nullptr, 0); }
+
+u32 pool_splat(FnCg* c, u64 bits) {
+    const u64 twice[2] = {bits, bits};
+    return pool_bytes(c, twice, 16, 16);
+}
 
 u32 pool_operand(FnCg* c, Operand o, TypeId t) {
     Temp temp = temp_begin(c->scratch);
@@ -405,6 +411,8 @@ void load_scalar(FnCg* c, Reg to, const Mem& m, TypeId t) {
         if (ti.kind == TY_HALF) {
             x_rm(a, X_MOVZX16, SCRATCH, m);
             x_rr(a, X_MOVD_TO_XMM, to, SCRATCH);
+        } else if (is_mask(ti)) {
+            load_mask(c, to, m, ti.bits);
         } else {
             x_load(a, ti.size, to, m);
         }
@@ -440,6 +448,8 @@ void store_scalar(FnCg* c, const Mem& m, Reg from, TypeId t) {
         if (ti.kind == TY_HALF) {
             x_rr(a, X_MOVD_FROM_XMM, from, SCRATCH);
             mov_mr(a, 2, m, SCRATCH);
+        } else if (is_mask(ti)) {
+            store_mask(c, m, from, ti.bits);
         } else {
             x_store(a, ti.size, m, from);
         }
@@ -507,7 +517,8 @@ Mem data_address(FnCg* c, Operand o, u16 flags) {
     return m;
 }
 
-bool is_bool_vector(FnCg* c, TypeId t) { return is_vector(c, t) && vec_info(c, t).bits == 1; }
+// A vector of i1 that is a byte for each in the frame.
+bool is_bool_vector(FnCg* c, TypeId t) { return is_vector(c, t) && type_info(c, t).cls == C_MEM && vec_info(c, t).bits == 1; }
 
 }  // namespace
 

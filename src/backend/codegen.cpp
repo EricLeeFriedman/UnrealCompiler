@@ -19,6 +19,15 @@
 //     variable is written, when whoever still needs the old value gets a copy first;
 //   - a compare used by the branch or select after it leaves its answer in the flags.
 //
+// Loops get more care, as that is where the time goes:
+//   - a value for which there is no caller-saved vector register takes a callee-saved one that no
+//     variable was given, rather than memory;
+//   - the floating-point and vector constants of an innermost loop are kept in registers
+//     (cg_loop_const.cpp);
+//   - what the phis at a loop's start get for the next round is written before the compare that ends
+//     this one, when nothing after the loop wants the old values, so a round has one jump;
+//   - an innermost loop starts at a multiple of 16 bytes, except in a function marked optnone.
+//
 // The frame. Offsets count up from the stack pointer after the prologue: the space for the
 // arguments of calls, then slots as they are asked for, then the saved registers. So an offset is
 // final when it is handed out although the size of the frame is only known at the end; the
@@ -35,6 +44,7 @@ namespace uc::be {
 
 namespace {
 constexpr u32 TEMP_GPRS = reg_bit(RAX) | reg_bit(RCX) | reg_bit(RDX) | reg_bit(R8) | reg_bit(R9) | reg_bit(R10);
+constexpr u32 LOOP_ALIGN = 16;  // (what functions are aligned to)
 constexpr u32 TEMP_XMMS = reg_bit(XMM0) | reg_bit(XMM1) | reg_bit(XMM2) | reg_bit(XMM3) | reg_bit(XMM4);
 }  // namespace
 
@@ -80,10 +90,12 @@ const TyInfo& type_info_slow(FnCg* c, TypeId t) {
             ti.store = static_cast<u32>(type_store_size(c->m, t));
             bool whole = elem.kind == TY_PTR || elem.kind == TY_FLOAT || elem.kind == TY_DOUBLE ||
                          (elem.kind == TY_INT && (elem.bits == 8 || elem.bits == 16 || elem.bits == 32 || elem.bits == 64));
-            if (whole && ti.store == 16) {
+            bool mask = elem.kind == TY_INT && elem.bits == 1 && (type.count == 2 || type.count == 4 || type.count == 8 || type.count == 16);
+            if ((whole && ti.store == 16) || mask) {
                 ti.cls = C_XMM;
                 ti.size = 16;
                 ti.cell = 16;
+                if (mask) ti.bits = static_cast<u32>(type.count);
             } else {
                 ti.cls = C_MEM;
                 ti.cell = static_cast<u32>(align_up(type.count * max_of<u32>(elem.store, 1), 16));
@@ -112,7 +124,7 @@ VecInfo vec_info(FnCg* c, TypeId vector) {
     v.kind = elem.kind;
     v.count = static_cast<u32>(type.count);
     v.bits = elem.bits;
-    v.stride = max_of<u32>(elem.store, 1);
+    v.stride = is_mask(type_info(c, vector)) ? 16 / v.count : max_of<u32>(elem.store, 1);
     return v;
 }
 
@@ -153,7 +165,20 @@ i32 temp_slot(FnCg* c, u32 size) {
 
 namespace {
 
-inline u32 class_mask(const FnCg* c, u8 cls) { return c->temps & (cls == C_XMM ? TEMP_XMMS : TEMP_GPRS); }
+constexpr u32 XMMS = 0xFFFF0000, SAVED_XMMS = 0xFFC00000;  // (all, and those a function must leave as they were)
+
+inline u32 class_mask(const FnCg* c, u8 cls) { return c->temps & (cls == C_XMM ? XMMS : ~XMMS); }
+
+// A register to use instead of putting a value in memory: a save and a restore for the whole function
+// are less than what a loop would store and load.
+bool more_xmms(FnCg* c) {
+    if (!c->spare_xmms || c->loop_depth[c->at] == 0) return false;
+    u32 more = c->spare_xmms & (0u - c->spare_xmms);
+    c->spare_xmms &= ~more;
+    c->temps |= more;
+    c->saved |= more;
+    return true;
+}
 
 // A value in a temporary register moves to memory: nothing to do when it is there already.
 void spill(FnCg* c, Reg r) {
@@ -180,10 +205,10 @@ Reg take_reg(FnCg* c, u8 cls) {
     u32 free = 0;
     for (u32 left = set; left; left &= left - 1) {
         u32 r = static_cast<u32>(std::countr_zero(left));
-        if (!c->owner[r]) {
-            free = 1u << r;
-            break;
-        }
+        if (c->owner[r]) continue;
+        free = 1u << r;
+        // (A shift to come would move the value out of rcx again.)
+        if (r != RCX || !(c->block_flags[c->block] & BF_SHIFTS)) break;
     }
     Reg r = NO_REG;
     if (free) {
@@ -203,13 +228,16 @@ Reg take_reg(FnCg* c, u8 cls) {
                 break;
             }
         }
+        if (!pick && cls == C_XMM && more_xmms(c)) {
+            pick = class_mask(c, cls) & ~set & ~c->locked & ~c->taken;
+        }
         if (!pick) {
             u32 later = set & ~((1u << (c->next_victim & 31)) - 1);
             pick = later ? later & (0u - later) : set & (0u - set);
         }
         r = static_cast<Reg>(std::countr_zero(pick));
         c->next_victim = r + 1u;
-        spill(c, r);
+        if (c->owner[r]) spill(c, r);
     }
     c->taken |= reg_bit(r);
     c->locked |= reg_bit(r);
@@ -379,7 +407,9 @@ void peek_to(FnCg* c, Reg to, Operand o, TypeId t) {
         if (simple && bits == 0) {
             x_rr(a, X_XORPS, to, to);
         } else {
-            x_load(a, ti.size, to, simple ? pool_mem(pool_bytes(c, &bits, ti.size, ti.size)) : const_mem(c, o, t));
+            const XmmOrMem from = simple ? pool_value(c, pool_bytes(c, &bits, ti.size, ti.size)) : use_xmm_or_mem(c, o, t);
+            if (from.reg != NO_REG) move_x(c, to, from.reg);
+            else x_load(a, ti.size, to, from.m);
         }
         return;
     }
@@ -717,8 +747,8 @@ void enter_block(FnCg* c) {
         follows = (t.op == OP_BR && t.a == c->block) || (t.op == OP_INVOKE && reinterpret_cast<const CallWords*>(c->extra + t.a)->normal == c->block);
         if (t.op == OP_CONDBR) visit_successors(c, t, [&](u32 to) { follows |= to == c->block; });
     }
-    c->temps = (TEMP_GPRS | TEMP_XMMS) & ~(c->lent ? c->lent[c->at] : 0);
-    for (u32 left = TEMP_GPRS | TEMP_XMMS; left; left &= left - 1) {
+    c->temps = (c->temps | TEMP_GPRS) & ~(c->lent ? c->lent[c->at] & TEMP_GPRS : 0);
+    for (u32 left = c->temps | TEMP_GPRS; left; left &= left - 1) {
         u32 r = static_cast<u32>(std::countr_zero(left));
         if (!c->owner[r]) continue;
         Value* v = &c->values[c->owner[r] - 1];
@@ -751,6 +781,40 @@ void gen_phis_shadow(FnCg* c, u32 block) {
 
 namespace {
 
+bool is_phi_of(FnCg* c, Operand o, u32 block) {
+    return is_value(o) && c->block_of[op_payload(o) - 1] == block && c->insts[op_payload(o) - 1].op == OP_PHI;
+}
+
+// Whether condition `o` can be tested after the phis of `block` have been given their next values.
+bool reads_no_phi(FnCg* c, Operand o, u32 block) {
+    if (!is_value(o) || is_phi_of(c, o, block)) return !is_value(o);
+    if (!(value_of(c, o)->flags & VF_DEFERRED)) return true;
+    const Inst& compare = c->insts[op_payload(o) - 1];
+    for (Operand x : {compare.a, compare.b}) {
+        if (is_value(x) && (is_phi_of(c, x, block) || (value_of(c, x)->flags & VF_FOLDED))) return false;
+    }
+    return true;
+}
+
+// Whether what the phis of `to` get can be written before the jump that decides between it and `other`:
+// nobody reads those phis on the way to `other`. (Making the moves leaves the flags as they are.)
+bool moves_before_jump(FnCg* c, u32 to, u32 other) {
+    const Block& b = c->blocks[to];
+    if (c->parts.count || ((c->block_flags[to] | c->block_flags[other]) & BF_SHADOW)) return false;
+    u32 away = c->position[other];
+    for (u32 i = b.first_inst; c->insts[i].op == OP_PHI; i++) {
+        const Value& v = c->values[i];
+        if (v.flags & VF_DEAD) continue;
+        if (!v.var || c->vars[v.var].is_alloca || (c->vars[v.var].first <= away && away <= c->vars[v.var].last)) return false;
+    }
+    const Block& out = c->blocks[other];
+    for (u32 i = out.first_inst; c->insts[i].op == OP_PHI; i++) {
+        if (c->values[i].flags & VF_DEAD) continue;
+        if (is_phi_of(c, phi_source(c, c->insts[i]), to)) return false;
+    }
+    return true;
+}
+
 void gen_condbr(FnCg* c, const Inst& inst) {
     u32 yes = inst.b, no = inst.type;
     if (yes == no) {
@@ -765,8 +829,22 @@ void gen_condbr(FnCg* c, const Inst& inst) {
         jump_to_block(c, to);
         return;
     }
-    Flags fl = gen_condition(c, inst.a);
     bool yes_moves = edge_has_moves(c, yes), no_moves = edge_has_moves(c, no);
+    // Back to the start of a loop: one jump, with the moves before it, and before the compare when that
+    // does not mind (a processor takes a compare and the jump after it as one).
+    for (bool when : {true, false}) {
+        u32 to = when ? yes : no, other = when ? no : yes;
+        if (!(when ? yes_moves : no_moves) || c->position[to] > c->at || !moves_before_jump(c, to, other)) continue;
+        bool first = reads_no_phi(c, inst.a, to);
+        if (first) gen_edge(c, to);
+        Flags fl = gen_condition(c, inst.a);
+        if (!first) gen_edge(c, to);
+        jump_if(c, fl, when, to);
+        if (when ? no_moves : yes_moves) gen_edge(c, other);
+        jump_to_block(c, other);
+        return;
+    }
+    Flags fl = gen_condition(c, inst.a);
     u32 next = c->at + 1 < c->order_count ? c->order[c->at + 1] : ~0u;
     if (!yes_moves && (no_moves || no == next || yes != next)) {
         jump_if(c, fl, true, yes);
@@ -1018,6 +1096,7 @@ void finish_frame(FnCg* c) {
 }  // namespace
 
 void emit_epilogue(FnCg* c) {
+    c->spare_xmms = 0;  // (this one restores what is saved now: no more from here on)
     // The one at the end of the function knows the frame. One before a tail call does not: its
     // offsets are written as four bytes and filled in by write_function.
     Asm* a = &c->a;
@@ -1191,6 +1270,8 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     asm_begin(&prologue, &cg->prologue_code, c->scratch);
     Unwind unwind = {};
     write_prologue(c, &prologue, Prologue{0, c->saved, c->stack_bytes, c->xmm_saves, c->saves_arguments, c->dynamic_stack}, &unwind);
+    u32 prologue_size = asm_at(&prologue);
+    if (c->aligned) pad_nops(&prologue, (0u - prologue_size) & (LOOP_ALIGN - 1));
     u32 shift = asm_at(&prologue);
 
     FunctionCode out = {};
@@ -1214,7 +1295,7 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
         part.end = shift + own_size;
         part.first_unwind = store_unwind(cg, unwind);
         part.unwind_count = static_cast<u8>(unwind.count);
-        part.prologue_size = static_cast<u8>(shift);
+        part.prologue_size = static_cast<u8>(prologue_size);
         if (c->dynamic_stack) part.frame_register = RBP;
         part.handler = c->eh == EH_CXX ? PART_TABLE : c->eh == EH_SEH ? PART_WORDS : PART_PLAIN;
         cg->parts.push(part);
@@ -1365,6 +1446,8 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
         c.saved = c.outgoing = c.frame_size = 0;
     }
     if (c.dynamic_stack) c.saved |= reg_bit(RBP);
+    // (A funclet saves what it uses itself, and longjmp brings no register back.)
+    if (!naked && !c.returns_twice && !c.parts.count) c.spare_xmms = SAVED_XMMS & ~c.saved;
     for (const BlockLabel& taken : cg->taken_blocks) {
         if (taken.symbol == c.f->symbol) c.block_flags[taken.block] |= BF_ADDRESS;
     }
@@ -1410,13 +1493,19 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             enter_block(&c);
             begin_funclet(&c);
         }
+        if (c.block_flags[c.block] & BF_LOOP) {
+            pad_nops(&c.a, (0u - asm_at(&c.a)) & (LOOP_ALIGN - 1));
+            c.aligned = true;
+        }
         c.block_start[c.block] = asm_at(&c.a);
         if (c.at) enter_block(&c);
         if (c.eh) enter_pad(&c);
         if ((c.block_flags[c.block] & BF_SHADOW) && terminator(&c, c.block).op != OP_CATCHSWITCH) gen_phis_shadow(&c, c.block);
         const Block& b = c.blocks[c.block];
+        if (c.loop_consts.count) enter_loop_consts(&c);
         for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && !c.failed; i++) {
             const Inst& inst = c.insts[i];
+            if ((c.block_flags[c.block] & BF_LOOP_CONSTS) && i + 1 == b.first_inst + b.inst_count) load_loop_consts(&c);
             if (inst.op == OP_ARG || inst.op == OP_PHI || (c.values[i].flags & (VF_DEAD | VF_LAZY | VF_FOLDED | VF_DEFERRED))) continue;
             if (inst.op == OP_SWITCH) gen_switch(&c, inst, &tables, &cases);
             else gen_inst(&c, i, inst);

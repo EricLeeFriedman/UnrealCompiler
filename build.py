@@ -77,7 +77,7 @@ COMPONENTS = {
     # Our own backend (docs/backend.md): the IR, its reader, printer and verifier.
     "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp", "coff.cpp", "codeview.cpp", "codeview_types.cpp", "blake3.cpp", "metadata.cpp", "coro.cpp",
                                               "compile.cpp", "x64.cpp", "codegen.cpp", "cg_analyze.cpp", "cg_registers.cpp", "cg_asm.cpp", "cg_call.cpp", "cg_eh.cpp", "cg_intrinsic.cpp",
-                                              "asm_text.cpp", "cg_lane.cpp", "cg_memory.cpp", "cg_scalar.cpp", "cg_vector.cpp", "cg_wide.cpp", "cg_x86.cpp",
+                                              "asm_text.cpp", "cg_lane.cpp", "cg_memory.cpp", "cg_scalar.cpp", "cg_vector.cpp", "cg_vector_cast.cpp", "cg_loop_const.cpp", "cg_shuffle.cpp", "cg_wide.cpp", "cg_x86.cpp",
                                               "opt.cpp", "opt_clean.cpp", "opt_fold.cpp", "opt_inline.cpp", "opt_rebuild.cpp")], ["base"]),
     "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "pch_images.cpp",
                                              "report.cpp", "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
@@ -538,6 +538,8 @@ def tests(bin_dir, info, out):
     t["backend.encoder"] = ([py, str(REPO / "tests/backend/encoder_test.py"), b("encoder_forms")], {"skip": "SKIPPED:"})
     t["backend.vectorcall"] = ([py, str(REPO / "tests/backend/vectorcall_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_vectorcall")],
                                {"skip": "SKIPPED:"})
+    t["backend.vectors"] = ([py, str(REPO / "tests/backend/vector_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_vectors")],
+                            {"skip": "SKIPPED:"})
     t["backend.codegen"] = ([py, str(REPO / "tests/backend/codegen_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_codegen")],
                             {"skip": "SKIPPED:"})
     t["backend.optimizer"] = ([py, str(REPO / "tests/backend/opt_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_opt")],

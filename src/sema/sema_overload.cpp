@@ -70,6 +70,7 @@ struct Conv {
     // A list in braces made an array of this many elements (255 at most): of two such conversions
     // of the same rank, the one to the smaller array is better, [over.ics.rank]/3.1.
     u8 list_array_count;
+    bool list_unknown;  // ... of an array of unknown bound, whose bound the list gives: after the rest, one of a known bound is better
 };
 UC_ASSERT_PLAIN_DATA(Conv);
 
@@ -162,6 +163,8 @@ int compare_conv(const Conv& a, const Conv& b) {
     if (a.to_bool != b.to_bool) return a.to_bool ? 1 : -1;
     if (a.depth != 0 && b.depth != 0 && a.depth != b.depth) return a.depth < b.depth ? -1 : 1;
     if (a.to_void != b.to_void && (a.depth != 0 || b.depth != 0)) return a.to_void ? 1 : -1;
+    // (A list made an array of the same size, of a known bound before one of an unknown: [over.ics.rank]/3.1.)
+    if (a.list_array_count != 0 && a.list_array_count == b.list_array_count && a.list_unknown != b.list_unknown) return a.list_unknown ? 1 : -1;
     return 0;
 }
 
@@ -1548,6 +1551,16 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             Expr element = expr_of_declared(s, arg.type, false);
             element.category = arg.list_category;
             return convert(s, element, to, false, false, 0);
+        }
+        // (To an array of unknown bound, "int (&&)[]": the list's own count of elements the array has, [dcl.init.list]/4.)
+        if (type_of(s, target).kind == TypeKind::Array && type_of(s, target).b == 0 && (type_of(s, target).flags & kTypeIncomplete) && arg.list_count != 0 &&
+            arg.designated == 0 && arg.list_count <= 255) {
+            const Type at = type_of(s, target);
+            QualType bounded = type_array(s, at.a, arg.list_count, false);
+            bounded |= qt_quals(target);
+            Conv c = convert_argument(s, arg, is_ref ? type_reference(s, bounded, tc.kind == TypeKind::RValueRef) : bounded);
+            if (c.rank != Rank::None && c.rank != Rank::Unknown) c.list_unknown = true;
+            return c;
         }
         // (An array of const elements is itself const, [basic.type.qualifier]/3: "const T (&)[N]".)
         u32 target_quals = qt_quals(target);

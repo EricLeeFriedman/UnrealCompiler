@@ -1,7 +1,8 @@
 // The backend's IR: a module as flat tables of small plain structs.
 //
 // It holds what an LLVM IR module holds that decides what the program does and what its object
-// file must contain. What only permits optimizations (most metadata, value names) is not kept.
+// file must contain. What only permits optimizations (most metadata, value names) is not kept; the
+// metadata that is debug information is, as text, with the line each instruction comes from.
 // The reader (ir_read.h) fills it from LLVM IR text, the printer (ir_print.h) writes it back as
 // LLVM IR text, the verifier (ir_verify.h) checks it, and the interpreter (interp.h) runs it.
 //
@@ -281,6 +282,7 @@ enum : u32 {
     FA_NORETURN = 1, FA_RETURNS_TWICE = 2, FA_NAKED = 4, FA_NOINLINE = 8, FA_ALWAYSINLINE = 16, FA_NOUNWIND = 32,
     FA_OPTNONE = 64, FA_NOBUILTIN = 128, FA_STRICTFP = 256,
     FA_F16C = 512, FA_AVX = 1024,  // the target features have +f16c, +avx or any later one
+    FA_INLINEHINT = 2048, FA_SSP = 4096 /* ssp, sspstrong or sspreq */,
 };
 struct FnAttr {
     StrId text;  // the keywords and "#n" as written (a group's text is Module::attr_groups[n])
@@ -338,6 +340,7 @@ struct Function {
     u32 ret_attrs;                 // a ParamAttr
     Operand personality;
     u32 cconv;
+    u32 subprogram;                // the metadata node that describes it, plus one (Module::metadata)
 };
 UC_ASSERT_PLAIN_DATA(Function);
 
@@ -381,6 +384,16 @@ UC_ASSERT_PLAIN_DATA(Comdat);
 // their names where they are needed.
 enum Intrinsic : u8 { I_NOT = 0, I_OTHER, I_MEMCPY, I_MEMMOVE, I_MEMSET, I_DBG, I_LIFETIME, I_VA_START, I_VA_END, I_VA_COPY };
 
+// ---- debug information ----------------------------------------------------------------------------
+
+// Where an instruction comes from (a DILocation). In a function that was inlined, the call it was
+// inlined at.
+struct DebugLoc {
+    u32 line;   // 0: none
+    u32 scope;  // the metadata node of the function or block it is in, plus one
+};
+UC_ASSERT_PLAIN_DATA(DebugLoc);
+
 // ---- the module -----------------------------------------------------------------------------------
 
 struct ModuleDesc {
@@ -391,7 +404,7 @@ UC_ASSERT_PLAIN_DATA(ModuleDesc);
 
 struct Module {
     // Each table has an arena of its own, so each grows in place.
-    Arena arenas[20];
+    Arena arenas[23];
     Arena misc;  // small things read once: names, the hash indexes
     StringTable strings;  // symbol names, sections, attribute texts, comdat and type names
 
@@ -424,6 +437,12 @@ struct Module {
     Array<u32> attr_of_text;        // by StrId value: (the ParamAttr or FnAttr) or 0
     Array<Str> attr_groups;         // by group number: the text between the braces (data null: no such group)
     Array<Str> passthrough;         // module-level lines kept as they were and printed back: metadata, module asm
+    // Debug information, all three empty when the module has none that the object should have.
+    Array<u32> inst_locs;           // beside insts: an entry of debug_locs (0: none)
+    Array<DebugLoc> debug_locs;
+    Array<Str> metadata;            // by number: the node's whole line (data null: no such node). metadata.h reads it
+    u32 compile_unit;               // the node of the first one, plus one
+
     Array<Str> asms;                // inline assembly, as written from `asm` to the end of its strings
 
     Str source_filename;
@@ -437,6 +456,11 @@ bool module_init(Module* m, const ModuleDesc& desc = {});
 void module_destroy(Module* m);
 // Empties every table (memory stays committed), ready for another module.
 void module_reset(Module* m);
+
+// Instructions up to `end` (an index in Module::insts) that have no entry of inst_locs yet get `loc`.
+inline void inst_locs_fill(Module* m, u32 end, u32 loc) {
+    while (m->inst_locs.count < end) m->inst_locs.push(loc);
+}
 
 // ---- types: making and measuring ------------------------------------------------------------------
 

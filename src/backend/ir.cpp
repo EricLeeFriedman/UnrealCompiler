@@ -30,6 +30,10 @@ void tables_begin(Module* m) {
     m->rare_relocs.init(&m->arenas[next++]);
     m->attr_of_text.init(&m->arenas[next++]);
     m->passthrough.init(&m->arenas[next++]);
+    m->inst_locs.init(&m->arenas[next++]);
+    m->debug_locs.init(&m->arenas[next++]);
+    m->metadata.init(&m->arenas[next++]);
+    m->compile_unit = 0;
     UC_CHECK(next == sizeof(m->arenas) / sizeof(m->arenas[0]));
     m->comdats.init(&m->misc);
     m->param_attrs.init(&m->misc);

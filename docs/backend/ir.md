@@ -27,13 +27,16 @@ instruction, nothing points at anything: every reference is a 32-bit index.
 | `insts` | `Inst` | 16 | an instruction: opcode, sub-opcode, flags, type, two operands |
 | `extra` | `u32` | 4 | the operands that do not fit: call arguments, phi pairs, switch cases, general `getelementptr` indices |
 | `blocks` | `Block` | 8 | a block: its first instruction and how many |
-| `functions` | `Function` | 44 | a defined function: three ranges (instructions, blocks, extra words) |
+| `functions` | `Function` | 48 | a defined function: three ranges (instructions, blocks, extra words) |
 | `symbols` | `Symbol` | 32 | a function, variable or alias: name, linkage, type, section, COMDAT |
 | `variables` | `Variable` | 32 | a variable's initializer: a range of `data` and a range of `relocs` |
 | `data` | `u8` | 1 | initializer bytes, as the object file will have them |
 | `relocs` | `Reloc` | 16 | "these 8 bytes are this symbol's address plus this number" |
 | `types` | `Type` | 24 | a type, with its size and alignment once laid out |
 | `consts` | `Const` | 16 | a constant too large for an operand: a wide integer, a float, an aggregate, an address |
+| `inst_locs` | `u32` | 4 | beside `insts`, only with debug information: the instruction's entry of `debug_locs`, 0 for none |
+| `debug_locs` | `DebugLoc` | 8 | a line, and the metadata node of the function or block it is in |
+| `metadata` | `Str` | 16 | only with debug information: the text of each numbered metadata node (`metadata.h` reads its fields) |
 
 An instruction's operand (`Operand`, 4 bytes) is one of four things, told apart by its top two bits:
 a value of the function (the index of the instruction that makes it, plus one), a small integer, a
@@ -52,7 +55,10 @@ Choices made from the census of real modules ([ir-census.md](ir-census.md)):
   `extra`.
 - Loads, stores, stack slots, arithmetic, compares, casts and branches need only their 16 bytes.
 - Value and block names are not kept. The printer writes `%v<index>` and `b<index>`.
-- Debug records and metadata on instructions are not kept. Module-level metadata that LLVM needs to
+- Of debug information, the line of each instruction and the metadata nodes are kept, for the object
+  ([codegen.md](codegen.md#debug-information)), when the module's flags ask for CodeView. Debug
+  records (which variable is where) and other metadata on instructions are not, and the printer
+  writes none of it. Module-level metadata that LLVM needs to
   link the module (`llvm.module.flags` and what it names) is kept as text and printed back.
 - Attributes are kept as the text they were written as, one entry per distinct text, with the few
   bits the backend acts on (`sret`, `byval`, `noreturn`, `noinline` and the like) parsed beside it.

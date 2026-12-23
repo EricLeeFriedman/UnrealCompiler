@@ -1169,6 +1169,12 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     }
     if (c->eh) write_eh_tables(c, shift, &out);
     out.part_count = cg->parts.count - out.first_part;
+    out.first_line = cg->lines.count;
+    out.line_count = c->lines.count;
+    for (const LineEntry& line : c->lines) cg->lines.push(LineEntry{shift + line.offset, line.loc});
+    out.frame_size = c->stack_bytes;
+    out.pushed_size = pushed_bytes(c->saved);
+    out.frame_flags = (c->dynamic_stack ? FRAME_POINTER | FRAME_ALLOCA : 0u) | (c->returns_twice ? FRAME_SETJMP : 0u) | (c->has_asm ? FRAME_ASM : 0u);
     for (const EscapedSlot& r : c->recovers) cg->recovers.push(EscapedSlot{r.symbol, r.index, out.code + shift + r.at});
     for (u32 b = 0; b < c->f->block_count; b++) {
         if (c->block_flags[b] & BF_ADDRESS) cg->labels.push(BlockLabel{c->f->symbol, b, shift + c->block_start[b]});
@@ -1202,7 +1208,10 @@ void scan_calls(FnCg* c) {
         }
         if (inst.op != OP_CALL && inst.op != OP_INVOKE) continue;
         const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
-        if (const Str* text = called_asm(c, call)) scan_inline_asm(c, inst, call, reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS), *text);
+        if (const Str* text = called_asm(c, call)) {
+            c->has_asm = true;
+            scan_inline_asm(c, inst, call, reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS), *text);
+        }
         if (op_kind(call->callee) == OPK_GLOBAL && returns_twice_name(symbol_name(m, op_payload(call->callee)))) c->returns_twice = true;
         if (call->fn_attrs && (m->fn_attrs[call->fn_attrs].flags & FA_RETURNS_TWICE)) c->returns_twice = true;
         if (inst.flags & CALL_FORWARDS_VARARGS) c->forwards_arguments = true;
@@ -1215,13 +1224,36 @@ void scan_calls(FnCg* c) {
     }
 }
 
+// The code from line_from to here is of the line of `loc`.
+void add_line(FnCg* c, u32 loc) {
+    if (!c->lines.count || c->lines.last().loc != loc) c->lines.push(LineEntry{c->line_from, loc});
+    c->line_from = asm_at(&c->a);
+}
+
+// Instruction `i` has been generated. Code of instructions without a line goes with what is before it in
+// its block, or, at the start of the block, with what comes next.
+void note_line(FnCg* c, u32 i) {
+    u32 loc = c->locs[i];
+    if (loc && !c->m->debug_locs.data[loc].line) loc = 0;
+    if (loc && c->insts[i].op == OP_RET && c->m->debug_locs.data[loc].line >= c->m->debug_locs.data[c->ret_loc].line) c->ret_loc = loc;
+    if (asm_at(&c->a) == c->line_from) return;
+    if (loc) {
+        add_line(c, loc);
+        c->block_has_line = true;
+    } else if (c->block_has_line) {
+        c->line_from = asm_at(&c->a);
+    }
+}
+
 // After the blocks of the function itself: the code that returns. When funclets follow, which may take
 // more of the frame, its size is filled in later.
 void end_function_part(FnCg* c) {
+    c->line_from = asm_at(&c->a);
     asm_bind(&c->a, c->epilogue);
     if (c->epilogue_used) {
         emit_epilogue(c);
         ret(&c->a);
+        if (c->ret_loc) add_line(c, c->ret_loc);
     } else {
         int3(&c->a);
     }
@@ -1251,6 +1283,8 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     c.parts.init(c.scratch);
     c.eh_calls.init(c.scratch);
     c.recovers.init(c.scratch);
+    c.lines.init(c.scratch);
+    if (c.f->subprogram && m->inst_locs.count) c.locs = m->inst_locs.data + c.f->first_inst;
     c.passed.init(c.scratch);
     c.last_call = ~0u;
     Array<Table> tables = {};
@@ -1303,10 +1337,13 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     c.part_end = c.parts.count ? c.parts[0].last : c.order_count;
     for (c.at = 0; c.at < c.order_count && !c.failed; c.at++) {
         c.block = c.order[c.at];
+        c.line_from = asm_at(&c.a);
+        c.block_has_line = false;
         if (c.at == c.part_end) {
             if (c.part == 0) end_function_part(&c);
             else c.parts[c.part].end = asm_at(&c.a);
             c.part++;
+            c.line_from = asm_at(&c.a);
             c.part_end = c.parts[c.part].last;
             enter_block(&c);
             begin_funclet(&c);
@@ -1321,6 +1358,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             if (inst.op == OP_ARG || inst.op == OP_PHI || (c.values[i].flags & (VF_DEAD | VF_LAZY | VF_FOLDED | VF_DEFERRED))) continue;
             if (inst.op == OP_SWITCH) gen_switch(&c, inst, &tables, &cases);
             else gen_inst(&c, i, inst);
+            if (c.locs) note_line(&c, i);
             end_inst(&c);
             // (The callee returns for this function: the ret after the call has nothing to do.)
             if (inst.op == OP_CALL && inst.sub == TAIL_MUSTTAIL) break;
@@ -1369,8 +1407,8 @@ bool fill_recovered(Codegen* cg, Module* m, CodegenError* error) {
 // ---- the module -----------------------------------------------------------------------------------
 
 bool codegen_init(Codegen* cg) {
-    static constexpr const char* names[] = {"code", "code relocations", "unwind codes", "function code", "constant pool", "constants", "constant relocations", "extern names", "block labels", "function parts", "exception tables", "exception relocations"};
-    for (u32 i = 0; i < 12; i++) {
+    static constexpr const char* names[] = {"code", "code relocations", "unwind codes", "function code", "constant pool", "constants", "constant relocations", "extern names", "block labels", "function parts", "exception tables", "exception relocations", "line numbers"};
+    for (u32 i = 0; i < 13; i++) {
         if (!arena_init(&cg->arenas[i], {.reserve_size = gigabytes(4), .name = names[i]})) return false;
     }
     if (!arena_init(&cg->misc, {.reserve_size = gigabytes(4), .name = "code generator"}) ||
@@ -1408,6 +1446,7 @@ void codegen_reset(Codegen* cg) {
     cg->parts.init(&cg->arenas[9]);
     cg->eh_words.init(&cg->arenas[10]);
     cg->eh_relocs.init(&cg->arenas[11]);
+    cg->lines.init(&cg->arenas[12]);
     cg->escaped.init(&cg->misc);
     cg->recovers.init(&cg->misc);
     cg->taken_blocks.init(&cg->misc);

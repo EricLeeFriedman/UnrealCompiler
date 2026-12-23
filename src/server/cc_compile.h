@@ -115,7 +115,6 @@ UC_ASSERT_PLAIN_DATA(CcSettings);
 struct CcBackendReport {
     bool asked;  // it was given the module: all else is zero when not
     bool ours;   // it made the object; else `why` says why not
-    bool no_debug_info;  // it made the object of a module with debug info, which it does not write
     char why[384];
     char function[1024];  // the function `why` is about, cut short if need be; empty when it is about none
 };

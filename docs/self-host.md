@@ -68,9 +68,10 @@ Any other value is an error. What to know when it is on:
   frontend gives up on goes to clang-cl and is logged as before.
 - **Optimisation flags do not matter.** Our backend has one mode, without optimisation, and `/O2`
   modules go to it too.
-- **No debug info.** Our backend writes no CodeView yet. The module still has it when
-  `frontend_debug_info = 1`, so that an object LLVM makes is the same as with the switch off; the log
-  line then ends in `backend: ours (without the debug info)`.
+- **Debug info is line numbers and function names.** With `frontend_debug_info = 1` our backend's
+  objects have what a call stack, a breakpoint and a step need. Types and variables are not written
+  yet: a debugger shows none for code from our backend
+  ([what is written](backend/codegen.md#debug-information)).
 - **`/arch` and `-m` flags** decide what the frontend declares, as before. Our backend uses only the
   instructions of its baseline (SSE4.2) and refuses intrinsics it does not know.
 - **The rest is as in the LLVM step:** no time stamp in the object, the dependency file and the

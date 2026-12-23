@@ -812,6 +812,12 @@ jobs:
         run: |
           sed 's|.*|tests/ir/cases/&.ll|' tests/conformance/baseline/backend-cases.ours.txt > modules.txt
           python3 tools/backend/compare_objects.py -j 4 --command compile --backend build/bin/ucc-backend --clang "$PWD/llvm/bin/clang" --work compare-work @modules.txt
+      - name: "Debug information against LLVM's, on the recorded modules"
+        if: always()
+        run: |
+          python3 tests/ir/debug_info_test.py build/bin/ucc-frontend debug-info-work > /dev/null
+          ls debug-info-work/*.debug.ll > debug-modules.txt
+          python3 tools/backend/compare_debug_info.py -j 4 --backend build/bin/ucc-backend --clang "$PWD/llvm/bin/clang" --work debug-compare-work @debug-modules.txt
       - name: "The C++ programs of llvm-test-suite, clang's modules and our frontend's"
         if: always()
         run: |
@@ -928,6 +934,10 @@ jobs:
       - name: What does not pass, and why
         if: always()
         run: python tests/conformance/conformance.py show singlesource-cxx.json
+      - name: A program with our debug information in the Windows debugger
+        if: always()
+        shell: pwsh
+        run: python tests/backend/debugger_test.py --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --work debugger-work
       - uses: actions/upload-artifact@v4
         if: always()
         with:

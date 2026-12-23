@@ -49,6 +49,20 @@ struct PoolConst {
 };
 UC_ASSERT_PLAIN_DATA(PoolConst);
 
+// From `offset` of a function's code on, the code is of the line of `loc` (Module::debug_locs).
+struct LineEntry {
+    u32 offset;
+    u32 loc;
+};
+UC_ASSERT_PLAIN_DATA(LineEntry);
+
+enum : u8 {
+    FRAME_POINTER = 1,     // its variables are found from rbp, not from the stack pointer
+    FRAME_ALLOCA = 2,      // it moves the stack pointer
+    FRAME_SETJMP = 4,
+    FRAME_ASM = 8,         // it has inline assembly
+};
+
 struct FunctionCode {
     u32 function;  // in Module::functions
     u32 code, code_size;  // in Codegen::code; jump tables that follow the instructions included
@@ -60,6 +74,11 @@ struct FunctionCode {
     u32 first_eh_word, eh_word_count;
     u32 first_eh_reloc, eh_reloc_count;
     u32 personality;                 // the handler's symbol, when a part has one
+    // For a debugger. No lines: the module has no debug information, or not for this function.
+    u32 first_line, line_count;      // in Codegen::lines, by offset
+    u32 frame_size;                  // what the prologue takes from the stack pointer after its pushes
+    u32 pushed_size;
+    u32 frame_flags;                 // FRAME_*
 };
 UC_ASSERT_PLAIN_DATA(FunctionCode);
 
@@ -108,7 +127,7 @@ struct EscapedSlot {
 UC_ASSERT_PLAIN_DATA(EscapedSlot);
 
 struct Codegen {
-    Arena arenas[12];  // one for each table, so each grows in place
+    Arena arenas[13];  // one for each table, so each grows in place
     Array<u8> code;
     Array<CodeReloc> relocs;
     Array<u16> unwind;
@@ -121,6 +140,7 @@ struct Codegen {
     Array<Reloc> pool_relocs;
     Array<Str> externs;
     Array<BlockLabel> labels;
+    Array<LineEntry> lines;
     HashIndex pool_index;  // by the bytes and relocations of a constant
     Arena misc;
     Arena scratch;         // what one function needs; empty between functions

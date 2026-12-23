@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""A session in the Windows debugger (cdb) with a program whose objects our backend made: a breakpoint by
+source line, steps, call stacks with function names and lines, a handler, and a function of a COMDAT.
+
+    debugger_test.py --ucc UCC.exe --clang-cl CLANG_CL.exe --work DIR [--cdb CDB.exe]
+
+Runs in a developer prompt. UCC.exe is ucc-shim.exe of a build, with ucc-frontend.exe beside it. The
+session is run twice, on LLVM's object of the same module first: what fails there is wrong with the
+session, not with our backend. cdb comes with the Windows SDK's Debugging Tools.
+"""
+import argparse
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+
+# A comment names the line it is on.
+SOURCE = """\
+#include <stdio.h>
+
+struct Counter {
+    int total;
+    int add(int amount);
+};
+
+static int leaf(int x) {      // leaf
+    int doubled = x * 2;      // leaf-first
+    if (doubled > 100)        // leaf-if
+        doubled = 100;        // leaf-not-taken
+    return doubled;           // leaf-return
+}                             // leaf-end
+
+int Counter::add(int amount) {
+    total = total + leaf(amount);  // add-call
+    return total;             // add-return
+}
+
+template <class T> T twice(T value) {
+    Counter c;
+    c.total = 0;
+    c.add(value);             // twice-call
+    return c.add(value) + 1;
+}
+
+struct Problem { int code; };
+
+static void fail(int code) {
+    throw Problem{code};
+}
+
+static int guarded(int code) {
+    int seen = 0;
+    try {
+        fail(code);           // guarded-call
+    } catch (const Problem& problem) {
+        seen = leaf(problem.code);  // handler-call
+    }
+    return seen;              // guarded-after
+}
+
+int main() {
+    int result = twice<int>(5);     // main-twice
+    result += guarded(200);   // main-guarded
+    printf("result %d\\n", result);  // main-print
+    return result == 121 ? 0 : 1;
+}
+"""
+MAIN_RESULT = "result 121"
+LINE = {m.group(1): n for n, text in enumerate(SOURCE.split("\n"), 1) for m in [re.search(r"// ([a-z-]+)$", text)] if m}
+
+
+def find_cdb():
+    for root in (os.environ.get("WindowsSdkDir"), r"C:\Program Files (x86)\Windows Kits\10", r"C:\Program Files\Windows Kits\10"):
+        path = os.path.join(root or "", "Debuggers", "x64", "cdb.exe")
+        if root and os.path.exists(path):
+            return path
+    return shutil.which("cdb")
+
+
+def run(command, **options):
+    done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=300, **options)
+    return done.returncode, done.stdout.decode("utf-8", "replace")
+
+
+class Session:
+    """What cdb said after each step of the script."""
+
+    def __init__(self):
+        self.commands, self.names = [], []
+
+    def step(self, name, *commands):
+        self.names.append(name)
+        self.commands += [f".echo ==={name}===", *commands]
+
+    def run(self, cdb, folder):
+        (folder / "session.txt").write_text("\n".join([*self.commands, ".echo ===end===", "q", ""]), encoding="ascii")
+        env = {k: v for k, v in os.environ.items() if k.upper() not in ("_NT_SYMBOL_PATH", "_NT_ALT_SYMBOL_PATH")}
+        code, out = run([cdb, "-lines", "-y", str(folder), "-srcpath", str(folder), "-cf", "session.txt", "prog.exe"], cwd=folder, env=env)
+        parts = re.split(r"^(?:\d+:\d+> )*===([a-z-]+)===\s*$", out, flags=re.M)
+        return out, dict(zip(parts[1::2], parts[2::2]))
+
+
+FRAME = re.compile(r"\bprog!([^\r\n\[]*?)(?:\+0x[0-9a-f]+)? \[([^\r\n]*?) @ (\d+)\]")
+
+
+def frames(text):
+    """[(function, line)] of a call stack, the innermost first; only the program's own frames with a line."""
+    return [(name, int(line)) for name, path, line in FRAME.findall(text) if path.lower().endswith("prog.cpp")]
+
+
+def make(args, folder, backend):
+    folder.mkdir(parents=True)
+    (folder / "prog.cpp").write_text(SOURCE, encoding="ascii", newline="\n")
+    env = dict(os.environ, UCC_REAL_COMPILER=args.clang_cl, UCC_CLANG=os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
+               UCC_FRONTEND_LOG=str(folder / "frontend.log"), UCC_CACHE_DIR=str(folder / "cache"), UCC_DISABLE="1", UCC_BACKEND=backend)
+    code, out = run([args.ucc, "/nologo", "/c", "/Od", "/Z7", "/EHsc", "/MD", "/std:c++20", "prog.cpp", "/Foprog.obj"], cwd=folder, env=env)
+    log = (folder / "frontend.log").read_text(encoding="utf-8", errors="replace") if (folder / "frontend.log").exists() else ""
+    if code or not log.startswith("ours") and "\tours" not in log and "ours\t" not in log:
+        raise SystemExit(f"prog.cpp was not compiled by our frontend: {code}\n{out}\n{log}")
+    if backend == "ours-only" and "backend: ours" not in log:
+        raise SystemExit("the object is not our backend's: " + log)
+    linker = os.path.join(os.path.dirname(args.clang_cl), "lld-link.exe")
+    code, out = run([linker, "/nologo", "/debug", "/incremental:no", "/opt:noref", "/subsystem:console", "/out:prog.exe", "/pdb:prog.pdb", "prog.obj"], cwd=folder)
+    if code:
+        raise SystemExit(f"the program does not link: {out}")
+    code, out = run([str(folder / "prog.exe")], cwd=folder)
+    if code or MAIN_RESULT not in out:
+        raise SystemExit(f"the program does not do what it should: {code} {out}")
+
+
+def session():
+    s = Session()
+    s.step("start", ".lines -e", "l+t", "l-s", f"bp `prog!prog.cpp:{LINE['leaf-first']}`", "bl")
+    s.step("in-leaf", "g", "k")
+    s.step("step-if", "p", "k 1")
+    s.step("step-return", "p", "k 1")
+    s.step("step-out", "gu", "k 2")
+    s.step("step-over", "bd *", "p", "k 1")
+    s.step("in-handler", f"bp `prog!prog.cpp:{LINE['handler-call']}`", "g", "k")
+    s.step("leaf-of-handler", f"bp `prog!prog.cpp:{LINE['leaf-return']}`", "g", "k")
+    s.step("after-handler", f"bp `prog!prog.cpp:{LINE['guarded-after']}`", "g", "k")
+    s.step("names", "x prog!leaf", "x prog!Counter::add", "x prog!main")
+    s.step("to-the-end", "bc *", "g")
+    return s
+
+
+def judge(out, parts):
+    """What is wrong with a session."""
+    wrong = []
+
+    def expect(step, wanted):
+        # A name is the start of the one shown: a template's may have its arguments, a handler's a suffix.
+        got = frames(parts.get(step, ""))
+        ok = len(got) >= len(wanted) and all(g[0].startswith(name) and g[1] in lines for g, (name, lines) in zip(got, wanted))
+        if not ok:
+            wrong.append(f"{step}: {got}, not {wanted}")
+
+    at = lambda *names: tuple(LINE[n] for n in names)
+    below = [("Counter::add", at("add-call")), ("twice", at("twice-call")), ("main", at("main-twice"))]
+    expect("in-leaf", [("leaf", at("leaf-first")), *below])
+    expect("step-if", [("leaf", at("leaf-if"))])
+    expect("step-return", [("leaf", at("leaf-return"))])
+    expect("step-out", below[:2])
+    expect("step-over", [("Counter::add", at("add-return"))])
+    handler = frames(parts.get("in-handler", ""))
+    if not handler or handler[0][1] != LINE["handler-call"] or handler[-1] != ("main", LINE["main-guarded"]):
+        wrong.append(f"in-handler: {handler}")
+    called = frames(parts.get("leaf-of-handler", ""))
+    if len(called) < 3 or called[0] != ("leaf", LINE["leaf-return"]) or called[1][1] != LINE["handler-call"] or called[-1] != ("main", LINE["main-guarded"]):
+        wrong.append(f"leaf-of-handler: {called}")
+    expect("after-handler", [("guarded", at("guarded-after")), ("main", at("main-guarded"))])
+    for name in ("leaf", "Counter::add", "main"):
+        if f"prog!{name}" not in parts.get("names", ""):
+            wrong.append(f"the debugger does not know {name}")
+    if MAIN_RESULT not in out:
+        wrong.append("the program did not run to its end")
+    return wrong
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ucc", required=True)
+    parser.add_argument("--clang-cl", required=True)
+    parser.add_argument("--work", required=True)
+    parser.add_argument("--cdb", default=None)
+    args = parser.parse_args()
+    args.ucc, args.clang_cl = os.path.abspath(args.ucc), os.path.abspath(args.clang_cl)
+    cdb = args.cdb or find_cdb()
+    if not cdb:
+        raise SystemExit("cdb.exe is not there: it comes with the Windows SDK's Debugging Tools")
+    work = pathlib.Path(args.work).resolve()
+    if work.exists():
+        raise SystemExit(f"{work} exists")
+    (pathlib.Path(args.ucc).parent / "ucc.cfg").write_text(f"real_compiler = {args.clang_cl}\nfrontend = 1\nfrontend_debug_info = 1\n", encoding="utf-8")
+    failed = False
+    for backend in ("llvm", "ours-only"):
+        make(args, work / backend, backend)
+        out, parts = session().run(cdb, work / backend)
+        wrong = judge(out, parts)
+        print(f"{backend}: " + ("the session is as it should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)
+        if wrong:
+            failed = True
+            print("---- what cdb said\n" + out + "\n----", flush=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

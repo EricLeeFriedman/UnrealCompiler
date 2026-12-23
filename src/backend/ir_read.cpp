@@ -8,6 +8,7 @@
 // the definition walks the chain: no second pass and no side list.
 #include "backend/ir_read.h"
 
+#include "backend/metadata.h"
 #include "base/hash.h"
 #include "base/thread_arenas.h"
 
@@ -89,7 +90,7 @@ constexpr KwDef KEYWORDS[] = {
     {"captures", KC_PATTR, PF_PARENS, 0}, {"initializes", KC_PATTR, PF_PARENS, 0},
 
     {"alwaysinline", KC_FATTR, 0, FA_ALWAYSINLINE}, {"builtin", KC_FATTR, 0, 0}, {"cold", KC_FATTR, 0, 0}, {"convergent", KC_FATTR, 0, 0},
-    {"hot", KC_FATTR, 0, 0}, {"inlinehint", KC_FATTR, 0, 0}, {"jumptable", KC_FATTR, 0, 0}, {"minsize", KC_FATTR, 0, 0},
+    {"hot", KC_FATTR, 0, 0}, {"inlinehint", KC_FATTR, 0, FA_INLINEHINT}, {"jumptable", KC_FATTR, 0, 0}, {"minsize", KC_FATTR, 0, 0},
     {"naked", KC_FATTR, 0, FA_NAKED}, {"nobuiltin", KC_FATTR, 0, FA_NOBUILTIN}, {"nocallback", KC_FATTR, 0, 0}, {"noduplicate", KC_FATTR, 0, 0},
     {"nofree", KC_FATTR, 0, 0}, {"noimplicitfloat", KC_FATTR, 0, 0}, {"noinline", KC_FATTR, 0, FA_NOINLINE}, {"nomerge", KC_FATTR, 0, 0},
     {"nonlazybind", KC_FATTR, 0, 0}, {"noprofile", KC_FATTR, 0, 0}, {"noredzone", KC_FATTR, 0, 0}, {"noreturn", KC_FATTR, 0, FA_NORETURN},
@@ -97,8 +98,8 @@ constexpr KwDef KEYWORDS[] = {
     {"optforfuzzing", KC_FATTR, 0, 0}, {"optnone", KC_FATTR, 0, FA_OPTNONE}, {"optsize", KC_FATTR, 0, 0}, {"readnone", KC_FATTR, 0, 0},
     {"readonly", KC_FATTR, 0, 0}, {"writeonly", KC_FATTR, 0, 0}, {"returns_twice", KC_FATTR, 0, FA_RETURNS_TWICE}, {"safestack", KC_FATTR, 0, 0},
     {"sanitize_address", KC_FATTR, 0, 0}, {"sanitize_memory", KC_FATTR, 0, 0}, {"sanitize_thread", KC_FATTR, 0, 0},
-    {"sanitize_hwaddress", KC_FATTR, 0, 0}, {"sanitize_memtag", KC_FATTR, 0, 0}, {"speculatable", KC_FATTR, 0, 0}, {"ssp", KC_FATTR, 0, 0},
-    {"sspreq", KC_FATTR, 0, 0}, {"sspstrong", KC_FATTR, 0, 0}, {"strictfp", KC_FATTR, 0, FA_STRICTFP}, {"uwtable", KC_FATTR, 0, 0},
+    {"sanitize_hwaddress", KC_FATTR, 0, 0}, {"sanitize_memtag", KC_FATTR, 0, 0}, {"speculatable", KC_FATTR, 0, 0}, {"ssp", KC_FATTR, 0, FA_SSP},
+    {"sspreq", KC_FATTR, 0, FA_SSP}, {"sspstrong", KC_FATTR, 0, FA_SSP}, {"strictfp", KC_FATTR, 0, FA_STRICTFP}, {"uwtable", KC_FATTR, 0, 0},
     {"nocf_check", KC_FATTR, 0, 0}, {"shadowcallstack", KC_FATTR, 0, 0}, {"mustprogress", KC_FATTR, 0, 0}, {"allocsize", KC_FATTR, 0, 0},
     {"allockind", KC_FATTR, 0, 0}, {"memory", KC_FATTR, 0, 0}, {"vscale_range", KC_FATTR, 0, 0}, {"null_pointer_is_valid", KC_FATTR, 0, 0},
     {"presplitcoroutine", KC_FATTR, 0, 0}, {"fn_ret_thunk_extern", KC_FATTR, 0, 0}, {"skipprofile", KC_FATTR, 0, 0},
@@ -253,6 +254,7 @@ struct Reader {
     u32 generation;
     u32 unnamed_args;
     bool block_open;
+    u32 loc;    // the node after the last instruction's !dbg, plus one
     u32 space;  // the address space of the last pointer type that named one (parse_type)
 
     // Numbered metadata lines, sorted by number when the module has been read.
@@ -1779,10 +1781,13 @@ inline void end_of_inst(Reader* r) {
         }
         // !name !node, where the node is a number, !{...} or !DIName(...).
         r->p++;
-        r->p += word_len(r->p);
+        u32 name_len = word_len(r->p);
+        bool dbg = name_len == 3 && memcmp(r->p, "dbg", 3) == 0;
+        r->p += name_len;
         skip_inline(r);
         if (*r->p == '!') {
             r->p++;
+            if (dbg) r->loc = md_ref(Str{r->p - 1, static_cast<u64>(r->end - r->p) + 1});
             if (*r->p == '{') {
                 u32 depth = 0;
                 do {
@@ -3168,6 +3173,11 @@ void parse_body(Reader* r) {
         u32 before = m->insts.count;
         parse_inst(r, result);
         if (r->failed) return;
+        if (r->loc) {
+            inst_locs_fill(m, before, 0);
+            inst_locs_fill(m, m->insts.count, r->loc);
+            r->loc = 0;
+        }
         if (m->insts.count > before && op_is_terminator(m->insts.data[m->insts.count - 1].op)) close_block();
     }
     if (r->block_open) close_block();
@@ -3307,11 +3317,14 @@ void parse_function(Reader* r, bool define) {
             TypeId type = parse_type(r);
             r->fn.personality = parse_operand(r, type, CHAIN_END);
         } else if (*r->p == '!') {
-            // Metadata on the function (!dbg !5): not kept.
+            // Metadata on the function. (!dbg !5 is kept: what describes it.)
             r->p++;
-            r->p += word_len(r->p);
+            u32 name_len = word_len(r->p);
+            bool dbg = name_len == 3 && memcmp(r->p, "dbg", 3) == 0;
+            r->p += name_len;
             skip_inline(r);
             if (*r->p == '!') {
+                if (dbg) r->fn.subprogram = md_ref(Str{r->p, static_cast<u64>(r->end - r->p)});
                 r->p++;
                 r->p += word_len(r->p);
             }
@@ -3629,6 +3642,47 @@ void mark_metadata(Reader* r, Str text, u32 depth) {
     }
 }
 
+// Keeps the metadata when the object should have debug information: there is a compile unit, and the
+// module's flags ask for CodeView. inst_locs has metadata nodes until now.
+void keep_debug_info(Reader* r) {
+    Module* m = r->m;
+    u32 unit = 0;
+    bool code_view = false;
+    for (const Str& line : r->md_named) {
+        if (line.len < 12 || memcmp(line.data, "!llvm.dbg.cu", 12) != 0) continue;
+        for (u64 i = 12; i < line.len && !unit; i++) {
+            if (line.data[i] == '!') unit = md_ref(Str{line.data + i, line.len - i});
+        }
+    }
+    for (const Str& line : m->passthrough) code_view = code_view || md_is_flag(line, str_lit("CodeView"));
+    if (!unit || !code_view) {
+        m->inst_locs.clear();
+        for (Function& f : m->functions) f.subprogram = 0;
+        return;
+    }
+    // The table goes by number, and debug information is numbered from 0 with few gaps. What is numbered far
+    // above that (the linker options cc_compile.cpp adds start at 1 << 30) describes nothing and is left out.
+    u64 limit = u64{r->md_nodes.count} * 4 + 1024;
+    u32 kept = r->md_nodes.count;
+    while (kept && r->md_nodes.data[kept - 1].number >= limit) kept--;
+    u32 count = kept ? r->md_nodes.data[kept - 1].number + 1 : 0;
+    if (count) memset(static_cast<void*>(m->metadata.push_n(count)), 0, u64{count} * sizeof(Str));
+    for (u32 i = 0; i < kept; i++) m->metadata.data[r->md_nodes.data[i].number] = r->md_nodes.data[i].line;
+    m->compile_unit = unit;
+
+    m->debug_locs.push(DebugLoc{});
+    inst_locs_fill(m, m->insts.count, 0);
+    u32* made = push_array_zero<u32>(r->scratch, u64{count} + 1);  // by node plus one: its entry of debug_locs
+    for (u32& loc : m->inst_locs) {
+        if (loc == 0 || loc > count) {
+            loc = 0;
+            continue;
+        }
+        if (!made[loc]) made[loc] = m->debug_locs.push(md_location(m, loc));
+        loc = made[loc];
+    }
+}
+
 }  // namespace
 
 bool ir_read(Module* m, Str text, Arena* scratch_arena, ReadError* error) {
@@ -3795,6 +3849,7 @@ bool ir_read(Module* m, Str text, Arena* scratch_arena, ReadError* error) {
         for (u32 i = 0; i < r->md_nodes.count; i++) {
             if (r->md_nodes.data[i].kept) m->passthrough.push(r->md_nodes.data[i].line);
         }
+        keep_debug_info(r);
     }
     temp_end(temp);
     return !r->failed;

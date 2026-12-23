@@ -139,6 +139,8 @@ struct Coro {
     // The function being rewritten.
     Function f;
     const Inst* insts;
+    const u32* locs;      // beside insts: Module::inst_locs. Null: the module has no debug information
+    u32 loc;              // of the instruction being rewritten
     const Block* blocks;
     u32* extra;
     u32* block_of;        // by instruction; NONE for a parameter
@@ -1185,6 +1187,11 @@ void put_block(Coro* c, u32 b, Array<Operand*>* slots, Array<Operand>* operands)
     bool coroutine = c->part != PART_PLAIN;
     for (u32 i = c->blocks[b].first_inst; i <= last && !c->failed; i++) {
         const Inst& inst = c->insts[i];
+        if (c->locs) {
+            // (What has been written since instruction i - 1 was written for it.)
+            inst_locs_fill(c->m, c->m->insts.count, c->loc);
+            c->loc = c->locs[i];
+        }
         if (inst.op == OP_PHI) {
             put_phi(c, i, b);
             continue;
@@ -1345,6 +1352,7 @@ void emit_part(Coro* c, Part part, u32 symbol) {
     Temp temp = temp_begin(c->scratch);
     u32 n = c->f.inst_count, blocks = c->f.block_count;
     c->part = part;
+    c->loc = 0;
     c->out = c->f;
     c->out.symbol = symbol;
     c->out.first_inst = m->insts.count;
@@ -1389,6 +1397,7 @@ void emit_part(Coro* c, Part part, u32 symbol) {
     }
     for (u32 b : order) put_block(c, b, &slots, &operands);
     if (!c->failed) fill_in(c);
+    if (c->locs) inst_locs_fill(m, m->insts.count, c->loc);
     c->out.inst_count = m->insts.count - c->out.first_inst;
     c->out.block_count = m->blocks.count - c->out.first_block;
     c->out.extra_count = m->extra.count - c->out.first_extra;
@@ -1439,6 +1448,7 @@ void make_noop_frame(Coro* c) {
     m->insts.push(make_inst(OP_ARG, T_PTR, 0, 0));
     m->insts.push(make_inst(OP_RET, T_VOID, 0, 0));
     m->blocks.push(Block{1, 1});
+    if (m->inst_locs.count) inst_locs_fill(m, m->insts.count, 0);
     Symbol* s = &m->symbols[function];
     s->kind = SYM_FUNCTION;
     s->type = type_function(m, members, 2, false);
@@ -1511,6 +1521,7 @@ void lower_function(Coro* c, u32 index) {
     Arena* scratch = c->scratch;
     c->f = m->functions[index];
     c->insts = m->insts.data + c->f.first_inst;
+    c->locs = m->inst_locs.count ? m->inst_locs.data + c->f.first_inst : nullptr;
     c->blocks = m->blocks.data + c->f.first_block;
     c->extra = m->extra.data + c->f.first_extra;
     u32 blocks = c->f.block_count, n = c->f.inst_count;

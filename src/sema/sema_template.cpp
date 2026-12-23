@@ -463,6 +463,20 @@ static bool parameter_object_arg(Sema* s, const TArg& in, QualType type, TArg* o
     return true;
 }
 
+// A number given to a value parameter declared "auto" has the type it was written with: val<0> and val<0u> are two types, and f<0>
+// and f<0LL> two functions. (Marked, so that args_equal compares the types; for any other parameter they are the parameter's.)
+static void keep_auto_type(Sema* s, u32 param, TArg* arg) {
+    if (arg->kind != ArgKind::Value || arg->reserved != 0 || s->p->decls.data[param].kind != DeclKind::TemplateValueParam) return;
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    if (sx == nullptr || sx->spec_end <= sx->spec_first || (kw_at(s, sx->spec_end - 1) != Kw::auto_ && !(tok_is(s, sx->spec_end - 1, Tok::RParen) && kw_at(s, sx->spec_end - 2) == Kw::auto_))) return;
+    static const Builtin written[4] = {Builtin::Int, Builtin::UInt, Builtin::LongLong, Builtin::ULongLong};
+    if (arg->type == 0 && arg->reserved2 != 0) arg->type = type_builtin(s, written[(arg->reserved2 - 1) & 3]);
+    if (arg->type != 0 && !is_unresolved(s, arg->type)) {
+        arg->type = canonical(s, arg->type) & ~kQualMask;
+        arg->reserved2 = kArgAutoType;
+    }
+}
+
 // How one argument fills one parameter. False with *why if it cannot.
 bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, const TArg& in, TArg* out, Why* why) {
     *out = in;
@@ -539,6 +553,7 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 return true;
             }
             if (!convert_value(s, type, in, out)) *out = dependent_arg(Why::Constant);
+            keep_auto_type(s, param, out);
             return true;
         }
         case DeclKind::TemplateTemplateParam:
@@ -3575,12 +3590,61 @@ static bool constraint_has_own_atom(const Sema* s, u32 node, u32 depth) {
     return n.kind != NodeKind::Name;
 }
 
+// Whether the first `argc` parameter types of function `fn`, as written, are each a type parameter or builtin type
+// with any pointers, a reference and qualifiers around it.
+static bool parameters_are_plain(Sema* s, u32 fn, u32 argc) {
+    QualType written = decl_type_written(s, fn);
+    const Type ft = written != 0 ? canonical_type(s, written) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c < argc || (ft.flags & kTypeVariadic)) return false;
+    for (u32 i = 0; i < argc; ++i) {
+        Type t = canonical_type(s, s->type_lists.data[ft.b + i]);
+        for (u32 steps = 0; steps < 32 && (t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef); ++steps) {
+            t = canonical_type(s, t.a);
+        }
+        if (t.kind != TypeKind::Param && t.kind != TypeKind::Builtin) return false;
+    }
+    return true;
+}
+
+bool names_undeduced(Deduction* d, QualType t, u32 depth);
+
+// Whether a parameter of `d`'s template is a value whose type names another parameter, "template <class T, T V>": a
+// value of a type that is written out orders it, [temp.func.order], which deducing one from the other does not show.
+// Not one with a default that none of the first `argc` parameters of function `fn` names, "template <class T,
+// enable_if_t<B, int> = 0> void swap(T&, T&)": nothing is deduced for it, so it orders nothing.
+static bool value_type_may_order(Sema* s, Deduction* d, u32 fn, u32 argc) {
+    const QualType written = decl_type_written(s, fn);
+    const Type ft = written != 0 ? canonical_type(s, written) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c < argc) return true;
+    for (u32 i = 0; i < d->count; ++i) {
+        const u32 param = d->params[i];
+        if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam) continue;
+        const QualType type = decl_type(s, param, 0);
+        if (type != 0 && !is_unresolved(s, type)) continue;
+        if (s->p->decls.data[param].init == 0) return true;
+        for (u32 k = 0; k < d->count; ++k) {
+            const DeclKind kind = s->p->decls.data[d->params[k]].kind;
+            d->slots[k].kind = k == i ? ArgKind::None : kind == DeclKind::TemplateTypeParam ? ArgKind::Type : ArgKind::Value;
+        }
+        for (u32 k = 0; k < argc; ++k) {
+            if (names_undeduced(d, s->type_lists.data[ft.b + k], 0)) return true;
+        }
+    }
+    return false;
+}
+
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;
     u32 b_fn = p->decls.data[b].target;
     if (a == b || a_fn == 0 || b_fn == 0 || function_template_again(s, a, b)) return false;
-    if (!deducible_from(s, a, b, argc) || !deducible_from(s, b, a, argc) || reference_qualifier_order(s, a, b, argc) != 0) return false;
+    const bool from_b = deducible_from(s, a, b, argc);
+    const bool from_a = deducible_from(s, b, a, argc);
+    // (Each deducible from the other, or neither: "f(T*, U)" and "f(T, U*)". Neither is only told where every
+    // parameter type is made of the template's parameters, pointers, references and builtin types, so that a
+    // deduction that fails has really failed.)
+    if (from_a != from_b || reference_qualifier_order(s, a, b, argc) != 0) return false;
+    if (!from_a && (!parameters_are_plain(s, a_fn, argc) || !parameters_are_plain(s, b_fn, argc))) return false;
     Deduction da = {};
     Deduction db = {};
     deduction_begin(s, &da, a);
@@ -3591,6 +3655,7 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     for (u32 i = 0; i < db.count; ++i) {
         if (is_constrained_param(s, db.params[i])) return false;
     }
+    if (value_type_may_order(s, &da, a_fn, argc) || value_type_may_order(s, &db, b_fn, argc)) return false;
     if (trailing_requires(s, a_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
     // Neither constrained, or each by a requires-clause with a part of its own, which the
     // other's does not imply.
@@ -3920,7 +3985,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             for (u32 k = i; k < written_count; ++k) {
                 if (written[k].kind != ArgKind::Type && written[k].kind != ArgKind::Value && written[k].kind != ArgKind::Template) return -1;
             }
-            for (u32 k = i; k < written_count; ++k) s->targs.push(written[k]);
+            for (u32 k = i; k < written_count; ++k) {
+                TArg element = written[k];
+                keep_auto_type(s, d.params[i], &element);
+                s->targs.push(element);
+            }
             d.slots[i] = pack;
             if (i < 64) d.written_packs |= u64{1} << i;
             break;
@@ -3960,6 +4029,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             return 0;
         }
         d.slots[i] = written[i];
+        keep_auto_type(s, d.params[i], &d.slots[i]);
         if (written[i].reserved == kArgBraced) {
             // A list in braces, "f<{10, 20}>()": the object of the parameter's class its constructor makes of it.
             QualType record = param_kind == DeclKind::TemplateValueParam ? value_param_type(s, tmpl, parent, d.params[i], d.slots, i) : 0;
@@ -5322,8 +5392,9 @@ bool args_equal(const Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb) {
                 if (!args_equal(s, s->targs.data + a[i].value, 1, s->targs.data + b[i].value, 1)) return false;
                 break;
             case ArgKind::Value:
-                // The types are the parameter's on both sides, or not known on one.
+                // The types are the parameter's on both sides, or not known on one. (But a parameter declared "auto" has the value's.)
                 if (a[i].value != b[i].value) return false;
+                if (a[i].reserved == 0 && b[i].reserved == 0 && a[i].reserved2 == kArgAutoType && b[i].reserved2 == kArgAutoType && a[i].type != b[i].type) return false;
                 break;
             default:
                 if (a[i].value != b[i].value) return false;
@@ -5386,11 +5457,14 @@ static bool expanded_by_decltype(Sema* s, u32 t, u32 end) {
     return false;
 }
 
-static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count, bool skip_inner) {
+// `whole`: the pack's own arguments are read, past the element an expansion around this one has
+// it bound to.
+static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count, bool skip_inner, bool whole = false) {
     const Parser* p = s->p;
     *found = 0;
     *count = 0;
     bool ok = true;
+    bool bound_to_element = false;
     for (u32 t = first; t < end; ++t) {
         const PpToken& tok = tok_at(s, t);
         // (Or "auto" of an abbreviated function template's pack, "auto... xs": its invented parameter.)
@@ -5427,7 +5501,10 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         // after it, for a local alias that expands it: see read_decl_type.)
         for (u32 i = s->pack_subs.count; i-- > 0;) {
             if (s->pack_subs.data[i].param != decl) continue;
-            seen = seen || s->pack_subs.data[i].arg.kind != ArgKind::Pack;
+            if (s->pack_subs.data[i].arg.kind != ArgKind::Pack && !function_pack) {
+                bound_to_element = true;
+                seen = seen || !whole;
+            }
             break;
         }
         if (seen) continue;
@@ -5442,7 +5519,7 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
             if (*found < cap) out[(*found)++] = decl;
             continue;
         }
-        if (!find_binding(s, env.inst, decl, &arg) || arg.kind != ArgKind::Pack) {
+        if (!(whole ? find_whole_binding(s, env.inst, decl, &arg) : find_binding(s, env.inst, decl, &arg)) || arg.kind != ArgKind::Pack) {
             ok = false;
             if (*found < cap) out[(*found)++] = decl;
             continue;
@@ -5455,6 +5532,9 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         *count = pack_count(arg);
         if (*found < cap) out[(*found)++] = decl;
     }
+    // ("p<T, list<T...>>...": the inner expansion names only a pack the outer one has bound to
+    // an element, and expands the whole of it.)
+    if (*found == 0 && bound_to_element && !whole) return find_packs_in(s, first, end, env, out, cap, found, count, skip_inner, true);
     return ok && *found != 0;
 }
 
@@ -5498,7 +5578,9 @@ void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index) {
                     }
                 }
             }
-        } else if (find_binding(s, env.inst, packs[i], &arg) && arg.kind == ArgKind::Pack && index < pack_count(arg)) {
+        } else if (((find_binding(s, env.inst, packs[i], &arg) && arg.kind == ArgKind::Pack) ||
+                    (find_whole_binding(s, env.inst, packs[i], &arg) && arg.kind == ArgKind::Pack)) &&
+                   index < pack_count(arg)) {
             sub.arg = s->targs.data[pack_first(arg) + index];
         }
         s->pack_subs.push(sub);

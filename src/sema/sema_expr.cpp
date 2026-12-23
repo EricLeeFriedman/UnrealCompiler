@@ -6447,6 +6447,11 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
             param = canonical(s, pc.a);
             pc = type_of(s, param);
         }
+        // (An array of unknown bound, "int (&&)[]": the list's count of elements bounds it.)
+        if (pc.kind == TypeKind::Array && pc.b == 0 && (pc.flags & kTypeIncomplete) && args[i].list_count != 0) {
+            param = type_array(s, pc.a, args[i].list_count, false) | qt_quals(param);
+            pc = type_of(s, param);
+        }
         // (A std::initializer_list is made from the elements by no constructor: chosen
         // for them, they convert.)
         u32 list_tmpl = pc.kind == TypeKind::Record && pc.d != 0 ? s->insts.data[pc.d].tmpl : 0;

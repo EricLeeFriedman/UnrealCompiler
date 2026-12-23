@@ -4342,6 +4342,24 @@ Val conditional_made(Emit* e, u32 node, Str into);
 void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 count, Str to);
 Val rvalue_for(Emit* e, u32 node, QualType target);
 
+// The type of the temporary that the list `list` makes for a reference to the array `type`: with
+// no bound written, "const int (&)[]", the list's number of elements is its bound
+// ([dcl.init.list]/3.10). The parameter's type has no size to hold them.
+QualType bounded_by_list(Emit* e, QualType type, u32 list) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type at = canonical_type(s, type);
+    if (at.kind != TypeKind::Array || !(at.flags & kTypeIncomplete) || p->nodes.data[list].kind != NodeKind::InitList) return type;
+    u32 count = 0;
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next, ++count) {
+        if (p->nodes.data[item].kind == NodeKind::Pack) {
+            fail(e, "a list of expanded packs for an array of unknown bound");
+            return type;
+        }
+    }
+    return type_array(s, at.a, count, false) | qt_quals(type);
+}
+
 // The value of "this".
 Str this_pointer(Emit* e) {
     if (e->this_at.len != 0) return e->this_at;
@@ -10328,6 +10346,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 }
                 if (converted.len == 0 && canonical_type(s, made_type).kind == TypeKind::Array) {
                     // ("count({1, 2, 3})" for "const T (&)[N]": a temporary array of them.)
+                    made_type = bounded_by_list(e, made_type, arg);
+                    if (e->why != nullptr) return Val{};
                     u64 made_size = 0;
                     u32 made_align = 0;
                     Why made_why = Why::None;
@@ -23464,6 +23484,76 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
     }
 }
 
+// Whether the name `named` is that of a member function, or a member function template.
+bool member_function_name(const Parser* p, u32 named) {
+    const Decl& d = p->decls.data[named];
+    return p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclFriend) &&
+           (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::UsingDecl);
+}
+
+// Whether the class `cls` is the one `decl` declares, or has it among its bases.
+bool class_is_or_derives(Sema* s, u32 cls, u32 inst, u32 decl, u32 depth) {
+    if (cls == decl) return true;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (depth > 100 || !class_pattern(s, cls, inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+    if (def == decl) return true;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].decl != 0 && class_is_or_derives(s, bases[i].decl, bases[i].inst, decl, depth + 1)) return true;
+    }
+    return false;
+}
+
+// Whether a function in the overload set of `named` is a member that is not static. A qualified
+// name, "Other::f", needs "this" only where it names this class or a base of it.
+bool overloads_need_this(Emit* e, u32 named, bool qualified) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Decl& first = p->decls.data[named];
+    if (qualified && e->this_class != 0) {
+        const Type own = canonical_type(s, e->this_class);
+        if (!class_is_or_derives(s, own.a, own.d, p->scopes.data[first.scope].owner, 0)) return false;
+    }
+    for (u32 x = named; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope != first.scope || p->decls.data[x].name != first.name) continue;
+        // (A using-declaration of a base's member, "using Base::Bar;": the function it brings in.)
+        u32 fn = p->decls.data[x].kind == DeclKind::FunctionTemplate ? p->decls.data[x].target : x;
+        for (u32 hops = 0; hops < 8 && fn != 0 && p->decls.data[fn].kind == DeclKind::UsingDecl; ++hops) fn = p->decls.data[fn].target;
+        if (fn != 0 && p->decls.data[fn].kind == DeclKind::FunctionTemplate) fn = p->decls.data[fn].target;
+        if (fn == 0) continue;
+        if (p->decls.data[fn].kind == DeclKind::Field || !has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;
+    }
+    return false;
+}
+
+// Whether the call at `node` of the member function name `named` needs "this",
+// [expr.prim.lambda.capture]/7: where no argument's type depends on the lambda's own parameters,
+// as the function chosen does; where one does, as any function it might choose.
+bool call_needs_this(Emit* e, u32 node, u32 named) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 callee = p->nodes.data[node].first;
+    bool dependent = false;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0 && !dependent; arg = p->nodes.data[arg].next) {
+        if (p->nodes.data[arg].kind == NodeKind::Pack) {
+            dependent = true;
+            break;
+        }
+        Expr typed = body_expr(&e->typer, arg);
+        dependent = p->nodes.data[arg].kind != NodeKind::InitList && (typed.type == 0 || is_unresolved(s, typed.type));
+    }
+    u32 chosen = 0;
+    u32 chosen_inst = 0;
+    if (!dependent && body_callee(&e->typer, node, &chosen, &chosen_inst)) {
+        u32 fn = p->decls.data[chosen].kind == DeclKind::FunctionTemplate ? p->decls.data[chosen].target : chosen;
+        return p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, fn, 0), Kw::static_);
+    }
+    return overloads_need_this(e, named, tok_is(s, p->nodes.data[callee].tok - 1, Tok::ColonColon));
+}
+
 // Whether the tree at `node` names "this", or a member of the class that is not static by its
 // name ("m" is "this->m", "Base::f()" is "this->Base::f()").
 bool names_this(Emit* e, u32 node, u32 depth) {
@@ -23472,6 +23562,23 @@ bool names_this(Emit* e, u32 node, u32 depth) {
     if (node == 0 || depth > 400) return node != 0;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::This) return true;
+    // (An operand that is not evaluated captures nothing: that of "sizeof", "alignof", "noexcept",
+    // and of "typeid" but where it is a glvalue of a class that may be polymorphic.)
+    if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Noexcept) return false;
+    if (n.kind == NodeKind::Typeid && n.first != 0) {
+        Expr operand = body_expr(&e->typer, n.first);
+        if (operand.type == 0 || is_unresolved(s, operand.type) || operand.category == kPrvalue || canonical_type(s, operand.type).kind != TypeKind::Record) return false;
+    }
+    if (n.kind == NodeKind::Call && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name) {
+        u32 callee = p->nodes.data[n.first].ref;
+        u32 callee_inst = 0;
+        if (callee == 0 && !body_name(&e->typer, n.first, &callee, &callee_inst)) callee = 0;
+        if (callee != 0 && member_function_name(p, callee)) {
+            bool needs = call_needs_this(e, node, callee);
+            for (u32 arg = p->nodes.data[n.first].next; arg != 0 && !needs; arg = p->nodes.data[arg].next) needs = names_this(e, arg, depth + 1);
+            return needs;
+        }
+    }
     // (A name the parser found nothing for, "SuperType::GetPathName" of a base that is a
     // template's parameter: as the function's typer finds it.)
     u32 named = n.ref;
@@ -23481,14 +23588,7 @@ bool names_this(Emit* e, u32 node, u32 depth) {
         const Decl& d = p->decls.data[named];
         bool member = p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclFriend);
         if (member && d.kind == DeclKind::Field) return true;
-        if (member && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::UsingDecl)) {
-            // (A using-declaration of a base's member, "using Base::Bar;": the function it brings in.)
-            u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : named;
-            for (u32 hops = 0; hops < 8 && fn != 0 && p->decls.data[fn].kind == DeclKind::UsingDecl; ++hops) fn = p->decls.data[fn].target;
-            if (fn != 0 && p->decls.data[fn].kind == DeclKind::FunctionTemplate) fn = p->decls.data[fn].target;
-            if (fn != 0 && p->decls.data[fn].kind == DeclKind::Field) return true;
-            if (fn != 0 && !has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;
-        }
+        if (member_function_name(p, named) && overloads_need_this(e, named, tok_is(s, n.tok - 1, Tok::ColonColon))) return true;
     }
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 decl = n.ref; decl < n.extra; ++decl) {

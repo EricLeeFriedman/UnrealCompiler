@@ -3531,6 +3531,12 @@ static void template_argument_expansions(Sema* s, u32 first, u32 end, InnerExpan
 
 bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner);
 
+// "throw x", in parentheses or not.
+bool is_throw_operand(const Parser* p, u32 node) {
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    return p->nodes.data[node].kind == NodeKind::Throw;
+}
+
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out) {
     const Parser* p = t->s->p;
     const Node n = p->nodes.data[pack_node];
@@ -10366,12 +10372,6 @@ static QualType noexcept_composite(Sema* s, QualType a, QualType b) {
     QualType plain_a = type_without_noexcept(s, a & ~kQualMask);
     if (plain_a != type_without_noexcept(s, b & ~kQualMask)) return 0;
     return plain_a;
-}
-
-// "throw x", in parentheses or not.
-static bool is_throw_operand(const Parser* p, u32 node) {
-    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
-    return p->nodes.data[node].kind == NodeKind::Throw;
 }
 
 Expr conditional_expr(Typer* t, const Node& n, u32 depth) {

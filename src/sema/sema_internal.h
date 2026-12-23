@@ -612,6 +612,8 @@ struct PackUse {
 UC_ASSERT_PLAIN_DATA(PackUse);
 // False if the node is not such an argument, or its packs have no arguments here.
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
+// "throw x", in parentheses or not.
+bool is_throw_operand(const Parser* p, u32 node);
 // Whether the parameter type `pattern` certainly cannot be made the type `given`, whatever its
 // template parameters are (see its definition).
 bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth);

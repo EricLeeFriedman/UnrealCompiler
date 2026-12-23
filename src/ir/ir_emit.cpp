@@ -9763,12 +9763,6 @@ Val elvis_made(Emit* e, const Expr& typed, u32 first, u32 second, Str into) {
     return v;
 }
 
-// "throw x", in parentheses or not.
-static bool is_throw_operand(const Parser* p, u32 node) {
-    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
-    return p->nodes.data[node].kind == NodeKind::Throw;
-}
-
 Val conditional_made(Emit* e, u32 node, Str into) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];

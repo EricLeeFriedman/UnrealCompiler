@@ -1,0 +1,25 @@
+// A union with a member whose assignment is not trivial has no assignment, and neither has a class holding it.
+struct A { int v; A(const A&) {} };
+struct B { int v; B& operator=(const B&) { return *this; } };
+struct C { int v; C& operator=(C&&) { return *this; } };
+struct D { int v; };
+struct AnA { union { A a; int i; }; };
+struct AnB { union { B b; int i; }; };
+struct AnC { union { C c; int i; }; };
+struct AnD { union { D d; int i; }; };
+union UB { B b; int i; };
+union UD { D d; int i; };
+struct HB { UB u; };
+struct HD { UD u; int n; };
+struct WB { union { B b; int i; }; WB& operator=(const WB&) { return *this; } };
+int run() {
+    int r = 0;
+    r = r * 4 + __is_assignable(AnB&, const AnB&) + 2 * __is_assignable(AnB&, AnB&&);
+    r = r * 4 + __is_assignable(AnC&, const AnC&) + 2 * __is_assignable(AnC&, AnC&&);
+    r = r * 4 + __is_assignable(AnD&, const AnD&) + 2 * __is_assignable(AnD&, AnD&&);
+    r = r * 4 + __is_assignable(UB&, const UB&) + 2 * __is_assignable(UB&, UB&&);
+    r = r * 4 + __is_assignable(UD&, const UD&) + 2 * __is_assignable(UD&, UD&&);
+    r = r * 4 + __is_assignable(HB&, const HB&) + 2 * __is_assignable(HB&, HB&&);
+    r = r * 4 + __is_assignable(HD&, const HD&) + 2 * __is_assignable(HD&, HD&&);
+    return r % 251;
+}

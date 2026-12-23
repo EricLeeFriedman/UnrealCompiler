@@ -375,7 +375,7 @@ static bool char_at(Str text, u64& i, bool narrow, u64* out) {
         c = ok ? text.data[i] : 0;
         u64 brace = i + 1;
         u32 braced = 0;
-        if (brace < text.len && text.data[brace] == '{') {
+        if (brace < text.len && text.data[brace] == '{' && (c == 'x' || c == 'u' || c == 'o')) {
             ok = read_braced_escape(c, text.data, text.len, &brace, &braced);
             value = braced;
             i = ok ? brace - 1 : i;

@@ -86,7 +86,7 @@ enum class NameKind : u8 {
 
 u32 scope_push(Parser* p, ScopeKind kind, u32 owner);
 void scope_pop(Parser* p);
-void scope_link(Parser* p, u32 from, u32 to, bool dependent = false);
+void scope_link(Parser* p, u32 from, u32 to, bool dependent = false, bool is_virtual = false);
 // Whether a name in tokens [first, last) is a template parameter or a type that depends on one.
 bool tokens_depend(Parser* p, u32 first, u32 last);
 // The innermost scope from `scope` outward that declarations go into (not a template

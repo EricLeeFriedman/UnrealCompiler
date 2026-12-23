@@ -1,0 +1,62 @@
+struct Base {
+  int x = 1;
+  int f() { return 1; }
+  static int s() { return 1; }
+  enum { e = 1 };
+};
+struct Mid : virtual Base {
+  int x = 2;
+  int f() { return 2; }
+  static int s() { return 2; }
+  enum { e = 2 };
+};
+struct Other : virtual Base {};
+struct Last : Other, Mid {
+  int call() { return f(); }
+  int through_this() { return this->f(); }
+  int stat() { return s(); }
+  int num() { return e; }
+  int field() { return x; }
+};
+struct First : Mid, Other {
+  int call() { return f(); }
+  int field() { return x; }
+};
+struct Direct : Base {
+  int x = 3;
+  int f() { return 3; }
+};
+struct Under : Direct {
+  int call() { return f() * 10 + x; }
+};
+// Names in a base that is a template's instance, through a lambda, a using-declaration, and as a type and an enumerator.
+template <class X> struct Temp : virtual Base {
+  int x = 5;
+  typedef long long T;
+};
+struct Beside : Other, Temp<int> {
+  int field() { return x; }
+  int lambda() { return [this] { return x + f(); }(); }
+  int width() { return (int)sizeof(T); }
+};
+struct Named : Other, Mid {
+  using Mid::f;
+  int call() { return f(); }
+};
+struct Deeper : virtual Other {};
+struct Three : Deeper, Mid {
+  int call() { return x * 10 + f(); }
+};
+int more() {
+  Beside a;
+  Named b;
+  Three c;
+  return a.field() + a.lambda() * 10 + a.width() * 100 + b.call() * 1000 + c.call() * 10000 + a.x;
+}
+int run() {
+  Last a;
+  First b;
+  Under u;
+  return a.call() + a.through_this() * 10 + a.stat() * 100 + a.num() * 1000 + a.field() + a.f() + a.x + b.call() + b.field() +
+         u.call() + Last::s() + Last::e;
+}

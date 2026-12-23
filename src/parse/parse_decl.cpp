@@ -531,10 +531,12 @@ bool function_definition(Parser* p, Declarator* d, u32 decl, DeclCtx ctx) {
 
 bool parse_base_clause(Parser* p, u32 class_scope) {
     for (;;) {
+        bool is_virtual = false;
         for (;;) {
             if (skip_attributes(p)) continue;
             Kw k = kw(p);
             if (k != Kw::virtual_ && k != Kw::public_ && k != Kw::protected_ && k != Kw::private_) break;
+            is_virtual |= k == Kw::virtual_;
             bump(p);
         }
         bool known = false;
@@ -561,7 +563,7 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
                 bool dependent = false;
                 u32 base_scope = qualifier_scope(p, n.decl, &dependent);
                 if (base_scope != 0) {
-                    scope_link(p, class_scope, base_scope, (n.flags & kNameHasTemplateArgs) && tokens_depend(p, name_first, p->pos));
+                    scope_link(p, class_scope, base_scope, (n.flags & kNameHasTemplateArgs) && tokens_depend(p, name_first, p->pos), is_virtual);
                     // With template arguments, a specialization may be what is inherited.
                     known = !(n.flags & kNameHasTemplateArgs);
                 }

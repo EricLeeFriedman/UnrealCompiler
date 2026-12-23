@@ -870,13 +870,14 @@ bool tokens_depend(Parser* p, u32 first, u32 last) {
     return false;
 }
 
-void scope_link(Parser* p, u32 from, u32 to, bool dependent) {
+void scope_link(Parser* p, u32 from, u32 to, bool dependent, bool is_virtual) {
     if (from == 0 || to == 0 || from == to) return;
     for (u32 l = p->scopes.data[from].first_link; l != 0; l = p->links.data[l].next) {
         if (p->links.data[l].scope == to) return;
     }
-    ScopeLink link = {to, p->scopes.data[from].first_link, p->pos, dependent ? 1u : 0u};
+    ScopeLink link = {to, p->scopes.data[from].first_link, p->pos, dependent ? 1u : 0u, is_virtual ? 1u : 0u};
     p->scopes.data[from].first_link = p->links.push(link);
+    if (p->scopes.data[from].kind == ScopeKind::Class && (is_virtual || (p->scopes.data[to].flags & kScopeVirtualBase))) p->scopes.data[from].flags |= kScopeVirtualBase;
 }
 
 u32 scope_for_declaration(const Parser* p, u32 scope) {
@@ -1080,12 +1081,58 @@ u32 lookup_local(Parser* p, u32 scope, u32 name) {
     return decl == 0 ? 0 : *found;
 }
 
+// Where a name is found in a class that has virtual bases: each class reached that declares it.
+struct VirtualHit {
+    u32 scope;
+    u32 decl;
+};
+UC_ASSERT_PLAIN_DATA(VirtualHit);
+
+static void collect_members(Parser* p, u32 scope, u32 name, bool inner, VirtualHit (&hits)[16], u32* count, u32 depth) {
+    for (u32 i = 0; i < *count; ++i) {
+        if (hits[i].scope == scope) return;  // (a virtual base, reached again: one subobject)
+    }
+    if (u32 found = lookup_local(p, scope, name)) {
+        if (*count < 16) hits[(*count)++] = VirtualHit{scope, found};
+        return;
+    }
+    const Scope& s = p->scopes.data[scope];
+    if (s.flags & kScopeDependentBase) p->lookup_dependent = true;
+    for (u32 l = s.first_link; l != 0 && depth < 32; l = p->links.data[l].next) {
+        if (!inner && p->lookup_skip_dependent && p->links.data[l].dependent) continue;
+        collect_members(p, p->links.data[l].scope, name, true, hits, count, depth + 1);
+    }
+}
+
+// Whether `base` is a virtual base of the class of scope `from`, direct or not.
+static bool virtual_base_of(const Parser* p, u32 from, u32 base, bool through_virtual, u32 depth) {
+    for (u32 l = p->scopes.data[from].first_link; l != 0 && depth < 32; l = p->links.data[l].next) {
+        const bool passed = through_virtual || p->links.data[l].is_virtual;
+        if (passed && p->links.data[l].scope == base) return true;
+        if (virtual_base_of(p, p->links.data[l].scope, base, passed, depth + 1)) return true;
+    }
+    return false;
+}
+
 static u32 lookup_linked(Parser* p, u32 scope, u32 name, bool inner = false) {
     Scope* s = &p->scopes.data[scope];
     if (s->stamp == p->stamp) return 0;
     s->stamp = p->stamp;
     if (u32 found = lookup_local(p, scope, name)) return found;
     if (s->flags & kScopeDependentBase) p->lookup_dependent = true;
+    if (s->flags & kScopeVirtualBase) {
+        // A name in a virtual base is hidden by one a class derived from that base declares, whichever path reaches it first,
+        // [class.member.lookup]/6.
+        VirtualHit hits[16] = {};
+        u32 count = 0;
+        collect_members(p, scope, name, inner, hits, &count, 0);
+        for (u32 i = 0; i < count; ++i) {
+            bool hidden = false;
+            for (u32 k = 0; k < count && !hidden; ++k) hidden = k != i && virtual_base_of(p, hits[k].scope, hits[i].scope, false, 0);
+            if (!hidden) return hits[i].decl;
+        }
+        return 0;
+    }
     for (u32 l = s->first_link; l != 0; l = p->links.data[l].next) {
         // (An unqualified name is not looked up in a base that depends on a template parameter, [temp.dep]/3: a name
         // the enclosing scopes declare is that one. Found nowhere, it is looked up again in the instance.)

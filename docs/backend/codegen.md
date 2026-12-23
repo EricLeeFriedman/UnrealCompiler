@@ -17,7 +17,7 @@ parts are, what is not generated yet, and how it is tested.
 | `cg_asm.cpp`, `asm_text.cpp` | Inline assembly: its operands and registers; the assembler for its text |
 | `x64.h`, `x64.cpp` | The encoder: a function for each shape of instruction |
 | `coff.h`, `coff.cpp` | The object writer: sections, COMDATs, symbols, relocations, `.pdata` and `.xdata` |
-| `codeview.h`, `codeview.cpp`, `metadata.h`, `metadata.cpp` | [Debug information](#debug-information); reading the metadata nodes it comes from |
+| `codeview.h`, `codeview.cpp`, `codeview_types.h`, `codeview_types.cpp`, `blake3.h`, `blake3.cpp`, `metadata.h`, `metadata.cpp` | [Debug information](#debug-information): the symbols, the types, the hash of a type, and reading the metadata nodes they come from |
 | `coro.h`, `coro.cpp` | Before all of it: coroutines made into ordinary functions ([coroutines.md](coroutines.md)) |
 | `compile.h`, `compile.cpp` | The steps in a row, as `ucc.exe` calls them with `UCC_BACKEND=ours` ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
 
@@ -89,22 +89,40 @@ Against LLVM's objects: the states and tables describe the same tries, handlers 
 ## Debug information
 
 A module whose flags ask for CodeView (`frontend_debug_info = 1`, or clang's `-g -gcodeview`) gets
-`.debug$S` sections, from which the linker makes the PDB. The code and everything else in the object
-are the same with and without them.
+`.debug$S`, `.debug$T` and `.debug$H` sections, from which the linker makes the PDB. The code and
+everything else in the object are the same with and without them.
 
-While the generator writes a function it notes the offset at which each new line starts
-(`Codegen::lines`), as LLVM does at `-O0`: an instruction with no line of its own goes with the one
-before, the prologue has the line the function starts on, and the epilogue the line of the last
-`return`. `codeview.cpp` turns that into, for each function, a record with its name, size and frame, and its
-line table. A function in a COMDAT has them in a section that goes with the COMDAT, so the linker drops
-both together. The table of source files comes last.
+- **Lines.** While the generator writes a function it notes the offset at which each new line starts
+  (`Codegen::lines`), as LLVM does at `-O0`: an instruction with no line of its own goes with the
+  one before, the prologue has the line the function starts on, and the epilogue the line of the
+  last `return`.
+- **Functions** (`codeview.cpp`). Each has a record with its name, type, size and frame, its
+  variables, and its line table. A function in a COMDAT has them in a section that goes with the
+  COMDAT, so the linker drops both together. The table of source files comes last.
+- **Variables.** Each has its type and where it is: at an offset in the frame, or in a callee-saved
+  register between the first and the last block that use it (`write_var_places`). A funclet finds
+  those in the frame through `rbp`.
+- **Types** (`codeview_types.cpp`) are the records LLVM writes, in its order, so that a class
+  described by an object of either backend is the same class to the linker.
+- **Hashes** (`.debug$H`), when the module has the `CodeViewGHash` flag: of each type, by which
+  `lld-link /debug:ghash` merges types without reading them.
 
-**What is not written yet.** Types and variables: a debugger shows none, and the type of every
-function is 0. Also not: columns, the build record (`S_BUILDINFO`), which calls were inlined into a function by the
-module's maker (the line is that of the outermost call), annotations, heap allocation sites and jump table records.
+**What is not written.**
 
-**One thing differs from LLVM's on purpose:** a variable read from its register has no code, so a line
-that does only that has no entry. A breakpoint there stops at the next line that has one.
+- A variable that nothing reads has no place in our code, and says that it is optimized out. So does
+  one in a coroutine's frame, and one aligned to more than 16 bytes.
+- Global variables and constants, which our frontend does not describe either.
+- The blocks inside a function: all its variables are the function's. Our frontend describes no
+  blocks.
+- Columns, the command line in the build record, which calls were inlined into a function by the
+  module's maker (the line is that of the outermost call), annotations, heap allocation sites and
+  jump table records.
+
+**What differs from LLVM's on purpose.** A variable read from its register has no code, so a line
+that does only that has no entry: a breakpoint there stops at the next line that has one. The table
+of a class's virtual functions says what kind of pointers it has, where LLVM writes 0. And a
+reference to a variable of 64 bytes or more has the size of a pointer, where LLVM's has the
+variable's, which does not fit.
 
 ## How it is tested
 
@@ -129,9 +147,9 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
 - **Objects.** `compare_objects.py` compares everything in the object that does not follow from the
   code with LLVM's object: data bytes, relocations, sections, COMDATs, symbols.
 - **Debug information.** `compare_debug_info.py` compares it with LLVM's for the same module: the
-  functions, their names and flags, the source files, the first line of each function and the line of
-  every call. `debug_info_test.py`, one of the repository's tests, checks on every recorded module that it is well formed and
-  changes nothing else in the object. `debugger_test.py` runs a program in the Windows debugger.
+  functions, their names and flags, the source files, the first line of each function, the line of
+  every call, every type and its hash, and each function's variables and their types. `debug_info_test.py`, one of the repository's tests, checks on every recorded module that it is well formed and
+  changes nothing else in the object. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables.
 - **`__vectorcall`.** `vectorcall_test.py` makes C functions with random parameters and results, and
   has our objects call LLVM's and LLVM's call ours.
 - **`tests/backend/codegen`** has a small program for each thing found that no suite has in it.

@@ -1,6 +1,7 @@
 // Unit tests for the backend's IR: what the reader builds from LLVM IR text, what the printer
 // writes back, and what the verifier refuses. (Whole modules are covered by `ucc-backend roundtrip`
 // over tests/ir/cases and by the printed-O2 runs of the backend suites: docs/backend-testing.md.)
+#include "backend/blake3.h"
 #include "backend/ir.h"
 #include "backend/ir_print.h"
 #include "backend/ir_read.h"
@@ -183,7 +184,13 @@ TEST(ir_names_survive_the_name_table_growing) {
 
 // Two lines, one of them of a call inlined into the other; a node numbered far above the rest, as the
 // linker options of cc_compile.cpp are; and a name with escapes.
-const char* const LINES = R"(define dso_local i32 @f(i32 %n) !dbg !4 {
+const char* const LINES = R"(declare void @llvm.dbg.declare(metadata, metadata, metadata)
+define dso_local i32 @f(i32 %n) !dbg !4 {
+  %x = alloca i32, align 4
+  %"y y" = alloca ptr, align 8
+  call void @llvm.dbg.declare(metadata ptr %x, metadata !9, metadata !DIExpression()), !dbg !7
+  #dbg_declare(ptr %"y y", !10, !DIExpression(DW_OP_deref), !7)
+  #dbg_declare(ptr %x, !10, !DIExpression(DW_OP_plus_uconst, 8), !7)
   %a = add i32 %n, 1
   %b = add i32 %a, 2, !dbg !7
   %c = add i32 %b, 3, !dbg !8
@@ -199,6 +206,8 @@ const char* const LINES = R"(define dso_local i32 @f(i32 %n) !dbg !4 {
 !4 = distinct !DISubprogram(name: "f", scope: !2, file: !2, line: 3, flags: DIFlagPrototyped | DIFlagThunk, unit: !0)
 !5 = distinct !DISubprogram(name: "g", scope: !2, file: !2, line: 80, unit: !0)
 !7 = !DILocation(line: 12, column: 5, scope: !4)
+!9 = !DILocalVariable(name: "x", arg: 1, scope: !4)
+!10 = !DILocalVariable(name: "y", scope: !4)
 !1073741824 = !{!"/DEFAULTLIB:libcmt.lib"}
 )";
 
@@ -208,12 +217,20 @@ TEST(ir_reader_keeps_lines_and_metadata) {
     const Module& m = fx.module;
     CHECK_EQ(m.compile_unit, 1u);
     CHECK_EQ(m.functions.data[1].subprogram, 5u);
-    CHECK_EQ(m.metadata.count, 9u);
+    CHECK_EQ(m.metadata.count, 11u);
     CHECK_EQ(m.inst_locs.count, m.insts.count);
     u32 first = m.functions.data[1].first_inst, count = m.functions.data[1].inst_count;
     const u32 wanted[4] = {0, 12, 12, 12};
     for (u32 i = 0; i < 4; i++) CHECK_EQ(m.debug_locs.data[m.inst_locs.data[first + count - 4 + i]].line, wanted[i]);
     CHECK_EQ(m.debug_locs.data[m.inst_locs.data[first + count - 2]].scope, 5u);
+
+    // The two variables; the third is not at the start of its slot.
+    const Function& f = m.functions.data[1];
+    REQUIRE(f.debug_var_count == 2 && m.debug_vars.count == 2);
+    CHECK_EQ(m.debug_vars.data[0].slot, 1u);
+    CHECK_EQ(m.debug_vars.data[0].node, 10u);
+    CHECK_EQ(m.debug_vars.data[1].slot, 2u);
+    CHECK_EQ(m.debug_vars.data[1].node, 11u | DEBUG_VAR_POINTER);
 
     Str file = md_line(&m, 3);
     CHECK(str_eq(md_kind(file), str_lit("DIFile")));
@@ -228,8 +245,29 @@ TEST(ir_reader_keeps_lines_and_metadata) {
     // Not a module for CodeView: nothing is kept, in tables that were used before.
     CHECK(read(&fx, SUM));
     CHECK_EQ(m.compile_unit, 0u);
-    CHECK_EQ(m.inst_locs.count + m.metadata.count + m.debug_locs.count, 0u);
+    CHECK_EQ(m.inst_locs.count + m.metadata.count + m.debug_locs.count + m.debug_vars.count, 0u);
     end(&fx);
+}
+
+// The vectors of the BLAKE3 specification: bytes that count from 0 to 250 and start again.
+TEST(blake3_is_the_one_of_its_specification) {
+    u8 data[3072];  // plain-data-ok: filled below
+    for (u32 i = 0; i < sizeof(data); i++) data[i] = static_cast<u8>(i % 251);
+    struct Vector {
+        u32 size;
+        u8 hash[8];
+    };
+    const Vector vectors[] = {
+        {0, {0xAF, 0x13, 0x49, 0xB9, 0xF5, 0xF9, 0xA1, 0xA6}},
+        {1024, {0x42, 0x21, 0x47, 0x39, 0xF0, 0x95, 0xA4, 0x06}},
+        {1025, {0xD0, 0x02, 0x78, 0xAE, 0x47, 0xEB, 0x27, 0xB3}},
+        {2048, {0xE7, 0x76, 0xB6, 0x02, 0x8C, 0x7C, 0xD2, 0x2A}},
+        {3072, {0xB9, 0x8C, 0xB0, 0xFF, 0x36, 0x23, 0xBE, 0x03}},
+    };
+    for (const Vector& v : vectors) {
+        u64 hash = blake3_64(data, v.size);
+        CHECK(memcmp(&hash, v.hash, 8) == 0);
+    }
 }
 
 TEST(ir_verifier_refuses_broken_functions) {

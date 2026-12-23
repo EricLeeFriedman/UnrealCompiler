@@ -63,6 +63,20 @@ enum : u8 {
     FRAME_ASM = 8,         // it has inline assembly
 };
 
+// Where a variable of the program is (Module::debug_vars), from `start` to `end` in the function's code. One in
+// the frame is there in the funclets too.
+struct VarPlace {
+    u32 node;    // as in DebugVar
+    u8 reg;      // the register it is in, or VAR_IN_FRAME, or VAR_NOWHERE: nothing uses it
+    u8 size;     // of what is in the register
+    u8 is_float;
+    u8 pad;
+    i32 offset;  // in the frame, from the stack pointer after the prologue
+    u32 start, end;
+};
+UC_ASSERT_PLAIN_DATA(VarPlace);
+enum : u8 { VAR_IN_FRAME = 0xFE, VAR_NOWHERE = 0xFF };
+
 struct FunctionCode {
     u32 function;  // in Module::functions
     u32 code, code_size;  // in Codegen::code; jump tables that follow the instructions included
@@ -79,6 +93,7 @@ struct FunctionCode {
     u32 frame_size;                  // what the prologue takes from the stack pointer after its pushes
     u32 pushed_size;
     u32 frame_flags;                 // FRAME_*
+    u32 first_var, var_count;        // in Codegen::vars
 };
 UC_ASSERT_PLAIN_DATA(FunctionCode);
 
@@ -127,7 +142,7 @@ struct EscapedSlot {
 UC_ASSERT_PLAIN_DATA(EscapedSlot);
 
 struct Codegen {
-    Arena arenas[13];  // one for each table, so each grows in place
+    Arena arenas[14];  // one for each table, so each grows in place
     Array<u8> code;
     Array<CodeReloc> relocs;
     Array<u16> unwind;
@@ -141,6 +156,7 @@ struct Codegen {
     Array<Str> externs;
     Array<BlockLabel> labels;
     Array<LineEntry> lines;
+    Array<VarPlace> vars;
     HashIndex pool_index;  // by the bytes and relocations of a constant
     Arena misc;
     Arena scratch;         // what one function needs; empty between functions

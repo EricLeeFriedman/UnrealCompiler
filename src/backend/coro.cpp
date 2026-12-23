@@ -1355,6 +1355,7 @@ void emit_part(Coro* c, Part part, u32 symbol) {
     c->loc = 0;
     c->out = c->f;
     c->out.symbol = symbol;
+    c->out.first_debug_var = m->debug_vars.count;
     c->out.first_inst = m->insts.count;
     c->out.first_block = m->blocks.count;
     c->out.first_extra = m->extra.count;
@@ -1401,6 +1402,15 @@ void emit_part(Coro* c, Part part, u32 symbol) {
     c->out.inst_count = m->insts.count - c->out.first_inst;
     c->out.block_count = m->blocks.count - c->out.first_block;
     c->out.extra_count = m->extra.count - c->out.first_extra;
+    // The variables that are on the stack of this part have a slot. Where one in the coroutine's frame is a
+    // debugger is not told.
+    for (u32 i = 0; i < c->f.debug_var_count; i++) {
+        DebugVar var = m->debug_vars.data[c->f.first_debug_var + i];
+        var.slot = made_by(c->map[var.slot]);
+        if (var.slot >= c->out.inst_count || m->insts.data[c->out.first_inst + var.slot].op != OP_ALLOCA) var.slot = DEBUG_VAR_NO_SLOT;
+        m->debug_vars.push(var);
+    }
+    c->out.debug_var_count = m->debug_vars.count - c->out.first_debug_var;
     temp_end(temp);
 }
 

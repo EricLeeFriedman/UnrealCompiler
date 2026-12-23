@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Debug information in our backend's objects: every case of tests/ir/cases, written by the frontend with
-and without it. The object of the first must be the object of the second plus .debug$S sections, and what
-is in those must hold together and describe every function (docs/backend/codegen.md, "Debug information").
+and without it. The object of the first must be the object of the second plus .debug$S, .debug$T and .debug$H
+sections, and what is in those must hold together and describe every function (docs/backend/codegen.md, "Debug information").
 
     debug_info_test.py <ucc-frontend> <ucc-backend> <work dir>
 
@@ -20,13 +20,14 @@ import compare_debug_info  # noqa: E402
 import compare_objects  # noqa: E402
 import debug_info_test as modules  # noqa: E402
 
+DEBUG_SECTIONS = (".debug$S", ".debug$T", ".debug$H")
 DESCRIBED = re.compile(r"^define .* !dbg !\d+", re.M)
 MARKED = re.compile(r"^!llvm\.dbg\.cu = ", re.M)
 
 
 def without_debug_info(obj):
-    """Everything in the object but .debug$S, with section numbers and symbol indexes made names."""
-    left = [s for s in obj.sections[1:] if s.name != ".debug$S"]
+    """Everything in the object but its debug information, with section numbers and symbol indexes made names."""
+    left = [s for s in obj.sections[1:] if s.name not in DEBUG_SECTIONS]
     number = {s.number: i for i, s in enumerate(left)}
     place = lambda section: number.get(section, "gone") if section > 0 else section
     symbols = [y for y in obj.symbols.values() if y.section <= 0 or y.section in number]

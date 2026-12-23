@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A session in the Windows debugger (cdb) with a program whose objects our backend made: a breakpoint by
-source line, steps, call stacks with function names and lines, a handler, and a function of a COMDAT.
+source line, steps, call stacks with function names and lines, a handler, a function of a COMDAT, and the
+values of variables, which are in registers or in the frame, in a function and in its handler.
 
     debugger_test.py --ucc UCC.exe --clang-cl CLANG_CL.exe --work DIR [--cdb CDB.exe]
 
@@ -140,12 +141,12 @@ def session():
     s.step("start", ".lines -e", "l+t", "l-s", f"bp `prog!prog.cpp:{LINE['leaf-first']}`", "bl")
     s.step("in-leaf", "g", "k")
     s.step("step-if", "p", "k 1")
-    s.step("step-return", "p", "k 1")
+    s.step("step-return", "p", "k 1", "dv", "?? doubled + 1")
     s.step("step-out", "gu", "k 2")
-    s.step("step-over", "bd *", "p", "k 1")
-    s.step("in-handler", f"bp `prog!prog.cpp:{LINE['handler-call']}`", "g", "k")
+    s.step("step-over", "bd *", "p", "k 1", "?? this->total", "?? amount", "dt this")
+    s.step("in-handler", f"bp `prog!prog.cpp:{LINE['handler-call']}`", "g", "k", "?? problem->code", "dt problem", "?? seen")  # (a reference is a pointer to cdb)
     s.step("leaf-of-handler", f"bp `prog!prog.cpp:{LINE['leaf-return']}`", "g", "k")
-    s.step("after-handler", f"bp `prog!prog.cpp:{LINE['guarded-after']}`", "g", "k")
+    s.step("after-handler", f"bp `prog!prog.cpp:{LINE['guarded-after']}`", "g", "k", "?? seen", "?? code")
     s.step("names", "x prog!leaf", "x prog!Counter::add", "x prog!main")
     s.step("to-the-end", "bc *", "g")
     return s
@@ -179,6 +180,11 @@ def judge(out, parts):
     for name in ("leaf", "Counter::add", "main"):
         if f"prog!{name}" not in parts.get("names", ""):
             wrong.append(f"the debugger does not know {name}")
+    for step, values in (("step-return", (r"x = 0n5\b", r"doubled = 0n10\b", r"int 0n11\b")), ("step-over", (r"int 0n10\b", r"int 0n5\b", r"\+0x000 total\s+: 0n10\b")),
+                         ("in-handler", (r"\b0n200\b", r"int 0n0\b")), ("after-handler", (r"int 0n100\b", r"int 0n200\b"))):
+        for value in values:
+            if not re.search(value, parts.get(step, "")):
+                wrong.append(f"{step}: a variable is not {value}")
     if MAIN_RESULT not in out:
         wrong.append("the program did not run to its end")
     return wrong

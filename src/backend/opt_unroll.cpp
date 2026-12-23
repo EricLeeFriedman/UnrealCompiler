@@ -111,7 +111,7 @@ u32 count_rounds(const Unroll* u, u32 head, u32 latch, u32 before, Operand* coun
     if (!old || old->op != OP_LOAD || old->type != type || old->a != load->a) return 0;
     *read_in = u->block_of[op_payload(sum->a) - 1];
     if (sum->op == OP_SUB) step = static_cast<i64>(0 - static_cast<u64>(step));
-    const u32 unused = 64 - m->types.data[type].count;
+    const u32 unused = 64 - static_cast<u32>(m->types.data[type].count);
     *first = compare_ints(test->sub, value, limit);
     for (u32 n = 1; n <= MOST_ROUNDS; n++) {
         value = static_cast<i64>((static_cast<u64>(value) + static_cast<u64>(step)) << unused) >> unused;

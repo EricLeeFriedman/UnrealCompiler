@@ -739,8 +739,8 @@ void gen_gep(FnCg* c, u32 i, const Inst& inst) {
     // The address so far is `sum` + `index` << `scale` + `disp`. The last step puts it together, in the
     // register the result is wanted in. `sum` is the base itself until something is added to it.
     Reg sum = use_reg(c, x[0], T_PTR), index = NO_REG, own = NO_REG;
-    u32 scale = 0;
-    auto add_up = [&](Reg r, u32 by) {
+    u8 scale = 0;
+    auto add_up = [&](Reg r, u8 by) {
         if (own == NO_REG) own = take_g(c);
         lea(a, own, mem_index(sum, r, by, 0));
         sum = own;
@@ -771,7 +771,7 @@ void gen_gep(FnCg* c, u32 i, const Inst& inst) {
         if ((step == 1 || step == 2 || step == 4 || step == 8) && bits == 64) {
             if (index != NO_REG) add_up(index, scale);
             index = r;
-            scale = static_cast<u32>(std::countr_zero(step));
+            scale = static_cast<u8>(std::countr_zero(step));
             continue;
         }
         extend_reg(c, SCRATCH, r, min_of<u32>(bits, 64), true, 8);

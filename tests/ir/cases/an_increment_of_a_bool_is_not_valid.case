@@ -1,0 +1,6 @@
+template <class T> concept Inc = requires(T t) { ++t; };
+template <class T> concept PostInc = requires(T t) { t++; };
+template <class T> concept Dec = requires(T t) { --t; };
+int run() {
+    return Inc<bool> * 1 + PostInc<bool> * 10 + Dec<bool> * 100 + Inc<int> * 1000 + PostInc<char> * 10000 + Inc<bool&> * 100000;
+}

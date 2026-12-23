@@ -1,0 +1,3 @@
+template <class T> using L = decltype([](T x) { return x + 1; });
+template <class R, class F = L<R>> int test(R x) { F f; return f(x); }
+int run() { return test<int>(1) + test<long>(2); }

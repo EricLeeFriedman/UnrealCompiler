@@ -121,5 +121,6 @@ and `tools/engine/fetch-engine.ps1` checks it out and runs `Setup.bat`.
 
 ## License
 
-There is no license file: all rights reserved. LLVM, which the package redistributes, keeps its
-own license ([docs/packaging.md](docs/packaging.md#licensing)).
+[PolyForm Noncommercial 1.0.0](LICENSE.md): you may use, change and share UnrealCompiler for
+noncommercial purposes only; ask for a separate license for commercial use. LLVM, which the
+package redistributes, keeps its own license ([docs/packaging.md](docs/packaging.md#licensing)).

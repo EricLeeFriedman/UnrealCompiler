@@ -371,6 +371,15 @@ QualType class_param_type(Sema* s, u32 param, QualType type, const TArg& in, u32
     bool outside = false;
     u32 owner = owner_inst(s, named, parent, &outside);
     if (outside) return 0;
+    if (in.reserved == kArgBraced) {
+        // "{}" for "template <A V>": made of no arguments, as "A{}" is, [temp.arg.nontype]/1.
+        u32 list = static_cast<u32>(in.value & 0xFFFFFFFFu);
+        if (list == 0 || p->nodes.data[list].kind != NodeKind::InitList || p->nodes.data[list].first != 0) return 0;
+        // (Nothing is deduced from no argument: the class with its parameters' defaults and packs empty, where that is valid.)
+        if (class_deduction_fails(s, template_key(s, named), owner, nullptr, 0)) return 0;
+        QualType made = apply_template(s, template_key(s, named), owner, nullptr, 0, name_tok);
+        return made != 0 && !is_unresolved(s, made) ? made : 0;
+    }
     Expr arg = {};
     arg.type = in.type;
     arg.category = kLvalue;
@@ -496,7 +505,8 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
             if (in.reserved == kArgBraced) {
                 // A list in braces for a parameter of class type: the object its constructor makes of the elements.
                 TArg made = {};
-                *out = braced_object_arg(s, type, in, &made) ? made : dependent_arg(Why::Constant);
+                QualType record = type == 0 || is_unresolved(s, type) ? class_param_type(s, param, type, in, parent) : type;
+                *out = braced_object_arg(s, record, in, &made) ? made : dependent_arg(Why::Constant);
                 return true;
             }
             if (in.reserved == kArgObject && parameter_object_arg(s, in, type, out)) return true;
@@ -1042,12 +1052,13 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                                                    type_record(s, s->p->decls.data[ain.tmpl].target, at.d), depth + 1);
             }
             bool template_param = s->p->decls.data[pin.tmpl].kind == DeclKind::TemplateTemplateParam;
+            bool given_param = false;
             if (template_param) {
                 // (Ordering two partial specializations, the other's template template parameter
                 // is a template of its own: "_List1<_List2<_Items...>>" beside
                 // "_List1<_List2<_Items...>, _Lists...>".)
                 const Decl& given = s->p->decls.data[ain.tmpl];
-                bool given_param = d->ordering && given.kind == DeclKind::TemplateTemplateParam;
+                given_param = d->ordering && given.kind == DeclKind::TemplateTemplateParam;
                 if (!given_param && (given.kind != DeclKind::ClassTemplate || given.target != at.a)) return false;
                 int slot = slot_of(d, pin.tmpl);
                 if (slot >= 0) {
@@ -1095,6 +1106,11 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                         defaulted = def != 0 && !is_unresolved(s, def) && canonical(s, def) == canonical(s, flat.data[k].type);
                     }
                     if (defaulted) matched = pin.arg_count;
+                    // (Ordering two templates, the other's own template template parameter of more
+                    // parameters, "template <class, class> class Base" for "Base<O, A>": deduced as
+                    // if its last were defaulted, so "template <class> class Base" taking "Base<O>"
+                    // is the more general of the two, as clang has it (P0522, CWG2398).)
+                    if (pack_free && given_param && own_count == flat.count) matched = pin.arg_count;
                 }
                 bool ok = deduce_list(d, s->targs.data + pin.first_arg, pin.arg_count, flat.data, matched);
                 temp_end(temp);
@@ -3834,6 +3850,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         if (written[i].reserved == kArgBraced) {
             // A list in braces, "f<{10, 20}>()": the object of the parameter's class its constructor makes of it.
             QualType record = param_kind == DeclKind::TemplateValueParam ? value_param_type(s, tmpl, parent, d.params[i], d.slots, i) : 0;
+            if (param_kind == DeclKind::TemplateValueParam && (record == 0 || is_unresolved(s, record))) record = class_param_type(s, d.params[i], record, written[i], parent);
             TArg made = {};
             if (!braced_object_arg(s, record, written[i], &made)) return -1;
             d.slots[i] = made;
@@ -6230,63 +6247,8 @@ bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth) {
     return differs_in(s, pattern, given, depth, false);
 }
 
-// The standard library's std::is_invocable_v<F, Args...> and std::is_invocable_r_v<R, F,
-// Args...>, which its headers work out through many templates: answered directly, by typing
-// the call. 1 with *out, -1 if `tmpl` is not one of them or the call is not decided here.
-static int invocable_value(Sema* s, u32 tmpl, const TArg* args, u32 count, Value* out) {
-    const Parser* p = s->p;
-    const Decl& d = p->decls.data[tmpl];
-    if (d.name == 0 || d.name >= kNameSpecial || count == 0) return -1;
-    const Scope& scope = p->scopes.data[d.scope];
-    if (scope.kind != ScopeKind::Namespace || scope.owner == 0 || p->scopes.data[scope.parent].parent != 0) return -1;
-    const Decl& ns = p->decls.data[scope.owner];
-    if (ns.name == 0 || ns.name >= kNameSpecial || !str_eq(ident_text(s, ns.name), str_lit("std"))) return -1;
-    Str name = ident_text(s, d.name);
-    bool with_result = str_eq(name, str_lit("is_invocable_r_v"));
-    if (!with_result && !str_eq(name, str_lit("is_invocable_v"))) return -1;
-    // The arguments, a pack's one after another.
-    QualType types[kMaxParams] = {};
-    u32 n = 0;
-    for (u32 i = 0; i < count; ++i) {
-        const TArg* list = &args[i];
-        u32 many = 1;
-        if (args[i].kind == ArgKind::Pack) {
-            list = s->targs.data + pack_first(args[i]);
-            many = pack_count(args[i]);
-        }
-        for (u32 k = 0; k < many; ++k) {
-            if (list[k].kind != ArgKind::Type || n == kMaxParams) return -1;
-            types[n++] = list[k].type;
-        }
-    }
-    u32 first = with_result ? 1 : 0;
-    if (n <= first) return -1;
-    QualType result = 0;
-    int holds = invocable_with(s, types[first], types + first + 1, n - first - 1, &result);
-    if (holds < 0) return -1;
-    if (holds == 1 && with_result && !is_unresolved(s, types[0])) {
-        // What it gives must convert to R, unless R is void.
-        const Type rc = canonical_type(s, types[0]);
-        if (!(rc.kind == TypeKind::Builtin && rc.builtin == Builtin::Void)) {
-            const Type given = canonical_type(s, result);
-            if (given.kind == TypeKind::Builtin && given.builtin == Builtin::Void) {
-                holds = 0;
-            } else {
-                holds = expr_converts(s, expr_of_declared(s, result, false), types[0]);
-                if (holds < 0) return -1;
-            }
-        }
-    }
-    *out = {};
-    out->bits = static_cast<u64>(holds);
-    out->width = 32;
-    out->type = type_builtin(s, Builtin::Bool);
-    return 1;
-}
-
 bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, Value* out, Why* why) {
     if (int known = models_value(s, tmpl, args, count, out, why); known >= 0) return known == 1;
-    if (invocable_value(s, tmpl, args, count, out) == 1) return true;
     u32 pattern = 0;
     u32 inst = 0;
     if (!variable_template_instance(s, tmpl, parent, args, count, &pattern, &inst, why)) return false;
@@ -6422,7 +6384,12 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
 
 bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
     const Parser* p = s->p;
-    if (inst != 0 || (p->decls.data[class_decl].flags & (kDeclTemplated | kDeclSpecialization))) return false;
+    // (A class template's instance too, known whole, "TOutlinerModelMixin<FViewModel>": not its pattern.)
+    auto whole = [&](u32 decl, u32 of) {
+        if (of != 0) return !(s->insts.data[of].flags & (kInstDependent | kInstRaw));
+        return !(p->decls.data[decl].flags & (kDeclTemplated | kDeclSpecialization));
+    };
+    if (!whole(class_decl, inst)) return false;
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
@@ -6434,31 +6401,31 @@ bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     if (!class_bases(s, def, env, &bases, &count, &why)) return false;
-    u32 owners[8] = {};
+    Entity owners[8] = {};
     u32 found = 0;
     for (u32 i = 0; i < count; ++i) {
-        if (bases[i].is_virtual || bases[i].inst != 0 || found >= 8 || (p->decls.data[bases[i].decl].flags & (kDeclTemplated | kDeclSpecialization))) return false;
+        if (bases[i].is_virtual || bases[i].decl == 0 || found >= 8 || !whole(bases[i].decl, bases[i].inst)) return false;
         u32 d = 0;
         u32 d_inst = 0;
         Found r = lookup_in_class(s, bases[i].decl, bases[i].inst, name, &d, &d_inst, &why, 0);
         if (r == Found::Unknown) return false;
         if (r == Found::No) continue;
         const Decl& dd = p->decls.data[d];
-        if (d_inst != 0 || (dd.kind != DeclKind::Field && dd.kind != DeclKind::Function && dd.kind != DeclKind::Var) || (dd.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack))) return false;
+        if ((dd.kind != DeclKind::Field && dd.kind != DeclKind::Function && dd.kind != DeclKind::Var) || (dd.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack))) return false;
         u32 owner = p->scopes.data[dd.scope].owner;
-        if (owner == 0 || p->decls.data[owner].kind != DeclKind::Class || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization))) return false;
-        owners[found] = owner;
+        if (owner == 0 || p->decls.data[owner].kind != DeclKind::Class || !whole(owner, d_inst)) return false;
+        owners[found] = Entity{owner, d_inst};
         ++found;
     }
     if (found < 2) return false;
     // (Where two of the classes that declare it are one, or one derives from another, a rule other than ambiguity may decide.)
     for (u32 i = 0; i < found; ++i) {
         for (u32 j = i + 1; j < found; ++j) {
-            if (owners[i] == owners[j]) return false;
+            if (owners[i].decl == owners[j].decl && owners[i].inst == owners[j].inst) return false;
             bool related = false;
             Why rel_why = Why::None;
-            if (!is_base_of(s, Entity{owners[i], 0}, Entity{owners[j], 0}, &related, &rel_why, 0) || related) return false;
-            if (!is_base_of(s, Entity{owners[j], 0}, Entity{owners[i], 0}, &related, &rel_why, 0) || related) return false;
+            if (!is_base_of(s, owners[i], owners[j], &related, &rel_why, 0) || related) return false;
+            if (!is_base_of(s, owners[j], owners[i], &related, &rel_why, 0) || related) return false;
         }
     }
     return true;

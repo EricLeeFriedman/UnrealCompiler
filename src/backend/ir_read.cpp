@@ -2177,12 +2177,22 @@ u16 segment_flag(Reader* r, TypeId pointer) {
     return t.kind != TY_PTR ? u16{0} : t.count == 256 ? u16{MEM_GS} : t.count == 257 ? u16{MEM_FS} : u16{0};
 }
 
+// After an operand: steps to the next one if the instruction has one. A metadata attachment
+// (`, !dbg !5`) is not one: end_of_inst skips it.
+inline bool next_operand(Reader* r) {
+    skip_inline(r);
+    if (*r->p != ',') return false;
+    const char* p = r->p + 1;
+    while (*p == ' ') p++;
+    if (*p == '!') return false;
+    r->p = p;
+    return true;
+}
+
 // The indices of an OP_GEP whose base is pushed already.
 void parse_gep_indices(Reader* r, Inst* inst) {
     u32 count = 0;
-    skip_inline(r);
-    while (*r->p == ',') {
-        r->p++;
+    while (next_operand(r)) {
         TypeId index_type = parse_type(r);
         if (r->m->types.data[index_type].kind != TY_INT) {
             fail(r, "a getelementptr with a vector index");
@@ -2191,7 +2201,6 @@ void parse_gep_indices(Reader* r, Inst* inst) {
         xpush(r, index_type);
         xpush_operand(r, index_type);
         count++;
-        skip_inline(r);
     }
     inst->b = count;
 }
@@ -2318,7 +2327,7 @@ void parse_inst(Reader* r, Local* result) {
             if (*r->p == ',') {
                 const char* p = r->p + 1;
                 while (*p == ' ') p++;
-                if (memcmp(p, "align ", 6) != 0 && memcmp(p, "addrspace", 9) != 0) {
+                if (*p != '!' && memcmp(p, "align ", 6) != 0 && memcmp(p, "addrspace", 9) != 0) {
                     r->p = p;
                     inst.b = parse_type(r);
                     inst.a = parse_operand(r, inst.b, next_inst_loc(r, FIELD_A));
@@ -2375,13 +2384,10 @@ void parse_inst(Reader* r, Local* result) {
             if (elem == T_I8) {
                 inst.op = OP_PTRADD;
                 inst.a = parse_operand(r, T_PTR, next_inst_loc(r, FIELD_A));
-                skip_inline(r);
-                if (*r->p == ',') {
-                    r->p++;
+                if (next_operand(r)) {
                     inst.type = parse_type(r);
                     inst.b = parse_operand(r, inst.type, next_inst_loc(r, FIELD_B));
-                    skip_inline(r);
-                    if (*r->p == ',' ) {
+                    if (next_operand(r)) {
                         fail(r, "a getelementptr i8 with more than one index");
                         return;
                     }

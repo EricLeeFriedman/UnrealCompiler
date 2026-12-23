@@ -1,0 +1,34 @@
+template <class A, class B> constexpr bool same = false;
+template <class A> constexpr bool same<A, A> = true;
+template <class T> struct TV2 {
+  T X, Y;
+  TV2() = default;
+  TV2(T x, T y) : X(x), Y(y) {}
+  explicit TV2(T f) : X(f), Y(f) {}
+  TV2 operator+(const TV2& o) const { return TV2(X + o.X, Y + o.Y); }
+  template <class F> requires (!same<T, F>)
+  explicit TV2(const TV2<F>& from) : TV2((T)from.X, (T)from.Y) {}
+};
+using V2f = TV2<float>;
+using V2d = TV2<double>;
+struct Dep : V2f {
+  Dep() = default;
+  Dep(V2f v) : V2f(v) {}
+  explicit Dep(float x, float y) : V2f(x, y) {}
+  operator V2d() const { return V2d(X, Y); }
+  friend Dep operator+(const Dep& a, const Dep& b) { return Dep((const V2f&)a + (const V2f&)b); }
+};
+struct W { Dep sz; Dep get() const { return sz; } };
+struct Margin { float L, T, R, B; Dep size() const { return Dep(L + R, T + B); } };
+double y_of(const V2d& v) { return v.Y; }
+V2d returned(const Margin& m) { return m.size(); }
+int run() {
+  W w{Dep(1, 3)};
+  Margin m{1, 2, 0, 2};
+  const V2d& s = w.get() + m.size();
+  const V2d& t = w.get();
+  V2d u = m.size();
+  const V2d& c = static_cast<const V2d&>(m.size());
+  int more = (int)y_of(w.get()) + (int)returned(m).Y * 10 + (int)c.X * 100;
+  return more * 10000 + (int)s.X * 1000 + (int)s.Y * 100 + (int)t.Y * 10 + (int)u.X;
+}

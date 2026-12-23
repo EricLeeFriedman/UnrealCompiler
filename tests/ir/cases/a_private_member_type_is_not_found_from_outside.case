@@ -1,0 +1,17 @@
+struct Pub { using category = int; };
+struct Priv { private: using category = int; };
+struct WithFriend { friend struct Peek; private: using category = int; };
+struct Peek { template <class X> static constexpr bool has() { return requires { typename X::category; }; } };
+struct Own {
+    using category = int;
+private:
+    using hidden = int;
+public:
+    static constexpr bool own_hidden() { return requires { typename Own::hidden; }; }
+};
+template <class X, class = void> struct G { static constexpr int v = 0; };
+template <class X> struct G<X, decltype((void)sizeof(typename X::category))> { static constexpr int v = 1; };
+template <class X> concept H = requires { typename X::category; };
+int run() {
+    return G<Pub>::v * 1 + G<Priv>::v * 10 + H<Pub> * 100 + H<Priv> * 1000 + Peek::has<WithFriend>() * 10000 + Own::own_hidden() * 100000;
+}

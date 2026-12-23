@@ -5661,7 +5661,14 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             if (by_conversion == 0) t->invalid = true;
             // (A conversion to a pointer to a function: the call is a call of what it gives, a
             // surrogate call function, [over.call.object]; it returns what that function does.)
-            const Type target = by_conversion == 1 && converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
+            Type target = by_conversion == 1 && converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
+            if (by_conversion != 0 && target.kind != TypeKind::Pointer) {
+                // (Of several, "operator int()" beside it: the one to a pointer.)
+                u32 pointer_inst = 0;
+                const u32 pointer = class_pointer_function(s, type_reference(s, canonical(s, object.type), object.category != kLvalue), &pointer_inst);
+                const QualType gives = pointer != 0 ? conversion_target(s, pointer, pointer_inst) : 0;
+                if (gives != 0 && !is_unresolved(s, gives)) target = canonical_type(s, gives);
+            }
             const Type pointee = target.kind == TypeKind::Pointer ? canonical_type(s, target.a) : Type{};
             // (Its one conversion is to something else, "explicit operator bool()" of TUniquePtr:
             // no surrogate, so no call, as std::is_invocable_r_v<void, TUniquePtr<T>, int&> asks.)

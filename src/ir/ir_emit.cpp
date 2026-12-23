@@ -8852,6 +8852,8 @@ Val binary_expr(Emit* e, u32 node) {
     return v;
 }
 
+static Val changed_place(Emit* e, u32 node);
+
 Tok compound_operator(Tok op) {
     switch (op) {
         case Tok::PlusEqual: return Tok::Plus;
@@ -9176,7 +9178,7 @@ Val assign_expr(Emit* e, u32 node) {
         }
     }
     Val right = op == Tok::Equal ? rvalue_for(e, n.last, body_expr(&e->typer, n.first).type) : rvalue(e, n.last);
-    Val left = expr(e, n.first);
+    Val left = op == Tok::Equal ? expr(e, n.first) : changed_place(e, n.first);
     if (e->why != nullptr) return Val{};
     if (!left.is_lvalue || left.scalar.kind == kNone) return fail(e, "an assignment to this");
     Val value = {};
@@ -9205,7 +9207,7 @@ Val assign_expr(Emit* e, u32 node) {
 
 // ++ and --, before or after: the new value is stored, and `*old` is the value before.
 Val increment(Emit* e, u32 operand, bool up, Val* old) {
-    Val left = expr(e, operand);
+    Val left = changed_place(e, operand);
     if (e->why != nullptr) return Val{};
     if (!left.is_lvalue) return fail(e, "an increment of this");
     if (left.bit_width == 0 && is_atomic(e, left)) {
@@ -10217,6 +10219,27 @@ Val referent_for(Emit* e, Val v, QualType reference) {
         return convert(e, made.is_lvalue ? load(e, made) : made, to, false);
     }
     return through_conversion_to(e, v, to, v.rvalue, false);
+}
+
+// What "++x" or "x += y" changes: the operand `node`, or for an object of a class what its conversion function to a reference gives.
+static Val changed_place(Emit* e, u32 node) {
+    Sema* s = e->s;
+    Val v = expr(e, node);
+    if (e->why != nullptr || !v.is_lvalue || v.scalar.kind != kNone || v.type == 0 || canonical_type(s, v.type).kind != TypeKind::Record) return v;
+    u32 inst = 0;
+    OperandWanted wanted = {};
+    wanted.place = true;
+    const u32 fn = class_operand_function(s, object_as(e, node, v), false, &inst, wanted);
+    const QualType returned = fn != 0 ? conversion_target(s, fn, inst) : 0;
+    if (returned == 0 || is_unresolved(s, returned) || canonical_type(s, returned).kind != TypeKind::LValueRef) return v;
+    const Val made = call_given(e, 0, fn, inst, returned, &v, 1, Str{});
+    if (e->why != nullptr) return Val{};
+    Val object = {};
+    object.text = made.text;
+    object.type = canonical(s, canonical_type(s, returned).a);
+    object.scalar = scalar_of(s, object.type);
+    object.is_lvalue = true;
+    return object;
 }
 
 Str converted_for_reference(Emit* e, u32 arg, QualType to) {
@@ -14599,14 +14622,15 @@ Val call_expr(Emit* e, u32 node) {
             // (Or an object of a class with no operator(), whose conversion function to a pointer
             // to a function is called first: the call is of what it gives, [over.call.object].)
             bool through_object = false;
+            u32 convert = 0;
+            u32 convert_inst = 0;
             if (pc.kind == TypeKind::Record) {
                 u32 member = 0;
                 u32 member_inst = 0;
                 Why member_why = Why::None;
-                u32 convert_inst = 0;
-                u32 convert = lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No
-                                  ? class_pointer_function(s, type_reference(s, canonical(s, pointed.type), pointed.category != kLvalue), &convert_inst)
-                                  : 0;
+                convert = lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No
+                              ? class_pointer_function(s, type_reference(s, canonical(s, pointed.type), pointed.category != kLvalue), &convert_inst)
+                              : 0;
                 QualType gives = convert != 0 ? conversion_target(s, convert, convert_inst) : 0;
                 const Type gc = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives) : Type{};
                 if (gc.kind == TypeKind::Pointer && canonical_type(s, gc.a).kind == TypeKind::Function) {
@@ -14621,7 +14645,7 @@ Val call_expr(Emit* e, u32 node) {
                 if (through_object) {
                     Val object = expr(e, through);
                     if (e->why != nullptr) return Val{};
-                    target = through_conversion(e, object, false, false, object_as(e, through, object));
+                    target = member_result(e, object, convert, convert_inst, conversion_target(s, convert, convert_inst));
                 } else {
                     target = by_reference ? with_address(e, expr(e, through)) : rvalue(e, through);
                 }

@@ -1208,6 +1208,7 @@ struct OperandWanted {
     QualType beside;   // the other operand's type where that is a pointer or an enumeration it is compared with, else 0
     bool pointer;      // a pointer before a number: "*x", "x[i]", "x == p", "x - p"
     bool any_pointer;  // one to void too
+    bool place;        // what can be changed, by a function that gives a reference to it: "++x", "x += 1"
 };
 UC_ASSERT_PLAIN_DATA(OperandWanted);
 // (`other` of type 0: none. `first`: the operand is the left one.)

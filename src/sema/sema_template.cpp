@@ -3478,6 +3478,58 @@ static int function_constraints_order(Sema* s, u32 a_fn, const Deduction* a_own,
     return order;
 }
 
+// Whether `a` has an atom that certainly is none of `b`'s and that nothing in `b` implies: one that is no disjunction and no concept
+// that was not looked into, and that is not written alike or at one place with any of `b`'s, but for the parameters in `stand`.
+static bool has_own_atom(Sema* s, const Normalized* a, const Normalized* b, const u32* stand, u32 stand_count) {
+    for (u32 i = 0; i < a->count; ++i) {
+        const u32* atom = a->toks + a->starts[i];
+        const u32 n = a->counts[i];
+        bool own = n != 0 && angles_closed(tok_at(s, atom[n - 1])) == 0;
+        for (u32 k = 0; k < n && own; ++k) own = !tok_is(s, atom[k], Tok::PipePipe) && kw_at(s, atom[k]) != Kw::auto_;
+        for (u32 j = 0; j < b->count && own; ++j) {
+            const u32* other = b->toks + b->starts[j];
+            bool alike = b->counts[j] == n;
+            for (u32 k = 0; k < n && own; ++k) {
+                alike = alike && same_tokens(s, atom[k], other[k], 1);
+                bool parameter = false;
+                for (u32 x = 0; x < stand_count && !parameter; ++x) parameter = stand[x] == atom[k];
+                for (u32 x = 0; x < b->counts[j] && own && !parameter; ++x) own = other[x] != atom[k];
+            }
+            if (alike) own = false;
+        }
+        if (own) return true;
+    }
+    return false;
+}
+
+// Whether two constrained function templates of like parameters have constraints of which neither side's imply the other's, for certain.
+static bool function_constraints_apart(Sema* s, u32 a_fn, const Deduction* a_own, u32 b_fn, const Deduction* b_own) {
+    const Parser* p = s->p;
+    if (a_own->count != b_own->count) return false;
+    for (u32 i = 0; i < a_own->count; ++i) {
+        const Decl& x = p->decls.data[a_own->params[i]];
+        const Decl& y = p->decls.data[b_own->params[i]];
+        if (x.kind != y.kind || (x.flags & kDeclPack) != (y.flags & kDeclPack)) return false;
+    }
+    Temp temp = temp_begin(&s->scratch);
+    Normalized a = {};
+    Normalized b = {};
+    a.tok_cap = 8192;
+    b.tok_cap = 8192;
+    a.toks = push_array<u32>(&s->scratch, a.tok_cap);
+    b.toks = push_array<u32>(&s->scratch, b.tok_cap);
+    u32* stand = push_array<u32>(&s->scratch, a_own->count + 1);
+    for (u32 i = 0; i < a_own->count; ++i) {
+        stand[i] = param_token(s, a_own->params[i]);
+        if (stand[i] == 0) stand[i] = param_token(s, b_own->params[i]);
+    }
+    normalize_function_constraints(s, a_fn, a_own, stand, &a);
+    if (!a.failed) normalize_function_constraints(s, b_fn, b_own, stand, &b);
+    const bool apart = !a.failed && !b.failed && has_own_atom(s, &a, &b, stand, a_own->count) && has_own_atom(s, &b, &a, stand, a_own->count);
+    temp_end(temp);
+    return apart;
+}
+
 // Of two partial specializations alike in their arguments, which is the more constrained, by
 // the concepts of their type parameters: -1 if `a_spec`, 1 if `b_spec`, 0 if neither or not told.
 int spec_constraint_order(Sema* s, u32 a_spec, u32 b_spec) {
@@ -4003,7 +4055,7 @@ static bool value_type_may_order(Sema* s, Deduction* d, u32 fn, u32 argc) {
     for (u32 i = 0; i < d->count; ++i) {
         const u32 param = d->params[i];
         if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam) continue;
-        const QualType type = decl_type(s, param, 0);
+        const QualType type = decl_type_written(s, param);
         if (type != 0 && !is_unresolved(s, type)) continue;
         if (s->p->decls.data[param].init == 0) return true;
         for (u32 k = 0; k < d->count; ++k) {
@@ -4033,14 +4085,11 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     Deduction db = {};
     deduction_begin(s, &da, a);
     deduction_begin(s, &db, b);
-    for (u32 i = 0; i < da.count; ++i) {
-        if (is_constrained_param(s, da.params[i])) return false;
-    }
-    for (u32 i = 0; i < db.count; ++i) {
-        if (is_constrained_param(s, db.params[i])) return false;
-    }
+    bool constrained = false;
+    for (u32 i = 0; i < da.count; ++i) constrained = constrained || is_constrained_param(s, da.params[i]);
+    for (u32 i = 0; i < db.count; ++i) constrained = constrained || is_constrained_param(s, db.params[i]);
     if (value_type_may_order(s, &da, a_fn, argc) || value_type_may_order(s, &db, b_fn, argc)) return false;
-    if (trailing_requires(s, a_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
+    if (constrained || trailing_requires(s, a_fn) != 0 || trailing_requires(s, b_fn) != 0) return function_constraints_apart(s, a_fn, &da, b_fn, &db);
     // Neither constrained, or each by a requires-clause with a part of its own, which the
     // other's does not imply.
     u32 a_clause = leading_requires(s, a_fn);

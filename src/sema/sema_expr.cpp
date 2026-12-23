@@ -1807,7 +1807,8 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
         Expr e = string_type(s, n);
         if (e.type == 0) return type;
         bound = type_of(s, e.type).b;
-    } else if (n.kind == NodeKind::InitList) {
+    } else if (n.kind == NodeKind::InitList || (n.kind == NodeKind::ParenInit && n.first != 0)) {
+        // (Or C++20's "int a[](1, 2, 3)".)
         // One element for each clause, where each clause is one element: not if braces are
         // left out around an element that is itself an array or a class.
         TypeKind kind = element.kind;

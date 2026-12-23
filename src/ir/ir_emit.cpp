@@ -13983,7 +13983,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             }
             if (has_init && !made_each) {
                 // "new T[n]()": zeros.
-                if (p->nodes.data[init].first != 0 && p->nodes.data[init].kind != NodeKind::InitList) return fail(e, "new of an array with initializers");
+                // (C++20's "new int[3](7, 8)" sets the elements as braces do.)
                 // "new char[n]{0}" of numbers or pointers, "new Foo[1]{get_foo()}" of a plain
                 // class (each element a copy of the object its initializer is): the first
                 // elements from the initializers, and the rest zeros.
@@ -20570,7 +20570,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     bool ended = canonical_type(s, type).kind == TypeKind::Array && needs_destruction(s, type, 0);
     char* ended_text = ended ? static_cast<char*>(arena_push(e->scratch, 16, 1)) : nullptr;
     int ended_len = ended ? std::snprintf(ended_text, 16, "%%v%u", decl) : 0;
-    if (ended && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::InitList) {
+    if (ended && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::InitList && p->nodes.data[d.init].kind != NodeKind::ParenInit) {
         fail(e, "an array of objects with destructors made from this");
         return;
     }
@@ -23808,7 +23808,13 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             bool empty = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first == 0;
             // ("Name("012")": an array of characters made from a string literal in parentheses, as "{"012"}".)
             bool literal_only = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last && p->nodes.data[in.first].kind == NodeKind::String;
-            if (in.kind != NodeKind::InitList && !empty && !literal_only) {
+            // (And C++20's "a(1, 2)", the elements in order; not GNU's "a(other.a)", a copy of an array.)
+            bool elements = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first != 0;
+            if (elements && in.first == in.last) {
+                Expr only = body_expr(&e->typer, in.first);
+                elements = only.type != 0 && !is_unresolved(s, only.type) && canonical_type(s, only.type).kind != TypeKind::Array;
+            }
+            if (in.kind != NodeKind::InitList && !empty && !literal_only && !elements) {
                 fail(e, "an array member with an initializer that is not a list");
                 return;
             }

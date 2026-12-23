@@ -1442,6 +1442,8 @@ static Str cl_function_text(Sema* s, u32 fn, u32 inst, bool name_only, Arena* ar
     } else if (d.name >= kNameSpecial) {
         const char* text = d.name == kNameOperatorCall        ? "()"
                            : d.name == kNameOperatorSubscript ? "[]"
+                           : d.name == kNameOperatorNew       ? "new"
+                           : d.name == kNameOperatorDelete    ? "delete"
                            : d.name >= kNameOperatorTok && d.name < kNameOperatorTok + static_cast<u32>(Tok::Count) ? operator_spelling(static_cast<Tok>(d.name - kNameOperatorTok))
                                                                                                                    : nullptr;
         if (text != nullptr) {

@@ -12,13 +12,13 @@ L0:
   store ptr %c1, ptr %v41, align 8
   %c2 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c2, ptr %v42, align 8
-  %t0 = load ptr, ptr %v40, align 8
+  %t0 = load ptr, ptr %v42, align 8
   %t1 = load i32, ptr %t0, align 4
   %t2 = load ptr, ptr %v41, align 8
   %t3 = load i32, ptr %t2, align 4
-  %t4 = load ptr, ptr %v42, align 8
+  %t4 = load ptr, ptr %v40, align 8
   %t5 = load i32, ptr %t4, align 4
-  %t6 = call i32 @"??$sum@HHH@@YAHHHH@Z"(i32 %t1, i32 %t3, i32 %t5)
+  %t6 = call i32 @"??$sum@HHH@@YAHHHH@Z"(i32 %t5, i32 %t3, i32 %t1)
   ret i32 %t6
 }
 
@@ -90,11 +90,11 @@ L0:
   store ptr %c0, ptr %v40, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c1, ptr %v41, align 8
-  %t0 = load ptr, ptr %v40, align 8
-  %t1 = load i8, ptr %t0, align 1
-  %t2 = load ptr, ptr %v41, align 8
-  %t3 = load double, ptr %t2, align 8
-  %t4 = call i32 @"??$sum@DN@@YAHDN@Z"(i8 %t1, double %t3)
+  %t0 = load ptr, ptr %v41, align 8
+  %t1 = load double, ptr %t0, align 8
+  %t2 = load ptr, ptr %v40, align 8
+  %t3 = load i8, ptr %t2, align 1
+  %t4 = call i32 @"??$sum@DN@@YAHDN@Z"(i8 %t3, double %t1)
   %t5 = mul nsw i32 %t4, 2
   ret i32 %t5
 }
@@ -146,15 +146,15 @@ L0:
   %r1 = load ptr, ptr %c1, align 8
   store ptr %r1, ptr %v41, align 8
   store i32 %a0, ptr %v27, align 4
-  %t0 = load ptr, ptr %v40, align 8
-  %t1 = load ptr, ptr %v41, align 8
-  %t2 = call i32 @"??$count@AEAHAEAH@@YAHAEAH0@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v41, align 8
+  %t1 = load ptr, ptr %v40, align 8
+  %t2 = call i32 @"??$count@AEAHAEAH@@YAHAEAH0@Z"(ptr %t1, ptr %t0)
   %t3 = mul nsw i32 %t2, 100
-  %t4 = load ptr, ptr %v40, align 8
+  %t4 = load ptr, ptr %v41, align 8
   %t5 = load i32, ptr %t4, align 4
-  %t6 = load ptr, ptr %v41, align 8
+  %t6 = load ptr, ptr %v40, align 8
   %t7 = load i32, ptr %t6, align 4
-  %t8 = call i32 @"??$sum@HH@@YAHHH@Z"(i32 %t5, i32 %t7)
+  %t8 = call i32 @"??$sum@HH@@YAHHH@Z"(i32 %t7, i32 %t5)
   %t9 = mul nsw i32 %t8, 10
   %t10 = add nsw i32 %t3, %t9
   %t11 = load i32, ptr %v27, align 4
@@ -175,9 +175,9 @@ L0:
   %v38 = alloca i32, align 4
   store i32 1, ptr %v33, align 4
   store i32 2, ptr %v34, align 4
-  %t0 = load i32, ptr %v33, align 4
-  %t1 = load i32, ptr %v34, align 4
-  call void @"??$by_value@HHH@@YA?A_PHHH@Z"(ptr sret([12 x i8]) align 4 %m0, i32 %t0, i32 %t1, i32 3)
+  %t0 = load i32, ptr %v34, align 4
+  %t1 = load i32, ptr %v33, align 4
+  call void @"??$by_value@HHH@@YA?A_PHHH@Z"(ptr sret([12 x i8]) align 4 %m0, i32 %t1, i32 %t0, i32 3)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v35, ptr align 4 %m0, i64 12, i1 false)
   call void @"??$by_reference@AEAHAEAH@@YA?A_PAEAH0@Z"(ptr sret([16 x i8]) align 8 %m1, ptr %v33, ptr %v34)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v36, ptr align 8 %m1, i64 16, i1 false)

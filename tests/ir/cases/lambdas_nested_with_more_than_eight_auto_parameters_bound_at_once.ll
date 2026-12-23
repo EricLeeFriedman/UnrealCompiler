@@ -50,11 +50,11 @@ L0:
   store ptr %a0, ptr %v47, align 8
   store ptr %a1, ptr %v48, align 8
   %t0 = load ptr, ptr %v40, align 8
-  %t1 = load ptr, ptr %v44, align 8
-  %t2 = load ptr, ptr %v45, align 8
-  %t3 = load ptr, ptr %v47, align 8
-  %t4 = load ptr, ptr %v48, align 8
-  call void @"lambda.9"(ptr %t0, ptr %t1, ptr %t2, ptr %t3, ptr %t4)
+  %t1 = load ptr, ptr %v48, align 8
+  %t2 = load ptr, ptr %v47, align 8
+  %t3 = load ptr, ptr %v45, align 8
+  %t4 = load ptr, ptr %v44, align 8
+  call void @"lambda.9"(ptr %t0, ptr %t4, ptr %t3, ptr %t2, ptr %t1)
   ret void
 }
 
@@ -73,9 +73,9 @@ L0:
   %r2 = load ptr, ptr %c2, align 8
   store ptr %r2, ptr %v25, align 8
   %t0 = load ptr, ptr %v23, align 8
-  %t1 = load ptr, ptr %v24, align 8
-  %t2 = load ptr, ptr %v25, align 8
-  call void @"lambda.8"(ptr %t0, ptr %t1, ptr %t2)
+  %t1 = load ptr, ptr %v25, align 8
+  %t2 = load ptr, ptr %v24, align 8
+  call void @"lambda.8"(ptr %t0, ptr %t2, ptr %t1)
   ret void
 }
 
@@ -127,9 +127,9 @@ L0:
   %t4 = load ptr, ptr %v45, align 8
   store ptr %t4, ptr %t3, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v46, ptr align 8 %m0, i64 24, i1 false)
-  %t5 = load ptr, ptr %v41, align 8
-  %t6 = load ptr, ptr %v42, align 8
-  call void @"lambda.6"(ptr @"?base@?1???$test@H$00@@YAHXZ@4V<lambda_1>@?1???$test@H$00@@YAHXZ@A", ptr %v46, ptr %t5, ptr %t6)
+  %t5 = load ptr, ptr %v42, align 8
+  %t6 = load ptr, ptr %v41, align 8
+  call void @"lambda.6"(ptr @"?base@?1???$test@H$00@@YAHXZ@4V<lambda_1>@?1???$test@H$00@@YAHXZ@A", ptr %v46, ptr %t6, ptr %t5)
   ret void
 }
 
@@ -145,7 +145,7 @@ L0:
   store i32 0, ptr %v49, align 4
   store ptr %v49, ptr %m0, align 8
   store ptr %v49, ptr %m1, align 8
-  call void @"lambda.4"(ptr @"?di@?2???$test@H$00@@YAHXZ@4V<lambda_4>@?2???$test@H$00@@YAHXZ@A", ptr %m0, ptr %m1, ptr %v20, ptr %v21, ptr %v20, ptr %v20, ptr %v21)
+  call void @"lambda.4"(ptr @"?di@?2???$test@H$00@@YAHXZ@4V<lambda_4>@?2???$test@H$00@@YAHXZ@A", ptr %m1, ptr %m0, ptr %v20, ptr %v21, ptr %v20, ptr %v20, ptr %v21)
   ret i32 0
 }
 

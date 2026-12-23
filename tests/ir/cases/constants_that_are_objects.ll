@@ -107,11 +107,11 @@ L0:
   %v47 = alloca [8 x i8], align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 16 %m0, ptr align 16 @"?Ramp@Constants@@3UWide@@B", i64 32, i1 false)
   call void @"?add@@YA?AUWide@@U1@AEBU1@@Z"(ptr sret([32 x i8]) align 16 %v45, ptr %m0, ptr @"?One@Constants@@3UWide@@B")
-  %t0 = call double @"?sum@@YANAEBUWide@@@Z"(ptr %v45)
+  %t0 = sitofp i32 0 to double
   %t1 = sitofp i32 0 to double
   %t2 = sitofp i32 0 to double
-  %t3 = sitofp i32 0 to double
-  call void @"?make@@YA?AUWide@@NNNN@Z"(ptr sret([32 x i8]) align 16 %v46, double %t0, double %t1, double %t2, double %t3)
+  %t3 = call double @"?sum@@YANAEBUWide@@@Z"(ptr %v45)
+  call void @"?make@@YA?AUWide@@NNNN@Z"(ptr sret([32 x i8]) align 16 %v46, double %t3, double %t2, double %t1, double %t0)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v47, ptr align 4 @"?Origin@Constants@@3UPoint@@B", i64 8, i1 false)
   %t4 = call double @"?sum@@YANAEBUWide@@@Z"(ptr %v45)
   %t5 = fptosi double %t4 to i32
@@ -153,11 +153,11 @@ L0:
   store double %a1, ptr %v26, align 8
   store double %a2, ptr %v27, align 8
   store double %a3, ptr %v28, align 8
-  %t0 = load double, ptr %v25, align 8
-  %t1 = load double, ptr %v26, align 8
-  %t2 = load double, ptr %v27, align 8
-  %t3 = load double, ptr %v28, align 8
-  %t4 = call ptr @"??0Wide@@QEAA@NNNN@Z"(ptr %ret, double %t0, double %t1, double %t2, double %t3)
+  %t0 = load double, ptr %v28, align 8
+  %t1 = load double, ptr %v27, align 8
+  %t2 = load double, ptr %v26, align 8
+  %t3 = load double, ptr %v25, align 8
+  %t4 = call ptr @"??0Wide@@QEAA@NNNN@Z"(ptr %ret, double %t3, double %t2, double %t1, double %t0)
   ret void
 }
 

@@ -17,10 +17,10 @@ L1:
   br label %L3
 L2:
   %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = load i32, ptr %v27, align 4
-  %t5 = load i32, ptr %v28, align 4
-  %t6 = add nsw i32 %t5, 1
-  %t7 = call i32 @"??$Resolve@H@P@@QEBAHHH@Z"(ptr %t3, i32 %t4, i32 %t6)
+  %t4 = load i32, ptr %v28, align 4
+  %t5 = add nsw i32 %t4, 1
+  %t6 = load i32, ptr %v27, align 4
+  %t7 = call i32 @"??$Resolve@H@P@@QEBAHHH@Z"(ptr %t3, i32 %t6, i32 %t5)
   br label %L3
 L3:
   %t8 = phi i32 [ %t2, %L1 ], [ %t7, %L2 ]

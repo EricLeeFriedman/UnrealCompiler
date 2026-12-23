@@ -25,9 +25,9 @@ L0:
   store ptr %a1, ptr %v41, align 8
   store i32 %a2, ptr %v42, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v41, align 8
-  %t2 = load i32, ptr %v42, align 4
-  %t3 = call ptr @"??0VBase@@QEAA@PEBDW4EFlags@@@Z"(ptr %t0, ptr %t1, i32 %t2)
+  %t1 = load i32, ptr %v42, align 4
+  %t2 = load ptr, ptr %v41, align 8
+  %t3 = call ptr @"??0VBase@@QEAA@PEBDW4EFlags@@@Z"(ptr %t0, ptr %t2, i32 %t1)
   store ptr @"??_7?$Ext@H@@6B@", ptr %t0, align 8
   %t4 = load ptr, ptr %this.addr, align 8
   %t5 = getelementptr inbounds i8, ptr %t4, i64 16
@@ -50,13 +50,13 @@ L0:
   %t0 = call ptr @"??0?$SP@UIVar@@@@QEAA@XZ"(ptr %v74)
   %t1 = call noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64 32)
   %t2 = load ptr, ptr %v71, align 8
-  %t3 = call i32 @"?GetDef@?$Ext@H@@QEAAHXZ"(ptr %t2)
-  %t4 = load ptr, ptr %v71, align 8
-  %t5 = call i32 @"?GetFlags@?$Ext@H@@QEBAHXZ"(ptr %t4)
-  %t6 = xor i32 6, -1
-  %t7 = and i32 %t5, %t6
-  %t8 = load ptr, ptr %v71, align 8
-  %t9 = call ptr @"??0?$Var@H@@QEAA@HPEBDW4EFlags@@PEAUIVar@@@Z"(ptr %t1, i32 %t3, ptr @.str.1, i32 %t7, ptr %t8)
+  %t3 = load ptr, ptr %v71, align 8
+  %t4 = call i32 @"?GetFlags@?$Ext@H@@QEBAHXZ"(ptr %t3)
+  %t5 = xor i32 6, -1
+  %t6 = and i32 %t4, %t5
+  %t7 = load ptr, ptr %v71, align 8
+  %t8 = call i32 @"?GetDef@?$Ext@H@@QEAAHXZ"(ptr %t7)
+  %t9 = call ptr @"??0?$Var@H@@QEAA@HPEBDW4EFlags@@PEAUIVar@@@Z"(ptr %t1, i32 %t8, ptr @.str.1, i32 %t6, ptr %t2)
   %t10 = call ptr @"??$?0V?$Var@H@@@?$SP@UIVar@@@@QEAA@PEAV?$Var@H@@@Z"(ptr %m0, ptr %t1)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v74, ptr align 8 %m0, i64 8, i1 false)
   %t11 = load ptr, ptr %v74, align 8
@@ -129,6 +129,15 @@ L0:
 
 $"??0?$SP@UIVar@@@@QEAA@XZ" = comdat any
 
+define linkonce_odr dso_local i32 @"?GetFlags@?$Ext@H@@QEBAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret i32 3
+}
+
+$"?GetFlags@?$Ext@H@@QEBAHXZ" = comdat any
+
 define linkonce_odr dso_local i32 @"?GetDef@?$Ext@H@@QEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -140,15 +149,6 @@ L0:
 }
 
 $"?GetDef@?$Ext@H@@QEAAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?GetFlags@?$Ext@H@@QEBAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  ret i32 3
-}
-
-$"?GetFlags@?$Ext@H@@QEBAHXZ" = comdat any
 
 define linkonce_odr dso_local ptr @"??0?$Var@H@@QEAA@HPEBDW4EFlags@@PEAUIVar@@@Z"(ptr %this, i32 %a0, ptr %a1, i32 %a2, ptr %a3) comdat {
 L0:
@@ -163,9 +163,9 @@ L0:
   store i32 %a2, ptr %v55, align 4
   store ptr %a3, ptr %v56, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v54, align 8
-  %t2 = load i32, ptr %v55, align 4
-  %t3 = call ptr @"??0?$Ext@H@@QEAA@AEBHPEBDW4EFlags@@@Z"(ptr %t0, ptr %v53, ptr %t1, i32 %t2)
+  %t1 = load i32, ptr %v55, align 4
+  %t2 = load ptr, ptr %v54, align 8
+  %t3 = call ptr @"??0?$Ext@H@@QEAA@AEBHPEBDW4EFlags@@@Z"(ptr %t0, ptr %v53, ptr %t2, i32 %t1)
   store ptr @"??_7?$Var@H@@6B@", ptr %t0, align 8
   %t4 = load ptr, ptr %this.addr, align 8
   %t5 = getelementptr inbounds i8, ptr %t4, i64 24

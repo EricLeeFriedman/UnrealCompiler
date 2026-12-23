@@ -1,0 +1,75 @@
+// An argument whose making throws ends those made before it, the newest first, once each. They are made last to first.
+#define _CPPUNWIND 1
+
+static unsigned log = 0;
+static int made = 0;
+static int throw_at = 0;
+
+struct S {
+    int id;
+    S(int n) : id(n) {
+        if (++made == throw_at) throw n;
+    }
+    S(const S& o) : id(o.id + 4) {
+        if (++made == throw_at) throw id;
+    }
+    ~S() { log = log * 10 + static_cast<unsigned>(id); }
+};
+S mk(int n) { return S(n); }
+static bool yes = true;
+
+int three(S, S, S) { return 0; }
+int mixed(S, const S&, S) { return 0; }
+int by_default(S, S = mk(2), S = mk(3)) { return 0; }
+struct T {
+    S a, b;
+    T(S x, S y) : a(x), b(y) {}
+    int member(S, S) { return 0; }
+};
+struct Base { Base(S, S) {} };
+struct Derived : Base { Derived() : Base(mk(1), mk(2)) {} };
+S operator+(S, S) { return S(9); }
+S operator<<(S, S) { return S(9); }
+template <class... A> int pack(A... a) { return three(a...); }
+template <int... N> int expanded() { return three(mk(N)...); }
+
+void use(int which) {
+    switch (which) {
+        case 0: three(mk(1), mk(2), mk(3)); break;
+        case 1: by_default(mk(1)); break;
+        case 2: three(mk(1), yes ? mk(2) : mk(3), mk(4)); break;
+        case 3: three(mk(1), yes ? mk(2) : S(3), 4); break;
+        case 4: { T t(mk(1), mk(2)); break; }
+        case 5: { T t{mk(1), mk(2)}; break; }
+        case 6: T(mk(1), mk(2)).member(mk(3), mk(4)); break;
+        case 7: mixed(mk(1), mk(2), mk(3)); break;
+        case 8: mixed(1, 2, 3); break;
+        case 9: { Derived d; break; }
+        case 10: mk(1) + mk(2); break;
+        case 11: mk(1) << mk(2); break;
+        case 12: pack(mk(1), mk(2), mk(3)); break;
+        case 13: expanded<1, 2, 3>(); break;
+        case 14: three(mk(1), mk(1) + mk(2), mk(3)); break;
+        case 15: { S s(5); three(s, s, mk(3)); break; }
+        case 16: [](S, S, S = mk(3)) {}(mk(1), mk(2)); break;
+        case 17: { int (*through)(S, S, S) = three; through(mk(1), mk(2), mk(3)); break; }
+    }
+}
+
+int run() {
+    unsigned all = 0;
+    for (int which = 0; which < 18; ++which) {
+        for (int at = 1; at <= 12; ++at) {
+            log = 0;
+            made = 0;
+            throw_at = at;
+            try {
+                use(which);
+            } catch (int) {
+                log = log * 3 + 2;
+            }
+            all = all * 131 + log;
+        }
+    }
+    return static_cast<int>(all & 0xffffff);
+}

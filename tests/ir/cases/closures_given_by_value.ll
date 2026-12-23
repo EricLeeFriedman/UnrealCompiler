@@ -117,13 +117,13 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v38, align 8
   store i32 %a1, ptr %v39, align 4
-  %t0 = load ptr, ptr %v38, align 8
-  %t1 = load i32, ptr %v39, align 4
-  %t2 = load ptr, ptr %this.addr, align 8
-  store ptr %t2, ptr %m1, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  store ptr %t0, ptr %m1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
-  %t3 = load i64, ptr %m0, align 8
-  %t4 = call i32 @"??$index_of@V<lambda_1>@?1??find@Owner@@QEBAHPEBUItem@@H@Z@@@YAHPEBUItem@@HV<lambda_1>@?1??find@Owner@@QEBAH0H@Z@@Z"(ptr %t0, i32 %t1, i64 %t3)
+  %t1 = load i64, ptr %m0, align 8
+  %t2 = load i32, ptr %v39, align 4
+  %t3 = load ptr, ptr %v38, align 8
+  %t4 = call i32 @"??$index_of@V<lambda_1>@?1??find@Owner@@QEBAHPEBUItem@@H@Z@@@YAHPEBUItem@@HV<lambda_1>@?1??find@Owner@@QEBAH0H@Z@@Z"(ptr %t3, i32 %t2, i64 %t1)
   ret i32 %t4
 }
 
@@ -180,18 +180,18 @@ L0:
   store i32 %a1, ptr %v42, align 4
   store i32 %a2, ptr %v43, align 4
   store i64 %a3, ptr %v44, align 8
-  %t0 = load ptr, ptr %v41, align 8
-  %t1 = load i32, ptr %v42, align 4
-  %t2 = load i32, ptr %v43, align 4
-  store i32 %t2, ptr %m1, align 4
-  %t3 = getelementptr inbounds i8, ptr %m1, i64 8
-  %t4 = load i64, ptr %v44, align 8
-  store i64 %t4, ptr %t3, align 8
-  %t5 = load ptr, ptr %this.addr, align 8
-  %t6 = getelementptr inbounds i8, ptr %m1, i64 16
-  store ptr %t5, ptr %t6, align 8
+  %t0 = load i32, ptr %v43, align 4
+  store i32 %t0, ptr %m1, align 4
+  %t1 = getelementptr inbounds i8, ptr %m1, i64 8
+  %t2 = load i64, ptr %v44, align 8
+  store i64 %t2, ptr %t1, align 8
+  %t3 = load ptr, ptr %this.addr, align 8
+  %t4 = getelementptr inbounds i8, ptr %m1, i64 16
+  store ptr %t3, ptr %t4, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 24, i1 false)
-  %t7 = call i32 @"??$count_if@V<lambda_1>@?1??many@Owner@@QEBAHPEBUItem@@HI_J@Z@@@YAHPEBUItem@@HV<lambda_1>@?1??many@Owner@@QEBAH0HI_J@Z@@Z"(ptr %t0, i32 %t1, ptr %m0)
+  %t5 = load i32, ptr %v42, align 4
+  %t6 = load ptr, ptr %v41, align 8
+  %t7 = call i32 @"??$count_if@V<lambda_1>@?1??many@Owner@@QEBAHPEBUItem@@HI_J@Z@@@YAHPEBUItem@@HV<lambda_1>@?1??many@Owner@@QEBAH0HI_J@Z@@Z"(ptr %t6, i32 %t5, ptr %m0)
   ret i32 %t7
 }
 
@@ -313,11 +313,11 @@ L3:
   br label %L1
 L4:
   %t15 = load i32, ptr %v28, align 4
-  %t16 = load ptr, ptr %v23, align 8
+  %t16 = load ptr, ptr %v25, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t16, i64 24, i1 false)
   %t17 = load i32, ptr %v24, align 4
-  %t18 = load ptr, ptr %v25, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t18, i64 24, i1 false)
-  %t19 = call i32 @"??$index_of@V<lambda_1>@?1??many@Owner@@QEBAHPEBUItem@@HI_J@Z@@@YAHPEBUItem@@HV<lambda_1>@?1??many@Owner@@QEBAH0HI_J@Z@@Z"(ptr %t16, i32 %t17, ptr %m0)
+  %t18 = load ptr, ptr %v23, align 8
+  %t19 = call i32 @"??$index_of@V<lambda_1>@?1??many@Owner@@QEBAHPEBUItem@@HI_J@Z@@@YAHPEBUItem@@HV<lambda_1>@?1??many@Owner@@QEBAH0HI_J@Z@@Z"(ptr %t18, i32 %t17, ptr %m0)
   %t20 = mul nsw i32 %t19, 10
   %t21 = add nsw i32 %t15, %t20
   ret i32 %t21

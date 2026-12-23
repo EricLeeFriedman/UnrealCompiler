@@ -18,10 +18,10 @@ L0:
   br i1 %t5, label %L1, label %L2
 L1:
   %t6 = load ptr, ptr @"static.17.0", align 8
-  %t7 = load i32, ptr %v18, align 4
-  %t8 = sub nsw i32 %t7, 1
-  %t9 = load ptr, ptr %v19, align 8
-  call void %t6(i32 %t8, ptr %t9)
+  %t7 = load ptr, ptr %v19, align 8
+  %t8 = load i32, ptr %v18, align 4
+  %t9 = sub nsw i32 %t8, 1
+  call void %t6(i32 %t9, ptr %t7)
   br label %L2
 L2:
   ret void

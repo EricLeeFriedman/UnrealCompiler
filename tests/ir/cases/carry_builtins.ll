@@ -97,17 +97,17 @@ L0:
   %v39 = alloca i8, align 1
   %t0 = sext i32 7 to i64
   store i64 %t0, ptr %v32, align 8
-  %t1 = trunc i32 1 to i8
+  %t1 = sext i32 0 to i64
   %t2 = xor i64 0, -1
-  %t3 = sext i32 0 to i64
-  %t4 = call i8 @"?add64@@YAEE_K0PEA_K@Z"(i8 %t1, i64 %t2, i64 %t3, ptr %v32)
+  %t3 = trunc i32 1 to i8
+  %t4 = call i8 @"?add64@@YAEE_K0PEA_K@Z"(i8 %t3, i64 %t2, i64 %t1, ptr %v32)
   store i8 %t4, ptr %v33, align 1
   %t5 = sext i32 7 to i64
   store i64 %t5, ptr %v34, align 8
-  %t6 = trunc i32 1 to i8
+  %t6 = sext i32 2 to i64
   %t7 = sext i32 5 to i64
-  %t8 = sext i32 2 to i64
-  %t9 = call i8 @"?sub64@@YAEE_K0PEA_K@Z"(i8 %t6, i64 %t7, i64 %t8, ptr %v34)
+  %t8 = trunc i32 1 to i8
+  %t9 = call i8 @"?sub64@@YAEE_K0PEA_K@Z"(i8 %t8, i64 %t7, i64 %t6, ptr %v34)
   store i8 %t9, ptr %v35, align 1
   store i32 7, ptr %v36, align 4
   %t10 = trunc i32 0 to i8

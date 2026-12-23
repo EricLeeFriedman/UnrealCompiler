@@ -247,9 +247,9 @@ L0:
   %v120 = alloca ptr, align 8
   store ptr %a0, ptr %v119, align 8
   store ptr %a1, ptr %v120, align 8
-  %t0 = load ptr, ptr %v119, align 8
-  %t1 = load ptr, ptr %v120, align 8
-  %t2 = call i8 @"??__M@YA@AEBU?$Large@$03@@0@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v120, align 8
+  %t1 = load ptr, ptr %v119, align 8
+  %t2 = call i8 @"??__M@YA@AEBU?$Large@$03@@0@Z"(ptr %t1, ptr %t0)
   store i8 %t2, ptr %m0, align 1
   %t4 = load i8, ptr %m0, align 1
   %t3 = icmp eq i8 %t4, -1

@@ -102,7 +102,7 @@ L0:
   %t3 = fneg float 0x3FF0000000000000
   %t4 = fneg float 0x3FF0000000000000
   %t5 = fneg float 0x3FF0000000000000
-  %t6 = call <4 x float> @"?Make@@YA?AT__m128@@MMMM@Z"(float %t2, float %t3, float %t4, float %t5)
+  %t6 = call <4 x float> @"?Make@@YA?AT__m128@@MMMM@Z"(float %t5, float %t4, float %t3, float %t2)
   store <4 x float> %t6, ptr %t1, align 1
   %t7 = trunc i64 32 to i32
   ret i32 %t7

@@ -99,9 +99,9 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 16
   %t2 = load ptr, ptr %t1, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = load i32, ptr %v50, align 4
-  %t5 = call i32 %t2(ptr %t3, i32 %t4)
+  %t3 = load i32, ptr %v50, align 4
+  %t4 = load ptr, ptr %this.addr, align 8
+  %t5 = call i32 %t2(ptr %t4, i32 %t3)
   ret i32 %t5
 }
 

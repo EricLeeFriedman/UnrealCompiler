@@ -33,7 +33,7 @@ L0:
   %t7 = call ptr @"??$?0H@Count@@QEAA@V?$initializer_list@H@std@@@Z"(ptr %v56, ptr %m5)
   %t8 = load i32, ptr %v53, align 4
   %t9 = load i32, ptr %v53, align 4
-  %t10 = call ptr @"??0Count@@QEAA@HH@Z"(ptr %v57, i32 %t8, i32 %t9)
+  %t10 = call ptr @"??0Count@@QEAA@HH@Z"(ptr %v57, i32 %t9, i32 %t8)
   %t11 = load i32, ptr %v55, align 4
   %t12 = load i32, ptr %v56, align 4
   %t13 = mul nsw i32 %t12, 10
@@ -51,9 +51,9 @@ L0:
   %t0 = call ptr @"??0?$MCV@N$00@@QEAA@XZ"(ptr %v59)
   call void @"?From@@YAXHAEAU?$MCV@N$00@@@Z"(i32 7, ptr %v59)
   %t1 = call ptr @"??0?$MCV@M$01@@QEAA@XZ"(ptr %v60)
-  %t2 = sitofp i32 1 to float
-  %t3 = sitofp i32 2 to float
-  call void @"?From2@@YAXMMAEAU?$MCV@M$01@@@Z"(float %t2, float %t3, ptr %v60)
+  %t2 = sitofp i32 2 to float
+  %t3 = sitofp i32 1 to float
+  call void @"?From2@@YAXMMAEAU?$MCV@M$01@@@Z"(float %t3, float %t2, ptr %v60)
   %t4 = sext i32 0 to i64
   %t5 = mul i64 %t4, 8
   %t6 = getelementptr inbounds i8, ptr %v59, i64 %t5

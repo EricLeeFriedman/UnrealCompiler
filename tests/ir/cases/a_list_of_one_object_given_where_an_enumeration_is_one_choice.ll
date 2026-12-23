@@ -50,11 +50,11 @@ L0:
   %v92 = alloca ptr, align 8
   store ptr %a0, ptr %v91, align 8
   store ptr %a1, ptr %v92, align 8
-  %t0 = load ptr, ptr %v91, align 8
-  %t1 = call ptr @"??$fwd@H@@YA$$QEAHAEAH@Z"(ptr %t0)
-  %t2 = load ptr, ptr %v92, align 8
-  %t3 = call ptr @"??$fwd@AEAH@@YAAEAHAEAH@Z"(ptr %t2)
-  call void @"??$impl@HHHAEAH@@YA?AU?$Tup@HH@@$$QEAHAEAH@Z"(ptr sret([12 x i8]) align 4 %ret, ptr %t1, ptr %t3)
+  %t0 = load ptr, ptr %v92, align 8
+  %t1 = call ptr @"??$fwd@AEAH@@YAAEAHAEAH@Z"(ptr %t0)
+  %t2 = load ptr, ptr %v91, align 8
+  %t3 = call ptr @"??$fwd@H@@YA$$QEAHAEAH@Z"(ptr %t2)
+  call void @"??$impl@HHHAEAH@@YA?AU?$Tup@HH@@$$QEAHAEAH@Z"(ptr sret([12 x i8]) align 4 %ret, ptr %t3, ptr %t1)
   ret void
 }
 
@@ -114,16 +114,6 @@ L4:
 
 $"??0?$Arr@U?$Tup@HH@@@@QEAA@V?$initializer_list@U?$Tup@HH@@@std@@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$fwd@H@@YA$$QEAHAEAH@Z"(ptr %a0) comdat {
-L0:
-  %v40 = alloca ptr, align 8
-  store ptr %a0, ptr %v40, align 8
-  %t0 = load ptr, ptr %v40, align 8
-  ret ptr %t0
-}
-
-$"??$fwd@H@@YA$$QEAHAEAH@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??$fwd@AEAH@@YAAEAHAEAH@Z"(ptr %a0) comdat {
 L0:
   %v40 = alloca ptr, align 8
@@ -134,17 +124,27 @@ L0:
 
 $"??$fwd@AEAH@@YAAEAHAEAH@Z" = comdat any
 
+define linkonce_odr dso_local ptr @"??$fwd@H@@YA$$QEAHAEAH@Z"(ptr %a0) comdat {
+L0:
+  %v40 = alloca ptr, align 8
+  store ptr %a0, ptr %v40, align 8
+  %t0 = load ptr, ptr %v40, align 8
+  ret ptr %t0
+}
+
+$"??$fwd@H@@YA$$QEAHAEAH@Z" = comdat any
+
 define linkonce_odr dso_local void @"??$impl@HHHAEAH@@YA?AU?$Tup@HH@@$$QEAHAEAH@Z"(ptr sret([12 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
 L0:
   %v91 = alloca ptr, align 8
   %v92 = alloca ptr, align 8
   store ptr %a0, ptr %v91, align 8
   store ptr %a1, ptr %v92, align 8
-  %t0 = load ptr, ptr %v91, align 8
-  %t1 = call ptr @"??$fwd@H@@YA$$QEAHAEAH@Z"(ptr %t0)
-  %t2 = load ptr, ptr %v92, align 8
-  %t3 = call ptr @"??$fwd@AEAH@@YAAEAHAEAH@Z"(ptr %t2)
-  %t4 = call ptr @"??$?0HAEAH@?$Tup@HH@@QEAA@$$QEAHAEAH@Z"(ptr %ret, ptr %t1, ptr %t3)
+  %t0 = load ptr, ptr %v92, align 8
+  %t1 = call ptr @"??$fwd@AEAH@@YAAEAHAEAH@Z"(ptr %t0)
+  %t2 = load ptr, ptr %v91, align 8
+  %t3 = call ptr @"??$fwd@H@@YA$$QEAHAEAH@Z"(ptr %t2)
+  %t4 = call ptr @"??$?0HAEAH@?$Tup@HH@@QEAA@$$QEAHAEAH@Z"(ptr %ret, ptr %t3, ptr %t1)
   ret void
 }
 

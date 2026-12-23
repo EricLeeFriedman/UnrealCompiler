@@ -15,9 +15,9 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %v54, i8 0, i64 4, i1 false)
   store i32 0, ptr %v54, align 4
   store ptr %v53, ptr %v55, align 8
-  %t2 = getelementptr inbounds i8, ptr %v53, i64 8
-  %t3 = load ptr, ptr %v55, align 8
-  call void @"??$Add@UUClass@@@Collector@@QEAAXAEAU?$TObjectPtr@UUClass@@@@PEBUUObject@@@Z"(ptr %v54, ptr %t2, ptr %t3)
+  %t2 = load ptr, ptr %v55, align 8
+  %t3 = getelementptr inbounds i8, ptr %v53, i64 8
+  call void @"??$Add@UUClass@@@Collector@@QEAAXAEAU?$TObjectPtr@UUClass@@@@PEBUUObject@@@Z"(ptr %v54, ptr %t3, ptr %t2)
   %t4 = load i32, ptr %v54, align 4
   ret i32 %t4
 }
@@ -31,9 +31,9 @@ L0:
   store ptr %a0, ptr %v39, align 8
   store ptr %a1, ptr %v40, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v39, align 8
-  %t2 = load ptr, ptr %v40, align 8
-  call void @"?Handle@Collector@@QEAAXAEAPEAUUObject@@PEBU2@@Z"(ptr %t0, ptr %t1, ptr %t2)
+  %t1 = load ptr, ptr %v40, align 8
+  %t2 = load ptr, ptr %v39, align 8
+  call void @"?Handle@Collector@@QEAAXAEAPEAUUObject@@PEBU2@@Z"(ptr %t0, ptr %t2, ptr %t1)
   ret void
 }
 

@@ -43,11 +43,11 @@ L0:
   store i32 0, ptr %v18, align 4
   br label %L1
 L1:
-  %t3 = load ptr, ptr %v17, align 8
-  %t4 = sext i32 4 to i64
-  %t5 = mul i64 %t4, 4
-  %t6 = getelementptr inbounds i8, ptr %v15, i64 %t5
-  %t7 = call ptr @"?next@@YAPEAHPEAH0@Z"(ptr %t3, ptr %t6)
+  %t3 = sext i32 4 to i64
+  %t4 = mul i64 %t3, 4
+  %t5 = getelementptr inbounds i8, ptr %v15, i64 %t4
+  %t6 = load ptr, ptr %v17, align 8
+  %t7 = call ptr @"?next@@YAPEAHPEAH0@Z"(ptr %t6, ptr %t5)
   store ptr %t7, ptr %v19, align 8
   %t8 = load ptr, ptr %v19, align 8
   %t9 = icmp ne ptr %t8, null

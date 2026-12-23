@@ -58,7 +58,7 @@ L0:
   store i64 2, ptr %t3, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %m0, i64 16, i1 false)
   %t4 = call ptr @"??0?$Array@PEBUMaterial@@@@QEAA@V?$initializer_list@PEBUMaterial@@@std@@@Z"(ptr %v82, ptr %m2)
-  %t5 = load ptr, ptr %v80, align 8
+  %t5 = sub nsw i32 0, 1
   %t6 = load ptr, ptr %v78, align 8
   store ptr %t6, ptr %m5, align 8
   store ptr %m5, ptr %m4, align 8
@@ -66,8 +66,8 @@ L0:
   store i64 1, ptr %t7, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m6, ptr align 8 %m4, i64 16, i1 false)
   %t8 = call ptr @"??0?$Array@PEBUMaterial@@@@QEAA@V?$initializer_list@PEBUMaterial@@@std@@@Z"(ptr %m3, ptr %m6)
-  %t9 = sub nsw i32 0, 1
-  %t10 = call i32 @"?Add@Builder@@QEAAHPEBUMesh@@AEBVMaterialArray@@H@Z"(ptr %v81, ptr %t5, ptr %m3, i32 %t9)
+  %t9 = load ptr, ptr %v80, align 8
+  %t10 = call i32 @"?Add@Builder@@QEAAHPEBUMesh@@AEBVMaterialArray@@H@Z"(ptr %v81, ptr %t9, ptr %m3, i32 %t5)
   %t11 = call i32 @"?Num@?$Array@PEBUMaterial@@@@QEBAHXZ"(ptr %v82)
   %t12 = mul nsw i32 %t11, 1000
   %t13 = add nsw i32 %t10, %t12

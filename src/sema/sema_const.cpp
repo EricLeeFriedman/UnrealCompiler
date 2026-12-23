@@ -1001,7 +1001,7 @@ bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst) {
                 if (ct.d == 0 && decl != 0) {
                     bool outside = false;
                     owner_inst(s, decl, 0, &outside);
-                    use_parsed = !outside;
+                    use_parsed = !outside && !in_other_specialization(s, decl, ct.a);
                 }
                 if (!use_parsed) {
                     u32 found = 0;
@@ -1031,17 +1031,24 @@ bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst) {
     if (!resolved) {
         bool outside = false;
         if (decl != 0) inst = owner_inst(s, decl, e->env.inst, &outside);
-        if (decl == 0 || outside) {
+        const bool elsewhere = decl != 0 && !outside && in_other_specialization(s, decl, e->env.of);
+        if (decl == 0 || outside || elsewhere) {
             u32 found = 0;
             u32 found_inst = 0;
             Why why = Why::None;
             switch (lookup_inherited(s, e->env, name.ident, &found, &found_inst, &why)) {
                 case Found::Yes: break;
-                case Found::Unknown: return fail(e, why);
-                default: return fail(e, decl == 0 ? Why::Constant : Why::Dependent);
+                case Found::Unknown:
+                    if (elsewhere) break;
+                    return fail(e, why);
+                default:
+                    if (elsewhere) break;
+                    return fail(e, decl == 0 ? Why::Constant : Why::Dependent);
             }
-            decl = found;
-            inst = found_inst;
+            if (found != 0) {
+                decl = found;
+                inst = found_inst;
+            }
         }
     }
     *out_decl = decl;

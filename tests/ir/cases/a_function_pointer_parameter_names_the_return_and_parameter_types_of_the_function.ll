@@ -39,9 +39,9 @@ L0:
   %v30 = alloca i32, align 4
   store i32 %a0, ptr %v29, align 4
   store i32 %a1, ptr %v30, align 4
-  %t0 = load i32, ptr %v29, align 4
-  %t1 = load i32, ptr %v30, align 4
-  %t2 = call i32 @"?add@@YAHHH@Z"(i32 %t0, i32 %t1)
+  %t0 = load i32, ptr %v30, align 4
+  %t1 = load i32, ptr %v29, align 4
+  %t2 = call i32 @"?add@@YAHHH@Z"(i32 %t1, i32 %t0)
   ret i32 %t2
 }
 

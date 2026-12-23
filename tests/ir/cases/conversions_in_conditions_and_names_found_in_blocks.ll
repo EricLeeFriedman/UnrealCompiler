@@ -232,9 +232,9 @@ L0:
   %v75 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v75, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v75, align 8
-  %t2 = call zeroext i1 @"??$?8UHandle@@U0@@@YA_NAEBUHandle@@0@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v75, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = call zeroext i1 @"??$?8UHandle@@U0@@@YA_NAEBUHandle@@0@Z"(ptr %t1, ptr %t0)
   ret i1 %t2
 }
 

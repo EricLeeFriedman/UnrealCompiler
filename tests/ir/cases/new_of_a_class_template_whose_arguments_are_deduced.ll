@@ -102,10 +102,10 @@ L0:
   store ptr %a0, ptr %v34, align 8
   store ptr %a1, ptr %v35, align 8
   %t0 = call noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64 24)
-  %t1 = load ptr, ptr %v34, align 8
-  %t2 = load ptr, ptr %v35, align 8
-  %t3 = call ptr @"??$mv@V<lambda_1>@?1??run1@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??run1@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %t2)
-  %t4 = call ptr @"??0?$LH@V<lambda_1>@?1??run1@@YAHXZ@@@QEAA@PEBD$$QEAV<lambda_1>@?1??run1@@YAHXZ@@Z"(ptr %t0, ptr %t1, ptr %t3)
+  %t1 = load ptr, ptr %v35, align 8
+  %t2 = call ptr @"??$mv@V<lambda_1>@?1??run1@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??run1@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %t1)
+  %t3 = load ptr, ptr %v34, align 8
+  %t4 = call ptr @"??0?$LH@V<lambda_1>@?1??run1@@YAHXZ@@@QEAA@PEBD$$QEAV<lambda_1>@?1??run1@@YAHXZ@@Z"(ptr %t0, ptr %t3, ptr %t2)
   ret ptr %t0
 }
 

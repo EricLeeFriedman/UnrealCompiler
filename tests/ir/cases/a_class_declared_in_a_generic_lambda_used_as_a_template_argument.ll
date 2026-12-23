@@ -261,14 +261,14 @@ L0:
   br i1 %t3, label %L1, label %L2
 L1:
   %t4 = load ptr, ptr %this.addr, align 8
-  %t5 = sext i32 1 to i64
+  %t5 = sext i32 0 to i64
   %t6 = mul i64 %t5, 8
   %t7 = getelementptr inbounds i8, ptr %t4, i64 %t6
   %t8 = load ptr, ptr %this.addr, align 8
-  %t9 = sext i32 0 to i64
+  %t9 = sext i32 1 to i64
   %t10 = mul i64 %t9, 8
   %t11 = getelementptr inbounds i8, ptr %t8, i64 %t10
-  %t12 = call zeroext i1 @"lambda.2"(ptr %v20, ptr %t7, ptr %t11)
+  %t12 = call zeroext i1 @"lambda.2"(ptr %v20, ptr %t11, ptr %t7)
   br label %L2
 L2:
   %t13 = phi i1 [ false, %L0 ], [ %t12, %L1 ]
@@ -314,14 +314,14 @@ L0:
   br i1 %t3, label %L1, label %L2
 L1:
   %t4 = load ptr, ptr %this.addr, align 8
-  %t5 = sext i32 1 to i64
+  %t5 = sext i32 0 to i64
   %t6 = mul i64 %t5, 8
   %t7 = getelementptr inbounds i8, ptr %t4, i64 %t6
   %t8 = load ptr, ptr %this.addr, align 8
-  %t9 = sext i32 0 to i64
+  %t9 = sext i32 1 to i64
   %t10 = mul i64 %t9, 8
   %t11 = getelementptr inbounds i8, ptr %t8, i64 %t10
-  %t12 = call zeroext i1 @"lambda.4"(ptr %v20, ptr %t7, ptr %t11)
+  %t12 = call zeroext i1 @"lambda.4"(ptr %v20, ptr %t11, ptr %t7)
   br label %L2
 L2:
   %t13 = phi i1 [ false, %L0 ], [ %t12, %L1 ]

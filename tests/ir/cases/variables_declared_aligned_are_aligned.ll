@@ -67,9 +67,9 @@ L0:
   %t21 = sext i32 16 to i64
   %t22 = call i32 @"?Misaligned@@YAHPEBX_K@Z"(ptr @"?N@C@@2PAMA", i64 %t21)
   %t23 = add nsw i32 %t20, %t22
-  %t24 = call ptr @"?Local@@YAPEBMXZ"()
-  %t25 = sext i32 64 to i64
-  %t26 = call i32 @"?Misaligned@@YAHPEBX_K@Z"(ptr %t24, i64 %t25)
+  %t24 = sext i32 64 to i64
+  %t25 = call ptr @"?Local@@YAPEBMXZ"()
+  %t26 = call i32 @"?Misaligned@@YAHPEBX_K@Z"(ptr %t25, i64 %t24)
   %t27 = add nsw i32 %t23, %t26
   store i32 %t27, ptr %v31, align 4
   %t28 = load i32, ptr %v31, align 4

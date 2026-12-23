@@ -60,16 +60,16 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %v45, i8 0, i64 12, i1 false)
   store i32 0, ptr %v45, align 4
   %t0 = getelementptr inbounds i8, ptr %v45, i64 4
-  %t1 = load ptr, ptr %v37, align 8
+  %t1 = load ptr, ptr %v57, align 8
   %t2 = load ptr, ptr %v56, align 8
-  %t3 = load ptr, ptr %v57, align 8
-  call void @"??$Invoke@$0A@AEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@AEAU3@@?$Visit@U?$Seq@$0A@$00@@@@SAXAEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@1@Z"(ptr %t1, ptr %t2, ptr %t3)
+  %t3 = load ptr, ptr %v37, align 8
+  call void @"??$Invoke@$0A@AEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@AEAU3@@?$Visit@U?$Seq@$0A@$00@@@@SAXAEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@1@Z"(ptr %t3, ptr %t2, ptr %t1)
   store i32 0, ptr %t0, align 4
   %t4 = getelementptr inbounds i8, ptr %v45, i64 8
-  %t5 = load ptr, ptr %v37, align 8
+  %t5 = load ptr, ptr %v57, align 8
   %t6 = load ptr, ptr %v56, align 8
-  %t7 = load ptr, ptr %v57, align 8
-  call void @"??$Invoke@$00AEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@AEAU3@@?$Visit@U?$Seq@$0A@$00@@@@SAXAEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@1@Z"(ptr %t5, ptr %t6, ptr %t7)
+  %t7 = load ptr, ptr %v37, align 8
+  call void @"??$Invoke@$00AEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@AEAU3@@?$Visit@U?$Seq@$0A@$00@@@@SAXAEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@1@Z"(ptr %t7, ptr %t6, ptr %t5)
   store i32 0, ptr %t4, align 4
   ret void
 }
@@ -148,13 +148,13 @@ L0:
   store ptr %a1, ptr %v56, align 8
   store ptr %a2, ptr %v57, align 8
   %t0 = load ptr, ptr %v31, align 8
-  %t1 = load ptr, ptr %v56, align 8
+  %t1 = load ptr, ptr %v57, align 8
   %t2 = call ptr @"??$Get@$0A@@T2@@QEAAAEAHXZ"(ptr %t1)
   %t3 = load i32, ptr %t2, align 4
-  %t4 = load ptr, ptr %v57, align 8
+  %t4 = load ptr, ptr %v56, align 8
   %t5 = call ptr @"??$Get@$0A@@T2@@QEAAAEAHXZ"(ptr %t4)
   %t6 = load i32, ptr %t5, align 4
-  call void @"lambda.0"(ptr %t0, i32 %t3, i32 %t6)
+  call void @"lambda.0"(ptr %t0, i32 %t6, i32 %t3)
   ret void
 }
 
@@ -169,13 +169,13 @@ L0:
   store ptr %a1, ptr %v56, align 8
   store ptr %a2, ptr %v57, align 8
   %t0 = load ptr, ptr %v31, align 8
-  %t1 = load ptr, ptr %v56, align 8
+  %t1 = load ptr, ptr %v57, align 8
   %t2 = call ptr @"??$Get@$00@T2@@QEAAAEAHXZ"(ptr %t1)
   %t3 = load i32, ptr %t2, align 4
-  %t4 = load ptr, ptr %v57, align 8
+  %t4 = load ptr, ptr %v56, align 8
   %t5 = call ptr @"??$Get@$00@T2@@QEAAAEAHXZ"(ptr %t4)
   %t6 = load i32, ptr %t5, align 4
-  call void @"lambda.0"(ptr %t0, i32 %t3, i32 %t6)
+  call void @"lambda.0"(ptr %t0, i32 %t6, i32 %t3)
   ret void
 }
 

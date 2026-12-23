@@ -24,9 +24,9 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = call ptr @"??0?$TLocked@UFMode@@@@QEAA@AEAU?$TBase@UFMode@@@@@Z"(ptr %m0, ptr %t0)
   %t2 = call ptr @"??$?2UFMode@@@@YAPEAX_KAEBU?$TLocked@UFMode@@@@@Z"(i64 16, ptr %m0)
-  %t3 = load ptr, ptr %v68, align 8
-  %t4 = load i32, ptr %v69, align 4
-  %t5 = call ptr @"??0?$Inst@UUser@@UFPolicy@@@@QEAA@PEAUUser@@H@Z"(ptr %t2, ptr %t3, i32 %t4)
+  %t3 = load i32, ptr %v69, align 4
+  %t4 = load ptr, ptr %v68, align 8
+  %t5 = call ptr @"??0?$Inst@UUser@@UFPolicy@@@@QEAA@PEAUUser@@H@Z"(ptr %t2, ptr %t4, i32 %t3)
   store ptr %t2, ptr %v72, align 8
   %t6 = load ptr, ptr %v72, align 8
   %t7 = getelementptr inbounds i8, ptr %t6, i64 8

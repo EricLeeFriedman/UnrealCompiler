@@ -27,9 +27,9 @@ L0:
   %t5 = getelementptr inbounds i8, ptr %m1, i64 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t5, ptr align 1 %v54, i64 16, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v57, ptr align 8 %m1, i64 24, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %v57, i64 24, i1 false)
   %t6 = load i32, ptr %v53, align 4
   %t7 = trunc i32 %t6 to i16
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %v57, i64 24, i1 false)
   %t8 = call zeroext i1 @"??$CallbackWithRightType@V<lambda_2>@?1???R<lambda_1>@?1??run@@YAHXZ@QEBA@AEAUState@@I@Z@$$V@@YA?A_TGV<lambda_2>@?1???R<lambda_1>@?1??run@@YAHXZ@QEBA@AEAUState@@I@Z@@Z"(i16 %t7, ptr %m2)
   ret i1 %t8
 }

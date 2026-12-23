@@ -37,9 +37,9 @@ L0:
   %v30 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v30, align 4
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v30, align 4
-  %t2 = call i32 @"??$lower@UIn@?$Q@H@@HPEQ12@H@@YAHAEAUIn@?$Q@H@@HPEQ01@H@Z"(ptr %t0, i32 %t1, i32 0)
+  %t0 = load i32, ptr %v30, align 4
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = call i32 @"??$lower@UIn@?$Q@H@@HPEQ12@H@@YAHAEAUIn@?$Q@H@@HPEQ01@H@Z"(ptr %t1, i32 %t0, i32 0)
   ret i32 %t2
 }
 

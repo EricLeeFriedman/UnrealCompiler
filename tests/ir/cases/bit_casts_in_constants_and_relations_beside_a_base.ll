@@ -27,9 +27,9 @@ L0:
   %m1 = alloca [1 x i8], align 1
   %v70 = alloca ptr, align 8
   store ptr %a0, ptr %v70, align 8
-  %t0 = load ptr, ptr %v70, align 8
-  %t1 = call ptr @"??0wide@@QEAA@H@Z"(ptr %m0, i32 0)
-  %t2 = call i8 @"??__M@YA?AUstrong_ordering@std@@AEBUsigned_wide@@0@Z"(ptr %t0, ptr %m0)
+  %t0 = call ptr @"??0wide@@QEAA@H@Z"(ptr %m0, i32 0)
+  %t1 = load ptr, ptr %v70, align 8
+  %t2 = call i8 @"??__M@YA?AUstrong_ordering@std@@AEBUsigned_wide@@0@Z"(ptr %t1, ptr %m0)
   store i8 %t2, ptr %m1, align 1
   %t4 = load i8, ptr %m1, align 1
   %t3 = icmp eq i8 %t4, -1
@@ -43,9 +43,9 @@ L0:
   %m1 = alloca [1 x i8], align 1
   %v72 = alloca ptr, align 8
   store ptr %a0, ptr %v72, align 8
-  %t0 = load ptr, ptr %v72, align 8
-  %t1 = call ptr @"??0wide@@QEAA@H@Z"(ptr %m0, i32 0)
-  %t2 = call i8 @"??__M@YA?AUstrong_ordering@std@@AEBUsigned_wide@@0@Z"(ptr %t0, ptr %m0)
+  %t0 = call ptr @"??0wide@@QEAA@H@Z"(ptr %m0, i32 0)
+  %t1 = load ptr, ptr %v72, align 8
+  %t2 = call i8 @"??__M@YA?AUstrong_ordering@std@@AEBUsigned_wide@@0@Z"(ptr %t1, ptr %m0)
   store i8 %t2, ptr %m1, align 1
   %t4 = load i8, ptr %m1, align 1
   %t3 = icmp eq i8 %t4, 1

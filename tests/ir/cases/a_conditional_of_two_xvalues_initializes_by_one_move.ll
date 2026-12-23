@@ -30,9 +30,9 @@ L0:
   %t1 = call ptr @"??0Counted@@QEAA@H@Z"(ptr %v50, i32 20)
   store i32 0, ptr @"?moves@@3HA", align 4
   store i32 0, ptr @"?copies@@3HA", align 4
-  %t2 = call ptr @"??$move_it@AEAUHolder@@@@YA$$QEAUHolder@@AEAU0@@Z"(ptr %v49)
-  %t3 = call ptr @"??$move_it@AEAUCounted@@@@YA$$QEAUCounted@@AEAU0@@Z"(ptr %v50)
-  %t4 = call ptr @"??0Attr@@QEAA@_N$$QEAUHolder@@$$QEAUCounted@@@Z"(ptr %v51, i1 zeroext false, ptr %t2, ptr %t3)
+  %t2 = call ptr @"??$move_it@AEAUCounted@@@@YA$$QEAUCounted@@AEAU0@@Z"(ptr %v50)
+  %t3 = call ptr @"??$move_it@AEAUHolder@@@@YA$$QEAUHolder@@AEAU0@@Z"(ptr %v49)
+  %t4 = call ptr @"??0Attr@@QEAA@_N$$QEAUHolder@@$$QEAUCounted@@@Z"(ptr %v51, i1 zeroext false, ptr %t3, ptr %t2)
   %t5 = load i32, ptr @"?moves@@3HA", align 4
   %t6 = mul nsw i32 %t5, 100
   %t7 = load i32, ptr @"?copies@@3HA", align 4
@@ -40,9 +40,9 @@ L0:
   %t9 = add nsw i32 %t6, %t8
   store i32 %t9, ptr %v52, align 4
   store i32 0, ptr @"?moves@@3HA", align 4
-  %t10 = call ptr @"??$move_it@AEAUHolder@@@@YA$$QEAUHolder@@AEAU0@@Z"(ptr %v49)
-  %t11 = call ptr @"??$move_it@AEAUCounted@@@@YA$$QEAUCounted@@AEAU0@@Z"(ptr %v50)
-  %t12 = call ptr @"??0Attr@@QEAA@_N$$QEAUHolder@@$$QEAUCounted@@@Z"(ptr %v53, i1 zeroext true, ptr %t10, ptr %t11)
+  %t10 = call ptr @"??$move_it@AEAUCounted@@@@YA$$QEAUCounted@@AEAU0@@Z"(ptr %v50)
+  %t11 = call ptr @"??$move_it@AEAUHolder@@@@YA$$QEAUHolder@@AEAU0@@Z"(ptr %v49)
+  %t12 = call ptr @"??0Attr@@QEAA@_N$$QEAUHolder@@$$QEAUCounted@@@Z"(ptr %v53, i1 zeroext true, ptr %t11, ptr %t10)
   store i32 1, ptr %v54, align 4
   store i32 2, ptr %v55, align 4
   %t13 = load i32, ptr %v53, align 4

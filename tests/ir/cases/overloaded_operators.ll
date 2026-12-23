@@ -214,22 +214,22 @@ L0:
   store i32 10, ptr %v69, align 4
   %t1 = getelementptr inbounds i8, ptr %v69, i64 4
   store i32 20, ptr %t1, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v68, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v69, i64 8, i1 false)
   %t2 = load i64, ptr %m0, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v69, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v68, i64 8, i1 false)
   %t3 = load i64, ptr %m1, align 4
-  %t4 = call i64 @"??H@YA?AUVec@@U0@0@Z"(i64 %t2, i64 %t3)
+  %t4 = call i64 @"??H@YA?AUVec@@U0@0@Z"(i64 %t3, i64 %t2)
   store i64 %t4, ptr %v70, align 4
   %t5 = call i64 @"??G@YA?AUVec@@AEBU0@@Z"(ptr %v70)
   store i64 %t5, ptr %m2, align 4
   %t6 = call i64 @"??D@YA?AUVec@@AEBU0@H@Z"(ptr %m2, i32 3)
   store i64 %t6, ptr %v71, align 4
   %t7 = call ptr @"??Y@YAAEAUVec@@AEAU0@AEBU0@@Z"(ptr %v68, ptr %v69)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m3, ptr align 4 %v68, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m3, ptr align 4 %v69, i64 8, i1 false)
   %t8 = load i64, ptr %m3, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m4, ptr align 4 %v69, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m4, ptr align 4 %v68, i64 8, i1 false)
   %t9 = load i64, ptr %m4, align 4
-  %t10 = call i64 @"??H@YA?AUVec@@U0@0@Z"(i64 %t8, i64 %t9)
+  %t10 = call i64 @"??H@YA?AUVec@@U0@0@Z"(i64 %t9, i64 %t8)
   store i64 %t10, ptr %m5, align 4
   %t11 = call ptr @"??Y@YAAEAUVec@@AEAU0@AEBU0@@Z"(ptr %v68, ptr %m5)
   call void @llvm.memset.p0.i64(ptr align 8 %v72, i8 0, i64 24, i1 false)
@@ -295,11 +295,11 @@ L0:
   %t49 = call zeroext i1 @"??8@YA_NAEBUVec@@0@Z"(ptr %v70, ptr %v71)
   %t50 = zext i1 %t49 to i32
   %t51 = add nsw i32 %t48, %t50
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m9, ptr align 4 %v68, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m9, ptr align 4 %v69, i64 8, i1 false)
   %t52 = load i64, ptr %m9, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m10, ptr align 4 %v69, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m10, ptr align 4 %v68, i64 8, i1 false)
   %t53 = load i64, ptr %m10, align 4
-  %t54 = call zeroext i1 @"??M@YA_NUVec@@0@Z"(i64 %t52, i64 %t53)
+  %t54 = call zeroext i1 @"??M@YA_NUVec@@0@Z"(i64 %t53, i64 %t52)
   %t55 = zext i1 %t54 to i32
   %t56 = add nsw i32 %t51, %t55
   %t57 = sext i32 2 to i64

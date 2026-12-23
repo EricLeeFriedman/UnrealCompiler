@@ -50,19 +50,19 @@ L0:
   %t8 = getelementptr inbounds i8, ptr %v31, i64 %t7
   call void @"?Destroy@?$RF@UU@@@@SAXPEBUU@@0@Z"(ptr %v31, ptr %t8)
   store i32 0, ptr %v32, align 4
-  %t9 = sext i32 2 to i64
-  %t10 = mul i64 %t9, 4
-  %t11 = getelementptr inbounds i8, ptr %v30, i64 %t10
   store ptr %v32, ptr %m1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
-  %t12 = load i64, ptr %m0, align 8
-  call void @"??$for_each_@PEAMV<lambda_1>@?1??run@@YAHXZ@@@YAV<lambda_1>@?1??run@@YAHXZ@PEAM0V0?1??1@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %m2, ptr %v30, ptr %t11, i64 %t12)
-  %t13 = sext i32 2 to i64
-  %t14 = mul i64 %t13, 4
-  %t15 = getelementptr inbounds i8, ptr %v30, i64 %t14
+  %t9 = load i64, ptr %m0, align 8
+  %t10 = sext i32 2 to i64
+  %t11 = mul i64 %t10, 4
+  %t12 = getelementptr inbounds i8, ptr %v30, i64 %t11
+  call void @"??$for_each_@PEAMV<lambda_1>@?1??run@@YAHXZ@@@YAV<lambda_1>@?1??run@@YAHXZ@PEAM0V0?1??1@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %m2, ptr %v30, ptr %t12, i64 %t9)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m3, ptr align 1 %m4, i64 1, i1 false)
-  %t16 = load i8, ptr %m3, align 1
-  %t17 = call i8 @"??$for_each_@PEAMV<lambda_2>@?1??run@@YAHXZ@@@YAV<lambda_2>@?1??run@@YAHXZ@PEAM0V0?1??1@YAHXZ@@Z"(ptr %v30, ptr %t15, i8 %t16)
+  %t13 = load i8, ptr %m3, align 1
+  %t14 = sext i32 2 to i64
+  %t15 = mul i64 %t14, 4
+  %t16 = getelementptr inbounds i8, ptr %v30, i64 %t15
+  %t17 = call i8 @"??$for_each_@PEAMV<lambda_2>@?1??run@@YAHXZ@@@YAV<lambda_2>@?1??run@@YAHXZ@PEAM0V0?1??1@YAHXZ@@Z"(ptr %v30, ptr %t16, i8 %t13)
   store i8 %t17, ptr %m5, align 1
   %t18 = load i32, ptr %v32, align 4
   ret i32 %t18
@@ -85,11 +85,11 @@ L0:
   %v26 = alloca ptr, align 8
   store ptr %a0, ptr %v25, align 8
   store ptr %a1, ptr %v26, align 8
-  %t0 = load ptr, ptr %v25, align 8
-  %t1 = load ptr, ptr %v26, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
-  %t2 = load i8, ptr %m0, align 1
-  %t3 = call i8 @"??$for_each_@PEBMV<lambda_1>@?1??Destroy@?$RF@M@@SAXPEBM0@Z@@@YAV<lambda_1>@?1??Destroy@?$RF@M@@SAXPEBM0@Z@00V0?1??12@SAX00@Z@@Z"(ptr %t0, ptr %t1, i8 %t2)
+  %t0 = load i8, ptr %m0, align 1
+  %t1 = load ptr, ptr %v26, align 8
+  %t2 = load ptr, ptr %v25, align 8
+  %t3 = call i8 @"??$for_each_@PEBMV<lambda_1>@?1??Destroy@?$RF@M@@SAXPEBM0@Z@@@YAV<lambda_1>@?1??Destroy@?$RF@M@@SAXPEBM0@Z@00V0?1??12@SAX00@Z@@Z"(ptr %t2, ptr %t1, i8 %t0)
   store i8 %t3, ptr %m2, align 1
   ret void
 }
@@ -113,11 +113,11 @@ L0:
   %v26 = alloca ptr, align 8
   store ptr %a0, ptr %v25, align 8
   store ptr %a1, ptr %v26, align 8
-  %t0 = load ptr, ptr %v25, align 8
-  %t1 = load ptr, ptr %v26, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
-  %t2 = load i8, ptr %m0, align 1
-  %t3 = call i8 @"??$for_each_@PEBUU@@V<lambda_1>@?1??Destroy@?$RF@UU@@@@SAXPEBU1@0@Z@@@YAV<lambda_1>@?1??Destroy@?$RF@UU@@@@SAXPEBUU@@0@Z@00V0?1??12@SAX00@Z@@Z"(ptr %t0, ptr %t1, i8 %t2)
+  %t0 = load i8, ptr %m0, align 1
+  %t1 = load ptr, ptr %v26, align 8
+  %t2 = load ptr, ptr %v25, align 8
+  %t3 = call i8 @"??$for_each_@PEBUU@@V<lambda_1>@?1??Destroy@?$RF@UU@@@@SAXPEBU1@0@Z@@@YAV<lambda_1>@?1??Destroy@?$RF@UU@@@@SAXPEBUU@@0@Z@00V0?1??12@SAX00@Z@@Z"(ptr %t2, ptr %t1, i8 %t0)
   store i8 %t3, ptr %m2, align 1
   ret void
 }

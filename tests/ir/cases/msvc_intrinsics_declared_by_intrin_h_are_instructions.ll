@@ -109,27 +109,27 @@ L0:
   %v45 = alloca i8, align 1
   store i64 81985529216486895, ptr %v43, align 8
   store i64 18364758544493064720, ptr %v44, align 8
-  %t0 = load i64, ptr %v44, align 8
+  %t0 = trunc i32 8 to i8
   %t1 = load i64, ptr %v43, align 8
-  %t2 = trunc i32 8 to i8
-  %t3 = call i64 @"?Right@@YA_K_K0E@Z"(i64 %t0, i64 %t1, i8 %t2)
+  %t2 = load i64, ptr %v44, align 8
+  %t3 = call i64 @"?Right@@YA_K_K0E@Z"(i64 %t2, i64 %t1, i8 %t0)
   %t4 = icmp eq i64 %t3, 17293502313129202738
   br i1 %t4, label %L1, label %L2
 L1:
-  %t5 = load i64, ptr %v44, align 8
+  %t5 = trunc i32 8 to i8
   %t6 = load i64, ptr %v43, align 8
-  %t7 = trunc i32 8 to i8
-  %t8 = call i64 @"?Left@@YA_K_K0E@Z"(i64 %t5, i64 %t6, i8 %t7)
+  %t7 = load i64, ptr %v44, align 8
+  %t8 = call i64 @"?Left@@YA_K_K0E@Z"(i64 %t7, i64 %t6, i8 %t5)
   %t9 = icmp eq i64 %t8, 2541551405711093758
   br label %L2
 L2:
   %t10 = phi i1 [ false, %L0 ], [ %t9, %L1 ]
   br i1 %t10, label %L3, label %L4
 L3:
-  %t11 = load i64, ptr %v44, align 8
+  %t11 = trunc i32 72 to i8
   %t12 = load i64, ptr %v43, align 8
-  %t13 = trunc i32 72 to i8
-  %t14 = call i64 @"?Right@@YA_K_K0E@Z"(i64 %t11, i64 %t12, i8 %t13)
+  %t13 = load i64, ptr %v44, align 8
+  %t14 = call i64 @"?Right@@YA_K_K0E@Z"(i64 %t13, i64 %t12, i8 %t11)
   %t15 = icmp eq i64 %t14, 17293502313129202738
   br label %L4
 L4:

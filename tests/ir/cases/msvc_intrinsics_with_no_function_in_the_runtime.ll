@@ -176,9 +176,9 @@ L0:
   %t23 = load i32, ptr %v76, align 4
   %t24 = mul nsw i32 %t23, 31
   %t25 = load atomic volatile ptr, ptr @"?Swapping@@3R6A_N_J0PEA_J@ZEA" acquire, align 8
-  %t26 = sext i32 7 to i64
-  %t27 = sext i32 9 to i64
-  %t28 = call zeroext i1 %t25(i64 %t26, i64 %t27, ptr %v75)
+  %t26 = sext i32 9 to i64
+  %t27 = sext i32 7 to i64
+  %t28 = call zeroext i1 %t25(i64 %t27, i64 %t26, ptr %v75)
   %t29 = zext i1 %t28 to i32
   %t30 = add nsw i32 %t24, %t29
   %t31 = sext i32 0 to i64
@@ -203,9 +203,9 @@ L0:
   %t48 = load i32, ptr %v76, align 4
   %t49 = mul nsw i32 %t48, 31
   %t50 = load atomic volatile ptr, ptr @"?Swapping@@3R6A_N_J0PEA_J@ZEA" acquire, align 8
-  %t51 = sext i32 5 to i64
-  %t52 = sext i32 6 to i64
-  %t53 = call zeroext i1 %t50(i64 %t51, i64 %t52, ptr %v75)
+  %t51 = sext i32 6 to i64
+  %t52 = sext i32 5 to i64
+  %t53 = call zeroext i1 %t50(i64 %t52, i64 %t51, ptr %v75)
   %t54 = zext i1 %t53 to i32
   %t55 = add nsw i32 %t49, %t54
   %t56 = sext i32 0 to i64

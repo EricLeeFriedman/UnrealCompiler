@@ -28,9 +28,9 @@ L0:
   store ptr %a1, ptr %v109, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v97, align 8
-  %t2 = load ptr, ptr %v109, align 8
-  %t3 = call ptr @"??0Params@@QEAA@W4Flags@@@Z"(ptr %m1, i32 1)
-  call void @"??$NewType@UA@@@Registry@@QEAA?AU?$TypeID@UA@@@@QEBDAEBUParams@@@Z"(ptr %t1, ptr sret([4 x i8]) align 4 %m0, ptr %t2, ptr %m1)
+  %t2 = call ptr @"??0Params@@QEAA@W4Flags@@@Z"(ptr %m1, i32 1)
+  %t3 = load ptr, ptr %v109, align 8
+  call void @"??$NewType@UA@@@Registry@@QEAA?AU?$TypeID@UA@@@@QEBDAEBUParams@@@Z"(ptr %t1, ptr sret([4 x i8]) align 4 %m0, ptr %t3, ptr %m1)
   %t4 = load i32, ptr %m0, align 4
   call void @"?Initialize@?$IDsImpl@U?$Seq@H$0A@@@UA@@@Priv@@QEAAXU?$TypeID@UA@@@@@Z"(ptr %t0, i32 %t4)
   ret void
@@ -50,9 +50,9 @@ L0:
   store ptr %a1, ptr %v109, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v97, align 8
-  %t2 = load ptr, ptr %v109, align 8
-  %t3 = call ptr @"??0Params@@QEAA@W4Flags@@@Z"(ptr %m1, i32 1)
-  call void @"??$NewType@UB@@@Registry@@QEAA?AU?$TypeID@UB@@@@QEBDAEBUParams@@@Z"(ptr %t1, ptr sret([4 x i8]) align 4 %m0, ptr %t2, ptr %m1)
+  %t2 = call ptr @"??0Params@@QEAA@W4Flags@@@Z"(ptr %m1, i32 1)
+  %t3 = load ptr, ptr %v109, align 8
+  call void @"??$NewType@UB@@@Registry@@QEAA?AU?$TypeID@UB@@@@QEBDAEBUParams@@@Z"(ptr %t1, ptr sret([4 x i8]) align 4 %m0, ptr %t3, ptr %m1)
   %t4 = load i32, ptr %m0, align 4
   call void @"?Initialize@?$IDsImpl@U?$Seq@H$0A@@@UB@@@Priv@@QEAAXU?$TypeID@UB@@@@@Z"(ptr %t0, i32 %t4)
   ret void

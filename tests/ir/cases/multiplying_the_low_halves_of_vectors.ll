@@ -63,13 +63,13 @@ L0:
   store i32 %t5, ptr %t6, align 4
   %t7 = getelementptr inbounds i8, ptr %v21, i64 12
   store i32 11, ptr %t7, align 4
-  %t8 = load <4 x i32>, ptr %v20, align 1
-  %t9 = load <4 x i32>, ptr %v21, align 1
-  %t10 = call <2 x i64> @"?mul_u@@YA?AT__m128i@@T?$__vector@H$03@__clang@@0@Z"(<4 x i32> %t8, <4 x i32> %t9)
+  %t8 = load <4 x i32>, ptr %v21, align 1
+  %t9 = load <4 x i32>, ptr %v20, align 1
+  %t10 = call <2 x i64> @"?mul_u@@YA?AT__m128i@@T?$__vector@H$03@__clang@@0@Z"(<4 x i32> %t9, <4 x i32> %t8)
   store <2 x i64> %t10, ptr %v22, align 1
-  %t11 = load <4 x i32>, ptr %v20, align 1
-  %t12 = load <4 x i32>, ptr %v21, align 1
-  %t13 = call <2 x i64> @"?mul_s@@YA?AT__m128i@@T?$__vector@H$03@__clang@@0@Z"(<4 x i32> %t11, <4 x i32> %t12)
+  %t11 = load <4 x i32>, ptr %v21, align 1
+  %t12 = load <4 x i32>, ptr %v20, align 1
+  %t13 = call <2 x i64> @"?mul_s@@YA?AT__m128i@@T?$__vector@H$03@__clang@@0@Z"(<4 x i32> %t12, <4 x i32> %t11)
   store <2 x i64> %t13, ptr %v23, align 1
   %t14 = sext i32 0 to i64
   %t15 = mul i64 %t14, 8

@@ -48,9 +48,9 @@ L0:
   %t4 = sext i32 %t3 to i64
   %t5 = mul i64 16, %t4
   %t6 = getelementptr inbounds i8, ptr %t0, i64 %t5
-  %t7 = load ptr, ptr %v50, align 8
-  %t8 = load ptr, ptr %v51, align 8
-  %t9 = call ptr @"??$?0AEAV<lambda_1>@?1??run@@YAHXZ@AEAY03$$CB_W@?$Tup@P6AMM@ZUS@@@@QEAA@AEAV<lambda_1>@?1??run@@YAHXZ@AEAY03$$CB_W@Z"(ptr %t6, ptr %t7, ptr %t8)
+  %t7 = load ptr, ptr %v51, align 8
+  %t8 = load ptr, ptr %v50, align 8
+  %t9 = call ptr @"??$?0AEAV<lambda_1>@?1??run@@YAHXZ@AEAY03$$CB_W@?$Tup@P6AMM@ZUS@@@@QEAA@AEAV<lambda_1>@?1??run@@YAHXZ@AEAY03$$CB_W@Z"(ptr %t6, ptr %t8, ptr %t7)
   %t10 = load ptr, ptr %this.addr, align 8
   %t11 = getelementptr inbounds i8, ptr %t10, i64 64
   %t12 = load i32, ptr %t11, align 4

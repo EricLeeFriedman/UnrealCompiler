@@ -9,14 +9,14 @@ L0:
   %v54 = alloca [8 x i8], align 4
   %v55 = alloca [8 x i8], align 4
   %v56 = alloca [8 x i8], align 4
-  %t0 = sitofp i32 1 to float
-  %t1 = sitofp i32 2 to float
-  %t2 = call ptr @"??0D@@QEAA@MM@Z"(ptr %v52, float %t0, float %t1)
+  %t0 = sitofp i32 2 to float
+  %t1 = sitofp i32 1 to float
+  %t2 = call ptr @"??0D@@QEAA@MM@Z"(ptr %v52, float %t1, float %t0)
   call void @"??D@YA?AUD@@AEBU0@M@Z"(ptr sret([8 x i8]) align 4 %v53, ptr %v52, float 0x4008000000000000)
   call void @"??K@YA?AUD@@AEBU0@M@Z"(ptr sret([8 x i8]) align 4 %v54, ptr %v52, float 0x4000000000000000)
-  %t3 = sitofp i32 4 to float
-  %t4 = sitofp i32 8 to float
-  %t5 = call ptr @"??0E@@QEAA@MM@Z"(ptr %v55, float %t3, float %t4)
+  %t3 = sitofp i32 8 to float
+  %t4 = sitofp i32 4 to float
+  %t5 = call ptr @"??0E@@QEAA@MM@Z"(ptr %v55, float %t4, float %t3)
   call void @"??D?$V2@M@M@@QEBA?AU01@M@Z"(ptr %v52, ptr sret([8 x i8]) align 4 %v56, float 0x4000000000000000)
   %t6 = call i32 @"?Sum@?$V2@M@M@@QEBAHXZ"(ptr %v53)
   %t7 = mul nsw i32 %t6, 1000
@@ -41,9 +41,9 @@ L0:
   store float %a0, ptr %v37, align 4
   store float %a1, ptr %v38, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load float, ptr %v37, align 4
-  %t2 = load float, ptr %v38, align 4
-  %t3 = call ptr @"??0?$V2@M@M@@QEAA@MM@Z"(ptr %t0, float %t1, float %t2)
+  %t1 = load float, ptr %v38, align 4
+  %t2 = load float, ptr %v37, align 4
+  %t3 = call ptr @"??0?$V2@M@M@@QEAA@MM@Z"(ptr %t0, float %t2, float %t1)
   %t4 = load ptr, ptr %this.addr, align 8
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5
@@ -58,15 +58,15 @@ L0:
   store ptr %a0, ptr %v40, align 8
   store float %a1, ptr %v41, align 4
   %t0 = load ptr, ptr %v40, align 8
-  %t1 = load float, ptr %t0, align 4
-  %t2 = load float, ptr %v41, align 4
-  %t3 = fmul float %t1, %t2
-  %t4 = load ptr, ptr %v40, align 8
-  %t5 = getelementptr inbounds i8, ptr %t4, i64 4
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 4
+  %t2 = load float, ptr %t1, align 4
+  %t3 = load float, ptr %v41, align 4
+  %t4 = fmul float %t2, %t3
+  %t5 = load ptr, ptr %v40, align 8
   %t6 = load float, ptr %t5, align 4
   %t7 = load float, ptr %v41, align 4
   %t8 = fmul float %t6, %t7
-  %t9 = call ptr @"??0D@@QEAA@MM@Z"(ptr %ret, float %t3, float %t8)
+  %t9 = call ptr @"??0D@@QEAA@MM@Z"(ptr %ret, float %t8, float %t4)
   ret void
 }
 
@@ -79,15 +79,15 @@ L0:
   store ptr %a0, ptr %v43, align 8
   store float %a1, ptr %v44, align 4
   %t0 = load ptr, ptr %v43, align 8
-  %t1 = load float, ptr %t0, align 4
-  %t2 = load float, ptr %v44, align 4
-  %t3 = fdiv float %t1, %t2
-  %t4 = load ptr, ptr %v43, align 8
-  %t5 = getelementptr inbounds i8, ptr %t4, i64 4
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 4
+  %t2 = load float, ptr %t1, align 4
+  %t3 = load float, ptr %v44, align 4
+  %t4 = fdiv float %t2, %t3
+  %t5 = load ptr, ptr %v43, align 8
   %t6 = load float, ptr %t5, align 4
   %t7 = load float, ptr %v44, align 4
   %t8 = fdiv float %t6, %t7
-  %t9 = call ptr @"??0D@@QEAA@MM@Z"(ptr %ret, float %t3, float %t8)
+  %t9 = call ptr @"??0D@@QEAA@MM@Z"(ptr %ret, float %t8, float %t4)
   ret void
 }
 
@@ -102,9 +102,9 @@ L0:
   store float %a0, ptr %v48, align 4
   store float %a1, ptr %v49, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load float, ptr %v48, align 4
-  %t2 = load float, ptr %v49, align 4
-  %t3 = call ptr @"??0D@@QEAA@MM@Z"(ptr %t0, float %t1, float %t2)
+  %t1 = load float, ptr %v49, align 4
+  %t2 = load float, ptr %v48, align 4
+  %t3 = call ptr @"??0D@@QEAA@MM@Z"(ptr %t0, float %t2, float %t1)
   %t4 = load ptr, ptr %this.addr, align 8
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5
@@ -119,19 +119,19 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store float %a0, ptr %v27, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load float, ptr %t0, align 4
-  %t2 = load float, ptr %v27, align 4
-  %t3 = fmul float %t1, %t2
-  %t4 = sitofp i32 100 to float
-  %t5 = fadd float %t3, %t4
-  %t6 = load ptr, ptr %this.addr, align 8
-  %t7 = getelementptr inbounds i8, ptr %t6, i64 4
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 4
+  %t2 = load float, ptr %t1, align 4
+  %t3 = load float, ptr %v27, align 4
+  %t4 = fmul float %t2, %t3
+  %t5 = sitofp i32 100 to float
+  %t6 = fadd float %t4, %t5
+  %t7 = load ptr, ptr %this.addr, align 8
   %t8 = load float, ptr %t7, align 4
   %t9 = load float, ptr %v27, align 4
   %t10 = fmul float %t8, %t9
   %t11 = sitofp i32 100 to float
   %t12 = fadd float %t10, %t11
-  %t13 = call ptr @"??0?$V2@M@M@@QEAA@MM@Z"(ptr %ret, float %t5, float %t12)
+  %t13 = call ptr @"??0?$V2@M@M@@QEAA@MM@Z"(ptr %ret, float %t12, float %t6)
   ret void
 }
 

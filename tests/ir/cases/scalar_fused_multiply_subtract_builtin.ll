@@ -19,10 +19,10 @@ L0:
   store double 0x3FF0000000000000, ptr %v20, align 8
   %t2 = getelementptr inbounds i8, ptr %v20, i64 8
   store double 0x3FF0000000000000, ptr %t2, align 8
-  %t3 = load <2 x double>, ptr %v18, align 1
+  %t3 = load <2 x double>, ptr %v20, align 1
   %t4 = load <2 x double>, ptr %v19, align 1
-  %t5 = load <2 x double>, ptr %v20, align 1
-  %t6 = call <2 x double> @"?fmsub_sd@@YA?AU__m128d@@U1@00@Z"(<2 x double> %t3, <2 x double> %t4, <2 x double> %t5)
+  %t5 = load <2 x double>, ptr %v18, align 1
+  %t6 = call <2 x double> @"?fmsub_sd@@YA?AU__m128d@@U1@00@Z"(<2 x double> %t5, <2 x double> %t4, <2 x double> %t3)
   store <2 x double> %t6, ptr %v21, align 1
   %t7 = sext i32 0 to i64
   %t8 = mul i64 %t7, 8

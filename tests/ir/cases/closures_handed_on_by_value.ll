@@ -73,13 +73,13 @@ L0:
   store i32 0, ptr %v42, align 4
   store ptr %v42, ptr %v43, align 8
   %t1 = load ptr, ptr %v39, align 8
-  %t2 = load i8, ptr %v40, align 1
-  %t3 = trunc i8 %t2 to i1
-  %t4 = load ptr, ptr %v43, align 8
-  store ptr %t4, ptr %m1, align 8
+  %t2 = load ptr, ptr %v43, align 8
+  store ptr %t2, ptr %m1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
-  %t5 = load i64, ptr %m0, align 8
-  call void @"??$all@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAX_NV<lambda_1>@?1??sum_all@@YAHAEBU0@0@Z@@Z"(ptr %t1, i1 zeroext %t3, i64 %t5)
+  %t3 = load i64, ptr %m0, align 8
+  %t4 = load i8, ptr %v40, align 1
+  %t5 = trunc i8 %t4 to i1
+  call void @"??$all@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAX_NV<lambda_1>@?1??sum_all@@YAHAEBU0@0@Z@@Z"(ptr %t1, i1 zeroext %t5, i64 %t3)
   %t6 = load i32, ptr %v42, align 4
   ret i32 %t6
 }
@@ -147,11 +147,11 @@ L0:
   store i8 %t0, ptr %v33, align 1
   store i64 %a1, ptr %v34, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load i8, ptr %v33, align 1
-  %t3 = trunc i8 %t2 to i1
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v34, i64 8, i1 false)
-  %t4 = load i64, ptr %m0, align 8
-  call void @"??$each@UComp@@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXH_NV<lambda_1>@?1??sum_all@@YAHAEBU0@0@Z@@Z"(ptr %t1, i32 0, i1 zeroext %t3, i64 %t4)
+  %t2 = load i64, ptr %m0, align 8
+  %t3 = load i8, ptr %v33, align 1
+  %t4 = trunc i8 %t3 to i1
+  call void @"??$each@UComp@@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXH_NV<lambda_1>@?1??sum_all@@YAHAEBU0@0@Z@@Z"(ptr %t1, i32 0, i1 zeroext %t4, i64 %t2)
   ret void
 }
 
@@ -168,11 +168,11 @@ L0:
   store i8 %t0, ptr %v33, align 1
   store ptr %a1, ptr %v34, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load i8, ptr %v33, align 1
-  %t3 = trunc i8 %t2 to i1
-  %t4 = load ptr, ptr %v34, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t4, i64 16, i1 false)
-  call void @"??$each@UComp@@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXH_NV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t1, i32 0, i1 zeroext %t3, ptr %m0)
+  %t2 = load ptr, ptr %v34, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t2, i64 16, i1 false)
+  %t3 = load i8, ptr %v33, align 1
+  %t4 = trunc i8 %t3 to i1
+  call void @"??$each@UComp@@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXH_NV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t1, i32 0, i1 zeroext %t4, ptr %m0)
   ret void
 }
 
@@ -196,17 +196,17 @@ L0:
   br i1 %t2, label %L1, label %L2
 L1:
   %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = load i32, ptr %v27, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v29, i64 8, i1 false)
-  %t5 = load i64, ptr %m0, align 8
-  call void @"??$each@UComp@@$00V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t3, i32 %t4, i64 %t5)
+  %t4 = load i64, ptr %m0, align 8
+  %t5 = load i32, ptr %v27, align 4
+  call void @"??$each@UComp@@$00V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t3, i32 %t5, i64 %t4)
   br label %L3
 L2:
   %t6 = load ptr, ptr %this.addr, align 8
-  %t7 = load i32, ptr %v27, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v29, i64 8, i1 false)
-  %t8 = load i64, ptr %m1, align 8
-  call void @"??$each@UComp@@$0A@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t6, i32 %t7, i64 %t8)
+  %t7 = load i64, ptr %m1, align 8
+  %t8 = load i32, ptr %v27, align 4
+  call void @"??$each@UComp@@$0A@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t6, i32 %t8, i64 %t7)
   br label %L3
 L3:
   ret void
@@ -232,17 +232,17 @@ L0:
   br i1 %t2, label %L1, label %L2
 L1:
   %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = load i32, ptr %v27, align 4
-  %t5 = load ptr, ptr %v29, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t5, i64 16, i1 false)
-  call void @"??$each@UComp@@$00V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t3, i32 %t4, ptr %m0)
+  %t4 = load ptr, ptr %v29, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t4, i64 16, i1 false)
+  %t5 = load i32, ptr %v27, align 4
+  call void @"??$each@UComp@@$00V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t3, i32 %t5, ptr %m0)
   br label %L3
 L2:
   %t6 = load ptr, ptr %this.addr, align 8
-  %t7 = load i32, ptr %v27, align 4
-  %t8 = load ptr, ptr %v29, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %t8, i64 16, i1 false)
-  call void @"??$each@UComp@@$0A@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t6, i32 %t7, ptr %m1)
+  %t7 = load ptr, ptr %v29, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %t7, i64 16, i1 false)
+  %t8 = load i32, ptr %v27, align 4
+  call void @"??$each@UComp@@$0A@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t6, i32 %t8, ptr %m1)
   br label %L3
 L3:
   ret void
@@ -305,10 +305,10 @@ L10:
   %t16 = load ptr, ptr %this.addr, align 8
   %t17 = getelementptr inbounds i8, ptr %t16, i64 24
   %t18 = load ptr, ptr %t17, align 8
-  %t19 = load i32, ptr %v21, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %v22, i64 8, i1 false)
-  %t20 = load i64, ptr %m2, align 8
-  call void @"??$each@UComp@@$00V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t18, i32 %t19, i64 %t20)
+  %t19 = load i64, ptr %m2, align 8
+  %t20 = load i32, ptr %v21, align 4
+  call void @"??$each@UComp@@$00V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t18, i32 %t20, i64 %t19)
   br label %L11
 L11:
   br label %L3
@@ -404,10 +404,10 @@ L10:
   %t16 = load ptr, ptr %this.addr, align 8
   %t17 = getelementptr inbounds i8, ptr %t16, i64 24
   %t18 = load ptr, ptr %t17, align 8
-  %t19 = load i32, ptr %v21, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %v22, i64 8, i1 false)
-  %t20 = load i64, ptr %m2, align 8
-  call void @"??$each@UComp@@$0A@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t18, i32 %t19, i64 %t20)
+  %t19 = load i64, ptr %m2, align 8
+  %t20 = load i32, ptr %v21, align 4
+  call void @"??$each@UComp@@$0A@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t18, i32 %t20, i64 %t19)
   br label %L11
 L11:
   br label %L3
@@ -504,10 +504,10 @@ L10:
   %t17 = load ptr, ptr %this.addr, align 8
   %t18 = getelementptr inbounds i8, ptr %t17, i64 24
   %t19 = load ptr, ptr %t18, align 8
-  %t20 = load i32, ptr %v21, align 4
-  %t21 = load ptr, ptr %v22, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %t21, i64 16, i1 false)
-  call void @"??$each@UComp@@$00V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t19, i32 %t20, ptr %m2)
+  %t20 = load ptr, ptr %v22, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %t20, i64 16, i1 false)
+  %t21 = load i32, ptr %v21, align 4
+  call void @"??$each@UComp@@$00V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t19, i32 %t21, ptr %m2)
   br label %L11
 L11:
   br label %L3
@@ -605,10 +605,10 @@ L10:
   %t17 = load ptr, ptr %this.addr, align 8
   %t18 = getelementptr inbounds i8, ptr %t17, i64 24
   %t19 = load ptr, ptr %t18, align 8
-  %t20 = load i32, ptr %v21, align 4
-  %t21 = load ptr, ptr %v22, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %t21, i64 16, i1 false)
-  call void @"??$each@UComp@@$0A@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t19, i32 %t20, ptr %m2)
+  %t20 = load ptr, ptr %v22, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %t20, i64 16, i1 false)
+  %t21 = load i32, ptr %v21, align 4
+  call void @"??$each@UComp@@$0A@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t19, i32 %t21, ptr %m2)
   br label %L11
 L11:
   br label %L3

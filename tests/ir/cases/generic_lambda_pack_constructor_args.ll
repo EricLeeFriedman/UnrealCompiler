@@ -7,9 +7,9 @@ L0:
   %v38 = alloca i32, align 4
   store i32 %a0, ptr %v37, align 4
   store i32 %a1, ptr %v38, align 4
-  %t0 = load i32, ptr %v37, align 4
-  %t1 = load i32, ptr %v38, align 4
-  %t2 = call ptr @"??0?$tup@HH@@QEAA@HH@Z"(ptr %ret, i32 %t0, i32 %t1)
+  %t0 = load i32, ptr %v38, align 4
+  %t1 = load i32, ptr %v37, align 4
+  %t2 = call ptr @"??0?$tup@HH@@QEAA@HH@Z"(ptr %ret, i32 %t1, i32 %t0)
   ret void
 }
 

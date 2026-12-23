@@ -25931,7 +25931,9 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
     const RecordLayout* found = plain_layout(s, cls);
     // (An assignment of a class with virtual bases or a union: by copy_object, which assigns the
     // bases it names, where each object's vbtable says they are, and a union's bytes.)
-    if (found == nullptr || (special != 2 && ((found->flags & (kLayoutUnion | kLayoutVbptr)) || found->vbase_count != 0))) {
+    // (A union with no members compares as an empty class does.)
+    const bool empty_union = found != nullptr && (found->flags & kLayoutUnion) && found->field_count == 0;
+    if (found == nullptr || (special != 2 && (((found->flags & (kLayoutUnion | kLayoutVbptr)) && !empty_union) || found->vbase_count != 0))) {
         fail(e, "a defaulted operator of a class of this kind");
         return;
     }

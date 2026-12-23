@@ -1912,6 +1912,8 @@ static bool array_rows(Eval* e, const Node& in, QualType element_type, u64* leng
     return true;
 }
 
+static QualType list_element(Sema* s, QualType param);
+
 // An object made by a call that is ending, or by the outermost evaluation, as one that outlives
 // it: moved down to `keep`, the first cell the call made, or into Sema::const_cells if `keep`
 // is ~0u. A pointer into older cells, or into const_cells, stays as it is. The call's cells
@@ -1931,6 +1933,18 @@ bool keep_result(Eval* e, Value* v, u32 keep) {
     slots += v->bits;
     QualType type = canonical(s, v->type) & ~kQualMask;
     if (keep == ~0u) {
+        // (A std::initializer_list's array lives as long as the list does: kept with it.)
+        const QualType element = list_element(s, type);
+        if (element != 0 && length == 2 && slots[0].object != 0 && !(slots[0].object & kValuePersist)) {
+            u64 count = 0;
+            const Value* elements = block_slots(e, slots[0].object, &count);
+            const u32 stride = slot_count(s, element, 0);
+            if (elements == nullptr || stride == 0) return false;
+            const u32 array = persist_block(s, type_array(s, element | kQualConst, static_cast<u32>(count / stride), false), elements, static_cast<u32>(count));
+            if (array == 0) return false;
+            if (slots[1].object == slots[0].object) slots[1].object = array;  // (its end, where it has one)
+            slots[0].object = array;
+        }
         u32 at = persist_block(s, type, slots, length);
         if (at == 0) return false;
         v->object = at;
@@ -4525,6 +4539,7 @@ bool local_object(Eval* e, QualType type, u32 init, Value* out, u32 depth) {
 }
 
 static bool list_array(Eval* e, u32 node, Value* out, u32 depth);
+static bool list_object(Eval* e, QualType param, Value array, Value* out);
 
 static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 depth, Value* args, Expr* typed) {
     Sema* s = e->s;
@@ -4551,6 +4566,11 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         }
     }
     bool vector = canonical_type(s, type).kind == TypeKind::Vector;
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && list_element(s, type) != 0) {
+        // (A std::initializer_list from braces: of an array they make.)
+        Value array = {};
+        return list_array(e, init, &array, depth) && list_object(e, type, array, out);
+    }
     if (init != 0 && (in.kind == NodeKind::InitList || (vector && in.kind == NodeKind::ParenInit)) && (vector || plain_aggregate(s, type))) {
         // "{a, b}" of an aggregate: its members from those.
         return aggregate_object(e, canonical(s, type) & ~kQualMask, in.first, out, depth);

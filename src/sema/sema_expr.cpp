@@ -1398,10 +1398,6 @@ static Str cl_function_name(Sema* s, u32 fn, u32 inst, Str spelled, Arena* arena
     return Str{reinterpret_cast<const char*>(arena->base) + at, arena->pos - at};
 }
 
-// "__FUNCTION__", "__func__" and "L__FUNCTION__" alone: an array of as many characters as the
-// name of the function the expression is in has, and one. In C++, __FUNCTION__ is the name with
-// its namespaces and classes as cl.exe has it (cl_function_full_name), and as clang-cl has it
-// where that is not followed; the other two are the name alone.
 // The one token `tok` of the string literal `n`, as a literal of its own.
 static Node string_piece(const Node& n, u32 tok) {
     Node one = n;
@@ -1450,6 +1446,11 @@ static Expr joined_name_type(Typer* t, const Node& n) {
     return result;
 }
 
+// "__FUNCTION__", "__func__" and "L__FUNCTION__" alone: an array of as many characters as the
+// name of the function the expression is in has, and one. In C++, __FUNCTION__ is the name with
+// its namespaces and classes as cl.exe has it (cl_function_full_name), and as clang-cl has it
+// where that is not followed; the other two are the name alone.
+// Joined to string literals, L"" __FUNCTION__, it is joined_name_type's.
 Expr function_name_type(Typer* t, const Node& n) {
     Sema* s = t->s;
     const Parser* p = s->p;

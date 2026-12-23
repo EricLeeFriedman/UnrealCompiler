@@ -74,6 +74,7 @@ enum : u16 {
     kTypeRefLValue = 1 << 4,   // Function: &
     kTypeRefRValue = 1 << 5,   // Function: &&
     kTypeNoProto = 1 << 6,     // Function: written with no parameter list at all (never in C++)
+    kTypeVectorcall = 1 << 10,  // Function: __vectorcall, a calling convention of its own (the others are one on x64)
     kTypeNoexcept = 1 << 8,    // Function: noexcept, noexcept(true), throw() (part of the type from C++17)
     kTypeNoexceptParam = 1 << 9,  // Function: noexcept(E) of a template value parameter E (d), whose value is not known
     kTypeVariable = 1 << 7,    // Array, in C: a variable-length array, b the node of its bound, which is

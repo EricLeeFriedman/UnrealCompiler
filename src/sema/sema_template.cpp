@@ -1023,6 +1023,8 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
             }
             // (A pattern that does not throw takes only a function type that does not; one that may, either.)
             if ((pt.flags & kTypeNoexcept) && !(at.flags & kTypeNoexcept)) return false;
+            // (The calling convention is part of the type: "R __vectorcall(A...)" and "R(A...)".)
+            if ((pt.flags ^ at.flags) & kTypeVectorcall) return false;
             if (!deduce_type(d, pt.a, at.a, depth + 1)) return false;
             for (u32 i = 0; i < pt.c; ++i) {
                 QualType pp = s->type_lists.data[pt.b + i];
@@ -4453,6 +4455,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             TypeKind wanted_kind = type_of(s, wanted).kind;
             TypeKind given_kind = canonical_type(s, actual.type).kind;
             if (wanted_kind == TypeKind::Record && given_kind != TypeKind::Record) return 0;
+            // (A pointer to a function of one calling convention from a function of another:
+            // "R (__vectorcall *)(A...)" given a function that is not __vectorcall, or the other way.)
+            if (wanted_kind == TypeKind::Pointer && (given_kind == TypeKind::Function || given_kind == TypeKind::Pointer)) {
+                const Type pointee = canonical_type(s, type_of(s, wanted).a);
+                const Type given = canonical_type(s, args[i].type);
+                const Type function = given.kind == TypeKind::Pointer ? canonical_type(s, given.a) : given;
+                if (pointee.kind == TypeKind::Function && function.kind == TypeKind::Function && ((pointee.flags ^ function.flags) & kTypeVectorcall)) return 0;
+            }
             // (Nor a pointer to a member of a type written out from one to a member of another:
             // "FText C::*" given an "FString FColumn::*".)
             if (wanted_kind == TypeKind::MemberPointer && given_kind == TypeKind::MemberPointer) {

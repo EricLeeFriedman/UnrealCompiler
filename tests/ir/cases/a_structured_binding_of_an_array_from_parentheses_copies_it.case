@@ -1,0 +1,15 @@
+// "auto [x, y](a)" copies the array, element by element; "a" is not the first element.
+struct S {
+    int v;
+    S() : v(3) {}
+    S(const S& o) : v(o.v + 1) {}
+};
+int run() {
+    S a[2];
+    a[1].v = 10;
+    auto [x, y](a);
+    auto [z, w]{a};
+    int n[2] = {5, 6};
+    auto [p, q](n);
+    return x.v + y.v * 100 + z.v * 10000 + w.v + p * 1000 + q;
+}

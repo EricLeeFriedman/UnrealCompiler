@@ -20663,6 +20663,12 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         init = in->first;
         in = &p->nodes.data[init];
     }
+    if (d.kind == DeclKind::Decomposition && (in->kind == NodeKind::ParenInit || in->kind == NodeKind::InitList) && in->first != 0 && in->first == in->last &&
+        canonical_type(s, type).kind == TypeKind::Array) {
+        // "auto [x, y](a)" and "{a}" copy the array "a", [dcl.struct.bind]; "a" is not its first element.
+        init = in->first;
+        in = &p->nodes.data[init];
+    }
     if (in->kind == NodeKind::ParenInit || in->kind == NodeKind::InitList) {
         if (canonical_type(s, type).kind == TypeKind::Array) {
             // ("T a[2](x, y)": as "T a[2]{x, y}", C++20's parenthesized initialization of an aggregate.)

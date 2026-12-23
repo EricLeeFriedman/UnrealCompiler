@@ -462,6 +462,7 @@ Sema/suppress-deprecated.c
 Sema/thread_local.c
 Sema/transparent-union-pointer.c
 Sema/typedef-prototype.c
+Sema/typedef-redef.c
 Sema/typerep-typespec.c
 Sema/typo-correction-ambiguity.c
 Sema/typo-correction-ambiguity.cpp

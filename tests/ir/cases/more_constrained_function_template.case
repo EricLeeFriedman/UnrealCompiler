@@ -1,0 +1,38 @@
+// Of two function templates alike but for their constraints, the call takes the one whose constraints include the other's.
+template<typename T> concept integer = __is_same(T, int) || __is_same(T, long);
+template<typename T> concept plain_int = integer<T> && __is_same(T, int);
+template<typename T, typename U> concept same = __is_same(T, U); template<typename T, typename U> concept same2 = same<T, U> && same<U, T>;
+template <plain_int T> int b(T x) { return 1; }
+template <integer T> int b(T x) { return 2; }
+template <integer Q> int c(Q x) { return 2; }
+template <plain_int T> int c(T x) { return 1; }
+template <class W, same<W> Q> int d(W w, Q x) { return 2; }
+template <class U, same2<U> T> int d(U u, T x) { return 1; }
+int e(same<int> auto x) { return 2; }
+int e(same2<int> auto x) { return 1; }
+int f(integer auto x, integer auto y) { return 2; }
+int f(plain_int auto x, plain_int auto y) { return 1; }
+int k(integer auto x) { return 2; }
+int k(integer auto x) requires (sizeof(x) == 4) { return 1; }
+int l(integer auto x) { return 2; }
+int l(auto x) requires plain_int<decltype(x)> { return 1; }
+template <class T> int m(T x) requires integer<T> { return 2; }
+template <plain_int T> int m(T x) { return 1; }
+int bb(plain_int auto x) { return 1; }
+int bb(integer auto x) { return 2; }
+int g(int) { return 3; }
+template <class F, class... A> concept can = requires(F f, A... a) { f(a...); };
+constexpr auto lam = [](integer auto x) { return 4; };
+static_assert(can<decltype(lam), int>); static_assert(!can<decltype(lam), char>);
+int run() { int bad = 0;
+#define CK(n, x) if ((x) != 1) bad += n
+ CK(1, b(1));
+ CK(2, c(1));
+ CK(4, d(1, 1));
+ CK(8, e(1));
+ CK(16, f(1, 1));
+ CK(128, k(1));
+ CK(1, m(1));
+ CK(1, bb(1));
+ return bad;
+}

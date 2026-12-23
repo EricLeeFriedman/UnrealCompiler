@@ -1,0 +1,47 @@
+struct H4 { float a, b, c, d; };
+struct H2 { double a, b; };
+struct NT { float a, b; NT(float x) : a(x), b(x) {} NT(const NT& o) : a(o.a + 1), b(o.b) {} };
+struct DT { float a, b; ~DT() {} };
+struct Base { float x; }; struct Der : Base { float y; };
+struct Arr { float v[3]; };
+struct Empty {}; struct WithEmpty { Empty e; float a; };
+struct One { double d; };
+struct Mixed { float a; double b; };
+union U { float a; float b; };
+float __vectorcall late(H4 h, int a, int b, int c, int d, int e, float f, float g, float i) { return h.a + f + g + i + a; }
+float __vectorcall two(H4 h, float a, float b, H2 k) { return h.d + a + b + (float)k.b; }
+float __vectorcall nt(NT n) { return n.a; }
+float __vectorcall dt(DT n) { return n.a; }
+float __vectorcall der(Der n) { return n.y; }
+float __vectorcall arr(Arr n, Arr m) { return n.v[2] + m.v[1]; }
+float __vectorcall we(WithEmpty n) { return n.a; }
+double __vectorcall one(One n) { return n.d; }
+double __vectorcall mixed(Mixed n) { return n.b; }
+float __vectorcall un(U n) { return n.a; }
+H4 __vectorcall ret(float x) { return H4{x, x + 1, x + 2, x + 3}; }
+NT __vectorcall retnt(float x) { return NT(x); }
+Mixed __vectorcall retm(float x) { return Mixed{x, x}; }
+struct V { virtual H2 __vectorcall m(H2 h) { return h; } static H2 __vectorcall s(H2 h) { return H2{h.b, h.a}; } };
+template <class T> T __vectorcall tmpl(T t) { return t; }
+extern "C" float __vectorcall cname(H4 h, int x) { return h.b + x; }
+typedef H4 (__vectorcall *Fn)(float);
+float through(Fn f) { return f(3).c; }
+float __vectorcall variadicish(int a, H4 h, H4 k) { return h.a + k.d + a; }
+struct Base2 { virtual float __vectorcall pick(H4 h, int a, float b) { return h.a + a + b; } };
+struct Derived2 : Base2 { float __vectorcall pick(H4 h, int a, float b) override { return h.d + a + b; } };
+struct M { float x; float __vectorcall late(int a, int b, int c, int d, float f, H4 h, float g) { return x + h.a + f + g + a + b + c + d; } };
+struct EB : Empty { float a; };
+struct Vec { union U2 { float a[2]; float b; } u; };
+template <class R, class A> R apply(R (__vectorcall *f)(A), A a) { return f(a); }
+float member() { M m{2}; float (__vectorcall M::*p)(int, int, int, int, float, H4, float) = &M::late; H4 h{1, 2, 3, 4}; return (m.*p)(1, 2, 3, 4, 5, h, 6); }
+float virtually() { Derived2 d; Base2* b = &d; return b->pick(H4{1, 2, 3, 4}, 5, 6); }
+float __vectorcall empty_base(EB n) { return n.a; }
+float __vectorcall of_union(Vec v, int i) { return v.u.a[i]; }
+int run() {
+  H4 h{1, 2, 3, 4}; H2 k{5, 6}; NT n(7); DT d{1, 2}; Der r; r.x = 1; r.y = 9; Arr v{{1, 2, 3}}; WithEmpty w{{}, 4}; U u{2}; V o;
+  float t = late(h, 1, 2, 3, 4, 5, 6, 7, 8) + two(h, 1, 2, k) + nt(n) + dt(d) + der(r) + arr(v, v) + we(w) + (float)one(One{3}) + (float)mixed(Mixed{1, 2}) + un(u);
+  t += ret(2).d + retnt(4).a + (float)retm(3).b + (float)o.m(k).a + (float)V::s(k).a + tmpl(h).c + cname(h, 3) + through(ret) + through(&ret) + variadicish(2, h, h);
+  EB eb; eb.a = 3; Vec vv; vv.u.a[0] = 4; vv.u.a[1] = 5;
+  t += member() + virtually() + empty_base(eb) + of_union(vv, 1) + apply(&tmpl<float>, 2.0f) + apply(&ret, 2.0f).d;
+  return (int)t;
+}

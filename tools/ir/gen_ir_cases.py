@@ -171,7 +171,16 @@ def read_cases(folder, only):
 
 
 DEFINE = re.compile(r'^define\s+(.*?)@"?([^"(]+)"?\((.*)\)[^)]*\{\s*$')
-MACHINE_TYPE = re.compile(r"^(ptr|void|float|double|i\d+)$")
+MACHINE_TYPE = re.compile(r"(?:hva$)|^(ptr|void|float|double|i\d+)$")
+
+
+HVA = re.compile(r"%(?:struct|class|union)\.[\w.:]+(?= inreg| @|\s*$)|\[\d+ x (?:float|double|<[^>]+>)\](?= inreg| @|\s*$)")
+
+
+def symbol(name):
+    """clang writes the name of an extern "C" __vectorcall function out in full, "\\01f@@24"; ours is
+    "f", and LLVM adds the rest to it in the object file."""
+    return re.sub(r"^(?:\\01|\x01)([^?].*)@@\d+$", r"\1", name)
 
 
 def signatures(text):
@@ -183,6 +192,10 @@ def signatures(text):
         if not m:
             continue
         before, name, params = m.groups()
+        if "x86_vectorcallcc" in before:
+            # (A homogeneous aggregate is clang's struct and our array of its members, one and the same to the backend.)
+            before = HVA.sub("hva", before)
+            params = HVA.sub("hva", params)
         result = [word for word in before.split() if MACHINE_TYPE.match(word)]
         shape = [result[-1] if result else "?"]
         depth = 0
@@ -203,7 +216,7 @@ def signatures(text):
         for piece in pieces:
             words = piece.split()
             shape.append("sret" if any(word.startswith("sret") for word in words) else words[0])
-        found[name] = shape
+        found[symbol(name)] = shape
     return found
 
 
@@ -235,7 +248,7 @@ def linkages(text):
             kind = "strong"
         # (clang writes a byte that is not ASCII as "\\C3"; ours may write it as it is.)
         name = re.sub(r"\\([0-9A-Fa-f]{2})", lambda x: bytes([int(x.group(1), 16)]).decode("latin-1"), name.encode("utf-8").decode("latin-1") if any(ord(ch) > 127 for ch in name) else name)
-        found[name] = kind + ("+dllexport" if "dllexport" in words else "")
+        found[symbol(name)] = kind + ("+dllexport" if "dllexport" in words else "")
     return found
 
 

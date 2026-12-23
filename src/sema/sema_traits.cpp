@@ -3710,12 +3710,42 @@ int constructor_usable(Sema* s, const OverloadResult& r) {
     return a == Answer::Yes ? 1 : a == Answer::No ? 0 : -1;
 }
 
-// Whether "T{}" of a class is well-formed: 1 where it certainly is, -1 if not told.
+// Whether a member of class type `member` that no initializer reaches, "{}" of an aggregate's list,
+// is well-formed: it is copy-list-initialized from "{}", [dcl.init.aggr]/5.2. 0 where a constructor
+// the class declares is the only way and the default one is explicit, 1 where it certainly is,
+// -1 if not told.
+static int empty_list_member_inits(Sema* s, QualType member, u32 depth) {
+    const Type mc = canonical_type(s, member);
+    if (mc.kind != TypeKind::Record || depth > 8) return 1;
+    // (A class with "explicit S() = default;" declares a constructor, though plain_aggregate, which
+    // asks for a user-provided one, takes it.)
+    OverloadResult r = resolve_constructor(s, canonical(s, member) & ~kQualMask, nullptr, 0, false, false);
+    if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && constructor_is_explicit(s, r.decl, r.inst) == 1) return 0;
+    if (!plain_aggregate(s, member)) return r.kind == Overload::Chosen ? 1 : -1;
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, mc.a, mc.d, &why);
+    if (layout == nullptr) return -1;
+    int all = 1;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        if (s->p->decls.data[field].init != 0) continue;
+        QualType type = decl_type(s, field, layout->inst);
+        if (type == 0 || is_unresolved(s, type)) return -1;
+        int one = empty_list_member_inits(s, type, depth + 1);
+        if (one == 0) return 0;
+        if (one < 0) all = -1;
+    }
+    return all;
+}
+
+// Whether "T{}" of a class is well-formed: 1 where it certainly is, 0 where an aggregate's member
+// has only an explicit default constructor, -1 if not told.
 int class_list_value_inits(Sema* s, QualType cls) {
     Why why = Why::None;
     QualType t0 = canonical(s, cls) & ~kQualMask;
     const Type c = type_of(s, t0);
     if (c.kind != TypeKind::Record) return -1;
+    if (plain_aggregate(s, t0) && empty_list_member_inits(s, t0, 0) == 0) return 0;
     return class_value_init(s, t0, c, Trait::IsConstructible, &why, false) == Answer::Yes ? 1 : -1;
 }
 

@@ -8911,7 +8911,19 @@ Val binary_expr(Emit* e, u32 node) {
         Expr held = body_expr(&e->typer, n.last);
         Val object = op == Tok::ArrowStar ? arrow_star_object(e, n.first) : expr(e, n.first);
         if (e->why != nullptr) return Val{};
-        return data_member_access(e, op, object, Val{}, n.last, held.type, typed.type);
+        Val offset = {};
+        if (held.type != 0 && canonical_type(s, held.type).kind == TypeKind::Record) {
+            // (An object, of a class that converts to a pointer to a member.)
+            OperandWanted wanted = {};
+            wanted.member = true;
+            const Val converted = expr(e, n.last);
+            if (e->why != nullptr) return Val{};
+            offset = through_conversion(e, converted, false, false, object_as(e, n.last, converted), wanted);
+            held.type = offset.type;
+            if (offset.is_lvalue) offset = load(e, offset);
+            if (e->why != nullptr) return Val{};
+        }
+        return data_member_access(e, op, object, offset, n.last, held.type, typed.type);
     }
     bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
     // (What a comparison gives here is one bit, a bool: C's int is made from it where it is used.)

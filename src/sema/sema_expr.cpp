@@ -2401,6 +2401,15 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
         if (!read_class_template_name(s, name_tok, name_tok + 1, t->env, &key, &given_owner)) return 0;
         named = key;
     }
+    // ("typename T::X x = t;": the class template that the instance's T has of the name.)
+    const bool through_member = named == 0 && t->body_inst != 0 && name_tok > sx->spec_first && tok_is(s, name_tok - 1, Tok::ColonColon);
+    if (through_member) {
+        u32 first = sx->spec_first;
+        while (first < name_tok && kw_at(s, first) != Kw::typename_) ++first;
+        u32 key = 0;
+        if (first == name_tok || !read_class_template_name(s, first, name_tok + 1, t->env, &key, &given_owner)) return 0;
+        named = key;
+    }
     if (named == 0 || (p->decls.data[named].kind != DeclKind::ClassTemplate && p->decls.data[named].kind != DeclKind::AliasTemplate)) return 0;
     Tok op = Tok::None;
     if (!simple_declarator(s, decl, &op) || op != Tok::None) return 0;
@@ -2408,7 +2417,7 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
     u32 argc = 0;
     const Node in = p->nodes.data[d.init];
     bool outside = false;
-    u32 owner = through_parameter ? given_owner : owner_inst(s, named, t->env.inst, &outside);
+    u32 owner = through_parameter || through_member ? given_owner : owner_inst(s, named, t->env.inst, &outside);
     if (outside) return 0;
     if (d.init != 0 && in.kind == NodeKind::InitList && in.first != 0) {
         // "TArray A{X::StaticStruct()}": first as the list, which a constructor that takes a
@@ -9246,6 +9255,16 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
         TypeKind k0 = canonical_type(s, operands[0].type).kind;
         TypeKind k1 = canonical_type(s, operands[1].type).kind;
         user_member_op = k0 == TypeKind::Record || k1 == TypeKind::Record;
+        // (With no operator->* for the two, what the right operand converts to, "p->*o" by o's "operator int A::*()".)
+        OperandWanted wanted = {};
+        wanted.member = true;
+        Expr member = {};
+        if (k1 == TypeKind::Record && class_operand_conversion(s, operands[1], false, &member, wanted) == 1 &&
+            canonical_type(s, canonical_type(s, member.type).a).kind != TypeKind::Function &&
+            resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(op), operands, 2, false).kind == Overload::None) {
+            operands[1] = member;
+            user_member_op = false;
+        }
     }
     if ((op == Tok::ArrowStar || op == Tok::PeriodStar) && !user_member_op) {
         // "p->*m" and "o.*m": the member m points to, of the object. A member function so

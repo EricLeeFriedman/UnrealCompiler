@@ -3520,12 +3520,34 @@ static bool constraint_has_own_atom(const Sema* s, u32 node, u32 depth) {
     return n.kind != NodeKind::Name;
 }
 
+// Whether the first `argc` parameter types of function `fn`, as written, are each a type parameter or builtin type
+// with any pointers, a reference and qualifiers around it.
+static bool parameters_are_plain(Sema* s, u32 fn, u32 argc) {
+    QualType written = decl_type_written(s, fn);
+    const Type ft = written != 0 ? canonical_type(s, written) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c < argc || (ft.flags & kTypeVariadic)) return false;
+    for (u32 i = 0; i < argc; ++i) {
+        Type t = canonical_type(s, s->type_lists.data[ft.b + i]);
+        for (u32 steps = 0; steps < 32 && (t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef); ++steps) {
+            t = canonical_type(s, t.a);
+        }
+        if (t.kind != TypeKind::Param && t.kind != TypeKind::Builtin) return false;
+    }
+    return true;
+}
+
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;
     u32 b_fn = p->decls.data[b].target;
     if (a == b || a_fn == 0 || b_fn == 0 || function_template_again(s, a, b)) return false;
-    if (!deducible_from(s, a, b, argc) || !deducible_from(s, b, a, argc) || reference_qualifier_order(s, a, b, argc) != 0) return false;
+    const bool from_b = deducible_from(s, a, b, argc);
+    const bool from_a = deducible_from(s, b, a, argc);
+    // (Each deducible from the other, or neither: "f(T*, U)" and "f(T, U*)". Neither is only told where every
+    // parameter type is made of the template's parameters, pointers, references and builtin types, so that a
+    // deduction that fails has really failed.)
+    if (from_a != from_b || reference_qualifier_order(s, a, b, argc) != 0) return false;
+    if (!from_a && (!parameters_are_plain(s, a_fn, argc) || !parameters_are_plain(s, b_fn, argc))) return false;
     Deduction da = {};
     Deduction db = {};
     deduction_begin(s, &da, a);

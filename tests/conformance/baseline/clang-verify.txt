@@ -690,6 +690,7 @@ SemaTemplate/alias-template-nondependent.cpp
 SemaTemplate/alias-template-template-param.cpp
 SemaTemplate/alias-template-with-lambdas.cpp
 SemaTemplate/alignas.cpp
+SemaTemplate/ambiguous-ovl-print.cpp
 SemaTemplate/argument-dependent-lookup.cpp
 SemaTemplate/array-redeclaration.cpp
 SemaTemplate/array-to-pointer-decay.cpp
@@ -745,6 +746,7 @@ SemaTemplate/recursive-template-instantiation.cpp
 SemaTemplate/sugar-crashes.cpp
 SemaTemplate/temp-param-subst-linear.cpp
 SemaTemplate/temp_class_order.cpp
+SemaTemplate/temp_func_order.cpp
 SemaTemplate/template-args-deduction-aggregates.cpp
 SemaTemplate/template-class-traits.cpp
 SemaTemplate/template-friend-definition-in-template.cpp

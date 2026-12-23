@@ -570,7 +570,11 @@ void check_bases(Sema* s, u32 cls) {
         for (u32 k = 0; k < i; ++k) wrong = wrong || (bases[k].inst == bases[i].inst && bases[k].decl != 0 && tag_key(s, bases[k].decl) == tag_key(s, bases[i].decl));
         u32 def = 0;
         u32 env = 0;
+        // (Itself, or a class only declared: not complete.)
+        wrong = wrong || tag_key(s, bases[i].decl) == tag_key(s, cls);
         if (!class_pattern(s, bases[i].decl, bases[i].inst, &def, &env, &why) || def == 0) continue;
+        // (Defined further on is not yet defined, except in a member function's body, which is read after its class.)
+        wrong = wrong || (bases[i].inst == 0 && (!(p->decls.data[def].flags & kDeclDefinition) || (p->decls.data[def].tok > d.tok && !((d.flags | p->decls.data[def].flags) & kDeclLocal))));
         const DeclSyntax* x = syntax_or_null(s, def);
         wrong = wrong || (p->decls.data[def].flags & kDeclUnion) || (x != nullptr && (x->extra & kSyntaxFinal));
     }

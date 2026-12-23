@@ -722,7 +722,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::OverridesOtherReturn: return "a virtual function returns another type than the function it overrides";
         case DiagCode::BitFieldForm: return "a bit-field needs an integer type and a width from 1 to that type's";
         case DiagCode::StaticMemberValue: return "a static member that is not inline is given a value in its class only if it is a const number, and a constexpr one always";
-        case DiagCode::NoBaseClass: return "a base cannot be a union, a final class or one named twice, and a union has none";
+        case DiagCode::NoBaseClass: return "a base cannot be a union, a final class, one that is not complete or one named twice, and a union has none";
         case DiagCode::TypeCannotBe: return "there is no such type: an array of references, functions, void or arrays without a bound, a pointer to a reference, a reference to void, or a function that returns an array or a function";
         case DiagCode::VoidParameter: return "void as a parameter means that there is none: it stands alone, with no name and no qualifiers";
         case DiagCode::DefaultArgumentMissing: return "a parameter after one with a default argument needs one too";

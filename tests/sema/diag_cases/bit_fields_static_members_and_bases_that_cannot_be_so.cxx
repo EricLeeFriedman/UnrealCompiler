@@ -25,4 +25,10 @@ struct K : Base, Other {};
 template <class T> struct V {};
 struct L : V<int>, V<char> {};
 struct M : V<int>, V<int> {}; // error
+
+struct Declared;
+struct X : Declared {}; // error
+struct Y : Y { virtual int f(); }; // error
+struct Declared {};
+struct Z : Declared {};
 int run() { return 0; }

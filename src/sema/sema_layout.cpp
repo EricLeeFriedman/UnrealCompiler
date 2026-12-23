@@ -252,6 +252,7 @@ void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, 
             *unknown = true;
             continue;
         }
+        if (base == cls && base_inst == inst) continue;  // ("class Q : Q", an error)
         bool found = false;
         u32 first = member_functions(s, base, name);
         for (u32 at = first; at != 0; at = s->member_fn_list.data[at - 1].next) {

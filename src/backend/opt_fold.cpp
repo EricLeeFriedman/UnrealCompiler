@@ -377,6 +377,15 @@ Operand fold_float(Folder* f) {
     Module* m = f->m;
     Inst* inst = f->inst;
     TypeId t = inst->type;
+    // Added with the other sign is subtracted, and the other way round.
+    if (const Inst* y = made_by(f, inst->b); (inst->op == OP_FADD || inst->op == OP_FSUB) && y && y->op == OP_FNEG) {
+        inst->op = inst->op == OP_FADD ? OP_FSUB : OP_FADD;
+        inst->b = y->a;
+    } else if (const Inst* x = made_by(f, inst->a); inst->op == OP_FADD && x && x->op == OP_FNEG) {
+        inst->op = OP_FSUB;
+        inst->a = inst->b;
+        inst->b = x->a;
+    }
     if (t != T_FLOAT && t != T_DOUBLE) return 0;
     u64 a = 0, b = 0;
     bool has_a = float_value(m, inst->a, t, &a);

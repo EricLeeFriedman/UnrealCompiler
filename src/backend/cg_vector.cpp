@@ -12,6 +12,7 @@
 #include "backend/cg.h"
 
 #include <bit>
+#include <utility>
 
 namespace uc::be {
 
@@ -107,6 +108,7 @@ void gen_two(FnCg* c, u32 i, Enc op, Operand x, Operand y, TypeId t, bool commut
     consume(c, x);
     consume(c, y);
     Reg to = def_reg(c, i, first);
+    if (commutes && to == second.reg) std::swap(first, second.reg);
     if (second.reg == NO_REG) {
         move_x(c, to, first);
         if (imm < 0) x_rm(&c->a, op, to, second.m);

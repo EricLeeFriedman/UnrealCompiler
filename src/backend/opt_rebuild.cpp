@@ -1415,6 +1415,12 @@ void write_call(Rebuild* r, u32 i) {
             r->map[i] = get(r, args[0].value);
             return;
         }
+        if (intrinsic == I_OTHER && named(m, symbol, "llvm.fmuladd.")) {
+            // (No processor we make code for has it as one instruction.)
+            const Operand product = make(r, OP_FMUL, inst.type, get(r, args[0].value), get(r, args[1].value));
+            r->map[i] = make(r, OP_FADD, inst.type, product, get(r, args[2].value));
+            return;
+        }
         if (intrinsic == I_OTHER && named(m, symbol, "llvm.is.constant.") && !is_value(get(r, args[0].value))) {
             r->map[i] = op_imm(1);
             return;

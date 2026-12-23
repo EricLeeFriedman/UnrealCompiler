@@ -2,7 +2,7 @@
 // workflow compiles and runs this, and the log is what ucc's spellings are checked against.
 #include <stdio.h>
 
-#define SAY() printf("%s | %s | %s\n", __FUNCSIG__, __FUNCTION__, __FUNCDNAME__)
+#define SAY() printf("%s | %s | %s | %s | %ls\n", __FUNCSIG__, __FUNCTION__, __FUNCDNAME__, __func__, L"" __FUNCTION__)
 
 struct S {};
 class C {};
@@ -56,6 +56,73 @@ template <class T, int... Is> void pack_values() { SAY(); }
 template <template <class> class TT> void template_template() { SAY(); }
 template <class T> T result() { SAY(); return T(); }
 int global;
+
+namespace M {
+inline namespace v1 {
+struct Ops {
+    void operator<<(int) { SAY(); }
+    void operator-() { SAY(); }
+    void operator!() const { SAY(); }
+    Ops* operator->() { SAY(); return this; }
+    void operator,(int) { SAY(); }
+    void operator++(int) { SAY(); }
+    void* operator new(decltype(sizeof(0))) { SAY(); static char at[64]; return at; }
+    void operator delete(void*) { SAY(); }
+    operator S*() { SAY(); return nullptr; }
+    operator const char*() const { SAY(); return ""; }
+    operator N::W<int>() { SAY(); return {}; }
+    template <class T> operator T&() { SAY(); static T t; return t; }
+    static void in_lambda() { auto f = [] { SAY(); }; f(); auto g = [](int) { auto h = [] { SAY(); }; h(); }; g(1); }
+    void member_lambda() { [this] { SAY(); }(); }
+};
+}
+template <class T> struct Outer {
+    struct Inner {
+        void f() { SAY(); }
+        template <class U> struct Deep { void g() { SAY(); } };
+    };
+    template <class U> static void h(U) { [] { SAY(); }(); }
+};
+template <> struct Outer<char> { void special() { SAY(); } };
+template <class T> struct Outer<T*> { void partial() { SAY(); } };
+template <class T> void in_template() { [] { SAY(); }(); }
+}
+extern "C" void c_linkage() { SAY(); }
+struct { void unnamed_member() { SAY(); } } unnamed_object;
+void local_class() {
+    struct Local { void f() { SAY(); } };
+    Local().f();
+}
+auto namespace_lambda = [] { SAY(); };
+struct WithInit { int x = [] { SAY(); return 1; }(); };
+
+void more() {
+    M::Ops o;
+    o << 1;
+    -o;
+    !o;
+    o->member_lambda();
+    o, 1;
+    o++;
+    delete new M::Ops;
+    (void)static_cast<S*>(o);
+    (void)static_cast<const char*>(o);
+    (void)static_cast<N::W<int>>(o);
+    (void)static_cast<int&>(o);
+    M::Ops::in_lambda();
+    M::Outer<int>::Inner().f();
+    M::Outer<int>::Inner::Deep<S>().g();
+    M::Outer<S>::h(1);
+    M::Outer<char>().special();
+    M::Outer<int*>().partial();
+    M::in_template<S>();
+    c_linkage();
+    unnamed_object.unnamed_member();
+    local_class();
+    namespace_lambda();
+    WithInit w;
+    (void)w;
+}
 
 int main() {
     N::T t;
@@ -123,5 +190,6 @@ int main() {
     auto generic = [](auto) { SAY(); };
     generic(S{});
     [] { [] { SAY(); }(); }();
+    more();
     return 0;
 }

@@ -27199,25 +27199,42 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
             object.type = canonical_type(s, b.whole_type).a;
         }
         object.scalar = scalar_of(s, object.type);
-        Val got = call_given(e, d.init, b.get_fn, b.get_inst, b.got.type, &object, 1, Str{});
         Str bound = {};
-        if (e->why == nullptr && got.is_lvalue) {
-            bound = with_address(e, got).text;
-        } else if (e->why == nullptr) {
+        QualType held = b.element != 0 ? canonical(s, b.element) & ~kQualMask : 0;
+        const bool by_value = b.got.category == kPrvalue;
+        const bool record = by_value && held != 0 && canonical_type(s, held).kind == TypeKind::Record;
+        if (by_value) {
+            // What "get<i>" gives by value: a variable of its own that lives as long as the name.
             Why why = Why::None;
-            QualType held = canonical(s, b.element) & ~kQualMask;
-            if (canonical_type(s, held).kind == TypeKind::Record || !sema_size_align(s, held, &temporary_size, &temporary_align, &why) || temporary_size == 0) {
-                fail(e, "a structured binding outside a function to what get gives by value");
+            if (held == 0 || !sema_size_align(s, held, &temporary_size, &temporary_align, &why) || temporary_size == 0 ||
+                (record && ((canonical(s, b.got.type) & ~kQualMask) != held || plain_layout(s, held) == nullptr))) {
+                fail(e, "a structured binding outside a function to what get gives by value of this type");
             } else {
                 u64 temporary_at = arena_pos(m->scratch);
                 putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(variable.len - 1), variable.data + 1);
                 temporary = Str{reinterpret_cast<const char*>(m->scratch->base) + temporary_at, arena_pos(m->scratch) - temporary_at};
-                store(e, convert(e, got, held, false), temporary);
                 bound = temporary;
             }
         }
         if (e->why == nullptr) {
+            Val got = call_given(e, d.init, b.get_fn, b.get_inst, b.got.type, &object, 1, record ? temporary : Str{});
+            if (e->why == nullptr && !by_value) {
+                if (!got.is_lvalue) fail(e, "a structured binding outside a function to what get gives by value of this type");
+                if (e->why == nullptr) bound = with_address(e, got).text;
+            } else if (e->why == nullptr && !record) {
+                store(e, convert(e, got, held, false), temporary);
+            }
+        }
+        if (e->why == nullptr) {
             flush_temps(e);
+            if (record && needs_destruction(s, held, 0)) {
+                ensure_block(e);
+                Str registered = temp_name(e);
+                putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), m->static_end_names.count);
+                m->static_end_names.push(temporary);
+                m->static_end_types.push(held);
+                m->uses_atexit = true;
+            }
             ensure_block(e);
             putf(e->out, "  store ptr %.*s, ptr @\"%.*s\", align 8\n", S(bound), S(variable));
         }

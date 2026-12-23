@@ -1863,6 +1863,7 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                 // of "struct A { unsigned a; }": the initializers fill the members of one element after
                 // another. (Only where every clause is such a value and the members are numbers.)
                 u32 slots = 0;
+                bool of_numbers = false;  // (rows a string literal may be one of)
                 if (element.kind == TypeKind::Record) {
                     Why layout_why = Why::None;
                     const RecordLayout* layout = sema_type_layout(s, c.a, &layout_why);
@@ -1874,13 +1875,25 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                         if (fk != TypeKind::Builtin && fk != TypeKind::Pointer && fk != TypeKind::Enum) slots = 0;
                     }
                 }
+                if (element.kind == TypeKind::Array) {
+                    // (Rows of numbers, "int a[][2] = {1, 2, 3}": as many as a row has fill one.)
+                    u64 row = 1;
+                    Type at = element;
+                    for (u32 steps = 0; steps < 8 && at.kind == TypeKind::Array && !(at.flags & kTypeIncomplete) && row <= 0xFFFFFF; ++steps) {
+                        row *= at.b;
+                        at = canonical_type(s, at.a);
+                    }
+                    if ((at.kind == TypeKind::Builtin || at.kind == TypeKind::Pointer || at.kind == TypeKind::Enum) && row <= 0xFFFFFF) slots = static_cast<u32>(row);
+                    of_numbers = at.kind == TypeKind::Builtin;
+                }
                 u32 clauses = 0;
                 for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                     NodeKind ck = p->nodes.data[child].kind;
+                    if (of_numbers && (ck == NodeKind::String || ck == NodeKind::Paren)) return type;
                     if (ck == NodeKind::Pack || ck == NodeKind::Designator || ck == NodeKind::InitList) return type;
                     ++clauses;
                 }
-                if (whole_clause || slots == 0 || clauses == 0 || !plain_aggregate(s, c.a)) return type;
+                if (whole_clause || slots == 0 || clauses == 0 || (element.kind != TypeKind::Array && !plain_aggregate(s, c.a))) return type;
                 return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), (clauses + slots - 1) / slots, false);
             }
         }

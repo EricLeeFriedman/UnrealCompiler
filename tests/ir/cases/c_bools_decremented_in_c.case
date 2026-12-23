@@ -1,0 +1,22 @@
+// In C "--b" of a _Bool is "b = b - 1": one becomes the other.
+struct B { _Bool f : 1; _Bool g; }; 
+int t0(void) { _Bool y = 1; y--; return y; }
+int t1(void) { _Bool y = 0; y--; return y; }
+int t2(void) { _Bool y = 1; int r = y--; return r * 10 + y; }
+int t3(void) { _Bool y = 1; int r = --y; return r * 10 + y; }
+int t4(void) { struct B b = {1, 1}; b.f--; --b.g; return b.f * 10 + b.g; }
+int t5(void) { struct B b = {0, 0}; b.f--; --b.g; return b.f * 10 + b.g; }
+int t6(void) { _Bool y = 1; y += 1; _Bool z = 1; z -= 1; _Bool w = 1; w ^= 3; _Bool v = 1; v *= 0.5; return y * 1000 + z * 100 + w * 10 + v; }
+int t7(void) { _Bool y = 0; y++; ++y; return y; }
+
+int run(void) {
+    if (t0() != 0) return 1;
+    if (t1() != 1) return 2;
+    if (t2() != 10) return 3;
+    if (t3() != 0) return 4;
+    if (t4() != 0) return 5;
+    if (t5() != 11) return 6;
+    if (t6() != 1011) return 7;
+    if (t7() != 1) return 8;
+    return 0;
+}

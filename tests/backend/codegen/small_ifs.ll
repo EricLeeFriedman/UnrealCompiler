@@ -1,5 +1,5 @@
 ; Small ifs that only pick numbers, which the optimizer makes into selects: with one side or two, one number or two, a
-; test made of two, answers that are true or false themselves, and a side whose sum may only overflow when it is not
+; test made of two, answers that are true or false themselves, two ifs that go on to one block, and a side whose sum may only overflow when it is not
 ; wanted. What reads memory, divides or calls stays behind its branch.
 target triple = "x86_64-pc-windows-msvc"
 
@@ -154,6 +154,40 @@ define i32 @check(i64 %is, i64 %should, i32 %bad, i32 %number) noinline {
   ret i32 %r
 }
 
+; Two that go on to the same block.
+define i32 @meeting(i32 %a, i32 %b) noinline {
+entry:
+  %w = icmp sgt i32 %a, 10
+  br i1 %w, label %left, label %right
+left:
+  call void @seen(i32 1)
+  %l = icmp eq i32 %b, 1
+  br i1 %l, label %left.1, label %join
+left.1:
+  %x = shl i32 %a, 2
+  br label %join
+right:
+  call void @seen(i32 2)
+  %m = icmp eq i32 %b, 1
+  br i1 %m, label %right.1, label %join
+right.1:
+  %y = add i32 %a, 7
+  br label %join
+join:
+  %r = phi i32 [ 1, %left ], [ %x, %left.1 ], [ 3, %right ], [ %y, %right.1 ]
+  %s = phi i32 [ %a, %left ], [ %a, %left.1 ], [ %b, %right ], [ %b, %right.1 ]
+  %t = mul i32 %r, 100
+  %u = add i32 %t, %s
+  ret i32 %u
+}
+
+@last = global i32 0
+
+define void @seen(i32 %n) noinline {
+  store volatile i32 %n, ptr @last
+  ret void
+}
+
 define i32 @main() {
   %r1 = call i32 @upper(i32 96)
   %w1 = zext i32 %r1 to i64
@@ -247,5 +281,17 @@ define i32 @main() {
   %b32 = call i32 @check(i64 %r32, i64 216, i32 %b31, i32 32)
   %r33 = call i64 @walk(i32 40)
   %b33 = call i32 @check(i64 %r33, i64 0, i32 %b32, i32 33)
-  ret i32 %b33
+  %r34 = call i32 @meeting(i32 12, i32 1)
+  %w34 = zext i32 %r34 to i64
+  %b34 = call i32 @check(i64 %w34, i64 4812, i32 %b33, i32 34)
+  %r35 = call i32 @meeting(i32 12, i32 2)
+  %w35 = zext i32 %r35 to i64
+  %b35 = call i32 @check(i64 %w35, i64 112, i32 %b34, i32 35)
+  %r36 = call i32 @meeting(i32 5, i32 1)
+  %w36 = zext i32 %r36 to i64
+  %b36 = call i32 @check(i64 %w36, i64 1201, i32 %b35, i32 36)
+  %r37 = call i32 @meeting(i32 5, i32 2)
+  %w37 = zext i32 %r37 to i64
+  %b37 = call i32 @check(i64 %w37, i64 302, i32 %b36, i32 37)
+  ret i32 %b37
 }

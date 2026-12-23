@@ -30,6 +30,7 @@ struct Choice {
     u32 block;          // ends with the branch
     u32 yes, no, join;  // where each number comes from: a side, or `block` itself
     Operand condition;  // once it is written
+    u32 first;          // then what it gives each phi of `join`, from here in `given`
 };
 constexpr u32 MOST_EITHER_WAY = 2;  // instructions of both sides together, and numbers chosen
 
@@ -55,7 +56,7 @@ struct Clean {
     Array<Choice> choices;
     u32* chooses;     // by block that ends with the branch of a choice: its entry in `choices`, plus one
     u32* chosen_end;  // and by the last side of one
-    Operand* chosen;  // by phi: what was chosen
+    Array<Operand> given;  // what each choice gives the phis of the block it goes on to
 };
 enum : u8 { AT_CAN = 1, AT_ELSEWHERE = 2 };
 
@@ -291,30 +292,33 @@ bool find_choice(Clean* c, u32 b, Choice* choice) {
 }
 
 // Writes what chooses the numbers of a choice: both sides are written.
-void put_chosen(Clean* c, const Choice& choice, u32 loc) {
+void put_chosen(Clean* c, Choice* choice, u32 loc) {
     const View& v = c->in;
     Body* out = c->out;
-    const Block& join = v.blocks[choice.join];
+    const Block& join = v.blocks[choice->join];
+    choice->first = c->given.count;
+    for (u32 i = join.first_inst; v.insts[i].op == OP_PHI; i++) c->given.push(0);
     for (u32 i = join.first_inst; v.insts[i].op == OP_PHI; i++) {
         if (!c->live[i] || (c->o->replaced && c->o->replaced[i])) continue;
-        const Operand x = get(c, given_by(c, v.insts[i], choice.yes)), y = get(c, given_by(c, v.insts[i], choice.no));
-        c->chosen[i] = x;
+        const Operand x = get(c, given_by(c, v.insts[i], choice->yes)), y = get(c, given_by(c, v.insts[i], choice->no));
+        Operand* given = &c->given.data[choice->first + i - join.first_inst];
+        *given = x;
         if (x == y) continue;
         const TypeId type = v.insts[i].type;
         i64 value = 0;
         Inst made = {};
         if (type == T_I1 && int_value(c->o->m, y, T_I1, &value) && value == 0) {
-            made = make_inst(OP_AND, T_I1, choice.condition, x);
+            made = make_inst(OP_AND, T_I1, choice->condition, x);
         } else if (type == T_I1 && int_value(c->o->m, x, T_I1, &value) && value != 0) {
-            made = make_inst(OP_OR, T_I1, choice.condition, y);
+            made = make_inst(OP_OR, T_I1, choice->condition, y);
         } else {
             const u32 words = out->extra.count;
             out->extra.push(x);
             out->extra.push(y);
             out->extra.push(T_I1);
-            made = make_inst(OP_SELECT, type, choice.condition, words);
+            made = make_inst(OP_SELECT, type, choice->condition, words);
         }
-        c->chosen[i] = op_value(body_put(out, made, loc) + 1);
+        *given = op_value(body_put(out, made, loc) + 1);
     }
 }
 
@@ -337,6 +341,17 @@ Operand get_address(Clean* c, Operand address, u32 loc) {
     inst_operand_slots(c->o->m, c->out->extra.data, &c->out->insts.data[at], &c->o->slots);
     for (Operand* slot : c->o->slots) *slot = get(c, *slot);
     return c->local[i] = op_value(at + 1);
+}
+
+// Whether block `from`, which went to `block`, still does.
+bool comes_from(const Clean* c, u32 from, u32 block) { return c->reached[from] && c->first_test[from] != block + 1; }
+
+// What phi `i` of `block` gets by its entry `k`, once the block it comes from is written.
+Operand given_to(Clean* c, u32 i, u32 block, u32 k) {
+    const u32* entry = c->in.extra + c->in.insts[i].a + 2 * k;
+    const Choice* choice = c->chosen_end[entry[1]] ? &c->choices.data[c->chosen_end[entry[1]] - 1] : nullptr;
+    if (choice && choice->join == block) return c->given.data[choice->first + i - c->in.blocks[block].first_inst];
+    return get(c, entry[0]);
 }
 
 }  // namespace
@@ -380,7 +395,7 @@ void opt_clean(Opt* o, const View& in, Body* out) {
     c->choices.init(o->scratch, 8);
     c->chooses = push_array_zero<u32>(o->scratch, in.block_count);
     c->chosen_end = push_array_zero<u32>(o->scratch, in.block_count);
-    c->chosen = push_array_zero<Operand>(o->scratch, in.inst_count);
+    c->given.init(o->scratch, 8);
     for (u32 b : c->order) {
         Choice choice = {};
         if (!find_choice(c, b, &choice)) continue;
@@ -428,14 +443,10 @@ void opt_clean(Opt* o, const View& in, Body* out) {
                 const Inst& inst = in.insts[i];
                 u32 loc = in.locs ? in.locs[i] : 0;
                 if (inst.op == OP_PHI) {
-                    if (c->edges[b] == 1 && c->chosen[i]) {
-                        c->map[i] = c->chosen[i];
-                        continue;
-                    }
                     if (c->edges[b] == 1) {
                         u32 k = 0;
-                        while (!c->reached[in.extra[inst.a + 2 * k + 1]]) k++;
-                        c->map[i] = get(c, in.extra[inst.a + 2 * k]);
+                        while (!comes_from(c, in.extra[inst.a + 2 * k + 1], b)) k++;
+                        c->map[i] = given_to(c, i, b, k);
                         continue;
                     }
                     u32 at = body_put(out, make_inst(OP_PHI, inst.type, 0, 0), loc);
@@ -473,7 +484,7 @@ void opt_clean(Opt* o, const View& in, Body* out) {
                 body_put(out, make_inst(OP_CONDBR, t.otherwise, test, t.to), end_loc);
             }
             if (c->chosen_end[b]) {
-                put_chosen(c, c->choices.data[c->chosen_end[b] - 1], end_loc);
+                put_chosen(c, &c->choices.data[c->chosen_end[b] - 1], end_loc);
                 if (!c->joined[b]) body_put(out, block_end(in, b), end_loc);
             }
             if (!c->joined[b]) break;
@@ -486,8 +497,8 @@ void opt_clean(Opt* o, const View& in, Body* out) {
         u32 first = out->extra.count;
         for (u32 k = 0; k < old.b; k++) {
             u32 from = in.extra[old.a + 2 * k + 1];
-            if (!c->reached[from] || c->first_test[from] == p.block + 1) continue;
-            out->extra.push(c->chosen_end[from] && c->choices.data[c->chosen_end[from] - 1].join == p.block ? c->chosen[p.from] : get(c, in.extra[old.a + 2 * k]));
+            if (!comes_from(c, from, p.block)) continue;
+            out->extra.push(given_to(c, p.from, p.block, k));
             out->extra.push(c->last[from]);
         }
         out->insts.data[p.inst].a = first;

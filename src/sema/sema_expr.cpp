@@ -8980,10 +8980,12 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
         if (!bad) return;
     } else {
         if (expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) {
-            // (A pointer to a class made one to a base the class has twice: the conversion is made, then ill-formed.)
+            // (A pointer to a class made one to a base the class has twice: the conversion is made, then ill-formed. Not where
+            // the base is one the class itself names: cl takes that one, and so does clang when it is compatible with cl.)
             const Type derived = from_pointer ? canonical_type(s, from.a) : Type{};
             const Type base = to_pointer ? canonical_type(s, to.a) : Type{};
-            if (derived.kind == TypeKind::Record && base.kind == TypeKind::Record && base_is_repeated(s, Entity{derived.a, derived.d}, Entity{base.a, base.d})) {
+            if (derived.kind == TypeKind::Record && base.kind == TypeKind::Record && base_is_repeated(s, Entity{derived.a, derived.d}, Entity{base.a, base.d}) &&
+                !is_direct_base(s, Entity{derived.a, derived.d}, Entity{base.a, base.d})) {
                 sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::BaseInTwoPlaces);
             }
             return;

@@ -1891,6 +1891,19 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
 }
 }  // namespace
 
+bool is_direct_base(Sema* s, Entity derived, Entity base) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].decl == base.decl && bases[i].inst == base.inst) return true;
+    }
+    return false;
+}
+
 bool base_is_repeated(Sema* s, Entity derived, Entity base) {
     u32 count = 0;
     bool hidden = false;

@@ -36,6 +36,10 @@ A* returned(D* d) {
     return d;           // error
 }
 
+// The base named by the class itself is the one meant, as cl has it.
+struct Direct : B, A {};
+A* direct(Direct* d) { return d; }
+
 template <class T>
 void in_template(T* t) {
     A* a = t;

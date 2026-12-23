@@ -113,6 +113,7 @@ constexpr Enc
     X_PSRAW = E_66 | E_0F | 0xE1, X_PSRAD = E_66 | E_0F | 0xE2;
 // Those only a function with the feature may use (FA_SSSE3, FA_SSE41, FA_SSE42).
 constexpr Enc
+    X_MOVDDUP = E_F2 | E_0F | 0x12,  // (SSE3)
     X_PSHUFB = E_66 | E_0F38 | 0x00, X_PABSB = E_66 | E_0F38 | 0x1C, X_PABSW = E_66 | E_0F38 | 0x1D, X_PABSD = E_66 | E_0F38 | 0x1E,
     X_PCMPEQQ = E_66 | E_0F38 | 0x29, X_PCMPGTQ = E_66 | E_0F38 | 0x37,  // (the second: SSE4.2)
     X_PMINSB = E_66 | E_0F38 | 0x38, X_PMINSD = E_66 | E_0F38 | 0x39, X_PMINUW = E_66 | E_0F38 | 0x3A, X_PMINUD = E_66 | E_0F38 | 0x3B,

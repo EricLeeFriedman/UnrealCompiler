@@ -454,6 +454,11 @@ void gen_freeze(FnCg* c, u32 i, const Inst& inst) {
         consume(c, inst.a);
         return;
     }
+    if (!is_value(inst.a)) {
+        load_to(c, def_reg(c, i), inst.a, inst.type);
+        def_done(c, i);
+        return;
+    }
     Reg x = use_reg(c, inst.a, inst.type);
     consume(c, inst.a);
     Reg to = def_reg(c, i, x);

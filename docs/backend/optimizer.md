@@ -184,6 +184,12 @@ memory is known to be there) and nothing in the loop may write what it reads; a 
 kept through a loop takes a register, so an address that a load adds up itself stays, and so does one cheap step that
 not every round takes. It took `hash` from 1.29 to 1.14 times `-O2`'s time and `bits.simd` from 1.41 to 1.28.
 
+**Addresses worked out once** (`opt_address.cpp`). An instruction can name a variable and a constant distance from it, but
+not with an index as well: that address takes an instruction of its own, and one kind of port. Such an address becomes a value, made
+before the outermost loop that uses it (for at most eight variables), or before the first of several uses in a block with
+no call between them. It is a `freeze` of the variable, which nothing looks through, so this pass is the last. A
+transform multiplication over two arrays took half the time, and `hash` went from 1.14 to 1.01 times `-O2`'s.
+
 ## Switching passes off
 
 The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass has a letter, and
@@ -202,6 +208,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `t` | loops that test at their start keep doing so |
 | `w` | short loops with a known number of rounds are not written out |
 | `s` | a counter that is widened with its sign keeps its 32 bits |
+| `a` | the address of a variable is worked out at each use with an index |
 | `h` | what does not change in a loop is computed in every round |
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays |
 
@@ -212,7 +219,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## The code generator

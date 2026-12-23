@@ -98,6 +98,20 @@ bool ends_in_register(FnCg* c, Operand o) {
 
 // Result `i` = x op y, all in registers but y, which may be in memory.
 void gen_two(FnCg* c, u32 i, Enc op, Operand x, Operand y, TypeId t, bool commutes, i32 imm) {
+    if (commutes && is_memory(c, x)) std::swap(x, y);
+    if (x != y && is_memory(c, y)) {
+        // (A vector is aligned, or it would have been loaded.)
+        const Reg first = use_reg(c, x, t);
+        const Mem m = use_loaded(c, y);
+        consume(c, x);
+        consume(c, y);
+        const Reg to = def_reg(c, i, first);
+        move_x(c, to, first);
+        if (imm < 0) x_rm(&c->a, op, to, m);
+        else x_rmi(&c->a, op, to, m, static_cast<u8>(imm));
+        def_done(c, i);
+        return;
+    }
     if (commutes && ((ends_in_register(c, y) && !ends_in_register(c, x)) || (!is_value(x) && is_value(y)))) {
         Operand was = x;
         x = y;

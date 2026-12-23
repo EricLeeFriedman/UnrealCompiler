@@ -373,6 +373,51 @@ Operand fold_int(Folder* f) {
     }
 }
 
+// The element of a constant vector, or 0.
+Operand constant_element(const Module* m, Operand vector, u32 at) {
+    if (op_kind(vector) != OPK_CONST) return 0;
+    const Const& k = m->consts.data[op_payload(vector)];
+    if (k.kind == CK_AGG) return m->const_elems.data[k.bits + at];
+    if (k.kind == CK_ZERO || k.kind == CK_UNDEF || k.kind == CK_POISON) return vector;
+    return 0;
+}
+
+// Whether every element of a vector is this one number.
+bool same_float_everywhere(const Module* m, Operand vector, TypeId t, u64* bits) {
+    const Type type = m->types.data[t];
+    if (type.kind != TY_VECTOR || type.count > 16) return false;
+    for (u32 k = 0; k < type.count; k++) {
+        u64 v = 0;
+        if (!float_value(m, constant_element(m, vector, k), type.elem, &v) || (k && v != *bits)) return false;
+        *bits = v;
+    }
+    return true;
+}
+
+// A vector with the same number in every element.
+Operand fold_float_vector(Folder* f) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    const TypeId elem = m->types.data[inst->type].elem;
+    u64 b = 0;
+    if ((elem != T_FLOAT && elem != T_DOUBLE) || inst->op == OP_FNEG) return 0;
+    if (commutes(inst->op) && !is_value(inst->a) && is_value(inst->b)) {
+        const Operand first = inst->a;
+        inst->a = inst->b;
+        inst->b = first;
+    }
+    if (!same_float_everywhere(m, inst->b, inst->type, &b)) return 0;
+    const double y = as_double(elem, b);
+    switch (inst->op) {
+        case OP_FADD: return y == 0 && b != 0 ? inst->a : 0;
+        case OP_FSUB: return b == 0 ? inst->a : 0;
+        default:
+            if (y == 1.0) return inst->a;
+            if (y == -1.0) *inst = make_inst(OP_FNEG, inst->type, inst->a, 0);
+            return 0;
+    }
+}
+
 Operand fold_float(Folder* f) {
     Module* m = f->m;
     Inst* inst = f->inst;
@@ -386,6 +431,7 @@ Operand fold_float(Folder* f) {
         inst->a = inst->b;
         inst->b = x->a;
     }
+    if (m->types.data[t].kind == TY_VECTOR) return fold_float_vector(f);
     if (t != T_FLOAT && t != T_DOUBLE) return 0;
     u64 a = 0, b = 0;
     bool has_a = float_value(m, inst->a, t, &a);
@@ -418,9 +464,13 @@ Operand fold_float(Folder* f) {
     switch (inst->op) {
         case OP_FADD: return b == sign ? inst->a : 0;
         case OP_FSUB: return b == 0 ? inst->a : 0;
-        case OP_FMUL: return y == 1.0 ? inst->a : 0;
-        case OP_FDIV: {
+        case OP_FMUL: case OP_FDIV: {
             if (y == 1.0) return inst->a;
+            if (y == -1.0) {
+                *inst = make_inst(OP_FNEG, t, inst->a, 0);
+                return 0;
+            }
+            if (inst->op == OP_FMUL) return 0;
             // By a power of two is times its reciprocal, which is exact.
             int exponent = 0;
             double part = std::frexp(y, &exponent);
@@ -516,15 +566,6 @@ Operand fold_icmp(Folder* f) {
         inst->a = x->a;
         inst->b = int_operand(m, t, b ^ inner);
     }
-    return 0;
-}
-
-// The element of a constant vector, or 0.
-Operand constant_element(const Module* m, Operand vector, u32 at) {
-    if (op_kind(vector) != OPK_CONST) return 0;
-    const Const& k = m->consts.data[op_payload(vector)];
-    if (k.kind == CK_AGG) return m->const_elems.data[k.bits + at];
-    if (k.kind == CK_ZERO || k.kind == CK_UNDEF || k.kind == CK_POISON) return vector;
     return 0;
 }
 
@@ -858,9 +899,53 @@ Operand fold_insertelement(Folder* f) {
     return op_const(m->consts.push(c));
 }
 
+// A shuffle whose lanes all come from one vector has that first and nothing second, and is of what that one is a
+// shuffle of, if it is such a one itself.
+void shuffle_one(Folder* f) {
+    Module* m = f->m;
+    Array<u32>* extra = &f->b->extra;
+    const u32 words = f->inst->a;
+    const u32 count = static_cast<u32>(m->types.data[f->inst->type].count);
+    if (count > 32) return;
+    for (u32 round = 0; round < 4; round++) {
+        const u32* x = extra->data + f->inst->a;
+        const u32 from = static_cast<u32>(m->types.data[x[2]].count);
+        Operand source = 0;
+        for (u32 k = 0; k < count; k++) {
+            if (x[3 + k] == ~0u) continue;
+            const Operand o = x[x[3 + k] >= from];
+            if (source && source != o) return;
+            source = o;
+        }
+        if (!is_value(source)) return;
+        const Inst* made = made_by(f, source);
+        const u32* y = made && made->op == OP_SHUFFLEVECTOR ? extra->data + made->a : nullptr;
+        const u32 inner = y ? static_cast<u32>(m->types.data[y[2]].count) : 0;
+        for (u32 k = 0; y && k < count; k++) {
+            if (x[3 + k] == ~0u) continue;
+            const u32 lane = y[3 + x[3 + k] % from];
+            if (lane != ~0u && lane >= inner) y = nullptr;
+        }
+        if (!y && x[0] == source && !is_value(x[1])) return;
+        u32 lanes[32] = {};
+        for (u32 k = 0; k < count; k++) {
+            lanes[k] = x[3 + k] == ~0u ? ~0u : x[3 + k] % from;
+            if (y && lanes[k] != ~0u) lanes[k] = y[3 + lanes[k]];
+        }
+        const u32 first = y ? y[0] : source, type = y ? y[2] : x[2];
+        if (f->inst->a == words) f->inst->a = extra->count;
+        else extra->count = f->inst->a;
+        extra->push(first);
+        extra->push(op_const(C_UNDEF));
+        extra->push(type);
+        for (u32 k = 0; k < count; k++) extra->push(lanes[k]);
+    }
+}
+
 // A shuffle that leaves a vector as it is, or one of constants.
 Operand fold_shuffle(Folder* f) {
     Module* m = f->m;
+    shuffle_one(f);
     const u32* x = f->b->extra.data + f->inst->a;
     const TypeId type = f->inst->type;
     const u64 count = m->types.data[type].count, from = m->types.data[x[2]].count;

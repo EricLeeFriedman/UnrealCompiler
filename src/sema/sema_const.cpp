@@ -1011,6 +1011,16 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
         args = given;
         arg_count = count;
     }
+    for (u32 i = 0; i < fixed; ++i) {
+        if (args[i].kind != ArgKind::Value) continue;
+        // (Into a list of its own where the arguments are still the caller's.)
+        TArg* own = args == given ? given : filled;
+        if (args != own) {
+            for (u32 k = 0; k < arg_count; ++k) own[k] = args[k];
+            args = own;
+        }
+        convert_concept_arg(s, decl, params[i], own, i);
+    }
     u32 inst = function_template_inst(s, decl, 0, args, arg_count);
     Why inner = Why::None;
     if (!eval_constraint(s, init, Env{inst, decl}, out, &inner, 0)) return fail(e, inner == Why::None ? Why::Constraint : inner);

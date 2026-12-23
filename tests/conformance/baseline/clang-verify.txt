@@ -742,6 +742,7 @@ SemaTemplate/pragma-ms_struct.cpp
 SemaTemplate/recursive-template-instantiation.cpp
 SemaTemplate/sugar-crashes.cpp
 SemaTemplate/temp-param-subst-linear.cpp
+SemaTemplate/temp_class_order.cpp
 SemaTemplate/template-args-deduction-aggregates.cpp
 SemaTemplate/template-class-traits.cpp
 SemaTemplate/template-friend-definition-in-template.cpp

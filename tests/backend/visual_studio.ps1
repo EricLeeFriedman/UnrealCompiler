@@ -53,7 +53,8 @@ try {
     $debugger = Wait-For "its debugger" { $dte.Debugger }
     foreach ($folder in $Folders.Split(",")) {
         $name = Split-Path $folder -Leaf
-        $dte.Solution.Open("$folder\prog.exe")
+        # (A program is opened as a project of its own; Solution.Open takes only a solution.)
+        [void]$dte.Solution.AddFromFile("$folder\prog.exe")
         foreach ($stop in $Stops.Split(";")) {
             $stopName, $line, $rest = $stop.Split(":", 3)
             [void]$debugger.Breakpoints.Add("", "$folder\prog.cpp", [int]$line)

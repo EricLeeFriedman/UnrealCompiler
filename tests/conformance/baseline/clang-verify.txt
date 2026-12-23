@@ -110,6 +110,7 @@ CXX/dcl.decl/dcl.init/dcl.init.general/p16-cxx20.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/basic.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/p1.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/p3.cpp
+CXX/dcl.decl/dcl.init/dcl.init.ref/p5-cxx0x-no-extra-copy.cpp
 CXX/dcl.decl/dcl.init/dcl.init.string/p1.cpp
 CXX/dcl.decl/dcl.init/dcl.init.string/p2.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p10.cpp
@@ -191,7 +192,6 @@ CXX/special/class.copy/p15-0x.cpp
 CXX/special/class.copy/p18-cxx11.cpp
 CXX/special/class.copy/p25-0x.cpp
 CXX/special/class.copy/p8-cxx11.cpp
-CXX/special/class.ctor/p1.cpp
 CXX/special/class.ctor/p4-0x.cpp
 CXX/special/class.dtor/p2-0x.cpp
 CXX/special/class.dtor/p2.cpp
@@ -247,6 +247,7 @@ CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p3-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p4.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p2.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p3.cpp
+CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p11.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p3.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p9-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p1.cpp
@@ -752,7 +753,6 @@ SemaTemplate/class-template-noexcept.cpp
 SemaTemplate/concepts-GH53354.cpp
 SemaTemplate/concepts-GH86757.cpp
 SemaTemplate/concepts-no-early-substitution.cpp
-SemaTemplate/concepts-recursive-inst.cpp
 SemaTemplate/crash-unparsed-exception.cpp
 SemaTemplate/cxx17-inline-variables.cpp
 SemaTemplate/cxx2a-constraint-caching.cpp

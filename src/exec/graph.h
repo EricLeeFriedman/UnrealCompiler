@@ -29,13 +29,12 @@ enum class ActionKind : u8 {
     Link,
 };
 
-// How an action is carried out. Spawn unless graph_route_to_server chose Server. Frontend is
-// the hook for our own compiler: once it can write object files, the compiles it accepts are
-// marked and handed to it instead of starting the command UBT wrote.
+// How an action is carried out.
 enum class Route : u8 {
     Spawn,     // start `command_path` with `command_args`: clang-cl, cl, the linker, anything else
     Server,    // the compile server runs the same command, in a process that stays up between builds
-    Frontend,  // compile in our own frontend (not implemented)
+    Worker,    // our compiler compiles it in a process that stays for the build's other compiles (graph_route_to_workers)
+    Stamp,     // an action it waits on wrote its outputs too (graph_ispc_once): give them the time of now
 };
 
 constexpr u8 kActionDeleteOutputsOnError = 1;  // UBT: bDeleteProducedItemsOnError
@@ -170,10 +169,37 @@ void graph_analyze(Graph* graph);
 // graph_analyze.
 u32 graph_share_pch_debug_info(Graph* graph);
 
+// UBT compiles each .ispc file twice: once for the header the C++ code includes, dropping the code
+// it made, and once for the objects. With `merge`, the first command becomes the second with the
+// header asked for too, and the second action only stamps the objects (Route::Stamp), which UBT
+// wants newer than the dependency list the first writes. That is for a build with more work than
+// job slots: the C++ code waits for the objects as well. A header command that stays on its own
+// gets `-O0`, which the header does not depend on. Commands not of the form UBT writes are left
+// alone. Call once, after graph_link.
+struct IspcOnce {
+    u32 merged;    // files compiled once
+    u32 headers;   // header commands that stay, with -O0
+};
+UC_ASSERT_PLAIN_DATA(IspcOnce);
+IspcOnce graph_ispc_once(Graph* graph, bool merge);
+
+// How many actions a build has at least when graph_ispc_once should merge. An edit of one .ispc file
+// is under it: there both commands run at once, and the C++ code is better off with its header early.
+constexpr u32 kIspcMergeMinActions = 500;
+
 // Sends every compile through the compile server (docs/compile-server.md). The server runs the
 // command UBT wrote, so the outputs are the same; it is the warm process our own compiler will
 // live in. Returns how many actions now go to the server.
 u32 graph_route_to_server(Graph* graph);
+
+// Has workers (server/worker.h) compile what one of `compilers`, the programs that are ours, was to: the
+// one with the most compiles, if it has at least `min_compiles`. Returns how many compiles, and
+// the program.
+u32 graph_route_to_workers(Graph* graph, Slice<StrId> compilers, u32 min_compiles, StrId* program);
+
+// How many compiles a build has at least when it uses workers. In a smaller one, such as an edit's, a compile
+// with an error would be tried twice, and there are few processes to save.
+constexpr u32 kWorkerMinCompiles = 100;
 
 // The command of the first clang-cl compile (clang-cl.exe, or clang-cl off Windows), or empty if
 // the build has none, for example because it compiles with MSVC's cl.

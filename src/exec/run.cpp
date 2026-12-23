@@ -3,7 +3,11 @@
 #include "base/atomic.h"
 #include "base/heap_guard.h"
 #include "exec/text.h"
+#include "exec/cmdline.h"
 #include "server/os.h"
+#include "server/worker.h"
+
+#include <cstring>
 
 namespace uc::exec {
 
@@ -188,11 +192,88 @@ static bool fits_above_floor(const Runner* r, u32 action) {
 
 // ---------------------------------------------------------------- running one action
 
+// Route::Stamp: the action's outputs are there already. One that is not fails the action.
+static SpawnResult stamp_outputs(Arena* arena, const Graph& graph, const Action& action) {
+    SpawnResult result = {};
+    result.started = true;
+    Text missing = {};
+    text_init(&missing, arena);
+    for (u32 f = action.outputs.first, f_end = f + action.outputs.count; f < f_end; ++f) {
+        Str file = graph_str(&graph, graph.files[f]);
+        if (file_touch(arena, file)) continue;
+        put(&missing, "ucc-build: ");
+        put(&missing, file);
+        put(&missing, " was not written (--no-ispc-once runs ISPC's commands as UBT wrote them)\n");
+        result.exit_code = 1;
+    }
+    result.output = text_str(&missing);
+    return result;
+}
+
+// Has a worker do the compile. False if none did: the action's command is to run.
+static bool worker_action(ActionRunner* runner, Arena* arena, const Graph& graph, const Action& action, SpawnResult* result) {
+    CompileWorkers* workers = runner->workers;
+    lock_acquire(&workers->lock);
+    bool have = !workers->off && (workers->idle_count != 0 || workers->count < kMaxJobs);
+    u32 index = !have ? 0 : workers->idle_count != 0 ? workers->idle[--workers->idle_count] : workers->count++;
+    lock_release(&workers->lock);
+    if (!have) return false;
+    WorkerProcess* worker = &workers->processes[index];
+    bool started = false;
+    if (!worker->running) {
+        SpawnDesc desc = {};
+        desc.command_path = workers->program;
+        desc.arguments = str_from_cstr(ucc::kWorkerFlag);
+        desc.below_normal_priority = true;
+        started = worker_start(&runner->spawner, arena, desc, worker);
+    }
+    bool ran = false;
+    if (worker->running) {
+        Text text = {};
+        text_init(&text, arena);
+        Str cwd = graph_str(&graph, action.working_dir);
+        ucc::WorkerRequest request = {};
+        text.chars.push_n(sizeof(request));
+        put(&text, cwd);
+        ArgCursor cursor = args_begin(graph_str(&graph, action.command_args));
+        Array<Str> args = {};
+        args.init(arena);
+        Str arg = {};
+        while (args_next(&cursor, arena, &arg)) args.push(arg);
+        for (Str a : args) {
+            put(&text, a);
+            put_char(&text, '\0');
+        }
+        request.magic = ucc::kWorkerRequestMagic;
+        request.cwd_size = static_cast<u32>(cwd.len);
+        request.args_size = static_cast<u32>(text.chars.count - sizeof(request) - cwd.len);
+        std::memcpy(text.chars.data, &request, sizeof(request));
+        ran = worker_run(worker, arena, {reinterpret_cast<const u8*>(text.chars.data), text.chars.count}, result);
+    }
+    lock_acquire(&workers->lock);
+    if (started) ++workers->starts;
+    else if (!worker->running && !ran && workers->starts == 0) workers->off = true;
+    ran ? ++workers->ran : ++workers->given_back;
+    workers->idle[workers->idle_count++] = index;
+    lock_release(&workers->lock);
+    return ran;
+}
+
+void compile_workers_stop(CompileWorkers* workers) {
+    for (u32 i = 0; i < workers->count; ++i) {
+        if (workers->processes[i].running) worker_stop(&workers->processes[i]);
+    }
+}
+
 SpawnResult run_action(void* context, Arena* arena, const Graph& graph, u32 index) {
     ActionRunner* runner = static_cast<ActionRunner*>(context);
     const Action& action = graph.actions[index];
-    // Route::Frontend is where a compile will go to our own compiler. Nothing chooses it yet, so
-    // every action is the command UBT wrote, run as UBT would run it, here or in the server.
+    if (action.route == Route::Stamp) return stamp_outputs(arena, graph, action);
+    if (action.route == Route::Worker && runner->workers) {
+        SpawnResult result = {};
+        if (worker_action(runner, arena, graph, action, &result)) return result;
+    }
+    // Every other action is the command UBT wrote, run as UBT would run it, here or in the server.
     SpawnDesc desc = {};
     desc.command_path = graph_str(&graph, action.command_path);
     desc.arguments = graph_str(&graph, action.command_args);

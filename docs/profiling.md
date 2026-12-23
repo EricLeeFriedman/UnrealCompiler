@@ -1,6 +1,7 @@
 # Profiling a whole build
 
-Every C++ file of a build is compiled by its own `ucc.exe` process, and LLVM by a `clang`
+Every C++ file of a build is compiled by its own `ucc.exe` process (or, with our own backend, by one of
+`ucc-build`'s [workers](build-scheduler.md#workers), which leave the same records), and LLVM by a `clang`
 process each of those starts. A build-wide profile is put together after the fact from two
 sources:
 

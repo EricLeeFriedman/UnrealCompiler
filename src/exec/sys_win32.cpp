@@ -14,6 +14,7 @@
 #include "exec/sys.h"
 #include "server/os.h"
 #include "server/protocol.h"
+#include "server/worker.h"
 
 namespace uc::exec {
 
@@ -95,6 +96,19 @@ bool file_delete(Arena* scratch, Str path) {
     return gone;
 }
 
+bool file_touch(Arena* scratch, Str path) {
+    Temp temp = temp_begin(scratch);
+    HANDLE file = CreateFileW(wide(scratch, path).ptr, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    temp_end(temp);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    FILETIME now = {};
+    GetSystemTimeAsFileTime(&now);
+    bool ok = SetFileTime(file, nullptr, nullptr, &now) != 0;
+    CloseHandle(file);
+    return ok;
+}
+
 // Creates one directory whose parent exists. `*no_parent` reports that the parent does not.
 static bool make_dir(Arena* scratch, Str path, bool* no_parent) {
     Temp temp = temp_begin(scratch);
@@ -118,6 +132,21 @@ bool dir_create(Arena* scratch, Str path) {
 }
 
 void keep_system_awake() { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); }
+
+static void watch_parent(void* process) {
+    WaitForSingleObject(process, INFINITE);
+    ExitProcess(1);
+}
+
+void end_with_process(u32 pid) {
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!process) {
+        if (GetLastError() == ERROR_INVALID_PARAMETER) ExitProcess(1);  // there is no such process: it ended already
+        return;
+    }
+    ucc::OsThread thread = {};
+    ucc::os_thread_start(&thread, watch_parent, process);
+}
 
 bool env_set(Arena* scratch, Str name, Str value) {
     Temp temp = temp_begin(scratch);
@@ -263,6 +292,7 @@ bool spawner_init(Spawner* spawner) {
     HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable,
                              OPEN_EXISTING, 0, nullptr);
     spawner->nul = nul == INVALID_HANDLE_VALUE ? nullptr : nul;
+    spawner->console = GetConsoleCP() != 0;
     return spawner->nul != nullptr;
 }
 
@@ -339,19 +369,15 @@ static Str read_output(Arena* arena, HANDLE pipe, HANDLE process) {
     return Str{text, len};
 }
 
-SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc) {
-    SpawnResult result = {};
-    result.exit_code = -1;
-    Temp temp = temp_begin(arena);
-
-    OsStr program = wide(arena, desc.command_path);
+// "program" tail
+static wchar_t* spawn_command_line(Arena* arena, const SpawnDesc& desc, OsStr* program) {
+    *program = wide(arena, desc.command_path);
     OsStr tail = wide(arena, desc.arguments);
-    // "program" tail
-    wchar_t* command = push_array<wchar_t>(arena, u64{program.len} + tail.len + 4);
+    wchar_t* command = push_array<wchar_t>(arena, u64{program->len} + tail.len + 4);
     u32 at = 0;
     command[at++] = L'"';
-    std::memcpy(command + at, program.ptr, program.len * sizeof(wchar_t));
-    at += program.len;
+    std::memcpy(command + at, program->ptr, program->len * sizeof(wchar_t));
+    at += program->len;
     command[at++] = L'"';
     if (tail.len) {
         command[at++] = L' ';
@@ -359,14 +385,78 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
         at += tail.len;
     }
     command[at] = 0;
+    return command;
+}
+
+// Starts the command, suspended, with `input` as its stdin and `output` as its stdout and stderr, both
+// inheritable. 0, or why not. `arena` holds temporaries.
+static DWORD start_captured(Spawner* spawner, Arena* arena, const SpawnDesc& desc, HANDLE input, HANDLE output, PROCESS_INFORMATION* process) {
+    OsStr program = {};
+    wchar_t* command = spawn_command_line(arena, desc, &program);
     const wchar_t* cwd = desc.working_dir.len ? wide(arena, desc.working_dir).ptr : nullptr;
-    DWORD priority = desc.below_normal_priority ? BELOW_NORMAL_PRIORITY_CLASS : 0;
+    // Inherit exactly these handles. Other threads are creating processes at the same time,
+    // and a plain inheritable handle would leak into their children and keep pipes open.
+    HANDLE inherit[2] = {input, output};
+    SIZE_T attribute_bytes = 0;
+    InitializeProcThreadAttributeList(nullptr, 2, 0, &attribute_bytes);
+    LPPROC_THREAD_ATTRIBUTE_LIST attributes =
+        static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(arena_push(arena, attribute_bytes, 16));
+    bool have_attributes = InitializeProcThreadAttributeList(attributes, 2, 0, &attribute_bytes) != 0;
+    bool created = false;
+    if (have_attributes && UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit,
+                                                     sizeof(inherit), nullptr, nullptr)) {
+        // In the job from the start: one put there afterwards would be left behind, suspended, if this
+        // process were ended in between. (Before Windows 10 it is: join_jobs does it then.)
+        HANDLE job = spawner->job;
+        if (job) UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof(job), nullptr, nullptr);
+        STARTUPINFOEXW startup = {};
+        startup.StartupInfo.cb = sizeof(startup);
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput = input;
+        startup.StartupInfo.hStdOutput = output;
+        startup.StartupInfo.hStdError = output;
+        startup.lpAttributeList = attributes;
+        // Suspended so it is in its jobs before it runs. A console program started from a process
+        // without a console would open a window without CREATE_NO_WINDOW; from one with, it would
+        // get a console of its own with it, which is another process (conhost.exe) for each.
+        DWORD flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | (spawner->console ? 0 : CREATE_NO_WINDOW) |
+                      (desc.below_normal_priority ? BELOW_NORMAL_PRIORITY_CLASS : 0);
+        created = CreateProcessW(program.ptr, command, nullptr, nullptr, TRUE, flags, nullptr, cwd,
+                                 &startup.StartupInfo, process) != 0;
+    }
+    DWORD error = created ? 0 : GetLastError();
+    if (have_attributes) DeleteProcThreadAttributeList(attributes);
+    return error;
+}
+
+// Puts a suspended process in the spawner's job, and in one of its own, nested in that, only to add up
+// CPU time: clang-cl and cl do much of their work in processes they start, which the process's own
+// times miss. Returns the second; null if it cannot be had.
+static HANDLE join_jobs(Spawner* spawner, const PROCESS_INFORMATION& process) {
+    BOOL joined = FALSE;
+    if (spawner->job && (!IsProcessInJob(process.hProcess, spawner->job, &joined) || !joined)) AssignProcessToJobObject(spawner->job, process.hProcess);
+    HANDLE accounting = CreateJobObjectW(nullptr, nullptr);
+    if (accounting && !AssignProcessToJobObject(accounting, process.hProcess)) {
+        CloseHandle(accounting);
+        accounting = nullptr;
+    }
+    return accounting;
+}
+
+SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc) {
+    SpawnResult result = {};
+    result.exit_code = -1;
+    Temp temp = temp_begin(arena);
 
     PROCESS_INFORMATION process = {};
     HANDLE accounting = nullptr;
     HANDLE read_end = nullptr;
     u64 started = ucc::os_now_ns();
     if (desc.inherit_stdio) {
+        OsStr program = {};
+        wchar_t* command = spawn_command_line(arena, desc, &program);
+        const wchar_t* cwd = desc.working_dir.len ? wide(arena, desc.working_dir).ptr : nullptr;
+        DWORD priority = desc.below_normal_priority ? BELOW_NORMAL_PRIORITY_CLASS : 0;
         STARTUPINFOW startup = {};
         startup.cb = sizeof(startup);
         if (!CreateProcessW(program.ptr, command, nullptr, nullptr, TRUE, priority, nullptr, cwd, &startup, &process)) {
@@ -381,47 +471,15 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
             temp_end(temp);
             return result;
         }
-        // Inherit exactly these handles. Other threads are creating processes at the same time,
-        // and a plain inheritable handle would leak into their children and keep pipes open.
-        HANDLE inherit[2] = {spawner->nul, write_end};
-        SIZE_T attribute_bytes = 0;
-        InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_bytes);
-        LPPROC_THREAD_ATTRIBUTE_LIST attributes =
-            static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(arena_push(arena, attribute_bytes, 16));
-        bool have_attributes = InitializeProcThreadAttributeList(attributes, 1, 0, &attribute_bytes) != 0;
-        bool created = false;
-        if (have_attributes && UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit,
-                                                         sizeof(inherit), nullptr, nullptr)) {
-            STARTUPINFOEXW startup = {};
-            startup.StartupInfo.cb = sizeof(startup);
-            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-            startup.StartupInfo.hStdInput = spawner->nul;
-            startup.StartupInfo.hStdOutput = write_end;
-            startup.StartupInfo.hStdError = write_end;
-            startup.lpAttributeList = attributes;
-            // Suspended so it is in the job before it runs. No window: a console program started
-            // from a process without a console would otherwise open one.
-            DWORD flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | priority;
-            created = CreateProcessW(program.ptr, command, nullptr, nullptr, TRUE, flags, nullptr, cwd,
-                                     &startup.StartupInfo, &process) != 0;
-        }
-        DWORD error = created ? 0 : GetLastError();
-        if (have_attributes) DeleteProcThreadAttributeList(attributes);
+        DWORD error = start_captured(spawner, arena, desc, spawner->nul, write_end, &process);
         CloseHandle(write_end);  // the child has its own; ours would keep the pipe from ever ending
-        if (!created) {
+        if (error != 0) {
             CloseHandle(read_end);
             result.os_error = error;
             temp_end(temp);
             return result;
         }
-        if (spawner->job) AssignProcessToJobObject(spawner->job, process.hProcess);
-        // A job of its own, nested in the spawner's, only to add up CPU time: clang-cl and cl
-        // do much of their work in processes they start, which the process's own times miss.
-        accounting = CreateJobObjectW(nullptr, nullptr);
-        if (accounting && !AssignProcessToJobObject(accounting, process.hProcess)) {
-            CloseHandle(accounting);
-            accounting = nullptr;
-        }
+        accounting = join_jobs(spawner, process);
         ResumeThread(process.hThread);
     }
     CloseHandle(process.hThread);
@@ -458,6 +516,148 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
     CloseHandle(process.hProcess);
     return result;
 }
+
+// ---------------------------------------------------------------- workers
+
+// The processor time, in 100 ns ticks, of the worker and the processes it started; 0 if unknown.
+static u64 worker_cpu_ticks(const WorkerProcess* worker) {
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION totals = {};
+    if (!worker->job || !QueryInformationJobObject(worker->job, JobObjectBasicAccountingInformation, &totals, sizeof(totals), nullptr)) return 0;
+    return static_cast<u64>(totals.TotalUserTime.QuadPart + totals.TotalKernelTime.QuadPart);
+}
+
+static void worker_close(WorkerProcess* worker, bool kill_it) {
+    CloseHandle(worker->requests);  // the end of its input ends it
+    if (kill_it) {
+        if (worker->job) TerminateJobObject(worker->job, 1);
+        TerminateProcess(worker->process, 1);
+    }
+    CloseHandle(worker->output);
+    WaitForSingleObject(worker->process, INFINITE);
+    if (worker->job) CloseHandle(worker->job);
+    CloseHandle(worker->process);
+    *worker = {};
+}
+
+// Reads what the worker prints, into `arena`, up to its reply. False if it ended without one, or if
+// it used `cpu_ms` more processor time or `wall_ms` went by.
+static bool worker_read(WorkerProcess* worker, Arena* arena, u64 cpu_ms, u64 wall_ms, Str* text, ucc::WorkerReply* reply) {
+    HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!event) return false;
+    char* start = static_cast<char*>(arena_push(arena, 0, 1));
+    u64 len = 0;
+    u64 cpu_limit = worker_cpu_ticks(worker) + cpu_ms * 10000;
+    u64 deadline = ucc::os_now_ns() + wall_ms * 1000000;
+    bool replied = false;
+    while (!replied) {
+        u64 before = arena_pos(arena);
+        char* chunk = push_array<char>(arena, kPipeBufferBytes);
+        OVERLAPPED overlapped = {};
+        overlapped.hEvent = event;
+        ResetEvent(event);
+        DWORD got = 0;
+        bool ok = ReadFile(worker->output, chunk, kPipeBufferBytes, nullptr, &overlapped) != 0;
+        if (ok || GetLastError() == ERROR_IO_PENDING) {
+            // (The pipe breaks when the worker ends. The process is waited for too, in case one it started holds the pipe.)
+            HANDLE handles[2] = {event, worker->process};
+            DWORD waited = WAIT_TIMEOUT;
+            bool late = false;
+            while (!late && waited == WAIT_TIMEOUT) {
+                waited = WaitForMultipleObjects(2, handles, FALSE, 1000);
+                late = waited == WAIT_TIMEOUT && (ucc::os_now_ns() >= deadline || (cpu_ms != 0 && worker_cpu_ticks(worker) >= cpu_limit));
+            }
+            if (late || (waited != WAIT_OBJECT_0 && WaitForSingleObject(event, kDrainGraceMs) != WAIT_OBJECT_0)) CancelIoEx(worker->output, &overlapped);
+            ok = GetOverlappedResult(worker->output, &overlapped, &got, TRUE) != 0;  // also waits out a cancel
+        }
+        if (!ok) got = 0;
+        arena_reset_to(arena, before + got);
+        if (got == 0) break;
+        len += got;
+        if (len < sizeof(*reply)) continue;
+        std::memcpy(reply, start + len - sizeof(*reply), sizeof(*reply));
+        replied = reply->magic == ucc::kWorkerReplyMagic;
+    }
+    CloseHandle(event);
+    if (replied) *text = {start, len - sizeof(*reply)};
+    return replied;
+}
+
+bool worker_start(Spawner* spawner, Arena* arena, const SpawnDesc& desc, WorkerProcess* worker) {
+    HANDLE read_end = nullptr, write_end = nullptr;  // its output
+    HANDLE request_read = nullptr, request_write = nullptr;
+    SECURITY_ATTRIBUTES inheritable = {};
+    inheritable.nLength = sizeof(inheritable);
+    inheritable.bInheritHandle = TRUE;
+    if (!CreatePipe(&request_read, &request_write, &inheritable, kPipeBufferBytes)) return false;
+    // (Our end is not for the children: one that held it would keep the worker from ending.)
+    SetHandleInformation(request_write, HANDLE_FLAG_INHERIT, 0);
+    if (!make_output_pipe(&read_end, &write_end)) {
+        CloseHandle(request_read);
+        CloseHandle(request_write);
+        return false;
+    }
+    Temp temp = temp_begin(arena);
+    PROCESS_INFORMATION process = {};
+    DWORD error = start_captured(spawner, arena, desc, request_read, write_end, &process);
+    temp_end(temp);
+    CloseHandle(request_read);
+    CloseHandle(write_end);
+    if (error != 0) {
+        CloseHandle(request_write);
+        CloseHandle(read_end);
+        return false;
+    }
+    worker->process = process.hProcess;
+    worker->job = join_jobs(spawner, process);
+    worker->requests = request_write;
+    worker->output = read_end;
+    ResumeThread(process.hThread);
+    CloseHandle(process.hThread);
+    temp = temp_begin(arena);
+    Str text = {};
+    ucc::WorkerReply hello = {};
+    bool ok = worker_read(worker, arena, 0, kWorkerStartTimeoutMs, &text, &hello);
+    temp_end(temp);
+    if (!ok) {
+        worker_close(worker, true);
+        return false;
+    }
+    worker->timeout_s = static_cast<u32>(hello.code);
+    worker->running = true;
+    return true;
+}
+
+bool worker_run(WorkerProcess* worker, Arena* arena, ucc::Bytes request, SpawnResult* result) {
+    *result = {};
+    u64 started = ucc::os_now_ns();
+    u64 mark = arena_pos(arena);
+    u64 cpu = worker_cpu_ticks(worker);
+    bool sent = true;
+    while (request.size != 0 && sent) {
+        DWORD n = 0;
+        sent = WriteFile(worker->requests, request.data, static_cast<DWORD>(min_of<u64>(request.size, kPipeBufferBytes)), &n, nullptr) && n != 0;
+        request.data += n;
+        request.size -= n;
+    }
+    // (The limits the driver gives a compile's process: the processor time, and 4 times that by the clock.)
+    Str text = {};
+    ucc::WorkerReply reply = {};
+    u64 limit_ms = u64{worker->timeout_s} * 1000;
+    bool replied = sent && worker_read(worker, arena, limit_ms, 4 * limit_ms, &text, &reply);
+    if (replied && reply.code == 0) {
+        u64 used = worker_cpu_ticks(worker) - cpu;
+        result->started = true;
+        result->output = text;
+        result->wall_ns = ucc::os_now_ns() - started;
+        result->cpu_ns = used != 0 ? used * 100 : reply.cpu_ns;
+        return true;
+    }
+    if (!replied || reply.code != ucc::kWorkerNotOurs) worker_close(worker, !replied);
+    arena_reset_to(arena, mark);
+    return false;
+}
+
+void worker_stop(WorkerProcess* worker) { worker_close(worker, false); }
 
 // ---------------------------------------------------------------- the compile server
 

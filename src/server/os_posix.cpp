@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <initializer_list>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -127,6 +128,28 @@ static void write_fd(int fd, Bytes text) {
 
 void os_write_stdout(Bytes text) { write_fd(1, text); }
 void os_write_stderr(Bytes text) { write_fd(2, text); }
+
+bool os_read_stdin(void* buffer, u64 size) {
+    u8* at = static_cast<u8*>(buffer);
+    while (size) {
+        ssize_t n = read(0, at, size);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        at += n;
+        size -= static_cast<u64>(n);
+    }
+    return true;
+}
+
+u64 os_cpu_ns() {
+    u64 total = 0;
+    for (int who : {RUSAGE_SELF, RUSAGE_CHILDREN}) {
+        rusage usage = {};
+        if (getrusage(who, &usage) != 0) continue;
+        for (const timeval& t : {usage.ru_utime, usage.ru_stime}) total += static_cast<u64>(t.tv_sec) * 1000000000ull + static_cast<u64>(t.tv_usec) * 1000ull;
+    }
+    return total;
+}
 
 struct ThreadStart {
     void (*entry)(void*);
@@ -336,6 +359,8 @@ OsStr os_cwd(Arena* arena) {
     if (!getcwd(cwd, 4096)) cwd[0] = 0;
     return {cwd, static_cast<u32>(strlen(cwd))};
 }
+
+bool os_set_cwd(OsStr dir) { return chdir(dir.ptr) == 0; }
 
 Bytes os_args(Arena* arena, int argc, char** argv) { return join_nul_separated(arena, argv + 1, argc > 1 ? argc - 1 : 0); }
 

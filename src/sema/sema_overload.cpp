@@ -70,7 +70,8 @@ struct Conv {
     // A list in braces made an array of this many elements (255 at most): of two such conversions
     // of the same rank, the one to the smaller array is better, [over.ics.rank]/3.1.
     u8 list_array_count;
-    bool list_unknown;  // ... of an array of unknown bound, whose bound the list gives: after the rest, one of a known bound is better
+    bool list_unknown;  // ... of an array of unknown bound, whose bound the list gives: of the same size, one of a known bound is better
+    QualType list_element;  // the array's element type, unqualified: only arrays of one element type are compared by their size
 };
 UC_ASSERT_PLAIN_DATA(Conv);
 
@@ -103,7 +104,12 @@ static bool told_user(const Conv& a, const Conv& b) { return a.rank == Rank::Use
 int compare_conv(const Conv& a, const Conv& b) {
     if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
     if (a.to_initializer_list != b.to_initializer_list) return a.to_initializer_list ? -1 : 1;
-    if (a.list_array_count != 0 && b.list_array_count != 0 && a.list_array_count != b.list_array_count) return a.list_array_count < b.list_array_count ? -1 : 1;
+    // (Arrays of one element type: the smaller one, or of the same size the one of a known bound, whatever how a
+    // reference binds them would say, [over.ics.rank]/3.1: "const int (&)[2]" before "const int (&&)[]".)
+    if (a.list_array_count != 0 && b.list_array_count != 0 && a.list_element == b.list_element) {
+        if (a.list_array_count != b.list_array_count) return a.list_array_count < b.list_array_count ? -1 : 1;
+        if (a.list_unknown != b.list_unknown) return a.list_unknown ? 1 : -1;
+    }
     if (a.rank == Rank::Promotion && a.promotes_to_underlying != b.promotes_to_underlying) return a.promotes_to_underlying ? -1 : 1;
     // (Through a constructor or a conversion function: what it makes is a value, which an
     // rvalue reference takes before an lvalue reference does. That is the move constructor
@@ -163,8 +169,6 @@ int compare_conv(const Conv& a, const Conv& b) {
     if (a.to_bool != b.to_bool) return a.to_bool ? 1 : -1;
     if (a.depth != 0 && b.depth != 0 && a.depth != b.depth) return a.depth < b.depth ? -1 : 1;
     if (a.to_void != b.to_void && (a.depth != 0 || b.depth != 0)) return a.to_void ? 1 : -1;
-    // (A list made an array of the same size, of a known bound before one of an unknown: [over.ics.rank]/3.1.)
-    if (a.list_array_count != 0 && a.list_array_count == b.list_array_count && a.list_unknown != b.list_unknown) return a.list_unknown ? 1 : -1;
     return 0;
 }
 
@@ -1596,6 +1600,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 c.is_ref = is_ref;
                 c.rref = tc.kind == TypeKind::RValueRef;
                 c.list_array_count = static_cast<u8>(min_of<u64>(type_of(s, target).b, 255));
+                c.list_element = canonical(s, type_of(s, target).a) & ~kQualMask;
                 return c;
             }
         }
@@ -1707,6 +1712,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 c.is_ref = is_ref;
                 c.rref = tc.kind == TypeKind::RValueRef;
                 c.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
+                c.list_element = canonical(s, at.a) & ~kQualMask;
                 return c;
             }
             const Type from_elem = canonical_type(s, arg.type);
@@ -1729,6 +1735,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     c.is_ref = is_ref;
                     c.rref = tc.kind == TypeKind::RValueRef;
                     c.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
+                    c.list_element = canonical(s, at.a) & ~kQualMask;
                 }
                 return c;
             }
@@ -1779,6 +1786,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 made.is_ref = is_ref;
                 made.rref = tc.kind == TypeKind::RValueRef;
                 made.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
+                made.list_element = canonical(s, at.a) & ~kQualMask;
                 return made;
             }
         }

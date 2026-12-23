@@ -1,0 +1,12 @@
+int sum(int a, int b) { return a * 10 + b; }
+int one(int a) { return a; }
+template <class F> int call(F f) { return f(0); }
+int run() {
+  auto by_value = [](auto... xs) { return [=]() { return sum(xs...); }; };
+  auto held = by_value(4, 2);
+  auto passed = [](auto... xs) { return [=]() { return call([=](int) { return one(xs...); }); }; };
+  auto generic = [](auto... xs) { return [=]() { return call([=](auto x) { return one(xs...) + x; }); }; };
+  auto p = passed(7);
+  auto g = generic(9);
+  return held() + p() * 100 + g() * 10000 + static_cast<int>(sizeof(held)) * 1000000;
+}

@@ -3560,6 +3560,7 @@ void parse_global(Reader* r) {
     u32 comdat = 0;
     StrId section = {};
     u8 align = 0;
+    u32 debug_node = 0;
     for (;;) {
         skip_inline(r);
         if (*r->p != ',') break;
@@ -3576,9 +3577,11 @@ void parse_global(Reader* r) {
             align = align_code(r, parse_u64(r));
         } else if (*r->p == '!') {
             r->p++;
+            bool dbg = AT_WORD(r, "dbg");
             r->p += word_len(r->p);
             skip_inline(r);
             if (*r->p == '!') {
+                if (dbg) debug_node = md_ref(Str{r->p, static_cast<u64>(r->end - r->p)});
                 r->p++;
                 r->p += word_len(r->p);
             }
@@ -3608,6 +3611,7 @@ void parse_global(Reader* r) {
     s->align_log2_plus1 = align;
     s->attrs = attr_text.value;
     s->body = m->variables.push(v);
+    if (debug_node && defined) m->debug_globals.push(DebugGlobal{symbol, debug_node});
 }
 
 // `%name = type ...`
@@ -3699,6 +3703,7 @@ void keep_debug_info(Reader* r) {
     if (!unit || !code_view) {
         m->inst_locs.clear();
         m->debug_vars.clear();
+        m->debug_globals.clear();
         for (Function& f : m->functions) f.subprogram = f.debug_var_count = 0;
         return;
     }

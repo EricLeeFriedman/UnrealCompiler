@@ -1402,12 +1402,19 @@ void emit_part(Coro* c, Part part, u32 symbol) {
     c->out.inst_count = m->insts.count - c->out.first_inst;
     c->out.block_count = m->blocks.count - c->out.first_block;
     c->out.extra_count = m->extra.count - c->out.first_extra;
-    // The variables that are on the stack of this part have a slot. Where one in the coroutine's frame is a
-    // debugger is not told.
+    c->out.coro_frame = part == PART_PLAIN ? 0 : frame_pointer(c);
+    // Each variable is on the stack of this part or in the coroutine's frame. (Of one aligned to more than the
+    // frame is, no place is known.)
     for (u32 i = 0; i < c->f.debug_var_count; i++) {
         DebugVar var = m->debug_vars.data[c->f.first_debug_var + i];
-        var.slot = made_by(c->map[var.slot]);
-        if (var.slot >= c->out.inst_count || m->insts.data[c->out.first_inst + var.slot].op != OP_ALLOCA) var.slot = DEBUG_VAR_NO_SLOT;
+        u32 slot = var.slot;
+        var.slot = made_by(c->map[slot]);
+        if (part != PART_PLAIN && c->frame_at[slot]) {
+            bool known = slot == c->promise || slot_align(c, &c->insts[slot]) <= FRAME_ALIGN;
+            var.slot = known ? DEBUG_VAR_IN_CORO | c->frame_at[slot] : DEBUG_VAR_NO_SLOT;
+        } else if (var.slot >= c->out.inst_count || m->insts.data[c->out.first_inst + var.slot].op != OP_ALLOCA) {
+            var.slot = DEBUG_VAR_NO_SLOT;
+        }
         m->debug_vars.push(var);
     }
     c->out.debug_var_count = m->debug_vars.count - c->out.first_debug_var;

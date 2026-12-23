@@ -19,7 +19,8 @@ namespace {
 enum : u32 { SUB_SYMBOLS = 0xF1, SUB_LINES = 0xF2, SUB_STRINGS = 0xF3, SUB_FILES = 0xF4 };
 enum : u16 {
     S_FRAMEPROC = 0x1012, S_OBJNAME = 0x1101, S_THUNK32 = 0x1102, S_COMPILE3 = 0x113C, S_LPROC32_ID = 0x1146, S_GPROC32_ID = 0x1147,
-    S_PROC_ID_END = 0x114F, S_UDT = 0x1108, S_LOCAL = 0x113E, S_DEFRANGE_REGISTER = 0x1141, S_DEFRANGE_FRAMEPOINTER_REL = 0x1142,
+    S_PROC_ID_END = 0x114F, S_UDT = 0x1108, S_LOCAL = 0x113E,
+    S_LDATA32 = 0x110C, S_GDATA32 = 0x110D, S_LTHREAD32 = 0x1112, S_GTHREAD32 = 0x1113, S_DEFRANGE_REGISTER = 0x1141, S_DEFRANGE_FRAMEPOINTER_REL = 0x1142,
     S_DEFRANGE_REGISTER_REL = 0x1145, S_BUILDINFO = 0x114C,
 };
 enum : u8 { PROC_HAS_FP = 0x01, PROC_NORETURN = 0x08, PROC_NOINLINE = 0x40, PROC_OPTIMIZED = 0x80 };
@@ -40,6 +41,15 @@ struct File {
 };
 UC_ASSERT_PLAIN_DATA(File);
 
+// A variable that is not in a function's frame.
+struct Global {
+    Str name;
+    u32 symbol, type, scope;
+    u32 function;  // the one it is declared in (a static variable); 0: none
+    bool local;    // only this module sees it
+};
+UC_ASSERT_PLAIN_DATA(Global);
+
 struct Writer {
     const Module* m;
     const Codegen* cg;
@@ -50,6 +60,8 @@ struct Writer {
     u32 files_size;
     u32* file_of_scope;    // by metadata node: an entry of `files` plus one
     TypeTable types;
+    Array<Global> globals;  // those in functions first, by function; in each part in the order the module lists them
+    u32 static_count;       // how many are in functions
 };
 UC_ASSERT_PLAIN_DATA(Writer);
 
@@ -260,6 +272,12 @@ void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlac
     put_name(w, name);
     end_record(w, record);
     if (nowhere) return;
+    if (place.is_near) {
+        u16 header[4] = {register_name(place), 0, 0, 0};
+        memcpy(header + 2, &place.offset, 4);
+        put_range(w, symbol, S_DEFRANGE_REGISTER_REL, header, 8, place.start, place.end);
+        return;
+    }
     if (place.reg != VAR_IN_FRAME) {
         u16 header[2] = {register_name(place), 0};
         put_range(w, symbol, S_DEFRANGE_REGISTER, header, 4, place.start, place.end);
@@ -289,6 +307,116 @@ void put_variables(Writer* w, const FunctionCode& code, u32 symbol) {
     for (u64 parameter : parameters) put_variable(w, code, symbol, vars[static_cast<u32>(parameter)]);
     for (u32 i = 0; i < code.var_count; i++) {
         if (!md_field(md_line(w->m, vars[i].node & ~DEBUG_VAR_POINTER), str_lit("arg")).len) put_variable(w, code, symbol, vars[i]);
+    }
+}
+
+// ---- global and static variables ------------------------------------------------------------------
+
+// The function a scope is in, or 0.
+u32 function_around(const Module* m, u32 scope) {
+    for (u32 left = 1000; scope && left; left--) {  // (Nothing has checked that scopes end.)
+        Str line = md_line(m, scope), kind = md_kind(line);
+        if (str_eq(kind, str_lit("DISubprogram"))) return scope;
+        if (!str_eq(kind, str_lit("DILexicalBlock")) && !str_eq(kind, str_lit("DILexicalBlockFile"))) return 0;
+        scope = md_ref(md_field(line, str_lit("scope")));
+    }
+    return 0;
+}
+
+// Reads the compile unit's list of variables, which has their order; a symbol names the entry that describes it.
+void read_globals(Writer* w) {
+    const Module* m = w->m;
+    w->globals.init(w->arena, m->debug_globals.count);
+    if (!m->debug_globals.count) return;
+    u32* symbol_of = push_array_zero<u32>(w->arena, u64{m->metadata.count} + 1);  // by node
+    for (const DebugGlobal& global : m->debug_globals) {
+        if (global.node <= m->metadata.count) symbol_of[global.node] = global.symbol;
+    }
+    Str list = md_list(m, md_field(md_line(m, m->compile_unit), str_lit("globals")));
+    u32 node = 0;
+    for (u64 at = 0; md_list_next(list, &at, &node);) {
+        u32 symbol = node <= m->metadata.count ? symbol_of[node] : 0;
+        if (!symbol || m->symbols.data[symbol].linkage == L_AVAILABLE_EXTERNALLY) continue;
+        Global g = {};
+        g.symbol = symbol;
+        u32 declaration = 0;
+        MdField field = {};
+        for (u64 in = 0; md_next(md_line(m, md_ref(md_field(md_line(m, node), str_lit("var")))), &in, &field);) {
+            if (str_eq(field.name, str_lit("name"))) g.name = md_string(w->arena, field.value);
+            else if (str_eq(field.name, str_lit("scope"))) g.scope = md_ref(field.value);
+            else if (str_eq(field.name, str_lit("type"))) g.type = md_ref(field.value);
+            else if (str_eq(field.name, str_lit("isLocal"))) g.local = str_eq(field.value, str_lit("true"));
+            else if (str_eq(field.name, str_lit("declaration"))) declaration = md_ref(field.value);
+        }
+        if (!g.name.len) continue;  // (A string.)
+        // Of a class's variable, the declaration in the class says which class.
+        if (declaration) g.scope = md_ref(md_field(md_line(m, declaration), str_lit("scope")));
+        g.function = function_around(m, g.scope);
+        w->static_count += g.function != 0;
+        w->globals.push(g);
+    }
+    // (By their place in the array last, so that the order does not depend on the sort.)
+    Global* unsorted = push_array<Global>(w->arena, w->globals.count);
+    u64* keys = push_array<u64>(w->arena, w->globals.count);
+    for (u32 i = 0; i < w->globals.count; i++) {
+        unsorted[i] = w->globals.data[i];
+        keys[i] = u64{unsorted[i].function - 1} << 32 | i;  // (0 becomes the largest)
+    }
+    std::sort(keys, keys + w->globals.count);
+    for (u32 i = 0; i < w->globals.count; i++) w->globals.data[i] = unsorted[static_cast<u32>(keys[i])];
+}
+
+void put_global(Writer* w, const Global& g) {
+    bool thread = w->m->symbols.data[g.symbol].tls != 0;
+    u32 type = types_complete(&w->types, g.type);
+    // (A debugger finds a function's variable by its own name, as it does the others of the function.)
+    Str name = g.function ? g.name : types_qualified_name(&w->types, g.name, g.scope);
+    u32 record = begin_record(w, thread ? (g.local ? S_LTHREAD32 : S_GTHREAD32) : g.local ? S_LDATA32 : S_GDATA32);
+    put32(w, type);
+    put_place(w, g.symbol);
+    put_name(w, name);
+    end_record(w, record);
+}
+
+void put_statics(Writer* w, u32 function) {
+    const Global *begin = w->globals.data, *end = begin + w->static_count;
+    const Global* g = std::lower_bound(begin, end, function, [](const Global& a, u32 wanted) { return a.function < wanted; });
+    for (; g < end && g->function == function; g++) put_global(w, *g);
+}
+
+// The types of the variables outside functions; it is before the module's list of types that this makes them.
+void name_globals(Writer* w) {
+    for (u32 comdat = 0; comdat < 2; comdat++) {
+        for (u32 i = w->static_count; i < w->globals.count; i++) {
+            const Global& g = w->globals.data[i];
+            if ((w->m->symbols.data[g.symbol].comdat != 0) != (comdat != 0)) continue;
+            types_complete(&w->types, g.type);
+            types_qualified_name(&w->types, g.name, g.scope);
+        }
+    }
+}
+
+// Those outside functions: together, but one in a COMDAT goes where the COMDAT does.
+void put_globals(Writer* w) {
+    u32 alone = 0, count = w->globals.count - w->static_count;
+    const Global* globals = w->globals.data + w->static_count;
+    for (u32 i = 0; i < count; i++) alone += w->m->symbols.data[globals[i].symbol].comdat != 0;
+    if (alone < count) {
+        begin_piece(w, 0);
+        u32 symbols = begin_subsection(w, SUB_SYMBOLS);
+        for (u32 i = 0; i < count; i++) {
+            if (!w->m->symbols.data[globals[i].symbol].comdat) put_global(w, globals[i]);
+        }
+        end_subsection(w, symbols);
+        end_piece(w);
+    }
+    for (u32 i = 0; i < count && alone; i++) {
+        if (!w->m->symbols.data[globals[i].symbol].comdat) continue;
+        begin_piece(w, globals[i].symbol);
+        u32 symbols = begin_subsection(w, SUB_SYMBOLS);
+        put_global(w, globals[i]);
+        end_subsection(w, symbols);
+        end_piece(w);
     }
 }
 
@@ -418,6 +546,7 @@ void put_function(Writer* w, const FunctionCode& code) {
     put32(w, frame_options(w, code, f, attrs));
     end_record(w, record);
     put_variables(w, code, f.symbol);
+    put_statics(w, f.subprogram);
     put_type_names(w, w->types.local_names);
     end_record(w, begin_record(w, S_PROC_ID_END));
     end_subsection(w, symbols);
@@ -490,10 +619,13 @@ void codeview_symbols(const Module* m, const Codegen* cg, Arena* arena, DebugSym
     w->file_index.init(arena, 16);
     w->file_of_scope = push_array_zero<u32>(arena, m->metadata.count);
     types_begin(&w->types, m, arena);
+    read_globals(w);
     put_compiler(w);
     for (const FunctionCode& code : cg->functions) put_function(w, code);
+    name_globals(w);
     types_retained(&w->types);
     types_begin_function(&w->types, 0);
+    put_globals(w);
     begin_piece(w, 0);
     if (w->types.global_names.count) {
         u32 symbols = begin_subsection(w, SUB_SYMBOLS);

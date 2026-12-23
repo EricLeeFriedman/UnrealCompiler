@@ -72,6 +72,22 @@ def check(backend, base):
     return True, len(info.functions), None
 
 
+def many_variables(frontend, backend, work):
+    """What is wrong with a module that is little but variables, each in a COMDAT and with a section of debug information, or None."""
+    (work / "many.cpp").write_text("".join(f"inline int number{i} = {i};\n" for i in range(500)) + "int* first() { return &number0; }\n"
+                                   + "int* all[] = {" + ", ".join(f"&number{i}" for i in range(500)) + "};\n", encoding="utf-8", newline="\n")
+    (work / "many.job").write_text(f"cwd {work}\nmain many.cpp\npredefines {work / 'predefines.h'}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n",
+                                   encoding="utf-8", newline="\n")
+    for kind, flags in (("debug", []), ("plain", ["--no-debug-info"])):
+        (work / "many.list").write_text(f"{work / 'many.job'}\t{work / f'many.{kind}'}\n", encoding="utf-8", newline="\n")
+        subprocess.run([frontend, "--jobs", str(work / "many.list"), "--ir", *flags], stdout=subprocess.DEVNULL, timeout=60, check=True)
+    ok, _, wrong = check(backend, work / "many")
+    if wrong or not ok:
+        return wrong or "it does not compile"
+    alone = sum(variable[5] for variable in compare_debug_info.DebugInfo((work / "many.debug.obj").read_bytes(), True).globals)
+    return None if alone == 500 else f"{alone} variables are described with their COMDAT, not 500"
+
+
 def main():
     frontend, backend, work = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve()
     cases, failed = modules.write_modules(frontend, work, [])
@@ -84,6 +100,10 @@ def main():
             if wrong:
                 failures += 1
                 print(f"case {case['name']}: {wrong}")
+    wrong = many_variables(frontend, backend, work)
+    if wrong:
+        failures += 1
+        print(f"many variables: {wrong}")
     print(f"{len(cases)} modules, {compiled} compiled, {described} functions described, {failures} failures")
     return 1 if failures or not compiled or not described else 0
 

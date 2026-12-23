@@ -1,0 +1,54 @@
+// "if constexpr" in a lambda with "auto" parameters, on locals declared "auto" from them: their types and
+// values are the call's, in sizeof, decltype, traits, structured bindings and lambdas inside it.
+struct Small {
+    char a, b;
+};
+struct Big {
+    int a, b;
+};
+
+template <class A, class B> constexpr bool same = __is_same(A, B);
+
+template <class T> int in_template(int k) {
+    auto f = [k](auto d) {
+        auto e = d;
+        if constexpr (sizeof(e) > sizeof(T)) return k + 1;
+        else return k + 2;
+    };
+    return f(Small{}) * 10 + f(Big{});
+}
+
+template <class... Ts> int folded(Ts... ts) {
+    auto f = [=](auto x) {
+        int r = 0;
+        if constexpr (sizeof((ts + x) + ...) != 0) r = (0 + ... + static_cast<int>(sizeof(ts)));
+        return r;
+    };
+    return f(0);
+}
+
+int run() {
+    auto f = [](auto d) {
+        auto e = d;
+        constexpr auto n = sizeof(d);
+        int r = 0;
+        if constexpr (sizeof(e) > 2) r += 1;
+        if constexpr (sizeof(decltype(e)) == 2) r += 2;
+        if constexpr (__is_same(decltype(e), Big)) r += 4;
+        if constexpr (same<decltype(e), Small>) r += 8;
+        if constexpr (n > 4) r += 16;
+        auto [a, b]{d};
+        if constexpr (sizeof(a) == 1) r += 32;
+        if constexpr (auto [c, g]{d}; sizeof(c) == 4) r += 64 + c - c;
+        auto g = [&](auto x) {
+            if constexpr (sizeof(e) + sizeof(x) > 8) return 128;
+            else return 256;
+        };
+        switch (static_cast<int>(sizeof(e))) {
+            case sizeof(e): r += 1024; break;
+            default: break;
+        }
+        return r + g(1);
+    };
+    return f(Small{}) * 1000 + f(Big{}) + in_template<int>(1) * 100000 + folded(0, 'a') * 7;
+}

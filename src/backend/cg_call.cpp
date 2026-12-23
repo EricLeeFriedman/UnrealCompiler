@@ -374,7 +374,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         if (v->flags & VF_LAZY) return s;
         s.kind = AT_REG;
         if (v->reg != NO_REG) s.reg = v->reg;
-        else if (v->var && c->vars[v->var].reg != NO_REG) s.reg = c->vars[v->var].reg;
+        else if (home_reg(c, v) != NO_REG) s.reg = home_reg(c, v);
         else if (v->flags & VF_IN_MEM) { s.kind = AT_MEM; s.mem = frame_mem(c, v->slot); }
         else s.reg = use_reg(c, o, t);
         return s;
@@ -682,6 +682,7 @@ void gen_arguments(FnCg* c) {
         if (home != NO_REG) {
             if (p.fp) x_rr(a, X_MOVAPS, home, from);
             else mov_rr(a, v->size, home, from);
+            store_double(c, v);
             continue;
         }
         if (from == XSCRATCH) {

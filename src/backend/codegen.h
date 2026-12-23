@@ -70,7 +70,7 @@ struct VarPlace {
     u8 reg;      // the register it is in, or VAR_IN_FRAME, or VAR_NOWHERE: nothing uses it
     u8 size;     // of what is in the register
     u8 is_float;
-    u8 pad;
+    u8 is_near;  // not in the register but in memory, `offset` from what is in the register
     i32 offset;  // in the frame, from the stack pointer after the prologue
     u32 start, end;
 };

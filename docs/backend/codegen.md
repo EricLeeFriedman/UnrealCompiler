@@ -74,6 +74,7 @@ in four steps, and a function in which nothing is caught or cleaned up skips the
 callee-saved register: the unwinder brings those back to what they were at the call before it goes on.
 Whatever two parts use is in the frame. So is a variable of the program that only a funclet uses, as it
 may hold something from the last time the funclet ran.
+The address of a coroutine's frame has a register for the function and a slot for the funclets, as nothing changes it.
 
 **Return addresses.** The unwinder looks up where a call returns to, which is the start of whatever
 comes next. In a function with handlers there is a `nop` where that would be another call or the
@@ -99,9 +100,13 @@ everything else in the object are the same with and without them.
 - **Functions** (`codeview.cpp`). Each has a record with its name, type, size and frame, its
   variables, and its line table. A function in a COMDAT has them in a section that goes with the
   COMDAT, so the linker drops both together. The table of source files comes last.
+- **Global variables**, those of namespaces and classes and the static ones of functions
+  (`put_global`): a record with the type, the symbol, and the whole name, or for a function's the
+  name alone, among the function's records. Thread-local ones have a kind of their own.
 - **Variables.** Each has its type and where it is: at an offset in the frame, or in a callee-saved
   register between the first and the last block that use it (`write_var_places`). A funclet finds
-  those in the frame through `rbp`.
+  those in the frame through `rbp`. A coroutine's are at an offset from its own frame, whose
+  address is in a callee-saved register.
 - **Types** (`codeview_types.cpp`) are the records LLVM writes, in its order, so that a class
   described by an object of either backend is the same class to the linker.
 - **Hashes** (`.debug$H`), when the module has the `CodeViewGHash` flag: of each type, by which
@@ -110,8 +115,10 @@ everything else in the object are the same with and without them.
 **What is not written.**
 
 - A variable that nothing reads has no place in our code, and says that it is optimized out. So does
-  one in a coroutine's frame, and one aligned to more than 16 bytes.
-- Global variables and constants, which our frontend does not describe either.
+  one aligned to more than 16 bytes.
+- In a coroutine, a handler does not find the variables that outlive a suspension, nor does a part so short that it
+  keeps the address of the frame in no register (`.destroy`): only a record that LLVM's linker drops could say where they are.
+- Constants that have no storage, which our frontend does not describe either.
 - The blocks inside a function: all its variables are the function's. Our frontend describes no
   blocks.
 - Columns, the command line in the build record, which calls were inlined into a function by the
@@ -148,8 +155,8 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
   code with LLVM's object: data bytes, relocations, sections, COMDATs, symbols.
 - **Debug information.** `compare_debug_info.py` compares it with LLVM's for the same module: the
   functions, their names and flags, the source files, the first line of each function, the line of
-  every call, every type and its hash, and each function's variables and their types. `debug_info_test.py`, one of the repository's tests, checks on every recorded module that it is well formed and
-  changes nothing else in the object. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables.
+  every call, every type and its hash, each function's variables and their types, and the global variables. `debug_info_test.py`, one of the repository's tests, checks on every recorded module that it is well formed and
+  changes nothing else in the object. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too.
 - **`__vectorcall`.** `vectorcall_test.py` makes C functions with random parameters and results, and
   has our objects call LLVM's and LLVM's call ours.
 - **`tests/backend/codegen`** has a small program for each thing found that no suite has in it.

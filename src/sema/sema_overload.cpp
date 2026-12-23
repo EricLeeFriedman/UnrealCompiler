@@ -71,6 +71,8 @@ struct Conv {
     // A list in braces made an array of this many elements (255 at most): of two such conversions
     // of the same rank, the one to the smaller array is better, [over.ics.rank]/3.1.
     u8 list_array_count;
+    bool list_unknown;  // ... of an array of unknown bound, whose bound the list gives: of the same size, one of a known bound is better
+    QualType list_element;  // the array's element type, unqualified: only arrays of one element type are compared by their size
 };
 UC_ASSERT_PLAIN_DATA(Conv);
 
@@ -103,7 +105,12 @@ static bool told_user(const Conv& a, const Conv& b) { return a.rank == Rank::Use
 int compare_conv(const Conv& a, const Conv& b) {
     if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
     if (a.to_initializer_list != b.to_initializer_list) return a.to_initializer_list ? -1 : 1;
-    if (a.list_array_count != 0 && b.list_array_count != 0 && a.list_array_count != b.list_array_count) return a.list_array_count < b.list_array_count ? -1 : 1;
+    // (Arrays of one element type: the smaller one, or of the same size the one of a known bound, whatever how a
+    // reference binds them would say, [over.ics.rank]/3.1: "const int (&)[2]" before "const int (&&)[]".)
+    if (a.list_array_count != 0 && b.list_array_count != 0 && a.list_element == b.list_element) {
+        if (a.list_array_count != b.list_array_count) return a.list_array_count < b.list_array_count ? -1 : 1;
+        if (a.list_unknown != b.list_unknown) return a.list_unknown ? 1 : -1;
+    }
     if (a.rank == Rank::Promotion && a.promotes_to_underlying != b.promotes_to_underlying) return a.promotes_to_underlying ? -1 : 1;
     // (Through a constructor or a conversion function: what it makes is a value, which an
     // rvalue reference takes before an lvalue reference does. That is the move constructor
@@ -1240,6 +1247,9 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         distance = base_distance(s, Entity{ft.a, ft.d}, Entity{tt.a, tt.d}, 0);
         if (distance == -2) return conv_of(Rank::Unknown);
     }
+    // A reference to a function that may throw binds to one that does not, [dcl.init.ref]/4.
+    bool throws_dropped = distance < 0 && noexcept_dropped(s, from, target);
+    if (throws_dropped) distance = 0;
     bool qualified_enough = (fq | tq) == tq;
     bool lvalue = arg.category == kLvalue;
     bool is_function = ft.kind == TypeKind::Function;
@@ -1251,7 +1261,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
     if (tc.kind == TypeKind::LValueRef) {
         bool const_ref = (tq & kQualConst) != 0 && (tq & kQualVolatile) == 0;
         if (distance >= 0 && qualified_enough && (lvalue || is_function) && (arg.bit_width == 0 || const_ref)) {
-            bound.perfect = distance == 0 && fq == tq;
+            bound.perfect = distance == 0 && fq == tq && !throws_dropped;
             return bound;
         }
         if (!const_ref) {
@@ -1551,6 +1561,16 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             element.category = arg.list_category;
             return convert(s, element, to, false, false, 0);
         }
+        // (To an array of unknown bound, "int (&&)[]": the list's own count of elements the array has, [dcl.init.list]/4.)
+        if (type_of(s, target).kind == TypeKind::Array && type_of(s, target).b == 0 && (type_of(s, target).flags & kTypeIncomplete) && arg.list_count != 0 &&
+            arg.designated == 0 && arg.list_count < 255) {  // (255 is "255 or more": longer ones are not judged.)
+            const Type at = type_of(s, target);
+            QualType bounded = type_array(s, at.a, arg.list_count, false);
+            bounded |= qt_quals(target);
+            Conv c = convert_argument(s, arg, is_ref ? type_reference(s, bounded, tc.kind == TypeKind::RValueRef) : bounded);
+            if (c.rank != Rank::None && c.rank != Rank::Unknown) c.list_unknown = true;
+            return c;
+        }
         // (An array of const elements is itself const, [basic.type.qualifier]/3: "const T (&)[N]".)
         u32 target_quals = qt_quals(target);
         if (type_of(s, target).kind == TypeKind::Array) target_quals |= qt_quals(canonical(s, type_of(s, target).a));
@@ -1585,6 +1605,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 c.is_ref = is_ref;
                 c.rref = tc.kind == TypeKind::RValueRef;
                 c.list_array_count = static_cast<u8>(min_of<u64>(type_of(s, target).b, 255));
+                c.list_element = canonical(s, type_of(s, target).a) & ~kQualMask;
                 return c;
             }
         }
@@ -1696,6 +1717,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 c.is_ref = is_ref;
                 c.rref = tc.kind == TypeKind::RValueRef;
                 c.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
+                c.list_element = canonical(s, at.a) & ~kQualMask;
                 return c;
             }
             const Type from_elem = canonical_type(s, arg.type);
@@ -1718,6 +1740,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     c.is_ref = is_ref;
                     c.rref = tc.kind == TypeKind::RValueRef;
                     c.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
+                    c.list_element = canonical(s, at.a) & ~kQualMask;
                 }
                 return c;
             }
@@ -1768,6 +1791,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 made.is_ref = is_ref;
                 made.rref = tc.kind == TypeKind::RValueRef;
                 made.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
+                made.list_element = canonical(s, at.a) & ~kQualMask;
                 return made;
             }
         }
@@ -4076,6 +4100,9 @@ static OverloadResult list_template_constructor(Sema* s, QualType cls, const Exp
     whole.list_element = element.type;
     return whole;
 }
+
+// Whether constructor `fn` of instance `inst` is explicit: 1, 0, or -1 if its condition has no value.
+int constructor_is_explicit(Sema* s, u32 fn, u32 inst) { return explicit_in(s, fn, inst); }
 
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces) {
     return constructors_for(s, cls, args, argc, copy_init, braces, false);

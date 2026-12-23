@@ -37,6 +37,7 @@ instruction, nothing points at anything: every reference is a 32-bit index.
 | `inst_locs` | `u32` | 4 | beside `insts`, only with debug information: the instruction's entry of `debug_locs`, 0 for none |
 | `debug_locs` | `DebugLoc` | 8 | a line, and the metadata node of the function or block it is in |
 | `debug_vars` | `DebugVar` | 8 | a variable of the program: its stack slot, and the metadata node that describes it |
+| `debug_globals` | `DebugGlobal` | 8 | only with debug information: a variable the module defines, and the metadata node that describes it |
 | `metadata` | `Str` | 16 | only with debug information: the text of each numbered metadata node (`metadata.h` reads its fields) |
 
 An instruction's operand (`Operand`, 4 bytes) is one of four things, told apart by its top two bits:
@@ -57,7 +58,7 @@ Choices made from the census of real modules ([ir-census.md](ir-census.md)):
 - Loads, stores, stack slots, arithmetic, compares, casts and branches need only their 16 bytes.
 - Value and block names are not kept. The printer writes `%v<index>` and `b<index>`.
 - Of debug information, the line of each instruction, the stack slot of each variable
-  (`llvm.dbg.declare`) and the metadata nodes are kept, for the object
+  (`llvm.dbg.declare`), what describes each global variable and the metadata nodes are kept, for the object
   ([codegen.md](codegen.md#debug-information)), when the module's flags ask for CodeView. Other
   metadata on instructions is not, and the printer writes none of it. Module-level metadata that LLVM needs to
   link the module (`llvm.module.flags` and what it names) is kept as text and printed back.

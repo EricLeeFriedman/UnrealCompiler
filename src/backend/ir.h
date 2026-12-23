@@ -342,6 +342,7 @@ struct Function {
     u32 cconv;
     u32 subprogram;                // the metadata node that describes it, plus one (Module::metadata)
     u32 first_debug_var, debug_var_count;  // in Module::debug_vars
+    Operand coro_frame;            // of a part of a coroutine: the value that is the address of the coroutine's frame
 };
 UC_ASSERT_PLAIN_DATA(Function);
 
@@ -397,11 +398,19 @@ UC_ASSERT_PLAIN_DATA(DebugLoc);
 
 // A variable of the program that is in a stack slot (llvm.dbg.declare).
 struct DebugVar {
-    u32 slot;  // the alloca: its instruction in the function; or DEBUG_VAR_NO_SLOT
+    u32 slot;  // the alloca: its instruction in the function; or with DEBUG_VAR_IN_CORO where it is in the coroutine's
+               // frame (Function::coro_frame); or DEBUG_VAR_NO_SLOT
     u32 node;  // what describes it: a metadata node plus one; with DEBUG_VAR_POINTER when the slot has its address
 };
 UC_ASSERT_PLAIN_DATA(DebugVar);
-constexpr u32 DEBUG_VAR_POINTER = 0x80000000, DEBUG_VAR_NO_SLOT = 0xFFFFFFFF;
+constexpr u32 DEBUG_VAR_POINTER = 0x80000000, DEBUG_VAR_IN_CORO = 0x80000000, DEBUG_VAR_NO_SLOT = 0xFFFFFFFF;
+
+// A variable the module defines that a node describes (`!dbg`).
+struct DebugGlobal {
+    u32 symbol;
+    u32 node;  // plus one: a DIGlobalVariableExpression
+};
+UC_ASSERT_PLAIN_DATA(DebugGlobal);
 
 // ---- the module -----------------------------------------------------------------------------------
 
@@ -413,7 +422,7 @@ UC_ASSERT_PLAIN_DATA(ModuleDesc);
 
 struct Module {
     // Each table has an arena of its own, so each grows in place.
-    Arena arenas[24];
+    Arena arenas[25];
     Arena misc;  // small things read once: names, the hash indexes
     StringTable strings;  // symbol names, sections, attribute texts, comdat and type names
 
@@ -446,10 +455,11 @@ struct Module {
     Array<u32> attr_of_text;        // by StrId value: (the ParamAttr or FnAttr) or 0
     Array<Str> attr_groups;         // by group number: the text between the braces (data null: no such group)
     Array<Str> passthrough;         // module-level lines kept as they were and printed back: metadata, module asm
-    // Debug information, all four empty when the module has none that the object should have.
+    // Debug information, all five empty when the module has none that the object should have.
     Array<u32> inst_locs;           // beside insts: an entry of debug_locs (0: none)
     Array<DebugLoc> debug_locs;
     Array<DebugVar> debug_vars;     // of each function, in the order it declares them
+    Array<DebugGlobal> debug_globals;
     Array<Str> metadata;            // by number: the node's whole line (data null: no such node). metadata.h reads it
     u32 compile_unit;               // the node of the first one, plus one
 

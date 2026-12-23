@@ -365,8 +365,8 @@ const u32 kMaxGotoLabels = 128;
 // The stacks of a function being generated whose entries are read only below their counts (in
 // Emit) and written in full when pushed: most of Emit's size, which emit_clear leaves as it is.
 struct EmitStacks {
-    u32 case_nodes[1024];   // the Case and Default nodes of the switches being generated, innermost last
-    u32 case_labels[1024];  //   (Emit::case_count)
+    u32 case_nodes[4096];   // the Case and Default nodes of the switches being generated, innermost last
+    u32 case_labels[4096];  //   (Emit::case_count)
     u32 goto_chain[kMaxGotoLabels][16];        // for a label reached: the statements it is in, outermost first,
     u32 goto_chain_clean[kMaxGotoLabels][16];  //   with the objects alive where each began (Emit::goto_depth)
     Str temp_at[kMaxTemps];  // (Emit::temp_count) the temporaries of the expression being generated that have destructors to run
@@ -14816,8 +14816,11 @@ Val call_expr(Emit* e, u32 node) {
             if (p->lang_c && complex_library(text) != 0 && scalar_of(s, body_expr(&e->typer, node).type).kind != kNone) is_declared = true;
             if ((text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) || (text.len > 19 && std::memcmp(text.data, "__iso_volatile_", 15) == 0) ||
                 is_declared) {
+                // (A "_setjmp" a C++ program declares for itself, with no C linkage, is a function
+                // of its own, mangled and called as any other is.)
+                bool its_own = (str_eq(text, str_lit("_setjmp")) || str_eq(text, str_lit("_setjmpex"))) && !p->lang_c && !(cd.reserved & kDeclCLinkage);
                 bool handled = false;
-                Val made = builtin_expr(e, node, text, body_expr(&e->typer, node).type, &handled);
+                Val made = its_own ? Val{} : builtin_expr(e, node, text, body_expr(&e->typer, node).type, &handled);
                 if (handled) return made;
             }
         }
@@ -22883,7 +22886,7 @@ void collect_cases(Emit* e, u32 node, Scalar sc, u32* default_label, CaseRanges*
         return;
     }
     if (n.kind == NodeKind::Case || n.kind == NodeKind::Default) {
-        if (e->case_count == 1024) {
+        if (e->case_count == 4096) {
             fail(e, "a switch with this many cases");
             return;
         }

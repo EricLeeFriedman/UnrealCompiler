@@ -495,6 +495,8 @@ void store_body(Opt* o, Function* f, const Body* b) {
     if (b->locs.arena) m->inst_locs.append(b->locs.data, b->locs.count);
 }
 
+constexpr u32 MOST_THREADED = 3;  // times that ways through a function are sought, as one found may show another
+
 void optimize_function(Driver* d, u32 index) {
     Opt* o = &d->opt;
     Module* m = o->m;
@@ -521,6 +523,13 @@ void optimize_function(Driver* d, u32 index) {
         }
         opt_jumps(o, &bodies[1]);
         opt_clean(o, body_view(&bodies[1], o), &bodies[2]);
+        for (u32 round = 0; round < MOST_THREADED; round++) {
+            Body threaded = {}, rebuilt = {};
+            if (!opt_thread(o, body_view(&bodies[2], o), &threaded)) break;
+            opt_rebuild(o, body_view(&threaded, o), &rebuilt);
+            opt_jumps(o, &rebuilt);
+            opt_clean(o, body_view(&rebuilt, o), &bodies[2]);
+        }
         const bool moved = opt_hoist(o, body_view(&bodies[2], o), &bodies[4]);
         store_body(o, f, &bodies[moved ? 4 : 2]);
         f->coro_frame = o->followed.data[0];

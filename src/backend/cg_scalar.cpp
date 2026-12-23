@@ -257,6 +257,10 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
                 if (to != x || (imm == 1 && ti.bits == 32)) mov_rr(a, ti.size, to, x);
                 if (imm != 1) shift_ri(a, SH_SHL, ti.size, to, static_cast<u8>(std::countr_zero(static_cast<u32>(imm))));
                 if (imm < 0 && ti.size == 8) unary_r(a, UN_NEG, 8, to);  // (-2^31, sign-extended)
+            } else if (const i32 odd = imm > 0 ? imm >> std::countr_zero(static_cast<u32>(imm)) : 0; odd == 3 || odd == 5 || odd == 9) {
+                // (Two steps of one cycle, where a multiplication takes three.)
+                x_rm(a, ti.size == 8 ? X_LEA : 0x8D, to, mem_index(x, x, static_cast<u8>(odd == 3 ? 1 : odd == 5 ? 2 : 3), 0));
+                if (odd != imm) shift_ri(a, SH_SHL, ti.size, to, static_cast<u8>(std::countr_zero(static_cast<u32>(imm))));
             } else {
                 imul_rri(a, ti.size, to, x, imm);
             }

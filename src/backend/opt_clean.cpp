@@ -279,6 +279,11 @@ bool find_choice(Clean* c, u32 b, Choice* choice) {
     else if (yes_makes && no_makes && block_end(v, yes).a == block_end(v, no).a) *choice = Choice{b, yes, no, block_end(v, yes).a, 0};
     else return false;
     if (choice->join == b) return false;
+    // (Where it goes on by a number that says which side it came from, opt_thread gives each side its way.)
+    if (const Inst& next = block_end(v, choice->join); next.op == OP_SWITCH && is_value(next.a)) {
+        const u32 by = op_payload(next.a) - 1, first = v.blocks[choice->join].first_inst;
+        if (by >= first && by < first + v.blocks[choice->join].inst_count) return false;
+    }
     u32 chosen = 0;
     const Block& join = v.blocks[choice->join];
     for (u32 i = join.first_inst; v.insts[i].op == OP_PHI; i++) {

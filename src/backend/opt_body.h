@@ -152,6 +152,7 @@ bool opt_turn(Opt* o, const View& in, Body* out);
 bool opt_rebuild(Opt* o, const View& in, Body* out);
 void opt_jumps(Opt* o, Body* b);  // (in place)
 void opt_clean(Opt* o, const View& in, Body* out);
+bool opt_thread(Opt* o, const View& in, Body* out);  // of what opt_clean wrote; opt_rebuild has to follow
 bool opt_hoist(Opt* o, const View& in, Body* out);  // of what opt_clean wrote
 
 // ---- constants (opt_fold.cpp) ---------------------------------------------------------------------

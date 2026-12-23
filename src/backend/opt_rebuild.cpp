@@ -1403,6 +1403,55 @@ void write_switch(Rebuild* r, u32 i) {
     copy(r, i);
 }
 
+// An index into structs of a size that is not 1, 2, 4 or 8 is multiplied by an instruction of its own, so that
+// one that is used again is multiplied once. False when the address is one the processor adds up.
+bool write_index(Rebuild* r, u32 i) {
+    Module* m = r->m;
+    const Inst& inst = r->in.insts[i];
+    const u32* x = r->in.extra + inst.a;
+    // Calls step(index, its type, how far one is, how far it is when it is constant) for each.
+    auto each = [&](auto step) {
+        TypeId t = inst.type;
+        for (u32 k = 0; k < inst.b; k++) {
+            const Operand index = get(r, x[2 + 2 * k]);
+            i64 v = 0;
+            const bool known = int_value(m, index, x[1 + 2 * k], &v);
+            u64 size = 0;
+            if (k == 0) {
+                size = type_size(m, t);
+            } else if (m->types.data[t].kind == TY_STRUCT) {
+                step(Operand{0}, T_I64, u64{0}, static_cast<i64>(type_member_offset(m, t, static_cast<u64>(v))));
+                t = type_member(m, t, static_cast<u64>(v));
+                continue;
+            } else {
+                const bool vector = m->types.data[t].kind == TY_VECTOR;
+                t = m->types.data[t].elem;
+                size = vector ? type_store_size(m, t) : type_size(m, t);
+            }
+            if (known) step(Operand{0}, T_I64, u64{0}, v * static_cast<i64>(size));
+            else step(index, static_cast<TypeId>(x[1 + 2 * k]), size, i64{0});
+        }
+    };
+    bool multiplies = false, numbers = true;
+    each([&](Operand index, TypeId type, u64 size, i64) {
+        if (!index) return;
+        multiplies |= size > 8 || (size && !is_pow2(size));
+        numbers &= m->types.data[type].kind == TY_INT && m->types.data[type].count <= 64 && size <= INT32_MAX;
+    });
+    if (!multiplies || !numbers) return false;
+    Operand address = get(r, x[0]);
+    i64 distance = 0;
+    each([&](Operand index, TypeId type, u64 size, i64 constant) {
+        distance += constant;
+        if (!index || !size) return;
+        if (type != T_I64) index = make(r, OP_SEXT, T_I64, index, type);
+        if (size != 1) index = make(r, OP_MUL, T_I64, index, int_operand(m, T_I64, static_cast<i64>(size)));
+        address = make(r, OP_PTRADD, T_I64, address, index);
+    });
+    r->map[i] = distance ? make(r, OP_PTRADD, T_I64, address, int_operand(m, T_I64, distance)) : address;
+    return true;
+}
+
 void write_inst(Rebuild* r, u32 i) {
     const Inst& inst = r->in.insts[i];
     r->loc = r->in.locs ? r->in.locs[i] : 0;
@@ -1453,6 +1502,9 @@ void write_inst(Rebuild* r, u32 i) {
             // (These may write a slot whose address went nowhere else.)
             if (inst.op == OP_ATOMICRMW || inst.op == OP_CMPXCHG || inst.op == OP_VA_ARG) r->known_count = 0;
             return;
+        case OP_GEP:
+            if (opt_on(r->o, OPT_FOLD) && write_index(r, i)) return;
+            [[fallthrough]];
         default: {
             u32 before = r->out->extra.count, at = copy(r, i);
             r->map[i] = op_is_terminator(inst.op) || inst.op == OP_FREEZE ? op_value(at + 1) : settle(r, at, before);

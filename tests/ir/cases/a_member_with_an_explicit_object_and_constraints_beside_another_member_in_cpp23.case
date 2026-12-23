@@ -1,0 +1,21 @@
+template <typename T> concept Constrain = true;
+template <typename T>
+struct S {
+  int xs(this S) requires Constrain<T> { return 10; }
+  static int xs() { return 20; }
+  int sx_r() { return 0; }
+  static int sx_r(int) { return 3; }
+  static int st() requires Constrain<T> { return 20; }
+  int st(this S const&) { return 10; }
+  int ix() requires Constrain<T> { return 5; }
+  int ix(this S&&) { return 10; }
+  int xi(this S&&) { return 10; }
+  int xi() requires Constrain<T> { return 5; }
+  int xi_ref(this S&&) requires Constrain<T> { return 10; }
+  int xi_ref() && { return 5; }
+};
+int run() {
+  S<int> s{};
+  return s.xs() + s.st() + static_cast<S<int>&&>(s).ix() * 100 + static_cast<S<int>&&>(s).xi() * 1000 +
+         static_cast<S<int>&&>(s).xi_ref() * 10000;
+}

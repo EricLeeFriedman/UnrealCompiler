@@ -18,8 +18,8 @@ L0:
   br i1 %t1, label %L1, label %L2
 L1:
   %t2 = load ptr, ptr %v21, align 8
-  store i8 1, ptr %m1, align 1
   call void @"?handle@Proxy@@QEBA?AUHandle@@XZ"(ptr %t2, ptr sret([8 x i8]) align 8 %m0)
+  store i8 1, ptr %m1, align 1
   %t3 = call i64 @"?get@Handle@@QEBA_KXZ"(ptr %m0)
   br label %L3
 L2:

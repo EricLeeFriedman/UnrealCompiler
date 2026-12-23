@@ -745,6 +745,8 @@ struct Sema {
     HashMap<u32, u64> spec_args;  // a specialization at namespace scope to its own arguments: first << 32 | count
     Array<Entity> completed;      // classes in an instance whose definition was needed, in order
     Array<PackSub> pack_subs;
+    const struct Typer* emit_typer;     // while a statement is generated: an expression in the lambda being generated is
+                                        //   typed with its locals and "auto" parameters (unevaluated_typer)
     HashMap<u64, u32> closure_binds;     // a Lambda node written inside a lambda with "auto" parameters, the
                                          //   instance it is typed in and the types they had (hashed), to 1 + its
                                          //   ClosureBind in closure_bind_list

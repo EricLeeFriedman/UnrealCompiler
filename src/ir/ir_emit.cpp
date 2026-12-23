@@ -211,6 +211,16 @@ struct DebugVar {
 };
 UC_ASSERT_PLAIN_DATA(DebugVar);
 
+// A static local variable given debug information, a DIGlobalVariable in its function; or a constant
+// of a namespace whose address is taken (Module::const_object_of_decl), in no function.
+struct DebugStatic {
+    Str name;      // as the module defines it, without the '@' and the quotes
+    u32 decl;
+    QualType type; // as declared (a reference type for a reference)
+    u32 fn;        // the function it is in: its DebugFn + 1; 0: none
+};
+UC_ASSERT_PLAIN_DATA(DebugStatic);
+
 // Where a call unwinds to if what it calls throws, the code a ";eh <code>" line in a function's
 // text gives for the calls after it: 0, to the caller; kEhDispatch | a label, the catchswitch of a
 // try there; otherwise 1 + the index of an EhNode, a cleanup pad.
@@ -243,6 +253,7 @@ struct Module {
     Array<Str> debug_files;        // the files the functions with debug information are in
     Array<DebugFn> debug_fns;      // those functions, by the ";dbgfn <index>" line before each one's definition
     Array<DebugVar> debug_vars;    // their parameters and local variables, by a line "  ;var <index>" after each one's slot
+    Array<DebugStatic> debug_statics;  // their static ones, each found by its name where the module defines it
     Array<Used> used;
     HashMap<u64, u32> used_index;  // a name's hash to its place in `used`, + 1
     HashMap<u64, u32> string_of_node;  // a string literal's node to its place in `strings`, + 1: one object for it
@@ -5249,16 +5260,19 @@ u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function) {
     return index;
 }
 
-// Whether `name` is among the names the module uses.
-bool is_used(Module* m, Str name) {
+// The place of `name` in Module::used, or null if the module does not use it.
+static const Used* find_used(const Module* m, Str name) {
     const u32* at = m->used_index.find(hash_str(name));
-    if (at == nullptr || *at == 0) return false;
-    if (str_eq(m->used.data[*at - 1].name, name)) return true;
+    if (at == nullptr || *at == 0) return nullptr;
+    if (str_eq(m->used.data[*at - 1].name, name)) return &m->used.data[*at - 1];
     for (u32 i = 0; i < m->used.count; ++i) {
-        if (str_eq(m->used.data[i].name, name)) return true;
+        if (str_eq(m->used.data[i].name, name)) return &m->used.data[i];
     }
-    return false;
+    return nullptr;
 }
+
+// Whether `name` is among the names the module uses.
+bool is_used(Module* m, Str name) { return find_used(m, name) != nullptr; }
 
 // The mangled name of a function or a variable, on `scratch`. Empty if it has none yet.
 Str mangled(Emit* e, u32 decl, u32 inst) {
@@ -6052,6 +6066,14 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     m->static_guards.push(guard_name);
     m->static_bits.push(guard_bit);
     m->static_made.push(ok && destroyed ? 1 : 0);
+    if (m->debug && e->debug_fn != 0) {
+        DebugStatic variable = {};
+        variable.name = Str{name.data + 2, name.len - 3};
+        variable.decl = decl;
+        variable.type = declared_type(e, decl);
+        variable.fn = e->debug_fn;
+        m->debug_statics.push(variable);
+    }
     if (guard != nullptr) *guard = guard_name;
     if (bit != nullptr) *bit = guard_bit;
     if (made != nullptr) *made = ok && destroyed;
@@ -7390,6 +7412,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 e->m->const_object_of_decl.put(u64{decl}, index);
                 char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
                 int len = std::snprintf(name, 24, "@.str.%u", index);
+                if (e->m->debug) {
+                    DebugStatic variable = {};
+                    variable.name = Str{name + 1, static_cast<u64>(len) - 1};
+                    variable.decl = decl;
+                    variable.type = declared;
+                    e->m->debug_statics.push(variable);
+                }
                 Val object = {};
                 object.text = Str{name, static_cast<u64>(len)};
                 object.type = typed.type;
@@ -18473,6 +18502,8 @@ static u32 debug_basic(DebugTypes* t, Builtin b) {
         case Builtin::Float: name = "float"; bits = 32; encoding = "DW_ATE_float"; break;
         case Builtin::Double: name = "double"; bits = 64; encoding = "DW_ATE_float"; break;
         case Builtin::LongDouble: name = "long double"; bits = 64; encoding = "DW_ATE_float"; break;
+        case Builtin::Float128: name = "__float128"; bits = 128; encoding = "DW_ATE_float"; break;
+        case Builtin::BFloat16: name = "__bf16"; bits = 16; encoding = "DW_ATE_float"; break;
         case Builtin::NullPtr: {
             u32 id = t->next++;
             putf(t->out, "!%u = !DIBasicType(tag: DW_TAG_unspecified_type, name: \"decltype(nullptr)\")\n", id);
@@ -18741,6 +18772,12 @@ static void debug_enum(DebugTypes* t, QualType type, u32 id) {
     put(t->out, str_lit(")\n"));
 }
 
+// A type's node as the type another is made of, "!12", or "null" for one with no description (void).
+static void debug_node_text(char (&text)[16], u32 id) {
+    if (id != 0) std::snprintf(text, sizeof(text), "!%u", id);
+    else std::snprintf(text, sizeof(text), "null");
+}
+
 static u32 debug_type(DebugTypes* t, QualType q) {
     Sema* s = t->s;
     if (q == 0 || is_unresolved(s, q)) return 0;
@@ -18776,6 +18813,18 @@ static u32 debug_type(DebugTypes* t, QualType q) {
     switch (ty.kind) {
         case TypeKind::Builtin:
             if (ty.builtin == Builtin::Void) return 0;
+            if (ty.builtin == Builtin::BitInt || ty.builtin == Builtin::UBitInt) {
+                // (Of the size it is kept in: a debugger reads it as that number.)
+                const bool is_signed = ty.builtin == Builtin::BitInt;
+                u64 size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                sema_size_align(s, q, &size, &align, &why);
+                id = t->next++;
+                putf(t->out, "!%u = !DIBasicType(name: \"%s_BitInt(%u)\", size: %llu, encoding: %s)\n", id, is_signed ? "" : "unsigned ", ty.a,
+                     static_cast<unsigned long long>(size) * 8, is_signed ? "DW_ATE_signed" : "DW_ATE_unsigned");
+                break;
+            }
             id = debug_basic(t, ty.builtin);
             break;
         case TypeKind::Written: return debug_type(t, ty.a);
@@ -18815,18 +18864,22 @@ static u32 debug_type(DebugTypes* t, QualType q) {
         }
         case TypeKind::MemberPointer: {
             u32 base = debug_type(t, ty.a);
+            char base_type[16] = {};
+            debug_node_text(base_type, base);
             u32 cls = debug_type(t, ty.b);
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
             sema_size_align(s, q, &size, &align, &why);
             id = t->next++;
-            putf(t->out, "!%u = !DIDerivedType(tag: DW_TAG_ptr_to_member_type, baseType: %s%u, size: %llu, extraData: !%u)\n", id, base != 0 ? "!" : "", base,
+            putf(t->out, "!%u = !DIDerivedType(tag: DW_TAG_ptr_to_member_type, baseType: %s, size: %llu, extraData: !%u)\n", id, base_type,
                  static_cast<unsigned long long>(size) * 8, cls);
             break;
         }
         case TypeKind::Array: {
             u32 base = debug_type(t, ty.a);
+            char base_type[16] = {};
+            debug_node_text(base_type, base);
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
@@ -18838,12 +18891,14 @@ static u32 debug_type(DebugTypes* t, QualType q) {
                 putf(t->out, "!%u = !DISubrange(count: %u)\n", range, ty.b);
             }
             id = t->next++;
-            putf(t->out, "!%u = !DICompositeType(tag: DW_TAG_array_type, baseType: %s%u, size: %llu, elements: !{!%u})\n", id, base != 0 ? "!" : "", base,
+            putf(t->out, "!%u = !DICompositeType(tag: DW_TAG_array_type, baseType: %s, size: %llu, elements: !{!%u})\n", id, base_type,
                  static_cast<unsigned long long>(size) * 8, range);
             break;
         }
         case TypeKind::Vector: {
             u32 base = debug_type(t, ty.a);
+            char base_type[16] = {};
+            debug_node_text(base_type, base);
             u64 element = 0;
             u32 align = 0;
             Why why = Why::None;
@@ -18851,7 +18906,7 @@ static u32 debug_type(DebugTypes* t, QualType q) {
             u32 range = t->next++;
             putf(t->out, "!%u = !DISubrange(count: %llu)\n", range, element != 0 ? static_cast<unsigned long long>(ty.b / element) : 0ull);
             id = t->next++;
-            putf(t->out, "!%u = !DICompositeType(tag: DW_TAG_array_type, baseType: %s%u, size: %u, flags: DIFlagVector, elements: !{!%u})\n", id, base != 0 ? "!" : "", base,
+            putf(t->out, "!%u = !DICompositeType(tag: DW_TAG_array_type, baseType: %s, size: %u, flags: DIFlagVector, elements: !{!%u})\n", id, base_type,
                  ty.b * 8, range);
             break;
         }
@@ -18890,10 +18945,123 @@ static u32 debug_type(DebugTypes* t, QualType q) {
                  known != nullptr ? static_cast<unsigned long long>(*known & 0xFFFFFFFFull) * 8 : 8ull);
             break;
         }
+        case TypeKind::Complex: {
+            // CodeView has complex numbers of floating parts; of integers, the two parts.
+            const Type part = canonical_type(s, ty.a);
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            sema_size_align(s, q, &size, &align, &why);
+            const unsigned long long bits = static_cast<unsigned long long>(size) * 8;
+            if (part.kind == TypeKind::Builtin && (part.builtin == Builtin::Float || part.builtin == Builtin::Double || part.builtin == Builtin::LongDouble)) {
+                id = t->next++;
+                putf(t->out, "!%u = !DIBasicType(name: \"%s\", size: %llu, encoding: DW_ATE_complex_float)\n", id,
+                     part.builtin == Builtin::Float ? "_Complex float" : part.builtin == Builtin::Double ? "_Complex double" : "_Complex long double", bits);
+                break;
+            }
+            u32 base = debug_type(t, ty.a);
+            if (base == 0) return 0;
+            u32 range = t->next++;
+            id = t->next++;
+            putf(t->out, "!%u = !DISubrange(count: 2)\n!%u = !DICompositeType(tag: DW_TAG_array_type, baseType: !%u, size: %llu, elements: !{!%u})\n", range, id, base, bits, range);
+            break;
+        }
         default: return 0;
     }
     if (id != 0) t->types.put(q, id);
     return id;
+}
+
+// A variable the module defines whose description, a DIGlobalVariable, is written after the text.
+struct DebugGlobal {
+    u32 decl;
+    u32 inst;        // the instance it is of, for one of a namespace or class
+    QualType type;   // of a static local; 0: the declaration's
+    u32 fn;          // the function a static local is in: its DebugFn + 1; else 0
+    u32 node;        // its DIGlobalVariableExpression; the DIGlobalVariable is the next
+    bool is_local;   // no other object file sees it
+    Str linkage;
+};
+UC_ASSERT_PLAIN_DATA(DebugGlobal);
+
+// The variable of the program that the line `l` of the module defines, "@"x" = dso_local global i32
+// 0, align 4": false for a line that defines none (a string, a table of virtual functions, a guard,
+// a declaration).
+static bool debug_global_of(const Module* m, const HashMap<u64, u32>* statics, Str l, DebugGlobal* made) {
+    if (l.len < 8 || l.data[0] != '@') return false;
+    u64 first = l.data[1] == '"' ? 2 : 1;
+    u64 end = first;
+    while (end < l.len && l.data[end] != '"' && l.data[end] != ' ') ++end;
+    Str name = Str{l.data + first, end - first};
+    if (first == 2) ++end;  // (the quote after it)
+    if (end + 3 >= l.len || std::memcmp(l.data + end, " = ", 3) != 0) return false;
+    // (The words of its linkage, up to "global" or "constant".)
+    bool is_local = false;
+    for (u64 at = end + 3;;) {
+        u64 word_end = at;
+        while (word_end < l.len && l.data[word_end] != ' ') ++word_end;
+        if (word_end >= l.len) return false;
+        Str word = Str{l.data + at, word_end - at};
+        if (str_eq(word, str_lit("global")) || str_eq(word, str_lit("constant"))) break;
+        if (str_eq(word, str_lit("external")) || str_eq(word, str_lit("alias"))) return false;
+        if (str_eq(word, str_lit("internal")) || str_eq(word, str_lit("private"))) is_local = true;
+        at = word_end + 1;
+    }
+    const Parser* p = m->s->p;
+    *made = DebugGlobal{};
+    if (const u32* at = statics->find(hash_str(name)); at != nullptr && str_eq(m->debug_statics.data[*at].name, name)) {
+        const DebugStatic& variable = m->debug_statics.data[*at];
+        made->decl = variable.decl;
+        made->type = variable.type;
+        made->fn = variable.fn;
+    } else {
+        const Used* used = find_used(m, name);
+        if (used == nullptr || used->is_function || used->decl == 0) return false;
+        made->decl = used->decl;
+        made->inst = used->inst;
+    }
+    const Decl& d = p->decls.data[made->decl];
+    if (d.kind != DeclKind::Var || d.name == 0 || d.name >= kNameSpecial || has_nodebug(m->s, made->decl)) return false;
+    made->is_local = is_local;
+    made->linkage = name;
+    return true;
+}
+
+// The description of a variable the module defines.
+static void debug_global(DebugTypes* t, const DebugGlobal& g, const u32* fn_ids) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[g.decl];
+    u32 line = 0;
+    u32 file = debug_place(t, d.tok, &line);
+    u32 scope = 0;
+    if (g.fn != 0) {
+        scope = fn_ids[g.fn];
+    } else {
+        // A static member of a class template's instance is in that instance; a variable template's
+        // instance, in the one around it.
+        u32 inst = g.inst;
+        if (inst != 0) {
+            const Inst& in = s->insts.data[inst];
+            if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::VarTemplate) inst = in.parent;
+        }
+        scope = debug_scope(t, d.scope, inst);
+    }
+    QualType written = g.type != 0 ? g.type : decl_type(s, g.decl, g.inst);
+    u32 type = written != 0 && !is_unresolved(s, written) ? debug_type(t, written) : 0;
+    if (type == 0) {
+        // (A type with no description: LLVM asks for one.)
+        type = t->next++;
+        putf(t->out, "!%u = !DIBasicType(tag: DW_TAG_unspecified_type, name: \"unknown\")\n", type);
+    }
+    putf(t->out, "!%u = !DIGlobalVariableExpression(var: !%u, expr: !DIExpression())\n", g.node, g.node + 1);
+    putf(t->out, "!%u = distinct !DIGlobalVariable(", g.node + 1);
+    put_debug_name(t->out, "name", ident_text(s, d.name));
+    put(t->out, str_lit(", "));
+    put_debug_name(t->out, "linkageName", g.linkage);
+    putf(t->out, ", scope: !%u", scope);  // (!0, the compile unit: the global namespace)
+    if (file != 0) putf(t->out, ", file: !%u, line: %u", file, line);
+    putf(t->out, ", type: !%u, isLocal: %s, isDefinition: true)\n", type, g.is_local ? "true" : "false");
 }
 
 // The module's text from `start` on, its markers turned into "!dbg" attachments, and the
@@ -18924,6 +19092,11 @@ static void debug_finish(Module* m, u64 start) {
     listed.init(scratch, 256);
     Array<u32> declared_vars = {};  // (DebugVar index, node, scope) for each variable declared
     declared_vars.init(scratch, 256);
+    Array<DebugGlobal> globals = {};
+    globals.init(scratch, 64);
+    HashMap<u64, u32> statics = {};  // a static local's name's hash to its place in Module::debug_statics
+    statics.init(scratch, 64);
+    for (u32 i = 0; i < m->debug_statics.count; ++i) statics.put(hash_str(m->debug_statics.data[i].name), i);
     bool uses_declare = false;
     for (u64 at = 0; at < len;) {
         u64 end = at;
@@ -18966,6 +19139,16 @@ static void debug_finish(Module* m, u64 start) {
         }
         if (l.len > 7 && std::memcmp(l.data, "  ;loc ", 7) == 0) {
             line = static_cast<u32>(std::strtoul(l.data + 7, nullptr, 10));
+            at = next_at;
+            continue;
+        }
+        DebugGlobal global = {};
+        if (fn == 0 && debug_global_of(m, &statics, l, &global)) {
+            global.node = next;
+            next += 2;
+            globals.push(global);
+            put(out, l);
+            putf(out, ", !dbg !%u\n", global.node);
             at = next_at;
             continue;
         }
@@ -19053,6 +19236,8 @@ static void debug_finish(Module* m, u64 start) {
     u32 retained = m->prefix_types != 0 ? t.next++ : 0;
     putf(out, "!0 = distinct !DICompileUnit(language: DW_LANG_C_plus_plus_14, file: !%u, producer: \"uc\", isOptimized: true, runtimeVersion: 0, emissionKind: FullDebug, splitDebugInlining: false, nameTableKind: None", main_id);
     if (retained != 0) putf(out, ", retainedTypes: !%u", retained);
+    u32 global_list = globals.count != 0 ? t.next++ : 0;
+    if (global_list != 0) putf(out, ", globals: !%u", global_list);
     put(out, str_lit(")\n"));
     put(out, str_lit("!1 = !{i32 2, !\"CodeView\", i32 1}\n!2 = !{i32 2, !\"Debug Info Version\", i32 3}\n!3 = !DISubroutineType(types: !{null})\n"));
     // (With the global hashes of the types, .debug$H, as clang-cl's /Z7 has them.)
@@ -19141,6 +19326,12 @@ static void debug_finish(Module* m, u64 start) {
             put(out, str_lit(", type: null"));
         }
         put(out, v.decl == 0 ? str_lit(", flags: DIFlagArtificial | DIFlagObjectPointer)\n") : str_lit(")\n"));
+    }
+    for (u32 i = 0; i < globals.count; ++i) debug_global(&t, globals.data[i], fn_ids);
+    if (global_list != 0) {
+        putf(out, "!%u = !{", global_list);
+        for (u32 i = 0; i < globals.count; ++i) putf(out, "%s!%u", i != 0 ? ", " : "", globals.data[i].node);
+        put(out, str_lit("}\n"));
     }
     // (Classes the variables name: described too.)
     for (u32 i = described; i + 1 < t.pending.count; i += 2) {
@@ -20347,7 +20538,18 @@ bool has_label(const Parser* p, u32 node, u32 name, u32 depth) {
 
 // A statement: what it declares is destroyed when it is done, and so are the temporaries of
 // an expression or a declaration that is a statement of its own.
+// The statement, with the typer of the function being generated held for the constants it evaluates.
+void statement_in_typer(Emit* e, u32 node);
+
 void statement(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Typer* outer = s->emit_typer;
+    s->emit_typer = &e->typer;
+    statement_in_typer(e, node);
+    s->emit_typer = outer;
+}
+
+void statement_in_typer(Emit* e, u32 node) {
     if (e->why != nullptr || node == 0) return;
     if (e->s->p->nodes.data[node].tok != 0) e->at_tok = e->s->p->nodes.data[node].tok;
     NodeKind kind = e->s->p->nodes.data[node].kind;
@@ -21972,7 +22174,10 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
         known = *init == 0 && var != 0 && decl_value(s, var, e->typer.env.inst, &value, &why);
         if (known) *init = kids[at];
     } else {
+        const Typer* outer = s->emit_typer;  // (asked outside any statement too)
+        s->emit_typer = &e->typer;
         known = eval_node(s, kids[at], e->typer.env, &value, &why);
+        s->emit_typer = outer;
         if (!known) {
             // (A variable or parameter of a class whose constexpr conversion reads nothing of it, "if constexpr (v)".)
             u32 named = kids[at];
@@ -31844,6 +32049,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->debug_files.init(scratch, 16);
     m->debug_fns.init(scratch, 256);
     m->debug_vars.init(scratch, 256);
+    m->debug_statics.init(scratch, 64);
     *stats = IrStats{};
     put(out, str_lit("target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"));
     put(out, str_lit("target triple = \"x86_64-pc-windows-msvc\"\n\n"));

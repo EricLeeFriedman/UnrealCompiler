@@ -46,26 +46,27 @@ The same benchmark with our optimizer (`ours-opt`), and with our optimizer befor
 
 | Kernel | ours | ours-opt | opt-O0 | ours-on-O2 |
 |---|---|---|---|---|
-| (`transform`) | 6.69x | 5.82x | 8.65x | 1.88x |
-| (`integrate`) | 1.45x | 1.44x | 4.09x | 2.38x |
-| (`cull`) | 1.57x | 1.44x | 2.31x | 1.36x |
-| (`blend`) | 2.01x | 3.06x | 4.03x | 2.35x |
-| `transform.simd` | 20.95x | 1.05x | 3.33x | 1.66x |
-| `integrate.simd` | 17.79x | 1.12x | 3.03x | 2.09x |
-| `cull.simd` | 9.32x | 1.25x | 2.32x | 1.50x |
-| `blend.simd` | 15.39x | 1.13x | 1.75x | 1.93x |
-| (`bits`) | 3.62x | 3.39x | 5.53x | 1.93x |
-| `bits.simd` | 2.20x | 1.44x | 2.78x | 1.87x |
-| `sort` | 0.92x | 1.19x | 1.42x | 1.07x |
-| `hash` | 1.12x | 1.25x | 1.66x | 1.20x |
-| `sweep` | 0.97x | 0.82x | 1.61x | 0.97x |
-| `tokenize` | 0.97x | 0.87x | 1.74x | 0.82x |
-| Geometric mean, counted | 3.65x | 1.11x | 2.09x | 1.39x |
+| (`transform`) | 6.56x | 4.91x | 8.00x | 0.99x |
+| (`integrate`) | 1.37x | 1.52x | 2.93x | 1.79x |
+| (`cull`) | 1.63x | 1.44x | 1.88x | 1.13x |
+| (`blend`) | 1.96x | 2.97x | 2.33x | 1.23x |
+| `transform.simd` | 21.25x | 1.00x | 2.00x | 1.01x |
+| `integrate.simd` | 18.20x | 1.14x | 1.65x | 1.08x |
+| `cull.simd` | 9.46x | 1.29x | 1.43x | 0.97x |
+| `blend.simd` | 15.92x | 1.00x | 1.10x | 1.19x |
+| (`bits`) | 3.76x | 2.79x | 2.95x | 1.22x |
+| `bits.simd` | 2.18x | 1.42x | 1.63x | 1.10x |
+| `sort` | 1.04x | 1.05x | 1.13x | 0.99x |
+| `hash` | 1.23x | 1.31x | 1.43x | 1.29x |
+| `sweep` | 1.30x | 1.03x | 1.52x | 1.17x |
+| `tokenize` | 1.28x | 1.13x | 1.61x | 1.05x |
+| Geometric mean, counted | 4.02x | 1.14x | 1.48x | 1.09x |
 
 With the first passes alone `ours-opt` was at 3.11. Vectors in registers, values that have a register only where
-they are live, and loops that test at their end brought it to 1.11, inside the gate of 1.25. One kernel's number
-moves by a tenth or two from run to run; the mean was 1.11 in both of two runs. The kernels in parentheses are not
-counted: there `-O2` makes vector code of plain loops, which we do not.
+they are live, and loops that test at their end brought it to 1.09 and 1.14 in two runs, inside the gate of 1.25.
+(The programs run in turn, three rounds, and the best time counts; one after another, a slow moment of the machine
+moved a kernel by a third.) The kernels in parentheses are not counted: there `-O2` makes vector code of plain loops,
+which we do not.
 
 What it costs: six modules of ordinary C++ (6.3 MB of text) take our backend 102 ms with the optimizer and clang
 4,865 ms at `-O2`: 48 times less (`compare_cost.py --opt`). The code is 1.48 times as large as `-O2`'s.

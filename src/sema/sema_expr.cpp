@@ -15847,7 +15847,8 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
         // A name has no word, but in an instance a template's value parameter is the literal
         // clang puts in its place.
         const Node& name = s->p->nodes.data[node];
-        report_member_name_in_two_bases(s, &a->typer, name);
+        // (Not in an instance: the name was bound where the template is, with no base that depends on its parameters looked in.)
+        if (a->typer.body_inst == 0) report_member_name_in_two_bases(s, &a->typer, name);
         // (A name nothing declares is an error wherever it stands: a condition, an expression statement, "return x;".)
         if (name.ref == 0 && a->typer.body_inst == 0) type_expr(&a->typer, node, 0);
         if (a->typer.body_inst == 0 || name.ref == 0 || s->p->decls.data[name.ref].kind != DeclKind::TemplateValueParam) return Str{};

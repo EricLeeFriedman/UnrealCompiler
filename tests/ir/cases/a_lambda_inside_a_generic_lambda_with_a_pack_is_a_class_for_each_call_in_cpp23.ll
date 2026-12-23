@@ -399,13 +399,9 @@ L0:
 define internal i32 @"lambda.32"(ptr %closure) {
 L0:
   %v34 = alloca ptr, align 8
-  %v32 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v34, align 8
-  %c1 = getelementptr inbounds i8, ptr %closure, i64 8
-  %r1 = load ptr, ptr %c1, align 8
-  store ptr %r1, ptr %v32, align 8
   %t0 = load ptr, ptr %v34, align 8
   %t1 = load i32, ptr %t0, align 4
   %t2 = trunc i64 4 to i32
@@ -417,7 +413,7 @@ L0:
 
 define internal i32 @"lambda.31"(ptr %closure, i32 %a0, i32 %a1) {
 L0:
-  %m0 = alloca [16 x i8], align 8
+  %m0 = alloca [8 x i8], align 8
   %v32 = alloca i32, align 4
   %v42 = alloca i32, align 4
   %v34 = alloca i32, align 4
@@ -427,22 +423,16 @@ L0:
   %t1 = call i32 @"??$first@H$$V@@YAHH@Z"(i32 %t0)
   store i32 %t1, ptr %v34, align 4
   store ptr %v34, ptr %m0, align 8
-  %t2 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %v32, ptr %t2, align 8
-  %t3 = call i32 @"lambda.32"(ptr %m0)
-  ret i32 %t3
+  %t2 = call i32 @"lambda.32"(ptr %m0)
+  ret i32 %t2
 }
 
 define internal i32 @"lambda.34"(ptr %closure) {
 L0:
   %v34 = alloca ptr, align 8
-  %v32 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v34, align 8
-  %c1 = getelementptr inbounds i8, ptr %closure, i64 8
-  %r1 = load ptr, ptr %c1, align 8
-  store ptr %r1, ptr %v32, align 8
   %t0 = load ptr, ptr %v34, align 8
   %t1 = load i8, ptr %t0, align 1
   %t2 = sext i8 %t1 to i32
@@ -455,7 +445,7 @@ L0:
 
 define internal i32 @"lambda.33"(ptr %closure, i32 %a0, i8 %a1, i32 %a2) {
 L0:
-  %m0 = alloca [16 x i8], align 8
+  %m0 = alloca [8 x i8], align 8
   %v32 = alloca i32, align 4
   %v42 = alloca i8, align 1
   %v43 = alloca i32, align 4
@@ -468,22 +458,16 @@ L0:
   %t2 = call i8 @"??$first@DH@@YADDH@Z"(i8 %t0, i32 %t1)
   store i8 %t2, ptr %v34, align 1
   store ptr %v34, ptr %m0, align 8
-  %t3 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %v32, ptr %t3, align 8
-  %t4 = call i32 @"lambda.34"(ptr %m0)
-  ret i32 %t4
+  %t3 = call i32 @"lambda.34"(ptr %m0)
+  ret i32 %t3
 }
 
 define internal i32 @"lambda.36"(ptr %closure) {
 L0:
   %v34 = alloca ptr, align 8
-  %v32 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v34, align 8
-  %c1 = getelementptr inbounds i8, ptr %closure, i64 8
-  %r1 = load ptr, ptr %c1, align 8
-  store ptr %r1, ptr %v32, align 8
   %t0 = load ptr, ptr %v34, align 8
   %t1 = load double, ptr %t0, align 8
   %t2 = fptosi double %t1 to i32
@@ -496,7 +480,7 @@ L0:
 
 define internal i32 @"lambda.35"(ptr %closure, i32 %a0, double %a1, i8 %a2) {
 L0:
-  %m0 = alloca [16 x i8], align 8
+  %m0 = alloca [8 x i8], align 8
   %v32 = alloca i32, align 4
   %v42 = alloca double, align 8
   %v43 = alloca i8, align 1
@@ -509,10 +493,8 @@ L0:
   %t2 = call double @"??$first@ND@@YANND@Z"(double %t0, i8 %t1)
   store double %t2, ptr %v34, align 8
   store ptr %v34, ptr %m0, align 8
-  %t3 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %v32, ptr %t3, align 8
-  %t4 = call i32 @"lambda.36"(ptr %m0)
-  ret i32 %t4
+  %t3 = call i32 @"lambda.36"(ptr %m0)
+  ret i32 %t3
 }
 
 define dso_local i32 @"?run5@@YAHXZ"() {

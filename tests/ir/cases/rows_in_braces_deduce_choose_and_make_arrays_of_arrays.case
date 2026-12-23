@@ -1,0 +1,92 @@
+// Lists in a list given to a reference to an array of arrays: the bounds and the element deduced from them, the overload chosen by the worst conversion of a number in them, a constructor chosen by them.
+namespace deduced {
+template <class T, int N> int f(const T (&)[N][2]) { return N * 10 + sizeof(T); }
+template <class T, int N, int M> int g(const T (&)[N][M]) { return N * 10 + M; }
+template <class T, int N> int h(const T (&)[N]) { return N * 10 + sizeof(T); }
+template <class T, int N, int M> int k(T (&)[N][M]) { return N * 10 + M; }
+template <class T, int M> int m(const T (*)[M]) { return M; }
+template <class T, int N, int M> int r(T (&&)[N][M]) { return N * 10 + M; }
+template <class T, int N, int M, int L> int q(const T (&)[N][M][L]) { return N * 100 + M * 10 + L; }
+int x[3][2]; const int y[3][2] = {}; int z[2][3][4]; const char c[2][5] = {};
+static int t0() { return f(x); }
+static int t1() { return f(y); }
+static int t2() { return g(x); }
+static int t3() { return g(y); }
+static int t4() { return h(x); }
+static int t5() { return k(x) + k(y) * 100; }
+static int t6() { return m(y); }
+static int t7() { return r(static_cast<int(&&)[3][2]>(x)); }
+static int t8() { return q(z); }
+static int t9() { return g(c); }
+static int t10() { const int (&w)[3][2] = x; return g(w); }
+static int all() { return t0() * 1 + t1() * 2 + t2() * 3 + t3() * 4 + t4() * 5 + t5() * 6 + t6() * 7 + t7() * 8 + t8() * 9 + t9() * 10 + t10() * 11; }
+}
+namespace judged {
+struct P { int a, b; };
+template <class T, int N> int f(const T (&a)[N]) { return N * 10 + sizeof(T); }
+template <class T, int N, int M> int f(const T (&a)[N][M]) { return 1000 + N * 10 + M; }
+int f(const P (&)[2]) { return 5; }
+template <class T, int N, int M> int g(const T (&a)[N][M]) { return N * 10 + M; } struct Zg { template <class... U> Zg(U...) {} }; int g(Zg, char = 0) { return 7; }
+template <class T, int N> int h(const T (&a)[N][2], T b) { return N * 10 + sizeof(T); } struct Zh { template <class... U> Zh(U...) {} }; int h(Zh, char = 0) { return 7; }
+template <class T, int N> int k(const T (&a)[N], T b) { return N * 10 + b.b; } struct Zk { template <class... U> Zk(U...) {} }; int k(Zk, char = 0) { return 7; }
+template <int N, int M> int m(const double (&a)[N][M]) { return N * 10 + M + int(a[0][0]); }
+template <class T, int M> int q(const T (&a)[2][M]) { return M * 10 + sizeof(T); } struct Zq { template <class... U> Zq(U...) {} }; int q(Zq, char = 0) { return 7; }
+template <class T, unsigned long long N, unsigned long long M> int r(T (&&a)[N][M]) { return N * 10 + M + sizeof(T); }
+int a7(const char (&)[2][3]) { return 1; } int a7(const char* const (&)[2]) { return 2; }
+int a8(const long (&)[2]) { return 1; } int a8(const int (&)[2][2]) { return 2; } 
+static int t0() { return f({{1, 2}, {3, 4}}) + f({1, 2, 3}) * 7; }
+static int t1() { return g({{1, 2}, {3, 4}, {5, 6}}); }
+static int t3() { return h({{1, 2}, {3}, {}}, 1); }
+static int t5() { return k({{1, 2}, {3}}, P{8, 9}); }
+static int t6() { return m({{1.5, 2}, {3, 4}}); }
+static int t7() { return q({{1, 2, 3}, {3, 4, 5}}); }
+static int t9() { return r({{1, 2, 3}, {3, 4, 5}}); }
+static int t10() { return a7({{'a', 'b'}, {'c'}}); }
+static int t11() { return a8({{1, 2}, {3}}); }
+static int t13() { return g<int>({{1, 2}, {'a', 4}}); }
+static int t14() { return a8({{1}, {3}}); }
+static int t15() { return f({{1}, {2}}); }
+static int t16() { return g({"ab", "cd"}); }
+static int t17() { return m({{1, 2}, {3, 4}}); }
+static int all() { return t0() * 1 + t1() * 2 + t3() * 3 + t5() * 4 + t6() * 5 + t7() * 6 + t9() * 7 + t10() * 8 + t11() * 9 + t13() * 10 + t14() * 11 + t15() * 12 + t16() * 13 + t17() * 14; }
+}
+namespace constructors {
+struct M { int t; M(const int (&x)[2][2]) : t(x[1][0] + 10) {} M(const double (&x)[2][2]) : t((int)x[1][0] + 20) {} };
+struct P { int t; P(const int (&x)[2][2]) : t(1) {} P(const int (&x)[3][2]) : t(2) {} P(const int (&x)[2][3]) : t(3) {} };
+struct Q { int t; Q(int (&&x)[2][2]) : t(x[0][1]) {} Q(const Q&) = default; };
+struct S { int t; S(int (&&x)[2]) : t(x[0]) {} };
+int f(const M& m) { return m.t; } int f(int) { return 1; }
+int g(const int (&x)[2][2]) { return x[1][0]; }
+static int t0() { M a({{1, 2}, {3, 4}}); return a.t; }
+static int t1() { double d = 2; M b({{d, d}, {d, d}}); return b.t; }
+static int t2() { P p1({{1, 2}, {3}, {4}}); return p1.t; }
+static int t3() { P p1({{1, 2, 3}, {4}}); return p1.t; }
+static int t5() { Q q({{1, 9}, {3}}); return q.t; }
+static int t6() { Q q{{{1, 8}}}; return q.t; }
+static int t7() { short s = 3; return f({{{s, s}, {5, 6}}}); }
+static int t8() { S q({4, 5}); return q.t; }
+static int t9() { S q{{4, 5}}; return q.t; }
+static int t10() { S q({4}); return q.t; }
+static int t12() { M a = {{{1, 2}, {3, 4}}}; return a.t; }
+static int t13() { M a{{{1.5, 2.5}, {3.5, 4.5}}}; return a.t; }
+static int t14() { M* a = new M({{1, 2}, {3, 4}}); int r = a->t; delete a; return r; }
+static int t15() { return M({{1, 2}, {3, 4}}).t; }
+static int all() { return t0() * 1 + t1() * 2 + t2() * 3 + t3() * 4 + t5() * 5 + t6() * 6 + t7() * 7 + t8() * 8 + t9() * 9 + t10() * 10 + t12() * 11 + t13() * 12 + t14() * 13 + t15() * 14; }
+}
+namespace through_a_parameter {
+struct M { int t; M(const int (&x)[2][2]) : t(x[1][0] + 10) {} };
+struct K { int a, b; };
+struct N { int t; N(const int (&x)[2]) : t(x[1] + 10) {} };
+int f(const M& m) { return m.t; }
+int h(const N& m) { return m.t; }
+int k(const K& m) { return m.b; }
+int o(const M& m) { return m.t; } int o(int) { return 1; }
+int o2(const N& m) { return m.t; } int o2(int) { return 1; }
+static int t0() { return f({{{1,2}, {5, 6}}}); }
+static int t1() { return h({{1,2}}); }
+static int t2() { return o({{{1,2}, {5, 6}}}); }
+static int t3() { return o2({{1,2}}); }
+static int t4() { short s = 3; return f({{{s,s}, {5, 6}}}); }
+static int all() { return t0() * 1 + t1() * 2 + t2() * 3 + t3() * 4 + t4() * 5; }
+}
+int run() { return deduced::all() + judged::all() + constructors::all() + through_a_parameter::all(); }

@@ -6444,7 +6444,10 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
                 Expr one = type_expr(t, child, depth + 1);
                 QualType type = one.type != 0 && !is_unresolved(s, one.type) && !one.is_list && one.bit_width == 0 ? canonical(s, one.type) & ~kQualMask : 0;
                 if (row_items == 0) list.list_rows = type;
-                rows_alike = type != 0 && type == list.list_rows;
+                rows_alike = type != 0;
+                if (type == list.list_rows || type == list.list_mixed[1]) continue;
+                if (list.list_mixed[1] != 0) rows_alike = false;
+                list.list_mixed[1] = type;
             }
             list.list_nested = items == 0 && p->nodes.data[item].next == 0 ? static_cast<u8>(inner + 1) : 0;
             u32 only = p->nodes.data[item].first;
@@ -6503,7 +6506,14 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         for (u32 i = 0; i < recorded; ++i) s->type_lists.push(elems[i]);
         list.list_nulls = nulls;
     }
-    if (!rows_alike || list.list_lists == 0) list.list_rows = 0;
+    if (!rows_alike || list.list_lists == 0) {
+        list.list_rows = 0;
+        list.list_mixed[1] = 0;
+    }
+    if (list.list_mixed[1] != 0) {
+        list.list_mixed[0] = list.list_rows;
+        list.list_rows = 0;
+    }
     return list;
 }
 

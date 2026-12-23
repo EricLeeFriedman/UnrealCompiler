@@ -556,6 +556,10 @@ bool sema_declspec_own(Sema* s, u32 decl, Str word);
 // The declarations of the same function or variable as `decl` in its scope, `decl` first (a
 // member function's in its class among them): at most `cap` into `out`; returns how many.
 u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap);
+// Whether `decl` of instance `inst` is what a function or variable template of a namespace makes,
+// or an explicit specialization of one, and the template is declared static: this object file's alone,
+// "template <class T> static int Helper(T) {...}". (Not a static member of a class.)
+bool sema_static_template(Sema* s, u32 decl, u32 inst);
 // Whether class instance `inst` is a direct base of a class declared "__declspec(dllexport)"
 // here: Microsoft's compilers export such a base with the class.
 bool sema_exported_base(Sema* s, u32 inst);

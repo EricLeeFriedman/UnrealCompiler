@@ -37,6 +37,8 @@ struct Mangler {
     u32 thunk_sig;
     u32 thunk_sig_inst;
     u32 closure_home;    // the function whose name is being written for a lambda in its own signature (0: none)
+    u32 part_home;       // the function whose name is being written as part of another name (0: none): see put_file_mark
+    bool unmarked;       // the text a program reads (a type descriptor's string, typeid's name) as clang writes it
 };
 
 void put(Mangler* m, char c) { *static_cast<char*>(arena_push(m->out, 1, 1)) = c; }
@@ -282,6 +284,71 @@ u64 xxh3_64(const u8* in, u64 len) {
     return xxh3_avalanche(result);
 }
 
+// What tells this translation unit's names from another's, as an unnamed namespace is written:
+// "?A0x" and clang's digits, the low 32 bits of xxh3_64 of the main file's name as it was given,
+// in hexadecimal without leading zeros ("0" with no file). Type descriptors' names carry them,
+// so typeid's names are clang's.
+//
+// It is also written in the name of a type that has no linkage: a lambda of a namespace's variable
+// that is not inline, a class with no name in a namespace, a class or lambda in a static function.
+// Another object file may have another type of the same name ("auto Sorted = [](...) {...};" in two
+// files), and what is made for it, "Sort<lambda in Sorted>", its copy constructor, its tables, is
+// in a comdat, of which the linker keeps one by its name. (clang makes all of that internal, so its
+// names for these need nothing.)
+void put_file_mark(Mangler* m) {
+    const Parser* p = m->s->p;
+    Str file = p->pp != nullptr ? p->pp->options.main_file : Str{};
+    u32 digits = file.len != 0 ? static_cast<u32>(xxh3_64(reinterpret_cast<const u8*>(file.data), file.len)) : 0;
+    put(m, str_lit("?A0x"));
+    u32 shift = 28;
+    while (shift != 0 && ((digits >> shift) & 15) == 0) shift -= 4;
+    for (;; shift -= 4) {
+        put(m, "0123456789ABCDEF"[(digits >> shift) & 15]);
+        if (shift == 0) break;
+    }
+    put(m, '@');
+}
+
+// Whether scope `sc` is a namespace whose names another object file may have too: not in an
+// unnamed one, whose names have the mark already.
+void put_own_mark(Mangler* m) {
+    if (!m->unmarked) put_file_mark(m);
+}
+
+bool shared_namespace(const Parser* p, u32 sc) {
+    if (p->scopes.data[sc].kind != ScopeKind::Namespace) return false;
+    for (u32 steps = 0; sc != 0 && p->scopes.data[sc].owner != 0 && steps < 64; ++steps) {
+        const Decl& owner = p->decls.data[p->scopes.data[sc].owner];
+        if (owner.name == kNameAnonNamespace) return false;
+        sc = owner.scope;
+    }
+    return true;
+}
+
+bool declared_with(Sema* s, u32 decl, Kw word) {
+    u32 all[16] = {};
+    u32 count = sema_redeclarations(s, decl, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        if (has_specifier(s, all[i], word)) return true;
+    }
+    return false;
+}
+
+// Whether variable `var` is one of a namespace that has internal linkage: declared static, or const
+// and neither extern nor inline.
+bool own_namespace_variable(Sema* s, u32 var) {
+    const Parser* p = s->p;
+    if (p->decls.data[var].kind != DeclKind::Var || !shared_namespace(p, p->decls.data[var].scope)) return false;
+    if (declared_with(s, var, Kw::static_)) return true;
+    if (variable_is_extern(s, var) || declared_with(s, var, Kw::inline_)) return false;
+    if (has_specifier(s, var, Kw::constexpr_)) return true;
+    QualType type = decl_type(s, var, 0);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    while (canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
+    u32 quals = qt_quals(canonical(s, type));
+    return (quals & kQualConst) && !(quals & kQualVolatile);
+}
+
 bool put_scopes(Mangler* m, u32 sc, u32 inst) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -291,20 +358,7 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
         if (scope.kind != ScopeKind::Namespace && scope.kind != ScopeKind::Class) return false;
         const Decl& owner = p->decls.data[scope.owner];
         if (owner.name == kNameAnonNamespace && scope.kind == ScopeKind::Namespace) {
-            // An unnamed namespace: "?A0x" and the digits that tell this translation unit's
-            // from another's, clang's: the low 32 bits of xxh3_64 of the main file's name as it
-            // was given, in hexadecimal without leading zeros ("0" with no file). Type
-            // descriptors' names carry them, so typeid's names are clang's.
-            Str file = p->pp != nullptr ? p->pp->options.main_file : Str{};
-            u32 digits = file.len != 0 ? static_cast<u32>(xxh3_64(reinterpret_cast<const u8*>(file.data), file.len)) : 0;
-            put(m, str_lit("?A0x"));
-            u32 shift = 28;
-            while (shift != 0 && ((digits >> shift) & 15) == 0) shift -= 4;
-            for (;; shift -= 4) {
-                put(m, "0123456789ABCDEF"[(digits >> shift) & 15]);
-                if (shift == 0) break;
-            }
-            put(m, '@');
+            put_file_mark(m);
             sc = owner.scope;
             continue;
         }
@@ -324,6 +378,7 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
                 return true;
             }
             sc = owner.scope;
+            if (shared_namespace(p, sc)) put_own_mark(m);
             continue;
         }
         if (own_name == 0 || own_name >= kNameSpecial) return false;
@@ -411,6 +466,7 @@ char qualifier_code(u32 quals) { return static_cast<char>('A' + ((quals & kQualC
 bool put_type(Mangler* m, QualType type, bool is_parameter);
 bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0, bool templated = false, bool in_type = false);
 bool mangle_function(Mangler* m, u32 fn);
+bool mangle_function_part(Mangler* m, u32 fn, u32 inst);
 bool put_array_of_arrays(Mangler* m, QualType q);
 bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened, u32* found, u32 depth);
 
@@ -831,7 +887,25 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                     }
                     return fn != 0 && sema_mangle_static_local(s, var, fn, static_cast<u32>(arg.value >> 32), 0, m->out);
                 }
-                return sema_mangle(s, var, static_cast<u32>(arg.value >> 32), m->out);
+                u32 var_inst = static_cast<u32>(arg.value >> 32);
+                u64 at = m->out->pos;
+                if (!sema_mangle(s, var, var_inst, m->out)) return false;
+                if (var_inst == 0 && own_namespace_variable(s, var)) {
+                    // (One that is this object file's alone, "static int Count;": marked so after its name.)
+                    char* text = reinterpret_cast<char*>(m->out->base);
+                    u64 end = m->out->pos;
+                    u64 after = at;
+                    while (after < end && text[after] != '@') ++after;
+                    if (after == end) return true;  // (a name of C's)
+                    ++after;
+                    put_own_mark(m);
+                    char mark[16] = {};
+                    u64 length = m->out->pos - end;
+                    std::memcpy(mark, text + end, length);
+                    std::memmove(text + after + length, text + after, end - after);
+                    std::memcpy(text + after, mark, length);
+                }
+                return true;
             }
             if (arg.reserved == kArgFunction) {
                 // A function's address: "$1" and the function's whole name. For a parameter
@@ -866,11 +940,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                         return true;
                     }
                 }
-                u32 around = m->inst;
-                m->inst = fn_inst;
-                bool ok = mangle_function(m, fn);
-                m->inst = around;
-                return ok;
+                return mangle_function_part(m, fn, fn_inst);
             }
             if (m->auto_value && (vt.kind == TypeKind::Builtin || vt.kind == TypeKind::Enum || arg.type == 0) &&
                 !(vt.kind == TypeKind::Builtin && (vt.builtin == Builtin::NullPtr || vt.builtin == Builtin::Float || vt.builtin == Builtin::Double))) {
@@ -1427,11 +1497,7 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
     put(m, '?');
     put_number(m, static_cast<i64>(number) + 1);
     put(m, '?');
-    u32 outer = m->inst;
-    m->inst = inst;
-    bool ok = mangle_function(m, function);
-    m->inst = outer;
-    return ok;
+    return mangle_function_part(m, function, inst);
 }
 
 // `type` without the names it is written with: typedefs, "using" aliases and written names.
@@ -1606,6 +1672,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 if (by_variable.len != 0) {
                     put(m, str_lit("W4"));
                     put_name(m, by_variable);
+                    if (c.d == 0 && shared_namespace(p, d.scope)) put_own_mark(m);
                     return put_scope(m, c.a, c.d);
                 }
                 if (first == 0) return false;
@@ -1624,6 +1691,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                     put(m, '@');
                     return true;
                 }
+                if (c.d == 0 && shared_namespace(p, d.scope)) put_own_mark(m);
                 return put_scope(m, c.a, c.d);
             }
             if (own_name == 0 && c.kind == TypeKind::Record && c.d == 0) {
@@ -1640,6 +1708,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                     put(m, '@');
                     return true;
                 }
+                if (shared_namespace(p, d.scope)) put_own_mark(m);
                 return put_scope(m, c.a, 0);
             }
             if (own_name == 0 || own_name >= kNameSpecial) return false;
@@ -1724,6 +1793,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put(m, 'V');
                 put_name(m, Str{kept, static_cast<u64>(len)});
                 if (!in_function) {
+                    if (!of_alias_template && shared_namespace(p, fd.scope)) put_own_mark(m);
                     put(m, '@');
                     return true;
                 }
@@ -1735,12 +1805,9 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                     return true;
                 }
                 put(m, str_lit("?1?"));
-                u32 outer = m->inst;
                 u32 outer_home = m->closure_home;
-                m->inst = c.d;
                 m->closure_home = function;
-                bool ok = mangle_function(m, function);
-                m->inst = outer;
+                bool ok = mangle_function_part(m, function, c.d);
                 m->closure_home = outer_home;
                 if (!ok) return false;
                 put(m, '@');
@@ -1763,6 +1830,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                     return put_scope(m, function, s->insts.data[c.d].parent);
                 }
                 put_name(m, ident_text(s, fd.name));
+                if (shared_namespace(p, fd.scope) && !declared_with(s, function, Kw::inline_)) put_own_mark(m);
                 return put_scope(m, function, c.d);
             }
             if (fd.kind != DeclKind::Function && fd.kind != DeclKind::Field) return false;
@@ -1800,11 +1868,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                     put(m, 'V');
                     put_name(m, Str{kept, static_cast<u64>(len)});
                     put(m, str_lit("?1?"));
-                    u32 outer = m->inst;
-                    m->inst = c.d;
-                    bool ok = mangle_function(m, function);
-                    m->inst = outer;
-                    if (!ok) return false;
+                    if (!mangle_function_part(m, function, c.d)) return false;
                     put(m, '@');
                     return true;
                 }
@@ -1885,11 +1949,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             put(m, 'V');
             put_name(m, Str{kept, static_cast<u64>(len)});
             put_lambda_scope(m, fd.init, c.a);
-            u32 outer = m->inst;
-            m->inst = c.d;
-            bool ok = mangle_function(m, function);
-            m->inst = outer;
-            if (!ok) return false;
+            if (!mangle_function_part(m, function, c.d)) return false;
             put(m, '@');
             return true;
         }
@@ -2144,6 +2204,19 @@ bool put_array_of_arrays(Mangler* m, QualType q) {
     return true;
 }
 
+// The name of function `fn` of instance `inst` as part of another name: of a class or a lambda in
+// it, or of an instance it is a template argument of.
+bool mangle_function_part(Mangler* m, u32 fn, u32 inst) {
+    u32 outer = m->inst;
+    u32 outer_part = m->part_home;
+    m->inst = inst;
+    m->part_home = fn;
+    bool ok = mangle_function(m, fn);
+    m->inst = outer;
+    m->part_home = outer_part;
+    return ok;
+}
+
 bool mangle_function(Mangler* m, u32 fn) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -2238,6 +2311,7 @@ bool mangle_function(Mangler* m, u32 fn) {
         put(m, '?');
         put(m, str_from_cstr(code));
     }
+    if (m->part_home == fn && shared_namespace(p, placed_scope) && (tmpl != 0 ? sema_static_template(s, fn, m->inst) : declared_with(s, fn, Kw::static_))) put_own_mark(m);
     if (!put_scopes(m, placed_scope, around)) return false;
     bool special = d.name == kNameConstructor || d.name == kNameDestructor;
     if (!is_member) {
@@ -2433,6 +2507,34 @@ static bool same_written_args(Sema* s, u32 a, u32 b) {
         }
     }
     return true;
+}
+
+bool sema_static_template(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    u32 tmpl = inst != 0 ? s->insts.data[inst].tmpl : 0;
+    if (tmpl == 0) return false;
+    const Decl& td = p->decls.data[tmpl];
+    if ((td.kind != DeclKind::FunctionTemplate && td.kind != DeclKind::VarTemplate) || p->scopes.data[td.scope].kind != ScopeKind::Namespace) return false;
+    // (Asked at every mention of an instance: whether any template of the name is static is kept.)
+    bool added = false;
+    u32* kept = s->static_templates.find_or_add(template_key(s, tmpl), 0, &added);
+    if (!added && *kept == 2) return false;
+    const u32* latest = p->names.find((u64{td.scope} << 32) | td.name);
+    QualType type = decl_type(s, decl, (p->decls.data[decl].flags & kDeclSpecialization) ? 0 : inst);
+    bool any = false;
+    bool found = false;
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0 && !found; x = p->decls.data[x].prev_named) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != td.kind || xd.scope != td.scope || xd.target == 0 || !has_specifier(s, xd.target, Kw::static_)) continue;
+        any = true;
+        found = td.kind == DeclKind::VarTemplate || x == tmpl || xd.target == decl;
+        if (found || type == 0 || is_unresolved(s, type)) continue;
+        // (Another declaration of the template, of the same type in this instance.)
+        QualType theirs = decl_type(s, xd.target, inst);
+        found = theirs != 0 && !is_unresolved(s, theirs) && type_without_noexcept(s, theirs) == type_without_noexcept(s, type);
+    }
+    if (!any) s->static_templates.put(template_key(s, tmpl), 2);
+    return found;
 }
 
 u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
@@ -2650,6 +2752,8 @@ bool mangle_variable(Mangler* m, u32 var) {
         // template's is; its scopes are read in the instance around it.
         u32 around = in->parent;
         if (!put_template_name(m, d.name, m->inst, true)) return false;
+        // (One declared static is this object file's, though the generator makes it as any other.)
+        if (shared_namespace(p, p->decls.data[in->tmpl].scope) && sema_static_template(s, var, m->inst)) put_own_mark(m);
         if (!put_scope(m, var, around)) return false;
     } else {
         put_name(m, ident_text(s, d.name));
@@ -2939,11 +3043,12 @@ bool sema_mangle_table(Sema* s, QualType record, const Entity* path, u32 path_le
     return true;
 }
 
-bool sema_mangle_type(Sema* s, QualType type, Arena* out) {
+bool sema_mangle_type(Sema* s, QualType type, Arena* out, bool unmarked) {
     if (type == 0 || is_unresolved(s, type)) return false;
     Mangler m = {};
     m.s = s;
     m.out = out;
+    m.unmarked = unmarked;
     u64 start = out->pos;
     if (!put_type(&m, canonical(s, type), false) || out->pos == start) {
         out->pos = start;

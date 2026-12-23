@@ -36,7 +36,7 @@ L2:
   %t6 = load i32, ptr %v43, align 4
   %t7 = sext i32 %t6 to i64
   %t8 = mul i64 %t7, 8
-  %t9 = getelementptr inbounds i8, ptr @"??$Compare@N@@3QBQ6A_NAEBN0@ZB", i64 %t8
+  %t9 = getelementptr inbounds i8, ptr @"??$Compare@N@?A0x74C3D617@@3QBQ6A_NAEBN0@ZB", i64 %t8
   %t10 = load ptr, ptr %t9, align 8
   %t11 = call zeroext i1 %t10(ptr %v40, ptr %v41)
   br i1 %t11, label %L5, label %L6
@@ -163,7 +163,7 @@ L0:
   ret i1 %t4
 }
 
-$"??$Compare@N@@3QBQ6A_NAEBN0@ZB" = comdat any
+$"??$Compare@N@?A0x74C3D617@@3QBQ6A_NAEBN0@ZB" = comdat any
 
-@"??$Compare@N@@3QBQ6A_NAEBN0@ZB" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"lambda.1.invoke", ptr @"?Less@?$Traits@N@@SA_NAEBN0@Z", ptr @"lambda.2.invoke", ptr @"?Greater@?$Traits@N@@SA_NAEBN0@Z" }>, comdat, align 8
+@"??$Compare@N@?A0x74C3D617@@3QBQ6A_NAEBN0@ZB" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"lambda.1.invoke", ptr @"?Less@?$Traits@N@@SA_NAEBN0@Z", ptr @"lambda.2.invoke", ptr @"?Greater@?$Traits@N@@SA_NAEBN0@Z" }>, comdat, align 8
 

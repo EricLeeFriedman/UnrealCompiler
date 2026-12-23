@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?object@@3US@@A" = dso_local global [8 x i8] c"\03\00\00\00\04\00\00\00", align 4
 
-@"?unnamed@@3U<unnamed-type-unnamed>@@A" = internal global [8 x i8] c"\05\00\00\00\06\00\00\00", align 4
+@"?unnamed@@3U<unnamed-type-unnamed>@?A0x74C3D617@@A" = internal global [8 x i8] c"\05\00\00\00\06\00\00\00", align 4
 
 @"?objects@@3PAUS@@A" = dso_local global [16 x i8] zeroinitializer, align 4
 
@@ -258,7 +258,7 @@ L0:
   store i32 4, ptr %v100, align 4
   %t0 = load i32, ptr %v100, align 4
   %t1 = sext i32 %t0 to i64
-  %t2 = getelementptr inbounds i8, ptr @"?unnamed@@3U<unnamed-type-unnamed>@@A", i64 %t1
+  %t2 = getelementptr inbounds i8, ptr @"?unnamed@@3U<unnamed-type-unnamed>@?A0x74C3D617@@A", i64 %t1
   %t3 = load i32, ptr %t2, align 4
   ret i32 %t3
 }

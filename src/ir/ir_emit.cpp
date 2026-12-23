@@ -7218,7 +7218,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 return address;
             }
         }
-        if ((qt_quals(canonical(s, var_type)) & kQualConst) && (var_scalar.kind == kInt || var_scalar.kind == kBool)) {
+        if ((qt_quals(canonical(s, var_type)) & kQualConst) && (var_scalar.kind == kInt || var_scalar.kind == kBool) && node != e->place_of) {
             // A constant whose value is known where it is named is that value ("TIsX_V<T>").
             Value known = {};
             Why known_why = Why::None;
@@ -23304,7 +23304,11 @@ static bool static_closure_walk(Sema* s, u32 inst, u32 depth) {
             if (c.kind == TypeKind::Closure) {
                 const u64* site = s->lambda_functions.find(c.a);
                 u32 owner = site != nullptr ? static_cast<u32>(*site & 0xFFFFFFFFu) : 0;
-                if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Var && has_specifier(s, owner, Kw::static_)) return true;
+                // (Not of a class's static member, which every object file has alike.)
+                if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Var && s->p->scopes.data[s->p->decls.data[owner].scope].kind == ScopeKind::Namespace &&
+                    has_specifier(s, owner, Kw::static_)) {
+                    return true;
+                }
                 // (Or a lambda of an alias template: named by a number of this object file's own.)
                 if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Typedef && (s->p->decls.data[owner].flags & kDeclTemplated)) return true;
                 // (Or a lambda in a static function: the same name in another object file is another.)
@@ -23477,6 +23481,10 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
     // (Of a static variable's lambda: this object file's alone.)
     if (inst != 0 && names_static_closure(s, inst)) return "internal ";
     if (is_function && in_namespace_class_with_no_name(s, decl)) return "internal ";
+    // (An instance of a function template declared static in a namespace, "template
+    // <class T> static int Helper(T) {...}": as a static function is, whatever its arguments.
+    // Another file's Helper<int> is another function.)
+    if (inst != 0 && is_function && sema_static_template(s, decl, inst)) return "internal ";
     // (A specialization written in its class, as MSVC allows, is defined there: inline.)
     const bool in_class = s->p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == s->p->scopes.data[d.scope].owner;
     if (inst != 0 && is_function && ((d.flags & kDeclSpecialization) || specialized_member_inst(s, decl) == inst) && !declared_inline(s, decl) &&
@@ -30606,14 +30614,17 @@ static Str rtti_type_descriptor(Module* m, QualType type) {
     u64 code_at = arena_pos(a);
     if (!sema_mangle_type(s, canonical(s, type) & ~kQualMask, a)) return Str{};
     Str code = Str{reinterpret_cast<const char*>(a->base) + code_at, arena_pos(a) - code_at};
+    u64 read_at = arena_pos(a);
+    if (!sema_mangle_type(s, canonical(s, type) & ~kQualMask, a, true)) return Str{};
+    Str read = Str{reinterpret_cast<const char*>(a->base) + read_at, arena_pos(a) - read_at};
     u64 td_at = arena_pos(a);
     putf(a, "??_R0%s%.*s@8", record ? "?A" : "", S(code));
     Str td = Str{reinterpret_cast<const char*>(a->base) + td_at, arena_pos(a) - td_at};
     eh_define(m, str_lit("??_7type_info@@6B@"), str_lit("@\"??_7type_info@@6B@\" = external constant ptr\n\n"));
     u64 text_at = arena_pos(a);
-    u64 chars = code.len + (record ? 3 : 1) + 1;
+    u64 chars = read.len + (record ? 3 : 1) + 1;
     putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr global { ptr, ptr, [%llu x i8] } { ptr @\"??_7type_info@@6B@\", ptr null, [%llu x i8] c\".%s%.*s\\00\" }, comdat\n\n",
-         S(td), S(td), static_cast<unsigned long long>(chars), static_cast<unsigned long long>(chars), record ? "?A" : "", S(code));
+         S(td), S(td), static_cast<unsigned long long>(chars), static_cast<unsigned long long>(chars), record ? "?A" : "", S(read));
     eh_define(m, td, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
     return td;
 }

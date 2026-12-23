@@ -29,13 +29,13 @@ L0:
   %m1 = alloca [1 x i8], align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
-  %t1 = call ptr @"??$?0V<lambda_1>@reg@@@Run@@QEAA@HV<lambda_1>@reg@@@Z"(ptr @"?reg@@3URun@@A", i32 1, i8 %t0)
+  %t1 = call ptr @"??$?0V<lambda_1>@reg@?A0x74C3D617@@@Run@@QEAA@HV<lambda_1>@reg@?A0x74C3D617@@@Z"(ptr @"?reg@@3URun@@A", i32 1, i8 %t0)
   ret void
 }
 
 @"?reg@@3URun@@A" = internal global [1 x i8] zeroinitializer, align 1
 
-@"?l@N@@3V<lambda_1>@01@A" = internal global [1 x i8] zeroinitializer, align 1
+@"?l@N@@3V<lambda_1>@0?A0x74C3D617@1@A" = internal global [1 x i8] zeroinitializer, align 1
 
 @"?k@M@N@@3V<lambda_1>@012@A" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
 
@@ -90,7 +90,7 @@ L0:
   %t16 = load i16, ptr %t15, align 2
   %t17 = zext i16 %t16 to i64
   %t18 = add i64 %t11, %t17
-  %t19 = call ptr @"lambda.2"(ptr @"?l@N@@3V<lambda_1>@01@A", i32 1)
+  %t19 = call ptr @"lambda.2"(ptr @"?l@N@@3V<lambda_1>@0?A0x74C3D617@1@A", i32 1)
   %t20 = sext i32 0 to i64
   %t21 = getelementptr inbounds i8, ptr %t19, i64 %t20
   %t22 = load i8, ptr %t21, align 1
@@ -112,7 +112,7 @@ L0:
   ret i32 %t37
 }
 
-define internal ptr @"??$?0V<lambda_1>@reg@@@Run@@QEAA@HV<lambda_1>@reg@@@Z"(ptr %this, i32 %a0, i8 %a1) {
+define internal ptr @"??$?0V<lambda_1>@reg@?A0x74C3D617@@@Run@@QEAA@HV<lambda_1>@reg@?A0x74C3D617@@@Z"(ptr %this, i32 %a0, i8 %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v14 = alloca i32, align 4

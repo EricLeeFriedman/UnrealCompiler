@@ -71,7 +71,7 @@ L0:
   ret i32 %t32
 }
 
-define linkonce_odr dso_local void @"??$?D$03M@@YA?AU?$Vec@$03M@@AEBU0@0@Z"(ptr sret([16 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
+define internal void @"??$?D$03M@@YA?AU?$Vec@$03M@@AEBU0@0@Z"(ptr sret([16 x i8]) align 4 %ret, ptr %a0, ptr %a1) {
 L0:
   %m0 = alloca [8 x i8], align 4
   %m1 = alloca [8 x i8], align 4
@@ -92,8 +92,6 @@ L0:
   call void @"??$join@$03M@@YA?AU?$Vec@$03M@@AEBU?$Vec@$01M@@0@Z"(ptr sret([16 x i8]) align 4 %ret, ptr %m0, ptr %m1)
   ret void
 }
-
-$"??$?D$03M@@YA?AU?$Vec@$03M@@AEBU0@0@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$width@$03@@YAHAEBU?$Bits@$03@@@Z"(ptr %a0) comdat {
 L0:
@@ -133,7 +131,7 @@ L0:
 
 $"??$pick@$03U?$Bits@$04@@@@YAHAEBU?$Bits@$03@@AEBU?$Bits@$04@@@Z" = comdat any
 
-define linkonce_odr dso_local i64 @"??$?D$01M@@YA?AU?$Vec@$01M@@AEBU0@0@Z"(ptr %a0, ptr %a1) comdat {
+define internal i64 @"??$?D$01M@@YA?AU?$Vec@$01M@@AEBU0@0@Z"(ptr %a0, ptr %a1) {
 L0:
   %m0 = alloca [8 x i8], align 4
   %m1 = alloca [4 x i8], align 4
@@ -158,9 +156,7 @@ L0:
   ret i64 %t9
 }
 
-$"??$?D$01M@@YA?AU?$Vec@$01M@@AEBU0@0@Z" = comdat any
-
-define linkonce_odr dso_local void @"??$join@$03M@@YA?AU?$Vec@$03M@@AEBU?$Vec@$01M@@0@Z"(ptr sret([16 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
+define internal void @"??$join@$03M@@YA?AU?$Vec@$03M@@AEBU?$Vec@$01M@@0@Z"(ptr sret([16 x i8]) align 4 %ret, ptr %a0, ptr %a1) {
 L0:
   %v29 = alloca ptr, align 8
   %v30 = alloca ptr, align 8
@@ -178,9 +174,7 @@ L0:
   ret void
 }
 
-$"??$join@$03M@@YA?AU?$Vec@$03M@@AEBU?$Vec@$01M@@0@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$?DM@@YA?AU?$Vec@$00M@@AEBU0@0@Z"(ptr %a0, ptr %a1) comdat {
+define internal i32 @"??$?DM@@YA?AU?$Vec@$00M@@AEBU0@0@Z"(ptr %a0, ptr %a1) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v23 = alloca ptr, align 8
@@ -198,9 +192,7 @@ L0:
   ret i32 %t5
 }
 
-$"??$?DM@@YA?AU?$Vec@$00M@@AEBU0@0@Z" = comdat any
-
-define linkonce_odr dso_local i64 @"??$join@$01M@@YA?AU?$Vec@$01M@@AEBU?$Vec@$00M@@0@Z"(ptr %a0, ptr %a1) comdat {
+define internal i64 @"??$join@$01M@@YA?AU?$Vec@$01M@@AEBU?$Vec@$00M@@0@Z"(ptr %a0, ptr %a1) {
 L0:
   %m0 = alloca [8 x i8], align 4
   %v29 = alloca ptr, align 8
@@ -218,8 +210,6 @@ L0:
   %t4 = load i64, ptr %m0, align 4
   ret i64 %t4
 }
-
-$"??$join@$01M@@YA?AU?$Vec@$01M@@AEBU?$Vec@$00M@@0@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

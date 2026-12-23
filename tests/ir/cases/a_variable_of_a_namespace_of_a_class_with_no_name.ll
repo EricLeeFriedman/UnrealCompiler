@@ -3,21 +3,21 @@ target triple = "x86_64-pc-windows-msvc"
 
 define internal void @"global.init.0"() {
 L0:
-  %t0 = call ptr @"??0L@@QEAA@XZ"(ptr @"?GCache@@3U<unnamed-type-GCache>@@A")
+  %t0 = call ptr @"??0L@@QEAA@XZ"(ptr @"?GCache@@3U<unnamed-type-GCache>@?A0x74C3D617@@A")
   %t1 = call i32 @atexit(ptr @"static.end.0")
   ret void
 }
 
-@"?GCache@@3U<unnamed-type-GCache>@@A" = internal global [8 x i8] zeroinitializer, align 4
+@"?GCache@@3U<unnamed-type-GCache>@?A0x74C3D617@@A" = internal global [8 x i8] zeroinitializer, align 4
 
-@"?Inner@N@@3U<unnamed-type-Inner>@1@A" = internal global [4 x i8] c"\04\00\00\00", align 4
+@"?Inner@N@@3U<unnamed-type-Inner>@?A0x74C3D617@1@A" = internal global [4 x i8] c"\04\00\00\00", align 4
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %t0 = getelementptr inbounds i8, ptr @"?GCache@@3U<unnamed-type-GCache>@@A", i64 4
+  %t0 = getelementptr inbounds i8, ptr @"?GCache@@3U<unnamed-type-GCache>@?A0x74C3D617@@A", i64 4
   store i32 2, ptr %t0, align 4
-  %t1 = call i32 @"?Get@<unnamed-type-GCache>@@QEBAHXZ"(ptr @"?GCache@@3U<unnamed-type-GCache>@@A")
-  %t2 = call i32 @"?Twice@<unnamed-type-Inner>@N@@QEAAHXZ"(ptr @"?Inner@N@@3U<unnamed-type-Inner>@1@A")
+  %t1 = call i32 @"?Get@<unnamed-type-GCache>@?A0x74C3D617@@QEBAHXZ"(ptr @"?GCache@@3U<unnamed-type-GCache>@?A0x74C3D617@@A")
+  %t2 = call i32 @"?Twice@<unnamed-type-Inner>@?A0x74C3D617@N@@QEAAHXZ"(ptr @"?Inner@N@@3U<unnamed-type-Inner>@?A0x74C3D617@1@A")
   %t3 = mul nsw i32 %t2, 1000
   %t4 = add nsw i32 %t1, %t3
   ret i32 %t4
@@ -25,7 +25,7 @@ L0:
 
 define internal void @"static.end.0"() {
 L0:
-  call void @"??1L@@QEAA@XZ"(ptr @"?GCache@@3U<unnamed-type-GCache>@@A")
+  call void @"??1L@@QEAA@XZ"(ptr @"?GCache@@3U<unnamed-type-GCache>@?A0x74C3D617@@A")
   ret void
 }
 
@@ -42,7 +42,7 @@ L0:
 
 $"??0L@@QEAA@XZ" = comdat any
 
-define internal i32 @"?Get@<unnamed-type-GCache>@@QEBAHXZ"(ptr %this) {
+define internal i32 @"?Get@<unnamed-type-GCache>@?A0x74C3D617@@QEBAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -56,7 +56,7 @@ L0:
   ret i32 %t6
 }
 
-define internal i32 @"?Twice@<unnamed-type-Inner>@N@@QEAAHXZ"(ptr %this) {
+define internal i32 @"?Twice@<unnamed-type-Inner>@?A0x74C3D617@N@@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8

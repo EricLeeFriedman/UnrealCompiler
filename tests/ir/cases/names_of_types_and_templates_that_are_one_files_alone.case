@@ -1,0 +1,79 @@
+// Another object file may have a type or a template of the same name as one of these, and what is
+// made for it is kept once by the linker, by name: each name here has this file's mark in it, or
+// is internal, as clang makes them. What every object file has alike (Shared) does not.
+template <class F> int call(F f) { static int calls = 0; return f() + calls++; }
+template <class F> struct Hold {
+    F f;
+    int extra;
+    Hold(F g) : f(g), extra(1) {}
+    int go() { return f() + extra; }
+    static int count;
+};
+template <class F> int Hold<F>::count = 2;
+template <int (*F)()> struct Run { int value = F(); };
+template <int* P> struct At { int value = *P; int read() { return *P; } };
+
+auto Sorted = [] { return 10; };
+const auto Const = [] { return 20; };
+constexpr auto Constexpr = [] { return 30; };
+inline auto Shared = [] { return 40; };
+struct { int a = 5; } Unnamed;
+using Alias = decltype([] { return 50; });
+namespace inner { auto Deep = [] { return 60; }; }
+struct Class { static inline auto Member = [] { return 70; }; };
+
+// Enumerations with no name, and the one a typedef or a class names (which every file has alike).
+enum { A, B } state;
+namespace inner { enum : short { Deep1 } *pointer; }
+enum { C, D };
+typedef enum { E } NamedEnum;
+struct Holder { enum { F } member; } holder;
+inline void takes(decltype(state)) {}
+NamedEnum named_enum;
+
+static int number = 80;
+static int function() { return 90; }
+static int local() {
+    struct L { int a = 100; };
+    auto l = [] { return 110; };
+    Hold<L*>::count += Hold<L>::count;
+    return call(l) + Hold<L>::count;
+}
+
+// (A thrown class with no name: its type descriptor: the symbol is this file's, its string is as clang writes it,
+// which typeid's name() reads.)
+static int thrown(int x) {
+    if (x > 1000) throw Unnamed;
+    return x;
+}
+typedef struct { int a = 120; } Typedefed;
+inline int in_inline() {
+    struct L { int a = 130; };
+    auto l = [] { return 140; };
+    return call(l) + Hold<L*>::count;
+}
+
+template <class T> static int one(T t) { static int n = 3; return static_cast<int>(t) + n; }
+template <class T> static int later(T);
+template <class T> int later(T t) { return static_cast<int>(t) + 4; }
+template <> int one(char) { return 6; }
+template <class T> static int variable = sizeof(T);
+template <class T> constexpr int constant = sizeof(T) + 1;
+template <class T> static constexpr int own_constant = sizeof(T) + 2;
+static int read(const int* p) { return *p; }
+
+int run() {
+    Hold h(Sorted);
+    Hold c(Const);
+    Hold<decltype(Unnamed)>::count += Unnamed.a;
+    variable<int> += 1;
+    int total = call(Sorted) + call(Const) + call(Constexpr) + call(Shared) + call(Alias()) + call(inner::Deep) + call(Class::Member);
+    total += h.go() + c.go() + Hold<decltype(Unnamed)>::count + local();
+    total += Run<function>().value + At<&number>().value + At<&number>().read();
+    total += thrown(1) + in_inline() + Hold<Typedefed>::count;
+    takes(state);
+    Hold<decltype(C)>::count += 1;
+    Hold<NamedEnum>::count += static_cast<int>(sizeof(holder));
+    total += one(1) + one('a') + later(2) + variable<int> + variable<char>;
+    return total + read(&constant<int>) + read(&own_constant<int>);
+}

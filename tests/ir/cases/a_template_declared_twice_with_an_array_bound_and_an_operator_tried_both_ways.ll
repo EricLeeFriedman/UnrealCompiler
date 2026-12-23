@@ -52,7 +52,7 @@ L0:
 
 $"??$eq@$01H@@YAHAEBU?$Vec@$01H@@0@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$fmt@$07@@YAHPEBDAEAY07DH@Z"(ptr %a0, ptr %a1, i32 %a2) comdat {
+define internal i32 @"??$fmt@$07@@YAHPEBDAEAY07DH@Z"(ptr %a0, ptr %a1, i32 %a2) {
 L0:
   %v35 = alloca ptr, align 8
   %v36 = alloca ptr, align 8
@@ -64,8 +64,6 @@ L0:
   %t1 = add nsw i32 8, %t0
   ret i32 %t1
 }
-
-$"??$fmt@$07@@YAHPEBDAEAY07DH@Z" = comdat any
 
 define linkonce_odr dso_local zeroext i1 @"??$?8UP@@@@YA_N$$TAEBUP@@@Z"(ptr %a0, ptr %a1) comdat {
 L0:

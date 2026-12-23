@@ -55,6 +55,7 @@ struct Conv {
     bool to_bool;    // a pointer to bool
     bool to_void;    // a pointer to "void*"
     bool to_initializer_list;  // a list in braces made a std::initializer_list: it beats any other conversion of the list, [over.ics.rank]/3.1
+    bool list_not_judged;       // ... from elements whose conversions are not all known: its rank is a guess
     bool user_at_best;  // rank Unknown: if there is a conversion, it is through a constructor or a
                         // conversion function, so any standard conversion is better
     // Rank User through the one conversion function that can do it (`user_fn`, else 0): the
@@ -1663,6 +1664,17 @@ static bool list_in_list_may_make(Sema* s, QualType target, u32 inner, QualType 
     return false;
 }
 
+// E, if `type` is std::initializer_list<E>; else 0.
+static QualType std_list_element(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    u32 tmpl = c.kind == TypeKind::Record && c.d != 0 ? s->insts.data[c.d].tmpl : 0;
+    if (tmpl == 0 || s->insts.data[c.d].arg_count != 1 || s->p->decls.data[tmpl].name == 0 || s->p->decls.data[tmpl].name >= kNameSpecial) return 0;
+    Str name = ident_text(s, s->p->decls.data[tmpl].name);
+    const TArg element = s->targs.data[s->insts.data[c.d].first_arg];
+    if (name.len != 16 || std::memcmp(name.data, "initializer_list", 16) != 0 || element.kind != ArgKind::Type || element.type == 0 || is_unresolved(s, element.type)) return 0;
+    return element.type;
+}
+
 Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     if (arg.is_list) {
         // A list in braces: an object of the parameter's class, made by a constructor or
@@ -1739,26 +1751,23 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             // array is made of it.)
             return conv_of(Rank::None);
         }
+        if (arg.list_count == 1 && target_kind == TypeKind::Builtin && arg.type != 0 && !is_unresolved(s, arg.type) && type_of(s, target).builtin != Builtin::Void &&
+            ((canonical_type(s, arg.type).kind == TypeKind::Builtin && canonical_type(s, arg.type).builtin != Builtin::Void) || canonical_type(s, arg.type).kind == TypeKind::Enum)) {
+            // One number, or an enumerator, for a number: its own conversion, or the reference binds
+            // to it, [over.ics.list]/9 and /10. (That it narrows is no part of the conversion: the
+            // function is chosen, and the call is then an error.)
+            Expr element = expr_of_declared(s, arg.type, false);
+            element.category = arg.list_category;
+            element.is_null = arg.list_zero;
+            return convert(s, element, to, false, false, 0);
+        }
         if (arg.list_count == 1 && !is_ref && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void &&
             (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer)) {
-            // One initializer of a number or a pointer: its own conversion, [over.ics.list]. One
-            // that narrows is not allowed: of numbers, only the same type is followed, and a
-            // pointer is not made a bool.
+            // One initializer of a number or a pointer: its own conversion, [over.ics.list]. (One
+            // that narrows is not allowed: a pointer is not made a bool.)
             Expr element = expr_of_declared(s, arg.type, false);
             if (target_kind == TypeKind::Builtin) {
                 if ((canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) return conv_of(Rank::Exact);
-                // (The literal 0 fits every number, so it does not narrow: its own conversion,
-                // "{0}" given an "unsigned long".)
-                if (arg.list_zero && type_of(s, target).builtin != Builtin::Void) {
-                    Conv c = convert(s, element, target, false, false, 0);
-                    if (!c.to_bool && c.rank != Rank::Unknown && c.rank != Rank::None) return c;
-                }
-                // (An integer literal fits any integer type but bool, so it does not narrow either:
-                // "{1}" given a "size_type", beside a std::initializer_list.)
-                if (arg.list_literal && builtin_is_integer(type_of(s, target).builtin) && type_of(s, target).builtin != Builtin::Bool) {
-                    Conv c = convert(s, element, target, false, false, 0);
-                    if (!c.to_bool && c.rank != Rank::Unknown && c.rank != Rank::None) return c;
-                }
                 // (A pointer makes no number but a bool: "uint64" given {StaticStruct()}.)
                 TypeKind from_kind = canonical_type(s, arg.type).kind;
                 if ((from_kind == TypeKind::Pointer || from_kind == TypeKind::MemberPointer) && type_of(s, target).builtin != Builtin::Bool) return conv_of(Rank::None);
@@ -1885,18 +1894,20 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             }
         }
         if (target_kind == TypeKind::Array && arg.list_widest != 0) {
-            // "{{1, 2}, {3}}" to rows of numbers: an inner list with more initializers than the row
+            // "{{1, 2}, {3}}" to rows of numbers or enumerators: an inner list with more initializers than the row
             // has elements converts to no row, "int[2][1]".
             const Type at = type_of(s, target);
             const Type row = canonical_type(s, at.a);
-            if (row.kind == TypeKind::Array && row.b != 0 && !(row.flags & kTypeIncomplete) && canonical_type(s, row.a).kind == TypeKind::Builtin) {
+            if (row.kind == TypeKind::Array && row.b != 0 && !(row.flags & kTypeIncomplete) && (canonical_type(s, row.a).kind == TypeKind::Builtin || canonical_type(s, row.a).kind == TypeKind::Enum)) {
                 if (arg.list_widest > row.b) return conv_of(Rank::None);
-                // (Rows all of one type of number, each no longer than the row: the conversion of
+                // (Rows all of one type, each no longer than the row: the conversion of
                 // that type to the row's, [over.ics.list]/6.)
-                if (arg.list_rows != 0 && at.b != 0 && arg.list_count <= at.b && canonical_type(s, arg.list_rows).kind == TypeKind::Builtin) {
+                if (arg.list_rows != 0 && at.b != 0 && arg.list_count <= at.b &&
+                    (canonical_type(s, arg.list_rows).kind == TypeKind::Builtin || canonical_type(s, arg.list_rows).kind == TypeKind::Enum)) {
                     Expr element = expr_of_declared(s, arg.list_rows, false);
                     Conv c = convert(s, element, canonical(s, row.a) & ~kQualMask, false, false, 0);
-                    if (c.rank != Rank::Unknown && c.rank != Rank::None) {
+                    if (c.rank == Rank::None) return c;
+                    if (c.rank != Rank::Unknown) {
                         Conv made = conv_of(c.rank);
                         made.is_ref = is_ref;
                         made.rref = tc.kind == TypeKind::RValueRef;
@@ -1949,19 +1960,61 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         u32 tmpl = rc.d != 0 ? s->insts.data[rc.d].tmpl : 0;
         Str name = tmpl != 0 && s->p->decls.data[tmpl].name != 0 && s->p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, s->p->decls.data[tmpl].name) : Str{};
         bool to_list = name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0;
-        if (to_list && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void && s->insts.data[rc.d].arg_count == 1) {
-            // (Though a first initializer that does not convert to the element type rules it out:
-            // "insert({Key, {}})" is not "insert(std::initializer_list<Pair>)", nor is
-            // "insert({OldIndex, NewIndex})" of two numbers.)
-            const TArg element_arg = s->targs.data[s->insts.data[rc.d].first_arg];
-            if (element_arg.kind == ArgKind::Type && element_arg.type != 0 && !is_unresolved(s, element_arg.type)) {
-                Expr first = expr_of_declared(s, arg.type, false);
-                first.category = arg.list_category;
-                first.is_null = arg.list_elems != 0 && (arg.list_nulls & 1u) != 0;
-                if (convert(s, first, element_arg.type, true, false, 0).rank == Rank::None) return conv_of(Rank::None);
+        if (to_list) {
+            // The conversion is the worst one of an element to the list's element type, or none of
+            // an empty list, [over.ics.list]/5: "{1, 2}" is a list of int before one of long.
+            // (And it is none where an element does not convert: "insert({Key, {}})" is not
+            // "insert(std::initializer_list<Pair>)", nor is "insert({OldIndex, NewIndex})" of two numbers.)
+            Conv worst = conv_of(Rank::Exact);
+            const TArg element_arg = s->insts.data[rc.d].arg_count == 1 ? s->targs.data[s->insts.data[rc.d].first_arg] : TArg{};
+            bool known = element_arg.kind == ArgKind::Type && element_arg.type != 0 && !is_unresolved(s, element_arg.type) && arg.designated == 0;
+            if (known && arg.list_lists != 0) {
+                // (Lists of lists: a number or a pointer is made of none that has several
+                // initializers, and an inner std::initializer_list of what they all are.)
+                const Type inner = canonical_type(s, element_arg.type);
+                if (arg.list_widest >= 2 && inner.kind != TypeKind::Record && inner.kind != TypeKind::Array) return conv_of(Rank::None);
+                QualType held = arg.list_rows != 0 ? std_list_element(s, element_arg.type) : 0;
+                if (held != 0) {
+                    worst = convert(s, expr_of_declared(s, arg.list_rows, false), held, true, false, 0);
+                    if (worst.rank == Rank::None) return worst;
+                    worst.list_not_judged = worst.rank == Rank::Unknown;
+                } else {
+                    worst.list_not_judged = true;
+                }
+                known = !worst.list_not_judged;
             }
+            // (Up to eight elements are recorded, or all are alike.)
+            bool each = arg.list_elems != 0 && arg.list_count > 1;
+            for (u32 i = 0; known && arg.list_lists == 0 && i < (each ? arg.list_count : min_of<u32>(arg.list_count, 1)); ++i) {
+                QualType held = each ? s->type_lists.data[arg.list_elems - 1 + i] : arg.type;
+                if (held == 0 || is_unresolved(s, held) || canonical_type(s, held).builtin == Builtin::Void) {
+                    worst.list_not_judged = true;
+                    continue;
+                }
+                Expr one = expr_of_declared(s, held, false);
+                if (!each) one.category = arg.list_category;
+                one.is_null = each ? ((arg.list_nulls >> i) & 1u) != 0 : arg.list_zero;
+                Conv c = convert(s, one, element_arg.type, true, false, 0);
+                if (c.rank == Rank::None) return c;
+                if (c.rank == Rank::Unknown) {
+                    worst.list_not_judged = true;
+                } else if (compare_conv(c, worst) > 0) {
+                    c.list_not_judged = worst.list_not_judged;
+                    worst = c;
+                }
+            }
+            if (!known || (!each && arg.list_lists == 0 && arg.list_count > 1 && !arg.list_uniform)) worst.list_not_judged = true;
+            if (worst.list_not_judged) {
+                worst = conv_of(Rank::Conversion);
+                worst.list_not_judged = true;
+            }
+            worst.perfect = false;
+            worst.to_initializer_list = true;
+            worst.is_ref = is_ref;
+            worst.rref = tc.kind == TypeKind::RValueRef;
+            return worst;
         }
-        if (!to_list && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record) {
+        if (arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record) {
             // One initializer of the class itself: the conversion is that initializer's own,
             // [over.ics.list] ("FAssetCategoryPath({Basic})" by the copy constructor, not the
             // move constructor, Basic being an lvalue). (Of a class derived from it, the same
@@ -1973,8 +2026,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 return convert(s, element, to, false, false, 0);
             }
         }
-        if (!to_list && arg.list_count > 1 && !list_may_make(s, target, arg.list_count, arg.list_lists >= 3 && arg.list_lists < 255 ? arg.list_lists - 1u : 0u)) return conv_of(Rank::None);
-        if (!to_list && arg.list_count > 1 && arg.list_elems != 0) {
+        if (arg.list_count > 1 && !list_may_make(s, target, arg.list_count, arg.list_lists >= 3 && arg.list_lists < 255 ? arg.list_lists - 1u : 0u)) return conv_of(Rank::None);
+        if (arg.list_count > 1 && arg.list_elems != 0) {
             // (Initializers whose types are known, of a class none of whose constructors can take
             // them: "Add({Key, Value})" is not "Add(const FString&)", whose class has no
             // constructor from an FString and a pointer.)
@@ -2010,8 +2063,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 }
             }
         }
-        if (!to_list && arg.list_count == 1 && arg.list_nested >= 3 && arg.list_nested < 255 && !list_in_list_may_make(s, target, arg.list_nested - 1u, arg.list_inner_first)) return conv_of(Rank::None);
-        if (!to_list && arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
+        if (arg.list_count == 1 && arg.list_nested >= 3 && arg.list_nested < 255 && !list_in_list_may_make(s, target, arg.list_nested - 1u, arg.list_inner_first)) return conv_of(Rank::None);
+        if (arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
             // (Several initializers of one class, for a class that is made of them only by a
             // std::initializer_list<E> constructor: not, where they do not convert to E,
             // "TMap" given a list of FStringFormatArg.)
@@ -2068,7 +2121,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (list_seen && !list_fits && !other) return conv_of(Rank::None);
             }
         }
-        if (!to_list && arg.list_count > 1 && arg.list_uniform && plain_aggregate(s, target)) {
+        if (arg.list_count > 1 && arg.list_uniform && plain_aggregate(s, target)) {
             // (Several initializers of one type, for an aggregate: not, where one of its members
             // that holds one value is not made of that type, "FDynamicColumnDescription" given
             // two UScriptStruct pointers. A member that is an aggregate or an array itself may
@@ -2094,7 +2147,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 }
             }
         }
-        if (!to_list && arg.list_count > 1 && arg.list_count <= 8 && arg.list_uniform && !plain_aggregate(s, target)) {
+        if (arg.list_count > 1 && arg.list_count <= 8 && arg.list_uniform && !plain_aggregate(s, target)) {
             // (Several initializers of one type: not, where no constructor of the class takes
             // them in braces, an FName or a UEnum given two UScriptStruct pointers.)
             Expr elements[8] = {};
@@ -2107,14 +2160,14 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (constructors_for(s, target, elements, arg.list_count, false, true, true).kind == Overload::None) return conv_of(Rank::None);
             }
         }
-        if (!to_list && arg.list_count == 0 && constructors_for(s, target, nullptr, 0, true, true, true).kind == Overload::None) {
+        if (arg.list_count == 0 && constructors_for(s, target, nullptr, 0, true, true, true).kind == Overload::None) {
             // (No initializer: not for a class that nothing makes from "{}", one with no default
             // constructor, "FChaosDDFrameWriter({})" by its copy constructor. An argument is
             // copy-list-initialized: a default constructor that is explicit makes no conversion,
             // "in_place_t" given "{}" beside "_Uty&&" of std::expected.)
             return conv_of(Rank::None);
         }
-        if (!to_list && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
+        if (arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
             // (One initializer, whose type is known: not, where no constructor of the class takes
             // it in braces, "TMap" of FStringFormatArg given {uint32} beside a TArray of them.
             // Whether it is an lvalue is not known, so it must fit as neither. An argument is
@@ -2128,7 +2181,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (constructors_for(s, target, &element, 1, true, true, true).kind == Overload::None) return conv_of(Rank::None);
             }
         }
-        if (!to_list && arg.list_count == 1 && arg.list_inner != 0) {
+        if (arg.list_count == 1 && arg.list_inner != 0) {
             // (One initializer that is a list of one, "{{i}}": not, where no constructor of the
             // class takes that inner list, "Format(Fmt, {{i}})" not of a TMap, whose
             // std::initializer_list of pairs is not made of one number.)
@@ -2143,8 +2196,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             inner.list_category = !by_ref ? kPrvalue : inner_ref.kind == TypeKind::LValueRef ? kLvalue : kXvalue;
             if (constructors_for(s, target, &inner, 1, true, true, true).kind == Overload::None) return conv_of(Rank::None);
         }
-        Conv c = conv_of(to_list ? Rank::Conversion : Rank::User);
-        c.to_initializer_list = to_list;
+        Conv c = conv_of(Rank::User);
         c.is_ref = is_ref;
         c.rref = tc.kind == TypeKind::RValueRef;
         return c;
@@ -3892,7 +3944,7 @@ OverloadResult choose(Set* set) {
                     a.conv_count == b.conv_count && function_ends_in_pack(s, a.tmpl) == function_ends_in_pack(s, b.tmpl);
         for (u32 i = 0; i < a.conv_count && tied; ++i) {
             Rank rank = a.conv[i].rank;
-            tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && compare_conv(a.conv[i], b.conv[i]) == 0;
+            tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && !a.conv[i].list_not_judged && compare_conv(a.conv[i], b.conv[i]) == 0;
         }
         if (tied && function_templates_surely_tied(s, a.tmpl, b.tmpl, a.conv_count)) out.surely_ambiguous = true;
         // (Or two functions each better for a different argument, "f(T&, const U&)" and "f(const T&, U&)" of two ints, or
@@ -3906,7 +3958,7 @@ OverloadResult choose(Set* set) {
             // (By a constructor or conversion function for one of them: worse than any standard conversion, whichever it is.)
             const Rank low = min_of(a.conv[i].rank, b.conv[i].rank);
             const Rank high = max_of(a.conv[i].rank, b.conv[i].rank);
-            crossed = low <= Rank::Conversion && high <= Rank::User;
+            crossed = low <= Rank::Conversion && high <= Rank::User && !a.conv[i].list_not_judged && !b.conv[i].list_not_judged;
             int order = compare_conv(a.conv[i], b.conv[i]);
             a_better = a_better || order < 0;
             b_better = b_better || order > 0;
@@ -3922,7 +3974,7 @@ OverloadResult choose(Set* set) {
             Rank rank = a.conv[i].rank;
             plain_pair = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || told_user(a.conv[i], b.conv[i]) ||
                           (rank == Rank::User && b.conv[i].rank == Rank::User && (a.conv[i].user_several || b.conv[i].user_several))) &&
-                         compare_conv(a.conv[i], b.conv[i]) == 0;
+                         !a.conv[i].list_not_judged && !b.conv[i].list_not_judged && compare_conv(a.conv[i], b.conv[i]) == 0;
         }
         if (plain_pair) out.surely_ambiguous = true;
     }
@@ -3943,7 +3995,7 @@ OverloadResult choose(Set* set) {
             for (u32 i = 0; i < c.conv_count; ++i) {
                 Rank rank = c.conv[i].rank;
                 bool user_told = rank == Rank::User && (c.conv[i].user_fn != 0 || made_alike >= 2 || c.conv[i].user_several);
-                if (rank != Rank::Exact && rank != Rank::Promotion && rank != Rank::Conversion && !user_told) out.surely_ambiguous = false;
+                if (c.conv[i].list_not_judged || (rank != Rank::Exact && rank != Rank::Promotion && rank != Rank::Conversion && !user_told)) out.surely_ambiguous = false;
             }
         }
     }

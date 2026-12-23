@@ -1,0 +1,145 @@
+// Which function a list in braces chooses: a conversion to std::initializer_list<X> is as good as
+// the worst conversion of an element to X, [over.ics.list]/5, and one initializer is converted as
+// it would be without the braces, /10.
+namespace std { typedef decltype(sizeof(0)) size_t; template <class T> class initializer_list { const T* a; const T* b; public: constexpr const T* begin() const { return a; } constexpr const T* end() const { return b; } constexpr size_t size() const { return b - a; } }; }
+template <class T> using IL = std::initializer_list<T>;
+enum E { A, B }; enum class S : short { X, Y }; enum U : unsigned char { UA, UB };
+struct Str { int n; Str(const char*) : n(1) {} }; struct View { int n; View(const char*) : n(2) {} View(const Str&) : n(3) {} };
+struct Base { int b; Base() : b(1) {} }; struct Mid : Base {}; struct Der : Mid {};
+struct Num { operator int() const { return 5; } };
+struct Vec { int k; Vec(IL<int>) : k(1) {} Vec(int, int) : k(2) {} };
+struct Agg { int a, b; };
+int a(IL<int>) { return 1; } int a(IL<long>) { return 2; }
+int b(IL<long>) { return 1; } int b(IL<double>) { return 2; } int b(IL<int>) { return 3; }
+int c(IL<int>) { return 1; } int c(IL<Str>) { return 2; }
+int d(IL<const Base*>) { return 1; } int d(IL<const void*>) { return 2; }
+int e(IL<const Base*>) { return 1; } int e(IL<const Mid*>) { return 2; }
+int f(int) { return 1; } int f(IL<long>) { return 2; }
+int g(Vec) { return 1; } int g(IL<Str>) { return 2; }
+int h(const IL<int>&) { return 1; } int h(IL<long>&&) { return 2; }
+int i(Agg) { return 1; } int i(IL<long>) { return 2; }
+int j(IL<unsigned>) { return 1; } int j(IL<int>) { return 2; }
+int k(const E (&)[2][2]) { return 1; } int k(const int (&)[2][2]) { return 2; }
+int l(const S (&)[2][2]) { return 1; } int l(const short (&)[2][2]) { return 2; }
+int m(IL<Str>) { return 1; } int m(IL<const char*>) { return 2; }
+int n(IL<IL<int>>) { return 1; } int n(IL<int>) { return 2; }
+int o(IL<int*>) { return 1; } int o(IL<int>) { return 2; }
+int p(IL<bool>) { return 1; } int p(IL<int>) { return 2; }
+int q(IL<Base>) { return 1; } int q(IL<Mid>) { return 2; }
+template <class T> int r(std::initializer_list<T>) { return 1; } int r(IL<long>) { return 2; }
+template <class T> int tt(std::initializer_list<T>) { return 1; } int tt(IL<int>) { return 2; }
+int u(IL<E>) { return 1; } int u(IL<int>) { return 2; }
+int v(IL<Num>) { return 1; } int v(IL<int>) { return 2; }
+int w(const long (&)[2]) { return 1; } int w(IL<double>) { return 2; }
+struct C1 { int n; C1(IL<int>) : n(1) {} C1(IL<long>) : n(2) {} C1(IL<Str>) : n(3) {} C1(int, int) : n(4) {} };
+struct C2 { int n; C2(IL<unsigned long long>) : n(1) {} C2(IL<double>) : n(2) {} C2(IL<const char*>) : n(3) {} };
+int x(const double (&)[2][2]) { return 1; } int x(const E (&)[2][2]) { return 2; } int x(const long (&)[2][3]) { return 3; }
+int part0() {
+    short sh = 1; long lo = 1; float fl = 1; double db = 2; bool bo = 1; char ch = 'a'; Der der; Mid mid; Base base; Num num; int in = 1; const char* cp = "a"; unsigned un = 2;
+    int sum = 0;
+    sum = sum * 5 + a({1, 2});
+    sum = sum * 5 + a({lo, lo});
+    sum = sum * 5 + a({sh, sh});
+    sum = sum * 5 + a({sh, 1});
+    sum = sum * 5 + a({bo, ch});
+    sum = sum * 5 + a({1});
+    sum = sum * 5 + a({lo});
+    sum = sum * 5 + a({A, B});
+    sum = sum * 5 + b({1, 2});
+    sum = sum * 5 + b({lo, lo});
+    sum = sum * 5 + b({db, db});
+    sum = sum * 5 + b({fl, fl});
+    sum = sum * 5 + b({db});
+    return sum;
+}
+int part1() {
+    short sh = 1; long lo = 1; float fl = 1; double db = 2; bool bo = 1; char ch = 'a'; Der der; Mid mid; Base base; Num num; int in = 1; const char* cp = "a"; unsigned un = 2;
+    int sum = 0;
+    sum = sum * 5 + b({sh, sh});
+    sum = sum * 5 + b({UA, UB});
+    sum = sum * 5 + c({1, 2});
+    sum = sum * 5 + c({"a", "b"});
+    sum = sum * 5 + c({"a"});
+    sum = sum * 5 + c({cp, "b", "ccc"});
+    sum = sum * 5 + d({&base, &base});
+    sum = sum * 5 + d({&der, &mid});
+    sum = sum * 5 + d({&der});
+    sum = sum * 5 + e({&der, &der});
+    sum = sum * 5 + e({&mid, &der});
+    sum = sum * 5 + e({&base, &der});
+    sum = sum * 5 + f({1});
+    return sum;
+}
+int part2() {
+    short sh = 1; long lo = 1; float fl = 1; double db = 2; bool bo = 1; char ch = 'a'; Der der; Mid mid; Base base; Num num; int in = 1; const char* cp = "a"; unsigned un = 2;
+    int sum = 0;
+    sum = sum * 5 + f({sh});
+    sum = sum * 5 + f(1);
+    sum = sum * 5 + f({lo});
+    sum = sum * 5 + f({1, 2});
+    sum = sum * 5 + g({1, 2});
+    sum = sum * 5 + g({"a", "b"});
+    sum = sum * 5 + h({1, 2});
+    sum = sum * 5 + h({lo, lo});
+    sum = sum * 5 + i({1, 2});
+    sum = sum * 5 + i({lo, 2});
+    sum = sum * 5 + j({1, 2});
+    sum = sum * 5 + j({1u, 2u});
+    sum = sum * 5 + j({un, un});
+    return sum;
+}
+int part3() {
+    short sh = 1; long lo = 1; float fl = 1; double db = 2; bool bo = 1; char ch = 'a'; Der der; Mid mid; Base base; Num num; int in = 1; const char* cp = "a"; unsigned un = 2;
+    int sum = 0;
+    sum = sum * 5 + k({{A, B}, {A}});
+    sum = sum * 5 + k({{1, 2}, {3, 4}});
+    sum = sum * 5 + l({{S::X}, {S::Y}});
+    sum = sum * 5 + l({{sh}, {sh}});
+    sum = sum * 5 + m({"a", "b"});
+    sum = sum * 5 + m({Str("a"), "b"});
+    sum = sum * 5 + n({1, 2});
+    sum = sum * 5 + n({{1}, {2, 3}});
+    sum = sum * 5 + n({{1, 2}, {}});
+    sum = sum * 5 + o({nullptr, nullptr});
+    sum = sum * 5 + o({1, 2});
+    sum = sum * 5 + o({&in, &in});
+    sum = sum * 5 + o({&in, nullptr});
+    return sum;
+}
+int part4() {
+    short sh = 1; long lo = 1; float fl = 1; double db = 2; bool bo = 1; char ch = 'a'; Der der; Mid mid; Base base; Num num; int in = 1; const char* cp = "a"; unsigned un = 2;
+    int sum = 0;
+    sum = sum * 5 + o({0, 0});
+    sum = sum * 5 + p({1, 2});
+    sum = sum * 5 + p({true, false});
+    sum = sum * 5 + p({true, 1});
+    sum = sum * 5 + q({base, base});
+    sum = sum * 5 + q({mid, mid});
+    sum = sum * 5 + q({der, der});
+    sum = sum * 5 + q({mid, der});
+    sum = sum * 5 + q({base, der});
+    sum = sum * 5 + r({1, 2});
+    sum = sum * 5 + r({lo, lo});
+    sum = sum * 5 + tt({1, 2});
+    sum = sum * 5 + tt({lo, lo});
+    return sum;
+}
+int part5() {
+    short sh = 1; long lo = 1; float fl = 1; double db = 2; bool bo = 1; char ch = 'a'; Der der; Mid mid; Base base; Num num; int in = 1; const char* cp = "a"; unsigned un = 2;
+    int sum = 0;
+    sum = sum * 5 + u({A, B});
+    sum = sum * 5 + u({1, 2});
+    sum = sum * 5 + u({A, 1});
+    sum = sum * 5 + v({num, num});
+    sum = sum * 5 + v({1, 2});
+    sum = sum * 5 + v({num, 1});
+    sum = sum * 5 + w({db, db});
+    sum = sum * 5 + C1({1, 2}).n;
+    sum = sum * 5 + C1(1, 2).n;
+    sum = sum * 5 + C1({lo, lo}).n;
+    sum = sum * 5 + x({{A, B}, {A, B}});
+    sum = sum * 5 + x({{lo}, {lo}});
+    sum = sum * 5 + x({{db, db}, {db, db}});
+    return sum;
+}
+int run() { return part0() ^ part1() ^ part2() ^ part3() ^ part4() ^ part5(); }

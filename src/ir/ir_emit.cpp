@@ -11085,7 +11085,14 @@ static QualType referred_by(Sema* s, const Expr& of) { return type_reference(s, 
 // The type of the object `object`, which the expression `node` is, as a reference to it: "D&" of a named one, "D&&" of an rvalue.
 QualType object_as(Emit* e, u32 node, const Val& object) {
     if (canonical_type(e->s, object.type).kind != TypeKind::Record) return object.type;
-    return type_reference(e->s, object.type, body_expr(&e->typer, node).category != kLvalue);
+    Expr typed = body_expr(&e->typer, node);
+    bool rvalue = typed.category != kLvalue;
+    // ("return I;" of a local to another number type than its "operator int() &&" gives.)
+    u32 inst = 0;
+    if (!rvalue && class_scalar_function(e->s, type_reference(e->s, object.type, false), false, &inst) == 0) {
+        rvalue = as_returned(e, node, typed).category != kLvalue;
+    }
+    return type_reference(e->s, object.type, rvalue);
 }
 
 // The left operand of "p->*m": a pointer, or an object of a class that converts to one
@@ -13553,6 +13560,9 @@ static void new_check_begin(Emit* e, u32 allocator, u32 inst, Str memory, NewChe
 
 static Val new_checked(Emit* e, u32 node, NewCheck* check);
 
+u32 literal_for_array(Emit* e, u32 item, QualType type);
+void literal_into_array(Emit* e, u32 literal, Str to, u64 size, u32 align);
+
 Val new_expr(Emit* e, u32 node) {
     NewCheck check = {};
     Val v = new_checked(e, node, &check);
@@ -14000,7 +14010,11 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                     putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(v.text), S(bytes));
                 }
                 u64 at = 0;
-                for (u32 item = p->nodes.data[init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next) {
+                // "new char[4]{"ab"}": the literal's characters, the zeros after them already there.
+                u32 first_item = p->nodes.data[init].first;
+                u32 literal = !listed && per == 1 && known != 0 && first_item == p->nodes.data[init].last ? literal_for_array(e, first_item, type_array(s, made, known, false)) : 0;
+                if (literal != 0) literal_into_array(e, literal, v.text, known * size, align);
+                for (u32 item = literal != 0 ? 0 : first_item; item != 0 && e->why == nullptr; item = p->nodes.data[item].next) {
                     NodeKind item_kind = p->nodes.data[item].kind;
                     if (item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
                     // ("args...": each element of the pack in turn.)
@@ -23815,7 +23829,9 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             // ("Pad()": nothing in the parentheses, zeros.)
             bool empty = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first == 0;
             // ("Name("012")": an array of characters made from a string literal in parentheses, as "{"012"}".)
-            bool literal_only = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last && p->nodes.data[in.first].kind == NodeKind::String;
+            u32 text = in.first;
+            while (text != 0 && p->nodes.data[text].kind == NodeKind::Paren) text = p->nodes.data[text].first;
+            bool literal_only = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last && p->nodes.data[text].kind == NodeKind::String;
             // (And C++20's "a(1, 2)", the elements in order; not GNU's "a(other.a)", a copy of an array.)
             bool elements = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first != 0;
             if (elements && in.first == in.last) {
@@ -29249,8 +29265,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(place), align, S(made.text),
                  static_cast<unsigned long long>(size));
         }
-    } else if (init != 0 && canonical_type(s, held).kind == TypeKind::Array && p->nodes.data[init].kind == NodeKind::InitList) {
-        // An array from its list (UHT's metadata pairs).
+    } else if (init != 0 && canonical_type(s, held).kind == TypeKind::Array && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::ParenInit)) {
+        // An array from its list (UHT's metadata pairs), or C++20's "T a[](x, y)".
         e->static_members = per_thread ? Str{} : place;
         e->static_member_count = 0;
         array_into(e, init, place, held);

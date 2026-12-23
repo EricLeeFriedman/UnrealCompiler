@@ -59,6 +59,16 @@ bool parse_declaration_or_expression_statement(Parser* p) {
 }
 
 bool parse_substatement(Parser* p);
+// "for (; bool(x);)": a condition that declares has an initializer, so a parenthesized name
+// with none before the ";" is a cast.
+bool starts_cast_before_semi(Parser* p) {
+    Mark mark = look_begin(p);
+    DeclSpec ds = {};
+    bool result = parse_decl_specifiers(p, &ds, DeclCtx::Block) && at(p, Tok::LParen) && skip_balanced(p) && at(p, Tok::Semi);
+    look_end(p, mark);
+    return result;
+}
+
 bool parse_for(Parser* p) {
     u32 for_tok = p->pos;
     bump(p);  // for
@@ -77,7 +87,7 @@ bool parse_for(Parser* p) {
         if (at_kw(p, Kw::using_)) {
             ok = parse_declaration_statement(p);
             parts[part] = p->node;
-        } else if (starts_declaration(p)) {
+        } else if (starts_declaration(p) && !(part == 1 && starts_cast_before_semi(p))) {
             u32 tok = p->pos;
             u64 first = p->decls.count;
             ok = parse_simple_declaration(p, DeclCtx::Block, kEndFor, &range);

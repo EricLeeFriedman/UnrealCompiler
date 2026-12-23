@@ -1,0 +1,7 @@
+// "const auto&&" binds an rvalue; a returned local converts by its "operator int() &&" to another number type too.
+struct S { int v; S(int x) : v(x) {} S(const S& o) : v(o.v + 10) {} S(S&& o) : v(o.v + 1) {} };
+struct Only { operator int() && { return 7; } };
+S f(S s) { const auto&& r = static_cast<S&&>(s); return r; }
+long long g(Only o) { return (o); }
+int h(int x) { const auto&& r = x + 1; const auto&& p = static_cast<int&&>(x); return r * 10 + p; }
+int run() { return f(S(1)).v * 1000 + (int)g(Only{}) * 100 + h(3); }

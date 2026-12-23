@@ -2455,8 +2455,9 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
             if (e.category != kLvalue && !(quals & kQualConst)) return unknown();
             return lvalue(add_quals(s, e.type, quals));
         case Tok::AmpAmp:
-            if (quals != 0) return unknown();
-            return lvalue(e.type);
+            // ("const auto&&" is no forwarding reference: it binds an rvalue.)
+            if (quals != 0 && e.category == kLvalue) return unknown();
+            return lvalue(add_quals(s, e.type, quals));
         case Tok::Star: {
             QualType pointer = c.kind == TypeKind::Array ? type_pointer(s, c.a) : e.type;
             const Type pc = canonical_type(s, pointer);

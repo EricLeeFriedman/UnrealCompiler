@@ -735,10 +735,9 @@ static const AttrArity kAttrArity[] = {
     {"ms_abi", 0, 0}, {"sysv_abi", 0, 0}, {"fallthrough", 0, 0}, {"musttail", 0, 0}, {"lifetimebound", 0, 0},
     {"maybe_unused", 0, 0}, {"trivial_abi", 0, 0}, {"empty_bases", 0, 0}, {"uninitialized", 0, 0}, {"likely", 0, 0}, {"unlikely", 0, 0}, {"carries_dependency", 0, 0},
     {"os_consumed", 0, 0}, {"os_returns_retained", 0, 0}, {"os_returns_not_retained", 0, 0}, {"os_consumes_this", 0, 0},
-    {"artificial", 0, 0}, {"dllexport", 0, 0}, {"dllimport", 0, 0}, {"gnu_inline", 0, 0}, {"selectany", 0, 0},
+    {"selectany", 0, 0},
     // takes at most one (GNU's own "__attribute__((deprecated(message, replacement)))" takes two)
-    {"deprecated", 0, 1}, {"nodiscard", 0, 1}, {"constructor", 0, 1}, {"destructor", 0, 1}, {"unavailable", 0, 1},
-    {"sentinel", 0, 2}, {"format", 3, 3}, {"aligned", 0, 1},
+    {"deprecated", 0, 1}, {"nodiscard", 0, 1}, {"unavailable", 0, 1}, {"sentinel", 0, 2}, {"aligned", 0, 1},
     // takes exactly one argument
     {"pcs", 1, 1}, {"alloc_align", 1, 1}, {"cleanup", 1, 1}, {"btf_decl_tag", 1, 1}, {"btf_type_tag", 1, 1},
     {"guarded_by", 1, 1}, {"pt_guarded_by", 1, 1}, {"lock_returned", 1, 1}, {"enforce_tcb", 1, 1},
@@ -810,7 +809,8 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
         ++i;
         u32 count = 0;
         bool has_args = false;
-        u32 not_string = 0;  // the first argument that does not start with a string literal
+        u32 not_string = 0;  // the first argument that does not start with a string literal, parentheses aside
+        bool judged = false;
         if (i < last && p->toks.data[i].kind == Tok::LParen) {
             has_args = true;
             u32 depth = 0;
@@ -827,9 +827,13 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
                 } else if (k == Tok::Comma && depth == 1) {
                     ++count;
                     any = false;
+                    judged = false;
                     continue;
                 }
-                if (!any && not_string == 0 && (k < Tok::StringLiteral || k > Tok::Utf32StringLiteral)) not_string = i;
+                if (!judged && k != Tok::LParen) {
+                    judged = true;
+                    if (not_string == 0 && (k < Tok::StringLiteral || k > Tok::Utf32StringLiteral)) not_string = i;
+                }
                 any = true;
             }
             if (any) ++count;
@@ -855,7 +859,7 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
                     fail(p, "the argument of this attribute must be a string literal");
                 }
                 if (str_eq(name, str_lit("aligned")) && count == 1 && not_string != 0 && p->toks.data[not_string].kind == Tok::Number &&
-                    p->toks.data[not_string + 1].kind == Tok::RParen && !number_is_alignment(pp_spelling(p->pp, &p->arena, p->toks.data[not_string]))) {
+                    p->toks.data[not_string + 1].kind == Tok::RParen && p->toks.data[not_string - 1].kind == Tok::LParen && p->toks.data[not_string - 2].kind == Tok::Identifier && !number_is_alignment(pp_spelling(p->pp, &p->arena, p->toks.data[not_string]))) {
                     p->pos = not_string;
                     fail(p, "the requested alignment is not a power of two, or is too large");
                 }

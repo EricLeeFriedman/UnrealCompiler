@@ -19596,8 +19596,9 @@ static Str attribute_name(Sema* s, u32 tok) {
     return text;
 }
 
-// The token that names the attribute in a declaration's GNU, [[ ]] or __declspec lists, or 0.
-static u32 declared_attribute(Sema* s, const DeclSyntax* x, Str name) {
+// The token that names the attribute in a declaration's GNU, [[ ]] or __declspec lists, or 0. A
+// parameter's own attributes, in the parentheses after the declared name (at "name"), are not the declaration's.
+static u32 declared_attribute(Sema* s, const DeclSyntax* x, u32 name_tok, Str name) {
     u32 depth = 0;  // (inside an attribute list: the parentheses and brackets open in it)
     for (u32 t = x->spec_first; t < x->decl_end; ++t) {
         if (depth == 0) {
@@ -19607,6 +19608,8 @@ static u32 declared_attribute(Sema* s, const DeclSyntax* x, Str name) {
             } else if (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare)) {
                 depth = 2;
                 ++t;
+            } else if (t > name_tok && tok_is(s, t, Tok::LParen)) {
+                t = skip_group(s, t, x->decl_end) - 1;
             }
             continue;
         }
@@ -19615,6 +19618,20 @@ static u32 declared_attribute(Sema* s, const DeclSyntax* x, Str name) {
         else if (str_eq(attribute_name(s, t), name) && (tok_is(s, t - 1, Tok::LParen) || tok_is(s, t - 1, Tok::LSquare) || tok_is(s, t - 1, Tok::Comma) || tok_is(s, t - 1, Tok::ColonColon))) return t;
     }
     return 0;
+}
+
+static u32 attribute_arguments(Sema* s, u32 tok) {
+    if (!tok_is(s, tok + 1, Tok::LParen)) return 0;
+    u32 end = skip_group(s, tok + 1, s->p->toks.count);
+    if (end <= tok + 3) return 0;
+    u32 count = 1;
+    u32 depth = 0;
+    for (u32 t = tok + 2; t + 1 < end; ++t) {
+        if (tok_is(s, t, Tok::LParen)) ++depth;
+        else if (tok_is(s, t, Tok::RParen)) --depth;
+        else if (depth == 0 && tok_is(s, t, Tok::Comma)) ++count;
+    }
+    return count;
 }
 
 // The "n"th argument (from 0) of the attribute named at "tok", when it is a plain number: the token.
@@ -19659,12 +19676,23 @@ static void check_attribute_subjects(Sema* s, u32 decl) {
     if (x == nullptr || x->decl_end > p->toks.count) return;
     ScopeKind scope = p->scopes.data[d.scope].kind;
     bool file_static = scope == ScopeKind::Namespace && declared_static(s, x);
-    u32 weak = declared_attribute(s, x, str_lit("weak"));
+    u32 weak = declared_attribute(s, x, d.tok, str_lit("weak"));
     if (weak != 0 && file_static) sema_report(s, weak, DiagSeverity::Error, DiagCode::AttributeNeedsExternalName);
-    u32 selectany = declared_attribute(s, x, str_lit("selectany"));
+    u32 selectany = declared_attribute(s, x, d.tok, str_lit("selectany"));
     if (selectany != 0 && (file_static || d.kind == DeclKind::Function)) sema_report(s, selectany, DiagSeverity::Error, DiagCode::AttributeNeedsExternalName);
 
-    if (d.kind != DeclKind::Function || decl_is_dependent(s, decl)) return;
+    if (d.kind != DeclKind::Function) return;
+    // (Counts that are only judged on a function: on anything else clang warns and drops the attribute.)
+    static constexpr Str kCounted[] = {str_lit("constructor"), str_lit("destructor"), str_lit("format"), str_lit("gnu_inline")};
+    static constexpr u32 kLeast[] = {0, 0, 3, 0};
+    static constexpr u32 kMost[] = {1, 1, 3, 0};
+    for (u32 i = 0; i < sizeof(kCounted) / sizeof(kCounted[0]); ++i) {
+        u32 attribute = declared_attribute(s, x, d.tok, kCounted[i]);
+        if (attribute == 0) continue;
+        u32 count = attribute_arguments(s, attribute);
+        if (count < kLeast[i] || count > kMost[i]) sema_report(s, attribute, DiagSeverity::Error, DiagCode::AttributeArgumentCount);
+    }
+    if (decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type f = canonical_type(s, type);
@@ -19673,7 +19701,7 @@ static void check_attribute_subjects(Sema* s, u32 decl) {
     u64 parameters = f.c + (scope == ScopeKind::Class && !declared_static(s, x) ? 1u : 0u);
     static constexpr Str kIndexed[] = {str_lit("alloc_align"), str_lit("alloc_size"), str_lit("format"), str_lit("format_arg"), str_lit("nonnull")};
     for (u32 i = 0; i < sizeof(kIndexed) / sizeof(kIndexed[0]); ++i) {
-        u32 attribute = declared_attribute(s, x, kIndexed[i]);
+        u32 attribute = declared_attribute(s, x, d.tok, kIndexed[i]);
         if (attribute == 0) continue;
         // (Where the function returns no pointer, clang drops the two "alloc" attributes with a warning
         // and reads no index.)
@@ -19682,12 +19710,13 @@ static void check_attribute_subjects(Sema* s, u32 decl) {
             if (returns != TypeKind::Pointer && returns != TypeKind::LValueRef && returns != TypeKind::RValueRef) continue;
         }
         bool format = str_eq(kIndexed[i], str_lit("format"));
+        bool nonnull = str_eq(kIndexed[i], str_lit("nonnull"));
         for (u32 n = format ? 1 : 0; n < 16; ++n) {
             u64 index = 0;
             u32 tok = attribute_number(s, attribute, n, &index);
             if (tok == 0) continue;
             // (format's third argument is the first one checked: 0 for none, or the one past the parameters.)
-            bool out = format && n == 2 ? (f.flags & kTypeVariadic) && index > parameters + 1 : index == 0 || index > parameters;
+            bool out = format && n == 2 ? (f.flags & kTypeVariadic) && index > parameters + 1 : index == 0 || (index > parameters && !(nonnull && (f.flags & kTypeVariadic)));
             if (out) sema_report(s, tok, DiagSeverity::Error, DiagCode::AttributeIndexOutOfBounds);
         }
     }

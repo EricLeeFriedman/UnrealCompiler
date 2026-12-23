@@ -543,6 +543,7 @@ struct Parser {
     u32 class_depth;    // classes being defined around the current token
     u32 template_depth; // template parameter lists around the current token
     u8 module_unit;     // after "module M;": 1 for an implementation unit, 2 for "export module M;", 0 before any
+    bool module_imported;  // after "import M;" or "import <h>;", whose declarations are not read
     u32 no_greater;     // > 0: a top-level '>' ends the expression (inside template arguments)
     u32 member_object;  // the Node of the object a member's name after "." or "->" is being read for, or 0
     u32 targ_type;      // > 0: reading a template argument as a type-id, where a qualified name

@@ -14136,7 +14136,8 @@ Val call_expr(Emit* e, u32 node) {
                     const Type pc = canonical_type(s, object.type);
                     if (pc.kind != TypeKind::Pointer) return fail(e, "-> on something that is not a pointer");
                     ended = pc.a;
-                } else if (!object.is_lvalue) {
+                } else if (!object.is_lvalue && (canonical_type(s, ended).kind == TypeKind::Record || canonical_type(s, ended).kind == TypeKind::Closure)) {
+                    // ("foo().~T()" of a number is nothing but the call of foo.)
                     return fail(e, "a destructor called on a value");
                 }
                 ended = canonical(s, ended) & ~kQualMask;

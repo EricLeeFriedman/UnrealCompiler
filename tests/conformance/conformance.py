@@ -16,8 +16,9 @@ Suites:
                  SemaTemplate, CXX, C, AST, Misc, FixIt, Layout), in C and C++. Each
                  `%clang_cc1 ... -verify` RUN line is one ucc job. Today's check: every line that
                  expects an error or a warning gets one of that kind from us, and no other line
-                 does; a test that says expected-no-diagnostics gets none. Notes and wording are
-                 not compared yet.
+                 does; a test that says expected-no-diagnostics gets none. What is expected in an
+                 #if block the RUN line does not compile is not looked for, as clang does not read
+                 it. Notes and wording are not compared yet.
   clang-valid    clang's CodeGen, CodeGenCXX and CodeGenCoroutines tests: valid code that clang compiles (RUN lines that
                  are not `-verify` and not `not %clang_cc1`, for an x86 target), each compiled by `ucc-frontend --check`:
                  passes with no error. Every failure is a false positive.
@@ -601,10 +602,13 @@ DIRECTIVE = re.compile(r"\b([\w-]+?)-(error|warning|note|remark)(-re)?(?:@([+-]?
 CHECKED = ("error", "warning")  # notes and wording are not compared yet
 
 
-def expected_diagnostics(text, prefixes):
-    """({(severity, line of the main file): count}, whether some are expected in another file or anywhere)."""
+def expected_diagnostics(text, prefixes, skipped=frozenset()):
+    """({(severity, line of the main file): count}, whether some are expected in another file or anywhere).
+    `skipped`: the lines of blocks this run does not compile, whose comments clang does not read."""
     found, elsewhere = collections.Counter(), False
     for number, line in enumerate(text.splitlines(), 1):
+        if number in skipped:
+            continue
         for m in DIRECTIVE.finditer(line):
             if m.group(1) not in prefixes or m.group(2) not in CHECKED:
                 continue
@@ -618,6 +622,77 @@ def expected_diagnostics(text, prefixes):
                 continue
             found[(m.group(2), target)] += 1
     return found, elsewhere
+
+
+CONDITIONAL = re.compile(r"\s*(?:#|%:)\s*(if|ifdef|ifndef|elif|elifdef|elifndef|else|endif)\b")
+PP_DIRECTIVE = re.compile(r"\s*(?:#|%:)\s*(?!error\b|warning\b|pragma\b|embed\b)")
+
+
+def skipped_lines(args, folder, path, text, run, cxx, extra, includes):
+    """The numbers of the lines in #if blocks that the job in `folder` does not compile, by the host's clang and by our
+    frontend both. Each is given a copy of the file with its directives alone and a mark in each block, and says which
+    marks it reads. Where the two differ nothing counts as skipped, and the difference is printed: it may be an error of
+    our preprocessor, which must not hide what the block expects. Without a clang nothing is skipped either."""
+    lines = text.splitlines()
+    # (A run that includes the file ahead of itself reads it twice, each time with other blocks; one for 32-bit x86 reads
+    # blocks that the target we compile for does not.)
+    if not (args.clang and shutil.which(args.clang)) or "-include" in run or re.search(r"-triple[\s=]+i\d86", run) or \
+            not any(CONDITIONAL.match(line) for line in lines):
+        return frozenset()
+    ours, clangs, blocks, block, depth, continued = [], [], {}, None, 0, False
+    for number, line in enumerate(lines, 1):
+        m = CONDITIONAL.match(line)
+        if m and not continued:
+            depth += 1 if m.group(1).startswith("if") else -1 if m.group(1) == "endif" else 0
+            block = None
+        directive = continued or bool(PP_DIRECTIVE.match(line))
+        marked = not directive and depth > 0 and block is None
+        if marked:
+            block = number
+            blocks[number] = []
+        ours.append(line if directive else "#error" if marked else "")
+        clangs.append(line if directive else f"uc_block_{number}" if marked else "")
+        if block is not None:
+            blocks[block].append(number)
+        continued = directive and line.endswith("\\")
+    if not blocks:
+        return frozenset()
+    end = len(lines) + 1
+    copied = os.path.join(folder, os.path.basename(path))
+    with open(copied, "w", encoding="utf-8") as f:
+        f.write("\n".join(ours) + "\n#error\n")
+    job = os.path.join(folder, "t.job")
+    kept = open(job).read()
+    with open(job, "w") as f:
+        f.write(kept.replace(f"\nmain {path}\n", f"\nmain {copied}\n"))
+    _, out = run_frontend(args.ucc_frontend, folder, ir=False)
+    with open(job, "w") as f:
+        f.write(kept)
+    our_marks = {int(m.group(1)) for m in re.finditer(r"^\s*error .*?\((\d+)\): #error", out, re.M)}
+    with open(copied, "w", encoding="utf-8") as f:
+        f.write("\n".join(clangs) + f"\nuc_block_{end}\n")
+    with open(os.path.join(folder, "defs.h"), "w") as f:
+        f.write(extra)
+    std = re.search(r"\s(-std=\S+)", run)
+    command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"), "-E", "-P", "-w",
+               "-x", "c++" if cxx else "c", std.group(1) if std else "-std=c++20" if cxx else "-std=c17", "-include", "defs.h"]
+    command += [f"-I{i}" for i in includes] + [f for f in re.findall(r"\s(-f[\w-]+(?:=\S+)?)", run) if f != "-fsyntax-only"]
+    _, out = sh([*command, copied], folder)
+    clang_marks = {int(n) for n in re.findall(r"\buc_block_(\d+)\b", out)}
+    if end not in our_marks or end not in clang_marks:
+        return frozenset()  # (a copy that was not read to its end: every comment is looked for)
+    if our_marks != clang_marks:
+        print(f"{os.path.relpath(path, os.path.join(args.cache, CLANG_TEST))}: #if blocks at lines {sorted(our_marks - clang_marks)} are read by us "
+              f"and not by clang, {sorted(clang_marks - our_marks)} by clang and not by us", file=sys.stderr)
+        return frozenset()
+    return frozenset(n for first, numbers in blocks.items() if first not in our_marks for n in numbers)
+
+
+def compiles_nothing(text, skipped):
+    """Whether every line outside the `skipped` ones is empty, a comment or a directive."""
+    kept = "\n".join("" if n in skipped else line for n, line in enumerate(text.splitlines(), 1))
+    kept = re.sub(r"/\*.*?\*/|//[^\n]*", "", kept, flags=re.S)
+    return not re.search(r"^\s*[^\s#%]", re.sub(r"\\\n", " ", kept), re.M)
 
 
 # A test only for a host we do not run on ("REQUIRES: system-zos").
@@ -637,6 +712,7 @@ def run_verify_test(args, relative):
     if OTHER_HOST.search(text):
         return "not-counted", "needs a host we do not run on"
     no_diagnostics = "expected-no-diagnostics" in text
+    checked = False  # whether a run compiles something or expects something
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
         for run in runs:
@@ -644,9 +720,9 @@ def run_verify_test(args, relative):
             prefixes = set()
             for value in re.findall(r"-verify(?:=(\S+))?", run):
                 prefixes |= set(value.split(",")) if value else {"expected"}
-            expected, elsewhere = expected_diagnostics(text, prefixes)
             extra = run_defines(run)
-            extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
+            undefines = "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
+            extra += undefines
             extra = std_defines(run, cxx) + extra
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
@@ -655,7 +731,12 @@ def run_verify_test(args, relative):
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
-            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations", "-Wtautological-compare", "-Winaccessible-base"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
+            skipped = skipped_lines(args, folder, path, text, run, cxx, run_defines(run) + undefines, includes)
+            expected, elsewhere = expected_diagnostics(text, prefixes, skipped)
+            # (What is expected only in blocks no run compiles, with no code around them, is no check of anything.)
+            if expected or elsewhere or not compiles_nothing(text, skipped) or not expected_diagnostics(text, prefixes)[0]:
+                checked = True
+            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations", "-Wtautological-compare"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
             rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True, warn_flags=warn_flags)
             if rc is None:
                 return "crash", out[-800:]
@@ -676,7 +757,7 @@ def run_verify_test(args, relative):
                     return "missing-" + severity, f"no {severity} on lines {missing[:12]}; we gave {sorted(got)[:12]}"
             if (set(got) - set(expected) or other_files) and not elsewhere:
                 return "unexpected-diagnostic", "\n".join(l.strip() for l in out.splitlines() if l.strip().startswith(("error ", "warning ")))[:800]
-        return "pass", ""
+        return ("pass", "") if checked else ("not-counted", "no run compiles anything for our target")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 

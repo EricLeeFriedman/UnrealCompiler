@@ -1428,6 +1428,7 @@ cpp0x/variadic151.C
 cpp0x/variadic152.C
 cpp0x/variadic153.C
 cpp0x/variadic157.C
+cpp0x/variadic158.C
 cpp0x/variadic159.C
 cpp0x/variadic16.C
 cpp0x/variadic160.C
@@ -1724,6 +1725,7 @@ cpp1y/lambda-generic-variadic6.C
 cpp1y/lambda-generic-variadic7.C
 cpp1y/lambda-generic-variadic8.C
 cpp1y/lambda-generic-variadic9.C
+cpp1y/lambda-generic.C
 cpp1y/lambda-ice2.C
 cpp1y/lambda-init-vla1.C
 cpp1y/lambda-init.C

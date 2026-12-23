@@ -22181,6 +22181,19 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
             if (p->decls.data[decl].parent == cond.last && p->decls.data[decl].kind == DeclKind::Var) var = decl;
         }
         known = *init == 0 && var != 0 && decl_value(s, var, e->typer.env.inst, &value, &why);
+        // ("constexpr int k = known" of a class whose constexpr conversion reads nothing of it.)
+        const QualType declared = !known && var != 0 ? declared_type(e, var) : 0;
+        if (*init == 0 && declared != 0 && !is_unresolved(s, declared) && p->decls.data[var].init != 0) {
+            const TypeKind kind = canonical_type(s, declared).kind;
+            if (kind == TypeKind::Builtin || kind == TypeKind::Enum) {
+                Expr typed = body_expr(&e->typer, p->decls.data[var].init);
+                bool held = false;
+                known = typed.type != 0 && !is_unresolved(s, typed.type) && canonical_type(s, typed.type).kind == TypeKind::Record &&
+                        object_condition(s, typed.type, canonical(s, declared) & ~kQualMask, e->typer.env, &held);
+                value = Value{};
+                value.bits = held ? 1 : 0;
+            }
+        }
         if (known) *init = kids[at];
     } else {
         const Typer* outer = s->emit_typer;  // (asked outside any statement too)
@@ -22195,7 +22208,7 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
             if (nn.kind == NodeKind::Name && nn.ref != 0 && (p->decls.data[nn.ref].kind == DeclKind::Var || p->decls.data[nn.ref].kind == DeclKind::Param)) {
                 Expr typed = body_expr(&e->typer, named);
                 bool held = false;
-                if (typed.type != 0 && !is_unresolved(s, typed.type) && canonical_type(s, typed.type).kind == TypeKind::Record && object_condition(s, typed.type, e->typer.env, &held)) {
+                if (typed.type != 0 && !is_unresolved(s, typed.type) && canonical_type(s, typed.type).kind == TypeKind::Record && object_condition(s, typed.type, type_builtin(s, Builtin::Bool), e->typer.env, &held)) {
                     known = true;
                     value = Value{};
                     value.bits = held ? 1 : 0;

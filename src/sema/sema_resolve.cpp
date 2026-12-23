@@ -2482,6 +2482,7 @@ static QualType implicit_function_type(Sema* s, u32 library) {
             case 'z': b = Builtin::ULongLong; break;
             case 'd': b = Builtin::Double; break;
             case 'f': b = Builtin::Float; break;
+            case 'e': b = Builtin::LongDouble; break;
             default: break;
         }
         QualType type = type_builtin(s, b);

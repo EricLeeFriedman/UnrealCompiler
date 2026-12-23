@@ -1,0 +1,132 @@
+// Member operator templates beside free ones and their own reversed forms, conversion function templates of a fixed type, arrays of no elements that template arguments make, a template declared again as a friend, and "->*" through a conversion.
+namespace n0 {
+struct A { template<class T> bool operator==(T) { return true; } }; template<class T, class U> bool operator==(T, U) { return false; }
+struct Am { template<class T> bool operator-(T) { return true; } }; template<class T, class U> bool operator-(T, U) { return false; }
+struct Ac { template<class T> bool operator==(T) const { return true; } }; 
+struct X { int k; void operator<<(long) { k = 1; } void operator<<(bool) { k = 2; } } x;
+struct B1 { template<bool = true> operator bool() { return true; } } b1;
+struct B2 { operator bool() { return true; } } b2;
+struct B3 { template<class T> requires false operator T(); operator bool() { return true; } } b3;
+struct B4 { template<bool = true> operator bool() { return true; } template<bool = true> requires false operator bool(); } b4;
+int fb(long) { return 1; } int fb(bool) { return 2; }
+template<int M> int f1(int (*)[M] = 0) { return 5; } template<int M> int f1() { return 6; }
+static int t0() { return A() == A(); }
+static int t1() { return Am() - Am(); }
+static int t2() { return Ac() == Ac(); }
+static int t3() { x << b1; return x.k; }
+static int t4() { x << b2; return x.k; }
+static int t5() { x << b3; return x.k; }
+static int t6() { return fb(b1); }
+static int t7() { return fb(b4); }
+static int t8() { return f1<0>(); }
+static int t9() { return f1<-1>(); }
+}
+namespace n1 {
+struct A { template<class T> bool operator==(T) { return true; } };
+struct Ac { template<class T> bool operator==(T) const { return true; } }; 
+struct Ar { template<class T> bool operator==(const T&) const { return true; } }; 
+struct An { bool operator==(An) const { return true; } }; 
+struct Ae { template<class T> bool operator==(T) const { return true; } int k; }; 
+static int t0() { return A() == A(); }
+static int t1() { A a, b; return a == b; }
+static int t2() { return Ac() == Ac(); }
+static int t3() { Ac a, b; return a == b; }
+static int t4() { const Ac a{}, b{}; return a == b; }
+static int t5() { Ar a, b; return a == b; }
+static int t6() { return Ar() == Ar(); }
+static int t7() { return An() == An(); }
+static int t8() { return Ac() == 1; }
+static int t9() { Ae a, b; return a == b; }
+}
+namespace n2 {
+template<class T> struct is_int { static constexpr bool value = false; }; template<> struct is_int<int> { static constexpr bool value = true; };
+template<class T> int c1(char (*)[is_int<T>::value]) { return 1; } template<class T> int c1(...) { return 2; }
+template<class T> int c2(T, char (*)[sizeof(T) == 4] = nullptr) { return 1; } template<class T> int c2(T, char (*)[sizeof(T) != 4] = nullptr) { return 2; }
+template<int N> struct S { template<class T> int f(T, int (*)[N] = nullptr) { return 3; } };
+template<int M> char (*c3(int))[M]; template<int M> int c3(long);
+template<class T> int c4(T&) { return sizeof(T) ? 1 : 2; }
+static int t0() { return c1<int>(0); }
+static int t1() { return c1<long>(0); }
+static int t2() { return c2(1); }
+static int t3() { return c2(1.0); }
+static int t4() { S<0> s; return s.f(1); }
+static int t5() { return sizeof(c3<0>(0)); }
+static int t6() { return sizeof(c3<2>(0)); }
+static int t7() { int a[0]; return c4(a); }
+}
+namespace n3 {
+struct Base { struct FDef { int k; FDef(int a) : k(a) {} }; using FArgs = FDef; };
+template<class V> struct TB : Base { using V2 = V;
+  private: int z; template<class T> friend TB<T>* Make(const typename TB<T>::FArgs& a); };
+template<class V> TB<V>* Make(const typename TB<V>::FArgs& a);
+template<class V> TB<V>* CopyIt(int k) { using FArgs = Base::FArgs; TB<V>* c = Make<V>(FArgs(k)); return c; }
+template<class V> int UseIt(const Base::FArgs& a) { return Make<V>(a) != nullptr; }
+template<class V> inline TB<V>* Make(const typename TB<V>::FArgs& a) { static TB<V> t; t.z = a.k; return &t; }
+static int t0() { const Base::FArgs a(3); return Make<int>(a) != nullptr; }
+static int t1() { TB<char> q; const Base::FArgs a(3); return Make<int>(a) != nullptr; }
+static int t2() { TB<char> q; TB<long> r; const Base::FArgs a(3); return Make<int>(a) != nullptr; }
+static int t3() { return CopyIt<short>(4) != nullptr; }
+static int t4() { return UseIt<short>(4); }
+}
+namespace n4 {
+struct A2{int f(int x) {return x+k;} int g(int x) const { return x * k; } int d = 4; int k = 2; };
+struct O2{ using P=int(A2::*)(int); operator P()const {return &A2::f;} }; struct O3{ using P=int A2::*; operator P()const {return &A2::d;} };
+struct O4{ using P=int(A2::*)(int) const; P p = &A2::g; operator P&() {return p;} };
+struct U1 { int v = 3; }; int plus(int a) { return a + 50; } using Fn = int(int); Fn& operator->*(U1*, O2) { return plus; } Fn& operator->*(U1 u, O4&) { return plus; }
+struct M1 { int m = 1; }; struct M2 : M1, A2 {};
+template<class T> int call(T* p, O2 o) { return (p->*o)(7); }
+static int t0() { A2 a; O2 o; return ((&a)->*o)(3); }
+static int t1() { A2 a; O3 o; return (&a)->*o; }
+static int t2() { const A2 a; O4 o; return ((&a)->*o)(5); }
+static int t3() { U1 u; return (&u->*O2())(3); }
+static int t4() { M2 m; return ((&m)->*O2())(9); }
+static int t5() { M2 m; return call(&m, O2{}) + call<A2>(&m, O2{}); }
+static int t6() { U1 u; O4 o; return (u->*o)(1); }
+static int t8() { A2 a; return sizeof((&a->*O2())(1)); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t0());
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    h = add(h, n1::t0());
+    h = add(h, n1::t1());
+    h = add(h, n1::t2());
+    h = add(h, n1::t3());
+    h = add(h, n1::t4());
+    h = add(h, n1::t5());
+    h = add(h, n1::t6());
+    h = add(h, n1::t7());
+    h = add(h, n1::t8());
+    h = add(h, n1::t9());
+    h = add(h, n2::t0());
+    h = add(h, n2::t1());
+    h = add(h, n2::t2());
+    h = add(h, n2::t3());
+    h = add(h, n2::t4());
+    h = add(h, n2::t5());
+    h = add(h, n2::t6());
+    h = add(h, n2::t7());
+    h = add(h, n3::t0());
+    h = add(h, n3::t1());
+    h = add(h, n3::t2());
+    h = add(h, n3::t3());
+    h = add(h, n3::t4());
+    h = add(h, n4::t0());
+    h = add(h, n4::t1());
+    h = add(h, n4::t2());
+    h = add(h, n4::t3());
+    h = add(h, n4::t4());
+    h = add(h, n4::t5());
+    h = add(h, n4::t6());
+    h = add(h, n4::t8());
+    return static_cast<int>(h & 0x7fffffffu);
+}

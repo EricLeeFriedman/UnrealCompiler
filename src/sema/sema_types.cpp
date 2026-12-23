@@ -945,6 +945,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->assignable_members.init(&s->arena, 1 << 8);
     s->moved_members.init(&s->arena, 1 << 8);
     s->lambda_functions.init(&s->arena, 1 << 8);
+    s->argument_lambdas.init(&s->arena, 1 << 4);
     s->models.init(&s->arena, 1 << 8);
     s->operator_results.init(&s->arena, 1 << 10);
     s->operator_result_words.init(&s->arena);

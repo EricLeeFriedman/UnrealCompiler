@@ -174,6 +174,9 @@ enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as 
 // other one.
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
+// The same of a member function template of class `cls`, in the instance `member_inst`, and one that is no member: `argc` counts the
+// object, which the member takes as a first parameter. `swap`: as above.
+int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls, u32 free, u32 free_inst, u32 argc, bool swap = false);
 void convert_concept_arg(Sema* s, u32 decl, u32 param, TArg* args, u32 i);
 // The word that ends type template parameter `param`'s constraint, the concept's name ("Col" of
 // "Col... Ts", "integral" of "std::integral T", "sentinel_for" of "sentinel_for<It> S"); 0 for
@@ -283,6 +286,12 @@ bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u3
 bool string_arg(Sema* s, const Node& n, bool suffixed, TArg* out);
 // The unit at `index` of the string `arg`, as string_arg made it.
 bool string_arg_unit(Sema* s, const TArg& arg, u32 index, u64* out);
+// "[] { return 4; }" as a template argument, a lambda that captures nothing and names no parameter of a template around it: the
+// object of its closure type, as a kArgObject.
+bool closure_value_arg(Sema* s, u32 node, Env env, TArg* out);
+// What a lambda that is a template argument, written in `env`, returns: worked out, for closure_function_type.
+void type_argument_lambda(Sema* s, u32 lambda, Env env);
+bool lambda_pointer_arg(Sema* s, const TArg& closure, QualType pointer, TArg* out);
 // A template argument that is an object (kArgObject), for a parameter of class type `record`:
 // the object of that class its constexpr constructor makes from it, as a kArgObject.
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out);
@@ -1258,6 +1267,8 @@ struct OperandWanted {
     QualType beside;   // the other operand's type where that is a pointer or an enumeration it is compared with, else 0
     bool pointer;      // a pointer before a number: "*x", "x[i]", "x == p", "x - p"
     bool any_pointer;  // one to void too
+    bool member;       // a pointer to a member: the right operand of "p->*m"
+    bool place;        // what can be changed, by a function that gives a reference to it: "++x", "x += 1"
 };
 UC_ASSERT_PLAIN_DATA(OperandWanted);
 // (`other` of type 0: none. `first`: the operand is the left one.)

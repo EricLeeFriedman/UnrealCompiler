@@ -635,6 +635,9 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
     return any ? Rank::User : unknown ? Rank::Unknown : Rank::None;
 }
 
+// `arg`'s category as conversion_functions takes it, where 0 is one that is not told: a prvalue is an rvalue object.
+static u8 object_category(const Expr& arg) { return arg.category == kPrvalue ? u8{kXvalue} : arg.category; }
+
 // Whether an object of class `from` can be made into `to` by one of its conversion functions,
 // its bases' included.
 // The conversion function that converts, where it is the only one: *pick_fn (0 if none was
@@ -980,7 +983,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         u32 pick_fn = 0;
         Conv pick = {};
         QualType pick_target = 0;
-        if (f.kind == TypeKind::Record) conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, arg.category, qt_quals(canonical(s, arg.type)));
+        if (f.kind == TypeKind::Record) conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, object_category(arg), qt_quals(canonical(s, arg.type)));
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
         if (made.rank == Rank::User && pick_fn == ~0u) made.user_several = true;
@@ -994,7 +997,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         u32 pick_fn = 0;
         Conv pick = {};
         QualType pick_target = 0;
-        conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, arg.category, qt_quals(canonical(s, arg.type)));
+        conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, object_category(arg), qt_quals(canonical(s, arg.type)));
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
         // (Of several, the one [over.match.conv] chooses.)
@@ -1393,7 +1396,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
                 u32 pick_fn = 0;
                 Conv pick = {};
                 QualType pick_target = 0;
-                conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, arg.category, fq);
+                conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, object_category(arg), fq);
                 if (unknown) return conv_of(Rank::Unknown);
                 if (any) {
                     Conv through = conv_of(Rank::User);
@@ -1441,7 +1444,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             u32 pick_fn = 0;
             Conv pick = {};
             QualType pick_target = 0;
-            conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, arg.category, fq);
+            conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, object_category(arg), fq);
             if (any && !unknown) note_user_function(&c, pick_fn, pick);
         }
         return c;
@@ -1464,7 +1467,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         u32 pick_fn = 0;
         Conv pick = {};
         QualType pick_target = 0;
-        conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, arg.category, fq);
+        conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, object_category(arg), fq);
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
         if (made.rank == Rank::User && pick_fn == ~0u) made.user_several = true;
@@ -1478,7 +1481,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         // lvalue reference ([over.match.ref]/1.1), "const int&&" from a class with "operator int&()".
         bool any = false;
         bool unknown = false;
-        conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr, arg.category, fq);
+        conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr, object_category(arg), fq);
         if (!any && !unknown) return conv_of(Rank::None);
     }
     Conv c = convert_value(s, arg, target, user_ok, contextual, depth);
@@ -3765,8 +3768,19 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
             s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) {
             return a.reversed ? 1 : -1;
         }
-        if (a.reversed || b.reversed) return 0;
-        if (a.has_object != b.has_object) return 0;
+        const bool swapped = a.reversed != b.reversed;
+        if (swapped && (a.has_object == b.has_object || a.conv_count != 2)) return 0;
+        if (a.has_object != b.has_object) {
+            // ("Q<R>() * a" by Q's own "template <class T> int operator*(T&) &&" beside "template <class T, class U> int operator*(T&&, U&)".)
+            const Candidate& member = a.has_object ? a : b;
+            const Candidate& free = a.has_object ? b : a;
+            if (member.static_object || member.decl == 0 || has_explicit_object_param(s->p, member.decl)) return 0;
+            const Entity cls = class_as_named(s, s->p->scopes.data[s->p->decls.data[member.decl].scope].owner, member.tmpl_owner);
+            const int order = member_beside_free_order(s, member.tmpl, member.tmpl_owner, type_record(s, cls.decl, cls.inst), free.tmpl, free.tmpl_owner, a.conv_count, swapped);
+            // (The operands of one of them swapped: its parameters too, and if that tells neither, the operator as written.)
+            if (order == 0 && swapped) return a.reversed ? 1 : -1;
+            return a.has_object ? order : -order;
+        }
         // (Members of a class template's instance: only two templates of the one class.)
         // A friend template defined in a class template, beside a template of a namespace: the
         // class template's own parameters in the friend's are taken as types of their own.
@@ -5643,7 +5657,7 @@ static int value_conversion_after(Sema* s, QualType from, QualType to, bool dire
     if (quals & kQualVolatile) return -1;
     to = canonical(s, to) & ~kQualMask;
     const Type tc = canonical_type(s, to);
-    if (tc.kind != TypeKind::Builtin && tc.kind != TypeKind::Enum && tc.kind != TypeKind::Pointer) return -1;
+    if (tc.kind != TypeKind::Builtin && tc.kind != TypeKind::Enum && tc.kind != TypeKind::Pointer && tc.kind != TypeKind::MemberPointer) return -1;
     Temp temp = temp_begin(&s->scratch);
     ConversionChoice* list = push_array<ConversionChoice>(&s->scratch, kMostConversions);
     u32 count = 0;
@@ -5696,16 +5710,16 @@ static int operand_conversion(Sema* s, QualType from, OperandWanted wanted_as, u
     // (The types the built-in operator takes: the promoted arithmetic types, or the pointers the class converts to.)
     const Builtin numbers[] = {Builtin::Int, Builtin::UInt, Builtin::Long, Builtin::ULong, Builtin::LongLong, Builtin::ULongLong, Builtin::Float, Builtin::Double, Builtin::LongDouble};
     u32 wanted = 0;
-    if (wanted_as.pointer) {
+    if (wanted_as.pointer || wanted_as.member) {
         // (A template says nothing of what pointers there are.)
         for (u32 i = 0; i < count && known; ++i) {
             if (list[i].is_explicit) continue;
             const Expr value = expr_of_declared(s, list[i].gives, false);
             const Type vc = value.type != 0 ? canonical_type(s, value.type) : Type{};
-            if (vc.kind != TypeKind::Pointer) continue;
+            if (vc.kind != (wanted_as.member ? TypeKind::MemberPointer : TypeKind::Pointer)) continue;
             // (Nothing of a void is taken by "*x" and "x[i]".)
             const Type pc = canonical_type(s, vc.a);
-            if (!wanted_as.any_pointer && pc.kind == TypeKind::Builtin && pc.builtin == Builtin::Void) continue;
+            if (wanted_as.pointer && !wanted_as.any_pointer && pc.kind == TypeKind::Builtin && pc.builtin == Builtin::Void) continue;
             targets[wanted++] = canonical(s, value.type) & ~kQualMask;
         }
     } else {
@@ -5735,6 +5749,41 @@ static int operand_conversion(Sema* s, QualType from, OperandWanted wanted_as, u
     return answer;
 }
 
+// The conversion function whose reference a built-in "++x" or "x += y" changes, for an operand of class type: 1 with *fn_out, 0 if
+// the class has none, -1 if that is not told or is ambiguous.
+static int place_conversion(Sema* s, QualType from, u32* fn_out, u32* inst_out) {
+    const TypeKind category = canonical_type(s, from).kind;
+    const bool rvalue = category == TypeKind::RValueRef;
+    const bool lvalue = category == TypeKind::LValueRef;
+    if (rvalue || lvalue) from = canonical_type(s, from).a;
+    const Type fc = canonical_type(s, from);
+    if (fc.kind != TypeKind::Record || (qt_quals(canonical(s, from)) & kQualVolatile)) return -1;
+    Temp temp = temp_begin(&s->scratch);
+    ConversionChoice* list = push_array<ConversionChoice>(&s->scratch, kMostConversions);
+    u32 count = 0;
+    bool templates = false;
+    bool known = gather_conversions(s, fc, 0, false, list, &count, &templates) && !templates;
+    u32 chosen = kMostConversions;
+    for (u32 i = 0; i < count && known; ++i) {
+        const Type gc = canonical_type(s, list[i].gives);
+        if (gc.kind != TypeKind::LValueRef || (qt_quals(canonical(s, gc.a)) & (kQualConst | kQualVolatile))) continue;
+        const Type held = canonical_type(s, gc.a);
+        if (!is_number(held) && held.kind != TypeKind::Pointer) continue;
+        Conv after = {};
+        const u32 one = pick_conversion(s, list, count, from, rvalue, lvalue, canonical(s, gc.a), false, &known, &after, Binds::LValue);
+        if (one == kMostConversions || one == chosen) continue;
+        if (one == ~0u || list[one].deleted || chosen != kMostConversions) known = false;
+        chosen = one;
+    }
+    const int answer = !known ? -1 : chosen == kMostConversions ? 0 : 1;
+    if (answer == 1) {
+        *fn_out = list[chosen].fn;
+        *inst_out = list[chosen].inst;
+    }
+    temp_end(temp);
+    return answer;
+}
+
 bool conversion_binds_better(Sema* s, QualType cls, u32 a, u32 a_inst, u32 b, u32 b_inst) {
     const Type c = canonical_type(s, cls);
     const bool rvalue = c.kind == TypeKind::RValueRef;
@@ -5754,10 +5803,24 @@ int class_scalar_conversion_to(Sema* s, const Expr& object, QualType to) {
     return found;
 }
 
+// Whether `op` changes its left operand, "+=" and the like, or the postfix "++".
+static bool changes_left(Tok op) {
+    switch (op) {
+        case Tok::PlusPlus: case Tok::MinusMinus: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual: case Tok::PercentEqual:
+        case Tok::AmpEqual: case Tok::PipeEqual: case Tok::CaretEqual: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: return true;
+        default: return false;
+    }
+}
+
 OperandWanted operand_wanted(Sema* s, Tok op, const Expr& other, bool first) {
     OperandWanted wanted = {};
     if (other.type == 0) {
         wanted.pointer = op == Tok::Star;
+        wanted.place = op == Tok::PlusPlus || op == Tok::MinusMinus;
+        return wanted;
+    }
+    if (first && changes_left(op)) {
+        wanted.place = true;
         return wanted;
     }
     const bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
@@ -5779,13 +5842,22 @@ OperandWanted operand_wanted(Sema* s, Tok op, const Expr& other, bool first) {
 // scalar_conversion for an operand of a built-in operator, which wants a number before a pointer, or for `wanted.pointer` the other
 // way round: where that is not what it gives, of several, what operand_conversion does.
 static int operand_function(Sema* s, QualType cls, bool explicit_too, OperandWanted wanted, u32* fn, u32* inst) {
+    if (wanted.member) return operand_conversion(s, cls, wanted, fn, inst);
+    if (wanted.place && place_conversion(s, cls, fn, inst) == 1) return 1;
     const int found = scalar_conversion(s, cls, explicit_too, kConvertAny, fn, inst);
     if (explicit_too || found == 0) return found;
     if (found == 1) {
         const Expr value = expr_of_declared(s, conversion_target(s, *fn, *inst), false);
         if (value.type == 0) return 1;
         const bool enumeration = wanted.beside != 0 && !wanted.pointer;
-        if (enumeration ? (canonical(s, value.type) & ~kQualMask) == wanted.beside : (canonical_type(s, value.type).kind == TypeKind::Pointer) == wanted.pointer) return 1;
+        const Type vc = canonical_type(s, value.type);
+        const Type pointee = vc.kind == TypeKind::Pointer ? canonical_type(s, vc.a) : Type{};
+        const bool nothing = wanted.pointer && !wanted.any_pointer && pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void;
+        if (nothing) {
+            // ("*x" and "x[i]" take none to void: another there may be.)
+        } else if (enumeration ? (canonical(s, value.type) & ~kQualMask) == wanted.beside : (vc.kind == TypeKind::Pointer) == wanted.pointer) {
+            return 1;
+        }
     }
     u32 better = 0;
     u32 better_inst = 0;

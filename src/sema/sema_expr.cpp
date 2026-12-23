@@ -2401,6 +2401,15 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
         if (!read_class_template_name(s, name_tok, name_tok + 1, t->env, &key, &given_owner)) return 0;
         named = key;
     }
+    // ("typename T::X x = t;": the class template that the instance's T has of the name.)
+    const bool through_member = named == 0 && t->body_inst != 0 && name_tok > sx->spec_first && tok_is(s, name_tok - 1, Tok::ColonColon);
+    if (through_member) {
+        u32 first = sx->spec_first;
+        while (first < name_tok && kw_at(s, first) != Kw::typename_) ++first;
+        u32 key = 0;
+        if (first == name_tok || !read_class_template_name(s, first, name_tok + 1, t->env, &key, &given_owner)) return 0;
+        named = key;
+    }
     if (named == 0 || (p->decls.data[named].kind != DeclKind::ClassTemplate && p->decls.data[named].kind != DeclKind::AliasTemplate)) return 0;
     Tok op = Tok::None;
     if (!simple_declarator(s, decl, &op) || op != Tok::None) return 0;
@@ -2408,7 +2417,7 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
     u32 argc = 0;
     const Node in = p->nodes.data[d.init];
     bool outside = false;
-    u32 owner = through_parameter ? given_owner : owner_inst(s, named, t->env.inst, &outside);
+    u32 owner = through_parameter || through_member ? given_owner : owner_inst(s, named, t->env.inst, &outside);
     if (outside) return 0;
     if (d.init != 0 && in.kind == NodeKind::InitList && in.first != 0) {
         // "TArray A{X::StaticStruct()}": first as the list, which a constructor that takes a
@@ -4508,9 +4517,10 @@ bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
 // each template's instance for those arguments, where its arguments are all known from them
 // ([over.over]: no more is deduced from a target). The templates of that name: one declared
 // again, with its definition, is one template; several, "requires (A) f" and "requires (B) f",
-// or overloads, are each tried. *none: the arguments were read and no template takes them.
+// or overloads, are each tried. *none: the arguments were read and no template takes them. *maybe: whether one of them takes them
+// is not known, its constraint having no value here.
 // False if the name is not that or the arguments are not read.
-static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u32* fns, u32* insts, u32* count, bool* none) {
+static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u32* fns, u32* insts, u32* count, bool* none, bool* maybe = nullptr) {
     Sema* s = t->s;
     const Parser* p = s->p;
     *count = 0;
@@ -4541,6 +4551,7 @@ static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u
         u32 one = 0;
         int r = deduce_call(s, x, inst, written.data, written.count, nullptr, kDeduceAddress, &one);
         if (r != 0) any = true;
+        if (r < 0 && maybe != nullptr && p->decls.data[x].target != 0 && has_trailing_requires(s, p->decls.data[x].target)) *maybe = true;
         if (r != 1 || p->decls.data[x].target == 0) continue;
         QualType type = expr_decl_type(s, p->decls.data[x].target, one);
         if (type == 0 || is_unresolved(s, type)) {
@@ -4730,7 +4741,8 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         u32 insts[4] = {};
         u32 taking = 0;
         bool none = false;
-        if (!template_id_functions(t, n, decl, inst, fns, insts, &taking, &none)) return unknown();
+        bool maybe = false;
+        if (!template_id_functions(t, n, decl, inst, fns, insts, &taking, &none, &maybe) || maybe) return unknown();
         if (none && t->judging) {
             // (No template of that name takes the arguments, its constraints not holding: the
             // expression is ill-formed, which a requires-expression asks.)
@@ -5836,7 +5848,14 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             if (by_conversion == 0) t->invalid = true;
             // (A conversion to a pointer to a function: the call is a call of what it gives, a
             // surrogate call function, [over.call.object]; it returns what that function does.)
-            const Type target = by_conversion == 1 && converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
+            Type target = by_conversion == 1 && converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
+            if (by_conversion != 0 && target.kind != TypeKind::Pointer) {
+                // (Of several, "operator int()" beside it: the one to a pointer.)
+                u32 pointer_inst = 0;
+                const u32 pointer = class_pointer_function(s, type_reference(s, canonical(s, object.type), object.category != kLvalue), &pointer_inst);
+                const QualType gives = pointer != 0 ? conversion_target(s, pointer, pointer_inst) : 0;
+                if (gives != 0 && !is_unresolved(s, gives)) target = canonical_type(s, gives);
+            }
             const Type pointee = target.kind == TypeKind::Pointer ? canonical_type(s, target.a) : Type{};
             // (Its one conversion is to something else, "explicit operator bool()" of TUniquePtr:
             // no surrogate, so no call, as std::is_invocable_r_v<void, TUniquePtr<T>, int&> asks.)
@@ -9268,6 +9287,15 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
         TypeKind k0 = canonical_type(s, operands[0].type).kind;
         TypeKind k1 = canonical_type(s, operands[1].type).kind;
         user_member_op = k0 == TypeKind::Record || k1 == TypeKind::Record;
+        // (With no operator->* for the two, what the right operand converts to, "p->*o" by o's "operator int A::*()".)
+        OperandWanted wanted = {};
+        wanted.member = true;
+        Expr member = {};
+        if (k1 == TypeKind::Record && class_operand_conversion(s, operands[1], false, &member, wanted) == 1 &&
+            resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(op), operands, 2, false).kind == Overload::None) {
+            operands[1] = member;
+            user_member_op = false;
+        }
     }
     if ((op == Tok::ArrowStar || op == Tok::PeriodStar) && !user_member_op) {
         // "p->*m" and "o.*m": the member m points to, of the object. A member function so
@@ -12076,6 +12104,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // (Or a concept's requires-expression, "requires(const T& o) { [](...) {}(o); }":
                 // its closure is the concept's, in the instance it is judged for.)
                 if (function == 0 && inside == 0 && site.kind == DeclKind::Concept) function = t->function;
+                // (Or a template parameter's default, "class T = decltype([] { ... })": named by where it is, as a lambda that is an argument.)
+                if (function == 0 && inside == 0 && site.kind == DeclKind::TemplateTypeParam) {
+                    function = t->function;
+                    s->argument_lambdas.put(node, kLambdaWrittenThere);
+                }
                 // (Or "decltype" where a type is named, "using L = decltype([] { ... });": its closure is that type's.)
                 if (function == 0 && inside == 0 && site.kind == DeclKind::Typedef && site_scope.kind == ScopeKind::Namespace && !(site.flags & (kDeclLocal | kDeclTemplated)) &&
                     !(site_scope.flags & kScopeTemplated) && t->body_inst == 0) {
@@ -17684,6 +17717,17 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name) { return capture_mode(s, la
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst) { return variable_instance(t, t->s->p->nodes.data[node], pattern, inst); }
 
 QualType body_closure_result(Typer* t, u32 lambda) { return closure_result(t, lambda); }
+
+void type_argument_lambda(Sema* s, u32 lambda, Env env) {
+    if (s->closure_results.find(closure_key(lambda, env.inst, 0)) != nullptr) return;
+    Typer t = {};
+    t.s = s;
+    t.env = env;
+    t.function = env.of;
+    t.body_inst = env.inst;
+    t.judging = true;
+    closure_result(&t, lambda);
+}
 
 // Whether lambda `inner`, written in lambda `outer`, names a parameter of outer or a variable
 // declared in outer before it with "auto" or "decltype": what it is typed with may depend on the

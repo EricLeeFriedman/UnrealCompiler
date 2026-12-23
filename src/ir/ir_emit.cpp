@@ -376,6 +376,7 @@ struct InheritedStep {
     QualType type;
     u32 which;
     u64 offset;
+    u32 first_part;  // where its bases and members made so far begin among the temporaries (made_part)
 };
 UC_ASSERT_PLAIN_DATA(InheritedStep);
 
@@ -442,7 +443,7 @@ struct Emit {
     bool copy_nonconst;    // set while the parts of a class whose implicit copy takes "C&" are copied: their source is not const
     bool special_body;     // set for one object of a class with virtual bases: it is the special member
                            //   being generated itself, made member by member and not by a call of it
-    const InheritedCall* inherited;  // set for one call of a constructor an object's class inherits: the bases made before it
+    InheritedCall* inherited;  // set for one call of a constructor an object's class inherits: the bases made before it
     bool part_call;        // set for one call of a constructor: of a base's part (its last argument 0)
     bool delegate;         // set for one object made: by the constructor that hands it to another,
                            //   which is told the object is whole as this one was ("%is_most_derived")
@@ -9983,7 +9984,7 @@ static bool object_class_final(Emit* e, u32 object_node, bool arrow, const Val* 
 // operator. `object_node` is the expression a member function is called on ("a" of "a.f()" or
 // "a + b", the pointer of "p->f()" with `arrow`), 0 for "this"; `arg_nodes` the arguments;
 // `extra_zero` adds the int that tells "x++" from "++x".
-void make_bases_before(Emit* e, const InheritedCall& call);
+void make_bases_before(Emit* e, InheritedCall* call);
 Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, bool arrow, const u32* arg_nodes, u32 arg_count, bool extra_zero,
               Str constructed = Str{}) {
     Sema* s = e->s;
@@ -9992,7 +9993,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     e->into = Str{};
     bool direct = e->direct;
     e->direct = false;
-    const InheritedCall* inherited = e->inherited;
+    InheritedCall* inherited = e->inherited;
     e->inherited = nullptr;
     bool part_call = e->part_call;
     e->part_call = false;
@@ -10590,7 +10591,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     }
     if (inherited != nullptr) {
         // The bases before the one the constructor is of, once the arguments are evaluated.
-        make_bases_before(e, *inherited);
+        make_bases_before(e, inherited);
         if (e->why != nullptr) return Val{};
     }
     ensure_block(e);
@@ -15647,6 +15648,26 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
 bool is_initializer_list(Sema* s, QualType type, QualType* element);
 void initializer_list_into(Emit* e, QualType list, QualType element, const u32* nodes, u32 count, Str made);
 
+// A base or a member at `at` of an object made in place, by no constructor of its class, has been made: an exception from here on
+// destroys it. It is listed with the temporaries, the newest last, until the object is whole (parts_done).
+static void made_part(Emit* e, Str at, QualType type) {
+    if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
+    if (e->temp_count == kMaxTemps) return (void)fail(e, "this many members with destructors");
+    const u32 i = e->temp_count++;
+    e->stacks.temp_at[i] = at;
+    e->stacks.temp_type[i] = type;
+    e->stacks.temp_flag[i] = Str{};
+    e->stacks.temp_held[i] = Str{};
+    e->stacks.temp_made[i] = 1;
+    e->stacks.temp_eh_key[i] = nullptr;
+    eh_mark(e);
+}
+
+static void parts_done(Emit* e, u32 first_part) {
+    if (e->temp_count > first_part) e->temp_count = first_part;
+    eh_mark(e);
+}
+
 // The bases of class `type` from the `first`th to before the `end`th, of the object at `to`, made as with nothing written.
 static void make_bases(Emit* e, QualType type, u32 first, u32 end, Str to) {
     Sema* s = e->s;
@@ -15656,13 +15677,41 @@ static void make_bases(Emit* e, QualType type, u32 first, u32 end, Str to) {
         Why why = Why::None;
         const RecordLayout* ol = layout_of(s, other.decl, other.inst, &why);
         if (ol == nullptr) return (void)fail(e, "a base whose layout is not known");
-        construct_into(e, layout_type(s, ol), 0, true, offset_address(e, to, other.offset));
+        const Str at = offset_address(e, to, other.offset);
+        const QualType made = layout_type(s, ol);
+        const bool whole = ol->vbase_count == 0;  // (one with virtual bases of its own is ended without them: not followed here)
+        const u32 floor = e->temp_floor;
+        e->temp_floor = e->temp_count;
+        construct_into(e, made, 0, true, at);
+        flush_temps(e);
+        e->temp_floor = floor;
+        if (whole) made_part(e, at, made);
     }
 }
 
-void make_bases_before(Emit* e, const InheritedCall& call) {
-    for (u32 i = 0; i < call.depth && e->why == nullptr; ++i) {
-        if (call.steps[i].which != 0) make_bases(e, call.steps[i].type, 0, call.steps[i].which, offset_address(e, call.to, call.steps[i].offset));
+void make_bases_before(Emit* e, InheritedCall* call) {
+    for (u32 i = 0; i < call->depth && e->why == nullptr; ++i) {
+        InheritedStep* step = &call->steps[i];
+        step->first_part = e->temp_count;
+        if (step->which != 0) make_bases(e, step->type, 0, step->which, offset_address(e, call->to, step->offset));
+    }
+}
+
+// The members of class `type`, of the object at `to`, each made by its own initializer.
+static void make_members(Emit* e, QualType type, Str to) {
+    Sema* s = e->s;
+    for (u32 i = 0; e->why == nullptr; ++i) {
+        const RecordLayout* layout = plain_layout(s, type);
+        if (i >= layout->field_count) return;
+        const u32 field = s->field_decls.data[layout->first_field + i];
+        const u64 bits = s->field_offsets.data[layout->first_field + i];
+        const QualType field_type = s->p->decls.data[field].kind == DeclKind::Field && !(layout->flags & kLayoutUnion) ? decl_type(s, field, layout->inst) : 0;
+        const u32 floor = e->temp_floor;
+        e->temp_floor = e->temp_count;
+        default_member(e, layout, i, to);
+        flush_temps(e);
+        e->temp_floor = floor;
+        if (field_type != 0 && canonical_type(s, field_type).kind == TypeKind::Record) made_part(e, offset_address(e, to, bits / 8), field_type & ~kQualMask);
     }
 }
 
@@ -16116,7 +16165,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 fail(e, "an object of a class that inherits its base's constructors");
                 return;
             }
-            call.steps[depth] = InheritedStep{at, which, offset};
+            call.steps[depth] = InheritedStep{at, which, offset, 0};
             ++depth;
             const BasePlace& base = s->bases.data[layout->first_base + which];
             Why base_why = Why::None;
@@ -16131,20 +16180,19 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         if (depth != 0) {
             call.depth = depth;
             e->inherited = &call;
+            const bool whole = plain_layout(s, at)->vbase_count == 0;
             emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, offset_address(e, to, offset));
+            if (whole) made_part(e, offset_address(e, to, offset), at);
             while (depth != 0 && e->why == nullptr) {
                 --depth;
                 const InheritedStep step = call.steps[depth];
                 Str base_part = offset_address(e, to, step.offset);
-                const RecordLayout* layout = plain_layout(s, step.type);
-                make_bases(e, step.type, step.which + 1, layout->base_count, base_part);
+                make_bases(e, step.type, step.which + 1, plain_layout(s, step.type)->base_count, base_part);
                 if (e->why != nullptr) return;
-                layout = plain_layout(s, step.type);
-                store_table(e, base_part, layout);
-                for (u32 i = 0; i < layout->field_count && e->why == nullptr; ++i) {
-                    default_member(e, layout, i, base_part);
-                    layout = plain_layout(s, step.type);
-                }
+                store_table(e, base_part, plain_layout(s, step.type));
+                make_members(e, step.type, base_part);
+                parts_done(e, step.first_part);
+                if (depth != 0) made_part(e, base_part, step.type);
             }
             return;
         }

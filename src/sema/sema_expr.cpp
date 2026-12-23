@@ -4058,6 +4058,22 @@ static bool in_pack_expansion(Sema* s, u32 tok) {
     return false;
 }
 
+// The class a member function is written in, as its body and its default arguments name it:
+// the class itself, or, typed in an instance of a class template, the instance's class. 0 for
+// a template's class as it is written.
+static QualType home_class_type(Typer* t, u32 owner) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (!decl_is_dependent(s, owner)) return type_record(s, tag_key(s, owner), 0);
+    if (t->body_inst == 0) return 0;
+    if (t->cls == owner && t->this_known) return t->this_type;
+    bool outside = false;
+    u32 of = owner_inst(s, t->function, t->body_inst, &outside);
+    const Inst* in = of != 0 && !outside ? &s->insts.data[of] : nullptr;
+    if (in == nullptr || in->pattern != owner || in->tmpl == 0 || p->decls.data[in->tmpl].kind != DeclKind::ClassTemplate) return 0;
+    return type_record(s, p->decls.data[in->tmpl].target, of);
+}
+
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     Sema* s = t->s;
     // A qualified name is looked up in what its qualifier names, whether or not the parser
@@ -4166,10 +4182,9 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
             // DefaultTimeout declared below it. Of a class that is no template's.)
             const Decl& fd = p->decls.data[t->function];
             const Scope& home = p->scopes.data[fd.scope];
-            if (home.kind == ScopeKind::Class && home.owner != 0 && !(fd.flags & kDeclFriend) && p->decls.data[home.owner].kind == DeclKind::Class &&
-                !decl_is_dependent(s, home.owner)) {
-                cls = home.owner;
-                self = type_record(s, tag_key(s, cls), 0);
+            if (home.kind == ScopeKind::Class && home.owner != 0 && !(fd.flags & kDeclFriend) && p->decls.data[home.owner].kind == DeclKind::Class) {
+                self = home_class_type(t, home.owner);
+                if (self != 0) cls = home.owner;
             }
         }
         if (!plain || cls == 0 || name.kind != Tok::Identifier || name.reserved != 0) return false;
@@ -7080,8 +7095,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             const Scope& home = p->scopes.data[self.scope];
             u32 owner = t->cls != 0 ? t->cls : home.kind == ScopeKind::Class && !(self.flags & kDeclFriend) ? home.owner : 0;
             const PpToken& word = tok_at(s, target->tok);
-            if (owner != 0 && word.kind == Tok::Identifier && word.reserved == 0 && !decl_is_dependent(s, owner)) {
-                const Type own = canonical_type(s, type_record(s, tag_key(s, owner), 0));
+            const QualType self_type = owner != 0 && word.kind == Tok::Identifier && word.reserved == 0 ? home_class_type(t, owner) : 0;
+            if (self_type != 0) {
+                const Type own = canonical_type(s, self_type);
                 Why why = Why::None;
                 u32 member = 0;
                 u32 member_inst = 0;

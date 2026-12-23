@@ -1389,6 +1389,7 @@ cpp0x/variadic-unify-3.C
 cpp0x/variadic-unify.C
 cpp0x/variadic-unresolved.C
 cpp0x/variadic1.C
+cpp0x/variadic100.C
 cpp0x/variadic101.C
 cpp0x/variadic102.C
 cpp0x/variadic105.C
@@ -2504,6 +2505,7 @@ cpp2a/lambda-uneval7.C
 cpp2a/lambda-uneval8.C
 cpp2a/lambda-uneval9.cc
 cpp2a/nested-inline-ns1.C
+cpp2a/new-array3.C
 cpp2a/no_unique_address10.C
 cpp2a/no_unique_address11.C
 cpp2a/no_unique_address12.C
@@ -3353,6 +3355,7 @@ overload/cond2.C
 overload/conv-op2.C
 overload/conv-op3.C
 overload/defarg11.C
+overload/defarg12.C
 overload/defarg2.C
 overload/defarg7.C
 overload/ellipsis4.C
@@ -3612,6 +3615,7 @@ tc1/dr161.C
 tc1/dr164.C
 tc1/dr188.C
 tc1/dr194.C
+tc1/dr213.C
 tc1/dr48.C
 tc1/dr68.C
 tc1/dr74.C

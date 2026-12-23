@@ -4342,6 +4342,24 @@ Val conditional_made(Emit* e, u32 node, Str into);
 void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 count, Str to);
 Val rvalue_for(Emit* e, u32 node, QualType target);
 
+// The type of the temporary that the list `list` makes for a reference to the array `type`: with
+// no bound written, "const int (&)[]", the list's number of elements is its bound
+// ([dcl.init.list]/3.10). The parameter's type has no size to hold them.
+QualType bounded_by_list(Emit* e, QualType type, u32 list) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type at = canonical_type(s, type);
+    if (at.kind != TypeKind::Array || !(at.flags & kTypeIncomplete) || p->nodes.data[list].kind != NodeKind::InitList) return type;
+    u32 count = 0;
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next, ++count) {
+        if (p->nodes.data[item].kind == NodeKind::Pack) {
+            fail(e, "a list of expanded packs for an array of unknown bound");
+            return type;
+        }
+    }
+    return type_array(s, at.a, count, false) | qt_quals(type);
+}
+
 // The value of "this".
 Str this_pointer(Emit* e) {
     if (e->this_at.len != 0) return e->this_at;
@@ -10315,6 +10333,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 }
                 if (converted.len == 0 && canonical_type(s, made_type).kind == TypeKind::Array) {
                     // ("count({1, 2, 3})" for "const T (&)[N]": a temporary array of them.)
+                    made_type = bounded_by_list(e, made_type, arg);
+                    if (e->why != nullptr) return Val{};
                     u64 made_size = 0;
                     u32 made_align = 0;
                     Why made_why = Why::None;

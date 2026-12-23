@@ -88,14 +88,14 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [0 x i8], align 4
-  %m1 = alloca [0 x i8], align 8
-  %m2 = alloca [0 x i8], align 8
+  %m0 = alloca [4 x i8], align 4
+  %m1 = alloca [8 x i8], align 8
+  %m2 = alloca [16 x i8], align 8
   %m3 = alloca [8 x i8], align 4
   %m4 = alloca [4 x i8], align 4
-  %m5 = alloca [0 x i8], align 4
+  %m5 = alloca [4 x i8], align 4
   %m6 = alloca [8 x i8], align 4
-  %m7 = alloca [0 x i8], align 4
+  %m7 = alloca [8 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
   store i32 1, ptr %m0, align 4
   %t0 = call i32 @"?f@@YAH$$QEAY0A@H@Z"(ptr %m0)

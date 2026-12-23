@@ -463,6 +463,10 @@ struct Expr {
                         // + 1 (255 for more); 0 if it is not that
     u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,
                         // + 1 (255 for more); 0 if they are not all lists
+    u8 list_widest;     // the most initializers one of its initializers that is a list has, of those
+                        // that hold no list, pack or designator: "{{1, 2}, {3}}" has 2
+    QualType list_rows; // every initializer of those inner lists is of this one type; 0 if not so, or not
+                        // looked into (more than 16 of them, or an inner list that is not flat)
     u32 list_elems;     // of a list of a few initializers none of which is a list but "{}", a pack
                         // or a null pointer constant: where their types start in Sema::type_lists,
                         // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an
@@ -602,6 +606,8 @@ void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 // The type and value category of the expression at `node` of that body; a type of 0 if it is
 // not known.
 Expr body_expr(Typer* t, u32 node);
+// Whether "return x;" at `node`, x typed as `value`, moves from x.
+bool moved_when_returned(Typer* t, u32 node, Expr value, u32 depth);
 // The expression whose value GNU statement expression `node`, "({ int t = 2; t; })", has: its
 // block's last statement, if that is an expression; else 0 (it is of type void).
 u32 stmt_expr_value(const Parser* p, u32 node);

@@ -103,6 +103,9 @@ static bool told_user(const Conv& a, const Conv& b) { return a.rank == Rank::Use
 
 // -1 if `a` is the better conversion, 1 if `b` is, 0 if neither.
 int compare_conv(const Conv& a, const Conv& b) {
+    // (Of two standard conversions of a list, the one that makes a std::initializer_list is
+    // better whatever their ranks, [over.ics.rank]/3.1.)
+    if (a.to_initializer_list != b.to_initializer_list && a.rank <= Rank::Conversion && b.rank <= Rank::Conversion) return a.to_initializer_list ? -1 : 1;
     if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
     if (a.to_initializer_list != b.to_initializer_list) return a.to_initializer_list ? -1 : 1;
     // (Arrays of one element type: the smaller one, or of the same size the one of a known bound, whatever how a
@@ -1663,6 +1666,12 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         // (An array of const elements is itself const, [basic.type.qualifier]/3: "const T (&)[N]".)
         u32 target_quals = qt_quals(target);
         if (type_of(s, target).kind == TypeKind::Array) target_quals |= qt_quals(canonical(s, type_of(s, target).a));
+        // (An array of arrays, given lists of lists: the elements' const is a level further in.)
+        QualType level = arg.list_lists != 0 ? target : 0;
+        for (u32 depth = 0; depth < 8 && level != 0 && type_of(s, level).kind == TypeKind::Array; ++depth) {
+            level = canonical(s, type_of(s, level).a);
+            target_quals |= qt_quals(level);
+        }
         if (tc.kind == TypeKind::LValueRef && !(target_quals & kQualConst)) return conv_of(Rank::None);
         // (A number or a pointer is made of one initializer or none, never of several. Of none,
         // "{}", it is a zero: no conversion at all, [over.ics.list]. "LockWrite({})" given a
@@ -1847,6 +1856,29 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 c.is_ref = is_ref;
                 c.rref = tc.kind == TypeKind::RValueRef;
                 return c;
+            }
+        }
+        if (target_kind == TypeKind::Array && arg.list_widest != 0) {
+            // "{{1, 2}, {3}}" to rows of numbers: an inner list with more initializers than the row
+            // has elements converts to no row, "int[2][1]".
+            const Type at = type_of(s, target);
+            const Type row = canonical_type(s, at.a);
+            if (row.kind == TypeKind::Array && row.b != 0 && !(row.flags & kTypeIncomplete) && canonical_type(s, row.a).kind == TypeKind::Builtin) {
+                if (arg.list_widest > row.b) return conv_of(Rank::None);
+                // (Rows all of one type of number, each no longer than the row: the conversion of
+                // that type to the row's, [over.ics.list]/6.)
+                if (arg.list_rows != 0 && at.b != 0 && arg.list_count <= at.b && canonical_type(s, arg.list_rows).kind == TypeKind::Builtin) {
+                    Expr element = expr_of_declared(s, arg.list_rows, false);
+                    Conv c = convert(s, element, canonical(s, row.a) & ~kQualMask, false, false, 0);
+                    if (c.rank != Rank::Unknown && c.rank != Rank::None) {
+                        Conv made = conv_of(c.rank);
+                        made.is_ref = is_ref;
+                        made.rref = tc.kind == TypeKind::RValueRef;
+                        made.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
+                        made.list_element = canonical(s, at.a) & ~kQualMask;
+                        return made;
+                    }
+                }
             }
         }
         if (target_kind == TypeKind::Array && arg.list_count != 0 && arg.list_count <= 8 && arg.designated == 0) {
@@ -2530,7 +2562,8 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             // another N from the same element type.)
             if (args[i].is_list) {
                 key = hash_u64(key ^ (u64{1} << 63) ^ (u64{args[i].list_count} << 8) ^ (u64{args[i].list_uniform} << 16) ^ (u64{args[i].list_category} << 17) ^
-                               (u64{args[i].list_nested} << 24) ^ (u64{args[i].list_lists} << 32) ^ (u64{args[i].list_inner} << 40));
+                               (u64{args[i].list_nested} << 24) ^ (u64{args[i].list_lists} << 32) ^ (u64{args[i].list_inner} << 40) ^ (u64{args[i].list_widest} << 56));
+                key = hash_u64(key ^ args[i].list_rows);
             }
         }
         const u64* known = set->written_count == 0 ? s->deductions.find(key) : nullptr;

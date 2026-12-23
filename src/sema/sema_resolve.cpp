@@ -1478,7 +1478,8 @@ QualType read_specifiers(Reader* r) {
                     continue;
                 }
                 case Kw::decltype_: {
-                    if (named != 0 || base != Builtin::None) goto done;
+                    // (After "int" and the like it is the class of a pointer to member, "int decltype(x)::*".)
+                    if (named != 0 || base != Builtin::None || saw_int || longs || shorts || is_signed || is_unsigned) goto done;
                     u32 after = skip_group(s, t + 1, r->end);
                     bool null = after == t + 4 && kw_at(s, t + 2) == Kw::nullptr_;
                     r->pos = after;
@@ -1591,8 +1592,8 @@ QualType read_specifiers(Reader* r) {
                     }
                     if (named != 0 || base != Builtin::None) goto done;
                     r->pos = t + 1 < r->end && tok_is(s, t + 1, Tok::LParen) ? skip_group(s, t + 1, r->end) : t + 1;
-                    if (k == Kw::typeof_ && !(t + 1 < r->end && tok_is(s, t + 1, Tok::LParen))) {
-                        // "typeof x": the operand ends where the parser says.
+                    if (k == Kw::typeof_) {
+                        // "typeof x", "typeof(f)(1)": the operand ends where the parser says.
                         const u32* operand_end = s->p->decltypes.find(t) != nullptr ? s->p->closers.find(t) : nullptr;
                         if (operand_end != nullptr && *operand_end > t + 1 && *operand_end <= r->end) {
                             bool invalid = false;
@@ -1817,6 +1818,11 @@ bool is_grouping(Reader* r) {
     if (t.kind == Tok::Star || t.kind == Tok::Amp || t.kind == Tok::AmpAmp || t.kind == Tok::Caret) return true;
     Kw k = kw_of(t);
     if (is_calling_convention(k) || k == Kw::declspec || k == Kw::attribute) return true;
+    if (k == Kw::decltype_ && n + 1 < r->end && tok_is(s, n + 1, Tok::LParen)) {
+        // ("int (decltype(x)::*)()")
+        u32 after = skip_group(s, n + 1, r->end);
+        if (after != 0 && after + 1 < r->end && tok_is(s, after, Tok::ColonColon) && tok_is(s, after + 1, Tok::Star)) return true;
+    }
     if (t.kind == Tok::LSquare && n + 1 < r->end && tok_is(s, n + 1, Tok::LSquare)) return true;
     u32 close = skip_group(s, r->pos, r->end);
     if (r->name_tok > r->pos && r->name_tok < close) return true;

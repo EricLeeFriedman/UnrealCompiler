@@ -1,0 +1,44 @@
+// Lists of lists given to references to arrays: a row with more initializers than a parameter's
+// rows hold rules that parameter out, and rows of one type of number convert as that type does.
+int g(int (&&)[2][1]) { return 1; }
+int g(int (&&)[2][2]) { return 2; }
+int h(int (&&)[][1]) { return 3; }
+int h(int (&&)[][2]) { return 4; }
+int only(int (&&a)[2][2]) { return a[0][0] * 1000 + a[0][1] * 100 + a[1][0] * 10 + a[1][1]; }
+int only(char*) { return 9; }
+int wide(long long (&&)[2][2]) { return 5; }
+int wide(int (&&a)[2][2]) { return 6 + a[1][1]; }
+
+// The same by const reference, where the elements carry the const.
+int k(const int (&)[2][2]) { return 1; }
+int k(const long long (&)[2][2]) { return 2; }
+int k(const double (&)[2][2]) { return 3; }
+int m(int (&&)[2][2]) { return 1; }
+int m(const int (&)[2][2]) { return 2; }
+struct P { int a, b; };
+int q(const P (&)[2]) { return 1; }
+int q(const int (&)[2][1]) { return 2; }
+
+// A std::initializer_list is preferred to an array of the same rows.
+namespace std {
+template <class T> class initializer_list {
+    const T* a;
+    const T* b;
+public:
+    constexpr const T* begin() const { return a; }
+    constexpr const T* end() const { return b; }
+};
+}
+int w(std::initializer_list<std::initializer_list<int>>) { return 7; }
+int w(const int (&)[2][2]) { return 8; }
+
+int by_const() {
+    return k({{1, 2}, {3}}) + k({{1LL, 2LL}, {3LL}}) * 10 + k({{1.0, 2.0}, {3.0}}) * 100 + m({{1, 2}, {3}}) * 1000 + q({{1}, {2}}) * 10000 +
+           w({{1, 2}, {3}}) * 100000;
+}
+
+int run() {
+    return g({{1, 2}, {3}}) + g({{1, 2}, {3, 4}}) * 10 + h({{1, 2}, {3}}) * 100 + h({{1, 2}, {3, 4}}) * 1000 + only({{1, 2}, {3}}) * 7 +
+           wide({{1, 2}, {3, 4}}) * 13 +
+           by_const() * 17;
+}

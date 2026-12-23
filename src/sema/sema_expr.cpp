@@ -12276,9 +12276,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (type == 0 || (canonical_type(s, type).flags & kTypeIncomplete)) return unknown();
             // (In C it is an object of the block it is written in, an lvalue: "&(T){...}",
             // "(int[]){ 1, 2 }[i]".)
-            TypeKind kind = canonical_type(s, type).kind;
-            if (p->lang_c && (kind == TypeKind::Record || kind == TypeKind::Array)) return lvalue(type);
-            return prvalue(type);
+            return p->lang_c ? lvalue(type) : prvalue(type);
         }
         case NodeKind::Sizeof:
         case NodeKind::Alignof: {

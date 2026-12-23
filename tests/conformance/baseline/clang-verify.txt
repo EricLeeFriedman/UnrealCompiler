@@ -375,6 +375,7 @@ Preprocessor/pragma_sysheader.c
 Preprocessor/undef-x86.c
 Preprocessor/unterminated.c
 Preprocessor/warn-macro-undef.c
+Sema/2007-10-01-BuildArrayRef.c
 Sema/2009-07-17-VoidParameter.c
 Sema/GH126231.cpp
 Sema/GH70594.cpp
@@ -413,6 +414,7 @@ Sema/builtins-gnu-mode.c
 Sema/builtins-x86.cpp
 Sema/c2x-warn-strict-prototypes.c
 Sema/check-increment.c
+Sema/complex-imag.c
 Sema/complex-promotion.c
 Sema/const-init.c
 Sema/const-ptr-int-ptr-cast.c

@@ -934,10 +934,10 @@ jobs:
       - name: What does not pass, and why
         if: always()
         run: python tests/conformance/conformance.py show singlesource-cxx.json
-      - name: A program with our debug information in the Windows debugger
+      - name: A program with our debug information in the Windows debugger and Visual Studio's
         if: always()
         shell: pwsh
-        run: python tests/backend/debugger_test.py --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --work debugger-work
+        run: python tests/backend/debugger_test.py --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --work debugger-work --visual-studio
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -4,11 +4,14 @@ source line, steps, call stacks with function names and lines, a handler, a func
 values of variables, which are in registers or in the frame, in a function and in its handler, and of global, static
 and thread-local ones, and of a coroutine's.
 
-    debugger_test.py --ucc UCC.exe --clang-cl CLANG_CL.exe --work DIR [--cdb CDB.exe]
+    debugger_test.py --ucc UCC.exe --clang-cl CLANG_CL.exe --work DIR [--cdb CDB.exe] [--visual-studio]
 
 Runs in a developer prompt. UCC.exe is ucc-shim.exe of a build, with ucc-frontend.exe beside it. The
-session is run twice, on LLVM's object of the same module first, not optimized: what fails there is wrong with the
-session, not with our backend. cdb comes with the Windows SDK's Debugging Tools.
+session is run on LLVM's object of the same module first, not optimized: what fails there is wrong with the
+session, not with our backend. Ours is linked three ways: by lld-link, by lld-link /debug:ghash and by Microsoft's
+link.exe. cdb comes with the Windows SDK's Debugging Tools.
+
+--visual-studio also stops the programs in Visual Studio's debugger (visual_studio.ps1), and reads the same variables there.
 """
 import argparse
 import os
@@ -151,7 +154,18 @@ def frames(text):
     return [(name, int(line)) for name, path, line in FRAME.findall(text) if path.lower().endswith("prog.cpp")]
 
 
-def make(args, folder, backend):
+def microsofts_linker():
+    path = os.path.join(os.environ.get("VCToolsInstallDir", ""), "bin", "Hostx64", "x64", "link.exe")
+    if not os.path.exists(path):
+        raise SystemExit("link.exe is not there: this needs a developer prompt")
+    return path
+
+
+# Name, backend, linker ("" for lld-link beside clang-cl), how it is told to make a PDB.
+BUILDS = (("llvm", "llvm", "", "/debug"), ("ours", "ours-only", "", "/debug"), ("ours-ghash", "ours-only", "", "/debug:ghash"), ("ours-link", "ours-only", "link", "/debug"))
+
+
+def make(args, folder, backend, linker, debug):
     folder.mkdir(parents=True)
     (folder / "prog.cpp").write_text(SOURCE, encoding="ascii", newline="\n")
     env = dict(os.environ, UCC_REAL_COMPILER=args.clang_cl, UCC_CLANG=os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
@@ -167,10 +181,12 @@ def make(args, folder, backend):
         code, out = run([env["UCC_CLANG"], "--target=x86_64-pc-windows-msvc", "-O0", "-w", "-c", "-x", "ir", "prog.obj.ucc.ll", "-o", "prog.obj"], cwd=folder)
         if code:
             raise SystemExit(f"LLVM does not take the module: {out}")
-    linker = os.path.join(os.path.dirname(args.clang_cl), "lld-link.exe")
-    code, out = run([linker, "/nologo", "/debug", "/incremental:no", "/opt:noref", "/subsystem:console", "/out:prog.exe", "/pdb:prog.pdb", "prog.obj"], cwd=folder)
+    linker = microsofts_linker() if linker else os.path.join(os.path.dirname(args.clang_cl), "lld-link.exe")
+    code, out = run([linker, "/nologo", debug, "/incremental:no", "/opt:noref", "/subsystem:console", "/out:prog.exe", "/pdb:prog.pdb", "prog.obj"], cwd=folder)
     if code:
         raise SystemExit(f"the program does not link: {out}")
+    if out.strip():
+        print(f"{folder.name}: the linker says {out.strip()}")
     code, out = run([str(folder / "prog.exe")], cwd=folder)
     if code or MAIN_RESULT not in out:
         raise SystemExit(f"the program does not do what it should: {code} {out}")
@@ -239,12 +255,55 @@ def judge(out, parts, backend):
     return wrong
 
 
+# Where Visual Studio stops, in the order the program gets there, and what each expression is there.
+STOPS = (
+    ("in-leaf", "leaf-return", {"x": "5", "doubled": "10", "doubled + 1": "11"}),
+    ("in-handler", "handler-call", {"problem.code": "200", "seen": "0"}),
+    ("after-handler", "guarded-after", {"seen": "100", "code": "200", "visits": "41", "Counter::made": "3", "world::origin.y": "22", "world::depth": "82",
+                                        "world::title": '"planet"'}),
+    ("coroutine", "sums-yield", {"limit": "7", "i": "1", "running.total": "0"}),
+    ("resumed", "sums-add", {"limit": "7", "i": "1", "running.total": "0"}),
+)
+
+
+def visual_studio(folders, work):
+    """What is wrong with what Visual Studio shows of each program."""
+    out = work / "visual-studio.txt"
+    script = pathlib.Path(__file__).with_name("visual_studio.ps1")
+    stops = ";".join(f"{name}:{LINE[line]}:{'|'.join(values)}" for name, line, values in STOPS)
+    command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Folders", ",".join(map(str, folders)), "-Stops", stops, "-Out", str(out)]
+    said = ""
+    try:
+        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=900)
+        said = done.stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        said = "Visual Studio did not finish in 15 minutes"
+    text = out.read_text(encoding="utf-8-sig") if out.exists() else ""
+    rows = [line.split("\t") for line in text.splitlines()]
+    if said.startswith("Visual Studio did not") and rows and rows[0][0] == "process":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", rows[0][1]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print(f"---- what Visual Studio showed\n{text}\n{said}\n----", flush=True)
+    seen = {tuple(row[:3]): row[4] for row in rows if len(row) == 5}
+    wrong = []
+    for folder in folders:
+        for name, _, values in STOPS:
+            if folder.name == "llvm" and name in ("coroutine", "resumed"):
+                values = {}   # (see judge)
+            if (folder.name, name, "stack") not in seen:
+                wrong.append(f"{folder.name}: {name}: it does not stop there")
+                continue
+            wrong += [f"{folder.name}: {name}: {what} is {seen.get((folder.name, name, what))}, not {value}" for what, value in values.items()
+                      if value not in (seen.get((folder.name, name, what)) or "").split()[-1:]]
+    return wrong
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ucc", required=True)
     parser.add_argument("--clang-cl", required=True)
     parser.add_argument("--work", required=True)
     parser.add_argument("--cdb", default=None)
+    parser.add_argument("--visual-studio", action="store_true")
     args = parser.parse_args()
     args.ucc, args.clang_cl = os.path.abspath(args.ucc), os.path.abspath(args.clang_cl)
     cdb = args.cdb or find_cdb()
@@ -255,14 +314,18 @@ def main():
         raise SystemExit(f"{work} exists")
     (pathlib.Path(args.ucc).parent / "ucc.cfg").write_text(f"real_compiler = {args.clang_cl}\nfrontend = 1\nfrontend_debug_info = 1\n", encoding="utf-8")
     failed = False
-    for backend in ("llvm", "ours-only"):
-        make(args, work / backend, backend)
-        out, parts = session().run(cdb, work / backend)
+    for name, backend, linker, debug in BUILDS:
+        make(args, work / name, backend, linker, debug)
+        out, parts = session().run(cdb, work / name)
         wrong = judge(out, parts, backend)
-        print(f"{backend}: " + ("the session is as it should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)
+        print(f"{name}: " + ("the session is as it should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)
         if wrong:
             failed = True
             print("---- what cdb said\n" + out + "\n----", flush=True)
+    if args.visual_studio:
+        wrong = visual_studio([work / name for name, *_ in BUILDS], work)
+        print("Visual Studio: " + ("everything is as it should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)
+        failed = failed or bool(wrong)
     return 1 if failed else 0
 
 

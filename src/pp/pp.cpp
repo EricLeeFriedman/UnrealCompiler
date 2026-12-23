@@ -2092,4 +2092,18 @@ bool pp_column(Pp* pp, u32 loc, u32* column) {
     return true;
 }
 
+bool pp_is_c23(const PpOptions& options) {
+    if (!options.lang_c) return false;
+    const Str& text = options.predefines;
+    const Str key = str_lit("#define __STDC_VERSION__ ");
+    bool c23 = false;
+    for (u64 i = 0; i + key.len < text.len; ++i) {
+        if (text.data[i] != '#' || memcmp(text.data + i, key.data, key.len) != 0) continue;
+        u64 value = 0;
+        for (u64 k = i + key.len; k < text.len && text.data[k] >= '0' && text.data[k] <= '9'; ++k) value = value * 10 + static_cast<u64>(text.data[k] - '0');
+        c23 = value >= 202311;
+    }
+    return c23;
+}
+
 }  // namespace uc

@@ -11,6 +11,7 @@
 #include <cstring>
 
 #include "sema/sema_internal.h"
+#include "lex/lexer.h"
 
 namespace uc {
 
@@ -1038,7 +1039,11 @@ Expr char_type(Sema* s, u32 tok) {
         if (text.data[i] == '\\') {
             // An escape is one character, whatever its length.
             ++i;
-            if (i + 1 < text.len && (text.data[i] == 'x' || (text.data[i] >= '0' && text.data[i] <= '7'))) {
+            u64 brace = i + 1;
+            u32 braced = 0;
+            if (brace < text.len && text.data[brace] == '{' && read_braced_escape(text.data[i], text.data, text.len, &brace, &braced)) {
+                i = brace - 1;
+            } else if (i + 1 < text.len && (text.data[i] == 'x' || (text.data[i] >= '0' && text.data[i] <= '7'))) {
                 while (i + 2 < text.len && text.data[i + 1] != '\\' && text.data[i + 1] != '\'') ++i;
             }
         }
@@ -1089,7 +1094,10 @@ bool string_units(Sema* s, const PpToken& t, u32 unit, u64* out) {
             char e = text.data[at];
             ++at;
             from_escape = true;
-            if (e == 'x') {
+            if (at < end && text.data[at] == '{') {
+                ok = read_braced_escape(e, text.data, end, &at, &code);
+                from_escape = e != 'u';  // (a code point, encoded like any other)
+            } else if (e == 'x') {
                 while (at < end && ((text.data[at] >= '0' && text.data[at] <= '9') || (text.data[at] >= 'a' && text.data[at] <= 'f') ||
                                     (text.data[at] >= 'A' && text.data[at] <= 'F'))) {
                     ++at;

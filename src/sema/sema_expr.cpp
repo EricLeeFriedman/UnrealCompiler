@@ -4538,6 +4538,34 @@ static void report_enclosing_local(Typer* t, const Node& n, u32 decl) {
 
 // Whether `decl`, or an earlier declaration of the same name in its scope, is written with a
 // "deprecated" attribute: "[[deprecated]]", "__attribute__((deprecated))" or "__declspec(deprecated)".
+// Whether an attribute written in the tokens [first, end) is named `name` or `other`: "[[name]]",
+// "__attribute__((name))", "__declspec(name)". Not one inside parentheses or braces: a parameter's is the
+// parameter's and a member's of a class defined there the member's.
+static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other) {
+    const Parser* p = s->p;
+    if (end > p->toks.count) end = p->toks.count;
+    u32 nested = 0;  // parentheses and braces around the token, outside attributes
+    for (u32 t = first; t < end; ++t) {
+        if (tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LBrace)) ++nested;
+        if ((tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::RBrace)) && nested != 0) --nested;
+        const bool word = kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec;
+        if (!word && !(tok_is(s, t, Tok::LSquare) && t + 1 < end && tok_is(s, t + 1, Tok::LSquare))) continue;
+        // To the bracket that ends it.
+        const Tok open = word ? Tok::LParen : Tok::LSquare;
+        const Tok close = word ? Tok::RParen : Tok::RSquare;
+        u32 depth = 0;
+        for (t += word ? 1u : 0u; t < end; ++t) {
+            if (tok_is(s, t, open)) ++depth;
+            if (tok_is(s, t, close) && (depth == 0 || --depth == 0)) break;
+            if (nested != 0 || tok_at(s, t).kind != Tok::Identifier) continue;
+            if (!tok_is(s, t - 1, Tok::LParen) && !tok_is(s, t - 1, Tok::LSquare) && !tok_is(s, t - 1, Tok::Comma) && !tok_is(s, t - 1, Tok::ColonColon)) continue;
+            Str text = ident_text(s, tok_at(s, t).ident);
+            if (str_eq(text, name) || str_eq(text, other)) return true;
+        }
+    }
+    return false;
+}
+
 static bool decl_is_deprecated(Sema* s, u32 decl) {
     const Parser* p = s->p;
     if (p->decls.data[decl].kind == DeclKind::Enumerator) {
@@ -4554,18 +4582,7 @@ static bool decl_is_deprecated(Sema* s, u32 decl) {
         if (x == nullptr) continue;
         // (The declarations of one name before a function's include its other overloads: only one of its type is it again.)
         if (d != decl && p->decls.data[d].kind == DeclKind::Function && canonical(s, decl_type(s, d, 0)) != canonical(s, decl_type(s, decl, 0))) continue;
-        bool in_attribute = false;
-        u32 braces = 0;  // (a class defined in the declaration, "struct { ... } x;": what its members have is not x's)
-        for (u32 t = x->spec_first; t < x->decl_end && t < p->toks.count; ++t) {
-            if (tok_is(s, t, Tok::LBrace)) ++braces;
-            if (tok_is(s, t, Tok::RBrace) && braces != 0) --braces;
-            if (braces != 0) continue;
-            if (kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec || (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare))) in_attribute = true;
-            if (!in_attribute || t == 0 || tok_at(s, t).kind != Tok::Identifier) continue;
-            if (!tok_is(s, t - 1, Tok::LParen) && !tok_is(s, t - 1, Tok::LSquare) && !tok_is(s, t - 1, Tok::Comma) && !tok_is(s, t - 1, Tok::ColonColon)) continue;
-            Str text = ident_text(s, tok_at(s, t).ident);
-            if (str_eq(text, str_lit("deprecated")) || str_eq(text, str_lit("__deprecated__"))) return true;
-        }
+        if (attribute_names(s, x->spec_first, x->decl_end, str_lit("deprecated"), str_lit("__deprecated__"))) return true;
     }
     return false;
 }
@@ -18873,17 +18890,8 @@ static bool says_nodiscard(Sema* s, u32 decl, bool warn_too = true) {
             first = x->spec_first;
             end = x->decl_end;
         }
-        bool in_attribute = false;
-        u32 braces = 0;
-        for (u32 t = first; t < end && t < p->toks.count; ++t) {
-            if (tok_is(s, t, Tok::LBrace)) ++braces;
-            if (tok_is(s, t, Tok::RBrace) && braces != 0) --braces;
-            if (braces != 0) continue;
-            if (kw_at(s, t) == Kw::attribute || (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare))) in_attribute = true;
-            if (!in_attribute || tok_at(s, t).kind != Tok::Identifier) continue;
-            Str text = ident_text(s, tok_at(s, t).ident);
-            if (str_eq(text, str_lit("nodiscard")) || (warn_too && (str_eq(text, str_lit("warn_unused_result")) || str_eq(text, str_lit("__warn_unused_result__"))))) return true;
-        }
+        if (attribute_names(s, first, end, str_lit("nodiscard"), str_lit("nodiscard"))) return true;
+        if (warn_too && attribute_names(s, first, end, str_lit("warn_unused_result"), str_lit("__warn_unused_result__"))) return true;
     }
     return false;
 }
@@ -18938,6 +18946,12 @@ static void check_discarded(Typer* t, u32 node, u32 depth) {
         case NodeKind::Construct: {
             Expr made = type_expr(t, node, 0);
             if (made.type == 0 || is_unresolved(s, made.type)) return;
+            // ("R(R(1))" makes nothing of its own: clang says nothing of it.)
+            const u32 first_arg = p->nodes.data[n.first].next;
+            if (first_arg != 0 && p->nodes.data[first_arg].next == 0) {
+                Expr arg = type_expr(t, first_arg, 0);
+                if (arg.type != 0 && arg.category == kPrvalue && (canonical(s, arg.type) & ~kQualMask) == (canonical(s, made.type) & ~kQualMask)) return;
+            }
             warn = type_says_nodiscard(s, made.type);
             if (!warn && canonical_type(s, made.type).kind == TypeKind::Record) {
                 OverloadResult r = constructor_for(t, canonical(s, made.type), node, false, 0);

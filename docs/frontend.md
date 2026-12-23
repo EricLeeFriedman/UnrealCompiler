@@ -1150,7 +1150,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `(T *)0;`); not a volatile object, a call, an assignment, an increment or a cast to `void`.
   The clang-verify harness passes it, as clang has it on by default.
 - **`-Wunused-result`** (also under `-Wunused`, `-Wunused-value`, `-Wall` and
-  `-Weverything`): a statement that throws away what a `[[nodiscard]]` or `warn_unused_result` function returns, a value of a class
+  `-Weverything`; a temporary made by a constructor is here too, where clang has it under
+  `-Wunused-value`): a statement that throws away what a `[[nodiscard]]` or `warn_unused_result` function returns, a value of a class
   or enumeration marked so, or a temporary made by a `[[nodiscard]]` constructor. `(void)` says it
   is meant. Not in templates or lambdas, and not of a conversion function. The clang-verify harness
   passes it, as clang has it on by default.

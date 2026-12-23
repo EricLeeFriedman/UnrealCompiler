@@ -792,7 +792,9 @@ TEST(sema_warns_of_a_thrown_away_result_that_must_be_used) {
         "Must make(); Must& ref(); void none();\n"
         "[[nodiscard]] int number(); [[nodiscard]] int number(int); int number(char);\n"
         "struct C { C(); [[nodiscard]] C(int); __attribute__((warn_unused_result)) C(long); };\n"
+        "[[maybe_unused]] int quiet(int nodiscard); int by_parameter(int a [[nodiscard]]);\n"
         "void f() {\n"
+        "    quiet(1); by_parameter(1); Must(make());\n"  // (the argument's own result is used: nothing)
         "    make(); number(); number(1); C(1);\n"  // four
         "    ref(); none(); number('a'); C(); C(2L); (void)make(); (void)number(); int a = number();\n"
         "}\n";
@@ -805,11 +807,12 @@ TEST(sema_warns_of_a_deprecated_member_and_not_of_its_neighbours) {
         "struct S { [[deprecated]] int old; int fresh; [[deprecated]] void over(int); void over(double);\n"
         "    struct { [[deprecated]] int inner; int other; } nested; };\n"
         "enum E { A [[deprecated]], B };\n"
+        "int param(int a [[deprecated]]); int after(int) __attribute__((deprecated));\n"
         "void f(S s) {\n"
-        "    s.old = 1; s.over(1); E e = A;\n"  // three
+        "    s.old = 1; s.over(1); E e = A; after(1); param(1);\n"  // four
         "    s.fresh = 1; s.over(1.0); s.nested.other = 1; e = B;\n"
         "}\n";
-    CHECK_EQ(told(text, kWarnDeprecatedDeclarations, DiagCode::DeprecatedDeclaration), 3u);
+    CHECK_EQ(told(text, kWarnDeprecatedDeclarations, DiagCode::DeprecatedDeclaration), 4u);
 }
 
 TEST(warning_flags_turn_warnings_on_and_off_in_order) {

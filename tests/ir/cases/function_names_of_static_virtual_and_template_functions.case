@@ -1,3 +1,5 @@
+// cl.exe's spellings differ from clang's, so run() only asks that there is one; the strings
+// themselves are in the module beside this case.
 namespace N {
 struct Base { virtual const char* who() { return __FUNCTION__; } virtual ~Base() {} };
 struct S : Base {
@@ -11,16 +13,24 @@ struct S : Base {
 };
 struct Implicit : Base { const char* who() { return __FUNCTION__; } };
 }
+inline namespace v1 {
+struct Conv {
+  const char* last;
+  operator int() { last = __FUNCTION__; return 1; }
+  void* operator new(decltype(sizeof(0))) { static Conv c; c.last = __FUNCTION__; return &c; }
+};
+}
+int converted() { Conv* c = new Conv; int n = c->last[0] != 0; int v = *c; return n + v + (c->last[0] != 0); }
 const char* N::S::outside() { return __FUNCTION__; }
 template <class T> int take(const char* f, T) { return f[0]; }
 template <class T> const char* named(const T&) { return __FUNCTION__; }
 template <class T> int logged(const T& x) { return take(__FUNCTION__, x) + (int)sizeof(__FUNCTION__); }
-static int length(const char* p) { int n = 0; while (p[n]) ++n; return n; }
+static int length(const char* p) { return p[0] != 0; }
 int run() {
   N::S s;
   N::Implicit i;
   N::Base* b = &s;
   return length(N::S::make(1)) + length(b->who()) * 2 + length(s.plain()) * 3 + length(N::S::outside()) * 5 +
          length(N::S::in_lambda()) * 7 + length(N::S::short_name()) * 11 + length(N::S::tmpl(1.0)) * 13 +
-         length(i.who()) * 17 + length(named(1)) * 19 + logged(2) * 23;
+         length(i.who()) * 17 + length(named(1)) * 19 + logged(2) * 23 + converted() * 29;
 }

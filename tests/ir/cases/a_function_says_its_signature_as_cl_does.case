@@ -1,0 +1,32 @@
+// __FUNCSIG__ and __FUNCDNAME__ are cl.exe's words (tools/funcsig/funcsig.cpp), which clang's
+// own differ from: run() is the same either way, and the module beside this case holds them.
+struct S {};
+enum class F { f0 };
+namespace N {
+struct T {
+    int m(const int* const, void (*)(int)) const { const char* volatile text = __FUNCSIG__; return text != nullptr; }
+    T& operator+=(const T&) { const char* volatile text = __FUNCDNAME__; sum += text != nullptr; return *this; }
+    int sum;
+};
+template <class X> struct W {
+    int f(X*) { const char* volatile text = __FUNCSIG__; return text != nullptr; }
+};
+}
+namespace N { inline namespace v1 {
+int versioned() { const char* volatile text = __FUNCSIG__; return text != nullptr; }
+} }
+namespace {
+int anon(float&&) noexcept { const char* volatile text = __FUNCSIG__; return text != nullptr; }
+}
+template <class T> int type(T) { const char* volatile text = __FUNCSIG__; return text != nullptr; }
+template <class T, class A = N::W<T>> struct Box {};
+template <int I, bool B, char C> int values() { const char* volatile text = __FUNCSIG__; return text != nullptr; }
+template <class... Ts> int pack(Ts...) { const char* volatile text = __FUNCSIG__; return text != nullptr; }
+int run() {
+    N::T t = {};
+    N::W<S> w;
+    N::W<N::W<int>> nested;
+    int n = t.m(nullptr, nullptr) + w.f(nullptr) + nested.f(nullptr) + anon(1.0f) + N::versioned();
+    t += t;
+    return n + t.sum + type(S()) + type(F::f0) + type(1ull) + type(Box<Box<S>>()) + values<-1, false, 'x'>() + pack() + pack(1, S(), 2.0);
+}

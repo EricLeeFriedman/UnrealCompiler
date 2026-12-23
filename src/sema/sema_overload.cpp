@@ -3811,6 +3811,20 @@ OverloadResult choose(Set* set) {
             tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && compare_conv(a.conv[i], b.conv[i]) == 0;
         }
         if (tied && function_templates_surely_tied(s, a.tmpl, b.tmpl, a.conv_count)) out.surely_ambiguous = true;
+        // (Or two functions each better for a different argument, "f(T&, const U&)" and "f(const T&, U&)" of two ints, or
+        // "f(void*, int)" and "f(T*, long)": the conversions decide before whether one is a template, or the more
+        // specialized, is asked, [over.match.best]/2.)
+        bool crossed = two && !a.reversed && !b.reversed && !a.has_object && !b.has_object && !a.inherited && !b.inherited &&
+                       a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count;
+        bool a_better = false;
+        bool b_better = false;
+        for (u32 i = 0; i < a.conv_count && crossed; ++i) {
+            crossed = a.conv[i].rank <= Rank::Conversion && b.conv[i].rank <= Rank::Conversion;
+            int order = compare_conv(a.conv[i], b.conv[i]);
+            a_better = a_better || order < 0;
+            b_better = b_better || order > 0;
+        }
+        if (crossed && a_better && b_better) out.surely_ambiguous = true;
         // (Or two functions that are no templates, each argument converted alike, better than
         // every other candidate: a stream's member "operator<<(unsigned long long)" and a
         // namespace's "operator<<(std::ostream&, unsigned long long)", as abseil's
@@ -3860,6 +3874,32 @@ OverloadResult choose(Set* set) {
 
 }  // namespace
 
+// What using-declaration `decl` of a class (in `inst`) names: the member of the base its qualifier names, "using H<double>::v;", or
+// where that is not read, of the first base that has the name.
+static Found used_base_member(Sema* s, u32 decl, u32 inst, u32* found, u32* found_inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, p->scopes.data[d.scope].owner, inst, &bases, &count, &why)) return Found::Unknown;
+    if (count != 0 && tok_is(s, d.tok - 1, Tok::ColonColon) && !tok_is(s, d.tok + 1, Tok::Ellipsis)) {
+        u32 head = d.tok;
+        for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_ && !tok_is(s, head - 1, Tok::Semi); ++back) --head;
+        if (kw_at(s, head) == Kw::typename_) ++head;
+        QualType base = 0;
+        bool is_namespace = false;
+        if (kw_at(s, head - 1) == Kw::using_ && read_qualifier(s, head, d.tok - 1, Env{inst, decl}, &base, &is_namespace, &why) && !is_namespace && base != 0 && !is_unresolved(s, base)) {
+            const Type b = canonical_type(s, base);
+            if (b.kind == TypeKind::Record && lookup_in_class(s, b.a, b.d, d.name, found, found_inst, &why, 0) == Found::Yes) return Found::Yes;
+        }
+        if (!class_bases(s, p->scopes.data[d.scope].owner, inst, &bases, &count, &why)) return Found::Unknown;
+    }
+    Found in_base = Found::No;
+    for (u32 i = 0; i < count && in_base == Found::No; ++i) in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, found, found_inst, &why, 0);
+    return in_base;
+}
+
 // "using Base::x;" in a class, where x is not a function: *decl and *inst become the base's
 // member itself. Functions are left to overload resolution, which follows the declaration
 // (add_scope_candidates). Unchanged if the bases do not have the name.
@@ -3868,17 +3908,9 @@ void through_using(Sema* s, u32* decl, u32* inst) {
     for (u32 steps = 0; steps < 8; ++steps) {
         const Decl& d = p->decls.data[*decl];
         if (d.kind != DeclKind::UsingDecl || p->scopes.data[d.scope].kind != ScopeKind::Class || p->scopes.data[d.scope].owner == 0) return;
-        const BaseSpec* bases = nullptr;
-        u32 count = 0;
-        Why why = Why::None;
-        if (!class_bases(s, p->scopes.data[d.scope].owner, *inst, &bases, &count, &why)) return;
         u32 found = 0;
         u32 found_inst = 0;
-        Found in_base = Found::No;
-        for (u32 i = 0; i < count && in_base == Found::No; ++i) {
-            in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, &found, &found_inst, &why, 0);
-        }
-        if (in_base != Found::Yes) return;
+        if (used_base_member(s, *decl, *inst, &found, &found_inst) != Found::Yes) return;
         DeclKind kind = p->decls.data[found].kind;
         if (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate) return;
         *decl = found;
@@ -3890,15 +3922,9 @@ bool using_base_function(Sema* s, u32* decl, u32* inst) {
     const Parser* p = s->p;
     const Decl& u = p->decls.data[*decl];
     if (u.kind != DeclKind::UsingDecl || p->scopes.data[u.scope].kind != ScopeKind::Class || p->scopes.data[u.scope].owner == 0) return true;
-    const BaseSpec* bases = nullptr;
-    u32 count = 0;
-    Why why = Why::None;
-    if (!class_bases(s, p->scopes.data[u.scope].owner, *inst, &bases, &count, &why)) return false;
     u32 found = 0;
     u32 found_inst = 0;
-    Found in_base = Found::No;
-    for (u32 i = 0; i < count && in_base == Found::No; ++i) in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, u.name, &found, &found_inst, &why, 0);
-    if (in_base != Found::Yes || p->decls.data[found].kind != DeclKind::Function) return false;
+    if (used_base_member(s, *decl, *inst, &found, &found_inst) != Found::Yes || p->decls.data[found].kind != DeclKind::Function) return false;
     *decl = found;
     *inst = found_inst;
     return true;
@@ -4770,6 +4796,30 @@ static bool converts_to_some_scalar(Sema* s, u32 tmpl, u32 parent) {
     return false;
 }
 
+// Whether of two conversion functions to one type, their types' flags `a` and `b`, the first binds the object better: for an rvalue
+// the "&&" one, else (a named object, or one whose category is not told) the one that is not; then the one with no "const", for an
+// object that is not const.
+static bool converts_better(u32 a, u32 b, bool is_const, bool rvalue) {
+    const bool a_rvalue = (a & kTypeRefRValue) != 0;
+    if (a_rvalue != ((b & kTypeRefRValue) != 0)) return a_rvalue == rvalue;
+    return !is_const && !(a & kTypeConst) && (b & kTypeConst);
+}
+
+// What a conversion function `fn` of type `ft` binds its object by, as the flags of a function type: its qualifiers, or those of the
+// parameter "this const D& self" where it is declared with one (an object by value: as a const one).
+static u32 object_flags(Sema* s, u32 fn, const Type& ft) {
+    if (!has_explicit_object_param(s->p, fn) || ft.c == 0) return ft.flags;
+    const QualType self = canonical(s, s->type_lists.data[ft.b]);
+    const Type sc = type_of(s, self);
+    if (sc.kind != TypeKind::LValueRef && sc.kind != TypeKind::RValueRef) return kTypeConst;
+    const u32 quals = qt_quals(canonical(s, sc.a));
+    u32 flags = kTypeRefRValue;
+    if (sc.kind == TypeKind::LValueRef) flags = kTypeRefLValue;
+    if (quals & kQualConst) flags |= kTypeConst;
+    if (quals & kQualVolatile) flags |= kTypeVolatile;
+    return flags;
+}
+
 static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst, bool* by_closure) {
     const Parser* p = s->p;
     TypeKind category = canonical_type(s, object).kind;
@@ -4785,7 +4835,8 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     u32 chosen = 0;
     u32 chosen_inst = 0;
     QualType chosen_type = 0;
-    bool chosen_rvalue = false;
+    u32 chosen_flags = 0;
+    u32 chosen_level = 0;
     u32 to_bool = 0;
     u32 to_bool_inst = 0;
     u32 to_bool_level = 0;
@@ -4799,6 +4850,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     u32 own = 0;
     u32 own_inst = 0;
     QualType own_type = 0;
+    bool own_explicit = false;
     bool own_several = false;
     u32 implicit = 0;  // the one that is not explicit, if one alone is
     u32 implicit_inst = 0;
@@ -4860,9 +4912,10 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             if (type == 0 || is_unresolved(s, type)) return -1;
             const Type ft = canonical_type(s, type);
             if (ft.kind != TypeKind::Function) return -1;
-            if (is_const && !(ft.flags & kTypeConst)) continue;
-            if (rvalue && (ft.flags & kTypeRefLValue) && (!(ft.flags & kTypeConst) || (ft.flags & kTypeVolatile))) continue;
-            if (lvalue && (ft.flags & kTypeRefRValue)) continue;
+            const u32 flags = object_flags(s, fn_decl, ft);
+            if (is_const && !(flags & kTypeConst)) continue;
+            if (rvalue && (flags & kTypeRefLValue) && (!(flags & kTypeConst) || (flags & kTypeVolatile))) continue;
+            if (lvalue && (flags & kTypeRefRValue)) continue;
             // (Nor one whose requires-clause does not hold: view_interface's "operator bool()
             // const requires _Can_empty<const _Derived>" of a view that is empty only unconst.)
             if (has_trailing_requires(s, fn_decl) && trailing_clause_holds(s, fn_decl, fn_env) == 0) continue;
@@ -4881,24 +4934,26 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             // object that is not const: it binds the object better.)
             // (An explicit "operator bool" and one that is not, alike in what they bind: direct-initialization from
             // the object finds both, [over.match.conv], and neither is better.)
-            if (plain == bool_type && to_bool != 0 && to_bool_level == next && to_bool_const == ((ft.flags & kTypeConst) != 0) &&
-                to_bool_ref == static_cast<u32>(ft.flags & (kTypeRefLValue | kTypeRefRValue)) && to_bool_explicit != is_explicit) {
+            if (plain == bool_type && to_bool != 0 && to_bool_level == next && to_bool_const == ((flags & kTypeConst) != 0) &&
+                to_bool_ref == static_cast<u32>(flags & (kTypeRefLValue | kTypeRefRValue)) && to_bool_explicit != is_explicit) {
                 to_bool_ambiguous = true;
             }
-            if (plain == bool_type && (to_bool == 0 || (to_bool_level == next && to_bool_const && !is_const && !(ft.flags & kTypeConst)))) {
+            const u32 to_bool_flags = to_bool_ref | (to_bool_const ? static_cast<u32>(kTypeConst) : 0u);
+            if (plain == bool_type && (to_bool == 0 || (to_bool_level == next && converts_better(flags, to_bool_flags, is_const, rvalue)))) {
                 to_bool = fn_decl;
                 to_bool_inst = fn_env;
                 to_bool_level = next;
-                to_bool_const = (ft.flags & kTypeConst) != 0;
+                to_bool_const = (flags & kTypeConst) != 0;
                 to_bool_explicit = is_explicit;
-                to_bool_ref = static_cast<u32>(ft.flags & (kTypeRefLValue | kTypeRefRValue));
+                to_bool_ref = static_cast<u32>(flags & (kTypeRefLValue | kTypeRefRValue));
             }
             // (Of the object's own constness only, for an object that is not const: those bind
             // the object better than any "const" one, "operator T*()" before "operator const T*()
             // const".)
-            if (!is_const && !(ft.flags & kTypeConst)) {
+            if (!is_const && !(flags & kTypeConst)) {
                 if (own != 0 && plain != own_type) own_several = true;
                 if (own == 0) {
+                    own_explicit = is_explicit;
                     own = fn_decl;
                     own_inst = fn_env;
                     own_type = plain;
@@ -4915,11 +4970,12 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             }
             // (Of "operator T() const&" and "operator T() &&", the first for an object that is
             // named, the second for an rvalue.)
-            if (chosen == 0 || (plain == chosen_type && chosen_rvalue != rvalue && ((ft.flags & kTypeRefRValue) != 0) == rvalue)) {
+            if (chosen == 0 || (plain == chosen_type && chosen_level == next && converts_better(flags, chosen_flags, is_const, rvalue))) {
                 chosen = fn_decl;
                 chosen_inst = fn_env;
                 chosen_type = plain;
-                chosen_rvalue = (ft.flags & kTypeRefRValue) != 0;
+                chosen_flags = flags;
+                chosen_level = next;
             }
         }
         const BaseSpec* bases = nullptr;
@@ -4944,6 +5000,13 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     }
     if (explicit_too && to_bool != 0) {
         if (to_bool_ambiguous) return 0;
+        // ("operator T*()" beside "operator bool() const", for an object that is not const: the first binds it better, which is told
+        // before what follows the conversion.)
+        if (to_bool_const && own != 0 && !own_several && !own_explicit && !templates) {
+            *fn = own;
+            *inst = own_inst;
+            return 1;
+        }
         *fn = to_bool;
         *inst = to_bool_inst;
         return 1;
@@ -5014,6 +5077,7 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     bool rvalue = category == TypeKind::RValueRef;
     bool lvalue = category == TypeKind::LValueRef;
     if (rvalue || lvalue) from = canonical_type(s, from).a;
+    const bool is_const = (qt_quals(canonical(s, from)) & kQualConst) != 0;
     const Type fc = canonical_type(s, from);
     if (fc.kind != TypeKind::Record) return 0;
     u32 def = 0;
@@ -5025,7 +5089,6 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     QualType wanted = canonical(s, to) & ~kQualMask;
     u32 chosen = 0;
     u32 deleted = 0;
-    bool chosen_rvalue = false;
     bool chosen_explicit = false;
     bool ambiguous = false;
     u32 chosen_flags = 0;
@@ -5065,10 +5128,9 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
         // (For an rvalue, of "operator T() const&" and "operator T() &&" the second, and
         // "operator T() &" not at all; for an lvalue, not "operator T() &&".)
         QualType type = decl_type(s, x, env);
-        u32 flags = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).flags : 0;
+        const u32 flags = type != 0 && !is_unresolved(s, type) ? object_flags(s, x, canonical_type(s, type)) : 0;
         if (rvalue && (flags & kTypeRefLValue) && (!(flags & kTypeConst) || (flags & kTypeVolatile))) continue;
         if (lvalue && (flags & kTypeRefRValue)) continue;
-        bool by_rvalue = (flags & kTypeRefRValue) != 0;
         // (A deleted one only where nothing else is: with the object's category not given, of
         // "operator T() const&" and "operator T() const&& = delete" the first, which is the one
         // a program that compiles calls.)
@@ -5082,10 +5144,12 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
         if (chosen != 0 && explicit_too && chosen_flags == (flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) && chosen_explicit != x_explicit) {
             ambiguous = true;
         }
-        // (Declared again, in the class and where it is defined: the latest stands for it.)
-        if (chosen == 0 || (rvalue && !chosen_rvalue && by_rvalue)) {
+        // (Declared again, in the class and where it is defined: the latest stands for it. One a const object cannot be converted by
+        // only where nothing else is.)
+        const bool fits = !is_const || (flags & kTypeConst);
+        const bool chosen_fits = !is_const || (chosen_flags & kTypeConst);
+        if (chosen == 0 || (fits && !chosen_fits) || (fits == chosen_fits && converts_better(flags, chosen_flags, is_const, rvalue))) {
             chosen = x;
-            chosen_rvalue = by_rvalue;
             chosen_explicit = x_explicit;
             chosen_flags = flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue);
         }
@@ -5104,7 +5168,7 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     for (u32 i = 0; i < base_count; ++i) {
         if (bases[i].decl == def || bases[i].decl == 0) continue;  // (a lambda's closure: to a pointer to a function only)
         u32 base_inst = 0;
-        QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst);
+        QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst) | (is_const ? kQualConst : 0u);
         u32 found_in_base = conversion_search(s, rvalue || lvalue ? type_reference(s, base, rvalue) : base, to, &base_inst, explicit_too, ambiguous_out);
         if (found_in_base != 0) {
             *inst = base_inst;

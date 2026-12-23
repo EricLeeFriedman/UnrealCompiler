@@ -1,0 +1,24 @@
+// __FUNCTION__ as cl.exe has it in constant expressions and joined to literals, as the
+// engine's TEXT() does. clang's spelling differs, and it joins only the name alone, so run()
+// only asks that there is one; the strings themselves are in the module beside this case.
+namespace N {
+template <class T> struct W {
+  int m() {
+    constexpr const char* n = __FUNCTION__;
+    static_assert(sizeof(__FUNCTION__) > sizeof("W::m"));
+    const wchar_t* wide = L"" __FUNCTION__;
+    const char16_t* sixteen = u"<" __FUNCTION__ u">";
+    return (n[0] != 0) + (wide[0] != 0) * 2 + (sixteen[1] != 0) * 4;
+  }
+};
+template <class T> int f(T) {
+  constexpr const char* n = __FUNCTION__;
+  static_assert(sizeof(__FUNCTION__) > sizeof("f"));
+  const char* joined = "[" __FUNCTION__ "]";
+  return (n[0] != 0) + (joined[1] != 0) * 2;
+}
+}
+int run() {
+  N::W<int> w;
+  return w.m() + N::f(1) * 16;
+}

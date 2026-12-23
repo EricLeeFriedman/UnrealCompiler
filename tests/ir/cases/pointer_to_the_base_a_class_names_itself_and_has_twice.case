@@ -1,0 +1,13 @@
+struct A { int a; };
+struct B : A { int b; };
+struct D : B, A { };
+struct C : A, B { };
+extern "C" A* a_from_d(D* p) { return p; }
+extern "C" A* a_from_c(C* p) { return p; }
+int run() {
+  D d;
+  C c;
+  int from_d = (int)((char*)a_from_d(&d) - (char*)&d);
+  int from_c = (int)((char*)a_from_c(&c) - (char*)&c);
+  return from_d * 10 + from_c + (a_from_d(nullptr) == nullptr);
+}

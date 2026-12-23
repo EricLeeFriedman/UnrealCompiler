@@ -74,6 +74,7 @@ enum : u16 {
     kTypeRefLValue = 1 << 4,   // Function: &
     kTypeRefRValue = 1 << 5,   // Function: &&
     kTypeNoProto = 1 << 6,     // Function: written with no parameter list at all (never in C++)
+    kTypeVectorcall = 1 << 10,  // Function: __vectorcall, a calling convention of its own (the others are one on x64)
     kTypeNoexcept = 1 << 8,    // Function: noexcept, noexcept(true), throw() (part of the type from C++17)
     kTypeNoexceptParam = 1 << 9,  // Function: noexcept(E) of a template value parameter E (d), whose value is not known
     kTypeVariable = 1 << 7,    // Array, in C: a variable-length array, b the node of its bound, which is
@@ -183,6 +184,8 @@ struct TArg {
 };
 UC_ASSERT_PLAIN_DATA(TArg);
 
+const u16 kArgAutoType = 8;  // TArg::reserved2 of a number given to a parameter declared "auto": `type` is its type, and part of it
+
 enum : u8 {
     kInstDependent = 1 << 0,   // an argument is not known: it is a type's name, never instantiated
     kInstBusy = 1 << 1,        // its definition is being chosen
@@ -195,6 +198,7 @@ enum : u8 {
                                  // Why::Substitution if it does not hold. A class template's: its
                                  // requires-clause was checked, kInstClauseFails if it does not hold
     kInstClauseFails = 1 << 6,   // a class template's requires-clause does not hold for the arguments
+    kInstAmbiguous = 1 << 7,     // two partial specializations match and neither is the more specialized: using the class is an error
 };
 
 // A template with its arguments: a specialization of a class template, an alias template or a
@@ -371,7 +375,7 @@ struct BaseSpec {
     u32 inst;
     u8 is_virtual;
     u8 access;  // kBaseSpecPublic, kBaseSpecProtected or kBaseSpecPrivate
-    u16 reserved2;
+    u16 at;     // where its name is written, in tokens from the class's first specifier (0: too far to say)
 };
 UC_ASSERT_PLAIN_DATA(BaseSpec);
 inline constexpr u8 kBaseSpecPublic = 0;
@@ -506,6 +510,10 @@ enum class DiagCode : u16 {
     NoMember,
     MemberInTwoBases,
     AmbiguousConstructor,
+    BaseInTwoPlaces,
+    BaseInaccessible,
+    AmbiguousSpecialization,
+    AmbiguousReference,
     BitFieldTooWide,
     ConstexprNotConstant,
     JumpOutsideLoop,
@@ -661,6 +669,12 @@ struct Sema {
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
+    HashMap<u32, u64> decltype_lambdas; // a Lambda node written in "decltype(...)" to that decltype's place in
+                                        //   decltype_roots << 32 | how many lambdas are written in it up to this one
+    Array<Entity> decltype_roots;       // each decltype with lambdas: its token in `decl`, how many in `inst`
+    bool decltype_lambdas_built;        //   Both are filled the first time one is asked about.
+    Array<u32> noted;                   // the declarations noted_decls gives, found the first time they are
+    bool noted_built;                   //   asked for
     HashMap<u64, u32> outside_defs;     // a class's scope << 32 | a name to the latest function or function
                                         //   template of that name defined outside the class, + 1: an index
                                         //   into outside_list. Filled the first time one is asked for.
@@ -674,6 +688,8 @@ struct Sema {
     Array<Entity> exported_bases;       // the instances of class templates (`decl` their class, `inst`) that a class declared
     bool exported_bases_built;          //   "__declspec(dllexport)" here derives from directly: exported
                                         //   with it. Filled the first time one is asked about.
+    u32 gnu_words;                      // which of the words asked about on hot paths are written in an
+    bool gnu_words_built;               //   "__attribute__" here, one bit each. Filled the first time.
     Array<Entity> instantiated_here;    // the instances of class and function templates (`inst`) this translation
     bool instantiated_here_built;       //   unit explicitly instantiates, "template struct X<int>;" (`decl` that
                                         //   declaration), not extern. Filled the first time one is asked about.
@@ -749,6 +765,7 @@ struct Sema {
                                         //   deduce_call made of them: instance << 2 | its result + 1
     HashMap<u64, u32> assignable_members;  // a class, its instance and how it is assigned (members_assignable) to what its
                                            //   members' assignments answered: Answer + 1, or 4 while it is being worked out
+    HashMap<u64, u32> moved_members;       // a class and a question about moving it (moved_by_members) to the answer
     HashMap<u64, u32> deduction_insts;  // function template << 32 | the instance it is a member of, to an
                                         //   instance with none of the template's own arguments (deduce_call)
     HashMap<u32, u32> spec_insts; // an explicit specialization's class to its instance
@@ -804,6 +821,10 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
 // Whether any declaration in the program has the name `ident` (an identifier), in any scope.
 bool sema_name_is_declared(Sema* s, u32 ident);
+// Whether the file writes "__attribute__((word))" (or "__word__") anywhere, for the words that
+// every declaration, function or call is asked about: looking through each one for a word no file
+// here says costs more than the rest of the work. (A word not in its list: taken as written.)
+bool sema_writes_gnu_attribute(Sema* s, Str word);
 // Like it, but false for a name that only variables and parameters of blocks and functions have (the parser
 // looked those up by scope, so a use it left unresolved is outside them).
 bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident);

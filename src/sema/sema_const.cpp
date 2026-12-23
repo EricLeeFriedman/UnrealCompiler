@@ -7504,11 +7504,21 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
 // "static_cast<uint64_t>(x)" of an object: its class's conversion function to that type,
 // explicit or not, run on it. (Out of eval, whose frame every call made in a constant's
 // evaluation has on the stack.)
-static bool cast_by_conversion(Eval* e, const Value& v, QualType target, Value* out, u32 depth) {
+// `node`: the expression the object is, 0 for a named one. Of conversion functions declared for one or the other ("operator bool()
+// const &" beside "operator bool() &&"), it says which is called.
+static bool cast_by_conversion(Eval* e, const Value& v, u32 node, QualType target, Value* out, u32 depth) {
     Sema* s = e->s;
+    for (u32 steps = 0; steps < 16 && node != 0 && s->p->nodes.data[node].kind == NodeKind::Paren; ++steps) node = s->p->nodes.data[node].first;
+    const NodeKind kind = node != 0 ? s->p->nodes.data[node].kind : NodeKind::Name;
+    const bool named = kind == NodeKind::Name || kind == NodeKind::Subscript || kind == NodeKind::Unary;
+    const bool made = kind == NodeKind::Construct;
     u32 conv_inst = 0;
-    u32 conv = class_conversion_to(s, canonical(s, v.type) & ~kQualMask, target, &conv_inst, true);
+    u32 conv = class_conversion_to(s, type_reference(s, canonical(s, v.type), made), target, &conv_inst, true);
     if (conv == 0) return fail(e, Why::Constant);
+    if (!named && !made) {
+        const QualType own = decl_type(s, conv, conv_inst);
+        if (own != 0 && !is_unresolved(s, own) && (canonical_type(s, own).flags & (kTypeRefLValue | kTypeRefRValue))) return fail(e, Why::Constant);
+    }
     u32 defined = definition_of(s, conv, conv_inst);
     if (defined != 0 && s->p->decls.data[defined].init != 0) conv = defined;
     QualType conv_type = decl_type(s, conv, conv_inst);
@@ -8005,7 +8015,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (static_cast<Tok>(n.op) == Tok::Exclaim && is_record_value(s, v)) {
                 // ("!std::is_same<V, ESkip>()": of the bool its conversion function gives.)
                 Value b = {};
-                if (!cast_by_conversion(e, v, type_builtin(s, Builtin::Bool), &b, depth + 1)) {
+                if (!cast_by_conversion(e, v, n.first, type_builtin(s, Builtin::Bool), &b, depth + 1)) {
                     // (Or by a conversion to a number, "!C<int, 6>{}": made a bool after it.)
                     Eval probe = *e;
                     probe.why = Why::None;
@@ -8408,7 +8418,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                     return true;
                 }
                 const TypeKind target_kind = canonical_type(s, target).kind;
-                if ((target_kind == TypeKind::Builtin || target_kind == TypeKind::Enum) && n.kind != NodeKind::Construct) return cast_by_conversion(e, v, target, out, depth);
+                if ((target_kind == TypeKind::Builtin || target_kind == TypeKind::Enum) && n.kind != NodeKind::Construct) return cast_by_conversion(e, v, operand, target, out, depth);
                 if (e->cells == nullptr || canonical_type(s, target).kind != TypeKind::Record || n.kind == NodeKind::CStyleCast ||
                     kw_at(s, n.tok) != Kw::static_cast_) {
                     return fail(e, Why::Constant);
@@ -8998,7 +9008,7 @@ bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out) {
     object.object = static_cast<u32>(in.value);
     object.type = in.type;
     Value v = {};
-    if (!cast_by_conversion(&e, object, canonical(s, to) & ~kQualMask, &v, 0) || v.object != 0 || own_kind(s, v)) return false;
+    if (!cast_by_conversion(&e, object, 0, canonical(s, to) & ~kQualMask, &v, 0) || v.object != 0 || own_kind(s, v)) return false;
     *out = {};
     out->kind = ArgKind::Value;
     out->type = v.type != 0 ? v.type : canonical(s, to) & ~kQualMask;
@@ -9017,7 +9027,7 @@ bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value)
     Value object = {};
     Value result = {};
     bool ok = local_object(&e, canonical(s, type) & ~kQualMask, 0, &object, 0) && is_record_value(s, object) &&
-              cast_by_conversion(&e, object, to, &result, 0) && result.object == 0 && !own_kind(s, result);
+              cast_by_conversion(&e, object, 0, to, &result, 0) && result.object == 0 && !own_kind(s, result);
     if (ok) *value = result.bits != 0;
     temp_end(temp);
     return ok;

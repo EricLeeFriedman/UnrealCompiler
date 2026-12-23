@@ -10,7 +10,7 @@ L0:
   store i32 2, ptr %t0, align 4
   %t1 = getelementptr inbounds i8, ptr %v31, i64 8
   store i32 3, ptr %t1, align 4
-  %t2 = call i32 @"??$g@H$02$01H@@YAHAEAY02$$CBDAEAY01$$CBDH@Z"(ptr @.str.0, ptr @.str.1, i32 1)
+  %t2 = call i32 @"??$g@H$02$01H@@YAHAEAY02$$CBDAEAY01$$CBDH@Z"(ptr @.str.1, ptr @.str.0, i32 1)
   %t3 = call i32 @"??$sum@$02@@YAHAEAY02H@Z"(ptr %v31)
   %t4 = add nsw i32 %t2, %t3
   ret i32 %t4
@@ -46,9 +46,9 @@ L0:
 
 $"??$sum@$02@@YAHAEAY02H@Z" = comdat any
 
-@.str.0 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
+@.str.0 = private unnamed_addr constant [2 x i8] c"c\00", align 1
 
-@.str.1 = private unnamed_addr constant [2 x i8] c"c\00", align 1
+@.str.1 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

@@ -101,10 +101,10 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = call ptr @"??0View@@QEAA@PEBDH@Z"(ptr %ret, ptr %t0, i32 %t3)
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = load ptr, ptr %this.addr, align 8
+  %t4 = call ptr @"??0View@@QEAA@PEBDH@Z"(ptr %ret, ptr %t3, i32 %t2)
   ret void
 }
 

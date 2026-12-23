@@ -8,10 +8,10 @@ L0:
   %this.addr = alloca ptr, align 8
   %v35 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
-  %t0 = load i32, ptr @"?Everything@FlushState@M@UE@@3W4E@23@A", align 4
-  %t1 = call i32 @"??UM@UE@@YA?AW4E@01@W4201@0@Z"(i32 1, i32 4)
-  %t2 = call i32 @"??SM@UE@@YA?AW4E@01@W4201@@Z"(i32 %t1)
-  %t3 = call i32 @"??IM@UE@@YA?AW4E@01@W4201@0@Z"(i32 %t0, i32 %t2)
+  %t0 = call i32 @"??UM@UE@@YA?AW4E@01@W4201@0@Z"(i32 1, i32 4)
+  %t1 = call i32 @"??SM@UE@@YA?AW4E@01@W4201@@Z"(i32 %t0)
+  %t2 = load i32, ptr @"?Everything@FlushState@M@UE@@3W4E@23@A", align 4
+  %t3 = call i32 @"??IM@UE@@YA?AW4E@01@W4201@0@Z"(i32 %t2, i32 %t1)
   store i32 %t3, ptr %v35, align 4
   %t4 = load i32, ptr @"?Everything@FlushState@M@UE@@3W4E@23@A", align 4
   %t5 = load ptr, ptr %this.addr, align 8

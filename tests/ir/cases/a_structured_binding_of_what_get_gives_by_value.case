@@ -1,0 +1,8 @@
+namespace std { template<class> struct tuple_size; template<unsigned long long, class> struct tuple_element; }
+int trace;
+struct D { int v; D(int x) : v(x) {} D(const D& o) : v(o.v) {} ~D() { trace = trace * 10 + v; } };
+struct U { template<int I> D get() const { return D(I + 3); } };
+struct T { template<int I> short get() const { return I + 1; } };
+namespace std { template<> struct tuple_size<T> { static constexpr int value = 2; }; template<unsigned long long I> struct tuple_element<I, T> { using type = long long; };
+template<> struct tuple_size<U> { static constexpr int value = 2; }; template<unsigned long long I> struct tuple_element<I, U> { using type = D; }; }
+int run() { long long sum = 0; { auto [c, d] = U{}; auto [a, b] = T{}; c.v += 2; sum = c.v * 100 + d.v + a * 10000 + b * 100000; } return sum * 100 + trace; }

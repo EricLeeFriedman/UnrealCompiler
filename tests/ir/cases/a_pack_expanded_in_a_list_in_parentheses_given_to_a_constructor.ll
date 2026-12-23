@@ -58,19 +58,19 @@ L0:
   %m3 = alloca [16 x i8], align 8
   %v65 = alloca i32, align 4
   store i32 %a0, ptr %v65, align 4
-  %t0 = call i32 @"?id@S@@SAHXZ"()
-  store i32 %t0, ptr %m2, align 4
-  %t1 = getelementptr inbounds i8, ptr %m2, i64 4
-  %t2 = call i32 @"?id@U@@SAHXZ"()
-  store i32 %t2, ptr %t1, align 4
+  %t0 = load i32, ptr %v65, align 4
+  %t1 = call i32 @"?id@S@@SAHXZ"()
+  store i32 %t1, ptr %m2, align 4
+  %t2 = getelementptr inbounds i8, ptr %m2, i64 4
+  %t3 = call i32 @"?id@U@@SAHXZ"()
+  store i32 %t3, ptr %t2, align 4
   store ptr %m2, ptr %m1, align 8
-  %t3 = getelementptr inbounds i8, ptr %m1, i64 8
-  %t4 = getelementptr inbounds i8, ptr %m2, i64 8
-  store ptr %t4, ptr %t3, align 8
+  %t4 = getelementptr inbounds i8, ptr %m1, i64 8
+  %t5 = getelementptr inbounds i8, ptr %m2, i64 8
+  store ptr %t5, ptr %t4, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m3, ptr align 8 %m1, i64 16, i1 false)
-  %t5 = call ptr @"??0?$View@H@@QEAA@V?$initializer_list@H@std@@@Z"(ptr %m0, ptr %m3)
-  %t6 = load i32, ptr %v65, align 4
-  %t7 = call i32 @"?take@@YAHU?$View@H@@H@Z"(ptr %m0, i32 %t6)
+  %t6 = call ptr @"??0?$View@H@@QEAA@V?$initializer_list@H@std@@@Z"(ptr %m0, ptr %m3)
+  %t7 = call i32 @"?take@@YAHU?$View@H@@H@Z"(ptr %m0, i32 %t0)
   ret i32 %t7
 }
 

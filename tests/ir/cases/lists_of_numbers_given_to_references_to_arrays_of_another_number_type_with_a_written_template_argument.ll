@@ -4,8 +4,8 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [12 x i8], align 4
-  %m1 = alloca [4 x i8], align 2
-  %m2 = alloca [8 x i8], align 4
+  %m1 = alloca [8 x i8], align 4
+  %m2 = alloca [4 x i8], align 2
   %m3 = alloca [12 x i8], align 4
   %v27 = alloca i32, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 12, i1 false)
@@ -16,17 +16,17 @@ L0:
   store i32 3, ptr %t1, align 4
   %t2 = call i32 @"??$sizes@D$02$02@@YAHAEAY02$$CBDAEAY02$$CBI@Z"(ptr @.str.0, ptr %m0)
   store i32 %t2, ptr %v27, align 4
-  call void @llvm.memset.p0.i64(ptr align 2 %m1, i8 0, i64 4, i1 false)
-  %t3 = trunc i32 55295 to i16
-  store i16 %t3, ptr %m1, align 2
-  %t4 = getelementptr inbounds i8, ptr %m1, i64 2
-  %t5 = trunc i32 55296 to i16
-  store i16 %t5, ptr %t4, align 2
-  call void @llvm.memset.p0.i64(ptr align 4 %m2, i8 0, i64 8, i1 false)
-  store i32 7, ptr %m2, align 4
-  %t6 = getelementptr inbounds i8, ptr %m2, i64 4
-  store i32 8, ptr %t6, align 4
-  %t7 = call i32 @"??$sizes@_W$01$01@@YAHAEAY01$$CB_WAEAY01$$CBI@Z"(ptr %m1, ptr %m2)
+  call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 8, i1 false)
+  store i32 7, ptr %m1, align 4
+  %t3 = getelementptr inbounds i8, ptr %m1, i64 4
+  store i32 8, ptr %t3, align 4
+  call void @llvm.memset.p0.i64(ptr align 2 %m2, i8 0, i64 4, i1 false)
+  %t4 = trunc i32 55295 to i16
+  store i16 %t4, ptr %m2, align 2
+  %t5 = getelementptr inbounds i8, ptr %m2, i64 2
+  %t6 = trunc i32 55296 to i16
+  store i16 %t6, ptr %t5, align 2
+  %t7 = call i32 @"??$sizes@_W$01$01@@YAHAEAY01$$CB_WAEAY01$$CBI@Z"(ptr %m2, ptr %m1)
   %t8 = load i32, ptr %v27, align 4
   %t9 = add nsw i32 %t8, %t7
   store i32 %t9, ptr %v27, align 4

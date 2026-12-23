@@ -145,11 +145,11 @@ define linkonce_odr dso_local i32 @"?Run@Owner@@QEAAHXZ"(ptr %this) comdat {
 L0:
   %m0 = alloca [16 x i8], align 8
   %m1 = alloca [1 x i8], align 1
-  %m2 = alloca [4 x i8], align 4
-  %m3 = alloca [16 x i8], align 8
-  %m4 = alloca [4 x i8], align 4
+  %m2 = alloca [16 x i8], align 8
+  %m3 = alloca [4 x i8], align 4
+  %m4 = alloca [1 x i8], align 1
   %m5 = alloca [16 x i8], align 8
-  %m6 = alloca [1 x i8], align 1
+  %m6 = alloca [4 x i8], align 4
   %this.addr = alloca ptr, align 8
   %v26 = alloca i32, align 4
   %v27 = alloca [16 x i8], align 8
@@ -164,12 +164,12 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v27, ptr align 8 %m0, i64 16, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v34, ptr align 1 %m1, i64 1, i1 false)
   store i32 4, ptr %v36, align 4
-  store float 0x4004000000000000, ptr %m2, align 4
-  %t2 = call ptr @"??0Names@@QEAA@AEBH@Z"(ptr %m3, ptr %v36)
-  call void @"lambda.2"(ptr %v27, i1 zeroext false, i32 0, ptr %m2, ptr %m3, ptr %v34)
-  store i32 7, ptr %m4, align 4
+  %t2 = call ptr @"??0Names@@QEAA@AEBH@Z"(ptr %m2, ptr %v36)
+  store float 0x4004000000000000, ptr %m3, align 4
+  call void @"lambda.2"(ptr %v27, i1 zeroext false, i32 0, ptr %m3, ptr %m2, ptr %v34)
   %t3 = call ptr @"??0Names@@QEAA@AEBH@Z"(ptr %m5, ptr %v36)
-  call void @"lambda.4"(ptr %v27, i1 zeroext true, i32 8, ptr %m4, ptr %m5, ptr %m6)
+  store i32 7, ptr %m6, align 4
+  call void @"lambda.4"(ptr %v27, i1 zeroext true, i32 8, ptr %m6, ptr %m5, ptr %m4)
   %t4 = load i32, ptr %v26, align 4
   ret i32 %t4
 }

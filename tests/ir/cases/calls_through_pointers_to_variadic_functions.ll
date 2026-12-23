@@ -20,11 +20,11 @@ L0:
   br i1 %t2, label %L1, label %L2
 L1:
   %t3 = load ptr, ptr @"?s_print@internal@xa@@3P6AHPEBDZZEA", align 8
-  %t4 = load float, ptr %v26, align 4
-  %t5 = fpext float %t4 to double
-  %t6 = load i8, ptr %v27, align 1
-  %t7 = sext i8 %t6 to i32
-  %t8 = call i32 (ptr, ...) %t3(ptr @.str.0, i32 1, double %t5, i32 %t7)
+  %t4 = load i8, ptr %v27, align 1
+  %t5 = sext i8 %t4 to i32
+  %t6 = load float, ptr %v26, align 4
+  %t7 = fpext float %t6 to double
+  %t8 = call i32 (ptr, ...) %t3(ptr @.str.0, i32 1, double %t7, i32 %t5)
   %t9 = load i32, ptr %v25, align 4
   %t10 = add nsw i32 %t9, %t8
   store i32 %t10, ptr %v25, align 4

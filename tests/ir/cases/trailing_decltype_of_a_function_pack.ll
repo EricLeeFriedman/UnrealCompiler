@@ -3,14 +3,14 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [8 x i8], align 8
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [1 x i8], align 1
   %v36 = alloca i32, align 4
   store i32 3, ptr %v36, align 4
   %t0 = call i32 @"??$A1@HN@@YAHHN@Z"(i32 1, double 0x4000000000000000)
-  store i8 99, ptr %m0, align 1
-  store double 0x3FF8000000000000, ptr %m1, align 8
-  %t1 = call i32 @"??$A2@HDN@@YAHAEBHAEBDAEBN@Z"(ptr %v36, ptr %m0, ptr %m1)
+  store double 0x3FF8000000000000, ptr %m0, align 8
+  store i8 99, ptr %m1, align 1
+  %t1 = call i32 @"??$A2@HDN@@YAHAEBHAEBDAEBN@Z"(ptr %v36, ptr %m1, ptr %m0)
   %t2 = add nsw i32 %t0, %t1
   %t3 = call i32 @"??$A3@HHH@@YAHHHH@Z"(i32 100, i32 1, i32 2)
   %t4 = add nsw i32 %t2, %t3

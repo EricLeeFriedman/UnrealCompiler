@@ -24,9 +24,9 @@ L0:
   %t3 = call ptr @"??0F@@QEAA@H@Z"(ptr %m3, i32 %t2)
   call void @"??RF@@QEBA?AU0@HH@Z"(ptr %m3, ptr sret([4 x i8]) align 4 %m4, i32 1, i32 2)
   call void @"??RF@@QEBA?AU0@H@Z"(ptr %m4, ptr sret([4 x i8]) align 4 %m5, i32 3)
-  %t4 = load i32, ptr %v27, align 4
-  %t5 = load i32, ptr %v28, align 4
-  %t6 = call ptr @"??0F@@QEAA@HH@Z"(ptr %m6, i32 %t4, i32 %t5)
+  %t4 = load i32, ptr %v28, align 4
+  %t5 = load i32, ptr %v27, align 4
+  %t6 = call ptr @"??0F@@QEAA@HH@Z"(ptr %m6, i32 %t5, i32 %t4)
   call void @"??RF@@QEBA?AU0@H@Z"(ptr %m6, ptr sret([4 x i8]) align 4 %m7, i32 1)
   call void @"??RF@@QEBA?AU0@H@Z"(ptr %m7, ptr sret([4 x i8]) align 4 %m8, i32 2)
   %t7 = load i32, ptr %v27, align 4

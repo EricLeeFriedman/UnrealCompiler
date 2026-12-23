@@ -68,9 +68,9 @@ L0:
   %v19 = alloca ptr, align 8
   store ptr %a0, ptr %v18, align 8
   store ptr %a1, ptr %v19, align 8
-  %t0 = load ptr, ptr %v18, align 8
-  %t1 = load ptr, ptr %v19, align 8
-  %t2 = call zeroext i1 @"??8@YA_NAEBUG@@0@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v19, align 8
+  %t1 = load ptr, ptr %v18, align 8
+  %t2 = call zeroext i1 @"??8@YA_NAEBUG@@0@Z"(ptr %t1, ptr %t0)
   %t3 = xor i1 %t2, true
   ret i1 %t3
 }

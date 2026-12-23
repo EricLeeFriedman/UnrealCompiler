@@ -32,9 +32,9 @@ L0:
   store ptr %a0, ptr %v79, align 8
   store ptr %a1, ptr %v81, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v79, align 8
-  %t2 = load ptr, ptr %v81, align 8
-  call void @"??$BindSP@UW@@$$V@?$TReg@$$A6AHXZ@@QEAAXPEBUW@@P81@EBAHXZ@Z"(ptr %t0, ptr %t1, ptr %t2)
+  %t1 = load ptr, ptr %v81, align 8
+  %t2 = load ptr, ptr %v79, align 8
+  call void @"??$BindSP@UW@@$$V@?$TReg@$$A6AHXZ@@QEAAXPEBUW@@P81@EBAHXZ@Z"(ptr %t0, ptr %t2, ptr %t1)
   ret void
 }
 

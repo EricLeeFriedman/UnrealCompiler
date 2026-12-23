@@ -1,0 +1,16 @@
+int g = 3;
+template<class T> int& bound = g;
+template<class T> T zero{};
+template<class T> auto& referred = zero<T>;
+template<int N> const int& kept = N;
+template<typename T> int made(T::value);
+struct Foo { static constexpr int value = 10; };
+
+int run() {
+    int& r = bound<int>;
+    r = 5;
+    int x = g + bound<int> + bound<char>;
+    referred<int> = 4;
+    x = x * 100 + zero<int> + referred<long> + kept<3>;
+    return x * 100 + made<Foo>;
+}

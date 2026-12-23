@@ -79,17 +79,17 @@ L0:
   %v37 = alloca ptr, align 8
   store ptr %a0, ptr %v36, align 8
   store ptr %a1, ptr %v37, align 8
-  %t0 = load ptr, ptr %v36, align 8
-  %t1 = load ptr, ptr %v37, align 8
-  %t2 = call i64 @"??$?D$01M@@YA?AU?$Vec@$01M@@AEBU0@0@Z"(ptr %t0, ptr %t1)
-  store i64 %t2, ptr %m0, align 4
-  %t3 = load ptr, ptr %v36, align 8
-  %t4 = getelementptr inbounds i8, ptr %t3, i64 8
+  %t0 = load ptr, ptr %v37, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load ptr, ptr %v36, align 8
+  %t3 = getelementptr inbounds i8, ptr %t2, i64 8
+  %t4 = call i64 @"??$?D$01M@@YA?AU?$Vec@$01M@@AEBU0@0@Z"(ptr %t3, ptr %t1)
+  store i64 %t4, ptr %m0, align 4
   %t5 = load ptr, ptr %v37, align 8
-  %t6 = getelementptr inbounds i8, ptr %t5, i64 8
-  %t7 = call i64 @"??$?D$01M@@YA?AU?$Vec@$01M@@AEBU0@0@Z"(ptr %t4, ptr %t6)
+  %t6 = load ptr, ptr %v36, align 8
+  %t7 = call i64 @"??$?D$01M@@YA?AU?$Vec@$01M@@AEBU0@0@Z"(ptr %t6, ptr %t5)
   store i64 %t7, ptr %m1, align 4
-  call void @"??$join@$03M@@YA?AU?$Vec@$03M@@AEBU?$Vec@$01M@@0@Z"(ptr sret([16 x i8]) align 4 %ret, ptr %m0, ptr %m1)
+  call void @"??$join@$03M@@YA?AU?$Vec@$03M@@AEBU?$Vec@$01M@@0@Z"(ptr sret([16 x i8]) align 4 %ret, ptr %m1, ptr %m0)
   ret void
 }
 
@@ -140,17 +140,17 @@ L0:
   %v37 = alloca ptr, align 8
   store ptr %a0, ptr %v36, align 8
   store ptr %a1, ptr %v37, align 8
-  %t0 = load ptr, ptr %v36, align 8
-  %t1 = load ptr, ptr %v37, align 8
-  %t2 = call i32 @"??$?DM@@YA?AU?$Vec@$00M@@AEBU0@0@Z"(ptr %t0, ptr %t1)
-  store i32 %t2, ptr %m1, align 4
-  %t3 = load ptr, ptr %v36, align 8
-  %t4 = getelementptr inbounds i8, ptr %t3, i64 4
+  %t0 = load ptr, ptr %v37, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 4
+  %t2 = load ptr, ptr %v36, align 8
+  %t3 = getelementptr inbounds i8, ptr %t2, i64 4
+  %t4 = call i32 @"??$?DM@@YA?AU?$Vec@$00M@@AEBU0@0@Z"(ptr %t3, ptr %t1)
+  store i32 %t4, ptr %m1, align 4
   %t5 = load ptr, ptr %v37, align 8
-  %t6 = getelementptr inbounds i8, ptr %t5, i64 4
-  %t7 = call i32 @"??$?DM@@YA?AU?$Vec@$00M@@AEBU0@0@Z"(ptr %t4, ptr %t6)
+  %t6 = load ptr, ptr %v36, align 8
+  %t7 = call i32 @"??$?DM@@YA?AU?$Vec@$00M@@AEBU0@0@Z"(ptr %t6, ptr %t5)
   store i32 %t7, ptr %m2, align 4
-  %t8 = call i64 @"??$join@$01M@@YA?AU?$Vec@$01M@@AEBU?$Vec@$00M@@0@Z"(ptr %m1, ptr %m2)
+  %t8 = call i64 @"??$join@$01M@@YA?AU?$Vec@$01M@@AEBU?$Vec@$00M@@0@Z"(ptr %m2, ptr %m1)
   store i64 %t8, ptr %m0, align 4
   %t9 = load i64, ptr %m0, align 4
   ret i64 %t9

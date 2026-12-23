@@ -232,13 +232,13 @@ L0:
   store [3 x float] %t24, ptr %v110, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 16 %m1, ptr align 16 %v104, i64 32, i1 false)
   %t25 = call i32 @"?call@@YAHP6Q?AUH2@@U1@@Z0@Z"(ptr @"?swap@@YQ?AUH2@@U1@@Z", ptr %m1)
-  %t26 = load <4 x float>, ptr %v102, align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 16 %m2, ptr align 16 %v104, i64 32, i1 false)
+  %t26 = load <4 x float>, ptr %v103, align 1
   %t27 = load <4 x float>, ptr %v102, align 1
   %t28 = load <4 x float>, ptr %v102, align 1
   %t29 = load <4 x float>, ptr %v102, align 1
-  %t30 = load <4 x float>, ptr %v103, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 16 %m2, ptr align 16 %v104, i64 32, i1 false)
-  %t31 = call x86_vectorcallcc i32 @"?spill@@YQHT__m128@@0000UH2@@@Z"(<4 x float> %t26, <4 x float> %t27, <4 x float> %t28, <4 x float> %t29, <4 x float> %t30, ptr %m2)
+  %t30 = load <4 x float>, ptr %v102, align 1
+  %t31 = call x86_vectorcallcc i32 @"?spill@@YQHT__m128@@0000UH2@@@Z"(<4 x float> %t30, <4 x float> %t29, <4 x float> %t28, <4 x float> %t27, <4 x float> %t26, ptr %m2)
   %t32 = mul nsw i32 %t31, 10
   %t33 = add nsw i32 %t25, %t32
   %t34 = load float, ptr %v110, align 4

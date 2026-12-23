@@ -50,12 +50,12 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %v53 = alloca ptr, align 8
   store ptr %a0, ptr %v53, align 8
-  %t0 = load ptr, ptr %v53, align 8
-  %t1 = call ptr @"?data_of@@YAPEBHAEBUArr@@@Z"(ptr %t0)
-  %t2 = load ptr, ptr %v53, align 8
-  %t3 = call i32 @"?num_of@@YAHAEBUArr@@@Z"(ptr %t2)
-  %t4 = load i8, ptr %m0, align 1
-  %t5 = call i32 @"??$count_same@HUSame@@@@YAHPEBHHUSame@@@Z"(ptr %t1, i32 %t3, i8 %t4)
+  %t0 = load i8, ptr %m0, align 1
+  %t1 = load ptr, ptr %v53, align 8
+  %t2 = call i32 @"?num_of@@YAHAEBUArr@@@Z"(ptr %t1)
+  %t3 = load ptr, ptr %v53, align 8
+  %t4 = call ptr @"?data_of@@YAPEBHAEBUArr@@@Z"(ptr %t3)
+  %t5 = call i32 @"??$count_same@HUSame@@@@YAHPEBHHUSame@@@Z"(ptr %t4, i32 %t2, i8 %t0)
   ret i32 %t5
 }
 
@@ -66,10 +66,10 @@ L0:
   %m0 = alloca [4 x i8], align 4
   %v57 = alloca i32, align 4
   store i32 %a0, ptr %v57, align 4
-  %t0 = load i32, ptr %v57, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
-  %t1 = load i32, ptr %m0, align 4
-  %t2 = call i32 @"??$size_of@HU?$Pick@X@@@@YAHHU?$Pick@X@@@Z"(i32 %t0, i32 %t1)
+  %t0 = load i32, ptr %m0, align 4
+  %t1 = load i32, ptr %v57, align 4
+  %t2 = call i32 @"??$size_of@HU?$Pick@X@@@@YAHHU?$Pick@X@@@Z"(i32 %t1, i32 %t0)
   ret i32 %t2
 }
 
@@ -81,10 +81,10 @@ L0:
   %m1 = alloca [4 x i8], align 4
   %v61 = alloca i64, align 8
   store i64 %a0, ptr %v61, align 8
-  %t0 = load i64, ptr %v61, align 8
-  %t1 = call ptr @"??0?$Made@N@@QEAA@XZ"(ptr %m0)
-  %t2 = load i32, ptr %m0, align 4
-  %t3 = call i64 @"??$size_of@_JU?$Made@N@@@@YA_J_JU?$Made@N@@@Z"(i64 %t0, i32 %t2)
+  %t0 = call ptr @"??0?$Made@N@@QEAA@XZ"(ptr %m0)
+  %t1 = load i32, ptr %m0, align 4
+  %t2 = load i64, ptr %v61, align 8
+  %t3 = call i64 @"??$size_of@_JU?$Made@N@@@@YA_J_JU?$Made@N@@@Z"(i64 %t2, i32 %t1)
   %t4 = call ptr @"??0?$Made@N@@QEAA@XZ"(ptr %m1)
   %t5 = load i32, ptr %m1, align 4
   %t6 = sext i32 %t5 to i64
@@ -115,16 +115,16 @@ L1:
 L2:
   %t3 = load ptr, ptr %v32, align 8
   %t4 = load i32, ptr %v38, align 4
-  %t5 = sub nsw i32 %t4, 1
-  %t6 = sext i32 %t5 to i64
-  %t7 = mul i64 %t6, 4
-  %t8 = getelementptr inbounds i8, ptr %t3, i64 %t7
-  %t9 = load ptr, ptr %v32, align 8
-  %t10 = load i32, ptr %v38, align 4
+  %t5 = sext i32 %t4 to i64
+  %t6 = mul i64 %t5, 4
+  %t7 = getelementptr inbounds i8, ptr %t3, i64 %t6
+  %t8 = load ptr, ptr %v32, align 8
+  %t9 = load i32, ptr %v38, align 4
+  %t10 = sub nsw i32 %t9, 1
   %t11 = sext i32 %t10 to i64
   %t12 = mul i64 %t11, 4
-  %t13 = getelementptr inbounds i8, ptr %t9, i64 %t12
-  %t14 = call zeroext i1 @"??$?RHH@Same@@QEBA_NAEBH0@Z"(ptr %v34, ptr %t8, ptr %t13)
+  %t13 = getelementptr inbounds i8, ptr %t8, i64 %t12
+  %t14 = call zeroext i1 @"??$?RHH@Same@@QEBA_NAEBH0@Z"(ptr %v34, ptr %t13, ptr %t7)
   br i1 %t14, label %L5, label %L6
 L5:
   br label %L7

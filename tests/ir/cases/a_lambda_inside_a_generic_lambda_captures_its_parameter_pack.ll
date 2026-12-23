@@ -30,11 +30,11 @@ L0:
   store ptr %c0, ptr %v33, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
   store ptr %c1, ptr %v34, align 8
-  %t0 = load ptr, ptr %v33, align 8
+  %t0 = load ptr, ptr %v34, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = load ptr, ptr %v34, align 8
+  %t2 = load ptr, ptr %v33, align 8
   %t3 = load i32, ptr %t2, align 4
-  %t4 = call i32 @"?sum@@YAHHH@Z"(i32 %t1, i32 %t3)
+  %t4 = call i32 @"?sum@@YAHHH@Z"(i32 %t3, i32 %t1)
   ret i32 %t4
 }
 

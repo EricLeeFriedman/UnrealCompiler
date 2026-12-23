@@ -79,11 +79,11 @@ L0:
   %v33 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v33, align 8
-  %t0 = load ptr, ptr %v33, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t3 = load i32, ptr %t2, align 4
-  call void @"?write@@YAXAEAUOS@@H@Z"(ptr %t0, i32 %t3)
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = load ptr, ptr %v33, align 8
+  call void @"?write@@YAXAEAUOS@@H@Z"(ptr %t3, i32 %t2)
   ret void
 }
 

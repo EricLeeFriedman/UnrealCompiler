@@ -33,17 +33,17 @@ L3:
   call void @"abort"()
   br label %L4
 L4:
-  %t7 = getelementptr inbounds i8, ptr @"counts", i64 4
-  %t8 = sext i32 2 to i64
-  %t9 = mul i64 %t8, 4
-  %t10 = getelementptr inbounds i8, ptr %t7, i64 %t9
-  %t11 = load i32, ptr %t10, align 4
-  %t12 = getelementptr inbounds i8, ptr @"named", i64 1
-  %t13 = sext i32 1 to i64
-  %t14 = getelementptr inbounds i8, ptr %t12, i64 %t13
-  %t15 = load i8, ptr %t14, align 1
-  %t16 = sext i8 %t15 to i32
-  %t17 = call i32 @"add"(i32 %t11, i32 %t16)
+  %t7 = getelementptr inbounds i8, ptr @"named", i64 1
+  %t8 = sext i32 1 to i64
+  %t9 = getelementptr inbounds i8, ptr %t7, i64 %t8
+  %t10 = load i8, ptr %t9, align 1
+  %t11 = sext i8 %t10 to i32
+  %t12 = getelementptr inbounds i8, ptr @"counts", i64 4
+  %t13 = sext i32 2 to i64
+  %t14 = mul i64 %t13, 4
+  %t15 = getelementptr inbounds i8, ptr %t12, i64 %t14
+  %t16 = load i32, ptr %t15, align 4
+  %t17 = call i32 @"add"(i32 %t16, i32 %t11)
   %t18 = getelementptr inbounds i8, ptr @"empty", i64 4
   %t19 = load i32, ptr %t18, align 4
   %t20 = add nsw i32 %t17, %t19

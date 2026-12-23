@@ -3,12 +3,12 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
+  %m0 = alloca [8 x i8], align 8
   %m1 = alloca [8 x i8], align 8
-  %m2 = alloca [8 x i8], align 8
-  %m3 = alloca [4 x i8], align 4
+  %m2 = alloca [4 x i8], align 4
+  %m3 = alloca [8 x i8], align 8
   %m4 = alloca [8 x i8], align 8
-  %m5 = alloca [8 x i8], align 8
+  %m5 = alloca [4 x i8], align 4
   %v65 = alloca [2 x double], align 8
   %v66 = alloca [8 x i8], align 8
   %v67 = alloca [1 x i8], align 1
@@ -18,23 +18,23 @@ L0:
   store double 0x4000000000000000, ptr %t0, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v66, i8 0, i64 8, i1 false)
   store ptr %v65, ptr %v66, align 8
-  call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
-  store i32 2, ptr %m0, align 4
-  %t1 = load i32, ptr %m0, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v66, i64 8, i1 false)
+  %t1 = load i64, ptr %m0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v66, i64 8, i1 false)
   %t2 = load i64, ptr %m1, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %v66, i64 8, i1 false)
-  %t3 = load i64, ptr %m2, align 8
-  %t4 = call i32 @"?ForEach@?$Impl@HU?$Meta@$$V@@NN@@QEBAHHUA3@@U?$R@N@@1@Z"(ptr %v67, i32 1, i32 %t1, i64 %t2, i64 %t3)
+  call void @llvm.memset.p0.i64(ptr align 4 %m2, i8 0, i64 4, i1 false)
+  store i32 2, ptr %m2, align 4
+  %t3 = load i32, ptr %m2, align 4
+  %t4 = call i32 @"?ForEach@?$Impl@HU?$Meta@$$V@@NN@@QEBAHHUA3@@U?$R@N@@1@Z"(ptr %v67, i32 1, i32 %t3, i64 %t2, i64 %t1)
   %t5 = mul nsw i32 %t4, 100
-  call void @llvm.memset.p0.i64(ptr align 4 %m3, i8 0, i64 4, i1 false)
-  store i32 4, ptr %m3, align 4
-  %t6 = load i32, ptr %m3, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m3, ptr align 8 %v66, i64 8, i1 false)
+  %t6 = load i64, ptr %m3, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m4, ptr align 8 %v66, i64 8, i1 false)
   %t7 = load i64, ptr %m4, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m5, ptr align 8 %v66, i64 8, i1 false)
-  %t8 = load i64, ptr %m5, align 8
-  %t9 = call i32 @"?ForEach@?$Impl@HU?$Meta@$$V@@NN@@QEBAHHUA2@@U?$R@N@@1@Z"(ptr %v67, i32 3, i32 %t6, i64 %t7, i64 %t8)
+  call void @llvm.memset.p0.i64(ptr align 4 %m5, i8 0, i64 4, i1 false)
+  store i32 4, ptr %m5, align 4
+  %t8 = load i32, ptr %m5, align 4
+  %t9 = call i32 @"?ForEach@?$Impl@HU?$Meta@$$V@@NN@@QEBAHHUA2@@U?$R@N@@1@Z"(ptr %v67, i32 3, i32 %t8, i64 %t7, i64 %t6)
   %t10 = add nsw i32 %t5, %t9
   ret i32 %t10
 }

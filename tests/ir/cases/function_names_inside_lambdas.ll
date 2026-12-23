@@ -118,9 +118,9 @@ L0:
   %m0 = alloca [4 x i8], align 4
   %v46 = alloca [4 x i8], align 4
   %t0 = call ptr @"??0K@A23@@QEAA@H@Z"(ptr %v46, i32 1)
+  %t1 = sext i32 0 to i64
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
   store i32 1, ptr %m0, align 4
-  %t1 = sext i32 0 to i64
   %t2 = call i32 @"?f@A23@@YAHPEAUO@B@1@AEBU?$TT@H@31@W4E@31@P6AHD@Z_K_N@Z"(ptr null, ptr %m0, i32 0, ptr null, i64 %t1, i1 zeroext false)
   %t3 = load i32, ptr %v46, align 4
   %t4 = mul nsw i32 %t3, 7

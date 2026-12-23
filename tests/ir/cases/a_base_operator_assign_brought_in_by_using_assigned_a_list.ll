@@ -11,7 +11,7 @@ L0:
   %t1 = sitofp i32 0 to float
   %t2 = sitofp i32 0 to float
   %t3 = sitofp i32 0 to float
-  %t4 = call ptr @"??0V4@@QEAA@MMMM@Z"(ptr %m0, float %t0, float %t1, float %t2, float %t3)
+  %t4 = call ptr @"??0V4@@QEAA@MMMM@Z"(ptr %m0, float %t3, float %t2, float %t1, float %t0)
   %t5 = call ptr @"??0?$JV@UV4@@@@QEAA@AEBUV4@@@Z"(ptr %v45, ptr %m0)
   store ptr @"??_7JV4@@6B@", ptr %v45, align 8
   %t6 = sitofp i32 1 to float

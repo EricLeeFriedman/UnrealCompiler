@@ -103,15 +103,15 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %t0, align 8
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = sext i32 %t2 to i64
-  %t4 = load ptr, ptr %this.addr, align 8
-  %t5 = getelementptr inbounds i8, ptr %t4, i64 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load ptr, ptr %t1, align 8
+  %t3 = load i16, ptr %t2, align 2
+  %t4 = sext i16 %t3 to i32
+  %t5 = load ptr, ptr %this.addr, align 8
   %t6 = load ptr, ptr %t5, align 8
-  %t7 = load i16, ptr %t6, align 2
-  %t8 = sext i16 %t7 to i32
-  %t9 = call ptr @"??0?$Pair@_JH@@QEAA@_JH@Z"(ptr %ret, i64 %t3, i32 %t8)
+  %t7 = load i32, ptr %t6, align 4
+  %t8 = sext i32 %t7 to i64
+  %t9 = call ptr @"??0?$Pair@_JH@@QEAA@_JH@Z"(ptr %ret, i64 %t8, i32 %t4)
   ret void
 }
 

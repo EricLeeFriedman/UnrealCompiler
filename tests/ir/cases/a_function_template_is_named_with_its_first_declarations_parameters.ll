@@ -9,7 +9,7 @@ L0:
   %t0 = load i64, ptr %m0, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %m1, i8 0, i64 8, i1 false)
   %t1 = load i64, ptr %m1, align 8
-  call void @"??$Fill@U?$It@H@N@@@@YAXU?$It@H@N@@0_N@Z"(i64 %t0, i64 %t1, i1 zeroext true)
+  call void @"??$Fill@U?$It@H@N@@@@YAXU?$It@H@N@@0_N@Z"(i64 %t1, i64 %t0, i1 zeroext true)
   ret void
 }
 
@@ -21,7 +21,7 @@ L0:
   %t0 = load i64, ptr %m0, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %m1, i8 0, i64 8, i1 false)
   %t1 = load i64, ptr %m1, align 8
-  call void @"??$Fill@U?$It@H@N@@@@YAXU?$It@H@N@@0_N@Z"(i64 %t0, i64 %t1, i1 zeroext true)
+  call void @"??$Fill@U?$It@H@N@@@@YAXU?$It@H@N@@0_N@Z"(i64 %t1, i64 %t0, i1 zeroext true)
   ret void
 }
 

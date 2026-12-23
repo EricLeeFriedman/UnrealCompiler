@@ -159,6 +159,12 @@ struct EhCall {
 };
 UC_ASSERT_PLAIN_DATA(EhCall);
 
+// No-ops before a loop, so that it starts at a multiple of LOOP_ALIGN.
+struct LoopPad {
+    u32 offset, size;  // in the body
+};
+UC_ASSERT_PLAIN_DATA(LoopPad);
+
 struct EhTables;        // what cg_eh.cpp knows of the function's pads
 
 enum EhKind : u8 { EH_NONE = 0, EH_CXX /* __CxxFrameHandler3 */, EH_SEH /* __C_specific_handler */ };
@@ -251,6 +257,7 @@ struct FnCg {
     bool has_asm;
 
     bool aligned;            // offsets in the body are aligned as they are in memory
+    Array<LoopPad> pads;
 
     u32 epilogue;            // the label of the code that returns
     bool epilogue_used;

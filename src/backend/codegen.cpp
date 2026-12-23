@@ -1235,11 +1235,124 @@ void write_var_places(FnCg* c, u32 shift) {
     }
 }
 
+constexpr u32 SHORT_BIT = 0x20000000;  // in Fixup::target, beside JUMP_BIT: the field is one byte
+
+u32 fixup_place(const FnCg* c, u32 target) {
+    u32 index = target & ~(LABEL_BIT | JUMP_BIT | SHORT_BIT);
+    return (target & LABEL_BIT) ? c->a.labels[index] : c->block_start[index];
+}
+
+// Bytes of the body that become fewer, or, before a loop, sometimes more.
+struct Edit {
+    u32 end;           // of the bytes, as the body is
+    u8 size, new_size;
+    bool is_pad;
+    u32 may_grow;      // how much the paddings up to here can grow, all together
+    i32 moved;         // how far what follows moves
+};
+
+// Jumps are written with a distance of four bytes, since most go to code that is not there yet. Now that
+// all of it is, those that go less than 128 bytes get the form with one, and everything after them moves up.
+void shorten_jumps(FnCg* c) {
+    Asm* a = &c->a;
+    Edit* edits = push_array<Edit>(c->scratch, u64{a->fixups.count} + c->pads.count);
+    u32 count = 0, pad = 0, may_grow = 0;
+    auto add_pads = [&](u32 before) {
+        for (; pad < c->pads.count && c->pads[pad].offset < before; pad++) {
+            u32 size = c->pads[pad].size;
+            may_grow += LOOP_ALIGN - 1 - size;
+            edits[count++] = Edit{c->pads[pad].offset + size, static_cast<u8>(size), static_cast<u8>(size), true, may_grow, 0};
+        }
+    };
+    for (const Fixup& fix : a->fixups) {
+        if (!(fix.target & JUMP_BIT)) continue;
+        add_pads(fix.offset);
+        u8 size = a->start[fix.offset - 1] == 0xE9 ? 5 : 6;
+        edits[count++] = Edit{fix.offset + 4, size, size, false, may_grow, 0};
+    }
+    if (count == pad) return;
+    add_pads(~0u);
+    auto edits_before = [&](u32 offset) {
+        return static_cast<u32>(std::upper_bound(edits, edits + count, offset, [](u32 at, const Edit& e) { return at < e.end; }) - edits);
+    };
+    // A jump is short if it is when no other one is, and the paddings it goes over are as large as they get.
+    u32 k = 0;
+    bool any = false;
+    for (Fixup& fix : a->fixups) {
+        if (!(fix.target & JUMP_BIT)) continue;
+        while (edits[k].is_pad) k++;
+        Edit* e = &edits[k++];
+        u32 to = fixup_place(c, fix.target), n = edits_before(to);
+        u32 grown = n ? edits[n - 1].may_grow : 0;
+        bool is_short = to >= e->end ? to - e->end + (grown - e->may_grow) <= 127 : e->end - e->size + 2 - to + (e->may_grow - grown) <= 128;
+        if (!is_short) continue;
+        fix.target |= SHORT_BIT;
+        fix.offset -= e->size - 5;  // (the field comes after one byte now)
+        e->new_size = 2;
+        any = true;
+    }
+    if (!any) return;
+
+    u32 size = asm_at(a), done = 0;
+    u8* old = push_array<u8>(c->scratch, size);
+    memcpy(old, a->start, size);
+    a->p = a->start;
+    auto copy_to = [&](u32 end) {
+        for (u32 n = 0; done < end; done += n) {
+            n = min_of(end - done, 4096u);
+            while (static_cast<u64>(a->limit - a->p) < n) asm_grow(a);
+            memcpy(a->p, old + done, n);
+            a->p += n;
+        }
+    };
+    for (u32 i = 0; i < count; i++) {
+        Edit* e = &edits[i];
+        if (e->is_pad) {
+            copy_to(e->end - e->size);
+            pad_nops(a, (0u - asm_at(a)) & (LOOP_ALIGN - 1));
+            done = e->end;
+        } else if (e->new_size != e->size) {
+            u32 from = e->end - e->size;
+            copy_to(from);
+            asm_room(a);
+            put8(a, e->size == 5 ? 0xEB : 0x70 | (old[from + 1] & 15));
+            put8(a, 0);
+            done = e->end;
+        }
+        e->moved = static_cast<i32>(asm_at(a)) - static_cast<i32>(done);
+    }
+    copy_to(size);
+
+    auto moved = [&](u32 offset) {
+        u32 n = edits_before(offset);
+        return n ? offset + static_cast<u32>(edits[n - 1].moved) : offset;
+    };
+    for (u32 b = 0; b < c->f->block_count; b++) c->block_start[b] = moved(c->block_start[b]);
+    for (u32& label : a->labels) label = label == ~0u ? label : moved(label);
+    for (Fixup& fix : a->fixups) fix.offset = moved(fix.offset);
+    for (CodeReloc& reloc : a->relocs) reloc.offset = moved(reloc.offset);
+    for (u32& offset : a->incoming) offset = moved(offset);
+    for (EpilogueField& field : c->epilogue_fields) field.offset = moved(field.offset);
+    for (FnPart& part : c->parts) {
+        part.start = moved(part.start);
+        part.end = moved(part.end);
+    }
+    for (EhCall& call : c->eh_calls) {
+        call.start = moved(call.start);
+        call.end = moved(call.end - 1) + 1;  // (not after the padding that may follow it)
+    }
+    for (EscapedSlot& r : c->recovers) r.at = moved(r.at);
+    for (LineEntry& line : c->lines) line.offset = moved(line.offset);
+    c->body_end = moved(c->body_end);
+}
+
 // Joins the prologue and the body, fills in what waited for the frame's size, and appends the
 // function to the module's code.
 void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& cases) {
     Codegen* cg = c->cg;
     Asm* a = &c->a;
+    // (Inline assembly may count on where its bytes are.)
+    if (!c->has_asm) shorten_jumps(c);
     // Tables go after the code, four bytes for each value: how far its block is from the table.
     u32 body_size = asm_at(a);
     u32 own_size = c->parts.count ? c->parts[0].end : body_size;
@@ -1259,8 +1372,9 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
         }
     }
     for (const Fixup& fix : a->fixups) {
-        u32 to = (fix.target & LABEL_BIT) ? a->labels[fix.target & ~LABEL_BIT] : c->block_start[fix.target];
-        patch32(a, fix.offset, to - (fix.offset + 4));
+        u32 to = fixup_place(c, fix.target);
+        if (fix.target & SHORT_BIT) a->start[fix.offset] = static_cast<u8>(to - (fix.offset + 1));
+        else patch32(a, fix.offset, to - (fix.offset + 4));
     }
     for (const EpilogueField& field : c->epilogue_fields) patch32(a, field.offset, field.what ? c->xmm_saves + 16 * (field.what - 1) : c->stack_bytes);
     u32 above = c->stack_bytes + 8 + pushed_bytes(c->saved);
@@ -1432,6 +1546,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     c.eh_calls.init(c.scratch);
     c.recovers.init(c.scratch);
     c.lines.init(c.scratch);
+    c.pads.init(c.scratch);
     if (c.f->subprogram && m->inst_locs.count) c.locs = m->inst_locs.data + c.f->first_inst;
     c.passed.init(c.scratch);
     c.last_call = ~0u;
@@ -1499,7 +1614,9 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             begin_funclet(&c);
         }
         if (c.block_flags[c.block] & BF_LOOP) {
-            pad_nops(&c.a, (0u - asm_at(&c.a)) & (LOOP_ALIGN - 1));
+            u32 at = asm_at(&c.a), size = (0u - at) & (LOOP_ALIGN - 1);
+            c.pads.push(LoopPad{at, size});
+            pad_nops(&c.a, size);
             c.aligned = true;
         }
         c.block_start[c.block] = asm_at(&c.a);

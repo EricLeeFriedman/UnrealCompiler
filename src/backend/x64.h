@@ -139,10 +139,11 @@ enum VShift : u16 {
 // A jump or an address inside the function whose four bytes are filled in at the end.
 struct Fixup {
     u32 offset;  // of the field
-    u32 target;  // a block (its index in the function), or LABEL_BIT | a label
+    u32 target;  // a block (its index in the function), or LABEL_BIT | a label; with JUMP_BIT in a jump
 };
 UC_ASSERT_PLAIN_DATA(Fixup);
 constexpr u32 LABEL_BIT = 0x80000000;
+constexpr u32 JUMP_BIT = 0x40000000;  // written by jmp_to or jcc_to: has a form of two bytes
 
 struct Asm {
     Arena* arena;  // holds the code alone, so it grows in place

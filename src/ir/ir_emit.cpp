@@ -25425,8 +25425,8 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 int own_len = std::snprintf(own, 16, "%%v%u", params[i]);
                 push_clean(e, Str{own, static_cast<u64>(own_len)}, param_type & ~kQualMask);
             } else {
-                debug_var(e, params[i], param_type, i + 1 + (has_this ? 1 : 0), true);
                 put(e->out, str_lit(" = alloca ptr, align 8\n"));
+                debug_var(e, params[i], param_type, i + 1 + (has_this ? 1 : 0), true);
                 e->indirect[e->indirect_count++] = params[i];
                 // An object passed by value is this function's to destroy.
                 char* incoming = static_cast<char*>(arena_push(e->scratch, 16, 1));
@@ -26479,9 +26479,9 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
             u64 before = arena_pos(e->out);
             Val v = closure_pointer(e, lambda, pointer);
             // (The lambda's function, defined now if it was not: written whole, before the
-            // global.)
+            // global. With debug information it starts at debug_begin's line.)
             Str written = Str{reinterpret_cast<const char*>(e->out->base) + before, arena_pos(e->out) - before};
-            bool defined_only = written.len == 0 || (written.len > 7 && std::memcmp(written.data, "define ", 7) == 0);
+            bool defined_only = written.len == 0 || (written.len > 7 && (std::memcmp(written.data, "define ", 7) == 0 || std::memcmp(written.data, ";dbgfn ", 7) == 0));
             if (e->why != nullptr || v.text.len == 0 || v.text.data[0] != '@' || !defined_only) return Str{};
             return v.text;
         }

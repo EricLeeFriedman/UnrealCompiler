@@ -9751,6 +9751,88 @@ static void check_specifier_use(Sema* s, u32 decl) {
     }
 }
 
+// Whether a function's or variable's declarator is written with a qualified name, "int A::f() {...}": it defines what
+// something else declares.
+static bool declarator_is_qualified(Sema* s, const Decl& d) {
+    u32 t = d.tok;
+    if (t > 0 && tok_is(s, t - 1, Tok::Tilde)) --t;
+    if (t > 1 && kw_at(s, t - 1) == Kw::template_) --t;
+    return t > 0 && tok_is(s, t - 1, Tok::ColonColon);
+}
+
+// Whether a declaration in `scope` is one a qualified name finds in `home`: in it, in a namespace inline in it, or, for
+// a class template's member, in any class of that name (which specialization is meant may not be told).
+static bool declares_in(Sema* s, u32 scope, u32 home) {
+    const Parser* p = s->p;
+    if (scope == home) return true;
+    const Scope& h = p->scopes.data[home];
+    const Scope& a = p->scopes.data[scope];
+    if (a.kind != h.kind || a.owner == 0) return false;
+    if (h.kind == ScopeKind::Class) {
+        return h.owner != 0 && p->decls.data[a.owner].name == p->decls.data[h.owner].name && ((a.flags | h.flags) & kScopeTemplated || (p->decls.data[a.owner].flags & kDeclSpecialization) || (p->decls.data[h.owner].flags & kDeclSpecialization));
+    }
+    for (u32 at = scope, steps = 0; at != 0 && steps < 64; ++steps) {
+        const u32 owner = p->scopes.data[at].owner;
+        if (at == home) return true;
+        if (owner == 0 || !(p->decls.data[owner].flags & kDeclInline)) return false;
+        at = p->decls.data[owner].scope;
+    }
+    return false;
+}
+
+// Whether the function type `a` of a definition and `b` of a declaration are certainly not one function's: other
+// parameters, qualifiers, or result.
+static bool signatures_differ(Sema* s, QualType a, QualType b) {
+    if (a == 0 || b == 0) return false;
+    const Type fa = canonical_type(s, a);
+    const Type fb = canonical_type(s, b);
+    if (fa.kind != TypeKind::Function || fb.kind != TypeKind::Function) return false;
+    constexpr u32 kQualifiers = kTypeVariadic | kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue;
+    if (fa.c != fb.c || ((fa.flags ^ fb.flags) & kQualifiers)) return true;
+    for (u32 k = 0; k < fa.c; ++k) {
+        const QualType pa = s->type_lists.data[fa.b + k];
+        const QualType pb = s->type_lists.data[fb.b + k];
+        if (pa == 0 || pb == 0 || is_unresolved(s, pa) || is_unresolved(s, pb)) return false;
+        if ((canonical(s, pa) & ~kQualMask) != (canonical(s, pb) & ~kQualMask)) return true;
+    }
+    if (fa.a == 0 || fb.a == 0 || is_unresolved(s, fa.a) || is_unresolved(s, fb.a)) return false;
+    return canonical(s, fa.a) != canonical(s, fb.a);
+}
+
+// "int A::f() {...}" or "int N::x = 1;" where the class or namespace declares nothing of that name, or, of a class that
+// is no template's, functions that all take other parameters.
+static void check_defined_member(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Function && d.kind != DeclKind::Var) || p->lang_c || d.name == 0 || d.scope == 0 || d.name == kNameDeductionGuide) return;
+    if ((d.flags & (kDeclFriend | kDeclHidden | kDeclLambda | kDeclLocal)) || (d.reserved & kFunctionInstantiation)) return;
+    if (p->module_unit != 0 || p->module_imported || !declarator_is_qualified(s, d)) return;
+    const ScopeKind home = p->scopes.data[d.scope].kind;
+    if (home != ScopeKind::Class && home != ScopeKind::Namespace) return;
+    // Outside templates the types are compared too.
+    const bool typed = !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclDependent)) && !scope_is_templated(p, d.scope) && !decl_is_dependent(s, decl) &&
+                       !(home == ScopeKind::Class && (p->scopes.data[d.scope].owner == 0 || (p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclSpecialization)));
+    const QualType type = typed ? decl_type(s, decl, 0) : 0;
+    const bool compared = d.kind == DeclKind::Function && type != 0 && !is_unresolved(s, type);
+    bool found = false;
+    for (u32 before = d.prev_named, steps = 0; before != 0 && !found && steps < 4096; before = p->decls.data[before].prev_named, ++steps) {
+        const Decl& o = p->decls.data[before];
+        if (o.scope != d.scope) continue;
+        // (A using-declaration's name may be specialized there, "template <> bool N::v<int> = true;", and not defined.)
+        if (o.kind == DeclKind::UsingDecl ? !(d.flags & kDeclSpecialization) : declarator_is_qualified(s, o)) continue;
+        if (compared && o.kind == DeclKind::FunctionTemplate) continue;
+        found = !compared || o.kind != DeclKind::Function || !signatures_differ(s, type, decl_type(s, before, 0));
+    }
+    for (u32 other = 1; other < p->decls.count && !found; ++other) {
+        const Decl& o = p->decls.data[other];
+        if (o.name != d.name || other == decl || !declares_in(s, o.scope, d.scope)) continue;
+        if (o.kind == DeclKind::UsingDecl ? !(d.flags & kDeclSpecialization) : declarator_is_qualified(s, o)) continue;
+        if (compared && (o.kind == DeclKind::FunctionTemplate || (o.flags & kDeclTemplated))) continue;
+        found = !compared || o.kind != DeclKind::Function || !signatures_differ(s, type, decl_type(s, other, 0));
+    }
+    if (!found) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
+}
+
 static void check_redefinition(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -19236,6 +19318,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_specifier_use(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_declaration_forms(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_defined_member(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_decltype_alias(s, decl);
     check_unused_variables(s, arena);
     check_unused_parameters(s, arena);

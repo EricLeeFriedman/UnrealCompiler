@@ -8476,6 +8476,15 @@ bool enumerator_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
 bool local_of_bound_lambda(Sema* s, u32 decl) {
     const Parser* p = s->p;
     if (!(p->decls.data[decl].flags & kDeclLocal)) return false;
+    // (Or of the generic lambda being generated, its parameters bound in the typer: read as that call's too.)
+    if (const Typer* held = s->emit_typer; held != nullptr) {
+        for (u32 i = 0; i < held->auto_count; ++i) {
+            u32 owner = p->decls.data[held->auto_params[i]].parent;
+            for (u32 x = p->decls.data[decl].parent, steps = 0; owner != 0 && x != 0 && steps < 64; x = p->decls.data[x].parent, ++steps) {
+                if (x == owner) return true;
+            }
+        }
+    }
     for (u32 i = 0; i < s->pack_subs.count; ++i) {
         // (A lambda's parameters are declared in a function's body; those of a template's pack
         // being expanded are not, and are read as the packs are set aside below.)

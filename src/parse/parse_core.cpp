@@ -735,8 +735,10 @@ static const AttrArity kAttrArity[] = {
     {"ms_abi", 0, 0}, {"sysv_abi", 0, 0}, {"fallthrough", 0, 0}, {"musttail", 0, 0}, {"lifetimebound", 0, 0},
     {"maybe_unused", 0, 0}, {"trivial_abi", 0, 0}, {"empty_bases", 0, 0}, {"uninitialized", 0, 0}, {"likely", 0, 0}, {"unlikely", 0, 0}, {"carries_dependency", 0, 0},
     {"os_consumed", 0, 0}, {"os_returns_retained", 0, 0}, {"os_returns_not_retained", 0, 0}, {"os_consumes_this", 0, 0},
-    // takes at most one
-    {"deprecated", 0, 1}, {"nodiscard", 0, 1},
+    {"artificial", 0, 0}, {"dllexport", 0, 0}, {"dllimport", 0, 0}, {"gnu_inline", 0, 0}, {"selectany", 0, 0},
+    // takes at most one (GNU's own "__attribute__((deprecated(message, replacement)))" takes two)
+    {"deprecated", 0, 1}, {"nodiscard", 0, 1}, {"constructor", 0, 1}, {"destructor", 0, 1}, {"unavailable", 0, 1},
+    {"sentinel", 0, 2}, {"format", 3, 3}, {"aligned", 0, 1},
     // takes exactly one argument
     {"pcs", 1, 1}, {"alloc_align", 1, 1}, {"cleanup", 1, 1}, {"btf_decl_tag", 1, 1}, {"btf_type_tag", 1, 1},
     {"guarded_by", 1, 1}, {"pt_guarded_by", 1, 1}, {"lock_returned", 1, 1}, {"enforce_tcb", 1, 1},
@@ -752,6 +754,33 @@ static const AttrArity kAttrArity[] = {
     {"requires_shared_capability", 1, 255}, {"callable_when", 1, 255}, {"locks_excluded", 1, 255},
     {"exclusive_locks_required", 1, 255}, {"shared_locks_required", 1, 255}, {"no_sanitize", 1, 255},
 };
+
+// Whether every argument of the attribute is a string literal in Attr.td.
+static bool attribute_takes_strings(Str name) {
+    return str_eq(name, str_lit("alias")) || str_eq(name, str_lit("section")) || str_eq(name, str_lit("visibility")) ||
+           str_eq(name, str_lit("tls_model")) || str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("unavailable"));
+}
+
+// Whether a number written as an alignment is one: a power of two no larger than 2^32 (0 is left
+// to mean the default).
+static bool number_is_alignment(Str digits) {
+    u64 base = 10;
+    u64 i = 0;
+    if (digits.len > 1 && digits.data[0] == '0') {
+        char second = digits.data[1];
+        base = second == 'x' || second == 'X' ? 16 : second == 'b' || second == 'B' ? 2 : 8;
+        i = base == 8 ? 1 : 2;
+    }
+    u64 value = 0;
+    for (; i < digits.len; ++i) {
+        char c = digits.data[i];
+        if (c == '\'') continue;
+        u64 digit = c >= '0' && c <= '9' ? u64(c - '0') : c >= 'a' && c <= 'f' ? u64(c - 'a' + 10) : c >= 'A' && c <= 'F' ? u64(c - 'A' + 10) : base;
+        if (digit >= base) break;  // (the suffix)
+        if (value <= 0x100000000ull) value = value * base + digit;
+    }
+    return value <= 0x100000000ull && (value & (value - 1)) == 0;
+}
 
 static bool is_underscored(Str s) { return s.len > 4 && s.data[0] == '_' && s.data[1] == '_' && s.data[s.len - 1] == '_' && s.data[s.len - 2] == '_'; }
 
@@ -781,6 +810,7 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
         ++i;
         u32 count = 0;
         bool has_args = false;
+        u32 not_string = 0;  // the first argument that does not start with a string literal
         if (i < last && p->toks.data[i].kind == Tok::LParen) {
             has_args = true;
             u32 depth = 0;
@@ -799,6 +829,7 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
                     any = false;
                     continue;
                 }
+                if (!any && not_string == 0 && (k < Tok::StringLiteral || k > Tok::Utf32StringLiteral)) not_string = i;
                 any = true;
             }
             if (any) ++count;
@@ -811,15 +842,24 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
         bool standard = str_eq(name, str_lit("noreturn")) || str_eq(name, str_lit("fallthrough")) || str_eq(name, str_lit("maybe_unused")) ||
                         str_eq(name, str_lit("likely")) || str_eq(name, str_lit("unlikely")) || str_eq(name, str_lit("carries_dependency")) ||
                         str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("nodiscard"));
+        bool replacement = !brackets && str_eq(name, str_lit("deprecated"));
         if (scoped ? known_scope : (!brackets || standard)) {
             for (const AttrArity& a : kAttrArity) {
                 if (!str_eq(name, str_from_cstr(a.name))) continue;
-                if (count < a.min || count > a.max) {
-                    u32 saved = p->pos;
+                u32 saved = p->pos;
+                if (count < a.min || count > a.max + (replacement ? 1u : 0u)) {
                     p->pos = name_tok;
                     fail(p, has_args || a.min == 0 ? "attribute has the wrong number of arguments" : "attribute needs arguments");
-                    p->pos = saved;
+                } else if (not_string != 0 && attribute_takes_strings(name)) {
+                    p->pos = not_string;
+                    fail(p, "the argument of this attribute must be a string literal");
                 }
+                if (str_eq(name, str_lit("aligned")) && count == 1 && not_string != 0 && p->toks.data[not_string].kind == Tok::Number &&
+                    p->toks.data[not_string + 1].kind == Tok::RParen && !number_is_alignment(pp_spelling(p->pp, &p->arena, p->toks.data[not_string]))) {
+                    p->pos = not_string;
+                    fail(p, "the requested alignment is not a power of two, or is too large");
+                }
+                p->pos = saved;
                 break;
             }
         }

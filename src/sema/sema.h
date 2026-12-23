@@ -594,6 +594,8 @@ enum class DiagCode : u16 {
     FunctionWithoutType,
     FunctionOnlyAttribute,
     IgnoredFunctionAttribute,
+    AttributeNeedsExternalName,
+    AttributeIndexOutOfBounds,
     Count,
 };
 struct SemaDiag {

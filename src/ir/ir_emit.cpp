@@ -9767,6 +9767,16 @@ Val conditional_made(Emit* e, u32 node, Str into) {
     ++e->conditional;
     for (u32 i = 0; i < 2; ++i) {
         begin_block(e, labels[i]);
+        if (made.len == 0 && s->p->nodes.data[operands[i]].kind == NodeKind::Throw) {
+            // (An operand that throws, "c ? a : throw x": no value; its path never reaches the join.)
+            expr(e, operands[i]);
+            if (e->why != nullptr) return Val{};
+            values[i] = is_lvalue ? str_lit("null") : str_lit("poison");
+            ensure_block(e);
+            from[i] = e->block;
+            branch(e, end);
+            continue;
+        }
         if (is_lvalue) {
             // (An operand of another class than the result's, converted by its conversion
             // function to a reference to it, "c ? proxy : value": not followed; its own address
@@ -9781,16 +9791,6 @@ Val conditional_made(Emit* e, u32 node, Str into) {
                 if (to.kind != TypeKind::Record || !is_base_of(s, Entity{to.a, to.d}, Entity{operand_class.a, operand_class.d}, &derived, &why, 0) || !derived) {
                     return fail(e, "a conditional of lvalues of two classes, one converted by a conversion function");
                 }
-            }
-            if (s->p->nodes.data[operands[i]].kind == NodeKind::Throw) {
-                // (An operand that throws, "c ? a : throw x": no value; its path never reaches the join.)
-                expr(e, operands[i]);
-                if (e->why != nullptr) return Val{};
-                values[i] = str_lit("null");
-                ensure_block(e);
-                from[i] = e->block;
-                branch(e, end);
-                continue;
             }
             Val v = with_address(e, expr(e, operands[i]));
             if (e->why == nullptr && !v.is_lvalue) {
@@ -16835,7 +16835,8 @@ Val cast_expr(Emit* e, u32 node) {
         const Type tc = canonical_type(s, to);
         if (tc.kind == TypeKind::Pointer) {
             const Type fc = canonical_type(s, from);
-            if (fc.kind != TypeKind::Pointer) return fail(e, "dynamic_cast");
+            // ("dynamic_cast<A*>(b)" of an array "B b[1]": a pointer to its first element.)
+            if (fc.kind != TypeKind::Pointer && fc.kind != TypeKind::Array) return fail(e, "dynamic_cast");
             from = canonical(s, fc.a) & ~kQualMask;
             to = canonical(s, tc.a) & ~kQualMask;
         }

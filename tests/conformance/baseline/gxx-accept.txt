@@ -945,6 +945,7 @@ cpp0x/lambda/lambda-variadic15.C
 cpp0x/lambda/lambda-variadic3.C
 cpp0x/lambda/lambda-variadic4.C
 cpp0x/lambda/lambda-variadic6.C
+cpp0x/lambda/lambda-variadic8.C
 cpp0x/lambda/lambda-variadic9.C
 cpp0x/lambda/lambda-vla1.C
 cpp0x/lambda/lambda-warn1.C
@@ -1766,6 +1767,7 @@ cpp1y/paren5.C
 cpp1y/paren6.C
 cpp1y/pr57644.C
 cpp1y/pr59635.C
+cpp1y/pr60033.C
 cpp1y/pr60943.C
 cpp1y/pr61636-1.C
 cpp1y/pr64382.C
@@ -1782,6 +1784,7 @@ cpp1y/pr71875.C
 cpp1y/pr77446.C
 cpp1y/pr77539.C
 cpp1y/pr77591.C
+cpp1y/pr77739.C
 cpp1y/pr78523.C
 cpp1y/pr78550.C
 cpp1y/pr78551.C
@@ -1986,6 +1989,7 @@ cpp1z/constexpr-if31.C
 cpp1z/constexpr-if32.C
 cpp1z/constexpr-if33.C
 cpp1z/constexpr-if34.C
+cpp1z/constexpr-if35.C
 cpp1z/constexpr-if6.C
 cpp1z/constexpr-if7.C
 cpp1z/constexpr-lambda1.C
@@ -3386,6 +3390,7 @@ parse/cast2.C
 parse/casting-operator1.C
 parse/comma1.C
 parse/cond2.C
+parse/cond5.C
 parse/condexpr1.C
 parse/constant2.C
 parse/constant3.C
@@ -3587,6 +3592,7 @@ rtti/crash2.C
 rtti/crash3.C
 rtti/crash4.C
 rtti/dyncast1.C
+rtti/dyncast5.C
 rtti/pr109042.C
 rtti/typeid13.C
 sso-1.C
@@ -4169,7 +4175,9 @@ template/pr97460.C
 template/pr98115.C
 template/pr98372.C
 template/pr98538.C
+template/pseudodtor1.C
 template/pseudodtor5.C
+template/pseudodtor6.C
 template/ptrmem1.C
 template/ptrmem10.C
 template/ptrmem11.C
@@ -4699,6 +4707,7 @@ tree-ssa/pr24238.C
 tree-ssa/pr24351-1.C
 tree-ssa/pr24351-2.C
 tree-ssa/pr24351-3.C
+tree-ssa/pr24439.C
 tree-ssa/pr25771.C
 tree-ssa/pr26140.C
 tree-ssa/pr26443.C

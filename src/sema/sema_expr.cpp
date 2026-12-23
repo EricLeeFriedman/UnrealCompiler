@@ -19862,6 +19862,8 @@ static void check_names_declared(Sema* s) {
                         ++t;
                     }
                 }
+            } else if (kw == Kw::builtin_available && tok_is(s, t + 1, Tok::LParen)) {
+                t = closing_bracket(s, t + 1, end);  // (platforms' names, "driverkit 19.1")
             } else if (kw == Kw::label) {
                 while (t + 1 < end && !tok_is(s, t + 1, Tok::Semi)) ++t;  // "__label__ a, b;"
             } else if ((kw == Kw::if_exists || kw == Kw::if_not_exists) && tok_is(s, t + 1, Tok::LParen)) {

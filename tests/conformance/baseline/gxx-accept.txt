@@ -3392,6 +3392,7 @@ parse/cast2.C
 parse/casting-operator1.C
 parse/comma1.C
 parse/cond2.C
+parse/cond5.C
 parse/condexpr1.C
 parse/constant2.C
 parse/constant3.C
@@ -3593,6 +3594,7 @@ rtti/crash2.C
 rtti/crash3.C
 rtti/crash4.C
 rtti/dyncast1.C
+rtti/dyncast5.C
 rtti/pr109042.C
 rtti/typeid13.C
 sso-1.C
@@ -4707,6 +4709,7 @@ tree-ssa/pr24238.C
 tree-ssa/pr24351-1.C
 tree-ssa/pr24351-2.C
 tree-ssa/pr24351-3.C
+tree-ssa/pr24439.C
 tree-ssa/pr25771.C
 tree-ssa/pr26140.C
 tree-ssa/pr26443.C

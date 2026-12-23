@@ -686,6 +686,8 @@ struct Sema {
     Array<Entity> exported_bases;       // the instances of class templates (`decl` their class, `inst`) that a class declared
     bool exported_bases_built;          //   "__declspec(dllexport)" here derives from directly: exported
                                         //   with it. Filled the first time one is asked about.
+    u32 gnu_words;                      // which of the words asked about on hot paths are written in an
+    bool gnu_words_built;               //   "__attribute__" here, one bit each. Filled the first time.
     Array<Entity> instantiated_here;    // the instances of class and function templates (`inst`) this translation
     bool instantiated_here_built;       //   unit explicitly instantiates, "template struct X<int>;" (`decl` that
                                         //   declaration), not extern. Filled the first time one is asked about.
@@ -816,6 +818,10 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
 // Whether any declaration in the program has the name `ident` (an identifier), in any scope.
 bool sema_name_is_declared(Sema* s, u32 ident);
+// Whether the file writes "__attribute__((word))" (or "__word__") anywhere, for the words that
+// every declaration, function or call is asked about: looking through each one for a word no file
+// here says costs more than the rest of the work. (A word not in its list: taken as written.)
+bool sema_writes_gnu_attribute(Sema* s, Str word);
 // Like it, but false for a name that only variables and parameters of blocks and functions have (the parser
 // looked those up by scope, so a use it left unresolved is outside them).
 bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident);

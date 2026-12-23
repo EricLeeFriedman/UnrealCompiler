@@ -250,6 +250,8 @@ struct Module {
     u32 prefix_decls;              // the precompiled prefix's declarations, whose exported
     bool pch_object;               //   functions are its object's, which this is (IrOptions)
     u32 prefix_types;              // the declarations whose classes another object describes (IrOptions)
+    Parser* look_over;             // listing the prefix's declarations that give a module something
+                                   //   (ir_look_over_prefix): the parser the lists are for, else null
     Array<Str> debug_files;        // the files the functions with debug information are in
     Array<DebugFn> debug_fns;      // those functions, by the ";dbgfn <index>" line before each one's definition
     Array<DebugVar> debug_vars;    // their parameters and local variables, by a line "  ;var <index>" after each one's slot
@@ -269,6 +271,8 @@ struct Module {
                                            //   ENGINE_API bool FTraceFilter::IsObjectTraceable<true>(const UObject*);":
                                            //   1 dllexport, 2 dllimport
     bool declspec_instances_built;
+    HashMap<u32, u32> exported_names;      // the names of the classes and class templates written "__declspec(dllexport)"
+                                           //   (export_instance_specials)
     bool too_deep;                 // the function being generated was asked for by a chain of more than 1024
                                    //   others: not generated (a template that instantiates itself without end)
     Array<Entity> deferred;        // functions that needed the closure of a lambda in a function not generated
@@ -3388,7 +3392,6 @@ bool has_body(Sema* s, u32 fn) {
 }
 
 bool function_is_imported(Sema* s, u32 decl);
-static bool class_has_declspec(Sema* s, u32 decl, Str spec);
 // Whether an explicit instantiation of the function template instance named `name`, extern or
 // not, says __declspec(dllexport) (`spec` 1) or __declspec(dllimport) (2): "extern template
 // ENGINE_API bool FTraceFilter::IsObjectTraceable<true>(...);" in a header, which the definition,
@@ -3399,7 +3402,7 @@ static bool instance_declspec(Module* m, Str name, u32 spec) {
     const Parser* p = s->p;
     if (!m->declspec_instances_built) {
         m->declspec_instances_built = true;
-        for (u32 x = 1; x < p->decls.count; ++x) {
+        for (u32 x : noted_decls(s)) {
             const Decl& d = p->decls.data[x];
             if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation)) continue;
             u32 says = class_has_declspec(s, x, str_lit("dllexport")) ? 1u : class_has_declspec(s, x, str_lit("dllimport")) ? 2u : 0u;
@@ -22838,22 +22841,7 @@ static bool in_namespace_class_with_no_name(Sema* s, u32 decl) {
 }
 
 // Whether class `decl` is declared "__declspec(dllexport)": the word between its key and its name.
-static bool class_has_declspec(Sema* s, u32 decl, Str spec);
 static bool class_is_exported(Sema* s, u32 decl) { return class_has_declspec(s, decl, str_lit("dllexport")); }
-
-// Whether the class `decl`, or the explicit instantiation, is written "__declspec(spec)" before its name.
-static bool class_has_declspec(Sema* s, u32 decl, Str spec) {
-    u32 name_tok = s->p->decls.data[decl].tok;
-    for (u32 tok = name_tok; tok > 0 && name_tok - tok < 64;) {
-        --tok;
-        Kw k = kw_at(s, tok);
-        if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) return false;
-        const PpToken& word = tok_at(s, tok);
-        if (word.kind == Tok::Semi || word.kind == Tok::LBrace || word.kind == Tok::RBrace) return false;
-        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), spec)) return true;
-    }
-    return false;
-}
 
 // For a member `decl` of class template instance `inst` that this translation unit explicitly
 // instantiates: 1 if it is exported (declared so, its class, or the instantiation, "template
@@ -31658,11 +31646,69 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
     }
 }
 
+// ---- which declarations a module goes over ---------------------------------------------------
+
+// While the prefix is gone over for its image: what the module holds, as one number that only
+// grows, to tell whether going over a declaration added anything.
+struct LookMark {
+    u64 held;
+    u32 layouts;
+};
+UC_ASSERT_PLAIN_DATA(LookMark);
+
+static LookMark look_mark(const Module* m, const IrStats* stats) {
+    LookMark mark = {};
+    mark.held = arena_pos(m->out) + m->used.count + m->wanted.count + m->strings.count + m->tables.count + m->deleters.count + m->thunks.count + m->specials.count +
+                m->intrinsics.count + m->lambdas.count + m->static_keys.count + m->static_end_names.count + m->deferred.count + m->anonymous_unions.count +
+                m->failed_globals.count + m->global_inits + m->attribute_ctors.count + m->attribute_dtors.count + m->thread_init_names.count +
+                m->instantiated_names.count + stats->functions;
+    mark.layouts = m->s->layouts.count;
+    return mark;
+}
+
+// Whether what `decl` gives is not decided by the prefix alone: a specialization, or a member
+// defined for one instance, is the instance's; a variable of a type not known yet may have it known later.
+static bool look_undecided(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var && d.kind != DeclKind::Function) return false;
+    if (d.flags & kDeclTemplated) return false;
+    if (d.flags & kDeclSpecialization) return true;
+    u32 owner = p->scopes.data[d.scope].kind == ScopeKind::Class ? p->scopes.data[d.scope].owner : 0;
+    if (owner != 0 && d.parent != owner && ((p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, owner))) return true;
+    if (d.kind != DeclKind::Var || (d.flags & (kDeclLocal | kDeclHidden)) || decl_is_dependent(s, decl)) return false;
+    ScopeKind where = p->scopes.data[d.scope].kind;
+    if (where != ScopeKind::Namespace && where != ScopeKind::Class) return false;
+    QualType type = decl_type(s, decl, 0);
+    return type == 0 || is_unresolved(s, type);
+}
+
+// After `decl` was gone over: it is put on `list` if it gave the module anything since `mark`
+// (or had the class of an exported template's instance laid out, whose special members the module
+// then exports: export_instance_specials), or may give it something in a translation unit.
+static void look_note(Module* m, const IrStats* stats, u32 decl, LookMark* mark, Array<u32>* list) {
+    Sema* s = m->s;
+    LookMark now = look_mark(m, stats);
+    bool gave = now.held != mark->held || look_undecided(s, decl);
+    for (u32 i = mark->layouts; i < now.layouts && !gave; ++i) {
+        const RecordLayout layout = s->layouts.data[i];
+        if (layout.inst == 0) continue;
+        u32 tmpl = s->insts.data[layout.inst].tmpl;
+        gave = class_is_exported(s, layout.decl) || (tmpl != 0 && s->p->decls.data[tmpl].target != 0 && class_is_exported(s, s->p->decls.data[tmpl].target));
+    }
+    if (gave) list->push(decl);
+    *mark = look_mark(m, stats);
+}
+
 // The special members every exported class defined in the translation unit exports.
 static void emit_exported_specials(Module* m, IrStats* stats) {
     Sema* s = m->s;
     const Parser* p = s->p;
-    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+    const DeclWalk walk = walk_decls(p, m->debug ? 0 : p->looked_over, p->look_classes, m->scratch);
+    LookMark mark = look_mark(m, stats);
+    for (u32 i = 0; i < walk.count; ++i) {
+        if (m->look_over != nullptr && i != 0) look_note(m, stats, walk_decl(walk, i - 1), &mark, &m->look_over->look_classes);
+        u32 decl = walk_decl(walk, i);
         const Decl& d = p->decls.data[decl];
         if (d.kind != DeclKind::Class || !(d.flags & kDeclDefinition) || d.name == 0) continue;
         if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) continue;
@@ -31675,6 +31721,7 @@ static void emit_exported_specials(Module* m, IrStats* stats) {
         if (!m->pch_object && decl < m->prefix_decls) continue;  // (the precompiled prefix's object's)
         export_class_specials(m, type_record(s, tag_key(s, decl), 0), stats, 0);
     }
+    if (m->look_over != nullptr && walk.count != 0) look_note(m, stats, walk_decl(walk, walk.count - 1), &mark, &m->look_over->look_classes);
 }
 
 // The special members of each instance of an exported class template made here, "template
@@ -31685,12 +31732,20 @@ static bool export_instance_specials(Module* m, IrStats* stats, u32* scanned) {
     Sema* s = m->s;
     const Parser* p = s->p;
     bool any = false;
+    if (*scanned == 0) {
+        for (u32 x : noted_decls(s)) {
+            if (p->decls.data[x].kind == DeclKind::Class && class_is_exported(s, x)) m->exported_names.find_or_add(p->decls.data[x].name, 1);
+        }
+    }
     for (; *scanned < s->insts.count; ++*scanned) {
         u32 i = *scanned;
         const Inst in = s->insts.data[i];
         if (i == 0 || in.tmpl == 0 || (in.flags & (kInstDependent | kInstRaw))) continue;
         const Decl& td = p->decls.data[in.tmpl];
         if (td.kind != DeclKind::ClassTemplate || td.target == 0) continue;
+        // (Most have a name no exported class has, the template and its specializations included. For the
+        // debugger each is made all the same: it is then described with its members.)
+        if (!m->debug && m->exported_names.find(td.name) == nullptr) continue;
         // (Only one laid out already: one only named is not made here.)
         const RecordLayout* layout = sema_layout_if_done(s, type_record(s, tag_key(s, td.target), i));
         if (layout == nullptr || layout->inst != i) continue;
@@ -32111,6 +32166,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->under_aligned.init(scratch, 16);
     m->wanted.init(scratch, 64);
     m->is_wanted.init(scratch, 64);
+    m->exported_names.init(scratch, 64);
     m->instantiated_names.init(scratch, 16);
     m->declspec_instances.init(scratch, 8);
     m->deferred.init(scratch, 16);
@@ -32148,6 +32204,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->debug = !options.no_debug_info;
     m->prefix_decls = options.prefix_decls;
     m->pch_object = options.pch_object;
+    m->look_over = options.look_over;
     m->prefix_types = options.prefix_decls != 0 ? options.prefix_decls : options.prefix_types;
     m->debug_files.init(scratch, 16);
     m->debug_fns.init(scratch, 256);
@@ -32158,7 +32215,13 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     put(out, str_lit("target triple = \"x86_64-pc-windows-msvc\"\n\n"));
     // The variables first: each one whose value is computed when the program starts is then
     // known, made or not, before a function names it.
-    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+    // (With debug information, over all of the prefix too: an instance of a template that going over
+    // a declaration makes is described with its members, though nothing else here uses it.)
+    const DeclWalk variables = walk_decls(p, m->debug ? 0 : p->looked_over, p->look_variables, scratch);
+    LookMark mark = look_mark(m, stats);
+    for (u32 i = 0; i < variables.count; ++i) {
+        if (m->look_over != nullptr && i != 0) look_note(m, stats, walk_decl(variables, i - 1), &mark, &m->look_over->look_variables);
+        u32 decl = walk_decl(variables, i);
         const Decl& d = p->decls.data[decl];
         ScopeKind where = p->scopes.data[d.scope].kind;
         if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
@@ -32201,7 +32264,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             emit_variable(m, decl);
         }
     }
-    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+    if (m->look_over != nullptr && variables.count != 0) look_note(m, stats, walk_decl(variables, variables.count - 1), &mark, &m->look_over->look_variables);
+    const DeclWalk functions = walk_decls(p, m->debug ? 0 : p->looked_over, p->look_functions, scratch);
+    for (u32 i = 0; i < functions.count; ++i) {
+        if (m->look_over != nullptr && i != 0) look_note(m, stats, walk_decl(functions, i - 1), &mark, &m->look_over->look_functions);
+        u32 decl = walk_decl(functions, i);
         const Decl& d = p->decls.data[decl];
         ScopeKind where = p->scopes.data[d.scope].kind;
         if (where != ScopeKind::Namespace && where != ScopeKind::Class) continue;
@@ -32282,7 +32349,14 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         if (m->pch_object && std::strstr(linkage, "dllexport") == nullptr) continue;
         emit_one(m, decl, spec_inst, stats);
     }
+    if (m->look_over != nullptr && functions.count != 0) look_note(m, stats, walk_decl(functions, functions.count - 1), &mark, &m->look_over->look_functions);
     emit_exported_specials(m, stats);
+    if (m->look_over != nullptr) {
+        // (Going over the prefix for its image: the module itself is not wanted.)
+        temp_end(temp);
+        arena_reset_to(out, start);
+        return Str{};
+    }
     emit_explicit_instantiations(m, stats);
     // The members of the class templates' instances an exported class derives from: exported with
     // it, each one, whether used here or not.
@@ -32674,6 +32748,22 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     if (options.share_index != nullptr) share_index(out, start, scratch, options.share_index);
     temp_end(temp);
     return Str{reinterpret_cast<const char*>(out->base) + start, arena_pos(out) - start};
+}
+
+void ir_look_over_prefix(Parser* p, Sema* s, Arena* out, Arena* scratch) {
+    UC_CHECK(p->looked_over == 0 && s->p == p);
+    p->look_variables.init(&p->arena, 256);
+    p->look_functions.init(&p->arena, 256);
+    p->look_classes.init(&p->arena, 256);
+    const Slice<u32> noted = noted_decls(s);
+    p->look_noted.init(&p->arena, static_cast<u32>(noted.count));
+    for (u32 decl : noted) p->look_noted.push(decl);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    options.look_over = p;
+    ir_emit_module(s, out, scratch, &stats, options);
+    p->looked_over = p->decls.count;
 }
 
 }  // namespace uc

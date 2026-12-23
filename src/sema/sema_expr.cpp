@@ -362,7 +362,7 @@ void outside_definitions(Sema* s) {
     const Parser* p = s->p;
     if (s->outside_built) return;
     s->outside_built = true;
-    for (u32 x = 1; x < p->decls.count; ++x) {
+    for (u32 x : noted_decls(s)) {
         const Decl& xd = p->decls.data[x];
         if (xd.kind != DeclKind::Function && xd.kind != DeclKind::FunctionTemplate && xd.kind != DeclKind::Var) continue;
         if (xd.scope == 0 || xd.parent == p->scopes.data[xd.scope].owner) continue;
@@ -17719,7 +17719,7 @@ void special_definitions(Sema* s) {
     if (s->special_built) return;
     s->special_built = true;
     const Parser* p = s->p;
-    for (u32 x = 1; x < p->decls.count; ++x) {
+    for (u32 x : noted_decls(s)) {
         const Decl& xd = p->decls.data[x];
         if (xd.kind != DeclKind::Function || !(xd.flags & kDeclSpecialization) || xd.name == 0 || xd.scope == 0) continue;
         if (xd.reserved & kFunctionInstantiation) continue;  // (an explicit instantiation specializes nothing)
@@ -17727,22 +17727,39 @@ void special_definitions(Sema* s) {
         s->special_list.push(Entity{x, *head});
         *head = static_cast<u32>(s->special_list.count);
     }
+    // The explicit specializations of each class template, by its class: the first, + 1, each with the next.
+    Temp temp = temp_begin(&s->scratch);
+    Array<Entity> classes = {};
+    classes.init(&s->scratch, 64);
+    HashMap<u32, u32> classes_of = {};
+    classes_of.init(&s->scratch, 64);
+    const Slice<u32> noted = noted_decls(s);
+    for (u64 i = noted.count; i-- > 0;) {
+        u32 c = noted.data[i];
+        const Decl& cd = p->decls.data[c];
+        if (cd.kind != DeclKind::Class || !(cd.flags & kDeclSpecialization) || cd.own_scope == 0 || cd.target == 0) continue;
+        if (p->decls.data[cd.target].kind != DeclKind::ClassTemplate || p->decls.data[cd.target].target == 0 || !is_explicit_specialization(s, c)) continue;
+        u32* first = classes_of.find_or_add(p->decls.data[cd.target].target, 0);
+        classes.push(Entity{c, *first});
+        *first = static_cast<u32>(classes.count);
+    }
     // (A member template's of an explicit specialization of a class template, "template <> void
     // A<char>::f<int>()", is written against the primary's scope: also listed in each such class's.)
-    for (u32 x = 1; x < p->decls.count; ++x) {
+    for (u32 x : noted_decls(s)) {
         const Decl& xd = p->decls.data[x];
         if (xd.kind != DeclKind::Function || !(xd.flags & kDeclSpecialization) || xd.name == 0 || xd.scope == 0 || (xd.reserved & kFunctionInstantiation)) continue;
         if (p->scopes.data[xd.scope].kind != ScopeKind::Class || p->scopes.data[xd.scope].owner == 0) continue;
         u32 primary = p->scopes.data[xd.scope].owner;
-        for (u32 c = 1; c < p->decls.count; ++c) {
-            const Decl& cd = p->decls.data[c];
-            if (cd.kind != DeclKind::Class || !(cd.flags & kDeclSpecialization) || cd.own_scope == 0 || cd.own_scope == xd.scope || cd.target == 0) continue;
-            if (p->decls.data[cd.target].kind != DeclKind::ClassTemplate || p->decls.data[cd.target].target != primary || !is_explicit_specialization(s, c)) continue;
-            u32* head = s->special_defs.find_or_add((u64{cd.own_scope} << 32) | xd.name, 0);
+        const u32* first = classes_of.find(primary);
+        for (u32 at = first != nullptr ? *first : 0; at != 0; at = classes.data[at - 1].inst) {
+            u32 c = classes.data[at - 1].decl;
+            if (p->decls.data[c].own_scope == xd.scope) continue;
+            u32* head = s->special_defs.find_or_add((u64{p->decls.data[c].own_scope} << 32) | xd.name, 0);
             s->special_list.push(Entity{x, *head});
             *head = static_cast<u32>(s->special_list.count);
         }
     }
+    temp_end(temp);
 }
 
 u32 specialized_template(Sema* s, u32 spec, u32* inst) { return specialized_member_template(s, spec, 0, inst); }

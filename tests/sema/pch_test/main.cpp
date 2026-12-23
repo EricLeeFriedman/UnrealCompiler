@@ -13,3 +13,13 @@ int use_macros(int x) {
     ADD_TWICE(sum, 4);
     return add_three(sum);
 }
+Closure::Closure(int v) : value(v) {}
+extern int inline_then_extern(int x);
+struct Later {
+    int value;
+};
+Later later;
+template <> int Counter<int>::count = 1;
+template <> int Counter<int>::next() { return ++count; }
+int Counter<char>::count = 2;
+int Counter<char>::next() { return ++count + prefix_static + prefix_constant; }

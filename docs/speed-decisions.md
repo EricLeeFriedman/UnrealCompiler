@@ -70,6 +70,27 @@ same bytes with and without them; run that check before suspecting them.
 - **Measured:** preprocessing and parsing 119 s to 28 s on the 179 files
   ([build-scheduler.md](build-scheduler.md)).
 
+### A PCH's declarations gone over once
+- **What it does:** when the precompiled header image is made, the frontend goes over the header's
+  declarations as a compile does and lists in the image those that give a module something just by
+  being there (a variable it defines, a function other object files can call, an exported class). A
+  compile that starts from the image goes over the listed ones, and those its own source adds to,
+  not over all: 6,400 of 395,000 for the largest shared PCH.
+- **When it is on:** in every compile without debug information that uses a precompiled header image. (With
+  it, a declaration gone over may make a template's instance that is then described, so all are.)
+- **Turn it off:** with the image: `pch_image = 0` in `ucc.cfg`, or `UCC_NO_PCH_IMAGE=1`.
+- **Effect on the output:** output-neutral. On 2,488 unity files put together from the
+  editor's sources, each module is the same bytes as from the compiler without this, and on a sample of 42
+  without the image too. `sema.pch` checks a small prefix with each such case.
+- **Risks:** correctness: a declaration of the header that gives nothing on its own, but does in a
+  compile whose source adds to it in a way not looked for, would be missing from the object, which
+  the link reports as an unresolved symbol. The ways looked for are the same name declared again in
+  the same scope, and a member of the class defined ([frontend.md](frontend.md#precompiled-headers)).
+- **Measured:** with the searches of all declarations that sema no longer repeats
+  ([frontend.md](frontend.md#precompiled-headers)), which need no switch as they only look things up faster:
+  type checking and code generation of 63 of those files 78 s to 36 s of CPU (4 cores, no debug
+  information), all of the frontend 91 s to 45 s. With debug information, 42 files: 182 s to 89 s.
+
 ### A PCH's debug types described once
 - **What it does:** the PCH's object describes every class the header defines, and compiles that
   use the PCH only declare them (`-fpch-debuginfo` for clang-cl, the same in ours).

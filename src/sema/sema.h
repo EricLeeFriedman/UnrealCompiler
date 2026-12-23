@@ -536,6 +536,7 @@ enum class DiagCode : u16 {
     UnusedExpressionResult,
     StaticMemberReinitialized,
     MemberNotAccessible,
+    BaseNotAccessible,
     UsingNamespaceDeclaration,
     ReturnWithoutValue,
     OperatorAsParameterName,

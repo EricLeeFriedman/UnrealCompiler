@@ -5796,7 +5796,10 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         }
         // (The call operator is const unless the lambda is mutable, and never volatile.)
         const u32 object_quals = qt_quals(canonical(s, object.type));
-        if (!explicit_object && ((object_quals & kQualVolatile) || ((object_quals & kQualConst) && lambda_is_mutable(s, c.a)))) return no_such_call(t, callee);
+        // (A const "mutable" one that captures nothing is called all the same, through its conversion to a pointer to a function, which
+        // a generic one has only as a template, no call of the object's.)
+        if (!explicit_object && (object_quals & kQualVolatile)) return no_such_call(t, callee);
+        if (!explicit_object && (object_quals & kQualConst) && lambda_is_mutable(s, c.a) && (!lambda_captures_nothing(s, c.a) || lambda_generic(s, c.a, c.d) != 0)) return no_such_call(t, callee);
         if (!t->in_template && !explicit_object && result != nullptr && *result != 0 && lambda_pack_param(s, c.a) == 0 && c.b == 0) {
             // (Judged: an argument that certainly does not convert to its parameter, "is
             // [](A&){} invocable with a B&", makes no call. Not of a lambda written in one with

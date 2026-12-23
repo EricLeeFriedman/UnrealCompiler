@@ -31,6 +31,16 @@ void lambdas(int n, Unrelated u) {
   rest();  // error
   auto variadic = [](int, ...) {};
   variadic(1, 2, "x");
+  const auto pure = []() mutable { return 1; };
+  int x = pure();
+  const auto generic = [](auto) mutable { return 1; };
+  generic(1);  // error
+  volatile auto loud = [] { return 1; };
+  loud();  // error
+  struct { const decltype(pure) kept; } const holder = {pure};
+  x = holder.kept();
+  const auto captured = [x]() mutable { return ++x; };
+  captured();  // error
   [](int& r) { r = 1; }(n);
   [](int& r) { r = 1; }(1);  // error
 }

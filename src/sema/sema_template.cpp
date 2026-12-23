@@ -463,6 +463,19 @@ static bool parameter_object_arg(Sema* s, const TArg& in, QualType type, TArg* o
     return true;
 }
 
+// Whether `in` is a string that no constructor of class `record` takes, "ab" for "struct S { S(const char (&)[4]); };": the
+// parameter is not filled by it.
+static bool string_does_not_fit(Sema* s, QualType record, const TArg& in) {
+    if (record == 0 || in.type == 0 || is_unresolved(s, record) || is_unresolved(s, in.type) || canonical_type(s, record).kind != TypeKind::Record ||
+        canonical_type(s, in.type).kind != TypeKind::Array) {
+        return false;
+    }
+    Expr string = {};
+    string.type = in.type;
+    string.category = kLvalue;
+    return resolve_constructor(s, record, &string, 1, false, false).surely_none;
+}
+
 // A number given to a value parameter declared "auto" has the type it was written with: val<0> and val<0u> are two types, and f<0>
 // and f<0LL> two functions. (Marked, so that args_equal compares the types; for any other parameter they are the parameter's.)
 static void keep_auto_type(Sema* s, u32 param, TArg* arg) {
@@ -529,7 +542,12 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 // An object for a parameter of class type: the class's object made from it.
                 QualType record = class_param_type(s, param, type, in, parent);
                 TArg made = {};
-                *out = record != 0 && object_arg(s, record, in, &made) ? made : dependent_arg(Why::Constant);
+                const bool ok = record != 0 && object_arg(s, record, in, &made);
+                if (!ok && string_does_not_fit(s, record, in)) {
+                    *why = Why::Substitution;
+                    return false;
+                }
+                *out = ok ? made : dependent_arg(Why::Constant);
                 return true;
             }
             if (in.reserved == kArgFunction && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::MemberPointer &&
@@ -4073,7 +4091,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             !object_arg_converted(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
             // An object for a parameter of class type: the class's object made from it.
             QualType record = class_param_type(s, d.params[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i], parent);
-            if (record == 0 || !object_arg(s, record, written[i], &d.slots[i])) return -1;
+            if (record == 0 || !object_arg(s, record, written[i], &d.slots[i])) return record != 0 && string_does_not_fit(s, record, written[i]) ? 0 : -1;
         }
     }
     // The function's type with the template's own parameters still in it. For a member of a
@@ -5732,7 +5750,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             return true;
         }
         // A string literal, for a parameter of a class type made from one.
-        if (string_arg(s, *node, out)) return true;
+        if (string_arg(s, p->nodes.data[*node], false, out)) return true;
         // A variable, for a parameter that is a reference or a pointer (convert_arg makes it its
         // value for one that is not).
         if (static_variable_arg(s, *node, env, out)) return true;

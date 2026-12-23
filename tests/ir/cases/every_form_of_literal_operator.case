@@ -1,0 +1,45 @@
+// A literal operator is called with the number, the character, the string and its length, or the
+// number's characters; or the literal is its template arguments. The parameter has the very type.
+typedef decltype(sizeof(0)) size_type;
+int operator""_n(unsigned long long v) { return (int)v; }
+int operator""_n(long double v) { return (int)(v * 4); }
+int operator""_n(char c) { return c + 1; }
+int operator""_n(wchar_t c) { return c + 2; }
+int operator""_n(char16_t c) { return c + 3; }
+int operator""_n(const char* s, size_type n) { return s[0] + (int)n; }
+int operator""_n(const wchar_t* s, size_type n) { return s[1] + (int)n * 2; }
+constexpr int operator""_text(const char* s) { int r = 0; while (*s) r = r * 3 + *s++; return r; }
+constexpr int operator""_both(long double) { return 1; }
+constexpr int operator""_both(const char*) { return 2; }
+constexpr int operator""_next(char c) { return c + 1; }
+constexpr double operator""_half(long double v) { return (double)v / 2; }
+template <size_type N> struct Fixed {
+    char d[N];
+    constexpr Fixed(const char (&s)[N]) : d() { for (size_type i = 0; i < N; ++i) d[i] = s[i]; }
+};
+template <Fixed S> constexpr int operator""_fixed() { return sizeof(S.d) * 100 + S.d[1]; }
+template <Fixed<4>> constexpr int operator""_four() { return 1; }
+constexpr int operator""_four(const char*, size_type) { return 2; }
+template <size_type N> struct Copied {
+    char d[N];
+    constexpr Copied(const char (&s)[N]) { __builtin_memcpy(d, s, N); }
+};
+template <Copied S> constexpr const decltype(S)& operator""_copied() { return S; }
+template <class C, C... Cs> constexpr int operator""_pack() { return (int)(sizeof...(Cs) * 1000 + sizeof(C) * 100) + (0 + ... + Cs); }
+namespace a { int operator""_in(unsigned long long v) { return (int)v * 7; } int operator""_out(unsigned long long v) { return (int)v; } }
+using a::operator""_in;
+int operator""_out(const char* s) { return s[1]; }
+int first = 'c'_n + '\n'_n;
+constexpr int second = 'c'_next + 1.5_text + 12_both + 1.0_both;
+constexpr double third = 5.0_half;
+static_assert('\x41'_next == 'B' && 0x1F_text == ((('0' * 3) + 'x') * 3 + '1') * 3 + 'F');
+template <class T> int in_template(T t) { return 'q'_n + t + 5_n; }
+int run() {
+    using a::operator""_in;
+    int r = 5_n + 1.5_n * 3 + 'c'_n * 5 + L'd'_n * 7 + u'e'_n * 11 + "xy"_n * 13 + L"zw"_n * 17;
+    r += 0x1'F_text + 1.25_text * 3 + 12_both * 100 + 1.0_both * 1000;
+    r += "abc"_fixed + "abcd"_pack + L"ab"_pack + 3_in * 19 + 45_out;
+    r += "ab"_four * 1000 + "abc"_four * 3000 + "hello"_copied.d[1] + sizeof("hello"_copied.d);
+    r += first + second + (int)(third * 4) + in_template(3);
+    return r % 100003;
+}

@@ -736,6 +736,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NoDeductionGuide: return "no viable constructor or deduction guide for deduction of template arguments";
         case DiagCode::UndeclaredIdentifier: return "a name that is not declared";
         case DiagCode::UnknownTypeName: return "a type name that is not declared";
+        case DiagCode::NoLiteralOperator: return "no literal operator with this suffix can take this literal";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
         case DiagCode::NoMember: return "the class has no member of this name";

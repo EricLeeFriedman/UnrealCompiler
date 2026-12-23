@@ -2152,6 +2152,8 @@ struct Set {
     const TArg* written;  // the template arguments the call writes, "f<int>(x)"
     u32 written_count;
     Str suffix;        // for a literal operator: the suffix it must be declared with
+    bool of_literal;   // and it is a literal that calls it, whose type its parameter must have
+    bool template_seen;  // then: a template declared with the suffix is among those looked at
     u32 using_depth;   // how many using-declarations deep the declarations being added are
     Entity using_class;  // while using_depth is not 0: the class the outermost one is in, if in a class
     u32 before;        // a token: what is declared from it on is not found by unqualified lookup; 0 for no limit
@@ -2187,6 +2189,19 @@ bool has_literal_suffix(Sema* s, u32 decl, Str suffix) {
     }
     temp_end(temp);
     return same;
+}
+
+// Whether literal operator `fn` has the parameters a literal of these types calls it with: the
+// very types, "operator\"\"_x(long double)" is not one for 5_x ([lex.ext]/3).
+bool takes_literal(Sema* s, u32 fn, const Expr* args, u32 argc) {
+    QualType type = decl_type(s, fn, 0);
+    if (type == 0 || is_unresolved(s, type)) return true;
+    const Type ft = canonical_type(s, type);
+    if (ft.kind != TypeKind::Function || ft.c != argc) return false;
+    for (u32 i = 0; i < argc; ++i) {
+        if ((canonical(s, s->type_lists.data[ft.b + i]) & ~kQualMask) != (canonical(s, args[i].type) & ~kQualMask)) return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -2749,7 +2764,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
         if (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate && d.kind != DeclKind::UsingDecl) continue;
         // The function a template declares is the template's, not a candidate of its own.
         if (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)) continue;
-        if (set->suffix.len != 0 && (d.kind == DeclKind::UsingDecl || !has_literal_suffix(s, x, set->suffix))) continue;
+        if (set->suffix.len != 0 && !has_literal_suffix(s, x, set->suffix)) continue;
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
         bool is_friend = (d.flags & kDeclFriend) != 0 || (fn != 0 && (p->decls.data[fn].flags & kDeclFriend) != 0);
         // (A friend declared further down the class whose member function the call is in: the
@@ -2909,6 +2924,8 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 continue;
             }
         }
+        if (set->of_literal && d.kind == DeclKind::FunctionTemplate) set->template_seen = true;
+        if (set->of_literal && d.kind == DeclKind::Function && !takes_literal(s, x, args, argc)) continue;
         add_candidate(set, x, inst, object, args, argc, reversed);
     }
     // A base's function brought in by a using-declaration is hidden by a function this class
@@ -3232,7 +3249,7 @@ static u32 block_directives(Sema* s, u32 from, u32 before, u32* out, u32 cap) {
 // The declarations named by the using-declarations of operator `name` written in function `from`'s
 // body before token `before`, in a block still open there ("using N::operator<<; os << value;"),
 // appended to `out`: how many.
-static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, u32* out, u32 cap) {
+static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, Str suffix, u32* out, u32 cap) {
     const Parser* p = s->p;
     if (s->local_operator_usings == 0) {
         s->local_operator_usings = 1;
@@ -3248,6 +3265,7 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, u32* o
     for (u32 i = 0; i < s->operator_usings.count && count < cap; ++i) {
         const Decl& d = p->decls.data[s->operator_usings.data[i].decl];
         if (d.parent != from || d.name != name || d.tok >= before) continue;
+        if (suffix.len != 0 && !has_literal_suffix(s, s->operator_usings.data[i].decl, suffix)) continue;
         if (using_reaches(s, &s->operator_usings.data[i], before)) out[count++] = d.target;
     }
     return count;
@@ -3282,12 +3300,15 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     // A using-declaration of the operator in the function's body: unqualified lookup finds what it
     // names in the block and goes no further, so the namespaces' own declarations are hidden.
     u32 named[8] = {};
-    u32 named_count = block_operator_usings(s, from, set->before != 0 ? set->before : set->directives_at, name, named, 8);
+    u32 named_count = block_operator_usings(s, from, set->before != 0 ? set->before : set->directives_at, name, set->suffix, named, 8);
     for (u32 i = 0; i < named_count; ++i) {
         if (p->decls.data[named[i]].kind == DeclKind::UsingDecl) continue;
         add_scope_candidates(set, named[i], 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
     }
-    for (u32 sc = named_count == 0 && from != 0 ? p->decls.data[from].scope : 0; sc != 0; sc = p->scopes.data[sc].parent) {
+    // (From a namespace itself, for what is written in it outside every function, a static_assert's condition: its own scope.)
+    const bool in_namespace = from != 0 && (from == p->global_decl || p->decls.data[from].kind == DeclKind::Namespace);
+    const u32 innermost = in_namespace ? p->decls.data[from].own_scope : from != 0 ? p->decls.data[from].scope : 0;
+    for (u32 sc = named_count == 0 ? innermost : 0; sc != 0; sc = p->scopes.data[sc].parent) {
         if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
         u32 level[32] = {};
         u32 level_count = 0;
@@ -4023,7 +4044,7 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     u32 local_count = block_directives(s, function, operator_at, local, 16);
     for (u32 i = 0; i < local_count; ++i) key = hash_u64(key ^ (u64{local[i]} << 24) ^ 0xD6E8FEB86659FD93ull);
     u32 using_named[8] = {};
-    u32 using_count = block_operator_usings(s, function, operator_at, name, using_named, 8);
+    u32 using_count = block_operator_usings(s, function, operator_at, name, Str{}, using_named, 8);
     for (u32 i = 0; i < using_count; ++i) key = hash_u64(key ^ (u64{using_named[i]} << 20) ^ 0x7C0F3A5B91D2E864ull);
     for (u32 i = 0; i < count; ++i) {
         u64 operand = (u64{canonical(s, operands[i].type)} << 16) | (u64{operands[i].bit_width} << 4) | (u64{operands[i].category} << 1) | u64{operands[i].is_null};
@@ -4166,7 +4187,7 @@ int expr_converts(Sema* s, const Expr& value, QualType to) {
 // Whether `value` is a class made by value from its own lvalue that its copy constructor, deleted, cannot make.
 bool expr_copy_deleted(Sema* s, const Expr& value, QualType to) { return convert_argument(s, value, to).deleted_copy; }
 
-OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc, const TArg* written, u32 written_count) {
+OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc, const TArg* written, u32 written_count, bool of_literal) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
     out.why = kWhyArgument;
@@ -4177,11 +4198,136 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffi
     set.written = written;
     set.written_count = written_count;
     set.suffix = suffix;
+    set.of_literal = of_literal;
     // (A using-directive in a block the literal is in, "using namespace tdm::ang_literals;".)
     set.directives_at = at;
+    // (A literal names what is declared before it, in a template too: nothing in it is dependent.)
+    if (of_literal) set.before = at;
     set.list.init(&s->scratch, 16);
     add_nonmember_candidates(&set, function, kNameLiteralOperator, args, argc, false);
     out = choose(&set);
+    out.template_seen = set.template_seen;
+    temp_end(temp);
+    return out;
+}
+
+Str literal_suffix(Sema* s, u32 tok) {
+    Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok));
+    u64 at = text.len;
+    while (at != 0 && text.data[at - 1] != '"' && text.data[at - 1] != '\'') --at;
+    return Str{text.data + at, text.len - at};
+}
+
+LiteralCall number_literal_call(Sema* s, u32 function, u32 tok) {
+    LiteralCall out = {};
+    out.r.kind = Overload::Unknown;
+    out.r.why = kWhyArgument;
+    if (function == 0) return out;
+    Temp temp = temp_begin(&s->scratch);
+    Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok));
+    bool floating = false;
+    u64 at = number_user_suffix(text, &floating);
+    if (at == 0) {
+        temp_end(temp);
+        return out;
+    }
+    Str suffix = Str{text.data + at, text.len - at};
+    Expr number = {};
+    number.type = type_builtin(s, floating ? Builtin::LongDouble : Builtin::ULongLong);
+    number.category = kPrvalue;
+    out.r = resolve_literal_operator(s, function, tok, suffix, &number, 1, nullptr, 0, true);
+    if (out.r.kind != Overload::None) {
+        temp_end(temp);
+        return out;
+    }
+    // None takes the number: "operator\"\"_x(const char*)", given its characters (its digit
+    // separators among them), or "template <char... Cs> operator\"\"_x()", whose arguments they
+    // are. A program that has both is wrong.
+    Expr characters = {};
+    characters.type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
+    characters.category = kPrvalue;
+    OverloadResult raw = resolve_literal_operator(s, function, tok, suffix, &characters, 1, nullptr, 0, true);
+    TArg* chars = push_array<TArg>(&s->scratch, at);
+    for (u64 i = 0; i < at; ++i) {
+        chars[i] = TArg{};
+        chars[i].kind = ArgKind::Value;
+        chars[i].type = type_builtin(s, Builtin::Char);
+        chars[i].value = static_cast<u8>(text.data[i]);
+    }
+    OverloadResult made = resolve_literal_operator(s, function, tok, suffix, nullptr, 0, chars, static_cast<u32>(at), true);
+    temp_end(temp);
+    if (made.kind == Overload::None) {
+        out.r = raw;
+        out.form = LiteralForm::Text;
+    } else if (raw.kind == Overload::None) {
+        out.r = made;
+        out.form = LiteralForm::Arguments;
+    } else {
+        out.r.kind = Overload::Unknown;
+        out.r.why = kWhyAmbiguous;
+        out.r.surely_ambiguous = raw.kind == Overload::Chosen && made.kind == Overload::Chosen;
+    }
+    return out;
+}
+
+LiteralCall character_literal_call(Sema* s, u32 function, u32 tok, QualType type) {
+    Temp temp = temp_begin(&s->scratch);
+    Expr character = {};
+    character.type = type;
+    character.category = kPrvalue;
+    LiteralCall out = {};
+    out.r = resolve_literal_operator(s, function, tok, literal_suffix(s, tok), &character, 1, nullptr, 0, true);
+    temp_end(temp);
+    return out;
+}
+
+LiteralCall string_literal_call(Sema* s, u32 function, const Node& n, u32 suffixed, QualType element) {
+    Temp temp = temp_begin(&s->scratch);
+    Str suffix = literal_suffix(s, suffixed);
+    Expr args[2] = {};
+    args[0].type = type_pointer(s, (canonical(s, element) & ~kQualMask) | kQualConst);
+    args[0].category = kPrvalue;
+    args[1].type = type_builtin(s, Builtin::ULongLong);
+    args[1].category = kPrvalue;
+    LiteralCall out = {};
+    out.r = resolve_literal_operator(s, function, suffixed, suffix, args, 2, nullptr, 0, true);
+    if (!out.r.template_seen) {
+        temp_end(temp);
+        return out;
+    }
+    // "template <Fixed S> operator\"\"_x()", whose argument is the string: called where it can
+    // be, even if the function that takes the characters is there too ([lex.ext]/5). And GNU's
+    // "template <class C, C... Cs>", whose arguments are the characters.
+    TArg string = {};
+    if (string_arg(s, n, true, &string)) {
+        OverloadResult made = resolve_literal_operator(s, function, suffixed, suffix, nullptr, 0, &string, 1, true);
+        const u32 length = static_cast<u32>(type_of(s, string.type).b) - 1;
+        if (made.kind == Overload::None && out.r.kind == Overload::None && length < 1024) {
+            TArg* chars = push_array<TArg>(&s->scratch, length + 1);
+            chars[0] = TArg{};
+            chars[0].kind = ArgKind::Type;
+            chars[0].type = canonical(s, element) & ~kQualMask;
+            bool ok = true;
+            for (u32 i = 0; i < length && ok; ++i) {
+                chars[i + 1] = TArg{};
+                chars[i + 1].kind = ArgKind::Value;
+                chars[i + 1].type = chars[0].type;
+                u64 unit = 0;
+                ok = string_arg_unit(s, string, i, &unit);
+                chars[i + 1].value = unit;
+            }
+            if (ok) made = resolve_literal_operator(s, function, suffixed, suffix, nullptr, 0, chars, length + 1, true);
+        }
+        if (made.kind != Overload::None) {
+            out.r = made;
+            out.form = LiteralForm::Arguments;
+        }
+    }
+    // (Whether the string can be the template's argument is not certain where that object is not made here.)
+    if (out.r.kind == Overload::None) {
+        out.r.kind = Overload::Unknown;
+        out.r.why = kWhyTemplate;
+    }
     temp_end(temp);
     return out;
 }

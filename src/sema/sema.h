@@ -501,6 +501,7 @@ enum class DiagSeverity : u8 { None, Error, Warning };
 enum class DiagCode : u16 {
     None,
     NoMatchingFunction,
+    NoLiteralOperator,
     UndeclaredIdentifier,
     UnknownTypeName,
     AmbiguousCall,

@@ -5006,39 +5006,57 @@ bool float_text(Sema* s, Arena* scratch, u32 tok, u32 bits, bool negative, Str* 
 
 // "270.0_fdeg": a call of the literal operator, with the number as a long double, or as an
 // unsigned long long.
-Val number_with_suffix(Emit* e, u32 node, u32 fn, u32 inst, QualType type, bool raw) {
+Val number_with_suffix(Emit* e, u32 node, u32 fn, u32 inst, QualType type, LiteralForm form) {
     Sema* s = e->s;
     Str text = pp_spelling(s->p->pp, e->scratch, tok_at(s, s->p->nodes.data[node].tok));
     bool floating = false;
     u64 at = number_user_suffix(text, &floating);
     if (at == 0) return fail(e, "a number with a suffix of this form");
-    if (raw) {
+    if (form == LiteralForm::Arguments) {
         // (The template of the number's characters: it takes no argument.)
         Str into_raw = e->into;
         e->into = Str{};
         return call_given(e, node, fn, inst, type, nullptr, 0, into_raw);
     }
     Val operand = {};
-    if (floating) {
+    if (form == LiteralForm::Text) {
+        // (Its characters, a string of their own.)
+        char* bytes = push_array<char>(e->scratch, at + 1);
+        std::memcpy(bytes, text.data, at);
+        bytes[at] = 0;
+        u32 index = e->m->strings.push(Str{bytes, at + 1});
+        e->m->string_units.push(1);
+        char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
+        int len = std::snprintf(name, 24, "@.str.%u", index);
+        operand.text = Str{name, static_cast<u64>(len)};
+        operand.type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
+        operand.scalar = Scalar{kPointer, 64, false};
+    } else if (floating) {
         operand.type = type_builtin(s, Builtin::LongDouble);
         operand.scalar = scalar_of(s, operand.type);
         if (!float_text(s, e->scratch, s->p->nodes.data[node].tok, operand.scalar.bits, false, &operand.text)) return fail(e, "a floating literal of this form");
     } else {
-        bool hex = text.len > 2 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X');
-        bool binary = text.len > 2 && text.data[0] == '0' && (text.data[1] == 'b' || text.data[1] == 'B');
-        u64 base = hex ? 16 : binary ? 2 : (text.data[0] == '0' ? 8 : 10);
         u64 value = 0;
-        for (u64 i = hex || binary ? 2 : 0; i < at; ++i) {
-            char c = text.data[i];
-            if (c == '\'') continue;
-            u64 digit = c >= '0' && c <= '9' ? static_cast<u64>(c - '0') : c >= 'a' && c <= 'f' ? static_cast<u64>(c - 'a' + 10) : static_cast<u64>(c - 'A' + 10);
-            value = value * base + digit;
-        }
+        if (!integer_of_text(Str{text.data, at}, &value)) return fail(e, "a number with a suffix of this form");
         operand = constant(e, type_builtin(s, Builtin::ULongLong), value);
     }
     Str into = e->into;
     e->into = Str{};
     return call_given(e, node, fn, inst, type, &operand, 1, into);
+}
+
+// 'c'_x: a call of the literal operator, with the character.
+Val character_with_suffix(Emit* e, u32 node) {
+    Sema* s = e->s;
+    Expr typed = body_expr(&e->typer, node);
+    u32 fn = 0;
+    u32 inst = 0;
+    Value value = {};
+    if (typed.type == 0 || !body_character_literal_operator(&e->typer, node, &fn, &inst) || !character_value(s, s->p->nodes.data[node].tok, &value)) return fail(e, "a character with a suffix whose operator is not chosen");
+    Val operand = constant(e, value.type, value.bits);
+    Str into = e->into;
+    e->into = Str{};
+    return call_given(e, node, fn, inst, typed.type, &operand, 1, into);
 }
 
 Val float_literal(Emit* e, u32 tok, QualType type) {
@@ -5312,7 +5330,13 @@ Val string_literal(Emit* e, u32 node) {
     u32 inst = 0;
     Expr chars = {};
     chars.category = kLvalue;
-    if (typed.type == 0 || !body_literal_operator(&e->typer, node, &fn, &inst, &chars.type)) return fail(e, "a string literal with a suffix whose operator is not chosen");
+    LiteralForm form = LiteralForm::Value;
+    if (typed.type == 0 || !body_literal_operator(&e->typer, node, &fn, &inst, &form, &chars.type)) return fail(e, "a string literal with a suffix whose operator is not chosen");
+    if (form == LiteralForm::Arguments) {
+        Str into_given = e->into;
+        e->into = Str{};
+        return call_given(e, node, fn, inst, typed.type, nullptr, 0, into_given);
+    }
     Val array = string_chars(e, node, chars);
     if (e->why != nullptr) return Val{};
     const Type at = canonical_type(s, chars.type);
@@ -18199,8 +18223,8 @@ static Val expr_here(Emit* e, u32 node) {
             if (typed.type == 0) return fail(e, "a literal with no type");
             u32 fn = 0;
             u32 inst = 0;
-            bool raw = false;
-            if (body_number_literal_operator(&e->typer, node, &fn, &inst, &raw)) return number_with_suffix(e, node, fn, inst, typed.type, raw);
+            LiteralForm form = LiteralForm::Value;
+            if (body_number_literal_operator(&e->typer, node, &fn, &inst, &form)) return number_with_suffix(e, node, fn, inst, typed.type, form);
             if (scalar_of(s, typed.type).kind == kFloat) return float_literal(e, n.tok, typed.type);
             if (Scalar sc = scalar_of(s, typed.type); sc.kind == kComplex && sc.lane_float) {
                 // An imaginary literal, "2.0i": no real part.
@@ -18283,6 +18307,8 @@ static Val expr_here(Emit* e, u32 node) {
             return constant(e, typed.type, size);
         }
         case NodeKind::Char:
+            if (tok_at(s, n.tok).flags & kTokHasUdSuffix) return character_with_suffix(e, node);
+            [[fallthrough]];
         case NodeKind::Bool:
         case NodeKind::Alignof:
         case NodeKind::TypeTrait:

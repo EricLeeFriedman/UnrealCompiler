@@ -137,6 +137,9 @@ CXX/expr/p3.cpp
 CXX/expr/p8.cpp
 CXX/expr/p9.cpp
 CXX/lex/lex.literal/lex.ccon/p1.cpp
+CXX/lex/lex.literal/lex.ext/p2.cpp
+CXX/lex/lex.literal/lex.ext/p6.cpp
+CXX/lex/lex.literal/lex.ext/p7.cpp
 CXX/lex/lex.literal/lex.ext/p8.cpp
 CXX/lex/lex.literal/lex.ext/p9.cpp
 CXX/lex/lex.literal/lex.string/p4.cpp

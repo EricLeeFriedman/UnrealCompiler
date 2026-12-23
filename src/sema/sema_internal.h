@@ -278,7 +278,10 @@ bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u3
 
 // A string literal written as a template argument: the array of its characters, kept in
 // Sema::const_cells, as a kArgObject. False if `node` is not a string literal this reads.
-bool string_arg(Sema* s, u32 node, TArg* out);
+// (`suffixed`: also one with a suffix of the program's own, whose characters are what is wanted.)
+bool string_arg(Sema* s, const Node& n, bool suffixed, TArg* out);
+// The unit at `index` of the string `arg`, as string_arg made it.
+bool string_arg_unit(Sema* s, const TArg& arg, u32 index, u64* out);
 // A template argument that is an object (kArgObject), for a parameter of class type `record`:
 // the object of that class its constexpr constructor makes from it, as a kArgObject.
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out);
@@ -535,6 +538,7 @@ struct Typer {
 };
 UC_ASSERT_PLAIN_DATA(Typer);
 
+enum class LiteralForm : u8;
 // Starts on the body of `function`, typed in `inst` or, with 0, as it is written.
 // Whether the variable `var`, or a declaration of it before this one, is declared extern:
 // "extern const int n; const int n = 3;" is a name other object files use.
@@ -638,9 +642,14 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function);
 // "abc"_x in a body: the literal operator that is called, the instance it is in, and the type
 // the string has without its suffix, an array of characters. False if the node is not such a
 // literal or the operator is not chosen.
-bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* array);
-bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, bool* raw);
+bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, LiteralForm* form, QualType* array);
+bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, LiteralForm* form);
+bool body_character_literal_operator(Typer* t, u32 node, u32* fn, u32* inst);
 u64 number_user_suffix(Str text, bool* floating);
+// The value of the integer literal `text`, without a suffix. False if a character is no digit of it.
+bool integer_of_text(Str text, u64* out);
+// The value of the character literal at `tok`, with its type.
+bool character_value(Sema* s, u32 tok, Value* out);
 bool body_uuidof(Typer* t, u32 node, u8* guid);
 bool class_uuid(Sema* s, u32 cls, u8* guid);
 QualType guid_type(Sema* s);
@@ -1044,6 +1053,7 @@ struct OverloadResult {
     bool far;       // Chosen: no argument fits exactly or by a promotion
     bool deleted_arg;  // Chosen: some argument is a class taken by value that its deleted copy constructor cannot make
     bool all_far;   // not Chosen, by resolve_operator: of every candidate, viable or maybe, the same
+    bool template_seen;  // by resolve_literal_operator: a template of the suffix was looked at
     bool each_user; // not Chosen, by resolve_operator: every candidate, viable or maybe, takes some operand
                     //   only by a user-defined conversion
     bool surely_ambiguous;  // kWhyAmbiguous between functions that are not templates, nothing maybe,
@@ -1135,7 +1145,26 @@ int constructor_usable(Sema* s, const OverloadResult& r);
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct);
 // The literal operator a literal with `suffix` calls from inside `function`, by unqualified
 // lookup: `args` are what the literal passes, a string's first character and its length.
-OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc, const TArg* written = nullptr, u32 written_count = 0);
+OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc, const TArg* written = nullptr, u32 written_count = 0, bool of_literal = false);
+
+// What the literal operator a literal with a suffix of the program's own names is called with.
+enum class LiteralForm : u8 {
+    Value,      // the number, the character, or the string's first character and its length
+    Arguments,  // nothing: the literal is its template arguments
+    Text,       // the number's characters, as a string
+};
+struct LiteralCall {
+    OverloadResult r;
+    LiteralForm form;
+};
+UC_ASSERT_PLAIN_DATA(LiteralCall);
+// The operator called for the number, the character (of type `type`) or the string (whose suffix
+// is on token `suffixed`, its elements `element`) written in `function`.
+LiteralCall number_literal_call(Sema* s, u32 function, u32 tok);
+LiteralCall character_literal_call(Sema* s, u32 function, u32 tok, QualType type);
+LiteralCall string_literal_call(Sema* s, u32 function, const Node& n, u32 suffixed, QualType element);
+// The suffix a string's or a character's token ends in, on the scratch arena.
+Str literal_suffix(Sema* s, u32 tok);
 // Whether type `t`, written with a template's parameters, names one where an argument's type
 // would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
 // "TIdentity<T>::Type", where the parameter is only used.

@@ -25652,6 +25652,22 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             // (A lambda of its own returned, "return [f]() {...};": its closure laid out now,
             // for how it is returned.)
             const Type rc = canonical_type(s, returned);
+            // ("return [&] { return f(ts...); };": its captures of this function's parameter pack are
+            // laid out here, before the parameters are.)
+            if (rc.kind == TypeKind::Closure && inst != 0) {
+                for (u32 child = d.first_child; child != 0 && e->pack_param == 0; child = p->decls.data[child].next) {
+                    const Decl& pd = p->decls.data[child];
+                    u32 first = 0;
+                    u32 elements = 0;
+                    u32 types = 0;
+                    if (pd.kind != DeclKind::Param || !(pd.flags & kDeclPack) || p->scopes.data[pd.scope].owner != fn) continue;
+                    if (!param_pack_range(s, child, inst, &first, &elements, &types) || elements == 0 || elements > kMaxCallArgs) continue;
+                    e->pack_param = child;
+                    e->pack_first_slot = p->decls.count + 1;
+                    e->pack_count = elements;
+                    e->pack_type_at = types + first;
+                }
+            }
             if (rc.kind == TypeKind::Closure && rc.d == e->typer.body_inst && rc.d != 0) lambda_info(e, rc.a);
             // (Or of a function of no template's, "static auto Make() { ...; return [x](...) {...}; }".)
             if (rc.kind == TypeKind::Closure && rc.d == 0 && e->typer.body_inst == 0) {
@@ -25664,6 +25680,11 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             u64 size = 0;
             u32 align = 0;
             if (rc.kind == TypeKind::Record && !sema_size_align(s, returned, &size, &align, &size_why) && size_why == Why::Closure) closures_in_args(e, returned, 0);
+            // (The parameters set them again.)
+            if (rc.kind == TypeKind::Closure) {
+                e->pack_param = 0;
+                e->pack_count = 0;
+            }
         }
         Passing result = result_passing(e->m, s, returned, has_this);
         bool is_constructor = d.name == kNameConstructor;

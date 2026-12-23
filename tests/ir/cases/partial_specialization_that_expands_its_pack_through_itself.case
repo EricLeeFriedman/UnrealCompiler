@@ -16,6 +16,14 @@ template <class... P> struct Depth<List<P...>> { static constexpr int value = 1 
 template <class T> constexpr int leaves = 1;
 template <class... P> constexpr int leaves<List<P...>> = (0 + ... + leaves<P>);
 
+// (With two packs in one pattern, of which one is expanded.)
+template <class A, class B> struct Both { typedef B type; static constexpr int depth = 0; };
+template <class A> struct Both<A, Hole> { typedef A type; static constexpr int depth = 0; };
+template <class A, class... P, class... Q> struct Both<A, List<Pair<P, Q>...>> {
+    typedef List<typename Both<A, P>::type...> type;
+    static constexpr int depth = 1 + (0 + ... + Both<A, Q>::depth);
+};
+
 template <class T> int count(T) { return 1; }
 template <class... P> int count(List<P...>) { return 10 + (0 + ... + count(P())); }
 
@@ -35,5 +43,7 @@ int run() {
     printf("%d %d\n", Depth<List<List<int>, List<List<int>>>>::value, Depth<List<int>>::value);
     printf("%d\n", leaves<List<List<int, int>, List<List<int>, char>>>);
     printf("%d\n", count(List<List<int, int>, List<List<int>, char>>()));
+    printf("%d\n", name(Both<int, List<Pair<List<Pair<Hole, char>>, char>, Pair<Hole, long>>>::type()));
+    printf("%d\n", Both<int, List<Pair<int, List<Pair<int, int>>>>>::depth);
     return 0;
 }

@@ -1021,6 +1021,16 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
         args = given;
         arg_count = count;
     }
+    for (u32 i = 0; i < fixed; ++i) {
+        if (args[i].kind != ArgKind::Value) continue;
+        // (Into a list of its own where the arguments are still the caller's.)
+        TArg* own = args == given ? given : filled;
+        if (args != own) {
+            for (u32 k = 0; k < arg_count; ++k) own[k] = args[k];
+            args = own;
+        }
+        convert_concept_arg(s, decl, params[i], own, i);
+    }
     u32 inst = function_template_inst(s, decl, 0, args, arg_count);
     Why inner = Why::None;
     if (!eval_constraint(s, init, Env{inst, decl}, out, &inner, 0)) return fail(e, inner == Why::None ? Why::Constraint : inner);
@@ -8852,7 +8862,7 @@ bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out) {
     return true;
 }
 
-bool object_condition(Sema* s, QualType type, Env env, bool* value) {
+bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value) {
     Eval e = {s, env, Why::None, nullptr, 0};
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
@@ -8862,7 +8872,7 @@ bool object_condition(Sema* s, QualType type, Env env, bool* value) {
     Value object = {};
     Value result = {};
     bool ok = local_object(&e, canonical(s, type) & ~kQualMask, 0, &object, 0) && is_record_value(s, object) &&
-              cast_by_conversion(&e, object, type_builtin(s, Builtin::Bool), &result, 0) && result.object == 0 && !own_kind(s, result);
+              cast_by_conversion(&e, object, to, &result, 0) && result.object == 0 && !own_kind(s, result);
     if (ok) *value = result.bits != 0;
     temp_end(temp);
     return ok;

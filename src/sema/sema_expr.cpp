@@ -55,7 +55,9 @@ static u32 closure_bind(Typer* t, u32 node) {
     const Parser* p = s->p;
     // (Written in "pattern...", a class for each element: "([&Values]() { ... }(), ...)" names
     // a different element in each.)
-    bool pack = t->auto_pack != 0 && p->decls.data[t->auto_pack].tok < p->nodes.data[node].tok && names_a_pack(s, node);
+    // (A lambda inside one whose pack is bound is a class for each call, whether or not it names
+    // the pack: what it captures may have its type from it, "auto a = first(xs...);".)
+    bool pack = t->auto_pack != 0 && p->decls.data[t->auto_pack].tok < p->nodes.data[node].tok;
     if (t->auto_pack != 0 ? !pack : t->auto_count == 0 && t->pack_at == 0) return 0;
     // (Only the parameters of the lambdas it is written in, which come before it: not those of
     // one written after it that names it, "[&Get](auto X) { Get(0); }".)

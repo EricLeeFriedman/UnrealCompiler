@@ -12005,7 +12005,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Delete: {
             if (n.first != 0 && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0) {
                 Expr object = type_expr(t, n.first, depth + 1);
-                if (object.type != 0 && class_conversion_several(s, object)) sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
+                if (n.kind == NodeKind::Delete && object.type != 0 && class_conversion_several(s, object)) sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
             }
             return prvalue(type_builtin(s, Builtin::Void));
         }

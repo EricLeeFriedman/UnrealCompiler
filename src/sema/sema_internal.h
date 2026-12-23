@@ -73,6 +73,7 @@ bool same_explicit_specialization(Sema* s, u32 a, u32 b);
 QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
 // The function type a captureless lambda's closure type converts to a pointer to; 0 if not known.
 QualType closure_function_type(Sema* s, QualType closure);
+QualType std_list_element(Sema* s, QualType type);
 int lambda_generic(Sema* s, u32 lambda, u32 env);
 int closure_converts(Sema* s, QualType closure, QualType to);
 int closure_base_converts(Sema* s, QualType cls, QualType to, u32 depth);
@@ -1148,6 +1149,10 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
 // class is given without declaring them. Overload::None if no constructor is meant: an
 // aggregate initialized with braces. `braces` for "T{a}" and "T x{a}".
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces);
+
+// Of the constructors `cls` declares from a std::initializer_list alone, the best for `list`, all that is written in
+// braces, [over.match.list]. Chosen, None where none takes it, or Unknown.
+OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bool copy_init);
 // resolve_constructor, but with `sure`, Overload::None only where the class's constructors were
 // all seen and none can take the arguments: an answer, not a gap.
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure);

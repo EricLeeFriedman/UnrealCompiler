@@ -1685,8 +1685,10 @@ static bool list_in_list_may_make(Sema* s, QualType target, u32 inner, QualType 
     return false;
 }
 
+}  // namespace
+
 // E, if `type` is std::initializer_list<E>; else 0.
-static QualType std_list_element(Sema* s, QualType type) {
+QualType std_list_element(Sema* s, QualType type) {
     const Type c = canonical_type(s, type);
     u32 tmpl = c.kind == TypeKind::Record && c.d != 0 ? s->insts.data[c.d].tmpl : 0;
     if (tmpl == 0 || s->insts.data[c.d].arg_count != 1 || s->p->decls.data[tmpl].name == 0 || s->p->decls.data[tmpl].name >= kNameSpecial) return 0;
@@ -1695,6 +1697,8 @@ static QualType std_list_element(Sema* s, QualType type) {
     if (name.len != 16 || std::memcmp(name.data, "initializer_list", 16) != 0 || element.kind != ArgKind::Type || element.type == 0 || is_unresolved(s, element.type)) return 0;
     return element.type;
 }
+
+namespace {
 
 Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     if (arg.is_list) {
@@ -4540,6 +4544,74 @@ static OverloadResult list_template_constructor(Sema* s, QualType cls, const Exp
     if (element.kind != ArgKind::Type || element.type == 0 || is_unresolved(s, element.type)) return out;
     whole.list_element = element.type;
     return whole;
+}
+
+OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bool copy_init) {
+    const Parser* p = s->p;
+    OverloadResult out = {};
+    out.kind = Overload::Unknown;
+    out.why = kWhyList;
+    const Type c = canonical_type(s, cls);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!list.is_list || list.type == 0 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return out;
+    if (inherits_constructors(s, def)) return out;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* found = p->names.find((u64{scope} << 32) | kNameConstructor);
+    constexpr u32 kMost = 16;
+    Conv convs[kMost] = {};
+    u32 fns[kMost] = {};
+    QualType elements[kMost] = {};
+    u32 fitting = 0;
+    u32 steps = 0;
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (++steps > 256) return out;
+        if (d.kind == DeclKind::FunctionTemplate && !template_takes_list(s, x)) continue;
+        const QualType type = d.kind == DeclKind::Function ? decl_type(s, x, env) : 0;
+        if (type == 0 || is_unresolved(s, type)) return out;
+        const Type ft = canonical_type(s, type);
+        u32 count = 0;
+        bool pack = false;
+        if (ft.kind != TypeKind::Function || ft.c == 0 || required_params(s, x, &count, &pack) > 1) continue;
+        const QualType param = s->type_lists.data[ft.b];
+        const Type first = canonical_type(s, param);
+        const QualType element = std_list_element(s, first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef ? canonical(s, first.a) : param);
+        if (element == 0) continue;
+        if (has_trailing_requires(s, x) || fitting == kMost) return out;
+        bool again = false;  // (declared again where it is defined: one constructor)
+        for (u32 i = 0; i < fitting && !again; ++i) again = canonical(s, decl_type(s, fns[i], env)) == canonical(s, type);
+        if (again) continue;
+        const Conv conv = convert_argument(s, list, param);
+        if (conv.rank == Rank::Unknown) return out;
+        if (conv.rank == Rank::None) continue;
+        convs[fitting] = conv;
+        fns[fitting] = x;
+        elements[fitting++] = element;
+    }
+    for (u32 i = 0; i < fitting && out.decl == 0; ++i) {
+        bool best = true;
+        for (u32 k = 0; k < fitting && best; ++k) best = k == i || compare_conv(convs[i], convs[k]) < 0;
+        if (!best) continue;
+        out.decl = fns[i];
+        out.list_element = elements[i];
+    }
+    if (fitting == 0) out.kind = Overload::None;
+    if (out.decl == 0) return out;
+    if (copy_init && explicit_in(s, out.decl, env) != 0) {
+        out.decl = 0;
+        out.list_element = 0;
+        return out;
+    }
+    out.kind = Overload::Chosen;
+    out.why = kWhyNone;
+    out.worst = 3;
+    out.value.type = canonical(s, cls) & ~kQualMask;
+    out.value.category = kPrvalue;
+    out.inst = env;
+    return out;
 }
 
 // Whether constructor `fn` of instance `inst` is explicit: 1, 0, or -1 if its condition has no value.

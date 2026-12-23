@@ -15509,6 +15509,33 @@ static bool list_makes_array(Typer* t, u32 list, const Type& array, u32 depth) {
     return true;
 }
 
+// Whether the list in braces at `list` makes an object of class `type`: by a constructor that is
+// chosen or member by member, or a std::initializer_list, each initializer making an element.
+static bool list_makes_object(Typer* t, u32 list, QualType type, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (depth > 200) return false;
+    if (QualType held = std_list_element(s, type); held != 0) {
+        const QualType element = canonical(s, held) & ~kQualMask;
+        const bool of_class = canonical_type(s, element).kind == TypeKind::Record;
+        bool all = true;
+        for (u32 item = p->nodes.data[list].first; item != 0 && all; item = p->nodes.data[item].next) {
+            const NodeKind kind = p->nodes.data[item].kind;
+            if (kind == NodeKind::InitList) {
+                all = of_class && list_makes_object(t, item, element, depth + 1);
+            } else if (kind == NodeKind::Pack || kind == NodeKind::Designator) {
+                all = false;
+            } else {
+                const Expr one = type_expr(t, item, depth + 1);
+                all = one.type != 0 && expr_converts(s, one, element) == 1;
+            }
+        }
+        if (all) return true;
+    }
+    const OverloadResult how = constructor_for(t, type, list, false, depth + 1);
+    return how.kind == Overload::Chosen || how.kind == Overload::None;
+}
+
 // Whether the Construct at `node`, "T(...)", makes an object of class `self` (or its type is
 // not known, which is read as it).
 static bool constructs_self(Typer* t, u32 node, QualType self, u32 depth) {
@@ -15573,6 +15600,20 @@ bool moved_when_returned(Typer* t, u32 node, Expr value, u32 depth) {
         if (k == Kw::static_ || k == Kw::thread_local_ || k == Kw::extern_) plain = false;
     }
     return plain;
+}
+
+// The constructor of `type` for the arguments `args`; for those written in braces, the list at
+// `list`, and a class with several constructors from a std::initializer_list, the best of these.
+static OverloadResult constructor_of_args(Typer* t, QualType type, u32 list, const Expr* args, u32 argc, bool copy_init, bool braces, u32 depth) {
+    const OverloadResult r = resolve_constructor(t->s, type, args, argc, copy_init, braces);
+    if (!braces || r.kind != Overload::Unknown || r.why != kWhyList || t->s->p->nodes.data[list].kind != NodeKind::InitList) return r;
+    const OverloadResult best = best_list_constructor(t->s, type, list_argument(t, list, depth + 1), copy_init);
+    if (best.kind != Overload::None) return best.kind == Overload::Chosen ? best : r;
+    // (None takes the list: the others, as for parentheses.)
+    for (u32 i = 0; i < argc; ++i) {
+        if (args[i].is_list) return r;
+    }
+    return resolve_constructor(t->s, type, args, argc, copy_init, false);
 }
 
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
@@ -15790,8 +15831,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 }
                 if (args[i].is_list) {
                     if (mc.kind != TypeKind::Record) return unknown_result;
-                    OverloadResult how = constructor_for(t, canonical(s, member) & ~kQualMask, list_nodes[i], false, depth + 1);
-                    if (how.kind != Overload::Chosen && how.kind != Overload::None) return unknown_result;
+                    if (!list_makes_object(t, list_nodes[i], canonical(s, member) & ~kQualMask, depth)) return unknown_result;
                     continue;
                 }
                 if (mc.kind == TypeKind::Array || (mc.kind == TypeKind::Record && plain_aggregate(s, member) &&
@@ -15808,7 +15848,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             return made;
         }
         if (any_list) {
-            OverloadResult r = resolve_constructor(s, type, args, argc, copy_init, braces);
+            OverloadResult r = constructor_of_args(t, type, init, args, argc, copy_init, braces, depth);
             if (r.kind != Overload::Chosen) return r.kind == Overload::None ? unknown_result : r;
             // Each list must make the parameter it is given to: an object of that class, by a
             // constructor that is chosen or member by member.
@@ -15833,8 +15873,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                             continue;
                         }
                     } else {
-                        OverloadResult how = constructor_for(t, element, list_nodes[i], false, depth + 1);
-                        if (how.kind == Overload::Chosen || how.kind == Overload::None) continue;
+                        if (list_makes_object(t, list_nodes[i], element, depth)) continue;
                     }
                     // ("T{{{a, b}, {c}}}" of vectors of vectors: the one inner list makes no E,
                     // so the constructor is given that list itself, and each of its elements
@@ -15845,9 +15884,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                         NodeKind kind = p->nodes.data[item].kind;
                         if (kind == NodeKind::Pack || kind == NodeKind::Designator) return unknown_result;
                         if (kind == NodeKind::InitList) {
-                            if (canonical_type(s, element).kind != TypeKind::Record) return unknown_result;
-                            OverloadResult one = constructor_for(t, element, item, false, depth + 1);
-                            if (one.kind != Overload::Chosen && one.kind != Overload::None) return unknown_result;
+                            if (canonical_type(s, element).kind != TypeKind::Record || !list_makes_object(t, item, element, depth)) return unknown_result;
                             continue;
                         }
                         Expr one = type_expr(t, item, depth + 1);
@@ -15898,8 +15935,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                             }
                             if (p->nodes.data[item].kind == NodeKind::InitList && canonical_type(s, element.type).kind == TypeKind::Record) {
                                 // ("TMap m{{K, {A, B}}, ...}": an element in braces of its own.)
-                                OverloadResult how = constructor_for(t, canonical(s, element.type) & ~kQualMask, item, false, depth + 1);
-                                if (how.kind != Overload::Chosen && how.kind != Overload::None) return unknown_result;
+                                if (!list_makes_object(t, item, canonical(s, element.type) & ~kQualMask, depth)) return unknown_result;
                                 continue;
                             }
                             Expr one = p->nodes.data[item].kind == NodeKind::InitList ? Expr{} : type_expr(t, item, depth + 1);
@@ -15930,8 +15966,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                     if (!list_makes_array(t, list_nodes[i], pc, depth)) return unknown_result;
                     continue;
                 }
-                OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, list_nodes[i], false, depth + 1) : OverloadResult{};
-                if (pc.kind != TypeKind::Record || (how.kind != Overload::Chosen && how.kind != Overload::None)) return unknown_result;
+                if (pc.kind != TypeKind::Record || !list_makes_object(t, list_nodes[i], param & ~kQualMask, depth)) return unknown_result;
             }
             return r;
         }
@@ -15946,7 +15981,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             return none;
         }
     }
-    return resolve_constructor(s, type, args, argc, copy_init, braces);
+    return constructor_of_args(t, type, init, args, argc, copy_init, braces, depth);
 }
 
 // Writes "(" and the parameter types of a chosen constructor, ";" between them, ")".

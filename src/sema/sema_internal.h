@@ -1209,9 +1209,8 @@ bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.
 // (`direct`: "T x(object)" and a condition, which take an explicit function to that type too.)
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct);
-// The same of a place that takes whichever pointer (`to_pointer`), else whichever integer or enumeration, the class converts
-// to, "delete object" and "new T[object]": the class converts to more than one, [conv]/5.
-bool class_conversion_several(Sema* s, const Expr& object, bool to_pointer);
+// The same of "delete object", which takes whichever pointer the class converts to: it converts to more than one, [conv]/5.
+bool class_conversion_several(Sema* s, const Expr& object);
 u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member

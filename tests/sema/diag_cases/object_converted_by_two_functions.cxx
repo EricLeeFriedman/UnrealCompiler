@@ -96,3 +96,11 @@ bool negated(const Pointers& a, const WithNot& b) {
   if (a && 1) return text != nullptr;
   return !a;  // error
 }
+
+// The size of an array is converted to size_t: by the function that converts to that.
+struct Sizes { operator int() const; operator unsigned long long() const; };
+struct NoSize { operator int() const; operator unsigned() const; };
+void sized(Sizes s, NoSize n) {
+  int* p = new int[s];
+  p = new int[n];  // error
+}

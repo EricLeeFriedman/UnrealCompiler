@@ -1,0 +1,17 @@
+// A bit-field's default member initializer reads the object's other members. (Several
+// bit-fields, so that some width's node has the bits of the "static" flag.)
+int two() { return 2; }
+int seed = two();
+struct S {
+    int a : 5 = seed;
+    int b : 6 = a + 1;
+    int c : 6 {b + seed};
+    int d : 7 = a + b + c;
+    int e : 8 = d * 2;
+    int f : 9 = e + a;
+};
+S global;
+int run() {
+    S local;
+    return global.f + local.f * 100 + local.b;
+}

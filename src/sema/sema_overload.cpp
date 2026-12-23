@@ -1081,7 +1081,8 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 return c;
             }
             if (tpt.kind == TypeKind::Builtin && tpt.builtin == Builtin::Void) {
-                if (fpt.kind == TypeKind::Function || !adds) return conv_of(Rank::None);
+                // (From a pointer to a function too, as cl.exe has it: Windows code keeps functions in "void*".)
+                if (!adds) return conv_of(Rank::None);
                 Conv c = conv_of(Rank::Conversion);
                 c.to_void = true;
                 // (To "const void*" from a pointer to what is not const: worse than to "void*".)

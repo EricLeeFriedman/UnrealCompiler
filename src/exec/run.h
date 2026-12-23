@@ -114,15 +114,35 @@ u32 run_max_job_count(const RunOptions& options, u32 actions);
 constexpr u32 kMaxJobs = 256;
 constexpr u32 kMaxRemoteJobs = 1024;
 
+// The worker processes of a build, one for each job slot that has needed one (Route::Worker).
+struct CompileWorkers {
+    Lock lock;  // what is below
+    WorkerProcess processes[kMaxJobs];
+    u32 idle[kMaxJobs];  // processes with no compile, the last used at the end; one may have ended
+    u32 idle_count;
+    u32 count;       // of `processes`
+    u32 starts;      // processes started
+    u32 ran;         // compiles they did
+    u32 given_back;  // compiles that ran as UBT wrote them after all
+    bool off;        // one did not start: no more are tried
+    Str program;     // the compiler
+};
+UC_ASSERT_PLAIN_DATA(CompileWorkers);
+
+// Ends the processes. Call when no action runs.
+void compile_workers_stop(CompileWorkers* workers);
+
 // What the default RunActionFn needs.
 struct ActionRunner {
     Spawner spawner;
     CompileServer* server;  // for Route::Server; null: start every action here
+    CompileWorkers* workers;  // for Route::Worker; null: the same
 };
 UC_ASSERT_PLAIN_DATA(ActionRunner);
 
 // The default RunActionFn. `context` is an ActionRunner*. An action with Route::Server goes to
-// the compile server, and is started here if the server cannot take it.
+// the compile server, and is started here if the server cannot take it; one with Route::Worker to a worker,
+// and is started if the worker did not compile it.
 SpawnResult run_action(void* context, Arena* arena, const Graph& graph, u32 action);
 
 // Runs every action of a linked graph. `results` gets one entry per action, allocated in the

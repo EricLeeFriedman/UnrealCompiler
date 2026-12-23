@@ -20,6 +20,8 @@ bool file_write(Arena* scratch, Str path, Str data);
 bool file_size(Arena* scratch, Str path, u64* size);
 // Deletes a file. True if it is gone afterwards, including when it was never there.
 bool file_delete(Arena* scratch, Str path);
+// Makes a file's last write time now. False if the file is not there.
+bool file_touch(Arena* scratch, Str path);
 
 // Creates a directory and any parents it lacks. True if it exists afterwards.
 bool dir_create(Arena* scratch, Str path);
@@ -27,6 +29,8 @@ bool dir_create(Arena* scratch, Str path);
 // Keeps the machine from idle-sleeping until the calling thread ends. A build left to run on
 // its own otherwise stops when a laptop decides nobody is there.
 void keep_system_awake();
+// Ends this process, and with it what it started (Spawner::job), once process `pid` has ended.
+void end_with_process(u32 pid);
 
 // Sets a variable in this process's environment, which the processes it starts inherit.
 bool env_set(Arena* scratch, Str name, Str value);
@@ -122,6 +126,7 @@ struct Spawner {
     void* job;  // Windows: a job that kills every child if this process dies
     void* nul;  // Windows: an inheritable handle to NUL, the children's stdin
     int null_fd;  // POSIX: /dev/null
+    bool console;  // Windows: this process has a console, which its children share
 };
 UC_ASSERT_PLAIN_DATA(Spawner);
 
@@ -154,6 +159,33 @@ UC_ASSERT_PLAIN_DATA(SpawnResult);
 // its own arena. Captured output is complete once the process itself has exited: a process it
 // left running that still holds the pipe does not keep the call waiting.
 SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc);
+
+// ---------------------------------------------------------------- workers
+
+// A worker process (server/worker.h): our compiler, started once for many compiles. All-zero is none.
+struct WorkerProcess {
+    void* process;    // Windows, as the next three
+    void* job;        // adds up the CPU time of the process and those it starts; may be null
+    void* requests;   // our end of its stdin
+    void* output;     // our end of its stdout and stderr
+    int pid;          // POSIX, as the next two
+    int request_fd;
+    int output_fd;
+    u32 timeout_s;    // the processor time a compile may take
+    bool running;
+};
+UC_ASSERT_PLAIN_DATA(WorkerProcess);
+
+// How long a worker that was just started gets to say it is ready.
+constexpr u32 kWorkerStartTimeoutMs = 60 * 1000;
+
+// Starts `desc`'s command as a worker and waits until it takes requests. False if it does not.
+bool worker_start(Spawner* spawner, Arena* arena, const SpawnDesc& desc, WorkerProcess* worker);
+// Has a running worker compile, and waits. True if it compiled the file: `*result` is then as spawn_and_wait
+// gives it. When false, `*result` is empty, and the worker may have ended (`running`).
+bool worker_run(WorkerProcess* worker, Arena* arena, ucc::Bytes request, SpawnResult* result);
+// Ends the worker, which has no compile, and waits for it.
+void worker_stop(WorkerProcess* worker);
 
 // ---------------------------------------------------------------- the compile server
 

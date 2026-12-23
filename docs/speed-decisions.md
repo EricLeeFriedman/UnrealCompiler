@@ -148,6 +148,19 @@ same bytes with and without them; run that check before suspecting them.
   UBT's order happened to hide it. Behaviour and binary size: none.
 - **Measured:** [build-scheduler.md](build-scheduler.md).
 
+### ISPC files compiled once (`ucc-build`)
+- **What it does:** UBT compiles each `.ispc` file twice, for its header and for its objects. One run
+  writes both; the action for the objects only gives them a new time. Where the two runs stay apart,
+  the header's gets `-O0`.
+- **When it is on:** builds run through `ucc-build`: one run in builds of 500 actions or more without
+  agents, `-O0` in the others.
+- **Turn it off:** `ucc-build --no-ispc-once`, or `UCC_BUILD_DISABLE=1` for UBT's own executor.
+- **Effect on the output:** output-neutral: the objects come from UBT's own arguments, and ISPC's
+  headers do not depend on the optimisation level (45 of 45 the same).
+- **Risks:** correctness: a header that did depend on it would be the one the objects were made with.
+  Behaviour: a module's C++ files start after its ISPC objects. Binary size: none.
+- **Measured:** [build-scheduler.md](build-scheduler.md#ispc-files-compiled-once).
+
 ### Adaptive job count (`ucc-build`)
 - **What it does:** starts more actions than one per physical core while the machine's CPU is less
   than 100% busy and memory is 10 points or more short of the memory brake, up to two per logical
@@ -215,6 +228,16 @@ Expected ones, none built yet: each unique function compiled once per build, mac
 with the shared PCH image, cold code compiled without optimization, a fast path for UHT-generated
 files, per-module optimization tiers from UBT's settings, and functions of one module compiled on
 several threads.
+
+### One compiler process for many compiles (workers, `ucc-build`)
+- **What it does:** `ucc-build` keeps one process of our compiler per job and gives it one compile after another, in place of two
+  processes for each file.
+- **When it is on:** builds with our own backend (`UCC_BACKEND=ours`) through `ucc-build`, with at least 100 compiles of ours and no agents.
+- **Turn it off:** `ucc-build --no-workers`.
+- **Effect on the output:** output-neutral: `exec.workers` compares objects, dependency files and log with and without.
+- **Risks:** correctness: something one compile leaves in the process could change the next one's object; every arena of a compile is
+  given back, and a process whose compile did not succeed ends. Behaviour: a file with an error is tried once more. Binary size: none.
+- **Measured:** [build-scheduler.md](build-scheduler.md#workers).
 
 ### Our own backend in place of LLVM
 - **What it does:** our backend ([backend/codegen.md](backend/codegen.md)) makes the object from our

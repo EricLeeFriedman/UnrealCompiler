@@ -389,7 +389,7 @@ static i32 run_ours(Arena* arena, const CcSettings& settings, const CcCompile& c
     report->asked = true;
     be::Backend* backend = push_struct_zero<be::Backend>(arena);
     be::BackendError error = {};
-    bool ok = thread_arenas_init() && be::backend_init(backend);
+    bool ok = (thread_arenas_ready() || thread_arenas_init()) && be::backend_init(backend);
     if (!ok) snprintf(error.message, sizeof(error.message), "no memory for it");
     if (!cc.no_optimize) backend->opt = settings.optimizer;
     ok = ok && be::backend_read(backend, text, &error);
@@ -421,8 +421,8 @@ static i32 run_ours(Arena* arena, const CcSettings& settings, const CcCompile& c
                  n ? ", in " : "", report->function);
     }
     prof->backend_object_ns = since(&mark);
-    // (LLVM is the next process to want memory, if ours did not do. Else this process is about to end.)
-    if (code == kCcBackendRefused) be::backend_destroy(backend);
+    // (LLVM is the next process to want memory, if ours did not do. Else this process is about to end, unless it is a worker.)
+    if (code == kCcBackendRefused || settings.worker) be::backend_destroy(backend);
     return code;
 }
 

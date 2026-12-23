@@ -55,6 +55,7 @@
 //     would send the whole log to and from every agent, and concurrent compiles would lose lines.
 #include "base/arena.h"
 #include "base/hash.h"
+#include "base/array.h"
 #include "base/heap_guard.h"
 #include "server/args.h"
 #include "server/cc_compile.h"
@@ -63,6 +64,7 @@
 #include "server/config.h"
 #include "server/os.h"
 #include "server/protocol.h"
+#include "server/worker.h"
 
 #include <cstring>
 
@@ -372,6 +374,66 @@ static int frontend_child(Shim* shim, int argc, char** argv) {
     return code;
 }
 
+// One compile in a worker, with the log and profile lines the two processes of a compile write.
+static i32 worker_compile(Shim* shim, const CcSettings& settings, Slice<Str> args) {
+    u64 started = os_now_ns();
+    CcBackendReport* report = push_struct_zero<CcBackendReport>(shim->arena);
+    i32 code = cc_compile(shim->arena, settings, args, report);
+    if (code != 0) return code;  // (the command, run as UBT wrote it, logs)
+    u64 took = os_now_ns() - started;
+    Slice<Str> expanded = {};
+    Str unreadable = {};
+    if (!cc_expand(shim->arena, args, &expanded, &unreadable)) return code;
+    CcCompile cc = cc_read(shim->arena, expanded);
+    if (shim->backend == kCcBackendLlvm) frontend_log(shim, "ours", took, cc.source, cc.object, "");
+    else log_backend(shim, args, *report, code, took);
+    profile_route(shim, cc.object, true, "", took, 0);
+    return code;
+}
+
+static void worker_reply(i32 code, u64 cpu_ns) {
+    WorkerReply reply = {};
+    reply.magic = kWorkerReplyMagic;
+    reply.code = code;
+    reply.cpu_ns = cpu_ns;
+    os_write_stdout({reinterpret_cast<const u8*>(&reply), sizeof(reply)});
+}
+
+// `ucc.exe --ucc-worker` (server/worker.h).
+static int worker_main(Shim* shim) {
+    Arena* arena = shim->arena;
+    if (!shim->config.frontend || env_off(arena, "UCC_FRONTEND") || shim->uba) return kShimFailure;
+    CcSettings settings = frontend_settings(shim);
+    settings.worker = true;
+#ifndef _WIN32
+    heap_allow_begin("opendir in the frontend's directory listing (POSIX)");
+#endif
+    worker_reply(static_cast<i32>(shim->config.frontend_timeout_s ? shim->config.frontend_timeout_s : kDefaultFrontendTimeoutS), 0);
+    for (;;) {
+        WorkerRequest request = {};
+        if (!os_read_stdin(&request, sizeof(request))) return 0;
+        if (request.magic != kWorkerRequestMagic) return kShimFailure;
+        Temp temp = temp_begin(arena);
+        u8* text = push_array<u8>(arena, u64{request.cwd_size} + request.args_size + 1);
+        if (!os_read_stdin(text, u64{request.cwd_size} + request.args_size)) return kShimFailure;
+        u64 cpu = os_cpu_ns();
+        const char* at = reinterpret_cast<const char*>(text) + request.cwd_size;
+        const char* end = at + request.args_size;
+        Array<Str> args = {};
+        args.init(arena);
+        while (at < end) {
+            u64 n = strlen(at);
+            args.push({at, n});
+            at += n + 1;
+        }
+        i32 code = os_set_cwd(os_from_utf8(arena, {text, request.cwd_size})) ? worker_compile(shim, settings, {args.data, args.count}) : kCcSetupFailed;
+        worker_reply(code, os_cpu_ns() - cpu);
+        static_assert(kCcNotOurs == kWorkerNotOurs);
+        if (code != 0 && code != kCcNotOurs) return 0;
+        temp_end(temp);
+    }
+}
+
 // `a` and then `b`, NUL-terminated.
 static Str concat_cstr(Arena* arena, Str a, const char* b) {
     u64 n = strlen(b);
@@ -595,6 +657,7 @@ static int shim_main(int argc, char** argv) {
     if (!shim.frontend_log.empty()) make_dirs(&arena, shim.frontend_log, true);
 
     if (argc > 1 && strcmp(argv[1], kFrontendFlag) == 0) return frontend_child(&shim, argc, argv);
+    if (argc > 1 && strcmp(argv[1], kWorkerFlag) == 0) return worker_main(&shim);
     if (argc > 1 && strcmp(argv[1], kShareFlag) == 0) return share_main(&shim, argc, argv);
     if (argc > 1 && strcmp(argv[1], kPchImageFlag) == 0) return pch_image_main(&shim, argc, argv);
     // A half of a split compile: the rest is the compile's own command line.

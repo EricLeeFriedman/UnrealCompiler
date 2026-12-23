@@ -8,6 +8,8 @@ void accepted(Float4 v, struct S* p, int n) {
   v[0] = 2;
   ((struct S){0}).b = 1;
   ((int[]){1, 2})[0] = 1;
+  int* one = &(int){1};
+  (int){2} = *one;
   p->a[0] = 1;
   p->b++;
   (n) = 1;

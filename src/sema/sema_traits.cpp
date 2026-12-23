@@ -2204,6 +2204,8 @@ static Answer given_assignment_nothrow(Sema* s, const Type& tt, QualType target,
             if (s->p->decls.data[field].kind != DeclKind::Field) continue;
             part = decl_type(s, field, layout->inst);
             if (part == 0 || is_unresolved(s, part)) return Answer::Unknown;
+            // (An array member is assigned element by element.)
+            while (type_of(s, canonical(s, part)).kind == TypeKind::Array) part = type_of(s, canonical(s, part)).a;
             if (type_of(s, canonical(s, part)).kind != TypeKind::Record) continue;
         }
         QualType plain_part = canonical(s, part) & ~kQualMask;

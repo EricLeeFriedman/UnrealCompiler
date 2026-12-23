@@ -262,6 +262,9 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst);
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 // Whether member function `fn` is static: it says so, or it is an allocation or deallocation function.
 bool is_static_member(Sema* s, u32 fn);
+// The bases from the class `type` down to `home` (a tag key), whose constructor of instance `inst` the class inherits by
+// using-declarations: how many, in `path`. 0 if it does not, or they are more than `cap`.
+u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualType* path, u32 cap);
 // Whether an object of class `derived` certainly has more than one subobject of class `base` (a virtual base is one
 // however often it is named): no conversion to it is unambiguous, [conv.ptr]/3.
 bool base_is_repeated(Sema* s, Entity derived, Entity base);
@@ -933,6 +936,10 @@ bool body_operator_reversed(Typer* t, u32 node);
 // The member the Member expression at `node` ("a.m", "p->m") names, and the instance it is in.
 // False if it is not decided.
 bool body_member(Typer* t, u32 node, u32* decl, u32* inst);
+// The class that the qualifier of the member named at `node` (a Name, or a Member) names, "B" of "B::x" and "a.B::x"; 0 if none.
+QualType body_named_class(Typer* t, u32 node);
+u32 member_qualifier_start(Sema* s, u32 after);
+QualType class_or_base_named(Sema* s, Entity cls, u32 ident);
 bool body_name(Typer* t, u32 node, u32* decl, u32* inst);  // the declaration a Name node names
 // The declaration of member function `fn` inside its class: itself, or for a definition
 // written outside the class, the declaration there. `fn` for what is not a member.

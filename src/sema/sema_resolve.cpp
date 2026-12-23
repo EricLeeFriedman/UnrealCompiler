@@ -161,7 +161,7 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
                     }
                 } else {
                     Value v = {};
-                    if (eval_node(s, *node, env, &v, &reason)) {
+                    if (eval_number_node(s, *node, env, &v, &reason)) {
                         align = max_of<u32>(align, static_cast<u32>(v.bits));
                         known = true;
                     }
@@ -186,7 +186,7 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
                         // (More than a number: "aligned(__alignof(T) * 2)", parsed.)
                         Value v = {};
                         Why reason = Why::None;
-                        if (eval_node(s, *operand, env, &v, &reason)) {
+                        if (eval_number_node(s, *operand, env, &v, &reason)) {
                             value = v.bits;
                         } else if (*why == Why::None) {
                             *why = reason == Why::None ? Why::Constant : reason;
@@ -306,7 +306,7 @@ static bool read_vector_attribute(Sema* s, u32 first, u32 end, Env env, u32* siz
         if (operand != nullptr) {
             Value v = {};
             Why reason = Why::None;
-            if (!eval_node(s, *operand, env, &v, &reason)) {
+            if (!eval_number_node(s, *operand, env, &v, &reason)) {
                 *size = 0;
                 *elements = count;
                 return true;
@@ -1384,7 +1384,7 @@ QualType read_specifiers(Reader* r) {
                     r->pos = skip_group(s, t + 1, r->end);
                     Value v = {};
                     Why why = Why::None;
-                    if (!eval_node(s, *width_node, r->env, &v, &why)) return type_unresolved(s, why == Why::None ? Why::Constant : why, t);
+                    if (!eval_number_node(s, *width_node, r->env, &v, &why)) return type_unresolved(s, why == Why::None ? Why::Constant : why, t);
                     saw_bit_int = true;
                     bit_int_width = v.bits > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<u32>(v.bits);
                     continue;
@@ -1478,7 +1478,8 @@ QualType read_specifiers(Reader* r) {
                     continue;
                 }
                 case Kw::decltype_: {
-                    if (named != 0 || base != Builtin::None) goto done;
+                    // (After "int" and the like it is the class of a pointer to member, "int decltype(x)::*".)
+                    if (named != 0 || base != Builtin::None || saw_int || longs || shorts || is_signed || is_unsigned) goto done;
                     u32 after = skip_group(s, t + 1, r->end);
                     bool null = after == t + 4 && kw_at(s, t + 2) == Kw::nullptr_;
                     r->pos = after;
@@ -1591,8 +1592,8 @@ QualType read_specifiers(Reader* r) {
                     }
                     if (named != 0 || base != Builtin::None) goto done;
                     r->pos = t + 1 < r->end && tok_is(s, t + 1, Tok::LParen) ? skip_group(s, t + 1, r->end) : t + 1;
-                    if (k == Kw::typeof_ && !(t + 1 < r->end && tok_is(s, t + 1, Tok::LParen))) {
-                        // "typeof x": the operand ends where the parser says.
+                    if (k == Kw::typeof_) {
+                        // "typeof x", "typeof(f)(1)": the operand ends where the parser says.
                         const u32* operand_end = s->p->decltypes.find(t) != nullptr ? s->p->closers.find(t) : nullptr;
                         if (operand_end != nullptr && *operand_end > t + 1 && *operand_end <= r->end) {
                             bool invalid = false;
@@ -1817,6 +1818,11 @@ bool is_grouping(Reader* r) {
     if (t.kind == Tok::Star || t.kind == Tok::Amp || t.kind == Tok::AmpAmp || t.kind == Tok::Caret) return true;
     Kw k = kw_of(t);
     if (is_calling_convention(k) || k == Kw::declspec || k == Kw::attribute) return true;
+    if (k == Kw::decltype_ && n + 1 < r->end && tok_is(s, n + 1, Tok::LParen)) {
+        // ("int (decltype(x)::*)()")
+        u32 after = skip_group(s, n + 1, r->end);
+        if (after != 0 && after + 1 < r->end && tok_is(s, after, Tok::ColonColon) && tok_is(s, after + 1, Tok::Star)) return true;
+    }
     if (t.kind == Tok::LSquare && n + 1 < r->end && tok_is(s, n + 1, Tok::LSquare)) return true;
     u32 close = skip_group(s, r->pos, r->end);
     if (r->name_tok > r->pos && r->name_tok < close) return true;
@@ -2300,7 +2306,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
             }
             Value v = {};
             Why why = Why::None;
-            if (!eval_node(s, *node, r->env, &v, &why)) {
+            if (!eval_number_node(s, *node, r->env, &v, &why)) {
                 if (why == Why::Dependent) {
                     // "T[N]" with N a parameter: what a partial specialization matches.
                     const Node& n = s->p->nodes.data[*node];
@@ -2345,7 +2351,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 Value v = {};
                 Why why = Why::None;
                 if (kept != nullptr && *kept != 0 && !unevaluated_too_deep(s)) {
-                    if (eval_node(s, *kept, r->env, &v, &why)) {
+                    if (eval_truth_node(s, *kept, r->env, &v, &why)) {
                         if (v.bits != 0) function_flags |= kTypeNoexcept;
                     } else if (s->p->nodes.data[*kept].kind == NodeKind::Name && s->p->nodes.data[*kept].ref != 0 &&
                                s->p->decls.data[s->p->nodes.data[*kept].ref].kind == DeclKind::TemplateValueParam) {

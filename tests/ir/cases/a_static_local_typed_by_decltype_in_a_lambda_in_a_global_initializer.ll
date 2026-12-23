@@ -22,7 +22,7 @@ L0:
   %m2 = alloca [1 x i8], align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %m2, i64 1, i1 false)
   %t0 = load i8, ptr %m1, align 1
-  %t1 = call i64 @"??$make@V<lambda_1>@Cmd@@@@YA?AUDelegate@@V<lambda_1>@Cmd@@@Z"(i8 %t0)
+  %t1 = call i64 @"??$make@V<lambda_1>@Cmd@?A0x74C3D617@@@@YA?AUDelegate@@V<lambda_1>@Cmd@?A0x74C3D617@@@Z"(i8 %t0)
   store i64 %t1, ptr %m0, align 8
   %t2 = load i64, ptr %m0, align 8
   %t3 = call ptr @"??0Command@@QEAA@PEBDUDelegate@@@Z"(ptr @"?Cmd@@3UCommand@@A", ptr @.str.0, i64 %t2)
@@ -59,7 +59,7 @@ L0:
   ret i32 %t1
 }
 
-define internal i64 @"??$make@V<lambda_1>@Cmd@@@@YA?AUDelegate@@V<lambda_1>@Cmd@@@Z"(i8 %a0) {
+define internal i64 @"??$make@V<lambda_1>@Cmd@?A0x74C3D617@@@@YA?AUDelegate@@V<lambda_1>@Cmd@?A0x74C3D617@@@Z"(i8 %a0) {
 L0:
   %m0 = alloca [8 x i8], align 8
   %v39 = alloca [1 x i8], align 1

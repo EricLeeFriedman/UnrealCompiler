@@ -90,7 +90,7 @@ L3:
   ret i32 %t14
 }
 
-define linkonce_odr dso_local void @"??$build@UT@@@@YA?AUT@@H@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define internal void @"??$build@UT@@@@YA?AUT@@H@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) {
 L0:
   %v44 = alloca i32, align 4
   %v47 = getelementptr inbounds i8, ptr %ret, i64 0
@@ -100,8 +100,6 @@ L0:
   call void @"?put@@YAXH@Z"(i32 1)
   ret void
 }
-
-$"??$build@UT@@@@YA?AUT@@H@Z" = comdat any
 
 define internal void @"?put@@YAXH@Z"(i32 %a0) {
 L0:

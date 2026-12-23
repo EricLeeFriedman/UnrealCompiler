@@ -30,13 +30,13 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?G@N@@3PAUHolder@@A", i8 0, i64 32, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
-  call void @"??$Make@PEBDV<lambda_1>@G@N@@@@YA?AU?$Tup@PEBDV<lambda_1>@G@N@@@@PEBDV<lambda_1>@G@N@@@Z"(ptr sret([16 x i8]) align 8 %m2, ptr @.str.0, i8 %t0)
-  %t1 = call ptr @"??$?0V<lambda_1>@G@N@@@Holder@@QEAA@AEBU?$Tup@PEBDV<lambda_1>@G@N@@@@@Z"(ptr @"?G@N@@3PAUHolder@@A", ptr %m2)
+  call void @"??$Make@PEBDV<lambda_1>@G@?A0x74C3D617@N@@@@YA?AU?$Tup@PEBDV<lambda_1>@G@?A0x74C3D617@N@@@@PEBDV<lambda_1>@G@?A0x74C3D617@N@@@Z"(ptr sret([16 x i8]) align 8 %m2, ptr @.str.0, i8 %t0)
+  %t1 = call ptr @"??$?0V<lambda_1>@G@?A0x74C3D617@N@@@Holder@@QEAA@AEBU?$Tup@PEBDV<lambda_1>@G@?A0x74C3D617@N@@@@@Z"(ptr @"?G@N@@3PAUHolder@@A", ptr %m2)
   %t2 = getelementptr inbounds i8, ptr @"?G@N@@3PAUHolder@@A", i64 16
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m3, ptr align 1 %m4, i64 1, i1 false)
   %t3 = load i8, ptr %m3, align 1
-  call void @"??$Make@PEBDV<lambda_2>@G@N@@@@YA?AU?$Tup@PEBDV<lambda_2>@G@N@@@@PEBDV<lambda_2>@G@N@@@Z"(ptr sret([16 x i8]) align 8 %m5, ptr @.str.1, i8 %t3)
-  %t4 = call ptr @"??$?0V<lambda_2>@G@N@@@Holder@@QEAA@AEBU?$Tup@PEBDV<lambda_2>@G@N@@@@@Z"(ptr %t2, ptr %m5)
+  call void @"??$Make@PEBDV<lambda_2>@G@?A0x74C3D617@N@@@@YA?AU?$Tup@PEBDV<lambda_2>@G@?A0x74C3D617@N@@@@PEBDV<lambda_2>@G@?A0x74C3D617@N@@@Z"(ptr sret([16 x i8]) align 8 %m5, ptr @.str.1, i8 %t3)
+  %t4 = call ptr @"??$?0V<lambda_2>@G@?A0x74C3D617@N@@@Holder@@QEAA@AEBU?$Tup@PEBDV<lambda_2>@G@?A0x74C3D617@N@@@@@Z"(ptr %t2, ptr %m5)
   ret void
 }
 
@@ -61,7 +61,7 @@ L0:
   ret i32 %t13
 }
 
-define internal void @"??$Make@PEBDV<lambda_1>@G@N@@@@YA?AU?$Tup@PEBDV<lambda_1>@G@N@@@@PEBDV<lambda_1>@G@N@@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0, i8 %a1) {
+define internal void @"??$Make@PEBDV<lambda_1>@G@?A0x74C3D617@N@@@@YA?AU?$Tup@PEBDV<lambda_1>@G@?A0x74C3D617@N@@@@PEBDV<lambda_1>@G@?A0x74C3D617@N@@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0, i8 %a1) {
 L0:
   %v20 = alloca ptr, align 8
   %v21 = alloca [1 x i8], align 1
@@ -75,7 +75,7 @@ L0:
   ret void
 }
 
-define internal ptr @"??$?0V<lambda_1>@G@N@@@Holder@@QEAA@AEBU?$Tup@PEBDV<lambda_1>@G@N@@@@@Z"(ptr %this, ptr %a0) {
+define internal ptr @"??$?0V<lambda_1>@G@?A0x74C3D617@N@@@Holder@@QEAA@AEBU?$Tup@PEBDV<lambda_1>@G@?A0x74C3D617@N@@@@@Z"(ptr %this, ptr %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %this.addr = alloca ptr, align 8
@@ -92,12 +92,12 @@ L0:
   %t6 = getelementptr inbounds i8, ptr %t5, i64 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %t6, i64 1, i1 false)
   %t7 = load i8, ptr %m0, align 1
-  %t8 = call ptr @"??$?0V<lambda_1>@G@N@@@Fn@@QEAA@V<lambda_1>@G@N@@@Z"(ptr %t4, i8 %t7)
+  %t8 = call ptr @"??$?0V<lambda_1>@G@?A0x74C3D617@N@@@Fn@@QEAA@V<lambda_1>@G@?A0x74C3D617@N@@@Z"(ptr %t4, i8 %t7)
   %t9 = load ptr, ptr %this.addr, align 8
   ret ptr %t9
 }
 
-define internal void @"??$Make@PEBDV<lambda_2>@G@N@@@@YA?AU?$Tup@PEBDV<lambda_2>@G@N@@@@PEBDV<lambda_2>@G@N@@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0, i8 %a1) {
+define internal void @"??$Make@PEBDV<lambda_2>@G@?A0x74C3D617@N@@@@YA?AU?$Tup@PEBDV<lambda_2>@G@?A0x74C3D617@N@@@@PEBDV<lambda_2>@G@?A0x74C3D617@N@@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0, i8 %a1) {
 L0:
   %v20 = alloca ptr, align 8
   %v21 = alloca [1 x i8], align 1
@@ -111,7 +111,7 @@ L0:
   ret void
 }
 
-define internal ptr @"??$?0V<lambda_2>@G@N@@@Holder@@QEAA@AEBU?$Tup@PEBDV<lambda_2>@G@N@@@@@Z"(ptr %this, ptr %a0) {
+define internal ptr @"??$?0V<lambda_2>@G@?A0x74C3D617@N@@@Holder@@QEAA@AEBU?$Tup@PEBDV<lambda_2>@G@?A0x74C3D617@N@@@@@Z"(ptr %this, ptr %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %this.addr = alloca ptr, align 8
@@ -128,12 +128,12 @@ L0:
   %t6 = getelementptr inbounds i8, ptr %t5, i64 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %t6, i64 1, i1 false)
   %t7 = load i8, ptr %m0, align 1
-  %t8 = call ptr @"??$?0V<lambda_2>@G@N@@@Fn@@QEAA@V<lambda_2>@G@N@@@Z"(ptr %t4, i8 %t7)
+  %t8 = call ptr @"??$?0V<lambda_2>@G@?A0x74C3D617@N@@@Fn@@QEAA@V<lambda_2>@G@?A0x74C3D617@N@@@Z"(ptr %t4, i8 %t7)
   %t9 = load ptr, ptr %this.addr, align 8
   ret ptr %t9
 }
 
-define internal ptr @"??$?0V<lambda_1>@G@N@@@Fn@@QEAA@V<lambda_1>@G@N@@@Z"(ptr %this, i8 %a0) {
+define internal ptr @"??$?0V<lambda_1>@G@?A0x74C3D617@N@@@Fn@@QEAA@V<lambda_1>@G@?A0x74C3D617@N@@@Z"(ptr %this, i8 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v29 = alloca [1 x i8], align 1
@@ -146,7 +146,7 @@ L0:
   ret ptr %t2
 }
 
-define internal ptr @"??$?0V<lambda_2>@G@N@@@Fn@@QEAA@V<lambda_2>@G@N@@@Z"(ptr %this, i8 %a0) {
+define internal ptr @"??$?0V<lambda_2>@G@?A0x74C3D617@N@@@Fn@@QEAA@V<lambda_2>@G@?A0x74C3D617@N@@@Z"(ptr %this, i8 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v29 = alloca [1 x i8], align 1

@@ -1,0 +1,19 @@
+// A switch may have more than a thousand cases. And a "_setjmp" a C++ program declares for itself, with C++ linkage, is an
+// ordinary function, mangled and called as any other.
+#define A(n) case n: return n + 1;
+#define B(n) A(n##0) A(n##1) A(n##2) A(n##3) A(n##4) A(n##5) A(n##6) A(n##7) A(n##8) A(n##9)
+#define C(n) B(n##0) B(n##1) B(n##2) B(n##3) B(n##4) B(n##5) B(n##6) B(n##7) B(n##8) B(n##9)
+#define D(n) C(n##0) C(n##1) C(n##2) C(n##3) C(n##4) C(n##5) C(n##6) C(n##7) C(n##8) C(n##9)
+
+int pick(int v) {
+    switch (v) {
+        D(1) C(2)
+    }
+    return 0;
+}
+
+int _setjmp(void** buf);
+int seen;
+int _setjmp(void** buf) { return buf == nullptr ? 40 : 2; }
+
+int run() { return pick(1000) + pick(1999) + pick(250) + pick(7) + _setjmp(0) * 10000; }

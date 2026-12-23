@@ -627,6 +627,7 @@ CodeGen/attr-x86-interrupt.c
 CodeGen/attribute_constructor.c
 CodeGen/attributes.c
 CodeGen/auto.c
+CodeGen/availability-check-driverkit.c
 CodeGen/available-externally-hidden.cpp
 CodeGen/avoidTBAAonASMstore.cpp
 CodeGen/basic-block-sections.c
@@ -720,6 +721,7 @@ CodeGen/convertvector.c
 CodeGen/count-builtins.c
 CodeGen/cx-complex-range.c
 CodeGen/cxx-condition.cpp
+CodeGen/cxx-value-init.cpp
 CodeGen/darwin-sdk-version.c
 CodeGen/darwin-string-literals.c
 CodeGen/darwin-target-variant.c
@@ -927,10 +929,12 @@ CodeGen/ms-declspecs.cpp
 CodeGen/ms-inline-asm-64.c
 CodeGen/ms-inline-asm-EVEN.c
 CodeGen/ms-inline-asm-align.c
+CodeGen/ms-inline-asm-avx512.c
 CodeGen/ms-inline-asm-enums.cpp
 CodeGen/ms-inline-asm-functions.c
 CodeGen/ms-inline-asm-static-variable.c
 CodeGen/ms-inline-asm-variables.c
+CodeGen/ms-inline-asm.c
 CodeGen/ms-inline-asm.cpp
 CodeGen/ms-intrinsics-cpuid.c
 CodeGen/ms-mm-align.c
@@ -968,6 +972,7 @@ CodeGen/object-size.c
 CodeGen/object-size.cpp
 CodeGen/offsetof.c
 CodeGen/opaque-pointer.c
+CodeGen/openmp_default_simd_align.c
 CodeGen/packed-arrays.c
 CodeGen/packed-nest-unpacked.c
 CodeGen/packed-structure.c
@@ -1428,6 +1433,7 @@ CodeGenCXX/debug-info-codeview-heapallocsite.cpp
 CodeGenCXX/debug-info-codeview-injected-class.cpp
 CodeGenCXX/debug-info-codeview-nested-types.cpp
 CodeGenCXX/debug-info-codeview-nodebug.cpp
+CodeGenCXX/debug-info-codeview-unnamed.cpp
 CodeGenCXX/debug-info-codeview-var-templates.cpp
 CodeGenCXX/debug-info-composite-triviality-fwd-decl.cpp
 CodeGenCXX/debug-info-context.cpp
@@ -1493,6 +1499,7 @@ CodeGenCXX/debug-info-union.cpp
 CodeGenCXX/debug-info-uuid.cpp
 CodeGenCXX/debug-info-var-template-partial-spec.cpp
 CodeGenCXX/debug-info-var-template-partial.cpp
+CodeGenCXX/debug-info-vla.cpp
 CodeGenCXX/debug-info-wchar.cpp
 CodeGenCXX/debug-info-windows-dtor.cpp
 CodeGenCXX/debug-info.cpp

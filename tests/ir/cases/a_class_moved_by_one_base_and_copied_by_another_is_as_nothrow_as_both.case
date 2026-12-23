@@ -1,0 +1,9 @@
+struct V { V(); V(const V&); V(V&&) noexcept; V& operator=(const V&) noexcept(false); V& operator=(V&&) noexcept; };
+struct MO { MO(MO&&) noexcept; MO& operator=(MO&&) noexcept; };
+struct CO { CO(const CO&); CO& operator=(const CO&); };
+struct A7 { MO m; CO c; };
+struct A8 : MO, CO {};
+struct A9 : MO, V {};
+int run() {
+  return __is_nothrow_assignable(A7&, A7&&) * 8 + __is_nothrow_assignable(A8&, A8&&) * 4 + __is_nothrow_assignable(A9&, A9&&) * 2 + __is_assignable(A8&, A8&&);
+}

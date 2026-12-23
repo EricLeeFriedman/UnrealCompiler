@@ -18,7 +18,7 @@ L0:
   %m1 = alloca [1 x i8], align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
-  %t1 = call i32 @"??$Create@V<lambda_1>@GDel@@@Del2@@SA?AU0@V<lambda_1>@GDel@@@Z"(i8 %t0)
+  %t1 = call i32 @"??$Create@V<lambda_1>@GDel@?A0x74C3D617@@@Del2@@SA?AU0@V<lambda_1>@GDel@?A0x74C3D617@@@Z"(i8 %t0)
   store i32 %t1, ptr @"?GDel@@3UDel2@@A", align 4
   ret void
 }
@@ -41,7 +41,7 @@ L0:
   %m2 = alloca [1 x i8], align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %m2, i64 1, i1 false)
   %t0 = load i8, ptr %m1, align 1
-  %t1 = call i32 @"??$Create@V<lambda_1>@GVar2@@@Del2@@SA?AU0@V<lambda_1>@GVar2@@@Z"(i8 %t0)
+  %t1 = call i32 @"??$Create@V<lambda_1>@GVar2@?A0x74C3D617@@@Del2@@SA?AU0@V<lambda_1>@GVar2@?A0x74C3D617@@@Z"(i8 %t0)
   store i32 %t1, ptr %m0, align 4
   %t2 = load i32, ptr %m0, align 4
   %t3 = call ptr @"??0CVar@@QEAA@HUDel2@@@Z"(ptr @"?GVar2@@3UCVar@@A", i32 1, i32 %t2)
@@ -249,7 +249,7 @@ L0:
   ret i32 %t6
 }
 
-define internal i32 @"??$Create@V<lambda_1>@GDel@@@Del2@@SA?AU0@V<lambda_1>@GDel@@@Z"(i8 %a0) {
+define internal i32 @"??$Create@V<lambda_1>@GDel@?A0x74C3D617@@@Del2@@SA?AU0@V<lambda_1>@GDel@?A0x74C3D617@@@Z"(i8 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v60 = alloca [1 x i8], align 1
@@ -261,7 +261,7 @@ L0:
   ret i32 %t1
 }
 
-define internal i32 @"??$Create@V<lambda_1>@GVar2@@@Del2@@SA?AU0@V<lambda_1>@GVar2@@@Z"(i8 %a0) {
+define internal i32 @"??$Create@V<lambda_1>@GVar2@?A0x74C3D617@@@Del2@@SA?AU0@V<lambda_1>@GVar2@?A0x74C3D617@@@Z"(i8 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v60 = alloca [1 x i8], align 1

@@ -1,0 +1,13 @@
+// "new char[4]{"ab"}": the literal's characters, and zeros after them.
+int run() {
+    char* a = new char[4]{"ab"};
+    char* b = new char[4]("cd");
+    wchar_t* w = new wchar_t[3]{L"ef"};
+    unsigned char* u = new unsigned char[8]{("g")};
+    int n = a[0] + a[1] + a[2] + a[3] + b[0] + b[3] + w[1] + w[2] + u[0] + u[1] + u[7];
+    delete[] a;
+    delete[] b;
+    delete[] w;
+    delete[] u;
+    return n;
+}

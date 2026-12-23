@@ -1,0 +1,98 @@
+// "typeof(x)(v)" as a cast, pointers to members of a class named by decltype or that has no name, and built-ins about the platform.
+struct S {
+    int a, b;
+    int add(int n) { return a + b + n; }
+};
+struct Counted {
+    int n;
+    Counted(int v) : n(v) {}
+};
+S object{3, 4};
+typedef struct {
+    int x, y;
+    int sum() const { return x + y; }
+    union {
+        int u;
+        struct { int in, deep; };
+    };
+} Named;
+static struct { int first, second; } unnamed = {5, 6};
+
+// The casts, of a type in the parentheses: after an expression what follows is the operand's, as sizeof's is.
+int cast_number() { double d = 7.9; return __typeof__(int)(d) + __typeof__(int)() + __typeof__(unsigned char)(300); }
+S cast_object() { return __typeof__(S)(object); }
+int cast_made() { return cast_object().b + __typeof__(Counted)(9).n; }
+template <class T> T cast_in_template(T v) { return __typeof__(T)(v) + __typeof__(T)(1); }
+int new_of_typeof() { int* p = new __typeof__(int)(4); int v = *p; delete p; return v; }
+int still_declares() { int n = 2; __typeof__(int)(m) = 3; __typeof__(int) (*q) = &m; return m + *q + n; }
+long long wide(int) { return 0; }
+S objects[2];
+int postfix_operands() { const __typeof__(wide)(1) w = 1; __typeof__(objects)[0] o = {4, 5}; __typeof__(object).a n = 6; return sizeof(w) * 100 + o.b * 10 + n; }
+// Made once, in order.
+int trace = 0;
+int step(int n) { trace = trace * 10 + n; return n; }
+int cast_evaluates_once() { trace = 0; int v = __typeof__(int)(step(1)) + __typeof__(long)(step(2)); return trace * 10 + v; }
+
+// The class is the operand's type, its const dropped.
+int of_a_variable() { S s{1, 2}; int decltype(s)::*p = &S::b; return s.*p; }
+int of_a_function() { S s{1, 2}; int (decltype(s)::*f)(int) = &S::add; return (s.*f)(10); }
+int of_an_expression(int decltype(S{})::*p, S s) { return s.*p; }
+int of_a_pointer_to_one() { int decltype(object)::*p = &S::a; int decltype(object)::*const* q = &p; return object.**q; }
+template <class T> int of_a_dependent(T t) { int decltype(t)::*p = &T::b; int (decltype(t)::*f)(int) = &T::add; return t.*p + (t.*f)(1); }
+using Member = int decltype(object)::*;
+struct Holds { int decltype(object)::*m; };
+int in_types() {
+    Member m = &S::b;
+    Holds h{&S::a};
+    return object.*m * 10 + object.*h.m + sizeof(int decltype(object)::*) + sizeof(Member) + object.*static_cast<int decltype(object)::*>(&S::a);
+}
+
+// Of classes with no name.
+int of_a_local() { struct { int k, bar; int twice() { return bar * 2; } } two = {1, 42}; int decltype(two)::*p = &decltype(two)::bar; auto f = &decltype(two)::twice; return two.*p + (two.*f)(); }
+int of_a_global() { auto p = &decltype(unnamed)::second; return unnamed.*p; }
+int by_a_typedef() {
+    Named t{1, 2};
+    t.deep = 6;
+    int Named::*y = &Named::y;
+    int Named::*deep = &Named::deep;
+    int (Named::*sum)() const = &Named::sum;
+    return t.*y * 100 + t.*deep * 10 + (t.*sum)();
+}
+
+// std::launder's built-in takes an array too, as a pointer to its first element.
+int launder_arrays() {
+    int a[3] = {4, 5, 6};
+    int m[2][2] = {{1, 2}, {3, 4}};
+    int (&r)[2][2] = m;
+    return __builtin_launder(a)[2] * 10 + __builtin_launder(r)[1][0];
+}
+
+int platform() {
+    int r = 0;
+    if (__builtin_available(macos 10.12, ios 9, *)) r += 1;
+    if (!__builtin_available(driverkit 19.1.2, *)) r += 2;
+    return r * 100 + __builtin_omp_required_simd_align(char) + __builtin_omp_required_simd_align(S);
+}
+
+int run() {
+    int r = cast_number();
+    auto add = [&](int v) { r = (r * 31 + v) % 1000003; };
+    add(cast_made());
+    add(postfix_operands());
+    add(cast_in_template(4) + cast_in_template(2.5));
+    add(new_of_typeof());
+    add(still_declares());
+    add(cast_evaluates_once());
+    add(of_a_variable());
+    add(of_a_function());
+    add(of_an_expression(&S::b, object));
+    add(of_a_pointer_to_one());
+    add(of_a_dependent(object));
+    add(in_types());
+    add(of_a_local());
+    add(of_a_global());
+    add(by_a_typedef());
+    add(launder_arrays());
+    add(platform());
+    return r;
+}

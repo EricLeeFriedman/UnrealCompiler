@@ -1,0 +1,15 @@
+// "new char[n]{"ab"}" with a bound that is not a constant, "new char[]{"cde"}" with none, and
+// "new char[2][4]{"fg", "h"}".
+int four() { return 4; }
+int run() {
+    char* a = new char[four()]{"ab"};
+    char* b = new char[]{"cde"};
+    wchar_t* w = new wchar_t[](L"i");
+    char(*rows)[4] = new char[2][4]{"fg", "h"};
+    int n = a[0] + a[1] + a[3] + b[0] + b[2] + b[3] + w[0] + w[1] + rows[0][0] + rows[0][3] + rows[1][0] + rows[1][1];
+    delete[] a;
+    delete[] b;
+    delete[] w;
+    delete[] rows;
+    return n;
+}

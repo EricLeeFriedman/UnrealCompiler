@@ -29,7 +29,7 @@ L0:
   ret i32 %t16
 }
 
-define linkonce_odr dso_local i32 @"??$Add@UAF@@@@YAHAEAUAF@@M@Z"(ptr %a0, float %a1) comdat {
+define internal i32 @"??$Add@UAF@@@@YAHAEAUAF@@M@Z"(ptr %a0, float %a1) {
 L0:
   %v21 = alloca ptr, align 8
   %v22 = alloca float, align 4
@@ -44,9 +44,7 @@ L0:
   ret i32 1
 }
 
-$"??$Add@UAF@@@@YAHAEAUAF@@M@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$Add@UAI@@@@YAHAEAUAI@@M@Z"(ptr %a0, float %a1) comdat {
+define internal i32 @"??$Add@UAI@@@@YAHAEAUAI@@M@Z"(ptr %a0, float %a1) {
 L0:
   %v21 = alloca ptr, align 8
   %v22 = alloca float, align 4
@@ -63,8 +61,6 @@ L0:
   store i32 %t5, ptr %t3, align 4
   ret i32 2
 }
-
-$"??$Add@UAI@@@@YAHAEAUAI@@M@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$direct@UAF@@@@YAHXZ"() comdat {
 L0:

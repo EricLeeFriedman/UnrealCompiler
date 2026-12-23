@@ -899,7 +899,7 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
             if (f.is_bitfield) {
                 Value v = {};
                 Why reason = Why::None;
-                if (!eval_node(s, syntax_or_null(s, c)->extra, Env{inst, c}, &v, &reason)) {
+                if (!eval_number_node(s, syntax_or_null(s, c)->extra, Env{inst, c}, &v, &reason)) {
                     ok = fail(why, reason);
                     break;
                 }

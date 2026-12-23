@@ -1,0 +1,29 @@
+// A function, or a pointer to one, converts to "void*", as cl.exe and clang's Microsoft mode have it. It ranks as any
+// pointer's conversion to "void*": better than to bool or than "...".
+int twice(int n) { return n * 2; }
+typedef int (*Fn)(int);
+Fn get() { return twice; }
+struct Table {
+    void* a;
+    const void* b;
+    static int half(int n) { return n / 2; }
+};
+int call(void* f, int n) { return reinterpret_cast<Fn>(f)(n); }
+int chosen(void*) { return 1; }
+int chosen(bool) { return 2; }
+int fallback(const void*) { return 1; }
+int fallback(...) { return 2; }
+void* give(Fn f) { return f; }
+void* global = twice;
+int run() {
+    Fn p = twice;
+    Table t;
+    t.a = twice;
+    t.b = Table::half;
+    void* list[] = {twice, &Table::half, p};
+    void* braces{p};
+    int n = call(t.a, 1) + call(list[1], 20) * 10 + call(braces, 3) * 100 + call(global, 4) * 1000;
+    n += call(p, 5) + call(get(), 6) + call(give(p), 7);
+    n += (t.a == list[2]) + (t.b != nullptr);
+    return n * 100 + chosen(p) * 10 + fallback(twice);
+}

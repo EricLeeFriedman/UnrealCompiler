@@ -57,6 +57,10 @@ struct Eval {
     u32 call_node;             // the call eval_call is about to make, for eval_call_in (which is given a copy)
     bool without_suffix;       // of the string evaluated its characters are wanted, whatever suffix it has
     u32 seek;                  // a switch jumping to its label inside the body: that Case or Default node, until it is reached
+    // Something was evaluated that no constant expression may do ([expr.const]): a variable that
+    // is not constant read, a function that is not constexpr called, a division by zero, a
+    // signed overflow. A failure without it is only one this has no answer to.
+    bool never;
 };
 
 // A parameter declared inside a function's body, not one of the function's own: a
@@ -70,6 +74,50 @@ static bool foreign_param(const Parser* p, u32 param) {
 bool fail(Eval* e, Why why) {
     if (e->why == Why::None) e->why = why;
     return false;
+}
+
+// A failure that is an answer: the expression is certainly not a constant one.
+static bool not_constant(Eval* e) {
+    if (e->why == Why::None) e->never = true;
+    return fail(e, Why::Constant);
+}
+
+// Whether `decl` is a variable that is neither const nor constexpr nor a reference: no constant
+// expression reads it. A variable of a namespace or a static member; and, where nothing is being
+// called (`outside`), a local or a parameter of the function the expression is written in.
+static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclPack))) return false;
+    ScopeKind home = p->scopes.data[d.scope].kind;
+    bool local = d.kind == DeclKind::Param || (d.flags & kDeclLocal) || (home != ScopeKind::Namespace && home != ScopeKind::Class);
+    if (local && !outside) return false;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return false;
+    for (u32 t = sx->spec_first; t < sx->spec_end; ++t) {
+        if (kw_at(s, t) == Kw::constexpr_ || kw_at(s, t) == Kw::constinit_) return false;
+    }
+    QualType type = decl_type(s, decl, inst);
+    if (type == 0 || is_unresolved(s, type) || (qt_quals(canonical(s, type)) & kQualConst)) return false;
+    const Type c = canonical_type(s, type);
+    return c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void);
+}
+
+// Whether the signed result of "a op b", of `width` bits, is not the true one.
+static bool overflows(Tok op, i64 a, i64 b, u8 width) {
+    if (width < 32 || width > 64) return false;
+    const i64 most = width == 64 ? static_cast<i64>(~u64{0} >> 1) : (i64{1} << (width - 1)) - 1;
+    const i64 least = -most - 1;
+    switch (op) {
+        case Tok::Plus: return b > 0 ? a > most - b : a < least - b;
+        case Tok::Minus: return b < 0 ? a > most + b : a < least + b;
+        case Tok::Star:
+            if (a == 0 || b == 0) return false;
+            if (a > 0) return b > 0 ? a > most / b : b < least / a;
+            return b > 0 ? a < least / b : b < most / a;
+        case Tok::Slash: case Tok::Percent: return b == -1 && a == least;
+        default: return false;
+    }
 }
 
 // A slot given a value this stage does not hold, a function's address
@@ -2174,6 +2222,7 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
         if (!eval(e, n.first, &holder, depth + 1)) return false;
         const PpToken& name = tok_at(s, n.tok);
         if (!is_record_value(s, holder) || name.kind != Tok::Identifier || name.reserved != 0) return fail(e, Why::Constant);
+        if (canonical_type(s, holder.type).kind != TypeKind::Record) return fail(e, Why::Constant);  // ("v.x" of a vector)
         part_of_base(s, named_class(e, n, holder.type), &holder);
         const Type c = canonical_type(s, holder.type);
         u32 member_inst = 0;
@@ -2380,6 +2429,7 @@ static Value* class_element(Eval* e, u32 base_node, u32 index_node, u32 depth, b
     Value object = {};
     Eval probe = *e;
     if (!eval(&probe, base_node, &object, depth + 1) || !is_record_value(s, object)) return nullptr;
+    if (canonical_type(s, object.type).kind != TypeKind::Record) return nullptr;  // (a vector's element)
     *handled = true;
     const Type bc = canonical_type(s, object.type);
     u32 found = 0;
@@ -6772,6 +6822,10 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     }
     temp_end(args_temp);
     if (chosen == 0 && candidates != 0 && substitution_failed == candidates) return fail(e, Why::Substitution);
+    if (chosen != 0 && !ambiguous && !is_constexpr_function(s, chosen)) {
+        const Decl& f = p->decls.data[chosen];
+        if (body_inst == 0 && f.init != 0 && !(f.flags & (kDeclTemplated | kDeclSpecialization)) && !decl_is_dependent(s, chosen)) return not_constant(e);
+    }
     if (chosen == 0 || ambiguous || !is_constexpr_function(s, chosen)) return fail(e, Why::Call);
     // The default arguments of the parameters past those given, each in the function's own
     // instance.
@@ -7541,12 +7595,28 @@ static bool class_unary(Eval* e, u32 node, const Value& object, Value* out, u32 
     return run_function(e, fn, fn_inst, fn_type, &arg, 1, Value{}, out, depth);
 }
 
+// Called where the value of the expression at `node` could not be had and is wanted, an operand
+// of a built-in operator: a variable named there that is not constant is never one. (Not asked of
+// every name: one bound to a reference is not read.)
+static void note_read(Eval* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Name) return;
+    Eval probe = *e;
+    probe.why = Why::None;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (resolve_name(&probe, p->nodes.data[node], &decl, &inst) && never_readable(s, value_decl(s, decl), inst, e->frame == nullptr && e->calls == 0)) e->never = true;
+}
+
 static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     Tok op = static_cast<Tok>(n.op);
     Value a = {};
     u32 right = s->p->nodes.data[n.first].next;
     if (!eval_operand(e, n.first, op, &a, depth + 1)) {
+        note_read(e, n.first);
         // "A && B" where A needs the answer being worked out (a trait asked about
         // itself while its specializations are chosen) and B cannot be written with
         // these arguments: the arguments do not fit, which is an answer. So is B
@@ -7595,7 +7665,10 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         }
     }
     Value b = {};
-    if (!eval_operand(e, right, op, &b, depth + 1)) return false;
+    if (!eval_operand(e, right, op, &b, depth + 1)) {
+        note_read(e, right);
+        return false;
+    }
     if (logical) {
         if (own_operator(b)) return fail(e, Why::Constant);
         if (!condition_value(e, b, right, &truth, depth)) return false;
@@ -7740,7 +7813,13 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         return true;
     }
     if (a.object != 0 || b.object != 0) return pointer_binary(e, op, a, b, out);
-    if (!apply_binary(s, op, a, b, out)) return fail(e, Why::Constant);
+    if (!apply_binary(s, op, a, b, out)) {
+        const bool divides = op == Tok::Slash || op == Tok::Percent;
+        const bool shifts = op == Tok::LessLess || op == Tok::GreaterGreater;
+        if (!is_floating(s, a) && !is_floating(s, b) && ((divides && b.bits == 0) || (shifts && b.bits >= a.width))) return not_constant(e);
+        return fail(e, Why::Constant);
+    }
+    if (!out->is_unsigned && !is_floating(s, a) && !is_floating(s, b) && !a.is_unsigned && !b.is_unsigned && overflows(op, value_signed(a), value_signed(b), out->width)) e->never = true;
     if ((op == Tok::Pipe || op == Tok::Amp || op == Tok::Caret) && a.type != 0 && b.type != 0 &&
         (canonical(s, a.type) & ~kQualMask) == (canonical(s, b.type) & ~kQualMask)) {
         // "A | B" of an enum class's values, which no built-in operator takes: the one
@@ -9276,6 +9355,13 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     if (eval(&e, node, out, 0) && !own_kind(s, *out)) return true;
     *why = e.why == Why::None ? Why::Constant : e.why;
     return false;
+}
+
+bool never_constant_node(Sema* s, u32 node, Env env) {
+    Eval e = {s, env, Why::None, nullptr, 0};
+    Value out = {};
+    if (!eval(&e, node, &out, 0)) note_read(&e, node);
+    return e.never;
 }
 
 bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why) {

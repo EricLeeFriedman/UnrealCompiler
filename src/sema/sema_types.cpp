@@ -753,6 +753,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NoLiteralOperator: return "no literal operator with this suffix can take this literal";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
+        case DiagCode::NotConstantExpression: return "an expression that must be a constant is not one";
         case DiagCode::NoMember: return "the class has no member of this name";
         case DiagCode::BitFieldTooWide: return "the width of a bit-field exceeds the width of its type";
         case DiagCode::AmbiguousConversion: return "the class converts to the type wanted here by two conversion functions that are equally good";

@@ -9765,6 +9765,10 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
+    if (!p->lang_c && never_constant_node(s, d.init, Env{0, decl})) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+        return;
+    }
     u32 init_node = d.init;
     // ("constexpr int j(i);" too.)
     if (p->nodes.data[init_node].kind == NodeKind::ParenInit && p->nodes.data[init_node].first != 0 && p->nodes.data[p->nodes.data[init_node].first].next == 0) init_node = p->nodes.data[init_node].first;
@@ -19017,6 +19021,7 @@ bool body_operator_reversed(Typer* t, u32 node) {
 // function's own (a lambda's body is a function of its own, a statement expression is not looked into).
 struct StatementCheck {
     Sema* s;
+    u32 function;  // whose case values are judged; 0 in a template
     u32 labels[64];
     u32 label_count;
     u32 gotos[64];
@@ -19093,6 +19098,11 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             case NodeKind::Case:
             case NodeKind::Default:
                 if (switches == 0) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::CaseOutsideSwitch);
+                // (Its values, "case n:" of a variable that is not constant.)
+                for (u32 value = switches != 0 && c->function != 0 && n.kind == NodeKind::Case ? n.first : 0; value != 0; value = p->nodes.data[value].next) {
+                    if (value != n.first && n.op != 1) break;
+                    if (never_constant_node(c->s, value, Env{0, c->function})) sema_report(c->s, first_token(p, value, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+                }
                 break;
             case NodeKind::Label: {
                 if (c->label_count < 64) {
@@ -19294,6 +19304,7 @@ static void check_function_statements(Sema* s, u32 decl) {
     if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return;
     StatementCheck c = {};
     c.s = s;
+    if (!(d.flags & (kDeclTemplated | kDeclSpecialization)) && !decl_is_dependent(s, decl)) c.function = decl;
     check_statements(&c, d.init, 0, 0, 0);
     if ((s->options.warnings & kWarnTautologicalCompare) && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) check_self_comparisons(s, p->nodes.data[d.init].first, 0);
     if (c.overflow) return;
@@ -19714,6 +19725,7 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note) {
     typer_begin(s, &t, owner);
     if (t.in_template) return;
     type_expr(&t, note.node, 0);
+    if (!t.invalid && !p->lang_c && never_constant_node(s, note.node, t.env)) sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
 }
 
 static void check_member_initializers(Sema* s, u32 decl) {

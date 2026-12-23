@@ -523,6 +523,7 @@ enum class DiagCode : u16 {
     AmbiguousReference,
     BitFieldTooWide,
     ConstexprNotConstant,
+    NotConstantExpression,
     JumpOutsideLoop,
     CaseOutsideSwitch,
     UndeclaredLabel,

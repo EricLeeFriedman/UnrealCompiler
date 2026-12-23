@@ -384,8 +384,8 @@ void gen_fp_binary(FnCg* c, u32 i, const Inst& inst) {
         q = inst.a;
     }
     if ((inst.op == OP_FADD || inst.op == OP_FMUL) && is_memory(c, p) && !fp_constant(c, q)) std::swap(p, q);
-    Reg x = use_reg(c, p, inst.type);
     if (is_memory(c, q)) {
+        Reg x = use_reg(c, p, inst.type);
         const Mem m = use_loaded(c, q);
         consume(c, p);
         consume(c, q);
@@ -396,6 +396,7 @@ void gen_fp_binary(FnCg* c, u32 i, const Inst& inst) {
         return;
     }
     if (fp_constant(c, q)) {
+        Reg x = use_reg(c, p, inst.type);
         consume(c, p);
         Reg to = def_reg(c, i, x);
         if (to != x) x_rr(a, X_MOVAPS, to, x);
@@ -403,18 +404,7 @@ void gen_fp_binary(FnCg* c, u32 i, const Inst& inst) {
         def_done(c, i);
         return;
     }
-    Reg y = use_reg(c, q, inst.type);
-    consume(c, p);
-    consume(c, q);
-    Reg to = def_reg(c, i, x);
-    if (to == y && to != x && (inst.op == OP_FADD || inst.op == OP_FMUL)) std::swap(x, y);
-    if (to == y && to != x) {
-        x_rr(a, X_MOVAPS, XSCRATCH, y);
-        y = XSCRATCH;
-    }
-    if (to != x) x_rr(a, X_MOVAPS, to, x);
-    x_rr(a, op, to, y);
-    def_done(c, i);
+    gen_two(c, i, op, p, q, inst.type, inst.op == OP_FADD || inst.op == OP_FMUL);
 }
 
 void gen_fneg(FnCg* c, u32 i, const Inst& inst) {

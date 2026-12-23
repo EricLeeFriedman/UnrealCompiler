@@ -213,14 +213,16 @@ struct FnCg {
     // Registers.
     u32 owner[32];       // the value (its instruction plus one) a temporary register holds, or 0
     u32 temps;           // registers temporaries may take: the caller-saved ones, and what was taken of spare_xmms
-    u32 spare_xmms;      // callee-saved ones no variable was given: for temporaries, in a loop that has too many
+    u32 spare_xmms;      // callee-saved ones no variable was given: for temporaries, where there are too many
+    u32 crowded;         // how often outside of loops there were, since the last of them was taken
     u32* lent;           // by position: those they may not, which variables have there; or null
     Lending lend;
     u32* temporaries;    // by position: how many general registers they want at once there; or null
     bool out_of_registers;
     u32 locked;          // registers this instruction is using
     u32 taken;           // registers this instruction took for itself: free again after it
-    u32 next_victim;
+    u32 inst;            // the instruction being generated
+    Array<Operand*> operands;  // (for looking ahead)
     u32 saved;           // callee-saved registers the function uses
     Array<u32> aliases;  // values that alias a variable's register, since the start of the block
     Array<i32> free_slots[2];     // of 8 and 16 bytes
@@ -350,6 +352,7 @@ inline bool is_value(Operand o) { return op_kind(o) == OPK_VALUE && o != 0; }
 // Any register of the class that is not locked, emptied if it must be; it is this instruction's until its end.
 Reg take_reg(FnCg* c, u8 cls);
 inline Reg take_g(FnCg* c) { return take_reg(c, C_GPR); }
+bool has_free_xmm(const FnCg* c);
 inline Reg take_x(FnCg* c) { return take_reg(c, C_XMM); }
 // This very register, its value (if any is still needed) moved elsewhere.
 void claim(FnCg* c, Reg r);
@@ -520,9 +523,11 @@ struct XmmOrMem {
     Reg reg;  // NO_REG: in memory
 };
 UC_ASSERT_PLAIN_DATA(XmmOrMem);
-// A constant, or a value that is in the frame and used once more, is left in memory.
+// A constant, or a value that is in the frame and used once more or finds no register free, is left in memory.
 XmmOrMem use_xmm_or_mem(FnCg* c, Operand o, TypeId t);
 void x_ro(FnCg* c, Enc op, Reg to, const XmmOrMem& y);
+// Result `i` = x op y, of numbers or of vectors in registers. `imm`: the instruction's constant byte, if it has one.
+void gen_two(FnCg* c, u32 i, Enc op, Operand x, Operand y, TypeId t, bool commutes, i32 imm = -1);
 XmmOrMem pool_value(FnCg* c, u32 entry);  // a constant of the pool, in the register the loop keeps it in when it does
 XmmOrMem splat(FnCg* c, u64 bits);        // 16 bytes of the pool: these eight, twice
 void move_x(FnCg* c, Reg to, Reg from);

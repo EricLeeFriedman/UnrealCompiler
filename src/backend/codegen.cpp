@@ -171,10 +171,14 @@ constexpr u32 XMMS = 0xFFFF0000, SAVED_XMMS = 0xFFC00000;  // (all, and those a 
 
 inline u32 class_mask(const FnCg* c, u8 cls) { return c->temps & (cls == C_XMM ? XMMS : ~XMMS); }
 
+constexpr u32 CROWDED = 2;     // values put in memory for want of a register, for which one more is saved
+constexpr u32 LOOK_AHEAD = 48;  // instructions, for which of the values in registers is used last
+
 // A register to use instead of putting a value in memory: a save and a restore for the whole function
-// are less than what a loop would store and load.
+// are less than what a loop would store and load, or a long calculation that does so again and again.
 bool more_xmms(FnCg* c) {
-    if (!c->spare_xmms || c->loop_depth[c->at] == 0) return false;
+    if (!c->spare_xmms || (c->loop_depth[c->at] == 0 && ++c->crowded < CROWDED)) return false;
+    c->crowded = 0;
     u32 more = c->spare_xmms & (0u - c->spare_xmms);
     c->spare_xmms &= ~more;
     c->temps |= more;
@@ -192,6 +196,40 @@ void spill(FnCg* c, Reg r) {
     }
     v->reg = NO_REG;
     c->owner[r] = 0;
+}
+
+// Of these registers, all of temporaries, one whose value is not used for the longest time.
+u32 used_last(FnCg* c, u32 set) {
+    const Block& b = c->blocks[c->block];
+    const u32 end = min_of(b.first_inst + b.inst_count, c->inst + LOOK_AHEAD);
+    u32 left = set;
+    // The values an instruction reads, those of the addresses and compares that are part of it too.
+    auto look = [&](auto& self, u32 i, u32 depth) -> void {
+        const u32 first = c->operands.count;
+        inst_operand_slots(c->m, c->extra, const_cast<Inst*>(&c->insts[i]), &c->operands);
+        const u32 last = c->operands.count;
+        for (u32 k = first; k < last; k++) {
+            const Operand o = *c->operands.data[k];
+            if (!is_value(o)) continue;
+            const u32 at = op_payload(o) - 1;
+            const Value& v = c->values[at];
+            if (v.flags & (VF_FOLDED | VF_LAZY | VF_DEFERRED)) {
+                if (depth < 3) self(self, at, depth + 1);
+            } else if (v.reg != NO_REG && c->owner[v.reg] == at + 1 && (left & (left - 1))) {
+                left &= ~reg_bit(v.reg);
+            }
+        }
+        c->operands.truncate(first);
+    };
+    for (u32 i = c->inst; i < end && (left & (left - 1)); i++) {
+        if (!(c->values[i].flags & (VF_DEAD | VF_FOLDED | VF_LAZY | VF_DEFERRED))) look(look, i, 0);
+    }
+    // (One that is in memory already need not be written.)
+    for (u32 k = left; k; k &= k - 1) {
+        const u32 r = static_cast<u32>(std::countr_zero(k));
+        if (c->values[c->owner[r] - 1].flags & VF_IN_MEM) return 1u << r;
+    }
+    return left & (0u - left);
 }
 
 inline void move_reg(FnCg* c, u8 cls, u32 size, Reg to, Reg from) {
@@ -221,29 +259,20 @@ Reg take_reg(FnCg* c, u8 cls) {
             c->out_of_registers = true;
             return cls == C_XMM ? XMM0 : RAX;
         }
-        // One whose value is in memory as well, else each in turn.
-        u32 pick = 0;
-        for (u32 left = set; left; left &= left - 1) {
-            u32 n = static_cast<u32>(std::countr_zero(left));
-            if (c->values[c->owner[n] - 1].flags & VF_IN_MEM) {
-                pick = 1u << n;
-                break;
-            }
-        }
-        if (!pick && cls == C_XMM && more_xmms(c)) {
-            pick = class_mask(c, cls) & ~set & ~c->locked & ~c->taken;
-        }
-        if (!pick) {
-            u32 later = set & ~((1u << (c->next_victim & 31)) - 1);
-            pick = later ? later & (0u - later) : set & (0u - set);
-        }
-        r = static_cast<Reg>(std::countr_zero(pick));
-        c->next_victim = r + 1u;
+        const u32 more = cls == C_XMM && more_xmms(c) ? class_mask(c, cls) & ~set & ~c->locked & ~c->taken : 0;
+        r = static_cast<Reg>(std::countr_zero(more ? more : used_last(c, set)));
         if (c->owner[r]) spill(c, r);
     }
     c->taken |= reg_bit(r);
     c->locked |= reg_bit(r);
     return r;
+}
+
+bool has_free_xmm(const FnCg* c) {
+    for (u32 left = class_mask(c, C_XMM) & ~c->locked & ~c->taken; left; left &= left - 1) {
+        if (!c->owner[std::countr_zero(left)]) return true;
+    }
+    return false;
 }
 
 void claim(FnCg* c, Reg r) {
@@ -1570,6 +1599,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
         c.dead_slots[k].init(c.scratch);
     }
     c.aliases.init(c.scratch);
+    c.operands.init(c.scratch);
     c.epilogue_fields.init(c.scratch);
     c.parts.init(c.scratch);
     c.eh_calls.init(c.scratch);
@@ -1657,6 +1687,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
         for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && !c.failed; i++) {
             const Inst& inst = c.insts[i];
             if ((c.block_flags[c.block] & BF_LOOP_CONSTS) && i + 1 == b.first_inst + b.inst_count) load_loop_consts(&c);
+            c.inst = i;
             if (inst.op == OP_ARG || inst.op == OP_PHI || (c.values[i].flags & (VF_DEAD | VF_LAZY | VF_FOLDED | VF_DEFERRED))) continue;
             if (inst.op == OP_SWITCH) gen_switch(&c, inst, &tables, &cases);
             else gen_inst(&c, i, inst);

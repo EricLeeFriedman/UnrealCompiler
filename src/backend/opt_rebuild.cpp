@@ -20,10 +20,12 @@ constexpr u64 MAX_COPY = 128;             // bytes a memcpy to or from a slot ma
 constexpr u32 MAX_KNOWN = 32;             // places in memory whose content is remembered
 constexpr i64 ANYWHERE = INT64_MIN;       // an offset that is not known
 
+// The parts of a slot do not overlap. A load or a store may be of one part, of some bytes of one, or of several.
 struct Part {
     u32 offset, size;
     TypeId type;
-    u32 filler;  // nothing uses it by itself: it is here because a copy moves its bytes
+    u8 filler;  // nothing uses it by itself: it is here because a copy moves its bytes
+    u8 whole;   // something uses it as a number, an address or a vector that is not an integer: it is not cut
 };
 // A stack slot of the entry block.
 struct Slot {
@@ -31,7 +33,9 @@ struct Slot {
     u32 first_part;     // once they are settled: in Rebuild::part_types
     u8 split;           // it is made into values, one for each part
     u8 escaped;         // its address is where other code may find it
-    Array<Part> parts;  // that do not overlap, in no order
+    u8 read;            // something loads from it, or copies
+    u8 somewhere;       // it is used at an offset that is not known
+    Array<Part> parts;  // in no order
 };
 enum : u8 { AC_LOAD, AC_STORE, AC_COPY };
 struct Access {
@@ -116,46 +120,166 @@ bool fills_its_bytes(Module* m, TypeId t) {
     return t == T_I1 || t == T_HALF || is_plain(m, t);
 }
 
-// Adds a part, or makes it one the slot has already. True when that changed anything.
-bool add_part(Rebuild* r, Slot* s, u64 offset, u64 size, TypeId type, bool filler) {
-    for (Part& p : s->parts) {
-        if (offset + size <= p.offset || p.offset + u64{p.size} <= offset) continue;
-        if (p.offset != offset || p.size != size) {
-            s->split = 0;
-            return true;
-        }
-        if (p.type == type) {
-            if (filler || !p.filler) return false;
-            p.filler = 0;
-            return true;
-        }
-        if (p.type == T_I1 || type == T_I1) {
-            // (A byte that is a bool here and any other byte there keeps all its bits.)
-            if ((p.type != T_I8 && type != T_I8) || (p.type == T_I8 && !p.filler)) {
-                if (p.type == T_I8) return false;
-                s->split = 0;
-                return true;
-            }
-            p.type = T_I8;
-            p.filler = 0;
-            return true;
-        }
-        if (!is_plain(r->m, p.type) || !is_plain(r->m, type)) {
-            s->split = 0;
-            return true;
-        }
-        if (filler || !p.filler) return false;
-        p.type = type;
-        p.filler = 0;
-        return true;
-    }
-    if (s->parts.count == MAX_PARTS) {
-        s->split = 0;
-        return true;
-    }
+u32 end_of(const Part& p) { return p.offset + p.size; }
+bool overlaps(const Part& p, u64 offset, u64 size) { return offset < end_of(p) && p.offset < offset + size; }
+
+bool give_up(Slot* s) {
+    bool was = s->split;
+    s->split = 0;
+    return was;
+}
+
+TypeId int_of_size(u64 size) { return size == 8 ? T_I64 : size == 4 ? T_I32 : size == 2 ? T_I16 : T_I8; }
+
+bool push_part(Rebuild* r, Slot* s, u64 offset, u64 size, TypeId type, bool filler, bool whole) {
+    if (s->parts.count == MAX_PARTS) return give_up(s);
     if (!s->parts.arena) s->parts.init(r->scratch, 4);
-    s->parts.push(Part{static_cast<u32>(offset), static_cast<u32>(size), type, filler});
+    s->parts.push(Part{static_cast<u32>(offset), static_cast<u32>(size), type, filler, whole});
     return true;
+}
+
+// Every byte of the range that is in no part gets one, of as many bytes as fit.
+bool fill_gaps(Rebuild* r, Slot* s, u64 from, u64 size) {
+    bool added = false;
+    for (u64 at = from; at < from + size && s->split;) {
+        u64 limit = from + size;
+        bool inside = false;
+        for (const Part& p : s->parts) {
+            if (p.offset <= at && at < end_of(p)) {
+                at = end_of(p);
+                inside = true;
+                break;
+            }
+            if (p.offset > at) limit = min_of<u64>(limit, p.offset);
+        }
+        if (inside) continue;
+        u64 most = 8;
+        while (at % most != 0 || at + most > limit) most /= 2;
+        added |= push_part(r, s, at, most, int_of_size(most), true, false);
+        at += most;
+    }
+    return added;
+}
+
+// A byte that is a bool here and part of something else there keeps all its bits.
+bool keep_bits(Slot* s, u64 offset, u64 size) {
+    bool changed = false;
+    for (Part& p : s->parts) {
+        if (p.type != T_I1 || !overlaps(p, offset, size)) continue;
+        p.type = T_I8;
+        p.filler = 0;
+        changed = true;
+    }
+    return changed;
+}
+
+// The slot has a part that is used by itself just as it is.
+bool add_same(Rebuild* r, Slot* s, Part* p, TypeId type, bool filler, bool whole) {
+    if (whole && !filler) p->whole = 1;
+    if (p->type == type) {
+        if (filler || !p->filler) return false;
+        p->filler = 0;
+        return true;
+    }
+    if (p->type == T_I1 || type == T_I1) {
+        if (p->type == T_I8 && !p->filler) return false;
+        p->type = T_I8;
+        p->filler = 0;
+        return true;
+    }
+    if (!is_plain(r->m, p->type) || !is_plain(r->m, type)) return give_up(s);
+    if (filler || !p->filler) return false;
+    p->type = type;
+    p->filler = 0;
+    return true;
+}
+
+// Makes room for a use of some bytes of the slot. True when that changed anything.
+//
+// Where uses overlap, integers give way: those of a few bytes are put into and taken out of the larger one they are
+// bytes of, and one that is read over several floats or addresses is put together from them.
+bool add_part(Rebuild* r, Slot* s, u64 offset, u64 size, TypeId type, bool filler) {
+    const Module* m = r->m;
+    const bool whole = m->types.data[type].kind != TY_INT || size > 8;
+    u64 from = offset, to = offset + size;  // what the fillers in the way took up
+    u32 over = 0, within = 0, wholes = 0;
+    Part around = {};  // a part that has all of the bytes and more
+    u64 low = offset, high = offset + size;
+    for (Part& p : s->parts) {
+        if (!overlaps(p, offset, size)) continue;
+        if (p.offset == offset && p.size == size) return add_same(r, s, &p, type, filler, whole);
+        if ((type != T_I1 && !is_plain(m, type)) || (p.type != T_I1 && !is_plain(m, p.type))) return give_up(s);
+        if (p.filler) {
+            from = min_of<u64>(from, p.offset);
+            to = max_of<u64>(to, end_of(p));
+            continue;
+        }
+        over++;
+        wholes += p.whole;
+        low = min_of<u64>(low, p.offset);
+        high = max_of<u64>(high, end_of(p));
+        if (p.offset >= offset && end_of(p) <= offset + size && (size <= 8 || (p.size <= 8 && (p.offset - offset) % p.size == 0))) within++;
+        if (p.offset <= offset && end_of(p) >= offset + size) around = p;
+    }
+    if (filler) {
+        const bool changed = keep_bits(s, offset, size);
+        return fill_gaps(r, s, offset, size) || changed;
+    }
+    auto remove = [&](u64 at, u64 end, bool only_fillers) {
+        u32 kept = 0;
+        for (u32 k = 0; k < s->parts.count; k++) {
+            const Part p = s->parts.data[k];
+            if (!overlaps(p, at, end - at) || (only_fillers && !p.filler)) s->parts.data[kept++] = p;
+        }
+        s->parts.truncate(kept);
+    };
+    if (over == 0) {
+        remove(offset, offset + size, true);
+        push_part(r, s, offset, size, type, false, whole);
+        fill_gaps(r, s, from, to - from);
+        return true;
+    }
+    if (!whole && !wholes) {
+        if (around.size) return false;
+        u64 bytes = size;
+        while (bytes < 8 && low / bytes != (high - 1) / bytes) bytes *= 2;
+        low = low / bytes * bytes;
+        if (low + bytes >= high && low + bytes <= s->size) {
+            remove(low, low + bytes, false);
+            add_part(r, s, low, bytes, int_of_size(bytes), false);
+            fill_gaps(r, s, from, to - from);
+            return true;
+        }
+    } else if (whole && !wholes && around.size) {
+        remove(around.offset, end_of(around), false);
+        push_part(r, s, offset, size, type, false, true);
+        fill_gaps(r, s, around.offset, around.size);
+        return true;
+    } else if (whole && within == over && (!wholes || size == 16)) {
+        remove(offset, offset + size, false);
+        push_part(r, s, offset, size, size <= 8 ? int_of_size(size) : type, false, true);
+        fill_gaps(r, s, from, to - from);
+        return true;
+    }
+    const bool changed = keep_bits(s, offset, size);
+    return fill_gaps(r, s, offset, size) || changed;
+}
+
+// Whether a value of these bytes can be put together from the parts they are in, and be taken apart into them.
+bool can_touch(const Rebuild* r, const Slot* s, u64 offset, u64 size, TypeId type) {
+    u64 bytes = 0;
+    for (const Part& p : s->parts) {
+        if (!overlaps(p, offset, size)) continue;
+        const u64 low = max_of<u64>(offset, p.offset), high = min_of<u64>(offset + size, end_of(p)), part = high - low;
+        bytes += part;
+        if (p.offset == offset && p.size == size) continue;
+        if ((type != T_I1 && !is_plain(r->m, type)) || (p.type != T_I1 && !is_plain(r->m, p.type))) return false;
+        if (size <= 8 && p.size <= 8) continue;
+        // One of them is a vector, and what is shared an element of it.
+        if ((size > 8 && (size != 16 || r->m->types.data[type].kind != TY_VECTOR)) || (p.size > 8 && (p.size != 16 || r->m->types.data[p.type].kind != TY_VECTOR))) return false;
+        if (part > 8 || !is_pow2(part) || (low - offset) % part != 0 || (low - p.offset) % part != 0) return false;
+    }
+    return bytes == size;
 }
 
 void find_access(Rebuild* r, u32 i, u32 place, Operand address, u8 kind) {
@@ -165,6 +289,8 @@ void find_access(Rebuild* r, u32 i, u32 place, Operand address, u8 kind) {
     Slot* s = &r->slots.data[root - 1];
     i64 at = r->at[op_payload(address) - 1];
     const Inst& inst = r->in.insts[i];
+    if (kind == AC_LOAD || (inst.flags & (MEM_VOLATILE | MEM_ORDER))) s->read = 1;
+    if (at == ANYWHERE) s->somewhere = 1;
     if (at == ANYWHERE || (inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS)) || !fills_its_bytes(r->m, inst.type)) {
         s->split = 0;
         return;
@@ -194,6 +320,7 @@ bool find_copy(Rebuild* r, u32 i, u32 place, u8 intrinsic) {
     auto root_of = [&](Operand o) { return is_value(o) ? r->root[op_payload(o) - 1] : 0u; };
     u32 to = root_of(args[0].value), from = intrinsic == I_MEMSET ? 0 : root_of(args[1].value);
     if (!to && !from) return true;
+    if (from) r->slots.data[from - 1].read = 1;
     Copy c = {};
     c.inst = i;
     c.is_set = intrinsic == I_MEMSET;
@@ -202,10 +329,12 @@ bool find_copy(Rebuild* r, u32 i, u32 place, u8 intrinsic) {
     if (c.is_set) known &= int_value(r->m, args[1].value, T_I8, &value);
     c.size = static_cast<u64>(size);
     c.value = static_cast<u64>(value) & 0xFF;
+    if (to && (!int_value(r->m, args[3].value, T_I1, &is_volatile) || is_volatile)) r->slots.data[to - 1].read = 1;
     auto end = [&](u32 root, Operand o, u32* slot, u64* at) {
         if (!root) return;
         Slot* s = &r->slots.data[root - 1];
         i64 offset = r->at[op_payload(o) - 1];
+        if (offset == ANYWHERE) s->somewhere = 1;
         if (!known || offset == ANYWHERE || offset < 0 || static_cast<u64>(offset) + c.size > s->size || (to && from && to == from)) {
             s->split = 0;
             return;
@@ -293,35 +422,6 @@ void find_uses(Rebuild* r) {
     }
 }
 
-// Every byte of the range that is in no part gets one, of as many bytes as fit.
-bool fill_gaps(Rebuild* r, Slot* s, u64 from, u64 size) {
-    bool added = false;
-    for (u64 at = from; at < from + size && s->split;) {
-        u64 limit = from + size;
-        bool inside = false;
-        for (const Part& p : s->parts) {
-            if (p.offset <= at && at < p.offset + u64{p.size}) {
-                at = p.offset + u64{p.size};
-                inside = true;
-                break;
-            }
-            if (p.offset > at) limit = min_of<u64>(limit, p.offset);
-        }
-        if (inside) continue;
-        u64 most = 8;
-        while (at % most != 0 || at + most > limit) most /= 2;
-        added |= add_part(r, s, at, most, most == 8 ? T_I64 : most == 4 ? T_I32 : most == 2 ? T_I16 : T_I8, true);
-        at += most;
-    }
-    return added;
-}
-
-bool give_up(Slot* s) {
-    bool was = s->split;
-    s->split = 0;
-    return was;
-}
-
 // The parts of slots that are copied to each other are the same parts; bytes that come from memory or go there
 // are all in some part.
 void settle_parts(Rebuild* r) {
@@ -335,14 +435,30 @@ void settle_parts(Rebuild* r) {
         }
         return changed;
     };
-    auto cut = [&](Slot* s, u64 at, u64 size) {
+    // Whether the bytes of a copy can be moved one part, or one integer of a part, at a time.
+    auto moves = [&](const Slot* s, u64 at, const Slot* other, u64 other_at, u64 size) {
         for (const Part& p : s->parts) {
-            bool apart = p.offset + u64{p.size} <= at || at + size <= p.offset, within = p.offset >= at && p.offset + u64{p.size} <= at + size;
-            if (!apart && !within) return true;
+            if (!overlaps(p, at, size)) continue;
+            const u64 low = max_of<u64>(at, p.offset), bytes = min_of<u64>(at + size, end_of(p)) - low;
+            const bool all = bytes == p.size;
+            if (!all && (bytes > 8 || !is_pow2(bytes) || !can_touch(r, s, low, bytes, int_of_size(bytes)))) return false;
+            if (other && !can_touch(r, other, low - at + other_at, bytes, all ? p.type : int_of_size(bytes))) return false;
         }
-        return false;
+        return true;
     };
-    bool changed = r->copies.count != 0;
+    // A bool copied to or from what is not one.
+    auto bools = [&](const Slot* from, u64 from_at, Slot* to, u64 to_at, u64 size) {
+        bool changed = false;
+        for (Part& p : to->parts) {
+            if (p.type != T_I1 || p.offset < to_at || p.offset >= to_at + size) continue;
+            for (const Part& q : from->parts) {
+                if (overlaps(q, p.offset - to_at + from_at, 1) && q.type != T_I1) p.type = T_I8;
+            }
+            changed |= p.type != T_I1;
+        }
+        return changed;
+    };
+    bool changed = true;
     for (u32 round = 0; round < 32 && changed; round++) {
         changed = false;
         for (const Copy& c : r->copies) {
@@ -351,11 +467,9 @@ void settle_parts(Rebuild* r) {
                 changed |= share(to, c.to_at, from, c.from_at, c.size);
                 if (to->split && from->split) changed |= share(from, c.from_at, to, c.to_at, c.size);
             }
-            if (to && to->split && cut(to, c.to_at, c.size)) changed |= give_up(to);
-            if (from && from->split && cut(from, c.from_at, c.size)) changed |= give_up(from);
             if (c.is_set && c.value && to) {
                 for (const Part& p : to->parts) {
-                    if (p.offset >= c.to_at && p.offset < c.to_at + c.size && (p.size > 8 || r->m->types.data[p.type].kind == TY_VECTOR || p.type == T_HALF)) changed |= give_up(to);
+                    if (overlaps(p, c.to_at, c.size) && (p.size > 8 || r->m->types.data[p.type].kind == TY_VECTOR || p.type == T_HALF)) changed |= give_up(to);
                 }
             }
         }
@@ -367,12 +481,28 @@ void settle_parts(Rebuild* r) {
             if (c.size > MAX_COPY) changed |= give_up(s);
             else changed |= fill_gaps(r, s, to ? c.to_at : c.from_at, c.size);
         }
+        if (changed) continue;
+        for (const Copy& c : r->copies) {
+            Slot *to = slot(c.to), *from = slot(c.from);
+            if (to && from) {
+                changed |= bools(from, c.from_at, to, c.to_at, c.size);
+                changed |= bools(to, c.to_at, from, c.from_at, c.size);
+            }
+            if ((to && !moves(to, c.to_at, from, c.from_at, c.size)) || (from && !moves(from, c.from_at, to, c.to_at, c.size))) {
+                if (to) changed |= give_up(to);
+                if (from) changed |= give_up(from);
+            }
+        }
+        for (const Access& a : r->accesses) {
+            if (a.kind == AC_COPY) continue;
+            Slot* s = slot(a.slot);
+            const Inst& inst = r->in.insts[a.inst];
+            const u64 at = static_cast<u64>(r->at[op_payload(a.kind == AC_LOAD ? inst.a : inst.b) - 1]);
+            if (s && !can_touch(r, s, at, type_size(r->m, inst.type), inst.type)) changed |= give_up(s);
+        }
     }
     if (changed) {
-        for (const Copy& c : r->copies) {
-            if (c.to) give_up(&r->slots.data[c.to - 1]);
-            if (c.from) give_up(&r->slots.data[c.from - 1]);
-        }
+        for (Slot& s : r->slots) s.split = 0;
     }
     r->part_types.init(r->scratch, r->slots.count);
     for (Slot& s : r->slots) {
@@ -383,20 +513,14 @@ void settle_parts(Rebuild* r) {
     }
 }
 
-u32 part_at(const Slot* s, u64 offset) {
-    for (u32 k = 0; k < s->parts.count; k++) {
-        if (s->parts.data[k].offset == offset) return k;
-    }
-    UC_FATAL("optimizer: a slot's part is missing");
-}
-
-// Calls visit(part) for the slot's parts in a range.
+// Calls visit(part, whether all of it is) for the slot's parts that have bytes of a range.
 template <class Visit>
 void visit_parts(const Rebuild* r, u32 slot, u64 at, u64 size, Visit visit) {
     if (!slot || !r->slots.data[slot - 1].split) return;
     const Slot& s = r->slots.data[slot - 1];
     for (u32 k = 0; k < s.parts.count; k++) {
-        if (s.parts.data[k].offset >= at && s.parts.data[k].offset < at + size) visit(s.first_part + k);
+        const Part& p = s.parts.data[k];
+        if (overlaps(p, at, size)) visit(s.first_part + k, p.offset >= at && end_of(p) <= at + size);
     }
 }
 
@@ -413,12 +537,13 @@ void place_phis(Rebuild* r) {
     u32* used = push_array_zero<u32>(r->scratch, parts);  // the last block it was, plus one
     u32* defined = push_array_zero<u32>(r->scratch, parts);
     for (const Access& a : r->accesses) {
-        auto use = [&](u32 part) {
+        auto use = [&](u32 part, bool) {
             if (defined[part] == a.place + 1 || used[part] == a.place + 1) return;
             used[part] = a.place + 1;
             uses.push(Event{part, a.place});
         };
-        auto define = [&](u32 part) {
+        auto define = [&](u32 part, bool all) {
+            if (!all) use(part, false);  // (the rest of it stays)
             if (defined[part] == a.place + 1) return;
             defined[part] = a.place + 1;
             defs.push(Event{part, a.place});
@@ -429,12 +554,10 @@ void place_phis(Rebuild* r) {
             visit_parts(r, c.to, c.to_at, c.size, define);
             continue;
         }
-        const Slot& s = r->slots.data[a.slot - 1];
-        if (!s.split) continue;
         const Inst& inst = r->in.insts[a.inst];
-        u32 part = s.first_part + part_at(&s, static_cast<u64>(r->at[op_payload(a.kind == AC_LOAD ? inst.a : inst.b) - 1]));
-        if (a.kind == AC_LOAD) use(part);
-        else define(part);
+        const u64 at = static_cast<u64>(r->at[op_payload(a.kind == AC_LOAD ? inst.a : inst.b) - 1]), size = type_size(r->m, inst.type);
+        if (a.kind == AC_LOAD) visit_parts(r, a.slot, at, size, use);
+        else visit_parts(r, a.slot, at, size, define);
     }
     if (!uses.count) return;
     auto by_part = [&](Array<Event>* events, u32** first) {
@@ -573,6 +696,8 @@ Operand reuse(Rebuild* r, u32 at) {
     }
 }
 
+Operand load_whole(Rebuild* r, const Inst& inst);
+
 // The value of the instruction just written: folded, or one there is, or itself.
 Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Body* out = r->out;
@@ -584,6 +709,10 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
             if (!value && memcmp(&before, &out->insts.data[at], sizeof(Inst)) == 0) break;
             r->o->stats->changes++;
         }
+    }
+    if (!value && opt_on(r->o, OPT_FORWARD) && out->insts.data[at].op == OP_OR) {
+        // (What was written is not used, and goes.)
+        if (Operand whole = load_whole(r, out->insts.data[at])) return whole;
     }
     if (!value && opt_on(r->o, OPT_REUSE) && can_reuse(r, out->insts.data[at])) value = reuse(r, at);
     if (!value) return op_value(at + 1);
@@ -785,6 +914,37 @@ Operand load(Rebuild* r, TypeId type, Operand address, u16 flags) {
     return op_value(at + 1);
 }
 
+// An integer put together from two halves that were loaded from beside each other, and are there still, is loaded
+// whole. 0 when it is not one.
+Operand load_whole(Rebuild* r, const Inst& inst) {
+    if (inst.op != OP_OR || !is_value(inst.a) || !is_value(inst.b)) return 0;
+    const Inst* insts = r->out->insts.data;
+    Inst low = insts[op_payload(inst.a) - 1], high = insts[op_payload(inst.b) - 1];
+    if (low.op == OP_SHL) {
+        const Inst x = low;
+        low = high;
+        high = x;
+    }
+    if (low.op != OP_ZEXT || high.op != OP_SHL || !is_value(high.a) || (low.b != T_I8 && low.b != T_I16 && low.b != T_I32)) return 0;
+    const u64 size = type_size(r->m, low.b);
+    const Inst wide = insts[op_payload(high.a) - 1];
+    if (type_size(r->m, inst.type) < size * 2 || high.b != op_imm(static_cast<i64>(size * 8)) || wide.op != OP_ZEXT || wide.b != low.b) return 0;
+    if (!is_value(low.a) || !is_value(wide.a)) return 0;
+    const Inst first = insts[op_payload(low.a) - 1], second = insts[op_payload(wide.a) - 1];
+    if (first.op != OP_LOAD || second.op != OP_LOAD) return 0;
+    Where w = where_is(r, first.a, size), next = where_is(r, second.a, size);
+    if (w.base != next.base || next.offset != w.offset + static_cast<i64>(size)) return 0;
+    u32 there = 0;
+    for (u32 k = 0; k < r->known_count; k++) {
+        const Known& known = r->known[k];
+        if (known.base == w.base && known.size == size) there |= (known.offset == w.offset && known.value == low.a) | (known.offset == next.offset && known.value == wide.a) << 1;
+    }
+    if (there != 3) return 0;
+    const TypeId whole = int_of_size(size * 2);
+    const Operand value = load(r, whole, first.a, first.flags);
+    return whole == inst.type ? value : make(r, OP_ZEXT, inst.type, value, whole);
+}
+
 void store(Rebuild* r, TypeId type, Operand value, Operand address, u16 flags) {
     Module* m = r->m;
     bool whole = !(flags & MEM_SPECIAL) && fills_its_bytes(m, type);
@@ -809,9 +969,133 @@ void store(Rebuild* r, TypeId type, Operand value, Operand address, u16 flags) {
 
 // ---- the walk -------------------------------------------------------------------------------------
 
+// Some bytes of a number of up to 8, as an integer of as many bytes, or of another type of that size.
+Operand bytes_of(Rebuild* r, Operand v, TypeId type, u64 size, u64 at, u64 bytes, TypeId to) {
+    const TypeId all = int_of_size(size), some = int_of_size(bytes);
+    v = convert(r, v, type, all);
+    if (at) v = make(r, OP_LSHR, all, v, op_imm(static_cast<i64>(at * 8)));
+    if (some != all) v = make(r, OP_TRUNC, some, v, all);
+    return convert(r, v, some, to);
+}
+// A vector of 16 bytes as one whose elements have `bytes`.
+TypeId with_elements(Module* m, TypeId vector, u64 bytes) {
+    return type_size(m, m->types.data[vector].elem) == bytes ? vector : type_vector(m, int_of_size(bytes), 16 / bytes);
+}
+Operand element_of(Rebuild* r, Operand v, TypeId vector, u64 at, u64 bytes, TypeId to) {
+    const TypeId t = with_elements(r->m, vector, bytes);
+    v = convert(r, v, vector, t);
+    const u32 before = r->out->extra.count;
+    u32* x = r->out->extra.push_n(3);
+    x[0] = t;
+    x[1] = op_imm(static_cast<i64>(at / bytes));
+    x[2] = T_I64;
+    const TypeId elem = static_cast<TypeId>(r->m->types.data[t].elem);
+    return convert(r, settle(r, put(r, make_inst(OP_EXTRACTELEMENT, elem, v, before)), before), elem, to);
+}
+Operand with_element(Rebuild* r, Operand v, TypeId vector, u64 at, u64 bytes, Operand value, TypeId type) {
+    const TypeId t = with_elements(r->m, vector, bytes);
+    v = convert(r, v, vector, t);
+    value = convert(r, value, type, static_cast<TypeId>(r->m->types.data[t].elem));
+    const u32 before = r->out->extra.count;
+    u32* x = r->out->extra.push_n(4);
+    x[0] = v;
+    x[1] = value;
+    x[2] = op_imm(static_cast<i64>(at / bytes));
+    x[3] = T_I64;
+    return convert(r, settle(r, put(r, make_inst(OP_INSERTELEMENT, t, before, 0)), before), t, vector);
+}
+
+// Part `p` with some of its bytes replaced by those of an integer that has nothing else.
+Operand join(Rebuild* r, Operand old, const Part& p, u64 low, u64 bytes, Operand some) {
+    const TypeId t = int_of_size(p.size);
+    if (!is_undef(r->m, old)) {
+        const u64 gone = ((u64{1} << (bytes * 8)) - 1) << ((low - p.offset) * 8);
+        Operand rest = make(r, OP_AND, t, convert(r, old, p.type, t), int_operand(r->m, t, static_cast<i64>(~gone)));
+        some = make(r, OP_OR, t, rest, some);
+    }
+    return convert(r, some, t, p.type);
+}
+
+// The value of some bytes of a slot, now.
+Operand read_slot(Rebuild* r, const Slot* s, u64 at, u64 size, TypeId type) {
+    Operand value = op_const(C_UNDEF);
+    const TypeId whole = size <= 8 ? int_of_size(size) : type;
+    for (u32 k = 0; k < s->parts.count; k++) {
+        const Part p = s->parts.data[k];
+        if (!overlaps(p, at, size)) continue;
+        const Operand now = known_now(r, r->current[s->first_part + k]);
+        if (p.offset == at && p.size == size) return convert(r, now, p.type, type);
+        if (is_undef(r->m, now)) continue;
+        const u64 low = max_of<u64>(at, p.offset), bytes = min_of<u64>(at + size, end_of(p)) - low;
+        if (p.size > 8 || size > 8) {
+            const TypeId t = int_of_size(bytes);
+            const Operand some = p.size > 8 ? element_of(r, now, p.type, low - p.offset, bytes, t) : bytes_of(r, now, p.type, p.size, low - p.offset, bytes, t);
+            if (bytes == size) return convert(r, some, t, type);
+            if (size > 8) {
+                value = with_element(r, value, type, low - at, bytes, some, t);
+                continue;
+            }
+            Operand wide = make(r, OP_ZEXT, whole, some, t);
+            if (low != at) wide = make(r, OP_SHL, whole, wide, op_imm(static_cast<i64>((low - at) * 8)));
+            value = is_undef(r->m, value) ? wide : make(r, OP_OR, whole, value, wide);
+            continue;
+        }
+        // (What is above the bytes that are wanted is shifted out, or was never there.)
+        const TypeId t = int_of_size(p.size);
+        Operand some = convert(r, now, p.type, t);
+        if (low != p.offset) some = make(r, OP_LSHR, t, some, op_imm(static_cast<i64>((low - p.offset) * 8)));
+        if (t != whole) some = make(r, p.size < size ? OP_ZEXT : OP_TRUNC, whole, some, t);
+        if (low != at) some = make(r, OP_SHL, whole, some, op_imm(static_cast<i64>((low - at) * 8)));
+        value = is_undef(r->m, value) ? some : make(r, OP_OR, whole, value, some);
+    }
+    return convert(r, value, whole, type);
+}
+
 void set_part(Rebuild* r, u32 part, Operand value) {
     r->undo_parts.push(Undo{part, r->current[part]});
     r->current[part] = value;
+}
+
+void write_slot(Rebuild* r, const Slot* s, u64 at, u64 size, TypeId type, Operand value) {
+    const bool nothing = is_undef(r->m, value);
+    for (u32 k = 0; k < s->parts.count; k++) {
+        const Part p = s->parts.data[k];
+        if (!overlaps(p, at, size)) continue;
+        const u32 part = s->first_part + k;
+        if (p.offset == at && p.size == size) {
+            set_part(r, part, convert(r, value, type, p.type));
+            return;
+        }
+        const u64 low = max_of<u64>(at, p.offset), bytes = min_of<u64>(at + size, end_of(p)) - low;
+        if (nothing) {
+            if (bytes == p.size) set_part(r, part, value);
+            continue;
+        }
+        const Operand old = known_now(r, r->current[part]);
+        if (p.size > 8 || size > 8) {
+            const TypeId t = bytes == p.size ? p.type : bytes == size ? type : int_of_size(bytes);
+            const Operand some = size > 8 ? element_of(r, value, type, low - at, bytes, t) : bytes_of(r, value, type, size, low - at, bytes, t);
+            if (p.size > 8) {
+                set_part(r, part, with_element(r, old, p.type, low - p.offset, bytes, some, t));
+                continue;
+            }
+            if (bytes == p.size) {
+                set_part(r, part, some);
+                continue;
+            }
+            const TypeId whole = int_of_size(p.size);
+            Operand wide = make(r, OP_ZEXT, whole, some, t);
+            if (low != p.offset) wide = make(r, OP_SHL, whole, wide, op_imm(static_cast<i64>((low - p.offset) * 8)));
+            set_part(r, part, join(r, old, p, low, bytes, wide));
+            continue;
+        }
+        const TypeId from = int_of_size(size), to = int_of_size(p.size);
+        Operand some = convert(r, value, type, from);
+        if (low != at) some = make(r, OP_LSHR, from, some, op_imm(static_cast<i64>((low - at) * 8)));
+        if (from != to) some = make(r, size < p.size ? OP_ZEXT : OP_TRUNC, to, some, from);
+        if (low != p.offset) some = make(r, OP_SHL, to, some, op_imm(static_cast<i64>((low - p.offset) * 8)));
+        set_part(r, part, bytes == p.size ? convert(r, some, to, p.type) : join(r, old, p, low, bytes, some));
+    }
 }
 
 // From here down, a condition is known.
@@ -958,51 +1242,53 @@ u16 align_flags(const Module* m, u32 attrs, u64 distance) {
     return static_cast<u16>(std::countr_zero(align) + 1);
 }
 
+// What is written to a slot that nothing ever reads is not.
+bool is_never_read(const Rebuild* r, Operand address) {
+    const u32 root = is_value(address) ? r->root[op_payload(address) - 1] : 0;
+    if (!root) return false;
+    const Slot& s = r->slots.data[root - 1];
+    return !s.read && !s.escaped && !s.split && opt_may(r->o, OPT_PROMOTE);
+}
+
 // memcpy, memmove, memset. False when it stays a call.
 bool write_copy(Rebuild* r, u32 i) {
     Module* m = r->m;
     const CallWords* call = call_words(r->in.extra, r->in.insts[i]);
     const CallArg* args = call_args(r->in.extra, r->in.insts[i]);
+    if (is_never_read(r, args[0].value)) return true;
     bool is_set = m->symbols.data[op_payload(call->callee)].intrinsic == I_MEMSET;
     if (r->copy_of[i]) {
         const Copy c = r->copies.data[r->copy_of[i] - 1];
         const Slot* to = c.to && r->slots.data[c.to - 1].split ? &r->slots.data[c.to - 1] : nullptr;
         const Slot* from = c.from && r->slots.data[c.from - 1].split ? &r->slots.data[c.from - 1] : nullptr;
-        if (to) {
-            for (u32 k = 0; k < to->parts.count; k++) {
-                const Part p = to->parts.data[k];
-                if (p.offset < c.to_at || p.offset >= c.to_at + c.size) continue;
-                u64 distance = p.offset - c.to_at;
-                Operand value = 0;
-                if (c.is_set) {
-                    u64 bytes = c.value * 0x0101010101010101u;
-                    if (p.size < 8) bytes &= (u64{1} << (p.size * 8)) - 1;
-                    if (!c.value) value = zero_of(m, p.type);
-                    else if (p.type == T_FLOAT || p.type == T_DOUBLE) value = float_operand(m, p.type, bytes);
-                    else value = int_operand(m, p.type, static_cast<i64>(bytes));
-                } else if (from) {
-                    u32 q = part_at(from, c.from_at + distance);
-                    value = convert(r, r->current[from->first_part + q], from->parts.data[q].type, p.type);
-                } else {
-                    Operand address = make(r, OP_PTRADD, T_I64, get(r, args[1].value), int_operand(m, T_I64, static_cast<i64>(distance)));
-                    value = load(r, p.type, address, align_flags(m, args[1].attrs, distance));
-                }
-                set_part(r, to->first_part + k, value);
+        const Slot* s = to ? to : from;
+        const u64 start = to ? c.to_at : c.from_at;
+        for (u32 k = 0; s && k < s->parts.count; k++) {
+            const Part p = s->parts.data[k];
+            if (!overlaps(p, start, c.size)) continue;
+            const u64 low = max_of<u64>(start, p.offset), bytes = min_of<u64>(start + c.size, end_of(p)) - low, distance = low - start;
+            const TypeId type = bytes == p.size ? p.type : int_of_size(bytes);
+            Operand value = 0;
+            if (from) {
+                value = read_slot(r, from, c.from_at + distance, bytes, type);
+            } else if (c.is_set) {
+                u64 all = c.value * 0x0101010101010101u;
+                if (bytes < 8) all &= (u64{1} << (bytes * 8)) - 1;
+                if (!c.value) value = zero_of(m, type);
+                else if (type == T_FLOAT || type == T_DOUBLE) value = float_operand(m, type, all);
+                else value = int_operand(m, type, static_cast<i64>(all));
+            } else {
+                Operand address = make(r, OP_PTRADD, T_I64, get(r, args[1].value), int_operand(m, T_I64, static_cast<i64>(distance)));
+                value = load(r, type, address, align_flags(m, args[1].attrs, distance));
             }
-            return true;
-        }
-        if (from) {
-            for (u32 k = 0; k < from->parts.count; k++) {
-                const Part p = from->parts.data[k];
-                if (p.offset < c.from_at || p.offset >= c.from_at + c.size) continue;
-                u64 distance = p.offset - c.from_at;
-                Operand value = known_now(r, r->current[from->first_part + k]);
-                if (is_undef(m, value)) continue;
+            if (to) {
+                write_slot(r, to, low, bytes, type, value);
+            } else if (!is_undef(m, value)) {
                 Operand address = make(r, OP_PTRADD, T_I64, get(r, args[0].value), int_operand(m, T_I64, static_cast<i64>(distance)));
-                store(r, p.type, value, address, align_flags(m, args[0].attrs, distance));
+                store(r, type, value, address, align_flags(m, args[0].attrs, distance));
             }
-            return true;
         }
+        if (s) return true;
     }
     i64 size = 0, is_volatile = 0, value = 0;
     if (!opt_on(r->o, OPT_FORWARD) || call->arg_count != 4 || args[0].type != T_PTR || !int_value(m, get(r, args[2].value), args[2].type, &size) ||
@@ -1134,18 +1420,17 @@ void write_inst(Rebuild* r, u32 i) {
         }
         case OP_LOAD:
             if (const Slot* s = split(inst.a)) {
-                u32 k = part_at(s, static_cast<u64>(r->at[op_payload(inst.a) - 1]));
-                r->map[i] = convert(r, known_now(r, r->current[s->first_part + k]), s->parts.data[k].type, inst.type);
+                r->map[i] = read_slot(r, s, static_cast<u64>(r->at[op_payload(inst.a) - 1]), type_size(r->m, inst.type), inst.type);
                 return;
             }
             r->map[i] = load(r, inst.type, get(r, inst.a), inst.flags);
             return;
         case OP_STORE:
             if (const Slot* s = split(inst.b)) {
-                u32 k = part_at(s, static_cast<u64>(r->at[op_payload(inst.b) - 1]));
-                set_part(r, s->first_part + k, convert(r, get(r, inst.a), inst.type, s->parts.data[k].type));
+                write_slot(r, s, static_cast<u64>(r->at[op_payload(inst.b) - 1]), type_size(r->m, inst.type), inst.type, get(r, inst.a));
                 return;
             }
+            if (is_never_read(r, inst.b)) return;
             store(r, inst.type, get(r, inst.a), get(r, inst.b), inst.flags);
             return;
         case OP_CALL: write_call(r, i); return;
@@ -1269,9 +1554,30 @@ void finish(Rebuild* r) {
     }
 }
 
+// Whether a slot stayed in memory for an offset that turned out to be a number: another time it can be made into values.
+bool found_offsets(const Rebuild* r) {
+    if (!opt_may(r->o, OPT_PROMOTE)) return false;
+    bool any = false;
+    for (const Slot& s : r->slots) any |= s.somewhere && !s.escaped && s.read;
+    if (!any) return false;
+    u8* unknown = push_array_zero<u8>(r->scratch, r->slots.count + 1);
+    for (u32 i = 0; i < r->in.inst_count; i++) {
+        if (!r->root[i] || r->at[i] != ANYWHERE || !r->map[i]) continue;
+        Operand base = 0;
+        i64 offset = 0;
+        address_of(r->m, r->out->insts.data, r->map[i], &base, &offset);
+        if (!is_value(base) || r->out->insts.data[op_payload(base) - 1].op != OP_ALLOCA) unknown[r->root[i]] = 1;
+    }
+    for (u32 k = 0; k < r->slots.count; k++) {
+        const Slot& s = r->slots.data[k];
+        if (s.somewhere && !s.escaped && s.read && !unknown[k + 1]) return true;
+    }
+    return false;
+}
+
 }  // namespace
 
-void opt_rebuild(Opt* o, const View& in, Body* out) {
+bool opt_rebuild(Opt* o, const View& in, Body* out) {
     Rebuild* r = push_struct_zero<Rebuild>(o->scratch);
     r->o = o;
     r->m = o->m;
@@ -1323,6 +1629,7 @@ void opt_rebuild(Opt* o, const View& in, Body* out) {
     body_open(out);
     walk(r);
     finish(r);
+    return found_offsets(r);
 }
 
 }  // namespace uc::be

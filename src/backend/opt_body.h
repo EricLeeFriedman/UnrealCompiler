@@ -148,7 +148,8 @@ bool fixed_alloca(Opt* o, const Inst& inst, u64* size);
 bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality);
 bool opt_unroll(Opt* o, const View& in, Body* out);
 bool opt_turn(Opt* o, const View& in, Body* out);
-void opt_rebuild(Opt* o, const View& in, Body* out);
+// Writes `out` always. True: with what it found out, more slots can be made into values another time.
+bool opt_rebuild(Opt* o, const View& in, Body* out);
 void opt_jumps(Opt* o, Body* b);  // (in place)
 void opt_clean(Opt* o, const View& in, Body* out);
 bool opt_hoist(Opt* o, const View& in, Body* out);  // of what opt_clean wrote

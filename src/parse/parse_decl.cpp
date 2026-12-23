@@ -1536,7 +1536,11 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (ds->is_friend && d->has_template_args && kind == DeclKind::Function) made->reserved |= 2;
     if (guide_for != 0) made->target = guide_for;
     // A specialization of a variable template: semantic analysis finds it from the template.
-    if (kind == DeclKind::Var && (c.is_specialization || d->has_template_args)) made->target = d->name_decl;
+    // (Named through a using-declaration, "using impl::test;": of the template that names.)
+    if (kind == DeclKind::Var && (c.is_specialization || d->has_template_args)) {
+        made->target = d->name_decl;
+        for (u32 steps = 0; steps < 32 && p->decls.data[made->target].kind == DeclKind::UsingDecl; ++steps) made->target = p->decls.data[made->target].target;
+    }
     if (kind == DeclKind::Typedef) {
         if (ds->is_dependent) {
             made->flags |= kDeclDependent;

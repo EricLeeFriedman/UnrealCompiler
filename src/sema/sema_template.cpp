@@ -19,6 +19,17 @@
 
 namespace uc {
 
+// The array "a" with the qualifiers "remove" taken off its innermost element (through arrays of
+// arrays); *all gets every qualifier on the way.
+QualType array_without(Sema* s, QualType a, u32 remove, u32* all) {
+    QualType element = canonical(s, type_of(s, a).a);
+    const Type et = type_of(s, element);
+    *all |= qt_quals(element);
+    QualType inner = et.kind == TypeKind::Array ? array_without(s, element, remove, all) : (element & ~kQualMask) | (qt_quals(element) & ~remove);
+    const Type at = type_of(s, a);
+    return type_array(s, inner, at.b, (at.flags & kTypeIncomplete) != 0);
+}
+
 namespace {
 
 const u32 kMaxParams = 64;
@@ -890,17 +901,6 @@ void flatten_args(Sema* s, const TArg* args, u32 count, Array<TArg>* out) {
     }
 }
 
-// The array "a" with the qualifiers "remove" taken off its innermost element (through arrays of
-// arrays); *all gets every qualifier on the way.
-static QualType array_without(Sema* s, QualType a, u32 remove, u32* all) {
-    QualType element = canonical(s, type_of(s, a).a);
-    const Type et = type_of(s, element);
-    *all |= qt_quals(element);
-    QualType inner = et.kind == TypeKind::Array ? array_without(s, element, remove, all) : (element & ~kQualMask) | (qt_quals(element) & ~remove);
-    const Type at = type_of(s, a);
-    return type_array(s, inner, at.b, (at.flags & kTypeIncomplete) != 0);
-}
-
 bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
     Sema* s = d->s;
     if (depth > 64) return false;
@@ -1489,10 +1489,8 @@ static bool specs_surely_tied(Sema* s, const Match& a, const Match& b) {
     return spec_is_plain(s, a) && spec_is_plain(s, b) && !at_least_as_specialized(s, a, b) && !at_least_as_specialized(s, b, a);
 }
 
-// Among the specializations of `ti` (classes or variables, by `kind`), the one the arguments
-// select: 0 with Found::Yes if it is the template's own definition.
-// `*ambiguous`: another matches that is certainly neither more nor less specialized than it, [temp.spec.partial.match]/1.
-Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, bool* ambiguous, Why* why) {
+// choose_spec, with no pack element bound.
+static Found choose_spec_here(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, bool* ambiguous, Why* why) {
     const Parser* p = s->p;
     // The best match so far: each match is weighed against it as it is found, so there is no
     // limit on how many match (gtest's Types<T1, ..., T50> has 49 that match Types<A>).
@@ -1543,6 +1541,19 @@ Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args,
     }
     if (n != 0) *chosen = best;
     return Found::Yes;
+}
+
+// Among the specializations of `ti` (classes or variables, by `kind`), the one the arguments
+// select: 0 with Found::Yes if it is the template's own definition.
+// `*ambiguous`: another matches that is certainly neither more nor less specialized than it, [temp.spec.partial.match]/1.
+// (Not with an element of a pack bound for an expansion around it: the pack may be the specialization's own, "tup<typename
+// E<A, P>::type...>" in E<A, tup<P...>>, where E<A, P> is chosen for an element that is a tup.)
+Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, bool* ambiguous, Why* why) {
+    if (s->pack_subs.count == 0 || ti->first_spec == 0) return choose_spec_here(s, ti, parent, args, count, kind, chosen, ambiguous, why);
+    PacksAside aside = packs_aside_begin(s);
+    Found found = choose_spec_here(s, ti, parent, args, count, kind, chosen, ambiguous, why);
+    packs_aside_end(s, aside);
+    return found;
 }
 
 bool fail_inst(Sema* s, u32 inst, Why reason, Why* why) {
@@ -2634,10 +2645,15 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
     if (parent != 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return false;
     if (argc == 0) {
         // "vector()": nothing is deduced from no argument, so it fails where a parameter that is no pack has no
-        // default. (Not where a guide is written for it, or the class is an alias's: those are not judged.)
+        // default. (Not where a guide written for it takes no argument, or the class is an alias's: those are not judged.)
         const Decl& td0 = p->decls.data[tmpl];
         const u32* written = p->names.find((u64{td0.scope} << 32) | kNameDeductionGuide);
-        if (written != nullptr && *written != 0) return false;
+        for (u32 g = written != nullptr ? *written : 0; g != 0; g = p->decls.data[g].prev_named) {
+            const Decl& gd = p->decls.data[g];
+            if (gd.target != td0.name || gd.scope != td0.scope || (gd.flags & kDeclTemplated)) continue;
+            u32 inst = 0;
+            if (gd.kind != DeclKind::FunctionTemplate || deduce_call(s, g, 0, nullptr, 0, nullptr, 0, &inst) != 0) return false;
+        }
         Deduction none = {};
         deduction_begin(s, &none, tmpl);
         if (none.count == 0 || none.count >= kMaxParams) return false;
@@ -3729,6 +3745,41 @@ bool names_beyond_written(Deduction* d, QualType t, u32 written, u32 depth) {
     }
 }
 
+// Whether the type `t` is written with a parameter pack whose first elements are written, "D<U...>*" or "void (*)(U...)".
+static bool names_written_pack(Deduction* d, QualType t, u32 depth) {
+    Sema* s = d->s;
+    if (t == 0 || depth > 16) return false;
+    const Type c = type_of(s, type_of(s, t).canonical);
+    switch (c.kind) {
+        case TypeKind::Param: {
+            const int slot = slot_of(d, c.a);
+            return slot >= 0 && slot < 64 && (d->written_packs >> slot & 1) != 0;
+        }
+        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::PackExpansion: return names_written_pack(d, c.a, depth + 1);
+        case TypeKind::Function:
+            for (u32 i = 0; i < c.c; ++i) {
+                if (names_written_pack(d, s->type_lists.data[c.b + i], depth + 1)) return true;
+            }
+            return names_written_pack(d, c.a, depth + 1);
+        case TypeKind::Record: {
+            if (c.d == 0) return false;
+            const Inst in = s->insts.data[c.d];
+            for (u32 i = 0; i < in.arg_count; ++i) {
+                TArg arg = s->targs.data[in.first_arg + i];
+                if (arg.kind == ArgKind::Expansion) arg = s->targs.data[arg.value];
+                if (arg.kind == ArgKind::Type && names_written_pack(d, arg.type, depth + 1)) return true;
+                for (u32 k = 0; arg.kind == ArgKind::Pack && k < pack_count(arg); ++k) {
+                    TArg one = s->targs.data[pack_first(arg) + k];
+                    if (one.kind == ArgKind::Expansion) one = s->targs.data[one.value];
+                    if (one.kind == ArgKind::Type && names_written_pack(d, one.type, depth + 1)) return true;
+                }
+            }
+            return false;
+        }
+        default: return false;
+    }
+}
+
 // The default arguments of the template's parameters nothing was deduced for (a pack nothing
 // was deduced for is empty): 1, or 0 where one has none or its substitution fails, -1 where it
 // is not known.
@@ -3773,13 +3824,25 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             QualType value_type = decl_type(s, param, temp);
             if (value_type == 0) return -1;
             if (is_unresolved(s, value_type)) return unresolved_why(s, value_type) == Why::Substitution ? 0 : -1;
+            const Type vt = canonical_type(s, value_type);
+            if (vt.kind == TypeKind::Builtin && vt.builtin == Builtin::Void) return 0;  // ("template <class T, T = 1>" of void)
             Value v = {};
             Why w = Why::None;
             if (p->nodes.data[pd.init].kind == NodeKind::Nullptr) {
                 v.width = 64;  // "T* = nullptr": a null pointer is the value 0
                 v.is_unsigned = true;
             } else if (!eval_node(s, pd.init, env, &v, &w)) {
-                return w == Why::Substitution ? 0 : -1;
+                if (w == Why::Substitution) return 0;
+                ++s->unsure;  // (a call that is no constant, "int = f(P)", takes the template away too)
+                return -1;
+            }
+            if (v.object == 0 && v.type == 0 && v.width != 0) {
+                // (A number for a pointer, or for a class that is not made from one: "T = 1" of a class.)
+                Expr number = {};
+                number.type = type_builtin(s, Builtin::Int);
+                number.category = kPrvalue;
+                if (vt.kind == TypeKind::Pointer && v.bits != 0) return 0;
+                if (vt.kind == TypeKind::Record && expr_converts(s, number, canonical(s, value_type) & ~kQualMask) == 0) return 0;
             }
             TArg value = {};
             value.kind = ArgKind::Value;
@@ -4295,6 +4358,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // Not matched, where nothing is deduced: the argument is converted to the parameter's
         // type once the other arguments have said what that is.
         if (!names_deducible(s, param, 0)) continue;
+        // (A pack that is written may be longer than what is written, so a pointer whose type names one is still deduced,
+        // [temp.arg.explicit]/9: from a null pointer constant, no call. "test<D, int>(0)" for "D<U...>*".)
+        if (d.written_packs != 0 && type_of(s, canonical(s, param)).kind == TypeKind::Pointer && names_written_pack(&d, param, 0)) {
+            const Type given = canonical_type(s, actual.type);
+            if (actual.is_null || (given.kind == TypeKind::Builtin && !is_unresolved(s, actual.type))) return 0;
+        }
         // (A parameter the written arguments settle: "f<T>(x)" for "const TBox<T>&" takes
         // whatever converts to that.)
         if (written_count != 0 && !names_beyond_written(&d, param, written_count, 0)) continue;
@@ -6100,6 +6169,7 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
     {
         Inst* in = &s->insts.data[inst];
         if (in->flags & kInstChosen) {
+            if (s->unsure != 0 && s->unsure_insts.find(inst) != nullptr) ++s->unsure;
             *why = in->why;
             return in->pattern != 0;
         }
@@ -6121,7 +6191,9 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
     Match chosen = {};
     Why reason = Why::None;
     bool ambiguous = false;
+    const u32 unsure = s->unsure;
     Found found = choose_spec(s, ti, copy.parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Class, &chosen, &ambiguous, &reason);
+    if (s->unsure != unsure) s->unsure_insts.find_or_add(inst, 1);
     --s->depth;
     if (found != Found::Yes) return fail_inst(s, inst, reason == Why::None ? Why::Template : reason, why);
     u32 pattern = 0;
@@ -6165,6 +6237,21 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
     return true;
 }
 
+// The class written for one specialization of the class template around it, "template <> struct X<int>::I { ... };", where member class
+// `decl` is asked for in that instance of X. 0 if there is none.
+static u32 specialized_member_class(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.name == 0 || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return 0;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& one = p->decls.data[x];
+        if (one.kind != DeclKind::Class || !(one.flags & kDeclDefinition) || (one.flags & kDeclHidden) || one.parent == p->scopes.data[one.scope].owner) continue;
+        if (specialized_member_inst(s, x) == inst) return x;
+    }
+    return 0;
+}
+
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why) {
     const Parser* p = s->p;
     if (decl == 0) {
@@ -6185,7 +6272,8 @@ bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why*
             return true;
         }
     }
-    u32 found = tag_definition(s, decl);
+    u32 found = inst != 0 ? specialized_member_class(s, decl, inst) : 0;
+    if (found == 0) found = tag_definition(s, decl);
     if (found == 0) {
         *why = Why::Incomplete;
         return false;
@@ -6408,7 +6496,9 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
         Why reason = Why::None;
         ++s->depth;
         bool ambiguous = false;  // (not reported of a variable template yet)
+        const u32 unsure = s->unsure;
         Found found = s->depth > 1000 ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &ambiguous, &reason);
+        if (s->unsure != unsure) s->unsure_insts.find_or_add(inst, 1);
         --s->depth;
         if (found != Found::Yes) return fail_inst(s, inst, reason == Why::None ? Why::Template : reason, why);
         Inst* in = &s->insts.data[inst];
@@ -6430,6 +6520,8 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
             return fail_inst(s, inst, Why::Incomplete, why);
         }
         in->flags = static_cast<u8>((in->flags & ~kInstBusy) | kInstChosen);
+    } else if (s->unsure != 0 && s->unsure_insts.find(inst) != nullptr) {
+        ++s->unsure;
     }
     const Inst& in = s->insts.data[inst];
     if (in.pattern == 0) {

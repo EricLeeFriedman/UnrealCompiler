@@ -268,6 +268,9 @@ bool base_is_repeated(Sema* s, Entity derived, Entity base);
 // Whether `base` is among the bases class `derived` itself names.
 bool is_direct_base(Sema* s, Entity derived, Entity base);
 // Whether `base` is `derived` or one of its bases. False with *why set if it cannot be told.
+// The function that a call of virtual function `fn` runs on an object whose own class is `cls`: `fn` itself where nothing overrides
+// it. None if not told.
+Entity final_overrider(Sema* s, Entity cls, Entity fn, u32 depth);
 bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
 
 // ---- constants (sema_const.cpp) -------------------------------------------------------------
@@ -325,6 +328,8 @@ bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// Whether the condition `node` holds, "static_assert(C{})": an object of a class by its conversion to bool. False if it cannot be evaluated.
+bool eval_node_true(Sema* s, u32 node, Env env, bool* value, Why* why);
 // The declaration and class instance a name node names, as a constant expression reads it.
 bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst);
 // The same, of a variable or parameter of a class with one constexpr conversion function to a
@@ -366,6 +371,8 @@ bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth);
 // Whether a Value is the address of a function, as the evaluator holds one: a pointer to a
 // function, its bits the function's declaration and instance as a kArgFunction argument's.
 bool is_function_address(const Sema* s, const Value& v);
+// Whether `v` is the address of a data member, "&S::m": its bits are the member's offset, 0 for the first.
+bool data_member_value(const Sema* s, const Value& v);
 // function_address_arg, for an address given to a pointer to a function of type `target`: a
 // template's arguments not written are deduced from it.
 bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth);
@@ -1080,6 +1087,8 @@ bool converts_itself(Sema* s, QualType cls, const Expr& arg);
 // (sema_expr.cpp: body_constructor with the depth it is asked at.)
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth);
 int class_list_value_inits(Sema* s, QualType cls);
+// Whether "T()" of a class is well-formed: 1, 0 where its default constructor is deleted or it has none, -1 if not told.
+int class_default_constructs(Sema* s, QualType cls);
 int class_value_inits(Sema* s, QualType cls);
 // The first token of the expression at `node`.
 u32 first_token(const Parser* p, u32 node, u32 depth);
@@ -1094,6 +1103,7 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffi
 bool names_deducible(Sema* s, QualType t, u32 depth);
 // Whether `value` converts implicitly to type `to`: 1, 0, or -1 if that is not judged.
 int expr_converts(Sema* s, const Expr& value, QualType to);
+bool base_conversion_barred(Sema* s, Entity derived, Entity base);
 bool expr_copy_deleted(Sema* s, const Expr& value, QualType to);
 // Whether an object of class `cls` can be made into `to` by one of its conversion functions,
 // its bases' included: 1 if so, 0 if not, -1 if that is not known.
@@ -1101,6 +1111,7 @@ int converts_by_function(Sema* s, QualType cls, QualType to);
 // Whether class `record` is an aggregate with no bases, virtuals or user constructors, whose
 // members are all fields.
 bool plain_aggregate(Sema* s, QualType record);
+QualType array_without(Sema* s, QualType a, u32 remove, u32* all);
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst);
 int const_default_inits(Sema* s, QualType type, u32 depth);
 // The type "decltype(operand)" names, for the "decltype" at token `tok` read in `env`: from the
@@ -1205,6 +1216,8 @@ u32 skip_template_args(const Sema* s, u32 tok);
 u32 template_args_end(const Sema* s, u32 tok);
 // Whether a declaration is written with the specifier `kw` ("static", "constexpr", "mutable").
 bool has_specifier(Sema* s, u32 decl, Kw kw);
+// Whether constructor or conversion function `fn` is declared "explicit" with no condition.
+bool is_explicit(Sema* s, u32 fn);
 // Whether an object of `type` has a member declared mutable (sema_const.cpp).
 bool has_mutable_member(Sema* s, QualType type, u32 depth);
 // A hash of function `fn` in instance `inst` that two instances with the same arguments share

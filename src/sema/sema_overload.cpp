@@ -679,6 +679,8 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
 // `arg` to a type that is not a reference, its top-level qualifiers aside.
 }  // namespace
 
+bool is_explicit(Sema* s, u32 fn) { return has_keyword(s, fn, Kw::explicit_) && !explicit_is_conditional(s, fn); }
+
 // Whether a lambda is generic, a template: "auto" parameters or "[]<class T>". 1 if it is, 0 if
 // not, -1 if its parameters are not known yet. (`env` the instance its parameters are read in.)
 int lambda_generic(Sema* s, u32 lambda, u32 env) {
@@ -4010,8 +4012,39 @@ int converts_by_function(Sema* s, QualType cls, QualType to) {
     return any ? 1 : unknown ? -1 : 0;
 }
 
+// Whether a conversion of `from` to `to` may go by a conversion function or to a base that is not public, which only
+// some code may use: who asks is not known where conversions are judged.
+static bool conversion_not_public(Sema* s, QualType from, QualType to) {
+    const Parser* p = s->p;
+    if (from == 0 || to == 0 || is_unresolved(s, from) || is_unresolved(s, to)) return false;
+    Type fc = canonical_type(s, from);
+    Type tc = canonical_type(s, to);
+    if (fc.kind == TypeKind::LValueRef || fc.kind == TypeKind::RValueRef) fc = canonical_type(s, fc.a);
+    if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) tc = canonical_type(s, tc.a);
+    const bool pointers = fc.kind == TypeKind::Pointer && tc.kind == TypeKind::Pointer;
+    if (pointers) {
+        fc = canonical_type(s, fc.a);
+        tc = canonical_type(s, tc.a);
+    }
+    if (fc.kind != TypeKind::Record || (fc.a == tc.a && fc.d == tc.d)) return false;
+    if (tc.kind == TypeKind::Record && base_conversion_barred(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d})) return true;
+    if (pointers) return false;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, fc.a, fc.d, &def, &env, &why)) return false;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+    for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
+        const u8 access = p->decls.data[x].reserved & kDeclAccessMask;
+        if (access == kDeclPrivate || access == kDeclProtected) return true;
+    }
+    return false;
+}
+
 int expr_converts(Sema* s, const Expr& value, QualType to) {
     Conv c = convert_argument(s, value, to);
+    if (c.rank != Rank::None && c.rank != Rank::Unknown && conversion_not_public(s, value.type, to)) ++s->unsure;
     return c.rank == Rank::None ? 0 : c.rank == Rank::Unknown ? -1 : 1;
 }
 

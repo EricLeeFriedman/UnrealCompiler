@@ -698,10 +698,19 @@ def compiles_nothing(text, skipped):
 # A test only for a host we do not run on ("REQUIRES: system-zos").
 OTHER_HOST = re.compile(r"REQUIRES:.*\bsystem-(?!windows|linux)\w+")
 
+# clang's tests that clang itself rejects for x86_64-pc-windows-msvc, whatever they are tested for: a static_assert about another
+# target's sizes, or about a type only it lays out so.
+OTHER_ABI = {
+    "C/C23/n2412.c", "Sema/align-x86-abi7.c", "SemaCXX/cxx2c-attributes.cpp", "SemaCXX/has_unique_object_reps_member_ptr.cpp",
+    "SemaCXX/has_unique_object_reps_no_unique_addr.cpp", "SemaCXX/vtordisp-mode.cpp",
+}
+
 UNSUPPORTED_MODE = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl)|-fobjc|-cl-std|-fopenmp|-fsycl|-fcuda|-emit-|-ast-|-fmodules|-triple\s+(?!x86_64|i[3-6]86)")
 
 
 def run_verify_test(args, relative):
+    if relative in OTHER_ABI:
+        return "not-counted", "clang rejects it for Windows"
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     runs = [r for r in run_lines(text) if "%clang_cc1" in r and "-verify" in r and "|" not in r and not r.strip().startswith("not ")]
@@ -763,6 +772,8 @@ def run_verify_test(args, relative):
 
 
 def run_accept_test(args, relative):
+    if relative in OTHER_ABI:
+        return "not-counted", "clang rejects it for Windows"
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     if "expected-no-diagnostics" not in text:
@@ -811,7 +822,7 @@ def run_accept_test(args, relative):
 
 # clang's codegen tests: valid code, compiled by clang to IR (no -verify, no `not`), for a target and options we support.
 VALID_DIRS = ("CodeGen", "CodeGenCXX", "CodeGenCoroutines", "Layout", "Headers", "Frontend", "Index", "Coverage", "CoverageMapping", "Profile", "AST", "ASTMerge", "Integration", "Analysis", "Misc", "Import", "PCH", "Refactor", "Rewriter", "Templight", "Tooling")
-VALID_UNSUPPORTED = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl|ir|assembler|c-header|c\+\+-header)|-fobjc|-fobjc-arc|-cl-std|-fopenmp|-fsycl|-fcuda|-fclangir|-ast-|-fmodules|-fmodule|-emit-pch|-emit-module|-triple\s+(?!x86_64|i[3-6]86)|-fsanitize|-fprofile|-fcoverage|-mllvm|-flto|-fpcc|-fno-delayed|-gen-pch|-include-pch|-fdump|-fcxx-modules|-std=c\+\+20.*-fmodules|-fblocks|-ffixed-point|-fexperimental|-fenable-matrix|-fvisibility-dllexport|-cc1as|-S\b.*-x\s*ir")
+VALID_UNSUPPORTED = re.compile(r"-fptrauth|-x\s*(objective|cl|cuda|hip|hlsl|ir|assembler|c-header|c\+\+-header)|-fobjc|-fobjc-arc|-cl-std|-fopenmp|-fsycl|-fcuda|-fclangir|-ast-|-fmodules|-fmodule|-emit-pch|-emit-module|-triple\s+(?!x86_64|i[3-6]86)|-fsanitize|-fprofile|-fcoverage|-mllvm|-flto|-fpcc|-fno-delayed|-gen-pch|-include-pch|-fdump|-fcxx-modules|-std=c\+\+20.*-fmodules|-fblocks|-ffixed-point|-fexperimental|-fenable-matrix|-fvisibility-dllexport|-cc1as|-S\b.*-x\s*ir")
 VALID_SKIP_TEXT = re.compile(r"REQUIRES:\s*(?!x86-registered-target|asserts|clang-target-64-bits|linux|x86|system-linux|!system-windows)[^\n]*(arm|aarch64|riscv|ppc|powerpc|spirv|nvptx|amdgpu|wasm|mips|sparc|systemz|hexagon|loongarch|bpf|msp430|avr|xcore|lanai|webassembly|s390|objc|cuda|hip|opencl|hlsl|openmp)|UNSUPPORTED:\s*x86|XFAIL:\s*\*|REQUIRES:.*(aarch64|arm-registered|riscv|powerpc|systemz|nvptx|amdgpu|wasm|spirv|hexagon|mips)")
 
 
@@ -828,6 +839,8 @@ def valid_tests(cache):
 
 
 def run_valid_test(args, relative):
+    if relative in OTHER_ABI:
+        return "not-counted", "clang rejects it for Windows"
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     if "expected-error" in text or "-verify" in text:

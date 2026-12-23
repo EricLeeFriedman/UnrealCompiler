@@ -748,7 +748,8 @@ Str number_text(Emit* e, u64 value) {
 // The bits of the constant `value` (the evaluator's) as a number of scalar kind `sc`: a bool is
 // 0 or 1, an address as it is, and an integer takes the variable's width, a signed int's sign
 // carried into a wider type ("long long X = -1;" is all ones, not 0xFFFFFFFF).
-u64 constant_bits(Value value, Scalar sc) {
+u64 constant_bits(const Sema* s, Value value, Scalar sc) {
+    if (sc.kind == kBool && data_member_value(s, value)) return 1;  // ("bool b = &S::first;": its offset is 0, and it is not null)
     if (sc.kind == kBool) return value.bits != 0 ? 1 : 0;
     u64 bits = value.bits;
     if (value.width == 32 && !value.is_unsigned && (bits & 0x80000000ull) != 0) bits |= 0xFFFFFFFF00000000ull;
@@ -5385,7 +5386,7 @@ bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
     Why why = Why::None;
     // (A pointer only a null one: not one to an object, "= T" of a template parameter object.)
     if (!eval_node(s, init, Env{inst, decl}, &value, &why) || (sc.kind == kPointer && (value.bits != 0 || value.object != 0))) return false;
-    *bits = constant_bits(value, sc);
+    *bits = constant_bits(s, value, sc);
     return true;
 }
 
@@ -6129,7 +6130,7 @@ Val constant_of(Emit* e, QualType type, const Value& value) {
     // its bits are an index there, not the address.)
     if (value.object != 0) return fail(e, "an address the evaluator holds, as a constant");
     if (!is_function_address(s, value)) {
-        Val made = constant(e, type, value.bits);
+        Val made = constant(e, type, data_member_value(s, value) && scalar_of(s, type).kind == kBool ? 1 : value.bits);
         if (made.scalar.kind == kInt && made.scalar.bits == 128 && e->why == nullptr) made.text = wide_text(e->scratch, value.bits, made.scalar, constant_negative(value));
         return made;
     }
@@ -22286,14 +22287,14 @@ void collect_cases(Emit* e, u32 node, Scalar sc, u32* default_label, CaseRanges*
                 fail(e, "a case whose value is not known here");
                 return;
             }
-            u64 bits = constant_bits(value, sc);
+            u64 bits = constant_bits(e->s, value, sc);
             if (n.op == 0) {
                 putf(e->out, "    %s %llu, label %%L%u\n", reg_type(sc), static_cast<unsigned long long>(bits), label);
             } else {
                 // GNU's "case low ... high": each value, or past a few the range tested apart.
                 u64 mask = sc.bits >= 64 ? ~0ull : (1ull << sc.bits) - 1;
-                u64 span = (constant_bits(high, sc) - bits) & mask;  // (as the switch's type has them)
-                u64 top = constant_bits(high, sc);
+                u64 span = (constant_bits(e->s, high, sc) - bits) & mask;  // (as the switch's type has them)
+                u64 top = constant_bits(e->s, high, sc);
                 u32 shift = sc.bits >= 64 ? 0 : 64 - sc.bits;
                 bool empty = sc.is_signed ? static_cast<i64>(top << shift) < static_cast<i64>(bits << shift) : top < bits;
                 if (empty) {
@@ -26236,7 +26237,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             Str address = sc.kind == kPointer ? address_constant(m, item, c.a) : Str{};
             ok = listed < c.b && kind != NodeKind::Designator && kind != NodeKind::InitList &&
                  (address.len != 0 || kind == NodeKind::Nullptr || eval_node(s, item, Env{0, var}, &value, &why));
-            u64 bits = constant_bits(value, sc);
+            u64 bits = constant_bits(s, value, sc);
             // (An address the evaluator keeps into an object of its own, a string literal's: not
             // a null pointer.)
             if (ok && sc.kind == kPointer && (bits != 0 || value.object != 0)) ok = false;
@@ -26487,7 +26488,7 @@ static void emit_variable_here(Module* m, u32 var) {
             }
             return;
         }
-        bits = constant_bits(value, sc);
+        bits = constant_bits(s, value, sc);
         below_zero = constant_negative(value);
         if (sc.kind == kPointer && bits != 0) {
             // An address ("const TCHAR* const X = TEXT("...")", "&Y"): written as a constant
@@ -27465,7 +27466,7 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
             Scalar wide = {};
             wide.kind = kInt;
             wide.bits = 64;
-            u64 address = constant_bits(value, wide);
+            u64 address = constant_bits(s, value, wide);
             for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>(address >> (8 * i));
             return true;
         }
@@ -27504,7 +27505,7 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
     }
     if (value.object != 0) return false;
     if (sc.kind == kPointer && value.bits != 0) return false;
-    u64 bits = constant_bits(value, sc);
+    u64 bits = constant_bits(s, value, sc);
     // (The upper half of a 128-bit integer: its sign.)
     u8 upper = sc.kind == kInt && sc.bits == 128 && constant_negative(value) ? 0xFF : 0;
     for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = i < 8 ? static_cast<u8>(bits >> (8 * i)) : upper;

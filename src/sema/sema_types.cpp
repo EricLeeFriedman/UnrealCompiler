@@ -349,6 +349,9 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
         return true;
     }
     if (c.kind != TypeKind::Record) return false;
+    // (A class named before it is defined: the most general model where a pointer to its members is used before the definition, which
+    // is not looked at.)
+    if (tag_definition(s, c.a) != c.a) ++s->unsure;
     // "struct __single_inheritance S" and "#pragma pointers_to_members(full_generality, ...)".
     const DeclSyntax* sx = syntax_or_null(s, c.a);
     if (sx != nullptr && (sx->extra & kSyntaxModelMask) != 0) {
@@ -643,6 +646,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnknownTypeName: return "a type name that is not declared";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
+        case DiagCode::StaticAssertFails: return "the condition of this static_assert is false";
         case DiagCode::NoMember: return "the class has no member of this name";
         case DiagCode::BitFieldTooWide: return "the width of a bit-field exceeds the width of its type";
         case DiagCode::BaseInTwoPlaces: return "the class has more than one base of the class pointed to: which one is meant is ambiguous";
@@ -822,6 +826,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->imported_members.init(&s->arena, 4);
     s->extern_instances.init(&s->arena, 4);
     s->special_defs.init(&s->arena, 1 << 6);
+    s->unsure_insts.init(&s->arena, 1 << 6);
     s->special_list.init(&s->arena, 16);
     s->deduction_insts.init(&s->arena);
     s->deductions.init(&s->arena, 1 << 10);

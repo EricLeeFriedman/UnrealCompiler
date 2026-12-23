@@ -335,6 +335,9 @@ enum : u16 {
     kInfoValueFailed = 1 << 10, // the value was asked for and is not known: `why`
     kInfoFactsDone = 1 << 11,   // Class: `class_facts` is set
     kInfoFactsBusy = 1 << 12,
+    kInfoValueUnsure = 1 << 13,  // `value` was worked out from an answer that Sema::unsure counts
+    kInfoTypeUnsure = 1 << 14,   // so was `type`
+    kInfoBasesUnsure = 1 << 15,  // and the class's bases
 };
 
 enum : u8 {
@@ -348,13 +351,15 @@ enum : u8 {
 // What sema knows about a declaration, or about a declaration in an instance.
 // DeclInfo::reserved of a constant Var.
 enum : u8 { kInfoValueObject = 1 };  // `value` is a Value's object << 32 | its bits, `value_type` its type
+// And of a Class.
+enum : u8 { kInfoFactsUnsure = 1 };  // `class_facts` was worked out from an answer that Sema::unsure counts
 
 struct DeclInfo {
     QualType type;    // Var, Field, Function, Typedef: the declared type. Enum: the underlying type.
     u32 layout;       // Class: its RecordLayout + 1, or 0
     u16 state;
     u8 facts;         // kFact
-    u8 reserved;      // a constant Var: kInfoValueObject
+    u8 reserved;      // a constant Var: kInfoValueObject; a Class: kInfoFactsUnsure
     Why why;          // Class: why there is no layout. A value: why it is not known.
     Why base_why;     // Class: why its bases are not known
     u32 align;        // Field, Typedef, Class: alignas / __declspec(align) / aligned, in bytes
@@ -506,6 +511,7 @@ enum class DiagCode : u16 {
     InvalidConversion,
     NoMember,
     MemberInTwoBases,
+    StaticAssertFails,
     BaseInTwoPlaces,
     BaseInaccessible,
     AmbiguousSpecialization,
@@ -671,6 +677,7 @@ struct Sema {
     Array<Entity> outside_list;         // those definitions: `decl`, and in `inst` the one before it of the
                                         //   same name, + 1
     bool outside_built;
+    HashMap<u32, u32> unsure_insts;     // the instances whose definition was chosen by an answer that `unsure` counts
     HashMap<u64, u32> special_defs;     // a scope << 32 | a name to the latest explicit specialization of a
                                         //   function template declared there with that name: its place + 1
     Array<Entity> special_list;         //   in special_list, as outside_defs. Filled the first time one is
@@ -732,6 +739,8 @@ struct Sema {
                                         //   whole, as for a call in a template's instance
     bool list_whole;                    // braces being given whole, as one list, to a class's constructors
                                         //   (list_template_constructor): not again inside that
+    u32 unsure;           // counts the answers given that clang may give otherwise in a rare case: a static_assert that asked for one is
+                          //   not reported as failing (check_static_assert)
     u32 models_cut;                     // how many times a concept was asked about inside its own
                                         // question, and whatever asked was left out for it
     u64 eval_stack;                     // where the stack was when the outermost constexpr call being run

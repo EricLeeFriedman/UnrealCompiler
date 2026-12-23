@@ -461,7 +461,10 @@ static u32 find_tag_definition(Sema* s, u32 decl) {
     u32 steps = 0;
     for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& one = p->decls.data[x];
-        if (one.kind == k.kind && (one.flags & kDeclDefinition) && !(one.flags & kDeclHidden)) return x;
+        if (one.kind != k.kind || !(one.flags & kDeclDefinition) || (one.flags & kDeclHidden)) continue;
+        // (Not one written for a specialization of the class around it, "template <> struct X<int>::I { ... };": class_pattern has it.)
+        if (one.kind == DeclKind::Class && one.scope != 0 && p->scopes.data[one.scope].kind == ScopeKind::Class && one.parent != p->scopes.data[one.scope].owner && specialized_member_inst(s, x) != 0) continue;
+        return x;
     }
     return 0;
 }
@@ -502,7 +505,10 @@ static bool private_alias_hidden(Sema* s, Env env, u32 member) {
     if (owner == 0 || p->lang_c || env.of == 0) return false;
     // (A class with a friend declaration, anywhere in its body: not looked into.)
     for (u32 c = p->decls.data[owner].first_child; c != 0; c = p->decls.data[c].next) {
-        if (p->decls.data[c].flags & kDeclFriend) return false;
+        if (p->decls.data[c].flags & kDeclFriend) {
+            ++s->unsure;
+            return false;
+        }
     }
     u32 at = p->decls.data[owner].tok;
     while (at < p->toks.count && !tok_is(s, at, Tok::LBrace) && !tok_is(s, at, Tok::Semi)) ++at;
@@ -510,7 +516,10 @@ static bool private_alias_hidden(Sema* s, Env env, u32 member) {
     for (u32 level = 0; at < p->toks.count; ++at) {
         if (tok_is(s, at, Tok::LBrace)) ++level;
         else if (tok_is(s, at, Tok::RBrace) && --level == 0) break;
-        else if (kw_at(s, at) == Kw::friend_) return false;
+        else if (kw_at(s, at) == Kw::friend_) {
+            ++s->unsure;
+            return false;
+        }
     }
     u32 key = tag_key(s, owner);
     for (u32 start = env.of, steps = 0; start != 0 && steps < 64; start = p->decls.data[start].parent, ++steps) {
@@ -1190,15 +1199,20 @@ static QualType apply_type_transform(Sema* s, Str name, QualType operand) {
     const bool is_ref = ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef;
     QualType referred = is_ref ? canonical(s, ct.a) : whole;
     const Type rt = canonical_type(s, referred);
-    if (is("__remove_const")) return whole & ~kQualConst;
-    if (is("__remove_volatile")) return whole & ~kQualVolatile;
-    if (is("__remove_cv")) return whole & ~(kQualConst | kQualVolatile);
+    // (An array's qualifiers are its elements'.)
+    auto without = [&](QualType x, u32 remove) {
+        u32 all = 0;
+        return type_of(s, x).kind == TypeKind::Array ? array_without(s, x, remove, &all) : x & ~remove;
+    };
+    if (is("__remove_const")) return without(whole, kQualConst);
+    if (is("__remove_volatile")) return without(whole, kQualVolatile);
+    if (is("__remove_cv")) return without(whole, kQualConst | kQualVolatile);
     if (is("__remove_reference") || is("__remove_reference_t")) return referred;
-    if (is("__remove_cvref")) return referred & ~(kQualConst | kQualVolatile);
-    if (is("__remove_pointer")) return rt.kind == TypeKind::Pointer ? canonical(s, rt.a) : referred;
-    if (is("__remove_extent")) return rt.kind == TypeKind::Array ? canonical(s, rt.a) : referred;
+    if (is("__remove_cvref")) return without(referred, kQualConst | kQualVolatile);
+    if (is("__remove_pointer")) return ct.kind == TypeKind::Pointer ? canonical(s, ct.a) : whole;
+    if (is("__remove_extent")) return ct.kind == TypeKind::Array ? canonical(s, ct.a) : whole;
     if (is("__remove_all_extents")) {
-        QualType x = referred;
+        QualType x = whole;
         for (u32 steps = 0; steps < 16 && type_of(s, x).kind == TypeKind::Array; ++steps) x = canonical(s, type_of(s, x).a);
         return x;
     }
@@ -2512,8 +2526,12 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
         }
     }
     u32 type_cuts = 0;
+    const u32 unsure = s->unsure;
     if (!as_written && !bound) {
-        if (info->state & kInfoTypeDone) return info->type;
+        if (info->state & kInfoTypeDone) {
+            if (info->state & kInfoTypeUnsure) ++s->unsure;
+            return info->type;
+        }
         if (info->state & kInfoTypeBusy) return type_unresolved(s, Why::Cycle, d.tok);
         info->state |= kInfoTypeBusy;
         type_cuts = s->depth_cuts;
@@ -2799,7 +2817,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     info = info_of(s, decl, inst);
     info->type = result;
     info->align = max_of(info->align, align);
-    info->state = static_cast<u16>((info->state & ~kInfoTypeBusy) | kInfoTypeDone);
+    info->state = static_cast<u16>((info->state & ~kInfoTypeBusy) | kInfoTypeDone | (s->unsure != unsure ? kInfoTypeUnsure : 0));
     // (Not kept where the limit on judged operands cut it short: asked again.)
     if ((result == 0 || is_unresolved(s, result)) && cut_short(s, type_cuts)) info->state = static_cast<u16>(info->state & ~kInfoTypeDone);
     return result;

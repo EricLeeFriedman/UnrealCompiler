@@ -352,6 +352,13 @@ u32 required_by_type(Sema* s, QualType t) {
                 // An alignment attribute on a typedef sets the alignment, lower or higher.
                 if (info_of(s, ty.a, ty.d)->facts & kFactAlignUnknown) return ~0u;
                 u32 own = info_of(s, ty.a, ty.d)->align;
+                // (Declared again: the largest of those its declarations ask for.)
+                const Decl& td = s->p->decls.data[ty.a];
+                for (u32 x = td.prev_named, looked = 0; x != 0 && looked < 64; x = s->p->decls.data[x].prev_named, ++looked) {
+                    const Decl& before = s->p->decls.data[x];
+                    if (before.scope != td.scope || before.kind != td.kind) continue;
+                    if (decl_type(s, x, ty.d) != 0) own = max_of(own, info_of(s, x, ty.d)->align);
+                }
                 if (own != 0) return own;
                 t = ty.b;
                 break;
@@ -733,6 +740,31 @@ bool requires_vtordisp(Sema* s, Entity base, const Array<Entity>& marked, u32 de
 }
 
 }  // namespace
+
+Entity final_overrider(Sema* s, Entity cls, Entity fn, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 64 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return Entity{};
+    bool unknown = false;
+    for (u32 at = member_functions(s, def, p->decls.data[fn.decl].name); at != 0; at = s->member_fn_list.data[at - 1].next) {
+        const u32 m = s->member_fn_list.data[at - 1].decl;
+        if (p->decls.data[m].flags & kDeclFriend) continue;
+        if (m == fn.decl || same_signature(s, fn, Entity{m, env}, &unknown)) return Entity{m, env};
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (unknown || !class_bases(s, def, env, &bases, &count, &why)) return Entity{};
+    Entity found = {};
+    for (u32 i = 0; i < count; ++i) {
+        const Entity one = bases[i].decl != 0 ? final_overrider(s, Entity{bases[i].decl, bases[i].inst}, fn, depth + 1) : Entity{};
+        // (Two bases that both have one: the program's own overrider is needed to tell, and it has none.)
+        if (one.decl != 0 && found.decl != 0) return Entity{};
+        if (one.decl != 0) found = one;
+    }
+    return found;
+}
 
 u32 sema_required_align(Sema* s, QualType t) { return required_by_type(s, t); }
 
@@ -1275,6 +1307,7 @@ bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, W
     {
         DeclInfo* info = info_of(s, def, inst);
         if (info->state & kInfoBasesDone) {
+            if (info->state & kInfoBasesUnsure) ++s->unsure;
             *out = s->base_specs.data + info->first_base;
             *count = info->base_count;
             *why = info->base_why;
@@ -1290,6 +1323,7 @@ bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, W
     u32 n = 0;
     Why reason = Why::None;
     const u32 cuts = s->depth_cuts;
+    const u32 unsure = s->unsure;
     bool ok = read_bases(s, def, inst, list, 64, &n, &reason);
     DeclInfo* info = info_of(s, def, inst);
     if (!ok && cut_short(s, cuts)) {
@@ -1304,7 +1338,7 @@ bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, W
     info->base_count = ok ? n : 0;
     if (ok && n != 0) s->base_specs.append(list, n);
     info->base_why = ok ? Why::None : (reason == Why::None ? Why::Syntax : reason);
-    info->state = static_cast<u16>((info->state & ~kInfoBasesBusy) | kInfoBasesDone);
+    info->state = static_cast<u16>((info->state & ~kInfoBasesBusy) | kInfoBasesDone | (s->unsure != unsure ? kInfoBasesUnsure : 0));
     *out = s->base_specs.data + info->first_base;
     *count = info->base_count;
     *why = info->base_why;

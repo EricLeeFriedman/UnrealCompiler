@@ -1428,6 +1428,7 @@ cpp0x/variadic151.C
 cpp0x/variadic152.C
 cpp0x/variadic153.C
 cpp0x/variadic157.C
+cpp0x/variadic158.C
 cpp0x/variadic159.C
 cpp0x/variadic16.C
 cpp0x/variadic160.C
@@ -1959,6 +1960,7 @@ cpp1z/constexpr-array1.C
 cpp1z/constexpr-if-lambda1.C
 cpp1z/constexpr-if-lambda2.C
 cpp1z/constexpr-if-lambda4.C
+cpp1z/constexpr-if-lambda5.C
 cpp1z/constexpr-if-lambda6.C
 cpp1z/constexpr-if1.C
 cpp1z/constexpr-if10.C
@@ -2127,6 +2129,7 @@ cpp1z/pr83644.C
 cpp1z/pr83918.C
 cpp1z/pr84325.C
 cpp1z/pr99790.C
+cpp1z/pr99833.C
 cpp1z/range-for1.C
 cpp1z/regress1.C
 cpp1z/regress2.C

@@ -174,8 +174,8 @@ enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as 
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
 // The same of a member function template of class `cls`, in the instance `member_inst`, and one that is no member: `argc` counts the
-// object, which the member takes as a first parameter.
-int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls, u32 free, u32 free_inst, u32 argc);
+// object, which the member takes as a first parameter. `swap`: as above.
+int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls, u32 free, u32 free_inst, u32 argc, bool swap = false);
 void convert_concept_arg(Sema* s, u32 decl, u32 param, TArg* args, u32 i);
 // The word that ends type template parameter `param`'s constraint, the concept's name ("Col" of
 // "Col... Ts", "integral" of "std::integral T", "sentinel_for" of "sentinel_for<It> S"); 0 for

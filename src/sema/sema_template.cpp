@@ -4219,20 +4219,24 @@ int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u3
     return 0;
 }
 
-int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls, u32 free, u32 free_inst, u32 argc) {
+int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls, u32 free, u32 free_inst, u32 argc, bool swap) {
     const QualType member_type = templated_type(s, member, member_inst);
     const QualType free_type = templated_type(s, free, free_inst);
     if (member_type == 0 || free_type == 0 || cls == 0) return 0;
     const Type mt = type_of(s, type_of(s, member_type).canonical);
     const Type ft = type_of(s, type_of(s, free_type).canonical);
-    if (mt.kind != TypeKind::Function || ft.kind != TypeKind::Function || ft.c == 0 || mt.c + 1 > kMaxCallArgs) return 0;
+    if (mt.kind != TypeKind::Function || ft.kind != TypeKind::Function || ft.c == 0 || mt.c + 1 > kMaxCallArgs || (swap && (mt.c != 1 || ft.c != 2))) return 0;
     // (The object first: "&&" for a function so qualified, or for one with no "&" beside a parameter that is "&&", [temp.func.order]/3.)
-    const Type first = type_of(s, canonical(s, s->type_lists.data[ft.b]));
+    const Type first = type_of(s, canonical(s, s->type_lists.data[ft.b + (swap ? 1u : 0u)]));
     const bool rvalue = (mt.flags & kTypeRefRValue) || (!(mt.flags & kTypeRefLValue) && first.kind == TypeKind::RValueRef);
     const u32 quals = ((mt.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((mt.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u);
     QualType params[kMaxCallArgs] = {};
     params[0] = type_reference(s, cls | quals, rvalue);
     for (u32 i = 0; i < mt.c; ++i) params[i + 1] = s->type_lists.data[mt.b + i];
+    if (swap) {
+        params[1] = params[0];
+        params[0] = s->type_lists.data[mt.b];
+    }
     const QualType with_object = type_function(s, mt.a, params, mt.c + 1, static_cast<u16>(mt.flags & kTypeVariadic));
     const bool member_from_free = type_deducible_from(s, member, with_object, free_type, argc, false);
     const bool free_from_member = type_deducible_from(s, free, free_type, with_object, argc, false);
@@ -4492,6 +4496,27 @@ static bool class_certainly_unrelated(Sema* s, QualType wanted, QualType given_t
         }
     }
     return true;
+}
+
+// Whether the type `made` of a function has an array of no elements where the type `written` it is made from has one whose
+// bound a template argument gives, "int (*)[M]" with M = 0: such an array is refused where arguments are put in,
+// [temp.deduct.general]/11, though it is taken elsewhere.
+static bool empty_array_made(Sema* s, QualType written, QualType made, u32 depth) {
+    if (written == 0 || made == 0 || depth > 16 || !is_unresolved(s, written)) return false;
+    const Type w = canonical_type(s, written);
+    const Type m = canonical_type(s, made);
+    if (m.kind == TypeKind::Array) {
+        const bool bound_given = w.kind == TypeKind::DependentArray || (w.kind == TypeKind::Unresolved && tok_is(s, w.b, Tok::LSquare));
+        if (bound_given && m.b == 0 && !(m.flags & kTypeIncomplete)) return true;
+        return w.kind == TypeKind::DependentArray && empty_array_made(s, w.a, m.a, depth + 1);
+    }
+    if (w.kind != m.kind) return false;
+    if (m.kind == TypeKind::Pointer || m.kind == TypeKind::LValueRef || m.kind == TypeKind::RValueRef) return empty_array_made(s, w.a, m.a, depth + 1);
+    if (m.kind != TypeKind::Function || w.c != m.c) return false;
+    for (u32 i = 0; i < m.c; ++i) {
+        if (empty_array_made(s, s->type_lists.data[w.b + i], s->type_lists.data[m.b + i], depth + 1)) return true;
+    }
+    return empty_array_made(s, w.a, m.a, depth + 1);
 }
 
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
@@ -5249,6 +5274,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     if (holds != 1) return holds;
     QualType made = decl_type(s, fn, inst);
     if (made == 0) return -1;
+    if (!is_unresolved(s, made) && !s->p->lang_c && empty_array_made(s, templated_type(s, tmpl, parent), made, 0)) return 0;
     if (is_unresolved(s, made)) {
         // (A result the body says, "decltype(auto)", which is not worked out, where the
         // parameters are: the instance takes the call, and is chosen or not by them.)
@@ -5300,7 +5326,11 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
         // ("template <class = void> operator bool()" to bool: the type it is written to give,
         // with what is not deduced from it taken from the defaults.)
         // (Not one that names the template's parameters, "operator T*()": deduced below.)
-        if (written.kind != TypeKind::Param && !is_unresolved(s, plain) && (canonical(s, plain) & ~kQualMask) != wanted.type) return -1;
+        // (Another type than the one wanted is not deduced from it, "template <bool = true> operator bool()" to
+        // a long, [temp.deduct.conv]/4: a pointer may differ in its qualifiers.)
+        if (written.kind != TypeKind::Param && !is_unresolved(s, plain) && (canonical(s, plain) & ~kQualMask) != wanted.type) {
+            return written.kind == TypeKind::Pointer || wanted_kind == TypeKind::Pointer ? -1 : 0;
+        }
     }
     // ([temp.deduct.conv]: where the function type's return is a reference the type referred to is
     // used, and a cv-qualified one is deduced without them, "operator T&()", "operator T* const()".)

@@ -3752,14 +3752,17 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
             s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) {
             return a.reversed ? 1 : -1;
         }
-        if (a.reversed || b.reversed) return 0;
+        const bool swapped = a.reversed != b.reversed;
+        if (swapped && (a.has_object == b.has_object || a.conv_count != 2)) return 0;
         if (a.has_object != b.has_object) {
             // ("Q<R>() * a" by Q's own "template <class T> int operator*(T&) &&" beside "template <class T, class U> int operator*(T&&, U&)".)
             const Candidate& member = a.has_object ? a : b;
             const Candidate& free = a.has_object ? b : a;
             if (member.static_object || member.decl == 0 || has_explicit_object_param(s->p, member.decl)) return 0;
             const Entity cls = class_as_named(s, s->p->scopes.data[s->p->decls.data[member.decl].scope].owner, member.tmpl_owner);
-            const int order = member_beside_free_order(s, member.tmpl, member.tmpl_owner, type_record(s, cls.decl, cls.inst), free.tmpl, free.tmpl_owner, a.conv_count);
+            const int order = member_beside_free_order(s, member.tmpl, member.tmpl_owner, type_record(s, cls.decl, cls.inst), free.tmpl, free.tmpl_owner, a.conv_count, swapped);
+            // (The operands of one of them swapped: its parameters too, and if that tells neither, the operator as written.)
+            if (order == 0 && swapped) return a.reversed ? 1 : -1;
             return a.has_object ? order : -order;
         }
         // (Members of a class template's instance: only two templates of the one class.)

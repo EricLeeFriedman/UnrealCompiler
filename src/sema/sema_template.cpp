@@ -6010,10 +6010,18 @@ static u32 member_class_template_specialization(Sema* s, u32 tmpl, u32 parent) {
     if (parent == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate) return 0;
     const Decl& primary = p->decls.data[tmpl];
     if (primary.scope == 0 || p->scopes.data[primary.scope].kind != ScopeKind::Class) return 0;
-    for (u32 x = 1; x < p->decls.count; ++x) {
+    if (!s->outside_templates_built) {
+        s->outside_templates_built = true;
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            const Decl& xd = p->decls.data[x];
+            if (xd.kind != DeclKind::ClassTemplate || xd.target == 0 || p->scopes.data[xd.scope].kind != ScopeKind::Class) continue;
+            if (xd.parent == p->scopes.data[xd.scope].owner || (xd.flags & (kDeclHidden | kDeclFriend)) || !(p->decls.data[xd.target].flags & kDeclDefinition)) continue;
+            s->outside_templates.push(x);
+        }
+    }
+    for (u32 x : s->outside_templates) {
         const Decl& xd = p->decls.data[x];
-        if (x == tmpl || xd.kind != DeclKind::ClassTemplate || xd.name != primary.name || xd.scope != primary.scope || xd.target == 0) continue;
-        if (xd.parent == p->scopes.data[xd.scope].owner || (xd.flags & (kDeclHidden | kDeclFriend)) || !(p->decls.data[xd.target].flags & kDeclDefinition)) continue;
+        if (x == tmpl || xd.name != primary.name || xd.scope != primary.scope) continue;
         // The qualifier is written between the "struct" and the name: "A<int>::".
         u32 name = xd.tok;
         if (name < 3 || !tok_is(s, name - 1, Tok::ColonColon)) continue;

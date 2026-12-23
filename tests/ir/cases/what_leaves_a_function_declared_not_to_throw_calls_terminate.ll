@@ -68,14 +68,6 @@ L0:
   %t1 = call i32 @"?plain@@YAHXZ"()
   %t2 = add nsw i32 %t0, %t1
   ret i32 %t2
-L1:
-  %cl1 = cleanuppad within none []
-  call void @"??1Logs@@QEAA@XZ"(ptr %v28) [ "funclet"(token %cl1) ]
-  cleanupret from %cl1 unwind to caller
-L2:
-  %cl2 = cleanuppad within none []
-  call void @"??1Holds@@QEAA@XZ"(ptr %v29) [ "funclet"(token %cl2) ]
-  cleanupret from %cl2 unwind label %L1
 }
 
 define linkonce_odr dso_local void @"??1Holds@@QEAA@XZ"(ptr %this) comdat {

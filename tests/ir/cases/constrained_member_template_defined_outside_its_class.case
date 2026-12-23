@@ -1,0 +1,9 @@
+// A constrained member template defined outside its class, beside an overload with other constraints: the definition is that of the
+// declaration with the same requires-clause.
+template <class I> concept big = sizeof(I) == 4;
+struct rf {
+    template <class F> int f(F& c) const { return 1; }
+    template <class F> requires big<F> int f(F& c) const;
+};
+template <class F> requires big<F> int rf::f(F& c) const { return 7; }
+int run() { rf f; int c; return f.f(c); }

@@ -73,7 +73,11 @@ counted.
 whose `_MSVC_STL_UPDATE` is the one in the runner's own `<yvals_core.h>` (`fetch-stl` finds it), so
 the tests match the headers they run against. Each test is built once, with the first clang-cl
 configuration of its `env.lst` matrix (C++20 if there is one), without warnings. clang-cl's build is
-the reference: a test it cannot build or run is not counted. The reference is built at `/O2` (the
+the reference. A test it cannot build or run (mostly headers that need a newer clang) is built with
+ours anyway, and counted only when it is shown to be right: ours runs it to success, or `cl.exe`'s
+build of it does (`--cl`), and ours is then judged against that. A `.compile.pass.cpp` test clang-cl
+cannot build needs `cl.exe` to compile it. The report says "clang-cl cannot build it" for each such
+test and how many there are. The reference is built at `/O2` (the
 matrix's own optimization flag is dropped), as our backend always optimizes, so a test whose result
 depends on the optimization level is judged the same way on both sides. Ours is built through
 `ucc.exe` with the same command line and must run and exit 0 (or, for a `.compile.pass.cpp` test, compile). Tests

@@ -21,58 +21,57 @@ L1:
   %t2 = icmp ult i64 %t1, 12
   br i1 %t2, label %L2, label %L3
 L2:
-  %t3 = mul i64 %t1, 4
-  %t4 = getelementptr inbounds i8, ptr %v36, i64 %t3
-  %t6 = call ptr @"??0Obj@@QEAA@XZ"(ptr %t4)
+  %t3 = getelementptr inbounds [4 x i8], ptr %v36, i64 %t1
+  %t4 = call ptr @"??0Obj@@QEAA@XZ"(ptr %t3)
   %t5 = add i64 %t1, 1
   store i64 %t5, ptr %m0, align 8
   br label %L1
 L3:
-  %t7 = call i32 @"?sum@Lots@@QEBAHXZ"(ptr %v36)
-  store i32 %t7, ptr %v35, align 4
+  %t6 = call i32 @"?sum@Lots@@QEBAHXZ"(ptr %v36)
+  store i32 %t6, ptr %v35, align 4
   store i64 12, ptr %m1, align 8
   br label %L4
 L4:
-  %t8 = load i64, ptr %m1, align 8
-  %t9 = icmp ne i64 %t8, 0
-  br i1 %t9, label %L5, label %L6
+  %t7 = load i64, ptr %m1, align 8
+  %t8 = icmp ne i64 %t7, 0
+  br i1 %t8, label %L5, label %L6
 L5:
-  %t10 = sub i64 %t8, 1
-  store i64 %t10, ptr %m1, align 8
-  %t11 = mul i64 %t10, 4
-  %t12 = getelementptr inbounds i8, ptr %v36, i64 %t11
-  call void @"??1Obj@@QEAA@XZ"(ptr %t12)
+  %t9 = sub i64 %t7, 1
+  store i64 %t9, ptr %m1, align 8
+  %t10 = mul i64 %t9, 4
+  %t11 = getelementptr inbounds i8, ptr %v36, i64 %t10
+  call void @"??1Obj@@QEAA@XZ"(ptr %t11)
   br label %L4
 L6:
   store i32 0, ptr %v37, align 4
-  %t13 = load i32, ptr @"?ended@@3HA", align 4
-  store i32 %t13, ptr %v38, align 4
+  %t12 = load i32, ptr @"?ended@@3HA", align 4
+  store i32 %t12, ptr %v38, align 4
   br label %L7
 L7:
-  %t14 = load i32, ptr %v38, align 4
-  %t15 = icmp ne i32 %t14, 0
-  br i1 %t15, label %L11, label %L12
+  %t13 = load i32, ptr %v38, align 4
+  %t14 = icmp ne i32 %t13, 0
+  br i1 %t14, label %L11, label %L12
 L11:
-  %t16 = load i32, ptr %v38, align 4
-  %t17 = load i32, ptr %v34, align 4
-  %t18 = icmp ne i32 %t16, %t17
+  %t15 = load i32, ptr %v38, align 4
+  %t16 = load i32, ptr %v34, align 4
+  %t17 = icmp ne i32 %t15, %t16
   br label %L12
 L12:
-  %t19 = phi i1 [ false, %L7 ], [ %t18, %L11 ]
-  br i1 %t19, label %L8, label %L10
+  %t18 = phi i1 [ false, %L7 ], [ %t17, %L11 ]
+  br i1 %t18, label %L8, label %L10
 L8:
-  %t20 = load i32, ptr %v37, align 4
-  %t21 = add nsw i32 %t20, 1
-  store i32 %t21, ptr %v37, align 4
+  %t19 = load i32, ptr %v37, align 4
+  %t20 = add nsw i32 %t19, 1
+  store i32 %t20, ptr %v37, align 4
   br label %L9
 L9:
-  %t22 = load i32, ptr %v38, align 4
-  %t23 = sdiv i32 %t22, 10
-  store i32 %t23, ptr %v38, align 4
+  %t21 = load i32, ptr %v38, align 4
+  %t22 = sdiv i32 %t21, 10
+  store i32 %t22, ptr %v38, align 4
   br label %L7
 L10:
-  %t24 = load i32, ptr %v35, align 4
-  ret i32 %t24
+  %t23 = load i32, ptr %v35, align 4
+  ret i32 %t23
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {

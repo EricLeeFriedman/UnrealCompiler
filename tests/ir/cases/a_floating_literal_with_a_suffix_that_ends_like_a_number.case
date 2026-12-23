@@ -1,0 +1,16 @@
+// A suffix of the program's own that ends in "e", "E", "p", "P" or a digit is still the suffix of a floating
+// number: the operator's return type is the literal's.
+struct Ref { int v; };
+int operator""_degree(long double v) { return (int)(v * 2); }
+Ref operator""_e(long double v) { return Ref{(int)v + 1}; }
+int operator""_efg(long double v) { return (int)v + 2; }
+Ref operator""_E(long double v) { return Ref{(int)v + 3}; }
+int operator""_p(long double v) { return (int)v + 4; }
+Ref operator""_P(long double v) { return Ref{(int)v + 5}; }
+int operator""_x2(long double v) { return (int)v + 6; }
+Ref operator""_x1e(unsigned long long v) { return Ref{(int)v + 7}; }
+int run() {
+    int r = 1.0_degree + (1e1_e).v * 3 + 1.5e1_efg * 5 + (1.5_E).v * 7;
+    r += 0x1p3_p * 11 + (0x1p3_P).v * 13 + 1.5_x2 * 17 + 1e2_x2 * 19 + (12_x1e).v * 23;
+    return r % 100003;
+}

@@ -16,12 +16,10 @@ L0:
 define dso_local i32 @"?with_h@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
   %v31 = alloca [4 x i8], align 4
   %t0 = call ptr @"??0H@@QEAA@H@Z"(ptr %v31, i32 3)
   %t1 = load i32, ptr %v31, align 4
-  store i32 %t1, ptr %m1, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 4, i1 false)
+  store i32 %t1, ptr %m0, align 4
   %t2 = load i32, ptr %m0, align 4
   %t3 = call i32 @"??$call@V<lambda_1>@?1??with_h@@YAHXZ@@@YAHV<lambda_1>@?1??with_h@@YAHXZ@@Z"(i32 %t2)
   call void @"??1H@@QEAA@XZ"(ptr %v31)
@@ -41,11 +39,9 @@ L0:
 define dso_local i32 @"?with_k@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
   %v33 = alloca [4 x i8], align 4
   %t0 = call ptr @"??0K@@QEAA@H@Z"(ptr %v33, i32 5)
-  %t1 = call ptr @"??0K@@QEAA@AEBU0@@Z"(ptr %m1, ptr %v33)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 4, i1 false)
+  %t1 = call ptr @"??0K@@QEAA@AEBU0@@Z"(ptr %m0, ptr %v33)
   %t2 = call i32 @"??$call@V<lambda_1>@?1??with_k@@YAHXZ@@@YAHV<lambda_1>@?1??with_k@@YAHXZ@@Z"(ptr %m0)
   call void @"??1K@@QEAA@XZ"(ptr %v33)
   ret i32 %t2
@@ -171,6 +167,4 @@ L1:
 }
 
 $"??1K@@QEAA@XZ" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -28,8 +28,8 @@ L1:
   %t2 = load ptr, ptr %v32, align 8
   br label %L3
 L2:
-  store i8 1, ptr %m1, align 1
   %t3 = call ptr @"??0Attr@@QEAA@XZ"(ptr %m0)
+  store i8 1, ptr %m1, align 1
   %t4 = call ptr @"?Add@Menu@@QEAAAEAUSec@@HAEBUAttr@@@Z"(ptr %v30, i32 5, ptr %m0)
   br label %L3
 L3:
@@ -53,8 +53,8 @@ L6:
   %t11 = load ptr, ptr %v32, align 8
   br label %L8
 L7:
-  store i8 1, ptr %m3, align 1
   %t12 = call ptr @"??0Attr@@QEAA@XZ"(ptr %m2)
+  store i8 1, ptr %m3, align 1
   %t13 = call ptr @"?Add@Menu@@QEAAAEAUSec@@HAEBUAttr@@@Z"(ptr %v30, i32 7, ptr %m2)
   br label %L8
 L8:

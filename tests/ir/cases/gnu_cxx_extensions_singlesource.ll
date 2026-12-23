@@ -173,8 +173,8 @@ L2:
   %t11 = icmp eq i32 %t10, 1
   br i1 %t11, label %L3, label %L4
 L3:
-  store i8 1, ptr %m2, align 1
   call void @"?pick@@YA?AUA@@H@Z"(ptr sret([4 x i8]) align 4 %m1, i32 1)
+  store i8 1, ptr %m2, align 1
   %t12 = load i32, ptr %m1, align 4
   %t13 = icmp eq i32 %t12, 1
   br label %L4

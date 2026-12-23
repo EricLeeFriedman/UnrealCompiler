@@ -76,8 +76,8 @@ L0:
   %t2 = trunc i8 %t1 to i1
   br i1 %t2, label %L1, label %L2
 L1:
-  store i8 1, ptr %m2, align 1
   %t3 = call ptr @"??0S@@QEAA@H@Z"(ptr %m1, i32 0)
+  store i8 1, ptr %m2, align 1
   br label %L3
 L2:
   %t4 = call ptr @"??0S@@QEAA@H@Z"(ptr %m0, i32 2)

@@ -4796,6 +4796,30 @@ static bool converts_to_some_scalar(Sema* s, u32 tmpl, u32 parent) {
     return false;
 }
 
+// Whether of two conversion functions to one type, their types' flags `a` and `b`, the first binds the object better: for an rvalue
+// the "&&" one, else (a named object, or one whose category is not told) the one that is not; then the one with no "const", for an
+// object that is not const.
+static bool converts_better(u32 a, u32 b, bool is_const, bool rvalue) {
+    const bool a_rvalue = (a & kTypeRefRValue) != 0;
+    if (a_rvalue != ((b & kTypeRefRValue) != 0)) return a_rvalue == rvalue;
+    return !is_const && !(a & kTypeConst) && (b & kTypeConst);
+}
+
+// What a conversion function `fn` of type `ft` binds its object by, as the flags of a function type: its qualifiers, or those of the
+// parameter "this const D& self" where it is declared with one (an object by value: as a const one).
+static u32 object_flags(Sema* s, u32 fn, const Type& ft) {
+    if (!has_explicit_object_param(s->p, fn) || ft.c == 0) return ft.flags;
+    const QualType self = canonical(s, s->type_lists.data[ft.b]);
+    const Type sc = type_of(s, self);
+    if (sc.kind != TypeKind::LValueRef && sc.kind != TypeKind::RValueRef) return kTypeConst;
+    const u32 quals = qt_quals(canonical(s, sc.a));
+    u32 flags = kTypeRefRValue;
+    if (sc.kind == TypeKind::LValueRef) flags = kTypeRefLValue;
+    if (quals & kQualConst) flags |= kTypeConst;
+    if (quals & kQualVolatile) flags |= kTypeVolatile;
+    return flags;
+}
+
 static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst, bool* by_closure) {
     const Parser* p = s->p;
     TypeKind category = canonical_type(s, object).kind;
@@ -4811,7 +4835,8 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     u32 chosen = 0;
     u32 chosen_inst = 0;
     QualType chosen_type = 0;
-    bool chosen_rvalue = false;
+    u32 chosen_flags = 0;
+    u32 chosen_level = 0;
     u32 to_bool = 0;
     u32 to_bool_inst = 0;
     u32 to_bool_level = 0;
@@ -4825,6 +4850,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     u32 own = 0;
     u32 own_inst = 0;
     QualType own_type = 0;
+    bool own_explicit = false;
     bool own_several = false;
     u32 implicit = 0;  // the one that is not explicit, if one alone is
     u32 implicit_inst = 0;
@@ -4886,9 +4912,10 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             if (type == 0 || is_unresolved(s, type)) return -1;
             const Type ft = canonical_type(s, type);
             if (ft.kind != TypeKind::Function) return -1;
-            if (is_const && !(ft.flags & kTypeConst)) continue;
-            if (rvalue && (ft.flags & kTypeRefLValue) && (!(ft.flags & kTypeConst) || (ft.flags & kTypeVolatile))) continue;
-            if (lvalue && (ft.flags & kTypeRefRValue)) continue;
+            const u32 flags = object_flags(s, fn_decl, ft);
+            if (is_const && !(flags & kTypeConst)) continue;
+            if (rvalue && (flags & kTypeRefLValue) && (!(flags & kTypeConst) || (flags & kTypeVolatile))) continue;
+            if (lvalue && (flags & kTypeRefRValue)) continue;
             // (Nor one whose requires-clause does not hold: view_interface's "operator bool()
             // const requires _Can_empty<const _Derived>" of a view that is empty only unconst.)
             if (has_trailing_requires(s, fn_decl) && trailing_clause_holds(s, fn_decl, fn_env) == 0) continue;
@@ -4907,24 +4934,26 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             // object that is not const: it binds the object better.)
             // (An explicit "operator bool" and one that is not, alike in what they bind: direct-initialization from
             // the object finds both, [over.match.conv], and neither is better.)
-            if (plain == bool_type && to_bool != 0 && to_bool_level == next && to_bool_const == ((ft.flags & kTypeConst) != 0) &&
-                to_bool_ref == static_cast<u32>(ft.flags & (kTypeRefLValue | kTypeRefRValue)) && to_bool_explicit != is_explicit) {
+            if (plain == bool_type && to_bool != 0 && to_bool_level == next && to_bool_const == ((flags & kTypeConst) != 0) &&
+                to_bool_ref == static_cast<u32>(flags & (kTypeRefLValue | kTypeRefRValue)) && to_bool_explicit != is_explicit) {
                 to_bool_ambiguous = true;
             }
-            if (plain == bool_type && (to_bool == 0 || (to_bool_level == next && to_bool_const && !is_const && !(ft.flags & kTypeConst)))) {
+            const u32 to_bool_flags = to_bool_ref | (to_bool_const ? static_cast<u32>(kTypeConst) : 0u);
+            if (plain == bool_type && (to_bool == 0 || (to_bool_level == next && converts_better(flags, to_bool_flags, is_const, rvalue)))) {
                 to_bool = fn_decl;
                 to_bool_inst = fn_env;
                 to_bool_level = next;
-                to_bool_const = (ft.flags & kTypeConst) != 0;
+                to_bool_const = (flags & kTypeConst) != 0;
                 to_bool_explicit = is_explicit;
-                to_bool_ref = static_cast<u32>(ft.flags & (kTypeRefLValue | kTypeRefRValue));
+                to_bool_ref = static_cast<u32>(flags & (kTypeRefLValue | kTypeRefRValue));
             }
             // (Of the object's own constness only, for an object that is not const: those bind
             // the object better than any "const" one, "operator T*()" before "operator const T*()
             // const".)
-            if (!is_const && !(ft.flags & kTypeConst)) {
+            if (!is_const && !(flags & kTypeConst)) {
                 if (own != 0 && plain != own_type) own_several = true;
                 if (own == 0) {
+                    own_explicit = is_explicit;
                     own = fn_decl;
                     own_inst = fn_env;
                     own_type = plain;
@@ -4941,11 +4970,12 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             }
             // (Of "operator T() const&" and "operator T() &&", the first for an object that is
             // named, the second for an rvalue.)
-            if (chosen == 0 || (plain == chosen_type && chosen_rvalue != rvalue && ((ft.flags & kTypeRefRValue) != 0) == rvalue)) {
+            if (chosen == 0 || (plain == chosen_type && chosen_level == next && converts_better(flags, chosen_flags, is_const, rvalue))) {
                 chosen = fn_decl;
                 chosen_inst = fn_env;
                 chosen_type = plain;
-                chosen_rvalue = (ft.flags & kTypeRefRValue) != 0;
+                chosen_flags = flags;
+                chosen_level = next;
             }
         }
         const BaseSpec* bases = nullptr;
@@ -4970,6 +5000,13 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     }
     if (explicit_too && to_bool != 0) {
         if (to_bool_ambiguous) return 0;
+        // ("operator T*()" beside "operator bool() const", for an object that is not const: the first binds it better, which is told
+        // before what follows the conversion.)
+        if (to_bool_const && own != 0 && !own_several && !own_explicit && !templates) {
+            *fn = own;
+            *inst = own_inst;
+            return 1;
+        }
         *fn = to_bool;
         *inst = to_bool_inst;
         return 1;
@@ -5040,6 +5077,7 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     bool rvalue = category == TypeKind::RValueRef;
     bool lvalue = category == TypeKind::LValueRef;
     if (rvalue || lvalue) from = canonical_type(s, from).a;
+    const bool is_const = (qt_quals(canonical(s, from)) & kQualConst) != 0;
     const Type fc = canonical_type(s, from);
     if (fc.kind != TypeKind::Record) return 0;
     u32 def = 0;
@@ -5051,7 +5089,6 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     QualType wanted = canonical(s, to) & ~kQualMask;
     u32 chosen = 0;
     u32 deleted = 0;
-    bool chosen_rvalue = false;
     bool chosen_explicit = false;
     bool ambiguous = false;
     u32 chosen_flags = 0;
@@ -5091,10 +5128,9 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
         // (For an rvalue, of "operator T() const&" and "operator T() &&" the second, and
         // "operator T() &" not at all; for an lvalue, not "operator T() &&".)
         QualType type = decl_type(s, x, env);
-        u32 flags = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).flags : 0;
+        const u32 flags = type != 0 && !is_unresolved(s, type) ? object_flags(s, x, canonical_type(s, type)) : 0;
         if (rvalue && (flags & kTypeRefLValue) && (!(flags & kTypeConst) || (flags & kTypeVolatile))) continue;
         if (lvalue && (flags & kTypeRefRValue)) continue;
-        bool by_rvalue = (flags & kTypeRefRValue) != 0;
         // (A deleted one only where nothing else is: with the object's category not given, of
         // "operator T() const&" and "operator T() const&& = delete" the first, which is the one
         // a program that compiles calls.)
@@ -5108,10 +5144,12 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
         if (chosen != 0 && explicit_too && chosen_flags == (flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) && chosen_explicit != x_explicit) {
             ambiguous = true;
         }
-        // (Declared again, in the class and where it is defined: the latest stands for it.)
-        if (chosen == 0 || (rvalue && !chosen_rvalue && by_rvalue)) {
+        // (Declared again, in the class and where it is defined: the latest stands for it. One a const object cannot be converted by
+        // only where nothing else is.)
+        const bool fits = !is_const || (flags & kTypeConst);
+        const bool chosen_fits = !is_const || (chosen_flags & kTypeConst);
+        if (chosen == 0 || (fits && !chosen_fits) || (fits == chosen_fits && converts_better(flags, chosen_flags, is_const, rvalue))) {
             chosen = x;
-            chosen_rvalue = by_rvalue;
             chosen_explicit = x_explicit;
             chosen_flags = flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue);
         }
@@ -5130,7 +5168,7 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     for (u32 i = 0; i < base_count; ++i) {
         if (bases[i].decl == def || bases[i].decl == 0) continue;  // (a lambda's closure: to a pointer to a function only)
         u32 base_inst = 0;
-        QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst);
+        QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst) | (is_const ? kQualConst : 0u);
         u32 found_in_base = conversion_search(s, rvalue || lvalue ? type_reference(s, base, rvalue) : base, to, &base_inst, explicit_too, ambiguous_out);
         if (found_in_base != 0) {
             *inst = base_inst;

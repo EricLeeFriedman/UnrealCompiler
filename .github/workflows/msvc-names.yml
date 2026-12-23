@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - tools/mangling/**
+      - tools/funcsig/**
       - .github/workflows/msvc-names.yml
   workflow_dispatch:
 jobs:
@@ -26,7 +27,16 @@ jobs:
             cl /nologo /std:c++20 /c /EHsc /Fo:out\$($f.BaseName).obj $f.FullName
             dumpbin /nologo /symbols out\$($f.BaseName).obj | Select-String 'External|Static' | ForEach-Object { $_.Line }  | Tee-Object -FilePath out\$($f.BaseName).symbols.txt
           }
+      - name: Function names
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem tools/funcsig/*.cpp) {
+            cl /nologo /std:c++20 /EHsc /Fo:out\$($f.BaseName).obj /Fe:out\$($f.BaseName).exe $f.FullName
+            & out\$($f.BaseName).exe | Tee-Object -FilePath out\$($f.BaseName).names.txt
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: msvc-names
-          path: out/*.symbols.txt
+          path: |
+            out/*.symbols.txt
+            out/*.names.txt

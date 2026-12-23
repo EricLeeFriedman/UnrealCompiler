@@ -1385,15 +1385,77 @@ static Str c_function_name(Sema* s, u32 fn, Str spelled, Arena* arena) {
     return push_str(arena, Str{text, n});
 }
 
+// In C++, "__FUNCSIG__" and "__FUNCDNAME__" in function `fn` of instance `inst`, as cl.exe has
+// them: its signature, and its symbol's name. Empty where one is not followed.
+static Str cl_function_name(Sema* s, u32 fn, u32 inst, Str spelled, Arena* arena) {
+    if (str_eq(spelled, str_lit("__FUNCSIG__"))) return cl_function_signature(s, fn, inst, arena);
+    if (!str_eq(spelled, str_lit("__FUNCDNAME__")) || fn == 0 || (s->p->decls.data[fn].flags & (kDeclLambda | kDeclLocal))) return Str{};
+    u64 at = arena->pos;
+    if (!sema_mangle(s, fn, inst, arena)) {
+        arena_reset_to(arena, at);
+        return Str{};
+    }
+    return Str{reinterpret_cast<const char*>(arena->base) + at, arena->pos - at};
+}
+
+// The one token `tok` of the string literal `n`, as a literal of its own.
+static Node string_piece(const Node& n, u32 tok) {
+    Node one = n;
+    one.tok = tok;
+    one.extra = tok + 1;
+    return one;
+}
+
+// "__FUNCTION__" beside string literals, or "__FUNCSIG__" or "__FUNCDNAME__", which cl.exe
+// joins to them: L"" __FUNCTION__ is the name as a wide string.
+static Expr joined_name_type(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    Builtin element = Builtin::Char;
+    for (u32 at = n.tok; at < n.extra; ++at) {
+        switch (tok_at(s, at).kind) {
+            case Tok::WideStringLiteral: element = Builtin::WChar; break;
+            case Tok::Utf8StringLiteral: element = Builtin::Char8; break;
+            case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
+            case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
+            default: break;
+        }
+    }
+    u64 units = 0;
+    for (u32 at = n.tok; at < n.extra; ++at) {
+        const PpToken& tok = tok_at(s, at);
+        if (kw_at(s, at) == Kw::func_name) {
+            Str spelled = ident_text(s, tok.ident);
+            if (!str_eq(spelled, str_lit("__FUNCTION__")) && !str_eq(spelled, str_lit("__FUNCSIG__")) && !str_eq(spelled, str_lit("__FUNCDNAME__"))) return unknown();
+            Temp temp = temp_begin(&s->scratch);
+            Str name = function_name_of(t, string_piece(n, at), &s->scratch);
+            u64 length = name.len;
+            bool ascii = true;
+            for (u64 i = 0; i < name.len; ++i) ascii = ascii && static_cast<u8>(name.data[i]) < 0x80;
+            temp_end(temp);
+            // (A name outside ASCII is not yet converted to wider units.)
+            if (length == 0 || (!ascii && builtin_size(element) != 1)) return unknown();
+            units += length;
+            continue;
+        }
+        u64 one = 0;
+        if ((tok.flags & kTokHasUdSuffix) || !string_units(s, tok, builtin_size(element), &one)) return unknown();
+        units += one;
+    }
+    Expr result = lvalue(type_array(s, type_builtin(s, element) | kQualConst, units + 1, false));
+    result.is_string = element == Builtin::Char || element == Builtin::WChar || element == Builtin::Char16 || element == Builtin::Char32;
+    return result;
+}
+
 // "__FUNCTION__", "__func__" and "L__FUNCTION__" alone: an array of as many characters as the
-// name of the function the expression is in has, and one. __FUNCTION__ is the name with its
-// namespaces and classes, as clang-cl has it; the other two are the name alone. Only for a
-// function with a plain name, or a constructor or destructor, in named namespaces and classes
-// that are not templates, and not in a lambda: the other names are spelled in ways not followed.
+// name of the function the expression is in has, and one. In C++, __FUNCTION__ is the name with
+// its namespaces and classes as cl.exe has it (cl_function_full_name), and as clang-cl has it
+// where that is not followed; the other two are the name alone.
+// Joined to string literals, L"" __FUNCTION__, it is joined_name_type's.
 Expr function_name_type(Typer* t, const Node& n) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (n.extra != n.tok + 1 || kw_at(s, n.tok) != Kw::func_name) return unknown();
+    if (n.extra != n.tok + 1) return p->lang_c ? unknown() : joined_name_type(t, n);
+    if (kw_at(s, n.tok) != Kw::func_name) return unknown();
     Str spelled = ident_text(s, tok_at(s, n.tok).ident);
     if (p->lang_c) {
         Temp temp = temp_begin(&s->scratch);
@@ -1410,6 +1472,19 @@ Expr function_name_type(Typer* t, const Node& n) {
         u64 length = lambda_function_name(t, n, &s->scratch).len;
         temp_end(temp);
         return length != 0 ? lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length + 1, false)) : unknown();
+    }
+    if (!p->lang_c && (str_eq(spelled, str_lit("__FUNCSIG__")) || str_eq(spelled, str_lit("__FUNCDNAME__")))) {
+        if (t->function == 0 || t->lambda_count != 0 || t->in_template) return unknown();
+        Temp temp = temp_begin(&s->scratch);
+        u64 length = cl_function_name(s, t->function, t->body_inst, spelled, &s->scratch).len;
+        temp_end(temp);
+        return length != 0 ? lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length + 1, false)) : unknown();
+    }
+    if (!p->lang_c && !t->clang_names && t->function != 0 && t->lambda_count == 0 && str_eq(spelled, str_lit("__FUNCTION__"))) {
+        Temp temp = temp_begin(&s->scratch);
+        u64 length = cl_function_full_name(s, t->function, t->body_inst, &s->scratch).len;
+        temp_end(temp);
+        if (length != 0) return lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length + 1, false));
     }
     if (str_eq(spelled, str_lit("__PRETTY_FUNCTION__"))) {
         if (t->function == 0 || t->lambda_count != 0 || t->in_template) return unknown();
@@ -3531,6 +3606,12 @@ static void template_argument_expansions(Sema* s, u32 first, u32 end, InnerExpan
 
 bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner);
 
+// "throw x", in parentheses or not.
+bool is_throw_operand(const Parser* p, u32 node) {
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    return p->nodes.data[node].kind == NodeKind::Throw;
+}
+
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out) {
     const Parser* p = t->s->p;
     const Node n = p->nodes.data[pack_node];
@@ -3977,6 +4058,22 @@ static bool in_pack_expansion(Sema* s, u32 tok) {
     return false;
 }
 
+// The class a member function is written in, as its body and its default arguments name it:
+// the class itself, or, typed in an instance of a class template, the instance's class. 0 for
+// a template's class as it is written.
+static QualType home_class_type(Typer* t, u32 owner) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (!decl_is_dependent(s, owner)) return type_record(s, tag_key(s, owner), 0);
+    if (t->body_inst == 0) return 0;
+    if (t->cls == owner && t->this_known) return t->this_type;
+    bool outside = false;
+    u32 of = owner_inst(s, t->function, t->body_inst, &outside);
+    const Inst* in = of != 0 && !outside ? &s->insts.data[of] : nullptr;
+    if (in == nullptr || in->pattern != owner || in->tmpl == 0 || p->decls.data[in->tmpl].kind != DeclKind::ClassTemplate) return 0;
+    return type_record(s, p->decls.data[in->tmpl].target, of);
+}
+
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     Sema* s = t->s;
     // A qualified name is looked up in what its qualifier names, whether or not the parser
@@ -4085,10 +4182,9 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
             // DefaultTimeout declared below it. Of a class that is no template's.)
             const Decl& fd = p->decls.data[t->function];
             const Scope& home = p->scopes.data[fd.scope];
-            if (home.kind == ScopeKind::Class && home.owner != 0 && !(fd.flags & kDeclFriend) && p->decls.data[home.owner].kind == DeclKind::Class &&
-                !decl_is_dependent(s, home.owner)) {
-                cls = home.owner;
-                self = type_record(s, tag_key(s, cls), 0);
+            if (home.kind == ScopeKind::Class && home.owner != 0 && !(fd.flags & kDeclFriend) && p->decls.data[home.owner].kind == DeclKind::Class) {
+                self = home_class_type(t, home.owner);
+                if (self != 0) cls = home.owner;
             }
         }
         if (!plain || cls == 0 || name.kind != Tok::Identifier || name.reserved != 0) return false;
@@ -5718,6 +5814,22 @@ Expr builtin_call(Sema* s, u32 tok) {
         // What the standard library's strings and <cmath> are written with, for clang.
         {"__builtin_strlen", Builtin::ULongLong}, {"__builtin_wcslen", Builtin::ULongLong},
         {"__builtin_memcmp", Builtin::Int},       {"__builtin_wmemcmp", Builtin::Int},
+        {"__builtin_fabsl", Builtin::LongDouble},
+        {"__builtin_rint", Builtin::Double},
+        {"__builtin_rintf", Builtin::Float},
+        {"__builtin_rintl", Builtin::LongDouble},
+        {"__builtin_nearbyint", Builtin::Double},
+        {"__builtin_nearbyintf", Builtin::Float},
+        {"__builtin_nearbyintl", Builtin::LongDouble},
+        {"__builtin_fmax", Builtin::Double},
+        {"__builtin_fmaxf", Builtin::Float},
+        {"__builtin_fmaxl", Builtin::LongDouble},
+        {"__builtin_fmin", Builtin::Double},
+        {"__builtin_fminf", Builtin::Float},
+        {"__builtin_fminl", Builtin::LongDouble},
+        {"__builtin_fma", Builtin::Double},
+        {"__builtin_fmaf", Builtin::Float},
+        {"__builtin_fmal", Builtin::LongDouble},
         {"__builtin_ceil", Builtin::Double},      {"__builtin_ceilf", Builtin::Float},     {"__builtin_ceill", Builtin::LongDouble},
         {"__builtin_floor", Builtin::Double},     {"__builtin_floorf", Builtin::Float},    {"__builtin_floorl", Builtin::LongDouble},
         {"__builtin_trunc", Builtin::Double},     {"__builtin_truncf", Builtin::Float},    {"__builtin_truncl", Builtin::LongDouble},
@@ -6983,8 +7095,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             const Scope& home = p->scopes.data[self.scope];
             u32 owner = t->cls != 0 ? t->cls : home.kind == ScopeKind::Class && !(self.flags & kDeclFriend) ? home.owner : 0;
             const PpToken& word = tok_at(s, target->tok);
-            if (owner != 0 && word.kind == Tok::Identifier && word.reserved == 0 && !decl_is_dependent(s, owner)) {
-                const Type own = canonical_type(s, type_record(s, tag_key(s, owner), 0));
+            const QualType self_type = owner != 0 && word.kind == Tok::Identifier && word.reserved == 0 ? home_class_type(t, owner) : 0;
+            if (self_type != 0) {
+                const Type own = canonical_type(s, self_type);
                 Why why = Why::None;
                 u32 member = 0;
                 u32 member_inst = 0;
@@ -10368,11 +10481,33 @@ static QualType noexcept_composite(Sema* s, QualType a, QualType b) {
     return plain_a;
 }
 
+// What pointers to `a` and to `b` both convert to where those differ only in cv-qualifiers at
+// one or more levels of pointers ([conv.qual]/3): the qualifiers of both at each level, and
+// const above a level where one was added. 0 if they are not so. *added is set where the result
+// has a qualifier that `a` or `b` lacks here or below.
+static QualType qualification_composite(Sema* s, QualType a, QualType b, bool* added, u32 depth) {
+    u32 quals = qt_quals(a) | qt_quals(b);
+    QualType plain = a & ~kQualMask;
+    if (plain != (b & ~kQualMask)) {
+        const Type ta = canonical_type(s, a);
+        const Type tb = canonical_type(s, b);
+        if (depth > 32 || ta.kind != TypeKind::Pointer || tb.kind != TypeKind::Pointer) return 0;
+        bool below = false;
+        QualType inner = qualification_composite(s, canonical(s, ta.a), canonical(s, tb.a), &below, depth + 1);
+        if (inner == 0) return 0;
+        if (below) quals |= kQualConst;
+        plain = type_pointer(s, inner);
+        *added = *added || below;
+    }
+    *added = *added || quals != qt_quals(a) || quals != qt_quals(b);
+    return plain | quals;
+}
+
 Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 yes = s->p->nodes.data[n.first].next;
     u32 no = yes != 0 ? s->p->nodes.data[yes].next : 0;
-    if (yes != 0 && no == 0 && s->p->nodes.data[yes].kind != NodeKind::Throw) {
+    if (yes != 0 && no == 0 && !is_throw_operand(s->p, yes)) {
         // GNU's "a ?: b": a's value if it is true, else b.
         Expr a = type_expr(t, n.first, depth + 1);
         Expr b = type_expr(t, yes, depth + 1);
@@ -10388,8 +10523,8 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
         return e;
     }
     if (yes == 0 || no == 0) return unknown();
-    bool throw_yes = s->p->nodes.data[yes].kind == NodeKind::Throw;
-    bool throw_no = s->p->nodes.data[no].kind == NodeKind::Throw;
+    bool throw_yes = is_throw_operand(s->p, yes);
+    bool throw_no = is_throw_operand(s->p, no);
     if (throw_yes && throw_no) return prvalue(type_builtin(s, Builtin::Void));
     // A throw operand takes the type and category of the other one ([expr.cond]/2).
     if (throw_yes || throw_no) return type_expr(t, throw_yes ? no : yes, depth + 1);
@@ -10677,6 +10812,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         const Type ca2 = type_of(s, to_a);
         const Type cb2 = type_of(s, to_b);
         if ((to_a & ~kQualMask) == (to_b & ~kQualMask)) return prvalue(type_pointer(s, (to_a & ~kQualMask) | quals));
+        if (bool added = false; !s->p->lang_c && ca2.kind == TypeKind::Pointer && cb2.kind == TypeKind::Pointer) {
+            if (QualType both = qualification_composite(s, to_a, to_b, &added, 0); both != 0) return prvalue(type_pointer(s, both));
+        }
         // (Functions that differ in noexcept: the one that may throw, [conv.fctptr].)
         if (QualType may_throw = noexcept_composite(s, to_a, to_b); may_throw != 0) return prvalue(type_pointer(s, may_throw | quals));
         if (ca2.kind == TypeKind::Builtin && ca2.builtin == Builtin::Void) return prvalue(type_pointer(s, (to_a & ~kQualMask) | quals));
@@ -10715,6 +10853,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         QualType to_b = canonical(s, pb.a);
         if ((to_a & ~kQualMask) == (to_b & ~kQualMask)) return prvalue(type_member_pointer(s, (to_a & ~kQualMask) | qt_quals(to_a) | qt_quals(to_b), canonical(s, pa.b)));
         if (QualType may_throw = noexcept_composite(s, to_a, to_b); may_throw != 0) return prvalue(type_member_pointer(s, may_throw | qt_quals(to_a) | qt_quals(to_b), canonical(s, pa.b)));
+        if (bool added = false; !s->p->lang_c) {
+            if (QualType both = qualification_composite(s, to_a, to_b, &added, 0); both != 0) return prvalue(type_member_pointer(s, both, canonical(s, pa.b)));
+        }
     }
     if (s->p->lang_c && ((ca.kind == TypeKind::Builtin && ca.builtin == Builtin::Void) || (cb.kind == TypeKind::Builtin && cb.builtin == Builtin::Void))) {
         // GNU C: one side void, "c ? abort() : 0": void.
@@ -12829,7 +12970,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             // have no type in common.
             int all = 1;
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-                if (p->nodes.data[child].kind == NodeKind::Throw) return -1;
+                if (is_throw_operand(p, child)) return -1;
                 int one = expr_valid(t, child, depth + 1);
                 if (one == 0) return 0;
                 if (one < 0) all = -1;
@@ -17253,6 +17394,7 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
     if (t->function != 0 && p->decls.data[t->function].kind == DeclKind::Var) return initializer_lambda_name(t, arena);
     Typer outer = *t;
     outer.lambda_count = 0;
+    outer.clang_names = true;
     if (function_name_type(&outer, n).type == 0) return Str{};
     u64 start = arena->pos;
     Str name = function_name_of(&outer, n, arena);
@@ -17609,7 +17751,7 @@ const char* operator_spelling(Tok tok) {
     }
 }
 
-Str body_function_name(Typer* t, u32 node, Arena* arena) { return function_name_of(t, t->s->p->nodes.data[node], arena); }
+Str body_function_name(Typer* t, u32 node, u32 tok, Arena* arena) { return function_name_of(t, string_piece(t->s->p->nodes.data[node], tok), arena); }
 
 Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     Sema* s = t->s;
@@ -17620,7 +17762,12 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
         Str c_name = c_function_name(s, t->function, spelled, arena);
         if (c_name.len != 0) return c_name;
     }
+    if (!p->lang_c && (str_eq(spelled, str_lit("__FUNCSIG__")) || str_eq(spelled, str_lit("__FUNCDNAME__")))) return cl_function_name(s, t->function, t->body_inst, spelled, arena);
     if (str_eq(spelled, str_lit("__PRETTY_FUNCTION__"))) return pretty_function_text(s, t->function, t->body_inst, arena);
+    if (!p->lang_c && !t->clang_names && t->lambda_count == 0 && str_eq(spelled, str_lit("__FUNCTION__"))) {
+        Str cl = cl_function_full_name(s, t->function, t->body_inst, arena);
+        if (cl.len != 0) return cl;
+    }
     if (t->lambda_count != 0 && str_eq(spelled, str_lit("__FUNCTION__"))) return lambda_function_name(t, n, arena);
     if (t->lambda_count != 0) {
         u64 at = arena->pos;
@@ -18523,8 +18670,8 @@ static void check_name_rival(Sema* s, const NameRival& rival) {
     if (ad.kind == DeclKind::Var && bd.kind == DeclKind::Var && (ad.reserved & bd.reserved & kDeclCLinkage)) return;
     if (ad.kind == DeclKind::Namespace && bd.kind == DeclKind::Namespace && ad.own_scope == bd.own_scope) return;
     auto type_named = [s](u32 decl, const Decl& d) -> QualType {
-        if (d.kind == DeclKind::Class) return type_record(s, decl, 0);
-        if (d.kind == DeclKind::Enum) return type_enum(s, decl, 0);
+        if (d.kind == DeclKind::Class) return type_record(s, tag_key(s, decl), 0);
+        if (d.kind == DeclKind::Enum) return type_enum(s, tag_key(s, decl), 0);
         return d.kind == DeclKind::Typedef ? decl_type(s, decl, 0) : 0;
     };
     const bool a_type = ad.kind == DeclKind::Class || ad.kind == DeclKind::Enum || ad.kind == DeclKind::Typedef;

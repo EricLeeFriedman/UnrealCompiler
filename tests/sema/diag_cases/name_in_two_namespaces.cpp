@@ -65,3 +65,18 @@ inline namespace Version { struct Inlined {}; }
 Inlined inlined;
 namespace { int unnamed; }
 int from_unnamed = unnamed;
+
+// A class or an enumeration declared before its definition, and an alias of it elsewhere written between the two: one type.
+namespace declared_first {
+class Later;
+enum class Sort : int;
+}
+using Later = declared_first::Later;
+using Sort = declared_first::Sort;
+namespace declared_first {
+class Later { public: int k; };
+enum class Sort : int { a };
+}
+using namespace declared_first;
+int of_later(Later* x) { return x->k; }
+Sort of_kind() { return Sort::a; }

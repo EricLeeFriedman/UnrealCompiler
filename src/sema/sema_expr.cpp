@@ -7218,9 +7218,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             } else {
                 r = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
             }
-            if (r.kind == Overload::None && operator_name >= kNameOperatorNew && operator_name <= kNameOperatorDeleteArray && argc == 1) {
+            if (r.kind == Overload::None && operator_name >= kNameOperatorNew && operator_name <= kNameOperatorDeleteArray &&
+                (argc == 1 || (argc == 2 && (operator_name == kNameOperatorDelete || operator_name == kNameOperatorDeleteArray)))) {
                 // The global allocation functions are declared in every translation unit
-                // ([basic.stc.dynamic]/2): "operator new(n)" and "operator delete(p)" with no <new>.
+                // ([basic.stc.dynamic]/2): "operator new(n)", "operator delete(p)" and
+                // "operator delete(p, size)", and their array forms, with no <new>.
                 bool allocates = operator_name == kNameOperatorNew || operator_name == kNameOperatorNewArray;
                 s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);
                 return allocates ? prvalue(type_pointer(s, type_builtin(s, Builtin::Void))) : prvalue(type_builtin(s, Builtin::Void));

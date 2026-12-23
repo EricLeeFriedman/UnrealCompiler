@@ -29,13 +29,33 @@ and again. That is gone ([frontend.md](../frontend.md#precompiled-headers),
 [speed-decisions.md](../speed-decisions.md#a-pchs-declarations-gone-over-once)), and the frontend's
 output did not change.
 
-A clean editor build with our backend and no debug information, on a Core i9-12900HK (14 cores,
-20 threads, 64 GB, 20 jobs), two builds of each compiler, taken in turns:
+## Done: files compiled twice, and processes
 
-| | Wall time | CPU time of compiles | CPU time of links |
-|---|---|---|---|
-| Before | 415 s, 423 s | 5,755 s, 5,704 s | 354 s, 361 s |
-| After | 307 s, 306 s | 3,720 s, 3,704 s | 354 s, 349 s |
+A clean editor build with our backend and no debug information, on a Core i9-12900HK (14 cores,
+20 threads, 64 GB, 20 jobs), each change on top of the ones above it:
+
+| | Wall time | CPU: our compiles | CPU: ISPC | CPU: links |
+|---|---|---|---|---|
+| Before | 415 s, 423 s | 4,700 s | 950 s | 357 s |
+| Declarations gone over once | 307 s, 306 s | 2,665 s | 950 s | 351 s |
+| No file left to clang-cl (one was; one run, profiled) | 273 s | 2,631 s | 947 s | 348 s |
+| [ISPC's headers](../build-scheduler.md#ispc-files-compiled-once) at `-O0`, 8 of 45 files compiled once; programs share a console | 263 s, 266 s | 2,643 s | 790 s | 345 s |
+| One [compiler process per job](../build-scheduler.md#workers) | 224 s, 223 s | 2,525 s | 778 s | 306 s |
+| All 45 ISPC files compiled once | 208 s, 206 s | 2,524 s | 506 s | 304 s |
+
+("Before" has the compiles' time as the difference of all compiles' and ISPC's.) What each made was compared: the ISPC
+files are the same byte for byte, and so are 1,797 of the 1,798 objects; the other has `__TIME__` in it. UBT finds
+nothing out of date after any of them, and the editor starts, quits and passes its 426 smoke tests.
+
+The processes matter because other programs react to each one that starts. During the build, in CPU time:
+
+| | Two processes for each file | One for each job |
+|---|---|---|
+| Virus scanner | 313 s | 112 s |
+| Windows' management service and its provider host (WMI) | 506 s | 270 s |
+
+What is left: our compiles are three quarters of the build's CPU time, and type checking with code generation is two
+thirds of that. No job is ever idle until the last seconds.
 
 ## Not built: a store of functions
 

@@ -471,6 +471,8 @@ there is other work for every job, but an edit of one `.ispc` file would wait lo
 build, and when agents help (`--uba`), both commands run, and the header's gets `-O0`: the same 45
 headers then took 275 s in place of 376 s, and all 270 files they wrote were the same.
 
+Joining all 45 took a clean editor build from 223 s to 207 s ([backend/repeated-work.md](backend/repeated-work.md)).
+
 Two commands are only joined if the tool, the directory and the arguments agree and the object's
 action waits on nothing the header's does not. UBT gives most header commands one include folder more, the PCH
 module's; it does not count, as the object's command compiles the same file without it. `--no-ispc-once` runs both as UBT wrote them.
@@ -480,8 +482,9 @@ module's; it does not count, as the object's command compiles the same file with
 A compile UBT starts is two processes: the driver, and a second one it runs our frontend in, so that a
 crash or a hang there ends in a fallback and not in a failed build. Starting processes is not free: on the
 machine of the measurements in [backend/repeated-work.md](backend/repeated-work.md), the virus scanner and
-Windows' management service (WMI) used about 790 s of CPU time during one clean build, a fifth of what the
-build itself used, and both go up with the number of processes started.
+Windows' management service (WMI) used about 800 s of CPU time during one clean build, a fifth of what the
+build itself used, and both go up with the number of processes started. With workers it was 380 s, and the build took
+223 s in place of 249 s.
 
 So with our own backend (`UCC_BACKEND=ours`), a build with at least 100 compiles of ours starts the compiler
 once for each job (`ucc.exe --ucc-worker`) and gives it one compile after another over a pipe

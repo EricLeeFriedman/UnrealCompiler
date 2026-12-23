@@ -100,7 +100,7 @@ or load error, or UBT's own exit code if planning failed.
 Options: `--jobs <n>` (default one per physical core, raised while the CPU has idle time; a number
 fixes it), `--max-jobs <n>` and `--cpu-target <percent>` ([adaptive job count](#adaptive-job-count)),
 `--stop-on-error`, `--report <file>`,
-`--history <file>`, `--profile`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--no-ispc-once`, `--no-workers`,
+`--history <file>`, `--profile`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--no-ispc-once`, `--no-workers`, `--parent <pid>`,
 `--server <exe>`,
 `--frontend <ucc-shim>` ([packaging.md](packaging.md#how-it-fits-together)), `--quiet`, and for
 `ubt` `--keep-actions` and `--actions <file>`.
@@ -496,6 +496,10 @@ wrote it, which tries again, falls back and logs as ever. The same goes for a wo
 longer than `frontend_timeout_s`. The next compile starts a new one. So an error in a file costs one more try of that file;
 that is why a small build, such as an edit's, does not use workers.
 
+**When a build is cut short,** nothing it started stays. Everything `ucc-build` starts, workers included, and what those
+start in turn, is in a Windows job object that ends its processes when `ucc-build` ends, however it does: a crash and a kill from
+the Task Manager too. A worker also ends by itself when its pipe closes. `ucc-build` ends when UBT does (`--parent`).
+
 `--no-workers` turns them off. With `--uba` there are none, and none with LLVM, which is a process for every file
 in any case. The memory a compile peaked at is not known for one that ran in a worker, so the
 [adaptive job count](#adaptive-job-count) goes by the memory in use alone.
@@ -503,7 +507,8 @@ in any case. The memory a compile peaked at is not known for one that ran in a w
 Also for the number of processes: a program `ucc-build` starts shares its console, if it has one. With a console of its own,
 each would come with a `conhost.exe`.
 
-`exec.workers` builds the same 130 files with and without workers, some with errors, and compares all they leave.
+`exec.workers` builds the same 130 files with and without workers, some with errors, and compares all they leave. It also kills
+`ucc-build`, and the process it was told is its parent, in the middle of compiles.
 
 ## Same output as UBT's executor
 

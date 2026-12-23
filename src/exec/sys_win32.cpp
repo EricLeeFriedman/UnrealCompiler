@@ -133,6 +133,21 @@ bool dir_create(Arena* scratch, Str path) {
 
 void keep_system_awake() { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); }
 
+static void watch_parent(void* process) {
+    WaitForSingleObject(process, INFINITE);
+    ExitProcess(1);
+}
+
+void end_with_process(u32 pid) {
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!process) {
+        if (GetLastError() == ERROR_INVALID_PARAMETER) ExitProcess(1);  // there is no such process: it ended already
+        return;
+    }
+    ucc::OsThread thread = {};
+    ucc::os_thread_start(&thread, watch_parent, process);
+}
+
 bool env_set(Arena* scratch, Str name, Str value) {
     Temp temp = temp_begin(scratch);
     OsStr wide_name = wide(scratch, name);
@@ -383,13 +398,17 @@ static DWORD start_captured(Spawner* spawner, Arena* arena, const SpawnDesc& des
     // and a plain inheritable handle would leak into their children and keep pipes open.
     HANDLE inherit[2] = {input, output};
     SIZE_T attribute_bytes = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_bytes);
+    InitializeProcThreadAttributeList(nullptr, 2, 0, &attribute_bytes);
     LPPROC_THREAD_ATTRIBUTE_LIST attributes =
         static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(arena_push(arena, attribute_bytes, 16));
-    bool have_attributes = InitializeProcThreadAttributeList(attributes, 1, 0, &attribute_bytes) != 0;
+    bool have_attributes = InitializeProcThreadAttributeList(attributes, 2, 0, &attribute_bytes) != 0;
     bool created = false;
     if (have_attributes && UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit,
                                                      sizeof(inherit), nullptr, nullptr)) {
+        // In the job from the start: one put there afterwards would be left behind, suspended, if this
+        // process were ended in between. (Before Windows 10 it is: join_jobs does it then.)
+        HANDLE job = spawner->job;
+        if (job) UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof(job), nullptr, nullptr);
         STARTUPINFOEXW startup = {};
         startup.StartupInfo.cb = sizeof(startup);
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -397,7 +416,7 @@ static DWORD start_captured(Spawner* spawner, Arena* arena, const SpawnDesc& des
         startup.StartupInfo.hStdOutput = output;
         startup.StartupInfo.hStdError = output;
         startup.lpAttributeList = attributes;
-        // Suspended so it is in the job before it runs. A console program started from a process
+        // Suspended so it is in its jobs before it runs. A console program started from a process
         // without a console would open a window without CREATE_NO_WINDOW; from one with, it would
         // get a console of its own with it, which is another process (conhost.exe) for each.
         DWORD flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | (spawner->console ? 0 : CREATE_NO_WINDOW) |
@@ -414,7 +433,8 @@ static DWORD start_captured(Spawner* spawner, Arena* arena, const SpawnDesc& des
 // CPU time: clang-cl and cl do much of their work in processes they start, which the process's own
 // times miss. Returns the second; null if it cannot be had.
 static HANDLE join_jobs(Spawner* spawner, const PROCESS_INFORMATION& process) {
-    if (spawner->job) AssignProcessToJobObject(spawner->job, process.hProcess);
+    BOOL joined = FALSE;
+    if (spawner->job && (!IsProcessInJob(process.hProcess, spawner->job, &joined) || !joined)) AssignProcessToJobObject(spawner->job, process.hProcess);
     HANDLE accounting = CreateJobObjectW(nullptr, nullptr);
     if (accounting && !AssignProcessToJobObject(accounting, process.hProcess)) {
         CloseHandle(accounting);

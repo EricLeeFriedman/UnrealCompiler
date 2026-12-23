@@ -60,6 +60,7 @@ static const char kUsage[] =
     "  --profile          with --report: our frontend's compiles record where their time went\n"
     "                     (preprocess, parse, sema and IR, LLVM, ...) in the report (docs/profiling.md)\n"
     "  --history <file>   schedule by the action times in this file, and add this run's to it\n"
+    "  --parent <pid>     end the build when this process ends, however it does (UBT's executor)\n"
     "  --quiet            print only failures and the summary\n"
     "  --uba <dir>        run as an Unreal Build Accelerator host with the UbaHost.dll in <dir>\n"
     "                     (Engine/Binaries/Win64/UnrealBuildAccelerator/x64), so agents on other\n"
@@ -85,6 +86,7 @@ struct Options {
     RunOptions run;
     UbaOptions uba;
     bool keep_actions;
+    u32 parent;  // process id; 0: none
     bool no_pch_debug_info;
     bool no_ispc_once;
     bool no_workers;
@@ -167,6 +169,8 @@ static bool parse_options(Slice<Str> args, Options* options) {
             options->profile = true;
         } else if (str_eq(arg, str_lit("--share-inline"))) {
             options->share_inline = true;
+        } else if (str_eq(arg, str_lit("--parent")) && has_value) {
+            if (!parse_u32(args[++i], &options->parent) || options->parent == 0) return false;
         } else if (str_eq(arg, str_lit("--quiet"))) {
             options->run.quiet = true;
         } else if (str_eq(arg, str_lit("--keep-actions"))) {
@@ -353,6 +357,7 @@ static int build(Arena* arena, const Options& options, Str path) {
             profile_forget(arena, *graph);
         }
         keep_system_awake();
+        if (options.parent != 0) end_with_process(options.parent);
         ActionRunner runner = {};
         if (!spawner_init(&runner.spawner)) {
             errf("ucc-build: could not prepare to start processes\n");

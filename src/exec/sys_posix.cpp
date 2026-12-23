@@ -120,6 +120,19 @@ bool dir_create(Arena* scratch, Str path) {
 
 void keep_system_awake() {}  // Windows only: the product's builds run there
 
+static u32 g_parent;
+
+static void watch_parent(void*) {
+    while (kill(static_cast<pid_t>(g_parent), 0) == 0 || errno != ESRCH) ucc::os_sleep_ms(100);
+    ucc::os_exit(1);
+}
+
+void end_with_process(u32 pid) {
+    g_parent = pid;
+    ucc::OsThread thread = {};
+    ucc::os_thread_start(&thread, watch_parent, nullptr);
+}
+
 bool env_set(Arena* scratch, Str name, Str value) {
     Temp temp = temp_begin(scratch);
     heap_allow_begin("setenv copies the variable; startup only");

@@ -29,6 +29,8 @@ bool dir_create(Arena* scratch, Str path);
 // Keeps the machine from idle-sleeping until the calling thread ends. A build left to run on
 // its own otherwise stops when a laptop decides nobody is there.
 void keep_system_awake();
+// Ends this process, and with it what it started (Spawner::job), once process `pid` has ended.
+void end_with_process(u32 pid);
 
 // Sets a variable in this process's environment, which the processes it starts inherit.
 bool env_set(Arena* scratch, Str name, Str value);

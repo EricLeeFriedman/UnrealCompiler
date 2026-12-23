@@ -18,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
@@ -140,6 +141,55 @@ def real(t):
     t.check("processes that stayed" not in r.stdout, "none in a small build")
 
 
+def cut_short(t):
+    """Kills ucc-build, then what it was told is its parent, while every worker is in a compile of some seconds."""
+    print("- a build that is cut short", flush=True)
+    src = t.root / "src"
+    (src / "long.h").write_text("".join("double g%d(double x) { double y = x; for (int i = 0; i < %d; ++i) y = y * x + i; return y; }\n" % (i, i)
+                                        for i in range(200000)), encoding="utf-8")
+    actions = []
+    for i in range(COUNT):
+        (src / ("long%d.cpp" % i)).write_text('#include "long.h"\n', encoding="utf-8")
+        rsp = t.root / ("long%d.rsp" % i)
+        rsp.write_text('"long%d.cpp"\n/nologo /c /std:c++20\n/Fo"%s"\n' % (i, t.root / ("long%d.obj" % i)), encoding="utf-8")
+        actions.append({"Id": i, "Type": "Compile", "WorkingDirectory": str(src), "CommandPath": str(t.shim), "CommandArguments": '@"%s"' % rsp,
+                        "ResponseFileContents": rsp.read_text(encoding="utf-8").splitlines(), "PrerequisiteActions": [], "ProducedItems": []})
+    path = t.root / "long.json"
+    path.write_text(json.dumps({"Environment": {}, "Actions": actions}), encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
+    env.update(UCC_TEST_PREDEFINES=str(PREDEFINES), UCC_DISABLE="1", UCC_BACKEND="ours")
+
+    def in_use():  # a program some process runs cannot be opened for writing
+        try:
+            with open(t.shim, "r+b"):
+                return False
+        except OSError:
+            return True
+
+    def wait(condition, seconds):
+        deadline = time.monotonic() + seconds
+        while not condition() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return condition()
+
+    for who in ("ucc-build", "its parent"):
+        t.check(not in_use(), "no worker before")
+        parent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        build = subprocess.Popen([str(t.args.ucc_build), "run", str(path), "--jobs", "3", "--parent", str(parent.pid)],
+                                 env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        t.check(wait(in_use, 60), "workers run")
+        time.sleep(1)
+        t.check(build.poll() is None and in_use(), "and are at work")
+        killed = build if who == "ucc-build" else parent
+        killed.kill()
+        killed.wait()
+        t.check(wait(lambda: build.poll() is not None, 10), "ucc-build ends with %s" % who)
+        # (Windows ends them at once, in the middle of a compile; elsewhere a worker finishes the one it has.)
+        t.check(wait(lambda: not in_use(), 1.5 if WINDOWS else 60), "its workers end with %s" % who)
+        parent.kill()
+        parent.wait()
+
+
 FAKE = r'''#!%s
 import os, struct, sys, time
 REPLY = 0x3179707264637563
@@ -205,6 +255,7 @@ def main():
         t = Fixture(args, Path(temp).resolve())
         shutil.copy2(args.shim, t.shim)
         real(t)
+        cut_short(t)
         if not WINDOWS:
             stand_in(t)
         print("%d failure(s)" % t.failures)

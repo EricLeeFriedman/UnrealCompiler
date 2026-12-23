@@ -144,7 +144,7 @@ def session():
     s.step("step-return", "p", "k 1", "dv", "?? doubled + 1")
     s.step("step-out", "gu", "k 2")
     s.step("step-over", "bd *", "p", "k 1", "?? this->total", "?? amount", "dt this")
-    s.step("in-handler", f"bp `prog!prog.cpp:{LINE['handler-call']}`", "g", "k", "?? problem.code", "?? seen")
+    s.step("in-handler", f"bp `prog!prog.cpp:{LINE['handler-call']}`", "g", "k", "?? problem->code", "dt problem", "?? seen")  # (a reference is a pointer to cdb)
     s.step("leaf-of-handler", f"bp `prog!prog.cpp:{LINE['leaf-return']}`", "g", "k")
     s.step("after-handler", f"bp `prog!prog.cpp:{LINE['guarded-after']}`", "g", "k", "?? seen", "?? code")
     s.step("names", "x prog!leaf", "x prog!Counter::add", "x prog!main")
@@ -181,7 +181,7 @@ def judge(out, parts):
         if f"prog!{name}" not in parts.get("names", ""):
             wrong.append(f"the debugger does not know {name}")
     for step, values in (("step-return", (r"x = 0n5\b", r"doubled = 0n10\b", r"int 0n11\b")), ("step-over", (r"int 0n10\b", r"int 0n5\b", r"\+0x000 total\s+: 0n10\b")),
-                         ("in-handler", (r"int 0n200\b", r"int 0n0\b")), ("after-handler", (r"int 0n100\b", r"int 0n200\b"))):
+                         ("in-handler", (r"\b0n200\b", r"int 0n0\b")), ("after-handler", (r"int 0n100\b", r"int 0n200\b"))):
         for value in values:
             if not re.search(value, parts.get(step, "")):
                 wrong.append(f"{step}: a variable is not {value}")

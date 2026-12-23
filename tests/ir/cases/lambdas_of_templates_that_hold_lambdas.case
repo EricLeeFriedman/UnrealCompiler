@@ -28,6 +28,19 @@ int t22() { int n = 4; auto l = [n] { return n; }; auto w = wrap(l); return w();
 int t23() { int n = 4; auto l = [n] { return n; }; auto w = wrap(l); auto v = wrap(w); return v(); }
 int t24() { int n = 4; auto l = [n] { return n; }; return wrap(wrap(l))(); }
 int t25() { return wrap([] { return 3; })(); }
+template <class F> int run2(F f) { return f(); }
+template <class T> struct Q { T v; auto get() { return [this] { return v; }; } auto w() { return wrap([v = v] { return v * 2; }); } };
+struct M { int k = 3; auto g() { return wrap([this] { return k; }); } int h() { return g()(); } };
+inline auto ig() { return wrap([] { return 4; }); }
+int t40() { return M{}.h(); }
+int t41() { return ig()(); }
+int t43() { Q<int> q{5}; return q.get()() * 10000 + q.w()(); }
+int t45() { int (*p)(int) = [](int x) { return wrap([x] { return x; })(); }; return p(3); }
+int t46() { auto g = [](auto f) { return wrap(f); }; return g([] { return 2; })(); }
+int t47() { auto g = [](auto f) { return wrap(f)(); }; int k = 9; return g([&] { return k; }) + g([] { return 1; }); }
+int t48() { return run2(wrap(wrap([] { return 1; }))); }
+int t49() { struct L { auto operator()() const { return wrap([] { return 5; }); } }; return L{}()(); }
+int t50() { int r = 0; for (int i = 0; i < 3; ++i) { auto w = wrap([i] { return i; }); r += w(); } return r; }
 
 int run() {
     if (t0() != 11) return 1;
@@ -47,5 +60,14 @@ int run() {
     if (t23() != 2004) return 15;
     if (t24() != 2004) return 16;
     if (t25() != 1003) return 17;
+    if (t40() != 1003) return 18;
+    if (t41() != 1004) return 19;
+    if (t43() != 51010) return 20;
+    if (t45() != 1003) return 21;
+    if (t46() != 1002) return 22;
+    if (t47() != 2010) return 23;
+    if (t48() != 2001) return 24;
+    if (t49() != 1005) return 25;
+    if (t50() != 3003) return 26;
     return 0;
 }

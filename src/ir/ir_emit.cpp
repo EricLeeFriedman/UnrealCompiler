@@ -175,6 +175,7 @@ struct LambdaInfo {
     bool copy_this;      // "[*this]": the closure holds a copy of the object at this_offset, not a pointer to it
     bool has_objects;    // a capture is a copy of an object with a constructor or a destructor: the
                          // closure is ended where it was made, and is not copied yet
+    bool called;         // something written calls it, or takes its address
     bool invoker;        // "lambda.N.invoke", the function it converts to, is defined
     u32 explicit_at;     // the template arguments written for the call it is generated for,
     u32 explicit_count;  //   "f.operator()<T>()": where they are in Sema::targs, and how many
@@ -316,7 +317,7 @@ struct Module {
     u32 eh_pool_used;              //   inside its function's): each function's from where it began
     Array<Str> intrinsics;         // the declarations of the LLVM intrinsics called, each once
     Array<LambdaInfo> lambdas;
-    Array<u32> lambda_order;       // those whose function is written, in the order each was begun
+    Array<u32> lambda_order;       // those whose function is written, in the order each was done
     Array<Capture> captures;
     Array<u64> static_keys;        // the static local variables defined: (instance << 32) | declaration,
     Array<Str> static_names;       //   each with the name it has in the module ("@" and all)
@@ -6814,6 +6815,7 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
         if (info == nullptr || !info->emitted) return fail(e, "a pointer to the function of a lambda written elsewhere");
         char* text = static_cast<char*>(arena_push(e->scratch, 32, 1));
         int len = std::snprintf(text, 32, "@\"lambda.%u\"", info->number);
+        e->m->lambdas.data[info - e->m->lambdas.data].called = true;
         Val made = {};
         made.text = Str{text, static_cast<u64>(len)};
         made.type = type;
@@ -10101,6 +10103,7 @@ Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
         }
         m->static_definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at});
         m->lambdas.data[index].invoker = true;
+        m->lambdas.data[index].called = true;
     }
     char* text = static_cast<char*>(arena_push(e->scratch, 32, 1));
     int len = std::snprintf(text, 32, "@\"lambda.%u.invoke\"", info.number);
@@ -24838,6 +24841,17 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
     return true;
 }
 
+// A closure returned by the function whose body is `body`: laid out, or waited for where it is
+// another function's, "return wrap([this] {...});", which may wait for the lambdas written here.
+static void returned_closure(Emit* e, QualType type, u32 body) {
+    u32 size = 0;
+    u32 align = 0;
+    const u32 was = e->body;
+    e->body = body;
+    closure_size(e, type, &size, &align);
+    e->body = was;
+}
+
 i32 lambda_info(Emit* e, u32 lambda);
 
 // A class whose layout waits for a lambda's closure among its template's arguments,
@@ -24934,9 +24948,18 @@ Str local_address(Emit* e, u32 decl) {
 
 bool emit_lambda(Emit* outer, u32 index, const char** why);
 
-// The functions of the lambdas begun since lambda_order held `mark` are written no more: each is
-// generated again where it is next wanted.
-static void forget_lambdas(Module* m, u32 mark) {
+// Takes back the text from `start` of the function `e` was writing, which cannot be generated yet.
+// Its lambdas' functions stay, written before it and whole: another function may call one,
+// "wrap(l)()" whose lambda calls l, that this one waits for to be tried again. Not beside filters,
+// which are written again with it: then those written since lambda_order held `mark` go too, and
+// each is generated again where it is next wanted.
+static void drop_function(Emit* e, u64 start, u32 mark) {
+    Module* m = e->m;
+    if (e->seh_filters == 0) {
+        arena_reset_to(m->out, e->fn_start);
+        return;
+    }
+    arena_reset_to(m->out, start);
     for (u32 i = mark; i < m->lambda_order.count; ++i) m->lambdas.data[m->lambda_order.data[i]].emitted = false;
     m->lambda_order.truncate(mark);
 }
@@ -25324,6 +25347,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     }
     char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
     int len = std::snprintf(name, 24, "lambda.%u", info->number);
+    e->m->lambdas.data[info - e->m->lambdas.data].called = true;
     ClosureCall call = {};
     call.name = Str{name, static_cast<u64>(len)};
     call.fn_type = info->fn_type;
@@ -25388,7 +25412,6 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     const LambdaInfo info = m->lambdas.data[index];
     const Node& ln = p->nodes.data[info.node];
     const u32 order = m->lambda_order.count;
-    m->lambda_order.push(index);
     u64 from = outer->fn_start;
     u64 kept = arena_pos(m->out) - from;
     char* saved = static_cast<char*>(arena_push(m->scratch, kept != 0 ? kept : 1, 1));
@@ -25439,6 +25462,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             u64 size = 0;
             u32 align = 0;
             if (rc.kind == TypeKind::Record && !sema_size_align(s, ft.a, &size, &align, &size_why) && size_why == Why::Closure) closures_in_args(e, ft.a, 0);
+            if (rc.kind == TypeKind::Closure && e->why == nullptr) returned_closure(e, ft.a, ln.last);
         }
         Passing result = result_passing(m, s, ft.a, e->this_class != 0);
         if (m->debug) {
@@ -25641,10 +25665,11 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     if (e->eh_begun) e->m->eh_pool_used = e->eh_first;
     bool ok = e->why == nullptr;
     if (!ok) {
-        // (With those written in it, which may call it.)
         *why = e->why;
-        arena_reset_to(m->out, from);
-        forget_lambdas(m, order);
+        drop_function(e, from, order);
+        m->lambdas.data[index].emitted = false;
+    } else {
+        m->lambda_order.push(index);
     }
     // The function this one is in goes on after it.
     u64 added = arena_pos(m->out) - from;
@@ -26314,6 +26339,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             u64 size = 0;
             u32 align = 0;
             if (rc.kind == TypeKind::Record && !sema_size_align(s, returned, &size, &align, &size_why) && size_why == Why::Closure) closures_in_args(e, returned, 0);
+            if (rc.kind == TypeKind::Closure && e->why == nullptr) returned_closure(e, returned, d.init);
             // (The parameters set them again.)
             if (rc.kind == TypeKind::Closure) {
                 e->pack_param = 0;
@@ -26660,15 +26686,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     bool ok = e->why == nullptr;
     if (!ok) {
         *why = e->why;
-        if (e->seh_filters == 0) {
-            // Its lambdas' functions stay, written before it and whole: another function may call
-            // one, "wrap(l)()" whose lambda calls l, that this one waits for to be tried again.
-            arena_reset_to(m->out, e->fn_start);
-        } else {
-            // (Not beside filters, which are written again with it.)
-            arena_reset_to(m->out, start);
-            forget_lambdas(m, order);
-        }
+        drop_function(e, start, order);
     }
     return ok;
 }
@@ -33134,6 +33152,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             for (u32 i = deferred_done; i < m->deferred.count; ++i) emit_one(m, m->deferred.data[i].decl, m->deferred.data[i].inst, stats);
             deferred_done = m->deferred.count;
         }
+    }
+    // (A lambda called and in the end not generated is named all the same, as a function is.)
+    for (u32 i = 0; i < m->lambdas.count; ++i) {
+        const LambdaInfo& info = m->lambdas.data[i];
+        if (info.called && !info.emitted) putf(out, "declare dso_local void @\"lambda.%u\"()\n\n", info.number);
     }
     if (m->uses_purecall) put(out, str_lit("declare dso_local void @_purecall()\n\n"));
     if (m->uses_guards) {

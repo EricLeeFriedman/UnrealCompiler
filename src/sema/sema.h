@@ -512,6 +512,7 @@ enum class DiagCode : u16 {
     AmbiguousConstructor,
     AmbiguousConversion,
     BaseInTwoPlaces,
+    VirtualBaseToDerived,
     BaseInaccessible,
     AmbiguousSpecialization,
     AmbiguousReference,

@@ -1744,6 +1744,7 @@ bool parse_requires_expression(Parser* p) {
         u32 first_tok = 0;
         u32 end_tok = 0;
         u32 constraint_tok = 0;
+        bool says_noexcept = false;
         bool type_requirement = at_kw(p, Kw::typename_);
         if (type_requirement) {
             // "typename T::type();" is an expression (a functional cast), not a type requirement.
@@ -1766,7 +1767,8 @@ bool parse_requires_expression(Parser* p) {
             bump(p);
             ok = parse_expression(p) && expect(p, Tok::RBrace, "expected '}'");
             node_add(p, requirement, p->node);
-            if (ok && at_kw(p, Kw::noexcept_)) bump(p);
+            says_noexcept = ok && at_kw(p, Kw::noexcept_);
+            if (says_noexcept) bump(p);
             if (ok && eat(p, Tok::Arrow)) {
                 // A type constraint: a concept name with optional arguments.
                 constraint_tok = p->pos;
@@ -1786,6 +1788,7 @@ bool parse_requires_expression(Parser* p) {
         if (requirement != 0) {
             Node* made_requirement = &p->nodes.data[requirement];
             made_requirement->op = form;
+            if (says_noexcept) made_requirement->reserved |= kRequirementNoexcept;
             if (form == 1) made_requirement->tok = first_tok;
             made_requirement->ref = constraint_tok;
             made_requirement->extra = end_tok;

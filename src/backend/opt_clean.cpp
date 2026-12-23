@@ -30,7 +30,10 @@ struct Clean {
     u32* last;        // by block: the block written its end is in
     u32* first;       // and its start
     Operand* map;     // by instruction
+    u8* is_address;   // by instruction: something a load or a store adds up itself, and what it is used for (AT_*)
+    Operand* local;   // by instruction: that address as the last block that needed it made it
 };
+enum : u8 { AT_CAN = 1, AT_ELSEWHERE = 2 };
 
 Operand resolve(const Clean* c, Operand o) {
     if (!c->o->replaced) return o;
@@ -71,11 +74,63 @@ void mark(Clean* c) {
     }
 }
 
+// An address that a load or a store can add up itself is written in the block that uses it, as often as there
+// are such blocks. Kept from one block to another it would take a register, or a place in the frame to be loaded
+// from, beside what it is added up from.
+bool adds_up(Module* m, const Inst& inst) {
+    i64 by = 0;
+    if (inst.op == OP_PTRADD) return int_value(m, inst.b, inst.type, &by) && by >= INT32_MIN && by <= INT32_MAX;
+    return inst.op == OP_GEP && inst.b == 1 && is_pow2(type_size(m, inst.type)) && type_size(m, inst.type) <= 8;
+}
+void find_addresses(Clean* c) {
+    Opt* o = c->o;
+    const View& v = c->in;
+    for (u32 b : c->order) {
+        const Block& block = v.blocks[b];
+        for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
+            const Inst& inst = v.insts[i];
+            if (!c->live[i] || (o->replaced && o->replaced[i])) continue;
+            if (adds_up(o->m, inst)) c->is_address[i] |= AT_CAN;
+            const Operand address = inst.op == OP_LOAD ? inst.a : inst.op == OP_STORE ? inst.b : 0;
+            o->slots.clear();
+            inst_operand_slots(o->m, const_cast<u32*>(v.extra), const_cast<Inst*>(&inst), &o->slots);
+            u32 as_address = 0;
+            for (Operand* slot : o->slots) {
+                const Operand used = resolve(c, *slot);
+                if (!is_value(used)) continue;
+                if (*slot == address && !as_address++) continue;
+                c->is_address[op_payload(used) - 1] |= AT_ELSEWHERE;
+            }
+        }
+    }
+}
+
 Operand get(const Clean* c, Operand o) {
     o = resolve(c, o);
     if (!is_value(o)) return o;
     UC_CHECK(c->map[op_payload(o) - 1] != 0);
     return c->map[op_payload(o) - 1];
+}
+
+}  // namespace
+
+namespace {
+
+// The address of a load or a store that is about to be written. One that adds up is made in this block, unless it was already.
+Operand get_address(Clean* c, Operand address, u32 loc) {
+    address = resolve(c, address);
+    if (!is_value(address)) return address;
+    const u32 i = op_payload(address) - 1;
+    const u32 start = c->out->blocks.last().first_inst;
+    if (!(c->is_address[i] & AT_CAN)) return get(c, address);
+    if (op_payload(c->map[i]) > start) return c->map[i];
+    if (op_payload(c->local[i]) > start) return c->local[i];
+    if (c->map[i] && !opt_may(c->o, OPT_FOLD)) return c->map[i];
+    const u32 at = body_copy(c->o, c->out, c->in, i, loc);
+    c->o->slots.clear();
+    inst_operand_slots(c->o->m, c->out->extra.data, &c->out->insts.data[at], &c->o->slots);
+    for (Operand* slot : c->o->slots) *slot = get(c, *slot);
+    return c->local[i] = op_value(at + 1);
 }
 
 }  // namespace
@@ -109,6 +164,9 @@ void opt_clean(Opt* o, const View& in, Body* out) {
         c->is_joined[end.a] = 1;
     }
     mark(c);
+    c->is_address = push_array_zero<u8>(o->scratch, in.inst_count);
+    c->local = push_array_zero<Operand>(o->scratch, in.inst_count);
+    if (opt_on(o, OPT_FOLD)) find_addresses(c);
 
     body_init(out, o->scratch, in);
     struct PhiPatch { u32 inst, from; };
@@ -135,6 +193,18 @@ void opt_clean(Opt* o, const View& in, Body* out) {
                     }
                     u32 at = body_put(out, make_inst(OP_PHI, inst.type, 0, 0), loc);
                     phis.push(PhiPatch{at, i});
+                    c->map[i] = op_value(at + 1);
+                    continue;
+                }
+                // (One that only loads and stores use is written where they are.)
+                if (c->is_address[i] == AT_CAN) continue;
+                if (inst.op == OP_LOAD || inst.op == OP_STORE) {
+                    const bool is_load = inst.op == OP_LOAD;
+                    const Operand address = get_address(c, is_load ? inst.a : inst.b, loc);
+                    const Operand value = is_load ? 0 : get(c, inst.a);
+                    const u32 at = body_copy(o, out, in, i, loc);
+                    out->insts.data[at].a = is_load ? address : value;
+                    if (!is_load) out->insts.data[at].b = address;
                     c->map[i] = op_value(at + 1);
                     continue;
                 }

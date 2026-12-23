@@ -682,7 +682,12 @@ bool edge_has_moves(FnCg* c, u32 to) {
     for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && c->insts[i].op == OP_PHI; i++) {
         if (c->values[i].flags & VF_DEAD) continue;
         Operand o = phi_source(c, c->insts[i]);
-        if (!is_undef(c, o) && o != op_value(i + 1)) return true;
+        if (is_undef(c, o) || o == op_value(i + 1)) continue;
+        // (What is in the phi's own register already is not moved.)
+        const Value* v = &c->values[i];
+        const Reg home = home_reg(c, v);
+        if (is_value(o) && home != NO_REG && !c->vars[v->var].doubled && !(value_of(c, o)->flags & VF_DEFERRED) && home_reg(c, value_of(c, o)) == home) continue;
+        return true;
     }
     return false;
 }

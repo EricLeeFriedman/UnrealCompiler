@@ -538,6 +538,7 @@ def tests(bin_dir, info, out):
     t["backend.encoder"] = ([py, str(REPO / "tests/backend/encoder_test.py"), b("encoder_forms")], {"skip": "SKIPPED:"})
     t["backend.vectorcall"] = ([py, str(REPO / "tests/backend/vectorcall_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_vectorcall")],
                                {"skip": "SKIPPED:"})
+    t["backend.divide"] = ([py, str(REPO / "tests/backend/divide_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_divide")], {"skip": "SKIPPED:"})
     t["backend.vectors"] = ([py, str(REPO / "tests/backend/vector_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_vectors")],
                             {"skip": "SKIPPED:"})
     t["backend.codegen"] = ([py, str(REPO / "tests/backend/codegen_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_codegen")],

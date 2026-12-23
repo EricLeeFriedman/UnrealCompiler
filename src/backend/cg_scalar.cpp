@@ -75,6 +75,104 @@ void gen_shift(FnCg* c, u32 i, const Inst& inst) {
     def_done(c, i, inst.op == OP_LSHR || ti.bits == 32 ? VF_ZX : u8{0});
 }
 
+// 2^(64 + shift) / by, whose quotient fits 64 bits: that is, by > 2^shift.
+u64 divide_power(u32 shift, u64 by, u64* rest) {
+    u64 left = u64{1} << shift, quotient = 0;
+    for (u32 k = 0; k < 64; k++) {
+        const bool over = left >> 63;
+        left <<= 1;
+        quotient <<= 1;
+        if (over || left >= by) {
+            left -= by;
+            quotient |= 1;
+        }
+    }
+    *rest = left;
+    return quotient;
+}
+
+// x / by for a constant without dividing: the high half of x times 2^64 / by, rounded up, where the rounding
+// is too small to show in the quotient (Granlund and Montgomery, 1994). x is in rax with 64 bits, extended.
+// Leaves the quotient in rdx, and x in SCRATCH. `by` is neither 0 nor a power of 2; of a signed division, its magnitude.
+void multiply_to_divide(FnCg* c, u64 by, u32 bits, bool sign) {
+    Asm* a = &c->a;
+    u64 rest = 0;
+    mov_rr(a, 8, SCRATCH, RAX);
+    if (bits <= 32) {
+        mov_ri(a, RDX, divide_power(0, by, &rest) + 1);
+        unary_r(a, sign ? UN_IMUL : UN_MUL, 8, RDX);
+    } else {
+        const u32 log = 63 - static_cast<u32>(std::countl_zero(by));
+        u32 shift = sign ? log - 1 : log;
+        u64 factor = divide_power(shift, by, &rest) + 1;
+        const bool exact = by - rest <= u64{1} << (sign ? shift + 1 : shift);
+        if (!exact && sign) factor = divide_power(++shift, by, &rest) + 1;
+        if (!exact && !sign) {
+            // The factor takes 65 bits: 2^64 and what is left of 2^(65 + log) / by. Its quotient is added without a carry out.
+            const u64 half = divide_power(log, by, &rest);
+            factor = half * 2 + (rest >= by - rest ? 1 : 0) + 1;
+        }
+        mov_ri(a, RDX, factor);
+        unary_r(a, sign ? UN_IMUL : UN_MUL, 8, RDX);
+        if (!exact && sign) alu_rr(a, ALU_ADD, 8, RDX, SCRATCH);  // (a factor of 2^63 and more was negative)
+        if (!exact && !sign) {
+            mov_rr(a, 8, RAX, SCRATCH);
+            alu_rr(a, ALU_SUB, 8, RAX, RDX);
+            shift_ri(a, SH_SHR, 8, RAX, 1);
+            alu_rr(a, ALU_ADD, 8, RDX, RAX);
+        }
+        if (shift) shift_ri(a, sign ? SH_SAR : SH_SHR, 8, RDX, static_cast<u8>(shift));
+    }
+    if (sign) {  // towards zero
+        mov_rr(a, 8, RAX, SCRATCH);
+        shift_ri(a, SH_SHR, 8, RAX, 63);
+        alu_rr(a, ALU_ADD, 8, RDX, RAX);
+    }
+}
+
+// Division by a constant that is no power of 2, or signed by one. False: it is not one this does.
+bool gen_divide_constant(FnCg* c, u32 i, const Inst& inst, i64 value, bool sign, bool rest) {
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, inst.type);
+    if (ti.bits > 64 || value == 0) return false;
+    u64 by = static_cast<u64>(value);
+    if (!sign && ti.bits < 64) by &= (u64{1} << ti.bits) - 1;
+    if (sign && value < 0) by = 0 - by;
+    if (by == 1 || (!sign && is_pow2(by)) || by >> 63) return false;
+    claim(c, RDX);
+    load_fixed(c, RAX, inst.a, inst.type);
+    if (ti.bits < 64) extend_reg(c, RAX, RAX, ti.bits, sign, 8);
+    consume(c, inst.a);
+    if (is_pow2(by)) {
+        // What a shift would round down is moved up first, when negative.
+        const u8 log = static_cast<u8>(std::countr_zero(by));
+        mov_rr(a, 8, SCRATCH, RAX);
+        mov_rr(a, 8, RDX, RAX);
+        if (log > 1) shift_ri(a, SH_SAR, 8, RDX, 63);
+        shift_ri(a, SH_SHR, 8, RDX, static_cast<u8>(64 - log));
+        alu_rr(a, ALU_ADD, 8, RDX, RAX);
+        shift_ri(a, SH_SAR, 8, RDX, log);
+    } else {
+        multiply_to_divide(c, by, ti.bits, sign);
+    }
+    if (rest) {
+        if (by <= INT32_MAX) {
+            imul_rri(a, ti.size, RDX, RDX, static_cast<i32>(by));
+        } else {
+            mov_ri(a, RAX, by);
+            x_rr(a, x_size(X_IMUL, ti.size), RDX, RAX);
+        }
+        mov_rr(a, ti.size, RAX, SCRATCH);
+        alu_rr(a, ALU_SUB, ti.size, RAX, RDX);
+        def_from(c, i, RAX, !sign || ti.bits == 32 ? VF_ZX : u8{0});
+        return true;
+    }
+    if (sign && value < 0) unary_r(a, UN_NEG, ti.size, RDX);
+    else if (sign && ti.bits == 32) mov_rr(a, 4, RDX, RDX);
+    def_from(c, i, RDX, !sign || ti.bits == 32 ? VF_ZX : u8{0});
+    return true;
+}
+
 void gen_divide(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     const TyInfo ti = type_info(c, inst.type);
@@ -93,6 +191,7 @@ void gen_divide(FnCg* c, u32 i, const Inst& inst) {
             return;
         }
     }
+    if (const_int(c, inst.b, inst.type, &by) && gen_divide_constant(c, i, inst, by, sign, rest)) return;
     claim(c, RDX);
     load_fixed(c, RAX, inst.a, inst.type);
     if (ti.bits != u32{ti.size} * 8) extend_reg(c, RAX, RAX, ti.bits, sign, ti.size);
@@ -151,6 +250,13 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
             }
         }
         def_done(c, i, clean);
+        return;
+    }
+    if (i64 mask = 0; inst.op == OP_AND && ti.bits == 64 && const_int(c, q, inst.type, &mask) && mask == 0xFFFFFFFF) {
+        Reg x = use_reg(c, p, inst.type);
+        consume(c, p);
+        mov_rr(a, 4, def_reg(c, i, x), x);
+        def_done(c, i, VF_ZX);
         return;
     }
     Reg x = use_reg(c, p, inst.type), y = use_reg(c, q, inst.type);

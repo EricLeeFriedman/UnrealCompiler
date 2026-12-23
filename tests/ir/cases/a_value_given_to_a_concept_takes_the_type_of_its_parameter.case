@@ -1,0 +1,9 @@
+template <int U> concept four = sizeof(U) == 4;
+template <auto T, decltype(T) U> concept wide = sizeof(U) >= 4;
+template <char X> int f() requires four<X> { return 1; }
+template <char X> int f() { return 2; }
+template <char X> int g() requires wide<1, X> { return 4; }
+template <char X> int g() { return 8; }
+int run() {
+    return f<'a'>() + g<'a'>() * 10;
+}

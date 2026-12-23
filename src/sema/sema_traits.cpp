@@ -1909,6 +1909,27 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
 }
 }  // namespace
 
+bool is_direct_base(Sema* s, Entity derived, Entity base) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].decl == base.decl && bases[i].inst == base.inst) return true;
+    }
+    return false;
+}
+
+bool base_is_repeated(Sema* s, Entity derived, Entity base) {
+    u32 count = 0;
+    bool hidden = false;
+    Entity seen[32] = {};
+    u32 seen_count = 0;
+    return base_subobjects(s, derived, base, 0, &count, &hidden, seen, &seen_count, false) && count > 1;
+}
+
 // Whether class `type` has a pure virtual function that is not overridden.
 bool class_is_abstract(Sema* s, QualType type) {
     Why why = Why::None;
@@ -3821,6 +3842,46 @@ int class_value_inits(Sema* s, QualType cls) {
 int constructor_usable(Sema* s, const OverloadResult& r) {
     Answer a = chosen_constructor(s, r, false);
     return a == Answer::Yes ? 1 : a == Answer::No ? 0 : -1;
+}
+
+// Whether an object of `type` that is const may be default-initialized, "new const T", [dcl.init]/7:
+// each member has a default member initializer or is itself so, unless the class provides the default
+// constructor. 1, 0, or -1 if not told.
+int const_default_inits(Sema* s, QualType type, u32 depth) {
+    if (type == 0 || is_unresolved(s, type) || depth > 8) return -1;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum) return 0;
+    if (c.kind != TypeKind::Record) return -1;
+    OverloadResult r = resolve_constructor(s, type_record(s, c.a, c.d), nullptr, 0, false, false);
+    if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0) {
+        const DeclSyntax* sx = syntax_or_null(s, r.decl);
+        if (sx != nullptr && !(sx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) return 1;
+    }
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr) return -1;
+    bool is_union = (layout->flags & kLayoutUnion) != 0;
+    int all = 1;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        int one = const_default_inits(s, type_record(s, base.decl, base.inst), depth + 1);
+        if (one == 0) return 0;
+        if (one < 0) all = -1;
+    }
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        if (s->p->decls.data[field].kind != DeclKind::Field) return -1;
+        if (s->p->decls.data[field].init != 0) {
+            if (is_union) return 1;
+            continue;
+        }
+        if (is_union) continue;
+        int one = const_default_inits(s, decl_type(s, field, layout->inst), depth + 1);
+        if (one == 0) return 0;
+        if (one < 0) all = -1;
+    }
+    return is_union && layout->field_count != 0 ? 0 : all;
 }
 
 // Whether a member of class type `member` that no initializer reaches, "{}" of an aggregate's list,

@@ -6535,53 +6535,143 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
     return Found::No;
 }
 
-bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
+namespace {
+
+// Where the search for a member name through a class's bases found it: a base subobject whose class declares it.
+struct MemberPlace {
+    Entity cls;        // the class
+    u32 decl;          // the latest declaration of the name in it
+    u32 decl_inst;     // and the instance it is in
+    u32 virtual_first; // the virtual bases gone through to get there, itself among them: MemberPlaces::virtuals
+    u32 virtual_count;
+};
+UC_ASSERT_PLAIN_DATA(MemberPlace);
+
+struct MemberPlaces {
+    MemberPlace list[8];
+    u32 count;
+    Entity seen[32];      // the virtual bases gone into: each is one subobject however many paths lead to it
+    u32 seen_count;
+    Entity virtuals[64];
+    u32 virtual_count;
+    Entity path[32];      // the virtual bases on the way to where the search is
+    u32 path_count;
+};
+UC_ASSERT_PLAIN_DATA(MemberPlaces);
+
+// Whether class `decl` (of instance `inst`) is known whole: not a template's pattern, nor an instance made of arguments not known.
+bool class_known_whole(const Sema* s, u32 decl, u32 inst) {
+    if (inst != 0) return !(s->insts.data[inst].flags & (kInstDependent | kInstRaw));
+    return !(s->p->decls.data[decl].flags & (kDeclTemplated | kDeclSpecialization));
+}
+
+// The subobjects of `cls` whose classes declare `name` with no class nearer to `cls` on the way declaring it,
+// [class.member.lookup]/4. False where that cannot be told.
+bool member_places(Sema* s, Entity cls, u32 name, MemberPlaces* out, u32 depth) {
     const Parser* p = s->p;
-    // (A class template's instance too, known whole, "TOutlinerModelMixin<FViewModel>": not its pattern.)
-    auto whole = [&](u32 decl, u32 of) {
-        if (of != 0) return !(s->insts.data[of].flags & (kInstDependent | kInstRaw));
-        return !(p->decls.data[decl].flags & (kDeclTemplated | kDeclSpecialization));
-    };
-    if (!whole(class_decl, inst)) return false;
+    if (depth > 64 || cls.decl == 0 || !class_known_whole(s, cls.decl, cls.inst)) return false;
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (!class_pattern(s, class_decl, inst, &def, &env, &why)) return false;
-    u32 scope = p->decls.data[def].own_scope;
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    const u32 scope = p->decls.data[def].own_scope;
     const u32* own = scope != 0 ? p->names.find((u64{scope} << 32) | name) : nullptr;
-    if (own != nullptr && *own != 0) return false;
-    if (lookup_anonymous(p, def, name, 0) != 0) return false;
+    u32 decl = own != nullptr ? *own : 0;
+    if (decl == 0) decl = lookup_anonymous(p, def, name, 0);
+    if (decl != 0) {
+        if (out->count == 8 || out->virtual_count + out->path_count > 64) return false;
+        MemberPlace place = {cls, decl, env, out->virtual_count, out->path_count};
+        for (u32 i = 0; i < out->path_count; ++i) out->virtuals[out->virtual_count++] = out->path[i];
+        out->list[out->count++] = place;
+        return true;
+    }
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     if (!class_bases(s, def, env, &bases, &count, &why)) return false;
-    Entity owners[8] = {};
-    u32 found = 0;
+    const u32 first = count != 0 ? static_cast<u32>(bases - s->base_specs.data) : 0;
     for (u32 i = 0; i < count; ++i) {
-        if (bases[i].is_virtual || bases[i].decl == 0 || found >= 8 || !whole(bases[i].decl, bases[i].inst)) return false;
-        u32 d = 0;
-        u32 d_inst = 0;
-        Found r = lookup_in_class(s, bases[i].decl, bases[i].inst, name, &d, &d_inst, &why, 0);
-        if (r == Found::Unknown) return false;
-        if (r == Found::No) continue;
-        const Decl& dd = p->decls.data[d];
-        if ((dd.kind != DeclKind::Field && dd.kind != DeclKind::Function && dd.kind != DeclKind::Var) || (dd.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack))) return false;
-        u32 owner = p->scopes.data[dd.scope].owner;
-        if (owner == 0 || p->decls.data[owner].kind != DeclKind::Class || !whole(owner, d_inst)) return false;
-        owners[found] = Entity{owner, d_inst};
-        ++found;
-    }
-    if (found < 2) return false;
-    // (Where two of the classes that declare it are one, or one derives from another, a rule other than ambiguity may decide.)
-    for (u32 i = 0; i < found; ++i) {
-        for (u32 j = i + 1; j < found; ++j) {
-            if (owners[i].decl == owners[j].decl && owners[i].inst == owners[j].inst) return false;
-            bool related = false;
-            Why rel_why = Why::None;
-            if (!is_base_of(s, owners[i], owners[j], &related, &rel_why, 0) || related) return false;
-            if (!is_base_of(s, owners[j], owners[i], &related, &rel_why, 0) || related) return false;
+        const BaseSpec base = s->base_specs.data[first + i];  // (the list may move while the classes below are read)
+        if (base.is_virtual) {
+            bool again = false;
+            for (u32 k = 0; k < out->seen_count && !again; ++k) again = out->seen[k].decl == base.decl && out->seen[k].inst == base.inst;
+            if (again) continue;
+            if (out->seen_count == 32 || out->path_count == 32) return false;
+            out->seen[out->seen_count++] = Entity{base.decl, base.inst};
+            out->path[out->path_count++] = Entity{base.decl, base.inst};
         }
+        if (!member_places(s, Entity{base.decl, base.inst}, name, out, depth + 1)) return false;
+        if (base.is_virtual) --out->path_count;
     }
     return true;
+}
+
+// Whether every function (or the field) that `decl` is the latest declaration of in its class is not static; *kind_known
+// is false where it declares something else, or some are static and some not.
+bool member_not_static(Sema* s, u32 decl, bool* kind_known) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    *kind_known = true;
+    if (d.kind == DeclKind::Field) return true;
+    if (d.kind == DeclKind::Var) return false;
+    u32 with = 0;
+    u32 without = 0;
+    for (u32 x = decl; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.scope != d.scope) continue;
+        const u32 fn = xd.kind == DeclKind::FunctionTemplate ? xd.target : x;
+        if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function || (xd.flags & kDeclFriend)) {
+            *kind_known = false;
+            return false;
+        }
+        if (is_static_member(s, fn)) ++with; else ++without;
+    }
+    *kind_known = with == 0 || without == 0;
+    return with == 0;
+}
+
+}  // namespace
+
+bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
+    const Parser* p = s->p;
+    MemberPlaces places;  // plain-data-ok: the counts are set on the next line, and the lists read only below them
+    places.count = places.seen_count = places.virtual_count = places.path_count = 0;
+    if (!member_places(s, Entity{class_decl, inst}, name, &places, 0) || places.count < 2) return false;
+    // One in a virtual base that another's class has too is hidden by it, [class.member.lookup]/6.
+    MemberPlace left[8] = {};
+    u32 count = 0;
+    for (u32 i = 0; i < places.count; ++i) {
+        const MemberPlace& a = places.list[i];
+        bool hidden = false;
+        for (u32 k = 0; k < places.count && !hidden; ++k) {
+            const Entity other = places.list[k].cls;
+            for (u32 v = 0; v < a.virtual_count && k != i && !hidden; ++v) {
+                const Entity base = places.virtuals[a.virtual_first + v];
+                if (base.decl == other.decl && base.inst == other.inst) continue;
+                Why why = Why::None;
+                if (!is_base_of(s, base, other, &hidden, &why, 0)) return false;
+            }
+        }
+        if (!hidden) left[count++] = a;
+    }
+    if (count < 2) return false;
+    // What each place declares: a using-declaration, the base's function it names.
+    for (u32 i = 0; i < count; ++i) {
+        MemberPlace& a = left[i];
+        if (p->decls.data[a.decl].kind == DeclKind::UsingDecl) {
+            if (p->decls.data[a.decl].prev_named != 0 && p->decls.data[p->decls.data[a.decl].prev_named].scope == p->decls.data[a.decl].scope) return false;
+            if (!using_member_function(s, &a.decl, &a.decl_inst)) return false;
+        }
+        const Decl& d = p->decls.data[a.decl];
+        if (d.kind != DeclKind::Field && d.kind != DeclKind::Function && d.kind != DeclKind::Var && d.kind != DeclKind::FunctionTemplate) return false;
+        if (d.flags & (kDeclFriend | kDeclHidden | kDeclPack)) return false;
+    }
+    for (u32 i = 1; i < count; ++i) {
+        // Two classes' own declarations of the name.
+        if (left[i].decl != left[0].decl || left[i].decl_inst != left[0].decl_inst) return true;
+    }
+    // One declaration, of a class the object has more than one of: which is meant matters unless it is static.
+    bool known = false;
+    return member_not_static(s, left[0].decl, &known) && known;
 }
 
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why) {

@@ -5085,7 +5085,8 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
         }
     }
-    if (found == Found::Yes && name.kind == Tok::Identifier && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c &&
+    if (found == Found::Yes && name.kind == Tok::Identifier && !t->in_template && !t->judging &&
+        (t->body_inst == 0 || !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw))) && s->unevaluated == 0 && !s->p->lang_c &&
         member_in_unrelated_bases(s, cls.decl, cls.inst, ident)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
     }
@@ -15520,6 +15521,20 @@ static int annotate_branch(void* context, u32 node, u32 function) {
     return value.bits != 0 ? 1 : 2;
 }
 
+// A member of the class named alone in a member function, "x++;" for "this->x++;", that is found in two of its bases: an error.
+static void report_member_name_in_two_bases(Sema* s, const Typer* t, const Node& n) {
+    const Parser* p = s->p;
+    if (t->cls == 0 || t->in_template || t->judging || s->unevaluated != 0 || p->lang_c || (n.extra != 0 && n.extra != n.tok)) return;
+    if (t->body_inst != 0 && (s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw))) return;
+    const PpToken& name = tok_at(s, n.tok);
+    if (name.kind != Tok::Identifier) return;
+    // (What the parser found it to be: a base's member, or, where it found none, a name looked for again in the class.)
+    const u32 scope = n.ref != 0 ? p->decls.data[n.ref].scope : 0;
+    if (scope != 0 && (p->scopes.data[scope].kind != ScopeKind::Class || p->scopes.data[scope].owner == t->cls)) return;
+    const Type self = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
+    if (self.kind == TypeKind::Record && member_in_unrelated_bases(s, self.a, self.d, name.ident)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
+}
+
 static Str annotate_expression(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch) {
     Annotation* a = static_cast<Annotation*>(context);
     a->s->report_muted += a->undecided;
@@ -15578,6 +15593,7 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
         // A name has no word, but in an instance a template's value parameter is the literal
         // clang puts in its place.
         const Node& name = s->p->nodes.data[node];
+        report_member_name_in_two_bases(s, &a->typer, name);
         // (A name nothing declares is an error wherever it stands: a condition, an expression statement, "return x;".)
         if (name.ref == 0 && a->typer.body_inst == 0) type_expr(&a->typer, node, 0);
         if (a->typer.body_inst == 0 || name.ref == 0 || s->p->decls.data[name.ref].kind != DeclKind::TemplateValueParam) return Str{};

@@ -1,0 +1,16 @@
+// "a.operator T()" calls the one of the conversion functions to T that the object can be given to.
+struct A { int k; operator int() const { return 1; } operator int() { return 2; } operator long() const { return 3; } };
+struct G { operator int() const & { return 1; } operator int() & { return 2; } operator int() && { return 3; } };
+struct H { operator int() & { return 4; } operator int() const & { return 5; } operator int() const && { return 6; } };
+struct B : A { operator int() const { return 5; } };
+template <class T> struct C { operator T*() { return nullptr; } operator const T*() const { return &t; } operator T() { return T(7); } operator T() const { return T(8); } T t; };
+struct V { virtual operator int() { return 20; } virtual operator int() const { return 21; } };
+struct W : V { operator int() const override { return 22; } };
+template <class X> int by_name(X&& x) { return static_cast<X&&>(x).operator int(); }
+int run() {
+    A a{}; const A ca{}; G g; const G cg{}; H h; const H ch{}; B b; C<int> c{}; const C<int> cc{}; W w; const W cw{}; V& v = w; const V& cv = w;
+    int n = a.operator int() + ca.operator int() * 3 + ca.operator long() * 5 + g.operator int() * 7 + cg.operator int() * 11 + static_cast<G&&>(g).operator int() * 13;
+    n = n * 3 + h.operator int() + ch.operator int() * 3 + b.operator int() * 5 + c.operator int() * 7 + cc.operator int() * 11 + (c.operator int*() == nullptr) * 13;
+    n = n * 3 + w.operator int() + cw.operator int() * 3 + v.operator int() * 5 + cv.operator int() * 7;
+    return n * 3 + by_name(a) + by_name(ca) * 3 + by_name(g) * 5 + by_name(cg) * 7 + by_name(static_cast<G&&>(g)) * 11 + by_name(G()) * 13;
+}

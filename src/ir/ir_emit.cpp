@@ -4776,31 +4776,33 @@ Val member_expr(Emit* e, u32 node) {
     return field_of(e, object.text, cls, decl, typed.type, typed.bit_width);
 }
 
-Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool = false, QualType as = 0);
+Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool = false, QualType as = 0, OperandWanted wanted = {});
 QualType object_as(Emit* e, u32 node, const Val& object);
 static QualType referred_by(Sema* s, const Expr& of);
 Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue, bool direct);
 Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target);
 
-// An operand of a comparison at `node`, beside the one at `other`: where it is an object of a
+// An operand of the built-in operator `op` at `node`, beside the one at `other` (`first`: it is the left one): where it is an object of a
 // class and the other is a pointer or nullptr, the class's conversion to a pointer, the one
 // the built-in comparison of pointers takes ("Ref == nullptr" beside Ref's operator bool).
-Val pointer_operand(Emit* e, u32 node, u32 other) {
+Val pointer_operand(Emit* e, Tok op, u32 node, u32 other, bool first) {
     Sema* s = e->s;
     Val v = expr(e, node);
     if (e->why != nullptr) return Val{};
     if (v.is_lvalue && v.scalar.kind == kNone && canonical_type(s, v.type).kind == TypeKind::Record) {
         Expr beside = body_expr(&e->typer, other);
         const Type bt = beside.type != 0 && !is_unresolved(s, beside.type) ? canonical_type(s, beside.type) : Type{};
-        bool pointer = bt.kind == TypeKind::Pointer || (bt.kind == TypeKind::Builtin && bt.builtin == Builtin::NullPtr);
+        const OperandWanted wanted = bt.kind != TypeKind::None ? operand_wanted(s, op, beside, first) : OperandWanted{};
+        const bool pointer = wanted.pointer;
         u32 inst = 0;
         const QualType as = object_as(e, node, v);
-        u32 fn = pointer && class_scalar_function(s, as, false, &inst) == 0 ? class_pointer_function(s, as, &inst) : 0;
+        u32 fn = pointer ? class_operand_function(s, as, false, &inst, wanted) : 0;
+        if (pointer && fn == 0) fn = class_pointer_function(s, as, &inst);
         if (fn != 0) return member_result(e, v, fn, inst, conversion_target(s, fn, inst));
         // (Beside a pointer, of a class whose conversion is a template, "operator T*()": its
         // instance for that pointer's type, "ptr == null".)
-        if (bt.kind == TypeKind::Pointer) return through_conversion_to(e, v, beside.type, canonical_type(s, as).kind == TypeKind::RValueRef, false);
-        return through_conversion(e, v, false, false, as);
+        if (pointer && bt.kind == TypeKind::Pointer) return through_conversion_to(e, v, beside.type, canonical_type(s, as).kind == TypeKind::RValueRef, false);
+        return through_conversion(e, v, false, false, as, wanted);
     }
     return v.is_lvalue ? load(e, v) : v;
 }
@@ -6561,8 +6563,10 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
         // And for "return I;" of a local object with none for an lvalue: C++20 takes such a
         // return from "operator const T&" first, but C++23 moves from I, and so does clang for
         // a class with only the && one.)
+        QualType told_holder = 0;
         bool rvalue = typed.category != kLvalue;
-        if (!rvalue && class_conversion_to(s, type_reference(s, holder | holder_quals, false), target, &converter_inst, false) == 0) {
+        if (!rvalue && class_conversion_to(s, type_reference(s, holder | holder_quals, false), target, &converter_inst, false) == 0 &&
+            value_conversion(s, type_reference(s, holder | holder_quals, false), target, direct, &converter, &converter_inst, &told_holder) != 1) {
             rvalue = as_returned(e, node, typed).category != kLvalue;
         }
         converter_inst = 0;
@@ -6570,7 +6574,9 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
         // "const FValue*": the qualifiers are added to what it returns.)
         const Type target_c = canonical_type(s, target);
         QualType plainer = target_c.kind == TypeKind::Pointer && qt_quals(canonical(s, target_c.a)) != 0 ? type_pointer(s, canonical(s, target_c.a) & ~kQualMask) : 0;
-        for (u32 depth = 0; depth < 8 && holder != 0; ++depth) {
+        const bool told = value_conversion(s, type_reference(s, holder | holder_quals, rvalue), target, direct, &converter, &converter_inst, &told_holder) == 1;
+        if (told) holder = told_holder;
+        for (u32 depth = 0; !told && depth < 8 && holder != 0; ++depth) {
             converter = class_conversion_to(s, type_reference(s, holder | holder_quals, rvalue), target, &converter_inst, direct);
             if (plainer != 0 && (converter == 0 || !(qt_quals(typed.type) & kQualConst))) {
                 // (For an object that is not const, one that is not const before a const one, which
@@ -6621,7 +6627,7 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
         // (A reference to a number or a pointer too, from a template "operator T&()": the value it refers to.)
         bool gives_scalar_reference = made != 0 && !is_unresolved(s, made) && is_reference(s, made) && scalar_of(s, canonical_type(s, made).a).kind != kNone &&
                                       scalar_of(s, canonical_type(s, made).a).kind != kVoid && p->decls.data[converter].kind == DeclKind::Function &&
-                                      (p->decls.data[converter].flags & kDeclTemplated) != 0;
+                                      (told || (p->decls.data[converter].flags & kDeclTemplated) != 0);
         if (made != 0 && (!is_reference(s, made) || gives_scalar_reference)) {
             Val object = expr(e, node);
             if (e->why != nullptr) return Val{};
@@ -8633,8 +8639,9 @@ Val binary_expr(Emit* e, u32 node) {
         return data_member_access(e, op, object, Val{}, n.last, held.type, typed.type);
     }
     bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
-    Val a = compares ? pointer_operand(e, n.first, n.last) : rvalue(e, n.first);
-    Val b = compares ? pointer_operand(e, n.last, n.first) : rvalue(e, n.last);
+    const bool beside = compares || op == Tok::Minus;
+    Val a = beside ? pointer_operand(e, op, n.first, n.last, true) : rvalue(e, n.first);
+    Val b = beside ? pointer_operand(e, op, n.last, n.first, false) : rvalue(e, n.last);
     if (e->why != nullptr) return Val{};
     if ((compares || op == Tok::Spaceship) && a.scalar.kind == kPointer && b.scalar.kind == kPointer && a.type != 0 && b.type != 0) {
         // Pointers to two classes, one a base of the other ("Owner->Editor == this" in a class
@@ -8844,6 +8851,8 @@ Val binary_expr(Emit* e, u32 node) {
     v.scalar = want;
     return v;
 }
+
+static Val changed_place(Emit* e, u32 node);
 
 Tok compound_operator(Tok op) {
     switch (op) {
@@ -9169,7 +9178,7 @@ Val assign_expr(Emit* e, u32 node) {
         }
     }
     Val right = op == Tok::Equal ? rvalue_for(e, n.last, body_expr(&e->typer, n.first).type) : rvalue(e, n.last);
-    Val left = expr(e, n.first);
+    Val left = op == Tok::Equal ? expr(e, n.first) : changed_place(e, n.first);
     if (e->why != nullptr) return Val{};
     if (!left.is_lvalue || left.scalar.kind == kNone) return fail(e, "an assignment to this");
     Val value = {};
@@ -9198,7 +9207,7 @@ Val assign_expr(Emit* e, u32 node) {
 
 // ++ and --, before or after: the new value is stored, and `*old` is the value before.
 Val increment(Emit* e, u32 operand, bool up, Val* old) {
-    Val left = expr(e, operand);
+    Val left = changed_place(e, operand);
     if (e->why != nullptr) return Val{};
     if (!left.is_lvalue) return fail(e, "an increment of this");
     if (left.bit_width == 0 && is_atomic(e, left)) {
@@ -9329,7 +9338,11 @@ Val unary_expr(Emit* e, u32 node) {
             return increment(e, n.first, op == Tok::PlusPlus, &old);
         }
         case Tok::Star: {
-            Val pointer = rvalue(e, n.first);
+            Val pointer = expr(e, n.first);
+            if (e->why != nullptr) return Val{};
+            const bool object = pointer.is_lvalue && pointer.scalar.kind == kNone && canonical_type(s, pointer.type).kind == TypeKind::Record;
+            if (object) pointer = through_conversion(e, pointer, false, false, object_as(e, n.first, pointer), OperandWanted{0, true, false});
+            if (e->why == nullptr && pointer.is_lvalue) pointer = load(e, pointer);
             if (e->why != nullptr) return Val{};
             if (pointer.scalar.kind != kPointer) return fail(e, "an indirection through this");
             // (Through a pointer to a function: the function, whose address the pointer is.)
@@ -9938,7 +9951,9 @@ Val conditional_made(Emit* e, u32 node, Str into) {
             // (A lambda, of two that capture nothing: the pointer to its function.)
             values[i] = closure_pointer(e, operands[i], typed.type & ~kQualMask).text;
         } else {
-            Val v = rvalue(e, operands[i]);
+            // (An object: what its class converts to the result's type by.)
+            const bool object = sc.kind != kVoid && canonical_type(s, body_expr(&e->typer, operands[i]).type).kind == TypeKind::Record;
+            Val v = object ? rvalue_for(e, operands[i], canonical(s, typed.type) & ~kQualMask) : rvalue(e, operands[i]);
             if (e->why == nullptr && sc.kind != kVoid && canonical_type(s, typed.type).kind == TypeKind::MemberPointer) {
                 // (A null pointer constant on the other side, "c ? &T::m : 0": the null of a
                 // pointer to a data member is -1.)
@@ -10169,9 +10184,10 @@ static bool reference_takes_value(Sema* s, Val v, QualType referred) {
 // for an object of a class, what its conversion function gives: the object a reference it
 // returns refers to ("operator double&()"), or else the value it returns ("operator double()"
 // for a "const double&", [dcl.init.ref]/5.4.1), again for a temporary.
-Val referent_for(Emit* e, Val v, QualType referred) {
+Val referent_for(Emit* e, Val v, QualType reference) {
     Sema* s = e->s;
     if (e->why != nullptr) return Val{};
+    const QualType referred = canonical_type(s, reference).a;
     if (reference_takes_value(s, v, referred)) return load(e, v);
     if (!v.is_lvalue || v.type == 0 || is_unresolved(s, v.type) || is_unresolved(s, referred) || canonical_type(s, v.type).kind != TypeKind::Record) return v;
     QualType to = canonical(s, referred) & ~kQualMask;
@@ -10180,7 +10196,9 @@ Val referent_for(Emit* e, Val v, QualType referred) {
     Scalar held = scalar_of(s, to);
     if (held.kind == kNone || held.kind == kVoid) return v;
     u32 inst = 0;
-    u32 fn = class_conversion_to(s, object_type(s, v), to, &inst, false);
+    u32 fn = 0;
+    QualType in_class = 0;
+    if (value_conversion(s, type_reference(s, canonical(s, v.type), v.rvalue), reference, false, &fn, &inst, &in_class) != 1) fn = class_conversion_to(s, object_type(s, v), to, &inst, false);
     QualType returned = fn != 0 ? conversion_target(s, fn, inst) : 0;
     if (returned != 0 && !is_unresolved(s, returned) && is_reference(s, returned)) {
         QualType returned_to = canonical(s, canonical_type(s, returned).a) & ~kQualMask;
@@ -10195,7 +10213,33 @@ Val referent_for(Emit* e, Val v, QualType referred) {
             return object;
         }
     }
+    if (in_class != 0) {
+        const Val made = member_result(e, v, fn, inst, returned);
+        if (e->why != nullptr) return Val{};
+        return convert(e, made.is_lvalue ? load(e, made) : made, to, false);
+    }
     return through_conversion_to(e, v, to, v.rvalue, false);
+}
+
+// What "++x" or "x += y" changes: the operand `node`, or for an object of a class what its conversion function to a reference gives.
+static Val changed_place(Emit* e, u32 node) {
+    Sema* s = e->s;
+    Val v = expr(e, node);
+    if (e->why != nullptr || !v.is_lvalue || v.scalar.kind != kNone || v.type == 0 || canonical_type(s, v.type).kind != TypeKind::Record) return v;
+    u32 inst = 0;
+    OperandWanted wanted = {};
+    wanted.place = true;
+    const u32 fn = class_operand_function(s, object_as(e, node, v), false, &inst, wanted);
+    const QualType returned = fn != 0 ? conversion_target(s, fn, inst) : 0;
+    if (returned == 0 || is_unresolved(s, returned) || canonical_type(s, returned).kind != TypeKind::LValueRef) return v;
+    const Val made = call_given(e, 0, fn, inst, returned, &v, 1, Str{});
+    if (e->why != nullptr) return Val{};
+    Val object = {};
+    object.text = made.text;
+    object.type = canonical(s, canonical_type(s, returned).a);
+    object.scalar = scalar_of(s, object.type);
+    object.is_lvalue = true;
+    return object;
 }
 
 Str converted_for_reference(Emit* e, u32 arg, QualType to) {
@@ -10760,7 +10804,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 if (e->why != nullptr) return Val{};
                 if (given_here != nullptr) referred = given_converted(e, referred, canonical_type(s, param).a);
                 if (e->why != nullptr) return Val{};
-                referred = referent_for(e, referred, canonical_type(s, param).a);
+                referred = referent_for(e, referred, param);
                 if (!referred.is_lvalue) {
                     // A reference to a value that is not an object yet: the value is put in a
                     // temporary, as the referred type, and that is what is referred to.
@@ -11046,13 +11090,17 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
 // The object `object` as a number or a pointer: its class's conversion function is called
 // (the one semantic analysis types the expression by: every conversion function of the class
 // to something that is not a class is to one type).
+// (`wanted`: what a built-in operator takes there, operand_wanted.)
 // (`as`: the object's type as a reference to it, "D&&" of an rvalue, where that is known: "operator bool() &&" converts no other.)
-Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool, QualType as) {
+Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool, QualType as, OperandWanted wanted) {
     Sema* s = e->s;
     if (e->why != nullptr) return Val{};
     if (as == 0) as = object.type;
     u32 inst = 0;
-    u32 fn = class_scalar_function(s, as, explicit_too, &inst);
+    u32 told = 0;
+    QualType holder = 0;
+    if (to_bool && value_conversion(s, as, type_builtin(s, Builtin::Bool), true, &told, &inst, &holder) == 1) return member_result(e, object, told, inst, conversion_target(s, told, inst));
+    u32 fn = class_operand_function(s, as, explicit_too, &inst, wanted);
     // (With none that converts implicitly, an explicit one, which direct-initialization takes:
     // "ID(Forward<T>(Other))" of a member that is a number, given an object of the class.)
     if (fn == 0 && !explicit_too) fn = class_scalar_function(s, as, true, &inst);
@@ -11102,7 +11150,7 @@ Val arrow_star_object(Emit* e, u32 node) {
     if (typed.type == 0 || canonical_type(e->s, typed.type).kind != TypeKind::Record) return rvalue(e, node);
     Val object = expr(e, node);
     if (e->why != nullptr) return Val{};
-    return through_conversion(e, object, false, false, object_as(e, node, object));
+    return through_conversion(e, object, false, false, object_as(e, node, object), OperandWanted{0, true, false});
 }
 
 // The object `object` cast to the type `to`, a number or a pointer: through the conversion
@@ -11114,6 +11162,9 @@ Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue, bool di
     if (e->why != nullptr) return Val{};
     u32 inst = 0;
     QualType cls = rvalue ? type_reference(s, object.type, true) : object.type;
+    u32 told = 0;
+    QualType holder = 0;
+    if (value_conversion(s, type_reference(s, canonical(s, object.type), rvalue), to, direct, &told, &inst, &holder) == 1) return member_result(e, object, told, inst, conversion_target(s, told, inst));
     u32 fn = scalar_of(s, to).kind != kBool ? class_scalar_function(s, cls, false, &inst) : 0;
     if (direct && fn != 0) {
         // (A cast: an explicit one to that very type before one whose result is converted again, "(int)x" by "explicit operator
@@ -11160,7 +11211,14 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     bool makes_object = !by_reference && sc.kind == kNone && canonical_type(s, value_type).kind == TypeKind::Record;
     if ((sc.kind == kNone && !refers_to_object && !makes_object) || sc.kind == kVoid) return fail(e, "a value of this type");
     bool unknown = false;
-    if ((function_facts(s, fn, inst, &unknown) & kFactVirtual) != 0 || unknown) return fail(e, "a conversion function that may be virtual");
+    const bool is_virtual = (function_facts(s, fn, inst, &unknown) & kFactVirtual) != 0;
+    if (unknown) return fail(e, "a conversion function that may be virtual");
+    if (is_virtual) {
+        // (Called through the object's table, as any virtual function is.)
+        Val made = call_given(e, 0, fn, inst, target, &object, 1, Str{});
+        if (e->why != nullptr || makes_object || refers_to_object || !made.is_lvalue) return made;
+        return load(e, made);
+    }
     // The function may be a base's: it is given that part of the object.
     Why why = Why::None;
     const RecordLayout* layout = sema_type_layout(s, object.type, &why);
@@ -14564,14 +14622,15 @@ Val call_expr(Emit* e, u32 node) {
             // (Or an object of a class with no operator(), whose conversion function to a pointer
             // to a function is called first: the call is of what it gives, [over.call.object].)
             bool through_object = false;
+            u32 convert = 0;
+            u32 convert_inst = 0;
             if (pc.kind == TypeKind::Record) {
                 u32 member = 0;
                 u32 member_inst = 0;
                 Why member_why = Why::None;
-                u32 convert_inst = 0;
-                u32 convert = lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No
-                                  ? class_pointer_function(s, type_reference(s, canonical(s, pointed.type), pointed.category != kLvalue), &convert_inst)
-                                  : 0;
+                convert = lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No
+                              ? class_pointer_function(s, type_reference(s, canonical(s, pointed.type), pointed.category != kLvalue), &convert_inst)
+                              : 0;
                 QualType gives = convert != 0 ? conversion_target(s, convert, convert_inst) : 0;
                 const Type gc = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives) : Type{};
                 if (gc.kind == TypeKind::Pointer && canonical_type(s, gc.a).kind == TypeKind::Function) {
@@ -14586,7 +14645,7 @@ Val call_expr(Emit* e, u32 node) {
                 if (through_object) {
                     Val object = expr(e, through);
                     if (e->why != nullptr) return Val{};
-                    target = through_conversion(e, object, false, false, object_as(e, through, object));
+                    target = member_result(e, object, convert, convert_inst, conversion_target(s, convert, convert_inst));
                 } else {
                     target = by_reference ? with_address(e, expr(e, through)) : rvalue(e, through);
                 }
@@ -15954,7 +16013,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
         object = load(e, object);
         if (e->why != nullptr) return;
     } else {
-        object = referent_for(e, object, referred);
+        object = referent_for(e, object, field_type);
         if (e->why != nullptr) return;
     }
     if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
@@ -17580,9 +17639,9 @@ Val subscript_expr(Emit* e, u32 node) {
     Expr converted = {};
     if (whole.type != 0 && canonical_type(s, whole.type).kind == TypeKind::Record) {
         // Of an object whose class converts to a pointer, "operator T*()": what that gives.
-        if (class_scalar_conversion(s, whole, false, &converted) != 1) return fail(e, "a subscript of an object of a class with no conversion to a pointer");
+        if (class_operand_conversion(s, whole, false, &converted, OperandWanted{0, true, false}) != 1) return fail(e, "a subscript of an object of a class with no conversion to a pointer");
         a = expr(e, n.first);
-        if (e->why == nullptr) a = through_conversion(e, a, false, false, object_as(e, n.first, a));
+        if (e->why == nullptr) a = through_conversion(e, a, false, false, object_as(e, n.first, a), OperandWanted{0, true, false});
         if (e->why == nullptr && a.scalar.kind != kPointer) a = convert(e, a, converted.type, false);
     } else {
         a = rvalue(e, n.first);
@@ -20728,12 +20787,32 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             e->m->uses_memcpy = true;
             putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(to), align, S(from.text),
                  static_cast<unsigned long long>(size));
-        } else if (canonical_type(s, element).kind == TypeKind::Record && ac.b <= 8) {
+        } else if (canonical_type(s, element).kind == TypeKind::Record && ac.b <= 64) {
             u64 each = size / ac.b;
+            // (Each by the constructor its own initialization chooses, [dcl.struct.bind]/1: of "= a" none that is explicit.)
+            Expr given = {};
+            given.type = canonical(s, canonical_type(s, from.type).a) | qt_quals(canonical(s, from.type));
+            given.category = body_expr(&e->typer, init).category == kLvalue ? kLvalue : kXvalue;
+            const OverloadResult made = resolve_constructor(s, element, &given, 1, !direct_initialized(s, d.init), false);
+            const bool chosen = made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone;
+            const bool moved = made.kind == Overload::Chosen && made.implicit == kImplicitMove;
             for (u64 i = 0; i < ac.b && e->why == nullptr; ++i) {
                 Str into = offset_address(e, to, each * i);
                 Str out_of = offset_address(e, from.text, each * i);
-                copy_object(e, into, out_of, element, false, 0);
+                if (moved) {
+                    call_special(e, element, kSpecialMove, into, out_of, false);
+                } else if (chosen) {
+                    Val object = {};
+                    object.text = out_of;
+                    object.type = given.type;
+                    object.is_lvalue = true;
+                    object.rvalue = given.category == kXvalue;
+                    e->call_given = &object;
+                    e->call_given_count = 1;
+                    emit_call(e, init, made.decl, made.inst, 0, false, nullptr, 0, false, into);
+                } else {
+                    copy_object(e, into, out_of, element, false, 0);
+                }
             }
         } else {
             fail(e, "a structured binding's copy of an array of this kind");
@@ -20914,7 +20993,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             flush_temps(e);
             return;
         }
-        object = referent_for(e, object, referred);
+        object = referent_for(e, object, type);
         if (e->why != nullptr) return;
         bool number_held = false;
         if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
@@ -21600,7 +21679,7 @@ void range_for_statement(Emit* e, u32 node) {
     if (element.text.len != 0 && by_reference && !is_class) {
         // An element of another type than the one referred to, "for (const int64& V : Int32s)":
         // its value, which the reference is bound to a temporary of below. ([dcl.init.ref]/5.4)
-        element = referent_for(e, element, held);
+        element = referent_for(e, element, var_type);
         if (e->why != nullptr) return;
     }
     if (element.text.len != 0) {
@@ -29844,9 +29923,12 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
     char access = target.data[access_at];
     if (access != 'U' && access != 'M' && access != 'E') return Str{};
     QualType type = decl_type(s, fn, inst);
-    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    // (A conversion function returns what it converts to, which its type does not say.)
+    if (p->decls.data[fn].name == kNameConversion) ft.a = conversion_target(s, fn, inst);
     // (A thunk of a __vectorcall function would have to pass its arguments on in that convention: not generated.)
     if (ft.kind != TypeKind::Function || (ft.flags & kTypeVariadic) || declared_convention(s, fn, inst) != 0 || (ft.flags & kTypeVectorcall)) return Str{};
+    if (ft.a == 0 || is_unresolved(s, ft.a)) return Str{};
     Passing result = result_passing(m, s, ft.a, true);
     if (result.how == kPassBad) return Str{};
     // A covariant result: how it is moved, from the class `fn` returns to `sig`'s.

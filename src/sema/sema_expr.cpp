@@ -4954,42 +4954,46 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
     QualType target = end < limit ? read_type_id(s, op_tok + 1, end, t->env) : 0;
     if (target == 0 || is_unresolved(s, target)) return false;
     Entity stack[32] = {};
-    u32 count = 0;
-    stack[count++] = cls;
-    for (u32 next = 0; next < count; ++next) {
-        u32 def = 0;
-        u32 env = 0;
-        Why why = Why::None;
-        if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why)) return false;
-        u32 scope = p->decls.data[def].own_scope;
-        const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
-        // (A function that is no template is the one named before a template that could be too: two passes.)
-        for (u32 pass = 0; pass < 2; ++pass)
-        for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
-            const Decl& d = p->decls.data[x];
-            if (pass == 0 && !(d.scope == scope && d.kind == DeclKind::Function && !(d.flags & kDeclTemplated))) continue;
-            if (pass == 1 && !(d.scope == scope && d.kind == DeclKind::FunctionTemplate)) continue;
-            if (d.scope == scope && d.kind == DeclKind::FunctionTemplate && d.target != 0) {
-                // "a.operator int()" of "template <class T> operator T()": its instance for it.
-                u32 made = 0;
-                if (deduce_conversion(s, x, env, target, &made) == 1) {
-                    *decl = d.target;
-                    *inst = made;
-                    return true;
+    // (A function that is no template is the one named before a template that could be, and one of the class itself before a base's:
+    // the class's functions, its templates, those of its bases in the same order, as clang looks.)
+    for (u32 pass = 0; pass < 4; ++pass) {
+        const DeclKind wanted = pass % 2 == 0 ? DeclKind::Function : DeclKind::FunctionTemplate;
+        const bool of_bases = pass >= 2;
+        u32 count = 0;
+        stack[count++] = cls;
+        for (u32 next = 0; next < count; ++next) {
+            u32 def = 0;
+            u32 env = 0;
+            Why why = Why::None;
+            if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why)) return false;
+            u32 scope = p->decls.data[def].own_scope;
+            const u32* found = scope != 0 && of_bases == (next != 0) ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+            for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+                const Decl& d = p->decls.data[x];
+                if (d.scope != scope || d.kind != wanted) continue;
+                if (d.kind == DeclKind::FunctionTemplate) {
+                    // "a.operator int()" of "template <class T> operator T()": its instance for it.
+                    u32 made = 0;
+                    if (d.target != 0 && deduce_conversion(s, x, env, target, &made) == 1) {
+                        *decl = d.target;
+                        *inst = made;
+                        return true;
+                    }
+                    continue;
                 }
-                continue;
+                if (d.flags & kDeclTemplated) continue;
+                QualType converts_to = conversion_target(s, x, env);
+                if (converts_to == 0 || is_unresolved(s, converts_to) || canonical(s, converts_to) != canonical(s, target)) continue;
+                *decl = x;
+                *inst = env;
+                return true;
             }
-            if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
-            QualType converts_to = conversion_target(s, x, env);
-            if (converts_to == 0 || is_unresolved(s, converts_to) || canonical(s, converts_to) != canonical(s, target)) continue;
-            *decl = x;
-            *inst = env;
-            return true;
+            if (!of_bases) break;
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 0;
+            if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
+            for (u32 i = 0; i < base_count && count < 32; ++i) stack[count++] = Entity{bases[i].decl, bases[i].inst};
         }
-        const BaseSpec* bases = nullptr;
-        u32 base_count = 0;
-        if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
-        for (u32 i = 0; i < base_count && count < 32; ++i) stack[count++] = Entity{bases[i].decl, bases[i].inst};
     }
     return false;
 }
@@ -5667,7 +5671,14 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             if (by_conversion == 0) t->invalid = true;
             // (A conversion to a pointer to a function: the call is a call of what it gives, a
             // surrogate call function, [over.call.object]; it returns what that function does.)
-            const Type target = by_conversion == 1 && converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
+            Type target = by_conversion == 1 && converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
+            if (by_conversion != 0 && target.kind != TypeKind::Pointer) {
+                // (Of several, "operator int()" beside it: the one to a pointer.)
+                u32 pointer_inst = 0;
+                const u32 pointer = class_pointer_function(s, type_reference(s, canonical(s, object.type), object.category != kLvalue), &pointer_inst);
+                const QualType gives = pointer != 0 ? conversion_target(s, pointer, pointer_inst) : 0;
+                if (gives != 0 && !is_unresolved(s, gives)) target = canonical_type(s, gives);
+            }
             const Type pointee = target.kind == TypeKind::Pointer ? canonical_type(s, target.a) : Type{};
             // (Its one conversion is to something else, "explicit operator bool()" of TUniquePtr:
             // no surrogate, so no call, as std::is_invocable_r_v<void, TUniquePtr<T>, int&> asks.)
@@ -7438,7 +7449,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (!member_decl(t, *target, &found, &inst, &object_quals, &category, depth, &written_less)) return unknown();
         DeclKind kind = p->decls.data[found].kind;
         if (kind == DeclKind::Function && p->decls.data[found].name == kNameConversion) {
-            // "a.operator T()": that conversion function, which gives a T.
+            // "a.operator T()": that conversion function, which gives a T; of several, the one for the object.
+            found = conversion_named(s, found, inst, object_quals, category != kLvalue);
             QualType converts_to = argc == 0 ? conversion_target(s, found, inst) : 0;
             if (converts_to == 0 || is_unresolved(s, converts_to)) return unknown();
             judge_chosen(t, found);
@@ -8353,7 +8365,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             continue;
         }
         if (op == Tok::Comma || (op == Tok::Amp && count == 1)) continue;  // take a class as it is
-        int k = class_scalar_conversion(s, operands[i], to_bool, &plain[i]);
+        int k = class_operand_conversion(s, operands[i], to_bool, &plain[i], operand_wanted(s, op, count == 2 ? operands[1 - i] : Expr{}, i == 0));
         if (k == 0) possible = 0;
         if (k < 0 && possible != 0) possible = -1;
     }
@@ -10771,6 +10783,18 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                     if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);
                 }
             }
+            if (simple && converts != 0 && co.kind != TypeKind::Vector) {
+                // (Of several conversion functions, or by a conversion of the number one gives: what the other operand is, where the
+                // class is not made from it, "c ? x : 3" of a class with "operator int()" and "operator double()".)
+                u32 fn = 0;
+                u32 fn_inst = 0;
+                QualType holder = 0;
+                const QualType wanted = canonical(s, decayed(s, other)) & ~kQualMask;
+                if (value_conversion(s, type_reference(s, object.type, object.category != kLvalue), wanted, false, &fn, &fn_inst, &holder) == 1) {
+                    OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
+                    if (r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate)) return prvalue(wanted);
+                }
+            }
             if (co.kind == TypeKind::Pointer && converts == -1) {
                 // (Of several conversion functions, "operator bool()" and "operator FValue*()",
                 // none to the other's pointer: only the other can become the class, "c ? Ref :
@@ -10845,7 +10869,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 // converts to is what is chosen, "c ? c1 : c2" of two classes whose one conversion is to int.
                 Expr from_a = {};
                 Expr from_b = {};
-                if (class_scalar_conversion(s, a, false, &from_a) == 1 && class_scalar_conversion(s, b, false, &from_b) == 1 && from_a.type != 0 && from_b.type != 0 &&
+                if (class_operand_conversion(s, a, false, &from_a, OperandWanted{}) == 1 && class_operand_conversion(s, b, false, &from_b, OperandWanted{}) == 1 && from_a.type != 0 && from_b.type != 0 &&
                     !is_unresolved(s, from_a.type) && !is_unresolved(s, from_b.type)) {
                     const Type fa = canonical_type(s, from_a.type);
                     const Type fb = canonical_type(s, from_b.type);
@@ -11859,19 +11883,19 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     // conversion function makes it a pointer for the built-in one. view_interface's
                     // "template <random_access_range R = D> operator[]" of a view that is none.)
                     Expr pointer = {};
-                    if (r.kind == Overload::None && t->judging && class_scalar_conversion(s, object, false, &pointer) == 0) t->invalid = true;
+                    if (r.kind == Overload::None && t->judging && class_operand_conversion(s, object, false, &pointer, OperandWanted{0, true, false}) == 0) t->invalid = true;
                     return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : quick.type != 0 ? quick : unknown();
                 }
                 // A class with no operator[] of its own: "[]" is built in, of what its one
                 // conversion function to a pointer gives, "operator T*()" (rcScopedDelete).
                 Expr converted = {};
-                if (t->in_template || class_scalar_conversion(s, object, false, &converted) != 1) return unknown();
+                if (t->in_template || class_operand_conversion(s, object, false, &converted, OperandWanted{0, true, false}) != 1) return unknown();
                 if (canonical_type(s, converted.type).kind == TypeKind::Pointer) {
                     object = converted;
                 } else {
                     // ("t[u]" of a number's class and a pointer's: "u[t]", the index the object.)
                     Expr other = index;
-                    if (index.type != 0 && canonical_type(s, index.type).kind == TypeKind::Record && class_scalar_conversion(s, index, false, &other) != 1) return unknown();
+                    if (index.type != 0 && canonical_type(s, index.type).kind == TypeKind::Record && class_operand_conversion(s, index, false, &other, OperandWanted{0, true, false}) != 1) return unknown();
                     if (other.type == 0 || canonical_type(s, decayed(s, other)).kind != TypeKind::Pointer) return unknown();
                     object = other;
                     index = converted;
@@ -11882,7 +11906,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // conversion function to a number or an enum gives.)
             if (index.type != 0 && canonical_type(s, index.type).kind == TypeKind::Record) {
                 Expr converted = {};
-                if (class_scalar_conversion(s, index, false, &converted) != 1) return unknown();
+                if (class_operand_conversion(s, index, false, &converted, OperandWanted{}) != 1) return unknown();
                 index = converted;
             }
             if (index.type == 0) return unknown();

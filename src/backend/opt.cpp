@@ -426,9 +426,11 @@ void optimize_function(Driver* d, u32 index) {
         const DebugVar* vars = m->debug_vars.data + f->first_debug_var;
         for (u32 i = 0; i < f->debug_var_count; i++) o->followed.push(vars[i].slot & DEBUG_VAR_IN_CORO ? 0 : op_value(vars[i].slot + 1));
         View v = function_view(m, *f);
-        Body bodies[3] = {};
+        Body bodies[4] = {};
         if (opt_inline(o, v, &bodies[0], &f->personality)) v = body_view(&bodies[0], o);
+        if (opt_turn(o, v, &bodies[3])) v = body_view(&bodies[3], o);
         opt_rebuild(o, v, &bodies[1]);
+        opt_jumps(o, &bodies[1]);
         opt_clean(o, body_view(&bodies[1], o), &bodies[2]);
         store_body(o, f, &bodies[2]);
         f->coro_frame = o->followed.data[0];
@@ -514,7 +516,7 @@ void drop_functions(Driver* d) {
 }  // namespace
 
 bool opt_passes(const char* letters, u32* off) {
-    static constexpr char names[] = "ipfrlbud";
+    static constexpr char names[] = "ipfrlbudtj";
     for (; *letters; letters++) {
         const char* at = strchr(names, *letters);
         if (!at) return false;

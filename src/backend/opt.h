@@ -20,7 +20,9 @@ enum : u32 {
     OPT_BRANCH = 32,    // b: branches that always go one way, blocks joined
     OPT_UNWIND = 64,    // u: calls that cannot throw have no cleanup
     OPT_DROP = 128,     // d: functions nothing refers to are not generated
-    OPT_ALL = 255,
+    OPT_TURN = 256,     // t: loops test at their end
+    OPT_JUMP = 512,     // j: jumps that lead to a jump
+    OPT_ALL = 1023,
 };
 struct OptOptions {
     u32 off;     // OPT_* not to do

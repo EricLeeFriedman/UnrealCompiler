@@ -130,9 +130,11 @@ bool fixed_alloca(Opt* o, const Inst& inst, u64* size);
 
 // ---- the passes -----------------------------------------------------------------------------------
 
-// Each reads `in` and writes `out`; false: there was nothing to do, and `out` was not touched.
+// Each reads `in` and writes `out`, but for one. False: there was nothing to do, and `out` was not touched.
 bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality);
+bool opt_turn(Opt* o, const View& in, Body* out);
 void opt_rebuild(Opt* o, const View& in, Body* out);
+void opt_jumps(Opt* o, Body* b);  // (in place)
 void opt_clean(Opt* o, const View& in, Body* out);
 
 // ---- constants (opt_fold.cpp) ---------------------------------------------------------------------

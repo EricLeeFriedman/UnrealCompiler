@@ -471,22 +471,22 @@ L0:
 
 define internal i32 @"?t5@judged@@YAHXZ"() {
 L0:
-  %m0 = alloca [16 x i8], align 4
-  %m1 = alloca [8 x i8], align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 16, i1 false)
+  %m0 = alloca [8 x i8], align 4
+  %m1 = alloca [16 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 8, i1 false)
-  store i32 1, ptr %m0, align 4
+  store i32 8, ptr %m0, align 4
   %t0 = getelementptr inbounds i8, ptr %m0, i64 4
-  store i32 2, ptr %t0, align 4
-  %t1 = getelementptr inbounds i8, ptr %m0, i64 8
-  call void @llvm.memset.p0.i64(ptr align 4 %t1, i8 0, i64 8, i1 false)
-  store i32 3, ptr %t1, align 4
+  store i32 9, ptr %t0, align 4
+  %t1 = load i64, ptr %m0, align 4
+  call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 16, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 8, i1 false)
-  store i32 8, ptr %m1, align 4
+  store i32 1, ptr %m1, align 4
   %t2 = getelementptr inbounds i8, ptr %m1, i64 4
-  store i32 9, ptr %t2, align 4
-  %t3 = load i64, ptr %m1, align 4
-  %t4 = call i32 @"??$k@UP@judged@@$01@judged@@YAHAEAY01$$CBUP@0@U10@@Z"(ptr %m0, i64 %t3)
+  store i32 2, ptr %t2, align 4
+  %t3 = getelementptr inbounds i8, ptr %m1, i64 8
+  call void @llvm.memset.p0.i64(ptr align 4 %t3, i8 0, i64 8, i1 false)
+  store i32 3, ptr %t3, align 4
+  %t4 = call i32 @"??$k@UP@judged@@$01@judged@@YAHAEAY01$$CBUP@0@U10@@Z"(ptr %m1, i64 %t1)
   ret i32 %t4
 }
 
@@ -629,10 +629,10 @@ L0:
 define internal i32 @"?t16@judged@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %t0 = call ptr @"??$?0PEBDPEBD@Zg@judged@@QEAA@PEBD0@Z"(ptr %m0, ptr @.str.0, ptr @.str.1)
-  %t1 = load i8, ptr %m0, align 1
-  %t2 = trunc i32 0 to i8
-  %t3 = call i32 @"?g@judged@@YAHUZg@1@D@Z"(i8 %t1, i8 %t2)
+  %t0 = trunc i32 0 to i8
+  %t1 = call ptr @"??$?0PEBDPEBD@Zg@judged@@QEAA@PEBD0@Z"(ptr %m0, ptr @.str.0, ptr @.str.1)
+  %t2 = load i8, ptr %m0, align 1
+  %t3 = call i32 @"?g@judged@@YAHUZg@1@D@Z"(i8 %t2, i8 %t0)
   ret i32 %t3
 }
 

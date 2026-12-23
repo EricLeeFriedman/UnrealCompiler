@@ -368,9 +368,9 @@ L0:
   %t1 = call i32 @"?lt@?$Set@NV<lambda_2084_arg_130>@?A0x74C3D617@@@lc@@SAHNN@Z"(double 0x4004000000000000, double 0x3FF8000000000000)
   %t2 = mul nsw i32 %t1, 2
   %t3 = add nsw i32 %t0, %t2
-  %t4 = trunc i32 1 to i8
-  %t5 = trunc i32 200 to i8
-  %t6 = call i32 @"?lt@?$Set@EV<lambda_2084_arg_132>@?A0x74C3D617@@@lc@@SAHEE@Z"(i8 %t4, i8 %t5)
+  %t4 = trunc i32 200 to i8
+  %t5 = trunc i32 1 to i8
+  %t6 = call i32 @"?lt@?$Set@EV<lambda_2084_arg_132>@?A0x74C3D617@@@lc@@SAHEE@Z"(i8 %t5, i8 %t4)
   %t7 = mul nsw i32 %t6, 4
   %t8 = add nsw i32 %t3, %t7
   ret i32 %t8
@@ -1432,9 +1432,9 @@ L0:
   %v315 = alloca i32, align 4
   store i32 %a0, ptr %v314, align 4
   store i32 %a1, ptr %v315, align 4
-  %t0 = load i32, ptr %v314, align 4
-  %t1 = load i32, ptr %v315, align 4
-  %t2 = call zeroext i1 @"lambda.33"(ptr %m0, i32 %t0, i32 %t1)
+  %t0 = load i32, ptr %v315, align 4
+  %t1 = load i32, ptr %v314, align 4
+  %t2 = call zeroext i1 @"lambda.33"(ptr %m0, i32 %t1, i32 %t0)
   %t3 = zext i1 %t2 to i32
   ret i32 %t3
 }
@@ -1460,9 +1460,9 @@ L0:
   %v315 = alloca double, align 8
   store double %a0, ptr %v314, align 8
   store double %a1, ptr %v315, align 8
-  %t0 = load double, ptr %v314, align 8
-  %t1 = load double, ptr %v315, align 8
-  %t2 = call zeroext i1 @"lambda.34"(ptr %m0, double %t0, double %t1)
+  %t0 = load double, ptr %v315, align 8
+  %t1 = load double, ptr %v314, align 8
+  %t2 = call zeroext i1 @"lambda.34"(ptr %m0, double %t1, double %t0)
   %t3 = zext i1 %t2 to i32
   ret i32 %t3
 }
@@ -1490,9 +1490,9 @@ L0:
   %v315 = alloca i8, align 1
   store i8 %a0, ptr %v314, align 1
   store i8 %a1, ptr %v315, align 1
-  %t0 = load i8, ptr %v314, align 1
-  %t1 = load i8, ptr %v315, align 1
-  %t2 = call zeroext i1 @"lambda.35"(ptr %m0, i8 %t0, i8 %t1)
+  %t0 = load i8, ptr %v315, align 1
+  %t1 = load i8, ptr %v314, align 1
+  %t2 = call zeroext i1 @"lambda.35"(ptr %m0, i8 %t1, i8 %t0)
   %t3 = zext i1 %t2 to i32
   ret i32 %t3
 }
@@ -1518,9 +1518,9 @@ L0:
   %v322 = alloca i32, align 4
   store i32 %a0, ptr %v321, align 4
   store i32 %a1, ptr %v322, align 4
-  %t0 = load i32, ptr %v321, align 4
-  %t1 = load i32, ptr %v322, align 4
-  %t2 = call zeroext i1 @"lambda.36"(ptr %m0, i32 %t0, i32 %t1)
+  %t0 = load i32, ptr %v322, align 4
+  %t1 = load i32, ptr %v321, align 4
+  %t2 = call zeroext i1 @"lambda.36"(ptr %m0, i32 %t1, i32 %t0)
   br i1 %t2, label %L1, label %L2
 L1:
   br label %L3
@@ -1552,9 +1552,9 @@ L0:
   %v322 = alloca double, align 8
   store double %a0, ptr %v321, align 8
   store double %a1, ptr %v322, align 8
-  %t0 = load double, ptr %v321, align 8
-  %t1 = load double, ptr %v322, align 8
-  %t2 = call zeroext i1 @"lambda.37"(ptr %m0, double %t0, double %t1)
+  %t0 = load double, ptr %v322, align 8
+  %t1 = load double, ptr %v321, align 8
+  %t2 = call zeroext i1 @"lambda.37"(ptr %m0, double %t1, double %t0)
   br i1 %t2, label %L1, label %L2
 L1:
   br label %L3

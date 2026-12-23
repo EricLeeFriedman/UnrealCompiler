@@ -1817,58 +1817,58 @@ L0:
   %m3 = alloca [48 x i8], align 8
   %m4 = alloca [4 x i8], align 4
   %m5 = alloca [4 x i8], align 4
-  %m6 = alloca [16 x i8], align 8
-  %m7 = alloca [8 x i8], align 4
-  %m8 = alloca [16 x i8], align 8
-  %m9 = alloca [48 x i8], align 8
-  %m10 = alloca [4 x i8], align 4
+  %m6 = alloca [4 x i8], align 4
+  %m7 = alloca [16 x i8], align 8
+  %m8 = alloca [8 x i8], align 4
+  %m9 = alloca [16 x i8], align 8
+  %m10 = alloca [48 x i8], align 8
   %m11 = alloca [4 x i8], align 4
   %m12 = alloca [4 x i8], align 4
   %m13 = alloca [16 x i8], align 8
   %v317 = alloca [1 x i8], align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v317, ptr align 1 %m0, i64 1, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 %m3, i8 0, i64 24, i1 false)
-  store i32 1, ptr %m3, align 4
+  store i32 1, ptr %m4, align 4
+  store ptr %m4, ptr %m3, align 8
   %t0 = getelementptr inbounds i8, ptr %m3, i64 8
-  store i32 2, ptr %m4, align 4
-  store ptr %m4, ptr %t0, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
-  store i64 1, ptr %t1, align 8
-  %t2 = getelementptr inbounds i8, ptr %m3, i64 24
-  call void @llvm.memset.p0.i64(ptr align 8 %t2, i8 0, i64 24, i1 false)
-  store i32 3, ptr %t2, align 4
-  %t3 = getelementptr inbounds i8, ptr %t2, i64 8
-  store i32 4, ptr %m5, align 4
-  store ptr %m5, ptr %t3, align 8
+  store i64 1, ptr %t0, align 8
+  %t1 = getelementptr inbounds i8, ptr %m3, i64 16
+  store i32 2, ptr %m5, align 4
+  store ptr %m5, ptr %t1, align 8
+  %t2 = getelementptr inbounds i8, ptr %t1, i64 8
+  store i64 1, ptr %t2, align 8
+  %t3 = getelementptr inbounds i8, ptr %m3, i64 32
+  store i32 3, ptr %m6, align 4
+  store ptr %m6, ptr %t3, align 8
   %t4 = getelementptr inbounds i8, ptr %t3, i64 8
   store i64 1, ptr %t4, align 8
   store ptr %m3, ptr %m2, align 8
   %t5 = getelementptr inbounds i8, ptr %m2, i64 8
-  store i64 2, ptr %t5, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m6, ptr align 8 %m2, i64 16, i1 false)
-  %t6 = call ptr @"??0?$Lst@US@lp@@@lp@@QEAA@V?$initializer_list@US@lp@@@std@@@Z"(ptr %m1, ptr %m6)
+  store i64 3, ptr %t5, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m7, ptr align 8 %m2, i64 16, i1 false)
+  %t6 = call ptr @"??0?$Lst@V?$initializer_list@H@std@@@lp@@QEAA@V?$initializer_list@V?$initializer_list@H@std@@@std@@@Z"(ptr %m1, ptr %m7)
   %t7 = load i64, ptr %m1, align 4
+  call void @llvm.memset.p0.i64(ptr align 8 %m10, i8 0, i64 24, i1 false)
   store i32 1, ptr %m10, align 4
-  store ptr %m10, ptr %m9, align 8
-  %t8 = getelementptr inbounds i8, ptr %m9, i64 8
-  store i64 1, ptr %t8, align 8
-  %t9 = getelementptr inbounds i8, ptr %m9, i64 16
+  %t8 = getelementptr inbounds i8, ptr %m10, i64 8
   store i32 2, ptr %m11, align 4
-  store ptr %m11, ptr %t9, align 8
-  %t10 = getelementptr inbounds i8, ptr %t9, i64 8
-  store i64 1, ptr %t10, align 8
-  %t11 = getelementptr inbounds i8, ptr %m9, i64 32
-  store i32 3, ptr %m12, align 4
+  store ptr %m11, ptr %t8, align 8
+  %t9 = getelementptr inbounds i8, ptr %t8, i64 8
+  store i64 1, ptr %t9, align 8
+  %t10 = getelementptr inbounds i8, ptr %m10, i64 24
+  call void @llvm.memset.p0.i64(ptr align 8 %t10, i8 0, i64 24, i1 false)
+  store i32 3, ptr %t10, align 4
+  %t11 = getelementptr inbounds i8, ptr %t10, i64 8
+  store i32 4, ptr %m12, align 4
   store ptr %m12, ptr %t11, align 8
   %t12 = getelementptr inbounds i8, ptr %t11, i64 8
   store i64 1, ptr %t12, align 8
-  store ptr %m9, ptr %m8, align 8
-  %t13 = getelementptr inbounds i8, ptr %m8, i64 8
-  store i64 3, ptr %t13, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m13, ptr align 8 %m8, i64 16, i1 false)
-  %t14 = call ptr @"??0?$Lst@V?$initializer_list@H@std@@@lp@@QEAA@V?$initializer_list@V?$initializer_list@H@std@@@std@@@Z"(ptr %m7, ptr %m13)
-  %t15 = load i64, ptr %m7, align 4
-  %t16 = call i32 @"lambda.1"(ptr %v317, i64 %t7, i64 %t15)
+  store ptr %m10, ptr %m9, align 8
+  %t13 = getelementptr inbounds i8, ptr %m9, i64 8
+  store i64 2, ptr %t13, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m13, ptr align 8 %m9, i64 16, i1 false)
+  %t14 = call ptr @"??0?$Lst@US@lp@@@lp@@QEAA@V?$initializer_list@US@lp@@@std@@@Z"(ptr %m8, ptr %m13)
+  %t15 = load i64, ptr %m8, align 4
+  %t16 = call i32 @"lambda.1"(ptr %v317, i64 %t15, i64 %t7)
   ret i32 %t16
 }
 

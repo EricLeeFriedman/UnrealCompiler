@@ -1,0 +1,44 @@
+// Conversion functions to different types are different functions: each overrides the one to its
+// own type, and has its own place in the table, in the order they are declared.
+struct Cl { int k; };
+using Number = long long;
+struct Vf {
+    virtual ~Vf() {}
+    virtual operator int() { return 1; }
+    virtual operator long long() const { return 2; }
+    virtual int f(int) { return 3; }
+    virtual operator bool() const { return false; }
+    virtual int f(long) { return 4; }
+    virtual operator Cl() const { return Cl{5}; }
+    virtual operator short() const { return 6; }
+    virtual operator char*() { return nullptr; }
+};
+struct P { int q; virtual void o() {} };
+struct Vg : P, virtual Vf {
+    operator Cl() const override { return Cl{15}; }
+    operator Number() const override { return 12; }
+    operator bool() const override { return true; }
+};
+struct Vh : Vf {
+    operator short() const override { return 16; }
+    operator int() override { return 11; }
+};
+template <class T, class U> struct Two {
+    virtual operator T() const { return T(1); }
+    virtual operator U() const { return U(2); }
+};
+struct Tw : Two<int, short> { operator short() const override { return 20; } };
+template <class T> struct Of : Two<T, char> { operator T() const override { return T(30); } };
+int all(Vf& r) {
+    return r.operator int() + (int)r.operator long long() * 3 + r.operator bool() * 5 + r.operator Cl().k * 7 + r.operator short() * 11 + (r.operator char*() == nullptr) * 13 + r.f(1) * 17 + r.f(1L) * 19;
+}
+template <class T, class U> int both(const Two<T, U>& r) { return r.operator T() * 100 + r.operator U(); }
+// (Of the second base: called through a thunk, which returns what the function does.)
+struct M { virtual operator int() const { return 51; } virtual operator Cl() const { return Cl{52}; } virtual operator bool() const { return true; } virtual operator double() const { return 1.5; } virtual operator P*() const { return nullptr; } };
+struct Vm : P, M { operator int() const override { return 71; } operator Cl() const override { return Cl{72}; } operator bool() const override { return false; } operator double() const override { return 2.5; } operator P*() const override { return const_cast<Vm*>(this); } };
+int each(const M& m) { return m.operator int() * 3 + m.operator Cl().k * 5 + m.operator bool() * 7 + int(m.operator double() * 10) + (m.operator P*() != nullptr) * 11; }
+int run() {
+    Vf f; Vg g; Vh h; Tw t; Of<long> o;
+    M m; Vm vm;
+    return each(m) + each(vm) * 3 + all(f) + all(g) * 7 + all(h) * 11 + both(t) * 13 + both(o) * 17;
+}

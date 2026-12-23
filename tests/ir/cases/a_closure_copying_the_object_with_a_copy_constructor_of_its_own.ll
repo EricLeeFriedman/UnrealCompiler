@@ -64,23 +64,19 @@ L0:
 
 define linkonce_odr dso_local i32 @"?use@A@@QEAAHXZ"(ptr %this) comdat {
 L0:
-  %m0 = alloca [8 x i8], align 4
-  %m1 = alloca [8 x i8], align 4
-  %m2 = alloca [8 x i8], align 8
+  %m0 = alloca [8 x i8], align 8
   %this.addr = alloca ptr, align 8
   %v19 = alloca [8 x i8], align 4
   %v20 = alloca [8 x i8], align 4
   %v21 = alloca [8 x i8], align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = call ptr @"??0A@@QEAA@AEBU0@@Z"(ptr %m0, ptr %t0)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v19, ptr align 4 %m0, i64 8, i1 false)
+  %t1 = call ptr @"??0A@@QEAA@AEBU0@@Z"(ptr %v19, ptr %t0)
   %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = call ptr @"??0A@@QEAA@AEBU0@@Z"(ptr %m1, ptr %t2)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v20, ptr align 4 %m1, i64 8, i1 false)
+  %t3 = call ptr @"??0A@@QEAA@AEBU0@@Z"(ptr %v20, ptr %t2)
   %t4 = load ptr, ptr %this.addr, align 8
-  store ptr %t4, ptr %m2, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v21, ptr align 8 %m2, i64 8, i1 false)
+  store ptr %t4, ptr %m0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v21, ptr align 8 %m0, i64 8, i1 false)
   %t5 = call ptr @"lambda.0"(ptr %v19)
   %t6 = load ptr, ptr %this.addr, align 8
   %t7 = icmp eq ptr %t5, %t6

@@ -1,0 +1,6 @@
+// "{0, 0}" for a class made from pointers: 0 is a null pointer for each parameter it is converted to.
+namespace std { template <class T> struct initializer_list { const T* b; decltype(sizeof 0) n; constexpr initializer_list(): b(0), n(0) {} constexpr const T* begin() const { return b; } constexpr decltype(sizeof 0) size() const { return n; } }; }
+using np = decltype(nullptr);
+struct P { const void* const a; np b; int k; constexpr P(const void* const& x, const np& y) : a(x), b(y), k(1) {} template <class U = const void*, class V = np> constexpr P(U&& u, V&& v) requires(__is_constructible(const void* const, U) && __is_constructible(np, V)) : a(u), b(v), k(2) {} };
+struct M { int n; M(std::initializer_list<P> l) : n(l.size() * 10 + l.begin()->k) {} M(const M&) = default; M(M&&) = default; explicit M(int) : n(500) {} template <class I> M(I, I) : n(600) {} };
+int run() { M m{{0, 0}}; return m.n; }

@@ -19,14 +19,12 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
   %v21 = alloca i32, align 4
   %v22 = alloca [4 x i8], align 4
   %v23 = alloca [4 x i8], align 4
   store i32 0, ptr %v21, align 4
   %t0 = call ptr @"??0Held@@QEAA@H@Z"(ptr %v22, i32 5)
-  %t1 = call ptr @"??0Held@@QEAA@AEBU0@@Z"(ptr %m0, ptr %v22)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v23, ptr align 4 %m0, i64 4, i1 false)
+  %t1 = call ptr @"??0Held@@QEAA@AEBU0@@Z"(ptr %v23, ptr %v22)
   %t2 = call i32 @"lambda.0"(ptr %v23, i32 3)
   store i32 %t2, ptr %v21, align 4
   call void @"??1Held@@QEAA@XZ"(ptr %v23)
@@ -85,6 +83,4 @@ L1:
 }
 
 $"??1Held@@QEAA@XZ" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -29,7 +29,6 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [32 x i8], align 8
-  %m1 = alloca [32 x i8], align 8
   %v25 = alloca i32, align 4
   %v26 = alloca i32, align 4
   %v27 = alloca [3 x [8 x i8]], align 8
@@ -47,16 +46,15 @@ L0:
   store ptr %v25, ptr %t7, align 8
   %t8 = call ptr @"??0R@@QEAA@XZ"(ptr %v28)
   store ptr %v25, ptr %v28, align 8
-  %t9 = call ptr @"??0R@@QEAA@AEBU0@@Z"(ptr %m1, ptr %v27)
-  %t10 = getelementptr inbounds i8, ptr %m1, i64 8
+  %t9 = call ptr @"??0R@@QEAA@AEBU0@@Z"(ptr %m0, ptr %v27)
+  %t10 = getelementptr inbounds i8, ptr %m0, i64 8
   %t11 = getelementptr inbounds i8, ptr %v27, i64 8
   %t12 = call ptr @"??0R@@QEAA@AEBU0@@Z"(ptr %t10, ptr %t11)
-  %t13 = getelementptr inbounds i8, ptr %m1, i64 16
+  %t13 = getelementptr inbounds i8, ptr %m0, i64 16
   %t14 = getelementptr inbounds i8, ptr %v27, i64 16
   %t15 = call ptr @"??0R@@QEAA@AEBU0@@Z"(ptr %t13, ptr %t14)
-  %t16 = getelementptr inbounds i8, ptr %m1, i64 24
+  %t16 = getelementptr inbounds i8, ptr %m0, i64 24
   %t17 = call ptr @"??0R@@QEAA@AEBU0@@Z"(ptr %t16, ptr %v28)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 32, i1 false)
   %t18 = call i32 @"??$call@V<lambda_1>@?2??run@@YAHXZ@@@YAHV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %m0)
   store i32 %t18, ptr %v26, align 4
   call void @"??1R@@QEAA@XZ"(ptr %v28)
@@ -139,6 +137,4 @@ L1:
 }
 
 $"??1R@@QEAA@XZ" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

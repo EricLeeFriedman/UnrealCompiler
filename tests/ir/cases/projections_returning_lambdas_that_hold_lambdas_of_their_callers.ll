@@ -1,6 +1,29 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
+define internal zeroext i1 @"lambda.0"(ptr %closure, i32 %a0) {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v70 = alloca i32, align 4
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
+  %this = load ptr, ptr %this.at, align 8
+  store ptr %this, ptr %this.addr, align 8
+  store i32 %a0, ptr %v70, align 4
+  %t0 = load i32, ptr %v70, align 4
+  %t1 = icmp ugt i32 %t0, 0
+  br i1 %t1, label %L1, label %L2
+L1:
+  %t2 = load i32, ptr %v70, align 4
+  %t3 = load ptr, ptr %this.addr, align 8
+  %t4 = getelementptr inbounds i8, ptr %t3, i64 12
+  %t5 = load i32, ptr %t4, align 4
+  %t6 = icmp ult i32 %t2, %t5
+  br label %L2
+L2:
+  %t7 = phi i1 [ false, %L0 ], [ %t6, %L1 ]
+  ret i1 %t7
+}
+
 define internal i32 @"lambda.1"(ptr %closure, i32 %a0, i32 %a1) {
 L0:
   %v78 = alloca i32, align 4
@@ -120,29 +143,6 @@ L0:
 }
 
 $"??$Projection@AEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@$$V@@YA?A_PAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@Z" = comdat any
-
-define internal zeroext i1 @"lambda.0"(ptr %closure, i32 %a0) {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v70 = alloca i32, align 4
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
-  %this = load ptr, ptr %this.at, align 8
-  store ptr %this, ptr %this.addr, align 8
-  store i32 %a0, ptr %v70, align 4
-  %t0 = load i32, ptr %v70, align 4
-  %t1 = icmp ugt i32 %t0, 0
-  br i1 %t1, label %L1, label %L2
-L1:
-  %t2 = load i32, ptr %v70, align 4
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = getelementptr inbounds i8, ptr %t3, i64 12
-  %t5 = load i32, ptr %t4, align 4
-  %t6 = icmp ult i32 %t2, %t5
-  br label %L2
-L2:
-  %t7 = phi i1 [ false, %L0 ], [ %t6, %L1 ]
-  ret i1 %t7
-}
 
 define dso_local i32 @"?Fractional@Filter@@QEBAHXZ"(ptr %this) {
 L0:

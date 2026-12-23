@@ -122,10 +122,6 @@ L8:
   %cl8 = cleanuppad within none []
   call void @"??1M@@QEAA@XZ"(ptr %t12) [ "funclet"(token %cl8) ]
   cleanupret from %cl8 unwind label %L6
-L9:
-  %cl9 = cleanuppad within none []
-  call void @"??1N@@QEAA@XZ"(ptr %t16) [ "funclet"(token %cl9) ]
-  cleanupret from %cl9 unwind label %L8
 L10:
   %cl10 = cleanuppad within none []
   call void @"??1D@@QEAA@XZ"(ptr %v66) [ "funclet"(token %cl10) ]
@@ -240,18 +236,10 @@ L10:
   %cl10 = cleanuppad within none []
   call void @"??1M@@QEAA@XZ"(ptr %t16) [ "funclet"(token %cl10) ]
   cleanupret from %cl10 unwind label %L8
-L11:
-  %cl11 = cleanuppad within none []
-  call void @"??1N@@QEAA@XZ"(ptr %t20) [ "funclet"(token %cl11) ]
-  cleanupret from %cl11 unwind label %L10
 L12:
   %cl12 = cleanuppad within none []
   call void @"??1D@@QEAA@XZ"(ptr %t9) [ "funclet"(token %cl12) ]
   cleanupret from %cl12 unwind label %L5
-L13:
-  %cl13 = cleanuppad within none []
-  call void @"??1G@@QEAA@XZ"(ptr %t23) [ "funclet"(token %cl13) ]
-  cleanupret from %cl13 unwind label %L12
 L14:
   %cl14 = cleanuppad within none []
   %t27 = getelementptr inbounds i8, ptr %v71, i64 16
@@ -518,25 +506,6 @@ L1:
 
 $"??1M@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local void @"??1N@@QEAA@XZ"(ptr %this) comdat personality ptr @__CxxFrameHandler3 {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  invoke void @"?ended@@YAXH@Z"(i32 5)
-          to label %L3 unwind label %L1
-L3:
-  br label %L2
-L2:
-  %t0 = load ptr, ptr %this.addr, align 8
-  ret void
-L1:
-  %cl1 = cleanuppad within none []
-  call void @__std_terminate() [ "funclet"(token %cl1) ]
-  unreachable
-}
-
-$"??1N@@QEAA@XZ" = comdat any
-
 define linkonce_odr dso_local ptr @"??0F@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -600,6 +569,25 @@ L1:
 }
 
 $"??1F@@QEAA@XZ" = comdat any
+
+define linkonce_odr dso_local void @"??1N@@QEAA@XZ"(ptr %this) comdat personality ptr @__CxxFrameHandler3 {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  invoke void @"?ended@@YAXH@Z"(i32 5)
+          to label %L3 unwind label %L1
+L3:
+  br label %L2
+L2:
+  %t0 = load ptr, ptr %this.addr, align 8
+  ret void
+L1:
+  %cl1 = cleanuppad within none []
+  call void @__std_terminate() [ "funclet"(token %cl1) ]
+  unreachable
+}
+
+$"??1N@@QEAA@XZ" = comdat any
 
 declare void @_CxxThrowException(ptr, ptr)
 

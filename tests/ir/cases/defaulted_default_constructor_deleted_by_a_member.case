@@ -1,0 +1,3 @@
+// "T() = default;" of a class with a reference, a const number or a member with no default constructor is deleted.
+template <class T> struct Q { T t; Q() = default; Q(int); }; struct N { N(int); };
+int run() { return __is_constructible(Q<int&>) + 2 * __is_constructible(Q<const int>) + 4 * __is_constructible(Q<N>) + 8 * __is_constructible(Q<int>); }

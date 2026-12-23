@@ -10,6 +10,26 @@ L0:
   ret i32 %t1
 }
 
+define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
+L0:
+  %v43 = alloca ptr, align 8
+  %v44 = alloca ptr, align 8
+  %v46 = alloca i32, align 4
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v43, align 8
+  %c1 = getelementptr inbounds i8, ptr %closure, i64 4
+  store ptr %c1, ptr %v44, align 8
+  store i32 %a0, ptr %v46, align 4
+  %t0 = load ptr, ptr %v43, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = load ptr, ptr %v44, align 8
+  %t3 = load i32, ptr %t2, align 4
+  %t4 = load i32, ptr %v46, align 4
+  %t5 = mul nsw i32 %t3, %t4
+  %t6 = add nsw i32 %t1, %t5
+  ret i32 %t6
+}
+
 define linkonce_odr dso_local void @"?invoker_of@@YA@U?$identity@X@@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
@@ -105,26 +125,6 @@ L0:
 }
 
 $"??$move@V<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@@std@@YA$$QEAV<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@AEAV1?1??2@YA@0@Z@@Z" = comdat any
-
-define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
-L0:
-  %v43 = alloca ptr, align 8
-  %v44 = alloca ptr, align 8
-  %v46 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v43, align 8
-  %c1 = getelementptr inbounds i8, ptr %closure, i64 4
-  store ptr %c1, ptr %v44, align 8
-  store i32 %a0, ptr %v46, align 4
-  %t0 = load ptr, ptr %v43, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = load ptr, ptr %v44, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = load i32, ptr %v46, align 4
-  %t5 = mul nsw i32 %t3, %t4
-  %t6 = add nsw i32 %t1, %t5
-  ret i32 %t6
-}
 
 define internal i32 @"lambda.2"(ptr %closure, ptr %a0, ptr %a1) {
 L0:

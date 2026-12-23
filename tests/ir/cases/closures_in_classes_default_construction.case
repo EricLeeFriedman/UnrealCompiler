@@ -1,0 +1,8 @@
+// Whether a lambda, a class with one for a member and an array of them can be made of nothing: only where it captures nothing.
+template <class T> struct H { T t; }; template <class T> struct U { T t; U() requires (__is_constructible(T)) = default; U(int) {} };
+template <class T> concept di = requires { T(); T{}; ::new T; };
+int run() { int x = 1; auto a = [&](int k) { return k; }; auto b = [=](int k) { return k; }; auto c = [&x](int k) { return x + k; }; auto d = [](int k) { return k; }; auto e = [y = 2](int k) { return y; };
+ int r = 0; int i = 0;
+#define T(L) using T##L = decltype(L); r = r * 2 + __is_constructible(T##L); r = r * 2 + __is_nothrow_constructible(T##L); r = r * 2 + __is_trivially_constructible(T##L); r = (r * 2 + __is_constructible(H<T##L>)) % 1000003; r = r * 2 + __is_constructible(U<T##L>); r = r * 2 + di<T##L>; r = (r * 2 + di<H<T##L>>) % 1000003; r = r * 2 + __is_constructible(T##L[2]);
+ T(a) T(b) T(c) T(d) T(e)
+ return r % 251; }

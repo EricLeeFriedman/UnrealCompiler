@@ -502,6 +502,7 @@ bool skip_function_body(Parser* p) {
 
 bool function_definition(Parser* p, Declarator* d, u32 decl, DeclCtx ctx) {
     if (p->tentative != 0) return skip_function_body(p);
+    refuse_star_bound(p, d);
     p->decls.data[decl].flags |= kDeclDefinition;
     u32 body_scope = d->proto_scope != 0 ? d->proto_scope : p->scope;
     if (p->class_depth != 0 && ctx == DeclCtx::Class) {
@@ -1042,10 +1043,12 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
             break;
         }
         Declarator pd = {};
-        if (!parse_declarator(p, &pd, strict ? u32{kDeclaratorStrict} : 0u)) {
+        if (!parse_declarator(p, &pd, kDeclaratorParam | (strict ? u32{kDeclaratorStrict} : 0u))) {
             ok = false;
             break;
         }
+        // (Not those of the function a function returns a pointer to, "void (*f())(int a[*]) {...}".)
+        if (pd.star_bound != 0 && d->proto_scope == proto) d->param_star = pd.star_bound;
         skip_attributes(p);
         // ("auto (*p)() -> R" is a pointer to a function that returns R: its "auto" is no placeholder for a parameter.)
         if (ds.is_auto && !pd.has_trailing_return) d->auto_params = true;
@@ -1091,6 +1094,16 @@ bool looks_like_parameters(Parser* p, bool strict) {
     return ok;
 }
 
+// At "decltype(x)::*", a pointer to a member of the class x's type is?
+static bool at_decltype_member_pointer(Parser* p) {
+    if (!at_kw(p, Kw::decltype_) || peek(p).kind != Tok::LParen) return false;
+    Mark mark = look_begin(p);
+    bump(p);
+    bool result = skip_balanced(p) && at(p, Tok::ColonColon) && peek(p).kind == Tok::Star;
+    look_end(p, mark);
+    return result;
+}
+
 // At "(" in a declarator: parentheses around a declarator, not a parameter list?
 bool is_grouping(Parser* p, u32 flags) {
     const PpToken& next = peek(p);
@@ -1108,6 +1121,13 @@ bool is_grouping(Parser* p, u32 flags) {
         switch (kw_of(next)) {
             case Kw::cdecl_: case Kw::stdcall_: case Kw::fastcall_: case Kw::thiscall_: case Kw::vectorcall_: case Kw::regcall_: case Kw::pascal_:
             case Kw::operator_: case Kw::attribute: return true;  // ("void (__attribute__((format(printf, 1, 2))) *f)(const char*, ...)")
+            case Kw::decltype_: {  // ("int (decltype(x)::*f)()")
+                Mark mark = look_begin(p);
+                bump(p);
+                bool grouping = at_decltype_member_pointer(p);
+                look_end(p, mark);
+                return grouping;
+            }
             default: return false;
         }
     }
@@ -1148,20 +1168,13 @@ bool parse_pointer_operators(Parser* p, bool* any) {
         }
         if (at_kw(p, Kw::decltype_) && peek(p).kind == Tok::LParen) {
             // A pointer to a member of a class named by decltype: decltype(x)::*.
+            if (!at_decltype_member_pointer(p)) return true;
             u32 decltype_tok = p->pos;
-            bool ok = false;
-            {
-                Mark mark = look_begin(p);
-                bump(p);
-                ok = skip_balanced(p) && at(p, Tok::ColonColon) && peek(p).kind == Tok::Star;
-                look_end(p, mark);
-            }
-            if (!ok) return true;
             bump(p);
             bump(p);
             u32 node = p->node;
             u32 saved = nest_begin(p);
-            ok = parse_expression(p);
+            bool ok = parse_expression(p);
             if (ok && p->tentative == 0 && p->node != 0) p->decltypes.put(decltype_tok, p->node);
             nest_end(p, saved);
             p->node = node;
@@ -1204,7 +1217,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             nest_end(p, saved);
             if (!ok || !expect(p, Tok::RParen, "expected ')' in the declarator")) return false;
         } else if (!(flags & kDeclaratorAbstract) && !d->has_name &&
-                   (at_ident(p) || at(p, Tok::ColonColon) || at_kw(p, Kw::operator_) || at(p, Tok::Tilde))) {
+                   (at_ident(p) || at(p, Tok::ColonColon) || at_kw(p, Kw::operator_) || at(p, Tok::Tilde) || at_kw(p, Kw::decltype_))) {
             NameInfo n = {};
             if (!parse_name(p, &n, kNameDeclarator | kNameNoGuess)) return false;
             d->has_name = true;
@@ -1318,7 +1331,11 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             // (C99's "int a[static const restrict n]" and "int a[*]" of a parameter.)
             if (p->lang_c) {
                 while (at_kw(p, Kw::static_) || at_kw(p, Kw::const_) || at_kw(p, Kw::volatile_) || at_kw(p, Kw::restrict_)) bump(p);
-                if (at(p, Tok::Star) && peek(p).kind == Tok::RSquare) bump(p);
+            }
+            if ((p->lang_c || (flags & kDeclaratorParam)) && at(p, Tok::Star) && peek(p).kind == Tok::RSquare) {
+                // ("[*]": clang has it in C++ too.)
+                if (flags & kDeclaratorParam) d->star_bound = p->pos;
+                bump(p);
             }
             bool ok = at(p, Tok::RSquare) || (((flags & kDeclaratorNew) && d->first_bound == 0) ? parse_expression(p) : parse_assignment_expression(p));
             nest_end(p, saved);
@@ -1918,6 +1935,14 @@ void declarator_leave(Parser* p, Declarator* d) {
     }
 }
 
+void refuse_star_bound(Parser* p, const Declarator* d) {
+    if (d->param_star == 0) return;
+    u32 at_tok = p->pos;
+    p->pos = d->param_star;
+    fail(p, "variable length array must be bound in function definition");
+    p->pos = at_tok;
+}
+
 bool parse_parameter_clause(Parser* p, Declarator* d, bool type_only) { return parameter_clause(p, d, !type_only, nullptr); }
 
 bool parse_type_id(Parser* p, DeclCtx ctx) {
@@ -2144,6 +2169,23 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                             break;
                         }
                         bool type = k == Kw::atomic_ || paren_holds_type(p);
+                        if (!type && !p->lang_c) {
+                            // In C++ what follows the parentheses is the operand's too, "typeof(f)(1) x;", as in "sizeof(f)(1)".
+                            Mark mark = look_begin(p);
+                            bool more = skip_balanced(p) && (at(p, Tok::LParen) || at(p, Tok::LSquare) || at(p, Tok::Period) || at(p, Tok::Arrow));
+                            look_end(p, mark);
+                            if (more) {
+                                ok = parse_unary_expression(p);
+                                if (ok && p->tentative == 0 && p->node != 0) {
+                                    p->decltypes.put(keyword_tok, p->node);
+                                    p->closers.put(keyword_tok, p->pos);
+                                }
+                                if (!ok) break;
+                                ds->has_type = true;
+                                ds->is_dependent = true;
+                                continue;
+                            }
+                        }
                         bump(p);
                         u32 saved = nest_begin(p);
                         if (type) {
@@ -2938,7 +2980,7 @@ bool starts_declaration(Parser* p) {
         Tok k = tk(p);
         if (at_ident(p) || k == Tok::Star || k == Tok::Amp || k == Tok::AmpAmp || k == Tok::Semi || at_kw(p, Kw::operator_)) {
             result = true;
-        } else if (is_qualifier(kw(p)) || k == Tok::Ellipsis) {
+        } else if (is_qualifier(kw(p)) || k == Tok::Ellipsis || at_decltype_member_pointer(p)) {
             result = true;
         } else if (k == Tok::LSquare) {
             result = ds.is_auto;

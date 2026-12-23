@@ -330,8 +330,8 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
         if (!expect(p, Tok::ColonColon, "expected '::' after __super")) return false;
         qualified = true;
         dependent = true;
-    } else if ((mode & kNameWantType) && at_kw(p, Kw::decltype_) && !(mode & kNameAfterDependent)) {
-        // "typename decltype(x)::type". (The operand is parsed, and kept for the type, as
+    } else if ((mode & (kNameWantType | kNameDeclarator)) != 0 && at_kw(p, Kw::decltype_) && !(mode & kNameAfterDependent)) {
+        // "typename decltype(x)::type", or "friend void decltype(x)::f()". (The operand is parsed, and kept for the type, as
         // "decltype(x)::type" without "typename" is.)
         u32 decltype_tok = p->pos;
         bump(p);
@@ -1128,6 +1128,14 @@ bool parse_primary(Parser* p) {
             }
             return parse_functional_cast_tail(p, node_type(p, first));
         }
+        case Kw::typeof_: {
+            // GNU's "typeof(x)(v)" in C++, as "decltype(x)(v)" is read.
+            if (p->lang_c) break;
+            DeclSpec ds = {};
+            if (!parse_decl_specifiers(p, &ds, DeclCtx::TypeOnly)) return false;
+            give(p, &ds.orphans);
+            return parse_functional_cast_tail(p, node_type(p, first));
+        }
         case Kw::static_cast_:
         case Kw::dynamic_cast_:
         case Kw::const_cast_:
@@ -1212,6 +1220,12 @@ bool parse_primary(Parser* p) {
         case Kw::builtin_va_arg: return parse_builtin_operands(p, NodeKind::Builtin, "et");
         case Kw::builtin_bit_cast: return parse_builtin_operands(p, NodeKind::Builtin, "te");
         case Kw::builtin_types_compatible_p: return parse_builtin_operands(p, NodeKind::Builtin, "tt");
+        case Kw::builtin_available:
+            // "__builtin_available(macos 10.12, *)": platforms and their versions, which name nothing.
+            p->node = node_new(p, NodeKind::Builtin, p->pos);
+            bump(p);
+            if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected ')' after the platforms of __builtin_available");
+            return true;
         case Kw::builtin_choose_expr: {
             u32 made = node_new(p, NodeKind::Builtin, p->pos);
             bump(p);
@@ -1704,6 +1718,7 @@ bool parse_lambda(Parser* p) {
     Declarator d = {};
     if (ok && at(p, Tok::LParen)) {
         ok = parse_parameter_clause(p, &d, true);
+        if (ok) refuse_star_bound(p, &d);
         if (ok) {
             // The parameters are found again from the Lambda node: the first, and how many.
             if (made != 0) {
@@ -1804,6 +1819,7 @@ bool parse_requires_expression(Parser* p) {
     if (at(p, Tok::LParen)) {
         Declarator d = {};
         ok = parse_parameter_clause(p, &d, true);
+        if (ok) refuse_star_bound(p, &d);
         if (ok && d.proto_scope != 0 && p->tentative == 0) p->scopes.data[d.proto_scope].reserved = kScopeOfRequires;
         if (ok) {
             // clang's list has a requires-expression's parameters twice (once as the

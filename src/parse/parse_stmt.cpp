@@ -519,8 +519,8 @@ bool parse_statement(Parser* p) {
         case Kw::asm_:
             p->node = node_new(p, NodeKind::Asm, first);
             bump(p);
-            while (at_kw(p, Kw::volatile_) || at_kw(p, Kw::inline_) || at_kw(p, Kw::goto_)) bump(p);
-            if (at(p, Tok::LParen)) {
+            if (at_gnu_asm(p)) {
+                while (!at(p, Tok::LParen)) bump(p);
                 // The GNU form: "text" : outputs : inputs : clobbers : labels. An output or an
                 // input is [name] "constraint" (expression).
                 u32 made = p->node;
@@ -548,13 +548,7 @@ bool parse_statement(Parser* p) {
                 nest_end(p, saved);
                 if (!ok || !expect(p, Tok::RParen, "expected ')' after the asm statement")) return false;
                 p->node = made;
-            } else if (at(p, Tok::LBrace)) {
-                if (!skip_balanced(p)) return fail(p, "expected the asm statement's text");
-            } else if (!at(p, Tok::RBrace) && !at(p, Tok::Eof) && !(cur(p).flags & kTokStartOfLine)) {
-                // MS: "__asm mov eax, x" is one line of instructions, up to the end of the line (or
-                // the next __asm, or a '}' that closes the block it sits in).
-                while (!at(p, Tok::Eof) && !at(p, Tok::RBrace) && !at_kw(p, Kw::asm_) && !(cur(p).flags & kTokStartOfLine)) bump(p);
-            } else {
+            } else if (!skip_ms_asm(p)) {
                 return fail(p, "expected the asm statement's text");
             }
             eat(p, Tok::Semi);

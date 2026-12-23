@@ -323,7 +323,7 @@ namespace
 			{
 				First.Add(RandomTransform(Rng));
 				Second.Add(RandomTransform(Rng));
-				Points.Add(FVector(Rng.Range(-100.0, 100.0), Rng.Range(-100.0, 100.0), Rng.Range(-100.0, 100.0)));
+				Points.Add(RandomVector(Rng, -100.0, 100.0));
 				Blend.Add(Rng.Unit());
 			}
 			Out.SetNumZeroed(Count);
@@ -359,12 +359,24 @@ namespace
 		}
 
 	private:
+		// One number after another, not as arguments of one call: the order of those is the compiler's choice.
+		static FVector RandomVector(FBenchRng& Rng, double Low, double High)
+		{
+			FVector Result;
+			Result.Z = Rng.Range(Low, High);
+			Result.Y = Rng.Range(Low, High);
+			Result.X = Rng.Range(Low, High);
+			return Result;
+		}
+
 		static FTransform RandomTransform(FBenchRng& Rng)
 		{
-			FQuat Rotation(Rng.Range(-1.0, 1.0), Rng.Range(-1.0, 1.0), Rng.Range(-1.0, 1.0), Rng.Range(0.1, 1.0));
+			const double W = Rng.Range(0.1, 1.0);
+			const FVector Axis = RandomVector(Rng, -1.0, 1.0);
+			FQuat Rotation(Axis.X, Axis.Y, Axis.Z, W);
 			Rotation.Normalize();
-			const FVector Translation(Rng.Range(-500.0, 500.0), Rng.Range(-500.0, 500.0), Rng.Range(-500.0, 500.0));
-			const FVector Scale(Rng.Range(0.5, 2.0), Rng.Range(0.5, 2.0), Rng.Range(0.5, 2.0));
+			const FVector Translation = RandomVector(Rng, -500.0, 500.0);
+			const FVector Scale = RandomVector(Rng, 0.5, 2.0);
 			return FTransform(Rotation, Translation, Scale);
 		}
 
@@ -598,7 +610,9 @@ namespace
 				FBenchRecord& Record = Records[Index];
 				Record.Id = Index;
 				Record.Name = RandomWord(Rng, 4, 32);
-				Record.Position = FVector((double)Rng.Below(100000), (double)Rng.Below(100000), (double)Rng.Below(100000));
+				Record.Position.Z = (double)Rng.Below(100000);
+				Record.Position.Y = (double)Rng.Below(100000);
+				Record.Position.X = (double)Rng.Below(100000);
 				Record.Blob.SetNumUninitialized((int32)Rng.Below(64));
 				for (uint8& Byte : Record.Blob)
 				{

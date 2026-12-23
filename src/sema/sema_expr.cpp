@@ -2218,7 +2218,14 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
         args[0] = auto_source(t, decl, depth + 1);
         if (args[argc++].type == 0) return 0;
     }
-    return deduce_class_arguments(s, template_key(s, named), owner, args, argc, name_tok);
+    QualType made = deduce_class_arguments(s, template_key(s, named), owner, args, argc, name_tok);
+    // ("X x;" of a class template none of whose arguments is given by default or by a guide: nothing to deduce them from,
+    // [over.match.class.deduct]; as written, not in a template nor only judged.)
+    if (made == 0 && argc == 0 && p->decls.data[named].kind == DeclKind::ClassTemplate && class_arguments_not_deducible_from_nothing(s, template_key(s, named)) &&
+        !p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !through_parameter) {
+        sema_report(s, name_tok, DiagSeverity::Error, DiagCode::NoDeductionGuide);
+    }
+    return made;
 }
 
 // "constexpr std::array a = {...};": the class its arguments deduce, const where the declaration
@@ -15139,6 +15146,9 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
             type = decl_expr(t, decl, inst, 0).type;
         }
         if (type == 0 || is_unresolved(s, type)) {
+            // ("X x;" of a class template: its arguments are deduced here, which reports where there is nothing to deduce
+            // them from.)
+            if (type != 0 && !is_auto) deduced_class_variable(t, decl, 0);
             put_text(scratch, str_lit("?type"));
             continue;
         }

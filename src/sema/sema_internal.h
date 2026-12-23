@@ -266,6 +266,9 @@ bool is_static_member(Sema* s, u32 fn);
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
 // Reports what is wrong with `decl` whatever it is used for (sema_members.cpp).
 void check_declared(Sema* s, u32 decl);
+// The bases from the class `type` down to `home` (a tag key), whose constructor of instance `inst` the class inherits by
+// using-declarations: how many, in `path`. 0 if it does not, or they are more than `cap`.
+u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualType* path, u32 cap);
 // Whether an object of class `derived` certainly has more than one subobject of class `base` (a virtual base is one
 // however often it is named): no conversion to it is unambiguous, [conv.ptr]/3.
 bool base_is_repeated(Sema* s, Entity derived, Entity base);
@@ -344,6 +347,8 @@ int noexcept_operand(Sema* s, u32 operand, Env env);
 int declared_noexcept(Sema* s, u32 fn);
 // Whether `fn` says outright that it may throw: "noexcept(false)" or "throw(...)".
 bool declared_may_throw(Sema* s, u32 fn);
+bool function_never_throws(Sema* s, u32 fn, u32 inst);
+bool allocation_is_global(const Sema* s, u32 node);
 bool declared_nothrow_spec(Sema* s, u32 fn);
 // The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when
 // it names no concept.
@@ -935,6 +940,10 @@ bool body_operator_reversed(Typer* t, u32 node);
 // The member the Member expression at `node` ("a.m", "p->m") names, and the instance it is in.
 // False if it is not decided.
 bool body_member(Typer* t, u32 node, u32* decl, u32* inst);
+// The class that the qualifier of the member named at `node` (a Name, or a Member) names, "B" of "B::x" and "a.B::x"; 0 if none.
+QualType body_named_class(Typer* t, u32 node);
+u32 member_qualifier_start(Sema* s, u32 after);
+QualType class_or_base_named(Sema* s, Entity cls, u32 ident);
 bool body_name(Typer* t, u32 node, u32* decl, u32* inst);  // the declaration a Name node names
 // The declaration of member function `fn` inside its class: itself, or for a definition
 // written outside the class, the declaration there. `fn` for what is not a member.

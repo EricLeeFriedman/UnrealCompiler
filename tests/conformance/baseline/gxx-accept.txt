@@ -1173,6 +1173,7 @@ cpp0x/pr87012.C
 cpp0x/pr87125.C
 cpp0x/pr87476-1.C
 cpp0x/pr87476-2.C
+cpp0x/pr87539.C
 cpp0x/pr87750.C
 cpp0x/pr88120.C
 cpp0x/pr88410.C
@@ -1500,6 +1501,7 @@ cpp0x/variadic92.C
 cpp0x/variadic93.C
 cpp0x/variadic94.C
 cpp0x/variadic95.C
+cpp0x/variadic96.C
 cpp0x/variadic98.C
 cpp0x/variadic99.C
 cpp0x/vt-34050.C
@@ -1536,6 +1538,7 @@ cpp1y/auto-fn3.C
 cpp1y/auto-fn30.C
 cpp1y/auto-fn32.C
 cpp1y/auto-fn33.C
+cpp1y/auto-fn36.C
 cpp1y/auto-fn39.C
 cpp1y/auto-fn4.C
 cpp1y/auto-fn40.C
@@ -1958,6 +1961,7 @@ cpp1z/class-deduction98.C
 cpp1z/class-deduction99.C
 cpp1z/constexpr-111284.C
 cpp1z/constexpr-83692.C
+cpp1z/constexpr-84684.C
 cpp1z/constexpr-96575.C
 cpp1z/constexpr-aggr-base1.C
 cpp1z/constexpr-array1.C
@@ -3187,6 +3191,7 @@ lookup/conv-5.C
 lookup/crash1.C
 lookup/crash4.C
 lookup/decl2.C
+lookup/delete1.C
 lookup/disamb1.C
 lookup/exception1.C
 lookup/extern-c-redecl2.C
@@ -3390,6 +3395,7 @@ parse/cast2.C
 parse/casting-operator1.C
 parse/comma1.C
 parse/cond2.C
+parse/cond5.C
 parse/condexpr1.C
 parse/constant2.C
 parse/constant3.C
@@ -3591,6 +3597,7 @@ rtti/crash2.C
 rtti/crash3.C
 rtti/crash4.C
 rtti/dyncast1.C
+rtti/dyncast5.C
 rtti/pr109042.C
 rtti/typeid13.C
 sso-1.C
@@ -4705,6 +4712,7 @@ tree-ssa/pr24238.C
 tree-ssa/pr24351-1.C
 tree-ssa/pr24351-2.C
 tree-ssa/pr24351-3.C
+tree-ssa/pr24439.C
 tree-ssa/pr25771.C
 tree-ssa/pr26140.C
 tree-ssa/pr26443.C

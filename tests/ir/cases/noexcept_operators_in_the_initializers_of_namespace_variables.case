@@ -1,0 +1,29 @@
+// "noexcept(f())" written in no function, and the ways a function says that it does not throw.
+int plain();
+int quiet() noexcept;
+int after() __attribute__((nothrow));
+__attribute__((nothrow)) int before();
+__attribute__((__nothrow__)) int underscored();
+__declspec(nothrow) int declspec();
+int empty() throw();
+extern const bool kPlain = noexcept(plain());
+constexpr bool kQuiet = noexcept(quiet());
+extern const bool kAll[] = {noexcept(plain()), noexcept(quiet()), noexcept(after()), noexcept(before()), noexcept(underscored()), noexcept(declspec()), noexcept(empty()), noexcept(1 + 2), noexcept(quiet() + plain())};
+struct Holds { static const bool kValue = noexcept(quiet()); };
+static_assert(noexcept(quiet()) && !noexcept(plain()));
+// A name spelled "nothrow" outside an attribute says nothing.
+enum Kind { nothrow };
+template <int K> struct Flag {};
+struct Has { static const bool nothrow = true; };
+template <bool B, class T> struct EnableIf { using type = T; };
+Flag<nothrow> flagged();
+typename EnableIf<Has::nothrow, int>::type enabled();
+int takes(int (*p)() __attribute__((nothrow)));
+[[gnu::nothrow]] int bracketed();
+static_assert(!noexcept(flagged()) && !noexcept(enabled()) && !noexcept(takes(nullptr)) && noexcept(bracketed()));
+template <bool B> struct Is { static const int kIs = B ? 2 : 1; };
+int run() {
+  int n = kPlain + kQuiet * 2 + Holds::kValue * 4 + Is<noexcept(quiet())>::kIs * 8;
+  for (bool one : kAll) n = n * 2 + one;
+  return n * 4 + noexcept(declspec()) * 2 + noexcept(before());
+}

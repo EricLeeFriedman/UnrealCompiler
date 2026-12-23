@@ -83,24 +83,16 @@ L12:
           to label %L24 unwind label %L10
 L24:
   %t10 = load i32, ptr %v82, align 4
-  invoke void @"?yield_value@promise_type@Gen@@QEAA?AUsuspend_always@std@@H@Z"(ptr %m1, ptr sret([1 x i8]) align 1 %m5, i32 %t10)
-          to label %L25 unwind label %L10
-L25:
-  %t11 = invoke zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m5)
-          to label %L26 unwind label %L10
-L26:
+  call void @"?yield_value@promise_type@Gen@@QEAA?AUsuspend_always@std@@H@Z"(ptr %m1, ptr sret([1 x i8]) align 1 %m5, i32 %t10)
+  %t11 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m5)
   br i1 %t11, label %L16, label %L15
 L15:
   %t12 = call token @llvm.coro.save(ptr null)
-  %t13 = invoke i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
-          to label %L27 unwind label %L10
-L27:
+  %t13 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
   store i64 %t13, ptr %m6, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m7, ptr align 8 %m6, i64 8, i1 false)
   %t14 = load i64, ptr %m7, align 8
-  invoke void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m5, i64 %t14)
-          to label %L28 unwind label %L10
-L28:
+  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m5, i64 %t14)
   %t15 = call i8 @llvm.coro.suspend(token %t12, i1 false)
   switch i8 %t15, label %L3 [
     i8 0, label %L16
@@ -110,9 +102,7 @@ L17:
   call void @"??1D@@QEAA@XZ"(ptr %v81)
   br label %L2
 L16:
-  invoke void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m5)
-          to label %L29 unwind label %L10
-L29:
+  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m5)
   br label %L13
 L13:
   %t16 = load i32, ptr %v82, align 4
@@ -121,9 +111,7 @@ L13:
   br label %L11
 L14:
   call void @"??1D@@QEAA@XZ"(ptr %v81)
-  invoke void @"?return_void@promise_type@Gen@@QEAAXXZ"(ptr %m1)
-          to label %L30 unwind label %L9
-L30:
+  call void @"?return_void@promise_type@Gen@@QEAAXXZ"(ptr %m1)
   br label %L1
 L9:
   %cs9 = catchswitch within none [label %L18] unwind to caller

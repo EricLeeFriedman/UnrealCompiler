@@ -1,0 +1,32 @@
+struct Guid { unsigned a, b, c, d; };
+struct Name { unsigned a, b; };
+template <class T> struct Opt {
+  union { T v; char c; }; bool set;
+  constexpr Opt() : c(0), set(false) {}
+  Opt(const T& t) : v(t), set(true) {}
+  Opt(T&& t) : v(t), set(true) {}
+  Opt(const Opt&) requires (__is_constructible(T, const T&) && !__is_trivially_constructible(T, const T&)) : c(0) {}
+  Opt(const Opt&) requires (__is_constructible(T, const T&) && __is_trivially_constructible(T, const T&)) = default;
+  Opt(const Opt&) requires (!__is_constructible(T, const T&)) = delete;
+  Opt(Opt&&) requires (__is_constructible(T, T&&) && !__is_trivially_constructible(T, T&&)) : c(0) {}
+  Opt(Opt&&) requires (__is_constructible(T, T&&) && __is_trivially_constructible(T, T&&)) = default;
+  Opt(Opt&&) requires (!__is_constructible(T, T&&)) = delete;
+  Opt& operator=(const Opt&) requires (__is_constructible(T, const T&) && (!__is_trivially_constructible(T, const T&) || !__is_trivially_assignable(T&, const T&))) { return *this; }
+  Opt& operator=(const Opt&) requires (__is_assignable(T&, const T&) && __is_trivially_constructible(T, const T&) && __is_trivially_assignable(T&, const T&)) = default;
+  Opt& operator=(const Opt&) requires (!__is_constructible(T, const T&)) = delete;
+  Opt& operator=(Opt&&) requires (__is_constructible(T, T&&) && (!__is_trivially_constructible(T, T&&) || !__is_trivially_assignable(T&, T&&))) { return *this; }
+  Opt& operator=(Opt&&) requires (__is_assignable(T&, T&&) && __is_trivially_constructible(T, T&&) && __is_trivially_assignable(T&, T&&)) = default;
+  Opt& operator=(Opt&&) requires (!__is_constructible(T, T&&)) = delete;
+  Opt& operator=(const T& t) { v = t; return *this; }
+  Opt& operator=(T&& t) { v = t; return *this; }
+};
+struct Override { Name name; Opt<Guid> page; };
+struct Settings { Opt<Override> o; };
+int run() {
+    Settings s, t;
+    Override v; v.name.a = 7; v.name.b = 1; v.page = Guid{9, 8, 7, 6};
+    t.o = v;
+    s.o = static_cast<Opt<Override>&&>(t.o);
+    Settings u = static_cast<Settings&&>(s);
+    return u.o.v.name.a + u.o.v.page.v.a + u.o.set * 100 + __is_trivially_assignable(Opt<Override>&, Opt<Override>&&) * 1000 + __is_trivially_constructible(Settings, Settings&&) * 2000;
+}

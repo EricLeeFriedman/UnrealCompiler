@@ -104,6 +104,154 @@ L0:
   ret i32 %t8
 }
 
+define dso_local i32 @"?k@@YAHAEAY111$$CBH@Z"(ptr %a0) {
+L0:
+  %v27 = alloca ptr, align 8
+  store ptr %a0, ptr %v27, align 8
+  ret i32 1
+}
+
+define dso_local i32 @"?k@@YAHAEAY111$$CB_J@Z"(ptr %a0) {
+L0:
+  %v29 = alloca ptr, align 8
+  store ptr %a0, ptr %v29, align 8
+  ret i32 2
+}
+
+define dso_local i32 @"?k@@YAHAEAY111$$CBN@Z"(ptr %a0) {
+L0:
+  %v31 = alloca ptr, align 8
+  store ptr %a0, ptr %v31, align 8
+  ret i32 3
+}
+
+define dso_local i32 @"?m@@YAH$$QEAY111H@Z"(ptr %a0) {
+L0:
+  %v33 = alloca ptr, align 8
+  store ptr %a0, ptr %v33, align 8
+  ret i32 1
+}
+
+define dso_local i32 @"?m@@YAHAEAY111$$CBH@Z"(ptr %a0) {
+L0:
+  %v35 = alloca ptr, align 8
+  store ptr %a0, ptr %v35, align 8
+  ret i32 2
+}
+
+define dso_local i32 @"?q@@YAHAEAY01$$CBUP@@@Z"(ptr %a0) {
+L0:
+  %v41 = alloca ptr, align 8
+  store ptr %a0, ptr %v41, align 8
+  ret i32 1
+}
+
+define dso_local i32 @"?q@@YAHAEAY110$$CBH@Z"(ptr %a0) {
+L0:
+  %v43 = alloca ptr, align 8
+  store ptr %a0, ptr %v43, align 8
+  ret i32 2
+}
+
+define dso_local i32 @"?w@@YAHV?$initializer_list@V?$initializer_list@H@std@@@std@@@Z"(ptr %a0) {
+L0:
+  %v54 = alloca ptr, align 8
+  store ptr %a0, ptr %v54, align 8
+  ret i32 7
+}
+
+define dso_local i32 @"?w@@YAHAEAY111$$CBH@Z"(ptr %a0) {
+L0:
+  %v56 = alloca ptr, align 8
+  store ptr %a0, ptr %v56, align 8
+  ret i32 8
+}
+
+define dso_local i32 @"?by_const@@YAHXZ"() {
+L0:
+  %m0 = alloca [16 x i8], align 4
+  %m1 = alloca [32 x i8], align 8
+  %m2 = alloca [32 x i8], align 8
+  %m3 = alloca [16 x i8], align 4
+  %m4 = alloca [8 x i8], align 4
+  %m5 = alloca [16 x i8], align 8
+  %m6 = alloca [32 x i8], align 8
+  %m7 = alloca [8 x i8], align 4
+  %m8 = alloca [4 x i8], align 4
+  call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 16, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 8, i1 false)
+  store i32 1, ptr %m0, align 4
+  %t0 = getelementptr inbounds i8, ptr %m0, i64 4
+  store i32 2, ptr %t0, align 4
+  %t1 = getelementptr inbounds i8, ptr %m0, i64 8
+  call void @llvm.memset.p0.i64(ptr align 4 %t1, i8 0, i64 8, i1 false)
+  store i32 3, ptr %t1, align 4
+  %t2 = call i32 @"?k@@YAHAEAY111$$CBH@Z"(ptr %m0)
+  call void @llvm.memset.p0.i64(ptr align 8 %m1, i8 0, i64 32, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 8 %m1, i8 0, i64 16, i1 false)
+  store i64 1, ptr %m1, align 8
+  %t3 = getelementptr inbounds i8, ptr %m1, i64 8
+  store i64 2, ptr %t3, align 8
+  %t4 = getelementptr inbounds i8, ptr %m1, i64 16
+  call void @llvm.memset.p0.i64(ptr align 8 %t4, i8 0, i64 16, i1 false)
+  store i64 3, ptr %t4, align 8
+  %t5 = call i32 @"?k@@YAHAEAY111$$CB_J@Z"(ptr %m1)
+  %t6 = mul nsw i32 %t5, 10
+  %t7 = add nsw i32 %t2, %t6
+  call void @llvm.memset.p0.i64(ptr align 8 %m2, i8 0, i64 32, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 8 %m2, i8 0, i64 16, i1 false)
+  store double 0x3FF0000000000000, ptr %m2, align 8
+  %t8 = getelementptr inbounds i8, ptr %m2, i64 8
+  store double 0x4000000000000000, ptr %t8, align 8
+  %t9 = getelementptr inbounds i8, ptr %m2, i64 16
+  call void @llvm.memset.p0.i64(ptr align 8 %t9, i8 0, i64 16, i1 false)
+  store double 0x4008000000000000, ptr %t9, align 8
+  %t10 = call i32 @"?k@@YAHAEAY111$$CBN@Z"(ptr %m2)
+  %t11 = mul nsw i32 %t10, 100
+  %t12 = add nsw i32 %t7, %t11
+  call void @llvm.memset.p0.i64(ptr align 4 %m3, i8 0, i64 16, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %m3, i8 0, i64 8, i1 false)
+  store i32 1, ptr %m3, align 4
+  %t13 = getelementptr inbounds i8, ptr %m3, i64 4
+  store i32 2, ptr %t13, align 4
+  %t14 = getelementptr inbounds i8, ptr %m3, i64 8
+  call void @llvm.memset.p0.i64(ptr align 4 %t14, i8 0, i64 8, i1 false)
+  store i32 3, ptr %t14, align 4
+  %t15 = call i32 @"?m@@YAH$$QEAY111H@Z"(ptr %m3)
+  %t16 = mul nsw i32 %t15, 1000
+  %t17 = add nsw i32 %t12, %t16
+  call void @llvm.memset.p0.i64(ptr align 4 %m4, i8 0, i64 8, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %m4, i8 0, i64 4, i1 false)
+  store i32 1, ptr %m4, align 4
+  %t18 = getelementptr inbounds i8, ptr %m4, i64 4
+  call void @llvm.memset.p0.i64(ptr align 4 %t18, i8 0, i64 4, i1 false)
+  store i32 2, ptr %t18, align 4
+  %t19 = call i32 @"?q@@YAHAEAY110$$CBH@Z"(ptr %m4)
+  %t20 = mul nsw i32 %t19, 10000
+  %t21 = add nsw i32 %t17, %t20
+  store i32 1, ptr %m7, align 4
+  %t22 = getelementptr inbounds i8, ptr %m7, i64 4
+  store i32 2, ptr %t22, align 4
+  store ptr %m7, ptr %m6, align 8
+  %t23 = getelementptr inbounds i8, ptr %m6, i64 8
+  %t24 = getelementptr inbounds i8, ptr %m7, i64 8
+  store ptr %t24, ptr %t23, align 8
+  %t25 = getelementptr inbounds i8, ptr %m6, i64 16
+  store i32 3, ptr %m8, align 4
+  store ptr %m8, ptr %t25, align 8
+  %t26 = getelementptr inbounds i8, ptr %t25, i64 8
+  %t27 = getelementptr inbounds i8, ptr %m8, i64 4
+  store ptr %t27, ptr %t26, align 8
+  store ptr %m6, ptr %m5, align 8
+  %t28 = getelementptr inbounds i8, ptr %m5, i64 8
+  %t29 = getelementptr inbounds i8, ptr %m6, i64 32
+  store ptr %t29, ptr %t28, align 8
+  %t30 = call i32 @"?w@@YAHV?$initializer_list@V?$initializer_list@H@std@@@std@@@Z"(ptr %m5)
+  %t31 = mul nsw i32 %t30, 100000
+  %t32 = add nsw i32 %t21, %t31
+  ret i32 %t32
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [16 x i8], align 4
@@ -182,7 +330,10 @@ L0:
   %t28 = call i32 @"?wide@@YAH$$QEAY111H@Z"(ptr %m5)
   %t29 = mul nsw i32 %t28, 13
   %t30 = add nsw i32 %t24, %t29
-  ret i32 %t30
+  %t31 = call i32 @"?by_const@@YAHXZ"()
+  %t32 = mul nsw i32 %t31, 17
+  %t33 = add nsw i32 %t30, %t32
+  ret i32 %t33
 }
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)

@@ -103,6 +103,9 @@ static bool told_user(const Conv& a, const Conv& b) { return a.rank == Rank::Use
 
 // -1 if `a` is the better conversion, 1 if `b` is, 0 if neither.
 int compare_conv(const Conv& a, const Conv& b) {
+    // (Of two standard conversions of a list, the one that makes a std::initializer_list is
+    // better whatever their ranks, [over.ics.rank]/3.1.)
+    if (a.to_initializer_list != b.to_initializer_list && a.rank <= Rank::Conversion && b.rank <= Rank::Conversion) return a.to_initializer_list ? -1 : 1;
     if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
     if (a.to_initializer_list != b.to_initializer_list) return a.to_initializer_list ? -1 : 1;
     // (Arrays of one element type: the smaller one, or of the same size the one of a known bound, whatever how a
@@ -1663,6 +1666,12 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         // (An array of const elements is itself const, [basic.type.qualifier]/3: "const T (&)[N]".)
         u32 target_quals = qt_quals(target);
         if (type_of(s, target).kind == TypeKind::Array) target_quals |= qt_quals(canonical(s, type_of(s, target).a));
+        // (An array of arrays, given lists of lists: the elements' const is a level further in.)
+        QualType level = arg.list_lists != 0 ? target : 0;
+        for (u32 depth = 0; depth < 8 && level != 0 && type_of(s, level).kind == TypeKind::Array; ++depth) {
+            level = canonical(s, type_of(s, level).a);
+            target_quals |= qt_quals(level);
+        }
         if (tc.kind == TypeKind::LValueRef && !(target_quals & kQualConst)) return conv_of(Rank::None);
         // (A number or a pointer is made of one initializer or none, never of several. Of none,
         // "{}", it is a zero: no conversion at all, [over.ics.list]. "LockWrite({})" given a

@@ -1,0 +1,16 @@
+typedef int __attribute__((mode(DI))) wide;
+typedef unsigned narrow __attribute__((__mode__(__QI__)));
+__attribute__((section("mysec"))) int in_section = 3;
+__attribute__((section("mycode"))) int code() { return 4; }
+__attribute__((weak)) int weak_value = 5;
+__attribute__((weak)) int weak_function() { return 6; }
+__attribute__((selectany)) int any_one = 7;
+__attribute__((dllexport)) int exported() { return 8; }
+__attribute__((internal_linkage)) int own() { return 9; }
+int run() {
+    narrow n = 300;
+    wide w = 1;
+    w <<= 40;
+    return (int)sizeof(wide) * 1000000 + (int)sizeof(narrow) * 100000 + n * 1000 + (int)(w >> 38) +
+           in_section + code() + weak_value + weak_function() + any_one + exported() + own();
+}

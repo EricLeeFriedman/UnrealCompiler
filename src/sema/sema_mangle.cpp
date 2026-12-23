@@ -2297,6 +2297,16 @@ bool mangle_function(Mangler* m, u32 fn) {
 // Whether `tok` .. `end` hold "__declspec(<word>)".
 static bool declspec_in(Sema* s, u32 tok, u32 end, Str word) {
     for (; tok + 1 < end; ++tok) {
+        // (GNU's "__attribute__((dllexport))" and "((selectany))" say the same.)
+        if (kw_at(s, tok) == Kw::attribute && tok_is(s, tok + 1, Tok::LParen) && (str_eq(word, str_lit("dllexport")) || str_eq(word, str_lit("dllimport")) || str_eq(word, str_lit("selectany")))) {
+            u32 depth = 0;
+            for (u32 at = tok + 1; at < end; ++at) {
+                if (tok_is(s, at, Tok::LParen)) ++depth;
+                else if (tok_is(s, at, Tok::RParen) && --depth == 0) break;
+                const PpToken& t = tok_at(s, at);
+                if (depth == 2 && t.kind == Tok::Identifier && str_eq(ident_text(s, t.ident), word)) return true;
+            }
+        }
         if (kw_at(s, tok) != Kw::declspec || !tok_is(s, tok + 1, Tok::LParen)) continue;
         for (u32 at = tok + 2; at < end && !tok_is(s, at, Tok::RParen); ++at) {
             const PpToken& t = tok_at(s, at);
@@ -2500,7 +2510,7 @@ bool sema_declspec(Sema* s, u32 decl, Str word) {
     u32 count = sema_redeclarations(s, decl, all, 16);
     for (u32 i = 0; i < count; ++i) {
         const DeclSyntax* sx = syntax_or_null(s, all[i]);
-        if (sx != nullptr && declspec_in(s, sx->spec_first, sx->spec_end, word)) return true;
+        if (sx != nullptr && (declspec_in(s, sx->spec_first, sx->spec_end, word) || declspec_in(s, sx->decl_first, sx->decl_end, word))) return true;
     }
     // A member of a class that says it: "class __declspec(dllexport) A". (Not a member
     // template's explicit specialization, which clang-cl exports only where it says so.)

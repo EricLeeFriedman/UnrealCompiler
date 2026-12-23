@@ -322,6 +322,31 @@ static bool read_vector_attribute(Sema* s, u32 first, u32 end, Env env, u32* siz
     return false;
 }
 
+// GNU's "__attribute__((mode(DI)))" between `first` and `end`, on the integer type `type`: the
+// integer type of the mode's size, signed or not as `type` is. `type` itself where there is none.
+static QualType apply_mode_attribute(Sema* s, u32 first, u32 end, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return type;
+    for (u32 t = first; t + 2 < end; ++t) {
+        if (!(text_is(s, t, "mode") || text_is(s, t, "__mode__")) || !tok_is(s, t + 1, Tok::LParen)) continue;
+        const Type c = canonical_type(s, type);
+        if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin) || c.builtin == Builtin::Bool) return type;
+        u32 at = t + 2;
+        bool qi = text_is(s, at, "QI") || text_is(s, at, "__QI__") || text_is(s, at, "byte") || text_is(s, at, "__byte__");
+        bool hi = text_is(s, at, "HI") || text_is(s, at, "__HI__");
+        bool si = text_is(s, at, "SI") || text_is(s, at, "__SI__");
+        bool di = text_is(s, at, "DI") || text_is(s, at, "__DI__") || text_is(s, at, "word") || text_is(s, at, "__word__") || text_is(s, at, "pointer") || text_is(s, at, "__pointer__");
+        // (A mode not followed, "TI": the type is not known.)
+        if (!(qi || hi || si || di)) return type_unresolved(s, Why::Syntax, t);
+        bool is_signed = builtin_is_signed(c.builtin);
+        Builtin b = qi   ? (is_signed ? Builtin::SChar : Builtin::UChar)
+                    : hi ? (is_signed ? Builtin::Short : Builtin::UShort)
+                    : si ? (is_signed ? Builtin::Int : Builtin::UInt)
+                         : (is_signed ? Builtin::LongLong : Builtin::ULongLong);
+        return type_builtin(s, b) | (type & kQualMask);
+    }
+    return type;
+}
+
 u32 written_name_end(const Sema* s, u32 tok) {
     u32 end = tok;
     u32 limit = s->p->toks.count;
@@ -1813,6 +1838,7 @@ QualType read_parameter(Reader* r, u32 start, u32 stop, bool* expands) {
     if (spec == 0) return type_unresolved(s, Why::Syntax, start);
     bool named = false;
     QualType type = read_declarator(&sub, spec, &named);
+    type = apply_mode_attribute(s, start, stop, type);
     // (GNU's "float __attribute__((vector_size(16))) v": a vector of the number type.)
     // (Of a type not known, "T __attribute__((vector_size(2 * sizeof(T)))) v": not the type itself.)
     {
@@ -2277,6 +2303,7 @@ QualType read_type_id(Sema* s, u32 first, u32 end, Env env) {
         spec = type_vector(s, spec, vector_size);
     }
     bool named = false;
+    spec = apply_mode_attribute(s, first, r.pos, spec);
     QualType type = read_declarator(&r, spec, &named);
     if (r.pos < end) return type_unresolved(s, Why::Syntax, r.pos);
     return type;
@@ -2729,6 +2756,9 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                         if (tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LSquare)) tok = skip_group(s, tok, s->p->toks.count) - 1;
                     }
                 }
+                result = apply_mode_attribute(s, syntax->spec_first, syntax->spec_end, result);
+                result = apply_mode_attribute(s, syntax->decl_first, syntax->decl_end, result);
+                if (alias_end != 0) result = apply_mode_attribute(s, d.tok + 1, alias_end, result);
                 if (read_vector_attribute(s, syntax->spec_first, syntax->spec_end, env, &size, &elements) ||
                     read_vector_attribute(s, syntax->decl_first, syntax->decl_end, env, &size, &elements) ||
                     (alias_end != 0 && read_vector_attribute(s, d.tok + 1, alias_end, env, &size, &elements))) {

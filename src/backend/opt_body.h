@@ -144,6 +144,7 @@ bool fixed_alloca(Opt* o, const Inst& inst, u64* size);
 
 // Each reads `in` and writes `out`, but for one. False: there was nothing to do, and `out` was not touched.
 bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality);
+bool opt_unroll(Opt* o, const View& in, Body* out);
 bool opt_turn(Opt* o, const View& in, Body* out);
 void opt_rebuild(Opt* o, const View& in, Body* out);
 void opt_jumps(Opt* o, Body* b);  // (in place)
@@ -155,6 +156,8 @@ bool opt_hoist(Opt* o, const View& in, Body* out);  // of what opt_clean wrote
 // The value of an integer or pointer constant, sign-extended from its width (i1: 0 or 1).
 bool int_value(const Module* m, Operand o, TypeId t, i64* out);
 Operand int_operand(Module* m, TypeId t, i64 value);
+// The answer of an integer compare (P_*) of constants as int_value gives them.
+bool compare_ints(u8 predicate, i64 a, i64 b);
 bool float_value(const Module* m, Operand o, TypeId t, u64* bits);
 Operand float_operand(Module* m, TypeId t, u64 bits);
 inline bool is_undef(const Module* m, Operand o) {

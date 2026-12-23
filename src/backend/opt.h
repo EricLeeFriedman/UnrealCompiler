@@ -23,7 +23,8 @@ enum : u32 {
     OPT_TURN = 256,     // t: loops test at their end
     OPT_JUMP = 512,     // j: jumps that lead to a jump
     OPT_HOIST = 1024,   // h: what does not change in a loop is computed before it
-    OPT_ALL = 2047,
+    OPT_UNROLL = 2048,  // w: short loops are written out
+    OPT_ALL = 4095,
 };
 struct OptOptions {
     u32 off;     // OPT_* not to do

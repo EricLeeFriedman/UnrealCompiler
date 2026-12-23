@@ -92,20 +92,7 @@ void address_of(const Module* m, const Inst* insts, Operand address, Operand* ba
     *offset = at;
 }
 
-// ---- folding --------------------------------------------------------------------------------------
-
-namespace {
-
-struct Folder {
-    Opt* o;
-    Module* m;
-    Body* b;
-    Inst* inst;
-};
-
-const Inst* made_by(const Folder* f, Operand o) { return is_value(o) ? &f->b->insts.data[op_payload(o) - 1] : nullptr; }
-
-bool compare(u8 predicate, i64 a, i64 b) {
+bool compare_ints(u8 predicate, i64 a, i64 b) {
     u64 ua = static_cast<u64>(a), ub = static_cast<u64>(b);
     switch (predicate) {
         case P_EQ: return a == b;
@@ -120,6 +107,20 @@ bool compare(u8 predicate, i64 a, i64 b) {
         default: return a <= b;
     }
 }
+
+// ---- folding --------------------------------------------------------------------------------------
+
+namespace {
+
+struct Folder {
+    Opt* o;
+    Module* m;
+    Body* b;
+    Inst* inst;
+};
+
+const Inst* made_by(const Folder* f, Operand o) { return is_value(o) ? &f->b->insts.data[op_payload(o) - 1] : nullptr; }
+
 bool compare_float(u8 predicate, double a, double b) {
     bool unordered = a != a || b != b;
     switch (predicate) {
@@ -379,7 +380,7 @@ Operand fold_icmp(Folder* f) {
     bool has_a = int_value(m, inst->a, t, &a), has_b = int_value(m, inst->b, t, &b);
     if (has_a && has_b) {
         if (bits == 1 && inst->sub >= P_SGT) a = -a, b = -b;
-        return op_imm(compare(inst->sub, a, b));
+        return op_imm(compare_ints(inst->sub, a, b));
     }
     if (has_a) {
         Operand x = inst->a;

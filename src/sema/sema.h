@@ -74,6 +74,7 @@ enum : u16 {
     kTypeRefLValue = 1 << 4,   // Function: &
     kTypeRefRValue = 1 << 5,   // Function: &&
     kTypeNoProto = 1 << 6,     // Function: written with no parameter list at all (never in C++)
+    kTypeVectorcall = 1 << 10,  // Function: __vectorcall, a calling convention of its own (the others are one on x64)
     kTypeNoexcept = 1 << 8,    // Function: noexcept, noexcept(true), throw() (part of the type from C++17)
     kTypeNoexceptParam = 1 << 9,  // Function: noexcept(E) of a template value parameter E (d), whose value is not known
     kTypeVariable = 1 << 7,    // Array, in C: a variable-length array, b the node of its bound, which is
@@ -684,6 +685,12 @@ struct Sema {
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
+    HashMap<u32, u64> decltype_lambdas; // a Lambda node written in "decltype(...)" to that decltype's place in
+                                        //   decltype_roots << 32 | how many lambdas are written in it up to this one
+    Array<Entity> decltype_roots;       // each decltype with lambdas: its token in `decl`, how many in `inst`
+    bool decltype_lambdas_built;        //   Both are filled the first time one is asked about.
+    Array<u32> noted;                   // the declarations noted_decls gives, found the first time they are
+    bool noted_built;                   //   asked for
     HashMap<u64, u32> outside_defs;     // a class's scope << 32 | a name to the latest function or function
                                         //   template of that name defined outside the class, + 1: an index
                                         //   into outside_list. Filled the first time one is asked for.

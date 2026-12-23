@@ -945,6 +945,7 @@ cpp0x/lambda/lambda-variadic15.C
 cpp0x/lambda/lambda-variadic3.C
 cpp0x/lambda/lambda-variadic4.C
 cpp0x/lambda/lambda-variadic6.C
+cpp0x/lambda/lambda-variadic8.C
 cpp0x/lambda/lambda-variadic9.C
 cpp0x/lambda/lambda-vla1.C
 cpp0x/lambda/lambda-warn1.C
@@ -1969,6 +1970,7 @@ cpp1z/constexpr-if12.C
 cpp1z/constexpr-if14.C
 cpp1z/constexpr-if16.C
 cpp1z/constexpr-if18.C
+cpp1z/constexpr-if19.C
 cpp1z/constexpr-if2.C
 cpp1z/constexpr-if20.C
 cpp1z/constexpr-if21.C
@@ -1985,6 +1987,7 @@ cpp1z/constexpr-if31.C
 cpp1z/constexpr-if32.C
 cpp1z/constexpr-if33.C
 cpp1z/constexpr-if34.C
+cpp1z/constexpr-if35.C
 cpp1z/constexpr-if6.C
 cpp1z/constexpr-if7.C
 cpp1z/constexpr-lambda1.C

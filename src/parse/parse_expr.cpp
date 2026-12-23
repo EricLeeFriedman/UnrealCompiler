@@ -643,6 +643,35 @@ bool peek_name(Parser* p, NameInfo* out, u32 mode, u32* end_pos) {
     return ok;
 }
 
+bool parse_exists_condition(Parser* p, NameExists* exists) {
+    *exists = NameExists::NotKnown;
+    if (!at(p, Tok::LParen)) return fail(p, "expected '('");
+    Mark mark = look_begin(p);
+    bump(p);
+    NameInfo name = {};
+    const bool named = parse_name(p, &name, kNameNoGuess) && at(p, Tok::RParen);
+    look_end(p, mark);
+    if (!skip_balanced(p)) return fail(p, "expected ')'");
+    if (!at(p, Tok::LBrace)) return fail(p, "expected '{'");
+    // (Operators, constructors and the like are not asked about here, nor members of a template's instance, which may be another's.)
+    if (!named || (name.flags & (kNameIsOperator | kNameIsConversion | kNameIsConstructor | kNameIsDestructor)) || name.kind == NameKind::Dependent || name.dependent_scope || name.template_qualifiers != 0) return true;
+    if (name.flags & kNameQualified) {
+        if (name.scope == 0 || scope_is_templated(p, name.scope)) return true;
+    }
+    if (name.decl != 0) {
+        *exists = NameExists::Yes;
+    } else if (name.kind == NameKind::Unknown) {
+        Str text = strtab_get(&p->pp->session->idents, StrId{name.name});
+        if (text.len != 0 && text.data[0] != '_') *exists = NameExists::No;
+    }
+    return true;
+}
+
+bool skip_exists_group(Parser* p, u32 condition, bool known) {
+    if (!known && p->tentative == 0) p->skipped_groups.push(condition);
+    return skip_balanced(p) || fail(p, "expected '}'");
+}
+
 // ---- expressions ----------------------------------------------------------------------------
 
 bool paren_holds_type(Parser* p) {

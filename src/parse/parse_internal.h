@@ -197,6 +197,16 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode);
 // parse_name without moving.
 bool peek_name(Parser* p, NameInfo* out, u32 mode, u32* end_pos);
 bool parse_template_args(Parser* p);
+// "(name) {" after __if_exists or __if_not_exists.
+enum class NameExists : u8 {
+    NotKnown,  // the name depends on a template's parameters, or may be one the compiler provides
+    Yes,
+    No,
+};
+// Moves over "(name)", to the "{". False, with an error, where there is no such thing.
+bool parse_exists_condition(Parser* p, NameExists* exists);
+// At the "{" of a group that is not read: steps over it. `condition` is the token of the "(" before.
+bool skip_exists_group(Parser* p, u32 condition, bool known);
 
 // ---- declarations ---------------------------------------------------------------------------
 

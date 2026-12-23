@@ -2862,12 +2862,22 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                 }
                 break;
             case Kw::if_exists:
-            case Kw::if_not_exists:
-                // Which of the two holds needs the lookup semantic analysis will have; step over.
+            case Kw::if_not_exists: {
+                // The declarations in the braces are ones of the scope around them, where the name is declared so far (or is not).
+                const NameExists wanted = kw(p) == Kw::if_exists ? NameExists::Yes : NameExists::No;
                 bump(p);
-                if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '('");
-                if (!at(p, Tok::LBrace) || !skip_balanced(p)) return fail(p, "expected '{'");
+                const u32 condition = p->pos;
+                NameExists exists = NameExists::NotKnown;
+                if (!parse_exists_condition(p, &exists)) return false;
+                if (exists != wanted) return skip_exists_group(p, condition, exists != NameExists::NotKnown);
+                bump(p);
+                while (!at(p, Tok::RBrace)) {
+                    if (at(p, Tok::Eof)) return fail(p, "expected '}'");
+                    if (!parse_declaration(p, ctx)) return false;
+                }
+                bump(p);
                 return true;
+            }
             default: break;
         }
     }

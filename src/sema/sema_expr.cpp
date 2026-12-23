@@ -8755,6 +8755,8 @@ static void report_invalid_operands(Typer* t, Tok op, const Expr* operands, u32 
     Sema* s = t->s;
     if (op == Tok::Equal || op == Tok::Comma || t->op_tok == 0 || (count == 1 && op == Tok::Amp)) return;  // (any object has an address)
     if (s->p->lang_c || t->judging || s->unevaluated != 0) return;
+    // (Nor one operand's operator in a lambda: a generic one's body does not follow a using-declaration in the block around it.)
+    if (count == 1 && t->lambda_count != 0) return;
     for (u32 i = 0; i < count; ++i) {
         if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) return;
         const Type c = canonical_type(s, operands[i].type);

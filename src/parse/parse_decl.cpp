@@ -1398,6 +1398,13 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         return 0;
     }
     DeclKind kind = DeclKind::Var;
+    // ("struct S { int S::f(); };" declares S's f as "int f();" does, as cl and clang-cl take it.)
+    if (ctx == DeclCtx::Class && !ds->is_friend && d->qualifier_scope != 0 && d->qualifier_scope == declaring_scope(p, d)) {
+        d->qualifier_scope = 0;
+        d->template_qualifiers = 0;
+        d->fixed_qualifiers = 0;
+        d->flags &= ~u32{kNameQualified};
+    }
     bool qualified = d->qualifier_scope != 0 || (d->flags & kNameQualified);
     if (ds->is_typedef) {
         kind = DeclKind::Typedef;

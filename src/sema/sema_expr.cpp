@@ -10275,6 +10275,8 @@ static void check_specifier_use(Sema* s, u32 decl) {
 // something else declares.
 static bool declarator_is_qualified(Sema* s, const Decl& d) {
     u32 t = d.tok;
+    // ("struct S { int S::f(); };": written in the class it names, it is the class's own declaration.)
+    if (d.parent != 0 && s->p->scopes.data[d.scope].kind == ScopeKind::Class && s->p->decls.data[d.parent].own_scope == d.scope) return false;
     if (t > 0 && tok_is(s, t - 1, Tok::Tilde)) --t;
     if (t > 1 && kw_at(s, t - 1) == Kw::template_) --t;
     return t > 0 && tok_is(s, t - 1, Tok::ColonColon);

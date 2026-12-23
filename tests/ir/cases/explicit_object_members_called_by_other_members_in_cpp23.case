@@ -1,0 +1,14 @@
+// Explicit object functions called with no object written, through "this->" and through a pointer, and whose result type is deduced.
+struct base { int v = 1;
+    int f(this base& self, int k) { return self.v + k; }
+    template <class S> int F(this S& self, int k) { return self.v + k; }
+    template <class S> int G(this S&& self, int k) { return self.v + k; }
+    int a(int k) { return f(k); }
+    int b(int k) { return F(k); }
+    int c(int k) { return this->f(k); }
+    int d(int k) { return this->F(k); }
+    int e(int k) { return (*this).F(k); }
+    int g(int k) const { return G(k); }
+    int h(base* p, int k) const { return p->F(k) + p->f(k); }
+};
+int run() { base m; return m.a(1) + m.b(2) + m.c(1) + m.d(1) + m.e(1) + m.g(3) + m.h(&m, 2); }

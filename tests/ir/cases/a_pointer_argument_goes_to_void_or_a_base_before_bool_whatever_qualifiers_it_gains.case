@@ -1,0 +1,40 @@
+struct Base {}; struct Mid : Base {}; struct Der : Mid { int m; };
+int a(const void*) { return 1; } int a(bool) { return 2; }
+int b(const Base*) { return 1; } int b(bool) { return 2; }
+int c(void*) { return 1; } int c(const Base*) { return 2; }
+int d(const Mid*) { return 1; } int d(Base*) { return 2; }
+int e(const void* const&) { return 1; } int e(bool&&) { return 2; }
+int f(const Mid* const&) { return 1; } int f(Base*&&) { return 2; }
+int g(const Mid&) { return 1; } int g(Base&&) { return 2; }
+int h(const volatile Base*) { return 1; } int h(const Base*) { return 2; }
+int i(const volatile void*) { return 1; } int i(const void*) { return 2; }
+int j(const int*) { return 1; } int j(void*) { return 2; }
+struct Log { int w(bool) { return 1; } int w(long) { return 2; } int w(const void*) { return 3; } int w(const char*) { return 4; } };
+struct S { int k; S(const void*) : k(1) {} S(bool) : k(2) {} };
+struct ToDer { operator Der*() const { return nullptr; } };
+int a_int(int* p) { return a(p); }
+int a_const(const int* p) { return a(p); }
+int a_array() { int r[2] = {}; return a(r); }
+int a_class(ToDer& t) { return a(t); }
+int b_der(Der* p) { return b(p); }
+int c_der(Der* p) { return c(p); }
+int d_der(Der* p) { return d(p); }
+int d_class(ToDer& t) { return d(t); }
+int e_int(int* p) { return e(p); }
+int f_der(Der* p) { return f(p); }
+int g_der() { return g(Der()); }
+int h_der(Der* p) { return h(p); }
+int i_int(int* p) { return i(p); }
+int j_int(int* p) { return j(p); }
+int w_int(Log& l, int* p) { return l.w(p); }
+int w_text(Log& l) { return l.w("a"); }
+int w_bytes(Log& l, unsigned char* p) { return l.w(p); }
+int s_int(int* p) { return S(p).k; }
+int run() {
+    int n = 1; Der der; ToDer t; Log l; unsigned char byte = 0;
+    int digits[] = {a_int(&n), a_const(&n), a_array(), a_class(t), b_der(&der), c_der(&der), d_der(&der), d_class(t), e_int(&n), f_der(&der),
+                    g_der(), h_der(&der), i_int(&n), j_int(&n), w_int(l, &n), w_text(l), w_bytes(l, &byte), s_int(&n)};
+    unsigned sum = 0;
+    for (int digit : digits) sum = sum * 5 + digit;
+    return (int)(sum & 0x7fffffff);
+}

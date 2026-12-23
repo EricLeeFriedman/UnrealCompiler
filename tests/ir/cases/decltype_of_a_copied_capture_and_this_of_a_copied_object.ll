@@ -146,15 +146,15 @@ L0:
   %v15 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 0, ptr %v15, align 4
-  %t0 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %v15, ptr %t0, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %t1, i64 4, i1 false)
+  %t0 = load ptr, ptr %this.addr, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %t0, i64 4, i1 false)
+  %t1 = getelementptr inbounds i8, ptr %m0, i64 8
+  store ptr %v15, ptr %t1, align 8
   call void @"lambda.3"(ptr %m0)
-  %t2 = getelementptr inbounds i8, ptr %m1, i64 8
-  store ptr %v15, ptr %t2, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %t3, i64 4, i1 false)
+  %t2 = load ptr, ptr %this.addr, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %t2, i64 4, i1 false)
+  %t3 = getelementptr inbounds i8, ptr %m1, i64 8
+  store ptr %v15, ptr %t3, align 8
   call void @"lambda.4"(ptr %m1)
   %t4 = load i32, ptr %v15, align 4
   ret i32 %t4

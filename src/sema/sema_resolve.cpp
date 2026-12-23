@@ -2667,6 +2667,25 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                 result = type_builtin(s, Builtin::Int);
             }
             break;
+        case DeclKind::Decomposition:
+            // (A structured binding's object outside a function is a variable of its namespace.
+            // One in a function is typed where its body is.)
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & kDeclLocal)) {
+                Typer t = {};
+                body_begin_variable(s, &t, decl);
+                result = body_auto_type(&t, decl);
+            }
+            break;
+        case DeclKind::Binding:
+            // (A name of a structured binding of a tuple-like class outside a function is a
+            // variable too: a reference to what "get<i>" gives, [dcl.struct.bind].)
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & kDeclLocal)) {
+                Typer t = {};
+                body_begin_variable(s, &t, decl);
+                BindingOf b = {};
+                if (binding_of(&t, decl, &b) && b.kind == kBindTuple && b.element != 0) result = type_reference(s, b.element, b.got.category != kLvalue);
+            }
+            break;
         case DeclKind::Var:
         case DeclKind::Param:
         case DeclKind::Field:

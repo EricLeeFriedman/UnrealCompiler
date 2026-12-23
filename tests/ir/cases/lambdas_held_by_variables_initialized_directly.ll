@@ -48,7 +48,6 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [4 x i8], align 4
-  %m2 = alloca [4 x i8], align 4
   %v25 = alloca i32, align 4
   %v26 = alloca [4 x i8], align 4
   %v27 = alloca [8 x i8], align 8
@@ -61,8 +60,7 @@ L0:
   %t1 = load i32, ptr %v25, align 4
   store i32 %t1, ptr %m1, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v29, ptr align 4 %m1, i64 4, i1 false)
-  %t2 = call ptr @"??0Counted@@QEAA@AEBU0@@Z"(ptr %m2, ptr %v26)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v31, ptr align 4 %m2, i64 4, i1 false)
+  %t2 = call ptr @"??0Counted@@QEAA@AEBU0@@Z"(ptr %v31, ptr %v26)
   store i32 5, ptr %v25, align 4
   %t3 = call i32 @"lambda.0"(ptr %v27, i32 2)
   %t4 = call i32 @"lambda.1"(ptr %v29, i32 3)

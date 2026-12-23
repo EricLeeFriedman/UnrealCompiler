@@ -1,0 +1,28 @@
+// "[[gnu::x]]" does what "__attribute__((x))" does: the sizes, the alignment, what runs at the end of a block, and what runs
+// when the program starts and ends.
+static int ended, started;
+struct [[gnu::packed]] packed_class { char a; int b; };
+struct packed_member { char a; int b [[gnu::packed]]; [[__gnu__::__packed__]] int c; };
+struct [[gnu::aligned(16)]] aligned_class { char a; };
+struct aligned_member { char a; int b [[gnu::aligned(16)]]; };
+struct aligned_member_before { char a; [[gnu::aligned(16)]] int b; };
+struct two { char a; [[gnu::packed, gnu::aligned(2)]] int b; };
+struct with_using { char a; [[using gnu: packed, aligned(alignof(short))]] int b; };
+typedef int aligned_int [[gnu::aligned(32)]];
+int sizes[] = {sizeof(packed_class), sizeof(packed_member), sizeof(aligned_class), sizeof(aligned_member), sizeof(aligned_member_before), sizeof(two), sizeof(with_using), alignof(aligned_int)};
+[[gnu::aligned(64)]] int before;
+int after [[gnu::aligned(64)]];
+void done(int* p) { ended = ended * 10 + *p; }
+int cleaned() {
+  [[gnu::cleanup(done)]] int a = 1;
+  int b [[gnu::cleanup(done)]] = 2;
+  __attribute__((cleanup(done))) int c = 3;
+  return a + b + c;
+}
+[[gnu::constructor]] void at_start() { started = 7; }
+[[gnu::destructor]] void at_end() { ended = 0; }
+int run() {
+  int r = cleaned() * 1000 + ended * 10 + started;
+  for (int size : sizes) r = r * 3 + size;
+  return r + (reinterpret_cast<unsigned long long>(&before) % 64 != 0) + (reinterpret_cast<unsigned long long>(&after) % 64 != 0);
+}

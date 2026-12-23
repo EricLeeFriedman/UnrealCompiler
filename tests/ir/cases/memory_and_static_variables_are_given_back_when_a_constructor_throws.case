@@ -1,0 +1,109 @@
+// An exception out of what "new" makes gives the memory back by the operator delete that matches the operator new used, after what was
+// made is destroyed; one out of a static variable's initializer leaves it to be made the next time.
+#define _CPPUNWIND 1
+using size_t = decltype(sizeof(0));
+void* operator new(size_t);
+void* operator new[](size_t);
+void operator delete(void*) noexcept;
+void operator delete[](void*) noexcept;
+
+static unsigned log = 0;
+static int made = 0;
+static int throw_at = 0;
+static char room[512];
+
+void note(unsigned n) { log = log * 31 + n; }
+
+struct Arena {
+    int id;
+};
+void* operator new(size_t size, Arena& arena, int extra) {
+    note(100u + static_cast<unsigned>(size) + static_cast<unsigned>(extra));
+    return room;
+}
+void operator delete(void* p, Arena& arena, int extra) { note(p == room ? 200u + static_cast<unsigned>(arena.id * extra) : 1u); }
+void* operator new[](size_t size, Arena& arena) { return room; }
+void operator delete[](void* p, Arena& arena) { note(p == room ? 300u + static_cast<unsigned>(arena.id) : 1u); }
+void* operator new(size_t size, Arena& arena) { return room; }  // (no operator delete matches this one)
+
+struct Part {
+    int id;
+    Part() : id(0) { start(); }
+    Part(int) : id(0) { start(); }
+    ~Part() { note(static_cast<unsigned>(id)); }
+    void start() {
+        if (++made == throw_at) throw made;
+        id = made;
+    }
+};
+struct Plain {  // (no destructor: an array of it has no count before it)
+    int id;
+    Plain() : id(0) {
+        if (++made == throw_at) throw made;
+    }
+};
+struct Pair {
+    Part a;
+    Part b;
+};
+struct Owned : Part {
+    Owned(int n) : Part(n) {}
+    static void* operator new(size_t) { return room; }
+    static void operator delete(void* p, size_t size) { note(p == room ? 400u + static_cast<unsigned>(size) : 1u); }
+    static void* operator new[](size_t) { return room; }
+    static void operator delete[](void* p) { note(p == room ? 500u : 1u); }
+};
+struct Told : Part {
+    Told(int n) : Part(n) {}
+    static void* operator new(size_t, const char* why, int n) { return room; }
+    static void operator delete(void* p, const char* why, int n) { note(p == room ? 600u + static_cast<unsigned>(why[0] + n) : 1u); }
+};
+
+static int count(int n) { return n; }
+
+int kept(int n) {
+    static Part first(n);
+    static Part both[2] = {n, 3};
+    return first.id * 10 + both[1].id;
+}
+int per_thread(int n) {
+    thread_local Part mine(n);
+    return mine.id;
+}
+
+void use(int which) {
+    Arena arena = {7};
+    switch (which) {
+        case 0: delete new Part(1); break;
+        case 1: delete[] new Part[count(3)]; break;
+        case 2: delete new Pair{1, 2}; break;
+        case 3: new (arena, count(5)) Part(1); break;
+        case 4: new (arena) Plain[count(3)]; break;
+        case 5: new (arena) Part(1); break;
+        case 6: new Owned(1); break;
+        case 7: new Owned[2]{1, 2}; break;
+        case 8: new ("a", count(2)) Told(1); break;
+        case 9: delete[] new Part[count(4)]{1, 2}; break;
+        case 10: made > 100 ? delete new Part(1) : delete new Pair{1, 2}; break;
+        case 11: note(static_cast<unsigned>(kept(1))); break;
+        case 12: note(static_cast<unsigned>(per_thread(1))); break;
+    }
+}
+
+int run() {
+    unsigned all = 0;
+    for (int which = 0; which < 13; ++which) {
+        for (int at = 1; at <= 6; ++at) {
+            log = 0;
+            made = 0;
+            throw_at = at;
+            try {
+                use(which);
+            } catch (int) {
+                note(2);
+            }
+            all = all * 131 + log;
+        }
+    }
+    return static_cast<int>(all & 0xffffff);
+}

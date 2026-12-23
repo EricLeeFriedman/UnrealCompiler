@@ -1,0 +1,22 @@
+// "auto" is deduced whatever attributes and storage specifiers stand beside it.
+struct A { bool a, b; };
+__declspec(align(32)) auto global = 3;
+__attribute__((aligned(16))) const auto fixed = 4LL;
+extern auto shared = 2;
+auto pick = [](__attribute__((unused)) auto x, [[maybe_unused]] auto y, const auto __attribute__((unused)) & z) { return static_cast<int>(sizeof(x) * 100 + sizeof(y) * 10 + sizeof(z)); };
+int next() { static __declspec(align(16)) auto n = 5; return ++n; }
+int each() { thread_local auto n = 7; return n += 2; }
+int run() {
+    __declspec(align(32)) auto p = 1.5;
+    __attribute__((unused)) auto q = 1;
+    __attribute__((aligned(8))) const auto r = 'c';
+    alignas(8) __attribute__((unused)) auto [i, j] = A{true, false};
+    __attribute__((unused)) const auto [k, l] = A{false, true};
+    [[gnu::unused]] auto [s, t] = A{true, true};
+    auto kept = 6;
+    const bool aligned = reinterpret_cast<unsigned long long>(&p) % 32 == 0 && reinterpret_cast<unsigned long long>(&global) % 32 == 0;
+    next();
+    each();
+    return static_cast<int>(sizeof(p) + sizeof(q) * 2 + sizeof(r) * 3) + i * 10 + j * 20 + k * 30 + l * 40 + s * 70 + t * 80 + aligned * 1000 + pick(1, 'a', 2.0) * 7 + next() + each() +
+           global + static_cast<int>(fixed) + shared + kept;
+}

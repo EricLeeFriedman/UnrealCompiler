@@ -1,0 +1,10 @@
+// The object of an explicit object template: the class derived, const where the member that calls it is const.
+struct base {
+    int end() { return 1; } int end() const { return 2; }
+    int find(int k) { return F(k); }
+    int find(int k) const { return F(k); }
+    int find2(int k) const { return this->F(k); }
+    template <class S> int F(this S& self, int k) { return self.end(); }
+};
+struct D : base { int g() { return F(1); } int h() const { return F(1); } };
+int run() { base m; const base c; D d; const D e; return m.find(1) + 3 * c.find(2) + 9 * c.find2(1) + 27 * d.g() + 81 * e.h(); }

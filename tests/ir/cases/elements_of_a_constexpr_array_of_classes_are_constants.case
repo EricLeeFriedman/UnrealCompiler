@@ -1,0 +1,22 @@
+struct P { int a; int b; };
+struct C { int v; constexpr C(int x) : v(x * 2) {} constexpr int get() const { return v; } };
+struct N { int w[2]; P p; };
+template <int X> struct A { static constexpr int v = X; };
+constexpr P arr[2] = {{1, 2}, {4, 5}};
+constexpr P unsized[] = {{7, 8}, {9, 10}, {11, 12}};
+constexpr C cs[3] = {1, 2, 3};
+constexpr P grid[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+constexpr N ns[2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+template <class T> struct S { static constexpr P table[2] = {{1, 2}, {3, sizeof(T)}}; A<table[1].b> a; int bound[table[1].a]; };
+struct B { int f : arr[1].a; int g : grid[1][1].b; };
+constexpr int copies() { P x = arr[1]; x.a = 9; P y = {0, 0}; y = arr[1]; y.b = 8; const P& r = arr[1]; return x.a * 1000 + y.b * 100 + r.a * 10 + arr[1].b; }
+int run() {
+  int r = A<arr[1].a>::v * 1000 + A<unsized[2].a>::v + A<cs[1].v>::v * 3 + A<cs[2].get()>::v * 5;
+  r = r * 10 + A<grid[1][0].a>::v + A<ns[1].w[1]>::v * 7 + A<ns[1].p.b>::v;
+  r = r * 10 + A<copies()>::v;
+  int x[arr[1].b]; r += sizeof x;
+  int y[unsized[1].a]; r += sizeof y;
+  r = r * 10 + sizeof(B) + sizeof(S<char>) + decltype(S<short>::a)::v;
+  switch (r % 10) { case arr[0].a: r += 1; break; case cs[1].v: r += 2; break; case grid[1][1].b: r += 3; break; default: r += 4; }
+  return r;
+}

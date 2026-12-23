@@ -1,0 +1,6 @@
+// Explicit object functions that differ in const, call themselves, give references, and are found in a virtual base.
+struct V { int v = 7; int f(this V& s, int k) { return s.v + k; } int f(this const V& s, int k) { return s.v - k; } int both(int k) { return f(k); } int both(int k) const { return f(k); } };
+struct W : virtual V { int x = 1; int g(int k) { return f(k) + this->f(k); } };
+struct R { int n; int fac(this const R& s, int k) { return k <= 1 ? s.n : k * s.fac(k - 1); }
+  auto it(this auto&& s) -> decltype((s.n)) { return s.n; } int use() { it() = 4; this->it() += 2; return fac(3); } };
+int run() { V a; const V b; W w; R r{1}; return a.both(1) + b.both(2) * 3 + w.g(3) + (&b)->f(1) + r.use() + (&r)->it(); }

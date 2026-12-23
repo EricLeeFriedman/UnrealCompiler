@@ -1,0 +1,105 @@
+// The builtins that __has_builtin answers yes to and no header of the engine asks about: each gives what clang's gives.
+#if !__has_builtin(__builtin_mul_overflow) || !__has_builtin(__builtin_popcountl) || !__has_builtin(__array_rank) || !__has_attribute(cleanup) || !__has_attribute(__packed__) || __has_cpp_attribute(unlikely) < 201803 || \
+  !__has_cpp_attribute(gnu::packed) || !__has_cpp_attribute(gnu::__cleanup__) || !__has_cpp_attribute(__gnu__::cold)
+#error a name that is supported is answered no
+#endif
+#if !__is_target_os(windows) || !__is_target_vendor(pc) || !__is_target_environment(msvc) || __is_target_os(linux)
+#error the target is not told
+#endif
+typedef int int4 __attribute__((vector_size(16)));
+typedef float float4 __attribute__((vector_size(16)));
+template <class T> int overflow(T a, T b) {
+  T r = 0;
+  int n = __builtin_mul_overflow(a, b, &r) ? 1 : 0;
+  n = n * 31 + static_cast<int>(r);
+  n = n * 31 + (__builtin_sub_overflow(a, b, &r) ? 1 : 0);
+  return n * 31 + static_cast<int>(r);
+}
+int typed_overflow(int a, int b, unsigned ua, unsigned ub, long long la, long long lb, unsigned long long ula, unsigned long long ulb) {
+  int r = 0, n = 0; unsigned ur = 0; long lr = 0; unsigned long ulr = 0; long long llr = 0; unsigned long long ullr = 0;
+  n += __builtin_sadd_overflow(a, b, &r); n = n * 3 + r;
+  n += __builtin_ssub_overflow(a, b, &r); n = n * 3 + r;
+  n += __builtin_smul_overflow(a, b, &r); n = n * 3 + r;
+  n += __builtin_saddl_overflow(a, b, &lr); n = n * 3 + lr;
+  n += __builtin_ssubl_overflow(a, b, &lr); n = n * 3 + lr;
+  n += __builtin_smull_overflow(a, b, &lr); n = n * 3 + lr;
+  n += __builtin_saddll_overflow(la, lb, &llr); n = n * 3 + (int)llr;
+  n += __builtin_ssubll_overflow(la, lb, &llr); n = n * 3 + (int)llr;
+  n += __builtin_smulll_overflow(la, lb, &llr); n = n * 3 + (int)llr;
+  n += __builtin_uadd_overflow(ua, ub, &ur); n = n * 3 + ur;
+  n += __builtin_usub_overflow(ua, ub, &ur); n = n * 3 + ur;
+  n += __builtin_uaddl_overflow(ua, ub, &ulr); n = n * 3 + ulr;
+  n += __builtin_usubl_overflow(ua, ub, &ulr); n = n * 3 + ulr;
+  n += __builtin_umull_overflow(ua, ub, &ulr); n = n * 3 + ulr;
+  n += __builtin_uaddll_overflow(ula, ulb, &ullr); n = n * 3 + (int)ullr;
+  n += __builtin_usubll_overflow(ula, ulb, &ullr); n = n * 3 + (int)ullr;
+  n += __builtin_umulll_overflow(ula, ulb, &ullr); n = n * 3 + (int)ullr;
+  return n;
+}
+int bits(unsigned v, unsigned long long w) {
+  int n = 0;
+  n = n * 5 + __builtin_popcountl(v); n = n * 5 + __builtin_ctzl(v);
+  n = n * 5 + __builtin_ffs(v); n = n * 5 + __builtin_ffsl(v); n = n * 5 + __builtin_ffsll(w);
+  n = n * 5 + __builtin_clrsb(v); n = n * 5 + __builtin_clrsbl(v); n = n * 5 + __builtin_clrsbll(w);
+  n = n * 5 + __builtin_parity(v); n = n * 5 + __builtin_parityl(v); n = n * 5 + __builtin_parityll(w);
+  n = n * 5 + (int)__builtin_rotateright32(v, 5); n = n * 5 + (int)__builtin_rotateright64(w, 9);
+  return n;
+}
+int compare(double a, double b, double nan) {
+  int n = 0;
+  n = n * 2 + __builtin_isless(a, b); n = n * 2 + __builtin_islessequal(a, b); n = n * 2 + __builtin_isgreater(a, b);
+  n = n * 2 + __builtin_isgreaterequal(a, b); n = n * 2 + __builtin_islessgreater(a, b); n = n * 2 + __builtin_isunordered(a, nan);
+  n = n * 2 + __builtin_isless(a, nan); n = n * 2 + (__builtin_iszero(a - a) != 0); n = n * 2 + (__builtin_issubnormal(4e-310) != 0);
+  n = n * 2 + (__builtin_isfpclass(nan, 3) != 0);
+  return n;
+}
+int rounded(float f, double d, long double l) {
+  return (int)__builtin_ceilf(f) + (int)__builtin_ceil(d) * 3 + (int)__builtin_ceill(l) * 5 + (int)__builtin_floorf(f) * 7 + (int)__builtin_floor(d) * 11 + (int)__builtin_floorl(l) * 13 +
+         (int)__builtin_roundf(f) * 17 + (int)__builtin_truncf(f) * 19;
+}
+int infinite() {
+  int n = 0;
+  n = n * 2 + (__builtin_inf() > 1e308); n = n * 2 + (__builtin_inff() > 1e38f); n = n * 2 + (__builtin_infl() > 1e308L);
+  n = n * 2 + (__builtin_huge_val() > 1e308); n = n * 2 + (__builtin_huge_valf() > 1e38f); n = n * 2 + (__builtin_huge_vall() > 1e308L);
+  double q = __builtin_nan(""); long double ql = __builtin_nanl(""); double s = __builtin_nans(""); float sf = __builtin_nansf(""); long double sl = __builtin_nansl("");
+  n = n * 2 + (q != q); n = n * 2 + (ql != ql); n = n * 2 + (s != s); n = n * 2 + (sf != sf); n = n * 2 + (sl != sl);
+  return n;
+}
+// Not run: these are the C library's, and wchar_t has another size on the machine that runs the case.
+int wide(const wchar_t* text) { return (int)__builtin_wcslen(text) + (__builtin_wmemchr(text, L'd', 4) != nullptr) + __builtin_wmemcmp(text, L"ac", 2); }
+int strings(const char* text) {
+  char copy[8] = {};
+  __builtin_memmove(copy, text, 4);
+  int n = (int)__builtin_strlen(copy) + (int)(__builtin_char_memchr(text, 'c', 4) - text) * 7;
+  int* room = static_cast<int*>(__builtin_alloca(16));
+  room[3] = 5;
+  int* aligned = static_cast<int*>(__builtin_alloca_with_align(64, 256));
+  aligned[0] = 9;
+  return n + room[3] + aligned[0] + (reinterpret_cast<unsigned long long>(aligned) % 32 == 0);
+}
+int vectors() {
+  int4 a = {1, -2, 3, -4}, b = {2, 1, -5, 7};
+  int4 most = __builtin_elementwise_max(a, b), least = __builtin_elementwise_min(a, b), size = __builtin_elementwise_abs(a);
+  float4 f = __builtin_convertvector(a, float4);
+  return most[0] + most[3] * 3 + least[2] * 5 + size[1] * 7 + (int)f[3] * 11;
+}
+struct Plain { int a; };
+enum E : short { kE };
+int types() { return sizeof(__underlying_type(E)) + __is_sealed(Plain) * 3 + (int)__builtin_alignof(double) * 5; }
+
+int run() {
+  int n = overflow(1 << 20, 1 << 14) + overflow<short>(300, 200) + overflow<unsigned>(3, 5) + overflow<long long>(1ll << 62, 4);
+  n = n * 7 + typed_overflow(2000000000, 2000000000, 4000000000u, 5, 1ll << 62, 1ll << 62, 1ull << 63, 1ull << 63);
+  n = n * 7 + bits(0x00f0f008u, 0x00f0f00800000000ull);
+  n = n * 7 + compare(1, 2, __builtin_nan(""));
+  n = n * 7 + rounded(2.5f, -2.5, 7.25);
+  n = n * 7 + infinite();
+  n = n * 7 + strings("abc");
+  n = n * 7 + vectors();
+  n = n * 7 + types();
+  n = n * 7;
+  int cell = 3;
+  n += __sync_bool_compare_and_swap(&cell, 3, 8) + cell;
+  __sync_synchronize();
+  return n;
+}

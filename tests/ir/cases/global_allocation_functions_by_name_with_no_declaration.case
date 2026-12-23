@@ -1,0 +1,18 @@
+// The four global allocation functions every translation unit has declared, called by name with
+// no <new> in sight, with "::" and without.
+int run() {
+    int* one = static_cast<int*>(operator new(sizeof(int)));
+    int* two = static_cast<int*>(::operator new(sizeof(int)));
+    int* many = static_cast<int*>(operator new[](4 * sizeof(int)));
+    int* more = static_cast<int*>(::operator new[](2 * sizeof(int)));
+    *one = 1;
+    *two = 2;
+    many[3] = 3;
+    more[1] = 4;
+    int total = *one + *two * 10 + many[3] * 100 + more[1] * 1000;
+    operator delete(one);
+    ::operator delete(two);
+    operator delete[](many);
+    ::operator delete[](more);
+    return total;
+}

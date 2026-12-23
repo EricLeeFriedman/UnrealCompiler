@@ -3478,6 +3478,14 @@ static bool parameters_are_plain(Sema* s, u32 fn, u32 argc) {
     return true;
 }
 
+// Whether template parameter `param` is a value whose type names another parameter, "template <class T, T V>": a value of
+// a type that is written out orders it, [temp.func.order], which deducing one from the other does not show.
+static bool value_of_dependent_type(Sema* s, u32 param) {
+    if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam) return false;
+    const QualType type = decl_type(s, param, 0);
+    return type == 0 || is_unresolved(s, type);
+}
+
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;
@@ -3495,10 +3503,10 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     deduction_begin(s, &da, a);
     deduction_begin(s, &db, b);
     for (u32 i = 0; i < da.count; ++i) {
-        if (is_constrained_param(s, da.params[i])) return false;
+        if (is_constrained_param(s, da.params[i]) || value_of_dependent_type(s, da.params[i])) return false;
     }
     for (u32 i = 0; i < db.count; ++i) {
-        if (is_constrained_param(s, db.params[i])) return false;
+        if (is_constrained_param(s, db.params[i]) || value_of_dependent_type(s, db.params[i])) return false;
     }
     if (trailing_requires(s, a_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
     // Neither constrained, or each by a requires-clause with a part of its own, which the

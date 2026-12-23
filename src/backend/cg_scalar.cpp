@@ -33,6 +33,13 @@ void extend_reg(FnCg* c, Reg to, Reg from, u32 bits, bool sign, u32 size) {
 namespace {
 
 // `to` = x op y, where `to` may be either.
+// The flags say whether `r`, just written, is zero.
+void sets_zero_flag(FnCg* c, u32 size, Reg r) {
+    c->flags_at = asm_at(&c->a);
+    c->flags_size = size;
+    c->flags_of = r;
+}
+
 void alu_three(FnCg* c, Alu op, u32 size, Reg to, Reg x, Reg y) {
     Asm* a = &c->a;
     if (to == y && to != x) {
@@ -43,8 +50,13 @@ void alu_three(FnCg* c, Alu op, u32 size, Reg to, Reg x, Reg y) {
         mov_rr(a, size, SCRATCH, y);
         y = SCRATCH;
     }
+    if (to != x && op == ALU_ADD && size >= 4) {
+        x_rm(a, size == 8 ? X_LEA : 0x8D, to, mem_index(x, y, 0, 0));
+        return;
+    }
     if (to != x) mov_rr(a, size, to, x);
     alu_rr(a, op, size, to, y);
+    sets_zero_flag(c, size, to);
 }
 
 void gen_shift(FnCg* c, u32 i, const Inst& inst) {
@@ -246,7 +258,12 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
                 x_rm(a, ti.size == 8 ? X_LEA : 0x8D, to, mem_base(x, op == ALU_ADD ? imm : -imm));
             } else {
                 if (to != x) mov_rr(a, ti.size, to, x);
-                alu_ri(a, op, ti.size, to, imm);
+                if (op == ALU_XOR && imm == -1) {
+                    unary_r(a, UN_NOT, ti.size, to);  // (which leaves the flags as they are)
+                } else {
+                    alu_ri(a, op, ti.size, to, imm);
+                    sets_zero_flag(c, ti.size, to);
+                }
             }
         }
         def_done(c, i, clean);
@@ -576,7 +593,10 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
                 return one(int_cond(predicate));
             }
         }
-        if (imm == 0 && (predicate == P_EQ || predicate == P_NE || sign)) test_rr(a, size, x, x);
+        const bool known = imm == 0 && predicate <= P_NE && c->flags_at == asm_at(a) && c->flags_of == x && c->flags_size == size;
+        if (known) {
+            // (By the instruction before this one, which made x.)
+        } else if (imm == 0 && (predicate == P_EQ || predicate == P_NE || sign)) test_rr(a, size, x, x);
         else alu_ri(a, ALU_CMP, size, x, imm);
     } else {
         alu_rr(a, ALU_CMP, size, x, operand(q));
@@ -848,7 +868,9 @@ void gen_select(FnCg* c, u32 i, const Inst& inst) {
         return;
     }
     // Both values are in registers before the compare: loading one could need the flags' place.
+    c->flags_free = true;
     Reg yes = use_reg(c, x[0], inst.type), no = use_reg(c, x[1], inst.type);
+    c->flags_free = false;
     Flags fl = gen_condition(c, inst.a);
     consume(c, x[0]);
     consume(c, x[1]);

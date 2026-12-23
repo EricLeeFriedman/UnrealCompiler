@@ -104,9 +104,12 @@ in four steps, and a function in which nothing is caught or cleaned up skips the
 **Registers of variables.** A value used in several blocks has its register only where it is live, to the instruction,
 so a phi, its next value and what it started from are usually one register. Two may meet at an instruction that reads
 all its operands before it writes its result (`reads_first`), and where a phi is given that value. Variables may also
-have `r9` and `r10` in blocks without a call or anything else that names registers (`needs_all`); temporaries do
-without them there, and a function in which that leaves an instruction too few is generated again without. A function
-that handles exceptions keeps the older rule: a register from the first to the last block that uses the value.
+have `rdx` and `r8` to `r10` in blocks where no instruction names them (`registers_named`: a call names all, a division
+`rdx`) and the temporaries leave them free: `count_temporaries` finds how many each block has at once. Where an
+instruction has too few after all, the function is generated again with none lent in that block. A phi that is written
+after a branch has chosen its way (`written_on_the_way`) may have the register of what only the other way needs, so what
+follows a loop costs the loop no register. An operand that is used once, by an instruction that makes its result in
+that operand's register, asks for the register the result will have. A function that handles exceptions keeps the older rule: a register from the first to the last block that uses the value.
 
 **What may be in a register.** A value or variable that only the function itself uses keeps its
 callee-saved register: the unwinder brings those back to what they were at the call before it goes on.

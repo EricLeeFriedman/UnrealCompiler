@@ -526,6 +526,31 @@ Operand first_operand(const FnCg* c, const Inst& inst) {
     return 0;
 }
 
+// Whether the result is made in the register of the first operand: any other costs a move.
+bool made_in_place(FnCg* c, const Inst& inst) {
+    if (inst.op < OP_ADD || inst.op > OP_FDIV || is_vector(c, inst.type)) return false;
+    return inst.op < OP_UDIV || inst.op > OP_SREM;
+}
+
+// How many general registers the temporaries of each block want at once.
+void count_temporaries(FnCg* c, const u32* last_use) {
+    c->temporaries = push_array<u32>(c->scratch, c->order_count);
+    Temp temp = temp_begin(c->scratch);
+    u32* ends = push_array_zero<u32>(c->scratch, c->f->inst_count);
+    for (u32 k = 0; k < c->order_count; k++) {
+        const Block& b = c->blocks[c->order[k]];
+        u32 live = 0, most = 0;
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) {
+            live -= ends[i];
+            if (last_use[i] <= i) continue;  // (a use in the block comes later; one of a value with none is 0)
+            ends[last_use[i]]++;
+            most = max_of(most, ++live);
+        }
+        c->temporaries[k] = most;
+    }
+    temp_end(temp);
+}
+
 // A variable for every value with a home, and the blocks and weight of each variable.
 void find_live_ranges(Analysis* an) {
     FnCg* c = an->c;
@@ -580,6 +605,19 @@ void find_live_ranges(Analysis* an) {
             }
         }
     }
+    // So may what such a value, or any other that has a register, is made from: "(n + 1) & mask".
+    for (u32 n = 1; n < c->vars.count && an->exact; n++) {
+        const Var v = c->vars[n];
+        const Inst& inst = inst_at(c, v.inst);
+        if (v.is_alloca || !made_in_place(c, inst) || !is_value(inst.a)) continue;
+        const u32 from = op_payload(inst.a) - 1;
+        const Value& operand = c->values[from];
+        const u8 op = inst_at(c, from).op;
+        if (operand.uses != 1 || operand.cls != v.cls || (operand.flags & (VF_CROSS | VF_DEFERRED)) || op == OP_PHI || op == OP_ARG || op == OP_CALL) continue;
+        add(from, c->position[c->block_of[from]], true);
+    }
+    // By instruction: where a temporary, which is a value without a variable, is used last.
+    u32* last_use = an->exact && c->vars.count > 1 ? push_array_zero<u32>(c->scratch, c->f->inst_count) : nullptr;
     // The use of a folded address is a use of its parts.
     auto use = [&](auto& self, Operand o, u32 position, u32 at, u32 other) -> void {
         if (!is_value(o)) return;
@@ -592,6 +630,7 @@ void find_live_ranges(Analysis* an) {
             return;
         }
         if (v.var) touch(v.var, position, at, other);
+        else if (last_use && v.cls == C_GPR) last_use[op_payload(o) - 1] = max_of(last_use[op_payload(o) - 1], at);
         // (What drops or adds the bits above a value may be another name for its register.)
         const Inst& made = inst_at(c, op_payload(o) - 1);
         if ((made.op == OP_TRUNC || made.op == OP_ZEXT) && !(v.flags & VF_CROSS) && an->exact) self(self, made.a, position, at, 0);
@@ -634,6 +673,7 @@ void find_live_ranges(Analysis* an) {
             visit_uses(c, inst, [&](Operand o, UseKind) { use(use, o, k, at, value && o == first ? v.var : 0); });
         }
     }
+    if (last_use) count_temporaries(c, last_use);
     // Live around the loops it is used in: a value made before a loop and used in it lives to the
     // loop's end; what a variable of the program holds may come from any round of any loop it is in.
     for (u32 n = 1; n < c->vars.count; n++) {

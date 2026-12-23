@@ -102,7 +102,7 @@ For each function:
    - *stack slots to values*: a slot, or a part of one (a member of a struct), that is only read and
      written as a scalar becomes values, with phis where paths meet. Copies of whole structs between
      slots are split into their parts first;
-   - *folding*: constants, identities (`x + 0`), casts of casts, address arithmetic added up, compares
+   - *folding*: constants, identities (`x + 0`), casts of casts and of numbers known to be small (`low_bits`), address arithmetic added up, compares
      and selects with a known answer;
    - *reuse*: an instruction with the same operation and operands as one that dominates it is that
      one. A load is the last value stored or loaded there, when nothing between can have changed it;

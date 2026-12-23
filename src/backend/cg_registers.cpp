@@ -20,13 +20,16 @@ namespace uc::be {
 
 namespace {
 
-constexpr u32 LENT = reg_bit(R9) | reg_bit(R10);
+constexpr u32 LENT = reg_bit(RDX) | reg_bit(R8) | reg_bit(R9) | reg_bit(R10);
 constexpr u32 MOST_VARS = 512;  // past the few hundred that matter most, no register is looked for
 
 // Instructions of one block, both ends included, that a register is taken for.
-struct Piece { u32 first, last, var, next; };
+struct Piece {
+    u32 first, last, var, next;
+    u32 way;  // for a phi that is only written there, on the way to its block: that block's position + 1
+};
 // Instructions of the block at `position` where the variable at hand is live.
-struct Part { u32 position, first, last; };
+struct Part { u32 position, first, last, way; };
 
 struct Registers {
     FnCg* c;
@@ -44,6 +47,16 @@ struct Registers {
     Array<u32> work;
     Array<Part> parts;
 };
+
+// What phi `phi` gets from `block`.
+Operand phi_given(const FnCg* c, u32 phi, u32 block) {
+    const Inst& inst = c->insts[phi];
+    const u32* x = c->extra + inst.a;
+    for (u32 e = 0; e < inst.b; e++) {
+        if (x[2 * e + 1] == block) return x[2 * e];
+    }
+    return 0;
+}
 
 u32 last_of(const FnCg* c, u32 position) {
     const Block& b = c->blocks[c->order[position]];
@@ -65,6 +78,22 @@ void find_preds(Registers* r) {
     }
 }
 
+// Whether the phis of the block at `to` are written after the jump at the end of the one at `from` has chosen that way:
+// not when there is no choice, and not when they are written before it (to a loop's start) or for other blocks as well.
+bool written_on_the_way(const FnCg* c, u32 from, u32 to) {
+    const Inst& t = terminator(c, c->order[from]);
+    if (t.op != OP_CONDBR || t.b == t.type || to <= from) return false;
+    // (What the phis are given is read there. An address or a load that is made only then reads more than it says.)
+    const Block& b = c->blocks[c->order[to]];
+    for (u32 i = b.first_inst; c->insts[i].op == OP_PHI; i++) {
+        const Operand o = phi_given(c, i, c->order[from]);
+        if (!is_value(o)) continue;
+        const u8 op = c->insts[op_payload(o) - 1].op;  // (these two may be another name for a register)
+        if ((c->values[op_payload(o) - 1].flags & (VF_FOLDED | VF_LAZY | VF_DEFERRED)) || op == OP_TRUNC || op == OP_ZEXT) return false;
+    }
+    return true;
+}
+
 // Fills `parts` with where variable `n`, a value, is live.
 void find_parts_of(Registers* r, u32 n) {
     FnCg* c = r->c;
@@ -83,7 +112,7 @@ void find_parts_of(Registers* r, u32 n) {
         r->seen[position] = n;
         r->end[position] = to;
         r->work.push(position);
-        r->parts.push(Part{position, 0, 0});
+        r->parts.push(Part{position, 0, 0, 0});
     };
     for (u32 k = r->first_use[n]; k < r->first_use[n + 1]; k++) {
         const VarUse& use = r->uses[k];
@@ -102,14 +131,31 @@ void find_parts_of(Registers* r, u32 n) {
         part.first = first_of(c, part.position);
         part.last = r->end[part.position];
     }
-    r->parts.push(Part{home, made, made_end});
+    r->parts.push(Part{home, made, made_end, 0});
     if (!phi) return;
     // It is written at the end of each block that leads to it.
     for (u32 k = r->first_pred[home]; k < r->first_pred[home + 1]; k++) {
         u32 from = r->preds[k], at = last_of(c, from);
         bool there = from == home ? made_end == at : r->seen[from] == n && r->end[from] == at;
-        if (!there) r->parts.push(Part{from, at, at});
+        if (!there) r->parts.push(Part{from, at, at, written_on_the_way(c, from, home) ? home + 1 : 0});
     }
+}
+
+// Whether variable m, which has its register, is live where the block at `position` starts.
+bool is_live_in(const Registers* r, u32 m, u32 position) {
+    for (u32 k = r->piece_heads[position]; k; k = r->pieces[k].next) {
+        if (r->pieces[k].var == m && r->pieces[k].first == first_of(r->c, position)) return true;
+    }
+    return false;
+}
+
+// Whether a phi of the block at `to` is given variable n's value by the one at `from`.
+bool gives(const FnCg* c, u32 n, u32 from, u32 to) {
+    const Block& b = c->blocks[c->order[to]];
+    for (u32 i = b.first_inst; c->insts[i].op == OP_PHI; i++) {
+        if (phi_given(c, i, c->order[from]) == op_value(c->vars[n].inst + 1)) return true;
+    }
+    return false;
 }
 
 // Whether the instruction has read its operands when it writes its result, if that goes to a register.
@@ -161,6 +207,13 @@ u32 taken_registers(Registers* r, u32 n, u32 set) {
             if (first > last) continue;
             if (first == last && part.first == first && piece.last == first && may_meet(c, n, piece.var, first)) continue;
             if (first == last && piece.first == first && part.last == first && may_meet(c, piece.var, n, first)) continue;
+            // (A phi written on one way out of the block, and what only another way needs.)
+            if (part.way != piece.way) {
+                if (part.way && piece.way) continue;
+                const u32 way = max_of(part.way, piece.way) - 1, needed = part.way ? piece.var : n;
+                const bool live = part.way ? is_live_in(r, needed, way) : r->seen[way] == n;
+                if (!live && !gives(c, needed, part.position, way)) continue;
+            }
             taken |= bit;
         }
     }
@@ -210,37 +263,54 @@ void sort_uses(Registers* r, Slice<const VarUse> uses) {
     r->uses = sorted;
 }
 
-// Whether code for the instruction may use any register for its own purposes, not only those it asks for: a call,
-// and what is done with a call or with registers the processor names (but for rax, rcx, rdx and r8).
-bool needs_all(FnCg* c, const Inst& inst) {
+// Which of the lendable registers the code for an instruction may use without asking for them: all, if it is a call
+// or done with one; those the processor or the code generator names; or none.
+u32 registers_named(FnCg* c, const Inst& inst) {
     switch (inst.op) {
         case OP_BR: case OP_CONDBR: case OP_SWITCH: case OP_UNREACHABLE: case OP_RET: case OP_PHI: case OP_ARG: case OP_GEP: case OP_PTRADD:
         case OP_LOAD: case OP_STORE: case OP_EXTRACTVALUE: case OP_INSERTVALUE:
-            return false;
-        case OP_ALLOCA: return c->dynamic_stack;
-        case OP_CALL: return !intrinsic_ignores_arguments(called_intrinsic(c, reinterpret_cast<const CallWords*>(c->extra + inst.a)));
-        case OP_SELECT: return is_vector(c, inst.type);
+            return 0;
+        case OP_ALLOCA: return c->dynamic_stack ? LENT : 0;
+        case OP_CALL: {
+            const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
+            const u32 which = called_intrinsic(c, call);
+            if (intrinsic_ignores_arguments(which)) return 0;
+            const u32 kind = which && call->arg_count ? intrinsic_lane_kind(which) : u32{LN_NONE};
+            if (kind == LN_NONE) return LENT;
+            const TyInfo ti = type_info(c, reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS)->type);
+            if (ti.kind == TY_FLOAT || ti.kind == TY_DOUBLE) return kind == LN_FABS || kind == LN_COPYSIGN || kind == LN_SQRT || kind == LN_FMULADD ? 0 : LENT;
+            if (ti.kind != TY_INT || ti.cls != C_GPR) return LENT;
+            if ((ti.bits == 32 || ti.bits == 64) && kind == LN_CTPOP && has_feature(c, FA_POPCNT)) return 0;
+            return reg_bit(RDX) | reg_bit(R8);
+        }
+        case OP_SELECT: return is_vector(c, inst.type) ? LENT : 0;
         default: break;
     }
-    if (inst.op < OP_ADD || inst.op > OP_BITCAST) return true;
+    if (inst.op < OP_ADD || inst.op > OP_BITCAST) return LENT;
     const TyInfo ti = type_info(c, inst.type);
-    if (ti.cls == C_MEM || ti.kind == TY_HALF || inst.op == OP_FREM) return true;
-    if (ti.kind == TY_VECTOR) return inst.op < OP_FADD || inst.op > OP_FDIV;
-    if (inst.op < OP_TRUNC) return false;
+    if (ti.cls == C_MEM || ti.kind == TY_HALF || inst.op == OP_FREM) return LENT;
+    if (ti.kind == TY_VECTOR) return inst.op < OP_FADD || inst.op > OP_FDIV ? LENT : 0;
+    if (inst.op >= OP_UDIV && inst.op <= OP_SREM) return reg_bit(RDX);
+    if (inst.op < OP_TRUNC) return 0;
     const TyInfo from = type_info(c, inst.b);
-    return from.cls == C_MEM || from.kind == TY_HALF || from.kind == TY_VECTOR;
+    return from.cls == C_MEM || from.kind == TY_HALF || from.kind == TY_VECTOR ? LENT : 0;
 }
 
-// By position: the registers of temporaries that variables may have there. (The four that are left are enough for
-// any instruction in such a block; one that needs more after all has the function made again without.)
+// By position: the registers of temporaries that variables may have there. (What is left is enough for
+// any instruction in such a block; where one needs more after all, the function is made again with none lent in that block.)
 u32* find_lendable(FnCg* c) {
     u32* lendable = push_array<u32>(c->scratch, c->order_count);
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
-        // (Until the function's own arguments are in their places one may be in r9.)
-        u32 set = k ? reg_bit(R9) | reg_bit(R10) : reg_bit(R10);
-        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && set; i++) {
-            if (needs_all(c, c->insts[i])) set = 0;
+        // (Until the function's own arguments are in their places some may be in rdx, r8 and r9.)
+        u32 set = k ? c->lend.registers : c->lend.registers & reg_bit(R10);
+        for (u32 n = 0; n < c->lend.full_count; n++) {
+            if (c->lend.full[n] == k) set = 0;
+        }
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && set; i++) set &= ~registers_named(c, c->insts[i]);
+        // (One more than the temporaries want, for the result of the instruction at hand.)
+        for (Reg r : {RDX, R8, R9, R10}) {
+            if (static_cast<u32>(std::popcount(set)) + c->temporaries[k] + 1 > 6) set &= ~reg_bit(r);
         }
         lendable[k] = set;
     }
@@ -260,8 +330,8 @@ bool take_stretch(Stretches* s, Reg r, u32 first, u32 last) {
 void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const Loop> loops) {
     u32 n = c->vars.count;
     // The callee-saved registers, those that need no REX prefix first.
-    // Then two that calls change, for what is not live at any.
-    static constexpr Reg general[] = {RBX, RSI, RDI, RBP, R14, R15, R12, R13, R9, R10};
+    // Then three that calls change, for what is not live at any.
+    static constexpr Reg general[] = {RBX, RSI, RDI, RBP, R14, R15, R12, R13, R9, R10, R8, RDX};
     static constexpr Reg vector[] = {XMM6, XMM7, XMM8, XMM9, XMM10, XMM11, XMM12, XMM13, XMM14, XMM15};
     Registers registers = {};
     Registers* r = &registers;
@@ -291,7 +361,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         r->end = push_array<u32>(c->scratch, c->order_count);
         r->work.init(c->scratch);
         r->parts.init(c->scratch);
-        if (c->lend) lendable = find_lendable(c);
+        if (c->lend.registers) lendable = find_lendable(c);
     }
     for (u32 k = 0; k < count; k++) {
         const u32 var = ranked[k].var;
@@ -309,12 +379,12 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         u32 part = v->part == NO_PART || doubled ? 0 : v->part;
         if (part == SEVERAL_PARTS || (part && v->is_alloca)) continue;
         u32* saved = saved_registers(c, part);
-        Slice<const Reg> order = v->cls == C_XMM ? Slice<const Reg>{vector, 10} : Slice<const Reg>{general, 10};
+        Slice<const Reg> order = v->cls == C_XMM ? Slice<const Reg>{vector, 10} : Slice<const Reg>{general, 12};
         u32 set = 0;
         u32 set_to_save = 0;  // a register not used yet costs a save and a restore
         for (Reg reg : order) {
             if (reg == RBP && (c->dynamic_stack || part)) continue;
-            if (reg == R9 || reg == R10) {
+            if (reg_bit(reg) & LENT) {
                 if (lendable && !v->is_alloca) set |= reg_bit(reg);
                 continue;
             }
@@ -358,7 +428,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         v->first = ~0u;
         v->last = 0;
         for (const Part& p : r->parts) {
-            r->piece_heads[p.position] = r->pieces.push(Piece{p.first, p.last, var, r->piece_heads[p.position]});
+            r->piece_heads[p.position] = r->pieces.push(Piece{p.first, p.last, var, r->piece_heads[p.position], p.way});
             r->busy[p.position] |= reg_bit(v->reg);
             v->first = min_of(v->first, p.position);
             v->last = max_of(v->last, p.position);

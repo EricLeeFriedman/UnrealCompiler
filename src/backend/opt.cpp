@@ -171,7 +171,7 @@ bool starts(Str s, const char* text) { u64 n = strlen(text); return s.len >= n &
 // What an intrinsic does, by its name after "llvm.". What is not listed may do anything.
 u8 intrinsic_flags(Str name) {
     static constexpr const char* pure[] = {
-        "abs.", "smax.", "smin.", "umax.", "umin.", "ctpop.", "ctlz.", "cttz.", "bswap.", "bitreverse.", "fshl.", "fshr.", "sadd.", "uadd.",
+        "abs.", "smax.", "smin.", "umax.", "umin.", "bswap.", "bitreverse.", "fshl.", "fshr.", "sadd.", "uadd.",
         "ssub.", "usub.", "smul.", "umul.", "sqrt.", "fabs.", "copysign.", "fma.", "fmuladd.", "floor.", "ceil.", "trunc.", "round.",
         "roundeven.", "maxnum.", "minnum.", "maximum.", "minimum.", "expect.", "threadlocal.address", "is.constant.", "vector.reduce.",
         "is.fpclass.", "x86.sse.min.", "x86.sse.max.", "x86.sse.cmp.", "x86.sse.rcp.", "x86.sse.rsqrt.", "x86.sse.movmsk", "x86.sse.cvtt",
@@ -184,6 +184,10 @@ u8 intrinsic_flags(Str name) {
     static constexpr const char* no_memory[] = {"rint.", "nearbyint.", "pow.", "powi.", "exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "ldexp.",
         "frexp.", "x86.sse.cvt", "x86.sse2.cvt", "x86.sse41.round", "assume", "donothing", "dbg.", "debugtrap", "prefetch", "x86.sse2.pause",
         "canonicalize.", "x86.rdtsc", "pseudoprobe", "sideeffect"};
+    static constexpr const char* counts[] = {"ctpop.", "ctlz.", "cttz."};
+    for (const char* p : counts) {
+        if (starts(name, p)) return SYM_INTRINSIC | SYM_NOUNWIND | SYM_NOMEM | SYM_PURE | SYM_COUNTS;
+    }
     for (const char* p : pure) if (starts(name, p)) return SYM_INTRINSIC | SYM_NOUNWIND | SYM_NOMEM | SYM_PURE;
     for (const char* p : no_memory) if (starts(name, p)) return SYM_INTRINSIC | SYM_NOUNWIND | SYM_NOMEM;
     return SYM_INTRINSIC | SYM_NOUNWIND;

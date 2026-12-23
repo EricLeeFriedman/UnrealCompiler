@@ -44,6 +44,8 @@ namespace uc::be {
 
 namespace {
 constexpr u32 TEMP_GPRS = reg_bit(RAX) | reg_bit(RCX) | reg_bit(RDX) | reg_bit(R8) | reg_bit(R9) | reg_bit(R10);
+// What variables may have of these, in blocks where nothing needs them.
+constexpr u32 LENT = reg_bit(RDX) | reg_bit(R8) | reg_bit(R9) | reg_bit(R10);
 constexpr u32 LOOP_ALIGN = 16;  // (what functions are aligned to)
 constexpr u32 TEMP_XMMS = reg_bit(XMM0) | reg_bit(XMM1) | reg_bit(XMM2) | reg_bit(XMM3) | reg_bit(XMM4);
 }  // namespace
@@ -245,6 +247,10 @@ Reg take_reg(FnCg* c, u8 cls) {
 }
 
 void claim(FnCg* c, Reg r) {
+    if (c->lent && (c->lent[c->at] & TEMP_GPRS & reg_bit(r))) {
+        cg_fail(c, "an instruction that needs a register a variable has");
+        c->out_of_registers = true;
+    }
     if (c->owner[r]) {
         Value* v = &c->values[c->owner[r] - 1];
         u32 free = class_mask(c, v->cls) & ~c->locked & ~c->taken & ~reg_bit(r);
@@ -675,6 +681,8 @@ void write_phi(FnCg* c, u32 i, Operand o, TypeId t, bool shadow, const Mem* from
         x_load(&c->a, v->size, via, *from);
     } else if (is_value(o) && value_of(c, o)->reg != NO_REG && !(value_of(c, o)->flags & VF_LAZY)) {
         via = value_of(c, o)->reg;
+    } else if (is_value(o) && !(value_of(c, o)->flags & VF_DEFERRED) && home_reg(c, value_of(c, o)) != NO_REG) {
+        via = home_reg(c, value_of(c, o));
     } else {
         peek_to(c, via, o, t);
     }
@@ -780,6 +788,7 @@ void enter_block(FnCg* c) {
         c->owner[r] = 0;
     }
     c->aliases.clear();
+    c->flags_at = ~0u;  // (other blocks come here too)
 }
 
 }  // namespace
@@ -881,13 +890,16 @@ void gen_condbr(FnCg* c, const Inst& inst) {
         jump_to_block(c, yes);
         return;
     }
+    // (The way around a loop goes first, which costs that one jump less.)
+    const bool no_first = c->position[no] <= c->at && c->position[yes] > c->at;
+    const u32 first = no_first ? no : yes, second = no_first ? yes : no;
     u32 other = asm_label(&c->a);
-    jump_if(c, fl, false, other);
-    gen_edge(c, yes);
-    jmp_to(&c->a, yes);
+    jump_if(c, fl, no_first, other);
+    gen_edge(c, first);
+    jmp_to(&c->a, first);
     asm_bind(&c->a, other);
-    gen_edge(c, no);
-    jump_to_block(c, no);
+    gen_edge(c, second);
+    jump_to_block(c, second);
 }
 
 struct Case { u64 value; u32 target; };
@@ -1536,9 +1548,8 @@ void end_function_part(FnCg* c) {
     if (c->parts.count) c->parts[0].end = asm_at(&c->a);
 }
 
-// `lend`: variables may have registers that temporaries take, in blocks where nothing needs them.
-// `again`: it failed for want of those, and may do without.
-bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* error, bool lend, bool* again) {
+// `again`: it failed for want of registers that were lent, and `lend` now says to lend fewer.
+bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* error, Lending* lend, bool* again) {
     arena_reset(&cg->scratch);
     FnCg c = {};
     c.cg = cg;
@@ -1551,7 +1562,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     c.types = keep->types;
     c.type_capacity = keep->type_capacity;
     c.error = error;
-    c.lend = lend;
+    c.lend = *lend;
     c.temps = TEMP_GPRS | TEMP_XMMS;
     c.sret_slot = c.forward_slot = NO_SLOT;
     for (u32 k = 0; k < 2; k++) {
@@ -1673,7 +1684,9 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     keep->types = c.types;
     keep->type_capacity = c.type_capacity;
     if (c.failed) error->function = index;
-    *again = c.out_of_registers && lend;
+    *again = c.out_of_registers && lend->registers != 0;
+    if (*again && lend->full_count < MOST_FULL) lend->full[lend->full_count++] = c.at ? c.at - 1 : 0;  // (the loop had gone on by one)
+    else if (*again) lend->registers = 0;
     return !c.failed;
 }
 
@@ -1753,10 +1766,15 @@ bool codegen_module(Codegen* cg, Module* m, CodegenError* error) {
     FnCg keep = {};
     for (u32 i = 1; i < m->functions.count; i++) {
         const u32 escaped = cg->escaped.count;
-        bool again = false;
-        if (gen_function(cg, m, i, &keep, error, true, &again)) continue;
-        cg->escaped.truncate(escaped);
-        if (!again || !gen_function(cg, m, i, &keep, error, false, &again)) return false;
+        // (A block that has too few registers is made again with all of its own, the others as they were.)
+        Lending lend = {};
+        lend.registers = LENT;
+        bool made = false, again = true;
+        while (again) {
+            cg->escaped.truncate(escaped);
+            made = gen_function(cg, m, i, &keep, error, &lend, &again);
+        }
+        if (!made) return false;
     }
     return fill_recovered(cg, m, error);
 }

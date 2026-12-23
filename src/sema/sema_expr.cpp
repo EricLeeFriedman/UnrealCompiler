@@ -5492,6 +5492,12 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
     return of_declared(s, canonical_type(s, best_function).a, false);
 }
 
+// Whether `r`, of the operator functions of the program for an operator, says for code as it is written that two of them are
+// the best: an error, where no built-in operator takes the operands either.
+static bool operators_tied(const Typer* t, const OverloadResult& r) {
+    return r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && !t->judging && !t->in_template && t->body_inst == 0 && t->s->unevaluated == 0 && !t->s->p->lang_c;
+}
+
 Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object_node = 0) {
     Sema* s = t->s;
     Expr object = type_expr(t, object_node != 0 ? object_node : callee, depth + 1);
@@ -5679,6 +5685,11 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             if (by_conversion == 0 || (target.kind != TypeKind::None && pointee.kind != TypeKind::Function && target.kind != TypeKind::Function)) t->invalid = true;
         }
         if (r.kind == Overload::Chosen && any_list && !lists_make_parameters(t, r, args, list_nodes, at, depth)) return quick;
+        // (Not of a class that converts to something else as well: a pointer to a function would be a candidate too.)
+        Expr surrogate = {};
+        if (r.kind != Overload::Chosen && !any_list && operators_tied(t, r) && class_scalar_conversion(s, object, true, &surrogate) == 0) {
+            sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+        }
         if (call != 0) {
             if (r.kind == Overload::Chosen) {
                 judge_result(t, r);
@@ -7825,7 +7836,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
     }
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 &&
-        s->unevaluated == 0 && target->kind == NodeKind::Name && set_n == 0 && templates_at == ~0u && !any_list && written_less == 0) {
+        s->unevaluated == 0 && (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_n == 0 && templates_at == ~0u && !any_list && written_less == 0) {
         // (Two functions that are not templates, every argument by a standard conversion, and no
         // rule left out that would decide it: an error.)
         sema_report(s, target->tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
@@ -8470,6 +8481,10 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         (canonical(s, operands[0].type) & ~kQualMask) == (canonical(s, operands[1].type) & ~kQualMask)) {
         return builtin;
     }
+    // (An assignment has the ones a class is given among its candidates, which are not looked at here; and where another
+    // operator is a candidate as well, "a != b" by "a == b", that one may decide it.)
+    if (op != Tok::Equal && possible == 0 && operators_tied(t, r) &&
+        (rewritten == 0 || resolve_operator(s, t->function, rewritten, operands, count, true).kind == Overload::None)) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
     switch (r.kind) {
         case Overload::None:
             // The built-in "!", "&&" or "||", which takes a class as a bool. (Not where the class has an operator of its own, the
@@ -11691,6 +11706,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     // conversion function makes it a pointer for the built-in one. view_interface's
                     // "template <random_access_range R = D> operator[]" of a view that is none.)
                     Expr pointer = {};
+                    if (operators_tied(t, r) && class_scalar_conversion(s, object, false, &pointer) == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
                     if (r.kind == Overload::None && t->judging && class_scalar_conversion(s, object, false, &pointer) == 0) t->invalid = true;
                     return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : quick.type != 0 ? quick : unknown();
                 }

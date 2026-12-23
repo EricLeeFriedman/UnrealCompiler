@@ -25381,7 +25381,9 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         fail(e, "a function with no type");
     } else if (gnu_attribute(s, fn, str_lit("sysv_abi"))) {
         fail(e, "a __attribute__((sysv_abi)) function");
-    } else if (gnu_attribute(s, fn, str_lit("naked")) || sema_declspec(s, fn, str_lit("naked"))) {
+    } else if ((gnu_attribute(s, fn, str_lit("naked")) || sema_declspec(s, fn, str_lit("naked"))) && d.init != 0 && p->nodes.data[d.init].first != 0 &&
+               p->nodes.data[p->nodes.data[d.init].first].first != 0) {
+        // (With a body of its own it cannot have the frame every function here is given.)
         fail(e, "a naked function");
     } else if (has_this && e->this_class == 0) {
         fail(e, "a member function of a class that is not known");

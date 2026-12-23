@@ -115,6 +115,12 @@ the one that is not kept: `mask & (n + 1)`. A value that is only on the stack is
 widened with zeroes is read from the narrow one's register or slot, kept in 64 bits, when nothing can be above it
 or one move before a loop sees to that (`drop_widening`), so a loop's counter that also indexes something has one register. A function that handles exceptions keeps the older rule: a register from the first to the last block that uses the value.
 
+**Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. When none is,
+the value goes to memory that is not used for the longest time (`used_last`, up to 48 instructions ahead). For vectors
+and floating point there are only five such registers, so a block that puts values in memory again and again, or one
+in a loop, gets a callee-saved one more each time (`more_xmms`); and a value that is in memory is read from there by
+the instruction that uses it when no register is free.
+
 **What may be in a register.** A value or variable that only the function itself uses keeps its
 callee-saved register: the unwinder brings those back to what they were at the call before it goes on.
 Whatever two parts use is in the frame. So is a variable of the program that only a funclet uses, as it
@@ -210,6 +216,9 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
 - **Division.** `divide_test.py` divides numbers near every edge by some hundred constants, and by the same numbers
   from memory with the processor's own instruction.
 - **Tests of one number.** `range_test.py` asks 900 functions that test a number twice about the numbers near every edge.
+- **Stack slots.** `slot_test.py` makes 600 functions that write a few slots in pieces, copy between them and read them
+  whole, as numbers, addresses and vectors, on one side of a branch and in loops, and works out what each must give.
+  `--seed` makes others.
 - **Loops and jumps.** `loop_test.py` makes 400 loops, each with its limit in the code and with it in memory, and
   bodies whose size puts the jumps over them on either side of 128 bytes.
 - **`tests/backend/codegen`** has a small program for each thing found that no suite has in it.

@@ -121,27 +121,47 @@ struct Folder {
 
 const Inst* made_by(const Folder* f, Operand o) { return is_value(o) ? &f->b->insts.data[op_payload(o) - 1] : nullptr; }
 
-// How many of the low bits of integer `o` may be set; those above them are known to be zero.
-u32 low_bits(const Folder* f, Operand o, TypeId t, u32 depth) {
+// The bits of integer `o` that may be set; the others are known to be zero.
+u64 bits_of(const Folder* f, Operand o, TypeId t, u32 depth) {
     const u32 bits = int_bits(f->m, t);
+    const u64 all = bits > 64 ? ~u64{0} : mask_of(bits);
     i64 v = 0;
-    if (bits > 64) return bits;
-    if (int_value(f->m, o, t, &v)) return static_cast<u32>(std::bit_width(static_cast<u64>(v) & mask_of(bits)));
+    if (bits > 64) return all;
+    if (int_value(f->m, o, t, &v)) return static_cast<u64>(v) & all;
     const Inst* x = made_by(f, o);
-    if (!x || depth == 4 || f->m->types.data[t].kind != TY_INT) return bits;
+    if (!x || depth == 5 || f->m->types.data[t].kind != TY_INT) return all;
+    auto by_known = [&]() { return int_value(f->m, x->b, t, &v) && v >= 0 && v < static_cast<i64>(bits); };
     switch (x->op) {
-        case OP_ZEXT: return low_bits(f, x->a, x->b, depth + 1);
-        case OP_TRUNC: return min_of(bits, low_bits(f, x->a, x->b, depth + 1));
-        case OP_AND: return min_of(low_bits(f, x->a, t, depth + 1), low_bits(f, x->b, t, depth + 1));
-        case OP_OR: case OP_XOR: return max_of(low_bits(f, x->a, t, depth + 1), low_bits(f, x->b, t, depth + 1));
-        case OP_LSHR: {
-            if (!int_value(f->m, x->b, t, &v) || static_cast<u64>(v) >= bits) return bits;
-            const u32 had = low_bits(f, x->a, t, depth + 1), by = static_cast<u32>(v);
-            return had > by ? had - by : 0;
-        }
-        case OP_CALL: return callee_flags(f->o, call_words(f->b->extra.data, *x)) & SYM_COUNTS ? static_cast<u32>(std::bit_width(bits)) : bits;
-        default: return bits;
+        case OP_ZEXT: return f->m->types.data[x->b].kind == TY_INT ? bits_of(f, x->a, x->b, depth + 1) & all : all;
+        case OP_TRUNC: return bits_of(f, x->a, x->b, depth + 1) & all;
+        case OP_AND: return bits_of(f, x->a, t, depth + 1) & bits_of(f, x->b, t, depth + 1);
+        case OP_OR: case OP_XOR: return bits_of(f, x->a, t, depth + 1) | bits_of(f, x->b, t, depth + 1);
+        case OP_SHL: return by_known() ? (bits_of(f, x->a, t, depth + 1) << v) & all : all;
+        case OP_LSHR: return by_known() ? bits_of(f, x->a, t, depth + 1) >> v : all;
+        case OP_CALL: return callee_flags(f->o, call_words(f->b->extra.data, *x)) & SYM_COUNTS ? mask_of(static_cast<u32>(std::bit_width(bits))) : all;
+        default: return all;
     }
+}
+u32 low_bits(const Folder* f, Operand o, TypeId t) { return static_cast<u32>(std::bit_width(bits_of(f, o, t, 0))); }
+
+// A value whose bits under `wanted` are the same as those of `o`: without what was put beside them.
+Operand only_for(const Folder* f, Operand o, TypeId t, u64 wanted) {
+    for (u32 steps = 0; steps < 8; steps++) {
+        const Inst* x = made_by(f, o);
+        if (!x || (x->op != OP_AND && x->op != OP_OR && x->op != OP_XOR)) return o;
+        i64 v = 0;
+        if (x->op == OP_AND) {
+            if (!int_value(f->m, x->b, t, &v) || (static_cast<u64>(v) & wanted) != wanted) return o;
+            o = x->a;
+        } else if ((bits_of(f, x->b, t, 2) & wanted) == 0) {
+            o = x->a;
+        } else if ((bits_of(f, x->a, t, 2) & wanted) == 0) {
+            o = x->b;
+        } else {
+            return o;
+        }
+    }
+    return o;
 }
 
 bool compare_float(u8 predicate, double a, double b) {
@@ -233,7 +253,22 @@ Operand fold_int(Folder* f) {
             default: return 0;
         }
     }
-    if (!has_b) return 0;
+    if (!has_b) {
+        // Two parts of one number put together again.
+        const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
+        if (inst->op != OP_OR || !y || y->op != OP_AND || !int_value(m, y->b, t, &b)) return 0;
+        if (y->a == inst->a) return inst->a;
+        if (x && x->op == OP_AND && x->a == y->a && int_value(m, x->b, t, &a)) *inst = make_inst(OP_AND, t, x->a, int_operand(m, t, a | b));
+        return 0;
+    }
+    // Only these bits of the first operand matter.
+    auto narrow = [&](u64 wanted) {
+        const Operand less = only_for(f, inst->a, t, wanted);
+        if (less == inst->a) return false;
+        inst->a = less;
+        inst->flags = 0;
+        return true;
+    };
     i64 ones = bits == 1 ? 1 : -1;
     const Inst* x = made_by(f, inst->a);
     i64 inner = 0;
@@ -270,14 +305,11 @@ Operand fold_int(Folder* f) {
                 inst->a = x->a;
                 inst->b = int_operand(m, t, b & inner);
                 if ((b & inner) == 0) return op_imm(0);
-            } else if (x && x->op == OP_ZEXT && x->b != T_I1) {
-                // The bits a widened number has.
-                u64 has = mask_of(int_bits(m, x->b));
-                if ((static_cast<u64>(b) & has) == has) return inst->a;
-            } else if (x && x->op == OP_ZEXT && (b & 1)) {
-                return inst->a;
-            } else if (x && b > 0 && (static_cast<u64>(b) & (static_cast<u64>(b) + 1)) == 0 && low_bits(f, inst->a, t, 0) <= static_cast<u32>(std::countr_one(static_cast<u64>(b)))) {
-                return inst->a;
+            } else if (x) {
+                const u64 has = bits_of(f, inst->a, t, 0);
+                if ((has & static_cast<u64>(b)) == 0) return op_imm(0);
+                if ((has & ~static_cast<u64>(b)) == 0) return inst->a;
+                narrow(static_cast<u64>(b) & mask_of(bits));
             }
             return 0;
         case OP_OR:
@@ -299,9 +331,17 @@ Operand fold_int(Folder* f) {
             return 0;
         case OP_SHL: case OP_LSHR: case OP_ASHR:
             if (b == 0) return inst->a;
+            if (!x || b < 0 || b >= static_cast<i64>(bits)) return 0;
+            if (inst->op != OP_ASHR && narrow(inst->op == OP_SHL ? mask_of(bits) >> b : (mask_of(bits) << b) & mask_of(bits))) return 0;
             // Out and back again: the low or the high bits alone.
-            if (x && inst->op == OP_LSHR && x->op == OP_SHL && x->b == inst->b && b > 0 && b < static_cast<i64>(bits)) {
+            if (inst->op == OP_LSHR && x->op == OP_SHL && x->b == inst->b) {
                 *inst = make_inst(OP_AND, t, x->a, int_operand(m, t, static_cast<i64>(mask_of(bits) >> b)));
+            } else if (inst->op == OP_SHL && x->op == OP_LSHR && x->b == inst->b) {
+                *inst = make_inst(OP_AND, t, x->a, int_operand(m, t, static_cast<i64>(mask_of(bits) << b)));
+            } else if (inst->op == OP_LSHR && x->op == OP_SHL && int_value(m, x->b, t, &inner) && inner > 0 && inner < static_cast<i64>(bits) &&
+                       bits_of(f, x->a, t, 0) >> (static_cast<i64>(bits) - inner) == 0) {
+                // (Nothing was shifted out.)
+                *inst = make_inst(inner > b ? OP_SHL : OP_LSHR, t, x->a, op_imm(inner > b ? inner - b : b - inner));
             } else if (x && x->op == inst->op && int_value(m, x->b, t, &inner) && inner >= 0 && b >= 0 && inner + b < static_cast<i64>(bits)) {
                 inst->a = x->a;
                 inst->b = int_operand(m, t, inner + b);
@@ -590,6 +630,11 @@ Operand fold_cast(Folder* f) {
                 if (start == to_bits) return x->a;
                 Inst made = make_inst(start < to_bits ? x->op : u8{OP_TRUNC}, to, x->a, x->b);
                 *inst = made;
+            } else if (from_bits && from_bits <= 64 && to_bits) {
+                if ((bits_of(f, inst->a, from, 0) & mask_of(to_bits)) == 0) return op_imm(0);
+                const Operand less = only_for(f, inst->a, from, mask_of(to_bits));
+                if (less != inst->a) inst->flags = 0;
+                inst->a = less;
             }
             return 0;
         case OP_ZEXT:
@@ -607,7 +652,7 @@ Operand fold_cast(Folder* f) {
                 inst->a = x->a;
                 inst->b = x->b;
                 inst->flags = 0;
-            } else if (from_bits && low_bits(f, inst->a, from, 0) < from_bits) {
+            } else if (from_bits && low_bits(f, inst->a, from) < from_bits) {
                 // (The sign is known to be 0.)
                 if (x->op == OP_TRUNC && x->b == to) return x->a;
                 inst->op = OP_ZEXT;

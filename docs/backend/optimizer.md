@@ -102,11 +102,16 @@ For each function:
    it goes it does, on each instruction as it is written:
    - *stack slots to values*: a slot, or a part of one (a member of a struct), that is only read and
      written as a scalar becomes values, with phis where paths meet. Copies of whole structs between
-     slots are split into their parts first;
-   - *folding*: constants, identities (`x + 0`), casts of casts and of numbers known to be small (`low_bits`), address arithmetic added up, compares
+     slots are split into their parts first. Uses that overlap share a part (`add_part`): integers give way, so those of
+     a few bytes are put into and taken out of the larger one they are bytes of, one that is read over two floats is put
+     together from them, and a number in a vector is an element of it. Left on the stack, a number written in pieces and
+     read whole costs about 12 cycles, for which the processor waits until the pieces are in the cache. When an offset
+     turns out to be a constant only while the function is rebuilt, it is rebuilt once more;
+   - *folding*: constants, identities (`x + 0`), casts of casts and of numbers known to be small, shifts and masks of numbers put together from others (`bits_of`, `only_for`), address arithmetic added up, compares
      and selects with a known answer;
    - *reuse*: an instruction with the same operation and operands as one that dominates it is that
-     one. A load is the last value stored or loaded there, when nothing between can have changed it;
+     one. A load is the last value stored or loaded there, when nothing between can have changed it, and two halves
+     loaded from beside each other are one load (`load_whole`). What is written to a slot nothing reads is not written;
    - *branches*: a branch on a known condition goes one way, and blocks no longer reached are never
      visited, so their code costs nothing.
 3. **Clean.** Backward: what nothing uses is dropped, blocks with one way in are joined to the block

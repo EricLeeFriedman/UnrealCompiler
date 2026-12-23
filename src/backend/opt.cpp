@@ -509,12 +509,16 @@ void optimize_function(Driver* d, u32 index) {
         const DebugVar* vars = m->debug_vars.data + f->first_debug_var;
         for (u32 i = 0; i < f->debug_var_count; i++) o->followed.push(vars[i].slot & DEBUG_VAR_IN_CORO ? 0 : op_value(vars[i].slot + 1));
         View v = function_view(m, *f);
-        Body bodies[5] = {}, unrolled[3] = {};
+        Body bodies[6] = {}, unrolled[3] = {};
         if (opt_inline(o, v, &bodies[0], &f->personality)) v = body_view(&bodies[0], o);
         // (Three deep, as when matrices are multiplied.)
         for (u32 deep = 0; deep < 3 && opt_unroll(o, v, &unrolled[deep]); deep++) v = body_view(&unrolled[deep], o);
         if (opt_turn(o, v, &bodies[3])) v = body_view(&bodies[3], o);
-        opt_rebuild(o, v, &bodies[1]);
+        if (opt_rebuild(o, v, &bodies[1])) {
+            opt_clean(o, body_view(&bodies[1], o), &bodies[5]);
+            bodies[1] = {};
+            opt_rebuild(o, body_view(&bodies[5], o), &bodies[1]);
+        }
         opt_jumps(o, &bodies[1]);
         opt_clean(o, body_view(&bodies[1], o), &bodies[2]);
         const bool moved = opt_hoist(o, body_view(&bodies[2], o), &bodies[4]);

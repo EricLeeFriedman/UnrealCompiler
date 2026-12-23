@@ -1,6 +1,6 @@
-; Slots read as another type than was stored, copied in pieces, set by memset, and one that has to stay
-; because it is read across the border of what was stored.
-; count 1: = alloca
+; Slots read as another type than was stored, copied in pieces, set by memset, and one that is read
+; across the border of its halves: none stays in memory.
+; count 0: = alloca
 target triple = "x86_64-pc-windows-msvc"
 @from = global [3 x i64] [i64 1, i64 2, i64 3]
 @to = global [3 x i64] zeroinitializer

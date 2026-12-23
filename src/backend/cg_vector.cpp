@@ -36,8 +36,9 @@ XmmOrMem use_xmm_or_mem(FnCg* c, Operand o, TypeId t) {
         const Mem m = const_mem(c, o, t);
         return m.kind == MEM_REF && ref_kind(m.ref) == REF_POOL ? pool_value(c, ref_payload(m.ref)) : XmmOrMem{m, NO_REG};
     }
+    // (Where every register has a value, bringing this one back would put another in memory.)
     const Value* v = value_of(c, o);
-    if (v->reg == NO_REG && v->uses == 1 && (v->flags & VF_IN_MEM) && v->slot != NO_SLOT && home_reg(c, v) == NO_REG) return XmmOrMem{frame_mem(c, v->slot), NO_REG};
+    if (v->reg == NO_REG && (v->uses == 1 || !has_free_xmm(c)) && (v->flags & VF_IN_MEM) && v->slot != NO_SLOT && home_reg(c, v) == NO_REG) return XmmOrMem{frame_mem(c, v->slot), NO_REG};
     return XmmOrMem{{}, use_reg(c, o, t)};
 }
 
@@ -92,8 +93,10 @@ bool ends_in_register(FnCg* c, Operand o) {
     return v->uses == 1 && v->reg != NO_REG;
 }
 
+}  // namespace
+
 // Result `i` = x op y, all in registers but y, which may be in memory.
-void gen_two(FnCg* c, u32 i, Enc op, Operand x, Operand y, TypeId t, bool commutes, i32 imm = -1) {
+void gen_two(FnCg* c, u32 i, Enc op, Operand x, Operand y, TypeId t, bool commutes, i32 imm) {
     if (commutes && ((ends_in_register(c, y) && !ends_in_register(c, x)) || (!is_value(x) && is_value(y)))) {
         Operand was = x;
         x = y;
@@ -113,6 +116,8 @@ void gen_two(FnCg* c, u32 i, Enc op, Operand x, Operand y, TypeId t, bool commut
     }
     def_done(c, i);
 }
+
+namespace {
 
 // The one instruction for x op y on such lanes, or 0.
 Enc one_sse(const FnCg* c, u32 op, const VecInfo& v, bool* commutes) {

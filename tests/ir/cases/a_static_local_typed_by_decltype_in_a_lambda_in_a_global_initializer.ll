@@ -25,7 +25,7 @@ L0:
   %t1 = call i64 @"??$make@V<lambda_1>@Cmd@?A0x74C3D617@@@@YA?AUDelegate@@V<lambda_1>@Cmd@?A0x74C3D617@@@Z"(i8 %t0)
   store i64 %t1, ptr %m0, align 8
   %t2 = load i64, ptr %m0, align 8
-  %t3 = call ptr @"??0Command@@QEAA@PEBDUDelegate@@@Z"(ptr @"?Cmd@@3UCommand@@A", ptr @.str.0, i64 %t2)
+  %t3 = call ptr @"??0Command@@QEAA@PEBDUDelegate@@@Z"(ptr @"?Cmd@@3UCommand@@A", ptr @.str.1, i64 %t2)
   ret void
 }
 
@@ -97,11 +97,11 @@ L0:
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
-@.str.0 = private unnamed_addr constant [2 x i8] c"x\00", align 1
+@.str.0 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
 
-@.str.1 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
+@.str.1 = private unnamed_addr constant [2 x i8] c"x\00", align 1
 
-@"static.51.0" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\05\00\00\00\00\00\00\00" }>, align 8
+@"static.51.0" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\05\00\00\00\00\00\00\00" }>, align 8
 
 define internal void @"lambda.0.invoke"(i32 %a0) {
 L0:

@@ -45,9 +45,9 @@ L0:
   %v39 = alloca i32, align 4
   store i32 %a0, ptr %v38, align 4
   store i32 %a1, ptr %v39, align 4
-  %t0 = load i32, ptr %v38, align 4
-  %t1 = load i32, ptr %v39, align 4
-  %t2 = call i32 @"??$cmp1@H@@YAHHH@Z"(i32 %t0, i32 %t1)
+  %t0 = load i32, ptr %v39, align 4
+  %t1 = load i32, ptr %v38, align 4
+  %t2 = call i32 @"??$cmp1@H@@YAHHH@Z"(i32 %t1, i32 %t0)
   ret i32 %t2
 }
 
@@ -59,9 +59,9 @@ L0:
   %v39 = alloca i8, align 1
   store i8 %a0, ptr %v38, align 1
   store i8 %a1, ptr %v39, align 1
-  %t0 = load i8, ptr %v38, align 1
-  %t1 = load i8, ptr %v39, align 1
-  %t2 = call i32 @"??$cmp1@D@@YAHDD@Z"(i8 %t0, i8 %t1)
+  %t0 = load i8, ptr %v39, align 1
+  %t1 = load i8, ptr %v38, align 1
+  %t2 = call i32 @"??$cmp1@D@@YAHDD@Z"(i8 %t1, i8 %t0)
   ret i32 %t2
 }
 

@@ -64,14 +64,14 @@ L0:
   %t4 = getelementptr inbounds i8, ptr %t1, i64 9
   %t5 = load ptr, ptr %this.addr, align 8
   %t6 = getelementptr inbounds i8, ptr %t5, i64 9
-  %t7 = load ptr, ptr %v50, align 8
-  %t8 = load i32, ptr %v51, align 4
+  %t7 = load ptr, ptr %this.addr, align 8
+  %t8 = call ptr @"??0?$TDeleter@V?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@$1?Finish@1@QEAAXXZ@LL@@QEAA@PEAV?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@@Z"(ptr %m0, ptr %t7)
   %t9 = load ptr, ptr %this.addr, align 8
-  %t10 = call ptr @"??0?$TDeleter@V?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@$1?Finish@1@QEAAXXZ@LL@@QEAA@PEAV?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@@Z"(ptr %m0, ptr %t9)
-  %t11 = load ptr, ptr %this.addr, align 8
-  %t12 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %t11, ptr %t12, align 8
-  call void @"??$Init@V<lambda_1>@?1???$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEB_WH$$QEAV1?1??run@@YAHXZ@@Z@@Task@@QEAAXPEB_WH$$QEAV<lambda_1>@?1???$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@0H$$QEAV1?1??run@@YAHXZ@@Z@@Z"(ptr %t6, ptr %t7, i32 %t8, ptr %m0)
+  %t10 = getelementptr inbounds i8, ptr %m0, i64 8
+  store ptr %t9, ptr %t10, align 8
+  %t11 = load i32, ptr %v51, align 4
+  %t12 = load ptr, ptr %v50, align 8
+  call void @"??$Init@V<lambda_1>@?1???$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEB_WH$$QEAV1?1??run@@YAHXZ@@Z@@Task@@QEAAXPEB_WH$$QEAV<lambda_1>@?1???$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@0H$$QEAV1?1??run@@YAHXZ@@Z@@Z"(ptr %t6, ptr %t12, i32 %t11, ptr %m0)
   call void @"??1?$TDeleter@V?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@$1?Finish@1@QEAAXXZ@LL@@QEAA@XZ"(ptr %m0)
   %t13 = load ptr, ptr %this.addr, align 8
   ret ptr %t13

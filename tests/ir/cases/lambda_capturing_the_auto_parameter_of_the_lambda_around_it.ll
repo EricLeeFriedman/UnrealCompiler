@@ -45,14 +45,14 @@ L0:
   %t3 = getelementptr inbounds i8, ptr %v29, i64 16
   store i32 2, ptr %t3, align 4
   store i32 2, ptr %v30, align 4
-  %t4 = sext i32 5 to i64
-  %t5 = mul i64 %t4, 4
-  %t6 = getelementptr inbounds i8, ptr %v29, i64 %t5
-  %t7 = load i32, ptr %v30, align 4
-  call void @"lambda.2"(ptr @"?equals@@3V<lambda_1>@0?A0x74C3D617@@B", ptr sret([4 x i8]) align 4 %m1, i32 %t7)
+  %t4 = load i32, ptr %v30, align 4
+  call void @"lambda.2"(ptr @"?equals@@3V<lambda_1>@0?A0x74C3D617@@B", ptr sret([4 x i8]) align 4 %m1, i32 %t4)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 4, i1 false)
-  %t8 = load i32, ptr %m0, align 4
-  %t9 = call i32 @"??$count@V<lambda_2>@equals@?A0x74C3D617@@@@YAHPEBH0V<lambda_2>@equals@?A0x74C3D617@@@Z"(ptr %v29, ptr %t6, i32 %t8)
+  %t5 = load i32, ptr %m0, align 4
+  %t6 = sext i32 5 to i64
+  %t7 = mul i64 %t6, 4
+  %t8 = getelementptr inbounds i8, ptr %v29, i64 %t7
+  %t9 = call i32 @"??$count@V<lambda_2>@equals@?A0x74C3D617@@@@YAHPEBH0V<lambda_2>@equals@?A0x74C3D617@@@Z"(ptr %v29, ptr %t8, i32 %t5)
   %t10 = mul nsw i32 %t9, 10
   %t11 = sext i32 5 to i64
   %t12 = mul i64 %t11, 4
@@ -113,13 +113,13 @@ L0:
   store ptr %a0, ptr %v23, align 8
   store ptr %a1, ptr %v24, align 8
   store i32 %a2, ptr %v25, align 4
-  %t0 = load ptr, ptr %v23, align 8
-  %t1 = load ptr, ptr %v24, align 8
-  %t2 = load i32, ptr %v25, align 4
-  call void @"lambda.2"(ptr @"?equals@@3V<lambda_1>@0?A0x74C3D617@@B", ptr sret([4 x i8]) align 4 %m1, i32 %t2)
+  %t0 = load i32, ptr %v25, align 4
+  call void @"lambda.2"(ptr @"?equals@@3V<lambda_1>@0?A0x74C3D617@@B", ptr sret([4 x i8]) align 4 %m1, i32 %t0)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 4, i1 false)
-  %t3 = load i32, ptr %m0, align 4
-  %t4 = call i32 @"??$count@V<lambda_2>@equals@?A0x74C3D617@@@@YAHPEBH0V<lambda_2>@equals@?A0x74C3D617@@@Z"(ptr %t0, ptr %t1, i32 %t3)
+  %t1 = load i32, ptr %m0, align 4
+  %t2 = load ptr, ptr %v24, align 8
+  %t3 = load ptr, ptr %v23, align 8
+  %t4 = call i32 @"??$count@V<lambda_2>@equals@?A0x74C3D617@@@@YAHPEBH0V<lambda_2>@equals@?A0x74C3D617@@@Z"(ptr %t3, ptr %t2, i32 %t1)
   ret i32 %t4
 }
 

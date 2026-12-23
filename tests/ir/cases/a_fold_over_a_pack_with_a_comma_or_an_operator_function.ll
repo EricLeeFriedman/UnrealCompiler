@@ -25,19 +25,19 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
-  %m2 = alloca [1 x i8], align 1
+  %m1 = alloca [1 x i8], align 1
+  %m2 = alloca [4 x i8], align 4
   %m3 = alloca [4 x i8], align 4
   %m4 = alloca [1 x i8], align 1
   %v52 = alloca [8 x i8], align 4
   %v53 = alloca [8 x i8], align 4
   %v54 = alloca [2 x i32], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v52, i8 0, i64 8, i1 false)
-  store i32 1, ptr %m0, align 4
-  store i32 2, ptr %m1, align 4
-  store i8 97, ptr %m2, align 1
-  store i32 3, ptr %m3, align 4
-  %t0 = call ptr @"??$Append@HHDH@Builder@@QEAAAEAU0@$$QEAH0$$QEAD0@Z"(ptr %v52, ptr %m0, ptr %m1, ptr %m2, ptr %m3)
+  store i32 3, ptr %m0, align 4
+  store i8 97, ptr %m1, align 1
+  store i32 2, ptr %m2, align 4
+  store i32 1, ptr %m3, align 4
+  %t0 = call ptr @"??$Append@HHDH@Builder@@QEAAAEAU0@$$QEAH0$$QEAD0@Z"(ptr %v52, ptr %m3, ptr %m2, ptr %m1, ptr %m0)
   %t1 = call ptr @"??$Append@$$V@Builder@@QEAAAEAU0@XZ"(ptr %v52)
   call void @llvm.memset.p0.i64(ptr align 4 %v53, i8 0, i64 8, i1 false)
   store i32 7, ptr %v53, align 4

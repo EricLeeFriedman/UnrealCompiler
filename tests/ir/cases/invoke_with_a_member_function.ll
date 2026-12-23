@@ -16,8 +16,8 @@ L0:
   %m0 = alloca [4 x i8], align 4
   %v65 = alloca ptr, align 8
   store ptr %a0, ptr %v65, align 8
-  %t0 = load ptr, ptr %v65, align 8
   store i32 4, ptr %m0, align 4
+  %t0 = load ptr, ptr %v65, align 8
   %t1 = call i32 @"??$Invoke@P8W@@EAAHH@ZAEAU1@HU1@@@YAHP8W@@EAAHH@ZAEAU0@$$QEAH@Z"(ptr @"?on@W@@QEAAHH@Z", ptr %t0, ptr %m0)
   ret i32 %t1
 }
@@ -38,8 +38,8 @@ L0:
   %v72 = alloca ptr, align 8
   store ptr %a0, ptr %v69, align 8
   store ptr @"?on@W@@QEAAHH@Z", ptr %v72, align 8
-  %t0 = load ptr, ptr %v72, align 8
   store i32 5, ptr %m0, align 4
+  %t0 = load ptr, ptr %v72, align 8
   %t1 = call i32 @"??$Invoke@P8W@@EAAHH@ZAEAPEAU1@HU1@@@YAHP8W@@EAAHH@ZAEAPEAU0@$$QEAH@Z"(ptr %t0, ptr %v69, ptr %m0)
   ret i32 %t1
 }
@@ -55,12 +55,12 @@ L0:
 
 define dso_local i32 @"?r5@@YAHPEAUW@@@Z"(ptr %a0) {
 L0:
-  %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [4 x i8], align 4
+  %m0 = alloca [4 x i8], align 4
+  %m1 = alloca [1 x i8], align 1
   %v73 = alloca ptr, align 8
   store ptr %a0, ptr %v73, align 8
-  store i32 6, ptr %m1, align 4
-  %t0 = call i32 @"??$Invoke@V<lambda_1>@?1??r5@@YAHPEAUW@@@Z@H@@YAH$$QEAV<lambda_1>@?1??r5@@YAHPEAUW@@@Z@$$QEAH@Z"(ptr %m0, ptr %m1)
+  store i32 6, ptr %m0, align 4
+  %t0 = call i32 @"??$Invoke@V<lambda_1>@?1??r5@@YAHPEAUW@@@Z@H@@YAH$$QEAV<lambda_1>@?1??r5@@YAHPEAUW@@@Z@$$QEAH@Z"(ptr %m1, ptr %m0)
   %t1 = load ptr, ptr %v73, align 8
   %t2 = load i32, ptr %t1, align 4
   %t3 = add nsw i32 %t0, %t2
@@ -116,7 +116,7 @@ L0:
   store ptr %a2, ptr %v79, align 8
   %t0 = load ptr, ptr %v53, align 8
   %t1 = load ptr, ptr %v53, align 8
-  %t2 = call ptr (ptr, ...) @"??$Deref@UW@@AEAPEAU1@@P@@YAAEAUW@@AEAPEAU1@ZZ"(ptr %t0, ptr %t1)
+  %t2 = call ptr (ptr, ...) @"??$Deref@UW@@AEAPEAU1@@P@@YAAEAUW@@AEAPEAU1@ZZ"(ptr %t1, ptr %t0)
   %t3 = load ptr, ptr %v52, align 8
   %t4 = load ptr, ptr %v79, align 8
   %t5 = load i32, ptr %t4, align 4
@@ -136,7 +136,7 @@ L0:
   store ptr %a2, ptr %v79, align 8
   %t0 = load ptr, ptr %v53, align 8
   %t1 = load ptr, ptr %v53, align 8
-  %t2 = call ptr @"??$Deref@UW@@AEAU1@@P@@YAAEAUW@@AEAU1@PEDU1@@Z"(ptr %t0, ptr %t1)
+  %t2 = call ptr @"??$Deref@UW@@AEAU1@@P@@YAAEAUW@@AEAU1@PEDU1@@Z"(ptr %t1, ptr %t0)
   %t3 = load ptr, ptr %v52, align 8
   %t4 = load ptr, ptr %v79, align 8
   %t5 = load i32, ptr %t4, align 4
@@ -166,7 +166,7 @@ L0:
   store ptr %a1, ptr %v53, align 8
   %t0 = load ptr, ptr %v53, align 8
   %t1 = load ptr, ptr %v53, align 8
-  %t2 = call ptr @"??$Deref@UW@@AEBU1@@P@@YAAEBUW@@AEBU1@PEDU1@@Z"(ptr %t0, ptr %t1)
+  %t2 = call ptr @"??$Deref@UW@@AEBU1@@P@@YAAEBUW@@AEBU1@PEDU1@@Z"(ptr %t1, ptr %t0)
   %t3 = load ptr, ptr %v52, align 8
   %t4 = call i32 %t3(ptr %t2)
   ret i32 %t4

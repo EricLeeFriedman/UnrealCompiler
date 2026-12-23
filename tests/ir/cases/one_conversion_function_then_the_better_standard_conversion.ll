@@ -54,9 +54,9 @@ L0:
   %t5 = call i32 @"?pick@@YAHH@Z"(i32 %t4)
   %t6 = mul nsw i32 %t5, 10
   %t7 = add nsw i32 %t3, %t6
-  %t8 = trunc i32 1 to i16
-  %t9 = call i64 @"??B?$Atom@_J@@QEBA_JXZ"(ptr %v59)
-  %t10 = call i32 @"?out@@YAHG_J@Z"(i16 %t8, i64 %t9)
+  %t8 = call i64 @"??B?$Atom@_J@@QEBA_JXZ"(ptr %v59)
+  %t9 = trunc i32 1 to i16
+  %t10 = call i32 @"?out@@YAHG_J@Z"(i16 %t9, i64 %t8)
   %t11 = mul nsw i32 %t10, 1000
   %t12 = add nsw i32 %t7, %t11
   ret i32 %t12

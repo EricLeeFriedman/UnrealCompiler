@@ -93,15 +93,15 @@ L0:
   store ptr %a0, ptr %v20, align 8
   store ptr %a1, ptr %v21, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 8, i1 false)
-  %t0 = load ptr, ptr %v20, align 8
-  %t1 = load ptr, ptr %v21, align 8
-  call void @"?andnot@sse@trimd@@YA?AUF128@12@AEBU312@0@Z"(ptr sret([4 x i8]) align 4 %m0, ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v21, align 8
+  %t1 = load ptr, ptr %v20, align 8
+  call void @"?andnot@sse@trimd@@YA?AUF128@12@AEBU312@0@Z"(ptr sret([4 x i8]) align 4 %m0, ptr %t1, ptr %t0)
   %t2 = getelementptr inbounds i8, ptr %m0, i64 4
-  %t3 = load ptr, ptr %v20, align 8
+  %t3 = load ptr, ptr %v21, align 8
   %t4 = getelementptr inbounds i8, ptr %t3, i64 4
-  %t5 = load ptr, ptr %v21, align 8
+  %t5 = load ptr, ptr %v20, align 8
   %t6 = getelementptr inbounds i8, ptr %t5, i64 4
-  call void @"?andnot@sse@trimd@@YA?AUF128@12@AEBU312@0@Z"(ptr sret([4 x i8]) align 4 %t2, ptr %t4, ptr %t6)
+  call void @"?andnot@sse@trimd@@YA?AUF128@12@AEBU312@0@Z"(ptr sret([4 x i8]) align 4 %t2, ptr %t6, ptr %t4)
   %t7 = load i64, ptr %m0, align 4
   ret i64 %t7
 }

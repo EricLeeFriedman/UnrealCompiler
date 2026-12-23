@@ -25,9 +25,9 @@ L0:
   %t7 = load double, ptr %t6, align 8
   %t8 = fptosi double %t7 to i32
   store i32 %t8, ptr %v72, align 4
-  store i32 3, ptr %m1, align 4
-  store i32 4, ptr %m2, align 4
-  %t9 = call zeroext i1 @"??$Slice@N$0?0$00@G@UE@@YA_NAEBU?$Mat@N$0?0$00$0A@$0?0$00@@AEBH1AEAU?$Mat@N$0?0$0?0$0A@$0?0$0?0@@@Z"(ptr %v70, ptr %m1, ptr %m2, ptr %v71)
+  store i32 4, ptr %m1, align 4
+  store i32 3, ptr %m2, align 4
+  %t9 = call zeroext i1 @"??$Slice@N$0?0$00@G@UE@@YA_NAEBU?$Mat@N$0?0$00$0A@$0?0$00@@AEBH1AEAU?$Mat@N$0?0$0?0$0A@$0?0$0?0@@@Z"(ptr %v70, ptr %m2, ptr %m1, ptr %v71)
   %t10 = load i32, ptr %v72, align 4
   %t11 = mul nsw i32 %t10, 100
   %t12 = sext i32 0 to i64

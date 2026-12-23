@@ -29,9 +29,9 @@ L0:
   store i32 %a0, ptr %v43, align 4
   store i8 %a1, ptr %v44, align 1
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v43, align 4
-  %t2 = load i8, ptr %v44, align 1
-  %t3 = call i32 @"??$cast@_JHD@Base@@QEBAHHD@Z"(ptr %t0, i32 %t1, i8 %t2)
+  %t1 = load i8, ptr %v44, align 1
+  %t2 = load i32, ptr %v43, align 4
+  %t3 = call i32 @"??$cast@_JHD@Base@@QEBAHHD@Z"(ptr %t0, i32 %t2, i8 %t1)
   ret i32 %t3
 }
 
@@ -46,9 +46,9 @@ L0:
   store i32 %a0, ptr %v43, align 4
   store i8 %a1, ptr %v44, align 1
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v43, align 4
-  %t2 = load i8, ptr %v44, align 1
-  %t3 = call i32 @"??$cast@FHD@Base@@QEBAHHD@Z"(ptr %t0, i32 %t1, i8 %t2)
+  %t1 = load i8, ptr %v44, align 1
+  %t2 = load i32, ptr %v43, align 4
+  %t3 = call i32 @"??$cast@FHD@Base@@QEBAHHD@Z"(ptr %t0, i32 %t2, i8 %t1)
   ret i32 %t3
 }
 
@@ -102,9 +102,9 @@ L0:
   %t2 = trunc i64 2 to i32
   %t3 = mul nsw i32 %t2, 100
   %t4 = add nsw i32 %t1, %t3
-  %t5 = load i32, ptr %v43, align 4
-  %t6 = load i8, ptr %v44, align 1
-  %t7 = call i32 @"??$first@HD@Base@@SAHHD@Z"(i32 %t5, i8 %t6)
+  %t5 = load i8, ptr %v44, align 1
+  %t6 = load i32, ptr %v43, align 4
+  %t7 = call i32 @"??$first@HD@Base@@SAHHD@Z"(i32 %t6, i8 %t5)
   %t8 = add nsw i32 %t4, %t7
   ret i32 %t8
 }
@@ -124,9 +124,9 @@ L0:
   %t2 = trunc i64 2 to i32
   %t3 = mul nsw i32 %t2, 100
   %t4 = add nsw i32 %t1, %t3
-  %t5 = load i32, ptr %v43, align 4
-  %t6 = load i8, ptr %v44, align 1
-  %t7 = call i32 @"??$first@HD@Base@@SAHHD@Z"(i32 %t5, i8 %t6)
+  %t5 = load i8, ptr %v44, align 1
+  %t6 = load i32, ptr %v43, align 4
+  %t7 = call i32 @"??$first@HD@Base@@SAHHD@Z"(i32 %t6, i8 %t5)
   %t8 = add nsw i32 %t4, %t7
   ret i32 %t8
 }

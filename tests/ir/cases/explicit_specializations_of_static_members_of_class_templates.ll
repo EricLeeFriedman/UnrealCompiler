@@ -5,7 +5,7 @@ define linkonce_odr dso_local void @"??__E?Zero@?$V@M@@2U1@B@@YAXXZ"() comdat {
 L0:
   %t0 = sitofp i32 0 to float
   %t1 = sitofp i32 0 to float
-  %t2 = call ptr @"??0?$V@M@@QEAA@MM@Z"(ptr @"?Zero@?$V@M@@2U1@B", float %t0, float %t1)
+  %t2 = call ptr @"??0?$V@M@@QEAA@MM@Z"(ptr @"?Zero@?$V@M@@2U1@B", float %t1, float %t0)
   ret void
 }
 
@@ -19,7 +19,7 @@ define linkonce_odr dso_local void @"??__E?Zero@?$V@N@@2U1@B@@YAXXZ"() comdat {
 L0:
   %t0 = sitofp i32 0 to double
   %t1 = sitofp i32 0 to double
-  %t2 = call ptr @"??0?$V@N@@QEAA@NN@Z"(ptr @"?Zero@?$V@N@@2U1@B", double %t0, double %t1)
+  %t2 = call ptr @"??0?$V@N@@QEAA@NN@Z"(ptr @"?Zero@?$V@N@@2U1@B", double %t1, double %t0)
   ret void
 }
 
@@ -33,7 +33,7 @@ define linkonce_odr dso_local void @"??__E?One@?$V@N@@2U1@B@@YAXXZ"() comdat {
 L0:
   %t0 = sitofp i32 1 to double
   %t1 = sitofp i32 1 to double
-  %t2 = call ptr @"??0?$V@N@@QEAA@NN@Z"(ptr @"?One@?$V@N@@2U1@B", double %t0, double %t1)
+  %t2 = call ptr @"??0?$V@N@@QEAA@NN@Z"(ptr @"?One@?$V@N@@2U1@B", double %t1, double %t0)
   ret void
 }
 

@@ -65,7 +65,7 @@ L0:
   store i32 %a1, ptr %v13, align 4
   %t0 = load i32, ptr %v13, align 4
   %t1 = load i32, ptr %v13, align 4
-  %t2 = call zeroext i1 @"lambda.0"(ptr %v12, i32 %t0, i32 %t1)
+  %t2 = call zeroext i1 @"lambda.0"(ptr %v12, i32 %t1, i32 %t0)
   %t3 = zext i1 %t2 to i32
   ret i32 %t3
 }

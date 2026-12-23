@@ -74,10 +74,10 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i8 %a0, ptr %v19, align 1
   %t0 = load ptr, ptr %this.addr, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %m2, i64 1, i1 false)
-  %t2 = load i8, ptr %m1, align 1
-  %t3 = call ptr @"??$?0V<lambda_1>@?1???$?0$$V@?$pair@Uvalue@@@@QEAA@Uin_place_t@@@Z@@?$pair@Uvalue@@@@AEAA@Uin_place_t@@HV<lambda_1>@?1???$?0$$V@0@QEAA@0@Z@@Z"(ptr %t0, i8 %t1, i32 0, i8 %t2)
+  %t2 = load i8, ptr %m2, align 1
+  %t3 = call ptr @"??$?0V<lambda_1>@?1???$?0$$V@?$pair@Uvalue@@@@QEAA@Uin_place_t@@@Z@@?$pair@Uvalue@@@@AEAA@Uin_place_t@@HV<lambda_1>@?1???$?0$$V@0@QEAA@0@Z@@Z"(ptr %t0, i8 %t2, i32 0, i8 %t1)
   %t4 = load ptr, ptr %this.addr, align 8
   ret ptr %t4
 }
@@ -100,9 +100,9 @@ L0:
 
 define linkonce_odr dso_local ptr @"??$?0AEAH@?$pair@Uvalue@@@@QEAA@Uin_place_t@@AEAH@Z"(ptr %this, i8 %a0, ptr %a1) comdat {
 L0:
-  %m0 = alloca [1 x i8], align 1
+  %m0 = alloca [8 x i8], align 8
   %m1 = alloca [8 x i8], align 8
-  %m2 = alloca [8 x i8], align 8
+  %m2 = alloca [1 x i8], align 1
   %this.addr = alloca ptr, align 8
   %v19 = alloca [1 x i8], align 1
   %v49 = alloca ptr, align 8
@@ -110,12 +110,12 @@ L0:
   store i8 %a0, ptr %v19, align 1
   store ptr %a1, ptr %v49, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i8, ptr %m0, align 1
-  %t2 = load ptr, ptr %v49, align 8
-  store ptr %t2, ptr %m2, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %m2, i64 8, i1 false)
-  %t3 = load i64, ptr %m1, align 8
-  %t4 = call ptr @"??$?0V<lambda_1>@?1???$?0AEAH@?$pair@Uvalue@@@@QEAA@Uin_place_t@@AEAH@Z@@?$pair@Uvalue@@@@AEAA@Uin_place_t@@HV<lambda_1>@?1???$?0AEAH@0@QEAA@0AEAH@Z@@Z"(ptr %t0, i8 %t1, i32 0, i64 %t3)
+  %t1 = load ptr, ptr %v49, align 8
+  store ptr %t1, ptr %m1, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
+  %t2 = load i64, ptr %m0, align 8
+  %t3 = load i8, ptr %m2, align 1
+  %t4 = call ptr @"??$?0V<lambda_1>@?1???$?0AEAH@?$pair@Uvalue@@@@QEAA@Uin_place_t@@AEAH@Z@@?$pair@Uvalue@@@@AEAA@Uin_place_t@@HV<lambda_1>@?1???$?0AEAH@0@QEAA@0AEAH@Z@@Z"(ptr %t0, i8 %t3, i32 0, i64 %t2)
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5
 }

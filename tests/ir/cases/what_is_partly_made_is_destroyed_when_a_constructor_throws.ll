@@ -91,22 +91,22 @@ L0:
     i32 12, label %L17
   ]
 L2:
-  %t1 = call ptr @"??0Part@@QEAA@H@Z"(ptr %m0, i32 1)
-  %t2 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %m1, i32 2)
+  %t1 = call ptr @"??0Part@@QEAA@H@Z"(ptr %m0, i32 2)
+  %t2 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %m1, i32 1)
           to label %L121 unwind label %L18
 L121:
-  %t3 = invoke i32 @"?by_reference@@YAHAEBUPart@@0@Z"(ptr %m0, ptr %m1)
+  %t3 = invoke i32 @"?by_reference@@YAHAEBUPart@@0@Z"(ptr %m1, ptr %m0)
           to label %L122 unwind label %L19
 L122:
   call void @"??1Part@@QEAA@XZ"(ptr %m1)
   call void @"??1Part@@QEAA@XZ"(ptr %m0)
   br label %L1
 L3:
-  %t4 = call ptr @"??0Part@@QEAA@H@Z"(ptr %m2, i32 1)
-  %t5 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %m3, i32 2)
+  %t4 = call ptr @"??0Part@@QEAA@H@Z"(ptr %m2, i32 2)
+  %t5 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %m3, i32 1)
           to label %L123 unwind label %L20
 L123:
-  %t6 = call i32 @"?by_value@@YAHUPart@@0@Z"(ptr %m2, ptr %m3)
+  %t6 = call i32 @"?by_value@@YAHUPart@@0@Z"(ptr %m3, ptr %m2)
   br label %L1
 L4:
   %t7 = call ptr @"??0Part@@QEAA@XZ"(ptr %v85)
@@ -312,11 +312,11 @@ L60:
 L61:
   br label %L1
 L11:
-  %t99 = call ptr @"??0Part@@QEAA@H@Z"(ptr %m6, i32 1)
-  %t100 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %m7, i32 2)
+  %t99 = call ptr @"??0Part@@QEAA@H@Z"(ptr %m6, i32 2)
+  %t100 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %m7, i32 1)
           to label %L145 unwind label %L62
 L145:
-  %t101 = invoke ptr @"??0Reader@@QEAA@AEBUPart@@0@Z"(ptr %v92, ptr %m6, ptr %m7)
+  %t101 = invoke ptr @"??0Reader@@QEAA@AEBUPart@@0@Z"(ptr %v92, ptr %m7, ptr %m6)
           to label %L146 unwind label %L63
 L146:
   call void @"??1Part@@QEAA@XZ"(ptr %m7)
@@ -392,11 +392,11 @@ L13:
           to label %L156 unwind label %L75
 L156:
   store ptr %v95, ptr %v96, align 8
-  %t136 = load ptr, ptr %v94, align 8
-  %t137 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %m9, i32 3)
+  %t136 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %m9, i32 3)
           to label %L157 unwind label %L76
 L157:
-  %t138 = invoke i32 @"?by_reference@@YAHAEBUPart@@0@Z"(ptr %t136, ptr %m9)
+  %t137 = load ptr, ptr %v94, align 8
+  %t138 = invoke i32 @"?by_reference@@YAHAEBUPart@@0@Z"(ptr %t137, ptr %m9)
           to label %L158 unwind label %L77
 L158:
   call void @"??1Part@@QEAA@XZ"(ptr %m9)
@@ -612,20 +612,20 @@ L116:
   call void @"??1Part@@QEAA@XZ"(ptr %v100)
   br label %L1
 L17:
-  %t239 = call ptr @"??0Part@@QEAA@H@Z"(ptr %m14, i32 1)
-  %t240 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %m15, i32 2)
+  %t239 = call ptr @"??0Part@@QEAA@H@Z"(ptr %m14, i32 2)
+  %t240 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %m15, i32 1)
           to label %L179 unwind label %L117
 L179:
-  %t241 = invoke i32 @"?by_reference@@YAHAEBUPart@@0@Z"(ptr %m14, ptr %m15)
+  %t241 = invoke i32 @"?by_reference@@YAHAEBUPart@@0@Z"(ptr %m15, ptr %m14)
           to label %L180 unwind label %L118
 L180:
-  %t242 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %m16, i32 3)
+  %t242 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %m16, i32 4)
           to label %L181 unwind label %L118
 L181:
-  %t243 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %m17, i32 4)
+  %t243 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %m17, i32 3)
           to label %L182 unwind label %L119
 L182:
-  %t244 = invoke i32 @"?by_reference@@YAHAEBUPart@@0@Z"(ptr %m16, ptr %m17)
+  %t244 = invoke i32 @"?by_reference@@YAHAEBUPart@@0@Z"(ptr %m17, ptr %m16)
           to label %L183 unwind label %L120
 L183:
   %t245 = add nsw i32 %t241, %t244

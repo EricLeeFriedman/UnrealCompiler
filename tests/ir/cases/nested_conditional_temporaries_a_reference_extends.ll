@@ -273,11 +273,11 @@ L19:
   store i8 0, ptr %m11, align 1
   br label %L20
 L20:
-  %t113 = load i8, ptr %v25, align 1
+  %t113 = load i8, ptr %v26, align 1
   %t114 = trunc i8 %t113 to i1
-  %t115 = load i8, ptr %v26, align 1
+  %t115 = load i8, ptr %v25, align 1
   %t116 = trunc i8 %t115 to i1
-  %t117 = call i32 @"?bar@@YAH_N0@Z"(i1 zeroext %t114, i1 zeroext %t116)
+  %t117 = call i32 @"?bar@@YAH_N0@Z"(i1 zeroext %t116, i1 zeroext %t114)
   %t118 = load i8, ptr %m16, align 1
   %t119 = icmp ne i8 %t118, 0
   br i1 %t119, label %L21, label %L22

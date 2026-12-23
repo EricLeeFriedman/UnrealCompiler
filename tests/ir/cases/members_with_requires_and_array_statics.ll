@@ -42,9 +42,9 @@ L0:
   store i32 %a0, ptr %v50, align 4
   store i32 %a1, ptr %v51, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v50, align 4
-  %t2 = load i32, ptr %v51, align 4
-  %t3 = call i32 @"?resize@?$Inline@UPlain@@@@QEAAHHH_K@Z"(ptr %t0, i32 %t1, i32 %t2, i64 4)
+  %t1 = load i32, ptr %v51, align 4
+  %t2 = load i32, ptr %v50, align 4
+  %t3 = call i32 @"?resize@?$Inline@UPlain@@@@QEAAHHH_K@Z"(ptr %t0, i32 %t2, i32 %t1, i64 4)
   ret i32 %t3
 }
 
@@ -59,9 +59,9 @@ L0:
   store i32 %a0, ptr %v50, align 4
   store i32 %a1, ptr %v51, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v50, align 4
-  %t2 = load i32, ptr %v51, align 4
-  %t3 = call i32 @"?resize@?$Inline@UFancy@@@@QEAAHHH_KI@Z"(ptr %t0, i32 %t1, i32 %t2, i64 4, i32 16)
+  %t1 = load i32, ptr %v51, align 4
+  %t2 = load i32, ptr %v50, align 4
+  %t3 = call i32 @"?resize@?$Inline@UFancy@@@@QEAAHHH_KI@Z"(ptr %t0, i32 %t2, i32 %t1, i64 4, i32 16)
   ret i32 %t3
 }
 
@@ -87,10 +87,10 @@ L0:
   store i32 %a1, ptr %v42, align 4
   store i64 %a2, ptr %v43, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v41, align 4
+  %t1 = load i64, ptr %v43, align 8
   %t2 = load i32, ptr %v42, align 4
-  %t3 = load i64, ptr %v43, align 8
-  %t4 = call i32 @"?resize@Plain@@QEAAHHH_K@Z"(ptr %t0, i32 %t1, i32 %t2, i64 %t3)
+  %t3 = load i32, ptr %v41, align 4
+  %t4 = call i32 @"?resize@Plain@@QEAAHHH_K@Z"(ptr %t0, i32 %t3, i32 %t2, i64 %t1)
   %t5 = add nsw i32 %t4, 1
   ret i32 %t5
 }
@@ -110,11 +110,11 @@ L0:
   store i64 %a2, ptr %v47, align 8
   store i32 %a3, ptr %v48, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v45, align 4
-  %t2 = load i32, ptr %v46, align 4
-  %t3 = load i64, ptr %v47, align 8
-  %t4 = load i32, ptr %v48, align 4
-  %t5 = call i32 @"?resize@Fancy@@QEAAHHH_KI@Z"(ptr %t0, i32 %t1, i32 %t2, i64 %t3, i32 %t4)
+  %t1 = load i32, ptr %v48, align 4
+  %t2 = load i64, ptr %v47, align 8
+  %t3 = load i32, ptr %v46, align 4
+  %t4 = load i32, ptr %v45, align 4
+  %t5 = call i32 @"?resize@Fancy@@QEAAHHH_KI@Z"(ptr %t0, i32 %t4, i32 %t3, i64 %t2, i32 %t1)
   %t6 = add nsw i32 %t5, 2
   ret i32 %t6
 }

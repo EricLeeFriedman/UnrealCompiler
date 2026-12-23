@@ -74,10 +74,10 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 8
   %t2 = load ptr, ptr %t1, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = load ptr, ptr %t3, align 8
-  %t5 = load ptr, ptr %v58, align 8
-  call void %t2(ptr sret([16 x i8]) align 8 %m0, ptr %t4, ptr %t5)
+  %t3 = load ptr, ptr %v58, align 8
+  %t4 = load ptr, ptr %this.addr, align 8
+  %t5 = load ptr, ptr %t4, align 8
+  call void %t2(ptr sret([16 x i8]) align 8 %m0, ptr %t5, ptr %t3)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %m0, i64 16, i1 false)
   ret void
 }

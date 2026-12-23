@@ -153,20 +153,20 @@ L0:
   %t13 = mul nsw i32 %t12, 1000
   %t14 = add nsw i32 %t10, %t13
   store i32 %t14, ptr %v42, align 4
-  call void @"?pick@@YAP8MpC@@EAAHXZH@Z"(ptr sret([16 x i8]) align 8 %m7, i32 1)
-  %t15 = load { ptr, i32 }, ptr %m7, align 8
+  %t15 = load { ptr, i32 }, ptr %v41, align 8
   store { ptr, i32 } %t15, ptr %m6, align 8
-  %t16 = load { ptr, i32 }, ptr %v41, align 8
-  store { ptr, i32 } %t16, ptr %m8, align 8
-  %t17 = call zeroext i1 @"?same@@YA_NP8MpC@@EAAHXZ0@Z"(ptr %m6, ptr %m8)
+  call void @"?pick@@YAP8MpC@@EAAHXZH@Z"(ptr sret([16 x i8]) align 8 %m8, i32 1)
+  %t16 = load { ptr, i32 }, ptr %m8, align 8
+  store { ptr, i32 } %t16, ptr %m7, align 8
+  %t17 = call zeroext i1 @"?same@@YA_NP8MpC@@EAAHXZ0@Z"(ptr %m7, ptr %m6)
   %t18 = zext i1 %t17 to i32
   %t19 = mul nsw i32 %t18, 10000
-  call void @"?pick@@YAP8MpC@@EAAHXZH@Z"(ptr sret([16 x i8]) align 8 %m10, i32 0)
-  %t20 = load { ptr, i32 }, ptr %m10, align 8
+  %t20 = load { ptr, i32 }, ptr %v41, align 8
   store { ptr, i32 } %t20, ptr %m9, align 8
-  %t21 = load { ptr, i32 }, ptr %v41, align 8
-  store { ptr, i32 } %t21, ptr %m11, align 8
-  %t22 = call zeroext i1 @"?same@@YA_NP8MpC@@EAAHXZ0@Z"(ptr %m9, ptr %m11)
+  call void @"?pick@@YAP8MpC@@EAAHXZH@Z"(ptr sret([16 x i8]) align 8 %m11, i32 0)
+  %t21 = load { ptr, i32 }, ptr %m11, align 8
+  store { ptr, i32 } %t21, ptr %m10, align 8
+  %t22 = call zeroext i1 @"?same@@YA_NP8MpC@@EAAHXZ0@Z"(ptr %m10, ptr %m9)
   %t23 = zext i1 %t22 to i32
   %t24 = mul nsw i32 %t23, 100000
   %t25 = add nsw i32 %t19, %t24

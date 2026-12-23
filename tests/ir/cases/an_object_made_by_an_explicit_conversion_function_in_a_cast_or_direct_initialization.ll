@@ -69,16 +69,16 @@ L0:
 
 define linkonce_odr dso_local void @"??BPose@@QEBA?AUTransform@@XZ"(ptr %this, ptr sret([56 x i8]) align 8 %ret) comdat {
 L0:
-  %m0 = alloca [32 x i8], align 8
-  %m1 = alloca [24 x i8], align 8
+  %m0 = alloca [24 x i8], align 8
+  %m1 = alloca [32 x i8], align 8
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @"??BQuaternion@@QEBA?AUQuat@@XZ"(ptr %t0, ptr sret([32 x i8]) align 8 %m0)
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = getelementptr inbounds i8, ptr %t1, i64 32
-  call void @"??BTranslation@@QEBA?AUVec@@XZ"(ptr %t2, ptr sret([24 x i8]) align 8 %m1)
-  %t3 = call ptr @"??0Transform@@QEAA@AEBUQuat@@AEBUVec@@@Z"(ptr %ret, ptr %m0, ptr %m1)
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 32
+  call void @"??BTranslation@@QEBA?AUVec@@XZ"(ptr %t1, ptr sret([24 x i8]) align 8 %m0)
+  %t2 = load ptr, ptr %this.addr, align 8
+  call void @"??BQuaternion@@QEBA?AUQuat@@XZ"(ptr %t2, ptr sret([32 x i8]) align 8 %m1)
+  %t3 = call ptr @"??0Transform@@QEAA@AEBUQuat@@AEBUVec@@@Z"(ptr %ret, ptr %m1, ptr %m0)
   ret void
 }
 
@@ -89,26 +89,26 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = sext i32 0 to i64
+  %t1 = sext i32 3 to i64
   %t2 = mul i64 %t1, 8
   %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
   %t4 = load double, ptr %t3, align 8
   %t5 = load ptr, ptr %this.addr, align 8
-  %t6 = sext i32 1 to i64
+  %t6 = sext i32 2 to i64
   %t7 = mul i64 %t6, 8
   %t8 = getelementptr inbounds i8, ptr %t5, i64 %t7
   %t9 = load double, ptr %t8, align 8
   %t10 = load ptr, ptr %this.addr, align 8
-  %t11 = sext i32 2 to i64
+  %t11 = sext i32 1 to i64
   %t12 = mul i64 %t11, 8
   %t13 = getelementptr inbounds i8, ptr %t10, i64 %t12
   %t14 = load double, ptr %t13, align 8
   %t15 = load ptr, ptr %this.addr, align 8
-  %t16 = sext i32 3 to i64
+  %t16 = sext i32 0 to i64
   %t17 = mul i64 %t16, 8
   %t18 = getelementptr inbounds i8, ptr %t15, i64 %t17
   %t19 = load double, ptr %t18, align 8
-  %t20 = call ptr @"??0Quat@@QEAA@NNNN@Z"(ptr %ret, double %t4, double %t9, double %t14, double %t19)
+  %t20 = call ptr @"??0Quat@@QEAA@NNNN@Z"(ptr %ret, double %t19, double %t14, double %t9, double %t4)
   ret void
 }
 
@@ -118,14 +118,14 @@ define linkonce_odr dso_local void @"??BBase3@@QEBA?AUVec@@XZ"(ptr %this, ptr sr
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = sext i32 0 to i64
-  %t2 = mul i64 %t1, 8
-  %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
-  %t4 = load double, ptr %t3, align 8
-  %t5 = sitofp i32 0 to double
-  %t6 = sitofp i32 0 to double
-  %t7 = call ptr @"??0Vec@@QEAA@NNN@Z"(ptr %ret, double %t4, double %t5, double %t6)
+  %t0 = sitofp i32 0 to double
+  %t1 = sitofp i32 0 to double
+  %t2 = load ptr, ptr %this.addr, align 8
+  %t3 = sext i32 0 to i64
+  %t4 = mul i64 %t3, 8
+  %t5 = getelementptr inbounds i8, ptr %t2, i64 %t4
+  %t6 = load double, ptr %t5, align 8
+  %t7 = call ptr @"??0Vec@@QEAA@NNN@Z"(ptr %ret, double %t6, double %t1, double %t0)
   ret void
 }
 
@@ -136,7 +136,7 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = sext i32 0 to i64
+  %t1 = sext i32 2 to i64
   %t2 = mul i64 %t1, 8
   %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
   %t4 = load double, ptr %t3, align 8
@@ -146,11 +146,11 @@ L0:
   %t8 = getelementptr inbounds i8, ptr %t5, i64 %t7
   %t9 = load double, ptr %t8, align 8
   %t10 = load ptr, ptr %this.addr, align 8
-  %t11 = sext i32 2 to i64
+  %t11 = sext i32 0 to i64
   %t12 = mul i64 %t11, 8
   %t13 = getelementptr inbounds i8, ptr %t10, i64 %t12
   %t14 = load double, ptr %t13, align 8
-  %t15 = call ptr @"??0Vec@@QEAA@NNN@Z"(ptr %ret, double %t4, double %t9, double %t14)
+  %t15 = call ptr @"??0Vec@@QEAA@NNN@Z"(ptr %ret, double %t14, double %t9, double %t4)
   ret void
 }
 

@@ -153,10 +153,10 @@ L0:
   %v68 = alloca ptr, align 8
   store ptr %a0, ptr %v68, align 8
   %t0 = load ptr, ptr %v68, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t1 = call ptr @"??$fwd@AEAUPair@@@@YAAEAUPair@@AEAU0@@Z"(ptr %t0)
   %t2 = load ptr, ptr %v68, align 8
-  %t3 = call ptr @"??$fwd@AEAUPair@@@@YAAEAUPair@@AEAU0@@Z"(ptr %t2)
-  %t4 = call ptr @"??$GetImpl@_JAEAUPair@@@?$Getter@$00$01@@SA?A_TAEDU?$Elem@_J$00$01@@AEAUPair@@@Z"(ptr %t1, ptr %t3)
+  %t3 = getelementptr inbounds i8, ptr %t2, i64 8
+  %t4 = call ptr @"??$GetImpl@_JAEAUPair@@@?$Getter@$00$01@@SA?A_TAEDU?$Elem@_J$00$01@@AEAUPair@@@Z"(ptr %t3, ptr %t1)
   ret ptr %t4
 }
 

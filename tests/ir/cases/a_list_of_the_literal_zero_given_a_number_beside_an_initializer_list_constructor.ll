@@ -7,9 +7,9 @@ L0:
   %m1 = alloca [4 x i8], align 4
   %m2 = alloca [16 x i8], align 8
   %m3 = alloca [1 x i8], align 1
-  %m4 = alloca [16 x i8], align 8
-  %m5 = alloca [4 x i8], align 4
-  %m6 = alloca [1 x i8], align 1
+  %m4 = alloca [1 x i8], align 1
+  %m5 = alloca [16 x i8], align 8
+  %m6 = alloca [4 x i8], align 4
   %v43 = alloca [4 x i8], align 4
   %v44 = alloca [4 x i8], align 4
   store i32 0, ptr %m1, align 4
@@ -20,13 +20,13 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %m0, i64 16, i1 false)
   %t2 = call ptr @"??0Al@@QEAA@XZ"(ptr %m3)
   %t3 = call ptr @"??0Bag@@QEAA@V?$initializer_list@H@std@@AEBUAl@@@Z"(ptr %v43, ptr %m2, ptr %m3)
-  store i32 0, ptr %m5, align 4
-  store ptr %m5, ptr %m4, align 8
-  %t4 = getelementptr inbounds i8, ptr %m4, i64 8
-  %t5 = getelementptr inbounds i8, ptr %m5, i64 4
-  store ptr %t5, ptr %t4, align 8
-  %t6 = call ptr @"??0Al@@QEAA@XZ"(ptr %m6)
-  %t7 = call ptr @"??0Bag@@QEAA@V?$initializer_list@H@std@@AEBUAl@@@Z"(ptr %v44, ptr %m4, ptr %m6)
+  %t4 = call ptr @"??0Al@@QEAA@XZ"(ptr %m4)
+  store i32 0, ptr %m6, align 4
+  store ptr %m6, ptr %m5, align 8
+  %t5 = getelementptr inbounds i8, ptr %m5, i64 8
+  %t6 = getelementptr inbounds i8, ptr %m6, i64 4
+  store ptr %t6, ptr %t5, align 8
+  %t7 = call ptr @"??0Bag@@QEAA@V?$initializer_list@H@std@@AEBUAl@@@Z"(ptr %v44, ptr %m5, ptr %m4)
   %t8 = load i32, ptr %v43, align 4
   %t9 = mul nsw i32 %t8, 10
   %t10 = load i32, ptr %v44, align 4

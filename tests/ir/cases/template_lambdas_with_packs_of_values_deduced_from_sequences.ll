@@ -148,9 +148,9 @@ L0:
   %m1 = alloca [1 x i8], align 1
   %v24 = alloca ptr, align 8
   store ptr %a0, ptr %v24, align 8
-  %t0 = load ptr, ptr %v24, align 8
-  %t1 = load i8, ptr %m1, align 1
-  call void @"lambda.4"(ptr %m0, ptr sret([12 x i8]) align 4 %ret, ptr %t0, i8 %t1)
+  %t0 = load i8, ptr %m1, align 1
+  %t1 = load ptr, ptr %v24, align 8
+  call void @"lambda.4"(ptr %m0, ptr sret([12 x i8]) align 4 %ret, ptr %t1, i8 %t0)
   ret void
 }
 

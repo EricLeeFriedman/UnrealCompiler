@@ -7,9 +7,9 @@ L0:
   %v25 = alloca ptr, align 8
   store ptr %a0, ptr %v24, align 8
   store ptr %a1, ptr %v25, align 8
-  %t0 = load ptr, ptr %v24, align 8
-  %t1 = load ptr, ptr %v25, align 8
-  %t2 = call zeroext i1 @"?Eq@?$TT@M@@SA_NAEBU1@0@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v25, align 8
+  %t1 = load ptr, ptr %v24, align 8
+  %t2 = call zeroext i1 @"?Eq@?$TT@M@@SA_NAEBU1@0@Z"(ptr %t1, ptr %t0)
   ret i1 %t2
 }
 
@@ -19,9 +19,9 @@ L0:
   %v25 = alloca ptr, align 8
   store ptr %a0, ptr %v24, align 8
   store ptr %a1, ptr %v25, align 8
-  %t0 = load ptr, ptr %v24, align 8
-  %t1 = load ptr, ptr %v25, align 8
-  %t2 = call zeroext i1 @"?Eq@?$TT@H@@SA_NAEBU1@0@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v25, align 8
+  %t1 = load ptr, ptr %v24, align 8
+  %t2 = call zeroext i1 @"?Eq@?$TT@H@@SA_NAEBU1@0@Z"(ptr %t1, ptr %t0)
   ret i1 %t2
 }
 

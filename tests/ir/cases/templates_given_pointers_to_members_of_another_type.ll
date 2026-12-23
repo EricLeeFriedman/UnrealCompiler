@@ -10,13 +10,13 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %v67, i8 0, i64 4, i1 false)
   store i32 0, ptr %v67, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
-  store i32 1, ptr %m0, align 4
   %t0 = load i32, ptr %m0, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 4, i1 false)
   %t1 = load i32, ptr %m1, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m2, i8 0, i64 4, i1 false)
+  store i32 1, ptr %m2, align 4
   %t2 = load i32, ptr %m2, align 4
-  %t3 = call ptr @"??$Arg@ULabelColumn@@@Fmt@@QEAAAEAU0@UFString@@PEQLabelColumn@@U1@UFArgValue@@UFName@@@Z"(ptr %v67, i32 %t0, i32 0, i32 %t1, i32 %t2)
+  %t3 = call ptr @"??$Arg@ULabelColumn@@@Fmt@@QEAAAEAU0@UFString@@PEQLabelColumn@@U1@UFArgValue@@UFName@@@Z"(ptr %v67, i32 %t2, i32 0, i32 %t1, i32 %t0)
   %t4 = load i32, ptr %v67, align 4
   ret i32 %t4
 }

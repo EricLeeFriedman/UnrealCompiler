@@ -251,10 +251,10 @@ L0:
   %v35 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v35, align 4
-  %t0 = load i32, ptr %v35, align 4
-  %t1 = load ptr, ptr %this.addr, align 8
-  store ptr %t1, ptr %m0, align 8
-  call void @"??$each@V<lambda_1>@?1??sum@Acc@@QEAAHH@Z@@@YAXH$$QEAV<lambda_1>@?1??sum@Acc@@QEAAHH@Z@@Z"(i32 %t0, ptr %m0)
+  %t0 = load ptr, ptr %this.addr, align 8
+  store ptr %t0, ptr %m0, align 8
+  %t1 = load i32, ptr %v35, align 4
+  call void @"??$each@V<lambda_1>@?1??sum@Acc@@QEAAHH@Z@@@YAXH$$QEAV<lambda_1>@?1??sum@Acc@@QEAAHH@Z@@Z"(i32 %t1, ptr %m0)
   %t2 = load ptr, ptr %this.addr, align 8
   %t3 = load i32, ptr %t2, align 4
   ret i32 %t3

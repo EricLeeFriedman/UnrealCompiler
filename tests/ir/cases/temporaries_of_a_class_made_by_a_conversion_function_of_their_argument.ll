@@ -24,10 +24,10 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 2
-  %t5 = call ptr @"??0V@@QEAA@HH@Z"(ptr %ret, i32 %t1, i32 %t4)
+  %t2 = mul nsw i32 %t1, 2
+  %t3 = load ptr, ptr %this.addr, align 8
+  %t4 = load i32, ptr %t3, align 4
+  %t5 = call ptr @"??0V@@QEAA@HH@Z"(ptr %ret, i32 %t4, i32 %t2)
   ret void
 }
 

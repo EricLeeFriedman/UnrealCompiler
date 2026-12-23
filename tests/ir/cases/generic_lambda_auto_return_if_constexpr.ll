@@ -41,13 +41,13 @@ L0:
 define dso_local i32 @"?b@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [1 x i8], align 1
-  %m2 = alloca [4 x i8], align 4
+  %m1 = alloca [4 x i8], align 4
+  %m2 = alloca [1 x i8], align 1
   %m3 = alloca [4 x i8], align 4
   %v31 = alloca [1 x i8], align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v31, ptr align 1 %m0, i64 1, i1 false)
-  store i32 1, ptr %m2, align 4
-  %t0 = call i32 @"lambda.3"(ptr %v31, ptr %m1, ptr %m2)
+  store i32 1, ptr %m1, align 4
+  %t0 = call i32 @"lambda.3"(ptr %v31, ptr %m2, ptr %m1)
   store i32 %t0, ptr %m3, align 4
   %t1 = load i32, ptr %m3, align 4
   ret i32 %t1

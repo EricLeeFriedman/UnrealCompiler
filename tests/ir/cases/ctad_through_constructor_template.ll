@@ -25,9 +25,9 @@ L0:
   %v35 = alloca i32, align 4
   store ptr %a0, ptr %v34, align 8
   store i32 %a1, ptr %v35, align 4
-  %t0 = load ptr, ptr %v34, align 8
-  %t1 = load i32, ptr %v35, align 4
-  %t2 = call ptr @"??0?$View@_W@@QEAA@PEB_WH@Z"(ptr %ret, ptr %t0, i32 %t1)
+  %t0 = load i32, ptr %v35, align 4
+  %t1 = load ptr, ptr %v34, align 8
+  %t2 = call ptr @"??0?$View@_W@@QEAA@PEB_WH@Z"(ptr %ret, ptr %t1, i32 %t0)
   ret void
 }
 

@@ -108,6 +108,7 @@ bool leaves_zeroes(FnCg* c, const Inst& inst) {
     switch (inst.op) {
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_AND: case OP_OR: case OP_XOR: case OP_SHL: case OP_LSHR: case OP_ASHR: return true;
         case OP_ZEXT: return type_info(c, inst.b).cls == C_GPR;
+        case OP_LOAD: return true;
         default: return false;
     }
 }
@@ -120,7 +121,7 @@ void drop_widening(FnCg* c) {
     Temp temp = temp_begin(c->scratch);
     u32 phis = 0, widened = 0;
     u8* clean = nullptr;
-    enum : u8 { CLEAN = 1, WIDENED = 2 };
+    enum : u8 { CLEAN = 1, WIDENED = 2, CUT = 4, WANTED = 8 };
     const u32 n = c->f->inst_count;
     for (u32 i = c->f->arg_count; i < n && !widened; i++) widened += c->insts[i].op == OP_ZEXT && c->insts[i].b == T_I32 && c->insts[i].type == T_I64;
     if (!widened) return temp_end(temp);
@@ -131,6 +132,7 @@ void drop_widening(FnCg* c) {
         if (inst.type != T_I32) continue;
         if (inst.op == OP_PHI) phi_list[phis++] = i;
         if (inst.op == OP_PHI || leaves_zeroes(c, inst)) clean[i] = CLEAN;
+        if (inst.op == OP_TRUNC && type_info(c, inst.b).cls == C_GPR) clean[i] = CUT;  // (a move makes it clean, once, where a phi is given it)
     }
     for (bool changed = true; changed;) {
         changed = false;
@@ -149,10 +151,25 @@ void drop_widening(FnCg* c) {
     widened = 0;
     for (u32 i = c->f->arg_count; i < n; i++) {
         const Inst& inst = c->insts[i];
-        if (inst.op != OP_ZEXT || inst.b != T_I32 || inst.type != T_I64 || !is_value(inst.a) || !clean[op_payload(inst.a) - 1]) continue;
+        if (inst.op != OP_ZEXT || inst.b != T_I32 || inst.type != T_I64 || !is_value(inst.a) || !(clean[op_payload(inst.a) - 1] & CLEAN)) continue;
         clean[i] |= WIDENED;
+        clean[op_payload(inst.a) - 1] |= WANTED;
         c->values[op_payload(inst.a) - 1].size = 8;
         widened++;
+    }
+    for (bool changed = widened != 0; changed;) {
+        changed = false;
+        for (u32 k = 0; k < phis; k++) {
+            const Inst& phi = c->insts[phi_list[k]];
+            if (!(clean[phi_list[k]] & WANTED)) continue;
+            for (u32 e = 0; e < phi.b; e++) {
+                const Operand o = c->extra[phi.a + 2 * e];
+                if (!is_value(o) || (clean[op_payload(o) - 1] & WANTED)) continue;
+                clean[op_payload(o) - 1] |= WANTED;
+                c->values[op_payload(o) - 1].size = 8;
+                changed = true;
+            }
+        }
     }
     Array<Operand*> slots = {};
     slots.init(c->scratch);
@@ -419,6 +436,7 @@ bool used_from_memory(const Analysis* an, u32 i, u32 written) {
     const Inst& user = inst_at(c, by);
     const TyInfo& ti = type_info(c, load.type);
     if (ti.kind == TY_VECTOR || (ti.cls != C_GPR && ti.cls != C_XMM)) return false;
+    if (c->values[i].size != ti.size) return false;  // (wanted wider than it is in memory)
     const Operand other = user.a == op_value(i + 1) ? user.b : user.a;
     i32 imm = 0;
     // (`test` takes a byte of memory and a constant.)
@@ -583,8 +601,15 @@ void place_allocas(Analysis* an) {
 }
 
 // The operand whose register an instruction would like for its result.
-Operand first_operand(const FnCg* c, const Inst& inst) {
+Operand first_operand(FnCg* c, const Inst& inst) {
     if (inst.op == OP_SELECT) return c->extra[inst.b];
+    // (Of two that may change places, not the one that is there for longer: "mask & (n + 1)".)
+    const bool swaps = inst.op == OP_ADD || inst.op == OP_MUL || inst.op == OP_AND || inst.op == OP_OR || inst.op == OP_XOR || inst.op == OP_FADD || inst.op == OP_FMUL;
+    if (swaps && is_value(inst.a) && is_value(inst.b) && !is_vector(c, inst.type)) {
+        const Value& x = *value_of(c, inst.a);
+        const Value& y = *value_of(c, inst.b);
+        if ((x.flags & VF_CROSS) && c->insts[op_payload(inst.a) - 1].op != OP_PHI && y.uses == 1 && !(y.flags & (VF_CROSS | VF_DEFERRED))) return inst.b;
+    }
     if (inst.op == OP_PTRADD || inst.op == OP_FREEZE || (inst.op >= OP_ADD && inst.op <= OP_BITCAST)) return inst.a;
     return 0;
 }
@@ -672,8 +697,9 @@ void find_live_ranges(Analysis* an) {
     for (u32 n = 1; n < c->vars.count && an->exact; n++) {
         const Var v = c->vars[n];
         const Inst& inst = inst_at(c, v.inst);
-        if (v.is_alloca || !made_in_place(c, inst) || !is_value(inst.a)) continue;
-        const u32 from = op_payload(inst.a) - 1;
+        const Operand first = v.is_alloca || !made_in_place(c, inst) ? 0 : first_operand(c, inst);
+        if (!is_value(first)) continue;
+        const u32 from = op_payload(first) - 1;
         const Value& operand = c->values[from];
         const u8 op = inst_at(c, from).op;
         if (operand.uses != 1 || operand.cls != v.cls || (operand.flags & (VF_CROSS | VF_DEFERRED)) || op == OP_PHI || op == OP_ARG || op == OP_CALL) continue;

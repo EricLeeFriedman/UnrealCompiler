@@ -109,9 +109,10 @@ have `rdx` and `r8` to `r10` in blocks where no instruction names them (`registe
 instruction has too few after all, the function is generated again with none lent in that block. A phi that is written
 after a branch has chosen its way (`written_on_the_way`) may have the register of what only the other way needs, so what
 follows a loop costs the loop no register. An operand that is used once, by an instruction that makes its result in
-that operand's register, asks for the register the result will have. A number of 32 bits that is
+that operand's register, asks for the register the result will have. Of two operands that may change places it is
+the one that is not kept: `mask & (n + 1)`. A value that is only on the stack is compared there. A number of 32 bits that is
 widened with zeroes is read from the narrow one's register or slot, kept in 64 bits, when nothing can be above it
-(`drop_widening`), so a loop's counter that also indexes something has one register. A function that handles exceptions keeps the older rule: a register from the first to the last block that uses the value.
+or one move before a loop sees to that (`drop_widening`), so a loop's counter that also indexes something has one register. A function that handles exceptions keeps the older rule: a register from the first to the last block that uses the value.
 
 **What may be in a register.** A value or variable that only the function itself uses keeps its
 callee-saved register: the unwinder brings those back to what they were at the call before it goes on.

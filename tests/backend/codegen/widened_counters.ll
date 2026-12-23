@@ -400,6 +400,35 @@ define i64 @by_ashr(i64 %a, i64 %b) noinline {
   %e = xor i64 %z, 3
   ret i64 %e
 }
+; A counter that starts from what is cut from a wide number, which has ones above it.
+define i64 @cut(i64 %a, i64 %n) noinline {
+entry:
+  %b = xor i64 %a, 5
+  %none = icmp eq i64 %n, 0
+  br i1 %none, label %never, label %start
+never:
+  ret i64 %b
+start:
+  %x = trunc i64 %b to i32
+  br label %loop
+loop:
+  %c = phi i32 [ %x, %start ], [ %c1, %loop ]
+  %h = phi i64 [ 17, %start ], [ %h1, %loop ]
+  %i = phi i64 [ 0, %start ], [ %i1, %loop ]
+  %z = zext i32 %c to i64
+  %m = call i64 @one0(i64 %h)
+  %h2 = xor i64 %m, %z
+  %h3 = shl i64 %h2, 1
+  %h4 = add i64 %h3, %z
+  %h1 = xor i64 %h4, %z
+  %t = add i32 %c, 1
+  %c1 = and i32 %t, 2147483647
+  %i1 = add i64 %i, 1
+  %more = icmp ult i64 %i1, %n
+  br i1 %more, label %loop, label %out
+out:
+  ret i64 %h1
+}
 define i32 @main() {
   %r0 = call i64 @one0(i64 -2147483647)
   %c0 = icmp ne i64 %r0, 2147483655
@@ -473,41 +502,47 @@ define i32 @main() {
   %r23 = call i64 @by_ashr(i64 -2147483647, i64 4)
   %c23 = icmp ne i64 %r23, 4160749571
   %s23 = select i1 %c23, i32 24, i32 %s22
-  %r24 = call i64 @constants(i64 -1, i64 -7)
-  %c24 = icmp ne i64 %r24, 4882040736706600163
+  %r24 = call i64 @cut(i64 -2147483647, i64 1)
+  %c24 = icmp ne i64 %r24, 4294967342
   %s24 = select i1 %c24, i32 25, i32 %s23
-  %r25 = call i64 @constants(i64 -4294967296, i64 -2147483647)
-  %c25 = icmp ne i64 %r25, -1987905748588094756
+  %r25 = call i64 @cut(i64 -2147483647, i64 3)
+  %c25 = icmp ne i64 %r25, 188
   %s25 = select i1 %c25, i32 26, i32 %s24
-  %r26 = call i64 @constants(i64 -6066930333276700672, i64 -4294967284)
-  %c26 = icmp ne i64 %r26, 4537835619550960348
+  %r26 = call i64 @constants(i64 -1, i64 -7)
+  %c26 = icmp ne i64 %r26, 4882040736706600163
   %s26 = select i1 %c26, i32 27, i32 %s25
-  %r27 = call i64 @variables(i64 -1, i64 -7)
-  %c27 = icmp ne i64 %r27, 122837428440063238
+  %r27 = call i64 @constants(i64 -4294967296, i64 -2147483647)
+  %c27 = icmp ne i64 %r27, -1987905748588094756
   %s27 = select i1 %c27, i32 28, i32 %s26
-  %r28 = call i64 @variables(i64 -4294967296, i64 -2147483647)
-  %c28 = icmp ne i64 %r28, 63461867655056939
+  %r28 = call i64 @constants(i64 -6066930333276700672, i64 -4294967284)
+  %c28 = icmp ne i64 %r28, 4537835619550960348
   %s28 = select i1 %c28, i32 29, i32 %s27
-  %r29 = call i64 @variables(i64 -6066930333276700672, i64 -4294967284)
-  %c29 = icmp ne i64 %r29, 63461867976439209
+  %r29 = call i64 @variables(i64 -1, i64 -7)
+  %c29 = icmp ne i64 %r29, 122837428440063238
   %s29 = select i1 %c29, i32 30, i32 %s28
-  %r30 = call i64 @tested(i64 -1, i64 -7)
-  %c30 = icmp ne i64 %r30, 4294967294
+  %r30 = call i64 @variables(i64 -4294967296, i64 -2147483647)
+  %c30 = icmp ne i64 %r30, 63461867655056939
   %s30 = select i1 %c30, i32 31, i32 %s29
-  %r31 = call i64 @tested(i64 -4294967296, i64 -2147483647)
-  %c31 = icmp ne i64 %r31, 2147483652
+  %r31 = call i64 @variables(i64 -6066930333276700672, i64 -4294967284)
+  %c31 = icmp ne i64 %r31, 63461867976439209
   %s31 = select i1 %c31, i32 32, i32 %s30
-  %r32 = call i64 @tested(i64 -6066930333276700672, i64 -4294967284)
-  %c32 = icmp ne i64 %r32, 15
+  %r32 = call i64 @tested(i64 -1, i64 -7)
+  %c32 = icmp ne i64 %r32, 4294967294
   %s32 = select i1 %c32, i32 33, i32 %s31
-  %r33 = call i64 @counters(i64 -2147483645, i64 1)
-  %c33 = icmp ne i64 %r33, -513845189420756747
+  %r33 = call i64 @tested(i64 -4294967296, i64 -2147483647)
+  %c33 = icmp ne i64 %r33, 2147483652
   %s33 = select i1 %c33, i32 34, i32 %s32
-  %r34 = call i64 @counters(i64 -2147483645, i64 2)
-  %c34 = icmp ne i64 %r34, -2785494455471157155
+  %r34 = call i64 @tested(i64 -6066930333276700672, i64 -4294967284)
+  %c34 = icmp ne i64 %r34, 15
   %s34 = select i1 %c34, i32 35, i32 %s33
-  %r35 = call i64 @counters(i64 -2147483645, i64 50)
-  %c35 = icmp ne i64 %r35, -6964957756974490259
+  %r35 = call i64 @counters(i64 -2147483645, i64 1)
+  %c35 = icmp ne i64 %r35, -513845189420756747
   %s35 = select i1 %c35, i32 36, i32 %s34
-  ret i32 %s35
+  %r36 = call i64 @counters(i64 -2147483645, i64 2)
+  %c36 = icmp ne i64 %r36, -2785494455471157155
+  %s36 = select i1 %c36, i32 37, i32 %s35
+  %r37 = call i64 @counters(i64 -2147483645, i64 50)
+  %c37 = icmp ne i64 %r37, -6964957756974490259
+  %s37 = select i1 %c37, i32 38, i32 %s36
+  ret i32 %s37
 }

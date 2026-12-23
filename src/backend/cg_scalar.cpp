@@ -504,6 +504,13 @@ Flags fp_compare_flags(FnCg* c, u32 predicate, u32 size, Reg x, Reg y) {
     return fl;
 }
 
+// Whether a value is only on the stack.
+bool in_frame(FnCg* c, Operand o) {
+    if (!is_value(o)) return false;
+    const Value& v = *value_of(c, o);
+    return v.cls == C_GPR && v.reg == NO_REG && (v.flags & (VF_IN_MEM | VF_LAZY | VF_FOLDED | VF_DEFERRED)) == VF_IN_MEM && home_reg(c, &v) == NO_REG;
+}
+
 Flags gen_compare(FnCg* c, const Inst& cmp) {
     Asm* a = &c->a;
     const TyInfo ti = type_info(c, cmp.type);
@@ -579,6 +586,16 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
             Reg y = use_reg(c, q, cmp.type);
             alu_mr(a, ALU_CMP, size, use_loaded(c, p), y);
         }
+        consume(c, p);
+        consume(c, q);
+        return one(int_cond(predicate));
+    }
+    // One that is on the stack is compared there.
+    if (direct && size >= 4 && in_frame(c, p) != in_frame(c, q)) {
+        const Mem m = frame_mem(c, value_of(c, in_frame(c, p) ? p : q)->slot);
+        if (in_frame(c, q)) alu_rm(a, ALU_CMP, size, use_reg(c, p, cmp.type), m);
+        else if (const_i32(c, q, cmp.type, &imm)) alu_mi(a, ALU_CMP, size, m, imm);
+        else alu_mr(a, ALU_CMP, size, m, use_reg(c, q, cmp.type));
         consume(c, p);
         consume(c, q);
         return one(int_cond(predicate));
@@ -705,7 +722,8 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
             u8 clean = 0;
             // The same bits as a value that stays in its register: another name for it. (A phi's changes
             // at the end of a block, where this may still be wanted.)
-            if (is_value(inst.a) && !(c->values[i].flags & VF_CROSS) && (inst.op == OP_TRUNC || inst.op == OP_ZEXT)) {
+            const bool cut = inst.op == OP_TRUNC && c->values[i].size > to_type.size;  // (wanted with zeroes above it)
+            if (is_value(inst.a) && !cut && !(c->values[i].flags & VF_CROSS) && (inst.op == OP_TRUNC || inst.op == OP_ZEXT)) {
                 const Value from = *value_of(c, inst.a);
                 if (from.reg == NO_REG && home_reg(c, &from) != NO_REG && !(from.flags & VF_ALIAS) && !c->vars[from.var].is_alloca && !c->vars[from.var].doubled &&
                     c->insts[op_payload(inst.a) - 1].op != OP_PHI && (inst.op == OP_TRUNC || (from.flags & VF_ZX))) {
@@ -719,7 +737,8 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
                 x = use_reg(c, inst.a, inst.b);
                 consume(c, inst.a);
                 Reg to = def_reg(c, i, x);
-                if (to != x) mov_rr(a, to_type.size, to, x);
+                if (to != x || cut) mov_rr(a, to_type.size, to, x);
+                if (cut) clean = VF_ZX;
             } else {
                 bool sign = inst.op == OP_SEXT;
                 bool zx = is_value(inst.a) && (value_of(c, inst.a)->flags & VF_ZX);

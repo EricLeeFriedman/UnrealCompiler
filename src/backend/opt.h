@@ -24,7 +24,8 @@ enum : u32 {
     OPT_JUMP = 512,     // j: jumps that lead to a jump
     OPT_HOIST = 1024,   // h: what does not change in a loop is computed before it
     OPT_UNROLL = 2048,  // w: short loops are written out
-    OPT_ALL = 4095,
+    OPT_WIDEN = 4096,   // s: a loop's counter of 32 bits that is widened with its sign has 64
+    OPT_ALL = 8191,
 };
 struct OptOptions {
     u32 off;     // OPT_* not to do

@@ -23,7 +23,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PASSES = "ipfrlbudtjhw"
+PASSES = "ipfrlbudtjhws"
 
 
 def main():

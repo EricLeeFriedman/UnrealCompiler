@@ -157,6 +157,7 @@ void opt_jumps(Opt* o, Body* b);  // (in place)
 // Writes `out` always. True: an address is chosen from two now, so that opt_rebuild may find something.
 bool opt_clean(Opt* o, const View& in, Body* out);
 bool opt_thread(Opt* o, const View& in, Body* out);  // of what opt_clean wrote; opt_rebuild has to follow
+bool opt_widen(Opt* o, Body* b, Body* out);  // of what opt_clean wrote, which it changes when it returns true
 bool opt_hoist(Opt* o, const View& in, Body* out);  // of what opt_clean wrote
 
 // ---- constants (opt_fold.cpp) ---------------------------------------------------------------------

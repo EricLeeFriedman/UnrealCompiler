@@ -2464,6 +2464,16 @@ static QualType object_type(Sema* s, const Val& v) {
     return v.rvalue && canonical_type(s, type).kind == TypeKind::Record ? type_reference(s, type, true) : type;
 }
 
+// x of a "return x;" being generated, as overload resolution first takes it: a variable about
+// to end is moved from, by its class's conversion function too ("operator C() &&").
+static Expr as_returned(Emit* e, u32 node, Expr source) {
+    const Parser* p = e->s->p;
+    u32 named = node;
+    while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+    if (named != 0 && named == e->typer.returned && moved_when_returned(&e->typer, named, source, 0)) source.category = kXvalue;
+    return source;
+}
+
 // A value given for an argument (a range-based for's "it != end"), of a class, for a parameter
 // of a type that is not a class: what the class's conversion function to it returns
 // ("operator int32()" for "operator!=(const int&)"). Any other is as it is.
@@ -4558,6 +4568,7 @@ bool closures_wanted(Emit* e, QualType type);
 Val conditional_made(Emit* e, u32 node, Str into);
 void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 count, Str to);
 Val rvalue_for(Emit* e, u32 node, QualType target);
+static Expr as_returned(Emit* e, u32 node, Expr source);
 
 // The type of the temporary that the list `list` makes for a reference to the array `type`: with
 // no bound written, "const int (&)[]", the list's number of elements is its bound
@@ -6537,9 +6548,14 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
         u32 converter_inst = 0;
         u32 converter = 0;
         // (As the object is an lvalue or an rvalue: "operator int() &&" for "int x = std::move(I)".
-        // Not for "return I;" of a local object, which C++20 moves from only into an object of a
-        // class made by its constructor, [class.copy.elision]/3.)
+        // And for "return I;" of a local object with none for an lvalue: C++20 takes such a
+        // return from "operator const T&" first, but C++23 moves from I, and so does clang for
+        // a class with only the && one.)
         bool rvalue = typed.category != kLvalue;
+        if (!rvalue && class_conversion_to(s, type_reference(s, holder | holder_quals, false), target, &converter_inst, false) == 0) {
+            rvalue = as_returned(e, node, typed).category != kLvalue;
+        }
+        converter_inst = 0;
         // (Or to a pointer to the same type less qualified, "operator FValue*()" given for
         // "const FValue*": the qualifiers are added to what it returns.)
         const Type target_c = canonical_type(s, target);
@@ -16444,6 +16460,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         }
         NodeKind only_kind = only != 0 ? p->nodes.data[only].kind : NodeKind::None;
         Expr source = only != 0 && only_kind != NodeKind::InitList && only_kind != NodeKind::Pack ? body_expr(&e->typer, only) : Expr{};
+        if (only != 0 && source.type != 0) source = as_returned(e, only, source);
         QualType from = source.type != 0 ? canonical(s, source.type) & ~kQualMask : 0;
         if (from != 0 && from != (canonical(s, type) & ~kQualMask) && canonical_type(s, from).kind == TypeKind::Record) {
             u32 converter_inst = 0;
@@ -16571,6 +16588,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         const Type taken = dt.kind == TypeKind::Function && dt.c == 1 ? canonical_type(s, s->type_lists.data[dt.b]) : Type{};
         bool copies = (taken.kind == TypeKind::LValueRef || taken.kind == TypeKind::RValueRef) && (canonical(s, taken.a) & ~kQualMask) == (canonical(s, type) & ~kQualMask);
         Expr source = copies ? body_expr(&e->typer, arg) : Expr{};
+        if (copies && source.type != 0) source = as_returned(e, arg, source);
         QualType from = source.type != 0 && !is_unresolved(s, source.type) ? canonical(s, source.type) & ~kQualMask : 0;
         if (from != 0 && from != (canonical(s, type) & ~kQualMask) && canonical_type(s, from).kind == TypeKind::Record) {
             u32 converter_inst = 0;
@@ -16987,6 +17005,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         // A value of a class derived from this one: the object is a copy of its base's part
         // ("Base b = Derived(x);", and a Derived given where a Base is taken by value).
         Expr source = body_expr(&e->typer, node);
+        if (source.type != 0) source = as_returned(e, node, source);
         QualType from = source.type != 0 ? canonical(s, source.type) & ~kQualMask : 0;
         u64 offset = 0;
         bool down = false;
@@ -22452,9 +22471,9 @@ void statement_inner(Emit* e, u32 node) {
                 // An object: made where the caller said, or handed back as an integer.
                 Passing pass = vectorcall_result(s, e->vectorcall, e->result, e->this_class != 0, result_passing(s, e->result, e->this_class != 0));
                 // (A local variable returned by its name is moved from.)
-                e->typer.returned = n.first;
                 u32 named = n.first;
                 while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+                e->typer.returned = named;  // ("return (x);" too)
                 if (pass.how == kPassAddress && named != 0 && p->nodes.data[named].kind == NodeKind::Name && made_in_result(e, p->nodes.data[named].ref)) {
                     // (A variable made where the result is: it is the result, not ended.)
                     e->typer.returned = 0;
@@ -22490,7 +22509,11 @@ void statement_inner(Emit* e, u32 node) {
                 e->terminated = true;
                 return;
             }
+            u32 returned = n.first;
+            while (returned != 0 && p->nodes.data[returned].kind == NodeKind::Paren) returned = p->nodes.data[returned].first;
+            e->typer.returned = returned;  // ("return x;" by x's "operator int() &&")
             Val value = rvalue_for(e, n.first, e->result & ~kQualMask);
+            e->typer.returned = 0;
             if (e->why != nullptr) return;
             if (sc.kind == kComplex || sc.kind == kMember || (sc.kind == kInt && sc.bits == 128)) {
                 // A complex number or a 128-bit integer: stored where the caller said, or handed

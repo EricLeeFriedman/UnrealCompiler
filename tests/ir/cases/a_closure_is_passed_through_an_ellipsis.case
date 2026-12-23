@@ -1,0 +1,19 @@
+// A closure given to "...": a copy of its bytes, one that captures nothing too, and in a pack
+// expansion of lambdas written in another, "g([] { if constexpr (sizeof(ts)); }...)". A name
+// in an operand that is not evaluated, "sizeof(t)", captures nothing.
+void sink(...) {}
+int run() {
+    int x = 4, made = 0;
+    auto f = [](auto... ts) {
+        sink([] { if constexpr (sizeof(ts)); }...);
+        return sizeof...(ts);
+    };
+    auto g = [](auto t) {
+        auto l = [] { return (int)sizeof(t); };
+        return (int)sizeof(l) * 10 + l();
+    };
+    auto h = [=] { return (int)(sizeof(x) + alignof(decltype(x)) + noexcept(x)); };
+    sink([] {});
+    sink([n = ++made] { return n; }, [x] { return x; }, [y = x * 2.0] { return y; });
+    return made * 10 + (int)f('a', true) + g(1.0) * 100 + (int)sizeof(h) * 10000 + h() * 100000;
+}

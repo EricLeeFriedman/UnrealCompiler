@@ -5,7 +5,7 @@ source line, steps, call stacks with function names and lines, a handler, and a 
     debugger_test.py --ucc UCC.exe --clang-cl CLANG_CL.exe --work DIR [--cdb CDB.exe]
 
 Runs in a developer prompt. UCC.exe is ucc-shim.exe of a build, with ucc-frontend.exe beside it. The
-session is run twice, on LLVM's object of the same module first: what fails there is wrong with the
+session is run twice, on LLVM's object of the same module first, not optimized: what fails there is wrong with the
 session, not with our backend. cdb comes with the Windows SDK's Debugging Tools.
 """
 import argparse
@@ -40,8 +40,8 @@ int Counter::add(int amount) {
 template <class T> T twice(T value) {
     Counter c;
     c.total = 0;
-    c.add(value);             // twice-call
-    return c.add(value) + 1;
+    T once = c.add(value);    // twice-call
+    return c.add(value) + once - 9;
 }
 
 struct Problem { int code; };
@@ -114,13 +114,18 @@ def make(args, folder, backend):
     folder.mkdir(parents=True)
     (folder / "prog.cpp").write_text(SOURCE, encoding="ascii", newline="\n")
     env = dict(os.environ, UCC_REAL_COMPILER=args.clang_cl, UCC_CLANG=os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
-               UCC_FRONTEND_LOG=str(folder / "frontend.log"), UCC_CACHE_DIR=str(folder / "cache"), UCC_DISABLE="1", UCC_BACKEND=backend)
+               UCC_FRONTEND_LOG=str(folder / "frontend.log"), UCC_CACHE_DIR=str(folder / "cache"), UCC_DISABLE="1", UCC_BACKEND=backend, UCC_KEEP_IR="1")
     code, out = run([args.ucc, "/nologo", "/c", "/Od", "/Z7", "/EHsc", "/MD", "/std:c++20", "prog.cpp", "/Foprog.obj"], cwd=folder, env=env)
     log = (folder / "frontend.log").read_text(encoding="utf-8", errors="replace") if (folder / "frontend.log").exists() else ""
     if code or not log.startswith("ours") and "\tours" not in log and "ours\t" not in log:
         raise SystemExit(f"prog.cpp was not compiled by our frontend: {code}\n{out}\n{log}")
     if backend == "ours-only" and "backend: ours" not in log:
         raise SystemExit("the object is not our backend's: " + log)
+    if backend == "llvm":
+        # (The shim has LLVM optimize whatever /O says, and then there is no call of leaf to step out of.)
+        code, out = run([env["UCC_CLANG"], "--target=x86_64-pc-windows-msvc", "-O0", "-w", "-c", "-x", "ir", "prog.obj.ucc.ll", "-o", "prog.obj"], cwd=folder)
+        if code:
+            raise SystemExit(f"LLVM does not take the module: {out}")
     linker = os.path.join(os.path.dirname(args.clang_cl), "lld-link.exe")
     code, out = run([linker, "/nologo", "/debug", "/incremental:no", "/opt:noref", "/subsystem:console", "/out:prog.exe", "/pdb:prog.pdb", "prog.obj"], cwd=folder)
     if code:

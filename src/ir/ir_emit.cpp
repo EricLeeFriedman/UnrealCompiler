@@ -16868,8 +16868,17 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
         for (u32 k = 0; k < times && e->why == nullptr; ++k) {
             u32 before = pack ? body_pack_begin(&e->typer, uses[use], k) : 0;
             Str place = at == 0 ? array : offset_address(e, array, size * at);
+            QualType inner_element = 0;
+            if (is_class && backing.len != 0 && is_initializer_list(s, element, &inner_element)) {
+                // (A list in a list a static variable is: its own elements last as long, a
+                // variable of the module too, "nested.<n>." and the outer array's name.)
+                u64 name_at = arena_pos(e->scratch);
+                putf(e->scratch, "@\"nested.%u.%.*s", at, static_cast<int>(array.len - 2), array.data + 2);
+                e->list_backing = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
+            }
             if (is_class) {
                 construct_into(e, element, node, false, place);
+                e->list_backing = Str{};
                 if (lives) {
                     push_clean(e, place, element);
                 } else if (backing.len == 0) {

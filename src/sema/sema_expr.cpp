@@ -9022,6 +9022,12 @@ static void report_no_constructor(Sema* s, Typer* t, u32 tok, const OverloadResu
     sema_report(s, tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
 }
 
+// An object made by a call of its class's constructors where two are certainly equally good and better than the rest.
+static void report_ambiguous_constructor(Sema* s, Typer* t, u32 tok, const OverloadResult& r) {
+    if (r.kind == Overload::Chosen || r.why != kWhyAmbiguous || !r.surely_ambiguous || s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousConstructor);
+}
+
 // A variable made by a constructor that is declared "= delete": an error, where the class's constructors
 // were all looked at and the best is that one, in code as written. (Not a copy or move constructor, "S x(S());"
 // makes the object itself; not a template's.)
@@ -15284,6 +15290,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
         }
         if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::ParenInit) {
             report_no_constructor(s, t, d.tok, r);
+            report_ambiguous_constructor(s, t, d.tok, r);
             report_deleted_constructor(s, t, d.tok, r);
         }
         if (d.init == 0 || p->nodes.data[d.init].kind == NodeKind::ParenInit) report_private_constructor(s, t, d.tok, r);
@@ -15341,6 +15348,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, Arena* scratch) {
     }
     if (r.kind == Overload::None) return Str{};
     report_no_constructor(s, t, n.tok, r);
+    report_ambiguous_constructor(s, t, n.tok, r);
     if (r.kind != Overload::Chosen) {
         const char* why = overload_why_name(r.why);
         u64 length = std::strlen(why);
@@ -18403,10 +18411,21 @@ static void check_global_initializer(Sema* s, u32 decl) {
         if (!nt.in_template && nty != 0 && !is_unresolved(s, nty)) report_narrowing_list(s, &nt, nty, d.init, 0);
         return;
     }
-    if (k == NodeKind::InitList || k == NodeKind::ParenInit || k == NodeKind::Body || k == NodeKind::Lambda) return;
+    if (k == NodeKind::InitList || k == NodeKind::Body || k == NodeKind::Lambda) return;
     Typer t = {};
     typer_begin(s, &t, decl);
     if (t.in_template) return;
+    if (k == NodeKind::ParenInit) {
+        // "S s(1, 2);" at namespace scope: the constructor call, as of a variable in a block.
+        QualType type = d.kind == DeclKind::Var ? decl_type(s, decl, 0) : 0;
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return;
+        OverloadResult r = constructor_for(&t, type, d.init, true, 0);
+        report_no_constructor(s, &t, d.tok, r);
+        report_ambiguous_constructor(s, &t, d.tok, r);
+        report_deleted_constructor(s, &t, d.tok, r);
+        report_private_constructor(s, &t, d.tok, r);
+        return;
+    }
     type_expr(&t, d.init, 0);
     // (A value that no conversion makes the variable's number, enumeration or pointer type: see report_invalid_conversion.)
     if (d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param) {

@@ -115,7 +115,9 @@ so a phi, its next value and what it started from are usually one register. Two 
 all its operands before it writes its result (`reads_first`), and where a phi is given that value. The first
 of them to choose takes a register that is free for the others too, when there is one (`shared_registers`). Variables may also
 have the registers calls change, `rax`, `rcx`, `rdx`, `r8` to `r10` and `xmm0` to `xmm4`, in blocks where no instruction
-names them (`registers_named`: a call names all, a division `rax` and `rdx`, a shift by a variable `rcx`) and the temporaries leave them free: `count_temporaries` finds how many each block has at once. Where an
+names them (`registers_named`: a division names `rax` and `rdx`, a shift by a variable `rcx`; a
+call changes all, but takes what it passes from wherever that is, so a value may be in one of them up to the last call that
+uses it, and from the call that returns it) and the temporaries leave them free: `count_temporaries` finds how many each block has at once. Where an
 instruction has too few after all, the function is generated again with none lent in that block. A phi that is written
 after a branch has chosen its way (`written_on_the_way`) may have the register of what only the other way needs, so what
 follows a loop costs the loop no register. An argument stays where it arrives when it can (`arrives_in`), and what is

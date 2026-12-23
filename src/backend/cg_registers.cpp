@@ -49,6 +49,8 @@ struct Registers {
     u32* end;                // and to where in it
     Array<u32> work;
     Array<Part> parts;
+    Array<u32> calls;        // instructions: those that change every lendable register, but only once they have read their operands
+    u32* first_call;         // by position: where its calls start in `calls`, one more at the end
     // What is in registers when the function starts.
     u32 arguments[4];        // the variables of the first four arguments, or 0
     u32 argument_count;
@@ -325,8 +327,16 @@ void sort_uses(Registers* r, Slice<const VarUse> uses) {
     r->uses = sorted;
 }
 
+// Whether an instruction is a call of a function. It takes what it passes from wherever that is, all at once, and what
+// it returns goes from rax or xmm0 to where it is wanted: such a value may be in any register up to it, or from it on.
+bool is_plain_call(FnCg* c, const Inst& inst) {
+    if (inst.op != OP_CALL) return false;
+    const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
+    return !called_intrinsic(c, call) && !called_asm(c, call);
+}
+
 // Which of the lendable registers the code for an instruction may use without asking for them: all, if it is a call
-// or done with one; those the processor or the code generator names; or none.
+// or done with one; those the processor or the code generator names; or none. (Not asked about plain calls.)
 u32 registers_named(FnCg* c, const Inst& inst) {
     switch (inst.op) {
         case OP_BR: case OP_CONDBR: case OP_SWITCH: case OP_UNREACHABLE: case OP_PHI: case OP_ARG: case OP_GEP: case OP_PTRADD:
@@ -387,8 +397,10 @@ u32 lend_fewer(u32 set, u32 arguments, u32 all, u32 wanted) {
 
 // By position: the registers of temporaries that variables may have there. (What is left is enough for
 // any instruction in such a block; where one needs more after all, the function is made again with none lent in that block.)
-u32* find_lendable(const Registers* r) {
+u32* find_lendable(Registers* r) {
     FnCg* c = r->c;
+    r->calls.init(c->scratch);
+    r->first_call = push_array<u32>(c->scratch, c->order_count + 1);
     u32* lendable = push_array<u32>(c->scratch, c->order_count);
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
@@ -396,14 +408,28 @@ u32* find_lendable(const Registers* r) {
         for (u32 n = 0; n < c->lend.full_count; n++) {
             if (c->lend.full[n] == k) set = 0;
         }
-        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && set; i++) set &= ~registers_named(c, c->insts[i]);
+        r->first_call[k] = r->calls.count;
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && set; i++) {
+            if (is_plain_call(c, c->insts[i])) r->calls.push(i);
+            else set &= ~registers_named(c, c->insts[i]);
+        }
         // (One more than the temporaries want, for the result of the instruction at hand.)
         const u32 wanted = c->temporaries[k];
         set = lend_fewer(set, r->full, LENT_GPRS, (wanted & 0xFFFF) + 1);
         set = lend_fewer(set, r->full, LENT_XMMS, (wanted >> 16) + 1);
         lendable[k] = set;
     }
+    r->first_call[c->order_count] = r->calls.count;
     return lendable;
+}
+
+// Whether a call comes where variable `n` is live before it and after it.
+bool lives_through_call(const Registers* r, u32 n, const Part& p) {
+    for (u32 k = r->first_call[p.position]; k < r->first_call[p.position + 1]; k++) {
+        const u32 at = r->calls[k];
+        if (at >= p.first && at < p.last && at != r->c->vars[n].inst) return true;
+    }
+    return false;
 }
 
 // The registers of `set` that are free wherever variable `n` is live, which is in `parts` then.
@@ -411,7 +437,7 @@ u32 free_registers(Registers* r, u32 n, u32 set, const u32* lendable) {
     find_parts_of(r, n);
     for (const Part& p : r->parts) {
         if (!(set & LENT)) break;
-        u32 lent = lendable ? lendable[p.position] : 0;
+        u32 lent = lendable && !lives_through_call(r, n, p) ? lendable[p.position] : 0;
         // (Where the function starts an argument stays where it is or goes where none is: they are moved one by one.)
         if (p.position == 0) lent &= r->c->vars[n].inst >= r->c->f->arg_count ? ~r->kept : ~r->full | (arrives_in(r, n) != NO_REG ? reg_bit(arrives_in(r, n)) : 0);
         set &= ~LENT | lent;
@@ -581,6 +607,10 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         }
         // (Each block it is live in is there once, but for one a phi is both live in and written at the end of.)
         v->gaps = v->last - v->first + 1 > r->parts.count;
+        // (Nor is it there after a call in its last block. A debugger is not told of a place that may have something else in it.)
+        for (const Part& p : r->parts) {
+            if (reg_bit(v->reg) & LENT) v->gaps |= r->first_call[p.position] != r->first_call[p.position + 1];
+        }
         lent |= reg_bit(v->reg) & LENT;
     }
     if (lent) {

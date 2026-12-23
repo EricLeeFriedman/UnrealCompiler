@@ -437,6 +437,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool plain_deleted_copy = false;  // a deleted copy constructor with no requires-clause
     bool constrained_deleted_copy = false;  // a deleted one whose requires-clause holds
     bool provided_copy = false;       // a copy constructor of its own with a body, not deleted
+    bool provided_copy_assign = false;  // a copy assignment of its own with a body
     bool constrained_dtor = false;    // a destructor whose requires-clause holds
     u32 plain_dtor = 0;               // the facts of its destructor with no requires-clause
     bool declares_copy_assign = false;
@@ -477,7 +478,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 // (A union cannot tell which member it holds: one not copied trivially deletes its copy.)
                 if (p->decls.data[def].flags & kDeclUnion) {
                     if (inner & kClassNonTrivialCopy) facts |= kClassDeletedCopy;
-                    if (inner & kClassNonTrivialCopyAssign) facts |= kClassDeletedCopyAssign;
+                    if (inner & (kClassNonTrivialCopyAssign | kClassMoveNoCopyAssign)) facts |= kClassDeletedCopyAssign;
                 }
                 // So does a member's that is not public.
                 if (inner & (kClassPrivateDtor | kClassProtectedDtor)) facts |= kClassDeletedDtor;
@@ -605,6 +606,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     if (holds < 0) facts |= kClassUnknown;
                     if (holds == 0) continue;
                     u32 adds = 0;
+                    if (provided && !move) provided_copy_assign = true;
                     if (provided) adds |= move ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign;
                     if ((extra & kSyntaxDefaulted) && !(extra & kSyntaxDeleted) && move) adds |= kClassDefaultedMoveAssign;
                     // (Not "operator=(const volatile T&) = delete": a volatile source is no copy of the usual kind.)
@@ -621,6 +623,9 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
             facts |= kClassUserCtor;
         }
     }
+    // (A copy assignment with a body assigns as it says: a base's or member's deleted one deletes
+    // only the one the class would be given.)
+    if (provided_copy_assign) facts &= ~kClassDeletedCopyAssign;
     for (u32 i = 0; i < assign_count; ++i) {
         const AssignSeen& a = assigns[i];
         bool beaten = false;
@@ -2472,7 +2477,7 @@ static bool move_restricted_walk(Sema* s, Entity cls, u32 depth) {
     u32 facts = 0;
     Why why = Why::None;
     if (depth > 16 || !class_facts(s, cls.decl, cls.inst, &facts, &why, 0)) return false;
-    if (facts & (kClassMoveNoCopy | kClassDeletedCopy)) return true;
+    if (facts & (kClassMoveNoCopy | kClassDeletedCopy | kClassDeletedCopyAssign)) return true;
     if (declares_deleted_move(s, cls, false) || declares_deleted_move(s, cls, true)) return true;
     MoveDeclared declared = {};
     if (!move_declared(s, cls.decl, cls.inst, &declared) || declared.anything) return false;
@@ -2545,7 +2550,13 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls) {
             const Type written = canonical_type(s, type);
             // (A member "T&&" is moved as any reference is, and cannot be copied.)
             if (copying != 0 && !assign && written.kind == TypeKind::RValueRef) all = false;
-            if (!member_class(s, type, &held)) continue;
+            if (!member_class(s, type, &held)) {
+                // (A lambda that captures is not assigned, [expr.prim.lambda.closure]/13.)
+                Type element = written;
+                while (element.kind == TypeKind::Array) element = canonical_type(s, element.a);
+                if (assign && element.kind == TypeKind::Closure && !lambda_captures_nothing(s, element.a)) return Answer::No;
+                continue;
+            }
             // (With the member's own qualifiers: a const member is moved as "const T&&". A
             // mutable one is copied from as it is, the object being const or not.)
             u32 quals = 0;
@@ -2760,6 +2771,20 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
         if (rvalue && !(source_quals & kQualMask) && (assign == (c0.kind == TypeKind::LValueRef)) && target.kind == TypeKind::Record &&
             plain.kind == TypeKind::Record && target.a == plain.a && target.d == plain.d && !(assign && (qt_quals(canonical(s, c0.a)) & kQualMask))) {
             result = moved_by_members(s, trait, Entity{target.a, target.d});
+        }
+    }
+    // (And from an lvalue of itself, where it declares no operator= and the one it would be given is deleted.)
+    if (result == Answer::Unknown && count == 2 && (trait == Trait::IsAssignable || trait == Trait::IsTriviallyAssignable) && c0.kind == TypeKind::LValueRef &&
+        !(qt_quals(canonical(s, c0.a)) & kQualMask)) {
+        const Type target = canonical_type(s, c0.a);
+        const Type source = canonical_type(s, types[1]);
+        const Type plain = source.kind == TypeKind::LValueRef ? canonical_type(s, source.a) : source;
+        u32 facts = 0;
+        MoveDeclared declared = {};
+        if (source.kind == TypeKind::LValueRef && target.kind == TypeKind::Record && plain.kind == TypeKind::Record && target.a == plain.a && target.d == plain.d &&
+            class_facts(s, target.a, target.d, &facts, why, 0) && (facts & kClassDeletedCopyAssign) && !(facts & kClassUnknown) &&
+            move_declared(s, target.a, target.d, &declared) && !declared.anything) {
+            result = Answer::No;
         }
     }
     if (result == Answer::Unknown) switch (trait) {

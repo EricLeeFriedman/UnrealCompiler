@@ -13498,6 +13498,24 @@ Val new_expr(Emit* e, u32 node) {
         closure_into(e, init, memory.text, made);
         return memory;
     }
+    // "new T[]{a, b}": as many elements as the list gives, a pack's each one of them.
+    bool unsized = bound == 0 && init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].tok >= 2 &&
+                   tok_is(s, p->nodes.data[init].tok - 1, Tok::RSquare) && tok_is(s, p->nodes.data[init].tok - 2, Tok::LSquare);
+    u64 listed = 0;
+    if (unsized) {
+        if (placement != 0) return fail(e, "new of an array with initializers");
+        for (u32 item = p->nodes.data[init].first; item != 0; item = p->nodes.data[item].next) {
+            PackUse use = {};
+            if (p->nodes.data[item].kind == NodeKind::String) return fail(e, "new of an array with initializers");
+            if (p->nodes.data[item].kind != NodeKind::Pack) {
+                ++listed;
+            } else if (body_pack_use(&e->typer, item, &use)) {
+                listed += use.count;
+            } else {
+                return fail(e, "new of an array with initializers");
+            }
+        }
+    }
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
@@ -13643,7 +13661,7 @@ Val new_expr(Emit* e, u32 node) {
     } else {
         u32 allocator = 0;
         u32 allocator_inst = 0;
-        if (bound == 0 && own_allocation(s, made, kNameOperatorNew)) {
+        if (bound == 0 && !unsized && own_allocation(s, made, kNameOperatorNew)) {
             // The class's own "operator new(size_t)": given the size, the memory is what it returns.
             if (!body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
                 return fail(e, "new of a class with its own operator new");
@@ -13684,7 +13702,7 @@ Val new_expr(Emit* e, u32 node) {
             if (e->why != nullptr) return Val{};
             if (memory.scalar.kind != kPointer) return fail(e, "new of a class with its own operator new");
             v.text = memory.text;
-        } else if (bound != 0) {
+        } else if (bound != 0 || unsized) {
             // Objects of a class are each made by its default constructor, unless that does
             // nothing. An array of objects with destructors keeps its length before it, for
             // delete[], in 8 bytes or as many as the type aligns to. (A type aligned more than
@@ -13704,8 +13722,7 @@ Val new_expr(Emit* e, u32 node) {
                 // ("new T[n]()": each value-initialized, as "T()" is.)
                 if (made_each && has_init && p->nodes.data[init].first != 0) return fail(e, "new of an array of objects with a constructor, with initializers");
             }
-            Val count = rvalue(e, bound);
-            Str elements = to_scalar(e, count, Scalar{kInt, 64, false}, false);
+            Str elements = unsized ? number_text(e, listed) : to_scalar(e, rvalue(e, bound), Scalar{kInt, 64, false}, false);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
             if (per != 1) {
@@ -13802,14 +13819,32 @@ Val new_expr(Emit* e, u32 node) {
                         if (item_kind == NodeKind::Pack || item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
                     }
                 }
-                e->m->uses_memset = true;
-                putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(v.text), S(bytes));
+                if (!unsized) {
+                    e->m->uses_memset = true;
+                    putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(v.text), S(bytes));
+                }
                 // "new char[n]{0}" of numbers or pointers: the first elements from the
                 // initializers, and the rest zeros.
                 u64 at = 0;
                 for (u32 item = p->nodes.data[init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++at) {
                     NodeKind item_kind = p->nodes.data[item].kind;
-                    if (item_kind == NodeKind::Pack || item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
+                    if (item_kind == NodeKind::InitList || item_kind == NodeKind::Designator || (is_class && item_kind == NodeKind::Pack)) return fail(e, "new of an array with initializers");
+                    if (item_kind == NodeKind::Pack) {
+                        PackUse use = {};
+                        if (!body_pack_use(&e->typer, item, &use)) return fail(e, "new of an array with initializers");
+                        for (u32 k = 0; k < use.count && e->why == nullptr; ++k, ++at) {
+                            u32 before = body_pack_begin(&e->typer, use, k);
+                            Val value = convert(e, rvalue(e, p->nodes.data[item].first), made, false);
+                            if (e->why == nullptr) {
+                                ensure_block(e);
+                                store(e, value, at == 0 ? v.text : offset_address(e, v.text, at * size));
+                            }
+                            flush_temps(e);
+                            body_pack_end(&e->typer, use, before);
+                        }
+                        --at;  // (the loop's step brings it back)
+                        continue;
+                    }
                     if (is_class) {
                         Val object = expr(e, item);
                         if (e->why != nullptr) return Val{};

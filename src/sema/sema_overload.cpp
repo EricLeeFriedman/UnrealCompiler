@@ -48,8 +48,8 @@ struct Conv {
     bool implicit_object;  // the implicit object parameter of a member declared with no ref-qualifier
     u8 ref_quals;    // the qualifiers of the type the reference is to
     bool qualifies;  // a qualification conversion ("T*" to "const T*")
-    bool pointee_told;  // that one of a pointer, at one level: `pointee_quals` are what its pointee gets
-    u8 pointee_quals;
+    bool pointee_told;  // that one of a pointer: `pointee_quals` are what its pointee gets, and four bits up what that one's does, to four levels
+    u16 pointee_quals;
     bool function;   // binds a reference to a function lvalue
     u8 depth;        // derived-to-base: how many classes up, 0 if none
     bool to_bool;    // a pointer to bool
@@ -1077,7 +1077,7 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 Conv c = conv_of(Rank::Exact);
                 c.qualifies = true;
                 c.pointee_told = true;
-                c.pointee_quals = static_cast<u8>(tq);
+                c.pointee_quals = static_cast<u16>(tq);
                 return c;
             }
             if (tpt.kind == TypeKind::Builtin && tpt.builtin == Builtin::Void) {
@@ -1108,12 +1108,16 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 QualType b = tp;
                 bool ok = adds;
                 bool all_const = true;  // of the levels gone through, in the target
+                u32 levels = 0;
+                bool deeper = false;
                 for (u32 level = 0; level < 16 && ok; ++level) {
                     u32 qa = qt_quals(a);
                     u32 qb = qt_quals(b);
                     if ((qa | qb) != qb) ok = false;
                     if (qa != qb && !all_const) ok = false;
                     if (!(qb & kQualConst)) all_const = false;
+                    if (level < 4) levels |= qb << (4 * level);
+                    else deeper = true;
                     const Type ta = type_of(s, a);
                     const Type tb = type_of(s, b);
                     if (ta.kind != TypeKind::Pointer || tb.kind != TypeKind::Pointer) {
@@ -1126,6 +1130,8 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 if (!ok) return conv_of(Rank::None);
                 Conv c = conv_of(Rank::Exact);
                 c.qualifies = true;
+                c.pointee_told = !deeper;
+                c.pointee_quals = static_cast<u16>(levels);
                 return c;
             }
             // A pointer to a function that does not throw converts to one to the same function that
@@ -2138,7 +2144,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.user_at_best = (bits >> 30 & 1) != 0;
         c.function = (bits >> 31 & 1) != 0;
         c.pointee_told = (bits >> 32 & 1) != 0;
-        c.pointee_quals = static_cast<u8>((bits >> 33) & kQualMask);
+        c.pointee_quals = static_cast<u16>((bits >> 43) & 0xFFFF);
         c.promotes_to_underlying = (bits >> 40 & 1) != 0;
         c.deleted_copy = (bits >> 41 & 1) != 0;
         c.user_several = (bits >> 42 & 1) != 0;
@@ -2148,7 +2154,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     if (c.user_fn != 0) return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
                (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30) |
-               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 33) | (u64{c.promotes_to_underlying} << 40) | (u64{c.deleted_copy} << 41) | (u64{c.user_several} << 42);
+               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 43) | (u64{c.promotes_to_underlying} << 40) | (u64{c.deleted_copy} << 41) | (u64{c.user_several} << 42);
     s->conversions[arg.category].put(key, bits);
     return c;
 }
@@ -3848,12 +3854,15 @@ OverloadResult choose(Set* set) {
         // (Or two functions each better for a different argument, "f(T&, const U&)" and "f(const T&, U&)" of two ints, or
         // "f(void*, int)" and "f(T*, long)": the conversions decide before whether one is a template, or the more
         // specialized, is asked, [over.match.best]/2.)
-        bool crossed = two && !a.reversed && !b.reversed && !a.has_object && !b.has_object && !a.inherited && !b.inherited &&
+        bool crossed = two && !a.reversed && !b.reversed && a.has_object == b.has_object && !a.static_object && !b.static_object && !a.inherited && !b.inherited &&
                        a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count;
         bool a_better = false;
         bool b_better = false;
         for (u32 i = 0; i < a.conv_count && crossed; ++i) {
-            crossed = a.conv[i].rank <= Rank::Conversion && b.conv[i].rank <= Rank::Conversion;
+            // (By a constructor or conversion function for one of them: worse than any standard conversion, whichever it is.)
+            const Rank low = min_of(a.conv[i].rank, b.conv[i].rank);
+            const Rank high = max_of(a.conv[i].rank, b.conv[i].rank);
+            crossed = low <= Rank::Conversion && high <= Rank::User;
             int order = compare_conv(a.conv[i], b.conv[i]);
             a_better = a_better || order < 0;
             b_better = b_better || order > 0;
@@ -3864,7 +3873,7 @@ OverloadResult choose(Set* set) {
         // namespace's "operator<<(std::ostream&, unsigned long long)", as abseil's
         // detect_specialization means to be.)
         bool plain_pair = two && !a.is_template && !b.is_template && a.tmpl == 0 && b.tmpl == 0 && !a.reversed && !b.reversed && !a.inherited && !b.inherited &&
-                          a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.decl != 0 && b.decl != 0 && a.conv_count == b.conv_count && a.conv_count != 0;
+                          a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.decl != 0 && b.decl != 0 && a.conv_count == b.conv_count;
         for (u32 i = 0; i < a.conv_count && plain_pair; ++i) {
             Rank rank = a.conv[i].rank;
             plain_pair = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || told_user(a.conv[i], b.conv[i]) ||
@@ -5350,6 +5359,11 @@ static bool all_conversion_functions(Sema* s, Entity from, bool without_template
         if (!all_conversion_functions(s, Entity{base.decl, base.inst}, without_templates, out, count, below, below_count, depth + 1)) return false;
     }
     return true;
+}
+
+bool block_directives_open(Sema* s, u32 from, u32 before) {
+    u32 one = 0;
+    return block_directives(s, from, before, &one, 1) != 0;
 }
 
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct) {

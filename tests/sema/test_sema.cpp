@@ -873,6 +873,14 @@ TEST(sema_says_nothing_of_a_handler_a_captured_or_an_if_exists_variable) {
     CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 0u);
 }
 
+TEST(sema_warns_of_unused_arrays_references_and_deduced_variables) {
+    const char* text =
+        "struct P { int x; }; int gi; int f();\n"
+        "void a() { int& r = gi; int b[4] = {1}; int c[2]; auto n = f(); auto* p = &gi; const auto& q = gi; int P::* m = &P::x; auto x = 1.0; }\n"  // eight
+        "struct D { ~D(); }; D make(); void b() { D d[2]; const D& t = make(); auto v = make(); [[maybe_unused]] int u[2]; }\n";
+    CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 8u);
+}
+
 TEST(sema_warns_of_a_declaration_that_hides_another) {
     const char* text =
         "int g; namespace M { int nv; }\n"

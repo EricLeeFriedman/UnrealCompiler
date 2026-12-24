@@ -927,7 +927,7 @@ L0:
   store i32 %a1, ptr %v307, align 4
   %t0 = trunc i64 2 to i32
   store i32 %t0, ptr %v201, align 4
-  %t1 = call i32 @"?g@S@?1???$?RHH@<lambda_1>@?1??t8@?A0x74C3D617@n1@@YAHXZ@QEBA@<auto>@@Z@QEAAHXZ"(ptr %v201)
+  %t1 = call i32 @"?g@S@?1???$?RHH@<lambda_1>@?1??t8@?A0x74C3D617@n1@@YAHXZ@QEBA@HH@Z@QEAAHXZ"(ptr %v201)
   ret i32 %t1
 }
 
@@ -942,7 +942,7 @@ L0:
   store i32 %a2, ptr %v308, align 4
   %t0 = trunc i64 3 to i32
   store i32 %t0, ptr %v201, align 4
-  %t1 = call i32 @"?g@S@?1???$?RDHH@<lambda_1>@?1??t8@?A0x74C3D617@n1@@YAHXZ@QEBA@<auto>@@Z@QEAAHXZ"(ptr %v201)
+  %t1 = call i32 @"?g@S@?1???$?RDHH@<lambda_1>@?1??t8@?A0x74C3D617@n1@@YAHXZ@QEBA@DHH@Z@QEAAHXZ"(ptr %v201)
   ret i32 %t1
 }
 
@@ -1585,7 +1585,7 @@ L0:
 
 $"?n@S@?1???$?RD$01@<lambda_1>@?1??t7@?A0x74C3D617@n1@@YAHXZ@QEBA@AEAY01D@Z@QEBAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"?g@S@?1???$?RHH@<lambda_1>@?1??t8@?A0x74C3D617@n1@@YAHXZ@QEBA@<auto>@@Z@QEAAHXZ"(ptr %this) comdat {
+define linkonce_odr dso_local i32 @"?g@S@?1???$?RHH@<lambda_1>@?1??t8@?A0x74C3D617@n1@@YAHXZ@QEBA@HH@Z@QEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -1594,9 +1594,9 @@ L0:
   ret i32 %t1
 }
 
-$"?g@S@?1???$?RHH@<lambda_1>@?1??t8@?A0x74C3D617@n1@@YAHXZ@QEBA@<auto>@@Z@QEAAHXZ" = comdat any
+$"?g@S@?1???$?RHH@<lambda_1>@?1??t8@?A0x74C3D617@n1@@YAHXZ@QEBA@HH@Z@QEAAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"?g@S@?1???$?RDHH@<lambda_1>@?1??t8@?A0x74C3D617@n1@@YAHXZ@QEBA@<auto>@@Z@QEAAHXZ"(ptr %this) comdat {
+define linkonce_odr dso_local i32 @"?g@S@?1???$?RDHH@<lambda_1>@?1??t8@?A0x74C3D617@n1@@YAHXZ@QEBA@DHH@Z@QEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -1605,7 +1605,7 @@ L0:
   ret i32 %t1
 }
 
-$"?g@S@?1???$?RDHH@<lambda_1>@?1??t8@?A0x74C3D617@n1@@YAHXZ@QEBA@<auto>@@Z@QEAAHXZ" = comdat any
+$"?g@S@?1???$?RDHH@<lambda_1>@?1??t8@?A0x74C3D617@n1@@YAHXZ@QEBA@DHH@Z@QEAAHXZ" = comdat any
 
 define linkonce_odr dso_local zeroext i1 @"??MS@?1???$?RD@<lambda_1>@?1??t9@?A0x74C3D617@n1@@YAHXZ@QEBA@D@Z@QEBA_NAEBU0?1???$?RD@1?1??2?A0x74C3D617@3@YAHXZ@QEBA@D@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:

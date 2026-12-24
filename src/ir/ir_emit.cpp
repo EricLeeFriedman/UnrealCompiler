@@ -159,6 +159,7 @@ struct Capture {
     bool by_ref;
     bool is_init;    // "[x = init]": the variable is the capture list's own
     bool object;     // a copy that is made by a constructor and ended by a destructor
+    bool is_const;   // a copy of a const closure, whose type does not say so
     u32 element;     // of the enclosing function's parameter pack ("[&Args...]"): which element, + 1; else 0
 };
 UC_ASSERT_PLAIN_DATA(Capture);
@@ -187,6 +188,7 @@ struct LambdaInfo {
     u32 pack_type_at;    //   and where their types are in Sema::type_lists
     bool copy_this;      // "[*this]": the closure holds a copy of the object at this_offset, not a pointer to it
     bool this_object;    //   (one with a constructor or a destructor, as those of has_objects)
+    bool this_const;     //   (written in a const member function: a const copy)
     bool has_objects;    // a capture is a copy of an object with a constructor or a destructor: the
                          // closure is ended where it was made, and is not copied yet
     bool called;         // something written calls it, or takes its address
@@ -4244,6 +4246,7 @@ static void destroy_counted(Emit* e, Str array, QualType element, Str index, u32
 struct ClosureObject {
     u32 offset;
     QualType type;
+    bool is_const;  // a copy of a const object: a const member, which a move of the closure copies
 };
 UC_ASSERT_PLAIN_DATA(ClosureObject);
 constexpr u32 kMaxClosureObjects = 128;
@@ -4254,7 +4257,7 @@ static u32 closure_objects(Emit* e, const LambdaInfo* info, ClosureObject* objec
     for (u32 i = 0; i <= info->capture_count; ++i) {
         const Capture c = i < info->capture_count ? e->m->captures.data[info->first_capture + i] : Capture{};
         if (this_left && (i == info->capture_count || c.offset > info->this_offset) && count < kMaxClosureObjects) {
-            objects[count++] = ClosureObject{info->this_offset, info->this_class & ~kQualMask};
+            objects[count++] = ClosureObject{info->this_offset, info->this_class & ~kQualMask, info->this_const};
             this_left = false;
         }
         if (!c.object) continue;
@@ -4262,7 +4265,9 @@ static u32 closure_objects(Emit* e, const LambdaInfo* info, ClosureObject* objec
             fail(e, "a lambda that captures this many objects");
             return 0;
         }
-        objects[count++] = ClosureObject{c.offset, c.type & ~kQualMask};
+        QualType element = canonical(e->s, c.type);
+        while (!(qt_quals(element) & kQualConst) && canonical_type(e->s, element).kind == TypeKind::Array) element = canonical(e->s, canonical_type(e->s, element).a);
+        objects[count++] = ClosureObject{c.offset, c.type & ~kQualMask, c.is_const || (qt_quals(element) & kQualConst) != 0};
     }
     return count;
 }
@@ -4432,7 +4437,7 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
     u32 at = 0;
     for (u32 i = 0; i <= count && e->why == nullptr; ++i) {
         // The bytes up to the next copy of an object (or the closure's end), then that copy.
-        const ClosureObject c = i < count ? objects[i] : ClosureObject{info.size, 0};
+        const ClosureObject c = i < count ? objects[i] : ClosureObject{info.size, 0, false};
         const u32 until = c.offset;
         if (until > at) {
             // (Each address made before the next, as they are written: the order of a call's
@@ -4456,11 +4461,14 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
         if (inner_closure) bytes = closure_bytes;
         Str a = offset_address(e, to, c.offset);
         Str b = offset_address(e, from, c.offset);
+        const bool moving = e->moving;
+        if (c.is_const) e->moving = false;
         if (inner_closure) {
             copy_closure(e, a, b, c.type);  // (a closure it holds, which holds objects)
         } else {
             copy_object(e, a, b, c.type, false, 1);
         }
+        e->moving = moving;
         at = c.offset + static_cast<u32>(bytes);
         if (count > 1) made_part(e, a, 0, c.type);
     }
@@ -4717,7 +4725,9 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     }
     if (!assign) store_table(e, to, plain_layout(s, type));
     bool nonconst_fields = !assign && !e->moving && implicit_copy_nonconst(s, &layout, 0);
+    const bool moving = e->moving;
     for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
+        e->moving = moving;
         u32 field = s->field_decls.data[layout.first_field + i];
         u64 offset = s->field_offsets.data[layout.first_field + i] / 8;
         Str a = offset_address(e, to, offset);
@@ -4726,6 +4736,12 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         if (field_type == 0 || is_unresolved(s, field_type)) {
             fail(e, "a member with no type");
             return;
+        }
+        // (A const member of a class is copied where the others are moved: its move constructor takes no const object.)
+        if (moving) {
+            QualType part_type = canonical(s, field_type);
+            while (!(qt_quals(part_type) & kQualConst) && canonical_type(s, part_type).kind == TypeKind::Array) part_type = canonical(s, canonical_type(s, part_type).a);
+            if (qt_quals(part_type) & kQualConst) e->moving = false;
         }
         TypeKind kind = canonical_type(s, field_type).kind;
         const bool listed = !assign && i + 1 < layout.field_count;  // (what an exception from here on destroys: see made_part)
@@ -4843,6 +4859,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             store_in(e, load(e, source), target);
         }
     }
+    e->moving = moving;
     parts_done(e, parts);
 }
 
@@ -28218,6 +28235,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             // (One the capture list does not let it capture can only be a constant it reads:
             // a copy does.)
             c.by_ref = body_capture_mode(s, lambda, d.name) == 2;
+            c.is_const = d.kind == DeclKind::Var && canonical_type(s, declared).kind == TypeKind::Closure &&
+                         (has_specifier(s, decl, Kw::const_) || has_specifier(s, decl, Kw::constexpr_));
         }
         e->m->captures.push(c);
     }
@@ -28452,6 +28471,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
     }
     LambdaInfo info = {};
     info.copy_this = copy_this;
+    info.this_const = copy_this && body_this_is_const(&e->typer);
     info.node = lambda;
     info.inst = inst;
     info.bind = bind;

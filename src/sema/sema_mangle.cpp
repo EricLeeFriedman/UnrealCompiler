@@ -1041,7 +1041,14 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                         u32 owner = s->p->scopes.data[fd.scope].owner;
                         if (unknown || !sema_vtable_place(s, member_declaration(s, fn, owner_instance), owner_instance, &table, &slot) || table != 0) return false;
                         put(m, str_lit("??_9"));
-                        if (!sema_mangle_class(s, type_record(s, tag_key(s, owner), owner_instance), m->out)) return false;
+                        // (The class as one of this name's own, "1" where it came before; without the letter of its key.)
+                        const u64 at = arena_pos(m->out);
+                        if (!put_type(m, canonical(s, type_record(s, tag_key(s, owner), owner_instance)) & ~kQualMask, false)) return false;
+                        const u64 end = arena_pos(m->out);
+                        if (end <= at + 1) return false;
+                        char* text = reinterpret_cast<char*>(m->out->base) + at;
+                        std::memmove(text, text + 1, end - at - 1);
+                        arena_reset_to(m->out, end - 1);
                         put(m, str_lit("$B"));
                         put_number(m, static_cast<i64>(slot) * 8);
                         put(m, str_lit("AA"));

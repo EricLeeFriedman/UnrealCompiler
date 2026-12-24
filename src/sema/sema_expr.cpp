@@ -22454,6 +22454,8 @@ bool init_capture_by_reference(Sema* s, u32 decl) {
     return tok_is(s, before, Tok::Amp);
 }
 
+bool body_this_is_const(const Typer* t) { return this_is_const(t); }
+
 bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); }
 
 u32 definition_of(Sema* s, u32 fn, u32 inst) { return function_definition(s, fn, inst); }

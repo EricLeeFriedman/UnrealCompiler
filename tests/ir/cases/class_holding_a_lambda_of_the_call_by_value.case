@@ -1,0 +1,6 @@
+// A parameter by value of a class that holds a lambda written in the very call.
+template <class P> struct Filter { int* p; P f; };
+template <class I> struct Range { I a, b; Range(I x, I y) : a(x), b(y) {} };
+template <class P> Range<Filter<P>> make(int* p, P f) { return Range<Filter<P>>(Filter<P>{p, f}, Filter<P>{p + 1, f}); }
+template <class I> int sum(Range<I> r) { return r.a.f(*r.a.p) + r.b.f(*r.b.p); }
+int run() { int x[2] = {3, 4}, k = 5; return sum(make(x, [&k](int v) { return v * k; })) + sum(make(x, [k, x](int v) { return v + k + x[1]; })); }

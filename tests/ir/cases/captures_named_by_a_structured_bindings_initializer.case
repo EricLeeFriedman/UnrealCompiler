@@ -1,0 +1,22 @@
+// What a structured binding's initializer names in a lambda's body is captured, "this" too.
+struct R { int a, b; };
+struct T {
+    int v;
+    R get(int k) { return R{v + k, v * k}; }
+    int go() {
+        auto f = [this](int c) { auto [x, y] = get(c); return x * 100 + y; };
+        auto g = [=, this] { auto [x, y] = get(3); return x + y; };
+        return f(2) + g();
+    }
+};
+struct S { R put(int k) const { return R{k, k + 1}; } };
+int run() {
+    T t{5};
+    S o;
+    int base = 7, sum = 0, arr[2] = {3, 4};
+    auto copies = [=] { auto [p, q] = arr; auto [x, y] = S{}.put(base); return p * q + x * y; };
+    auto refers = [&](int c) { auto [x, y] = o.put(c); sum += x * y; };
+    refers(4);
+    auto outer = [&] { auto inner = [&] { auto [x, y] = o.put(base); return x + y; }; return inner(); };
+    return t.go() + copies() * 1000 + sum + outer() * 7 + (int)sizeof(copies);
+}

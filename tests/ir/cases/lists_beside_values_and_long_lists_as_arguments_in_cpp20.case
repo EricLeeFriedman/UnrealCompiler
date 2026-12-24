@@ -1,0 +1,43 @@
+// "f({k, {0, 0}})" beside a class no such list makes, lists of many types and long ones, and constructors inherited for a list.
+namespace std {
+typedef decltype(sizeof(0)) size_t;
+template <class T> class initializer_list {
+    const T* first; size_t count;
+public:
+    constexpr initializer_list() : first(nullptr), count(0) {}
+    constexpr size_t size() const { return count; }
+    constexpr const T* begin() const { return first; }
+    constexpr const T* end() const { return first + count; }
+};
+}
+struct Key { int a; };
+struct Info { int* s; unsigned long long n; };
+template <class A, class B> struct Pair {
+    A first; B second;
+    template <class U = A, class V = B> explicit(sizeof(U) > 64) Pair(const A& a, const B& b) : first(a), second(b) {}
+};
+struct Handle { Handle() {} Handle(Handle&&) {} private: Handle(int* p, const char& c) {} };
+int put(Pair<const Key, Info>&& p) { return p.first.a + (int)p.second.n; }
+int put(Handle&&) { return -1; }
+struct Row : Pair<int, char> { using Pair<int, char>::Pair; };
+struct Table { int n = 0; Table(std::initializer_list<Row> l) { for (const Row& r : l) n = n * 10 + r.first + r.second; } template <class I> Table(const I&, const I&) : n(-5) {} };
+struct Base { int k; };
+struct D1 : Base { };
+struct D2 : Base { };
+template <class T> struct View {
+    const T* p; std::size_t n;
+    View(const T& one) : p(&one), n(1) {}
+    View(std::initializer_list<T> l) : p(l.begin()), n(l.size()) {}
+};
+int total(View<Base*> v) { int s = 0; for (std::size_t i = 0; i < v.n; ++i) s = s * 3 + v.p[i]->k; return s; }
+template <class... T> int all(Base* first, T*... rest) { return total(View<Base*>({first, rest...})); }
+struct Many { int n = 0; Many(std::initializer_list<int> l) { for (int i : l) n += i; } };
+int run() {
+    Key k{4};
+    Table t = {{1, 'a'}, {2, 'b'}};
+    D1 a; a.k = 1;
+    D2 b; b.k = 2;
+    Many m = Many({1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                   2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2});
+    return put({k, {nullptr, 9}}) + t.n + all(&a, &b, &a, &b, &b, &a, &a, &b, &a) + m.n;
+}

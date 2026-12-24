@@ -1,0 +1,17 @@
+// "T x = {}" of a class with a constructor from a std::initializer_list and templates that all need arguments: an empty list.
+namespace std {
+template <class T> class initializer_list {
+    const T* first; decltype(sizeof(0)) count;
+public:
+    constexpr initializer_list() : first(nullptr), count(0) {}
+    constexpr decltype(sizeof(0)) size() const { return count; }
+};
+}
+template <class T> struct Map {
+    int n;
+    Map(std::initializer_list<T>&& l) : n(static_cast<int>(l.size()) + 5) {}
+    template <class It> Map(It a, It b) : n(-1) {}
+    Map(const Map&) = delete;
+};
+struct Holder { Map<int> m = {}; };
+int run() { Map<char> x = {}; Holder h; Map<int> two({1, 2}); return x.n * 100 + h.m.n * 10 + two.n; }

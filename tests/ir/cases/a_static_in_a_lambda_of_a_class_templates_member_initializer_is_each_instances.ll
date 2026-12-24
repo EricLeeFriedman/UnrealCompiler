@@ -3,23 +3,23 @@ target triple = "x86_64-pc-windows-msvc"
 
 define internal i32 @"lambda.0"(ptr %closure) {
 L0:
-  %t0 = load i32, ptr @"static.18.0", align 4
+  %t0 = load i32, ptr @"?n@?1???R<lambda_1>@?$C@H@@QEBA@XZ@4HA", align 4
   %t1 = sext i32 %t0 to i64
   %t2 = add i64 %t1, 4
   %t3 = trunc i64 %t2 to i32
-  store i32 %t3, ptr @"static.18.0", align 4
-  %t4 = load i32, ptr @"static.18.0", align 4
+  store i32 %t3, ptr @"?n@?1???R<lambda_1>@?$C@H@@QEBA@XZ@4HA", align 4
+  %t4 = load i32, ptr @"?n@?1???R<lambda_1>@?$C@H@@QEBA@XZ@4HA", align 4
   ret i32 %t4
 }
 
 define internal i32 @"lambda.1"(ptr %closure) {
 L0:
-  %t0 = load i32, ptr @"static.18.1", align 4
+  %t0 = load i32, ptr @"?n@?1???R<lambda_1>@?$C@D@@QEBA@XZ@4HA", align 4
   %t1 = sext i32 %t0 to i64
   %t2 = add i64 %t1, 1
   %t3 = trunc i64 %t2 to i32
-  store i32 %t3, ptr @"static.18.1", align 4
-  %t4 = load i32, ptr @"static.18.1", align 4
+  store i32 %t3, ptr @"?n@?1???R<lambda_1>@?$C@D@@QEBA@XZ@4HA", align 4
+  %t4 = load i32, ptr @"?n@?1???R<lambda_1>@?$C@D@@QEBA@XZ@4HA", align 4
   ret i32 %t4
 }
 
@@ -46,9 +46,13 @@ L0:
 
 @.str.0 = private unnamed_addr constant [10 x i8] c"%d %d %d\0A\00", align 1
 
-@"static.18.0" = internal global i32 0, align 4
+$"?n@?1???R<lambda_1>@?$C@H@@QEBA@XZ@4HA" = comdat any
 
-@"static.18.1" = internal global i32 0, align 4
+@"?n@?1???R<lambda_1>@?$C@H@@QEBA@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+
+$"?n@?1???R<lambda_1>@?$C@D@@QEBA@XZ@4HA" = comdat any
+
+@"?n@?1???R<lambda_1>@?$C@D@@QEBA@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
 declare dso_local i32 @"printf"(ptr, ...)
 

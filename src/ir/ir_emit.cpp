@@ -6903,8 +6903,11 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         const u32 inst = lambda != 0 ? lambda_inst : e->typer.body_inst;
         const u64* home = s->lambda_functions.find(canonical_type(s, type_closure(s, node, inst, 0)).a);
         const u32 variable = home != nullptr ? static_cast<u32>(*home) : 0;
-        if (variable != 0 && p->decls.data[variable].kind == DeclKind::Var) {
-            shared = (lambda != 0 && inst != 0) || (p->decls.data[variable].flags & kDeclTemplated) || has_specifier(s, variable, Kw::inline_) ||
+        const DeclKind home_kind = variable != 0 ? p->decls.data[variable].kind : DeclKind::None;
+        // (A lambda of a member's default initializer is its class's, "<lambda_1>@k@M@@", one in
+        // every object file, as an inline variable's is.)
+        if (home_kind == DeclKind::Var || home_kind == DeclKind::Field) {
+            shared = home_kind == DeclKind::Field || (lambda != 0 && inst != 0) || (p->decls.data[variable].flags & kDeclTemplated) || has_specifier(s, variable, Kw::inline_) ||
                      (p->scopes.data[p->decls.data[variable].scope].kind == ScopeKind::Class && has_specifier(s, variable, Kw::constexpr_));
             lambda = node;
             lambda_inst = inst;

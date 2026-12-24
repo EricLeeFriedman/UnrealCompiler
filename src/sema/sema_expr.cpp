@@ -5613,6 +5613,8 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
         has_object = m->kind == DeclKind::Field || (m->kind == DeclKind::Function && !is_static_member(s, member));
         if (n.tok > 0 && tok_is(s, n.tok - 1, Tok::ColonColon)) return;  // ("a.B::x": not looked into)
     } else if (n.extra != 0 && n.extra != n.tok) {
+        // (Not after template arguments: reading them again can make a lambda among them another type, named otherwise in the module.)
+        if (n.tok > 1 && (tok_is(s, n.tok - 2, Tok::Greater) || tok_is(s, n.tok - 2, Tok::GreaterGreater))) return;
         QualType qualifier = 0;
         bool is_namespace = false;
         Why why = Why::None;

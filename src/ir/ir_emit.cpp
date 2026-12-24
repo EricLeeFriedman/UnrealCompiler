@@ -19726,6 +19726,9 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
             e->clean_at[k] = copy;
         }
     }
+    // (The call destroys the ones it was given first to last, as any function does, and the
+    // coroutine's copies of them are ended last to first, as they were made, [class.dtor].)
+    params_destroyed_first_to_last(e, 0);
     Val made_from[2 + kMaxCallArgs] = {};
     u32 made_count = 0;
     CoCall constructor = {};
@@ -19830,7 +19833,7 @@ static void co_end(Emit* e, u32 node, Str returned, const Passing& result) {
         u32 done = e->labels++;
         branch_if(e, str_lit("%coro.end"), done, ramp);
         begin_block(e, ramp);
-        for (u32 i = e->co_ramp_count; i-- > 0 && e->why == nullptr;) destroy_object(e, e->co_ramp_at[i], e->co_ramp_type[i], 0);
+        for (u32 i = 0; i < e->co_ramp_count && e->why == nullptr; ++i) destroy_object(e, e->co_ramp_at[i], e->co_ramp_type[i], 0);
         branch(e, done);
         begin_block(e, done);
     }

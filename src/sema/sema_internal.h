@@ -381,6 +381,7 @@ bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // The declaration and class instance a name node names, as a constant expression reads it.
 bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst);
+u32 init_capture_source(const Parser* p, u32 decl);
 // The same, of a variable or parameter of a class with one constexpr conversion function to a
 // number: what that function gives.
 bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why);

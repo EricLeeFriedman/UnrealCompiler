@@ -2813,7 +2813,7 @@ Expr init_capture(Typer* t, u32 decl, u32 depth) {
     Expr e = type_expr(&outer, init, depth + 1);
     if (e.type == 0) return unknown();
     Expr result = unknown();
-    if (tok_is(s, d.tok - 1, Tok::Amp)) {
+    if (tok_is(s, d.tok - (tok_is(s, d.tok - 1, Tok::Ellipsis) ? 2u : 1u), Tok::Amp)) {
         result = lvalue(canonical(s, e.type));
     } else {
         const Type c = canonical_type(s, e.type);
@@ -3857,6 +3857,21 @@ static bool others_as_long(Typer* t, const u32* params, u32 count, u32 length) {
     return true;
 }
 
+// The pack that init-capture pack `decl`, "[...xs = args]", is initialized from, through those of lambdas around it,
+// "[...ys = xs]"; `decl` itself if it is no such pack.
+u32 init_capture_source(const Parser* p, u32 decl) {
+    for (u32 steps = 0; steps < 8 && decl != 0; ++steps) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::Var || !(d.flags & kDeclPack) || d.init == 0) break;
+        u32 init = d.init;
+        const Node& in = p->nodes.data[init];
+        if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) init = in.first != 0 && in.first == in.last ? in.first : 0;
+        if (init == 0 || p->nodes.data[init].kind != NodeKind::Name) break;
+        decl = p->nodes.data[init].ref;
+    }
+    return decl;
+}
+
 // The packs named by the tokens from `first` up to `end`, as body_pack_use gives them, but for
 // those in `inner` (if given).
 bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner) {
@@ -3891,12 +3906,7 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
             if (word.kind != Tok::Identifier || word.reserved != 0) continue;
             u32 decl = p->tok_ref.data[tok];
             // (An init-capture pack, "[...xs = args]": the pack it is initialized from.)
-            if (decl != 0 && p->decls.data[decl].kind == DeclKind::Var && (p->decls.data[decl].flags & kDeclPack) && p->decls.data[decl].init != 0) {
-                u32 init = p->decls.data[decl].init;
-                const Node& in = p->nodes.data[init];
-                if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) init = in.first != 0 && in.first == in.last ? in.first : 0;
-                if (init != 0 && p->nodes.data[init].kind == NodeKind::Name) decl = p->nodes.data[init].ref;
-            }
+            decl = init_capture_source(p, decl);
             if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
             if (out->param == 0 || out->param == decl) {
                 out->param = decl;
@@ -19662,7 +19672,7 @@ static bool closure_copy_of(ClosureCopies* found, u32 decl) {
         if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal)) return true;
         if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_)) return true;
     }
-    if (own_init ? tok_is(s, d.tok - 1, Tok::Amp) : capture_mode(s, found->lambda, d.name) != 1) return true;
+    if (own_init ? tok_is(s, d.tok - (tok_is(s, d.tok - 1, Tok::Ellipsis) ? 2u : 1u), Tok::Amp) : capture_mode(s, found->lambda, d.name) != 1) return true;
     for (u32 i = 0; i < found->count; ++i) {
         if (found->decls[i] == decl) return true;
     }

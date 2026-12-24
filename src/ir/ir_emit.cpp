@@ -25911,7 +25911,9 @@ void list_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++square;
         if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) --square;
         if (square != 0 || kind != Tok::Identifier || p->tok_ref.data[tok] == 0) continue;
-        bool starts = tok == n.tok + 1 || tok_is(s, tok - 1, Tok::Comma) || (tok_is(s, tok - 1, Tok::Amp) && (tok == n.tok + 2 || tok_is(s, tok - 2, Tok::Comma)));
+        // (An init-capture pack, "...xs = args" or "&...xs = args", begins before its "...".)
+        const u32 begins = tok_is(s, tok - 1, Tok::Ellipsis) ? tok - 1 : tok;
+        bool starts = begins == n.tok + 1 || tok_is(s, begins - 1, Tok::Comma) || (tok_is(s, begins - 1, Tok::Amp) && (begins == n.tok + 2 || tok_is(s, begins - 2, Tok::Comma)));
         if (starts) capture_decl(e, lambda, p->tok_ref.data[tok], first, depth);
     }
 }
@@ -25984,7 +25986,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             for (u32 i = first; i < e->m->captures.count; ++i) {
                 if (e->m->captures.data[i].decl == decl) return;
             }
-            bool by_ref = tok_is(s, d.tok - 1, Tok::Amp);
+            // ("&...xs = args": the "&" is before the "...".)
+            bool by_ref = tok_is(s, d.tok - 2, Tok::Amp);
             for (u32 k = 0; k < e->pack_count; ++k) {
                 QualType type = s->type_lists.data[e->pack_type_at + k];
                 if (type == 0 || is_unresolved(s, type)) {

@@ -1829,8 +1829,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         const Type wanted = canonical_type(s, ppt.a);
         const Type given = canonical_type(s, fpt.a);
         if (wanted.kind == TypeKind::Function && given.kind == TypeKind::Function && !(wanted.flags & (kTypeNoexcept | kTypeNoexceptParam)) && (given.flags & kTypeNoexcept)) {
-            if (deduce_type(d, pattern, type_member_pointer(s, type_without_noexcept(s, canonical(s, fpt.a)), fpt.b) | qt_quals(from), 0)) return true;
-            std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+            return deduce_type(d, pattern, type_member_pointer(s, type_without_noexcept(s, canonical(s, fpt.a)), fpt.b) | qt_quals(from), 0);
         }
     }
     // (Through a pointer too: "const TArray<T, A>*" from a pointer to a class derived from a TArray.)
@@ -7281,6 +7280,9 @@ static bool differs_in(Sema* s, QualType pattern, QualType given, u32 depth, boo
             // (A member function's type, "R (C::*)() const" given an "int (C::*)(int) const":
             // as many parameters, each and the result not certainly another type.)
             if (gc.kind != TypeKind::Function) return true;
+            // (Its cv- and ref-qualifiers are part of it, and one that does not throw is not made of one that may.)
+            if ((pc.flags ^ gc.flags) & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) return true;
+            if ((pc.flags & kTypeNoexcept) && !(gc.flags & (kTypeNoexcept | kTypeNoexceptParam))) return true;
             if ((pc.flags & kTypeVariadic) != (gc.flags & kTypeVariadic)) return false;
             for (u32 i = 0; i < pc.c; ++i) {
                 if (type_of(s, canonical(s, s->type_lists.data[pc.b + i])).kind == TypeKind::PackExpansion) return false;

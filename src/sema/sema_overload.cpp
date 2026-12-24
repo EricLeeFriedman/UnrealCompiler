@@ -6600,6 +6600,15 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
     return true;
 }
 
+// "__declspec(property(get=f, put=g)) int x;": a field that is none, whose uses are calls.
+bool field_is_property(Sema* s, u32 decl) {
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    for (u32 t = x != nullptr ? x->spec_first : 0; x != nullptr && t + 2 < x->decl_end; ++t) {
+        if (kw_at(s, t) == Kw::declspec && tok_at(s, t + 2).kind == Tok::Identifier && str_eq(ident_text(s, tok_at(s, t + 2).ident), str_lit("property"))) return true;
+    }
+    return false;
+}
+
 bool class_gives_no(Sema* s, const Expr& object, QualType to) {
     const Type c = canonical_type(s, object.type);
     ConversionFound found[kConversionsKept] = {};

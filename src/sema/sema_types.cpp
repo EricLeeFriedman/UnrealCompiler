@@ -812,6 +812,15 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NonStaticMemberTemplate: return "a non-static data member declared as a template";
         case DiagCode::OperatorAsParameterName: return "an operator used as the name of a parameter";
         case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
+        case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
+        case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";
+        case DiagCode::CaseRepeated: return "a case of this value is in the switch already";
+        case DiagCode::CaseNotConstant: return "the value of a case is not a constant";
+        case DiagCode::CaseBypassesVariable: return "the switch jumps to this label past the declaration of a variable that is initialized or has a non-trivial constructor or destructor";
+        case DiagCode::SwitchNotOnInteger: return "a switch needs a value of an integer or enumeration type";
+        case DiagCode::HandlerAfterAll: return "catch (...) must be the last handler";
+        case DiagCode::ConstWithoutValue: return "a const variable is declared without a value";
+        case DiagCode::MemberWithoutValue: return "the constructor gives no value to a member that is const or a reference";
         case DiagCode::MemberNotAccessible: return "a private or protected member used where it is not accessible";
         case DiagCode::StaticMemberReinitialized: return "a static data member defined with an initializer outside its class, which has one inside";
         case DiagCode::SelfComparison: return "an object compared with itself";
@@ -903,12 +912,20 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ArrayWithoutBound: return "this array needs a bound: it is given no value here, or is not the last member";
         case DiagCode::MemberOfItsOwnClass: return "a class cannot have a member of its own type";
         case DiagCode::FunctionWithoutType: return "a function is declared with no type";
+        case DiagCode::DefaultArgumentAgain: return "the parameter has a default argument in an earlier declaration";
+        case DiagCode::SpecializesNothing: return "a partial specialization for the template's own parameters";
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
         case DiagCode::VariableRedefined: return "a variable is defined twice with the same type";
         case DiagCode::AssignToConst: return "a const variable is assigned to";
+        case DiagCode::NotAnLvalue: return "the operator needs an lvalue that can be changed: a value or an array is none";
+        case DiagCode::StaticAssertFailed: return "a static_assert condition is false";
         case DiagCode::NegativeArraySize: return "an array is declared with a negative size";
         case DiagCode::AbstractClassObject: return "an object of an abstract class is made";
         case DiagCode::DeletedFunction: return "the function called is deleted";
+        case DiagCode::NotCallable: return "a value that is not a function is called";
+        case DiagCode::ArrowOnObject: return "\"->\" needs a pointer or an object with operator->";
+        case DiagCode::NotACondition: return "the value cannot be a condition";
+        case DiagCode::ClassNotMade: return "nothing converts the value to the class";
         case DiagCode::InvalidOperands: return "invalid operands to the operator";
         case DiagCode::InvalidConversion: return "the value cannot be converted to the type of the variable";
         case DiagCode::None:

@@ -547,7 +547,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     Entity self = {def, inst};
     for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
         const Decl member = p->decls.data[c];
-        if (member.kind == DeclKind::Field || (member.kind == DeclKind::Class && member.reserved == kClassAnonymousMember)) {
+        if (member.kind == DeclKind::Field || (member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember))) {
             own_fields = true;
             QualType type = member.kind == DeclKind::Field ? decl_type(s, c, inst) : type_record(s, tag_key(s, c), inst);
             if (type == 0 || is_unresolved(s, type)) {
@@ -2382,7 +2382,7 @@ static Answer implicit_default_by_members(Sema* s, u32 decl, u32 inst, Why* why)
     }
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];
-        if (member.kind == DeclKind::Class && member.reserved == kClassAnonymousMember) result = Answer::Unknown;
+        if (member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember)) result = Answer::Unknown;
         if (member.kind != DeclKind::Field || member.init != 0) continue;
         QualType type = decl_type(s, c, env);
         if (type == 0 || is_unresolved(s, type)) {
@@ -2807,7 +2807,7 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
                 type = type_record(s, bases[i].decl, bases[i].inst);
             } else {
                 while (c != 0 && p->decls.data[c].kind != DeclKind::Field &&
-                       !(p->decls.data[c].kind == DeclKind::Class && p->decls.data[c].reserved == kClassAnonymousMember)) {
+                       !(p->decls.data[c].kind == DeclKind::Class && (p->decls.data[c].reserved & kClassAnonymousMember))) {
                     c = p->decls.data[c].next;
                 }
                 if (c == 0) break;
@@ -2978,7 +2978,7 @@ struct MovedFields {
 static bool moved_fields(const Parser* p, u32 def, bool variant, MovedFields* out, u32 depth) {
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];
-        if (member.kind == DeclKind::Class && member.reserved == kClassAnonymousMember) {
+        if (member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember)) {
             if (depth > 4 || !moved_fields(p, c, variant || (member.flags & kDeclUnion) != 0, out, depth + 1)) return false;
         } else if (member.kind == DeclKind::Field) {
             if (out->count == 64) return false;
@@ -4865,6 +4865,7 @@ int const_default_inits(Sema* s, QualType type, u32 depth) {
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
         if (s->p->decls.data[field].kind != DeclKind::Field) return -1;
+        if (s->p->decls.data[field].name == 0 && canonical_type(s, decl_type(s, field, layout->inst)).kind != TypeKind::Record) continue;  // ("int : 8;" is no member)
         if (s->p->decls.data[field].init != 0) {
             if (is_union) return 1;
             continue;

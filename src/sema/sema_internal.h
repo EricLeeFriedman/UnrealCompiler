@@ -146,6 +146,8 @@ bool never_defined_class(Sema* s, QualType type);
 // A class written "template <> struct A<int>": a specialization with no parameters of its own,
 // outside every template.
 bool is_explicit_specialization(const Sema* s, u32 class_decl);
+// Whether class `class_decl` is a partial specialization for the template's own parameters, "template <class T> struct A<T> {};".
+bool specializes_nothing(Sema* s, u32 class_decl);
 // A class template only ever declared, and defined by its partial specializations, lends the
 // first of those's scope to "A<T>::" qualifiers, so members defined outside any of them are
 // placed there. For that partial specialization: the template's own class. Else 0.
@@ -198,7 +200,15 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
 // deducible from the other's, and no constraint on either. Two that a call finds both viable
 // and that pass this are one template, or the call would be ambiguous.
 bool function_template_again(Sema* s, u32 a, u32 b);
+// Whether they are certainly one template, so that defining both is a redefinition.
 bool function_template_redefined(Sema* s, u32 a, u32 b);
+// The same of `a` and `b`, two functions or two static data members defined outside one class template, "C<T>::f" and "C<U>::f".
+bool class_template_member_redefined(Sema* s, u32 a, u32 b);
+// The template arguments of the qualifier of a member defined outside its class, "C<A, B>::f": the token after its '<' and its
+// '>'. False if the qualifier has none.
+bool qualifier_args(Sema* s, u32 member, u32* first, u32* end);
+// Whether a member defined outside its class is of the class template itself, "C<T, N>::f", each argument a template parameter.
+bool qualifier_is_primary(Sema* s, u32 member);
 // Whether function templates `a` and `b` declare alike template parameters (sema_expr.cpp).
 bool same_template_params(Sema* s, u32 a, u32 b);
 // The value of a variable template's specialization.
@@ -279,6 +289,9 @@ u32 member_functions(Sema* s, u32 cls, u32 name);
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
 // Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).
 void check_declared(Sema* s);
+// sema_statements.cpp
+void check_statement_mistakes(Sema* s, u32 decl);
+void check_const_variable_given_value(Sema* s, u32 decl);
 // The bases from the class `type` down to `home` (a tag key), whose constructor of instance `inst` the class inherits by
 // using-declarations: how many, in `path`. 0 if it does not, or they are more than `cap`.
 u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualType* path, u32 cap);
@@ -354,9 +367,15 @@ bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// What never_constant_node found: a variable read, a call or a division by zero; or only signed
+// overflow or a shift too far, which Microsoft's mode folds in an unscoped enumeration.
+constexpr u8 kNeverConstant = 1;
+constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
-bool never_constant_node(Sema* s, u32 node, Env env);
+u8 never_constant_node(Sema* s, u32 node, Env env);
+// Whether the expression at `node` is written with numbers alone.
+bool number_expression(Sema* s, u32 node);
 // The same where a number is wanted, an array's bound or a bit-field's width: of an object of a class, what its conversion
 // function that is not explicit gives.
 bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why);
@@ -588,6 +607,8 @@ struct Typer {
     bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
 };
 UC_ASSERT_PLAIN_DATA(Typer);
+// For a check of a function's statements (sema_statements.cpp): the typer of its body.
+void body_typer_begin(Sema* s, Typer* t, u32 function);
 
 enum class LiteralForm : u8;
 // Starts on the body of `function`, typed in `inst` or, with 0, as it is written.
@@ -1411,6 +1432,8 @@ bool class_conversion_several(Sema* s, const Expr& object);
 bool class_conversion_several_integers(Sema* s, const Expr& object);
 // Whether the class of `object` has certainly no conversion function to the enumeration `to`.
 bool class_gives_no(Sema* s, const Expr& object, QualType to);
+// Whether the field `decl` is a "__declspec(property(...))".
+bool field_is_property(Sema* s, u32 decl);
 // Whether "T x = object;" of a class T is ambiguous: a constructor of T and a conversion function of the object's class make it, and
 // neither is better.
 bool class_made_two_ways(Sema* s, const Expr& object, QualType to);

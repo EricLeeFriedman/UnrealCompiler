@@ -7540,6 +7540,56 @@ bool closure_init(Emit* e, u32 init) {
     return init != 0 && p->nodes.data[init].kind == NodeKind::Lambda;
 }
 
+// The object that is variable template specialization `pattern` in `var_inst`, of type `var_type`, made where it must be.
+static Val variable_template_object(Emit* e, u32 pattern, u32 var_inst, QualType var_type) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Scalar var_scalar = scalar_of(s, var_type);
+    const Type var_c = canonical_type(s, var_type);
+    bool object = canonical_type(s, var_type).kind == TypeKind::Record;
+    // (An array, "template <typename T> static constexpr TBinarySignature<T> BinaryCompare[] =
+    // {...}" of PCG's grammar selection: made as a variable of a namespace is.)
+    bool array = var_c.kind == TypeKind::Array && !(var_c.flags & kTypeIncomplete);
+    if (object) {
+        // An object with no table of virtual functions (std::atomic<uint8>, which "ensure"
+        // keeps; a std::string made when the program starts, and ended when it ends).
+        Why layout_why = Why::None;
+        const RecordLayout* var_layout = sema_type_layout(s, var_type, &layout_why);
+        if (var_layout == nullptr || (var_layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || var_layout->vbase_count != 0) {
+            return fail(e, "a variable template's specialization of this type");
+        }
+    } else if (!array && var_c.kind != TypeKind::Closure && (var_scalar.kind == kNone || var_scalar.kind == kVoid)) {
+        // (A closure, "template <int X> constexpr auto F = [](...) {...};", is made as any object.)
+        return fail(e, "a variable template's specialization of this type");
+    }
+    u32 init = p->decls.data[pattern].init;
+    if (init == 0 && (object || array) && (!default_does_nothing(e, var_type, 0) || needs_destruction(s, var_type, 0))) {
+        // ("template <class T> N n;" of a class with a constructor or a destructor.)
+        if (!made_at_start(e, pattern, var_inst, var_type)) return fail(e, "a variable template's specialization that is not made when the program starts");
+    }
+    if (init != 0) {
+        Value value = {};
+        Why why = Why::None;
+        NodeKind init_kind = p->nodes.data[init].kind;
+        bool zero = !array && (init_kind == NodeKind::Nullptr || (scalar_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0 && value.object == 0));
+        if (!zero && !made_at_start(e, pattern, var_inst, var_type)) return fail(e, "a variable template's specialization that is not made when the program starts");
+    }
+    Str name = mangled(e, pattern, var_inst);
+    if (name.len == 0) return fail(e, "a variable with no mangled name yet");
+    note_used(e->m, name, pattern, var_inst, false);
+    char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
+    text[0] = '@';
+    text[1] = '"';
+    std::memcpy(text + 2, name.data, name.len);
+    text[name.len + 2] = '"';
+    Val made = {};
+    made.text = Str{text, name.len + 3};
+    made.type = var_type;
+    made.scalar = var_scalar;
+    made.is_lvalue = true;
+    return made;
+}
+
 Val declared_expr(Emit* e, u32 node, u32 decl) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -7596,7 +7646,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             }
             const u32 outer_place = e->place_of;
             e->place_of = node;
-            Val variable = declared_expr(e, node, var_decl);
+            const u32 var_template = var_inst != 0 ? s->insts.data[var_inst].tmpl : 0;
+            Val variable = var_template != 0 && p->decls.data[var_template].kind == DeclKind::VarTemplate
+                               ? variable_template_object(e, var_decl, var_inst, decl_type(s, var_decl, var_inst))
+                               : declared_expr(e, node, var_decl);
             e->place_of = outer_place;
             e->forced_member = saved_member;
             e->forced_member_inst = saved_member_inst;
@@ -7636,7 +7689,11 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             }
             const u32 outer_place = e->place_of;
             if (canonical_type(s, given.type).kind == TypeKind::Pointer) e->place_of = node;
-            Val variable = declared_expr(e, node, static_cast<u32>(given.value));
+            const u32 given_inst = static_cast<u32>(given.value >> 32);
+            const u32 given_template = given_inst != 0 ? s->insts.data[given_inst].tmpl : 0;
+            const bool of_template = given_template != 0 && p->decls.data[given_template].kind == DeclKind::VarTemplate;
+            Val variable = of_template ? variable_template_object(e, static_cast<u32>(given.value), given_inst, decl_type(s, static_cast<u32>(given.value), given_inst))
+                                       : declared_expr(e, node, static_cast<u32>(given.value));
             e->place_of = outer_place;
             e->forced_member = saved_member;
             e->forced_member_inst = saved_member_inst;
@@ -7870,48 +7927,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 return constant(e, typed.type, var_scalar.kind == kBool ? u64{bits != 0} : bits);
             }
         }
-        bool object = canonical_type(s, var_type).kind == TypeKind::Record;
-        // (An array, "template <typename T> static constexpr TBinarySignature<T> BinaryCompare[] =
-        // {...}" of PCG's grammar selection: made as a variable of a namespace is.)
-        bool array = var_c.kind == TypeKind::Array && !(var_c.flags & kTypeIncomplete);
-        if (object) {
-            // An object with no table of virtual functions (std::atomic<uint8>, which "ensure"
-            // keeps; a std::string made when the program starts, and ended when it ends).
-            Why layout_why = Why::None;
-            const RecordLayout* var_layout = sema_type_layout(s, var_type, &layout_why);
-            if (var_layout == nullptr || (var_layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || var_layout->vbase_count != 0) {
-                return fail(e, "a variable template's specialization of this type");
-            }
-        } else if (!array && var_c.kind != TypeKind::Closure && (var_scalar.kind == kNone || var_scalar.kind == kVoid)) {
-            // (A closure, "template <int X> constexpr auto F = [](...) {...};", is made as any object.)
-            return fail(e, "a variable template's specialization of this type");
-        }
-        u32 init = p->decls.data[pattern].init;
-        if (init == 0 && (object || array) && (!default_does_nothing(e, var_type, 0) || needs_destruction(s, var_type, 0))) {
-            // ("template <class T> N n;" of a class with a constructor or a destructor.)
-            if (!made_at_start(e, pattern, var_inst, var_type)) return fail(e, "a variable template's specialization that is not made when the program starts");
-        }
-        if (init != 0) {
-            Value value = {};
-            Why why = Why::None;
-            NodeKind init_kind = p->nodes.data[init].kind;
-            bool zero = !array && (init_kind == NodeKind::Nullptr || (scalar_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0 && value.object == 0));
-            if (!zero && !made_at_start(e, pattern, var_inst, var_type)) return fail(e, "a variable template's specialization that is not made when the program starts");
-        }
-        Str name = mangled(e, pattern, var_inst);
-        if (name.len == 0) return fail(e, "a variable with no mangled name yet");
-        note_used(e->m, name, pattern, var_inst, false);
-        char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
-        text[0] = '@';
-        text[1] = '"';
-        std::memcpy(text + 2, name.data, name.len);
-        text[name.len + 2] = '"';
-        Val made = {};
-        made.text = Str{text, name.len + 3};
-        made.type = var_type;
-        made.scalar = var_scalar;
-        made.is_lvalue = true;
-        return made;
+        return variable_template_object(e, pattern, var_inst, var_type);
     }
     if (d.kind == DeclKind::Function && !(d.flags & kDeclTemplated)) {
         // A function's name as a value: its address. Only a function of a namespace or a

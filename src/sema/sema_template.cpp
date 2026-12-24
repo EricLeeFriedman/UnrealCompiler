@@ -7040,7 +7040,18 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
     const Decl& d = p->decls.data[n.ref];
     u32 decl = n.ref;
     u32 inst = 0;
-    if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+    if (d.kind == DeclKind::VarTemplate) {
+        // A variable template's instance, "vt<int>": the declaration that defines it.
+        if (!tok_is(s, n.tok + 1, Tok::Less)) return false;
+        Temp temp = temp_begin(&s->scratch);
+        Array<TArg> written = {};
+        written.init(&s->scratch, 8);
+        Why why = Why::None;
+        const bool made = read_template_args(s, n.tok + 1, env, &written, &why) &&
+                          variable_template_instance(s, template_key(s, n.ref), 0, written.data, written.count, &decl, &inst, &why);
+        temp_end(temp);
+        if (!made) return false;
+    } else if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && p->scopes.data[d.scope].kind == ScopeKind::Class) {
         // A static data member, "S::c" or "D<int>::c": in the instance of its class the name says.
         if (!resolve_name_node(s, node, env, &decl, &inst)) return false;
     } else if (d.kind == DeclKind::Var && (d.flags & kDeclLocal) && !(d.flags & (kDeclTemplated | kDeclSpecialization)) && has_specifier(s, decl, Kw::static_) &&

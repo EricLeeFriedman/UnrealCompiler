@@ -3,7 +3,7 @@
 // docs/backend/optimizer.md says what it does and why. In short: functions are visited callees first;
 // each has the small functions it calls copied into it (opt_inline.cpp), is written anew with its
 // variables as values, constants folded and repeated work done once (opt_rebuild.cpp, opt_fold.cpp), and is
-// cleaned of what nothing uses (opt_clean.cpp). Functions nothing refers to any more are dropped.
+// cleaned of what nothing uses (opt_clean.cpp). Functions and variables nothing refers to any more are dropped.
 #pragma once
 
 #include "backend/ir.h"
@@ -19,7 +19,7 @@ enum : u32 {
     OPT_FORWARD = 16,   // l: a load of what is known to be there
     OPT_BRANCH = 32,    // b: branches that always go one way, blocks joined
     OPT_UNWIND = 64,    // u: calls that cannot throw have no cleanup
-    OPT_DROP = 128,     // d: functions nothing refers to are not generated
+    OPT_DROP = 128,     // d: functions and variables nothing refers to are not in the object
     OPT_TURN = 256,     // t: loops test at their end
     OPT_JUMP = 512,     // j: jumps that lead to a jump
     OPT_HOIST = 1024,   // h: what does not change in a loop is computed before it
@@ -40,7 +40,7 @@ struct OptStats {
     u32 changes;
     u32 calls_inlined;
     u32 slots_promoted;
-    u32 functions_dropped;
+    u32 functions_dropped, variables_dropped;
     u32 insts_before, insts_after;  // of the functions that are left
 };
 UC_ASSERT_PLAIN_DATA(OptStats);

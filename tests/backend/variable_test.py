@@ -141,7 +141,7 @@ class Maker:
     def program(self):
         inlined = self.rng.randrange(1, 4)
         for f in range(inlined + 3):
-            kinds = [self.rng.choice(["int", "int", "double", "long long", "short"]) for _ in range(self.rng.randrange(1, 6))]
+            kinds = [self.rng.choice(["int", "int", "double", "long long", "short"]) for _ in range(self.rng.randrange(1, 9))]
             scope = [(self.name(kind), kind) for kind in kinds]
             name = f"f{f}"
             how = "__forceinline" if f < inlined else "__declspec(noinline)"

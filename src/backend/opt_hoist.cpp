@@ -305,6 +305,7 @@ bool is_worth_it(const Hoist* h, const Loop& l, u32 i) {
     if (m->types.data[inst.type].kind == TY_VECTOR) return true;
     switch (inst.op) {
         case OP_ICMP: case OP_FCMP: return false;
+        case OP_CALL: return (callee_flags(h->o, call_words(h->in.extra, inst)) & SYM_INTRINSIC) || dominates(&h->g, h->at[i], l.ends);  // (one of the C library's takes long)
         case OP_ADD: case OP_SUB: case OP_SHL: case OP_LSHR: case OP_ASHR: case OP_AND: case OP_OR: case OP_XOR: case OP_ZEXT: case OP_SEXT:
         case OP_SELECT: return dominates(&h->g, h->at[i], l.ends);
         default: return true;

@@ -479,7 +479,7 @@ void write_var_ranges(FnCg* c, u32 shift, u32 first_var) {
         range.var = f.var;
         range.start = r.arrives ? 0 : shift + r.start;
         range.end = shift + max_of(r.last == ~0u ? r.end : min_of(r.last + 1, r.end), r.arrives ? 1u : 0u);
-        range.offset = r.offset;
+        range.offset = is_incoming(r.offset) ? r.offset - INCOMING_SLOT + static_cast<i32>(c->stack_bytes + 8 + pushed_bytes(c->saved)) : r.offset;
         range.at = static_cast<u16>(f.offset);
         range.size = static_cast<u16>(f.size);
         range.reg = r.reg;

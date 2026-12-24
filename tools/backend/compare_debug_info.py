@@ -49,7 +49,7 @@ S_FRAMEPROC, S_OBJNAME, S_THUNK32, S_COMPILE3, S_LPROC32_ID, S_GPROC32_ID, S_PRO
 S_CONSTANT, S_UDT, S_LOCAL, S_BUILDINFO, S_BLOCK32, S_END, S_INLINESITE, S_INLINESITE_END = 0x1107, 0x1108, 0x113E, 0x114C, 0x1103, 0x6, 0x114D, 0x114E
 # Where a variable is, by the size of what comes before the stretch of code: in a register, in the frame, near a register.
 PLACES = {0x1141: 4, 0x1142: 4, 0x1143: 8, 0x1145: 8}
-NUMBER_SIZES = {0x8000: 1, 0x8001: 2, 0x8002: 2, 0x8003: 4, 0x8004: 4, 0x8009: 8, 0x800A: 8}   # after the two bytes that say which
+NUMBERS = {0x8000: "<b", 0x8001: "<h", 0x8002: "<H", 0x8003: "<i", 0x8004: "<I", 0x8009: "<q", 0x800A: "<Q"}   # after the two bytes that say which
 S_GLOBALS = {0x110C: "data of this module", 0x110D: "data", 0x1112: "thread data of this module", 0x1113: "thread data"}
 S_PLACES = range(0x113F, 0x1146)
 IS_PARAMETER, IS_OPTIMIZED_OUT = 1, 0x100
@@ -125,7 +125,7 @@ class DebugInfo:
         self.placeless = 0   # variables that are said to be optimized out
         self.named = set()   # (name, type) that go with no function
         self.globals = []    # (name, type, kind, symbol, offset, in a section that goes with another) of those outside functions
-        self.constants = []  # (name, type, the bytes of its value)
+        self.constants = []  # (name, type, value) of what has no storage, or is not in the object
         self.build = None
         self.read_types()
         tables = []
@@ -369,7 +369,7 @@ class DebugInfo:
                     around[-1][2].append(variable[0])
             elif kind == S_CONSTANT:
                 number, form = struct.unpack_from("<IH", data, p)
-                value_end = p + 6 + (0 if form < 0x8000 else NUMBER_SIZES[form])
+                value_end = p + 6 + (0 if form < 0x8000 else struct.calcsize(NUMBERS[form]))
                 if inside:   # (a variable that is always that)
                     low, high = around[-1][:2] if around else (0, inside.size)
                     if around:
@@ -377,7 +377,7 @@ class DebugInfo:
                     (sites[-1] if sites else inside).places.append([(kind, bytes(data[p + 4:value_end]), low, high)])
                     (sites[-1] if sites else inside).locals.append((text(value_end), self.type_number(number), 0))
                 else:
-                    self.constants.append((text(value_end), self.type_number(number), bytes(data[p + 4:value_end])))
+                    self.constants.append((text(value_end), self.type_number(number), form if form < 0x8000 else struct.unpack_from(NUMBERS[form], data, p + 6)[0]))
             elif kind == S_UDT:
                 (inside.named if inside else self.named).add((text(p + 4), self.type_number(struct.unpack_from("<I", data, p)[0])))
             elif kind == S_BUILDINFO:

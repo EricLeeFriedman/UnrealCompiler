@@ -4786,6 +4786,28 @@ int ending_throws(Sema* s, QualType type) {
     return (facts & kClassUnknown) ? -1 : 0;
 }
 
+// Whether the class `type` is has one of `wanted` (kClass...).
+static bool class_has(Sema* s, QualType type, u32 wanted) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    u32 facts = 0;
+    Why why = Why::None;
+    return c.kind == TypeKind::Record && class_facts(s, c.a, c.d, &facts, &why, 0) && (facts & wanted) != 0;
+}
+
+bool copies_by_constructor(Sema* s, QualType type) { return class_has(s, type, kClassNonTrivialCopy | kClassNonTrivialMove); }
+
+bool assigns_by_operator(Sema* s, QualType type) { return class_has(s, type, kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign); }
+
+bool copies_from_const(Sema* s, QualType type) { return !class_has(s, type, kClassCopyNonConst); }
+
+bool class_is_aggregate(Sema* s, QualType type) {
+    const QualType self = canonical(s, type) & ~kQualMask;
+    Value aggregate = {};
+    Why why = Why::None;
+    return trait_value(s, Trait::IsAggregate, &self, 1, &aggregate, &why) && aggregate.bits != 0;
+}
+
 bool copies_trivially(Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);

@@ -1,0 +1,25 @@
+// "(t + u)...": two parameter packs in one pattern, of a function or a lambda.
+int g;
+template <typename... T> void sink(T... t) { g += (0 + ... + (int)t); }
+
+template <typename... T>
+struct S {
+    template <typename... U> static void go(T... t, U... u) { sink((t + u)...); }
+};
+
+template <typename... T> void captured_and_own(T... t) {
+    auto l = [=](auto... j) { sink((t * j)...); };
+    l(t...);
+}
+
+template <typename... T> void folded(T... t) {
+    auto l = [&](auto... j) { g += (0 + ... + (t * j)) + sizeof...(j); };
+    l(t...);
+}
+
+int run() {
+    S<int, int>::go(1, 2, 3, 4);
+    captured_and_own(5, 7);
+    folded(2, 3);
+    return g;
+}

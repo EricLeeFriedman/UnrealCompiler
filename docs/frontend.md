@@ -1144,7 +1144,8 @@ compiler's own include directory, and so the MSVC STL), or included by a relativ
 header, gets no warnings, as in clang; errors there are still reported. The warnings so far:
 
 - **`-Wunused-variable`**: a local variable of scalar, enum or pointer type that is never used
-  (not in templates, lambdas or classes).
+  (lambdas, member functions and local classes included; not in templates). Not the variable of an `if`,
+  `while`, `for` or `switch` condition; a range-for's is warned of.
 - **`-Wunused-parameter`**: a named parameter of a defined function (templates included) that is
   never used; not a pack, or a parameter with attributes. `#pragma unused(a, b)` marks parameters
   as used.
@@ -1154,8 +1155,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   on by default.
 - **`-Wunused-but-set-variable`** (also under `-Wunused` and `-Wall`): a local of scalar, enum
   or pointer type (in C a structure too) that is given values and never read (`x = 1;`, `x += 2;`,
-  `x++;`). A step or compound assignment of a volatile object reads it. Not in templates, lambdas
-  or classes.
+  `x++;`). A step or compound assignment of a volatile object reads it. Not in templates.
 - **`-Wunused-but-set-parameter`** (in `-Wextra` and `-Weverything`): the same of a parameter.
 - **`-Wunused-label`**: a label that no `goto` names.
 - **`-Wformat`**: a printf-family call (or a function declared `format(printf, n, m)`) whose
@@ -2194,6 +2194,17 @@ Each variable the module defines is described too (a DIGlobalVariable attached t
 compile unit's list): those of namespaces, static members, static locals in their function's
 scope, and constants whose address is taken. `debug_global_of` finds the declaration of each
 definition by its mangled name, in the table of names the module uses.
+
+A lambda's class and function are described as clang-cl's are named: "Actor::heal::<lambda_1>",
+numbered within the function around it, and "Actor::heal::<lambda_1>::operator()". The class has
+the captures as members, `this` as `__this`. In its function each capture is a variable that is reached through
+the address in its slot, and with a captured `this` the function is described as a member of the class
+around it, so that a debugger finds that class's members by their own names.
+
+"#pragma clang optimize off" and `#pragma optimize("", off)`, which are Unreal's
+UE_DISABLE_OPTIMIZATION, put `noinline optnone` on the functions defined after them (`parse_optimize_off_at`), those of
+templates and lambdas too, until they are turned on again. A `__forceinline` function stays that, as with clang, and
+other letters than "" are passed over. `[[clang::optnone]]` does it for one function.
 
 While a function is generated its text holds a line ";dbgfn <index>" before its
 definition, "  ;loc <line>" lines where the line changes and "  ;var <index>" after each

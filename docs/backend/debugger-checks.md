@@ -33,6 +33,8 @@ ours.
 | 14 | Set a conditional breakpoint and a data breakpoint | stop only when they should |
 | 15 | Cause an ensure and an access violation | stop at the line, with the stack |
 | 16 | Go to a function from the call stack and from a disassembly window | open the right file and line |
+| 17 | Stop in a lambda that captures `this`, a value and a reference | show its parameters and captures, and members of the class by name; the call stack names the function around it |
+| 18 | Put `UE_DISABLE_OPTIMIZATION` in a Development file | give every variable a value, a loop's index too, and step line by line |
 
 Unreal's own test, `System.Core.Containers.Natvis` in `ContainersTest.cpp`, makes containers of every kind and is meant to
 be stopped in: do 6, 7 and 8 there.
@@ -40,4 +42,12 @@ be stopped in: do 6, 7 and 8 there.
 ## Known, and the same with clang-cl's objects
 
 - Visual Studio puts a breakpoint on a line of an inlined function at the start of the function it is inlined in.
+- In optimized code, stepping into a call that was inlined can pass over it.
+- A member function whose every call was inlined is not in the program, so an expression cannot call it (`Str.Len()`).
 - Expressions typed while an inlined function's frame is selected are evaluated in the function around it.
+
+## Ours only
+
+- In optimized code a variable that became a constant which changes, such as the index of a loop that was unrolled, is
+  "optimized away", so a condition on it does not work. (clang-cl's objects show one value, a wrong one, all the time.) Turn optimization
+  off for the file with `UE_DISABLE_OPTIMIZATION`.

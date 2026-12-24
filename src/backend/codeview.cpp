@@ -533,6 +533,23 @@ void read_globals(Writer* w) {
     for (u32 i = 0; i < w->globals.count; i++) w->globals.data[i] = unsorted[static_cast<u32>(keys[i])];
 }
 
+// A variable the optimizer dropped is a value without a place, when it is a constant number, and nothing otherwise.
+void put_dropped(Writer* w, const Global& g, u32 type, Str name) {
+    const Symbol& s = w->m->symbols.data[g.symbol];
+    const Variable& v = w->m->variables.data[s.body];
+    if (!(s.flags & SF_CONSTANT) || v.reloc_count || !types_is_integer(&w->types, g.type) || (v.size != 1 && v.size != 2 && v.size != 4 && v.size != 8)) return;
+    NamedConstant c = {};
+    if (!v.zero) memcpy(&c.value, w->m->data.data + v.data, v.size);
+    c.name = name;
+    c.type = type;
+    c.is_signed = types_is_signed(&w->types, g.type);
+    if (c.is_signed) {  // (extended to 64 bits)
+        const u32 unused = 64 - 8 * static_cast<u32>(v.size);
+        c.value = static_cast<u64>(static_cast<i64>(c.value << unused) >> unused);
+    }
+    put_constant(w, c);
+}
+
 void put_global(Writer* w, const Global& g) {
     if (!g.symbol) {
         NamedConstant c = {};
@@ -543,10 +560,15 @@ void put_global(Writer* w, const Global& g) {
         put_constant(w, c);
         return;
     }
-    bool thread = w->m->symbols.data[g.symbol].tls != 0;
+    const Symbol& s = w->m->symbols.data[g.symbol];
+    bool thread = s.tls != 0;
     u32 type = types_complete(&w->types, g.type);
     // (A debugger finds a function's variable by its own name, as it does the others of the function.)
     Str name = g.function ? g.name : types_qualified_name(&w->types, g.name, g.scope);
+    if (!(s.flags & SF_DEFINED)) {
+        put_dropped(w, g, type, name);
+        return;
+    }
     u32 record = begin_record(w, thread ? (g.local ? S_LTHREAD32 : S_GTHREAD32) : g.local ? S_LDATA32 : S_GDATA32);
     put32(w, type);
     put_place(w, g.symbol);

@@ -66,7 +66,7 @@ def main():
         os.makedirs(folder, exist_ok=True)
         module = os.path.join(folder, args.program + "_bench.ll")
         subprocess.check_call([args.clang, "--target=" + backends.TRIPLE, "-nostdlibinc", "-isystem", SYSROOT, "-D__MM_MALLOC_H", "-DDATA_PLAIN_CLOCK",
-                               "-DDATA_TSC_CLOCK=%.3f" % counter_ghz(), "-msse4.2", "-mpopcnt", "-ffp-contract=off", "-fno-exceptions", "-fno-rtti", "-w",
+                               "-DDATA_TSC_CLOCK=%.3f" % counter_ghz(), "-msse4.2", "-mpopcnt", "-ffp-contract=off", "-fno-strict-aliasing", "-fno-exceptions", "-fno-rtti", "-w",
                                "-x", "c++", "-O2", "-Xclang", "-disable-llvm-passes", "-S", "-emit-llvm",
                                os.path.join(backends.REPO, "tests", "bench", args.program + "_bench.cpp"), "-o", module])
 

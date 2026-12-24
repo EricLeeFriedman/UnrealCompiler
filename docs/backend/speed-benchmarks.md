@@ -336,6 +336,9 @@ on the counted kernels. [optimizer.md](optimizer.md#where-the-time-goes) has the
 On `vector` our optimized code took 1.25 times as long as LLVM `-O2`'s on 2026-12-23, and 1.03 on 2026-12-24 once
 shuffles, blends, casts and the registers of vectors were gone over (a 4-core cloud machine; geometric mean).
 
+The tool compiles with `-fno-strict-aliasing`, as clang-cl does unless it is told not to, so neither side may think that a
+`float` and an `int` are never in the same place. (Until 2026-12-24 it did not, and LLVM kept a few loads out of loops for it.)
+
 A loop's time can change by a fifth with where in a cache line it happens to be, for LLVM's code and for ours. So the
 tool moves the code by 16 bytes from round to round and takes the mean of the places: compare with `--rounds 4`, or a multiple.
 

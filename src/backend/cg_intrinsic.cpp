@@ -226,7 +226,9 @@ void gen_lane_call(FnCg* c, u32 i, const Inst& inst, u32 op, const CallWords* ca
         Reg x = use_reg(c, args[0].value, args[0].type);
         consume_args(c, call, args);
         Reg to = def_reg(c, i, x);
-        if (to != x) alu_rr(a, ALU_XOR, 4, to, to);  // (some processors wait for what was there)
+        // (Some processors wait for what was there, which costs most where one number after the other is counted. For tzcnt
+        // those are from before 2015.)
+        if (to != x && op != LN_CTTZ) alu_rr(a, ALU_XOR, 4, to, to);
         x_rr(a, x_size(population ? X_POPCNT : op == LN_CTTZ ? X_TZCNT : X_BSR, ti.size), to, x);
         if (op == LN_CTLZ) alu_ri(a, ALU_XOR, 4, to, static_cast<i32>(ti.bits) - 1);
         def_done(c, i, VF_ZX);

@@ -36,6 +36,7 @@ enum : u8 {
     SYM_PURE = 4,       // and whose result depends on its arguments alone
     SYM_INTRINSIC = 8,
     SYM_COUNTS = 16,    // an intrinsic that counts bits: its result is no more than there are
+    SYM_READS = 32,     // writes nothing its caller can see, and comes back
 };
 // What callers need to know of a function, by its entry in Module::functions.
 struct FnInfo {

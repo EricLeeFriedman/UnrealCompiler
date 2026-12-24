@@ -1,5 +1,6 @@
 // The optimizer's driver: which functions, in which order, and what is left of the module after.
 #include "backend/opt_body.h"
+#include <bit>
 
 namespace uc::be {
 
@@ -430,6 +431,68 @@ void order_functions(Driver* d) {
     }
 }
 
+// Whether an address is of a variable of the function itself.
+bool is_own(const Module* m, const Function& f, Operand address) {
+    const u32* extra = function_extra(m, &f);
+    for (u32 steps = 0; steps < 16 && is_value(address); steps++) {
+        const Inst& inst = m->insts.data[f.first_inst + op_payload(address) - 1];
+        if (inst.op == OP_ALLOCA) return true;
+        if (inst.op == OP_PTRADD) address = inst.a;
+        else if (inst.op == OP_GEP) address = extra[inst.a];
+        else return false;
+    }
+    return false;
+}
+
+// Whether a function only reads what its callers can see, and comes back to them: from each of its blocks there is a way
+// to where it returns. (That one of these ways is taken in the end is what C++ lets a compiler count on in a loop that does nothing else.)
+bool only_reads(Opt* o, const Function& f) {
+    const Module* m = o->m;
+    const u32* extra = function_extra(m, &f);
+    constexpr u32 MOST_BLOCKS = 64;
+    if (f.block_count > MOST_BLOCKS) return false;
+    for (u32 i = f.arg_count; i < f.inst_count; i++) {
+        const Inst& inst = m->insts.data[f.first_inst + i];
+        switch (inst.op) {
+            case OP_LOAD:
+                if (inst.flags & (MEM_VOLATILE | MEM_ORDER)) return false;
+                break;
+            case OP_STORE:
+                if ((inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS)) || !is_own(m, f, inst.b)) return false;
+                break;
+            case OP_CALL: {
+                const CallWords* call = call_words(extra, inst);
+                const u8 flags = callee_flags(o, call);
+                if (flags & (SYM_NOMEM | SYM_READS)) break;
+                const u8 intrinsic = flags & SYM_INTRINSIC ? m->symbols.data[op_payload(call->callee)].intrinsic : u8{I_NOT};
+                if (intrinsic == I_LIFETIME) break;
+                if ((intrinsic != I_MEMCPY && intrinsic != I_MEMMOVE && intrinsic != I_MEMSET) || !is_own(m, f, call_args(extra, inst)[0].value)) return false;
+                break;
+            }
+            case OP_INVOKE: case OP_ATOMICRMW: case OP_CMPXCHG: case OP_FENCE: case OP_VA_ARG: case OP_CATCHSWITCH: case OP_CATCHPAD: case OP_CLEANUPPAD: case OP_CLEANUPRET:
+                return false;
+            default: break;
+        }
+    }
+    u64 returns = 0;  // a bit for each block
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (u32 b = f.block_count; b-- > 0;) {
+            if (returns >> b & 1) continue;
+            const Block& block = m->blocks.data[f.first_block + b];
+            Inst* end = &const_cast<Module*>(m)->insts.data[f.first_inst + block.first_inst + block.inst_count - 1];
+            bool found = end->op == OP_RET || end->op == OP_UNREACHABLE;
+            o->block_slots.clear();
+            inst_successor_slots(const_cast<u32*>(extra), end, &o->block_slots);
+            for (const u32* slot : o->block_slots) found |= (returns >> *slot & 1) != 0;
+            if (!found) continue;
+            returns |= u64{1} << b;
+            changed = true;
+        }
+    }
+    return static_cast<u32>(std::popcount(returns)) == f.block_count;
+}
+
 // After a function's last pass: what its callers may know of it.
 void learn(Driver* d, u32 index) {
     Opt* o = &d->opt;
@@ -478,6 +541,7 @@ void learn(Driver* d, u32 index) {
     info->slots = slots < 0xFFFFFFFF ? static_cast<u32>(slots) : 0xFFFFFFFF;
     const Symbol& s = m->symbols.data[f.symbol];
     if (!unwinds && !edge_out && opt_on(o, OPT_UNWIND) && body_is_known(s)) o->sym[f.symbol] |= SYM_NOUNWIND;
+    if (opt_on(o, OPT_FORWARD) && body_is_known(s) && only_reads(o, f)) o->sym[f.symbol] |= SYM_READS;
     if (d->uses[f.symbol] == 1 && d->called_only[f.symbol] && (s.linkage == L_INTERNAL || s.linkage == L_PRIVATE)) info->only_once = 1;
 }
 
@@ -649,6 +713,7 @@ void opt_module(Module* m, const OptOptions& options, Arena* scratch, OptStats* 
     for (u32 i = 1; i < m->functions.count; i++) stats->insts_before += m->functions.data[i].inst_count;
     find_symbols(d);
     d->opt.slots.init(scratch, 256);
+    d->opt.block_slots.init(scratch, 64);
     order_functions(d);
     for (u32 index : d->order) optimize_function(d, index);
     for (u32 i = 1; i < m->functions.count; i++) stats->insts_after += m->functions.data[i].inst_count;

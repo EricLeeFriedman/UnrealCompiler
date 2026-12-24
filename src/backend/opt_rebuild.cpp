@@ -1529,7 +1529,7 @@ void write_call(Rebuild* r, u32 i) {
         forget(r, where_is(r, out_args[0].value, known ? static_cast<u64>(size) : ~u64{0}));
         return;
     }
-    forget_shared(r);
+    if (!(flags & SYM_READS)) forget_shared(r);
 }
 
 void write_br(Rebuild* r, u32 block) { put(r, make_inst(OP_BR, T_VOID, block, 0)); }

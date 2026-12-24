@@ -184,7 +184,7 @@ void find_writes(Hoist* h, u32 loop) {
                 case OP_CALL: case OP_INVOKE: {
                     const CallWords* call = call_words(h->in.extra, inst);
                     const u8 flags = callee_flags(h->o, call);
-                    if (flags & SYM_NOMEM) break;
+                    if (flags & (SYM_NOMEM | SYM_READS)) break;
                     const u8 intrinsic = flags & SYM_INTRINSIC ? m->symbols.data[op_payload(call->callee)].intrinsic : u8{I_NOT};
                     if (intrinsic != I_MEMCPY && intrinsic != I_MEMMOVE && intrinsic != I_MEMSET) {
                         h->writes_all = true;

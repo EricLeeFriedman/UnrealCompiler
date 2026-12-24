@@ -502,7 +502,7 @@ u32 shared_registers(Registers* r, u32 n, u32 set, const u32* lendable) {
     u32 looked = 0, last = 0;
     for (u32 k = r->first_use[n]; k < r->first_use[n + 1] && looked < MOST && std::popcount(set) > 1; k++) {
         const u32 other = r->uses[k].other;
-        if (!other || other == n || other == last || c->vars[other].reg != NO_REG || c->vars[other].only_wanted) continue;
+        if (!other || other == n || other == last || c->vars[other].reg != NO_REG) continue;
         last = other;
         looked++;
         if (const u32 both = free_registers(r, other, set, lendable)) set = both;

@@ -123,7 +123,8 @@ For each function:
      visited, so their code costs nothing.
 3. **Clean.** Backward: what nothing uses is dropped, blocks with one way in are joined to the block
    before, empty blocks disappear, and a small `if` that only chooses a value becomes a `select`.
-4. **Learn.** What callers can use is noted: that the function never unwinds (so an `invoke` of it is a
+4. **Learn.** What callers can use is noted: that the function only reads what they can see and comes back (`only_reads`), so they still know
+   what they loaded before the call; that the function never unwinds (so an `invoke` of it is a
    `call`, and the cleanup only it could reach goes away), that it only reads memory.
 
 At the end, `linkonce_odr` and internal functions nothing refers to any more are dropped, which is

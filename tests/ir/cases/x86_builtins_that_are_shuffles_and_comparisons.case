@@ -1,0 +1,57 @@
+// The builtins of the intrinsic headers written as a shuffle of lanes, a comparison of each
+// lane, or plain instructions: by a constant operand.
+typedef char V16c __attribute__((__vector_size__(16)));
+typedef int V4i __attribute__((__vector_size__(16)));
+typedef long long V2q __attribute__((__vector_size__(16)));
+typedef float V4f __attribute__((__vector_size__(16)));
+typedef double V2d __attribute__((__vector_size__(16)));
+typedef char V32c __attribute__((__vector_size__(32)));
+typedef short V16s __attribute__((__vector_size__(32)));
+typedef int V8i __attribute__((__vector_size__(32)));
+typedef long long V4q __attribute__((__vector_size__(32)));
+typedef float V8f __attribute__((__vector_size__(32)));
+typedef double V4d __attribute__((__vector_size__(32)));
+#define AVX2 __attribute__((__target__("avx2")))
+static unsigned mix(unsigned h, const void* p, int n) {
+    const unsigned char* b = (const unsigned char*)p;
+    for (int i = 0; i < n; ++i) h = h * 31 + b[i];
+    return h;
+}
+#define TAKE(x) do { auto v = (x); h = mix(h, &v, sizeof(v)); } while (0)
+AVX2 static unsigned shuffles() {
+    unsigned h = 17;
+    V32c a = {}, b = {};
+    for (int k = 0; k < 32; ++k) { a[k] = (char)(k + 1); b[k] = (char)(100 + k * 3); }
+    V8i x = {1, 2, 3, 4, 5, 6, 7, 8}, y = {10, 20, 30, 40, 50, 60, 70, 80};
+    TAKE(__builtin_ia32_pshufd256(x, 0x1B));
+    TAKE(__builtin_ia32_pshuflw256((V16s)a, 0x4E));
+    TAKE(__builtin_ia32_pshufhw256((V16s)a, 0x4E));
+    TAKE(__builtin_ia32_pblendw256((V16s)a, (V16s)b, 0xA5));
+    TAKE(__builtin_ia32_pblendd256(x, y, 0x93));
+    TAKE(__builtin_ia32_permdi256((V4q)a, 0x8D));
+    TAKE(__builtin_ia32_permti256((V4q)a, (V4q)b, 0x31));
+    TAKE(__builtin_ia32_permti256((V4q)a, (V4q)b, 0x82));
+    TAKE(__builtin_ia32_extract128i256((V4q)a, 1));
+    TAKE(__builtin_ia32_insert128i256((V4q)a, (V2q){-1, 5}, 1));
+    TAKE(__builtin_ia32_vpermilpd256((V4d){1, 2, 3, 4}, 6));
+    TAKE(__builtin_ia32_palignr256(a, b, 5));
+    TAKE(__builtin_ia32_palignr256(a, b, 21));
+    TAKE(__builtin_ia32_palignr256(a, b, 40));
+    TAKE(__builtin_ia32_pslldqi256_byteshift((V4q)a, 3));
+    TAKE(__builtin_ia32_psrldqi256_byteshift((V4q)a, 3));
+    TAKE(__builtin_ia32_pmuludq256(x, y));
+    TAKE(__builtin_ia32_pmuldq256(x - 7, y));
+    TAKE(__builtin_ia32_vec_ext_v8si(x, 5));
+    TAKE(__builtin_ia32_vec_set_v4di((V4q)a, 9, 2));
+    TAKE(__builtin_elementwise_add_sat((V16s)b, (V16s)b));
+    TAKE(__builtin_elementwise_sub_sat((V16s)a, (V16s)b));
+    V4f f = {1.0f, -2.0f, 3.0f, 0.0f}, g = {1.0f, 2.0f, -3.0f, 4.0f};
+    V4d d = {1, -2, 3, 0}, e = {1, 2, -3, 4};
+    TAKE(__builtin_ia32_cmpps(f, g, 1));
+    TAKE(__builtin_ia32_cmpps(f, g, 20));
+    TAKE(__builtin_ia32_cmppd256(d, e, 13));
+    TAKE(__builtin_ia32_cmpss(f, g, 2));
+    TAKE(__builtin_ia32_mpsadbw256(a, b, 5));
+    return h;
+}
+int run() { return (int)shuffles(); }

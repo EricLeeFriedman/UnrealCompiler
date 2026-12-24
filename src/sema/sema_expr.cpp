@@ -11,6 +11,7 @@
 #include <cstring>
 
 #include "sema/sema_internal.h"
+#include "sema/x86_builtins.h"
 #include "lex/lexer.h"
 
 namespace uc {
@@ -6066,11 +6067,42 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
     return of_declared(s, c.a, false);
 }
 
+// What an x86 builtin of the table gives, as a type.
+static QualType x86_type(Sema* s, X86Type type, bool is_unsigned) {
+    switch (type) {
+        case X86Type::Void: return type_builtin(s, Builtin::Void);
+        case X86Type::I8: return type_builtin(s, is_unsigned ? Builtin::UChar : Builtin::Char);
+        case X86Type::I16: return type_builtin(s, is_unsigned ? Builtin::UShort : Builtin::Short);
+        case X86Type::I32: return type_builtin(s, is_unsigned ? Builtin::UInt : Builtin::Int);
+        case X86Type::I64: return type_builtin(s, is_unsigned ? Builtin::ULongLong : Builtin::LongLong);
+        case X86Type::F32: return type_builtin(s, Builtin::Float);
+        case X86Type::F64: return type_builtin(s, Builtin::Double);
+        case X86Type::Ptr: return type_pointer(s, type_builtin(s, Builtin::Void));
+        case X86Type::B16: return type_vector(s, type_builtin(s, Builtin::Char), 16);
+        case X86Type::B32: return type_vector(s, type_builtin(s, Builtin::Char), 32);
+        case X86Type::W8: return type_vector(s, type_builtin(s, Builtin::Short), 16);
+        case X86Type::W16: return type_vector(s, type_builtin(s, Builtin::Short), 32);
+        case X86Type::D4: return type_vector(s, type_builtin(s, Builtin::Int), 16);
+        case X86Type::D8: return type_vector(s, type_builtin(s, Builtin::Int), 32);
+        case X86Type::Q2: return type_vector(s, type_builtin(s, Builtin::LongLong), 16);
+        case X86Type::Q4: return type_vector(s, type_builtin(s, Builtin::LongLong), 32);
+        case X86Type::F4: return type_vector(s, type_builtin(s, Builtin::Float), 16);
+        case X86Type::F8: return type_vector(s, type_builtin(s, Builtin::Float), 32);
+        case X86Type::P2: return type_vector(s, type_builtin(s, Builtin::Double), 16);
+        case X86Type::P4: return type_vector(s, type_builtin(s, Builtin::Double), 32);
+        case X86Type::Count: break;
+    }
+    return 0;
+}
+
 // The functions clang-cl knows without a declaration, by what they return.
 Expr builtin_call(Sema* s, u32 tok) {
     const PpToken& name = tok_at(s, tok);
     if (name.kind != Tok::Identifier) return unknown();
     Str text = ident_text(s, name.ident);
+    if (text.len > 15 && std::memcmp(text.data, "__builtin_ia32_", 15) == 0) {
+        if (const X86Builtin* row = x86_builtin(Str{text.data + 15, text.len - 15})) return prvalue(x86_type(s, row->result, row->result_unsigned));
+    }
     struct Known {
         const char* name;
         Builtin result;
@@ -6117,6 +6149,8 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__lzcnt64", Builtin::ULongLong},
         {"__builtin_ia32_tzcnt_u16", Builtin::UShort}, {"__builtin_ia32_tzcnt_u32", Builtin::UInt},
         {"__builtin_ia32_tzcnt_u64", Builtin::ULongLong},
+        {"__builtin_ia32_lzcnt_u16", Builtin::UShort}, {"__builtin_ia32_lzcnt_u32", Builtin::UInt},
+        {"__builtin_ia32_lzcnt_u64", Builtin::ULongLong},
         {"__builtin_ia32_addcarryx_u32", Builtin::UChar}, {"__builtin_ia32_addcarryx_u64", Builtin::UChar},
         {"__builtin_ia32_subborrow_u32", Builtin::UChar}, {"__builtin_ia32_subborrow_u64", Builtin::UChar},
         {"__builtin_huge_val", Builtin::Double},  {"__builtin_huge_valf", Builtin::Float},
@@ -6312,7 +6346,8 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     // (The forms by pointers, "__atomic_store(p, &v, order)": the value is read or written
     // through the second, or third, argument: nothing.)
     if (!c11 && (str_eq(rest, str_lit("load")) || str_eq(rest, str_lit("store")) || str_eq(rest, str_lit("exchange")))) return prvalue(type_builtin(s, Builtin::Void));
-    static const char* const gives_value[] = {"fetch_add", "fetch_sub", "fetch_and", "fetch_or", "fetch_xor", "exchange_n", "load_n"};
+    static const char* const gives_value[] = {"fetch_add", "fetch_sub", "fetch_and", "fetch_or", "fetch_xor", "fetch_nand", "add_fetch", "sub_fetch", "and_fetch", "or_fetch",
+                                              "xor_fetch", "nand_fetch", "exchange_n", "load_n"};
     for (const char* known : gives_value) {
         if (str_eq(rest, str_from_cstr(known))) return prvalue(pointee);
     }
@@ -6330,6 +6365,11 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     Expr first = type_expr(t, first_arg, depth + 1);
     if (first.type == 0) return unknown();
     const Type fc = canonical_type(s, first.type);
+    if (str_eq(text, str_lit("__builtin_nontemporal_load"))) {
+        // What the pointer points to.
+        if (fc.kind != TypeKind::Pointer) return unknown();
+        return prvalue(canonical(s, fc.a) & ~kQualMask);
+    }
     if (fc.kind != TypeKind::Vector) return unknown();
     QualType same = canonical(s, first.type) & ~kQualMask;
     if (str_eq(text, str_lit("__builtin_shufflevector"))) {
@@ -6359,14 +6399,13 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         return prvalue(canonical(s, to) & ~kQualMask);
     }
     // What each gives: a vector of its first argument's type, or a type of its own.
-    enum Gives : u8 { kSame, kInt, kLongLong, kVoid, kInts4, kFloats4, kChars16, kShorts8, kElement };
+    enum Gives : u8 { kSame, kInt, kLongLong, kVoid, kInts4, kFloats4, kChars16, kShorts8, kElement, kHalf, kFloats8 };
     struct Known {
         const char* name;
         Gives gives;
     };
     static const Known known[] = {
         {"shufps", kSame}, {"shufpd", kSame}, {"shufps256", kSame}, {"shufpd256", kSame},
-        {"dpps", kSame}, {"dppd", kSame},
         {"sqrtps", kSame}, {"sqrtpd", kSame}, {"sqrtps256", kSame}, {"sqrtpd256", kSame}, {"sqrtss", kSame}, {"sqrtsd", kSame}, {"vfmaddss3", kSame}, {"vfmaddsd3", kSame},
         {"cmpeqps", kSame}, {"cmpltps", kSame}, {"cmpleps", kSame}, {"cmpunordps", kSame},
         {"cmpneqps", kSame}, {"cmpnltps", kSame}, {"cmpnleps", kSame}, {"cmpordps", kSame},
@@ -6376,49 +6415,36 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         {"cmpneqss", kSame}, {"cmpnltss", kSame}, {"cmpnless", kSame}, {"cmpordss", kSame},
         {"cmpeqsd", kSame}, {"cmpltsd", kSame}, {"cmplesd", kSame}, {"cmpunordsd", kSame},
         {"cmpneqsd", kSame}, {"cmpnltsd", kSame}, {"cmpnlesd", kSame}, {"cmpordsd", kSame},
-        {"roundps", kSame}, {"roundpd", kSame}, {"roundps256", kSame}, {"roundpd256", kSame}, {"roundss", kSame}, {"roundsd", kSame},
-        {"comieq", kInt}, {"comilt", kInt}, {"comile", kInt}, {"comigt", kInt}, {"comige", kInt}, {"comineq", kInt},
-        {"ucomieq", kInt}, {"ucomilt", kInt}, {"ucomile", kInt}, {"ucomigt", kInt}, {"ucomige", kInt}, {"ucomineq", kInt},
-        {"comisdeq", kInt}, {"comisdlt", kInt}, {"comisdle", kInt}, {"comisdgt", kInt}, {"comisdge", kInt}, {"comisdneq", kInt},
-        {"ucomisdeq", kInt}, {"ucomisdlt", kInt}, {"ucomisdle", kInt}, {"ucomisdgt", kInt}, {"ucomisdge", kInt}, {"ucomisdneq", kInt},
-        {"minps", kSame}, {"maxps", kSame}, {"minpd", kSame}, {"maxpd", kSame},
-        {"minss", kSame}, {"maxss", kSame}, {"minsd", kSame}, {"maxsd", kSame},
-        {"rsqrtps", kSame}, {"rcpps", kSame}, {"rsqrtss", kSame}, {"rcpss", kSame},
-        {"pshufd", kSame}, {"pshuflw", kSame}, {"pshufhw", kSame}, {"blendps", kSame}, {"blendpd", kSame}, {"insertps128", kSame}, {"pshufb128", kSame},
-        {"pslldi128", kSame}, {"psrldi128", kSame}, {"psradi128", kSame}, {"psllwi128", kSame}, {"psrlwi128", kSame},
-        {"psrawi128", kSame}, {"psllqi128", kSame}, {"psrlqi128", kSame},
-        {"movmskps", kInt}, {"movmskpd", kInt}, {"pmovmskb128", kInt},
-        {"cvtss2si", kInt}, {"cvttss2si", kInt}, {"cvtsd2si", kInt}, {"cvttsd2si", kInt},
-        {"cvtss2si64", kLongLong}, {"cvttss2si64", kLongLong}, {"cvtsd2si64", kLongLong}, {"cvttsd2si64", kLongLong},
-        {"cvtps2dq", kInts4}, {"cvttps2dq", kInts4}, {"cvtpd2dq", kInts4}, {"cvttpd2dq", kInts4}, {"cvtpd2ps", kFloats4},
-        {"packsswb128", kChars16}, {"packuswb128", kChars16}, {"packssdw128", kShorts8}, {"packusdw128", kShorts8},
-        {"pmuludq128", kSame}, {"pmuldq128", kSame},
-        {"phaddw128", kSame}, {"phaddd128", kSame}, {"phaddsw128", kSame}, {"phsubw128", kSame}, {"phsubd128", kSame},
-        {"phsubsw128", kSame}, {"psignb128", kSame}, {"psignw128", kSame}, {"psignd128", kSame}, {"pmulhrsw128", kSame},
-        {"pmaddubsw128", kShorts8},
-        {"blendvps", kSame}, {"blendvpd", kSame}, {"pblendvb128", kSame},
-        {"vcvtph2ps", kFloats4}, {"vcvtps2ph", kShorts8},
-        {"pcmpistri128", kInt}, {"pcmpistria128", kInt}, {"pcmpistric128", kInt}, {"pcmpistrio128", kInt}, {"pcmpistris128", kInt},
-        {"pcmpistriz128", kInt}, {"pcmpistrm128", kChars16},
-        {"pmaddwd128", kInts4}, {"ptestz128", kInt}, {"ptestc128", kInt}, {"ptestnzc128", kInt},
-        {"pmulhuw128", kSame}, {"pmulhw128", kSame}, {"psrldqi128_byteshift", kSame}, {"pslldqi128_byteshift", kSame},
+        {"pshufd", kSame}, {"pshuflw", kSame}, {"pshufhw", kSame}, {"blendps", kSame}, {"blendpd", kSame},
+        {"pshufd256", kSame}, {"pshuflw256", kSame}, {"pshufhw256", kSame}, {"blendps256", kSame}, {"blendpd256", kSame},
+        {"pblendd128", kSame}, {"pblendd256", kSame}, {"pblendw128", kSame}, {"pblendw256", kSame},
+        {"permdf256", kSame}, {"permdi256", kSame}, {"permti256", kSame},
+        {"vpermilps", kSame}, {"vpermilps256", kSame}, {"vpermilpd", kSame}, {"vpermilpd256", kSame},
+        {"vperm2f128_pd256", kSame}, {"vperm2f128_ps256", kSame}, {"vperm2f128_si256", kSame},
+        {"vextractf128_pd256", kHalf}, {"vextractf128_ps256", kHalf}, {"vextractf128_si256", kHalf}, {"extract128i256", kHalf},
+        {"vinsertf128_pd256", kSame}, {"vinsertf128_ps256", kSame}, {"vinsertf128_si256", kSame}, {"insert128i256", kSame},
+        {"palignr128", kSame}, {"palignr256", kSame}, {"pslldqi256_byteshift", kSame}, {"psrldqi256_byteshift", kSame},
+        {"cmpps", kSame}, {"cmppd", kSame}, {"cmpps256", kSame}, {"cmppd256", kSame}, {"cmpss", kSame}, {"cmpsd", kSame},
+        {"vec_ext_v32qi", kElement}, {"vec_ext_v16hi", kElement}, {"vec_ext_v8si", kElement}, {"vec_ext_v4di", kElement}, {"vec_ext_v4hi", kElement},
+        {"vec_set_v32qi", kSame}, {"vec_set_v16hi", kSame}, {"vec_set_v8si", kSame}, {"vec_set_v4di", kSame}, {"vec_set_v4hi", kSame},
+        {"pmuludq128", kSame}, {"pmuldq128", kSame}, {"pmuludq256", kSame}, {"pmuldq256", kSame},
+        {"vcvtph2ps", kFloats4}, {"vcvtph2ps256", kFloats8},
+        {"psrldqi128_byteshift", kSame}, {"pslldqi128_byteshift", kSame},
         {"vec_ext_v16qi", kElement}, {"vec_ext_v8hi", kElement}, {"vec_ext_v4si", kElement}, {"vec_ext_v2di", kElement},
         {"vec_ext_v4sf", kElement}, {"vec_ext_v2df", kElement},
         {"vec_set_v16qi", kSame}, {"vec_set_v8hi", kSame}, {"vec_set_v4si", kSame}, {"vec_set_v2di", kSame},
-        {"sha1rnds4", kSame}, {"sha1nexte", kSame}, {"sha1msg1", kSame}, {"sha1msg2", kSame},
-        {"sha256rnds2", kSame}, {"sha256msg1", kSame}, {"sha256msg2", kSame},
-        {"aesenc128", kSame}, {"aesenclast128", kSame}, {"aesdec128", kSame}, {"aesdeclast128", kSame},
-        {"aesimc128", kSame}, {"aeskeygenassist128", kSame}, {"pclmulqdq128", kSame},
     };
     Gives gives = kSame;
     bool is_known = str_eq(text, str_lit("__builtin_elementwise_min")) || str_eq(text, str_lit("__builtin_elementwise_max")) ||
-                    str_eq(text, str_lit("__builtin_elementwise_abs"));
+                    str_eq(text, str_lit("__builtin_elementwise_abs")) || str_eq(text, str_lit("__builtin_elementwise_add_sat")) ||
+                    str_eq(text, str_lit("__builtin_elementwise_sub_sat"));
     if (str_eq(text, str_lit("__builtin_nontemporal_store"))) {
         is_known = true;
         gives = kVoid;
     }
     if (!is_known && text.len > 15 && std::memcmp(text.data, "__builtin_ia32_", 15) == 0) {
         Str rest = Str{text.data + 15, text.len - 15};
+        if (const X86Builtin* row = x86_builtin(rest)) return prvalue(x86_type(s, row->result, row->result_unsigned));
         for (const Known& k : known) {
             if (!str_eq(rest, str_from_cstr(k.name))) continue;
             is_known = true;
@@ -6437,6 +6463,14 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         case kChars16: return prvalue(type_vector(s, type_builtin(s, Builtin::Char), 16));
         case kShorts8: return prvalue(type_vector(s, type_builtin(s, Builtin::Short), 16));
         case kElement: return prvalue(canonical(s, fc.a) & ~kQualMask);
+        case kFloats8: return prvalue(type_vector(s, type_builtin(s, Builtin::Float), 32));
+        case kHalf: {
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            if (!sema_size_align(s, same, &size, &align, &why)) return unknown();
+            return prvalue(type_vector(s, fc.a, static_cast<u32>(size / 2)));
+        }
     }
     return unknown();
 }

@@ -67,6 +67,7 @@
 #include <cstring>
 
 #include "sema/sema_internal.h"
+#include "sema/x86_builtins.h"
 #include "lex/lexer.h"
 
 namespace uc {
@@ -11616,6 +11617,123 @@ Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool, Qua
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
 }
 
+// A call of an x86 builtin that is one call of an intrinsic: each argument as the intrinsic's
+// operand, and a constant one written into the call.
+static Val x86_call(Emit* e, const X86Builtin& row, const u32* args, u32 argc, Val v) {
+    Sema* s = e->s;
+    static const char* const types[] = {
+        "void", "i8", "i16", "i32", "i64", "float", "double", "ptr",
+        "<16 x i8>", "<32 x i8>", "<8 x i16>", "<16 x i16>", "<4 x i32>", "<8 x i32>", "<2 x i64>", "<4 x i64>",
+        "<4 x float>", "<8 x float>", "<2 x double>", "<4 x double>",
+    };
+    static_assert(sizeof(types) / sizeof(types[0]) == static_cast<u32>(X86Type::Count));
+    if (argc != row.arg_count) return fail(e, "a call of one of the compiler's own functions with this many arguments");
+    if (row.how == kX86Zero) {
+        v.text = str_lit("zeroinitializer");
+        return v;
+    }
+    Str texts[6] = {};
+    for (u32 i = 0; i < argc; ++i) {
+        X86Type want = row.args[i];
+        const char* type = types[static_cast<u32>(want)];
+        bool integer = want >= X86Type::I8 && want <= X86Type::I64;
+        if (integer) {
+            u32 bits = 8u << (static_cast<u32>(want) - static_cast<u32>(X86Type::I8));
+            // (A constant is written into the call itself, not an instruction's result:
+            // "_MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC" computed here.)
+            Value known = {};
+            Why known_why = Why::None;
+            if (scalar_node(s, args[i], e->typer.env, &known, &known_why)) {
+                char* digits = static_cast<char*>(arena_push(e->scratch, 24, 1));
+                u64 mask = bits == 64 ? ~0ull : (1ull << bits) - 1;
+                int len = std::snprintf(digits, 24, "%llu", static_cast<unsigned long long>(known.bits & mask));
+                texts[i] = Str{digits, static_cast<u64>(len)};
+                // (A gather's scale is the last operand, and the instruction has these four only.)
+                if (i + 1 == argc && std::strncmp(row.name, "gather", 6) == 0 && known.bits != 1 && known.bits != 2 && known.bits != 4 && known.bits != 8) {
+                    return fail(e, "a gather whose scale is not 1, 2, 4 or 8");
+                }
+                continue;
+            }
+            if (row.immediates & (1u << i)) return fail(e, "an instruction's constant operand that is not a constant");
+        }
+        Val arg = rvalue(e, args[i]);
+        if (e->why != nullptr) return Val{};
+        if (integer || want == X86Type::F32 || want == X86Type::F64) {
+            Scalar to = {integer ? u8{kInt} : u8{kFloat}, static_cast<u8>(integer ? 8u << (static_cast<u32>(want) - static_cast<u32>(X86Type::I8)) : want == X86Type::F32 ? 32u : 64u), true};
+            texts[i] = to_scalar(e, arg, to, false);
+        } else if (want == X86Type::Ptr) {
+            if (arg.scalar.kind != kPointer) return fail(e, "an argument of this type to one of the compiler's own functions");
+            texts[i] = arg.text;
+        } else {
+            if (arg.scalar.kind != kVector) return fail(e, "an argument of this type to one of the compiler's own functions");
+            texts[i] = arg.text;
+            if (std::strcmp(reg_type(arg.scalar), type) != 0) {
+                ensure_block(e);
+                Str cast = temp_name(e);
+                putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(cast), reg_type(arg.scalar), S(arg.text), type);
+                texts[i] = cast;
+            }
+        }
+        if (e->why != nullptr) return Val{};
+    }
+    const char* result = types[static_cast<u32>(row.result)];
+    const char* operand_types[6] = {};
+    u32 count = 0;
+    for (u32 i = 0; i < argc; ++i) operand_types[count++] = types[static_cast<u32>(row.args[i])];
+    e->features |= row.features;
+    ensure_block(e);
+    if (row.how == kX86Store) {
+        putf(e->out, "  store %s %.*s, ptr %.*s, align 1\n", operand_types[1], S(texts[1]), S(texts[0]));
+        v.text = Str{};
+        return v;
+    }
+    if (row.how == kX86Split) {
+        Str whole = texts[argc - 1];
+        Str high = temp_name(e);
+        Str high32 = temp_name(e);
+        Str low32 = temp_name(e);
+        putf(e->out, "  %.*s = lshr i64 %.*s, 32\n", S(high), S(whole));
+        putf(e->out, "  %.*s = trunc i64 %.*s to i32\n", S(high32), S(high));
+        putf(e->out, "  %.*s = trunc i64 %.*s to i32\n", S(low32), S(whole));
+        texts[argc - 1] = high32;
+        texts[argc] = low32;
+        operand_types[argc - 1] = "i32";
+        operand_types[count++] = "i32";
+    }
+    // (A step gives the number and the flag; its argument is where the number goes.)
+    const char* number = nullptr;
+    if (row.how == kX86Step) {
+        const char* last = row.intrinsic + std::strlen(row.intrinsic) - 2;
+        number = last[0] == '1' ? "i16" : last[0] == '3' ? "i32" : "i64";
+        result = last[0] == '1' ? "{ i16, i32 }" : last[0] == '3' ? "{ i32, i32 }" : "{ i64, i32 }";
+    }
+    u32 passed = row.how == kX86Step ? 0 : count;
+    char* declaration = static_cast<char*>(arena_push(e->scratch, 256, 1));
+    int used = std::snprintf(declaration, 256, "%s @llvm.%s(", result, row.intrinsic);
+    for (u32 i = 0; i < passed; ++i) used += std::snprintf(declaration + used, 256 - used, "%s%s", i != 0 ? ", " : "", operand_types[i]);
+    std::snprintf(declaration + used, 256 - used, ")");
+    use_intrinsic(e, declaration);
+    Str made = {};
+    if (row.how != kX86Step && row.result == X86Type::Void) {
+        putf(e->out, "  call void @llvm.%s(", row.intrinsic);
+    } else {
+        made = temp_name(e);
+        putf(e->out, "  %.*s = call %s @llvm.%s(", S(made), result, row.intrinsic);
+    }
+    for (u32 i = 0; i < passed; ++i) putf(e->out, "%s%s %.*s", i != 0 ? ", " : "", operand_types[i], S(texts[i]));
+    put(e->out, str_lit(")\n"));
+    if (row.how == kX86Step) {
+        Str value = temp_name(e);
+        Str flag = temp_name(e);
+        putf(e->out, "  %.*s = extractvalue %s %.*s, 0\n", S(value), result, S(made));
+        putf(e->out, "  store %s %.*s, ptr %.*s, align 1\n", number, S(value), S(texts[0]));
+        putf(e->out, "  %.*s = extractvalue %s %.*s, 1\n", S(flag), result, S(made));
+        made = flag;
+    }
+    v.text = made;
+    return v;
+}
+
 // The type of the expression `of`, an object, as a reference to it: "D&" of a named one, "D&&" of an rvalue.
 static QualType referred_by(Sema* s, const Expr& of) { return type_reference(s, canonical(s, of.type), of.category != kLvalue); }
 
@@ -11800,6 +11918,136 @@ Str virtual_base_address(Emit* e, Str object, u32 vbptr_offset, u32 index) {
     putf(e->out, "  %.*s = sext i32 %.*s to i64\n", S(wide), S(value));
     putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(made), S(vbptr_at), S(wide));
     return made;
+}
+
+// The x86 builtins that are a shuffle of lanes by a constant, which LLVM writes as
+// "shufflevector": what each does with its immediate.
+enum class X86Shuffle : u8 {
+    TwoBits,     // in each four lanes, each lane takes the one its two bits name
+    LowWords,    // the same, for the low four words of each eight; the others stay
+    HighWords,
+    Blend,       // bit i set: lane i from the second vector (the bits repeat after eight)
+    OneBit,      // in each two lanes, the one the lane's bit names
+    Halves,      // each 128 bits of the result: a half of either vector, or zero
+    Extract,     // one half
+    Insert,      // the first vector, one half replaced by the second
+    Align,       // in each 16 bytes, the two vectors joined and shifted right by bytes
+    BytesLeft,   // in each 16 bytes, shifted by whole bytes, zeros shifted in
+    BytesRight,
+};
+
+struct X86ShuffleName {
+    const char* name;  // after "__builtin_ia32_"
+    X86Shuffle form;
+};
+
+static constexpr X86ShuffleName kX86Shuffles[] = {
+    {"blendpd", X86Shuffle::Blend}, {"blendpd256", X86Shuffle::Blend}, {"blendps", X86Shuffle::Blend}, {"blendps256", X86Shuffle::Blend},
+    {"extract128i256", X86Shuffle::Extract}, {"insert128i256", X86Shuffle::Insert},
+    {"palignr128", X86Shuffle::Align}, {"palignr256", X86Shuffle::Align},
+    {"pblendd128", X86Shuffle::Blend}, {"pblendd256", X86Shuffle::Blend}, {"pblendw128", X86Shuffle::Blend}, {"pblendw256", X86Shuffle::Blend},
+    {"permdf256", X86Shuffle::TwoBits}, {"permdi256", X86Shuffle::TwoBits}, {"permti256", X86Shuffle::Halves},
+    {"pshufd", X86Shuffle::TwoBits}, {"pshufd256", X86Shuffle::TwoBits},
+    {"pshufhw", X86Shuffle::HighWords}, {"pshufhw256", X86Shuffle::HighWords},
+    {"pshuflw", X86Shuffle::LowWords}, {"pshuflw256", X86Shuffle::LowWords},
+    {"pslldqi128_byteshift", X86Shuffle::BytesLeft}, {"pslldqi256_byteshift", X86Shuffle::BytesLeft},
+    {"psrldqi128_byteshift", X86Shuffle::BytesRight}, {"psrldqi256_byteshift", X86Shuffle::BytesRight},
+    {"vextractf128_pd256", X86Shuffle::Extract}, {"vextractf128_ps256", X86Shuffle::Extract}, {"vextractf128_si256", X86Shuffle::Extract},
+    {"vinsertf128_pd256", X86Shuffle::Insert}, {"vinsertf128_ps256", X86Shuffle::Insert}, {"vinsertf128_si256", X86Shuffle::Insert},
+    {"vperm2f128_pd256", X86Shuffle::Halves}, {"vperm2f128_ps256", X86Shuffle::Halves}, {"vperm2f128_si256", X86Shuffle::Halves},
+    {"vpermilpd", X86Shuffle::OneBit}, {"vpermilpd256", X86Shuffle::OneBit}, {"vpermilps", X86Shuffle::TwoBits}, {"vpermilps256", X86Shuffle::TwoBits},
+};
+
+static Str x86_shuffle_line(Emit* e, const char* type, Str first, Str second, const u32* places, u32 count) {
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = shufflevector %s %.*s, %s %.*s, <%u x i32> <", S(made), type, S(first), type, S(second), static_cast<unsigned>(count));
+    for (u32 i = 0; i < count; ++i) putf(e->out, "%si32 %u", i != 0 ? ", " : "", static_cast<unsigned>(places[i]));
+    put(e->out, str_lit(">\n"));
+    return made;
+}
+
+// "__builtin_ia32_pshufd(a, imm)" and the others of the table above. `a` and `b` are the
+// vector operands (`b` empty for those of one), `lanes` and `bits` the first one's.
+static Str x86_shuffle(Emit* e, X86Shuffle form, const char* type, Str a, Str b, u32 lanes, u32 bits, u32 imm) {
+    const Str zero = str_lit("zeroinitializer");
+    u32 places[32] = {};
+    u32 half = lanes / 2;
+    Str second = b.len != 0 ? b : str_lit("poison");
+    switch (form) {
+        case X86Shuffle::TwoBits:
+            for (u32 i = 0; i < lanes; ++i) places[i] = (i & ~3u) + ((imm >> (2 * (i & 3))) & 3);
+            break;
+        case X86Shuffle::LowWords:
+        case X86Shuffle::HighWords: {
+            u32 base = form == X86Shuffle::LowWords ? 0u : 4u;
+            for (u32 i = 0; i < lanes; ++i) {
+                u32 in = i & 7;
+                places[i] = in >= base && in < base + 4 ? (i & ~7u) + base + ((imm >> (2 * (in - base))) & 3) : i;
+            }
+            break;
+        }
+        case X86Shuffle::Blend:
+            for (u32 i = 0; i < lanes; ++i) places[i] = ((imm >> (i & 7)) & 1) != 0 ? lanes + i : i;
+            break;
+        case X86Shuffle::OneBit:
+            for (u32 i = 0; i < lanes; ++i) places[i] = (i & ~1u) + ((imm >> i) & 1);
+            break;
+        case X86Shuffle::Halves: {
+            // (Bit 3 of each four: zero. Else bit 1 picks the vector and bit 0 its half.)
+            Str from[2] = {};
+            for (u32 h = 0; h < 2; ++h) {
+                u32 which = (imm >> (4 * h)) & 15;
+                from[h] = (which & 8) != 0 ? zero : (which & 2) != 0 ? b : a;
+                for (u32 i = 0; i < half; ++i) places[h * half + i] = h * lanes + (which & 1) * half + i;
+            }
+            return x86_shuffle_line(e, type, from[0], from[1], places, lanes);
+        }
+        case X86Shuffle::Extract:
+            for (u32 i = 0; i < half; ++i) places[i] = (imm & 1) * half + i;
+            return x86_shuffle_line(e, type, a, second, places, half);
+        case X86Shuffle::Insert:
+            return Str{};  // (written by the caller: the second vector is half as wide)
+        case X86Shuffle::Align: {
+            // Each 16 bytes: the pair (first above second) shifted right by "imm" bytes.
+            Str low = b;
+            Str high = a;
+            if (imm >= 32) return zero;
+            if (imm > 16) {
+                low = a;
+                high = zero;
+                imm -= 16;
+            }
+            for (u32 i = 0; i < lanes; ++i) {
+                u32 in = (i & 15) + imm;
+                places[i] = in < 16 ? (i & ~15u) + in : lanes + (i & ~15u) + in - 16;
+            }
+            return x86_shuffle_line(e, type, low, high, places, lanes);
+        }
+        case X86Shuffle::BytesLeft:
+        case X86Shuffle::BytesRight: {
+            // (The vector as bytes, lanes past its own being zero's: as clang writes it.)
+            bool right = form == X86Shuffle::BytesRight;
+            u32 bytes = lanes * bits / 8;
+            u32 n = imm > 16 ? 16 : imm;
+            const char* as_bytes = bytes == 16 ? "<16 x i8>" : "<32 x i8>";
+            Str value = temp_name(e);
+            putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(value), type, S(a), as_bytes);
+            for (u32 i = 0; i < bytes; ++i) {
+                u32 in = i & 15;
+                u32 lane = i & ~15u;
+                if (right) {
+                    places[i] = in + n < 16 ? lane + in + n : bytes + lane + in;
+                } else {
+                    places[i] = in >= n ? lane + in - n : bytes + lane + in;
+                }
+            }
+            Str shifted = x86_shuffle_line(e, as_bytes, value, zero, places, bytes);
+            Str back = temp_name(e);
+            putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(back), as_bytes, S(shifted), type);
+            return back;
+        }
+    }
+    return x86_shuffle_line(e, type, a, second, places, lanes);
 }
 
 Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, u32 callee, bool* handled) {
@@ -11988,58 +12236,88 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         putf(e->out, "  %.*s = insertelement %s %.*s, %s %.*s, i64 0\n", S(v.text), ty, S(a.text), lane, S(made));
         return v;
     }
-    bool pshufd = ia32 && str_eq(rest, str_lit("pshufd"));
-    bool blend = ia32 && (str_eq(rest, str_lit("blendps")) || str_eq(rest, str_lit("blendpd")));
-    // pshuflw and pshufhw: the low (or high) four of eight 16-bit lanes shuffled among themselves
-    // by two bits each, the other four kept.
-    bool low_words = ia32 && str_eq(rest, str_lit("pshuflw"));
-    bool high_words = ia32 && str_eq(rest, str_lit("pshufhw"));
-    if ((low_words || high_words) && argc == 2) {
-        Val a = rvalue(e, args[0]);
-        u64 imm = 0;
-        if (e->why != nullptr) return Val{};
-        if (!immediate(args[1], &imm)) return fail(e, "a shuffle whose immediate is not a constant");
-        if (a.scalar.kind != kVector || a.scalar.lanes != 8 || sc.lanes != 8) return fail(e, "a shuffle of these");
-        ensure_block(e);
-        v.text = temp_name(e);
-        putf(e->out, "  %.*s = shufflevector %s %.*s, %s poison, <8 x i32> <", S(v.text), ty, S(a.text), ty);
-        u32 base = low_words ? 0u : 4u;
-        for (u32 i = 0; i < 8; ++i) {
-            u32 place = i >= base && i < base + 4 ? base + static_cast<u32>((imm >> (2 * (i - base))) & 3) : i;
-            putf(e->out, "%si32 %u", i != 0 ? ", " : "", static_cast<unsigned>(place));
+    if (ia32) {
+        const X86ShuffleName* shuffle = nullptr;
+        for (const X86ShuffleName& known : kX86Shuffles) {
+            if (str_eq(rest, str_from_cstr(known.name))) shuffle = &known;
         }
-        put(e->out, str_lit(">\n"));
-        return v;
-    }
-    if ((pshufd && argc == 2) || (blend && argc == 3)) {
-        Val a = rvalue(e, args[0]);
-        Val b = blend ? rvalue(e, args[1]) : a;
-        u64 imm = 0;
-        if (e->why != nullptr) return Val{};
-        if (!immediate(args[argc - 1], &imm)) return fail(e, "a shuffle whose immediate is not a constant");
-        u32 lanes = sc.lanes;
-        if (a.scalar.kind != kVector || b.scalar.kind != kVector || a.scalar.lanes != lanes || b.scalar.lanes != lanes || lanes > 8 || (pshufd && lanes != 4)) {
-            return fail(e, "a shuffle of these");
+        if (shuffle != nullptr && (argc == 2 || argc == 3)) {
+            u64 imm = 0;
+            if (!immediate(args[argc - 1], &imm)) return fail(e, "a shuffle whose immediate is not a constant");
+            Val a = rvalue(e, args[0]);
+            Val b = argc == 3 ? rvalue(e, args[1]) : Val{};
+            if (e->why != nullptr) return Val{};
+            if (a.scalar.kind != kVector || (argc == 3 && b.scalar.kind != kVector) || a.scalar.lanes > 32 || a.scalar.lanes < 2 || sc.kind != kVector) return fail(e, "a shuffle of these");
+            ensure_block(e);
+            const char* from = reg_type(a.scalar);
+            u32 lanes = a.scalar.lanes;
+            if (shuffle->form == X86Shuffle::Insert) {
+                // The half widened to the whole vector's lanes, and the two blended.
+                u32 half = lanes / 2;
+                if (b.scalar.lanes != half) return fail(e, "a shuffle of these");
+                u32 places[32] = {};
+                for (u32 i = 0; i < lanes; ++i) places[i] = i < half ? i : half;
+                Str wide = x86_shuffle_line(e, reg_type(b.scalar), b.text, str_lit("poison"), places, lanes);
+                u32 first = (static_cast<u32>(imm) & 1) * half;
+                for (u32 i = 0; i < lanes; ++i) places[i] = i >= first && i < first + half ? lanes + i - first : i;
+                v.text = x86_shuffle_line(e, from, a.text, wide, places, lanes);
+            } else {
+                v.text = x86_shuffle(e, shuffle->form, from, a.text, b.text, lanes, a.scalar.bits, static_cast<u32>(imm));
+            }
+            return v;
         }
-        ensure_block(e);
-        v.text = temp_name(e);
-        putf(e->out, "  %.*s = shufflevector %s %.*s, %s %.*s, <%u x i32> <", S(v.text), ty, S(a.text), ty, S(b.text), static_cast<unsigned>(lanes));
-        for (u32 i = 0; i < lanes; ++i) {
-            // pshufd: two bits for each place. A blend: one bit, set for the second vector's.
-            u32 place = pshufd ? static_cast<u32>((imm >> (2 * i)) & 3) : ((imm >> i) & 1) != 0 ? lanes + i : i;
-            putf(e->out, "%si32 %u", i != 0 ? ", " : "", static_cast<unsigned>(place));
+        // "cmpps(a, b, predicate)" and the others: all ones where it holds, in each lane, or
+        // in the first one only ("cmpss", "cmpsd").
+        bool packed = str_eq(rest, str_lit("cmpps")) || str_eq(rest, str_lit("cmppd")) || str_eq(rest, str_lit("cmpps256")) || str_eq(rest, str_lit("cmppd256"));
+        bool single = str_eq(rest, str_lit("cmpss")) || str_eq(rest, str_lit("cmpsd"));
+        if ((packed || single) && argc == 3) {
+            // (By the predicate's low four bits: the upper sixteen differ only in which signal.)
+            static const char* const predicates[16] = {"oeq", "olt", "ole", "uno", "une", "uge", "ugt", "ord", "ueq", "ult", "ule", "false", "one", "oge", "ogt", "true"};
+            u64 imm = 0;
+            if (!immediate(args[2], &imm) || imm > 31) return fail(e, "a comparison whose predicate is not a constant below 32");
+            Val a = rvalue(e, args[0]);
+            Val b = rvalue(e, args[1]);
+            if (e->why != nullptr) return Val{};
+            if (a.scalar.kind != kVector || b.scalar.kind != kVector || !a.scalar.lane_float) return fail(e, "a comparison of these");
+            const char* lane = a.scalar.bits == 32 ? "float" : "double";
+            const char* mask = a.scalar.bits == 32 ? "i32" : "i64";
+            const char* from = reg_type(a.scalar);
+            const char* predicate = predicates[imm & 15];
+            ensure_block(e);
+            Str holds = temp_name(e);
+            Str ones = temp_name(e);
+            Str made = temp_name(e);
+            if (single) {
+                Str x = temp_name(e);
+                Str y = temp_name(e);
+                putf(e->out, "  %.*s = extractelement %s %.*s, i64 0\n", S(x), from, S(a.text));
+                putf(e->out, "  %.*s = extractelement %s %.*s, i64 0\n", S(y), from, S(b.text));
+                putf(e->out, "  %.*s = fcmp %s %s %.*s, %.*s\n", S(holds), predicate, lane, S(x), S(y));
+                putf(e->out, "  %.*s = sext i1 %.*s to %s\n", S(ones), S(holds), mask);
+                putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(made), mask, S(ones), lane);
+                v.text = temp_name(e);
+                putf(e->out, "  %.*s = insertelement %s %.*s, %s %.*s, i64 0\n", S(v.text), from, S(a.text), lane, S(made));
+            } else {
+                unsigned lanes = a.scalar.lanes;
+                putf(e->out, "  %.*s = fcmp %s %s %.*s, %.*s\n", S(holds), predicate, from, S(a.text), S(b.text));
+                putf(e->out, "  %.*s = sext <%u x i1> %.*s to <%u x %s>\n", S(ones), lanes, S(holds), lanes, mask);
+                v.text = temp_name(e);
+                putf(e->out, "  %.*s = bitcast <%u x %s> %.*s to %s\n", S(v.text), lanes, mask, S(ones), from);
+            }
+            return v;
         }
-        put(e->out, str_lit(">\n"));
-        return v;
     }
     bool smaller = str_eq(name, str_lit("__builtin_elementwise_min"));
     bool larger = str_eq(name, str_lit("__builtin_elementwise_max"));
     bool absolute = str_eq(name, str_lit("__builtin_elementwise_abs"));
-    if (((smaller || larger) && argc == 2) || (absolute && argc == 1)) {
+    bool saturating_add = str_eq(name, str_lit("__builtin_elementwise_add_sat"));
+    bool saturating = saturating_add || str_eq(name, str_lit("__builtin_elementwise_sub_sat"));
+    if (((smaller || larger || saturating) && argc == 2) || (absolute && argc == 1)) {
         Val a = rvalue(e, args[0]);
         Val b = absolute ? Val{} : rvalue(e, args[1]);
         if (e->why != nullptr) return Val{};
         const char* op = absolute ? (sc.lane_float ? "fabs" : "abs")
+                         : saturating ? (sc.is_signed ? (saturating_add ? "sadd.sat" : "ssub.sat") : (saturating_add ? "uadd.sat" : "usub.sat"))
                                   : sc.lane_float ? (smaller ? "minnum" : "maxnum")
                                                   : sc.is_signed ? (smaller ? "smin" : "smax") : (smaller ? "umin" : "umax");
         char suffix[24] = {};
@@ -12079,6 +12357,16 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         putf(e->out, "  %.*s = %s %s %.*s to %s\n", S(v.text), op, reg_type(from), S(a.text), ty);
         return v;
     }
+    if (str_eq(name, str_lit("__builtin_nontemporal_load")) && argc == 1) {
+        // A load that goes around the cache: the hint is left out, as for the store.
+        Val from = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        if (sc.kind != kVector || from.scalar.kind != kPointer) return fail(e, "a load of this");
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(v.text), ty, S(from.text), static_cast<unsigned>(sc.lanes) * sc.bits / 8u);
+        return v;
+    }
     if (str_eq(name, str_lit("__builtin_nontemporal_store")) && argc == 2) {
         // A store that goes around the cache: the hint is left out.
         Val a = rvalue(e, args[0]);
@@ -12089,10 +12377,14 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         putf(e->out, "  store %s %.*s, ptr %.*s, align 1\n", reg_type(a.scalar), S(a.text), S(to.text));
         return v;
     }
-    if (ia32 && (str_eq(rest, str_lit("pmuludq128")) || str_eq(rest, str_lit("pmuldq128"))) && argc == 2) {
+    if (ia32 && (str_eq(rest, str_lit("pmuludq128")) || str_eq(rest, str_lit("pmuldq128")) || str_eq(rest, str_lit("pmuludq256")) || str_eq(rest, str_lit("pmuldq256"))) && argc == 2) {
         // The low 32 bits of each 64-bit half, multiplied to 64 bits (as unsigned, or signed for
         // pmuldq): as clang writes it, in the halves, and given back as the first argument's type.
-        bool is_signed = str_eq(rest, str_lit("pmuldq128"));
+        bool is_signed = str_eq(rest, str_lit("pmuldq128")) || str_eq(rest, str_lit("pmuldq256"));
+        bool wider = rest.data[rest.len - 3] == '2';
+        const char* halved = wider ? "<4 x i64>" : "<2 x i64>";
+        const char* by32 = wider ? "<i64 32, i64 32, i64 32, i64 32>" : "<i64 32, i64 32>";
+        const char* low = wider ? "<i64 4294967295, i64 4294967295, i64 4294967295, i64 4294967295>" : "<i64 4294967295, i64 4294967295>";
         Val a = rvalue(e, args[0]);
         Val b = rvalue(e, args[1]);
         if (e->why != nullptr) return Val{};
@@ -12103,20 +12395,33 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
             const Val& arg = i == 0 ? a : b;
             Str wide = temp_name(e);
             halves[i] = temp_name(e);
-            putf(e->out, "  %.*s = bitcast %s %.*s to <2 x i64>\n", S(wide), reg_type(arg.scalar), S(arg.text));
+            putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(wide), reg_type(arg.scalar), S(arg.text), halved);
             if (is_signed) {
                 Str up = temp_name(e);
-                putf(e->out, "  %.*s = shl <2 x i64> %.*s, <i64 32, i64 32>\n", S(up), S(wide));
-                putf(e->out, "  %.*s = ashr <2 x i64> %.*s, <i64 32, i64 32>\n", S(halves[i]), S(up));
+                putf(e->out, "  %.*s = shl %s %.*s, %s\n", S(up), halved, S(wide), by32);
+                putf(e->out, "  %.*s = ashr %s %.*s, %s\n", S(halves[i]), halved, S(up), by32);
             } else {
-                putf(e->out, "  %.*s = and <2 x i64> %.*s, <i64 4294967295, i64 4294967295>\n", S(halves[i]), S(wide));
+                putf(e->out, "  %.*s = and %s %.*s, %s\n", S(halves[i]), halved, S(wide), low);
             }
         }
         Str product = temp_name(e);
-        putf(e->out, "  %.*s = mul <2 x i64> %.*s, %.*s\n", S(product), S(halves[0]), S(halves[1]));
+        putf(e->out, "  %.*s = mul %s %.*s, %.*s\n", S(product), halved, S(halves[0]), S(halves[1]));
         v.scalar = a.scalar;
         v.text = temp_name(e);
-        putf(e->out, "  %.*s = bitcast <2 x i64> %.*s to %s\n", S(v.text), S(product), reg_type(a.scalar));
+        putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(v.text), halved, S(product), reg_type(a.scalar));
+        return v;
+    }
+    if (ia32 && str_eq(rest, str_lit("vcvtph2ps256")) && argc == 1) {
+        // Eight half-precision numbers widened to floats.
+        Val a = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        if (a.scalar.kind != kVector || !str_eq(str_from_cstr(reg_type(a.scalar)), str_lit("<8 x i16>"))) return fail(e, "an argument of this type to one of the compiler's own functions");
+        ensure_block(e);
+        Str halves = temp_name(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = bitcast <8 x i16> %.*s to <8 x half>\n", S(halves), S(a.text));
+        putf(e->out, "  %.*s = fpext <8 x half> %.*s to <8 x float>\n", S(v.text), S(halves));
+        e->features |= kX86F16c;
         return v;
     }
     if (ia32 && str_eq(rest, str_lit("vcvtph2ps")) && argc == 1) {
@@ -12131,32 +12436,6 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         putf(e->out, "  %.*s = shufflevector <8 x i16> %.*s, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>\n", S(low), S(a.text));
         putf(e->out, "  %.*s = bitcast <4 x i16> %.*s to <4 x half>\n", S(halves), S(low));
         putf(e->out, "  %.*s = fpext <4 x half> %.*s to <4 x float>\n", S(v.text), S(halves));
-        return v;
-    }
-    if (ia32 && (str_eq(rest, str_lit("psrldqi128_byteshift")) || str_eq(rest, str_lit("pslldqi128_byteshift"))) && argc == 2) {
-        // The 16 bytes shifted by a whole number of bytes, zeros shifted in: a shuffle with zero.
-        bool right = rest.data[1] == 's' && rest.data[2] == 'r';
-        u64 count = 0;
-        if (!immediate(args[1], &count)) return fail(e, "a byte shift by a number that is not a constant");
-        Val a = rvalue(e, args[0]);
-        if (e->why != nullptr) return Val{};
-        if (a.scalar.kind != kVector) return fail(e, "an argument of this type to one of the compiler's own functions");
-        ensure_block(e);
-        Str bytes = temp_name(e);
-        Str shifted = temp_name(e);
-        putf(e->out, "  %.*s = bitcast %s %.*s to <16 x i8>\n", S(bytes), reg_type(a.scalar), S(a.text));
-        // (Lanes 0-15 are the value's, 16-31 zero's: as clang writes it.)
-        Str zero = str_lit("zeroinitializer");
-        putf(e->out, "  %.*s = shufflevector <16 x i8> %.*s, <16 x i8> %.*s, <16 x i32> <", S(shifted), S(right ? bytes : zero), S(right ? zero : bytes));
-        u32 n = count > 16 ? 16 : static_cast<u32>(count);
-        for (u32 i = 0; i < 16; ++i) {
-            // (Left: zeros, the first operand, below the value's first byte.)
-            u32 lane = right ? i + n : 16 + i - n;
-            putf(e->out, "%si32 %u", i == 0 ? "" : ", ", lane);
-        }
-        put(e->out, str_lit(">\n"));
-        v.text = temp_name(e);
-        putf(e->out, "  %.*s = bitcast <16 x i8> %.*s to %s\n", S(v.text), S(shifted), ty);
         return v;
     }
     if (ia32 && rest.len > 8 && std::memcmp(rest.data, "vec_ext_", 8) == 0 && argc == 2) {
@@ -12204,124 +12483,6 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
     }
     // The rest are LLVM's intrinsics for the instruction, called with the arguments as they
     // are; an immediate is an integer of the size the instruction takes.
-    struct Direct {
-        const char* name;
-        const char* intrinsic;
-        u8 immediate_bits;  // of the last argument, if it is an immediate
-    };
-    static const Direct directs[] = {
-        {"roundps", "x86.sse41.round.ps", 32},        {"roundpd", "x86.sse41.round.pd", 32},
-        {"roundps256", "x86.avx.round.ps.256", 32},   {"roundpd256", "x86.avx.round.pd.256", 32},
-        {"roundss", "x86.sse41.round.ss", 32},        {"roundsd", "x86.sse41.round.sd", 32},
-        {"comieq", "x86.sse.comieq.ss", 0},           {"comilt", "x86.sse.comilt.ss", 0},
-        {"comile", "x86.sse.comile.ss", 0},           {"comigt", "x86.sse.comigt.ss", 0},
-        {"comige", "x86.sse.comige.ss", 0},           {"comineq", "x86.sse.comineq.ss", 0},
-        {"ucomieq", "x86.sse.ucomieq.ss", 0},         {"ucomilt", "x86.sse.ucomilt.ss", 0},
-        {"ucomile", "x86.sse.ucomile.ss", 0},         {"ucomigt", "x86.sse.ucomigt.ss", 0},
-        {"ucomige", "x86.sse.ucomige.ss", 0},         {"ucomineq", "x86.sse.ucomineq.ss", 0},
-        {"comisdeq", "x86.sse2.comieq.sd", 0},        {"comisdlt", "x86.sse2.comilt.sd", 0},
-        {"comisdle", "x86.sse2.comile.sd", 0},        {"comisdgt", "x86.sse2.comigt.sd", 0},
-        {"comisdge", "x86.sse2.comige.sd", 0},        {"comisdneq", "x86.sse2.comineq.sd", 0},
-        {"ucomisdeq", "x86.sse2.ucomieq.sd", 0},      {"ucomisdlt", "x86.sse2.ucomilt.sd", 0},
-        {"ucomisdle", "x86.sse2.ucomile.sd", 0},      {"ucomisdgt", "x86.sse2.ucomigt.sd", 0},
-        {"ucomisdge", "x86.sse2.ucomige.sd", 0},      {"ucomisdneq", "x86.sse2.ucomineq.sd", 0},
-        {"minps", "x86.sse.min.ps", 0},               {"maxps", "x86.sse.max.ps", 0},
-        {"minpd", "x86.sse2.min.pd", 0},              {"maxpd", "x86.sse2.max.pd", 0},
-        {"minss", "x86.sse.min.ss", 0},               {"maxss", "x86.sse.max.ss", 0},
-        {"minsd", "x86.sse2.min.sd", 0},              {"maxsd", "x86.sse2.max.sd", 0},
-        {"rsqrtps", "x86.sse.rsqrt.ps", 0},           {"rcpps", "x86.sse.rcp.ps", 0},
-        {"rsqrtss", "x86.sse.rsqrt.ss", 0},           {"rcpss", "x86.sse.rcp.ss", 0},
-        {"movmskps", "x86.sse.movmsk.ps", 0},         {"movmskpd", "x86.sse2.movmsk.pd", 0},
-        {"pmovmskb128", "x86.sse2.pmovmskb.128", 0},
-        {"cvtss2si", "x86.sse.cvtss2si", 0},          {"cvttss2si", "x86.sse.cvttss2si", 0},
-        {"cvtss2si64", "x86.sse.cvtss2si64", 0},      {"cvttss2si64", "x86.sse.cvttss2si64", 0},
-        {"cvtsd2si", "x86.sse2.cvtsd2si", 0},         {"cvttsd2si", "x86.sse2.cvttsd2si", 0},
-        {"cvtsd2si64", "x86.sse2.cvtsd2si64", 0},     {"cvttsd2si64", "x86.sse2.cvttsd2si64", 0},
-        {"cvtps2dq", "x86.sse2.cvtps2dq", 0},         {"cvttps2dq", "x86.sse2.cvttps2dq", 0},
-        {"cvtpd2dq", "x86.sse2.cvtpd2dq", 0},         {"cvttpd2dq", "x86.sse2.cvttpd2dq", 0},
-        {"cvtpd2ps", "x86.sse2.cvtpd2ps", 0},
-        {"pslldi128", "x86.sse2.pslli.d", 32},        {"psrldi128", "x86.sse2.psrli.d", 32},
-        {"psradi128", "x86.sse2.psrai.d", 32},        {"psllwi128", "x86.sse2.pslli.w", 32},
-        {"psrlwi128", "x86.sse2.psrli.w", 32},        {"psrawi128", "x86.sse2.psrai.w", 32},
-        {"psllqi128", "x86.sse2.pslli.q", 32},        {"psrlqi128", "x86.sse2.psrli.q", 32},
-        {"pshufb128", "x86.ssse3.pshuf.b.128", 0},    {"insertps128", "x86.sse41.insertps", 8},
-        {"dpps", "x86.sse41.dpps", 8},                {"dppd", "x86.sse41.dppd", 8},
-        {"packsswb128", "x86.sse2.packsswb.128", 0},  {"packuswb128", "x86.sse2.packuswb.128", 0},
-        {"packssdw128", "x86.sse2.packssdw.128", 0},  {"packusdw128", "x86.sse41.packusdw", 0},
-        {"phaddw128", "x86.ssse3.phadd.w.128", 0},    {"phaddd128", "x86.ssse3.phadd.d.128", 0},
-        {"phaddsw128", "x86.ssse3.phadd.sw.128", 0},  {"phsubw128", "x86.ssse3.phsub.w.128", 0},
-        {"phsubd128", "x86.ssse3.phsub.d.128", 0},    {"phsubsw128", "x86.ssse3.phsub.sw.128", 0},
-        {"psignb128", "x86.ssse3.psign.b.128", 0},    {"psignw128", "x86.ssse3.psign.w.128", 0},
-        {"psignd128", "x86.ssse3.psign.d.128", 0},    {"pmulhrsw128", "x86.ssse3.pmul.hr.sw.128", 0},
-        {"pmaddubsw128", "x86.ssse3.pmadd.ub.sw.128", 0},
-        {"blendvps", "x86.sse41.blendvps", 0},        {"blendvpd", "x86.sse41.blendvpd", 0},
-        {"pblendvb128", "x86.sse41.pblendvb", 0},
-        {"vcvtps2ph", "x86.vcvtps2ph.128", 32},
-        {"pcmpistri128", "x86.sse42.pcmpistri128", 8},  {"pcmpistria128", "x86.sse42.pcmpistria128", 8},
-        {"pcmpistric128", "x86.sse42.pcmpistric128", 8}, {"pcmpistrio128", "x86.sse42.pcmpistrio128", 8},
-        {"pcmpistris128", "x86.sse42.pcmpistris128", 8}, {"pcmpistriz128", "x86.sse42.pcmpistriz128", 8},
-        {"pcmpistrm128", "x86.sse42.pcmpistrm128", 8},
-        {"pmaddwd128", "x86.sse2.pmadd.wd", 0},       {"ptestz128", "x86.sse41.ptestz", 0},
-        {"ptestc128", "x86.sse41.ptestc", 0},         {"ptestnzc128", "x86.sse41.ptestnzc", 0},
-        {"pmulhuw128", "x86.sse2.pmulhu.w", 0},       {"pmulhw128", "x86.sse2.pmulh.w", 0},
-        {"sha1rnds4", "x86.sha1rnds4", 8},            {"sha1nexte", "x86.sha1nexte", 0},
-        {"sha1msg1", "x86.sha1msg1", 0},              {"sha1msg2", "x86.sha1msg2", 0},
-        {"sha256rnds2", "x86.sha256rnds2", 0},        {"sha256msg1", "x86.sha256msg1", 0},
-        {"sha256msg2", "x86.sha256msg2", 0},
-        {"aesenc128", "x86.aesni.aesenc", 0},         {"aesenclast128", "x86.aesni.aesenclast", 0},
-        {"aesdec128", "x86.aesni.aesdec", 0},         {"aesdeclast128", "x86.aesni.aesdeclast", 0},
-        {"aesimc128", "x86.aesni.aesimc", 0},         {"aeskeygenassist128", "x86.aesni.aeskeygenassist", 8},
-        {"pclmulqdq128", "x86.pclmulqdq", 8},
-    };
-    for (const Direct& d : directs) {
-        if (!ia32 || !str_eq(rest, str_from_cstr(d.name))) continue;
-        if (argc == 0 || argc > 3) break;
-        Str texts[3] = {};
-        const char* types[3] = {};
-        for (u32 i = 0; i < argc; ++i) {
-            if (i + 1 == argc && d.immediate_bits != 0) {
-                // (An immediate is a constant in the call itself, not an instruction's result:
-                // "_MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC" computed here.)
-                Value known = {};
-                Why known_why = Why::None;
-                if (scalar_node(s, args[i], e->typer.env, &known, &known_why)) {
-                    char* digits = static_cast<char*>(arena_push(e->scratch, 24, 1));
-                    u64 mask = d.immediate_bits == 8 ? 0xFFull : 0xFFFFFFFFull;
-                    int digits_len = std::snprintf(digits, 24, "%llu", static_cast<unsigned long long>(known.bits & mask));
-                    texts[i] = Str{digits, static_cast<u64>(digits_len)};
-                    types[i] = d.immediate_bits == 8 ? "i8" : "i32";
-                    continue;
-                }
-            }
-            Val arg = rvalue(e, args[i]);
-            if (e->why != nullptr) return Val{};
-            if (i + 1 == argc && d.immediate_bits != 0) {
-                Scalar wide = {kInt, d.immediate_bits, true};
-                texts[i] = to_scalar(e, arg, wide, false);
-                types[i] = d.immediate_bits == 8 ? "i8" : "i32";
-            } else {
-                if (arg.scalar.kind != kVector) return fail(e, "an argument of this type to one of the compiler's own functions");
-                texts[i] = arg.text;
-                types[i] = reg_type(arg.scalar);
-            }
-            if (e->why != nullptr) return Val{};
-        }
-        char* declaration = static_cast<char*>(arena_push(e->scratch, 192, 1));
-        std::snprintf(declaration, 192, "%s @llvm.%s(%s%s%s%s%s)", ty, d.intrinsic, types[0], argc > 1 ? ", " : "", argc > 1 ? types[1] : "", argc > 2 ? ", " : "",
-                      argc > 2 ? types[2] : "");
-        use_intrinsic(e, declaration);
-        // (What it needs past what every function has: the bits of Emit::features.)
-        const char* const needing[] = {"x86.sha", "x86.aesni", "x86.pclmulqdq", "x86.vcvtps2ph"};
-        for (u32 k = 0; k < 4; ++k) {
-            if (std::strncmp(d.intrinsic, needing[k], std::strlen(needing[k])) == 0) e->features |= 1u << k;
-        }
-        ensure_block(e);
-        v.text = temp_name(e);
-        putf(e->out, "  %.*s = call %s @llvm.%s(", S(v.text), ty, d.intrinsic);
-        for (u32 i = 0; i < argc; ++i) putf(e->out, "%s%s %.*s", i != 0 ? ", " : "", types[i], S(texts[i]));
-        put(e->out, str_lit(")\n"));
-        return v;
-    }
     *handled = false;
     return Val{};
 }
@@ -12833,8 +12994,16 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(was), S(result.text), align);
             return v;
         }
-        const char* operation = str_eq(rest, str_lit("fetch_add")) ? "add" : str_eq(rest, str_lit("fetch_sub")) ? "sub" : str_eq(rest, str_lit("fetch_and")) ? "and"
-                                : str_eq(rest, str_lit("fetch_or")) ? "or" : str_eq(rest, str_lit("fetch_xor")) ? "xor" : str_eq(rest, str_lit("exchange_n")) ? "xchg" : nullptr;
+        // ("add_fetch" and its kind give what is there afterwards, "fetch_add" what was before.)
+        const char* operation = str_eq(rest, str_lit("fetch_add")) || str_eq(rest, str_lit("add_fetch"))     ? "add"
+                                : str_eq(rest, str_lit("fetch_sub")) || str_eq(rest, str_lit("sub_fetch"))   ? "sub"
+                                : str_eq(rest, str_lit("fetch_and")) || str_eq(rest, str_lit("and_fetch"))   ? "and"
+                                : str_eq(rest, str_lit("fetch_or")) || str_eq(rest, str_lit("or_fetch"))     ? "or"
+                                : str_eq(rest, str_lit("fetch_xor")) || str_eq(rest, str_lit("xor_fetch"))   ? "xor"
+                                : str_eq(rest, str_lit("fetch_nand")) || str_eq(rest, str_lit("nand_fetch")) ? "nand"
+                                : str_eq(rest, str_lit("exchange_n"))                                        ? "xchg"
+                                                                                                             : nullptr;
+        bool afterwards = !c11 && rest.len > 6 && std::memcmp(rest.data + rest.len - 6, "_fetch", 6) == 0;
         if (operation != nullptr && argc == 3 && (sc.kind == kInt || operation[1] == 'c')) {
             Val place = rvalue(e, args[0]);
             // (The order before the value, as clang evaluates them.)
@@ -12845,6 +13014,17 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             ensure_block(e);
             v.text = temp_name(e);
             putf(e->out, "  %.*s = atomicrmw %s ptr %.*s, %s %.*s seq_cst, align %u\n", S(v.text), operation, S(place.text), ty, S(operand.text), align);
+            if (afterwards && operation[0] == 'n') {
+                Str was = v.text;
+                Str both = temp_name(e);
+                v.text = temp_name(e);
+                putf(e->out, "  %.*s = and %s %.*s, %.*s\n", S(both), ty, S(was), S(operand.text));
+                putf(e->out, "  %.*s = xor %s %.*s, -1\n", S(v.text), ty, S(both));
+            } else if (afterwards) {
+                Str was = v.text;
+                v.text = temp_name(e);
+                putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(v.text), operation, ty, S(was), S(operand.text));
+            }
             return v;
         }
         if (str_eq(rest, str_lit("load_n")) && argc == 2) {
@@ -13839,6 +14019,14 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         putf(e->out, "  %.*s = call i64 @llvm.%s.i64(i64 %.*s, i64 %.*s, i64 %.*s)\n", S(made.text), op, S(high), S(low), S(count_wide));
         return convert(e, made, type, false);
     }
+    if (name.len > 15 && std::memcmp(name.data, "__builtin_ia32_", 15) == 0) {
+        if (const X86Builtin* row = x86_builtin(Str{name.data + 15, name.len - 15})) {
+            Val made = {};
+            made.type = type;
+            made.scalar = scalar_of(s, type);
+            return x86_call(e, *row, args, argc, made);
+        }
+    }
     if (v.scalar.kind == kVector || (argc != 0 && scalar_of(s, body_expr(&e->typer, args[0]).type).kind == kVector)) {
         bool vector_handled = false;
         Val made = vector_builtin(e, name, type, args, argc, n.first, &vector_handled);
@@ -13876,6 +14064,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         {"__lzcnt64", 64, "ctlz", 5},
         {"__builtin_ia32_tzcnt_u16", 16, "cttz", 5}, {"__builtin_ia32_tzcnt_u32", 32, "cttz", 5},
         {"__builtin_ia32_tzcnt_u64", 64, "cttz", 5},
+        {"__builtin_ia32_lzcnt_u16", 16, "ctlz", 5}, {"__builtin_ia32_lzcnt_u32", 32, "ctlz", 5},
+        {"__builtin_ia32_lzcnt_u64", 64, "ctlz", 5},
         // (MSVC's, which clang-cl makes the same way: there is no function of these names to
         // call in the runtime for most of them.)
         {"__popcnt16", 16, "ctpop", 1},
@@ -27918,8 +28108,8 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             // own, kBuildFeatures.)
             u64 mark = arena_pos(e->scratch);
             putf(e->scratch, " \"target-features\"=\"%s", kBuildFeatures);
-            const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c"};
-            for (u32 i = 0; i < 4; ++i) {
+            const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c", "+avx", "+avx2", "+fma", "+bmi", "+bmi2", "+lzcnt", "+xsave", "+rdrnd", "+rdseed"};
+            for (u32 i = 0; i < 13; ++i) {
                 if (e->features & (1u << i)) putf(e->scratch, ",%s", names[i]);
             }
             put(e->scratch, str_lit("\""));

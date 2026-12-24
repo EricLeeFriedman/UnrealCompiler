@@ -3243,7 +3243,12 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             if (args[i].is_list) {
                 // (A list in braces for a member that is no array initializes it whole and deduces
                 // nothing from it, "Out{{1, 2}, 3}" of "struct Out { In<T> in; T c; }".)
-                if (type_of(s, canonical(s, param)).kind == TypeKind::Array) return 0;
+                const TypeKind kind = type_of(s, canonical(s, param)).kind;
+                if (kind == TypeKind::Array || kind == TypeKind::DependentArray) {
+                    // (For an array member, its element and bound are deduced from the list as a
+                    // parameter "T (&&)[N]" would, "O{{1, 2, 3}, 9}".)
+                    if (is_unresolved(s, param)) fits = deduce_array_from_list(&deduction, type_reference(s, canonical(s, param), true), args[i]) != -1;
+                }
                 ++i;
                 continue;
             }

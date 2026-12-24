@@ -16348,6 +16348,7 @@ Val call_expr(Emit* e, u32 node) {
             // (Or an object of a class with no operator(), whose conversion function to a pointer
             // to a function is called first: the call is of what it gives, [over.call.object].)
             bool through_object = false;
+            QualType referred_function = 0;  // (the conversion function gives a reference to it)
             u32 convert = 0;
             u32 convert_inst = 0;
             if (pc.kind == TypeKind::Record) {
@@ -16359,9 +16360,11 @@ Val call_expr(Emit* e, u32 node) {
                               : 0;
                 QualType gives = convert != 0 ? conversion_target(s, convert, convert_inst) : 0;
                 const Type gc = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives) : Type{};
-                if (gc.kind == TypeKind::Pointer && canonical_type(s, gc.a).kind == TypeKind::Function) {
+                const bool to_reference = gc.kind == TypeKind::LValueRef && canonical_type(s, gc.a).kind == TypeKind::Function;
+                if (to_reference || (gc.kind == TypeKind::Pointer && canonical_type(s, gc.a).kind == TypeKind::Function)) {
                     through_object = true;
-                    pc = gc;
+                    pc = to_reference ? canonical_type(s, gc.a) : gc;
+                    if (to_reference) referred_function = canonical(s, gc.a) & ~kQualMask;
                 }
             }
             // (Or through a reference to a function, whose value is the function's address.)
@@ -16371,15 +16374,16 @@ Val call_expr(Emit* e, u32 node) {
                 if (through_object) {
                     Val object = expr(e, through);
                     if (e->why != nullptr) return Val{};
-                    target = member_result(e, object, convert, convert_inst, conversion_target(s, convert, convert_inst));
+                    target = referred_function != 0 ? call_given(e, 0, convert, convert_inst, conversion_target(s, convert, convert_inst), &object, 1, Str{})
+                                                    : member_result(e, object, convert, convert_inst, conversion_target(s, convert, convert_inst));
                 } else {
                     target = by_reference ? with_address(e, expr(e, through)) : rvalue(e, through);
                 }
                 if (e->why != nullptr) return Val{};
-                if (by_reference && !target.is_lvalue && target.scalar.kind != kPointer) return fail(e, "a call through something that is not a function");
+                if (by_reference && referred_function == 0 && !target.is_lvalue && target.scalar.kind != kPointer) return fail(e, "a call through something that is not a function");
                 ClosureCall call = {};
                 call.name = target.text;
-                call.fn_type = by_reference ? canonical(s, pointed.type) & ~kQualMask : pc.a;
+                call.fn_type = referred_function != 0 ? referred_function : by_reference ? canonical(s, pointed.type) & ~kQualMask : pc.a;
                 call.pointer = true;
                 u32 args[kMaxCallArgs] = {};
                 u32 argc = 0;

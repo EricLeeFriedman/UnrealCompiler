@@ -5671,7 +5671,8 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             const Type vc = canonical_type(s, value.type);
             // (A nullptr_t from a conversion function is made no bool.)
             if (explicit_too && only == kConvertAny && vc.kind == TypeKind::Builtin && vc.builtin == Builtin::NullPtr) continue;
-            if (only == kConvertPointers && vc.kind != TypeKind::Pointer) continue;
+            // (A reference to a function is one too: what it gives is called, or read through, as a pointer is.)
+            if (only == kConvertPointers && vc.kind != TypeKind::Pointer && vc.kind != TypeKind::Function) continue;
             // (A static_cast to int32 of PCG's FPCGDataTypeIdentifier, by its "operator uint32()"
             // beside "operator EPCGDataType()", a scoped enumeration.)
             if (only == kConvertNumbers && (vc.kind != TypeKind::Builtin && (vc.kind != TypeKind::Enum || expr_is_scoped_enum(s, vc)))) continue;

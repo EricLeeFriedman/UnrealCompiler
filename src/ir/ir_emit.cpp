@@ -7219,6 +7219,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // One that stands for a function here ("template <auto Fn>" given a function's name):
         // that function's address.
         TArg given = {};
+        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgLambda) {
+            // (The function a lambda given as "+[] { return 4; }" converts to.)
+            return closure_pointer(e, 0, given.type, static_cast<QualType>(given.value & 0xFFFFFFFFu));
+        }
         if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgFunction &&
             canonical_type(s, given.type).kind == TypeKind::Pointer) {
             const Type pointer = canonical_type(s, given.type);
@@ -7284,6 +7288,20 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             whole.scalar = scalar_of(s, whole.type);
             return whole;
         }
+    }
+    if (d.kind == DeclKind::TemplateValueParam && typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Closure) {
+        // A lambda's closure, "template <auto F = [] { return 4; }>": it holds nothing.
+        static const char kNothing[1] = {};
+        const u32 index = e->m->strings.push(Str{kNothing, 1});
+        e->m->string_units.push(0x81);
+        char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
+        const int len = std::snprintf(name, 24, "@.str.%u", index);
+        Val closure = {};
+        closure.text = Str{name, static_cast<u64>(len)};
+        closure.type = typed.type;
+        closure.scalar = scalar_of(s, typed.type);
+        closure.is_lvalue = true;
+        return closure;
     }
     if (d.kind == DeclKind::TemplateValueParam && typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Record) {
         // An object of a class, "template <TStaticArray A>": a constant with its bytes.
@@ -8962,7 +8980,19 @@ Val binary_expr(Emit* e, u32 node) {
         Expr held = body_expr(&e->typer, n.last);
         Val object = op == Tok::ArrowStar ? arrow_star_object(e, n.first) : expr(e, n.first);
         if (e->why != nullptr) return Val{};
-        return data_member_access(e, op, object, Val{}, n.last, held.type, typed.type);
+        Val offset = {};
+        if (held.type != 0 && canonical_type(s, held.type).kind == TypeKind::Record) {
+            // (An object, of a class that converts to a pointer to a member.)
+            OperandWanted wanted = {};
+            wanted.member = true;
+            const Val converted = expr(e, n.last);
+            if (e->why != nullptr) return Val{};
+            offset = through_conversion(e, converted, false, false, object_as(e, n.last, converted), wanted);
+            held.type = offset.type;
+            if (offset.is_lvalue) offset = load(e, offset);
+            if (e->why != nullptr) return Val{};
+        }
+        return data_member_access(e, op, object, offset, n.last, held.type, typed.type);
     }
     bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
     // (What a comparison gives here is one bit, a bool: C's int is made from it where it is used.)
@@ -9179,6 +9209,8 @@ Val binary_expr(Emit* e, u32 node) {
     v.scalar = want;
     return v;
 }
+
+static Val changed_place(Emit* e, u32 node);
 
 Tok compound_operator(Tok op) {
     switch (op) {
@@ -9513,7 +9545,7 @@ Val assign_expr(Emit* e, u32 node) {
         }
     }
     Val right = op == Tok::Equal ? rvalue_for(e, n.last, body_expr(&e->typer, n.first).type) : rvalue(e, n.last);
-    Val left = expr(e, n.first);
+    Val left = op == Tok::Equal ? expr(e, n.first) : changed_place(e, n.first);
     if (e->why != nullptr) return Val{};
     if (!left.is_lvalue || left.scalar.kind == kNone) return fail(e, "an assignment to this");
     Val value = {};
@@ -9542,7 +9574,7 @@ Val assign_expr(Emit* e, u32 node) {
 
 // ++ and --, before or after: the new value is stored, and `*old` is the value before.
 Val increment(Emit* e, u32 operand, bool up, Val* old) {
-    Val left = expr(e, operand);
+    Val left = changed_place(e, operand);
     if (e->why != nullptr) return Val{};
     if (!left.is_lvalue) return fail(e, "an increment of this");
     if (left.bit_width == 0 && is_atomic(e, left)) {
@@ -10594,6 +10626,27 @@ Val referent_for(Emit* e, Val v, QualType reference) {
         return convert(e, made.is_lvalue ? load(e, made) : made, to, false);
     }
     return through_conversion_to(e, v, to, v.rvalue, false);
+}
+
+// What "++x" or "x += y" changes: the operand `node`, or for an object of a class what its conversion function to a reference gives.
+static Val changed_place(Emit* e, u32 node) {
+    Sema* s = e->s;
+    Val v = expr(e, node);
+    if (e->why != nullptr || !v.is_lvalue || v.scalar.kind != kNone || v.type == 0 || canonical_type(s, v.type).kind != TypeKind::Record) return v;
+    u32 inst = 0;
+    OperandWanted wanted = {};
+    wanted.place = true;
+    const u32 fn = class_operand_function(s, object_as(e, node, v), false, &inst, wanted);
+    const QualType returned = fn != 0 ? conversion_target(s, fn, inst) : 0;
+    if (returned == 0 || is_unresolved(s, returned) || canonical_type(s, returned).kind != TypeKind::LValueRef) return v;
+    const Val made = call_given(e, 0, fn, inst, returned, &v, 1, Str{});
+    if (e->why != nullptr) return Val{};
+    Val object = {};
+    object.text = made.text;
+    object.type = canonical(s, canonical_type(s, returned).a);
+    object.scalar = scalar_of(s, object.type);
+    object.is_lvalue = true;
+    return object;
 }
 
 Str converted_for_reference(Emit* e, u32 arg, QualType to) {
@@ -13149,9 +13202,12 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             if (!pp_column(p->pp, p->toks.data[at].loc, &column)) return fail(e, "the place of a call that is not known");
             return constant(e, type, column);
         }
-        if (wants_function) {
-            // The function the call is in, by its name alone. (clang writes its whole
-            // signature for __builtin_FUNCSIG; that is not composed here.)
+        // (__builtin_FUNCSIG is what __FUNCSIG__ is in that function, as cl.exe writes it.)
+        const bool wants_signature = str_eq(name, str_lit("__builtin_FUNCSIG")) && !p->lang_c;
+        Str signature = wants_signature ? cl_function_signature(s, e->fn, e->inst, e->scratch) : Str{};
+        if (signature.len != 0) file = signature;
+        if (wants_function && signature.len == 0) {
+            // The function the call is in, by its name alone, where its signature is not composed.
             const Decl& in = p->decls.data[e->fn];
             file = in.name != 0 && in.name < kNameSpecial ? ident_text(s, in.name) : str_lit("");
             if (in.name == kNameConstructor || in.name == kNameDestructor) {
@@ -15133,6 +15189,15 @@ Val call_expr(Emit* e, u32 node) {
                 Tok op = tn.kind == NodeKind::Binary ? static_cast<Tok>(tn.op) : Tok::None;
                 u32 right = tn.first != 0 ? p->nodes.data[tn.first].next : 0;
                 Expr held = (op == Tok::ArrowStar || op == Tok::PeriodStar) && right != 0 ? body_expr(&e->typer, right) : Expr{};
+                // (Or an object, of a class that converts to a pointer to a member function.)
+                OperandWanted member_wanted = {};
+                member_wanted.member = true;
+                Expr as_member = {};
+                u32 user_fn = 0;
+                u32 user_inst = 0;
+                const bool converted = op == Tok::ArrowStar && held.type != 0 && canonical_type(s, held.type).kind == TypeKind::Record && !body_callee(&e->typer, through, &user_fn, &user_inst) &&
+                                       class_operand_conversion(s, held, false, &as_member, member_wanted) == 1;
+                if (converted) held = as_member;
                 if (held.type != 0 && canonical_type(s, held.type).kind == TypeKind::MemberPointer) {
                     const Type mc = canonical_type(s, held.type);
                     Scalar held_scalar = scalar_of(s, held.type);
@@ -15164,7 +15229,9 @@ Val call_expr(Emit* e, u32 node) {
                         }
                         by_vbtable = true;
                     }
-                    Val function = rvalue(e, right);
+                    Val function = converted ? expr(e, right) : rvalue(e, right);
+                    if (e->why == nullptr && converted) function = through_conversion(e, function, false, false, object_as(e, right, function), member_wanted);
+                    if (e->why == nullptr && converted && function.is_lvalue) function = load(e, function);
                     if (e->why != nullptr) return Val{};
                     Str on = by_vbtable ? virtual_base_part(e, object.text, canonical(s, object_class) & ~kQualMask, canonical(s, mc.b) & ~kQualMask) : offset_address(e, object.text, offset);
                     if (e->why != nullptr) return Val{};
@@ -15221,14 +15288,15 @@ Val call_expr(Emit* e, u32 node) {
             // (Or an object of a class with no operator(), whose conversion function to a pointer
             // to a function is called first: the call is of what it gives, [over.call.object].)
             bool through_object = false;
+            u32 convert = 0;
+            u32 convert_inst = 0;
             if (pc.kind == TypeKind::Record) {
                 u32 member = 0;
                 u32 member_inst = 0;
                 Why member_why = Why::None;
-                u32 convert_inst = 0;
-                u32 convert = lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No
-                                  ? class_pointer_function(s, type_reference(s, canonical(s, pointed.type), pointed.category != kLvalue), &convert_inst)
-                                  : 0;
+                convert = lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No
+                              ? class_pointer_function(s, type_reference(s, canonical(s, pointed.type), pointed.category != kLvalue), &convert_inst)
+                              : 0;
                 QualType gives = convert != 0 ? conversion_target(s, convert, convert_inst) : 0;
                 const Type gc = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives) : Type{};
                 if (gc.kind == TypeKind::Pointer && canonical_type(s, gc.a).kind == TypeKind::Function) {
@@ -15243,7 +15311,7 @@ Val call_expr(Emit* e, u32 node) {
                 if (through_object) {
                     Val object = expr(e, through);
                     if (e->why != nullptr) return Val{};
-                    target = through_conversion(e, object, false, false, object_as(e, through, object));
+                    target = member_result(e, object, convert, convert_inst, conversion_target(s, convert, convert_inst));
                 } else {
                     target = by_reference ? with_address(e, expr(e, through)) : rvalue(e, through);
                 }
@@ -17680,6 +17748,7 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     }
     u32 at = 0;
     u32 use = 0;
+    const u32 parts = e->temp_count;
     for (u32 i = 0; i < count && e->why == nullptr; ++i) {
         bool pack = p->nodes.data[nodes[i]].kind == NodeKind::Pack;
         u32 node = pack ? p->nodes.data[nodes[i]].first : nodes[i];
@@ -17702,6 +17771,8 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
                     push_clean(e, place, element);
                 } else if (!lasting) {
                     push_temp(e, place, element);
+                } else if (at + 1 < total) {
+                    made_part(e, array, size * at, element);
                 }
             } else {
                 Val value = convert(e, rvalue_for(e, node, element), element, false);
@@ -17715,7 +17786,10 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     if (e->why != nullptr) return;
     ensure_block(e);
     // (Elements that are ended, when the program ends, as the list's variable is.)
-    if (lasting) end_static_member_temporary(e, array, type_array(s, element, total, false));
+    if (lasting) {
+        parts_done(e, parts);
+        end_static_member_temporary(e, array, type_array(s, element, total, false));
+    }
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(array), S(made));
     Str after = offset_address(e, made, 8);
     if (ends) {
@@ -19304,7 +19378,9 @@ static Val expr_here(Emit* e, u32 node) {
                 push_temp(e, v.text, typed.type & ~kQualMask);
                 return v;
             }
-            if (canonical_type(s, typed.type).kind == TypeKind::Closure && (n.first == 0 || p->nodes.data[n.first].next == 0)) {
+            u32 given_first = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            if (given_first != 0 && p->nodes.data[given_first].kind == NodeKind::InitList && p->nodes.data[given_first].first == 0) given_first = p->nodes.data[given_first].next;  // ("L{}")
+            if (canonical_type(s, typed.type).kind == TypeKind::Closure && given_first == 0) {
                 // "L()" of a closure that captures nothing, "using L = decltype([] { ... });": an
                 // object with no bytes to set.
                 u32 size = 0;
@@ -25716,7 +25792,10 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
         e->s->p->decls.data[e->s->insts.data[c.d].tmpl].kind == DeclKind::AliasTemplate) {
         in_alias_template = true;
     }
-    if (c.kind == TypeKind::Closure && ((c.d == 0 && e->typer.body_inst != 0) || in_variable_template || in_alias_template)) {
+    // (Or one that is a template argument, or in a parameter's default, "class T = decltype([] { ... })".)
+    const u64* argument = c.kind == TypeKind::Closure ? e->s->argument_lambdas.find(c.a) : nullptr;
+    const bool in_argument = argument != nullptr && *argument == kLambdaWrittenThere;
+    if (c.kind == TypeKind::Closure && ((c.d == 0 && e->typer.body_inst != 0) || in_variable_template || in_alias_template || in_argument)) {
         // (One of a variable of a namespace or a class, "auto Get = [](int32 I) {...};", given by
         // a template's default argument: empty, generated as where it is written.)
         i32 index = namespace_lambda(e, c);
@@ -26156,10 +26235,13 @@ i32 namespace_lambda(Emit* e, const Type& c) {
     // closure is that instance's, `c.d`.)
     bool of_alias_template = vd.kind == DeclKind::Typedef && (vd.flags & kDeclTemplated) && c.d != 0 && p->scopes.data[vd.scope].kind == ScopeKind::Namespace;
     if (of_alias_template) in_type = true;
+    // (Or a template argument, "B<[] { return 4; }>", a parameter's default, or what a function's variable given as one holds.)
+    const bool in_argument = s->argument_lambdas.find(c.a) != nullptr;
+    if (in_argument) in_type = true;
     if (!in_type && (vd.kind != DeclKind::Var || vd.init != c.a || (p->scopes.data[vd.scope].kind != ScopeKind::Namespace && !in_class))) return -1;
     // (Or a variable template's specialization, "template <int X> constexpr auto F = [](auto& x) {...};".)
     bool of_variable_template = c.d != 0 && s->insts.data[c.d].tmpl != 0 && p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::VarTemplate;
-    if (c.d != 0 && !in_class && !of_variable_template && !of_alias_template) return -1;
+    if (c.d != 0 && !in_class && !of_variable_template && !of_alias_template && !in_argument) return -1;
     i32 known = -1;
     for (u32 i = 0; i < e->m->lambdas.count && known < 0; ++i) {
         if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == c.d) known = static_cast<i32>(i);

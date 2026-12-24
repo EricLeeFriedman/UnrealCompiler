@@ -4662,6 +4662,13 @@ int expr_converts(Sema* s, const Expr& value, QualType to) {
     return c.rank == Rank::None ? 0 : c.rank == Rank::Unknown ? -1 : 1;
 }
 
+int expr_conversion_order(Sema* s, const Expr& value, QualType a, QualType b) {
+    const Conv to_a = convert_argument(s, value, a);
+    const Conv to_b = convert_argument(s, value, b);
+    if (to_a.rank == Rank::None || to_b.rank == Rank::None || to_a.rank == Rank::Unknown || to_b.rank == Rank::Unknown) return 0;
+    return -compare_conv(to_a, to_b);
+}
+
 // Whether `value` is a class made by value from its own lvalue that its copy constructor, deleted, cannot make.
 bool expr_copy_deleted(Sema* s, const Expr& value, QualType to) { return convert_argument(s, value, to).deleted_copy; }
 

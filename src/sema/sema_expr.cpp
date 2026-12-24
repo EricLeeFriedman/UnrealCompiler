@@ -2602,7 +2602,10 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     if (function_pointer) {
         const QualType pointer = c.kind == TypeKind::Function ? type_pointer(s, canonical(s, e.type) & ~kQualMask) : canonical(s, e.type) & ~kQualMask;
         const Type pc = type_of(s, pointer);
-        if (pc.kind != TypeKind::Pointer || canonical_type(s, pc.a).kind != TypeKind::Function) return unknown();
+        const Type f = pc.kind == TypeKind::Pointer ? canonical_type(s, pc.a) : Type{};
+        if (f.kind != TypeKind::Function) return unknown();
+        // (Of a function that is noexcept, which is not written: a pointer to one that may throw.)
+        if (f.flags & kTypeNoexcept) return lvalue(type_pointer(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~kTypeNoexcept))) | quals);
         return lvalue(pointer | quals);
     }
     if (stars != 0) {

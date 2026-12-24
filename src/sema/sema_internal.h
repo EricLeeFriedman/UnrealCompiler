@@ -1333,6 +1333,8 @@ bool similar_types(Sema* s, QualType a, QualType b);
 bool param_expands_pack(Sema* s, QualType t);  // type_expands_pack
 // Whether `value` converts implicitly to type `to`: 1, 0, or -1 if that is not judged.
 int expr_converts(Sema* s, const Expr& value, QualType to);
+// Which conversion of `value` is the better one, [over.ics.rank]: 1 to type `a`, -1 to type `b`, 0 neither or not judged.
+int expr_conversion_order(Sema* s, const Expr& value, QualType a, QualType b);
 bool expr_copy_deleted(Sema* s, const Expr& value, QualType to);
 // Whether an object of class `cls` can be made into `to` by one of its conversion functions,
 // its bases' included: 1 if so, 0 if not, -1 if that is not known.

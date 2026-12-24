@@ -1423,8 +1423,48 @@ bool spread(Folder* f) {
     return true;
 }
 
+// The last of the inserts that put a vector together from its own lanes, one after another: that vector.
+Operand put_together(Folder* f) {
+    Module* m = f->m;
+    const u64 count = m->types.data[f->inst->type].count;
+    if (count > 32) return 0;
+    Operand whole = 0;
+    u32 lanes = 0;
+    const Inst* inst = f->inst;
+    for (u32 steps = 0; steps < 32; steps++) {
+        if (!inst || inst->op != OP_INSERTELEMENT) return 0;
+        const u32* x = f->b->extra.data + inst->a;
+        const Inst* lane = made_by(f, x[1]);
+        const u32* y = lane && lane->op == OP_EXTRACTELEMENT ? f->b->extra.data + lane->b : nullptr;
+        i64 to = 0, from = 0;
+        if (!y || y[0] != f->inst->type || !int_value(m, x[2], x[3], &to) || !int_value(m, y[1], y[2], &from) || to != from || to < 0 || static_cast<u64>(to) >= count) return 0;
+        if (whole && whole != lane->a) return 0;
+        whole = lane->a;
+        lanes |= 1u << to;
+        if (lanes == static_cast<u32>((u64{1} << count) - 1)) return whole;
+        inst = made_by(f, x[0]);
+    }
+    return 0;
+}
+
+// The constant in one lane of a vector, also of one that numbers were put into, or 0.
+Operand constant_lane(const Folder* f, Operand vector, u32 at) {
+    for (u32 steps = 0; steps < 8; steps++) {
+        if (const Operand k = constant_element(f->m, vector, at)) return k;
+        const Inst* made = made_by(f, vector);
+        if (!made || made->op != OP_INSERTELEMENT) return 0;
+        const u32* x = f->b->extra.data + made->a;
+        i64 put = 0;
+        if (!int_value(f->m, x[2], x[3], &put)) return 0;
+        if (put == at) return is_value(x[1]) ? 0 : x[1];
+        vector = x[0];
+    }
+    return 0;
+}
+
 Operand fold_insertelement(Folder* f) {
     Module* m = f->m;
+    if (const Operand whole = put_together(f)) return whole;
     const u32* x = f->b->extra.data + f->inst->a;
     const Type type = m->types.data[f->inst->type];
     i64 at = 0;
@@ -1582,11 +1622,11 @@ Operand fold_shuffle(Folder* f) {
         for (u64 k = 0; k < count && same; k++) same = x[3 + k] == k;
         if (same) return x[0];
     }
-    if (count > 16 || is_value(x[0]) || is_value(x[1])) return 0;
+    if (count > 16) return 0;
     Operand elems[16] = {};
     for (u64 k = 0; k < count; k++) {
         const u32 lane = x[3 + k];
-        elems[k] = lane == 0xFFFFFFFF ? op_const(C_UNDEF) : constant_element(m, x[lane >= from], static_cast<u32>(lane >= from ? lane - from : lane));
+        elems[k] = lane == 0xFFFFFFFF ? op_const(C_UNDEF) : constant_lane(f, x[lane >= from], static_cast<u32>(lane >= from ? lane - from : lane));
         if (!elems[k]) return 0;
     }
     return constant_vector(m, type, elems);

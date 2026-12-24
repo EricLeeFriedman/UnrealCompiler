@@ -823,11 +823,13 @@ void learn(Driver* d, u32 index) {
     FnInfo* info = &o->info[index];
     bool unwinds = false, edge_out = false;
     bool memory = f.block_count > MOST_PURE_BLOCKS, traps = false;  // it may do something with memory; it may divide
-    u32 size = 0;
+    u32 size = 0, vectors = 0;
     u64 slots = 0;
     for (u32 i = f.arg_count; i < f.inst_count; i++) {
         const Inst& inst = m->insts.data[f.first_inst + i];
-        size += inst_size(o, extra, inst);
+        const u32 own = inst_size(o, extra, inst);
+        size += own;
+        if (m->types.data[inst.type].kind == TY_VECTOR) vectors += own;
         switch (inst.op) {
             case OP_ALLOCA: {
                 u64 bytes = 0;
@@ -867,6 +869,7 @@ void learn(Driver* d, u32 index) {
     info->only_ends = info->has_pads && !info->inner_unwind && !edge_out && only_ends(m, f);
     info->size = size;
     info->straight = f.block_count == 1;
+    info->of_vectors = vectors * 2 >= size && vectors;
     info->slots = slots < 0xFFFFFFFF ? static_cast<u32>(slots) : 0xFFFFFFFF;
     const Symbol& s = m->symbols.data[f.symbol];
     if (!unwinds && !edge_out && opt_on(o, OPT_UNWIND) && body_is_known(s)) o->sym[f.symbol] |= SYM_NOUNWIND;

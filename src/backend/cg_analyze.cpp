@@ -896,6 +896,8 @@ void find_loop_depths(Analysis* an) {
     temp_end(temp);
 }
 
+}  // namespace
+
 // The compile-time distance `inst` (a ptradd or getelementptr) moves its base by, and its one index
 // that is not constant with its scale. False when it has more, or one that is not 64 bits.
 bool address_parts(FnCg* c, const Inst& inst, Operand* base, Operand* index, u64* scale, i64* disp) {
@@ -939,6 +941,8 @@ bool address_parts(FnCg* c, const Inst& inst, Operand* base, Operand* index, u64
     }
     return true;
 }
+
+namespace {
 
 void count_uses(Analysis* an) {
     FnCg* c = an->c;

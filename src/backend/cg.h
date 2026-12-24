@@ -752,6 +752,8 @@ void gen_extractelement(FnCg* c, u32 i, const Inst& inst);
 void gen_insertelement(FnCg* c, u32 i, const Inst& inst);
 // Whether a load of a vector says that its address is a multiple of 16, as other instructions than a load need it.
 bool is_aligned_16(FnCg* c, const Inst& load);
+// What a ptradd or getelementptr with at most one index that is not constant adds to its base (cg_analyze.cpp).
+bool address_parts(FnCg* c, const Inst& inst, Operand* base, Operand* index, u64* scale, i64* disp);
 // The vector of which `inst` can read the lanes it wants from memory, if that is what a load is of; or 0.
 Operand lanes_read(FnCg* c, const Inst& inst);
 void gen_shuffle(FnCg* c, u32 i, const Inst& inst);

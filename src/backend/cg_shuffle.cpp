@@ -563,7 +563,21 @@ static bool doubles_half(FnCg* c, const Inst& inst) {
 bool takes_half(FnCg* c, const Inst& inst) { return widens_half(c, inst) || doubles_half(c, inst); }
 
 bool is_aligned_16(FnCg* c, const Inst& load) {
-    return ((load.flags & MEM_ALIGN) ? u64{1} << ((load.flags & MEM_ALIGN) - 1) : type_align(c->m, load.type)) >= 16;
+    if (((load.flags & MEM_ALIGN) ? u64{1} << ((load.flags & MEM_ALIGN) - 1) : type_align(c->m, load.type)) >= 16) return true;
+    // (Not all that load from a stack slot know that they do.)
+    Operand from = load.a;
+    i64 at = 0;
+    for (u32 steps = 0; steps < 4 && is_value(from); steps++) {
+        const Inst& made = c->insts[op_payload(from) - 1];
+        if (made.op == OP_ALLOCA) return (made.flags & MEM_ALIGN) && (u64{1} << ((made.flags & MEM_ALIGN) - 1)) >= 16 && at % 16 == 0;
+        Operand base = 0, index = 0;
+        u64 scale = 0;
+        i64 disp = 0;
+        if ((made.op != OP_PTRADD && made.op != OP_GEP) || !address_parts(c, made, &base, &index, &scale, &disp) || index) return false;
+        at += disp;
+        from = base;
+    }
+    return false;
 }
 
 Operand lanes_read(FnCg* c, const Inst& inst) {

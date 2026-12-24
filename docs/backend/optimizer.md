@@ -93,7 +93,7 @@ For each function:
 1. **Inline.** The function is copied with the bodies of the calls it takes in spliced into place. The
    callee must be defined in the module. `__forceinline` is always taken; otherwise the callee's size
    after its own optimization, less what the call itself costs, must be small: 45 instructions, 65 when the
-   programmer wrote `inline`, and half as many again when it is one block, as LLVM has it. The size is counted for this call (`size_here`): what
+   programmer wrote `inline`, and half as many again when it is one block, and when half of it or more is about vectors, as LLVM has it. The size is counted for this call (`size_here`): what
    a constant that is passed decides, and loads and stores through a pointer to one of the caller's own slots, are likely to go. A callee's fixed stack
    slots move to the caller's entry, and one with more than 4 KB of them, or that brings the caller past 4 KB
    taken in, is not inlined: they would be there for as long as the caller runs. In a caller that handles exceptions, the callee's calls unwind to
@@ -203,6 +203,9 @@ that grows says how many it has, and then one more. So does a `memset` or a copy
 it does not go over the end (`nsw`): that the last index of an array, `n - 1`, is not negative is `n > 0`. Not for a loop's counter, which would be needed
 as it was and as it is next. Two comparisons of one number that make a row of numbers together are one, and need no subtraction if the
 row starts with the least number or ends with the most (`row_question`, `opt_fold.cpp`).
+
+**Vectors.** One that is put together from all lanes of another in their order is that one (`put_together`), and a shuffle that only takes lanes
+with constants in them is a constant (`constant_lane`). Where `opt_pack` makes a vector of what another was made of, it looks at both again (`fold_vectors`).
 
 **Copies by the C library.** `memcpy`, `memmove` and `memset` with a size that is known, up to 128 bytes (32 for `memmove`), are LLVM's
 own from then on (`write_library`, `opt_rebuild.cpp`): those of 1, 2, 4, 8 and 16 bytes become a load and a store, a slot that is copied through

@@ -868,6 +868,14 @@ static bool fits(FnCg* c, Operand o, u32 bits) {
     return made.op == OP_AND ? by >> bits == 0 : type_info(c, made.type).bits <= bits + static_cast<u64>(by);
 }
 
+// Whether a value is a phi that gets what it is next at the end of a block.
+static bool changes_here(FnCg* c, u32 value, u32 block) {
+    if (c->insts[value].op != OP_PHI) return false;
+    bool changes = false;
+    visit_successors(c, terminator(c, block), [&](u32 to) { changes |= to == c->block_of[value]; });
+    return changes;
+}
+
 void gen_cast(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     const TyInfo to_type = type_info(c, inst.type), from_type = type_info(c, inst.b);
@@ -885,14 +893,14 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
                 def_done(c, i, to_type.bits == 32 ? VF_ZX : u8{0});
                 return;
             }
-            // The same bits as a value that stays in its register: another name for it. (A phi's changes
-            // at the end of a block, where this may still be wanted.)
+            // The same bits as a value that stays in its register: another name for it. (A phi's changes at the end
+            // of a block that goes to the phi's, where this may still be wanted.)
             const bool cut = inst.op == OP_TRUNC && c->values[i].size > to_type.size;  // (wanted with zeroes above it)
             const bool address = (inst.op == OP_PTRTOINT || inst.op == OP_INTTOPTR) && to_type.size == 8 && from_type.size == 8;
             if (is_value(inst.a) && !cut && !(c->values[i].flags & VF_CROSS) && (inst.op == OP_TRUNC || inst.op == OP_ZEXT || address)) {
                 const Value from = *value_of(c, inst.a);
                 if (from.reg == NO_REG && home_reg(c, &from) != NO_REG && !(from.flags & VF_ALIAS) && !c->vars[from.var].is_alloca && !c->vars[from.var].doubled &&
-                    c->insts[op_payload(inst.a) - 1].op != OP_PHI && (inst.op == OP_TRUNC || address || (from.flags & VF_ZX))) {
+                    !changes_here(c, op_payload(inst.a) - 1, c->block_of[i]) && (inst.op == OP_TRUNC || address || (from.flags & VF_ZX))) {
                     c->values[i].flags |= VF_ALIAS | (inst.op == OP_ZEXT ? VF_ZX : 0);
                     c->values[i].var = from.var;
                     consume(c, inst.a);

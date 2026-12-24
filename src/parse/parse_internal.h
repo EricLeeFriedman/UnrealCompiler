@@ -303,6 +303,8 @@ bool parse_type_id(Parser* p, DeclCtx ctx);
 bool parse_unary_expression(Parser* p);  // (an operand as "sizeof" takes: "typeof x")
 // "(" type-id ")" starts here, with only a known type inside.
 bool paren_holds_type(Parser* p);
+// Whether a name nothing seen declares is a type of a base class that is not followed here.
+bool type_of_base(const Parser* p, const NameInfo& n);
 // True if a type-id starts here and ends before `closer`; does not move.
 bool peek_type_id(Parser* p, DeclCtx ctx, Tok closer);
 

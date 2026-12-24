@@ -2799,6 +2799,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 break;
             default: break;
         }
+        if (ok && !is_type && type_of_base(p, n)) is_type = guessed = true;
         if (!ok || !is_type) {
             if (kept) look_end(p, name_mark);
             break;

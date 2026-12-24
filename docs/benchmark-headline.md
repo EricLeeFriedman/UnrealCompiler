@@ -38,7 +38,7 @@ The BlankCpp project's editor target, as the three rows build it:
 | Target | `BlankCppEditor` with `-Project=<repo>\projects\BlankCpp\BlankCpp.uproject` | `bench.json`, project `blank` |
 | Platform, configuration | `Win64 Development` | `bench.json` |
 | Unity | on (UBT's default; no `-DisableUnity`) | `bench.json`, `unity.on` |
-| Debug info | none: `-NoDebugInfo` for UBT; our modules are planned without `--debug-info` | `headline.py` |
+| Debug info | none: `-NoDebugInfo` for UBT; our modules are planned without it. With `run --debug-info`, all rows make UBT's default (full, with PDBs) | `headline.py` |
 | Processes | 12 at once: `-MaxParallelActions=12` for UBT, `--jobs 12` for ucc-build | `headline.py --jobs` |
 | Executor flags | `-NoXGE -NoSNDBS -NoFASTBuild -UBADisableRemote -UBADisableHorde -nocache` (this machine only, no cache) | `bench.json`, `executor_args` |
 | Other UBT flags | `-WaitMutex -NoHotReloadFromIDE -Timestamps`; no `-Timing` or `/Bt+` captures | `bench.json`, `common_ubt_args` |
@@ -151,6 +151,13 @@ frontend starts from shared PCH images and hands its module on in memory. `--bac
 backend make the objects (`UCC_BACKEND=ours`, [self-host.md](self-host.md#the-switch)); the default is
 LLVM. `results.json` then counts who made the objects under `compiled_by`, and each repetition has its
 own log and starts with an empty cache. Make the package with `tools\package\make_package.py`.
+
+**With debug information.** `run --debug-info` leaves `-NoDebugInfo` off every UBT command, so
+UBT's default applies (full debug info and PDBs), and plans our modules with `--debug-info`. A
+package takes the setting from its `ucc.cfg`: keep `frontend_debug_info = 1` (as packaged) for a
+run with debug info and take the line out for one without. A run whose package disagrees stops
+before it builds. Report such a run as "with debug information". Our debug information leaves out
+some of what LLVM writes ([backend/codegen.md](backend/codegen.md#debug-information)).
 
 **With history.** `run ours --history` passes `--history <results>\ucc-build-history.txt` to
 ucc-build (both of `build`'s passes). ucc-build then orders its actions by the times of earlier

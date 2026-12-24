@@ -229,6 +229,9 @@ static bool same_arguments(Parser* p, u32 a, u32 a_end, u32 a_scope, u32 b, u32 
     bool argument_starts = true;
     u32 depth = 0;
     for (;;) {
+        // (The whole list too: "D<int>::f" of "template <> struct D<int, void>".)
+        if (defaults && depth == 0 && a == a_end && b < b_end && p->toks.data[b].kind == Tok::Comma) return inside_lists(p, b, b_end, 1);
+        if (defaults && depth == 0 && b == b_end && a < a_end && p->toks.data[a].kind == Tok::Comma) return inside_lists(p, a, a_end, 1);
         // (A list closed by the ">>" that closes the whole too has no token of its own here:
         // the rest of the other's is in it.)
         if (defaults && depth != 0 && a == a_end && b < b_end && p->toks.data[b].kind == Tok::Comma) return inside_lists(p, b, b_end, depth);
@@ -364,6 +367,26 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
         if (sure) break;
     }
     return first;
+}
+
+// The scopes of the specializations written before class template `tmpl` was defined, where it was only declared, linked from
+// `scope`, the definition's: "D<int>::f" names a member of one of them after it too.
+static void link_earlier_specializations(Parser* p, u32 tmpl, u32 scope) {
+    const u32 home = p->decls.data[tmpl].scope;
+    for (u32 x = p->decls.data[tmpl].prev_named; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.kind != DeclKind::ClassTemplate || d.scope != home || d.target == 0) continue;
+        // (The first of them stands for the template's own scope, and links to the others.)
+        const u32 first = p->decls.data[d.target].own_scope;
+        const u32 owner = first != 0 ? p->scopes.data[first].owner : 0;
+        if (owner == 0 || !(p->decls.data[owner].flags & kDeclSpecialization)) continue;
+        scope_link(p, scope, first);
+        for (u32 l = p->scopes.data[first].first_link; l != 0; l = p->links.data[l].next) {
+            const u32 other = p->links.data[l].scope;
+            const u32 of = p->scopes.data[other].kind == ScopeKind::Class ? p->scopes.data[other].owner : 0;
+            if (of != 0 && (p->decls.data[of].flags & kDeclSpecialization) && p->decls.data[of].target == p->decls.data[owner].target) scope_link(p, scope, other);
+        }
+    }
 }
 
 // "UScriptStruct* TBaseStructure<FColor>::Get() { ... }", with no template head: a member of
@@ -922,6 +945,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         }
     }
     if (name != 0) declare_hidden(p, DeclKind::Class, name, class_scope, cls);
+    if (c.is_template && !qualified && p->decls.data[cls].parent != 0) link_earlier_specializations(p, p->decls.data[cls].parent, class_scope);
     if ((has_args || c.is_specialization) && found != 0) {
         // Names looked up through the template are also looked for in its specializations.
         bool dependent = false;

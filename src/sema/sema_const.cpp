@@ -1233,6 +1233,8 @@ bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst) {
                         case Found::Unknown: return fail(e, why);
                         default: return fail(e, Why::Substitution);
                     }
+                    // (Declared by two unrelated bases, "&Derived::flow" of "struct Derived : T, Fallback": ambiguous.)
+                    if (name.kind == Tok::Identifier && member_in_unrelated_bases(s, ct.a, ct.d, name.ident)) return fail(e, Why::Substitution);
                     decl = found;
                     inst = found_inst;
                     resolved = true;

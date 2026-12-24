@@ -137,6 +137,7 @@ struct MoveDeclared {
     bool anything;           // one of those, an operator= or a destructor: it is not given the plain ones
     bool hidden_ctor;        // a copy or move constructor that is private or protected
     bool hidden_assign;      // such an operator=
+    bool nobodys;            // one of these is private, in a class with no friend and no class in it
 };
 
 static bool move_declared(Sema* s, u32 decl, u32 inst, MoveDeclared* out);
@@ -2944,12 +2945,23 @@ static bool move_declared(Sema* s, u32 decl, u32 inst, MoveDeclared* out) {
     Why why = Why::None;
     if (!class_pattern(s, decl, inst, &def, &env, &why)) return false;
     *out = MoveDeclared{};
+    // Whether something other than a derived class may name the class's private members: a friend, or a class in it.
+    bool others = false;
+    for (u32 c = p->decls.data[def].first_child; c != 0 && !others; c = p->decls.data[c].next) {
+        const Decl& member = p->decls.data[c];
+        others = (member.flags & kDeclFriend) != 0 || member.kind == DeclKind::ClassTemplate || (member.kind == DeclKind::Class && !(member.flags & kDeclHidden));
+    }
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];
         if (member.flags & kDeclFriend) continue;
         const u8 access = member.reserved & kDeclAccessMask;
-        const bool hidden = access == kDeclPrivate || access == kDeclProtected;
+        // (One deleted is no more there for a friend than for the rest: "private: Entry(const Entry&) = delete;".)
+        const DeclSyntax* sx = syntax_or_null(s, c);
+        const bool deleted = sx != nullptr && (sx->extra & kSyntaxDeleted) != 0;
+        const bool nobodys = access == kDeclPrivate && !others;
+        const bool hidden = !deleted && (access == kDeclProtected || access == kDeclPrivate) && !nobodys;
         if (member.name == kNameOperatorTok + static_cast<u32>(Tok::Equal) && hidden) out->hidden_assign = true;
+        if (member.name == kNameOperatorTok + static_cast<u32>(Tok::Equal) && nobodys) out->nobodys = true;
         if (member.name == kNameDestructor || member.name == kNameOperatorTok + static_cast<u32>(Tok::Equal)) out->anything = true;
         if (member.name != kNameConstructor) continue;
         if (member.kind == DeclKind::FunctionTemplate) out->copy_or_move_ctor = true;
@@ -2966,6 +2978,7 @@ static bool move_declared(Sema* s, u32 decl, u32 inst, MoveDeclared* out) {
         if (target.kind == TypeKind::Record && target.a == tag_key(s, decl) && (target.d == inst || target.d == env)) {
             out->copy_or_move_ctor = true;
             if (hidden) out->hidden_ctor = true;
+            if (nobodys) out->nobodys = true;
         }
     }
     if (out->copy_or_move_ctor) out->anything = true;
@@ -3019,7 +3032,7 @@ static bool move_restricted_walk(Sema* s, Entity cls, u32 depth) {
     if (facts & (kClassMoveNoCopy | kClassDeletedCopy | kClassDeletedCopyAssign)) return true;
     if (declares_deleted_move(s, cls, false) || declares_deleted_move(s, cls, true)) return true;
     MoveDeclared declared = {};
-    if (!move_declared(s, cls.decl, cls.inst, &declared) || declared.anything) return false;
+    if (!move_declared(s, cls.decl, cls.inst, &declared) || declared.anything) return declared.nobodys;
     u32 def = 0;
     u32 env = 0;
     if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
@@ -3067,7 +3080,8 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls) {
     if (declared.anything) {
         return !assign && (facts & kClassMoveNoCopy) && !declared.copy_or_move_ctor ? Answer::No : Answer::Unknown;
     }
-    if (facts & (kClassUnknown | kClassPolymorphic | kClassVirtualBases | kClassDeletedDtor)) return Answer::Unknown;
+    if (facts & (kClassUnknown | kClassVirtualBases | kClassDeletedDtor)) return Answer::Unknown;
+    if (trivially && (facts & kClassPolymorphic)) return Answer::Unknown;
     u32 def = 0;
     u32 env = 0;
     const BaseSpec* bases = nullptr;

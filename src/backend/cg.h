@@ -245,6 +245,8 @@ struct FnCg {
     u32* arriving;       // by position: registers that variables have where the block starts; or null, when that is not known
     u32* lent;           // by position: those they may not, which variables have there; or null
     Lending lend;
+    const u32* last_use; // by instruction: where the code is that needs a value without a variable last, in its block; or null
+    u32 leaving;         // registers of variables in the first block, in which an argument is that is not needed there any more when they are made
     u32* temporaries;    // by position: how many general registers they want at once there, and in the upper half xmm registers; or null
     bool out_of_registers;
     u32 locked;          // registers this instruction is using

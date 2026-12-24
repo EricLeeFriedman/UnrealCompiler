@@ -1195,6 +1195,7 @@ void find_live_ranges(Analysis* an) {
             visit_uses(c, inst, [&](Operand o, UseKind) { use(use, o, k, at, value && o == first ? v.var : 0); });
         }
     }
+    c->last_use = last_use;
     if (last_use) count_temporaries(c, last_use);
     // Live around the loops it is used in: a value made before a loop and used in it lives to the
     // loop's end; what a variable of the program holds may come from any round of any loop it is in.

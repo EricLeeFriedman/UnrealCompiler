@@ -599,7 +599,7 @@ Reg def_reg(FnCg* c, u32 i, Reg prefer) {
     if (home != NO_REG) return home;
     Reg r = prefer;
     bool ours = r != NO_REG && r != SCRATCH && r != XSCRATCH && (class_mask(c, v->cls) & reg_bit(r)) && !c->owner[r];
-    if (const Reg wanted = !ours && c->passed_in && c->passed_in[i] ? static_cast<Reg>(c->passed_in[i] - 1) : NO_REG;
+    if (const Reg wanted = c->passed_in && c->passed_in[i] ? static_cast<Reg>(c->passed_in[i] - 1) : NO_REG;
         wanted != NO_REG && (class_mask(c, v->cls) & ~c->locked & ~c->taken & reg_bit(wanted)) && !c->owner[wanted]) {
         r = wanted;
     } else if (!ours) {
@@ -829,6 +829,13 @@ void enter_block(FnCg* c) {
         follows = (t.op == OP_BR && t.a == c->block) || (t.op == OP_INVOKE && reinterpret_cast<const CallWords*>(c->extra + t.a)->normal == c->block);
         if (t.op == OP_CONDBR) visit_successors(c, t, [&](u32 to) { follows |= to == c->block; });
     }
+    // (An argument that a variable has taken the register of: see FnCg::leaving.)
+    for (u32 left = c->leaving; left; left &= left - 1) {
+        const u32 r = static_cast<u32>(std::countr_zero(left));
+        if (c->owner[r]) c->values[c->owner[r] - 1].reg = NO_REG;
+        c->owner[r] = 0;
+    }
+    c->leaving = 0;
     c->temps = (c->temps | LENT) & ~(c->lent ? c->lent[c->at] & LENT : 0);
     for (u32 left = c->temps | LENT; left; left &= left - 1) {
         u32 r = static_cast<u32>(std::countr_zero(left));

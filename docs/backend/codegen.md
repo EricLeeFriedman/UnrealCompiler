@@ -42,6 +42,8 @@ parts are, what is not generated yet, and how it is tested.
   loops of up to 1024 bytes, in functions without exceptions.
 - **Names for registers**: the low bits of a value are its own register under another name. A value made only for such a name
   gets a register of its own only when the name has one too (`loses_its_name`), or it would be given away too early.
+- **What a later block passes to a call** is made in the call's register too (`passed_registers`), as in `if (p) Free(p)`: also in one that
+  an argument of the function is in, from where that ends (`left_by_arguments`, `FnCg::leaving`).
 - **Where arguments of a call are made** (`find_passed`): a value that is passed in a register is made in that register if it is
   free, and so is what it is made from in place.
 - **Loads and bit tests.** A load with one use is part of the instruction that uses it (`add`, `cmp`, `mulsd` and the like

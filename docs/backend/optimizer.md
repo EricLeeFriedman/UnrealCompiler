@@ -112,7 +112,8 @@ For each function:
      two addresses, when both are of slots or were just read, is one of the two values (`load_either`): "the smaller of
      two" takes and gives addresses, and would keep both on the stack;
    - *folding*: constants, identities (`x + 0`), casts of casts and of numbers known to be small, shifts and masks of numbers put together from others (`bits_of`, `only_for`), address arithmetic added up, compares
-     and selects with a known answer, conversions and shuffles of constant vectors. An index into structs of a size that is
+     and selects with a known answer, distances and comparisons of two addresses made from one (`places_of`: the length of
+     a list written in the code is a constant), whether a compare-and-exchange did it (its own answer, `ask_exchange`), conversions and shuffles of constant vectors. An index into structs of a size that is
      no power of two is multiplied by an instruction of its own (`write_index`), so another use of it is not another
      multiplication. The remainder of a division by a constant is made from the quotient, which one of the two often
      wants next to it (`write_remainder`);
@@ -121,7 +122,8 @@ For each function:
      loaded from beside each other are one load (`load_whole`). What is written to a slot nothing reads is not written;
    - *bits moved around*: shifts and masks that turn a number around, or its bytes, are one instruction
      (`move_bits`): each byte of an `or` is followed to where it came from, so it does not matter in what order it was written;
-   - *branches*: a branch on a known condition goes one way, and blocks no longer reached are never
+   - *branches*: what a branch found out answers the compares after it (`answer`): the opposite one, one with its operands
+     the other way around, one of the same number with another constant. A branch on a known condition goes one way, and blocks no longer reached are never
      visited, so their code costs nothing.
 3. **Clean.** Backward: what nothing uses is dropped, blocks with one way in are joined to the block
    before, empty blocks disappear, and a small `if` that only chooses a value becomes a `select`.
@@ -129,8 +131,12 @@ For each function:
    `call`, and the cleanup only it could reach goes away), and that all it does is to make its result: a small function
    with no loads and stores, that calls only such functions and certainly returns.
 
-At the end, `linkonce_odr` and internal functions nothing refers to any more are dropped, which is
-where inlining pays back its cost: they are not generated, written or linked.
+At the end, `linkonce_odr` and internal functions and variables nothing refers to any more are dropped,
+which is where inlining pays back its cost: they are not generated, written or linked. What only they refer
+to goes too. A variable in a section of its own stays, as do all of a COMDAT when one of them does. Most of
+what goes is `inline constexpr` constants of headers, which every file that includes them would hold: without
+them the objects of 28 of Unreal's files are a third smaller (7.2 MB, now 4.8 MB). A debugger still knows a
+dropped constant that is a number: it is described by its value.
 
 Not there yet: the list of functions inlined, and "only reads memory".
 
@@ -178,6 +184,23 @@ each one test (`join_tests`), and `a != 0 || b != 0` is one test of `a | b`. A l
 `opt_rebuild.cpp`), and `(x | some) & others` masks first, so that the constants of fields written one after another come
 together. A store that another one in its block writes over goes, when nothing between them can read what it wrote (`find_overwritten`,
 `opt_clean.cpp`; switched off with `l`).
+
+**Copies by the C library.** `memcpy`, `memmove` and `memset` with a size that is known, up to 128 bytes (32 for `memmove`), are LLVM's
+own from then on (`write_library`, `opt_rebuild.cpp`): those of 1, 2, 4, 8 and 16 bytes become a load and a store, a slot that is copied through
+goes away, and the code generator writes the others without a call. A longer one, or one of unknown size, stays a call.
+
+**Other functions of the C library** (`library_flags`, `opt.cpp`). `sqrt`, `fabs` and those of a float are the processor's instruction (`write_math`), as with
+clang-cl, which does not keep the `errno` of a negative number either; the root of a float worked out as a double's is a float's. `strlen` and
+`wcslen` of a string written in the program, or of one of two, are numbers (`length_of`). `sin`, `pow`, `floor` and the like only
+compute (`library_flags`): what is known of memory is known after them, and one that is not used is not called.
+
+**Zeroes.** What `memset` filled with zeroes is remembered (a `Known` of type `T_VOID`, any number of bytes; what is written into it leaves the
+parts before and after). A load there is a zero, and a zero is not stored there again (`zero_there`): `T x{}` fills an object, and its
+constructor and those of its members often do the same.
+
+**Slots not known elsewhere yet** (`is_local`). A slot whose address is given out is as private as any other until it is: no path may lead from the
+first place that gives it out to where the question is asked, which is so when that place comes later in the order of blocks and no loop goes back
+over it (`find_loop_ends`).
 
 **Short loops** (`opt_unroll.cpp`). Before that, a `for` loop whose counter starts, ends and steps by constants, and goes
 around at most 16 times, is written out: one copy of its body for each round, when all copies together are small (160
@@ -241,7 +264,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `l` | what was loaded or stored before is loaded again, and small copies stay calls of `memcpy` |
 | `b` | branches on a known condition stay, and blocks are not joined |
 | `u` | nothing is learned of whether a function throws |
-| `d` | functions nothing refers to stay |
+| `d` | functions and variables nothing refers to stay |
 | `t` | loops that test at their start keep doing so |
 | `w` | short loops with a known number of rounds are not written out |
 | `s` | a counter that is widened with its sign keeps its 32 bits |

@@ -175,7 +175,7 @@ enum Opcode : u8 {
                         // element: which element of the two (0xFFFFFFFF: any)
     OP_ATOMICRMW,  // sub: RMW_*; type: the value's; a: the address; b: the value; flags: MEM_*
     OP_CMPXCHG,    // type: the value's; a: x; flags: MEM_*. x: address, expected, new, the result's type
-    OP_FENCE,      // flags: MEM_ORDER
+    OP_FENCE,      // flags: MEM_ORDER, MEM_THREAD
     OP_VA_ARG,     // type; a: the va_list's address
     // Terminators.
     OP_RET,          // type: the value's, or void; a: the value
@@ -217,6 +217,7 @@ enum : u16 {
     MEM_ALIGN = 63, MEM_VOLATILE = 64, MEM_WEAK = 128,
     MEM_ORDER_SHIFT = 8, MEM_ORDER = 7 << 8,   // AtomicOrder; a cmpxchg's on success
     MEM_FAIL_SHIFT = 11, MEM_FAIL = 7 << 11,   // a cmpxchg's on failure
+    MEM_THREAD = 128,                          // (on a fence) for this thread alone: the compiler moves nothing across it, the processor may
     MEM_INALLOCA = 64,                         // (on an alloca)
     MEM_GS = 0x4000, MEM_FS = 0x8000,          // a load or store through `ptr addrspace(256)` or `(257)`: relative to gs or fs
     // getelementptr.

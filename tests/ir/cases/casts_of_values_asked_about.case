@@ -1,6 +1,8 @@
 // Casts a requires-expression asks about of what is no named object: "static_cast<const int&>" takes it, "const_cast<int&>" does not.
 struct Base { int a; };
 struct Derived : Base { int b; };
+struct Made : Base { Made(const Base&); };
+struct MadeOnlyWhenAsked : Base { explicit MadeOnlyWhenAsked(const Base&); };
 template <class T> T&& of() noexcept;
 template <class From, class To> concept Static = requires { static_cast<To>(of<From>()); };
 template <class From, class To> concept Const = requires { const_cast<To>(of<From>()); };
@@ -8,5 +10,6 @@ template <class From, class To> concept Const = requires { const_cast<To>(of<Fro
 int run() {
     return Static<int, const int&> + Static<int, int&> * 2 + Static<int, int&&> * 4 + Static<int&, int&> * 8 + Static<Base, Base&> * 16 + Static<Base, const Base&> * 32 +
            Static<Derived, const Base&> * 64 + Static<Base, const Derived&> * 128 + Static<Base, Derived&&> * 256 + Const<int, int&> * 512 + Const<int, int&&> * 1024 +
-           Const<const int&, int&> * 2048 + Const<Base, Base&> * 4096 + Static<int, const volatile int&> * 8192;
+           Const<const int&, int&> * 2048 + Const<Base, Base&> * 4096 + Static<int, const volatile int&> * 8192 +
+           Static<Base, const Made&> * 16384 + Static<Base, Made&> * 32768 + Static<Base, const MadeOnlyWhenAsked&> * 65536;
 }

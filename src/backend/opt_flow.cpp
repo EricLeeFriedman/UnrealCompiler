@@ -519,4 +519,213 @@ void opt_jumps(Opt* o, Body* b) {
     }
 }
 
+// ---- splitting ------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr u32 MOST_TESTS = 4;  // of one branch
+constexpr u32 IS_NEW = 1u << 31;
+
+struct Loops {
+    u32* head;   // by place: that of the innermost loop it is in, or OPT_NONE
+    u32* outer;  // by place of a head: that of the loop around it
+};
+
+bool find_loops(Opt* o, const Graph& g, Loops* loops) {
+    loops->head = push_array<u32>(o->scratch, g.n);
+    loops->outer = push_array<u32>(o->scratch, g.n);
+    memset(loops->head, 0xFF, u64{g.n} * 4);
+    memset(loops->outer, 0xFF, u64{g.n} * 4);
+    Array<u32> work = {};
+    work.init(o->scratch, 32);
+    bool any = false;
+    // (Inner loops first: a block that is in one stands for all of it.)
+    for (u32 head = g.n; head-- > 0;) {
+        for (u32 k = g.first_pred[head]; k < g.first_pred[head + 1]; k++) {
+            if (dominates(&g, head, g.preds[k])) work.push(g.preds[k]);
+        }
+        if (!work.count) continue;
+        any = true;
+        loops->head[head] = head;
+        while (work.count) {
+            u32 b = work.pop();
+            if (b == head) continue;
+            if (loops->head[b] != OPT_NONE) {
+                b = loops->head[b];
+                while (loops->outer[b] != OPT_NONE) b = loops->outer[b];
+                if (b == head) continue;
+                loops->outer[b] = head;
+            } else {
+                loops->head[b] = head;
+            }
+            for (u32 k = g.first_pred[b]; k < g.first_pred[b + 1]; k++) work.push(g.preds[k]);
+        }
+    }
+    return any;
+}
+
+struct Split {
+    Opt* o;
+    View in;
+    Body* out;
+    struct Edge { u32 from, to, block; };
+    Array<Edge> edges;           // of blocks of `in` whose end is not in one block any more: from, to, and the block of `out`
+    Array<u32> conditions;       // branches written here, whose condition is a number of `out`
+};
+
+// The tests that a condition is made of, when each is a comparison: 0 when it is not made of any.
+u32 count_tests(const View& v, Operand condition, u32 depth) {
+    if (!is_value(condition)) return 0;
+    const Inst& inst = v.insts[op_payload(condition) - 1];
+    if (inst.op == OP_ICMP || inst.op == OP_FCMP) return 1;
+    if ((inst.op != OP_AND && inst.op != OP_OR) || inst.type != T_I1 || depth == 0) return 0;
+    const u32 a = count_tests(v, inst.a, depth - 1), b = count_tests(v, inst.b, depth - 1);
+    return a && b ? a + b : 0;
+}
+
+// The end of a block that goes to `yes` when a condition holds and to `no` when not. Either is a block of `in`, or one of
+// `out` that is about to be written, with IS_NEW.
+void put_tests(Split* s, u32 from, Operand condition, u32 yes, u32 no, u32 loc) {
+    Body* out = s->out;
+    const Inst inst = s->in.insts[op_payload(condition) - 1];
+    if (inst.op == OP_AND || inst.op == OP_OR) {
+        // (Each test takes a block.)
+        const u32 next = IS_NEW | (out->blocks.count - 1 + count_tests(s->in, inst.a, MOST_TESTS));
+        put_tests(s, from, inst.a, inst.op == OP_OR ? yes : next, inst.op == OP_OR ? next : no, loc);
+        body_open(out);
+        put_tests(s, from, inst.b, yes, no, loc);
+        return;
+    }
+    const u32 test = body_copy(s->o, out, s->in, op_payload(condition) - 1, loc);
+    s->conditions.push(body_put(out, make_inst(OP_CONDBR, static_cast<TypeId>(no), op_value(test + 1), yes), loc));
+    const u32 block = out->blocks.count - 1;
+    body_close(out);
+    if (!(yes & IS_NEW)) s->edges.push(Split::Edge{from, yes, block});
+    if (!(no & IS_NEW)) s->edges.push(Split::Edge{from, no, block});
+}
+
+}  // namespace
+
+bool opt_split(Opt* o, const View& in, Body* out) {
+    if (!opt_on(o, OPT_JUMP)) return false;
+    // What there is to do, by block.
+    enum : u8 { NOTHING, TESTS = 1, YES = 2, NO = 4 };
+    u8* todo = push_array_zero<u8>(o->scratch, in.block_count);
+    bool any = false;
+    Graph g = {};
+    read_graph(o, in, &g);
+    Loops loops = {};
+    const bool has_loops = find_loops(o, g, &loops);
+    for (u32 b = 0; b < in.block_count; b++) {
+        const Inst& end = block_end(in, b);
+        if (end.op != OP_CONDBR || end.b == end.type || g.place[b] == OPT_NONE) continue;
+        if (const u32 tests = count_tests(in, end.a, MOST_TESTS); tests > 1 && tests <= MOST_TESTS && opt_may(o, OPT_JUMP)) todo[b] = TESTS;
+        const u32 head = has_loops ? loops.head[g.place[b]] : OPT_NONE;
+        for (u32 way = 0; way < 2 && head != OPT_NONE; way++) {
+            const u32 to = way ? end.type : end.b;
+            if (in.insts[in.blocks[to].first_inst].op != OP_PHI) continue;
+            u32 around = loops.head[g.place[to]];
+            while (around != OPT_NONE && around != head) around = loops.outer[around];
+            if (around == OPT_NONE && opt_may(o, OPT_JUMP)) todo[b] |= way ? NO : YES;
+        }
+        any |= todo[b] != 0;
+    }
+    if (!any) return false;
+    o->stats->changes++;
+
+    body_init(out, o->scratch, in);
+    Split split = {};
+    Split* s = &split;
+    s->o = o;
+    s->in = in;
+    s->out = out;
+    s->edges.init(o->scratch, 16);
+    s->conditions.init(o->scratch, 16);
+    Operand* map = push_array_zero<Operand>(o->scratch, in.inst_count);
+    u32* first = push_array<u32>(o->scratch, in.block_count);
+    u32* last = push_array<u32>(o->scratch, in.block_count);  // OPT_NONE: see `edges`
+    for (u32 i = 0; i < in.arg_count; i++) map[i] = op_value(body_put(out, in.insts[i], in.locs ? in.locs[i] : 0) + 1);
+    // Operands and blocks are still those of `in` here, but where `conditions` tells and those with IS_NEW.
+    for (u32 b = 0; b < in.block_count; b++) {
+        const Block& block = in.blocks[b];
+        body_open(out);
+        first[b] = last[b] = out->blocks.count - 1;
+        const u32 end = block.first_inst + block.inst_count - 1;
+        for (u32 i = block.first_inst; i < end + !todo[b]; i++) map[i] = op_value(body_copy(o, out, in, i, in.locs ? in.locs[i] : 0) + 1);
+        if (!todo[b]) {
+            body_close(out);
+            continue;
+        }
+        const u32 loc = in.locs ? in.locs[end] : 0;
+        const Inst branch = in.insts[end];
+        const u32 tests = todo[b] & TESTS ? count_tests(in, branch.a, MOST_TESTS) : 1;
+        // (The blocks of the tests come first, then one for each way out.)
+        const u32 behind = out->blocks.count - 1 + tests;
+        const u32 yes = todo[b] & YES ? IS_NEW | behind : branch.b, no = todo[b] & NO ? IS_NEW | (behind + (todo[b] & YES ? 1 : 0)) : branch.type;
+        last[b] = OPT_NONE;
+        if (todo[b] & TESTS) {
+            put_tests(s, b, branch.a, yes, no, loc);
+        } else {
+            body_put(out, make_inst(OP_CONDBR, static_cast<TypeId>(no), branch.a, yes), loc);
+            if (!(yes & IS_NEW)) s->edges.push(Split::Edge{b, yes, out->blocks.count - 1});
+            if (!(no & IS_NEW)) s->edges.push(Split::Edge{b, no, out->blocks.count - 1});
+            body_close(out);
+        }
+        for (u32 way = YES; way <= NO; way *= 2) {
+            if (!(todo[b] & way)) continue;
+            const u32 to = way == YES ? branch.b : branch.type;
+            body_open(out);
+            body_put(out, make_inst(OP_BR, T_VOID, to, 0), loc);
+            s->edges.push(Split::Edge{b, to, out->blocks.count - 1});
+            body_close(out);
+        }
+    }
+    // The numbers and blocks of `out`.
+    u32 next_condition = 0;
+    for (u32 b = 0; b < out->blocks.count; b++) {
+        const Block& block = out->blocks.data[b];
+        for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
+            Inst* inst = &out->insts.data[i];
+            const bool done = next_condition < s->conditions.count && s->conditions.data[next_condition] == i;
+            next_condition += done;
+            o->slots.clear();
+            inst_operand_slots(o->m, out->extra.data, inst, &o->slots);
+            for (Operand* slot : o->slots) {
+                if (!done && is_value(*slot)) *slot = map[op_payload(*slot) - 1];
+            }
+            if (op_is_terminator(inst->op)) {
+                o->block_slots.clear();
+                inst_successor_slots(out->extra.data, inst, &o->block_slots);
+                for (u32* slot : o->block_slots) *slot = *slot & IS_NEW ? *slot & ~IS_NEW : first[*slot];
+            }
+        }
+    }
+    for (u32 b = 0; b < in.block_count; b++) {
+        for (u32 i = in.blocks[b].first_inst; in.insts[i].op == OP_PHI; i++) {
+            Inst* phi = &out->insts.data[op_payload(map[i]) - 1];
+            const u32 old = phi->a, start = out->extra.count;
+            for (u32 e = 0; e < phi->b; e++) {
+                const Operand value = out->extra.data[old + 2 * e];
+                const u32 from = out->extra.data[old + 2 * e + 1];
+                if (last[from] != OPT_NONE) {
+                    out->extra.push(value);
+                    out->extra.push(last[from]);
+                    continue;
+                }
+                for (const Split::Edge& edge : s->edges) {
+                    if (edge.from != from || edge.to != b) continue;
+                    out->extra.push(value);
+                    out->extra.push(edge.block);
+                }
+            }
+            phi->a = start;
+            phi->b = (out->extra.count - start) / 2;
+        }
+    }
+    for (Operand& followed : o->followed) {
+        if (is_value(followed)) followed = map[op_payload(followed) - 1];
+    }
+    return true;
+}
+
 }  // namespace uc::be

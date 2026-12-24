@@ -555,10 +555,11 @@ void optimize_function(Driver* d, u32 index) {
             opt_jumps(o, &rebuilt);
             chose = opt_clean(o, body_view(&rebuilt, o), &bodies[2]);
         }
-        Body wide = {}, addressed = {};
+        Body wide = {}, addressed = {}, split = {};
         Body* last = opt_widen(o, &bodies[2], &wide) ? &wide : &bodies[2];
         if (opt_hoist(o, body_view(last, o), &bodies[4])) last = &bodies[4];
         if (opt_address(o, last, &addressed)) last = &addressed;
+        if (opt_split(o, body_view(last, o), &split)) last = &split;
         store_body(o, f, last);
         f->coro_frame = o->followed.data[0];
         u32 first_var = m->debug_vars.count;

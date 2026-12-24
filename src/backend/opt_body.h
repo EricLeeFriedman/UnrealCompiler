@@ -159,6 +159,9 @@ bool fixed_alloca(Opt* o, const Inst& inst, u64* size);
 bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality);
 bool opt_unroll(Opt* o, const View& in, Body* out);
 bool opt_turn(Opt* o, const View& in, Body* out);
+// The last one: a branch on two tests joined by "and" or "or" becomes two, and what a way out of a loop gives the phis it
+// goes to is given in a block of its own.
+bool opt_split(Opt* o, const View& in, Body* out);
 // Writes `out` always. True: with what it found out, more slots can be made into values another time.
 bool opt_rebuild(Opt* o, const View& in, Body* out);
 void opt_jumps(Opt* o, Body* b);  // (in place)

@@ -68,3 +68,14 @@ struct Virtual { virtual Virtual& operator=(const Virtual&); };
 struct Mixed : FromLvalue, virtual Virtual { FromLvalue more[2]; union { int x; float f[3]; }; };
 void v2(Mixed& a, Mixed& b) { a = b; }
 void v3(FromLvalue& a, const FromLvalue& b) { a = b; }  // error
+
+// (Members made from a list: by an explicit constructor template too.)
+struct Text { Text(); Text(const Text&); template <class T, int = 0> explicit Text(const T& t); };
+struct Named {
+    Text name;
+    Big big;
+    Named(None v) : name{v}, big{1} {}
+    Named(int, None v) : name(v), big{v} {}  // error
+};
+struct Ref { int& at; const Ref& operator=(int v) const; Ref& operator=(const Ref& o); const Ref& operator=(const Ref& o) const; };
+void w1(const Ref& a, Ref& b) { a = b; b = a; a = 1; }

@@ -29,7 +29,7 @@ L0:
 L1:
   %t6 = load ptr, ptr %v140, align 8
   %t7 = getelementptr inbounds i8, ptr %t6, i64 8
-  call void @"??$?BPEAUMM@@$0A@@?$Tiny@PEAUMM@@@@QEBA?AU?$AR@PEAUMM@@@@XZ"(ptr %t7, ptr sret([16 x i8]) align 8 %m0)
+  call void @"??B?$Tiny@PEAUMM@@@@QEBA?AU?$AR@PEAUMM@@@@XZ"(ptr %t7, ptr sret([16 x i8]) align 8 %m0)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v141, ptr align 8 %m0, i64 16, i1 false)
   br label %L2
 L2:
@@ -64,17 +64,6 @@ L0:
 }
 
 $"??0?$AR@PEAUMM@@@@QEAA@XZ" = comdat any
-
-define linkonce_odr dso_local void @"??$?BPEAUMM@@$0A@@?$Tiny@PEAUMM@@@@QEBA?AU?$AR@PEAUMM@@@@XZ"(ptr %this, ptr sret([16 x i8]) align 8 %ret) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  call void @"??B?$Tiny@PEAUMM@@@@QEBA?AU?$AR@PEAUMM@@@@XZ"(ptr %t0, ptr sret([16 x i8]) align 8 %ret)
-  ret void
-}
-
-$"??$?BPEAUMM@@$0A@@?$Tiny@PEAUMM@@@@QEBA?AU?$AR@PEAUMM@@@@XZ" = comdat any
 
 define linkonce_odr dso_local void @"??B?$Tiny@PEAUMM@@@@QEBA?AU?$AR@PEAUMM@@@@XZ"(ptr %this, ptr sret([16 x i8]) align 8 %ret) comdat {
 L0:

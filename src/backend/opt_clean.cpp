@@ -354,6 +354,7 @@ Operand get_address(Clean* c, Operand address, u32 loc) {
     if (op_payload(c->local[i]) > start) return c->local[i];
     if (c->map[i] && !opt_may(c->o, OPT_FOLD)) return c->map[i];
     const u32 at = body_copy(c->o, c->out, c->in, i, loc);
+    if (c->out->from.arena) c->out->from.data[at] = 0;  // (not where it was)
     c->o->slots.clear();
     inst_operand_slots(c->o->m, c->out->extra.data, &c->out->insts.data[at], &c->o->slots);
     for (Operand* slot : c->o->slots) *slot = get(c, *slot);
@@ -466,7 +467,7 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                         c->map[i] = given_to(c, i, b, k);
                         continue;
                     }
-                    u32 at = body_put(out, make_inst(OP_PHI, inst.type, 0, 0), loc);
+                    u32 at = body_put_for(out, make_inst(OP_PHI, inst.type, 0, 0), loc, i);
                     phis.push(PhiPatch{at, i, b});
                     c->map[i] = op_value(at + 1);
                     continue;
@@ -526,10 +527,18 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
         inst_successor_slots(out->extra.data, &out->insts.data[block.first_inst + block.inst_count - 1], &o->block_slots);
         for (u32* slot : o->block_slots) *slot = c->first[*slot];
     }
-    for (Operand& followed : o->followed) {
-        followed = resolve(c, followed);
-        if (is_value(followed)) followed = c->map[op_payload(followed) - 1];
+    for (Operand& followed : o->followed) followed = resolve(c, followed);
+    u8* aside = nullptr;
+    if (in.notes.count) {
+        for (u32 i = in.arg_count; i < in.inst_count; i++) {
+            if (!o->replaced || !o->replaced[i]) continue;
+            const Operand now = resolve(c, op_value(i + 1));
+            c->map[i] = is_value(now) ? c->map[op_payload(now) - 1] : now;
+        }
+        aside = push_array_zero<u8>(o->scratch, in.block_count);
+        for (u32 b : c->order) aside[b] = c->merged_end[b] || c->chosen_end[b] || (c->first_test[b] && !c->chooses[b] && block_end(in, b).op == OP_BR);
     }
+    carry_over(o, in, out, c->map, aside);
     o->replaced = nullptr;
     return c->chose_address;
 }

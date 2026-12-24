@@ -327,7 +327,10 @@ struct Rewrite {
 };
 
 void write_moved(Rewrite* w, u32 loop, u32 loc) {
-    for (u32 k = w->first_moved[loop]; k < w->first_moved[loop + 1]; k++) body_copy(w->h->o, w->out, w->h->in, w->moved[k], loc);
+    for (u32 k = w->first_moved[loop]; k < w->first_moved[loop + 1]; k++) {
+        const u32 at = body_copy(w->h->o, w->out, w->h->in, w->moved[k], loc);
+        if (w->out->from.arena) w->out->from.data[at] = 0;  // (not where it was)
+    }
 }
 
 void write_block_before(Rewrite* w, u32 loop) {
@@ -474,9 +477,7 @@ void rewrite(Hoist* h, Body* out) {
         if (loop) renumber(w->block[b] - 1, true);
         renumber(w->block[b], false);
     }
-    for (Operand& followed : o->followed) {
-        if (is_value(followed)) followed = w->map[op_payload(followed) - 1];
-    }
+    carry_over(o, in, out, w->map, nullptr);
 }
 
 }  // namespace

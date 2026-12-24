@@ -48,7 +48,7 @@ SYMBOLS, LINES, STRINGS, FILES, INLINED = 0xF1, 0xF2, 0xF3, 0xF4, 0xF6
 S_FRAMEPROC, S_OBJNAME, S_THUNK32, S_COMPILE3, S_LPROC32_ID, S_GPROC32_ID, S_PROC_ID_END = 0x1012, 0x1101, 0x1102, 0x113C, 0x1146, 0x1147, 0x114F
 S_UDT, S_LOCAL, S_BUILDINFO, S_BLOCK32, S_END, S_INLINESITE, S_INLINESITE_END = 0x1108, 0x113E, 0x114C, 0x1103, 0x6, 0x114D, 0x114E
 # Where a variable is, by the size of what comes before the stretch of code: in a register, in the frame, near a register.
-PLACES = {0x1141: 4, 0x1142: 4, 0x1145: 8}
+PLACES = {0x1141: 4, 0x1142: 4, 0x1143: 8, 0x1145: 8}
 S_GLOBALS = {0x110C: "data of this module", 0x110D: "data", 0x1112: "thread data of this module", 0x1113: "thread data"}
 S_PLACES = range(0x113F, 0x1146)
 IS_PARAMETER, IS_OPTIMIZED_OUT = 1, 0x100
@@ -59,12 +59,12 @@ HAS_FRAME_POINTER = 1
 
 
 class Function:
-    __slots__ = ("symbol", "kind", "name", "size", "flags", "frame", "lines", "section", "start", "code", "type", "locals", "named", "statics", "blocks", "sites")
+    __slots__ = ("symbol", "kind", "name", "size", "flags", "frame", "lines", "section", "start", "code", "type", "locals", "places", "named", "statics", "blocks", "sites")
 
 
 class Site:
     """A call that was inlined: what was, its variables, the calls inlined into it, and its code: [(offset, size, file, line)]."""
-    __slots__ = ("function", "code", "locals", "sites", "steps")
+    __slots__ = ("function", "code", "locals", "places", "sites", "steps")
 
 
 def packed_numbers(data):
@@ -277,7 +277,7 @@ class DebugInfo:
 
             if kind in (S_GPROC32_ID, S_LPROC32_ID, S_THUNK32):
                 f = inside = Function()
-                f.kind, f.lines, f.frame, f.flags, f.type, f.locals, f.named, f.statics = kind, [], None, 0, 0, [], set(), []
+                f.kind, f.lines, f.frame, f.flags, f.type, f.locals, f.places, f.named, f.statics = kind, [], None, 0, 0, [], [], set(), []
                 f.sites = []
                 f.blocks = []   # what is in each block: names of variables, and lists for the blocks in it
                 if kind == S_THUNK32:
@@ -308,7 +308,7 @@ class DebugInfo:
             elif kind == S_INLINESITE:
                 site = Site()
                 site.function, = struct.unpack_from("<I", data, p + 8)
-                site.steps, site.locals, site.sites = packed_numbers(data[p + 12:following]), [], []
+                site.steps, site.locals, site.places, site.sites = packed_numbers(data[p + 12:following]), [], [], []
                 (sites[-1] if sites else inside).sites.append(site)
                 sites.append(site)
                 self.type_number(site.function)
@@ -333,6 +333,7 @@ class DebugInfo:
                 number, flags = struct.unpack_from("<IH", data, p)
                 if around:
                     around[-1][2].append(text(p + 6))
+                (sites[-1] if sites else inside).places.append([])
                 (sites[-1] if sites else inside).locals.append((text(p + 6), self.type_number(number), flags & IS_PARAMETER))
                 placed = bool(flags & IS_OPTIMIZED_OUT)
                 self.placeless += placed
@@ -340,6 +341,14 @@ class DebugInfo:
                 start = p + PLACES[kind]
                 symbol, offset = place(start)
                 size, = struct.unpack_from("<H", data, start + 6)
+                pieces, begins = [], 0
+                for gap in range(start + 8, following - 3, 4):   # (the record may end with two bytes that fill it)
+                    skipped, length = struct.unpack_from("<HH", data, gap)
+                    if self.strict and (skipped <= begins and skipped or not length or skipped + length >= size):
+                        raise BadObject("%s: a variable has gaps that are not in order" % inside.symbol)
+                    pieces.append((begins, skipped))
+                    begins = skipped + length
+                (sites[-1] if sites else inside).places[-1] += [(kind, bytes(data[p:start]), offset + a, offset + b) for a, b in (*pieces, (begins, size))]
                 low, high = around[-1][:2] if around else (0, inside.size)
                 if self.strict and (symbol.name != inside.symbol or offset < low or offset + size > high):
                     raise BadObject("%s: a variable is outside its function or block" % inside.symbol)

@@ -198,7 +198,7 @@ bool opt_turn(Opt* o, const View& in, Body* out) {
                     out->extra.push(t->preds[k]);
                 }
             }
-            body_put(out, make_inst(OP_PHI, inst.type, first, (out->extra.count - first) / 2), loc);
+            body_put_for(out, make_inst(OP_PHI, inst.type, first, (out->extra.count - first) / 2), loc, i);
         }
         if (test) {
             const Block& copied = in.blocks[test - 1];
@@ -217,9 +217,7 @@ bool opt_turn(Opt* o, const View& in, Body* out) {
         body_close(out);
     }
     UC_CHECK(out->insts.count == next);
-    for (Operand& followed : o->followed) {
-        if (is_value(followed)) followed = map[op_payload(followed) - 1];
-    }
+    carry_over(o, in, out, map, nullptr);
     return true;
 }
 
@@ -231,6 +229,7 @@ struct Jumps {
     Opt* o;
     Body* b;
     u32* uses;   // by instruction
+    u8* changed; // by instruction, when there are notes: it has another value now
 };
 
 Operand resolved(const Opt* o, Operand v) {
@@ -322,6 +321,7 @@ void decide_before(Jumps* j, u32 block, u32 phis) {
     }
     const u32 ways[] = {end.b, end.type};
     for (u32 to : ways) {
+        forget_notes(o, b, block, to);
         for (u32 i = b->blocks.data[to].first_inst; b->insts.data[i].op == OP_PHI; i++) {
             const Inst& phi = b->insts.data[i];
             b->extra.data[phi.a + 2 * entry_from(b, phi, block) + 1] = from;
@@ -378,6 +378,7 @@ void go_past(Jumps* j, u32 block, u32 phis, u32 decider) {
         for (u32* slot : o->block_slots) {
             if (*slot == block) *slot = to;
         }
+        forget_notes(o, b, block, to);
     }
 }
 
@@ -414,6 +415,7 @@ void compute_before(Jumps* j, u32 i, const u32* user) {
         if (!opt_may(o, OPT_JUMP)) return;
         for (u32 e = 0; e < phi->b; e++) b->extra.data[phi->a + 2 * e] = made[e];
         phi->type = type;
+        if (j->changed) j->changed[i] = 1;
         o->replaced[by] = op_value(i + 1);
         j->uses[i] = j->uses[by];
         at = by;
@@ -447,6 +449,11 @@ void opt_jumps(Opt* o, Body* b) {
             // (Empty blocks may go around in a circle: that loop has nothing in it and never ends.)
             for (u32 steps = 0; forward[*slot] != *slot && steps < 16; steps++) *slot = forward[*slot];
         }
+        if (forward[k] != k && b->notes.count) {
+            u32 to = k;
+            for (u32 steps = 0; forward[to] != to && steps < 17; steps++) to = forward[to];
+            forget_notes(o, b, k, to);
+        }
         Inst* end = end_of(b, k);
         if (end->op == OP_CONDBR && end->b == end->type && count_phis(b, end->b) == 0) *end = make_inst(OP_BR, T_VOID, end->b, 0);
     }
@@ -472,8 +479,13 @@ void opt_jumps(Opt* o, Body* b) {
         const Inst& inst = b->insts.data[i];
         if (!o->replaced[i] && inst.op != OP_PHI && (j->uses[i] || !is_removable(o, view, inst))) count_uses(i);
     }
+    if (constants && b->notes.count) j->changed = push_array_zero<u8>(o->scratch, b->insts.count);
     for (u32 i = b->arg_count; i < b->insts.count && constants; i++) {
         if (!o->replaced[i] && is_of_constants(b, b->insts.data[i])) compute_before(j, i, user);
+    }
+    // (A variable is not what was computed from it.)
+    for (DebugNote& note : b->notes) {
+        if (j->changed && is_value(note.value) && j->changed[op_payload(note.value) - 1]) note.value = 0;
     }
     for (u32 k = 1; k < n; k++) {
         const u32 phis = count_phis(b, k);

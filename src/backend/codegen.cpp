@@ -1294,7 +1294,7 @@ void write_var_places(FnCg* c, u32 shift) {
     }
 }
 
-constexpr u32 NO_FIELD = ~0u;  // as Fixup::offset: the jump was left out
+constexpr u32 NO_FIELD = ~0u;  // as Fixup::offset: the jump was left out; as ValueRange::last: there is none
 constexpr u32 SHORT_BIT = 0x20000000;  // in Fixup::target, beside JUMP_BIT: the field is one byte
 
 u32 fixup_place(const FnCg* c, u32 target) {
@@ -1413,6 +1413,13 @@ void shorten_jumps(FnCg* c, u32 after) {
     }
     for (EscapedSlot& r : c->recovers) r.at = moved(r.at);
     c->body_end = moved(c->body_end);
+    if (c->places) {
+        for (ValueRange& range : c->places->ranges) {
+            range.start = moved(range.start);
+            range.end = moved(range.end);
+            if (range.last != NO_FIELD) range.last = moved(range.last);
+        }
+    }
     // (A line whose only code was a jump that was left out is gone too.)
     u32 lines = 0;
     for (const LineEntry& entry : c->lines) {
@@ -1503,7 +1510,10 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     out.line_count = c->lines.count;
     for (const LineEntry& line : c->lines) cg->lines.push(LineEntry{shift + line.offset, line.loc});
     out.first_var = cg->vars.count;
-    if (c->lines.count) write_var_places(c, shift);
+    if (c->lines.count) {
+        write_var_places(c, shift);
+        if (c->places) write_var_ranges(c, shift, out.first_var);
+    }
     out.var_count = cg->vars.count - out.first_var;
     out.frame_size = c->stack_bytes;
     out.pushed_size = pushed_bytes(c->saved);
@@ -1675,6 +1685,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             v->flags |= VF_IN_MEM;
         }
     }
+    if (c.locs && c.f->debug_note_count && !c.failed) c.places = find_noted_values(&c);
     if (c.eh && !c.failed) number_states(&c);
     if (!c.failed && !naked) gen_arguments(&c);
     c.part_end = c.parts.count ? c.parts[0].last : c.order_count;
@@ -1705,6 +1716,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
         if (c.loop_consts.count) enter_loop_consts(&c);
         for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && !c.failed; i++) {
             const Inst& inst = c.insts[i];
+            if (c.places) follow_values(&c, i);
             if ((c.block_flags[c.block] & BF_LOOP_CONSTS) && i + 1 == b.first_inst + b.inst_count) load_loop_consts(&c);
             c.inst = i;
             if (c.skip) {
@@ -1719,6 +1731,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             // (The callee returns for this function: the ret after the call has nothing to do.)
             if (inst.op == OP_CALL && inst.sub == TAIL_MUSTTAIL) break;
         }
+        if (c.places) follow_values(&c, END_OF_BLOCK);
     }
     if (!c.failed) {
         // A block that is never reached but whose address is taken starts where the function ends.
@@ -1766,8 +1779,8 @@ bool fill_recovered(Codegen* cg, Module* m, CodegenError* error) {
 // ---- the module -----------------------------------------------------------------------------------
 
 bool codegen_init(Codegen* cg) {
-    static constexpr const char* names[] = {"code", "code relocations", "unwind codes", "function code", "constant pool", "constants", "constant relocations", "extern names", "block labels", "function parts", "exception tables", "exception relocations", "line numbers", "variables' places"};
-    for (u32 i = 0; i < 14; i++) {
+    static constexpr const char* names[] = {"code", "code relocations", "unwind codes", "function code", "constant pool", "constants", "constant relocations", "extern names", "block labels", "function parts", "exception tables", "exception relocations", "line numbers", "variables' places", "variables' ranges"};
+    for (u32 i = 0; i < 15; i++) {
         if (!arena_init(&cg->arenas[i], {.reserve_size = gigabytes(4), .name = names[i]})) return false;
     }
     if (!arena_init(&cg->misc, {.reserve_size = gigabytes(4), .name = "code generator"}) ||
@@ -1807,6 +1820,7 @@ void codegen_reset(Codegen* cg) {
     cg->eh_relocs.init(&cg->arenas[11]);
     cg->lines.init(&cg->arenas[12]);
     cg->vars.init(&cg->arenas[13]);
+    cg->var_ranges.init(&cg->arenas[14]);
     cg->escaped.init(&cg->misc);
     cg->recovers.init(&cg->misc);
     cg->taken_blocks.init(&cg->misc);
@@ -1817,6 +1831,7 @@ void codegen_reset(Codegen* cg) {
 bool codegen_module(Codegen* cg, Module* m, CodegenError* error) {
     find_address_taken_blocks(m, cg);
     find_intrinsics(m, cg);
+    cg->site_blocks = m->debug_notes.count ? push_array_zero<SiteBlocks>(&cg->misc, m->debug_sites.count) : nullptr;
     FnCg keep = {};
     for (u32 i = 1; i < m->functions.count; i++) {
         const u32 escaped = cg->escaped.count;

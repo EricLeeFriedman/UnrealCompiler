@@ -351,13 +351,12 @@ void write_copy(Thread* t, const Copy& c) {
         const Operand decides = write(last);
         const Inst end = out->insts.data[op_payload(decides) - 1];
         const u32 loc = loc_of(t, last);
-        out->insts.truncate(op_payload(decides) - 1);
-        if (out->locs.arena) out->locs.truncate(op_payload(decides) - 1);
+        body_truncate(out, op_payload(decides) - 1);
         for (u32 i = b.first_inst; i < last; i++) keep(t, i, t->copied[i]);
-        body_put(out, end, loc);
+        body_put_for(out, end, loc, last);
     } else {
         for (u32 i = b.first_inst; i < last; i++) keep(t, i, t->copied[i]);
-        body_put(out, make_inst(OP_BR, T_VOID, c.to, 0), loc_of(t, last));
+        body_put_for(out, make_inst(OP_BR, T_VOID, c.to, 0), loc_of(t, last), last);
     }
 }
 
@@ -376,7 +375,7 @@ void write_block(Thread* t, u32 b) {
     u32 phis = 0;
     while (in.insts[block.first_inst + phis].op == OP_PHI) {
         const u32 i = block.first_inst + phis++;
-        t->map[i] = op_value(body_put(out, in.insts[i], loc_of(t, i)) + 1);  // (its ways come last)
+        t->map[i] = op_value(body_put_for(out, in.insts[i], loc_of(t, i), i) + 1);  // (its ways come last)
     }
     for (u32 k = 0; k < phis; k++) keep(t, block.first_inst + k, t->map[block.first_inst + k]);
     const Copy* goes_on = nullptr;
@@ -498,9 +497,7 @@ bool opt_thread(Opt* o, const View& in, Body* out) {
         if (!b.inst_count) b = Block{nowhere, 1};
     }
     write_ways(t);
-    for (Operand& followed : o->followed) {
-        if (is_value(followed)) followed = t->map[op_payload(followed) - 1];
-    }
+    carry_over(o, in, out, t->map, nullptr);
     return true;
 }
 

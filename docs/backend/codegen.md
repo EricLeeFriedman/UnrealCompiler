@@ -20,7 +20,7 @@ parts are, what is not generated yet, and how it is tested.
 | `cg_asm.cpp`, `asm_text.cpp` | Inline assembly: its operands and registers; the assembler for its text |
 | `x64.h`, `x64.cpp` | The encoder: a function for each shape of instruction |
 | `coff.h`, `coff.cpp` | The object writer: sections, COMDATs, symbols, relocations, `.pdata` and `.xdata` |
-| `codeview.h`, `codeview.cpp`, `codeview_types.h`, `codeview_types.cpp`, `blake3.h`, `blake3.cpp`, `metadata.h`, `metadata.cpp` | [Debug information](#debug-information): the symbols, the types, the hash of a type, and reading the metadata nodes they come from |
+| `cg_debug.cpp`, `codeview.h`, `codeview.cpp`, `codeview_types.h`, `codeview_types.cpp`, `blake3.h`, `blake3.cpp`, `metadata.h`, `metadata.cpp` | [Debug information](#debug-information): the symbols, the types, the hash of a type, and reading the metadata nodes they come from |
 | `coro.h`, `coro.cpp` | Before all of it: coroutines made into ordinary functions ([coroutines.md](coroutines.md)) |
 | `compile.h`, `compile.cpp` | The steps in a row, as `ucc.exe` calls them with `UCC_BACKEND=ours` ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
 
@@ -170,6 +170,13 @@ everything else in the object are the same with and without them.
   register between the first and the last block that use it (`write_var_places`). A funclet finds
   those in the frame through `rbp`. A coroutine's are at an offset from its own frame, whose
   address is in a callee-saved register.
+- **Variables of optimized code.** The optimizer makes most variables into values and notes which one a variable, or a
+  member of it, is from which instruction on (`Module::debug_notes`, [optimizer.md](optimizer.md#variables-for-the-debugger)). `cg_debug.cpp`
+  carries that from block to block: where a block starts, a variable is what it is by every way there, or the phi of
+  those. While the code is generated it looks up where each such value is, a register or the frame, and writes from
+  where to where (`Codegen::var_ranges`, `S_DEFRANGE_*`; what is in one place several times is one record with gaps). A value is
+  gone when nothing needs it any more, and its variable is then "optimized out" until it changes. Nothing here has any
+  influence on the code.
 - **Blocks.** A variable declared in a block inside the function (a loop, an `if`, a handler) is in a record of
   that block (`S_BLOCK32`), so a debugger shows it only there and two loops can each have an `i`. The frontend describes the blocks
   that declare something, and each instruction's line says which block it is in. A block's code is from its first instruction to its
@@ -228,7 +235,9 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
   functions, their names and flags, the source files, the first line of each function, the line of
   every call, every type and its hash, each function's variables and their types, and the global variables, and of a module with calls
   that were inlined already, which those are, their lines and their variables. `debug_info_test.py`, one of the repository's tests, checks on every recorded module that it is well formed and
-  changes nothing else in the object. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too.
+  changes nothing else in the object, optimized or not; given a folder, on the C and C++ files in it too. `variable_test.py` makes C++ programs that stop in many places, reads each variable
+  of the optimized program from the registers and the stack by its records, and compares it with what the program without
+  optimization says it is: a variable may be missing, never wrong. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too.
 - **`__vectorcall`.** `vectorcall_test.py` makes C functions with random parameters and results, and
   has our objects call LLVM's and LLVM's call ours.
 - **Vectors.** `vector_test.py` makes functions of one random vector operation each, and loops with more

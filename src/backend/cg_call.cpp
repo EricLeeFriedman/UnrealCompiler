@@ -16,8 +16,6 @@ namespace uc::be {
 
 namespace {
 
-constexpr Reg ARG_GPR[4] = {RCX, RDX, R8, R9};
-constexpr Reg ARG_XMM[4] = {XMM0, XMM1, XMM2, XMM3};
 
 
 // What one slot (or, for a return value, one register) holds: a part of an argument.

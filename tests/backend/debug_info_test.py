@@ -3,7 +3,9 @@
 and without it, and compiled with our optimizer and without it. The object of the first must be the object of the second plus .debug$S, .debug$T and .debug$H
 sections, and what is in those must hold together and describe every function (docs/backend/codegen.md, "Debug information").
 
-    debug_info_test.py <ucc-frontend> <ucc-backend> <work dir>
+    debug_info_test.py <ucc-frontend> <ucc-backend> <work dir> [<folder of C or C++ files>]
+
+With a folder, those of its files that the frontend compiles with no flags and no headers are tried as well.
 
 Whether it says the right thing is for tools/backend/compare_debug_info.py, which has LLVM to compare with.
 """
@@ -171,26 +173,44 @@ def inlined(frontend, backend, work):
     return f"variables of inlined functions: {wrong}" if wrong else None
 
 
+def modules_of(frontend, work, folder):
+    """The modules of a folder's files, each written with and without debug information."""
+    work.mkdir(exist_ok=True)
+    (work / "predefines.h").write_text("")
+    files = sorted(p for p in folder.rglob("*") if p.suffix in (".c", ".cpp"))
+    for index, path in enumerate(files):
+        (work / f"{index}.job").write_text(f"cwd {path.parent}\nmain {path.name}\npredefines {work / 'predefines.h'}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n",
+                                           encoding="utf-8", newline="\n")
+    for kind, flags in (("debug", []), ("plain", ["--no-debug-info"])):
+        (work / kind).write_text("".join(f"{work / f'{i}.job'}\t{work / f'{i}.{kind}'}\n" for i in range(len(files))), encoding="utf-8", newline="\n")
+        subprocess.run([frontend, "--jobs", str(work / kind), "--ir", *flags], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
+    return [(path.name, str(work / str(i))) for i, path in enumerate(files) if all((work / f"{i}.{kind}.ll").exists() for kind in ("debug", "plain"))]
+
+
 def main():
     frontend, backend, work = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve()
     cases, failed = modules.write_modules(frontend, work, [])
     failures, compiled, described = int(failed), 0, 0
+    tried = [(case["name"], str(work / str(i))) for i, case in enumerate(cases)]
+    if len(sys.argv) > 4:
+        more = modules_of(frontend, work / "more", pathlib.Path(sys.argv[4]).resolve())
+        failures += not more
+        tried += more
     with concurrent.futures.ProcessPoolExecutor(min(os.cpu_count() or 1, 60)) as pool:
-        bases = [str(work / str(i)) for i in range(len(cases))]
         for optimize in (False, True):
-            results = pool.map(check, [backend] * len(cases), bases, [optimize] * len(cases), chunksize=16)
-            for case, (ok, functions, wrong) in zip(cases, results):
+            results = pool.map(check, [backend] * len(tried), [base for _, base in tried], [optimize] * len(tried), chunksize=16)
+            for (name, _), (ok, functions, wrong) in zip(tried, results):
                 compiled += ok and not optimize
                 described += functions if not optimize else 0
                 if wrong:
                     failures += 1
-                    print(f"case {case['name']}{', optimized' if optimize else ''}: {wrong}")
+                    print(f"case {name}{', optimized' if optimize else ''}: {wrong}")
     for what, wrong in (("many variables", many_variables(frontend, backend, work)), ("blocks", blocks(frontend, backend, work)),
                         ("inlined calls", inlined(frontend, backend, work))):
         if wrong:
             failures += 1
             print(f"{what}: {wrong}")
-    print(f"{len(cases)} modules, {compiled} compiled, {described} functions described, {failures} failures")
+    print(f"{len(tried)} modules, {compiled} compiled, {described} functions described, {failures} failures")
     return 1 if failures or not compiled or not described else 0
 
 

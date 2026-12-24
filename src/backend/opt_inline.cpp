@@ -7,6 +7,8 @@
 
 #include "base/hash_map.h"
 
+#include <algorithm>
+
 namespace uc::be {
 
 namespace {
@@ -99,6 +101,21 @@ bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size,
     if (to.straight) most += most / 2;
     if (caller_size > SIZE_CALLER) most = SIZE_COLD;
     return size <= most;
+}
+
+// The notes of the function being copied that are before instruction `i`, from `next` on. `first_var`: where its variables are.
+void take_notes(Inliner* n, u32 frame, Slice<const DebugNote> notes, u32* next, u32 i, u32 first_var) {
+    for (; *next < notes.count && notes[*next].at == i; ++*next) {
+        DebugNote note = notes[*next];
+        note.at = n->out->insts.count;
+        note.var += first_var;
+        if (is_value(note.value)) note.value = n->frames.data[frame].map[op_payload(note.value) - 1];
+        n->out->notes.push(note);
+    }
+}
+// The first of them in a block.
+u32 first_note(Slice<const DebugNote> notes, const Block& block) {
+    return static_cast<u32>(std::lower_bound(notes.begin(), notes.end(), block.first_inst, [](const DebugNote& x, u32 i) { return x.at < i; }) - notes.begin());
 }
 
 // Copies instruction `i` of a frame. Its phis' pairs and the blocks it names wait for the end.
@@ -205,12 +222,16 @@ void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand*
     Return* returned = push_array<Return>(o->scratch, returns);
     u32 return_count = 0, slot = site->first_slot;
     TypeId type = T_VOID;
+    const Slice<const DebugNote> notes = {m->debug_notes.data + callee.first_debug_note, lines.site ? callee.debug_note_count : 0};
+    const u32 first_var = o->vars.count + n->vars.count;
     for (u32 b : order) {
         if (b != 0) body_open(out);
         f.first_new[b] = cur_block(n);
         const Block& block = v.blocks[b];
+        u32 note = first_note(notes, block);
         for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
             const Inst& inst = v.insts[i];
+            take_notes(n, frame, notes, &note, i, first_var);
             if (inst.op == OP_ALLOCA) {
                 f.map[i] = op_value(++slot);
                 continue;
@@ -363,7 +384,9 @@ bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality) {
     }
     if (!n->sites.count) return false;
     o->stats->calls_inlined += n->sites.count;
-    body_init(out, o->scratch, in);
+    View like = in;
+    for (const Site& site : n->sites) like.noted |= m->functions.data[site.callee].debug_var_count != 0;
+    body_init(out, o->scratch, like);
     n->frames.init(o->scratch, n->sites.count + 1);
     n->exits.init(o->scratch, 16);
     n->patches.init(o->scratch, in.block_count * 2 + 16);
@@ -387,8 +410,10 @@ bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality) {
         if (b != 0) body_open(out);
         caller.first_new[b] = cur_block(n);
         const Block& block = in.blocks[b];
+        u32 note = first_note(in.notes, block);
         for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
             u32 loc = in.locs ? in.locs[i] : 0;
+            take_notes(n, 0, in.notes, &note, i, 0);
             if (!n->site_of[i]) {
                 caller.map[i] = op_value(copy(n, 0, i, loc) + 1);
                 continue;

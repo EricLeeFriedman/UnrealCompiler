@@ -74,9 +74,28 @@ struct VarPlace {
     u8 is_near;  // not in the register but in memory, `offset` from what is in the register
     i32 offset;  // in the frame, from the stack pointer after the prologue
     u32 start, end;
+    u32 first_range, range_count;  // VAR_IN_RANGES: in Codegen::var_ranges, by `at`, then by the place, then by where they start
 };
 UC_ASSERT_PLAIN_DATA(VarPlace);
-enum : u8 { VAR_IN_FRAME = 0xFE, VAR_NOWHERE = 0xFF };
+enum : u8 { VAR_IN_RANGES = 0xFD /* see Codegen::var_ranges */, VAR_IN_FRAME = 0xFE, VAR_NOWHERE = 0xFF };
+
+// Where some bytes of a variable are for a stretch of its function's code. A variable that the optimizer made into values
+// has any number of them.
+struct VarRange {
+    u32 var;          // in Codegen::vars, from the function's first
+    u32 start, end;
+    i32 offset;       // VAR_IN_FRAME: in the frame
+    u16 at, size;     // the bytes of the variable
+    u8 reg;           // or VAR_IN_FRAME
+    u8 is_float;
+    u8 is_part;       // the variable has more bytes than these
+    u8 base;          // VAR_IN_FRAME: the register that has the frame's address there
+};
+UC_ASSERT_PLAIN_DATA(VarRange);
+
+// Between which blocks, by their place in the code, a function has code of a call that was inlined.
+struct SiteBlocks { u32 function, first, last; };
+UC_ASSERT_PLAIN_DATA(SiteBlocks);
 
 struct FunctionCode {
     u32 function;  // in Module::functions
@@ -143,7 +162,7 @@ struct EscapedSlot {
 UC_ASSERT_PLAIN_DATA(EscapedSlot);
 
 struct Codegen {
-    Arena arenas[14];  // one for each table, so each grows in place
+    Arena arenas[15];  // one for each table, so each grows in place
     Array<u8> code;
     Array<CodeReloc> relocs;
     Array<u16> unwind;
@@ -158,12 +177,14 @@ struct Codegen {
     Array<BlockLabel> labels;
     Array<LineEntry> lines;
     Array<VarPlace> vars;
+    Array<VarRange> var_ranges;
     HashIndex pool_index;  // by the bytes and relocations of a constant
     Arena misc;
     Arena scratch;         // what one function needs; empty between functions
     Arena body_code, prologue_code;  // the function being generated, before its parts are joined
     Array<u16> intrinsics;           // by symbol: the intrinsic it is (cg_intrinsic.cpp), or 0
     Array<EscapedSlot> escaped, recovers;
+    SiteBlocks* site_blocks;         // by entry of Module::debug_sites, when the module has notes of values
     Array<BlockLabel> taken_blocks;  // whose address something in the module is (offset: not used)
 };
 UC_ASSERT_PLAIN_DATA(Codegen);

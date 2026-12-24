@@ -38,6 +38,7 @@ instruction, nothing points at anything: every reference is a 32-bit index.
 | `debug_locs` | `DebugLoc` | 12 | a line, the metadata node of the function or block it is in, and where that was inlined |
 | `debug_sites` | `DebugSite` | 8 | a call that was replaced by the body of what it calls: that function's metadata node, and the call's entry of `debug_locs` |
 | `debug_vars` | `DebugVar` | 12 | a variable of the program: its stack slot, the metadata node that describes it, and where its function was inlined |
+| `debug_notes` | `DebugNote` | 24 | only of optimized code: from an instruction on, a variable, or some bytes of it, is this value, or not known |
 | `debug_globals` | `DebugGlobal` | 8 | only with debug information: a variable the module defines, and the metadata node that describes it |
 | `metadata` | `Str` | 16 | only with debug information: the text of each numbered metadata node (`metadata.h` reads its fields) |
 

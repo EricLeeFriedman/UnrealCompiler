@@ -215,6 +215,24 @@ The files: `opt.cpp` (the order, what is known of functions, what is dropped), `
 `opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
+## Variables for the debugger
+
+A variable that becomes a value has no slot a debugger could read. So where the module has debug information, a function's code has
+notes beside it (`DebugNote`): from this instruction on, this variable, or these bytes of it, is that value. `opt_rebuild`
+makes them, where it takes a store away and where it makes a phi. Every pass after it writes new code by copying, and says of each
+instruction which one it is a copy of (`Body::from`); at its end `carry_over` goes through both once and takes the notes along. A
+note whose value is gone, or is in the new code several times and not in the note's own block, says that the variable is not
+known from there on. So do the notes of code that is gone, in what comes after it.
+
+- **No pass may look at a note** to decide anything: the code must be the same with and without debug information, and
+  `debug_info_test.py` compares it.
+- **A pass that copies code calls `carry_over`**, with the map from old values to new ones. One that changes a value in
+  place, so that it is another number, makes it a new one or forgets its notes (`forget_notes`).
+- When in doubt a variable is not known. `variable_test.py` finds what is shown and wrong.
+
+Of the variables in 50 of our own source files 72% have a place somewhere; of LLVM's at `-O2`, 69%. It costs a quarter to
+a third of the time that optimizing and writing the code takes, and a third more in object size.
+
 ## The code generator
 
 It stays one pass ([codegen.md](codegen.md)). What optimized code needs of it:

@@ -343,6 +343,7 @@ struct Function {
     u32 cconv;
     u32 subprogram;                // the metadata node that describes it, plus one (Module::metadata)
     u32 first_debug_var, debug_var_count;  // in Module::debug_vars
+    u32 first_debug_note, debug_note_count;  // in Module::debug_notes
     Operand coro_frame;            // of a part of a coroutine: the value that is the address of the coroutine's frame
 };
 UC_ASSERT_PLAIN_DATA(Function);
@@ -412,6 +413,20 @@ struct DebugVar {
     u32 site;  // of a function that was inlined, where: in Module::debug_sites; else 0
 };
 UC_ASSERT_PLAIN_DATA(DebugVar);
+// From just before an instruction on, some bytes of a variable are a value: what the optimizer leaves of a variable whose
+// stack slot is gone (it writes these, nothing reads them from a file). No code depends on them.
+struct DebugNote {
+    u32 at;        // the instruction, in its function
+    u32 var;       // of the function's variables
+    Operand value; // 0: not known
+    u32 offset, size;
+    u32 flags;     // NOTE_*
+};
+UC_ASSERT_PLAIN_DATA(DebugNote);
+enum : u32 {
+    NOTE_JOIN = 1,  // the variable has not changed: here ways meet by which it came to have different values
+    NOTE_PART = 2,  // the variable has more bytes than these
+};
 constexpr u32 DEBUG_VAR_POINTER = 0x80000000, DEBUG_VAR_IN_CORO = 0x80000000, DEBUG_VAR_NO_SLOT = 0xFFFFFFFF;
 
 // A variable the module defines that a node describes (`!dbg`).
@@ -431,7 +446,7 @@ UC_ASSERT_PLAIN_DATA(ModuleDesc);
 
 struct Module {
     // Each table has an arena of its own, so each grows in place.
-    Arena arenas[26];
+    Arena arenas[27];
     Arena misc;  // small things read once: names, the hash indexes
     StringTable strings;  // symbol names, sections, attribute texts, comdat and type names
 
@@ -469,6 +484,7 @@ struct Module {
     Array<DebugLoc> debug_locs;
     Array<DebugSite> debug_sites;
     Array<DebugVar> debug_vars;     // of each function, in the order it declares them
+    Array<DebugNote> debug_notes;   // of each function, by instruction
     Array<DebugGlobal> debug_globals;
     Array<Str> metadata;            // by number: the node's whole line (data null: no such node). metadata.h reads it
     u32 compile_unit;               // the node of the first one, plus one

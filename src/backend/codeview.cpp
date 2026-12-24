@@ -21,7 +21,7 @@ enum : u16 {
     S_FRAMEPROC = 0x1012, S_OBJNAME = 0x1101, S_THUNK32 = 0x1102, S_COMPILE3 = 0x113C, S_LPROC32_ID = 0x1146, S_GPROC32_ID = 0x1147,
     S_PROC_ID_END = 0x114F, S_UDT = 0x1108, S_LOCAL = 0x113E, S_BLOCK32 = 0x1103, S_END = 0x0006, S_INLINESITE = 0x114D, S_INLINESITE_END = 0x114E,
     S_LDATA32 = 0x110C, S_GDATA32 = 0x110D, S_LTHREAD32 = 0x1112, S_GTHREAD32 = 0x1113, S_DEFRANGE_REGISTER = 0x1141, S_DEFRANGE_FRAMEPOINTER_REL = 0x1142,
-    S_DEFRANGE_REGISTER_REL = 0x1145, S_BUILDINFO = 0x114C,
+    S_DEFRANGE_SUBFIELD_REGISTER = 0x1143,    S_DEFRANGE_REGISTER_REL = 0x1145, S_BUILDINFO = 0x114C,
 };
 enum : u8 { PROC_HAS_FP = 0x01, PROC_NORETURN = 0x08, PROC_NOINLINE = 0x40, PROC_OPTIMIZED = 0x80 };
 enum : u32 {
@@ -277,8 +277,7 @@ void put_files(Writer* w) {
 // ---- functions ------------------------------------------------------------------------------------
 
 // What the record of a variable's place calls a register, by how much of it the variable takes.
-u16 register_name(const VarPlace& place) {
-    u32 r = place.reg;
+u16 register_name(u32 r, u32 size) {
     if (is_xmm(static_cast<Reg>(r))) {
         r -= XMM0;
         return static_cast<u16>(r < 8 ? 154 + r : 252 + r - 8);
@@ -286,7 +285,7 @@ u16 register_name(const VarPlace& place) {
     static constexpr u16 low[4][8] = {
         {1, 2, 3, 4, 327, 326, 324, 325}, {9, 10, 11, 12, 13, 14, 15, 16}, {17, 18, 19, 20, 21, 22, 23, 24}, {328, 330, 331, 329, 335, 334, 332, 333}};
     static constexpr u16 high[4] = {344, 352, 360, 336};
-    u32 width = place.size == 1 ? 0 : place.size == 2 ? 1 : place.size <= 4 ? 2 : 3;
+    u32 width = size == 1 ? 0 : size == 2 ? 1 : size <= 4 ? 2 : 3;
     return static_cast<u16>(r < 8 ? low[width][r] : high[width] + r - 8);
 }
 
@@ -311,8 +310,62 @@ void clip(const Stretch* in, u32* start, u32* end) {
     *end = min_of(*end, in->end);
 }
 
-// A variable of the function, or, with `in`, of a block that has that code in part `part`.
-void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlace& place, const Local& local, u32 part, const Stretch* in) {
+bool same_place(const VarRange& x, const VarRange& y) {
+    return x.at == y.at && x.size == y.size && x.reg == y.reg && x.is_float == y.is_float && x.base == y.base && x.offset == y.offset;
+}
+
+// Where a variable is that the optimizer made into values. All the times its bytes are in one place are one record, which
+// says where they are not in between.
+void put_var_ranges(Writer* w, u32 symbol, Slice<const VarRange> ranges, const Stretch* in) {
+    constexpr u32 LONGEST = 0xF000, MOST_GAPS = 1000;
+    for (u32 k = 0; k < ranges.count;) {
+        const VarRange& range = ranges[k];
+        u32 start = range.start, end = range.end;
+        clip(in, &start, &end);
+        k++;
+        const u16 at = range.at & 0xFFF;  // (what the records have room for)
+        if (start >= end || at != range.at) continue;
+        const bool in_frame = range.reg == VAR_IN_FRAME;
+        while (start < end) {
+            const u32 kind = in_frame ? S_DEFRANGE_REGISTER_REL : range.is_part ? S_DEFRANGE_SUBFIELD_REGISTER : S_DEFRANGE_REGISTER;
+            const u32 record = begin_record(w, static_cast<u16>(kind));
+            if (in_frame) {
+                constexpr u16 REGISTER_RSP = 335, REGISTER_RBP = 334, IS_PART = 1;
+                put16(w, range.base == RSP ? REGISTER_RSP : REGISTER_RBP);
+                put16(w, static_cast<u16>(range.is_part ? IS_PART | at << 4 : 0));
+                put32(w, static_cast<u32>(range.offset));
+            } else {
+                put16(w, register_name(range.reg, range.size));
+                put16(w, 0);
+                if (range.is_part) put32(w, at);
+            }
+            put_place(w, symbol, start);
+            const u32 size_at = w->out->bytes.count;
+            put16(w, 0);
+            u32 last = min_of(end, start + LONGEST);
+            for (u32 gaps = 0; last == end && k < ranges.count && same_place(ranges[k], range) && gaps < MOST_GAPS; k++) {
+                u32 next = ranges[k].start, next_end = ranges[k].end;
+                clip(in, &next, &next_end);
+                if (next >= next_end) continue;
+                if (next_end - start > LONGEST) break;
+                if (next > last) {
+                    put16(w, static_cast<u16>(last - start));
+                    put16(w, static_cast<u16>(next - last));
+                    gaps++;
+                }
+                last = end = max_of(last, next_end);
+            }
+            const u16 size = static_cast<u16>(last - start);
+            memcpy(w->out->bytes.data + size_at, &size, 2);
+            end_record(w, record);
+            start = last;
+        }
+    }
+}
+
+// A variable of the function, or, with `in`, of a block that has that code in part `part`. With `site` it is of a call that
+// was inlined, whose code is there.
+void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlace& place, const Local& local, u32 part, const Stretch* in, const Stretch* site) {
     u32 type = place.node & DEBUG_VAR_POINTER ? types_reference_to(&w->types, local.type) : types_complete(&w->types, local.type);
     bool in_frame = place.reg == VAR_IN_FRAME && !place.is_near;
     // Where it is in the function's own code, and in the funclets, which find the function's frame by rbp once their prologue is done.
@@ -322,7 +375,13 @@ void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlac
         first_funclet = max_of(part, 1u);
         last_funclet = part ? part + 1 : 1;
     }
+    const Slice<const VarRange> ranges = {w->cg->var_ranges.data + place.first_range, place.reg == VAR_IN_RANGES ? place.range_count : 0};
     bool nowhere = place.reg == VAR_NOWHERE || start >= end;
+    if (place.reg == VAR_IN_RANGES) {
+        nowhere = true;
+        if (site) in = site;
+        for (const VarRange& range : ranges) nowhere &= max_of(range.start, in ? in->start : 0u) >= min_of(range.end, in ? in->end : ~0u);
+    }
     if (in_frame) {
         for (u32 i = first_funclet; i < last_funclet && nowhere; i++) {
             const CodePart& funclet = w->cg->parts.data[code.first_part + i];
@@ -338,14 +397,18 @@ void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlac
     put_name(w, local.name);
     end_record(w, record);
     if (nowhere) return;
+    if (ranges.count) {
+        put_var_ranges(w, symbol, ranges, in);
+        return;
+    }
     if (place.is_near) {
-        u16 header[4] = {register_name(place), 0, 0, 0};
+        u16 header[4] = {register_name(place.reg, place.size), 0, 0, 0};
         memcpy(header + 2, &place.offset, 4);
         put_range(w, symbol, S_DEFRANGE_REGISTER_REL, header, 8, start, end);
         return;
     }
     if (!in_frame) {
-        u16 header[2] = {register_name(place), 0};
+        u16 header[2] = {register_name(place.reg, place.size), 0};
         put_range(w, symbol, S_DEFRANGE_REGISTER, header, 4, start, end);
         return;
     }
@@ -362,7 +425,7 @@ void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlac
 }
 
 // The variables of a scope: the parameters in their order, then the others in the order they are declared.
-void put_variables(Writer* w, const FunctionCode& code, u32 symbol, u32 first_local, u32 part, const Stretch* in) {
+void put_variables(Writer* w, const FunctionCode& code, u32 symbol, u32 first_local, u32 part, const Stretch* in, const Stretch* site) {
     const VarPlace* vars = w->cg->vars.data + code.first_var;
     Array<u64> parameters = {};  // the number of each, and where it is in `vars`
     parameters.init(w->arena);
@@ -372,10 +435,10 @@ void put_variables(Writer* w, const FunctionCode& code, u32 symbol, u32 first_lo
     std::sort(parameters.begin(), parameters.end());
     for (u64 parameter : parameters) {
         u32 i = static_cast<u32>(parameter);
-        put_variable(w, code, symbol, vars[i], w->locals.data[i], part, in);
+        put_variable(w, code, symbol, vars[i], w->locals.data[i], part, in, site);
     }
     for (u32 i = first_local; i; i = w->locals.data[i - 1].next) {
-        if (!w->locals.data[i - 1].argument) put_variable(w, code, symbol, vars[i - 1], w->locals.data[i - 1], part, in);
+        if (!w->locals.data[i - 1].argument) put_variable(w, code, symbol, vars[i - 1], w->locals.data[i - 1], part, in, site);
     }
 }
 
@@ -628,7 +691,7 @@ void put_blocks(Writer* w, const FunctionCode& code, u32 symbol, u32 part, const
             put_place(w, symbol, in.start);
             put_name(w, Str{});
             end_record(w, record);
-            put_variables(w, code, symbol, scope.first_local, part, &in);
+            put_variables(w, code, symbol, scope.first_local, part, &in, nullptr);
             put_statics(w, scope);
         }
         put_blocks(w, code, symbol, part, in);
@@ -700,6 +763,11 @@ void put_packed(Writer* w, u32 v) {
 }
 enum : u8 { SITE_CODE = 3, SITE_LENGTH = 4, SITE_FILE = 5, SITE_LINE = 6, SITE_CODE_AND_LINE = 11 };
 
+// Where the code of a line entry ends.
+u32 end_of_line(const Writer* w, const FunctionCode& code, u32 i) {
+    return i + 1 < code.line_count ? w->cg->lines.data[code.first_line + i + 1].offset : code.code_size;
+}
+
 // Which code a call became, and of which lines it is: steps from the inlined function's own place and the start of the
 // code. In code of a call inlined in turn, the line is that call's.
 void put_site_lines(Writer* w, const FunctionCode& code, const SiteInfo& site, u32 record) {
@@ -748,20 +816,23 @@ void put_site_lines(Writer* w, const FunctionCode& code, const SiteInfo& site, u
         at = lines[i].offset;
         open = true;
     }
-    close(site.last_line + 1 < code.line_count ? lines[site.last_line + 1].offset : code.code_size);
+    close(end_of_line(w, code, site.last_line));
 }
 
 // The calls inlined into the function, or into another such call.
 void put_sites(Writer* w, const FunctionCode& code, u32 symbol, const SiteInfo& around) {
     for (u32 i = around.first_child; i; i = w->sites.data[i - 1].next) {
         const SiteInfo& site = w->sites.data[i - 1];
+        Stretch here = {};
+        here.start = w->cg->lines.data[code.first_line + site.first_line].offset;
+        here.end = end_of_line(w, code, site.last_line);
         u32 record = begin_record(w, S_INLINESITE);
         put32(w, 0);  // (what it is in, and its end: the linker's to fill in)
         put32(w, 0);
         put32(w, w->inlined.data[inlined_function(w, w->m->debug_sites.data[site.site].function)].type);
         put_site_lines(w, code, site, record);
         end_record(w, record);
-        put_variables(w, code, symbol, site.first_local, 0, nullptr);
+        put_variables(w, code, symbol, site.first_local, 0, nullptr, &here);
         put_sites(w, code, symbol, site);
         end_record(w, begin_record(w, S_INLINESITE_END));
     }
@@ -899,7 +970,7 @@ void put_function(Writer* w, const FunctionCode& code) {
     Array<u32> roots = {};  // by part of the function: the stretch that has its blocks, plus one
     roots.init(w->arena, max_of(code.part_count, 1u));
     read_scopes(w, code, f.subprogram, &roots);
-    put_variables(w, code, f.symbol, w->scopes.data[0].first_local, 0, nullptr);
+    put_variables(w, code, f.symbol, w->scopes.data[0].first_local, 0, nullptr, nullptr);
     put_statics(w, w->scopes.data[0]);
     for (u32 part = 0; part < roots.count; part++) {
         if (roots.data[part]) put_blocks(w, code, f.symbol, part, w->stretches.data[roots.data[part] - 1]);

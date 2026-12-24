@@ -9,6 +9,7 @@
 // Blocks are numbered here by their place in reverse postorder ("place"), 0 being the entry.
 #include "backend/opt_body.h"
 
+#include <algorithm>
 #include <bit>
 
 namespace uc::be {
@@ -74,6 +75,9 @@ struct Rebuild {
     Array<Copy> copies;
     u32* copy_of;       // by instruction: its copy, plus one
     Array<TypeId> part_types;
+    u32* var_in;        // by slot: a variable of the program that is in it, plus one; or null, when none is
+    u32* next_var;      // by variable: another one in the same slot
+    Array<u32> slot_of; // by part, when var_in is there: its slot
     u32 *first_part_phi, *part_phis;  // by place: the parts that have a phi there
     // The walk.
     u32 here;           // the block being written
@@ -536,6 +540,7 @@ void settle_parts(Rebuild* r) {
         if (!s.split) continue;
         s.first_part = r->part_types.count;
         for (const Part& p : s.parts) r->part_types.push(p.type);
+        for (u32 k = 0; r->var_in && k < s.parts.count; k++) r->slot_of.push(static_cast<u32>(&s - r->slots.data));
         r->o->stats->slots_promoted++;
     }
 }
@@ -743,9 +748,8 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     }
     if (!value && opt_on(r->o, OPT_REUSE) && can_reuse(r, out->insts.data[at])) value = reuse(r, at);
     if (!value) return op_value(at + 1);
-    out->insts.truncate(at);
+    body_truncate(out, at);
     out->extra.truncate(extra_before);
-    if (out->locs.arena) out->locs.truncate(at);
     r->sides.truncate(at);
     return known_now(r, value);
 }
@@ -1129,9 +1133,30 @@ Operand read_slot(Rebuild* r, const Slot* s, u64 at, u64 size, TypeId type) {
     return convert(r, value, whole, type);
 }
 
-void set_part(Rebuild* r, u32 part, Operand value) {
+// From here on, bytes of a slot are `value` (0: something else) to a debugger.
+void note_value(Rebuild* r, u32 slot, u64 offset, u64 size, Operand value, u32 flags) {
+    constexpr u64 MOST = 4096;  // (a debugger is not told of more)
+    if (!r->var_in || !r->var_in[slot] || offset >= MOST) return;
+    if (is_undef(r->m, value)) value = 0;
+    if (offset != 0 || size < r->slots.data[slot].size) flags |= NOTE_PART;
+    for (u32 v = r->var_in[slot]; v; v = r->next_var[v - 1]) {
+        r->out->notes.push(DebugNote{r->out->insts.count, v - 1, value, static_cast<u32>(offset), static_cast<u32>(min_of(size, MOST)), flags});
+    }
+}
+void note_part(Rebuild* r, u32 part, u32 flags) {
+    if (!r->var_in) return;
+    const Slot& s = r->slots.data[r->slot_of.data[part]];
+    const Part& p = s.parts.data[part - s.first_part];
+    note_value(r, r->slot_of.data[part], p.offset, p.size, r->current[part], flags);
+}
+
+void put_part(Rebuild* r, u32 part, Operand value) {
     r->undo_parts.push(Undo{part, r->current[part]});
     r->current[part] = value;
+}
+void set_part(Rebuild* r, u32 part, Operand value) {
+    put_part(r, part, value);
+    note_part(r, part, 0);
 }
 
 void write_slot(Rebuild* r, const Slot* s, u64 at, u64 size, TypeId type, Operand value) {
@@ -1258,7 +1283,7 @@ void write_phis(Rebuild* r, u32 b, bool header) {
             value = op_value(at + 1);
         }
         if (k < r->in_phis[b]) r->map[first + k] = value;
-        else set_part(r, r->part_phis[r->first_part_phi[b] + k - r->in_phis[b]], value);
+        else put_part(r, r->part_phis[r->first_part_phi[b] + k - r->in_phis[b]], value);
     }
 }
 
@@ -1337,7 +1362,11 @@ bool write_copy(Rebuild* r, u32 i) {
     Module* m = r->m;
     const CallWords* call = call_words(r->in.extra, r->in.insts[i]);
     const CallArg* args = call_args(r->in.extra, r->in.insts[i]);
-    if (is_never_read(r, args[0].value)) return true;
+    if (is_never_read(r, args[0].value)) {
+        const u32 slot = r->root[op_payload(args[0].value) - 1] - 1;
+        note_value(r, slot, 0, r->slots.data[slot].size, 0, 0);
+        return true;
+    }
     bool is_set = m->symbols.data[op_payload(call->callee)].intrinsic == I_MEMSET;
     if (r->copy_of[i]) {
         const Copy c = r->copies.data[r->copy_of[i] - 1];
@@ -1587,7 +1616,13 @@ void write_inst(Rebuild* r, u32 i) {
                 write_slot(r, s, static_cast<u64>(r->at[op_payload(inst.b) - 1]), type_store_size(r->m, inst.type), inst.type, get(r, inst.a));
                 return;
             }
-            if (is_never_read(r, inst.b)) return;
+            if (is_never_read(r, inst.b)) {
+                const u32 address = op_payload(inst.b) - 1, slot = r->root[address] - 1;
+                const i64 at = r->at[address];
+                if (at == ANYWHERE || at < 0) note_value(r, slot, 0, r->slots.data[slot].size, 0, 0);
+                else note_value(r, slot, static_cast<u64>(at), type_store_size(r->m, inst.type), get(r, inst.a), 0);
+                return;
+            }
             store(r, inst.type, get(r, inst.a), get(r, inst.b), inst.flags);
             return;
         case OP_CALL: write_call(r, i); return;
@@ -1631,9 +1666,20 @@ void write_block(Rebuild* r, u32 b, bool header) {
     r->out_block[b] = r->out->blocks.count - 1;
     if (r->facts[b].truth) learn(r, r->facts[b].condition, r->facts[b].truth == 2, 0);
     write_phis(r, b, header);
+    for (u32 k = r->first_part_phi[b]; r->var_in && k < r->first_part_phi[b + 1]; k++) note_part(r, r->part_phis[k], NOTE_JOIN);
     enter_memory(r, b, header);
     const Block& block = r->in.blocks[r->g.order.data[b]];
-    for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) write_inst(r, i);
+    const Slice<const DebugNote> notes = r->in.notes;
+    const DebugNote* note = std::lower_bound(notes.begin(), notes.end(), block.first_inst, [](const DebugNote& x, u32 i) { return x.at < i; });
+    for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
+        for (; note != notes.end() && note->at == i; note++) {
+            DebugNote here = *note;
+            here.at = r->out->insts.count;
+            if (is_value(here.value)) here.value = r->map[op_payload(here.value) - 1];
+            r->out->notes.push(here);
+        }
+        write_inst(r, i);
+    }
     leave(r);
 }
 
@@ -1741,6 +1787,22 @@ bool found_offsets(const Rebuild* r) {
     return false;
 }
 
+// Which variables of the program are in the slots.
+void find_vars(Rebuild* r) {
+    const Opt* o = r->o;
+    if (!o->vars.count || !r->slots.count) return;
+    r->var_in = push_array_zero<u32>(r->scratch, r->slots.count);
+    r->next_var = push_array_zero<u32>(r->scratch, o->vars.count);
+    r->slot_of.init(r->scratch, r->slots.count);
+    for (u32 v = 0; v < o->vars.count; v++) {
+        const Operand slot = o->followed.data[v + 1];
+        const u32 root = is_value(slot) ? r->root[op_payload(slot) - 1] : 0;
+        if (!root) continue;
+        r->next_var[v] = r->var_in[root - 1];
+        r->var_in[root - 1] = v + 1;
+    }
+}
+
 }  // namespace
 
 bool opt_rebuild(Opt* o, const View& in, Body* out) {
@@ -1759,6 +1821,7 @@ bool opt_rebuild(Opt* o, const View& in, Body* out) {
     r->copies.init(r->scratch, 16);
     r->accesses.init(r->scratch, in.inst_count / 2 + 16);
     find_uses(r);
+    find_vars(r);
     settle_parts(r);
     place_phis(r);
 

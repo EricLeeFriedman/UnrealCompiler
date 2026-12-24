@@ -15,7 +15,7 @@ void body_init(Body* b, Arena* arena, const View& like) {
     if (like.locs) b->locs.init(arena, like.inst_count + 16);
     b->arg_count = like.arg_count;
     if (!like.noted) return;
-    b->notes.init(arena, like.notes.count + 16);
+    b->notes.init(arena, static_cast<u32>(like.notes.count) + 16);
     b->from.init(arena, like.inst_count + 16);
     b->passed.init(arena, 16);
 }

@@ -326,7 +326,6 @@ compiler-rt/test/fuzzer/BogusInitializeTest.cpp
 compiler-rt/test/fuzzer/BufferOverflowOnInput.cpp
 compiler-rt/test/fuzzer/CallerCalleeTest.cpp
 compiler-rt/test/fuzzer/CleanseTest.cpp
-compiler-rt/test/fuzzer/CompressedTest.cpp
 compiler-rt/test/fuzzer/CounterTest.cpp
 compiler-rt/test/fuzzer/CrossOverTest.cpp
 compiler-rt/test/fuzzer/CustomAllocator.cpp

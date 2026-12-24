@@ -1,0 +1,19 @@
+// A lambda given to "int (*)(const typename remove_pointer<It>::type*)": the parameter is not deduced from, so the lambda
+// is converted to it (llvm::array_pod_sort).
+template <class T> struct bare {};
+template <class T> struct bare<T*> { using type = T; };
+template <class T> struct same { using type = T; };
+template <class It> int sorted(It s, int (*c)(const typename bare<It>::type*)) { return c(s); }
+template <class It> int picks(It, void (*)(const typename bare<It>::type*)) { return 2; }
+template <class It> int picks(It, int (*)(const typename bare<It>::type*)) { return 3; }
+template <class It> int whole(It s, typename same<int (*)(It)>::type c) { return c(s); }
+template <class It> int fixed(It, int (*c)(int)) { return c(1); }
+template <class It> int result(It, typename same<It>::type (*c)(int)) { return c(4); }
+
+int run() {
+    int v[2] = {5, 6};
+    int* p = v;
+    return sorted(p, [](const int* l) -> int { return *l + 1; }) * 10000 +
+           picks(p, [](const int*) -> int { return 7; }) * 1000 + whole(3, [](int l) -> int { return l; }) * 100 +
+           fixed(3, [](int l) -> int { return l; }) * 10 + result(3, [](int l) -> int { return l; });
+}

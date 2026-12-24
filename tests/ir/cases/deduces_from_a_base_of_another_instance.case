@@ -1,0 +1,14 @@
+// "'x' + v" where v's class derives from an instance of the parameter's template: the instance is deduced from the base
+// for the parameter "const C*" to fail on, and the other overload is called ("x" + a class derived from std::string).
+struct Traits;
+template <class C, class T> struct Str { int x; };
+template <class C, class T> int operator+(const C, const Str<C, T>& s) { return s.x + 1; }
+template <class C, class T> int operator+(const C*, const Str<C, T>& s) { return s.x + 2; }
+struct Name : Str<char, Traits> {};
+
+int run() {
+    Name v;
+    v.x = 10;
+    const char* c = "x";
+    return (c + v) * 100 + ("ab" + v) * 10 + ('x' + v);
+}

@@ -31549,6 +31549,10 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         int exports = instantiation_exports(s, var, inst);
         if (exports >= 0) shared_linkage = exports > 0 ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
     }
+    // (A static member of an exported class template's instance is exported from each file that makes it, as clang-cl has it.)
+    if (!specialized && !explicit_member && inst != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && member_declared_exported(s, var, inst)) {
+        shared_linkage = "weak_odr dso_local dllexport ";
+    }
     // (A thread_local one is made for each thread, by __tls_init, and ended by __tlregdtor.)
     bool per_thread = has_specifier(s, var, Kw::thread_local_);
     // (So is a static member declared constexpr in its class: inline.)
@@ -36057,21 +36061,23 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // (One declared "thread_local" too, "inline static thread_local int R;" or "template <class T>
         // thread_local int V;": one for each thread.)
         bool per_thread = (inline_member || var_template) && has_specifier(s, used.decl, Kw::thread_local_);
+        // (Exported from each file that makes it where its class is, as clang-cl has it.)
+        const char* shared = inline_member && used.inst != 0 && member_declared_exported(s, used.decl, used.inst) ? "weak_odr dso_local dllexport " : "linkonce_odr dso_local ";
         if (inline_member && member_bits != 0) {
             // A static member declared inline (or constexpr) in its class with a number for its
             // value: defined here, and one kept by the program.
             QualType var_type = decl_type(s, used.decl, used.inst);
             Scalar sc = scalar_of(s, var_type);
             // (A floating one's bits are a double's, written in hexadecimal as LLVM takes them.)
-            putf(out, sc.kind == kFloat ? "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s%s %s 0x%016llX, comdat, align %u\n\n"
-                                        : "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s%s %s %llu, comdat, align %u\n\n",
-                 S(used.name), S(used.name), per_thread ? "thread_local " : "", (qt_quals(canonical(s, var_type)) & kQualConst) ? "constant" : "global", mem_type(sc),
+            putf(out, sc.kind == kFloat ? "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %s%s%s %s 0x%016llX, comdat, align %u\n\n"
+                                        : "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %s%s%s %s %llu, comdat, align %u\n\n",
+                 S(used.name), S(used.name), shared, per_thread ? "thread_local " : "", (qt_quals(canonical(s, var_type)) & kQualConst) ? "constant" : "global", mem_type(sc),
                  static_cast<unsigned long long>(member_bits), scalar_align(sc));
             continue;
         }
         if (var_template || inline_member) {
             // A variable template's specialization: defined here, zero, and one kept by the program.
-            putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %sglobal ", S(used.name), S(used.name), per_thread ? "thread_local " : "");
+            putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %s%sglobal ", S(used.name), S(used.name), shared, per_thread ? "thread_local " : "");
             u64 at = arena_pos(out);
             u32 var_align = 1;
             QualType var_type = decl_type(s, used.decl, used.inst);

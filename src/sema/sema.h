@@ -563,6 +563,8 @@ enum class DiagCode : u16 {
     MemberNotAccessible,
     BaseNotAccessible,
     ValueReturnedFromVoid,
+    NoValueReturned,
+    FieldWithoutObject,
     CaseRepeated,
     CaseNotConstant,
     CaseBypassesVariable,
@@ -597,6 +599,9 @@ enum class DiagCode : u16 {
     UnusedButSetVariable,
     UnusedButSetParameter,
     UnusedComparison,
+    ShadowedLocal,
+    ShadowedMember,
+    ShadowedGlobal,
     ImplicitFallthrough,
     IncompleteType,
     IncompletePointee,
@@ -624,6 +629,7 @@ enum class DiagCode : u16 {
     ClassRedefined,
     UnionMembersInitialized,
     NarrowingConversion,
+    TooManyInitializers,
     DeclaresNothing,
     TypedefConflicting,
     InlineInBlock,
@@ -977,6 +983,9 @@ u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap);
 // The same into out[0, cap): how many characters, cap if it did not fit. (For a caller whose
 // text is on the scratch arena, which printing uses.)
 u32 sema_print_type_to(Sema* s, QualType t, char* out, u32 cap);
+// The own name of a class or enum, without the scopes around it, as clang gives it to a debugger:
+// "TArray<int,TSizedDefaultAllocator<32> >". What does not fit is cut off.
+u32 sema_print_debug_name(Sema* s, QualType t, char* out, u32 cap);
 // The same with a declarator inside: a function's type around "f" is "int f(char *)".
 u32 sema_print_declarator_to(Sema* s, QualType t, Str declarator, char* out, u32 cap);
 

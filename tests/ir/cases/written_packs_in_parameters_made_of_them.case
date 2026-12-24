@@ -1,0 +1,26 @@
+// Calls with a pack's elements written where the parameters are made of them, "f(Ts*...)", and an argument that says nothing of its own, a null pointer.
+struct B { int b; };
+struct D : B { int d; };
+template <class T, class U> struct Pair { };
+template <int N> struct Number { };
+template <class T> struct Any { int size; template <class F> Any(F) : size(sizeof(T)) { } };
+template <class... Ts> int pointers(Ts*...) { return (0 + ... + static_cast<int>(sizeof(Ts))); }
+template <class First, class... Ts> int after_first(First*, Ts*...) { return static_cast<int>(sizeof(First)) * 100 + (0 + ... + static_cast<int>(sizeof(Ts))); }
+template <class... Ts> int pairs(Pair<Ts, int>*...) { return (0 + ... + static_cast<int>(sizeof(Ts))); }
+template <int... Ns> int numbers(Number<Ns>*...) { return (0 + ... + Ns); }
+template <class... Ts> int functions(int (*...)(Ts)) { return (0 + ... + static_cast<int>(sizeof(Ts))); }
+template <class... Ts> int converted(Any<Ts>... anys) { return (0 + ... + anys.size); }
+template <class... Ts> int members(int Ts::*... which) { return (0 + ... + (which != nullptr)) * 10 + (0 + ... + static_cast<int>(sizeof(Ts))); }
+template <class U, class... Ts> int members(U*, const Ts*...) { return -1; }
+int of_char(char c) { return c; }
+int of_int(int i) { return i; }
+int run() {
+    int i = 0;
+    D d = {};
+    int total = pointers<int, char>(nullptr, nullptr) + pointers<int, char>(&i, 0) + pointers<int>(nullptr, &i, &d) + pointers<B, const D>(&d, &d);
+    total = total * 3 + after_first<char, int, short>(nullptr, nullptr, nullptr);
+    total = total * 3 + pairs<int, char>(nullptr, nullptr) + numbers<5, 7>(nullptr, 0);
+    total = total * 3 + functions<int, char>(of_int, of_char) + functions<int, char>(nullptr, of_char);
+    total = total * 3 + converted<int, char>(1.5, &i);
+    return total * 3 + members<B>(&B::b) + members<D>(&B::b) + members<D, B>(&D::d, nullptr);
+}

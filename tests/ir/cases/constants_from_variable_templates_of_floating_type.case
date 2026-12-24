@@ -1,0 +1,19 @@
+// A variable template of a floating type names a constant, as one of an integer type does: what is
+// initialized by it is constant data, as clang has it. (std::numbers::pi is pi_v<double>.) And a
+// literal with an l is a long double: the type an "auto" template parameter given it has.
+template <class T> inline constexpr T pi_v = static_cast<T>(3.25);
+template <> inline constexpr float pi_v<float> = 1.5f;
+inline constexpr double pi = pi_v<double>;
+double twice = pi_v<double> * 2;
+float table[2] = {pi_v<float>, 1.0f};
+struct Point { double x; float y; };
+Point point = {pi, pi_v<float>};
+template <auto X> int size_of() { return sizeof(X) + (X > 2 ? 100 : 0); }
+template <class T> int kind(T) { return 1; }
+template <> int kind(long double) { return 2; }
+template <auto X> int kind_of() { return kind(X); }
+int run() {
+    static_assert(pi_v<double> > 3 && pi_v<float> < 2);
+    return static_cast<int>(pi + twice + table[0] * 2 + point.x * 4 + point.y * 2) + size_of<pi_v<double>>() + size_of<pi_v<float>>() +
+           kind_of<1.5L>() * 1000 + kind_of<1.5>() * 100 + kind_of<-1.5L * 2>() * 10 + kind_of<1.0L + 1.0>() + kind_of<1.0f + 1.0L>();
+}

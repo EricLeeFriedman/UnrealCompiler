@@ -1143,9 +1143,14 @@ change nothing yet. A header found in a system directory (`-isystem`, `/imsvc`, 
 compiler's own include directory, and so the MSVC STL), or included by a relative name from such a
 header, gets no warnings, as in clang; errors there are still reported. The warnings so far:
 
-- **`-Wunused-variable`**: a local variable of scalar, enum or pointer type that is never used
+- **`-Wunused-variable`**: a local variable of scalar, enum, pointer or member-pointer type (or an array of one, or a reference
+  to what is named) that is never used
   (lambdas, member functions and local classes included; not in templates). Not the variable of an `if`,
   `while`, `for` or `switch` condition; a range-for's is warned of.
+- **`-Wshadow`** (also under `-Weverything`): a local variable or parameter with the name of one of an
+  enclosing block or function, of a member of the class its function is a member of, or of a variable of
+  the namespace around it. Not a constructor's parameter, not a handler's variable, not what a lambda's
+  body hides outside the lambda, and not in templates.
 - **`-Wunused-parameter`**: a named parameter of a defined function (templates included) that is
   never used; not a pack, or a parameter with attributes. `#pragma unused(a, b)` marks parameters
   as used.
@@ -2179,14 +2184,32 @@ PhysScene_Chaos.cpp, compiled as the harness compiles our modules (-O2), the mod
 of text (166 MB before those), LLVM takes 4.8 s on it (7.5 s), and the sections come to
 .debug$T 18.6 MB, .debug$H 2.6 MB and .debug$S 1.9 MB, against clang-cl's 24.7 MB, 3.3 MB
 and 3.6 MB (clang-cl describes more classes: those its globals and inlined functions' locals
-name). Writing all 72 modules takes 51 s with debug information and 32 s without. Not
-yet: lexical blocks, lines for the expressions within a statement, and constants that have no
-storage ("constexpr int Limit = 100;" whose address nobody takes).
+name). Writing all 72 modules takes 51 s with debug information and 32 s without.
+
+A class's name is written as clang-cl writes it (`sema_print_debug_name`), because a debugger's
+natvis file finds the view of a type by that name: every argument of a template, the default
+ones too, "," with no space between them, a constant as a number (`TSharedPtr<Foo,1>`, not
+`ESPMode::ThreadSafe`). The views also use what is in a class, so its typedefs, classes and
+enums are among its elements (`(ElementType*)Data`), and a constant static member has its value
+(`extraData`), which our backend writes as an S_CONSTANT record. Not yet: lines for the
+expressions within a statement, and constants of a namespace that have no storage ("constexpr
+int Limit = 100;" whose address nobody takes).
 
 Each variable the module defines is described too (a DIGlobalVariable attached to it, in the
 compile unit's list): those of namespaces, static members, static locals in their function's
 scope, and constants whose address is taken. `debug_global_of` finds the declaration of each
 definition by its mangled name, in the table of names the module uses.
+
+A lambda's class and function are described as clang-cl's are named: "Actor::heal::<lambda_1>",
+numbered within the function around it, and "Actor::heal::<lambda_1>::operator()". The class has
+the captures as members, `this` as `__this`. In its function each capture is a variable that is reached through
+the address in its slot, and with a captured `this` the function is described as a member of the class
+around it, so that a debugger finds that class's members by their own names.
+
+"#pragma clang optimize off" and `#pragma optimize("", off)`, which are Unreal's
+UE_DISABLE_OPTIMIZATION, put `noinline optnone` on the functions defined after them (`parse_optimize_off_at`), those of
+templates and lambdas too, until they are turned on again. A `__forceinline` function stays that, as with clang, and
+other letters than "" are passed over. `[[clang::optnone]]` does it for one function.
 
 While a function is generated its text holds a line ";dbgfn <index>" before its
 definition, "  ;loc <line>" lines where the line changes and "  ;var <index>" after each

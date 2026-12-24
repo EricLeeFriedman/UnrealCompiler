@@ -1,0 +1,23 @@
+// "#pragma clang optimize off" (Unreal's UE_DISABLE_OPTIMIZATION) and "#pragma optimize("", off)":
+// the functions defined after it are "noinline optnone", a template's instances and lambdas too,
+// but not one that is forced inline, nor one only declared there.
+int g(int x) { return x * 2; }
+#pragma clang optimize off
+int summed(int x) { int s = 0; for (int i = 0; i < x; ++i) s += g(i); return s; }
+template <class T> T next(T x) { return x + 1; }
+__forceinline int forced(int x) { return x + 2; }
+struct S { int m(int x) { return x; } S(); int v; };
+inline S::S() : v(3) {}
+int declared(int);
+int in_lambda(int k) { return [](int x) { return x + 1; }(k); }
+#pragma clang optimize on
+int declared(int x) { auto q = [](int y) { return y; }; return q(x) + next(3) + forced(x) + S().m(2); }
+#pragma optimize("", off)
+int microsofts(int x) { return x; }
+#pragma optimize("", on)
+int optimized_again(int x) { return x; }
+__attribute__((optnone)) int by_attribute(int x) { return x; }
+[[clang::optnone]] int by_the_other(int x) { return x; }
+#pragma optimize("g", off)
+int as_clang_takes_it(int x) { return x; }
+int run() { return summed(4) + in_lambda(5) * 10 + declared(6) * 100 + microsofts(1) + optimized_again(2) + by_attribute(3) + by_the_other(4) + as_clang_takes_it(5); }

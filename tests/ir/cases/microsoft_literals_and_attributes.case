@@ -1,0 +1,12 @@
+// As clang-cl takes them: "i64" and "LL" literals are signed however large, "i32" is an int; "[uuid(...)]" before a
+// class is stepped over.
+[uuid("000000A0-0000-0000-C000-000000000049")] class C3 { public: int x; };
+int f(long long) { return 1; }
+int f(int) { return 2; }
+int f(unsigned long long) { return 3; }
+int run() {
+    auto x = 0xffffffffffffffffi64;
+    C3 c{4};
+    int out = f(0xffffffffffffffffi64) * 100000 + (x < 0) * 10000 + f(0xffffffffffffffffLL) * 1000 + f(5i32) * 100;
+    return out + (0xffffffffi32 < 0) * 10 + c.x;
+}

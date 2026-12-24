@@ -52,7 +52,9 @@ struct Copy {
     u64 value;
 };
 
-struct Side { u32 home; u8 local; u8 truth; };  // home: the place it is in; local: an alloca nothing else knows; truth: 1 false, 2 true, here
+// home: the place it is in; local: an alloca nothing else knows; truth: 1 false, 2 true, here; half: the last instruction
+// that takes the lower 32 of its 64 bits, plus one.
+struct Side { u32 home; u8 local; u8 truth; u32 half; };
 struct Known { Operand base, object, value; TypeId type; i64 offset; u64 size; };  // what is in memory
 struct Snapshot { const Known* known; u32 count; };
 struct Undo { u32 what; u32 old; };
@@ -655,7 +657,7 @@ void place_phis(Rebuild* r) {
 // ---- writing instructions -------------------------------------------------------------------------
 
 u32 put(Rebuild* r, const Inst& inst) {
-    r->sides.push(Side{r->here, 0, 0});
+    r->sides.push(Side{r->here, 0, 0, 0});
     return body_put(r->out, inst, r->loc);
 }
 
@@ -793,8 +795,20 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     if (!value && opt_on(r->o, OPT_FOLD) && (out->insts.data[at].op == OP_OR || out->insts.data[at].op == OP_XOR)) {
         if (Operand chosen = choose_lanes(r, out->insts.data[at])) return chosen;
     }
-    if (!value && opt_on(r->o, OPT_REUSE) && can_reuse(r, out->insts.data[at])) value = reuse(r, at);
-    if (!value) return op_value(at + 1);
+    if (!value && opt_on(r->o, OPT_REUSE) && can_reuse(r, out->insts.data[at])) {
+        Inst* inst = &out->insts.data[at];
+        const bool is_low = inst->op == OP_AND && inst->type == T_I64 && is_value(inst->a);
+        if (i64 kept = 0; is_low && int_value(r->m, inst->b, T_I64, &kept) && kept == 0xFFFFFFFF) {
+            const u32 half = r->sides.data[op_payload(inst->a) - 1].half;
+            if (half && dominates(r, r->sides.data[half - 1].home, r->here)) *inst = make_inst(OP_ZEXT, T_I64, op_value(half), T_I32);
+        }
+        value = reuse(r, at);
+    }
+    if (!value) {
+        const Inst& inst = out->insts.data[at];
+        if (inst.op == OP_TRUNC && inst.type == T_I32 && inst.b == T_I64 && is_value(inst.a)) r->sides.data[op_payload(inst.a) - 1].half = at + 1;
+        return op_value(at + 1);
+    }
     out->insts.truncate(at);
     out->extra.truncate(extra_before);
     if (out->locs.arena) out->locs.truncate(at);
@@ -811,7 +825,7 @@ Operand make(Rebuild* r, u8 op, TypeId type, Operand a, Operand b) {
 u32 copy(Rebuild* r, u32 i) {
     Opt* o = r->o;
     u32 at = body_copy(o, r->out, r->in, i, r->loc);
-    r->sides.push(Side{r->here, 0, 0});
+    r->sides.push(Side{r->here, 0, 0, 0});
     o->slots.clear();
     inst_operand_slots(r->m, r->out->extra.data, &r->out->insts.data[at], &o->slots);
     for (Operand* slot : o->slots) *slot = get(r, *slot);

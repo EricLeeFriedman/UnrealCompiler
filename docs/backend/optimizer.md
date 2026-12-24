@@ -192,6 +192,10 @@ memory is known to be there) and nothing in the loop may write what it reads; a 
 kept through a loop takes a register, so an address that a load adds up itself stays (not one of two parts that an index is added to), and so does one cheap step that
 not every round takes. It took `hash` from 1.29 to 1.14 times `-O2`'s time and `bits.simd` from 1.41 to 1.28.
 
+**One number for an index and its 64 bits.** A loop that looks through a table with an index of 32 bits often keeps it with zeros
+above as well, for the addresses. `opt_clean` drops the wide phi when it is the narrow one with zeros above on every way (`find_halves`), and `opt_rebuild` makes the lower half of a number from
+the instruction that takes it, if there is one; the generator then has one register for the two (`drop_widening` in `cg_analyze.cpp`).
+
 **Compared again** (`opt_compare.cpp`). A branch whose condition was computed in another block has a comparison of its own again: the
 processor's flags do not last that long, and a number kept for it takes a register and a test.
 

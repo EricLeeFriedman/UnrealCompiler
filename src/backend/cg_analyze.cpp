@@ -137,7 +137,7 @@ void drop_widening(FnCg* c) {
         if (inst.type != T_I32) continue;
         if (inst.op == OP_PHI) phi_list[phis++] = i;
         if (inst.op == OP_PHI || leaves_zeroes(c, inst)) clean[i] = CLEAN;
-        if (inst.op == OP_TRUNC && type_info(c, inst.b).cls == C_GPR) clean[i] = CUT;  // (a move makes it clean, once, where a phi is given it)
+        if (inst.op == OP_TRUNC && type_info(c, inst.b).cls == C_GPR) clean[i] = CUT;  // (a move makes it clean, once, where a phi is given it or it is widened)
     }
     for (bool changed = true; changed;) {
         changed = false;
@@ -156,7 +156,7 @@ void drop_widening(FnCg* c) {
     widened = 0;
     for (u32 i = c->f->arg_count; i < n; i++) {
         const Inst& inst = c->insts[i];
-        if (inst.op != OP_ZEXT || inst.b != T_I32 || inst.type != T_I64 || !is_value(inst.a) || !(clean[op_payload(inst.a) - 1] & CLEAN)) continue;
+        if (inst.op != OP_ZEXT || inst.b != T_I32 || inst.type != T_I64 || !is_value(inst.a) || !(clean[op_payload(inst.a) - 1] & (CLEAN | CUT))) continue;
         clean[i] |= WIDENED;
         clean[op_payload(inst.a) - 1] |= WANTED;
         c->values[op_payload(inst.a) - 1].size = 8;

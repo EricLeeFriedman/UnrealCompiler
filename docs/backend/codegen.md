@@ -147,7 +147,7 @@ have the registers calls change, `rax`, `rcx`, `rdx`, `r8` to `r10` and `xmm0` t
 names them (`registers_named`: a division names `rax` and `rdx`, a shift by a variable `rcx`, a select of lanes `xmm0`, a copy of a few bytes nothing; a
 call changes all, but takes what it passes from wherever that is, so a value may be in one of them up to the last call that
 uses it, and from the call that returns it) and the temporaries leave them free: `count_temporaries` finds how many each block has at once. Where an
-instruction has too few after all, the function is generated again with none lent in that block. A phi that is written
+instruction has too few after all, the function is generated again with one fewer lent in that block, and if that fails with none. A phi that is written
 after a branch has chosen its way (`written_on_the_way`) may have the register of what only the other way needs, so what
 follows a loop costs the loop no register. An argument stays where it arrives when it can (`arrives_in`), and what is
 returned is made in `rax` or `xmm0` (`returned_registers`), so a small function that calls nothing saves no register. An operand that is used once, by an instruction that makes its result in

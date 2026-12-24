@@ -123,7 +123,7 @@ void find_preds(Registers* r) {
 
 // Whether the phis of the block at `to` are written after the jump at the end of the one at `from` has chosen that way:
 // not when there is no choice, and not when they are written before it (to a loop's start) or for other blocks as well.
-bool written_on_the_way(const FnCg* c, u32 from, u32 to) {
+bool written_on_the_way(FnCg* c, u32 from, u32 to) {
     const Inst& t = terminator(c, c->order[from]);
     if (t.op != OP_CONDBR || t.b == t.type || to <= from) return false;
     // (What the phis are given is read there. An address or a load that is made only then reads more than it says.)
@@ -131,8 +131,11 @@ bool written_on_the_way(const FnCg* c, u32 from, u32 to) {
     for (u32 i = b.first_inst; c->insts[i].op == OP_PHI; i++) {
         const Operand o = phi_given(c, i, c->order[from]);
         if (!is_value(o)) continue;
-        const u8 op = c->insts[op_payload(o) - 1].op;  // (these two may be another name for a register)
-        if ((c->values[op_payload(o) - 1].flags & (VF_FOLDED | VF_LAZY | VF_DEFERRED)) || op == OP_TRUNC || op == OP_ZEXT) return false;
+        const Inst& given = c->insts[op_payload(o) - 1];
+        const Value& v = c->values[op_payload(o) - 1];
+        // (These two may be another name for a register, but not where they are needed in other blocks or with zeros above them.)
+        const bool name = (given.op == OP_TRUNC || given.op == OP_ZEXT) && !(v.flags & VF_CROSS) && v.size <= type_info(c, given.type).size;
+        if ((v.flags & (VF_FOLDED | VF_LAZY | VF_DEFERRED)) || name) return false;
     }
     return true;
 }
@@ -422,7 +425,7 @@ u32 lend_fewer(u32 set, u32 arguments, u32 all, u32 wanted) {
 }
 
 // By position: the registers of temporaries that variables may have there. (What is left is enough for
-// any instruction in such a block; where one needs more after all, the function is made again with none lent in that block.)
+// any instruction in such a block; where one needs more after all, the function is made again with fewer lent in that block, and then with none.)
 u32* find_lendable(Registers* r) {
     FnCg* c = r->c;
     r->calls.init(c->scratch);
@@ -430,10 +433,9 @@ u32* find_lendable(Registers* r) {
     u32* lendable = push_array<u32>(c->scratch, c->order_count);
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
-        u32 set = c->lend.registers;
-        for (u32 n = 0; n < c->lend.full_count; n++) {
-            if (c->lend.full[n] == k) set = 0;
-        }
+        u32 failed = 0;  // how often there were too few left for the temporaries of this block: one more is kept back then, or all
+        for (u32 n = 0; n < c->lend.full_count; n++) failed += c->lend.full[n] == k;
+        u32 set = failed < 2 ? c->lend.registers : 0;
         r->first_call[k] = r->calls.count;
         for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && set; i++) {
             if (is_plain_call(c, c->insts[i])) r->calls.push(i);
@@ -441,8 +443,8 @@ u32* find_lendable(Registers* r) {
         }
         // (One more than the temporaries want, for the result of the instruction at hand.)
         const u32 wanted = c->temporaries[k];
-        set = lend_fewer(set, r->full, LENT_GPRS, max_of(wanted & 0xFFFF, 1u));
-        set = lend_fewer(set, r->full, LENT_XMMS, max_of(wanted >> 16, 1u));
+        set = lend_fewer(set, r->full, LENT_GPRS, max_of(wanted & 0xFFFF, 1u) + failed);
+        set = lend_fewer(set, r->full, LENT_XMMS, max_of(wanted >> 16, 1u) + failed);
         lendable[k] = set;
     }
     r->first_call[c->order_count] = r->calls.count;

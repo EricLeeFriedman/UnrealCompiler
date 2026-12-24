@@ -59,6 +59,7 @@ struct Clean {
     u32* chooses;     // by block that ends with the branch of a choice: its entry in `choices`, plus one
     u32* chosen_end;  // and by the last side of one
     Array<Operand> given;  // what each choice gives the phis of the block it goes on to
+    u32* half;         // by instruction: a phi of 64 bits that is always this phi of 32, plus one, with zeros above; or null
     bool again;        // another round may find something: see opt_clean
 };
 enum : u8 { AT_CAN = 1, AT_ELSEWHERE = 2 };
@@ -149,6 +150,10 @@ void mark(Clean* c) {
     }
     while (work.count) {
         const Inst& inst = v.insts[work.pop()];
+        if (inst.op == OP_PHI && c->half && c->half[&inst - v.insts]) {
+            use(op_value(c->half[&inst - v.insts]));
+            continue;
+        }
         if (inst.op == OP_PHI) {
             for (u32 k = 0; k < inst.b; k++) {
                 if (c->reached[v.extra[inst.a + 2 * k + 1]]) use(v.extra[inst.a + 2 * k]);
@@ -427,6 +432,49 @@ Operand put_opposite(Clean* c, Operand condition, u32 loc) {
     return op_value(body_put(c->out, made, loc) + 1);
 }
 
+// Whether `wide`, of 64 bits, is `narrow`, of 32, with zeros above.
+bool is_widened(const Clean* c, Operand wide, Operand narrow) {
+    const View& v = c->in;
+    const Module* m = c->o->m;
+    i64 all = 0, low = 0;
+    if (int_value(m, wide, T_I64, &all)) return int_value(m, narrow, T_I32, &low) && static_cast<u64>(all) == static_cast<u32>(low);
+    if (!is_value(wide) || !is_value(narrow)) return false;
+    const u32 at = op_payload(wide) - 1, from = op_payload(narrow) - 1;
+    if (at < v.arg_count) return false;
+    const Inst& inst = v.insts[at];
+    if (inst.op == OP_ZEXT) return resolve(c, inst.a) == narrow;
+    if (inst.op == OP_PHI) return c->half && c->half[at] == from + 1;
+    if (from < v.arg_count || v.insts[from].op != OP_TRUNC || v.insts[from].b != T_I64) return false;
+    const Operand whole = resolve(c, v.insts[from].a);
+    if (inst.op == OP_LSHR) return whole == wide && int_value(m, inst.b, T_I64, &all) && all >= 32 && all < 64;
+    return inst.op == OP_AND && whole == resolve(c, inst.a) && int_value(m, inst.b, T_I64, &all) && all == 0xFFFFFFFF;
+}
+
+// A number of 32 bits that a loop indexes with is often kept twice, once with the zeros an address wants above it. The
+// second costs nothing to make of the first, and a register to keep.
+void find_halves(Clean* c, u32 b) {
+    Opt* o = c->o;
+    const View& v = c->in;
+    const u32 first = v.blocks[b].first_inst;
+    constexpr u32 MOST_PHIS = 32;
+    if (c->edges[b] <= 1) return;
+    for (u32 i = first; i < first + MOST_PHIS && v.insts[i].op == OP_PHI; i++) {
+        if (v.insts[i].type != T_I64 || (o->replaced && o->replaced[i])) continue;
+        for (u32 k = first; k < first + MOST_PHIS && v.insts[k].op == OP_PHI; k++) {
+            if (v.insts[k].type != T_I32 || (o->replaced && o->replaced[k])) continue;
+            if (!c->half) c->half = push_array_zero<u32>(o->scratch, v.inst_count);
+            c->half[i] = k + 1;  // (what a round leaves as it is, is itself)
+            bool same = true;
+            for (u32 e = 0; e < v.insts[i].b && same; e++) {
+                const u32 from = v.extra[v.insts[i].a + 2 * e + 1];
+                same = !c->reached[from] || is_widened(c, resolve(c, v.extra[v.insts[i].a + 2 * e]), given_by(c, v.insts[k], from));
+            }
+            if (same && opt_may(o, OPT_REUSE)) break;
+            c->half[i] = 0;
+        }
+    }
+}
+
 // Writes what chooses the numbers of a choice: both sides are written.
 void put_chosen(Clean* c, Choice* choice, u32 loc) {
     const View& v = c->in;
@@ -435,7 +483,7 @@ void put_chosen(Clean* c, Choice* choice, u32 loc) {
     choice->first = c->given.count;
     for (u32 i = join.first_inst; v.insts[i].op == OP_PHI; i++) c->given.push(0);
     for (u32 i = join.first_inst; v.insts[i].op == OP_PHI; i++) {
-        if (!c->live[i] || (c->o->replaced && c->o->replaced[i])) continue;
+        if (!c->live[i] || (c->o->replaced && c->o->replaced[i]) || (c->half && c->half[i])) continue;
         const Operand x = get(c, given_by(c, v.insts[i], choice->yes)), y = get(c, given_by(c, v.insts[i], choice->no));
         Operand* given = &c->given.data[choice->first + i - join.first_inst];
         *given = x;
@@ -564,6 +612,9 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
         c->joined[b] = end.a + 1;
         c->is_joined[end.a] = 1;
     }
+    if (opt_on(o, OPT_REUSE)) {
+        for (u32 b : c->order) find_halves(c, b);
+    }
     mark(c);
     c->is_address = push_array_zero<u8>(o->scratch, in.inst_count);
     c->local = push_array_zero<Operand>(o->scratch, in.inst_count);
@@ -582,9 +633,18 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
             const Block& block = in.blocks[b];
             u32 count = block.inst_count - (c->joined[b] || c->merged_end[b] || c->chosen_end[b] ? 1 : 0);
             const bool is_side = c->chosen_end[b] || (c->first_test[b] && !c->chooses[b] && block_end(in, b).op == OP_BR);
-            for (u32 i = block.first_inst; i < block.first_inst + count; i++) {
-                if (!c->live[i] || (o->replaced && o->replaced[i])) continue;
+            u32 halves = c->half ? block.first_inst : OPT_NONE;  // where the phis start that may be others with zeros above
+            for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
                 const Inst& inst = in.insts[i];
+                if (inst.op != OP_PHI && halves != OPT_NONE) {
+                    for (; halves < i; halves++) {
+                        if (!c->live[halves] || !c->half[halves]) continue;
+                        c->map[halves] = op_value(body_put(out, make_inst(OP_ZEXT, T_I64, c->map[c->half[halves] - 1], T_I32), in.locs ? in.locs[halves] : 0) + 1);
+                    }
+                    halves = OPT_NONE;
+                }
+                if (i >= block.first_inst + count) break;
+                if (!c->live[i] || (o->replaced && o->replaced[i]) || (c->half && c->half[i])) continue;
                 u32 loc = in.locs ? in.locs[i] : 0;
                 if (inst.op == OP_PHI) {
                     if (c->edges[b] == 1) {

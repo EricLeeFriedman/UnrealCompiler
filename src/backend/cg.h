@@ -173,7 +173,7 @@ struct EhTables;        // what cg_eh.cpp knows of the function's pads
 enum EhKind : u8 { EH_NONE = 0, EH_CXX /* __CxxFrameHandler3 */, EH_SEH /* __C_specific_handler */ };
 
 // Which registers of temporaries variables may have, and the blocks where they may not (by position).
-constexpr u32 MOST_FULL = 6;
+constexpr u32 MOST_FULL = 8;
 struct Lending {
     u32 registers;
     u32 full_count;

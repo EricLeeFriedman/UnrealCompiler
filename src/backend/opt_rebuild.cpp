@@ -36,6 +36,7 @@ struct Slot {
     u8 escaped;         // its address is where other code may find it
     u8 read;            // something loads from it, or copies
     u8 somewhere;       // it is used at an offset that is not known
+    u32 escape_place, escape_inst;  // the first in the order of places that lets it out
     Array<Part> parts;  // in no order
 };
 enum : u8 { AC_LOAD, AC_STORE, AC_COPY };
@@ -53,7 +54,7 @@ struct Copy {
     u64 value;
 };
 
-struct Side { u32 home; u8 local; u8 truth; };  // home: the place it is in; local: an alloca nothing else knows; truth: 1 false, 2 true, here
+struct Side { u32 home, slot; u8 truth; };  // home: the place it is in; slot: of an alloca, plus one; truth: 1 false, 2 true, here
 struct Known { Operand base, object, value; TypeId type; i64 offset; u64 size; };  // what is in memory. Of type T_VOID: zeroes, any number of them
 struct Snapshot { const Known* known; u32 count; };
 struct Undo { u32 what; u32 old; };
@@ -79,8 +80,10 @@ struct Rebuild {
     u32* next_var;      // by variable: another one in the same slot
     Array<u32> slot_of; // by part, when var_in is there: its slot
     u32 *first_part_phi, *part_phis;  // by place: the parts that have a phi there
+    u32* loop_end;      // by place that something later in the order may come back to: the last place of all such, plus one
     // The walk.
-    u32 here;           // the block being written
+    u32 here;           // the block being written, and the instruction of `in`
+    u32 now;
     u32 loc;
     Operand* map;       // by instruction of `in`
     Operand* current;   // by part: its value at this point
@@ -342,9 +345,13 @@ void find_access(Rebuild* r, u32 i, u32 place, Operand address, u8 kind) {
     r->accesses.push(Access{i, place, root, kind});
 }
 
-void escape(Rebuild* r, Operand o) {
+void escape(Rebuild* r, u32 i, u32 place, Operand o) {
     if (!is_value(o) || !r->root[op_payload(o) - 1]) return;
     Slot* s = &r->slots.data[r->root[op_payload(o) - 1] - 1];
+    if (!s->escaped) {
+        s->escape_place = place;
+        s->escape_inst = i;
+    }
     s->escaped = 1;
     s->split = 0;
 }
@@ -408,7 +415,7 @@ void find_uses(Rebuild* r) {
                 }
                 case OP_LOAD: find_access(r, i, b, inst.a, AC_LOAD); break;
                 case OP_STORE:
-                    escape(r, inst.a);
+                    escape(r, i, b, inst.a);
                     find_access(r, i, b, inst.b, AC_STORE);
                     break;
                 case OP_PTRADD: {
@@ -453,7 +460,7 @@ void find_uses(Rebuild* r) {
                 default:
                     o->slots.clear();
                     inst_operand_slots(m, const_cast<u32*>(v.extra), const_cast<Inst*>(&inst), &o->slots);
-                    for (Operand* slot : o->slots) escape(r, *slot);
+                    for (Operand* slot : o->slots) escape(r, i, b, *slot);
                     break;
             }
         }
@@ -1135,7 +1142,31 @@ Operand object_of(const Rebuild* r, Operand base) {
     }
     return 0;
 }
-bool is_local(const Rebuild* r, Operand object) { return is_value(object) && r->sides.data[op_payload(object) - 1].local; }
+// Whether an object is a slot that nothing else knows the address of, or not yet.
+bool is_local(const Rebuild* r, Operand object) {
+    if (!is_value(object)) return false;
+    const u32 slot = r->sides.data[op_payload(object) - 1].slot;
+    if (!slot) return false;
+    const Slot& s = r->slots.data[slot - 1];
+    if (!s.escaped || s.escape_place >= max_of(r->loop_end[r->here], r->here + 1)) return true;
+    return s.escape_place == r->here && !r->loop_end[r->here] && r->now < s.escape_inst;
+}
+// The places from the head of a loop to its end, and all that such stretches have in common, are one.
+void find_loop_ends(Rebuild* r) {
+    const u32 n = r->g.n;
+    r->loop_end = push_array_zero<u32>(r->scratch, n);
+    for (u32 b = 0; b < n; b++) {
+        for (u32 k = r->g.first_pred[b]; k < r->g.first_pred[b + 1]; k++) {
+            if (r->g.preds[k] >= b) r->loop_end[b] = max_of(r->loop_end[b], r->g.preds[k] + 1);
+        }
+    }
+    for (u32 b = 0; b < n; b++) {
+        u32 end = r->loop_end[b];
+        for (u32 k = b + 1; k < end; k++) end = max_of(end, r->loop_end[k]);
+        for (u32 k = b; k < end; k++) r->loop_end[k] = end;
+        if (end) b = end - 1;
+    }
+}
 // An object of its own: two of them are never the same memory.
 bool is_distinct(const Rebuild* r, Operand object) {
     if (is_value(object)) return r->out->insts.data[op_payload(object) - 1].op == OP_ALLOCA;
@@ -2110,7 +2141,7 @@ void write_inst(Rebuild* r, u32 i) {
         case OP_PHI: return;
         case OP_ALLOCA: {
             u32 at = copy(r, i);
-            if (r->root[i]) r->sides.data[at].local = !r->slots.data[r->root[i] - 1].escaped;
+            r->sides.data[at].slot = r->root[i];
             r->map[i] = op_value(at + 1);
             return;
         }
@@ -2208,6 +2239,7 @@ void write_block(Rebuild* r, u32 b, bool header) {
             if (is_value(here.value)) here.value = r->map[op_payload(here.value) - 1];
             r->out->notes.push(here);
         }
+        r->now = i;
         write_inst(r, i);
     }
     leave(r);
@@ -2351,6 +2383,7 @@ bool opt_rebuild(Opt* o, const View& in, Body* out) {
     r->copies.init(r->scratch, 16);
     r->accesses.init(r->scratch, in.inst_count / 2 + 16);
     find_uses(r);
+    find_loop_ends(r);
     find_vars(r);
     settle_parts(r);
     place_phis(r);

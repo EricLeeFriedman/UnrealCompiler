@@ -499,6 +499,18 @@ u8 library_flags(const Module* m, u32 s) {
         const TypeId second = name.data[3] == 's' ? T_I32 : T_PTR;
         return type.count == 4 && types[0] == T_PTR && types[1] == T_PTR && types[2] == second && types[3] == T_I64 ? SYM_NOUNWIND | SYM_COPIES : 0;
     }
+    // (As with clang-cl, these say nothing in errno, so their result is all they do.)
+    static constexpr const char* math[] = {"sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "exp", "exp2", "log", "log2", "log10", "pow",
+                                           "fmod", "floor", "ceil", "trunc", "round", "cbrt", "hypot"};
+    for (const char* known : math) {
+        const u64 length = strlen(known);
+        const bool narrow = name.len == length + 1 && name.data[length] == 'f';
+        if ((name.len != length && !narrow) || memcmp(name.data, known, length) != 0) continue;
+        const TypeId t = narrow ? T_FLOAT : T_DOUBLE;
+        bool alike = type.count >= 2 && type.count <= 3;
+        for (u64 k = 0; k < type.count && alike; k++) alike = types[k] == t;
+        if (alike) return SYM_NOUNWIND | SYM_NOMEM | SYM_PURE;
+    }
     if (type.count != 2) return 0;
     if (str_eq(name, str_lit("sqrt")) || str_eq(name, str_lit("fabs"))) return types[0] == T_DOUBLE && types[1] == T_DOUBLE ? SYM_NOUNWIND | SYM_MATH : 0;
     if (str_eq(name, str_lit("sqrtf")) || str_eq(name, str_lit("fabsf"))) return types[0] == T_FLOAT && types[1] == T_FLOAT ? SYM_NOUNWIND | SYM_MATH : 0;

@@ -191,11 +191,16 @@ goes away, and the code generator writes the others without a call. A longer one
 
 **Other functions of the C library** (`library_flags`, `opt.cpp`). `sqrt`, `fabs` and those of a float are the processor's instruction (`write_math`), as with
 clang-cl, which does not keep the `errno` of a negative number either; the root of a float worked out as a double's is a float's. `strlen` and
-`wcslen` of a string written in the program, or of one of two, are numbers (`length_of`).
+`wcslen` of a string written in the program, or of one of two, are numbers (`length_of`). `sin`, `pow`, `floor` and the like only
+compute (`library_flags`): what is known of memory is known after them, and one that is not used is not called.
 
 **Zeroes.** What `memset` filled with zeroes is remembered (a `Known` of type `T_VOID`, any number of bytes; what is written into it leaves the
 parts before and after). A load there is a zero, and a zero is not stored there again (`zero_there`): `T x{}` fills an object, and its
 constructor and those of its members often do the same.
+
+**Slots not known elsewhere yet** (`is_local`). A slot whose address is given out is as private as any other until it is: no path may lead from the
+first place that gives it out to where the question is asked, which is so when that place comes later in the order of blocks and no loop goes back
+over it (`find_loop_ends`).
 
 **Short loops** (`opt_unroll.cpp`). Before that, a `for` loop whose counter starts, ends and steps by constants, and goes
 around at most 16 times, is written out: one copy of its body for each round, when all copies together are small (160

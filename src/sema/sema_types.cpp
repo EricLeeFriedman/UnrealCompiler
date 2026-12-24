@@ -803,6 +803,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ImplicitFallthrough: return "a case label is reached by falling through from the statement before it";
         case DiagCode::UnusedLabel: return "unused label";
         case DiagCode::UnusedParameter: return "unused parameter";
+        case DiagCode::UnusedButSetVariable: return "a local variable is given values that are never read";
+        case DiagCode::UnusedComparison: return "the result of this comparison is thrown away";
+        case DiagCode::UnusedButSetParameter: return "a parameter is given values that are never read";
         case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
         case DiagCode::UnusedVariable: return "a local variable is never used";
         case DiagCode::UnusedResult: return "the result is thrown away, and the function or its type says it must be used";
@@ -828,6 +831,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FunctionConflicting: return "a function is declared again with a different type";
         case DiagCode::FunctionOnlyAttribute: return "this attribute applies to functions only";
         case DiagCode::IgnoredFunctionAttribute: return "this attribute applies to functions only and is ignored here";
+        case DiagCode::AttributeNeedsExternalName: return "this attribute needs a variable or function that other files can see";
+        case DiagCode::AttributeIndexOutOfBounds: return "this attribute names a parameter that the function does not have";
+        case DiagCode::AttributeArgumentCount: return "this attribute does not take that number of arguments";
         case DiagCode::MemberRedeclared: return "a member of this name, or a function with these parameters, is already declared in the class";
         case DiagCode::SpecifiersDoNotFit: return "these specifiers do not go together, or not with this declaration";
         case DiagCode::SpecialFunctionForm: return "a constructor, destructor, conversion or operator function cannot be declared so";
@@ -924,6 +930,12 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->const_calls.init(&s->arena, 1 << 6);
     s->const_call_list.init(&s->arena);
     s->lambda_nodes.init(&s->arena);
+    s->lambda_spans.init(&s->arena);
+    s->lambdas_around_lambdas.init(&s->arena);
+    s->local_numbers.init(&s->arena);
+    s->class_words.init(&s->arena, 1 << 10);
+    s->destroyed.init(&s->arena, 1 << 10);
+    for (HashMap<u64, u32>& known : s->own_specials) known.init(&s->arena);
     s->trait_ids.init(&s->arena, 1 << 8);
     s->spec_insts.init(&s->arena);
     s->written_types.init(&s->arena);

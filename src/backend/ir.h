@@ -203,7 +203,8 @@ enum Predicate : u8 {
     P_FALSE, P_OEQ, P_OGT, P_OGE, P_OLT, P_OLE, P_ONE, P_ORD, P_UEQ, P_FUGT, P_FUGE, P_FULT, P_FULE, P_UNE, P_UNO, P_TRUE,
 };
 enum RmwOp : u8 { RMW_XCHG, RMW_ADD, RMW_SUB, RMW_AND, RMW_NAND, RMW_OR, RMW_XOR, RMW_MAX, RMW_MIN, RMW_UMAX, RMW_UMIN, RMW_FADD, RMW_FSUB, RMW_FMAX, RMW_FMIN };
-enum TailKind : u8 { TAIL_NONE, TAIL_TAIL, TAIL_MUSTTAIL, TAIL_NOTAIL };
+// (TAIL_LAST: opt_tail found that it is the last thing the function does, so it can be a jump. `tail` in LLVM's text.)
+enum TailKind : u8 { TAIL_NONE, TAIL_TAIL, TAIL_MUSTTAIL, TAIL_NOTAIL, TAIL_LAST };
 
 // Inst::flags. Which bits mean something depends on the opcode.
 enum : u16 {

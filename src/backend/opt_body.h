@@ -172,6 +172,7 @@ bool opt_thread(Opt* o, const View& in, Body* out);  // of what opt_clean wrote;
 bool opt_widen(Opt* o, Body* b, Body* out);  // of what opt_clean wrote, which it changes when it returns true
 bool opt_hoist(Opt* o, const View& in, Body* out);  // of what opt_clean wrote
 bool opt_address(Opt* o, Body* b, Body* out);  // of what the others wrote, as the last
+void opt_tail(Opt* o, const Function& f, const View& v);  // (in place, on the module, when all functions are done)
 
 // ---- constants (opt_fold.cpp) ---------------------------------------------------------------------
 

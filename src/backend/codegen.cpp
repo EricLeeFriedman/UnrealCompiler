@@ -1141,9 +1141,8 @@ void pop_saved(Asm* a, u32 saved) {
     }
 }
 
-namespace {
-
 void finish_frame(FnCg* c) {
+    if (c->frame_known) return;
     c->frame_known = true;
     u32 xmms = static_cast<u32>(std::popcount(c->saved >> XMM0));
     if (xmms) {
@@ -1156,8 +1155,6 @@ void finish_frame(FnCg* c) {
     if (c->frame_size == 0 && !c->has_calls) return;
     c->stack_bytes = static_cast<u32>(align_up(c->frame_size + pushed, 16)) - pushed;
 }
-
-}  // namespace
 
 void emit_epilogue(FnCg* c) {
     c->spare_xmms = 0;  // (this one restores what is saved now: no more from here on)
@@ -1462,7 +1459,11 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
         if (fix.target & SHORT_BIT) a->start[fix.offset] = static_cast<u8>(to - (fix.offset + 1));
         else patch32(a, fix.offset, to - (fix.offset + 4));
     }
-    for (const EpilogueField& field : c->epilogue_fields) patch32(a, field.offset, field.what ? c->xmm_saves + 16 * (field.what - 1) : c->stack_bytes);
+    for (const EpilogueField& field : c->epilogue_fields) {
+        patch32(a, field.offset, field.what ? c->xmm_saves + 16 * (field.what - 1) : c->stack_bytes);
+        // (Without a frame there is nothing to add to the stack pointer: a nop of the same seven bytes.)
+        if (!field.what && !c->stack_bytes && !c->dynamic_stack) memcpy(a->start + field.offset - 3, "\x0F\x1F\x80", 3);
+    }
     u32 above = c->stack_bytes + 8 + pushed_bytes(c->saved);
     for (u32 offset : a->incoming) {
         u32 disp = 0;
@@ -1717,7 +1718,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             if (c.locs) note_line(&c, i);
             end_inst(&c);
             // (The callee returns for this function: the ret after the call has nothing to do.)
-            if (inst.op == OP_CALL && inst.sub == TAIL_MUSTTAIL) break;
+            if (inst.op == OP_CALL && (inst.sub == TAIL_MUSTTAIL || inst.sub == TAIL_LAST)) break;
         }
     }
     if (!c.failed) {

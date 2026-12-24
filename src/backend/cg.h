@@ -642,6 +642,7 @@ void gen_edge(FnCg* c, u32 to, bool flags_wanted = false);  // flags_wanted: a j
 bool edge_has_moves(FnCg* c, u32 to);
 void jump_to_block(FnCg* c, u32 to);  // nothing when it is generated next
 void emit_epilogue(FnCg* c);  // up to the return, without it
+void finish_frame(FnCg* c);  // how large it is: when nothing can be added to it any more
 
 // Unwind codes are written as the prologue goes, and stored last first.
 struct Unwind {

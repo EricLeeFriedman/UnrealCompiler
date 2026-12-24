@@ -273,6 +273,7 @@ u32 outgoing_size(FnCg* c) {
         const Inst& inst = c->insts[i];
         switch (inst.op) {
             case OP_CALL: case OP_INVOKE: {
+                if (inst.op == OP_CALL && inst.sub == TAIL_LAST) break;  // (a jump: its arguments go where this function's were)
                 const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
                 const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
                 if (const Str* text = called_asm(c, call)) {
@@ -347,7 +348,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         cg_fail(c, "%s", why);
         return;
     }
-    bool must_tail = inst.sub == TAIL_MUSTTAIL;
+    const bool must_tail = inst.sub == TAIL_MUSTTAIL || inst.sub == TAIL_LAST;
     bool hidden = returns_in_memory(c, inst.type);
     Array<Part> parts = {};
     parts.init(c->scratch);
@@ -424,6 +425,8 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
     for (u32 n = 0; n < parts.count; n++) {
         const Part& p = parts[n];
         if (p.reg != NO_REG) continue;
+        // (One of the function's own that is passed on is there already.)
+        if (inst.sub == TAIL_LAST && args[p.arg].value == op_value(p.arg + 1) && !extension(p)) continue;
         Mem to = must_tail ? incoming_mem(c, p.slot) : mem_base(RSP, static_cast<i32>(8 * p.slot));
         const TyInfo ti = p.arg == IN_MEMORY ? type_info(c, T_PTR) : type_info(c, p.type);
         if (sources[n].kind == AT_ADDRESS) {
@@ -567,8 +570,12 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
                 x_rm(a, X_MOVUPS, ARG_XMM[n], frame_mem(c, c->forward_slot + static_cast<i32>(32 + 16 * n)));
             }
         }
+        if (callee.kind == AT_ADDRESS) mov_rm(a, 8, RAX, callee.mem);
+        // (In the last block nothing is left that could make the frame larger.)
+        if (c->at + 1 == c->order_count && !c->parts.count) finish_frame(c);
         emit_epilogue(c);
-        if (!direct) jmp_r(a, RAX);
+        // (With a frame, Windows takes a jump through a register for the end of an epilogue only when it says 64 bits.)
+        if (!direct) x_rr(a, 0xFF | (c->saved || c->has_calls || c->frame_size ? E_W : 0), 4, RAX);
         else if (m->symbols[callee_symbol].dll == DLL_IMPORT) jmp_m(a, mem_ref(ref_make(REF_IMPORT, callee_symbol), 0));
         else jmp_ref(a, ref_make(REF_SYMBOL, callee_symbol));
         return;

@@ -675,7 +675,7 @@ u32 intrinsic_symbol(Opt* o, const char* name, TypeId type, u32 count) {
 }
 
 bool opt_passes(const char* letters, u32* off) {
-    static constexpr char names[] = "ipfrlbudtjhwsa";
+    static constexpr char names[] = "ipfrlbudtjhwsac";
     for (; *letters; letters++) {
         const char* at = strchr(names, *letters);
         if (!at) return false;
@@ -703,6 +703,9 @@ void opt_module(Module* m, const OptOptions& options, Arena* scratch, OptStats* 
     for (u32 index : d->order) optimize_function(d, index);
     for (u32 i = 1; i < m->functions.count; i++) stats->insts_after += m->functions.data[i].inst_count;
     d->opt.slots.init(scratch, 256);
+    for (u32 i = 1; i < m->functions.count; i++) {
+        if (!d->opt.info[i].skip && !d->opt.info[i].has_pads) opt_tail(&d->opt, m->functions.data[i], function_view(m, m->functions.data[i]));
+    }
     drop_functions(d);
     temp_end(temp);
 }

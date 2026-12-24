@@ -3564,6 +3564,7 @@ static void made_base(Emit* e, Str to, u64 offset, QualType type, bool has_virtu
 static u32 parts_done(Emit* e, u32 first, u32 end = ~0u);
 void copy_closure(Emit* e, Str to, Str from, QualType type);
 bool closure_size(Emit* e, QualType type, u32* size, u32* align);
+void closure_packs(Emit* e, u32 fn, u32 inst);
 bool closures_in_args(Emit* e, QualType type, u32 depth);
 const LambdaInfo* closure_with_objects(const Module* m, Sema* s, QualType type);
 
@@ -29545,24 +29546,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             // ("return [&] { return f(ts...); };": its captures of this function's parameter pack are
             // laid out here, before the parameters are.)
             if (rc.kind == TypeKind::Closure && inst != 0) {
-                u32 empty_pack = 0;
-                for (u32 child = d.first_child; child != 0 && e->pack_param == 0; child = p->decls.data[child].next) {
-                    const Decl& pd = p->decls.data[child];
-                    u32 first = 0;
-                    u32 elements = 0;
-                    u32 types = 0;
-                    if (pd.kind != DeclKind::Param || !(pd.flags & kDeclPack) || p->scopes.data[pd.scope].owner != fn) continue;
-                    if (!param_pack_range(s, child, inst, &first, &elements, &types) || elements > kMaxCallArgs) continue;
-                    if (elements == 0) {
-                        empty_pack = child;
-                        continue;
-                    }
-                    e->pack_param = child;
-                    e->pack_first_slot = p->decls.count + 1;
-                    e->pack_count = elements;
-                    e->pack_type_at = types + first;
-                }
-                if (e->pack_param == 0) e->pack_param = empty_pack;  // (nothing to capture of one with no elements)
+                closure_packs(e, fn, inst);
             }
             if (rc.kind == TypeKind::Closure && rc.d == e->typer.body_inst && rc.d != 0) lambda_info(e, rc.a);
             // (Or of a function of no template's, "static auto Make() { ...; return [x](...) {...}; }".)
@@ -32441,10 +32425,34 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
 // be. One that cannot be computed is noted in Module::failed_globals, and is not defined.
 static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, bool specialized);
 
+// The parameter pack of function `fn` in instance `inst`, as a lambda of its body captures it:
+// set so that the closure can be laid out before (or away from) the parameters.
+void closure_packs(Emit* e, u32 fn, u32 inst) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 empty_pack = 0;
+    for (u32 child = p->decls.data[fn].first_child; child != 0 && e->pack_param == 0; child = p->decls.data[child].next) {
+        const Decl& pd = p->decls.data[child];
+        u32 first = 0;
+        u32 elements = 0;
+        u32 types = 0;
+        if (pd.kind != DeclKind::Param || !(pd.flags & kDeclPack) || p->scopes.data[pd.scope].owner != fn) continue;
+        if (!param_pack_range(s, child, inst, &first, &elements, &types) || elements > kMaxCallArgs) continue;
+        if (elements == 0) {
+            empty_pack = child;
+            continue;
+        }
+        e->pack_param = child;
+        e->pack_first_slot = p->decls.count + 1;
+        e->pack_count = elements;
+        e->pack_type_at = types + first;
+    }
+    if (e->pack_param == 0) e->pack_param = empty_pack;  // (nothing to capture of one with no elements)
+}
+
 // The closure a variable's initializer calls for, "auto F = make(3);", of a lambda written in a
 // function that is generated later: laid out now, as from there. (A function that needs one waits
-// for that function; a variable does not. Not one of a template's instance with a pack, which
-// only that instance's generation follows.)
+// for that function; a variable does not.)
 static void closure_laid_out_at_site(Emit* e, QualType type) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -32453,14 +32461,17 @@ static void closure_laid_out_at_site(Emit* e, QualType type) {
     if (site == nullptr || s->closure_sizes.find(closure_key(c.a, c.d, c.b)) != nullptr) return;
     const u32 function = static_cast<u32>(*site & 0xFFFFFFFFu);
     if (function == e->typer.function || p->decls.data[function].kind != DeclKind::Function) return;
-    for (u32 i = 0; c.d != 0 && i < s->insts.data[c.d].arg_count; ++i) {
-        if (s->targs.data[s->insts.data[c.d].first_arg + i].kind == ArgKind::Pack) return;
-    }
     const Typer around = e->typer;
     const QualType this_before = e->this_class;
     const Scope& home = p->scopes.data[p->decls.data[function].scope];
     if (home.kind == ScopeKind::Class && home.owner != 0 && !has_specifier(s, function, Kw::static_)) e->this_class = type_record(s, tag_key(s, home.owner), c.d);
-    if (body_closure_site(s, &e->typer, type)) lambda_info(e, c.a);
+    if (body_closure_site(s, &e->typer, type)) {
+        // ("auto l = List(1, 2);", "return [=] { f(xs...); };": the pack it captures.)
+        if (c.d != 0) closure_packs(e, function, c.d);
+        lambda_info(e, c.a);
+        e->pack_param = 0;
+        e->pack_count = 0;
+    }
     e->typer = around;
     e->this_class = this_before;
 }

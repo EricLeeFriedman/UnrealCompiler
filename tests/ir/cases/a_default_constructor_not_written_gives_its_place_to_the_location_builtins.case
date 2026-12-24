@@ -1,0 +1,31 @@
+extern "C" int printf(const char*, ...);
+struct SL { int l, c; static constexpr SL cur(int l = __builtin_LINE(), int c = __builtin_COLUMN()) { return {l, c}; } }; extern "C" int printf(const char*, ...);
+struct A { int x = 1;
+  SL s = SL::cur();
+  int n = __builtin_LINE(); const char* f = __builtin_FUNCTION(); };
+struct B { SL s = SL::cur();
+  B() {}
+  B(int)
+    : k(2) { }
+  B(char) : s{SL::cur()} {}
+  B(long) : B() {}
+  int k = __builtin_LINE(); };
+struct C { SL s = SL::cur(); B b; };
+struct D : A { int q = __builtin_LINE();
+};
+template <class T> struct E { SL s = SL::cur();
+  T t = __builtin_LINE(); E() = default;
+  E(T) {} };
+SL arg(SL a = SL::cur()) { return a; }
+constexpr SL ks = SL::cur(); inline SL gs = SL::cur(); A ga = {
+  5 }; A gb; C gc{};
+void p(SL s) { printf("%d:%d ", s.l, s.c); }
+int run() {
+  A a = {
+    3
+  }; p(a.s); printf("%d %s ", a.n, a.f); A a2; p(a2.s); A a3{}; p(a3.s); A* a4 = new A(); p(a4->s); A a5 = A(); p(a5.s); printf("%s ", a5.f);
+  B b; p(b.s); B b1(1); p(b1.s); printf("%d ", b1.k); B b2('c'); p(b2.s); B b3(1L); p(b3.s);
+  C c = {}; p(c.s); p(c.b.s); D d; p(d.s); printf("%d ", d.q); D d2{{}, 
+   }; p(d2.s); printf("%d ", d2.q); E<int> e; p(e.s); printf("%d ", e.t); E<int> e2(1); p(e2.s); printf("%d ", e2.t); E<int> e3{}; p(e3.s);
+  p(arg()); p(ks); p(gs); p(ga.s); p(gb.s); p(gc.s); p(gc.b.s); auto l = [] { return SL::cur(); }; p(l()); struct L { SL z = SL::cur(); }; L ll; p(ll.z); p(L{}.z);
+  return 0; }

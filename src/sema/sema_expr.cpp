@@ -18858,6 +18858,15 @@ static bool list_makes_scalar(Typer* t, u32 list, QualType type, u32 depth) {
     return one.type != 0 && expr_converts(s, one, type) == 1;
 }
 
+// Whether an expression is a name, or the address of one, "f", "(f)" or "&C::f": what a set of functions is written as.
+static bool names_functions(const Parser* p, u32 node) {
+    while (node != 0 && (p->nodes.data[node].kind == NodeKind::Paren ||
+                         (p->nodes.data[node].kind == NodeKind::Unary && p->nodes.data[node].op == static_cast<u32>(Tok::Amp)))) {
+        node = p->nodes.data[node].first;
+    }
+    return node != 0 && p->nodes.data[node].kind == NodeKind::Name;
+}
+
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -18872,6 +18881,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
     bool braces = false;
     bool copy_init = false;
     u32 nulls_from = 0;  // the first argument, where each is one expression as written
+    bool one_written = false;  // (`init` alone is the argument, whatever is written after it)
     QualType self = canonical(s, type) & ~kQualMask;
     if (init != 0) {
         const Node n = p->nodes.data[init];
@@ -18890,6 +18900,11 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             // "T(a, b)" as "T x(a, b)" is made, from the Construct's own children after the
             // type (where an overloaded function's address is picked by the constructor chosen,
             // "TAttribute<FText>(this, &S::GetTooltip)").
+            first_arg = p->nodes.data[n.first].next;
+        } else if (n.kind == NodeKind::Construct && !direct && n.first != 0 && p->nodes.data[n.first].next != 0 &&
+                   names_functions(p, p->nodes.data[n.first].next) && constructs_self(t, init, self, depth) &&
+                   type_expr(t, p->nodes.data[n.first].next, depth + 1).type == 0) {
+            // ("T(f)" of a name several functions go by: likewise.)
             first_arg = p->nodes.data[n.first].next;
         } else if (n.kind == NodeKind::Construct && !direct) {
             // "T x = T(a, b);": the object is what the inner expression makes.
@@ -18922,9 +18937,10 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             u32 set_insts[4] = {};
             QualType set_pointers[4] = {};
             u32 set_count = 0;
-            if (value.type == 0 && !direct && p->nodes.data[init].next == 0 && argument_function_set(t, init, &set_name, set_fns, set_insts, set_pointers, &set_count)) {
+            if (value.type == 0 && !direct && argument_function_set(t, init, &set_name, set_fns, set_insts, set_pointers, &set_count)) {
                 // "K b = f;" of several functions: the constructor chosen for a pointer to one picks it, as below.
                 first_arg = init;
+                one_written = true;
                 copy_init = true;
             } else if (value.type == 0) {
                 return unknown_result;
@@ -18968,7 +18984,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
         u32 template_name = 0;
         bool packed = false;
         u32 written_count = 0;
-        for (u32 arg = first_arg; arg != 0 && written_count <= kMaxCallArgs; arg = p->nodes.data[arg].next) ++written_count;
+        for (u32 arg = first_arg; arg != 0 && written_count <= kMaxCallArgs; arg = one_written ? 0 : p->nodes.data[arg].next) ++written_count;
         if (braces && written_count > kMaxCallArgs && !t->in_template) {
             // "T{a, b, ...}" with more initializers than a constructor takes arguments: only the
             // constructor from a std::initializer_list can take them, as "T({a, b, ...})" would.
@@ -19008,7 +19024,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             r.list_element = element.type;
             return r;
         }
-        for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
+        for (u32 arg = first_arg; arg != 0; arg = one_written ? 0 : p->nodes.data[arg].next) {
             NodeKind kind = p->nodes.data[arg].kind;
             if (kind == NodeKind::Designator) return none;
             if (kind == NodeKind::InitList) {
@@ -19083,14 +19099,41 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             return by_template();
         }
         if (set_total != 0) {
-            // Each choice of one function from each in turn, as pointers to them: the one whose
-            // pointers are exactly what the constructor chosen for them takes.
             u32 combos = 1;
             for (u32 k = 0; k < set_total; ++k) combos *= sets[k].count;
             OverloadResult picked_result = {};
             u32 fits = 0;
             u32 picked = 0;
-            for (u32 combo = 0; combo < combos; ++combo) {
+            // Each name as the set of its functions first, as a call gives them to its parameters: to a pointer, to a reference to a
+            // function ("X(int (&)(double))"), and to a template's "const G&" not at all.
+            for (u32 k = 0; k < set_total; ++k) {
+                Expr& arg = args[sets[k].at];
+                arg = prvalue(sets[k].pointers[0]);
+                arg.address_set = kFunctionSet;
+                arg.address_inst = s->type_lists.count;
+                s->type_lists.push(sets[k].count);
+                for (u32 i = 0; i < sets[k].count; ++i) s->type_lists.push(sets[k].pointers[i]);
+            }
+            const OverloadResult whole = resolve_constructor(s, type, args, argc, copy_init, braces);
+            if (whole.kind == Overload::Chosen && whole.implicit == kImplicitNone) {
+                const QualType chosen_type = decl_type(s, whole.decl, whole.inst);
+                const Type ct = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
+                bool all = ct.kind == TypeKind::Function;
+                u32 weight = 1;
+                for (u32 k = 0; k < set_total && all; ++k) {
+                    const u32 one = sets[k].at < ct.c ? function_of_set(s, args[sets[k].at], s->type_lists.data[ct.b + sets[k].at]) : 0;
+                    all = one != 0;
+                    if (all) picked += (one - 1) * weight;
+                    weight *= sets[k].count;
+                }
+                fits = all ? 1 : 0;
+                if (!all) picked = 0;
+                picked_result = whole;
+            }
+            // Where that does not tell, each choice of one function from each in turn, as pointers to them: the one whose
+            // pointers are exactly what the constructor chosen for them takes.
+            const bool by_sets = fits != 0;
+            for (u32 combo = 0; combo < combos && !by_sets; ++combo) {
                 u32 rest = combo;
                 for (u32 k = 0; k < set_total; ++k) {
                     args[sets[k].at] = prvalue(sets[k].pointers[rest % sets[k].count]);

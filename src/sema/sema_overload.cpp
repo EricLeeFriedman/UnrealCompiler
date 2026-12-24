@@ -1544,14 +1544,12 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         const Type tc = canonical_type(s, to);
         const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
         if ((refers ? canonical_type(s, tc.a) : tc).kind == TypeKind::Record) {
-            // (A class made from a pointer to one of them: which is not followed.)
-            bool none = true;
-            for (u32 i = 0; i < s->type_lists.data[arg.address_inst] && none; ++i) {
-                Expr pointer = {};
-                pointer.type = s->type_lists.data[arg.address_inst + 1 + i];
-                none = convert(s, pointer, to, user_ok, false, depth).rank == Rank::None;
-            }
-            return conv_of(none ? Rank::None : Rank::Unknown);
+            // (A class made from one of them, by the constructor that takes it.)
+            if (!user_ok || depth > 4 || (tc.kind == TypeKind::LValueRef && (qt_quals(canonical(s, tc.a)) & kQualMask) != kQualConst)) return conv_of(Rank::None);
+            Conv made = conv_of(constructor_conversion(s, arg, refers ? canonical_type(s, tc.a) : tc, depth));
+            made.is_ref = refers;
+            made.rref = tc.kind == TypeKind::RValueRef;
+            return made;
         }
         const u32 one = function_of_set(s, arg, to);
         if (one == 0) return conv_of(Rank::None);
@@ -1982,6 +1980,17 @@ u32 function_of_set(Sema* s, const Expr& arg, QualType to) {
         if (type_of(s, wanted).kind == TypeKind::Function) wanted = type_pointer(s, wanted);
     }
     const Type wt = type_of(s, wanted);
+    if (wt.kind == TypeKind::Record) {
+        // (The one the class's constructor takes, "use(f)" of "use(X)" and "X(int (*)(int))".)
+        const OverloadResult made = resolve_constructor(s, wanted, &arg, 1, true, false);
+        const QualType type = made.kind == Overload::Chosen && made.implicit == kImplicitNone ? decl_type(s, made.decl, made.inst) : 0;
+        const Type ct = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (ct.kind != TypeKind::Function || ct.c == 0) return 0;
+        const QualType first = s->type_lists.data[ct.b];
+        const Type ft = canonical_type(s, first);
+        const bool refers = ft.kind == TypeKind::LValueRef || ft.kind == TypeKind::RValueRef;
+        return (refers ? canonical_type(s, ft.a) : ft).kind == TypeKind::Record ? 0 : function_of_set(s, arg, first);
+    }
     if ((wt.kind != TypeKind::Pointer && wt.kind != TypeKind::MemberPointer) || canonical_type(s, wt.a).kind != TypeKind::Function) return 0;
     const u32 count = s->type_lists.data[arg.address_inst];
     u32 found = 0;

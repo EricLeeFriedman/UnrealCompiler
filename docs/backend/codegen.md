@@ -175,6 +175,10 @@ what is live on either way out of it, or given to a phi after it, is in a regist
 (`find_update`), and so is an atomic addition of which the program asks no more than whether it leaves a zero
 (`only_zero_asked`), as every release of a shared object does.
 
+**Calls through a pointer.** The callee is called from the register it is in, unless an argument is put there first (`called`,
+`cg_call.cpp`), and a table of virtual functions is loaded into a register that no argument needs. A copy without a call
+(`llvm.memcpy` of a known size) adds up its addresses itself, as loads and stores do (`copied_in_place`).
+
 **Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. When none is,
 the value goes to memory that is not used for the longest time (`used_last`, up to 48 instructions ahead). For vectors
 and floating point there are only five such registers, so a block that puts values in memory again and again, or one

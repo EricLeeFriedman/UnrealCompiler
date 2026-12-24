@@ -493,6 +493,63 @@ void drop_loops(Jumps* j) {
     }
 }
 
+// Blocks that only go on to the same one, and give its phis the same, become one.
+void join_same(Jumps* j) {
+    constexpr u32 MOST = 16;  // that one is compared with
+    Opt* o = j->o;
+    Body* b = j->b;
+    const u32 n = b->blocks.count;
+    u32* last = push_array<u32>(o->scratch, n);    // by block: the last block kept that only goes there
+    u32* before = push_array<u32>(o->scratch, n);  // and by that one: the one before it
+    u32* now = push_array<u32>(o->scratch, n);
+    memset(last, 0xFF, u64{n} * 4);
+    bool any = false;
+    for (u32 k = 0; k < n; k++) {
+        now[k] = k;
+        const Inst& end = *end_of(b, k);
+        if (k == 0 || end.op != OP_BR || b->blocks.data[k].inst_count != 1 || end.a == k) continue;
+        const u32 to = end.a, phis = count_phis(b, to), first = b->blocks.data[to].first_inst;
+        if (!phis) continue;
+        u32 same = OPT_NONE;
+        u32 looked = 0;
+        for (u32 other = last[to]; other != OPT_NONE && same == OPT_NONE && looked < MOST; other = before[other], looked++) {
+            bool equal = true;
+            for (u32 i = first; i < first + phis && equal; i++) {
+                const Inst& phi = b->insts.data[i];
+                const u32 x = entry_from(b, phi, k), y = entry_from(b, phi, other);
+                equal = o->replaced[i] || (x != OPT_NONE && y != OPT_NONE && resolved(o, b->extra.data[phi.a + 2 * x]) == resolved(o, b->extra.data[phi.a + 2 * y]));
+            }
+            if (equal) same = other;
+        }
+        if (same == OPT_NONE || !opt_may(o, OPT_JUMP)) {
+            before[k] = last[to];
+            last[to] = k;
+            continue;
+        }
+        now[k] = same;
+        any = true;
+        for (u32 i = first; i < first + phis; i++) {
+            Inst* phi = &b->insts.data[i];
+            u32* pairs = b->extra.data + phi->a;
+            const u32 e = entry_from(b, *phi, k);
+            if (e == OPT_NONE) continue;
+            phi->b--;
+            for (u32 x = 2 * e; x < 2 * phi->b; x++) pairs[x] = pairs[x + 2];
+        }
+        // (What a debugger is told in one of them does not hold in the other.)
+        const u32 kept = b->blocks.data[same].first_inst;
+        for (DebugNote& note : b->notes) {
+            if (note.at == kept && !(note.flags & NOTE_JOIN)) note.value = 0;
+        }
+        forget_notes(o, b, k, same);
+    }
+    for (u32 k = 0; k < n && any; k++) {
+        o->block_slots.clear();
+        inst_successor_slots(b->extra.data, end_of(b, k), &o->block_slots);
+        for (u32* slot : o->block_slots) *slot = now[*slot];
+    }
+}
+
 // A block that only goes on to one with phis goes, where a branch in one other block leads to it and that block does not
 // lead to those phis already.
 void skip_empty(Jumps* j) {
@@ -564,6 +621,7 @@ void opt_jumps(Opt* o, Body* b) {
         Inst* end = end_of(b, k);
         if (end->op == OP_CONDBR && end->b == end->type && count_phis(b, end->b) == 0) *end = make_inst(OP_BR, T_VOID, end->b, 0);
     }
+    join_same(j);
     skip_empty(j);
     if (!decides && !constants) return;
     j->uses = push_array_zero<u32>(o->scratch, b->insts.count);

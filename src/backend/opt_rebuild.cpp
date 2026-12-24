@@ -2464,6 +2464,24 @@ void write_inst(Rebuild* r, u32 i) {
                 r->map[i] = make(r, inst.op == OP_SDIV ? OP_UDIV : OP_UREM, inst.type, of, int_operand(r->m, inst.type, by));
                 return;
             }
+            // What leaves nothing, as the distance of two pointers does, is a product: an odd number has an inverse among numbers that go around.
+            const u32 bits = int_bits(r->m, inst.type);
+            if (inst.op == OP_SDIV && (inst.flags & F_EXACT) && opt_on(r->o, OPT_FOLD) && (bits == 32 || bits == 64) && int_value(r->m, get(r, inst.b), inst.type, &by) && by > 2 &&
+                !is_pow2(static_cast<u64>(by)) && opt_may(r->o, OPT_FOLD)) {
+                const u32 twos = static_cast<u32>(std::countr_zero(static_cast<u64>(by)));
+                const u64 odd = static_cast<u64>(by) >> twos;
+                u64 inverse = odd;  // (right for three bits, and each step doubles that)
+                for (u32 k = 0; k < 5; k++) inverse *= 2 - odd * inverse;
+                Operand whole = of;
+                if (twos) {
+                    Inst shift = make_inst(OP_ASHR, inst.type, of, op_imm(static_cast<i32>(twos)));
+                    shift.flags = F_EXACT;
+                    const u32 before = r->out->extra.count;
+                    whole = settle(r, put(r, shift), before);
+                }
+                r->map[i] = make(r, OP_MUL, inst.type, whole, int_operand(r->m, inst.type, static_cast<i64>(inverse)));
+                return;
+            }
             [[fallthrough]];
         }
         case OP_UREM:
@@ -2594,6 +2612,18 @@ void finish(Rebuild* r) {
 bool found_offsets(const Rebuild* r) {
     if (!opt_may(r->o, OPT_PROMOTE)) return false;
     if (r->found_more) return true;
+    // (Or for what a block did with it that turned out never to run.)
+    for (u32 b = 0; b < r->g.n && r->slots.count; b++) {
+        if (r->out_block[b] != OPT_NONE) continue;
+        const Block& block = r->in.blocks[r->g.order.data[b]];
+        for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
+            r->o->slots.clear();
+            inst_operand_slots(r->m, const_cast<u32*>(r->in.extra), const_cast<Inst*>(&r->in.insts[i]), &r->o->slots);
+            for (const Operand* slot : r->o->slots) {
+                if (const u32 root = is_value(*slot) ? r->root[op_payload(*slot) - 1] : 0; root && !r->slots.data[root - 1].split) return true;
+            }
+        }
+    }
     bool any = false;
     for (const Slot& s : r->slots) any |= s.somewhere && !s.escaped && s.read;
     if (!any) return false;

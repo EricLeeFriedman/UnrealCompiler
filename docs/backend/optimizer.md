@@ -243,7 +243,7 @@ where another phi is given it: a counter stays as it is when that would cost as 
 computed before the loop, from the innermost loop out. A load moves only when a round cannot end without it (or its
 memory is known to be there) and nothing in the loop may write what it reads; a division, only by a constant. A value
 kept through a loop takes a register, so an address that a load adds up itself stays (not one of two parts that an index is added to), and so does one cheap step that
-not every round takes. It took `hash` from 1.29 to 1.14 times `-O2`'s time and `bits.simd` from 1.41 to 1.28.
+not every round takes. Every round means those that go on to another (`Loop::turns`): each call of a loop may leave it by an exception. It took `hash` from 1.29 to 1.14 times `-O2`'s time and `bits.simd` from 1.41 to 1.28.
 
 **One number for an index and its 64 bits.** A loop that looks through a table with an index of 32 bits often keeps it with zeros
 above as well, for the addresses. `opt_clean` drops the wide phi when it is the narrow one with zeros above on every way (`find_halves`), and `opt_rebuild` makes the lower half of a number from
@@ -288,6 +288,12 @@ return the same way, and no other code may know the address of something in the 
 exceptions keeps its calls. Where several ways lead to one `return`, those that end in such a call return themselves. This is done when every
 function is finished, because it would only be in the way of copying one into another. As with clang, the function that jumped is
 not in a call stack.
+
+**Switches and divisions** (`write_switch`, `write_inst`). A switch whose other numbers all go one way is a compare, or none when a number
+of one bit is left. Cases that lead to the same place with the same answer are one block (`join_same`, `opt_flow.cpp`), so there is one move for all of
+them. A number that a branch showed not to be negative is divided as one without a sign. A division that leaves nothing (`exact`, the
+distance of two pointers) is a shift and a product with the inverse of the odd part. What a way that never ran did with a slot is forgotten: the function is rebuilt
+once more, and the slot can be values.
 
 ## Switching passes off
 

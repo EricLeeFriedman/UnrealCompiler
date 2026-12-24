@@ -2764,6 +2764,17 @@ void write_inst(Rebuild* r, u32 i) {
     }
 }
 
+// What a slot of one part, an alloca of `in`, has where block `b` starts, which has just been opened; 0 when that is not known, as
+// where ways meet that leave different values there and nothing reads it after: it has no phi then.
+Operand in_slot_at(const Rebuild* r, u32 b, Operand slot) {
+    const u32 root = r->root[op_payload(slot) - 1];
+    if (!root || r->slots.data[root - 1].parts.count != 1) return 0;
+    const u32 part = r->slots.data[root - 1].first_part;
+    bool known = pred_count(r, b) < 2;
+    for (u32 k = r->first_part_phi[b]; k < r->first_part_phi[b + 1] && !known; k++) known = r->part_phis[k] == part;
+    return known && !is_undef(r->m, r->current[part]) ? r->current[part] : 0;
+}
+
 void write_block(Rebuild* r, u32 b, bool header) {
     r->here = b;
     if (b != 0) body_open(r->out);
@@ -2782,7 +2793,8 @@ void write_block(Rebuild* r, u32 b, bool header) {
         for (; note != notes.end() && note->at == i; note++) {
             DebugNote here = *note;
             here.at = r->out->insts.count;
-            if (is_value(here.value)) here.value = r->map[op_payload(here.value) - 1];
+            if (here.flags & NOTE_IN_SLOT) here.value = in_slot_at(r, b, here.value), here.flags &= ~u32{NOTE_IN_SLOT};
+            else if (is_value(here.value)) here.value = r->map[op_payload(here.value) - 1];
             r->out->notes.push(here);
         }
         r->now = i;

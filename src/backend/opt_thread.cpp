@@ -5,6 +5,7 @@
 // the copy says. What the block makes has two definitions after that. So it is stored to a slot in both places, and
 // loaded where it is used: opt_rebuild runs next, and makes the slots into values with the phis that takes.
 #include "backend/opt_body.h"
+#include <algorithm>
 
 namespace uc::be {
 
@@ -39,6 +40,7 @@ struct Thread {
     Operand* entry;   // by extra word of `in`: what a phi is given there, when that is loaded
     u32* given;       // by instruction, a phi: from the copies, plus one
     Array<Given> gives;
+    Array<DebugNote> phi_notes;  // what the variables that are phis are in the copies, each from where the copy starts
     u32* seen;        // by place: the last loop it was found in
     Array<u32> work;
 };
@@ -330,9 +332,24 @@ void keep(Thread* t, u32 i, Operand value) {
     if (t->leaves[i]) body_put(t->out, make_inst(OP_STORE, inst_result_type(t->o->m, nullptr, &t->in.insts[i]), value, t->slot[i]), loc_of(t, i));
 }
 
+// The variables that are phis of a block are what the phis are given in a copy of it, which starts at `first`.
+void note_phis(Thread* t, u32 block, u32 first) {
+    const DebugNote* end = t->in.notes.data + t->in.notes.count;
+    const Block& b = t->in.blocks[block];
+    const DebugNote* note = std::lower_bound(t->in.notes.data, end, b.first_inst, [](const DebugNote& x, u32 at) { return x.at < at; });
+    for (; note != end && note->at < b.first_inst + b.inst_count; note++) {
+        if (!is_in(t, note->value, block) || t->in.insts[op_payload(note->value) - 1].op != OP_PHI) continue;
+        DebugNote known = *note;
+        known.at = first;
+        known.value = t->copied[op_payload(note->value) - 1];
+        t->phi_notes.push(known);
+    }
+}
+
 void write_copy(Thread* t, const Copy& c) {
     Opt* o = t->o;
     Body* out = t->out;
+    const u32 first = out->insts.count;
     const Block& b = t->in.blocks[c.what];
     const u32 last = b.first_inst + b.inst_count - 1;
     auto here = [&](Operand v, u32 loc) { return is_in(t, v, c.what) ? t->copied[op_payload(v) - 1] : now(t, v, c.from, loc); };
@@ -341,6 +358,7 @@ void write_copy(Thread* t, const Copy& c) {
     for (u32 i = b.first_inst; i <= last; i++) {
         if (t->in.insts[i].op == OP_PHI) t->copied[i] = before(entry_of(t, t->in.insts[i], c.from), loc_of(t, i));
     }
+    note_phis(t, c.what, first);
     auto write = [&](u32 i) {
         // (Loads for the operands come before it, and may move the extra words.)
         Operand values[8 + 2 * MOST_WAYS + 2] = {};
@@ -477,6 +495,60 @@ void write_ways(Thread* t) {
     }
 }
 
+// Says what the variables that are phis are in the copies, where carry_over could only say that it is not known.
+void fill_in_phis(Thread* t) {
+    Array<DebugNote>& notes = t->out->notes;
+    auto before = [](const DebugNote& x, u32 at) { return x.at < at; };
+    for (const DebugNote& known : t->phi_notes) {
+        for (DebugNote* n = std::lower_bound(notes.begin(), notes.end(), known.at, before); n != notes.end(); n++) {
+            if (n->var != known.var || n->offset != known.offset || n->size != known.size) continue;
+            // (Before it may be what the blocks that are gone had to say, which is that it is not known.)
+            for (const u32 at = n->at; n != notes.end() && n->at == at; n++) {
+                if (n->var == known.var && n->offset == known.offset && n->size == known.size && !n->value) n->value = known.value;
+            }
+            break;
+        }
+    }
+}
+
+// What the program's variables were in a block that is copied, they are in one that only it goes to. The values are in slots there.
+void note_what_leaves(Thread* t) {
+    const View& in = t->in;
+    if (!in.notes.count) return;
+    Array<DebugNote> more = {};
+    more.init(t->o->scratch, 16);
+    u32* comes = push_array_zero<u32>(t->o->scratch, in.block_count);  // by block: how many ways come to it
+    u8* is_copied = push_array_zero<u8>(t->o->scratch, in.block_count);
+    for (const Copy& c : t->copies) is_copied[c.what] = 1;
+    for (u32 b : t->g.order) {
+        t->o->block_slots.clear();
+        inst_successor_slots(const_cast<u32*>(in.extra), const_cast<Inst*>(&end_of(t, b)), &t->o->block_slots);
+        for (const u32* to : t->o->block_slots) comes[*to]++;
+    }
+    for (const DebugNote& note : in.notes) {
+        const u32 b = t->block_of[note.at];
+        if (!is_copied[b] || !is_in(t, note.value, b) || !t->leaves[op_payload(note.value) - 1]) continue;
+        t->o->block_slots.clear();
+        inst_successor_slots(const_cast<u32*>(in.extra), const_cast<Inst*>(&end_of(t, b)), &t->o->block_slots);
+        for (const u32* to : t->o->block_slots) {
+            if (comes[*to] != 1) continue;
+            DebugNote after = note;
+            after.at = t->out->blocks.data[*to].first_inst;
+            while (t->out->insts.data[after.at].op == OP_PHI) after.at++;
+            after.value = t->slot[op_payload(note.value) - 1];
+            after.flags = (note.flags & ~u32{NOTE_JOIN}) | NOTE_IN_SLOT;
+            more.push(after);
+        }
+    }
+    if (!more.count) return;
+    // (All notes are in the order of the instructions, and these come before what else is said there.)
+    const u32 there = t->out->notes.count;
+    more.append(t->out->notes.data, there);
+    std::stable_sort(more.begin(), more.end(), [](const DebugNote& x, const DebugNote& y) { return x.at < y.at; });
+    t->out->notes.clear();
+    t->out->notes.append(more.data, more.count);
+}
+
 }  // namespace
 
 bool opt_thread(Opt* o, const View& in, Body* out) {
@@ -506,6 +578,7 @@ bool opt_thread(Opt* o, const View& in, Body* out) {
     t->entry = push_array_zero<Operand>(o->scratch, u64{words} + 1);
     t->given = push_array_zero<u32>(o->scratch, in.inst_count);
     t->gives.init(o->scratch, 16);
+    t->phi_notes.init(o->scratch, 16);
 
     body_init(out, o->scratch, in);
     for (u32 i = 0; i < in.arg_count; i++) t->map[i] = op_value(body_put(out, in.insts[i], 0) + 1);
@@ -520,6 +593,8 @@ bool opt_thread(Opt* o, const View& in, Body* out) {
     }
     write_ways(t);
     carry_over(o, in, out, t->map, nullptr);
+    fill_in_phis(t);
+    note_what_leaves(t);
     return true;
 }
 

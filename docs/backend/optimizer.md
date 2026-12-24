@@ -412,6 +412,8 @@ makes them, where it takes a store away and where it makes a phi. Every pass aft
 instruction which one it is a copy of (`Body::from`); at its end `carry_over` goes through both once and takes the notes along. A
 note whose value is gone, or is in the new code several times and not in the note's own block, says that the variable is not
 known from there on. So do the notes of code that is gone, in what comes after it.
+  A loop's test that `opt_thread` copies to its ends leaves the variables' values in slots, so it writes notes of what the slot
+  has (`NOTE_IN_SLOT`), and the `opt_rebuild` after it, which turns the slots into values, writes the value there.
 
 - **No pass may look at a note** to decide anything: the code must be the same with and without debug information, and
   `debug_info_test.py` compares it.

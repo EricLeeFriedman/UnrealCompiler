@@ -10679,15 +10679,65 @@ static u32 condition_or_range_declaration(const Parser* p, const Node& node) {
     return 0;
 }
 
+// Whether a lambda written where the variable or parameter at `tok` is in scope captures something of its
+// name, "[x]", or names it under "[&]" or "[=]": no node says so.
+static bool captured_by_name(Sema* s, const u32* lambdas, u32 count, u32 tok, bool parameter) {
+    const Parser* p = s->p;
+    const u32 ident = tok_at(s, tok).ident;
+    // (To the "}" that ends the block; a parameter's is the body that follows.)
+    u32 end = tok;
+    u32 braces = 0;
+    for (; end < p->toks.count; ++end) {
+        if (tok_is(s, end, Tok::LBrace)) {
+            ++braces;
+        } else if (tok_is(s, end, Tok::RBrace)) {
+            if (braces == 0) break;
+            if (--braces == 0 && parameter) break;
+        }
+    }
+    for (u32 i = 0; i < count; ++i) {
+        u32 t = p->nodes.data[lambdas[i]].tok;
+        if (t < tok || t > end) continue;
+        u32 squares = 0;
+        bool by_default = false;  // ("[&]" or "[=]": what the body names is captured)
+        for (; t < p->toks.count; ++t) {
+            if (tok_is(s, t, Tok::LSquare)) {
+                ++squares;
+                by_default = by_default || (squares == 1 && (tok_is(s, t + 1, Tok::Equal) || (tok_is(s, t + 1, Tok::Amp) && (tok_is(s, t + 2, Tok::RSquare) || tok_is(s, t + 2, Tok::Comma)))));
+            }
+            if (tok_is(s, t, Tok::RSquare) && (squares == 0 || --squares == 0)) break;
+            if (tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == ident) return true;
+        }
+        u32 open = 0;
+        for (; by_default && t < p->toks.count; ++t) {
+            if (tok_is(s, t, Tok::LBrace)) {
+                ++open;
+            } else if (tok_is(s, t, Tok::RBrace)) {
+                if (open <= 1) break;
+                --open;
+            }
+            if (open != 0 && tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == ident) return true;
+        }
+    }
+    return false;
+}
+
 // A local variable of a scalar, enum or pointer type that nothing refers to (-Wunused-variable).
 static void check_unused_variables(Sema* s, Arena* arena) {
     if (!(s->options.warnings & kWarnUnusedVariable)) return;
     const Parser* p = s->p;
     u64 mark = arena->pos;
     u8* used = push_array_zero<u8>(arena, p->decls.count);
+    u32* lambdas = push_array_zero<u32>(arena, p->nodes.count);
+    u32 lambda_count = 0;
     for (u32 n = 1; n < p->nodes.count; ++n) {
         const Node& node = p->nodes.data[n];
         if (node.ref != 0 && node.ref < p->decls.count && node.kind == NodeKind::Name) used[node.ref] = 1;
+        if (node.kind == NodeKind::Lambda) lambdas[lambda_count++] = n;
+        // (clang says nothing of a handler's variable.)
+        if (node.kind == NodeKind::Handler && node.first != 0 && p->nodes.data[node.first].kind == NodeKind::DeclStmt) {
+            for (u32 decl = p->nodes.data[node.first].ref; decl < p->nodes.data[node.first].extra && decl < p->decls.count; ++decl) used[decl] = 1;
+        }
         // (A condition reads what it declares, "if (T* p = find())"; a range-for does not.)
         const u32 declared = node.kind == NodeKind::RangeFor ? 0 : condition_or_range_declaration(p, node);
         if (declared != 0 && p->nodes.data[declared].kind == NodeKind::DeclStmt) {
@@ -10702,6 +10752,7 @@ static void check_unused_variables(Sema* s, Arena* arena) {
         Type c = canonical_type(s, type);
         while (c.kind == TypeKind::Array && c.a != 0) c = canonical_type(s, c.a);
         if (c.kind != TypeKind::Pointer && c.kind != TypeKind::Enum && !is_arithmetic(c)) continue;
+        if (captured_by_name(s, lambdas, lambda_count, d.tok, false)) continue;  // (a capture is a use)
         sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::UnusedVariable);
     }
     arena->pos = mark;
@@ -19628,35 +19679,6 @@ static void check_unused_results(Typer* t, u32 node, u32 depth, u32* sets = null
             else check_discarded(t, node, 0);
             return;
     }
-}
-
-// Whether a lambda written where the variable or parameter at `tok` is in scope captures something of its
-// name, "[x]": no node says so.
-static bool captured_by_name(Sema* s, const u32* lambdas, u32 count, u32 tok, bool parameter) {
-    const Parser* p = s->p;
-    const u32 ident = tok_at(s, tok).ident;
-    // (To the "}" that ends the block; a parameter's is the body that follows.)
-    u32 end = tok;
-    u32 braces = 0;
-    for (; end < p->toks.count; ++end) {
-        if (tok_is(s, end, Tok::LBrace)) {
-            ++braces;
-        } else if (tok_is(s, end, Tok::RBrace)) {
-            if (braces == 0) break;
-            if (--braces == 0 && parameter) break;
-        }
-    }
-    for (u32 i = 0; i < count; ++i) {
-        u32 t = p->nodes.data[lambdas[i]].tok;
-        if (t < tok || t > end) continue;
-        u32 squares = 0;
-        for (; t < p->toks.count; ++t) {
-            if (tok_is(s, t, Tok::LSquare)) ++squares;
-            if (tok_is(s, t, Tok::RSquare) && (squares == 0 || --squares == 0)) break;
-            if (tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == ident) return true;
-        }
-    }
-    return false;
 }
 
 // -Wunused-but-set-variable and -parameter: a scalar (in C a structure too) that is named only where a value

@@ -864,6 +864,15 @@ TEST(sema_says_nothing_of_locals_in_templates_or_of_a_condition_variable) {
     CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 0u);
 }
 
+TEST(sema_says_nothing_of_a_handler_a_captured_or_an_if_exists_variable) {
+    const char* text =
+        "struct M { void f() { int k = 1; auto l = [k] {}; auto r = [&k] {}; try {} catch (int e) {} } };\n"
+        "void c() { int n = 1; auto l = [&] { n = 2; }; int m = 1; auto r = [&, n] { m = 2; }; }\n"
+        "void p() { int x; int y; __if_exists(M::f) { y = x; } __if_not_exists(M::zz) { (void)x; } }\n";
+    CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 0u);
+    CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 0u);
+}
+
 TEST(sema_warns_of_a_comparison_whose_result_is_thrown_away) {
     const char* text =
         "struct A { bool operator==(const A&); void operator!=(int); };\n"

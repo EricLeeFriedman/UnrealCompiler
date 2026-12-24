@@ -522,7 +522,7 @@ struct Parser {
     Array<PackChange> ptms;         // #pragma pointers_to_members, in token order: the model + 1 it forces
                                     //   on the classes after it (0: best_case, the class's own)
     Array<PackChange> vtordisps;    // #pragma vtordisp, in token order: its mode + 1
-    Array<u32> pragma_unused;       // the identifiers named by #pragma unused(a, b)
+    Array<u32> pragma_unused;       // the identifiers named by #pragma unused(a, b), or in an unread __if_exists statement
     Array<PackChange> diag_changes; // #pragma clang/GCC diagnostic and MSVC warning, in token order: the warnings turned off
                                     //   after it (bit 0: -Wdeprecated-declarations, C4996)
     u32 diag_off;                   // the same after the tokens taken so far, and what pushes kept

@@ -385,6 +385,11 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
             for (u32 i = inst; i != 0 && cls_inst == 0; i = s->insts.data[i].parent) {
                 if (s->insts.data[i].pattern == scope.owner) cls_inst = i;
             }
+            // (A member specialized for an instance a partial specialization makes is filed with the template's own.)
+            for (u32 i = inst; i != 0 && cls_inst == 0; i = s->insts.data[i].parent) {
+                const u32 tmpl = s->insts.data[i].tmpl;
+                if (tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate && p->decls.data[tmpl].target == scope.owner) cls_inst = i;
+            }
             if (cls_inst == 0) return false;
             const Inst& in = s->insts.data[cls_inst];
             if (in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || in.arg_count == 0) return false;

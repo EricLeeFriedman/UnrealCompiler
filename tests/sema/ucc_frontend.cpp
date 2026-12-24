@@ -29,7 +29,8 @@
 //
 //   --pch-types, with --ir: the first forced include (a precompiled header's) is parsed apart and
 //       its classes are only declared in the module, as the frontend route does when the PCH's
-//       object describes them (IrOptions::prefix_types). No image is involved.
+//       object describes them (IrOptions::prefix_types). With --pch, the image's prefix is that
+//       header's; without, no image is involved.
 //
 //   --share-index, with --ir: each module's inline functions are made ready to be shared
 //       across its DLL (IrOptions::share_index), and <output file>.share gets their index,
@@ -277,6 +278,7 @@ int main(int argc, char** argv) {
                     file_tree_forget_listings(&session.tree);  // (files made since the image)
                     from_pch = pp_enter_main(&pp, job.options);
                     if (pch_obj) job_ir_options.prefix_decls = parser.decls.count;
+                    if (pch_types) job_ir_options.prefix_types = parser.decls.count;
                 } else {
                     printf("pch %s not for this job or this program: the headers are read\n", pch_in);
                 }

@@ -18,5 +18,11 @@ int run() {
             D::seen += e * 100;
         }
     }
+    D::fail = 0;
+    {
+        D rows[2][2] = {{D(3), D(4)}, {D(5), D(6)}};
+        auto [c, d] = rows;
+        D::seen += c[1].k * 1000 + d[0].k * 10000;
+    }
     return D::seen;
 }

@@ -23442,6 +23442,8 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
     Why why = Why::None;
     const Type ac = canonical_type(s, type);
     QualType element = ac.a & ~kQualMask;
+    // (An array of arrays of objects: the objects one after another, whichever row each is in.)
+    u64 count = ac.b;
     if (!sema_size_align(s, type, &size, &align, &why) || ac.b == 0) {
         fail(e, "a structured binding's copy of an array whose size is not known");
         return false;
@@ -23451,17 +23453,26 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
         e->m->uses_memcpy = true;
         putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(to), align, S(from.text),
              static_cast<unsigned long long>(size));
-    } else if (canonical_type(s, element).kind == TypeKind::Record && ac.b <= 64) {
-        u64 each = size / ac.b;
+        return true;
+    }
+    QualType given_element = canonical_type(s, from.type).a;
+    while (canonical_type(s, element).kind == TypeKind::Array) {
+        const Type inner = canonical_type(s, element);
+        count *= inner.b;
+        element = inner.a & ~kQualMask;
+        given_element = canonical_type(s, given_element).a;
+    }
+    if (canonical_type(s, element).kind == TypeKind::Record && count != 0 && count <= 64) {
+        u64 each = size / count;
         // (Each by the constructor its own initialization chooses, [dcl.struct.bind]/1: of "= a" none that is explicit.)
         Expr given = {};
-        given.type = canonical(s, canonical_type(s, from.type).a) | qt_quals(canonical(s, from.type));
+        given.type = canonical(s, given_element) | qt_quals(canonical(s, from.type));
         given.category = body_expr(&e->typer, init).category == kLvalue ? kLvalue : kXvalue;
         const OverloadResult made = resolve_constructor(s, element, &given, 1, !direct, false);
         const bool chosen = made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone;
         const bool moved = made.kind == Overload::Chosen && made.implicit == kImplicitMove;
         const u32 parts = e->temp_count;
-        for (u64 i = 0; i < ac.b && e->why == nullptr; ++i) {
+        for (u64 i = 0; i < count && e->why == nullptr; ++i) {
             // (A copy that throws destroys the elements copied before it.)
             if (i != 0) made_part(e, to, each * (i - 1), element, Str{}, kPartObject);
             Str into = offset_address(e, to, each * i);

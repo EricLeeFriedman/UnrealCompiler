@@ -1,4 +1,4 @@
-// Overloaded functions' names, pointers to functions, converted objects, lists of one and lambdas as arguments: which function is called.
+// Overloaded functions' names, pointers to functions, converted objects, arrays, lists of one and lambdas as arguments: which function is called.
 namespace n0 {
 // Several functions by one name, as the argument: the parameter settles which.
 void one(int) {} void one(double) {} void two(double) {} void two(int) {} void two(char) {}
@@ -54,6 +54,20 @@ struct FP { FP(const char*) {} };
 int w(FP) { return 1; } int w(void (*const&)(int)) { return 2; } template <class T> int w(void (*)(T)) { return 3; }
 static int t5() { return w(one); }
 }
+namespace n2 {
+int ia[3]; char ca[4];
+template<class T> int g(T&&){return 1;} int g(int* const&){return 2;}
+template<class T> int h(T&){return 1;} int h(decltype(nullptr)){return 2;} int h(char* const&){return 3;}
+template<class T> int k(T&&){return 1;} int k(const char* const&){return 2;}
+template<class T> int m(const T&){return 1;} int m(const char*){return 2;}
+int n(const int(&)[3]){return 1;} int n(int* const&){return 2;}
+int f0(int){return 0;} template<class T> int q(T&&){return 1;} int q(int(*const&)(int)){return 2;}
+static int t1(){return g(ia);}
+static int t2(){return h(ca);}
+static int t3(){return k("abc")*10+k(ca);}
+static int t4(){return m("abc")*10+m(ca);}
+static int t6(){return q(f0);}
+}
 static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
 int run() {
     unsigned h = 7;
@@ -68,5 +82,10 @@ int run() {
     h = add(h, n1::t3());
     h = add(h, n1::t4());
     h = add(h, n1::t5());
+    h = add(h, n2::t1());
+    h = add(h, n2::t2());
+    h = add(h, n2::t3());
+    h = add(h, n2::t4());
+    h = add(h, n2::t6());
     return static_cast<int>(h & 0x7fffffffu);
 }

@@ -8855,7 +8855,14 @@ static OverloadResult equal_beats_unequal(Sema* s, u32 function, const OverloadR
 }
 
 static bool report_ambiguous_operand(Typer* t, u32 tok, Tok op, const Expr* operands, u32 count) {
-    if (t->s->p->lang_c || tok == 0 || t->in_template || t->judging || t->body_inst != 0 || t->s->unevaluated != 0 || !built_in_choice(t->s, op, operands, count).tied) return false;
+    if (t->s->p->lang_c || tok == 0 || t->in_template) return false;
+    // (Judged, "requires { t + 1; }": it is not valid.)
+    if (t->judging) {
+        const bool tied = built_in_choice(t->s, op, operands, count).tied;
+        t->invalid = t->invalid || tied;
+        return tied;
+    }
+    if (t->body_inst != 0 || t->s->unevaluated != 0 || !built_in_choice(t->s, op, operands, count).tied) return false;
     sema_report(t->s, tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
     return true;
 }
@@ -8863,7 +8870,6 @@ static bool report_ambiguous_operand(Typer* t, u32 tok, Tok op, const Expr* oper
 // A binary operator on a class that has no operator function for the operands and no conversion
 // to a number or pointer that would let the built-in one take them: an error. Only where sema is
 // sure: no template, nothing only judged, no "=" or comma (a class is given those), not in C.
-
 static void report_invalid_operands(Typer* t, Tok op, const Expr* operands, u32 count) {
     Sema* s = t->s;
     if (count != 2 || op == Tok::Equal || op == Tok::Comma || t->op_tok == 0) return;
@@ -17180,6 +17186,11 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
     }
     if (s->p->nodes.data[node].kind == NodeKind::DeclStmt) return annotate_declarations(s, &a->typer, node, scratch);
     if (s->p->nodes.data[node].kind == NodeKind::Construct) return annotate_construction(s, &a->typer, node, scratch);
+    if (s->p->nodes.data[node].kind == NodeKind::Subscript) {
+        // No word: typed for its errors, "v[a];" as a statement or cast to void has nobody else to ask what it is.
+        if (a->typer.body_inst == 0) type_expr(&a->typer, node, 0);
+        return Str{};
+    }
     if (s->p->nodes.data[node].kind == NodeKind::Name) {
         // A name has no word, but in an instance a template's value parameter is the literal
         // clang puts in its place.

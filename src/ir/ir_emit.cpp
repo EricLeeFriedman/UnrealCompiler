@@ -389,6 +389,7 @@ struct Module {
 };
 
 enum : u32 { kMaxTemps = 2048 };
+enum : u32 { kSiteList = 0x80000000u };  // Emit::call_site: a braced list's node, not a token
 // EmitStacks::temp_part. (kPartElements: the elements of an array made so far, as many as the slot `temp_flag` says, `temp_type` the
 // type of one.)
 // kPartCall: a call to make as an exception passes, `temp_type` which function (kCall...), `temp_at` what is after "call void ".
@@ -566,6 +567,11 @@ struct Emit {
     bool args_in_order;    // set for one call: its arguments are evaluated first to last (see emit_call)
     u32 call_site;         // while a call's default arguments are generated: the call's token, which is
                            //   where "__builtin_LINE()" written in one of them is
+    u32 list_site;         // while a braced list makes an object: the list, whose closing brace "__builtin_LINE()"
+                           //   in the default member initializers of what it leaves out says (call_site has it
+                           //   with kSiteList, the brace looked for only when asked)
+    u32 site_class;        // while such an initializer is made by no list and no constructor written: its class,
+                           //   which __builtin_FUNCTION() names and whose name is the place
     u32 epilogue;          // a destructor: the label where that begins
     bool coroutine;        // a coroutine: what of its promise `co` names, the slot the promise is in,
     Coroutine co;          //   the label co_return and the body's end go to (to final_suspend), the one
@@ -3642,6 +3648,7 @@ static void made_base(Emit* e, Str to, u64 offset, QualType type, bool has_virtu
 static u32 parts_done(Emit* e, u32 first, u32 end = ~0u);
 void copy_closure(Emit* e, Str to, Str from, QualType type);
 bool closure_size(Emit* e, QualType type, u32* size, u32* align);
+void closure_packs(Emit* e, u32 fn, u32 inst);
 bool closures_in_args(Emit* e, QualType type, u32 depth);
 const LambdaInfo* closure_with_objects(const Module* m, Sema* s, QualType type);
 
@@ -14544,6 +14551,14 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         // on the line the use starts on or, in a use over several lines, one of its lines.
         // (Written in a default argument, it is where the call that leaves the argument out is.)
         u32 at = e->call_site != 0 ? e->call_site : p->nodes.data[n.first].tok;
+        if (at & kSiteList) {
+            u32 brace = p->nodes.data[at & ~kSiteList].tok;
+            for (u32 depth = 0; brace + 1 < p->toks.count; ++brace) {
+                if (tok_is(s, brace, Tok::LBrace)) ++depth;
+                if (tok_is(s, brace, Tok::RBrace) && --depth == 0) break;
+            }
+            at = brace;
+        }
         for (u32 steps = 0; at > 0 && steps < 65536 && !(p->toks.data[at].flags & kPpFileLoc); ++steps) --at;
         Str file = {};
         u32 line = 0;
@@ -14554,13 +14569,17 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             return constant(e, type, column);
         }
         // (__builtin_FUNCSIG is what __FUNCSIG__ is in that function, as cl.exe writes it.)
-        const bool wants_signature = str_eq(name, str_lit("__builtin_FUNCSIG")) && !p->lang_c;
+        const bool wants_signature = str_eq(name, str_lit("__builtin_FUNCSIG")) && !p->lang_c && e->site_class == 0;
         Str signature = wants_signature ? cl_function_signature(s, e->fn, e->inst, e->scratch) : Str{};
         if (signature.len != 0) file = signature;
-        if (wants_function && signature.len == 0) {
+        if (wants_function && e->site_class != 0) {
+            const u32 named = p->decls.data[e->site_class].name;
+            file = named != 0 && named < kNameSpecial ? ident_text(s, named) : str_lit("");
+        } else if (wants_function && signature.len == 0) {
             // The function the call is in, by its name alone, where its signature is not composed.
             const Decl& in = p->decls.data[e->fn];
-            file = in.name != 0 && in.name < kNameSpecial ? ident_text(s, in.name) : str_lit("");
+            // (At namespace scope, in no function: empty.)
+            file = in.kind == DeclKind::Function && in.name != 0 && in.name < kNameSpecial ? ident_text(s, in.name) : str_lit("");
             if (in.name == kNameConstructor || in.name == kNameDestructor) {
                 // (A constructor's is its class's name, a destructor's with "~" before it.)
                 u32 owner = p->scopes.data[in.scope].owner;
@@ -17831,7 +17850,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
 // The fields of an object of a plain class from a list of initializers: zeros, then each
 // initializer in its field, in order. A field that is an object takes a list or an object.
 u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
-void list_into(Emit* e, u32 list, Str to, QualType type) {
+static void list_into_at(Emit* e, u32 list, Str to, QualType type) {
     const Node& items = e->s->p->nodes.data[list];
     // (A union takes one initializer, for its first member.)
     const RecordLayout* layout = plain_layout(e->s, type);
@@ -17848,6 +17867,13 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
         return;
     }
     list_items_into(e, items.first, to, type, false);
+}
+
+void list_into(Emit* e, u32 list, Str to, QualType type) {
+    const u32 before = e->list_site;
+    e->list_site = list;
+    list_into_at(e, list, to, type);
+    e->list_site = before;
 }
 
 // Whether a member or base of class type `type`, given `item` that is not a list in braces,
@@ -18631,6 +18657,27 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     Typer around = e->typer;
     QualType this_before = e->this_class;
     Str at_before = e->this_at;
+    // (In a default member initializer "__builtin_LINE()" and its like are where the object is made: the list's
+    // closing brace, or the constructor, as clang has it.)
+    const u32 site_before = e->call_site;
+    const u32 class_before = e->site_class;
+    if (fd.init != 0 && e->call_site == 0) {
+        const u32 cls = layout->name_decl != 0 ? layout->name_decl : layout->decl;
+        if (e->list_site != 0) {
+            e->call_site = kSiteList | e->list_site;
+        } else if (e->fn != 0 && p->decls.data[e->fn].name == kNameConstructor && p->scopes.data[p->decls.data[e->fn].scope].owner == cls) {
+            e->call_site = p->decls.data[e->fn].tok;
+        } else if (cls != 0) {
+            // (The implicit default constructor, as clang has it: the class's name. A defaulted one: where it is.)
+            e->call_site = p->decls.data[cls].tok;
+            e->site_class = cls;
+            for (u32 c = p->decls.data[cls].first_child; c != 0; c = p->decls.data[c].next) {
+                const DeclSyntax* sx = p->decls.data[c].name == kNameConstructor ? syntax_or_null(s, c) : nullptr;
+                const QualType made = sx != nullptr && (sx->extra & kSyntaxDefaulted) ? decl_type(s, c, layout->inst) : 0;
+                if (made != 0 && canonical_type(s, made).c == 0) e->call_site = p->decls.data[c].tok;
+            }
+        }
+    }
     if (fd.init != 0) {
         body_begin(s, &e->typer, field, layout->inst);
         e->this_class = type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
@@ -18649,6 +18696,8 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     e->typer = around;
     e->this_class = this_before;
     e->this_at = at_before;
+    e->call_site = site_before;
+    e->site_class = class_before;
 }
 
 void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualType field_type, TypeKind kind, u64 bits, Str address) {
@@ -27196,6 +27245,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
     };
     // (Each member's initializer is a full expression: its temporaries end before the next
     // member is made, "k(val(T(x)))".)
+    const u32 site_before = e->call_site;
     for (u32 i = 0; i < layout->field_count && e->why == nullptr; ++i, flush_temps(e)) {
         u32 field = s->field_decls.data[layout->first_field + i];
         const Decl& fd = p->decls.data[field];
@@ -27236,6 +27286,8 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
         }
         TypeKind kind = canonical_type(s, field_type).kind;
         u32 init = mi != 0 ? list_of(mi) : fd.init;
+        // (In a default member initializer "__builtin_LINE()" and its like are the constructor's.)
+        e->call_site = mi == 0 && fd.init != 0 && site_before == 0 && e->fn != 0 && p->decls.data[e->fn].name == kNameConstructor ? p->decls.data[e->fn].tok : site_before;
         if (union_given && mi == 0) init = 0;
         // (Of the members of a union, only the one that is given a value is made.)
         if (in_union && init == 0) continue;
@@ -27321,6 +27373,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
         }
         store_member(e, value, address, layout, field, bits);
     }
+    e->call_site = site_before;
 }
 
 // What a constructor does before its body: each base, then each member in the order they are
@@ -29983,24 +30036,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             // ("return [&] { return f(ts...); };": its captures of this function's parameter pack are
             // laid out here, before the parameters are.)
             if (rc.kind == TypeKind::Closure && inst != 0) {
-                u32 empty_pack = 0;
-                for (u32 child = d.first_child; child != 0 && e->pack_param == 0; child = p->decls.data[child].next) {
-                    const Decl& pd = p->decls.data[child];
-                    u32 first = 0;
-                    u32 elements = 0;
-                    u32 types = 0;
-                    if (pd.kind != DeclKind::Param || !(pd.flags & kDeclPack) || p->scopes.data[pd.scope].owner != fn) continue;
-                    if (!param_pack_range(s, child, inst, &first, &elements, &types) || elements > kMaxCallArgs) continue;
-                    if (elements == 0) {
-                        empty_pack = child;
-                        continue;
-                    }
-                    e->pack_param = child;
-                    e->pack_first_slot = p->decls.count + 1;
-                    e->pack_count = elements;
-                    e->pack_type_at = types + first;
-                }
-                if (e->pack_param == 0) e->pack_param = empty_pack;  // (nothing to capture of one with no elements)
+                closure_packs(e, fn, inst);
             }
             if (rc.kind == TypeKind::Closure && rc.d == e->typer.body_inst && rc.d != 0) lambda_info(e, rc.a);
             // (Or of a function of no template's, "static auto Make() { ...; return [x](...) {...}; }".)
@@ -32941,10 +32977,34 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
 // be. One that cannot be computed is noted in Module::failed_globals, and is not defined.
 static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, bool specialized);
 
+// The parameter pack of function `fn` in instance `inst`, as a lambda of its body captures it:
+// set so that the closure can be laid out before (or away from) the parameters.
+void closure_packs(Emit* e, u32 fn, u32 inst) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 empty_pack = 0;
+    for (u32 child = p->decls.data[fn].first_child; child != 0 && e->pack_param == 0; child = p->decls.data[child].next) {
+        const Decl& pd = p->decls.data[child];
+        u32 first = 0;
+        u32 elements = 0;
+        u32 types = 0;
+        if (pd.kind != DeclKind::Param || !(pd.flags & kDeclPack) || p->scopes.data[pd.scope].owner != fn) continue;
+        if (!param_pack_range(s, child, inst, &first, &elements, &types) || elements > kMaxCallArgs) continue;
+        if (elements == 0) {
+            empty_pack = child;
+            continue;
+        }
+        e->pack_param = child;
+        e->pack_first_slot = p->decls.count + 1;
+        e->pack_count = elements;
+        e->pack_type_at = types + first;
+    }
+    if (e->pack_param == 0) e->pack_param = empty_pack;  // (nothing to capture of one with no elements)
+}
+
 // The closure a variable's initializer calls for, "auto F = make(3);", of a lambda written in a
 // function that is generated later: laid out now, as from there. (A function that needs one waits
-// for that function; a variable does not. Not one of a template's instance with a pack, which
-// only that instance's generation follows.)
+// for that function; a variable does not.)
 static void closure_laid_out_at_site(Emit* e, QualType type) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -32953,14 +33013,17 @@ static void closure_laid_out_at_site(Emit* e, QualType type) {
     if (site == nullptr || s->closure_sizes.find(closure_key(c.a, c.d, c.b)) != nullptr) return;
     const u32 function = static_cast<u32>(*site & 0xFFFFFFFFu);
     if (function == e->typer.function || p->decls.data[function].kind != DeclKind::Function) return;
-    for (u32 i = 0; c.d != 0 && i < s->insts.data[c.d].arg_count; ++i) {
-        if (s->targs.data[s->insts.data[c.d].first_arg + i].kind == ArgKind::Pack) return;
-    }
     const Typer around = e->typer;
     const QualType this_before = e->this_class;
     const Scope& home = p->scopes.data[p->decls.data[function].scope];
     if (home.kind == ScopeKind::Class && home.owner != 0 && !has_specifier(s, function, Kw::static_)) e->this_class = type_record(s, tag_key(s, home.owner), c.d);
-    if (body_closure_site(s, &e->typer, type)) lambda_info(e, c.a);
+    if (body_closure_site(s, &e->typer, type)) {
+        // ("auto l = List(1, 2);", "return [=] { f(xs...); };": the pack it captures.)
+        if (c.d != 0) closure_packs(e, function, c.d);
+        lambda_info(e, c.a);
+        e->pack_param = 0;
+        e->pack_count = 0;
+    }
     e->typer = around;
     e->this_class = this_before;
 }

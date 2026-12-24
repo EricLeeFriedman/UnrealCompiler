@@ -1,0 +1,9 @@
+extern "C" int printf(const char*, ...);
+struct G { int v; G(int v) : v(v) { printf("G%d ", v); } G(const G& o) : v(o.v + 1) { printf("c%d ", v); } ~G() { printf("~%d ", v); } };
+template<class...XS> auto List(XS...xs) { return [=](auto processList){ return processList(xs...); }; }
+static auto l1 = List(42); static auto l3 = List(1, 2.5, 'x'); static auto l0 = List(); static auto lg = List(G(10), G(20)); template<class...XS> auto Ref(XS&...xs) { return [&](int k) { return (xs + ... + k); }; } int a = 1, b = 2; static auto lr = Ref(a, b);
+int run_a() { a = 10; return l1([](int a) { return a + 1; }) + l3([](int a, double b, char c) { return (int)(a + b) + c; }) * 100 + l0([]() { return 7; }) * 100000 + lg([](const G& x, const G& y) { return x.v + y.v; }) + lr(3) * 1000000; }
+template<class...XS> auto Make(XS...xs) { return [xs...]() { return (0 + ... + xs); }; }
+struct S { static inline auto m = Make(1, 2, 3); }; template<class T> auto tv = Make(T(4), T(5)); static auto n = Make(3, 3);
+int run_b() { static auto s = Make(7, 8); auto l = Make(9); return S::m() + tv<int>() * 100 + n() * 10000 + s() * 1000000 + l() * 100000000; }
+int run() { return run_a() + run_b(); }

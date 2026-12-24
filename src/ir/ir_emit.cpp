@@ -107,7 +107,7 @@ bool scalar_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
 // parts side by side, { T, T }. kMember: a pointer to a member of the Microsoft ABI's virtual or
 // unspecified inheritance model, `bits` fields (2 to 4) of { ptr, i32, ... } for a function (lane_float)
 // and { i32, i32, ... } for data; null is the last field -1 (a function: its pointer null).
-// kHva: a homogeneous aggregate __vectorcall passes in vector registers, as an array of them: `bits` is
+// kHva: a homogeneous aggregate __vectorcall passes in vector registers, as a struct of them: `bits` is
 // its element's number (hva_element) times 8, plus how many there are.
 enum : u8 { kNone, kVoid, kBool, kInt, kFloat, kPointer, kVector, kPair, kComplex, kMember, kHva };
 enum : u32 { kNoLabel = 0xFFFFFFFFu };
@@ -964,7 +964,8 @@ const char* reg_type(Scalar sc) {
         case kPointer: return "ptr";
         case kPair: return "{ ptr, i32 }";
         case kHva: {
-#define UC_HVA(T) {"[1 x " T "]", "[2 x " T "]", "[3 x " T "]", "[4 x " T "]"}
+// (A struct, not an array: only of a struct does LLVM, and our backend, take "inreg" to mean a homogeneous aggregate.)
+#define UC_HVA(T) {"{ " T " }", "{ " T ", " T " }", "{ " T ", " T ", " T " }", "{ " T ", " T ", " T ", " T " }"}
             static const char* const arrays[kHvaElements][4] = {UC_HVA("float"), UC_HVA("double"), UC_HVA("<4 x float>"), UC_HVA("<2 x double>"), UC_HVA("<16 x i8>"), UC_HVA("<8 x i16>"),
                                                                 UC_HVA("<4 x i32>"), UC_HVA("<2 x i64>"), UC_HVA("<8 x float>"), UC_HVA("<4 x double>"), UC_HVA("<32 x i8>"), UC_HVA("<16 x i16>"),
                                                                 UC_HVA("<8 x i32>"), UC_HVA("<4 x i64>")};

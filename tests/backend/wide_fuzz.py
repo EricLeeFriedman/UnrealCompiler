@@ -176,7 +176,7 @@ class Program:
             count = r.choice((1, 4, 8, 16, 16, 32))
             name = self.name("g")
             values = [self.constant(type) for _ in range(r.randint(0, min(count, 8)))]
-            how = r.choice(("static ", "static ", "", "alignas(16) static ", "alignas(16) "))
+            how = r.choice(("static ", "static ", "", "alignas(16) static ", "alignas(16) ", "static thread_local "))
             if type in VECTORS:
                 out.append(f"{how}{type} {name}[{count}];")
             else:

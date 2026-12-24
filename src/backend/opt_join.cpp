@@ -187,6 +187,8 @@ void forget(Join* j, const Place& place) {
 void opt_join(Opt* o, const Function& f, const View& v) {
     if (!opt_on(o, OPT_JOIN)) return;
     Temp temp = temp_begin(o->scratch);
+    // (What this one grows into here is given back with the rest, so it is as before when it is.)
+    const Array<Operand*> slots = o->slots;
     Join join_state = {};
     Join* j = &join_state;
     j->o = o;
@@ -233,6 +235,7 @@ void opt_join(Opt* o, const Function& f, const View& v) {
             j->pieces.push(p);
         }
     }
+    o->slots = slots;
     temp_end(temp);
 }
 

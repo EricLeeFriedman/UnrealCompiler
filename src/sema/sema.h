@@ -564,6 +564,9 @@ enum class DiagCode : u16 {
     FormatArgumentType,
     DeprecatedCopy,
     UnusedResult,
+    UnusedButSetVariable,
+    UnusedButSetParameter,
+    UnusedComparison,
     ImplicitFallthrough,
     IncompleteType,
     MemberWithoutObject,
@@ -632,6 +635,20 @@ struct SemaDiag {
     u16 code;     // DiagCode
 };
 UC_ASSERT_PLAIN_DATA(SemaDiag);
+
+// Sema::class_words: what going over a class definition's tokens found, and what they were gone over for.
+constexpr u32 kClassWordsPackedAsked = 1;
+constexpr u32 kClassWordsPacked = 2;     // says "__attribute__((packed))" (says_packed)
+constexpr u32 kClassWordsAccessAsked = 4;
+constexpr u32 kClassWordsOneAccess = 8;  // its fields are all of one access (fields_same_access)
+
+// The "{" and the token after the "}" of a lambda's body (0, 0 where it has none), and the token the lambda is at.
+struct LambdaSpan {
+    u32 tok;
+    u32 open;
+    u32 close;
+};
+UC_ASSERT_PLAIN_DATA(LambdaSpan);
 
 struct Sema {
     Parser* p;
@@ -837,6 +854,16 @@ struct Sema {
                                        //   are always the same (sema_const.cpp keeps_result)
     Array<u32> lambda_nodes;      // the Lambda nodes among the first lambda_nodes_seen nodes, in order
     u32 lambda_nodes_seen;        //   (sema_expr.cpp lambdas_around)
+    Array<LambdaSpan> lambda_spans;  // for each of lambda_nodes, the tokens its body is between
+    HashMap<u64, u32> lambdas_around_lambdas;  // a function's body << 32 | a Lambda node to the lambda in that body it is
+                                               //   written in, + 1 (0: not in the body), as lambda_around finds it
+    HashMap<u32, u32> local_numbers;  // a class in a function no other object file defines, or in a lambda, to its number
+                                      //   among those of its name there (put_local_home)
+    HashMap<u32, u32> class_words;  // a class definition to what its tokens say, kClassWords..., once asked for
+    HashMap<u32, u32> destroyed;    // a canonical class type to whether ending an object of it runs a destructor
+                                    //   (needs_destruction in ir_emit.cpp): 1 no, 2 yes
+    HashMap<u64, u32> own_specials[5];  // a class definition | instance << 32 to own_special's answer in ir_emit.cpp,
+                                        //   for each of the functions it is asked for
     HashMap<u32, u32> trait_ids;  // an identifier to the type trait it names
     u32 depth;                    // instantiations in progress, to stop a runaway
     // Expressions, by Node, once asked about (sema_expr.cpp).

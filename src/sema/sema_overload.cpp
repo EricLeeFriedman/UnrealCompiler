@@ -1437,7 +1437,18 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             target_quals |= qt_quals(target_element);
             from_quals |= qt_quals(from_element);
         }
-        if ((target_element & ~kQualMask) == (from_element & ~kQualMask)) {
+        // (Or elements that are pointers and gain qualifiers further in, "const int* const (&)[2]"
+        // of an array of "int*", which the elements' own const allows, [conv.qual].)
+        bool qualified_further = false;
+        if ((target_element & ~kQualMask) != (from_element & ~kQualMask) && (target_quals & kQualConst) && type_of(s, target_element).kind == TypeKind::Pointer &&
+            type_of(s, from_element).kind == TypeKind::Pointer && similar_types(s, from_element, target_element)) {
+            Expr element = arg;
+            element.type = from_element & ~kQualMask;
+            element.category = kPrvalue;
+            const Conv c = convert_value(s, element, target_element & ~kQualMask, false, false, depth);
+            qualified_further = c.rank == Rank::Exact;
+        }
+        if ((target_element & ~kQualMask) == (from_element & ~kQualMask) || qualified_further) {
             same_array = true;
             tq |= target_quals;
             fq |= from_quals;

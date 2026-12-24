@@ -15555,9 +15555,15 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         u32 allocator_inst = 0;
         if (!array && !global && own_allocation(s, made, kNameOperatorNew)) {
             // The class's own "operator new(size_t)": given the size, the memory is what it returns.
-            if (!body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
-                return fail(e, "new of a class with its own operator new");
+            if (!body_callee(&e->typer, node, &allocator, &allocator_inst)) {
+                // (None takes the size alone: an over-aligned class's may be told the alignment only, as below.)
+                const Type made_class = canonical_type(s, made);
+                Why lookup_why = Why::None;
+                if (align <= 16 || lookup_in_class(s, made_class.a, made_class.d, kNameOperatorNew, &allocator, &allocator_inst, &lookup_why, 0) != Found::Yes) {
+                    return fail(e, "new of a class with its own operator new");
+                }
             }
+            if (home_scope(p, allocator).kind != ScopeKind::Class) return fail(e, "new of a class with its own operator new");
             Val alignment = {};
             if (align > 16) {
                 // A type aligned more than the allocator aligns: the class's form told the alignment,
@@ -15574,6 +15580,8 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                         alignment.type = s->type_lists.data[xf.b + 1];
                     }
                 }
+                const Type chosen = canonical_type(s, decl_type(s, allocator, allocator_inst));
+                if (aligned == 0 && chosen.c != 1) return fail(e, "new of a class with its own operator new");
                 if (aligned != 0) {
                     allocator = aligned;
                     char* align_text = static_cast<char*>(arena_push(e->scratch, 16, 1));

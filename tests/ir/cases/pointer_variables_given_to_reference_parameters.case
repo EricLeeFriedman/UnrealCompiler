@@ -1,0 +1,8 @@
+// A pointer variable given to a parameter that is a reference.
+int x = 4, y = 5; int* px = &x; int* const cpx = &x; int* pn = nullptr; const int* const np = nullptr; constexpr int* cx = &y;
+template<int*& R> struct U { int go() { R = &y; return *R; } };
+template<int* const& R> int rd() { return *R; }
+template<auto& R> int ar() { return R != nullptr ? *R : -1; }
+template<int* P> int val() { return P ? *P : -2; }
+template<const int* const& R> int isn() { return R == nullptr; }
+int run() { int h = 0; h = h*31 + rd<px>(); h = h*31 + ar<px>(); h = h*31 + U<px>().go(); h = h*31 + *px; h = h*31 + rd<cpx>(); h = h*31 + ar<pn>(); h = h*31 + isn<np>(); h = h*31 + val<cx>(); h = h*31 + val<nullptr>(); return h; }

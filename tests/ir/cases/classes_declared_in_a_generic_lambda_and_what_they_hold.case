@@ -1,0 +1,92 @@
+// Classes that a generic lambda's body declares: virtual functions, lambdas in their members, packs, unions with no name, and cases of a switch that name the lambda's parameters.
+namespace n0 {
+namespace std { template<class T> struct initializer_list { const T* b; unsigned long long n; }; }
+template<class F> struct Holder { F f; int run() { return f.g(); } };
+template<class F> int apply(F f) { return f.g(); }
+template<class T> T&& mv(T& t) { return static_cast<T&&>(t); }
+template<class A> struct RR { using T = A; }; template<class A> struct RR<A&> { using T = A; }; template<class A> struct RR<A&&> { using T = A; };
+struct Base { virtual int f() = 0; virtual ~Base() {} };
+static int t0() { constexpr auto l = [](auto x) { struct S { decltype(x) v; constexpr int g() const { return (int)v + (int)sizeof(v); } }; return S{x}.g(); }; static_assert(l(1) == 5, ""); static_assert(l('a') == 98, ""); return l(1) * 1000 + l('a'); }
+static int t1() { auto l = [](auto x) { struct S { decltype(x) v; int g() const { return (int)v + (int)sizeof(v); } }; Holder<S> h{S{x}}; return h.run() + apply(S{x}); }; return l(1) * 1000 + l('a'); }
+static int t2() { auto l = [](auto x) { struct D : Base { decltype(x) v; D(decltype(x) q) : v(q) {} int f() override { return (int)v + (int)sizeof(v); } }; D d(x); Base& b = d; return b.f(); }; return l(1) * 1000 + l('a'); }
+static int t3() { auto l = [](const auto& x) { struct S { const decltype(x) r; int g() { return (int)r * 2; } }; S s{x}; return s.g(); }; return l(1) * 1000 + l('a'); }
+static int t4() { auto l = [](auto&& x) { using T = typename RR<decltype(x)>::T; struct S { T t; T& get() { return t; } }; S s{x}; s.get() += 1; return (int)s.t + (int)sizeof(S); }; char c = 'a'; return l(1) * 1000 + l(c); }
+static int t5() { auto l = [](auto x) { struct S { int n; auto h() { return [this](auto y) { struct Q { decltype(y) q; int z; int g() { return (int)q + z; } }; Q k{y, n}; return k.g(); }; } }; S s{(int)x}; return s.h()(1.5) + s.h()('a'); }; return l(1) * 1000 + l('a'); }
+static int t6() { auto l = [](auto x, auto self) -> int { struct S { decltype(x) v; int d; }; S s{x, 1}; if (s.v > 3) return s.d; return s.d + self((decltype(x))(x + 1), self); }; return l(1, l) * 1000 + l('\1', l); }
+static int t7() { auto l = [](auto x) { struct S { decltype(x) v; S* next; }; S a{x, nullptr}; S b{x, &a}; int n = 0; for (S* p = &b; p; p = p->next) n += (int)p->v; return n; }; return l(1) * 1000 + l('a'); }
+static int t8() { auto l = [](auto x) { struct S { decltype(x) v; S() : v(3) {} S(const S& o) : v((decltype(x))(o.v + 1)) {} S& operator=(const S&) = default; }; S a; S b = a; S c[2]; c[1] = b; return (int)c[1].v + (int)c[0].v * 10 + (int)sizeof(c); }; return l(1) * 1000 + l('a'); }
+static int t9() { auto l = [](auto x) { struct S { static int f(decltype(x) q) { return (int)q + (int)sizeof q; } }; int (*p)(decltype(x)) = &S::f; return p(x); }; return l(1) * 1000 + l('a'); }
+static int t10() { auto l = [](auto x) { struct S { decltype(x) v; int g() { return (int)v; } }; int (S::*p)() = &S::g; decltype(x) S::*q = &S::v; S s{x}; return (s.*p)() + (int)(s.*q); }; return l(1) * 1000 + l('a'); }
+static int t11() { auto l = [](auto x) { struct S { decltype(x) v; ~S() {} }; S* p = nullptr; { S s{x}; p = &s; if (p->v == 1) return 7; } return (int)sizeof(*p); }; return l(1) * 1000 + l('a'); }
+static int t12() { auto l = [](auto x) { enum { N = sizeof(x) * 2 }; int a[N]; struct S { int b[N]; }; return (int)(sizeof(a) + sizeof(S)); }; return l(1) * 1000 + l('a'); }
+static int t13() { auto l = [](auto x) { struct S { decltype(x) v; bool operator==(const S& b) const { return v == b.v; } }; return (S{x} == S{x}) + (int)sizeof(S); }; return l(1) * 1000 + l('a'); }
+static int t14() { auto l = [](auto x) { struct { decltype(x) v; int g() { return (int)v; } } s{x}; auto [q] = s; return s.g() + (int)q; }; return l(1) * 1000 + l('a'); }
+static int t15() { auto l = [](auto x) { struct S { struct In { decltype(x) v; int g() { return (int)v + 1; } } in; }; S s{{x}}; return s.in.g() + (int)sizeof(typename S::In); }; return l(1) * 1000 + l('a'); }
+static int t16() { auto l = [](auto x) { struct S { operator int() { return (int)sizeof(x); } }; int n = S(); return n; }; return l(1) * 1000 + l('a'); }
+static int t17() { auto l = [](auto x) { return [=] { struct S { decltype(x) v; int g() { return (int)v; } }; S s{x}; return s.g(); }(); }; return l(1) * 1000 + l('a'); }
+}
+namespace n1 {
+template<class T> struct Q { T v; };
+template<class F> struct Fn { F f; template<class... A> auto operator()(A... a) { return f(a...); } };
+template<class F> Fn(F) -> Fn<F>;
+extern "C" int printf(const char*, ...);
+static int t1() { auto l = [](auto x) { struct S { int n; auto h() { return [this](int y) { return y + n; }; } auto k() { return Fn{[this](auto y) { return (int)y + n; }}; } }; S s{(int)x}; return s.h()(1) + s.k()('b'); }; return l(1) * 1000 + l('a'); }
+static int t2() { auto l = [](auto... x) { struct S { int n; int m[sizeof...(x)]; }; S s{(int)sizeof...(x), {(int)x...}}; int r = 0; for (int i = 0; i < s.n; ++i) r = r * 10 + s.m[i]; return r; }; return l(1, 2, 3) + l('\4', 5); }
+
+static int t4() { auto l = [](auto x) { struct A { decltype(x) v; }; struct B { A a; A* p; }; struct C : A { B b; }; C c{{x}, {{x}, nullptr}}; c.b.p = &c; return (int)c.b.p->v + (int)sizeof(C); }; return l(1) * 1000 + l('a'); }
+static int t5() { auto l = [](auto x) { struct S { decltype(x) v; }; Q<S> q{{x}}; Q<Q<S>*> r{&q}; return (int)r.v->v.v; }; return l(1) * 1000 + l('a'); }
+static int t6() { auto l = [](auto x) { struct S { decltype(x) v; }; auto m = [](S s) { return (int)s.v + (int)sizeof(S); }; return m(S{x}) + [](auto s) { return (int)s.v; }(S{x}); }; return l(1) * 1000 + l('a'); }
+static int t7() { auto l = [](auto x) { if constexpr (sizeof(x) == 1) { struct S { int a; }; return S{7}.a; } else { struct S { int a, b; }; S s{1, 2}; return s.a + s.b + (int)sizeof(s); } }; return l(1) * 1000 + l('a'); }
+static int t8() { auto l = [](auto x) { for (int i = 0;; ++i) { struct S { decltype(x) v; }; if (S s{(decltype(x))i}; s.v == x) return i * (int)sizeof(S); } }; return l(9) * 1000 + l('\3'); }
+static int t9() { auto l = [](auto x) { struct S { int a = 5; int b{(int)sizeof(x)}; S() = default; S(int q) : a(q) {} }; S s, t(2); return s.a * 100 + s.b * 10 + t.a; }; return l(1) * 1000 + l('a'); }
+static int t10() { auto l = [](auto x) { enum class K { A, B = (int)sizeof(x), C }; K k = K::C; switch (k) { case K::A: return 1; case K::B: return 2; case K::C: return (int)K::C * 10; } return 0; }; return l(1) * 1000 + l('a'); }
+static int t12() { auto l = [](auto x) { struct S { decltype(x) v; }; S* p = new S{x}; S* a = new S[3]{}; a[1].v = x; int r = (int)p->v + (int)a[1].v; delete p; delete[] a; return r; }; return l(1) * 1000 + l('a'); }
+template<class T> struct V { T a[3]; template<class F> int each(F f) { int r = 0; for (T& t : a) r += f(t); return r; } };
+static int t13() { V<int> v{{1, 2, 3}}; V<double> w{{1.5, 2.5, 3}}; auto f = [](auto& t) { struct S { decltype(t) r; int g() { r += 1; return (int)r; } }; return S{t}.g(); }; return v.each(f) * 100 + w.each(f); }
+static int t14() { auto l = [](auto x) { switch (4) { case sizeof(x): return 1; default: return 2; } }; return l(1) * 10 + l('a'); }
+static int t15() { auto l = [](auto x) { struct S { unsigned a : sizeof(x); alignas(sizeof(x) * 4) decltype(x) b; }; S s{255, x}; return (int)s.a + (int)sizeof(S) * 100; }; return l(1) * 10000 + l('a'); }
+static int t17() { auto l = [](auto x) { static int c[sizeof(x)]; struct S { decltype(c) d; }; return (int)sizeof(S); }; return l(1) * 100 + l('a'); }
+static int t18() { auto l = [](auto x) { struct S { decltype(x) v; }; union { S s; long long z; }; z = 0; s.v = x; return (int)z; }; return l(1) * 1000 + l('a'); }
+static int t19() { auto l = []<int N>(Q<int[N]> q) { struct S { int a[N]; int n() { return N + (int)sizeof(a); } }; S s{}; return s.n(); }; return l(Q<int[2]>{}) * 100 + l(Q<int[3]>{}); }
+static int t20() { auto l = [](auto x) { struct S { decltype(x) v; }; S a[2] = {{x}, {x}}; int r = 0; for (S& s : a) r += (int)s.v; for (const auto& s : a) r += (int)s.v; return r; }; return l(1) * 1000 + l('a'); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t0());
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    h = add(h, n0::t10());
+    h = add(h, n0::t11());
+    h = add(h, n0::t12());
+    h = add(h, n0::t13());
+    h = add(h, n0::t14());
+    h = add(h, n0::t15());
+    h = add(h, n0::t16());
+    h = add(h, n0::t17());
+    h = add(h, n1::t1());
+    h = add(h, n1::t2());
+    h = add(h, n1::t4());
+    h = add(h, n1::t5());
+    h = add(h, n1::t6());
+    h = add(h, n1::t7());
+    h = add(h, n1::t8());
+    h = add(h, n1::t9());
+    h = add(h, n1::t10());
+    h = add(h, n1::t12());
+    h = add(h, n1::t13());
+    h = add(h, n1::t14());
+    h = add(h, n1::t15());
+    h = add(h, n1::t17());
+    h = add(h, n1::t18());
+    h = add(h, n1::t19());
+    h = add(h, n1::t20());
+    return static_cast<int>(h & 0x7fffffffu);
+}

@@ -149,8 +149,8 @@ L0:
 
 define dso_local i32 @"?run@n3@@YAHXZ"() {
 L0:
-  %t0 = call i32 @"??$f@$1?s@?A0x74C3D617@n3@@3QEBDEB@n3@@YAHXZ"()
-  %t1 = call i32 @"??$g@$1?k@?A0x74C3D617@n3@@3HB@n3@@YAHXZ"()
+  %t0 = call i32 @"??$f@$1?s@n3@@3QEBDEB@n3@@YAHXZ"()
+  %t1 = call i32 @"??$g@$1?k@n3@@3HB@n3@@YAHXZ"()
   %t2 = add nsw i32 %t0, %t1
   ret i32 %t2
 }
@@ -265,7 +265,7 @@ L0:
 
 $"??$a@$M_L04@n2@@YAHXZ" = comdat any
 
-define internal i32 @"??$f@$1?s@?A0x74C3D617@n3@@3QEBDEB@n3@@YAHXZ"() {
+define internal i32 @"??$f@$1?s@n3@@3QEBDEB@n3@@YAHXZ"() {
 L0:
   %t0 = load ptr, ptr @"?s@n3@@3QEBDEB", align 8
   %t1 = sext i32 1 to i64
@@ -275,7 +275,7 @@ L0:
   ret i32 %t4
 }
 
-define internal i32 @"??$g@$1?k@?A0x74C3D617@n3@@3HB@n3@@YAHXZ"() {
+define internal i32 @"??$g@$1?k@n3@@3HB@n3@@YAHXZ"() {
 L0:
   %t0 = load i32, ptr @"?k@n3@@3HB", align 4
   ret i32 %t0

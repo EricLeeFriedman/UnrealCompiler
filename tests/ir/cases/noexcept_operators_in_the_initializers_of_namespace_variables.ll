@@ -3,8 +3,6 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?kPlain@@3_NB" = dso_local constant i8 0, align 1
 
-@"?kQuiet@@3_NB" = internal constant i8 1, align 1
-
 @"?kAll@@3QB_NB" = dso_local constant [9 x i8] [i8 0, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 0], align 1
 
 define dso_local i32 @"?run@@YAHXZ"() {

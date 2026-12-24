@@ -1,6 +1,16 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
+define internal void @"global.init.0"() {
+L0:
+  %t0 = call float @"?Loge@M@@YAMM@Z"(float 0x4024000000000000)
+  %t1 = fdiv float 0x3FF0000000000000, %t0
+  store float %t1, ptr @"?L@K@@3MB", align 4
+  ret void
+}
+
+@"?L@K@@3MB" = internal global [4 x i8] zeroinitializer, align 4
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v33 = alloca [16 x i8], align 8
@@ -14,25 +24,42 @@ L0:
   %t7 = fdiv double %t6, 0x412E848000000000
   %t8 = fadd double %t4, %t7
   %t9 = fptosi double %t8 to i32
-  %t10 = call float @"?Loge@M@@YAMM@Z"(float 0x4024000000000000)
-  %t11 = fdiv float 0x3FF0000000000000, %t10
-  %t12 = fmul float %t11, 0x408F400000000000
-  %t13 = fptosi float %t12 to i32
-  %t14 = add nsw i32 %t9, %t13
-  %t15 = sitofp i32 10 to double
-  %t16 = fcmp ogt float 0x4028000000000000, 0x3FF0000000000000
-  br i1 %t16, label %L1, label %L2
+  %t10 = load float, ptr @"?L@K@@3MB", align 4
+  %t11 = fmul float %t10, 0x408F400000000000
+  %t12 = fptosi float %t11 to i32
+  %t13 = add nsw i32 %t9, %t12
+  %t14 = sitofp i32 10 to double
+  %t15 = fcmp ogt float 0x4028000000000000, 0x3FF0000000000000
+  br i1 %t15, label %L1, label %L2
 L1:
   br label %L3
 L2:
   br label %L3
 L3:
-  %t17 = phi double [ 0x4000000000000000, %L1 ], [ 0x4008000000000000, %L2 ]
-  %t18 = fmul double %t15, %t17
-  %t19 = fptosi double %t18 to i32
-  %t20 = add nsw i32 %t14, %t19
-  ret i32 %t20
+  %t16 = phi double [ 0x4000000000000000, %L1 ], [ 0x4008000000000000, %L2 ]
+  %t17 = fmul double %t14, %t16
+  %t18 = fptosi double %t17 to i32
+  %t19 = add nsw i32 %t13, %t18
+  ret i32 %t19
 }
+
+define linkonce_odr dso_local float @"?Loge@M@@YAMM@Z"(float %a0) comdat {
+L0:
+  %v12 = alloca float, align 4
+  store float %a0, ptr %v12, align 4
+  %t0 = load float, ptr %v12, align 4
+  %t1 = fcmp ogt float %t0, 0x3FF0000000000000
+  br i1 %t1, label %L1, label %L2
+L1:
+  br label %L3
+L2:
+  br label %L3
+L3:
+  %t2 = phi float [ 0x40026BB1A0000000, %L1 ], [ 0x0000000000000000, %L2 ]
+  ret float %t2
+}
+
+$"?Loge@M@@YAMM@Z" = comdat any
 
 define linkonce_odr dso_local float @"??$Square@M@M@@YAMM@Z"(float %a0) comdat {
 L0:
@@ -67,21 +94,11 @@ L0:
 
 $"??0V2@@QEAA@NN@Z" = comdat any
 
-define linkonce_odr dso_local float @"?Loge@M@@YAMM@Z"(float %a0) comdat {
+define internal void @"global.init.ordered"() {
 L0:
-  %v12 = alloca float, align 4
-  store float %a0, ptr %v12, align 4
-  %t0 = load float, ptr %v12, align 4
-  %t1 = fcmp ogt float %t0, 0x3FF0000000000000
-  br i1 %t1, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t2 = phi float [ 0x40026BB1A0000000, %L1 ], [ 0x0000000000000000, %L2 ]
-  ret float %t2
+  call void @"global.init.0"()
+  ret void
 }
 
-$"?Loge@M@@YAMM@Z" = comdat any
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 

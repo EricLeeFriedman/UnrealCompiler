@@ -77,7 +77,7 @@ L0:
   %t38 = zext i1 %t37 to i32
   %t39 = mul nsw i32 %t38, 32
   %t40 = add nsw i32 %t33, %t39
-  %t41 = call double @"?read_k@@YANPEBN@Z"(ptr @.str.0)
+  %t41 = call double @"?read_k@@YANPEBN@Z"(ptr @"?K@@3NB")
   %t42 = load atomic volatile float, ptr %v30 acquire, align 4
   %t43 = fpext float %t42 to double
   %t44 = fcmp oeq double %t41, %t43
@@ -87,7 +87,7 @@ L0:
   ret i32 %t47
 }
 
-@.str.0 = private unnamed_addr constant [8 x i8] c"\00\00\00\C0\CC\CC\EC?", align 8
-
 @"static.23.0" = internal global double 0x3FE6666660000000, align 8
+
+@"?K@@3NB" = internal constant [8 x i8] c"\00\00\00\C0\CC\CC\EC?", align 8
 

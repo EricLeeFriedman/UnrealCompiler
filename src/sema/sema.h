@@ -710,6 +710,7 @@ struct Sema {
     HashMap<u64, u64> mangled;          // a declaration | instance << 32 to sema_mangle's name: its length << 32
                                         //   | where it starts in mangled_text (only one that is found)
     Array<char> mangled_text;
+    bool names_constants;           // inside sema_mangle_constant
     HashMap<u64, u64> static_closures;  // an instance to whether the generator finds it names a lambda or class
                                         //   of one object file alone (names_static_closure in ir_emit.cpp): 1 if
                                         //   so | lambda_functions.count << 1 when that was found
@@ -1014,6 +1015,9 @@ bool sema_mangle_special(Sema* s, QualType record, u32 kind, bool is_virtual, Ar
 // for its function, or 0. False, with nothing written, for what is not mangled yet: see
 // sema_mangle.cpp.
 bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out);
+// The same for a variable of a namespace, a const one of this object file's own too, which sema_mangle gives no name while only its
+// value is used: for one whose address is wanted. (sema_mangle gives it that name from then on.)
+bool sema_mangle_constant(Sema* s, u32 decl, Arena* out);
 // The name of the static local variable `var`, declared in the outermost block of function
 // `fn`: "?v@?1??f@@YAHXZ@4HA". `type` is its type where the caller knows it ("static auto v =
 // ...", deduced in the body), else 0. False if it has none here (a type not named yet).

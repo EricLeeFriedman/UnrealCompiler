@@ -237,8 +237,7 @@ struct DebugBlock {
 };
 UC_ASSERT_PLAIN_DATA(DebugBlock);
 
-// A static local variable given debug information, a DIGlobalVariable in its function; or a constant
-// of a namespace whose address is taken (Module::const_object_of_decl), in no function.
+// A static local variable given debug information, a DIGlobalVariable in its function.
 struct DebugStatic {
     Str name;      // as the module defines it, without the '@' and the quotes
     u32 decl;
@@ -290,7 +289,6 @@ struct Module {
     Array<Used> used;
     HashMap<u64, u32> used_index;  // a name's hash to its place in `used`, + 1
     HashMap<u64, u32> string_of_node;  // a string literal's node to its place in `strings`, + 1: one object for it
-    HashMap<u64, u32> const_object_of_decl;  // a const variable of a namespace with no name, whose address is taken: its place in `strings`
     HashMap<u64, u32> under_aligned;  // an address known to be aligned less than its type is (address_key): that alignment
     Array<Entity> wanted;          // functions that are called and that only this module can define (static,
                                    //   inline, in a template's instance): generated after the rest
@@ -2297,57 +2295,6 @@ bool literal_arithmetic(const Parser* p, u32 node, u32 depth) {
             bool arithmetic = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::LessLess ||
                               op == Tok::GreaterGreater || op == Tok::Amp || op == Tok::Pipe || op == Tok::Caret;
             return arithmetic && literal_arithmetic(p, n.first, depth + 1) && literal_arithmetic(p, n.last, depth + 1);
-        }
-        default: return false;
-    }
-}
-
-// Whether the expression at `node` computes the same value wherever and however often it is
-// computed, as far as is told from its form: literals, arithmetic, casts, calls of functions
-// given such arguments ("1.0f / FMath::Loge(10.f)", "FMath::Square(5000.0f)"), and the names of
-// const variables and enumerators. (A function called might do more: none such is written to
-// initialize a constant of a namespace.)
-static bool computed_alike(Sema* s, u32 node, u32 depth, bool callee) {
-    const Parser* p = s->p;
-    if (node == 0 || depth > 32) return false;
-    const Node& n = p->nodes.data[node];
-    switch (n.kind) {
-        case NodeKind::Number:
-        case NodeKind::Char:
-        case NodeKind::Bool:
-        case NodeKind::Type: return true;
-        case NodeKind::Name: {
-            u32 decl = n.ref;
-            // (A function the parser did not find, a static member of a base, "FMath::Loge":
-            // called, it is a function all the same.)
-            if (decl == 0) return callee;
-            DeclKind kind = p->decls.data[decl].kind;
-            if (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate || kind == DeclKind::Enumerator) return true;
-            if (kind != DeclKind::Var) return false;
-            QualType type = decl_type(s, decl, 0);
-            return type != 0 && !is_unresolved(s, type) && (qt_quals(canonical(s, type)) & kQualConst) != 0;
-        }
-        case NodeKind::Unary: {
-            Tok op = static_cast<Tok>(n.op);
-            if (op != Tok::Minus && op != Tok::Plus && op != Tok::Exclaim && op != Tok::Tilde) return false;
-            return computed_alike(s, n.first, depth + 1, false);
-        }
-        case NodeKind::Binary: {
-            Tok op = static_cast<Tok>(n.op);
-            bool pure = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::Less || op == Tok::Greater ||
-                        op == Tok::LessEqual || op == Tok::GreaterEqual || op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::AmpAmp || op == Tok::PipePipe ||
-                        op == Tok::LessLess || op == Tok::GreaterGreater || op == Tok::Amp || op == Tok::Pipe || op == Tok::Caret;
-            return pure && computed_alike(s, n.first, depth + 1, false) && computed_alike(s, n.last, depth + 1, false);
-        }
-        case NodeKind::Paren:
-        case NodeKind::Conditional:
-        case NodeKind::Call:
-        case NodeKind::CStyleCast:
-        case NodeKind::NamedCast: {
-            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
-                if (!computed_alike(s, c, depth + 1, n.kind == NodeKind::Call && c == n.first)) return false;
-            }
-            return n.first != 0;
         }
         default: return false;
     }
@@ -6835,6 +6782,22 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
 
 bool made_at_start(Emit* e, u32 pattern, u32 var_inst, QualType type) { return made_at_start(e->m, pattern, var_inst, type); }
 
+// The name of `var`, a const variable of a namespace that is this module's own and of type `type`, whose object is wanted and not its
+// value alone: it is defined with the first that wants it. Empty if it cannot be.
+static Str constant_variable(Module* m, u32 var, QualType type) {
+    const u64 at = arena_pos(m->scratch);
+    if (!sema_mangle_constant(m->s, var, m->scratch)) return Str{};
+    const Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+    return made_at_start(m, var, 0, type) ? name : Str{};
+}
+
+// "@"name"", as a value names a variable.
+static Str quoted_global(Emit* e, Str name) {
+    const u64 at = arena_pos(e->scratch);
+    putf(e->scratch, "@\"%.*s\"", S(name));
+    return Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+}
+
 // The value of the expression at `node` where one of `target` is wanted: as rvalue, but the
 // name of several functions, which has no type of its own, is the one of them `target` points
 // to ("int (*p)(int) = f;").
@@ -7437,7 +7400,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 e->forced_member = static_cast<u32>(given.value);
                 e->forced_member_inst = static_cast<u32>(given.value >> 32);
             }
+            const u32 outer_place = e->place_of;
+            if (canonical_type(s, given.type).kind == TypeKind::Pointer) e->place_of = node;
             Val variable = declared_expr(e, node, static_cast<u32>(given.value));
+            e->place_of = outer_place;
             e->forced_member = saved_member;
             e->forced_member_inst = saved_member_inst;
             if (e->why != nullptr || canonical_type(s, given.type).kind != TypeKind::Pointer) return variable;
@@ -7892,7 +7858,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     defined_here = false;
                 }
                 NodeKind member_init = d.init != 0 ? p->nodes.data[d.init].kind : NodeKind::None;
-                if (placed && is_const && known_as.kind == kPointer && d.init != 0 && member_init != NodeKind::InitList && member_init != NodeKind::ParenInit &&
+                if (value_wanted && placed && is_const && known_as.kind == kPointer && d.init != 0 && member_init != NodeKind::InitList && member_init != NodeKind::ParenInit &&
                     has_specifier(s, decl, Kw::constexpr_) && !inline_number_member(s, decl, member_inst) && e->initializers < 4) {
                     // A constexpr pointer whose value is an address, "inline static constexpr
                     // const T* Value = &V<T>;": what its initializer computes, in that instance.
@@ -8097,61 +8063,16 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             v.scalar = Scalar{};
             return v;
         }
-        if (const_object && !variable_is_extern(s, decl) && !elsewhere && !kept && node == e->place_of && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
-            // "&M" of "const int M = 5;", which has no name others can use: an object of this
-            // module's own with its value (Recast's "io->write(&CSET_MAGIC, ...)"), one however
-            // often its address is taken. (Or a null pointer's, "&P" of "constexpr T* P =
-            // nullptr;".)
-            if (const u32* made = e->m->const_object_of_decl.find(u64{decl})) {
-                char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
-                int len = std::snprintf(name, 24, "@.str.%u", *made);
-                Val object = {};
-                object.text = Str{name, static_cast<u64>(len)};
-                object.type = typed.type;
-                object.scalar = scalar_of(s, declared);
-                object.is_lvalue = true;
-                return object;
-            }
-            Value value = {};
-            Why why = Why::None;
-            Scalar sc = scalar_of(s, declared);
-            u64 size = 0;
-            u32 align = 0;
-            // (A floating one, "&K" of "const double K = 0.9;": its bytes as that type's.)
-            bool floating = sc.kind == kFloat && (sc.bits == 32 || sc.bits == 64);
-            double number = 0;
-            bool known = floating ? eval_floating_node(s, node, e->typer.env, &number) : (sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer) && scalar_node(s, node, e->typer.env, &value, &why) && value.object == 0;
-            if (known && sema_size_align(s, declared, &size, &align, &why) && size != 0 && size <= 8) {
-                u64 bits = value.bits;
-                if (floating && sc.bits == 32) {
-                    float f = static_cast<float>(number);
-                    u32 b32 = 0;
-                    std::memcpy(&b32, &f, sizeof(b32));
-                    bits = b32;
-                } else if (floating) {
-                    std::memcpy(&bits, &number, sizeof(bits));
-                }
-                u8* bytes = static_cast<u8*>(arena_push(e->scratch, size, 1));
-                for (u64 i = 0; i < size; ++i) bytes[i] = static_cast<u8>(bits >> (8 * i));
-                u32 index = e->m->strings.push(Str{reinterpret_cast<const char*>(bytes), size});
-                e->m->string_units.push(static_cast<u8>(0x80 | align));
-                e->m->const_object_of_decl.put(u64{decl}, index);
-                char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
-                int len = std::snprintf(name, 24, "@.str.%u", index);
-                if (e->m->debug) {
-                    DebugStatic variable = {};
-                    variable.name = Str{name + 1, static_cast<u64>(len) - 1};
-                    variable.decl = decl;
-                    variable.type = declared;
-                    e->m->debug_statics.push(variable);
-                }
-                Val object = {};
-                object.text = Str{name, static_cast<u64>(len)};
-                object.type = typed.type;
-                object.scalar = sc;
-                object.is_lvalue = true;
-                return object;
-            }
+        if (const_object && !variable_is_extern(s, decl) && !elsewhere && !kept && node == e->place_of && d.init != 0 && scalar_of(s, declared).kind != kNone &&
+            p->scopes.data[d.scope].kind == ScopeKind::Namespace && !decl_is_dependent(s, decl)) {
+            // "&M" of "const int M = 5;" or of "const char* const Name = "a";": the variable itself, defined with the first that wants it.
+            Str global = constant_variable(e->m, decl, declared);
+            if (global.len == 0) return fail(e, "a constant that is not made when the program starts");
+            v.text = quoted_global(e, global);
+            v.type = declared;
+            v.scalar = scalar_of(s, declared);
+            v.is_lvalue = true;
+            return v;
         }
         if (const_object && !variable_is_extern(s, decl) && !elsewhere && !kept) {
             Value value = {};
@@ -8237,13 +8158,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 Why lane_why = Why::None;
                 plain_vector = literal_arithmetic(p, item, 0) || (scalar_node(s, item, e->typer.env, &lane_value, &lane_why) && lane_value.object == 0);
             }
-            // (Or of a namespace, whose initializer is computed alike wherever it is: "const float
-            // Log10Scale = 1.0f / FMath::Loge(10.f);". It has no name of its own in the module
-            // either, and is computed where it is read.)
-            if (number && sc.kind == kFloat && d.init != 0 && plain_init && !plain_constant && p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
-                computed_alike(s, number_init, 0, false)) {
-                plain_constant = true;
-            }
+            // (Or that the evaluator works out all the same: "const float Third = 1.0f / Three;".)
+            double worked_out = 0;
+            if (number && sc.kind == kFloat && d.init != 0 && plain_init && !plain_constant && eval_floating_node(s, number_init, Env{0, decl}, &worked_out)) plain_constant = true;
             // (A const pointer that is not constexpr, whose initializer is plainly an address: a
             // string literal, "const TCHAR* const X = TEXT("...")", or "&Y". Such a variable has
             // no name of its own in the module: its initializer is computed where it is read.)
@@ -8308,7 +8225,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // a constant, "const int32 StaticModuleId = RegisterModule(...)": the variable itself,
             // made when the program starts, below.)
             // (Or a const vector made by a call, "static const __m128i c_bias_16 = _mm_set1_epi16(...)".)
-            bool computed = (sc.kind == kInt || sc.kind == kBool || (sc.kind == kVector && !plain_vector)) && d.init != 0 && !has_specifier(s, decl, Kw::constexpr_) && !plain_constant && !plain_address &&
+            bool computed = (sc.kind == kInt || sc.kind == kBool || sc.kind == kFloat || sc.kind == kPointer || sc.kind == kPair || sc.kind == kMember || (sc.kind == kVector && !plain_vector)) && d.init != 0 && !has_specifier(s, decl, Kw::constexpr_) && !plain_constant && !plain_address &&
                             p->scopes.data[d.scope].kind == ScopeKind::Namespace && !decl_is_dependent(s, decl);
             if (!computed) {
                 if (d.init == 0 || (number && !plain_init && !plain_vector) || (!number && layout == nullptr) ||
@@ -28586,7 +28503,10 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
         return Str{};
     }
     u64 at = arena_pos(m->scratch);
-    if (!sema_mangle(s, target, 0, m->scratch)) return Str{};
+    if (!sema_mangle(s, target, 0, m->scratch)) {
+        // (A const number or pointer that is this module's own.)
+        return home == ScopeKind::Namespace && td.init != 0 && scalar_of(s, of).kind != kNone ? constant_variable(m, target, of) : Str{};
+    }
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
     note_used(m, name, target, 0, false);
     return name;
@@ -29067,7 +28987,7 @@ static void emit_variable_here(Module* m, u32 var) {
             // object of its own (a string literal's): computed when the program starts, or
             // written as a constant there if it is one. (An object of a class too: what its
             // conversion function gives.)
-            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member) {
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member || (in_class && has_specifier(s, var, Kw::constexpr_))) {
                 emit_global_made(m, var, type);
             } else {
                 putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
@@ -29079,7 +28999,7 @@ static void emit_variable_here(Module* m, u32 var) {
         if (sc.kind == kPointer && bits != 0) {
             // An address ("const TCHAR* const X = TEXT("...")", "&Y"): written as a constant
             // where it is one, else computed when the program starts.
-            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member) {
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member || (in_class && has_specifier(s, var, Kw::constexpr_))) {
                 emit_global_made(m, var, type);
             } else {
                 putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
@@ -34944,7 +34864,6 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->used.init(scratch, 64);
     m->used_index.init(scratch, 64);
     m->string_of_node.init(scratch, 64);
-    m->const_object_of_decl.init(scratch, 16);
     m->under_aligned.init(scratch, 16);
     m->wanted.init(scratch, 64);
     m->given_back_by.init(scratch, 8);

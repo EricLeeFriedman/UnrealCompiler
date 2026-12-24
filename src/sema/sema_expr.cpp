@@ -5430,12 +5430,43 @@ void base_members_of_using(Sema* s, u32* decl, u32* inst) {
 
 namespace {
 
+// Of a class's functions of one name from `found` that take no arguments and all have a ref-qualifier,
+// the one called for an object of qualifiers `quals`, an rvalue or not. 0 if that is not certain.
+static u32 pick_by_ref_qualifier(Sema* s, u32 found, u32 inst, u32 quals, bool rvalue) {
+    const Parser* p = s->p;
+    u32 best = 0;
+    u32 best_rank = 0;
+    for (u32 x = found; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope != p->decls.data[found].scope) continue;
+        const QualType type = p->decls.data[x].kind == DeclKind::Function ? expr_decl_type(s, x, inst) : 0;
+        if (type == 0 || is_unresolved(s, type)) return 0;
+        const Type f = canonical_type(s, type);
+        if (f.kind != TypeKind::Function || f.c != 0 || !(f.flags & (kTypeRefLValue | kTypeRefRValue)) || (f.flags & (kTypeVolatile | kTypeVariadic))) return 0;
+        const bool is_const = (f.flags & kTypeConst) != 0;
+        const bool takes_rvalue = (f.flags & kTypeRefRValue) != 0;
+        if ((quals & kQualVolatile) != 0 || ((quals & kQualConst) != 0 && !is_const)) continue;
+        if (rvalue ? !takes_rvalue && !is_const : takes_rvalue) continue;
+        // (An rvalue is bound by "&&" before "const &"; then the one with fewer qualifiers is the better.)
+        const u32 rank = 1u + (rvalue && takes_rvalue ? 2u : 0u) + (is_const ? 0u : 1u);
+        if (rank > best_rank) best = x;
+        if (rank > best_rank) best_rank = rank;
+    }
+    return best;
+}
+
 // The operator-> a class object is given, from its declarations from `found`: as
 // pick_function picks it, or the only one, a template whose arguments are all defaults
 // ("template <class T2 = T, enable_if_t<...> = 0> T2* operator->() const", std::shared_ptr's).
 // *inst becomes the template's instance.
-static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, bool* certain) {
+// Of several with ref-qualifiers, "const T* operator->() const &" and "const T* operator->() && = delete", the
+// one for an object that is an rvalue (`rvalue`) or not.
+static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, bool rvalue, bool* certain) {
     u32 fn = pick_function(s, found, *inst, 0, quals, certain);
+    if (fn != 0 && *certain) return fn;
+    if (const u32 by_ref = pick_by_ref_qualifier(s, found, *inst, quals, rvalue); by_ref != 0) {
+        *certain = true;
+        return by_ref;
+    }
     if (fn != 0) return fn;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[found];
@@ -5458,14 +5489,14 @@ static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, bool* certain) {
 // The result of calling the member operator `name` (operator[], operator(), operator->) of a
 // class object with `argc` arguments. Those are always members, so the class's own say.
 // `call`, if not 0, is the Call node this is the meaning of: the function is noted for it.
-Expr member_operator(Sema* s, Entity cls, u32 quals, u32 name, u32 argc, u64 call = 0) {
+Expr member_operator(Sema* s, Entity cls, u32 quals, u32 name, u32 argc, u64 call = 0, bool rvalue = false) {
     u32 found = 0;
     u32 inst = 0;
     Why why = Why::None;
     if (lookup_in_class(s, cls.decl, cls.inst, name, &found, &inst, &why, 0) != Found::Yes) return unknown();
     base_members_of_using(s, &found, &inst);
     bool certain = false;
-    u32 fn = argc == 0 && name == kNameOperatorTok + static_cast<u32>(Tok::Arrow) ? pick_arrow(s, found, &inst, quals, &certain) : pick_function(s, found, inst, argc, quals, &certain);
+    u32 fn = argc == 0 && name == kNameOperatorTok + static_cast<u32>(Tok::Arrow) ? pick_arrow(s, found, &inst, quals, rvalue, &certain) : pick_function(s, found, inst, argc, quals, &certain);
     if (fn == 0) return unknown();
     if (call != 0 && certain) note_callee(s, call, fn, inst);
     if (call == 0 && certain) want_body(s, fn, inst);
@@ -5484,9 +5515,10 @@ bool object_class(Typer* t, u32 node, bool arrow, Entity* cls, u32* quals, u8* c
         for (u32 steps = 0; canonical_type(s, type).kind == TypeKind::Record; ++steps) {
             const Type c = canonical_type(s, type);
             if (steps == 8) return false;
-            Expr next = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, type)), kNameOperatorTok + static_cast<u32>(Tok::Arrow), 0);
+            Expr next = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, type)), kNameOperatorTok + static_cast<u32>(Tok::Arrow), 0, 0, object.category != kLvalue);
             if (next.type == 0) return false;
             type = next.type;
+            object.category = next.category;
         }
         const Type c = canonical_type(s, type);
         // (An array is its first element's pointer: "Segments->List".)
@@ -9062,7 +9094,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             // (Through an object's operator->, and what that returns, down to a pointer.)
             for (u32 steps = 0; steps < 8 && written.type != 0 && canonical_type(s, written.type).kind == TypeKind::Record; ++steps) {
                 u32 arrow_inst = 0;
-                u32 arrow = body_arrow_function(s, written.type, &arrow_inst);
+                u32 arrow = body_arrow_function(s, written.type, written.category != kLvalue, &arrow_inst);
                 QualType arrow_type = arrow != 0 ? expr_decl_type(s, arrow, arrow_inst) : 0;
                 const Type at = arrow_type != 0 && !is_unresolved(s, arrow_type) ? canonical_type(s, arrow_type) : Type{};
                 written = at.kind == TypeKind::Function ? of_declared(s, at.a, false) : unknown();
@@ -20221,7 +20253,7 @@ QualType body_auto_type(Typer* t, u32 decl) {
     return e.type;
 }
 
-u32 body_arrow_function(Sema* s, QualType cls, u32* inst) {
+u32 body_arrow_function(Sema* s, QualType cls, bool rvalue, u32* inst) {
     const Type c = canonical_type(s, cls);
     if (c.kind != TypeKind::Record) return 0;
     u32 found = 0;
@@ -20229,7 +20261,7 @@ u32 body_arrow_function(Sema* s, QualType cls, u32* inst) {
     if (lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &found, inst, &why, 0) != Found::Yes) return 0;
     base_members_of_using(s, &found, inst);
     bool certain = false;
-    u32 fn = pick_arrow(s, found, inst, qt_quals(canonical(s, cls)), &certain);
+    u32 fn = pick_arrow(s, found, inst, qt_quals(canonical(s, cls)), rvalue, &certain);
     if (fn == 0 || !certain) return 0;
     want_body(s, fn, *inst);
     return fn;

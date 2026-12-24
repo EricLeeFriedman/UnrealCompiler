@@ -1821,7 +1821,7 @@ QualType std_list_element(Sema* s, QualType type) {
 namespace {
 
 // (A list of more lists than this is not judged by a class's constructors that take each as an argument.)
-constexpr u32 kMaxListRows = 16;
+constexpr u32 kMaxListRows = 32;
 
 // The one initializer of a list, "{x}", as an argument itself.
 static Expr list_element(Sema* s, const Expr& list) {
@@ -3276,6 +3276,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             u32 found = 0;
             u32 found_inst = 0;
             bool follow = false;
+            QualType copied_only = 0;  // the base that declares no assignment of its own
             if (p->scopes.data[scope].kind == ScopeKind::Class && p->scopes.data[scope].owner != 0) {
                 const BaseSpec* bases = nullptr;
                 u32 count = 0;
@@ -3295,7 +3296,9 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 if (!pack && head < d.tok && tok_is(s, d.tok - 1, Tok::ColonColon) && read_qualifier(s, head, d.tok - 1, Env{inst, x}, &named_base, &is_namespace, &why) &&
                     named_base != 0 && !is_unresolved(s, named_base) && canonical_type(s, named_base).kind == TypeKind::Record) {
                     const Type nb = canonical_type(s, named_base);
-                    follow = lookup_in_class(s, nb.a, nb.d, d.name, &found, &found_inst, &why, 0) == Found::Yes;
+                    const Found in_named = lookup_in_class(s, nb.a, nb.d, d.name, &found, &found_inst, &why, 0);
+                    follow = in_named == Found::Yes;
+                    if (in_named == Found::No && d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal)) copied_only = canonical(s, named_base) & ~kQualMask;
                 } else if (class_bases(s, p->scopes.data[scope].owner, inst, &bases, &count, &why)) {
                     Found in_base = Found::No;
                     for (u32 i = 0; i < count && in_base == Found::No; ++i) {
@@ -3325,6 +3328,9 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 found = d.target;
                 follow = true;
             }
+            // ("using Base::operator=;" of a base that declares none names the assignments every
+            // class has: no candidates for what the base is not made from.)
+            if (!follow && copied_only != 0 && argc == 1 && expr_converts(s, args[0], copied_only) == 0) continue;
             if (!follow && d.target == 0 && d.name >= kNameOperatorTok && p->scopes.data[scope].kind == ScopeKind::Namespace && d.tok >= 2 &&
                 tok_is(s, d.tok - 1, Tok::ColonColon) && kw_at(s, d.tok - 2) == Kw::using_) {
                 // "using ::operator==;" in a namespace, which is how Unreal lets its global
@@ -5078,7 +5084,9 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         if (++steps > 256) return out;
         any_declared = true;
         if (d.kind != DeclKind::Function) {
-            default_ctor = true;
+            u32 taken = 0;
+            bool rest = false;
+            default_ctor = default_ctor || d.kind != DeclKind::FunctionTemplate || d.target == 0 || required_params(s, d.target, &taken, &rest) == 0;
             template_lists = template_lists || (d.kind == DeclKind::FunctionTemplate && template_takes_list(s, x));
             continue;
         }

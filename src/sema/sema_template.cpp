@@ -8321,6 +8321,18 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
         *member_inst = env;
         return Found::Yes;
     }
+    if (p->scopes.data[scope].flags & kScopeUsingEnum) {
+        // "using enum E;": E's enumerators are members.
+        for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+            const u32 e = p->decls.data[c].kind == DeclKind::UsingEnum ? p->decls.data[c].target : 0;
+            if (e == 0 || p->decls.data[e].own_scope == 0 || (p->scopes.data[p->decls.data[e].scope].flags & kScopeTemplated)) continue;
+            const u32* one = p->names.find((u64{p->decls.data[e].own_scope} << 32) | name);
+            if (one == nullptr || *one == 0) continue;
+            *decl = *one;
+            *member_inst = 0;
+            return Found::Yes;
+        }
+    }
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     if (!class_bases(s, def, env, &bases, &count, why)) return Found::Unknown;
@@ -8408,26 +8420,6 @@ bool member_places(Sema* s, Entity cls, u32 name, MemberPlaces* out, u32 depth) 
     return true;
 }
 
-// Whether class `cls` has `base` as a virtual base, in *result; false where that cannot be told.
-bool has_virtual_base(Sema* s, Entity cls, Entity base, bool* result, u32 depth) {
-    *result = false;
-    if (depth > 32) return false;
-    u32 def = 0;
-    u32 env = 0;
-    Why why = Why::None;
-    const BaseSpec* bases = nullptr;
-    u32 count = 0;
-    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
-    for (u32 i = 0; i < count; ++i) {
-        const BaseSpec b = bases[i];
-        *result = b.is_virtual && b.decl == base.decl && b.inst == base.inst;
-        if (*result) return true;
-        if (b.decl == 0 || !has_virtual_base(s, Entity{b.decl, b.inst}, base, result, depth + 1)) return false;
-        if (*result) return true;
-    }
-    return true;
-}
-
 // The places of `places` that no other hides: one in a virtual base that another's class has too is hidden by it,
 // [class.member.lookup]/6. False where that cannot be told.
 bool visible_places(Sema* s, const MemberPlaces& places, MemberPlace (&left)[8], u32* count) {
@@ -8440,7 +8432,8 @@ bool visible_places(Sema* s, const MemberPlaces& places, MemberPlace (&left)[8],
             for (u32 v = 0; v < a.virtual_count && k != i && !hidden; ++v) {
                 const Entity base = places.virtuals[a.virtual_first + v];
                 if (base.decl == other.decl && base.inst == other.inst) continue;
-                if (!has_virtual_base(s, other, base, &hidden, 0)) return false;
+                Why why = Why::None;
+                if (!is_virtual_base_of(s, base, other, &hidden, &why, 0)) return false;
             }
         }
         if (!hidden) left[(*count)++] = a;
@@ -8496,6 +8489,7 @@ bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
     u32 count = 0;
     if (!visible_places(s, places, left, &count) || count < 2) return false;
     // What each place declares: a using-declaration, the base's function it names.
+    u32 types = 0;
     for (u32 i = 0; i < count; ++i) {
         MemberPlace& a = left[i];
         if (p->decls.data[a.decl].kind == DeclKind::UsingDecl) {
@@ -8503,8 +8497,28 @@ bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
             if (!using_member_function(s, &a.decl, &a.decl_inst)) return false;
         }
         const Decl& d = p->decls.data[a.decl];
-        if (d.kind != DeclKind::Field && d.kind != DeclKind::Function && d.kind != DeclKind::Var && d.kind != DeclKind::FunctionTemplate) return false;
         if (d.flags & (kDeclFriend | kDeclHidden | kDeclPack)) return false;
+        switch (d.kind) {
+            case DeclKind::Class: case DeclKind::Enum: case DeclKind::Typedef: ++types; break;
+            case DeclKind::Field: case DeclKind::Function: case DeclKind::Var: case DeclKind::FunctionTemplate: case DeclKind::Enumerator:
+            case DeclKind::ClassTemplate: case DeclKind::AliasTemplate: case DeclKind::VarTemplate: break;
+            default: return false;
+        }
+    }
+    if (types == count) {
+        // (One type under the name in each: no error, whichever declaration is meant.)
+        QualType first = 0;
+        bool differ = false;
+        for (u32 i = 0; i < count; ++i) {
+            const DeclKind kind = p->decls.data[left[i].decl].kind;
+            const QualType type = kind == DeclKind::Class  ? type_record(s, tag_key(s, left[i].decl), left[i].decl_inst)
+                                  : kind == DeclKind::Enum ? type_enum(s, tag_key(s, left[i].decl), left[i].decl_inst)
+                                                           : decl_type(s, left[i].decl, left[i].decl_inst);
+            if (type == 0 || is_unresolved(s, type)) return false;
+            if (first == 0) first = canonical(s, type);
+            differ = differ || canonical(s, type) != first;
+        }
+        return differ;
     }
     for (u32 i = 1; i < count; ++i) {
         // Two classes' own declarations of the name.

@@ -1940,15 +1940,23 @@ bool parse_using(Parser* p) {
         NameInfo n = {};
         if (!parse_name(p, &n, kNameNoGuess | kNameWantType)) return false;
         u32 decl = declare_unnamed(p, DeclKind::UsingEnum, n.name, n.name_tok, scope, 0);
-        u32 found = find_tag(p, n.decl, true);
-        if (decl != 0 && found != 0) {
-            p->decls.data[decl].target = found;
-            for (u32 other = lookup_local(p, p->decls.data[found].scope, n.name); other != 0; other = p->decls.data[other].prev_named) {
+        // ("using enum Alias;": the enum it names, where that is known by now.)
+        u32 named = n.decl;
+        for (u32 steps = 0; named != 0 && steps < 32 && p->decls.data[named].kind == DeclKind::Typedef && !(p->decls.data[named].flags & kDeclDependent); ++steps) named = p->decls.data[named].target;
+        u32 found = find_tag(p, named, true);
+        if (found != 0 && p->decls.data[found].own_scope == 0) {
+            // ("enum class E : int;": the definition.)
+            for (u32 other = lookup_local(p, p->decls.data[found].scope, p->decls.data[found].name); other != 0; other = p->decls.data[other].prev_named) {
                 if (p->decls.data[other].kind == DeclKind::Enum && p->decls.data[other].own_scope != 0) {
-                    scope_link(p, scope, p->decls.data[other].own_scope);
+                    found = other;
                     break;
                 }
             }
+        }
+        if (decl != 0) {
+            p->scopes.data[scope].flags |= kScopeUsingEnum;
+            p->decls.data[decl].target = found;
+            if (found != 0 && p->decls.data[found].own_scope != 0) scope_link(p, scope, p->decls.data[found].own_scope);
         }
         return expect(p, Tok::Semi, "expected ';' after using enum");
     }

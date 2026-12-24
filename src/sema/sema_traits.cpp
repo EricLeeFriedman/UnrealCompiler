@@ -1092,28 +1092,6 @@ static Answer defaulted_equality(Sema* s, QualType type, u32 depth) {
 }
 
 // A trait of a class's special members: `needs_complete` ones are of the element type.
-// Whether `base` is a virtual base of `derived`: named virtual somewhere on the way down to it.
-// False where the bases are not known, with `why` said.
-bool is_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth) {
-    *result = false;
-    if (depth > 64) return false;
-    u32 def = 0;
-    u32 env = 0;
-    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, why)) return false;
-    const BaseSpec* bases = nullptr;
-    u32 count = 0;
-    if (!class_bases(s, def, env, &bases, &count, why)) return false;
-    for (u32 i = 0; i < count; ++i) {
-        if (bases[i].is_virtual && bases[i].decl == base.decl && bases[i].inst == base.inst) {
-            *result = true;
-            return true;
-        }
-        if (!is_virtual_base_of(s, base, Entity{bases[i].decl, bases[i].inst}, result, why, depth + 1)) return false;
-        if (*result) return true;
-    }
-    return true;
-}
-
 Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
     u32 quals = 0;
     const Type whole = canonical_type(s, type);
@@ -2332,6 +2310,28 @@ bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst) {
     Why why = Why::None;
     if (!class_facts(s, decl, inst, &facts, &why, 0) || (facts & (kClassUnknown | kClassVirtualDtor | kClassFinal))) return false;
     return (facts & kClassPolymorphic) != 0;
+}
+
+// Whether `base` is a virtual base of `derived`: named virtual somewhere on the way down to it.
+// False where the bases are not known, with `why` said.
+bool is_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth) {
+    *result = false;
+    if (depth > 64) return false;
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, why)) return false;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].is_virtual && bases[i].decl == base.decl && bases[i].inst == base.inst) {
+            *result = true;
+            return true;
+        }
+        if (!is_virtual_base_of(s, base, Entity{bases[i].decl, bases[i].inst}, result, why, depth + 1)) return false;
+        if (*result) return true;
+    }
+    return true;
 }
 
 bool is_direct_base(Sema* s, Entity derived, Entity base) {

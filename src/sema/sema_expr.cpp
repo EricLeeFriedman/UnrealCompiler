@@ -5083,8 +5083,39 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
     return sema_name_declared_only_after(s, word.ident, n.tok);
 }
 
+// Whether `cls` or a base of it has "using enum E;", or might, of an E the parser did not know ("using E = decltype(A);"): the
+// enumerators are its members, which lookup does not find.
+static bool may_have_using_enum(Sema* s, Entity cls, u32 depth) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 64 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return depth != 0;  // (0: of a class never defined, no)
+    const bool has = (s->p->scopes.data[s->p->decls.data[def].own_scope].flags & kScopeUsingEnum) != 0;
+    for (u32 c = has ? s->p->decls.data[def].first_child : 0; c != 0; c = s->p->decls.data[c].next) {
+        if (s->p->decls.data[c].kind == DeclKind::UsingEnum && s->p->decls.data[c].target == 0) return true;
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return true;
+    for (u32 i = 0; i < count; ++i) {
+        if (may_have_using_enum(s, Entity{bases[i].decl, bases[i].inst}, depth + 1)) return true;
+    }
+    return false;
+}
+
+// Whether `type` is a class, no specialization of a template, that has no member `name`, nor has a base of it.
+static bool class_has_no_member(Sema* s, QualType type, u32 name) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0 || decl_is_dependent(s, c.a)) return false;
+    u32 found = 0;
+    u32 found_inst = 0;
+    Why why = Why::None;
+    return lookup_in_class(s, c.a, c.d, name, &found, &found_inst, &why, 0) == Found::No && !may_have_using_enum(s, Entity{c.a, c.d}, 0);
+}
+
 // "N::f" where N is a namespace and the parser found no declaration of that name in it (nor in
-// the namespaces it reaches by using-directives and inline namespaces): an error. Only a plain
+// the namespaces it reaches by using-directives and inline namespaces), or a class: an error. Only a plain
 // identifier after "::", not followed by "<", outside templates and where only judged.
 static void report_missing_namespace_member(Typer* t, const Node& n) {
     Sema* s = t->s;
@@ -5096,7 +5127,8 @@ static void report_missing_namespace_member(Typer* t, const Node& n) {
     QualType type = 0;
     bool is_namespace = false;
     Why why = Why::None;
-    if (!read_qualifier(s, n.extra, n.tok - 1, t->env, &type, &is_namespace, &why) || !is_namespace) return;
+    if (!read_qualifier(s, n.extra, n.tok - 1, t->env, &type, &is_namespace, &why)) return;
+    if (!is_namespace && !class_has_no_member(s, type, word.ident)) return;
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
 }
 
@@ -6299,9 +6331,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         // A name that no member of the object's class (or a base) has: an error, where it is typed
         // as written (not in a template, not where it is only judged).
         bool plain_name = name.kind == Tok::Identifier && !(n.tok > 0 && tok_is(s, n.tok - 1, Tok::Tilde));  // (not a destructor's name, "p->AB::~AB()")
-        // (Not of a class that has "using enum E;": the enumerators are its members, which lookup does not follow.)
-        bool using_enum = false;
-        for (u32 c = s->p->decls.data[cls.decl].first_child; c != 0 && !using_enum; c = s->p->decls.data[c].next) using_enum = s->p->decls.data[c].kind == DeclKind::UsingEnum;
+        const bool using_enum = may_have_using_enum(s, cls, 0);
         // (In a template too, where the object is of a class that is not a template's or in one, with nothing dependent: no base
         // could bring the member in at instantiation.)
         // (One never defined is left alone: clang takes "f()->x" of a member function there.)
@@ -22352,6 +22382,10 @@ static void check_name_rival(Sema* s, const NameRival& rival) {
     if (rival.tok >= p->tok_ref.count) return;
     const u32 taken = p->tok_ref.data[rival.tok];
     if (taken != rival.decl) return;  // (read otherwise in the end)
+    if (rival.other == 0) {
+        if (member_in_unrelated_bases(s, rival.one, 0, p->decls.data[rival.decl].name)) sema_report(s, rival.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
+        return;
+    }
     const u32 a = named_through(p, rival.one);
     const u32 b = named_through(p, rival.other);
     if (a == 0 || b == 0 || a == b) return;
@@ -23485,12 +23519,7 @@ static void check_using_declaration(Sema* s, u32 decl) {
     if (!read_qualifier(s, first, d.tok - 1, Env{}, &type, &is_namespace, &why)) return;
     if (!is_namespace) {
         // (A class: not found in it or its bases, either.)
-        if (type == 0 || is_unresolved(s, type)) return;
-        const Type c = canonical_type(s, type);
-        if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0 || decl_is_dependent(s, c.a)) return;
-        u32 found = 0;
-        u32 found_inst = 0;
-        if (lookup_in_class(s, c.a, c.d, word.ident, &found, &found_inst, &why, 0) != Found::No) return;
+        if (!class_has_no_member(s, type, word.ident)) return;
     }
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMember);
 }

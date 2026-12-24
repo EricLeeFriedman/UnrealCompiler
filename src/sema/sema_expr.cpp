@@ -18227,7 +18227,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
             put_text(scratch, str_lit("-"));
             continue;
         }
-        if (!(d.flags & kDeclHidden)) report_destructor_access(t, d.tok, type);
+        if (!(d.flags & kDeclHidden) && !has_specifier(s, decl, Kw::extern_)) report_destructor_access(t, d.tok, type);
         if (d.init != 0) report_invalid_list(s, t, canonical(s, declared), d.init, 0);
         if (is_array && d.init != 0) {
             put_text(scratch, str_lit("-"));  // the elements are initialized one by one

@@ -22,3 +22,13 @@ struct U {
 };
 template <typename T, int N> char (&Count(const T (&)[N]))[N + 1];
 struct H { unsigned char bytes[20]; static constexpr int len() { return (sizeof(Count(bytes)) - 1) * 2; } static int other() { int k[sizeof(bytes)]; return alignof(decltype(bytes)) + sizeof bytes + sizeof(bytes + 0); } };
+// A variable only declared needs no destructor, and a const object no value for a member that is mutable.
+struct NoEnd { ~NoEnd() = delete; };
+struct Counter { mutable int calls; };
+struct Mixed { mutable int calls; int other; };
+const Counter counter;
+const Mixed mixed;  // error
+void declared() {
+  extern NoEnd elsewhere;
+  NoEnd here;  // error
+}

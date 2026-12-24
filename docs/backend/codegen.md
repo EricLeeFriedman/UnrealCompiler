@@ -86,6 +86,7 @@ reads them is part of the conversion (`casts_part`).
 
 **A select** is one `blendvps`, `blendvpd` or `pblendvb` with SSE4.1, which reads its mask in `xmm0`. An instruction that
 writes over one of its operands makes its result there, also when what follows in another block wants it (`made_in_place`).
+So a loop's running minimum, whose old value ends there, takes one register (`intrinsic_in_place`).
 
 **Shuffles** are matched to one instruction, then to two or three on each half or source, and with
 SSSE3 to `pshufb`. What nothing matches is made a lane at a time (`cg_lane.cpp`), as are operations

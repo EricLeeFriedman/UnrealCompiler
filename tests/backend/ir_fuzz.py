@@ -33,6 +33,11 @@ declare i32 @printf(ptr, ...)
 
 PASSES = "ipfrlbudtjhwsacmk"  # (docs/backend/optimizer.md)
 WIDTHS = [1, 1, 2, 3, 5, 7, 8, 8, 9, 13, 16, 16, 17, 24, 25, 31, 32, 32, 32, 32, 33, 40, 45, 48, 57, 63, 64, 64, 64, 64, 65, 100, 128]
+X86 = {"<16 x i8>": [("sse2.packuswb.128", "<8 x i16>", "<8 x i16>"), ("ssse3.pshuf.b.128", "<16 x i8>", "<16 x i8>"), ("sse41.pblendvb", *["<16 x i8>"] * 3)],
+       "<8 x i16>": [("sse2.pmulhu.w", "<8 x i16>", "<8 x i16>"), ("sse2.packssdw.128", "<4 x i32>", "<4 x i32>"), ("sse2.psrai.w", "<8 x i16>", "i32")],
+       "<4 x i32>": [("sse2.pmadd.wd", "<8 x i16>", "<8 x i16>"), ("ssse3.phadd.d.128", "<4 x i32>", "<4 x i32>"), ("sse2.pslli.d", "<4 x i32>", "i32")],
+       "<4 x float>": [("sse.min.ps", "<4 x float>", "<4 x float>"), ("sse.max.ps", "<4 x float>", "<4 x float>"), ("sse.min.ss", "<4 x float>", "<4 x float>")],
+       "<2 x double>": [("sse2.min.pd", "<2 x double>", "<2 x double>"), ("sse2.max.pd", "<2 x double>", "<2 x double>"), ("sse3.hadd.pd", "<2 x double>", "<2 x double>")]}
 VECTORS = {"<16 x i8>": (16, "i8"), "<8 x i16>": (8, "i16"), "<4 x i32>": (4, "i32"), "<2 x i64>": (2, "i64"), "<4 x float>": (4, "float"), "<2 x double>": (2, "double")}
 MASKS = {f"<{n} x i1>": n for n in (2, 4, 8, 16)}
 FLOATS = {"float": 32, "double": 64}
@@ -210,8 +215,18 @@ class Module:
         self.declared.add(f"declare {type} @llvm.{name}.{suffix}({types})")
         return self.add(f"call {type} @llvm.{name}.{suffix}({', '.join(operands)})", type)
 
+    def processor(self, type):
+        """An instruction of the processor by its own name, most of which write over their first operand."""
+        name, *types = self.r.choice(X86[type])
+        self.declared.add(f"declare {type} @llvm.x86.{name}({', '.join(types)})")
+        values = ", ".join(f"{t} {self.value(t, .1)}" if t in VECTORS else f"{t} {self.r.randrange(8)}" for t in types)
+        return self.add(f"call {type} @llvm.x86.{name}({values})", type)
+
     def arithmetic(self, type):
         r = self.r
+        if type in X86 and r.random() < .15:
+            self.processor(type)
+            return
         if type in VECTORS or type in FLOATS:
             count, element = VECTORS.get(type, (0, type))
             if element in FLOATS:

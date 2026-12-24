@@ -1374,7 +1374,7 @@ Operand first_operand(FnCg* c, const Inst& inst) {
     if (inst.op == OP_CALL) {
         const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
         const u32 which = called_intrinsic(c, call);
-        return which && intrinsic_blends(which) ? reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS)->value : 0;
+        return which && intrinsic_in_place(which) ? reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS)->value : 0;
     }
     // (Of two that may change places, not the one that is there for longer: "mask & (n + 1)".)
     const bool swaps = inst.op == OP_ADD || inst.op == OP_MUL || inst.op == OP_AND || inst.op == OP_OR || inst.op == OP_XOR || inst.op == OP_FADD || inst.op == OP_FMUL;

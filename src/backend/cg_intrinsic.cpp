@@ -554,7 +554,7 @@ bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which) {
     return const_int(c, args[1].value, args[1].type, &poison) && poison;
 }
 
-bool intrinsic_blends(u32 which) { return which >= X86_FIRST && which != NOT_KNOWN && x86_blends(which - X86_FIRST); }
+bool intrinsic_in_place(u32 which) { return which >= X86_FIRST && which != NOT_KNOWN && x86_in_place(which - X86_FIRST); }
 
 bool intrinsic_takes_signs(u32 which) { return which >= X86_FIRST && which != NOT_KNOWN && x86_takes_signs(which - X86_FIRST); }
 

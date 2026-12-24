@@ -765,8 +765,8 @@ bool copied_in_place(FnCg* c, const CallWords* call, u32 which);
 // True for one that gives a number of 32 bits in a register with zeroes above it.
 bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which);
 bool x86_gives_number(u32 entry);  // (one of the x86 ones that does)
-bool intrinsic_blends(u32 which);  // one that writes over its first argument, with the third in xmm0
-bool x86_blends(u32 entry);
+bool intrinsic_in_place(u32 which);  // one that writes over its first argument
+bool x86_in_place(u32 entry);
 bool intrinsic_takes_signs(u32 which);  // one that gives the highest bits of a vector's lanes as a number
 bool x86_takes_signs(u32 entry);
 // True for one that does nothing with its arguments, which are then not uses.

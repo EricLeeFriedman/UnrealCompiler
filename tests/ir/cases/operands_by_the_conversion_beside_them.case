@@ -1,0 +1,22 @@
+// The conversion function that an operand of a built-in operator takes, by the operand beside it.
+namespace n0 {
+struct S{int a,b; int f(){return 5;}};
+const int z = 0;
+static int t1(){ int S::*m = &S::b; m = z; return (m == nullptr) * 10 + (m == 0); }
+static int t2(){ int S::*m = &S::b; m = false; int (S::*g)() = &S::f; g = z; return !m * 10 + !g; }
+struct A{operator int()const{return 4;}operator char*()const{return p;} static char p[9];}; char A::p[9]="abcdefgh";
+struct B{operator char*()const{return A::p+6;}};
+static int t3(){ A a; B b; return int(a-b)*10; }
+static int t4(){ A a; B b; char* q = A::p+2; return (b==a)*100 + (a<b)*10 + int(a-q); }
+static int t5(){ A a; int v[6]={1,2,3,4,5,6}; return (a+1)*10+v[a]; }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    return static_cast<int>(h & 0x7fffffffu);
+}

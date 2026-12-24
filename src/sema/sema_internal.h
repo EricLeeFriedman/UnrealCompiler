@@ -1328,10 +1328,12 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
 bool class_conversion_several(Sema* s, const Expr& object);
 // The same of "switch (object)", which takes whichever integer or enumeration the class converts to.
 bool class_conversion_several_integers(Sema* s, const Expr& object);
-// How many conversion functions an operand `object` of a built-in operator may be converted by: those that give a number or an
-// unscoped enumeration, and those that give a pointer to an object. (Not those that are worse for a const one.) False where that
-// is not certain. Two that give numbers are equally good for "object + 1", whatever the numbers are.
-bool class_operand_choices(Sema* s, const Expr& object, u32* numbers, u32* pointers);
+// Whether the class of `object` has certainly no conversion function to the enumeration `to`.
+bool class_gives_no(Sema* s, const Expr& object, QualType to);
+// Whether two of the built-in operators `op` ([over.built]) take `operands`, one of them an object of a class, equally well: the class has
+// several conversion functions, "a - a" of one to int and one to char*. False where that is not certain. (Tok::LSquare: "a[i]".
+// Tok::Question: the last two operands of "c ? a : b".)
+bool built_in_tied(Sema* s, Tok op, const Expr* operands, u32 count);
 // Whether "T x = object;" of a class T is ambiguous: a constructor of T and a conversion function of the object's class make it, and
 // neither is better.
 bool class_made_two_ways(Sema* s, const Expr& object, QualType to);

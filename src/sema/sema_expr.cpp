@@ -8829,58 +8829,15 @@ static OverloadResult equal_beats_unequal(Sema* s, u32 function, const OverloadR
     return none;
 }
 
+static bool report_ambiguous_operand(Typer* t, u32 tok, Tok op, const Expr* operands, u32 count) {
+    if (t->s->p->lang_c || tok == 0 || t->in_template || t->judging || t->body_inst != 0 || t->s->unevaluated != 0 || !built_in_tied(t->s, op, operands, count)) return false;
+    sema_report(t->s, tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
+    return true;
+}
+
 // A binary operator on a class that has no operator function for the operands and no conversion
 // to a number or pointer that would let the built-in one take them: an error. Only where sema is
 // sure: no template, nothing only judged, no "=" or comma (a class is given those), not in C.
-static bool report_ambiguous_operand(Typer* t, Tok op, const Expr* operands, u32 count) {
-    Sema* s = t->s;
-    if (s->p->lang_c || t->op_tok == 0 || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return false;
-    bool compound = false;
-    bool adds = false;
-    switch (op) {
-        case Tok::Plus: case Tok::Minus: adds = true; break;
-        case Tok::Star: case Tok::Slash: case Tok::Percent: case Tok::Amp: case Tok::Pipe: case Tok::Caret: case Tok::LessLess: case Tok::GreaterGreater: case Tok::Tilde:
-        case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual: break;
-        case Tok::PlusEqual: case Tok::MinusEqual: adds = compound = true; break;
-        case Tok::StarEqual: case Tok::SlashEqual: case Tok::PercentEqual: case Tok::AmpEqual: case Tok::PipeEqual: case Tok::CaretEqual: case Tok::LessLessEqual:
-        case Tok::GreaterGreaterEqual: compound = true; break;
-        default: return false;
-    }
-    if (op == Tok::Amp && count == 1) return false;
-    u32 numbers[2] = {};
-    u32 pointers[2] = {};
-    for (u32 i = 0; i < count; ++i) {
-        if (operands[i].type == 0 || operands[i].is_list || is_unresolved(s, operands[i].type)) return false;
-        const Type c = canonical_type(s, operands[i].type);
-        if (c.kind == TypeKind::Record) {
-            if ((compound && i == 0) || !class_operand_choices(s, operands[i], &numbers[i], &pointers[i])) return false;
-        } else if ((c.kind == TypeKind::Builtin && is_arithmetic(c)) || (c.kind == TypeKind::Enum && !is_scoped_enum(s, c))) {
-            numbers[i] = 1;
-        } else if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array) {
-            pointers[i] = 1;
-        } else {
-            return false;
-        }
-    }
-    bool tied = false;
-    if (count == 1) {
-        tied = op == Tok::Star ? pointers[0] >= 2 : numbers[0] >= 2 && (pointers[0] == 0 || op != Tok::Plus);
-    } else {
-        // (Each of two numbers beside what is one number; each of two pointers beside an integer.)
-        tied = (numbers[0] >= 2 && numbers[1] != 0) || (numbers[1] >= 2 && numbers[0] != 0);
-        for (u32 i = 0; i < 2 && !tied && adds; ++i) {
-            const Type other = canonical_type(s, operands[1 - i].type);
-            const bool integer = other.kind == TypeKind::Builtin && builtin_is_integer(other.builtin);
-            tied = pointers[i] >= 2 && numbers[i] == 0 && integer && (i == 0 || op == Tok::Plus);
-            // ("p + object": the object made a ptrdiff_t.)
-            if (!tied && other.kind == TypeKind::Pointer && pointers[i] == 0 && (i == 1 || op == Tok::Plus) && canonical_type(s, operands[i].type).kind == TypeKind::Record) {
-                tied = class_conversion_tied(s, operands[i], type_builtin(s, Builtin::LongLong), false);
-            }
-        }
-    }
-    if (tied) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
-    return tied;
-}
 
 static void report_invalid_operands(Typer* t, Tok op, const Expr* operands, u32 count) {
     Sema* s = t->s;
@@ -9145,7 +9102,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
                 if (canonical_type(s, operands[i].type).kind == TypeKind::Record) report_ambiguous_conversion(t, t->op_tok, operands[i], type_builtin(s, Builtin::Bool), true);
             }
             // (A built-in operator that two of a class's conversion functions fit alike.)
-            if (!to_bool && report_ambiguous_operand(t, op, operands, count)) return builtin;
+            if (!to_bool && report_ambiguous_operand(t, t->op_tok, op, operands, count)) return builtin;
             // No operator function, and no built-in operator takes the operands either.
             if (possible == 0) {
                 t->invalid = true;
@@ -9958,7 +9915,7 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
         if (!bad) return;
     } else {
         if (expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) return;
-        if (to_pointer && null_by_value(t, value_node, value)) return;
+        if ((to_pointer || to_member) && null_by_value(t, value_node, value)) return;
         // ("return x;" of a local of a class is first taken as an rvalue, [class.copy.elision]/3: by an
         // "operator int*() &&" of its class.)
         if (returned && from.kind == TypeKind::Record && returned_as_rvalue(p, value_node, value)) {
@@ -11512,7 +11469,11 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     if (pointer(b) && null_by_value(t, yes, a)) a.is_null = true;
     bool invalid = false;
     Expr e = conditional_of(s, a, b, &invalid);
-    if (invalid) t->invalid = true;
+    if (invalid) {
+        t->invalid = true;
+        const Expr operands[2] = {a, b};
+        report_ambiguous_operand(t, n.tok, Tok::Question, operands, 2);
+    }
     return e;
 }
 
@@ -11739,9 +11700,11 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             if (not_a && not_b) {
                 // Neither converts to the other, [expr.cond]/6: the built-in operator of the types each
                 // converts to is what is chosen, "c ? c1 : c2" of two classes whose one conversion is to int.
+                // (Not of two that take them equally well: ill-formed.)
+                const Expr both[2] = {a, b};
                 Expr from_a = {};
                 Expr from_b = {};
-                if (class_operand_conversion(s, a, false, &from_a, OperandWanted{}) == 1 && class_operand_conversion(s, b, false, &from_b, OperandWanted{}) == 1 && from_a.type != 0 && from_b.type != 0 &&
+                if (!built_in_tied(s, Tok::Question, both, 2) && class_operand_conversion(s, a, false, &from_a, OperandWanted{}) == 1 && class_operand_conversion(s, b, false, &from_b, OperandWanted{}) == 1 && from_a.type != 0 && from_b.type != 0 &&
                     !is_unresolved(s, from_a.type) && !is_unresolved(s, from_b.type)) {
                     const Type fa = canonical_type(s, from_a.type);
                     const Type fb = canonical_type(s, from_b.type);
@@ -12120,9 +12083,13 @@ Expr cast_expr(Typer* t, const Node& n) {
     }
     if (word == Kw::static_cast_ && !s->p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 && value_node != 0 && s->p->nodes.data[value_node].next == 0 &&
         s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack && !is_unresolved(s, type) &&
-        ((c.kind == TypeKind::Builtin && is_arithmetic(c)) || c.kind == TypeKind::Pointer)) {
+        ((c.kind == TypeKind::Builtin && is_arithmetic(c)) || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum)) {
         const Expr given = type_expr(t, value_node, 1);
-        if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Record) report_ambiguous_conversion(t, n.tok, given, type, true);
+        if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Record && !report_ambiguous_conversion(t, n.tok, given, type, true) &&
+            c.kind == TypeKind::Enum && s->unevaluated == 0 && class_gives_no(s, given, type)) {
+            // (A number that the class converts to is made no enumeration.)
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+        }
     }
     if (c.kind == TypeKind::LValueRef) return lvalue(canonical(s, c.a));
     if (c.kind == TypeKind::RValueRef) {
@@ -12777,16 +12744,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // conversion function to a pointer gives, "operator T*()" (rcScopedDelete).
                 Expr converted = {};
                 if (t->in_template) return unknown();
-                if (class_operand_conversion(s, object, false, &converted, OperandWanted{0, true, false}) != 1) {
-                    u32 numbers = 0;
-                    u32 pointers = 0;
-                    const Type ic = index.type != 0 && !is_unresolved(s, index.type) ? canonical_type(s, index.type) : Type{};
-                    if (!s->p->lang_c && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && ic.kind == TypeKind::Builtin && builtin_is_integer(ic.builtin) &&
-                        class_operand_choices(s, object, &numbers, &pointers) && pointers >= 2 && numbers == 0) {
-                        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
-                    }
-                    return unknown();
-                }
+                const Expr pair[2] = {object, index};
+                if (report_ambiguous_operand(t, n.tok, Tok::LSquare, pair, 2) || class_operand_conversion(s, object, false, &converted, OperandWanted{0, true, false}) != 1) return unknown();
                 if (canonical_type(s, converted.type).kind == TypeKind::Pointer) {
                     object = converted;
                 } else {
@@ -12803,11 +12762,9 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // conversion function to a number or an enum gives.)
             if (index.type != 0 && canonical_type(s, index.type).kind == TypeKind::Record) {
                 Expr converted = {};
-                if (class_operand_conversion(s, index, false, &converted, OperandWanted{}) != 1) {
-                    const TypeKind of = object.type != 0 ? canonical_type(s, object.type).kind : TypeKind::None;
-                    if (of == TypeKind::Pointer || of == TypeKind::Array) report_ambiguous_conversion(t, n.tok, index, type_builtin(s, Builtin::LongLong), false);
-                    return unknown();
-                }
+                const Expr pair[2] = {object, index};
+                const bool tied = canonical_type(s, object.type).kind != TypeKind::Vector && report_ambiguous_operand(t, n.tok, Tok::LSquare, pair, 2);
+                if (tied || class_operand_conversion(s, index, false, &converted, OperandWanted{}) != 1) return unknown();
                 index = converted;
             }
             if (index.type == 0) return unknown();

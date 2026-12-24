@@ -5938,8 +5938,15 @@ OperandWanted operand_wanted(Sema* s, Tok op, const Expr& other, bool first) {
     }
     const bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
     if ((!compares && !(op == Tok::Minus && first)) || is_unresolved(s, other.type)) return wanted;
-    const Type oc = canonical_type(s, other.type);
-    if (oc.kind == TypeKind::Pointer) wanted.beside = canonical(s, other.type) & ~kQualMask;
+    Type oc = canonical_type(s, other.type);
+    if (oc.kind == TypeKind::Record) {
+        // (An object that converts to a pointer alone is as one, "x - end" of an iterator's class.)
+        Expr given = {};
+        if (class_scalar_conversion(s, other, false, &given) != 1 || canonical_type(s, given.type).kind != TypeKind::Pointer) return wanted;
+        oc = canonical_type(s, given.type);
+        wanted.beside = canonical(s, given.type) & ~kQualMask;
+    }
+    if (oc.kind == TypeKind::Pointer && wanted.beside == 0) wanted.beside = canonical(s, other.type) & ~kQualMask;
     if (oc.kind == TypeKind::Array) wanted.beside = type_pointer(s, canonical(s, oc.a) | (qt_quals(canonical(s, other.type)) & kQualMask));
     if (oc.kind == TypeKind::Function) wanted.beside = type_pointer(s, canonical(s, other.type) & ~kQualMask);
     // (An enumeration, scoped or not, is compared as itself, "x == E::a".)
@@ -6281,12 +6288,24 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
     const u32 quals = qt_quals(canonical(s, object.type));
     if (c.kind != TypeKind::Record || (quals & kQualVolatile)) return false;
     const Type wanted = canonical_type(s, to);
-    const bool binds = wanted.kind == TypeKind::LValueRef;
-    const Type value = binds ? canonical_type(s, wanted.a) : wanted;
+    const bool refers = wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef;
+    const Type value = refers ? canonical_type(s, wanted.a) : wanted;
     if (value.kind != TypeKind::Builtin && value.kind != TypeKind::Enum && value.kind != TypeKind::Pointer) return false;
     ConversionFound found[kConversionsKept] = {};
     u32 count = 0;
     if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count, nullptr, 0, 0)) return false;
+    // (A reference that none gives an object of its type for is bound to a value made of it, "const long long& r = a;".)
+    bool binds = false;
+    if (refers) {
+        const QualType held = canonical(s, wanted.a);
+        for (u32 i = 0; i < count; ++i) {
+            const Expr given = expr_of_declared(s, found[i].target, false);
+            if (given.type == 0) return false;
+            binds = binds || ((canonical(s, given.type) ^ held) & ~kQualMask) == 0;
+        }
+        if (binds ? wanted.kind != TypeKind::LValueRef : wanted.kind == TypeKind::LValueRef && (qt_quals(held) & (kQualConst | kQualVolatile)) != kQualConst) return false;
+        if (!binds) to = held & ~kQualMask;
+    }
     Conv after[kConversionsKept] = {};
     u32 kept = 0;
     for (u32 i = 0; i < count; ++i) {
@@ -6329,54 +6348,227 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
     return true;
 }
 
-static bool number_type(const Type& c) {
-    return c.kind == TypeKind::Builtin && (builtin_is_integer(c.builtin) || c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble);
-}
-
-// A pointer that may be read through or counted from: not one to void or to a function.
-static bool object_pointer(Sema* s, const Type& c) {
-    if (c.kind != TypeKind::Pointer) return false;
-    const Type to = canonical_type(s, c.a);
-    return to.kind != TypeKind::Function && !(to.kind == TypeKind::Builtin && to.builtin == Builtin::Void);
-}
-
-bool class_operand_choices(Sema* s, const Expr& object, u32* numbers, u32* pointers) {
+bool class_gives_no(Sema* s, const Expr& object, QualType to) {
     const Type c = canonical_type(s, object.type);
-    const u32 quals = qt_quals(canonical(s, object.type));
-    if (c.kind != TypeKind::Record || (quals & kQualVolatile)) return false;
     ConversionFound found[kConversionsKept] = {};
     u32 count = 0;
-    if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count, nullptr, 0, 0)) return false;
-    // (To an object that is not const, one that is not const is the better of two, whatever it gives.)
-    bool any_plain = false;
-    for (u32 i = 0; i < count; ++i) any_plain = any_plain || (!(quals & kQualConst) && !found[i].is_const && !found[i].is_explicit);
-    *numbers = 0;
-    *pointers = 0;
+    if (c.kind != TypeKind::Record || !all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count, nullptr, 0, 0)) return false;
     for (u32 i = 0; i < count; ++i) {
-        const ConversionFound one = found[i];
-        if (one.is_explicit) continue;
-        if (one.repeated) return false;
-        if ((quals & kQualConst) && !one.is_const) continue;
-        Expr given = expr_of_declared(s, one.target, false);
-        if (given.type == 0) return false;
-        const Type gt = canonical_type(s, given.type);
-        const bool number = number_type(gt) || (gt.kind == TypeKind::Enum && !expr_is_scoped_enum(s, gt));
-        const bool pointer = object_pointer(s, gt);
-        if (!number && !pointer) continue;
-        if (any_plain && one.is_const) {
-            // (Of those that give both kinds, which one the operator takes is not told here.)
-            bool same_kind = false;
-            for (u32 k = 0; k < count && !same_kind; ++k) {
-                if (found[k].is_const || found[k].is_explicit) continue;
-                const Type other = canonical_type(s, expr_of_declared(s, found[k].target, false).type);
-                same_kind = pointer ? object_pointer(s, other) : number_type(other) || other.kind == TypeKind::Enum;
-            }
-            if (!same_kind) return false;
-            continue;
-        }
-        *(number ? numbers : pointers) += 1;
+        const Expr given = expr_of_declared(s, found[i].target, false);
+        if (given.type == 0 || ((canonical(s, given.type) ^ canonical(s, to)) & ~kQualMask) == 0) return false;
     }
     return true;
+}
+
+// The conversion of an operand to a parameter of a built-in operator, for built_in_tied.
+struct BuiltInConv {
+    bool viable;
+    bool by_function;  // of a class, by its conversion function `function`; ~0: by several that are equally good
+    u32 function;
+    Conv conv;         // for an operand of a class, what follows the function
+};
+UC_ASSERT_PLAIN_DATA(BuiltInConv);
+
+const u32 kBuiltInNumbers = 9;
+const u32 kBuiltInTypes = 32;    // the types an operand may be taken as: the promoted numbers, then the pointers and enumerations there are
+const u32 kBuiltInPlaces = 8;    // the types of what an operator changes
+const u32 kBuiltInChoices = 256;
+
+// The types the built-in operators are candidates with, for one expression ([over.built]).
+struct BuiltInTypes {
+    QualType types[kBuiltInTypes];
+    u8 of[kBuiltInTypes];  // bit i: operand i is of the type or converts to it
+    u32 count;
+    QualType places[kBuiltInPlaces];
+    u32 place_count;
+};
+UC_ASSERT_PLAIN_DATA(BuiltInTypes);
+
+// (False where there are more than fit.)
+static bool built_in_type(QualType* list, u32* count, u32 most, QualType type) {
+    type &= ~kQualMask;
+    for (u32 i = 0; i < *count; ++i) {
+        if (list[i] == type) return true;
+    }
+    if (*count == most) return false;
+    list[(*count)++] = type;
+    return true;
+}
+
+// How `operand`, whose class has the `count` conversion functions `found`, is made a value of type `to` (`place`: the object of that type
+// that an operator changes). False where that is not certain.
+static bool built_in_conversion(Sema* s, const Expr& operand, const ConversionFound* found, u32 count, QualType to, bool place, BuiltInConv* out) {
+    *out = {};
+    const QualType own = canonical(s, operand.type);
+    if (type_of(s, own).kind != TypeKind::Record) {
+        if (place) {
+            out->viable = operand.category == kLvalue && own == to;
+            return true;
+        }
+        // (An array as the pointer to its first element: a string is none to what is not const here.)
+        const Type c = type_of(s, own);
+        Expr value = operand;
+        if (c.kind == TypeKind::Array) {
+            value = {};
+            value.type = type_pointer(s, canonical(s, c.a) | (own & kQualMask));
+        }
+        out->conv = convert_value(s, value, to, false, false, 1);
+        out->viable = out->conv.rank != Rank::None;
+        return out->conv.rank != Rank::Unknown;
+    }
+    const bool const_object = (qt_quals(own) & kQualConst) != 0;
+    bool best_const = false;
+    out->by_function = true;
+    for (u32 i = 0; i < count; ++i) {
+        const ConversionFound& one = found[i];
+        if (one.is_explicit || (const_object && !one.is_const)) continue;
+        Conv conv = {};
+        if (place) {
+            const Type reference = type_of(s, one.target);
+            if (reference.kind != TypeKind::LValueRef || canonical(s, reference.a) != to) continue;
+        } else {
+            const Expr given = expr_of_declared(s, one.target, false);
+            if (given.type == 0) return false;
+            if (canonical_type(s, given.type).kind == TypeKind::Record) continue;
+            conv = convert_value(s, given, to, false, false, 1);
+            if (conv.rank == Rank::Unknown) return false;
+            if (conv.rank == Rank::None) continue;
+        }
+        if (one.repeated) return false;
+        // (The object first: to one that is not const, a function that is not const is the better.)
+        int better = !out->viable ? -1 : one.is_const != best_const ? (one.is_const ? 1 : -1) : place ? 0 : compare_conv(conv, out->conv);
+        if (better == 0) out->function = ~0u;
+        if (better >= 0) continue;
+        out->viable = true;
+        out->function = i;
+        out->conv = conv;
+        best_const = one.is_const;
+    }
+    return true;
+}
+
+// Which of two conversions of one operand is the better, as compare_conv.
+static int compare_built_in(const BuiltInConv& a, const BuiltInConv& b) {
+    // (By two functions, or by one that is not told from another: neither is.)
+    if (a.by_function && (a.function != b.function || a.function == ~0u)) return 0;
+    return compare_conv(a.conv, b.conv);
+}
+
+bool built_in_tied(Sema* s, Tok op, const Expr* operands, u32 count) {
+    bool changes = false;   // "x += y" and "++x": the left operand is a reference
+    bool numbers = true;    // takes numbers
+    bool integers = false;  // those that are integers alone
+    bool compares = false;
+    bool counts = false;    // takes a pointer and a number, on the left or for "+" and "[]" either way
+    bool either = false;
+    bool alike = false;     // takes two pointers of one type
+    switch (op) {
+        case Tok::Plus: counts = either = true; break;
+        case Tok::Minus: counts = alike = true; break;
+        case Tok::Star: case Tok::Slash: break;
+        case Tok::Percent: case Tok::Amp: case Tok::Pipe: case Tok::Caret: case Tok::LessLess: case Tok::GreaterGreater: case Tok::Tilde: integers = true; break;
+        case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual: compares = alike = true; break;
+        case Tok::PlusEqual: case Tok::MinusEqual: changes = counts = true; break;
+        case Tok::StarEqual: case Tok::SlashEqual: changes = true; break;
+        case Tok::PercentEqual: case Tok::AmpEqual: case Tok::PipeEqual: case Tok::CaretEqual: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: changes = integers = true; break;
+        case Tok::PlusPlus: case Tok::MinusMinus: changes = true; count = 1; break;
+        case Tok::LSquare: numbers = false; counts = either = true; break;
+        case Tok::Question: alike = true; break;
+        default: return false;
+    }
+    if (op == Tok::Amp && count == 1) return false;
+    ConversionFound found[2][kConversionsKept] = {};
+    u32 found_count[2] = {};
+    BuiltInTypes held = {};
+    const Builtin promoted_numbers[kBuiltInNumbers] = {Builtin::Int, Builtin::UInt, Builtin::Long, Builtin::ULong, Builtin::LongLong, Builtin::ULongLong, Builtin::Float, Builtin::Double, Builtin::LongDouble};
+    const u32 counted = 4;  // (long long, the type a pointer is counted on by)
+    for (Builtin number : promoted_numbers) held.types[held.count++] = type_builtin(s, number);
+    // The pointers and enumerations that the operands are or are converted to.
+    for (u32 i = 0; i < count; ++i) {
+        if (operands[i].type == 0 || operands[i].is_list || is_unresolved(s, operands[i].type)) return false;
+        const QualType own = canonical(s, operands[i].type);
+        if (qt_quals(own) & kQualVolatile) return false;
+        const Type c = type_of(s, own);
+        const bool is_class = c.kind == TypeKind::Record;
+        if (is_class && !all_conversion_functions(s, Entity{c.a, c.d}, false, found[i], &found_count[i], nullptr, 0, 0)) return false;
+        for (u32 k = 0; k < (is_class ? found_count[i] : 1); ++k) {
+            if (is_class && found[i][k].is_explicit) continue;
+            const Expr given = is_class ? expr_of_declared(s, found[i][k].target, false) : operands[i];
+            if (given.type == 0) return false;
+            const QualType type = canonical(s, given.type);
+            const Type gc = type_of(s, type);
+            if (gc.kind == TypeKind::Record) continue;
+            if (qt_quals(type) & kQualVolatile) return false;
+            const bool number = is_number(gc) || gc.kind == TypeKind::Enum;
+            if (!number && gc.kind != TypeKind::Pointer && gc.kind != TypeKind::Array && gc.kind != TypeKind::Function && !(gc.kind == TypeKind::Builtin && gc.builtin == Builtin::NullPtr && !is_class)) return false;
+            if (changes && i == 0) {
+                if (given.category != kLvalue || (qt_quals(type) & kQualConst) || gc.kind == TypeKind::Enum) continue;
+                if (gc.kind == TypeKind::Builtin && ((count == 1 && gc.builtin == Builtin::Bool) || (integers && !builtin_is_integer(gc.builtin)))) continue;
+                if (gc.kind == TypeKind::Pointer && count == 2 && !counts) continue;
+                if ((is_number(gc) || gc.kind == TypeKind::Pointer) && !built_in_type(held.places, &held.place_count, kBuiltInPlaces, type)) return false;
+            } else if (!is_number(gc) && !(gc.kind == TypeKind::Builtin && gc.builtin == Builtin::NullPtr)) {
+                const QualType value = gc.kind == TypeKind::Array ? type_pointer(s, canonical(s, gc.a) | (type & kQualMask)) : gc.kind == TypeKind::Function ? type_pointer(s, type) : type;
+                if (!built_in_type(held.types, &held.count, kBuiltInTypes, canonical(s, value))) return false;
+                for (u32 at = kBuiltInNumbers; at < held.count; ++at) {
+                    if (held.types[at] == (canonical(s, value) & ~kQualMask)) held.of[at] |= static_cast<u8>(1u << i);
+                }
+            }
+        }
+    }
+    // Each candidate by the numbers of the types it takes the operands as.
+    u8 first[kBuiltInChoices] = {};
+    u8 second[kBuiltInChoices] = {};
+    u32 choices = 0;
+    BuiltInConv to[2][kBuiltInTypes] = {};
+    for (u32 i = changes ? 1 : 0; i < count; ++i) {
+        for (u32 k = 0; k < held.count; ++k) {
+            if (!built_in_conversion(s, operands[i], found[i], found_count[i], held.types[k], false, &to[i][k])) return false;
+        }
+    }
+    for (u32 k = 0; changes && k < held.place_count; ++k) {
+        if (!built_in_conversion(s, operands[0], found[0], found_count[0], held.places[k], true, &to[0][k])) return false;
+    }
+    const u32 most = integers ? 6 : kBuiltInNumbers;
+    auto add = [&](u32 a, u32 b) {
+        if (!to[0][a].viable || (count == 2 && !to[1][b].viable)) return true;
+        if (choices == kBuiltInChoices) return false;
+        first[choices] = static_cast<u8>(a);
+        second[choices++] = static_cast<u8>(b);
+        return true;
+    };
+    for (u32 a = 0; a < (changes ? held.place_count : held.count); ++a) {
+        const Type c = type_of(s, changes ? held.places[a] : held.types[a]);
+        const Type pointee = c.kind == TypeKind::Pointer ? canonical_type(s, c.a) : Type{};
+        const bool object = c.kind == TypeKind::Pointer && pointee.kind != TypeKind::Function && !(pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void);
+        if (count == 1) {
+            const bool takes = changes ? c.kind != TypeKind::Pointer || object : op == Tok::Star ? c.kind == TypeKind::Pointer && (object || pointee.kind == TypeKind::Function) : a < most || (op == Tok::Plus && c.kind == TypeKind::Pointer);
+            if (takes && !add(a, 0)) return false;
+            continue;
+        }
+        if (numbers && (changes ? c.kind != TypeKind::Pointer : a < most)) {
+            for (u32 b = 0; b < most; ++b) {
+                if (!add(a, b)) return false;
+            }
+        }
+        // (A pointer that the other operand is or is made: "k[0]" of an object that converts to one is not the 0 made a pointer.)
+        if (counts && object && (changes || (held.of[a] & 1)) && !add(a, counted)) return false;
+        if (either && object && (held.of[a] & 2) && !add(counted, a)) return false;
+        if (alike && a >= kBuiltInNumbers && (c.kind == TypeKind::Pointer ? object || op != Tok::Minus : compares || (op == Tok::Question && expr_is_scoped_enum(s, c))) && !add(a, a)) return false;
+    }
+    // The best takes each operand no worse than each other one does, and one of them better.
+    auto beats = [&](u32 a, u32 b) {
+        const int x = compare_built_in(to[0][first[a]], to[0][first[b]]);
+        const int y = count == 2 ? compare_built_in(to[1][second[a]], to[1][second[b]]) : 0;
+        return x <= 0 && y <= 0 && (x < 0 || y < 0);
+    };
+    u32 best = 0;
+    for (u32 i = 1; i < choices; ++i) {
+        if (beats(i, best)) best = i;
+    }
+    for (u32 i = 0; i < choices; ++i) {
+        if (i != best && !beats(best, i)) return true;
+    }
+    return choices != 0 && ((to[0][first[best]].by_function && to[0][first[best]].function == ~0u) || (count == 2 && to[1][second[best]].by_function && to[1][second[best]].function == ~0u));
 }
 
 bool class_made_two_ways(Sema* s, const Expr& object, QualType to) {

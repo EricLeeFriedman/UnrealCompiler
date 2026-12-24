@@ -1033,6 +1033,7 @@ void place_vars(FnCg* c) {
     for (u32 k = 1; k < c->vars.count; k++) {
         Var* v = &c->vars[k];
         if (v->only_wanted || (v->reg != NO_REG && !v->doubled)) continue;
+        if (!v->is_alloca && !v->doubled && v->inst < c->f->arg_count) continue;  // (gen_arguments finds one, when it needs any)
         v->slot = frame_alloc(c, max_of<u32>(v->size, 4), max_of<u32>(v->size, 4));
         if (!v->is_alloca) c->values[v->inst].slot = v->slot;
     }

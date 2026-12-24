@@ -1,0 +1,12 @@
+void One(int) {}
+struct One { int k; int g(); };
+int One::g() { return k; }
+int v = 5;
+struct v { static int a; struct in { int m(); }; };
+int v::a = 7;
+int v::in::m() { return a; }
+namespace n { int q = 1; struct q { int f(); }; void u(); struct u { static int w; }; }
+int n::q::f() { return n::q + 1; }
+using n::u;
+int u::w = 3;
+int run() { struct One o; o.k = 4; struct v::in i; struct n::q q; return o.g() + v + v::a + i.m() + q.f() + u::w; }

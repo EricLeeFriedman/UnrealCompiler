@@ -1503,10 +1503,12 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
 // class none of whose constructors takes that many ("FNullOpt" or "EInPlace" given two).
 // `lists`: where every initializer is itself a list of two or more, how many the shortest has;
 // 0 otherwise.
+// `all_lists`: every initializer is a list, of any number, "{{1}, {2}}".
 bool list_not_deduced(Sema* s, u32 tmpl, const Type& wt, u32 index);
+static bool lists_not_deduced(Sema* s, u32 tmpl, const Type& wt, u32 n);
 
 // (`inherited`: only the constructors a class declares, as one that inherits them has them.)
-static bool list_may_make(Sema* s, QualType target, u32 n, u32 lists, bool inherited = false, u32 depth = 0) {
+static bool list_may_make(Sema* s, QualType target, u32 n, u32 lists, bool all_lists, bool inherited = false, u32 depth = 0) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, target);
     if (c.kind != TypeKind::Record) return true;
@@ -1533,7 +1535,7 @@ static bool list_may_make(Sema* s, QualType target, u32 n, u32 lists, bool inher
         u32 base_count = 0;
         if (depth > 8 || !class_bases(s, def, c.d, &bases, &base_count, &why)) return true;
         for (u32 i = 0; i < base_count; ++i) {
-            if (list_may_make(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), n, lists, true, depth + 1)) return true;
+            if (list_may_make(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), n, lists, all_lists, true, depth + 1)) return true;
         }
     }
     u32 scope = p->decls.data[def].own_scope;
@@ -1555,6 +1557,12 @@ static bool list_may_make(Sema* s, QualType target, u32 n, u32 lists, bool inher
         bool pack = false;
         u32 needed = required_params(s, fn, &count, &pack);
         if (needed <= n && (n <= count || pack)) {
+            if (all_lists && !pack && d.kind == DeclKind::FunctionTemplate) {
+                // (Nor does a template whose arguments no list tells, std::stack's "stack(InputIt, InputIt)".)
+                QualType there = decl_type(s, fn, env);
+                const Type tt = there != 0 ? type_of(s, type_of(s, there).canonical) : Type{};
+                if (tt.kind == TypeKind::Function && tt.c >= n && lists_not_deduced(s, x, tt, n)) continue;
+            }
             // (Of initializers that are all lists of two or more, a constructor with a number,
             // a pointer or an enum among the parameters they are given to takes none.)
             if (lists == 0 || pack) return true;
@@ -1603,7 +1611,7 @@ static bool list_may_make(Sema* s, QualType target, u32 n, u32 lists, bool inher
             // which is a map's.)
             const TArg element = s->insts.data[held.d].arg_count == 1 ? s->targs.data[s->insts.data[held.d].first_arg] : TArg{};
             if (lists != 0 && element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) &&
-                canonical_type(s, element.type).kind == TypeKind::Record && !list_may_make(s, element.type, lists, 0)) continue;
+                canonical_type(s, element.type).kind == TypeKind::Record && !list_may_make(s, element.type, lists, 0, false)) continue;
             return true;
         }
     }
@@ -1678,12 +1686,12 @@ static bool list_in_list_may_make(Sema* s, QualType target, u32 inner, QualType 
                     // (Of a class element, one made of the inner list's initializers, or made of
                     // its first, the inner list being the std::initializer_list itself: not
                     // "TArray<FFormatArgumentValue>" from "{{TEXT("A"), Text}}", which is a map's.)
-                    if (element_kind == TypeKind::Record && inner >= 2 && !list_may_make(s, element.type, inner, 0) &&
+                    if (element_kind == TypeKind::Record && inner >= 2 && !list_may_make(s, element.type, inner, 0, false) &&
                         convert(s, expr_of_declared(s, inner_first, false), element.type, true, false, 0).rank == Rank::None) continue;
                 }
                 return true;
             }
-            if (!list_may_make(s, held, inner, 0)) continue;
+            if (!list_may_make(s, held, inner, 0, false)) continue;
         }
         return true;
     }
@@ -2067,7 +2075,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 return convert(s, element, to, false, false, 0);
             }
         }
-        if (arg.list_count > 1 && !list_may_make(s, target, arg.list_count, arg.list_lists >= 3 && arg.list_lists < 255 ? arg.list_lists - 1u : 0u)) return conv_of(Rank::None);
+        if (arg.list_count > 1 && !list_may_make(s, target, arg.list_count, arg.list_lists >= 3 && arg.list_lists < 255 ? arg.list_lists - 1u : 0u, arg.list_lists != 0)) return conv_of(Rank::None);
         if (arg.list_count > 1 && arg.list_elems != 0) {
             // (Initializers whose types are known, of a class none of whose constructors can take
             // them: "Add({Key, Value})" is not "Add(const FString&)", whose class has no
@@ -2240,6 +2248,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         Conv c = conv_of(Rank::User);
         c.is_ref = is_ref;
         c.rref = tc.kind == TypeKind::RValueRef;
+        // (Lists among its initializers: whether they fit was not looked into past their number.)
+        c.list_not_judged = arg.list_count > 1 && arg.list_lists != 0;
         return c;
     }
     if (arg.type == 0 || to == 0 || arg.is_null || arg.bit_width != 0 || arg.category > kXvalue || arg.address_set != 0) return convert(s, arg, to, true, false, 0);
@@ -2318,6 +2328,7 @@ struct Set {
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
     bool overflow;     // more candidates than are looked at: nothing is decided
     bool copy_init;    // constructors for "T x = a": one that is explicit is not a candidate
+    bool no_class;     // an operator none of whose operands is of a class (takes_enumeration)
     bool no_user;      // the arguments convert by standard conversions only ([over.best.ics]/4)
     bool contrived;    // there is no "this" at all, "T::f(x)" from outside every member: a member function
                        // that takes an object fits the contrived one ([over.call.func]/3)
@@ -2508,28 +2519,23 @@ bool template_param_rejects(Sema* s, QualType param, const Expr& arg) {
     return true;
 }
 
-// A braced list given to parameter `index` of function template `tmpl` (written type `wt`):
-// whether deduction must fail. A list deduces nothing for a parameter that is not a
-// std::initializer_list or an array, "C&&" or "const TPagedArray<E, N, A>&"; where no other
-// parameter depends on the template's and one of its parameters has no default, that one is
-// left without an argument.
-bool list_not_deduced(Sema* s, u32 tmpl, const Type& wt, u32 index) {
+// Whether a braced list given to a parameter of this type deduces nothing: one that is not a
+// std::initializer_list or an array, "C&&" or "const TPagedArray<E, N, A>&".
+static bool list_deduces_nothing(Sema* s, QualType param) {
     const Parser* p = s->p;
-    QualType param = s->type_lists.data[wt.b + index];
-    if (!is_unresolved(s, param)) return false;
     Type pt = type_of(s, type_of(s, param).canonical);
     if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) pt = type_of(s, type_of(s, pt.a).canonical);
-    if (pt.kind == TypeKind::Array || pt.kind == TypeKind::DependentArray) return false;
     if (pt.kind == TypeKind::Record) {
         u32 of = pt.d != 0 ? s->insts.data[pt.d].tmpl : 0;
         Str name = of != 0 && p->decls.data[of].name != 0 && p->decls.data[of].name < kNameSpecial ? ident_text(s, p->decls.data[of].name) : Str{};
-        if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) return false;
-    } else if (pt.kind != TypeKind::Param && pt.kind != TypeKind::Pointer) {
-        return false;
+        return !(name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0);
     }
-    for (u32 i = 0; i < wt.c; ++i) {
-        if (i != index && is_unresolved(s, s->type_lists.data[wt.b + i])) return false;
-    }
+    return pt.kind == TypeKind::Param || pt.kind == TypeKind::Pointer;
+}
+
+// Whether function template `tmpl` has a parameter, no pack, without a default argument.
+static bool has_param_without_default(Sema* s, u32 tmpl) {
+    const Parser* p = s->p;
     u32 params[64] = {};
     u32 n = template_params(s, tmpl, params, 64);
     for (u32 i = 0; i < n; ++i) {
@@ -2545,6 +2551,28 @@ bool list_not_deduced(Sema* s, u32 tmpl, const Type& wt, u32 index) {
         if (!has_default) return true;
     }
     return false;
+}
+
+// A braced list given to parameter `index` of function template `tmpl` (written type `wt`):
+// whether deduction must fail. Where the list deduces nothing, no other parameter depends on the
+// template's and one of its parameters has no default, that one is left without an argument.
+bool list_not_deduced(Sema* s, u32 tmpl, const Type& wt, u32 index) {
+    QualType param = s->type_lists.data[wt.b + index];
+    if (!is_unresolved(s, param) || !list_deduces_nothing(s, param)) return false;
+    for (u32 i = 0; i < wt.c; ++i) {
+        if (i != index && is_unresolved(s, s->type_lists.data[wt.b + i])) return false;
+    }
+    return has_param_without_default(s, tmpl);
+}
+
+// The same for a template whose first `n` parameters are each given a list, the rest left to
+// their default arguments, which deduce nothing.
+static bool lists_not_deduced(Sema* s, u32 tmpl, const Type& wt, u32 n) {
+    for (u32 i = 0; i < n; ++i) {
+        QualType param = s->type_lists.data[wt.b + i];
+        if (is_unresolved(s, param) && !list_deduces_nothing(s, param)) return false;
+    }
+    return has_param_without_default(s, tmpl);
 }
 
 // A null pointer, "nullptr" or "0", given to a function template's parameter "const T*" whose
@@ -2573,6 +2601,21 @@ static Entity class_as_named(Sema* s, u32 decl, u32 inst) {
         if (in.tmpl != 0 && td.kind == DeclKind::ClassTemplate && td.target != 0 && in.pattern == decl) named.decl = tag_key(s, td.target);
     }
     return named;
+}
+
+// Whether operator function `ft` takes one of its operands, of an enumeration, as that
+// enumeration or a reference to it. (`swapped`: the operands are given the other way round.)
+static bool takes_enumeration(Sema* s, const Type& ft, const Expr* operands, u32 count, bool swapped) {
+    for (u32 k = 0; k < count && k < ft.c; ++k) {
+        const u32 operand = swapped && count == 2 ? 1 - k : k;
+        const QualType enumeration = canonical(s, operands[operand].type) & ~kQualMask;
+        if (type_of(s, enumeration).kind != TypeKind::Enum) continue;
+        QualType param = canonical(s, s->type_lists.data[ft.b + k]);
+        const Type pt = type_of(s, param);
+        if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) param = canonical(s, pt.a);
+        if ((param & ~kQualMask) == enumeration) return true;
+    }
+    return false;
 }
 
 // Adds function `fn` (or the function a template declares) as a candidate for the arguments.
@@ -2759,6 +2802,8 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         set->list.push(c);
         return;
     }
+    // (Which keep_enum_operators would leave out: before any conversion is looked at.)
+    if (set->no_class && !c.is_template && object == nullptr && !is_unresolved(s, type) && !takes_enumeration(s, ft, args, argc, false)) return;
     if (!is_unresolved(s, ft.a)) c.result = ft.a;
     u32 declared = 0;
     bool pack = false;
@@ -4205,18 +4250,7 @@ void keep_enum_operators(Set* set, const Expr* operands, u32 count) {
         QualType function = c.decl != 0 ? decl_type(s, c.decl, c.inst) : 0;
         bool keep = true;
         if (function != 0 && !is_unresolved(s, function) && canonical_type(s, function).kind == TypeKind::Function) {
-            const Type ft = canonical_type(s, function);
-            keep = false;
-            for (u32 k = 0; k < count && k < ft.c && !keep; ++k) {
-                // (A reversed candidate was given the operands swapped.)
-                u32 operand = c.reversed && count == 2 ? 1 - k : k;
-                QualType enumeration = canonical(s, operands[operand].type) & ~kQualMask;
-                if (type_of(s, enumeration).kind != TypeKind::Enum) continue;
-                Type pt = canonical_type(s, s->type_lists.data[ft.b + k]);
-                QualType param = canonical(s, s->type_lists.data[ft.b + k]);
-                if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) param = canonical(s, pt.a);
-                keep = (param & ~kQualMask) == enumeration;
-            }
+            keep = takes_enumeration(s, canonical_type(s, function), operands, count, c.reversed);
         }
         if (keep) set->list.data[kept++] = c;
     }
@@ -4271,6 +4305,9 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     set.directives_at = local_count != 0 || using_count != 0 ? operator_at : 0;
     bool members_only = name == kNameOperatorCall || name == kNameOperatorSubscript || name == kNameOperatorTok + static_cast<u32>(Tok::Equal) ||
                         name == kNameOperatorTok + static_cast<u32>(Tok::Arrow);
+    bool any_class = false;
+    for (u32 i = 0; i < count; ++i) any_class = any_class || canonical_type(s, operands[i].type).kind == TypeKind::Record;
+    set.no_class = !any_class;
     add_member_candidates(&set, name, &operands[0], operands + 1, count - 1, false);
     if (!members_only) add_nonmember_candidates(&set, function, name, operands, count, false);
     if (with_reversed && count == 2) {
@@ -4278,8 +4315,6 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
         add_member_candidates(&set, name, &swapped[0], swapped + 1, 1, true);
         add_nonmember_candidates(&set, function, name, swapped, 2, true);
     }
-    bool any_class = false;
-    for (u32 i = 0; i < count; ++i) any_class = any_class || canonical_type(s, operands[i].type).kind == TypeKind::Record;
     if (!any_class) keep_enum_operators(&set, operands, count);
     out = choose(&set);
     temp_end(temp);
@@ -4349,6 +4384,8 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         // A member, or a qualified name: the declarations where lookup found it. A friend
         // declared in a namespace is not found by a qualified name.
         bool is_member = first != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Class;
+        // (A literal operator, "std::operator\"\"s(p, n)": of those there, the ones with that suffix.)
+        if (name == kNameLiteralOperator && s->lookup_name_tok != 0) set.suffix = named_suffix(s, s->lookup_name_tok);
         add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
         u32 qualifier = s->lookup_name_tok != 0 ? qualifier_scope(s, s->lookup_name_tok) : 0;
         s->lookup_name_tok = 0;
@@ -4414,6 +4451,13 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffi
     out.template_seen = set.template_seen;
     temp_end(temp);
     return out;
+}
+
+Str named_suffix(Sema* s, u32 tok) {
+    if (kw_at(s, tok) != Kw::operator_ || tok_at(s, tok + 1).kind != Tok::StringLiteral) return Str{};
+    const Str spelling = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok + 1));
+    if (spelling.len > 2) return Str{spelling.data + 2, spelling.len - 2};
+    return tok_at(s, tok + 2).kind == Tok::Identifier ? ident_text(s, tok_at(s, tok + 2).ident) : Str{};
 }
 
 Str literal_suffix(Sema* s, u32 tok) {

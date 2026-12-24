@@ -701,6 +701,14 @@ bool lambda_around(const Parser* p, u32 node, u32 lambda, u32 outer, u32* around
     return false;
 }
 
+// The same of the lambda at `lambda` in the function body `body`, remembered: 0 if it is in no other or not in the body.
+static u32 lambda_in_body_around(Sema* s, u32 body, u32 lambda) {
+    bool added = false;
+    u32* known = s->lambdas_around_lambdas.find_or_add((u64{body} << 32) | lambda, 0, &added);
+    if (added) lambda_around(s->p, body, lambda, 0, known, 0);
+    return *known;
+}
+
 // One template argument: a type as it is, with "$$C" and its qualifiers before one that has
 // them; a value as "$0" and the number. A pack's arguments one after another, "$$V" if it has
 // none (an empty pack of values, "$S", is written by the caller, which knows the parameter).
@@ -1433,6 +1441,25 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
     return true;
 }
 
+// Which of the local classes and enums of its name whose innermost function or lambda scope is `sc`
+// the one `cls` is, from 1, in the order they are declared. (Remembered: it is asked for each time
+// the type is part of a name, and goes over every declaration before it.)
+static u32 local_number(Sema* s, u32 cls, u32 sc) {
+    const Parser* p = s->p;
+    if (const u32* known = s->local_numbers.find(cls)) return *known;
+    const Decl& d = p->decls.data[cls];
+    u32 number = 0;
+    for (u32 x = 1; x <= cls; ++x) {
+        const Decl& other = p->decls.data[x];
+        if (other.kind != d.kind || other.name != d.name || !(other.flags & kDeclLocal) || (other.kind == DeclKind::Class && tag_key(s, x) != x)) continue;
+        u32 at = other.scope;
+        while (at > 1 && p->scopes.data[at].kind == ScopeKind::Block) at = p->scopes.data[at].parent;
+        if (at == sc) ++number;
+    }
+    s->local_numbers.put(cls, number);
+    return number;
+}
+
 // What follows the name of a class declared in a function: "?", a number and "?", and the
 // function's whole name. `cls` is the class, `inst` the instance it is in.
 bool put_local_home(Mangler* m, u32 cls, u32 inst) {
@@ -1451,14 +1478,7 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
         // this file's own.)
         const u32* lambda = p->lambda_scopes.find(sc);
         if (lambda == nullptr) return false;
-        u32 number = 0;
-        for (u32 x = 1; x <= cls; ++x) {
-            const Decl& other = p->decls.data[x];
-            if (other.kind != d.kind || other.name != d.name || !(other.flags & kDeclLocal) || (other.kind == DeclKind::Class && tag_key(s, x) != x)) continue;
-            u32 at = other.scope;
-            while (at > 1 && p->scopes.data[at].kind == ScopeKind::Block) at = p->scopes.data[at].parent;
-            if (at == sc) ++number;
-        }
+        const u32 number = local_number(s, cls, sc);
         put(m, '?');
         put_number(m, static_cast<i64>(number) + 1);
         put(m, '?');
@@ -1499,13 +1519,7 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
         u32 opened = 0;
         if (!scope_of_local(p, fd.init, cls, 0, &opened, &number, 0) || number == 0) return false;
     } else {
-        for (u32 x = 1; x <= cls; ++x) {
-            const Decl& other = p->decls.data[x];
-            if (other.kind != d.kind || other.name != d.name || !(other.flags & kDeclLocal) || (other.kind == DeclKind::Class && tag_key(s, x) != x)) continue;
-            u32 at = other.scope;
-            while (at > 1 && p->scopes.data[at].kind == ScopeKind::Block) at = p->scopes.data[at].parent;
-            if (at == sc) ++number;
-        }
+        number = local_number(s, cls, sc);
     }
     put(m, '?');
     put_number(m, static_cast<i64>(number) + 1);
@@ -1899,8 +1913,8 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                     return true;
                 }
             }
-            u32 around = 0;
-            if (fd.kind == DeclKind::Function && fd.init != 0 && lambda_around(p, fd.init, c.a, 0, &around, 0) && around != 0 && c.b == 0) {
+            const u32 around = fd.kind == DeclKind::Function && fd.init != 0 ? lambda_in_body_around(s, fd.init, c.a) : 0;
+            if (around != 0 && c.b == 0) {
                 // In another lambda's body: "<lambda_N>" counted in that body, from 1, and
                 // "?0?" and that lambda's call operator, "??R<lambda_M>@?0??f@@YAHXZ@QEBA...Z".
                 // (Inside a generic or mutable one, not written so: counted in the function, as

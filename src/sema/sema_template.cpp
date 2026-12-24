@@ -3173,11 +3173,18 @@ bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn) {
     return a == 0 || b == 0 ? a == b : same_clause(s, a, b);
 }
 
+// The clause of function `fn`'s own "template <...>". What stands before a member of a class template that is defined outside
+// it, "template <class T> requires C<T> int A<T>::f()", is the class's.
+static u32 own_leading_requires(const Sema* s, u32 fn) {
+    const u32 tmpl = s->p->decls.data[fn].parent;
+    return tmpl != 0 && s->p->decls.data[tmpl].kind == DeclKind::FunctionTemplate ? leading_requires(s, fn) : 0;
+}
+
 ClauseMatch compare_clauses(Sema* s, u32 a_fn, u32 b_fn) {
     const u32 a_trailing = trailing_requires(s, a_fn);
     const u32 b_trailing = trailing_requires(s, b_fn);
-    const u32 a_leading = leading_requires(s, a_fn);
-    const u32 b_leading = leading_requires(s, b_fn);
+    const u32 a_leading = own_leading_requires(s, a_fn);
+    const u32 b_leading = own_leading_requires(s, b_fn);
     if ((a_trailing != 0) != (b_trailing != 0) || (a_leading != 0) != (b_leading != 0)) return ClauseMatch::Differ;
     if (a_trailing != 0 && !same_clause(s, a_trailing, b_trailing)) return ClauseMatch::Unsure;
     if (a_leading != 0 && !same_clause(s, a_leading, b_leading)) return ClauseMatch::Unsure;
@@ -5065,7 +5072,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // (Every parameter it names deduced already, from the arguments before it, as types:
         // "operator*(T, const TVector<T, 3>&)" given a float and a TVector<double, 3>. The
         // argument does not match what they make, by a rule that is followed: no call.)
-        if (written_count == 0 && !names_undeduced(&d, param, 0)) {
+        if (!names_undeduced(&d, param, 0)) {
             QualType wanted = canonical(s, param);
             const Type wt = type_of(s, wanted);
             if (wt.kind == TypeKind::LValueRef || wt.kind == TypeKind::RValueRef) wanted = canonical(s, wt.a);

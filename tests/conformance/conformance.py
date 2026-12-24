@@ -803,7 +803,7 @@ def run_verify_test(args, relative):
             # (What is expected only in blocks no run compiles, with no code around them, is no check of anything.)
             if expected or elsewhere or not compiles_nothing(text, skipped) or not expected_diagnostics(text, prefixes)[0]:
                 checked = True
-            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations", "-Wtautological-compare", "-Winaccessible-base", "-Wunused-result"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
+            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations", "-Wtautological-compare", "-Winaccessible-base", "-Wunused-result", "-Wunused-comparison"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
             rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True, warn_flags=warn_flags)
             if rc is None:
                 return "crash", out[-800:]
@@ -1353,6 +1353,7 @@ LIBCXX_NOT_COUNTED = (
     ("pairs.pair/assign_pair_cxx03.pass.cpp", "tests the C++03 emulation mode, which the harness does not model"),
     ("charconv.msvc/test.pass.cpp", "bit_cast<double>(uint64_t) needs sizeof(uint64_t) == 8, but the machine's C library says unsigned long for uint64_t and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
     ("numerics/bit/bit.cast/bit_cast.pass.cpp", "bit_cast<double>(std::int64_t) needs sizeof(std::int64_t) == 8, but the machine's C library says long for it and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
+    ("time/time.duration/time.duration.cons/convert_overflow.pass.cpp", "std::exa needs an intmax_t of 8 bytes, but the machine's C library says long for it and the data model here is Windows's (long is 4 bytes): 10^18 is cut off, and both overloads fit"),
 )
 # What the harness makes of the machine: not Windows, as libc++'s own configuration reads it.
 LIBCXX_PREDEFINES = """#undef _MSC_VER

@@ -349,6 +349,9 @@ bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// Whether the expression at `node` is certainly not a constant one; false where it is one and
+// where this has no answer.
+bool never_constant_node(Sema* s, u32 node, Env env);
 // The same where a number is wanted, an array's bound or a bit-field's width: of an object of a class, what its conversion
 // function that is not explicit gives.
 bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why);
@@ -1215,6 +1218,9 @@ LiteralCall character_literal_call(Sema* s, u32 function, u32 tok, QualType type
 LiteralCall string_literal_call(Sema* s, u32 function, const Node& n, u32 suffixed, QualType element);
 // The suffix a string's or a character's token ends in, on the scratch arena.
 Str literal_suffix(Sema* s, u32 tok);
+// The suffix of a literal operator named "operator\"\"_x" or "operator\"\" _x", whose "operator" is at `tok`, on the
+// scratch arena; empty for another name.
+Str named_suffix(Sema* s, u32 tok);
 // Whether type `t`, written with a template's parameters, names one where an argument's type
 // would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
 // "TIdentity<T>::Type", where the parameter is only used.

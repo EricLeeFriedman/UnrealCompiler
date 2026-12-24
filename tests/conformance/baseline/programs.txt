@@ -326,7 +326,6 @@ compiler-rt/test/fuzzer/BogusInitializeTest.cpp
 compiler-rt/test/fuzzer/BufferOverflowOnInput.cpp
 compiler-rt/test/fuzzer/CallerCalleeTest.cpp
 compiler-rt/test/fuzzer/CleanseTest.cpp
-compiler-rt/test/fuzzer/CompressedTest.cpp
 compiler-rt/test/fuzzer/CounterTest.cpp
 compiler-rt/test/fuzzer/CrossOverTest.cpp
 compiler-rt/test/fuzzer/CustomAllocator.cpp
@@ -1687,8 +1686,6 @@ lldb/test/API/lang/cpp/default-template-args/main.cpp
 lldb/test/API/lang/cpp/dereferencing_references/main.cpp
 lldb/test/API/lang/cpp/diamond/main.cpp
 lldb/test/API/lang/cpp/dynamic-value-same-basename/main.cpp
-lldb/test/API/lang/cpp/dynamic-value/anonymous-b.cpp
-lldb/test/API/lang/cpp/dynamic-value/pass-to-base.cpp
 lldb/test/API/lang/cpp/dynamic-value/sbvalue-cast.cpp
 lldb/test/API/lang/cpp/elaborated-types/main.cpp
 lldb/test/API/lang/cpp/enum_types/main.cpp

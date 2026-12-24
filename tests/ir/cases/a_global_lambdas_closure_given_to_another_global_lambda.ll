@@ -56,7 +56,7 @@ L0:
   ret void
 }
 
-define internal void @"lambda.6"(ptr %closure, ptr sret([4 x i8]) align 4 %ret, i8 %a0) {
+define internal void @"lambda.7"(ptr %closure, ptr sret([4 x i8]) align 4 %ret, i8 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v20 = alloca [1 x i8], align 1
@@ -119,7 +119,7 @@ L0:
   ret void
 }
 
-define internal void @"lambda.9"(ptr %closure, ptr sret([4 x i8]) align 4 %ret, i8 %a0) {
+define internal void @"lambda.10"(ptr %closure, ptr sret([4 x i8]) align 4 %ret, i8 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v22 = alloca ptr, align 8
@@ -134,7 +134,7 @@ L0:
   ret void
 }
 
-define internal i32 @"lambda.16"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.15"(ptr %closure, i32 %a0) {
 L0:
   %v18 = alloca i32, align 4
   store i32 %a0, ptr %v18, align 4
@@ -143,11 +143,11 @@ L0:
   ret i32 %t1
 }
 
-define internal i32 @"lambda.15"(ptr %closure, i8 %a0) {
+define internal i32 @"lambda.16"(ptr %closure, i8 %a0) {
 L0:
   %v20 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v20, align 1
-  %t0 = call i32 @"lambda.16"(ptr %v20, i32 42)
+  %t0 = call i32 @"lambda.15"(ptr %v20, i32 42)
   ret i32 %t0
 }
 
@@ -160,7 +160,7 @@ L0:
   ret i32 %t1
 }
 
-define internal i32 @"lambda.17"(ptr %closure, i8 %a0) {
+define internal i32 @"lambda.18"(ptr %closure, i8 %a0) {
 L0:
   %v20 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v20, align 1
@@ -180,19 +180,19 @@ L0:
   %v30 = alloca [4 x i8], align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 @"?twice@@3V<lambda_1>@0?A0x74C3D617@@A", i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
-  call void @"lambda.6"(ptr @"?give@@3V<lambda_1>@0?A0x74C3D617@@A", ptr sret([4 x i8]) align 4 %m1, i8 %t0)
+  call void @"lambda.7"(ptr @"?give@@3V<lambda_1>@0?A0x74C3D617@@A", ptr sret([4 x i8]) align 4 %m1, i8 %t0)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v29, ptr align 4 %m1, i64 4, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 @"?made@@3V<lambda_1>@0?A0x74C3D617@@A", i64 1, i1 false)
   %t1 = load i8, ptr %m2, align 1
-  call void @"lambda.9"(ptr @"?l1@@3V<lambda_2>@List@?A0x74C3D617@@A", ptr sret([4 x i8]) align 4 %m3, i8 %t1)
+  call void @"lambda.10"(ptr @"?l1@@3V<lambda_2>@List@?A0x74C3D617@@A", ptr sret([4 x i8]) align 4 %m3, i8 %t1)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v30, ptr align 4 %m3, i64 4, i1 false)
   %t2 = call i32 @"lambda.4"(ptr %v30)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m4, ptr align 1 @"?add@@3V<lambda_1>@0?A0x74C3D617@@A", i64 1, i1 false)
   %t3 = load i8, ptr %m4, align 1
-  %t4 = call i32 @"lambda.15"(ptr @"?give@@3V<lambda_1>@0?A0x74C3D617@@A", i8 %t3)
+  %t4 = call i32 @"lambda.16"(ptr @"?give@@3V<lambda_1>@0?A0x74C3D617@@A", i8 %t3)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m5, ptr align 1 @"?sum@@3V<lambda_1>@0?A0x74C3D617@@A", i64 1, i1 false)
   %t5 = load i8, ptr %m5, align 1
-  %t6 = call i32 @"lambda.17"(ptr @"?give@@3V<lambda_1>@0?A0x74C3D617@@A", i8 %t5)
+  %t6 = call i32 @"lambda.18"(ptr @"?give@@3V<lambda_1>@0?A0x74C3D617@@A", i8 %t5)
   %t7 = call i32 @"lambda.3"(ptr %v29)
   %t8 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t7, i32 %t6, i32 %t4, i32 %t2)
   ret i32 0

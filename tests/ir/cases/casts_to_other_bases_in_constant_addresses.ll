@@ -84,7 +84,16 @@ L0:
 
 @"?bo@@3_NA" = dso_local global [1 x i8] zeroinitializer, align 1
 
-@"?ad@@3_KA" = dso_local global i64 0, align 8
+define internal void @"global.init.5"() {
+L0:
+  %t0 = ptrtoint ptr @"?e@@3UE@@A" to i64
+  %t1 = ptrtoint ptr @"?e@@3UE@@A" to i64
+  %t2 = sub i64 %t0, %t1
+  store i64 %t2, ptr @"?ad@@3_KA", align 8
+  ret void
+}
+
+@"?ad@@3_KA" = dso_local global [8 x i8] zeroinitializer, align 8
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -202,6 +211,7 @@ L0:
   call void @"global.init.2"()
   call void @"global.init.3"()
   call void @"global.init.4"()
+  call void @"global.init.5"()
   ret void
 }
 

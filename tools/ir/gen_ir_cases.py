@@ -75,6 +75,7 @@ HOST_DIFFERENCES = {
     "a_destructor_that_may_throw_destroys_the_rest": "catching needs the Windows runtime",
     "a_function_try_block_of_a_destructor": "catching needs the Windows runtime",
     "a_constructor_that_throws_frees_with_the_size": "catching needs the Windows runtime",
+    "a_template_placement_delete_frees_when_a_constructor_throws": "catching needs the Windows runtime",
     "destructors_nobody_wrote_and_virtual_bases_when_one_throws": "catching needs the Windows runtime",
     "destructors_run_as_an_exception_passes": "catching needs the Windows runtime",
     "a_static_variable_made_beside_a_structured_try": "structured exceptions are Windows'",

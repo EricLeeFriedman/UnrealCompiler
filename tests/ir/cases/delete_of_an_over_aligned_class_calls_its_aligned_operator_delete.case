@@ -1,0 +1,15 @@
+typedef decltype(sizeof 0) size_t;
+namespace std { enum class align_val_t : size_t {}; }
+extern "C" void* malloc(size_t); extern "C" void free(void*);
+int seen = 0;
+struct Own { int v; static void* operator new(size_t n, std::align_val_t) { return malloc(n); } static void operator delete(void* p, std::align_val_t a) { seen = seen * 5 + static_cast<int>(a); free(p); } static void* operator new(size_t n) { return malloc(n); } static void operator delete(void* p) { seen = seen * 5 + 1; free(p); } };
+struct alignas(32) OwnA : Own {};
+struct SA { int v; void operator delete(void* p, size_t n, std::align_val_t a) { seen = seen * 5 + static_cast<int>(n + static_cast<size_t>(a)); free(p); } void operator delete(void* p, size_t n) { seen = seen * 5 + static_cast<int>(n); free(p); } void* operator new(size_t n) { return malloc(n); } void* operator new(size_t n, std::align_val_t) { return malloc(n); } };
+struct alignas(32) SAA : SA {};
+int run() {
+    delete new Own;
+    delete new OwnA;
+    delete new SA;
+    delete new SAA;
+    return seen;
+}

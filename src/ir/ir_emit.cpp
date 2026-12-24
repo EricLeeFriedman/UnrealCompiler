@@ -4105,9 +4105,9 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
     // (Where a destructor in it may throw, what is not yet ended is still destroyed.)
     const bool may_throw = ending_throws(s, type) == 1;
     const u32 whole = e->temp_count;
-    const RecordLayout* order[32] = {};
+    const RecordLayout* order[32];  // plain-data-ok: filled to vbases by collect_vbases, for a class with virtual bases only
+    u32 vbase_listed[32];           // plain-data-ok: where each is among the temporaries, filled where it is read
     u32 vbases = 0;
-    u32 vbase_listed[32] = {};  // where each is among the temporaries
     if (!part && layout.vbase_count != 0 && !collect_vbases(s, &layout, order, &vbases, 32, 0)) {
         fail(e, "an object with more virtual bases than are followed");
         return;
@@ -15143,6 +15143,35 @@ static bool is_destroying_delete(Sema* s, const Type& ft) {
 // one with no placement arguments (`allocator` 0), of the class's own ones the one told the alignment for a type aligned more than
 // the allocator aligns, and one not told the size before one that is. For one with them, the one with the same parameters after the
 // first. 1 if found, 0 if it is the global one that is called, -1 for none.
+// How many templates "operator delete" in `scope` (a class's instance `inst`, or 0) have a specialization of the parameters
+// a placement allocation function of type `like` calls for, [expr.new]: its own, the first a "void*". The one found in *out.
+static int deduced_delete(Sema* s, u32 scope, u32 name, u32 inst, const Type& like, Entity* out) {
+    const Parser* p = s->p;
+    if (like.kind != TypeKind::Function || like.c == 0 || like.c > 16) return 0;
+    QualType params[16] = {};
+    params[0] = type_pointer(s, type_builtin(s, Builtin::Void));
+    for (u32 k = 1; k < like.c; ++k) params[k] = s->type_lists.data[like.b + k];
+    Expr wanted = {};
+    wanted.type = type_function(s, type_builtin(s, Builtin::Void), params, like.c, like.flags & kTypeVariadic);
+    const u32* latest = p->names.find((u64{scope} << 32) | name);
+    int count = 0;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::FunctionTemplate || d.target == 0) continue;
+        u32 made = 0;
+        if (deduce_call(s, x, inst, nullptr, 0, &wanted, kDeduceAddress, &made) != 1 || made == 0) continue;
+        const QualType type = decl_type(s, d.target, made);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        const Type ft = canonical_type(s, type);
+        bool same = ft.kind == TypeKind::Function && ft.c == like.c;
+        for (u32 k = 0; k < like.c && same; ++k) same = canonical(s, s->type_lists.data[ft.b + k]) == canonical(s, params[k]);
+        if (!same) continue;
+        *out = Entity{d.target, made};
+        ++count;
+    }
+    return count;
+}
+
 static int matching_delete(Sema* s, QualType made, bool is_array, bool global, bool over_aligned, u32 allocator, u32 allocator_inst, Entity* out) {
     const Parser* p = s->p;
     const u32 name = is_array ? kNameOperatorDeleteArray : kNameOperatorDelete;
@@ -15160,6 +15189,7 @@ static int matching_delete(Sema* s, QualType made, bool is_array, bool global, b
         if (allocator == 0) return 0;
         if (home_scope(p, allocator).kind == ScopeKind::Class) return -1;  // (its class has none: the global ones take no such arguments)
         scope = p->decls.data[allocator].scope;
+        while (p->scopes.data[scope].kind == ScopeKind::TemplateParams) scope = p->scopes.data[scope].parent;
         inst = 0;
     }
     const u32* latest = p->names.find((u64{scope} << 32) | name);
@@ -15192,6 +15222,11 @@ static int matching_delete(Sema* s, QualType made, bool is_array, bool global, b
         if (fits <= best) continue;
         best = fits;
         *out = Entity{x, inst};
+    }
+    if (allocator != 0) {
+        const int templates = deduced_delete(s, scope, name, inst, like, out);
+        // (A function and a template's that both match: neither is called, as clang has it.)
+        if (templates != 0) return templates == 1 && best == 0 ? 1 : -1;
     }
     return best > 0 ? 1 : -1;
 }
@@ -32702,6 +32737,7 @@ static void emit_deleter(Module* m, QualType type) {
     u32 delete_inst = 0;
     u32 frees = 0;       // the operator delete called, 0 for the global one
     bool frees_sized = false;
+    bool frees_aligned = false;
     // A destroying one, if there is any, is the one called: of those the form told the alignment
     // where the type needs it, and then the one not told the size.
     u32 destroying = 0;
@@ -32713,7 +32749,6 @@ static void emit_deleter(Module* m, QualType type) {
         const Parser* p = s->p;
         u32 scope = p->decls.data[own_delete].scope;
         const u32* latest = p->names.find((u64{scope} << 32) | kNameOperatorDelete);
-        u32 sized = 0;
         for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
             const Decl& d = p->decls.data[x];
             if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
@@ -32732,15 +32767,19 @@ static void emit_deleter(Module* m, QualType type) {
                 }
                 continue;
             }
-            if (ft.c == 1) frees = x;
-            Scalar second = ft.c == 2 ? scalar_of(s, s->type_lists.data[ft.b + 1]) : Scalar{};
-            if (ft.c == 2 && second.kind == kInt && second.bits == 64 && !second.is_signed) sized = x;
         }
-        if (frees == 0 && sized != 0) {
-            frees = sized;
-            frees_sized = true;
+        // (Else the form "delete" calls: the one told the alignment where the type needs it.)
+        Entity by = {};
+        if (destroying != 0) {
+            frees = destroying;
+        } else if (matching_delete(s, type, false, false, align > 16, 0, 0, &by) == 1) {
+            frees = by.decl;
+            const QualType bt = decl_type(s, by.decl, by.inst);
+            const Type ft = canonical_type(s, bt);
+            const bool aligned = ft.c > 1 && canonical_type(s, s->type_lists.data[ft.b + ft.c - 1]).kind == TypeKind::Enum;
+            frees_sized = ft.c - (aligned ? 1 : 0) == 2;
+            frees_aligned = aligned;
         }
-        if (destroying != 0) frees = destroying;
     }
     if (has_own != Found::No && frees == 0) {
         // (The table still names it: declared, so that the module is whole.)
@@ -32786,7 +32825,10 @@ static void emit_deleter(Module* m, QualType type) {
         u32 which = kCallDelete;
         if (frees != 0) {
             which = kCallFirstDelete + m->given_back_by.push(Entity{frees, delete_inst});
-            call = frees_sized ? kept_text(e, "(ptr %.*s, i64 %u)", S(whole), size) : kept_text(e, "(ptr %.*s)", S(whole));
+            call = kept_text(e, "(ptr %.*s", S(whole));
+            if (frees_sized) call = kept_text(e, "%.*s, i64 %u", S(call), size);
+            if (frees_aligned) call = kept_text(e, "%.*s, i64 %u", S(call), align);
+            call = kept_text(e, "%.*s)", S(call));
         } else if (align > 16) {
             call = kept_text(e, "@\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u, i64 %u)", S(whole), size, align);
             m->uses_delete_aligned = true;
@@ -32846,11 +32888,10 @@ static void emit_deleter(Module* m, QualType type) {
             if (destroying_aligned) putf(m->out, ", i64 %u", align);
             putf(m->out, ")\n  ret ptr %s\n}\n\n", self);
         } else {
-            if (frees_sized) {
-                putf(m->out, "  call void @\"%.*s\"(ptr %s, i64 %u)\n", S(free_name), self, size);
-            } else {
-                putf(m->out, "  call void @\"%.*s\"(ptr %s)\n", S(free_name), self);
-            }
+            putf(m->out, "  call void @\"%.*s\"(ptr %s", S(free_name), self);
+            if (frees_sized) putf(m->out, ", i64 %u", size);
+            if (frees_aligned) putf(m->out, ", i64 %u", align);
+            put(m->out, str_lit(")\n"));
             putf(m->out, "  br label %%L2\nL2:\n  ret ptr %s\n}\n\n", self);
         }
     } else if (align > 16) {

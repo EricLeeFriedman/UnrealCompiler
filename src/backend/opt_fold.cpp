@@ -537,6 +537,17 @@ Operand fold_int(Folder* f) {
             if (x && y && x->op == OP_PTRTOINT && y->op == OP_PTRTOINT && t == T_I64) return fold_distance(f, x, y);
             if (x && x->op == OP_ADD && (x->a == inst->b || x->b == inst->b)) return x->a == inst->b ? x->b : x->a;
             if (y && y->op == OP_SUB && y->a == inst->a) return y->b;
+            // The distance of a number from itself with a constant added, as `Num - (Num - 1)` when the last element of an array goes.
+            const bool wider = x && y && x->op == OP_SEXT && y->op == OP_SEXT && x->b == y->b;
+            const auto without_added = [&](Operand o, i64* added) {
+                const Inst* sum = made_by(f, o);
+                if (!sum || sum->op != OP_ADD || (wider && !(sum->flags & F_NSW)) || !int_value(m, sum->b, sum->type, added)) return o;
+                return sum->a;
+            };
+            i64 more = 0, less = 0;
+            if (without_added(wider ? x->a : inst->a, &more) == without_added(wider ? y->a : inst->b, &less)) {
+                return int_operand(m, t, extend(static_cast<u64>(more) - static_cast<u64>(less), bits));
+            }
             // (Without some of its bits.)
             if (y && y->op == OP_AND && y->a == inst->a && int_value(m, y->b, t, &b)) *inst = make_inst(OP_AND, t, inst->a, int_operand(m, t, extend(~static_cast<u64>(b), bits)));
             return 0;

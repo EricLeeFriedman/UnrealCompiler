@@ -3,8 +3,8 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local <2 x i64> @"?mul_u@@YA?AT__m128i@@T?$__vector@H$03@__clang@@0@Z"(<4 x i32> %a0, <4 x i32> %a1) {
 L0:
-  %v13 = alloca <4 x i32>, align 1
-  %v14 = alloca <4 x i32>, align 1
+  %v13 = alloca <4 x i32>, align 16
+  %v14 = alloca <4 x i32>, align 16
   store <4 x i32> %a0, ptr %v13, align 1
   store <4 x i32> %a1, ptr %v14, align 1
   %t0 = load <4 x i32>, ptr %v13, align 1
@@ -21,8 +21,8 @@ L0:
 
 define dso_local <2 x i64> @"?mul_s@@YA?AT__m128i@@T?$__vector@H$03@__clang@@0@Z"(<4 x i32> %a0, <4 x i32> %a1) {
 L0:
-  %v16 = alloca <4 x i32>, align 1
-  %v17 = alloca <4 x i32>, align 1
+  %v16 = alloca <4 x i32>, align 16
+  %v17 = alloca <4 x i32>, align 16
   store <4 x i32> %a0, ptr %v16, align 1
   store <4 x i32> %a1, ptr %v17, align 1
   %t0 = load <4 x i32>, ptr %v16, align 1

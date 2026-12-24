@@ -1026,14 +1026,31 @@ const char* reg_type(Scalar sc) {
 const char* mem_type(Scalar sc) { return sc.kind == kBool ? "i8" : reg_type(sc); }
 
 u32 scalar_align(Scalar sc) {
-    // (Where it stands alone a vector is aligned to its size, but a member of a packed class
-    // may be anywhere: loads and stores claim nothing about where it is, and LLVM aligns the
-    // slots it keeps as it likes.)
+    // (Where it stands alone a vector is aligned to its size, see variable_align, but a member of a packed class
+    // may be anywhere: loads and stores claim nothing about where it is.)
     if (sc.kind == kVector) return 1;
     if (sc.kind == kInt && sc.bits < 64 && sc.bits != 8 && sc.bits != 16 && sc.bits != 32) return sc.bits <= 8 ? 1 : sc.bits <= 16 ? 2 : sc.bits <= 32 ? 4 : 8;  // (a _BitInt)
     if (sc.kind == kMember) return sc.lane_float ? 8 : 4;
     return sc.kind == kPointer || sc.kind == kPair ? 8 : sc.kind == kBool ? 1 : sc.bits / 8u;
 }
+
+// How many bytes a value of `sc` is in memory.
+static u32 scalar_size(Scalar sc) {
+    switch (sc.kind) {
+        case kVector: {
+            u32 lanes = 1;
+            while (lanes < sc.lanes) lanes *= 2;
+            return lanes * (sc.bits / 8u);
+        }
+        case kPair: return 16;
+        case kMember: return !sc.lane_float ? sc.bits * 4u : sc.bits == 4 ? 24 : 16;
+        case kComplex: return sc.bits / 4u;
+        default: return scalar_align(sc);
+    }
+}
+
+// The alignment of a variable or a temporary of `sc`: a vector's is its size, which whoever has its address may count on.
+static u32 variable_align(Scalar sc) { return sc.kind == kVector ? scalar_size(sc) : scalar_align(sc); }
 
 bool is_reference(Sema* s, QualType type) {
     TypeKind kind = canonical_type(s, type).kind;
@@ -1837,7 +1854,7 @@ bool put_object_type(Sema* s, Arena* a, QualType type, u32* align) {
     Scalar sc = scalar_of(s, type);
     if (sc.kind == kNone || sc.kind == kVoid) return false;
     put(a, str_from_cstr(mem_type(sc)));
-    *align = scalar_align(sc);
+    *align = variable_align(sc);
     return true;
 }
 
@@ -2704,7 +2721,7 @@ Str reference_to(Emit* e, Val object, QualType referred) {
             fail(e, "a reference bound to the value a conversion function makes");
             return Str{};
         }
-        Str slot = temp_slot(e, scalar_align(sc), scalar_align(sc));
+        Str slot = temp_slot(e, scalar_size(sc), variable_align(sc));
         store(e, made, slot);
         return slot;
     }
@@ -6807,8 +6824,8 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
             std::memcpy(&pattern, &number, sizeof(pattern));
             std::snprintf(value, 32, "0x%016llX", static_cast<unsigned long long>(pattern));
         }
-    } else if (ok && (c.kind == TypeKind::Record || c.kind == TypeKind::Array)) {
-        // An object or an array with nothing to make it from: zeros.
+    } else if (ok && (c.kind == TypeKind::Record || c.kind == TypeKind::Array || c.kind == TypeKind::Vector)) {
+        // An object, an array or a vector with nothing to make it from: zeros.
         bool empty = d.init == 0 || ((p->nodes.data[d.init].kind == NodeKind::InitList || p->nodes.data[d.init].kind == NodeKind::ParenInit) && p->nodes.data[d.init].first == 0);
         ok = empty && bytes_type(s, type, 0) && !needs_destruction(s, type, 0);
         // (No constructor to run, of the object's or its elements' class, that leaves anything
@@ -11170,8 +11187,7 @@ Val conditional_made(Emit* e, u32 node, Str into) {
                 if (v.scalar.kind == kNone || v.scalar.kind == kVoid || sc.kind == kNone) return fail(e, "a conditional whose operand is not an lvalue");
                 Val held = convert(e, v, typed.type & ~kQualMask, false);
                 if (e->why != nullptr) return Val{};
-                u32 bytes = held.scalar.kind == kVector ? held.scalar.lanes * (held.scalar.bits / 8u) : scalar_align(held.scalar);
-                Str holder = temp_slot(e, bytes, bytes);
+                Str holder = temp_slot(e, scalar_size(held.scalar), variable_align(held.scalar));
                 store(e, held, holder);
                 v.text = holder;
             }
@@ -12054,7 +12070,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     if (e->why != nullptr) return Val{};
                     value = convert(e, value, made_type, false);
                     if (e->why != nullptr) return Val{};
-                    converted = temp_slot(e, scalar_align(made_scalar), scalar_align(made_scalar));
+                    converted = temp_slot(e, scalar_size(made_scalar), variable_align(made_scalar));
                     store(e, value, converted);
                 }
                 if (converted.len == 0 && canonical_type(s, made_type).kind == TypeKind::Array) {
@@ -12125,9 +12141,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     Val made = convert(e, referred, to, false);
                     if (e->why != nullptr) return Val{};
                     if (made.scalar.kind == kNone || made.scalar.kind == kVoid) return fail(e, "a reference bound to a temporary of this type");
-                    // (A vector standing alone is aligned to its size, which whoever takes the reference may count on.)
-                    u32 holder_size = made.scalar.kind == kVector ? made.scalar.lanes * (made.scalar.bits / 8u) : made.scalar.kind == kPair ? 16 : scalar_align(made.scalar);
-                    Str holder = temp_slot(e, holder_size, holder_size);
+                    Str holder = temp_slot(e, scalar_size(made.scalar), variable_align(made.scalar));
                     store(e, made, holder);
                     referred.text = holder;
                 } else {
@@ -19640,7 +19654,7 @@ Val cast_expr(Emit* e, u32 node) {
             }
             Val made = convert(e, object, referred & ~kQualMask, true);
             if (e->why != nullptr) return Val{};
-            Str holder = temp_slot(e, scalar_align(made.scalar), scalar_align(made.scalar));
+            Str holder = temp_slot(e, scalar_size(made.scalar), variable_align(made.scalar));
             store(e, made, holder);
             Val v = {};
             v.text = holder;
@@ -20125,7 +20139,7 @@ static Val co_await_expr(Emit* e, u32 node) {
             Scalar sc = scalar_of(s, taken);
             if (sc.kind == kNone || sc.kind == kVoid) return fail(e, "a co_yield of a list of this type");
             made.scalar = sc;
-            made.text = temp_slot(e, scalar_align(sc), scalar_align(sc));
+            made.text = temp_slot(e, scalar_size(sc), variable_align(sc));
             store(e, convert(e, rvalue_for(e, given, taken), taken, false), made.text);
         }
         if (e->why != nullptr) return Val{};
@@ -23498,15 +23512,15 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         object = referent_for(e, object, type);
         if (e->why != nullptr) return;
         bool number_held = false;
-        if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
-            // A number or a pointer, "auto&& v = Invoke(Projection, x);": a temporary of the
+        if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid) {
+            // A number, a vector or a pointer, "auto&& v = Invoke(Projection, x);": a temporary of the
             // type referred to made of it, which lives as long as the function, so as long as
             // the reference.
             Scalar held = scalar_of(s, referred);
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
-            if (held.kind == kNone || held.kind == kVoid || held.kind == kVector || !sema_size_align(s, referred, &size, &align, &why)) {
+            if (held.kind == kNone || held.kind == kVoid || !sema_size_align(s, referred, &size, &align, &why)) {
                 fail(e, "a reference bound to a temporary");
                 return;
             }
@@ -28710,7 +28724,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             put(e->out, str_lit("  "));
             put_slot(e, params[i]);
             if (passed[i].how == kPassScalar) {
-                putf(e->out, " = alloca %s, align %u\n", mem_type(passed[i].scalar), scalar_align(passed[i].scalar));
+                putf(e->out, " = alloca %s, align %u\n", mem_type(passed[i].scalar), variable_align(passed[i].scalar));
                 debug_var(e, params[i], s->type_lists.data[ft.b + i], i + first_arg, false);
             } else if (passed[i].how == kPassCoerced) {
                 putf(e->out, " = alloca [%u x i8], align %u\n", passed[i].size, passed[i].align);
@@ -29659,10 +29673,10 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             if (knr_own != 0) {
                 // (A parameter of an old-style C function, passed promoted: kept as its own type.)
                 Scalar kept = scalar_of(s, knr_own);
-                putf(e->out, " = alloca %s, align %u\n", mem_type(kept), scalar_align(kept));
+                putf(e->out, " = alloca %s, align %u\n", mem_type(kept), variable_align(kept));
                 debug_var(e, params[i], knr_own, i + 1 + (has_this ? 1 : 0), false);
             } else if (passed[i].how == kPassScalar) {
-                putf(e->out, " = alloca %s, align %u\n", mem_type(passed[i].scalar), scalar_align(passed[i].scalar));
+                putf(e->out, " = alloca %s, align %u\n", mem_type(passed[i].scalar), variable_align(passed[i].scalar));
                 debug_var(e, params[i], param_type, i + 1 + (has_this ? 1 : 0), false);
             } else if (passed[i].how == kPassCoerced) {
                 putf(e->out, " = alloca [%u x i8], align %u\n", passed[i].size, passed[i].align);
@@ -30081,7 +30095,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         return;
     }
     Str section = section_text(s, m->scratch, var, ", ");
-    putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(scalar_align(sc), sema_decl_align(s, var, 0)));
+    putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(variable_align(sc), sema_decl_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
 
@@ -30508,7 +30522,7 @@ static void emit_variable_here(Module* m, u32 var) {
         put(m->out, text);
     }
     Str section = section_text(s, m->scratch, var, ", ");
-    putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(scalar_align(sc), sema_decl_align(s, var, 0)));
+    putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(variable_align(sc), sema_decl_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
 
@@ -37305,7 +37319,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             putf(out, sc.kind == kFloat ? "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %s%s%s %s 0x%016llX, comdat, align %u\n\n"
                                         : "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %s%s%s %s %llu, comdat, align %u\n\n",
                  S(used.name), S(used.name), shared, per_thread ? "thread_local " : "", (qt_quals(canonical(s, var_type)) & kQualConst) ? "constant" : "global", mem_type(sc),
-                 static_cast<unsigned long long>(member_bits), scalar_align(sc));
+                 static_cast<unsigned long long>(member_bits), variable_align(sc));
             continue;
         }
         if (var_template || inline_member) {

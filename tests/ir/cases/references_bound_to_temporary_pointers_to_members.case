@@ -1,0 +1,22 @@
+struct A {
+  virtual int f(int x) { return x + 1; }
+  int d;
+};
+struct V : virtual A {
+  int f(int x) override { return x + z; }
+  int z;
+  int y;
+};
+int call(int (V::*const& m)(int), V& v, int k) {
+  int pad[4] = {1, 2, 3, 4};
+  return (v.*m)(k) + pad[3];
+}
+int get(int V::*const& m, V& v) { return v.*m; }
+int run() {
+  V v;
+  v.z = 10;
+  v.y = 20;
+  int V::*const& q = &V::z;
+  int (V::*&& w)(int) = &V::f;
+  return call(&V::f, v, 5) + 100 * get(&V::y, v) + 10000 * (v.*q) + 1000000 * (v.*w)(2);
+}

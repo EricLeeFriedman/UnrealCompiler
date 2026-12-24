@@ -46,11 +46,11 @@ L0:
 
 define dso_local x86_vectorcallcc i32 @"?spill@@YQHT__m128@@0000UH2@@@Z"(<4 x float> %a0, <4 x float> %a1, <4 x float> %a2, <4 x float> %a3, <4 x float> %a4, ptr %a5) {
 L0:
-  %v28 = alloca <4 x float>, align 1
-  %v29 = alloca <4 x float>, align 1
-  %v30 = alloca <4 x float>, align 1
-  %v31 = alloca <4 x float>, align 1
-  %v32 = alloca <4 x float>, align 1
+  %v28 = alloca <4 x float>, align 16
+  %v29 = alloca <4 x float>, align 16
+  %v30 = alloca <4 x float>, align 16
+  %v31 = alloca <4 x float>, align 16
+  %v32 = alloca <4 x float>, align 16
   %v33 = alloca ptr, align 8
   store <4 x float> %a0, ptr %v28, align 1
   store <4 x float> %a1, ptr %v29, align 1
@@ -321,7 +321,7 @@ $"??_7S@@6B@" = comdat any
 define linkonce_odr dso_local x86_vectorcallcc float @"?first@S@@UEAQMT__m128@@@Z"(ptr %this, <4 x float> %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v40 = alloca <4 x float>, align 1
+  %v40 = alloca <4 x float>, align 16
   store ptr %this, ptr %this.addr, align 8
   store <4 x float> %a0, ptr %v40, align 1
   %t0 = sext i32 0 to i64

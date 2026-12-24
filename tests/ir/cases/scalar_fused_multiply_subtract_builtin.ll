@@ -41,9 +41,9 @@ L0:
 
 define internal <2 x double> @"?fmsub_sd@@YA?AU__m128d@@U1@00@Z"(<2 x double> %a0, <2 x double> %a1, <2 x double> %a2) "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+fma" {
 L0:
-  %v13 = alloca <2 x double>, align 1
-  %v14 = alloca <2 x double>, align 1
-  %v15 = alloca <2 x double>, align 1
+  %v13 = alloca <2 x double>, align 16
+  %v14 = alloca <2 x double>, align 16
+  %v15 = alloca <2 x double>, align 16
   store <2 x double> %a0, ptr %v13, align 1
   store <2 x double> %a1, ptr %v14, align 1
   store <2 x double> %a2, ptr %v15, align 1

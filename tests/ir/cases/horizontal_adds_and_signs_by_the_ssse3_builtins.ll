@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?sum4@@YAHT?$__vector@H$03@__clang@@@Z"(<4 x i32> %a0) {
 L0:
-  %v14 = alloca <4 x i32>, align 1
+  %v14 = alloca <4 x i32>, align 16
   store <4 x i32> %a0, ptr %v14, align 1
   %t0 = sext i32 0 to i64
   %t1 = mul i64 %t0, 4
@@ -32,7 +32,7 @@ L0:
 
 define dso_local i32 @"?sum8@@YAHT?$__vector@F$07@__clang@@@Z"(<8 x i16> %a0) {
 L0:
-  %v16 = alloca <8 x i16>, align 1
+  %v16 = alloca <8 x i16>, align 16
   %v18 = alloca i32, align 4
   %v19 = alloca i32, align 4
   store <8 x i16> %a0, ptr %v16, align 1

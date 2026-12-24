@@ -127,7 +127,18 @@ returned is made in `rax` or `xmm0` (`returned_registers`), so a small function 
 that operand's register, asks for the register the result will have. Of two operands that may change places it is
 the one that is not kept: `mask & (n + 1)`. A value that is only on the stack is used from there by arithmetic and compares. A number of 32 bits that is
 widened with zeroes is read from the narrow one's register or slot, kept in 64 bits, when nothing can be above it
-or one move before a loop sees to that (`drop_widening`), so a loop's counter that also indexes something has one register. A function that handles exceptions keeps the older rule: a register from the first to the last block that uses the value.
+or one move before a loop sees to that (`drop_widening`), so a loop's counter that also indexes something has one register.
+A value that one block makes and needs after a call competes for a callee-saved register like those of several blocks do
+(`past_a_call`): it would be written to the frame before the call and read again after it.
+Only a function with an `indirectbr` keeps the older rule: a register from the first to the last block that uses the value.
+
+**Functions in several parts.** Where a value is live is followed through the funclets, but it takes its register only in the
+blocks of its own part (`find_parts_of`), as each funclet saves what it changes. An `invoke` is a call at the end of its block:
+what is live on either way out of it, or given to a phi after it, is in a register that calls keep (`end_of`).
+
+**Memory changed in place.** `x += y`, where nothing between the load and the store writes memory, is one instruction
+(`find_update`), and so is an atomic addition of which the program asks no more than whether it leaves a zero
+(`only_zero_asked`), as every release of a shared object does.
 
 **Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. When none is,
 the value goes to memory that is not used for the longest time (`used_last`, up to 48 instructions ahead). For vectors
@@ -137,9 +148,9 @@ the instruction that uses it when no register is free.
 
 **What may be in a register.** A value or variable that only the function itself uses keeps its
 callee-saved register: the unwinder brings those back to what they were at the call before it goes on.
-Whatever two parts use is in the frame. So is a variable of the program that only a funclet uses, as it
+Whatever two parts use is in the frame. If the function itself makes it, once, it may have a register there as well
+(`doubled`): it is written to the frame when it is made, and only the funclets read it from there. So is a variable of the program that only a funclet uses, as it
 may hold something from the last time the funclet ran.
-The address of a coroutine's frame has a register for the function and a slot for the funclets, as nothing changes it.
 
 **Return addresses.** The unwinder looks up where a call returns to, which is the start of whatever
 comes next. In a function with handlers there is a `nop` where that would be another call or the

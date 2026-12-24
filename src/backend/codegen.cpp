@@ -1439,10 +1439,10 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     Unwind unwind = {};
     write_prologue(c, &prologue, Prologue{0, c->saved, c->stack_bytes, c->xmm_saves, c->saves_arguments, c->dynamic_stack}, &unwind);
     u32 prologue_size = asm_at(&prologue);
-    // (Inline assembly may count on where its bytes are. Loops are at a multiple of LOOP_ALIGN in the body then.)
-    if (c->has_asm && c->aligned) pad_nops(&prologue, (0u - prologue_size) & (LOOP_ALIGN - 1));
+    // (Inline assembly may count on where its bytes are: jumps stay as they are. Loops are at a multiple of LOOP_ALIGN in the body then.)
+    if (c->keeps_places && c->aligned) pad_nops(&prologue, (0u - prologue_size) & (LOOP_ALIGN - 1));
     u32 shift = asm_at(&prologue);
-    if (!c->has_asm) shorten_jumps(c, shift);
+    if (!c->keeps_places) shorten_jumps(c, shift);
     // Tables go after the code, four bytes for each value: how far its block is from the table.
     u32 body_size = asm_at(a);
     u32 own_size = c->parts.count ? c->parts[0].end : body_size;

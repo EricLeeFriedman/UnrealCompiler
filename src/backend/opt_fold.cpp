@@ -700,6 +700,33 @@ Operand cast_elements(Folder* f) {
     return constant_vector(m, inst.type, elems);
 }
 
+// What is cut to 64 bits from `x`, of 128. The lower half of a product of two widened numbers is their product. The upper
+// half stays as it is written, which the code generator knows, but for one of constants.
+Operand fold_half_product(Folder* f, const Inst* x) {
+    Module* m = f->m;
+    i64 by = 0;
+    const bool high = (x->op == OP_LSHR || x->op == OP_ASHR) && small_i128(m, x->b, &by) && by == 64;
+    if (high) x = made_by(f, x->a);
+    if (!x || x->op != OP_MUL) return 0;
+    auto narrow = [&](Operand o) -> Operand {
+        i64 value = 0;
+        if (small_i128(m, o, &value)) return !high || value >= 0 ? op_imm(value) : 0;
+        const Inst* wide = made_by(f, o);
+        return wide && (wide->op == OP_ZEXT || (wide->op == OP_SEXT && !high)) && wide->b == T_I64 ? wide->a : 0;
+    };
+    const Operand p = narrow(x->a), q = narrow(x->b);
+    if (!p || !q) return 0;
+    if (!high) {
+        *f->inst = make_inst(OP_MUL, T_I64, p, q);
+        return fold_int(f);
+    }
+    i64 a = 0, b = 0;
+    if (!int_value(m, p, T_I64, &a) || !int_value(m, q, T_I64, &b)) return 0;
+    const u64 a0 = static_cast<u32>(a), a1 = static_cast<u64>(a) >> 32, b0 = static_cast<u32>(b), b1 = static_cast<u64>(b) >> 32;
+    const u64 low = a0 * b0, one = a1 * b0 + (low >> 32), other = a0 * b1 + (one & 0xFFFFFFFF);
+    return int_operand(m, T_I64, static_cast<i64>(a1 * b1 + (one >> 32) + (other >> 32)));
+}
+
 Operand fold_cast(Folder* f) {
     Module* m = f->m;
     Inst* inst = f->inst;
@@ -770,10 +797,12 @@ Operand fold_cast(Folder* f) {
                 const Operand less = only_for(f, inst->a, from, mask_of(to_bits));
                 if (less != inst->a) inst->flags = 0;
                 inst->a = less;
+            } else if (from == T_I128 && to == T_I64) {
+                return fold_half_product(f, x);
             }
             return 0;
         case OP_ZEXT:
-            if (x->op == OP_ZEXT) {
+            if (x->op == OP_ZEXT && to != T_I128) {  // (which the generator wants from 64 bits)
                 inst->a = x->a;
                 inst->b = x->b;
             } else if (x->op == OP_TRUNC && x->b == to && to_bits && to_bits <= 64) {
@@ -782,7 +811,7 @@ Operand fold_cast(Folder* f) {
             }
             return 0;
         case OP_SEXT:
-            if (x->op == OP_SEXT || (x->op == OP_ZEXT && x->b != from)) {
+            if ((x->op == OP_SEXT || (x->op == OP_ZEXT && x->b != from)) && to != T_I128) {
                 inst->op = x->op;
                 inst->a = x->a;
                 inst->b = x->b;

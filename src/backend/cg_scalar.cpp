@@ -13,7 +13,8 @@ void extend_reg(FnCg* c, Reg to, Reg from, u32 bits, bool sign, u32 size) {
     } else if (bits == 16) {
         x_rr(a, x_size(sign ? X_MOVSX16 : X_MOVZX16, sign ? size : 4), to, from);
     } else if (bits == 32) {
-        if (sign && size == 8) x_rr(a, X_MOVSXD, to, from);
+        if (sign && size == 8 && to == RAX && from == RAX) cdqe(a);
+        else if (sign && size == 8) x_rr(a, X_MOVSXD, to, from);
         else mov_rr(a, 4, to, from);
     } else if (bits >= 64) {
         if (to != from) mov_rr(a, 8, to, from);
@@ -241,6 +242,19 @@ void gen_divide(FnCg* c, u32 i, const Inst& inst) {
     def_from(c, i, rest ? RDX : RAX, !sign || ti.bits == 32 ? VF_ZX : u8{0});
 }
 
+// The upper half of a product of two numbers of 64 bits.
+void gen_high_product(FnCg* c, u32 i, const Inst& inst) {
+    claim(c, RDX);
+    const bool swap = !is_value(inst.b);  // (A constant has to be in a register, and rax is one it can be in.)
+    const Operand x = swap ? inst.b : inst.a, y = swap ? inst.a : inst.b;
+    load_fixed(c, RAX, x, T_I64);
+    const Reg by = y == x ? RAX : use_reg(c, y, T_I64);
+    consume(c, x);
+    consume(c, y);
+    unary_r(&c->a, (inst.flags & MUL_HIGH_SIGNED) ? UN_IMUL : UN_MUL, 8, by);
+    def_from(c, i, RDX, 0);
+}
+
 // Whether a value is only on the stack.
 bool in_frame(FnCg* c, Operand o) {
     if (!is_value(o)) return false;
@@ -262,6 +276,7 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     if (inst.op == OP_SHL || inst.op == OP_LSHR || inst.op == OP_ASHR) return gen_shift(c, i, inst);
     if (inst.op == OP_UDIV || inst.op == OP_SDIV || inst.op == OP_UREM || inst.op == OP_SREM) return gen_divide(c, i, inst);
+    if (inst.op == OP_MUL && (inst.flags & (MUL_HIGH | MUL_HIGH_SIGNED))) return gen_high_product(c, i, inst);
     const TyInfo ti = type_info(c, inst.type);
     u8 clean = ti.bits == 32 ? VF_ZX : u8{0};
     Operand p = inst.a, q = inst.b;
@@ -310,7 +325,7 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
                 if (op == ALU_XOR && imm == -1) {
                     unary_r(a, UN_NOT, ti.size, to);  // (which leaves the flags as they are)
                 } else {
-                    alu_ri(a, op, ti.size, to, imm);
+                    alu_short_ri(a, op, ti.size, to, imm);
                     sets_zero_flag(c, ti.size, to);
                 }
             }
@@ -596,6 +611,12 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
     bool direct = ti.bits == 8 || ti.bits == 16 || ti.bits == 32 || ti.bits == 64;
     bool sign = predicate >= P_SGT;
     u32 size = direct ? ti.bits / 8 : ti.size;
+    if (is_deferred(c, p, OP_ATOMICRMW)) {
+        // (Whether what is there now is zero, which is what comparing with what was there comes to.)
+        gen_atomic_update(c, c->insts[op_payload(p) - 1]);
+        value_of(c, p)->uses = 0;
+        return one(int_cond(predicate));
+    }
     if (is_deferred(c, p, OP_AND)) {
         const Inst& mask = c->insts[op_payload(p) - 1];
         Operand k = mask.a, l = mask.b;

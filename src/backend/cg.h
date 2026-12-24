@@ -80,6 +80,7 @@ struct Var {
     u32 first, last;   // the blocks (by position) between which it is live
     bool gaps;         // a value: but not in all of them
     bool only_wanted;  // a value of one block that a phi is given: it is a variable only in that phi's register
+    bool past_a_call;  // (with only_wanted) or a value of one block that a call comes before the last use of: in any that calls keep
     u32 weight;        // accesses, eight times as many for each loop they are in
     TypeId type;
     u32 part;          // the only part of the function it is used in, or SEVERAL_PARTS
@@ -292,6 +293,7 @@ struct FnCg {
     u32 body_end;            // where the code that returns starts
     NotedValues* places;     // the values variables of the program are (Function::debug_note_count), or null
     bool has_asm;
+    bool keeps_places;  // inline assembly with more in it than a `nop`, which may count on where its bytes are
 
     bool aligned;            // offsets in the body are aligned as they are in memory
     Array<LoopPad> pads;
@@ -343,6 +345,8 @@ inline bool is_vector(FnCg* c, TypeId t) { return c->m->types.data[t].kind == TY
 // ---- analysis (cg_analyze.cpp) --------------------------------------------------------------------
 
 void analyze(FnCg* c);
+// Flags of an OP_MUL of 64 bits that only `analyze` sets: the upper half of the whole product is wanted.
+constexpr u16 MUL_HIGH = 1u << 14, MUL_HIGH_SIGNED = 1u << 15;
 // (cg_registers.cpp) Gives registers to the variables that matter most. `exact`: a value has its own
 // only where `uses` say that it is live, and else in every block from its first to its last.
 void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const Loop> loops);
@@ -350,6 +354,9 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
 // Calls visit(operand, type) for every value `inst` uses (not a phi's), and use_kind as below.
 enum UseKind : u8 { USE_PLAIN = 0, USE_ADDRESS /* of a load or store */, USE_STORED, USE_CONDITION, USE_PTR_BASE };
 
+// Whether an instruction is a call of a function. It takes what it passes from wherever that is, all at once, and what
+// it returns goes from rax or xmm0 to where it is wanted: such a value may be in any register up to it, or from it on.
+bool is_plain_call(FnCg* c, const Inst& inst);
 // Whether the function's arguments are in rcx, rdx, r8, r9 or the xmm registers of the same places, in their order.
 bool arguments_are_simple(FnCg* c);
 constexpr Reg ARG_GPR[4] = {RCX, RDX, R8, R9}, ARG_XMM[4] = {XMM0, XMM1, XMM2, XMM3};
@@ -510,6 +517,7 @@ void gen_alloca(FnCg* c, u32 i, const Inst& inst);
 void gen_ptradd(FnCg* c, u32 i, const Inst& inst);
 void gen_gep(FnCg* c, u32 i, const Inst& inst);
 void gen_atomicrmw(FnCg* c, u32 i, const Inst& inst);
+void gen_atomic_update(FnCg* c, const Inst& inst);  // of which nobody asks what was there, but perhaps whether it leaves a zero
 void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst);
 void gen_va_arg(FnCg* c, u32 i, const Inst& inst);
 void gen_extractvalue(FnCg* c, u32 i, const Inst& inst);

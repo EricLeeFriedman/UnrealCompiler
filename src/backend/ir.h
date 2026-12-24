@@ -561,6 +561,9 @@ void inst_operands(Module* m, const Function* f, const Inst* inst, Array<TypedOp
 // Appends the blocks an instruction can pass control to. An invoke's are its normal block, then its unwind block.
 void inst_successors(const Module* m, const Function* f, const Inst* inst, Array<u32>* out);
 
+// A constant of 128 bits that is a small number, with its sign.
+bool small_i128(const Module* m, Operand o, i64* out);
+
 // The same as places to write, for a pass that copies an instruction and gives the copy other operands: `extra`
 // is the function's extra words, `inst` an instruction whose extra words are in it.
 void inst_operand_slots(Module* m, u32* extra, Inst* inst, Array<Operand*>* out);

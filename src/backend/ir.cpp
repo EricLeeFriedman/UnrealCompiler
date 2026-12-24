@@ -471,6 +471,19 @@ void inst_operands(Module* m, const Function* f, const Inst* inst, Array<TypedOp
     walk_operands(m, function_extra(m, f), const_cast<Inst*>(inst), [&](Operand& slot, TypeId type) { out->push(TypedOperand{slot, type}); });
 }
 
+bool small_i128(const Module* m, Operand o, i64* out) {
+    if (op_kind(o) == OPK_IMM) {
+        *out = op_imm_value(o);
+        return true;
+    }
+    if (op_kind(o) != OPK_CONST) return false;
+    const Const k = m->consts[op_payload(o)];
+    if (k.type != T_I128 || k.kind != CK_BIGINT) return false;
+    const u64 low = m->words[static_cast<u32>(k.bits)], high = m->words[static_cast<u32>(k.bits) + 1];
+    *out = static_cast<i64>(low);
+    return high == (low >> 63 ? ~u64{0} : 0) && fits_imm(*out);
+}
+
 void inst_operand_slots(Module* m, u32* extra, Inst* inst, Array<Operand*>* out) {
     walk_operands(m, extra, inst, [&](Operand& slot, TypeId) { out->push(&slot); });
 }

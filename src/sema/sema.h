@@ -512,6 +512,9 @@ struct ClosureBind {
     u32 pack_types;  //   where its elements' types are in Sema::type_lists, and how many
     u32 pack_count;
     u32 outer_packs;  // Typer::outer_packs there
+    u32 own_values[4];  // Typer::own_values there, "[]<class... T>(T... a)" around it
+    TArg own_value_args[4];
+    u32 own_value_count;
 };
 UC_ASSERT_PLAIN_DATA(ClosureBind);
 

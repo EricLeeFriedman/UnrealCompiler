@@ -11048,7 +11048,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u32 name_tok = n.tok + 3;
             u32 decl = name_tok < s->p->toks.count && tok_is(s, n.tok + 1, Tok::Ellipsis) ? s->p->tok_ref.data[name_tok] : 0;
             // (Of a lambda's capture pack: as long as the pack it is made from.)
-            decl = init_capture_source(s->p, decl);
+            if (decl != 0) decl = made_pack_source(s, decl);
             if (decl != 0 && s->p->decls.data[decl].kind == DeclKind::Param && (s->p->decls.data[decl].flags & kDeclPack)) {
                 // (A lambda's "auto&&... Values", bound for one call: how many it is given.)
                 for (u32 i = s->pack_subs.count; i-- > 0;) {

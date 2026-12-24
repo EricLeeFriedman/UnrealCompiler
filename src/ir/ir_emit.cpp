@@ -27934,7 +27934,7 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             if (param_pack_count(s, init_capture_source(p, decl), e->typer.env.inst, &elements) && elements == 0) return;
             u32 source_types = e->pack_type_at;
             u32 source_count = e->pack_count;
-            const bool of_lambda = named != 0 && named != e->pack_param && !made && lambda_pack(&e->typer, named, &source_types, &source_count);
+            const bool of_lambda = named != 0 && named != e->pack_param && lambda_pack(&e->typer, named, &source_types, &source_count);
             if (named == 0 || (named != e->pack_param && !of_lambda)) {
                 fail(e, "a lambda's capture pack initialized from anything but the function's parameter pack");
                 return;

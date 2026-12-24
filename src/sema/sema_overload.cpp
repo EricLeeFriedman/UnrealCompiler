@@ -5653,7 +5653,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
                 continue;
             }
             if (count == 32) return -1;
-            virtual_seen |= bases[i].is_virtual;
+            virtual_seen |= bases[i].is_virtual != 0;
             stack[count++] = Entity{bases[i].decl, bases[i].inst};
         }
     }
@@ -6537,7 +6537,7 @@ static u32 unhidden_conversion(Sema* s, QualType from, u32 found, QualType to, u
         for (u32 i = 0; i < base_count; ++i) {
             if (bases[i].decl == 0) continue;
             if (count == 32) return found;
-            virtual_seen |= bases[i].is_virtual;
+            virtual_seen |= bases[i].is_virtual != 0;
             classes[count++] = Entity{bases[i].decl, bases[i].inst};
         }
     }

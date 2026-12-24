@@ -1880,6 +1880,17 @@ bool copy_object(Eval* e, const Value& given, Value* out) {
     return true;
 }
 
+// Parameter `v`, declared of type `type`, where that is a class by value that is not const: an
+// object of its own among the call's cells, so that what the body does to it is not done to the
+// argument.
+static bool own_parameter(Eval* e, QualType type, Value* v) {
+    Sema* s = e->s;
+    if (type == 0 || is_unresolved(s, type) || !is_record_value(s, *v)) return true;
+    const QualType declared = canonical(s, type);
+    if ((qt_quals(declared) & kQualConst) != 0 || canonical_type(s, declared).kind != TypeKind::Record) return true;
+    return slot_count(s, v->type, 0) == 0 || copy_object(e, *v, v);
+}
+
 // The object `slots` hold, kept in Sema::const_cells for as long as sema runs: one already there
 // with the same type and slots, or a new one. 0 if a slot points into a call's cells.
 u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
@@ -3606,7 +3617,7 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
         }
         case NodeKind::RangeFor: return exec_range_for(e, n, result, depth);
         case NodeKind::Assign: case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Comma: case NodeKind::Paren: case NodeKind::CStyleCast:
-        case NodeKind::Call: {
+        case NodeKind::Binary: case NodeKind::Conditional: case NodeKind::NamedCast: case NodeKind::Construct: case NodeKind::Fold: case NodeKind::Call: {
             // An expression as a statement: for what it writes.
             Value ignored = {};
             if (!eval(e, node, &ignored, depth + 1)) {
@@ -4564,6 +4575,7 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
     filled = filled && fill_frame(s, ctor, r.inst, full, full_count, &frame);
     Eval inner = {s, Env{r.inst, ctor}, Why::None, &frame, e->calls + 1, e->cells};
     inner.this_value = *out;
+    for (u32 i = 0; filled && i < frame.count; ++i) filled = own_parameter(&inner, decl_type(s, frame.decls[i], r.inst), &frame.values[i]);
     Value result = {};
     u32 delegated = delegating_init(s, fd.init, record, inner.env);
     bool made = filled && (delegated != 0 ? construct_delegated(&inner, record, delegated, depth + 1) : init_fields(&inner, record, fd.init, depth + 1));
@@ -5172,32 +5184,34 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
     return construct(e, type, args, typed, argc, out, depth);
 }
 
-// The template parameters of a lambda's own its parameters' types name,
-// "[]<uint32... I>(const T (&V)[N], TIntegerSequence<uint32, I...>)": what the arguments' types
-// make them, pushed on Sema::pack_subs for the body. Returns how many, for pack_end.
-static u32 bind_lambda_own(Sema* s, u32 lambda, u32 inst, const Value* args) {
-    const Parser* p = s->p;
-    u32 own[8] = {};
-    u32 own_count = lambda_own_params(s, lambda, own, 8);
-    if (own_count == 0) return 0;
-    TArg slots[8] = {};
-    const Node ln = p->nodes.data[lambda];
-    for (u32 param = ln.ref, i = 0; param != 0 && i < ln.op; param = p->decls.data[param].next, ++i) {
-        if (p->decls.data[param].flags & kDeclPack) break;
-        QualType declared = expr_decl_type(s, param, inst);
-        if (declared == 0 || !is_unresolved(s, declared) || args[i].type == 0) continue;
-        if (!deduce_own_params(s, own, own_count, declared, nullptr, args[i].type, slots)) return 0;
-    }
-    u32 pushed = 0;
-    for (u32 k = 0; k < own_count; ++k) {
-        if (slots[k].kind == ArgKind::None) continue;
-        PackSub sub = {};
-        sub.param = own[k];
-        sub.arg = slots[k];
-        s->pack_subs.push(sub);
-        ++pushed;
-    }
-    return pushed;
+// The types a generic lambda's parameters, packs and own template parameters have in the call with
+// arguments `typed` (and Sema::explicit_own), pushed on Sema::pack_subs for its body, as they are
+// where the call is generated. Returns how many, for pack_end.
+static bool bind_lambda_call(Sema* s, QualType closure, const Expr* typed, u32 argc, u32* pushed) {
+    TArg written[kMaxExplicitOwn] = {};
+    const u32 written_count = s->explicit_own_count;
+    for (u32 i = 0; i < written_count; ++i) written[i] = s->explicit_own[i];
+    Typer t = {};
+    t.s = s;
+    const QualType function = body_closure_function(&t, closure, typed, argc);
+    if (function == 0) return false;
+    for (u32 i = 0; i < written_count; ++i) s->explicit_own[i] = written[i];
+    s->explicit_own_count = written_count;
+    const bool begun = body_closure_begin(s, &t, closure, function);
+    s->explicit_own_count = 0;
+    if (begun) *pushed = bind_auto_subs(&t);
+    return begun;
+}
+
+// The type of the closure lambda `node` makes here. (Of one that takes "auto" in the body of another
+// being run: with the types that one's parameters have in the call.)
+static QualType closure_type_here(Eval* e, u32 node) {
+    const QualType plain = type_closure(e->s, node, e->env.inst);
+    if (e->s->pack_subs.count == 0 || lambda_generic(e->s, node, e->env.inst) == 0) return plain;
+    note_lambda_site(e->s, node, e->env);
+    bool invalid = false;
+    const QualType bound = unevaluated_type(e->s, node, e->env, &invalid);
+    return bound != 0 ? bound : plain;
 }
 
 // A lambda's closure, "[&Args] { return E(Fwd<A>(Args)); }": its type, and what it captures by
@@ -5210,7 +5224,7 @@ static bool lambda_value(Eval* e, u32 node, Value* out) {
     Sema* s = e->s;
     const Parser* p = s->p;
     *out = make_value(0, 64, true);
-    out->type = type_closure(s, node, e->env.inst);
+    out->type = closure_type_here(e, node);
     const Node ln = p->nodes.data[node];
     u32 end = skip_group(s, ln.tok, p->toks.count);
     Cells* cells = e->cells;
@@ -5300,16 +5314,29 @@ static u32 restore_captures(Eval* e, u32 captured, Frame* frame) {
     return subs;
 }
 
+// The type parameter `param` of a lambda has in the call bind_lambda_call bound, or as declared;
+// for a pack, that of its element `index`.
+static QualType lambda_param_type(Sema* s, u32 param, u32 inst, u32 index) {
+    for (u32 i = s->pack_subs.count; i-- > 0;) {
+        const PackSub& sub = s->pack_subs.data[i];
+        if (sub.param != param) continue;
+        if (sub.arg.kind != ArgKind::Pack) return sub.arg.type;
+        return index < pack_count(sub.arg) ? s->targs.data[pack_first(sub.arg) + index].type : 0;
+    }
+    return decl_type_fresh(s, param, inst);
+}
+
 // "f(args)" where f is a local variable holding a lambda's closure: the lambda's body run on the
 // arguments. What it captured by name (`captured`, lambda_value's block, or 0) is put back; what
-// else the body reads from around it must be constant.
-bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, u32 argc, Value* out, u32 depth) {
+// else the body reads from around it must be constant. `typed`: the arguments as expressions, of a generic lambda.
+bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, const Expr* typed, u32 argc, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Type ct = canonical_type(s, closure);
     const Node ln = p->nodes.data[ct.a];
     if (ln.kind != NodeKind::Lambda || e->calls >= 32 || e->cells == nullptr) return fail(e, Why::Call);
-    if (argc != ln.op) return fail(e, Why::Call);
+    const u32 pack = lambda_pack_param(s, ct.a);
+    if (pack == 0 ? argc != ln.op : argc + 1 < ln.op || ln.op == 0) return fail(e, Why::Call);
     u32 body = 0;
     for (u32 child = ln.first; child != 0; child = p->nodes.data[child].next) body = child;
     if (body == 0) return fail(e, Why::Call);
@@ -5320,17 +5347,37 @@ bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, u32
     frame.values = push_array<Value>(&s->scratch, frame.cap);
     u32 fn = e->env.of;
     u32 restored = restore_captures(e, captured, &frame);
+    u32 bound = 0;
+    if (typed != nullptr && !bind_lambda_call(s, closure, typed, argc, &bound)) {
+        pack_end(s, restored);
+        temp_end(temp);
+        return fail(e, Why::Call);
+    }
+    QualType* types = push_array<QualType>(&s->scratch, frame.cap);  // (each parameter's in this call)
+    const u32 captures = frame.count;
+    u32 taken = 0;
     for (u32 param = ln.ref, i = 0; param != 0 && i < ln.op; param = p->decls.data[param].next, ++i) {
-        frame.decls[frame.count] = param;
-        frame.values[frame.count] = as_param(s, param, ct.d, args[i]);
-        ++frame.count;
+        // (A parameter pack: an entry for each of its arguments, as fill_frame has them.)
+        const u32 each = param == pack ? argc + 1 - ln.op : 1u;
+        for (u32 k = 0; k < each && frame.count < frame.cap; ++k) {
+            types[frame.count] = lambda_param_type(s, param, ct.d, k);
+            frame.decls[frame.count] = param;
+            frame.values[frame.count++] = as_param(s, param, ct.d, args[taken++]);
+        }
         fn = p->decls.data[param].parent;
     }
     Cells* cells = e->cells;
     u32 cells_before = cells->count;
     Eval inner = {s, Env{ct.d, fn}, Why::None, &frame, e->calls + 1, cells};
+    bool owned = true;
+    for (u32 i = captures; owned && i < frame.count; ++i) owned = own_parameter(&inner, types[i], &frame.values[i]);
+    if (!owned) {
+        cells->count = cells_before;
+        pack_end(s, bound + restored);
+        temp_end(temp);
+        return fail(e, Why::Call);
+    }
     Value result = {};
-    u32 bound = bind_lambda_own(s, ct.a, ct.d, args);
     Flow flow = exec(&inner, body, &result, depth + 1);
     pack_end(s, bound + restored);
     bool kept = flow == Flow::Return && keep_result(&inner, &result, cells_before);
@@ -5425,6 +5472,7 @@ bool writes_through(Sema* s, QualType pt) {
 // values, for object `this_value` if it is a member function called on one. An argument for a
 // parameter that writes_through is left holding the parameter's value at the end.
 bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth);
+
 
 // Calls inside calls are as deep as the stack allows them, a megabyte of it: deep enough for a
 // function that calls itself once for each character of a string (Unreal's
@@ -5614,6 +5662,13 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
     u32 cells_before = cells->count;
     Eval inner = {s, Env{body_inst, chosen}, Why::None, &frame, e->calls + 1, cells, this_value, e->returned_place};
     e->returned_place = nullptr;
+    bool owned = true;
+    for (u32 i = 0; owned && i < frame.count && i < ft.c; ++i) owned = own_parameter(&inner, s->type_lists.data[ft.b + i], &frame.values[i]);
+    if (!owned) {
+        cells->count = cells_before;
+        temp_end(temp);
+        return fail(e, Why::Call);
+    }
     Value result = {};
     // (The body's own depth counted from 0: how deep the calls go is the stack's to say.)
     (void)depth;
@@ -6372,10 +6427,26 @@ static bool names_lvalue(const Parser* p, u32 node) {
     return n.kind == NodeKind::Subscript || n.kind == NodeKind::Member;
 }
 
+// Argument `arg`, of value `v`, as the call of a generic lambda takes it: with the type and the
+// category the expression has.
+static Expr lambda_arg(Eval* e, u32 arg, const Value& v, u32 depth) {
+    bool invalid = false;
+    const Expr x = unevaluated_expr(e->s, arg, e->env, &invalid);
+    return x.type != 0 && !invalid ? x : constructor_arg(e, arg, v, depth);
+}
+
 // A call of a lambda's closure held in `closure`, on the arguments from `first_arg` on (a pack
 // expansion among them gives one for each element).
 static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Value* out, u32 depth) {
     const Parser* p = e->s->p;
+    const Type ct = canonical_type(e->s, closure.type);
+    const bool generic = ct.kind == TypeKind::Closure && lambda_generic(e->s, ct.a, ct.d) != 0;
+    // (The template arguments written for this call: not those of one among its arguments.)
+    TArg written[kMaxExplicitOwn] = {};
+    const u32 written_count = e->s->explicit_own_count;
+    for (u32 i = 0; i < written_count; ++i) written[i] = e->s->explicit_own[i];
+    e->s->explicit_own_count = 0;
+    if (generic) note_lambda_site(e->s, ct.a, e->env);
     Value args[16] = {};
     Expr typed[16] = {};
     u32 argc = 0;
@@ -6386,9 +6457,14 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
         }
         if (argc >= 16) return fail(e, Why::Call);
         if (!eval(e, arg, &args[argc], depth + 1)) return false;
+        if (generic) typed[argc] = lambda_arg(e, arg, args[argc], depth);
         ++argc;
     }
-    return call_lambda(e, closure.type, closure.object, args, argc, out, depth);
+    for (u32 i = 0; i < written_count; ++i) e->s->explicit_own[i] = written[i];
+    e->s->explicit_own_count = written_count;
+    const bool done = call_lambda(e, closure.type, closure.object, args, generic ? typed : nullptr, argc, out, depth);
+    e->s->explicit_own_count = 0;
+    return done;
 }
 
 // "((F&&)Func)(args)", a call of an object that is not named (Invoke's): of a lambda's closure,
@@ -6445,14 +6521,9 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     const Node callee = p->nodes.data[callee_node];
     if (callee.kind == NodeKind::Lambda) {
         // A lambda called where it is written, "[]() { return x; }()" (Unreal's CHARTEXT).
-        Value args[16] = {};
-        u32 argc = 0;
-        for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
-            if (argc >= 16 || p->nodes.data[arg].kind == NodeKind::Pack) return fail(e, Why::Call);
-            if (!eval(e, arg, &args[argc], depth + 1)) return false;
-            ++argc;
-        }
-        return call_lambda(e, type_closure(s, callee_node, e->env.inst), 0, args, argc, out, depth);
+        Value closure = {};
+        closure.type = closure_type_here(e, callee_node);
+        return call_closure_value(e, closure, first_arg, out, depth);
     }
     u32 found = 0;
     u32 inst = 0;
@@ -6528,6 +6599,15 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         const PpToken& name = tok_at(s, callee.tok);
         const Node object = callee.first != 0 ? p->nodes.data[callee.first] : Node{};
         const bool arrow = callee.op == static_cast<u16>(Tok::Arrow);
+        if (callee.first != 0 && !arrow && operator_name_at(s, callee.tok) == kNameOperatorCall) {
+            // "f.operator()(args)", "f.template operator()<T>(args)" of a lambda's closure.
+            Value closure = {};
+            if (eval(e, callee.first, &closure, depth + 1) && is_closure_value(s, closure)) {
+                if (!unevaluated_explicit_args(s, callee_node, e->env)) return fail(e, Why::Call);
+                return call_closure_value(e, closure, first_arg, out, depth);
+            }
+            return fail(e, Why::Call);
+        }
         if (callee.first == 0 || name.kind != Tok::Identifier || name.reserved != 0 || (callee.tok > 0 && tok_is(s, callee.tok - 1, Tok::ColonColon))) {
             return fail(e, Why::Call);
         }

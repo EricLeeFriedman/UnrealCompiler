@@ -1994,7 +1994,10 @@ bool parse_requires_clause(Parser* p) {
             bump(p);
             continue;
         }
-        if (p->tentative == 0 && any != 0) p->requires_clauses.put(requires_tok, any);
+        if (p->tentative == 0 && any != 0) {
+            p->requires_clauses.put(requires_tok, any);
+            p->requires_ends.put(p->pos, requires_tok);
+        }
         p->node = 0;
         return true;
     }

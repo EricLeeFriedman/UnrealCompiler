@@ -2228,7 +2228,6 @@ Expr auto_source(Typer* t, u32 decl, u32 depth) {
 // a value. 0 if the variable is not declared so, or for an initializer that is a name or a
 // member not in parentheses, whose declared type is not worked out here.
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst);
-u32 operator_name_at(Sema* s, u32 tok);
 bool is_init_capture(Sema* s, u32 decl);
 Expr init_capture(Typer* t, u32 decl, u32 depth);
 
@@ -2836,6 +2835,8 @@ u32 first_return(Sema* s, Env env, u32 node, bool* found, u32 depth) {
     return 0;
 }
 
+}  // namespace
+
 // In the body of the lambda at `lambda`, called with parameters of the types `bound`: its
 // "auto" parameters are of those types.
 // The lambda's parameter pack ("auto&&... Values", its last parameter; or "const Ts&... In"
@@ -2849,8 +2850,6 @@ u32 lambda_pack_param(Sema* s, u32 lambda) {
     return 0;
 }
 
-
-}  // namespace
 
 // Whether the lambda's parameters end in a C ellipsis, "[X](...) { return X; }" (Sequencer's
 // FChannelGroupModel tooltip): it takes any number of arguments past its own.
@@ -5082,6 +5081,8 @@ bool object_class(Typer* t, u32 node, bool arrow, Entity* cls, u32* quals, u8* c
     return true;
 }
 
+}  // namespace
+
 // The declaration of a member named at `n.tok`, looked up in the object's class.
 // At "operator": the name of the operator function written, "operator==", "operator()" or
 // "operator new"; 0 for the others (a conversion, a literal operator).
@@ -5109,6 +5110,8 @@ u32 operator_name_at(Sema* s, u32 tok) {
         default: return 0;
     }
 }
+
+namespace {
 
 // `written_less`: nullptr to refuse "a.c<T>"; else it is set to the "<" of the template
 // arguments written after the member's name, 0 if there are none.
@@ -6693,6 +6696,21 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
     }
 }
 
+// Whether a call of allocation function `name` with `argc` arguments has the form of one declared in
+// every translation unit ([basic.stc.dynamic]/2), with no <new>: "operator new(n)", "operator
+// delete(p)" and "operator delete(p, size)", and their array forms.
+static bool implicit_allocation_form(u32 name, u32 argc) {
+    if (name < kNameOperatorNew || name > kNameOperatorDeleteArray) return false;
+    return argc == 1 || (argc == 2 && (name == kNameOperatorDelete || name == kNameOperatorDeleteArray));
+}
+
+static Expr implicit_allocation_call(Typer* t, u32 node, u32 name) {
+    Sema* s = t->s;
+    const bool allocates = name == kNameOperatorNew || name == kNameOperatorNewArray;
+    s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);
+    return allocates ? prvalue(type_pointer(s, type_builtin(s, Builtin::Void))) : prvalue(type_builtin(s, Builtin::Void));
+}
+
 Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     // "(o.*m)(args)": the member function is named here, where it is called.
     const Parser* p = t->s->p;
@@ -7553,7 +7571,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         bool plain = target->extra == 0 || target->extra == target->tok;
         // "::operator delete(p)": the global one, which is the only one outside the classes.
         bool global = !plain && target->extra + 1 == target->tok && tok_is(s, target->extra, Tok::ColonColon);
-        if (target->ref == 0 && global) {
+        if (global) {
             u32 name = operator_name_at(s, target->tok);
             if (name >= kNameOperatorNew && name <= kNameOperatorDeleteArray) operator_name = name;
         }
@@ -7788,15 +7806,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             } else {
                 r = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
             }
-            if (r.kind == Overload::None && operator_name >= kNameOperatorNew && operator_name <= kNameOperatorDeleteArray &&
-                (argc == 1 || (argc == 2 && (operator_name == kNameOperatorDelete || operator_name == kNameOperatorDeleteArray)))) {
-                // The global allocation functions are declared in every translation unit
-                // ([basic.stc.dynamic]/2): "operator new(n)", "operator delete(p)" and
-                // "operator delete(p, size)", and their array forms, with no <new>.
-                bool allocates = operator_name == kNameOperatorNew || operator_name == kNameOperatorNewArray;
-                s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);
-                return allocates ? prvalue(type_pointer(s, type_builtin(s, Builtin::Void))) : prvalue(type_builtin(s, Builtin::Void));
-            }
+            if (r.kind == Overload::None && implicit_allocation_form(operator_name, argc)) return implicit_allocation_call(t, node, operator_name);
             if (r.kind == Overload::None) t->invalid = true;
             // (Being judged, a call no candidate is certainly the best for is not well-formed, as
             // below: "decltype(operator<<(declval<PrintStream&>(), declval<C>()))" of an enum,
@@ -7964,6 +7974,16 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         object = written;
     } else {
         return call_object(t, node_key(t, node), n.first, argc, depth);
+    }
+    if (const Decl& allocation = p->decls.data[found]; allocation.kind == DeclKind::Function && implicit_allocation_form(allocation.name, argc) &&
+                                                       p->scopes.data[allocation.scope].kind == ScopeKind::Namespace) {
+        // "::operator new(n)" where the program declares another, "operator new(size_t, void*)".
+        Expr args[2] = {};
+        for (u32 i = 0; i < argc && i < listed; ++i) args[i] = arg_type(i);
+        if (listed == argc && args[0].type != 0 && args[argc - 1].type != 0 &&
+            resolve_call(s, t->function, found, allocation.name, 0, nullptr, args, argc, false, nullptr, 0).kind == Overload::None) {
+            return implicit_allocation_call(t, node, allocation.name);
+        }
     }
     // Decided by how many arguments there are? Not for an unqualified call, unless nothing but
     // the declarations lookup found can be meant: no argument has a namespace to look in, and
@@ -14924,6 +14944,8 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         // M.GetFirst();" with "[M = V]": typed in that lambda, as its body is.
         t->lambda_count = lambdas_around(s, tok, t->lambdas);
     }
+    // (In a lambda with "auto" parameters being run at compile time: they are of the types the call bound.)
+    bind_call_types(t, fn);
     return true;
 }
 
@@ -14941,25 +14963,66 @@ bool operator_function(Sema* s, u32 node, Env env, u32* fn, u32* inst, bool* rev
     return true;
 }
 
-QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid) {
+bool unevaluated_explicit_args(Sema* s, u32 member, Env env) {
+    Typer t = {};
+    TArg written[kMaxExplicitOwn] = {};
+    u32 count = 0;
+    if (!unevaluated_typer(s, member, env, &t)) {
+        // (Of a template parameter's default: the arguments are read with those before it.)
+        t = {};
+        t.s = s;
+        t.env = env;
+    }
+    if (!lambda_explicit_args(&t, s->p->nodes.data[member], written, &count)) return false;
+    for (u32 i = 0; i < count; ++i) s->explicit_own[i] = written[i];
+    s->explicit_own_count = count;
+    return true;
+}
+
+Expr unevaluated_expr(Sema* s, u32 node, Env env, bool* invalid) {
     *invalid = false;
     Typer t = {};
-    if (!unevaluated_typer(s, node, env, &t)) return 0;
+    if (!unevaluated_typer(s, node, env, &t)) return Expr{};
     ++s->unevaluated;
     Expr e = type_expr(&t, node, 0);
     --s->unevaluated;
     if (t.invalid) *invalid = true;
-    if (e.type == 0 || is_unresolved(s, e.type)) return 0;
-    return e.type;
+    return e.type == 0 || is_unresolved(s, e.type) ? Expr{} : e;
 }
 
+void note_lambda_site(Sema* s, u32 node, Env env) {
+    if (s->lambda_functions.find(node) != nullptr) return;
+    const Parser* p = s->p;
+    u32 fn = env.of;
+    while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
+    const DeclSyntax* sx = fn != 0 ? syntax_or_null(s, fn) : nullptr;
+    const u32 tok = p->nodes.data[node].tok;
+    if (sx != nullptr && tok >= sx->decl_end) {
+        // (The lambdas of that function it is inside, outermost first: each in the one before it.)
+        u32 around[kMaxLambdaDepth] = {};
+        const u32 count = lambdas_around(s, tok, around);
+        u64 inside = 0;
+        for (u32 i = 0; i < count; ++i) {
+            if (p->nodes.data[around[i]].tok < sx->decl_end) continue;
+            if (s->lambda_functions.find(around[i]) == nullptr) s->lambda_functions.put(around[i], fn | (inside << 32));
+            inside = around[i];
+        }
+        s->lambda_functions.put(node, fn | (inside << 32));
+        return;
+    }
+    bool invalid = false;
+    if (fn == 0) unevaluated_expr(s, node, env, &invalid);
+    if (env.of == 0 || s->lambda_functions.find(node) != nullptr) return;
+    s->lambda_functions.put(node, fn != 0 ? fn : env.of);
+    s->argument_lambdas.put(node, kLambdaWrittenThere);
+}
+
+QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid) { return unevaluated_expr(s, node, env, invalid).type; }
+
 int unevaluated_category(Sema* s, u32 node, Env env) {
-    Typer t = {};
-    if (!unevaluated_typer(s, node, env, &t)) return -1;
-    ++s->unevaluated;
-    Expr e = type_expr(&t, node, 0);
-    --s->unevaluated;
-    return e.type == 0 || is_unresolved(s, e.type) ? -1 : e.category;
+    bool invalid = false;
+    const Expr e = unevaluated_expr(s, node, env, &invalid);
+    return e.type == 0 ? -1 : e.category;
 }
 
 // Whether the expression at `node` certainly is not valid where env says, as an operand that is
@@ -19458,6 +19521,18 @@ bool body_callee(Typer* t, u32 node, u32* decl, u32* inst) {
     *decl = static_cast<u32>(*chosen);
     *inst = static_cast<u32>(*chosen >> 32);
     return true;
+}
+
+bool body_implicit_allocation(Typer* t, u32 node) {
+    const Parser* p = t->s->p;
+    u32 target = p->nodes.data[node].first;
+    while (p->nodes.data[target].kind == NodeKind::Paren && p->nodes.data[target].first != 0) target = p->nodes.data[target].first;
+    if (p->nodes.data[target].kind != NodeKind::Name) return false;
+    const u32 ref = p->nodes.data[target].ref;
+    if (ref == 0) return true;
+    if (p->decls.data[ref].name < kNameOperatorNew || p->decls.data[ref].name > kNameOperatorDeleteArray || type_expr(t, node, 0).type == 0) return false;
+    const u64* chosen = t->s->callees.find(node_key(t, node));
+    return chosen != nullptr && (*chosen >> 32) == 0xFFFFFFFEu;
 }
 
 QualType body_called_closure(Typer* t, u32 node) {

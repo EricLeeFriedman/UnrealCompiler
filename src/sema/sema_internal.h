@@ -721,6 +721,14 @@ QualType decl_type_fresh(Sema* s, u32 decl, u32 inst);
 QualType body_lambda_local_type(Typer* t, u32 decl);
 // The template parameters of the lambda's own that its parameters' types name: how many (sema_expr.cpp).
 u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap);
+// Notes where the lambda at `node` is written (Sema::lambda_functions), for one run at compile time
+// before the function it is in was typed, or in a declaration: a template parameter's default, a
+// constraint.
+void note_lambda_site(Sema* s, u32 node, Env env);
+// The lambda's parameter pack, or 0.
+u32 lambda_pack_param(Sema* s, u32 lambda);
+// The name the operator at `tok`, "operator()", is declared under (kNameOperatorCall); 0 if there is none.
+u32 operator_name_at(Sema* s, u32 tok);
 // "__FUNCTION__", "__func__" or "L__FUNCTION__", token `tok` of the literal at `node`: the name it is, on `arena`; empty if
 // it has no type here.
 Str body_function_name(Typer* t, u32 node, u32 tok, Arena* arena);
@@ -974,6 +982,9 @@ QualType string_literal_type(Sema* s, u32 node);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
+// Whether the call at `node` names an allocation function by "operator new" and the like with no
+// declaration in sight, or none that takes these arguments: one every translation unit has.
+bool body_implicit_allocation(Typer* t, u32 node);
 // Whether a function's declaration is written constexpr or consteval.
 bool function_is_constexpr(const Sema* s, u32 fn);
 // The closure whose function the Call at `node` calls: a lambda's object called, or that of a
@@ -1238,9 +1249,12 @@ int const_default_inits(Sema* s, QualType type, u32 depth);
 // 0 if not. *invalid if it is a function template's trailing return type and the operand is
 // ill-formed with the instance's arguments: a substitution failure.
 QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid);
+// The template arguments written in "f.operator()<A, B>", the Node `member`, put in Sema::explicit_own for the call that follows. False if one is not known.
+bool unevaluated_explicit_args(Sema* s, u32 member, Env env);
 // The type of the expression at `node`, which is not evaluated ("sizeof(f((T*)nullptr))"),
 // read in `env`. 0 if it is not known; *invalid if it is ill-formed there.
 QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid);
+Expr unevaluated_expr(Sema* s, u32 node, Env env, bool* invalid);  // the same, with its category; type 0 if not known
 // Its value category (kLvalue, ...), or -1 where it is not known.
 int unevaluated_category(Sema* s, u32 node, Env env);
 

@@ -1,0 +1,22 @@
+// The difference of two elements' addresses is in elements, and the next is one element on, whatever their size, at namespace scope too.
+struct Row { int a; short b[4]; };
+int items[5];
+Row rows[3];
+int grid[3][4];
+long long numbers = &items[4] - &items[1];
+long long back = &items[1] - &items[4];
+int objects = &rows[2] - &rows[0];
+int lines = &grid[2] - &grid[0];
+long bytes = (char*)&items[4] - (char*)&items[1];
+long halves = (short*)&items[4] - (short*)&items[1];
+struct Span { int* first; int count; };
+Span span = {&items[1], (int)(&items[4] - &items[1])};
+int* past = &items[&items[3] - &items[1]];
+constexpr int length(const int* p, const int* end) { int n = 0; while (p != end) { ++p; ++n; } return n; }
+constexpr const int* next(const int* p) { return ++p; }
+int counted = length(&items[1], &items[4]);
+const int* second = next(&items[1]);
+int run() {
+    static long long local = &items[3] - &items[1];
+    return (int)(numbers + back * 2 + objects * 100 + lines * 1000 + bytes * 10000 + halves * 1000000 + local * 100000000) + span.count * 10 + (int)(past - items) + (span.first == items + 1) + counted * 10 + (int)(second - items);
+}

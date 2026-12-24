@@ -1,0 +1,9 @@
+extern "C" int printf(const char*, ...);
+template<class T, unsigned long long N> struct arr { T e[N]; }; template<class F, class... R> arr(F, R...) -> arr<F, 1 + sizeof...(R)>;
+template<class T, unsigned long long N> struct wide { T e[N]; }; template<class F, class... R> wide(F, R...) -> wide<long long, 1 + sizeof...(R)>;
+template<class C> struct First { int operator()() { return sizeof(C); } }; template<class C> struct Second { int operator()() { return 10 * sizeof(C); } };
+template<class C, template<class> class F> int call() { F<C> f; return f(); }
+template<class C> int other() { return 100 * sizeof(C); }
+template<class C> int test() { const arr checks = {call<C, First>, call<C, Second>, other<C>}; int n = 0; for (auto f : checks.e) n += f(); return n; }
+int five() { return 5; }
+int run() { arr a{five, five}; auto b = arr{"a", "bc"}; wide w{1, 2}; arr n = {1, 2, 3}; return test<char>() + test<int>() * 1000 + a.e[1]() + b.e[1][1] * 1000000 + (int)sizeof(w) + (int)sizeof(n) + (int)sizeof(b); }

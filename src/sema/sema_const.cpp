@@ -818,6 +818,11 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         r.type = type_of(s, t).canonical;
         return r;
     }
+    if (v.object != 0 && (c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)))) {
+        // (An address as a number, "(size_t)&Items[1]": known when the program is linked, not here.)
+        *ok = false;
+        return v;
+    }
     if (c.kind == TypeKind::Builtin) {
         b = c.builtin;
     } else if (c.kind == TypeKind::Enum) {
@@ -3140,6 +3145,8 @@ bool pointer_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
     }
     if (a.object != 0 && b.object != 0 && a.object == b.object) {
         if (op == Tok::Minus) {
+            // ("&ga[4] - &ga[1]" of a variable whose contents are not known: the offsets are in bytes, the difference in elements.)
+            if (opaque_variable_block(s, a.object)) return fail(e, Why::Constant);
             *out = make_value(a.bits - b.bits, 64, false);
             return true;
         }
@@ -3494,9 +3501,11 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
         Value after = {};
         if (before.width == kWidthUnknown) return fail(e, Why::Call);
         if (before.object != 0) {
-            // A pointer into an array: the next element, or the one before.
+            // A pointer into an array: the next element, or the one before. (Not into a variable whose contents are not known:
+            // its offset is in bytes.)
+            if (opaque_variable_block(s, before.object)) return fail(e, Why::Call);
             QualType element = 0;
-            u64 stride = opaque_variable_block(s, before.object) ? 0 : class_stride(e, n.first, &element, nullptr, depth);
+            u64 stride = class_stride(e, n.first, &element, nullptr, depth);
             if (stride == 0) stride = 1;
             if (op != Tok::PlusPlus && before.bits < stride) return fail(e, Why::Call);
             // (Objects of a class: no further than the end of their array.)

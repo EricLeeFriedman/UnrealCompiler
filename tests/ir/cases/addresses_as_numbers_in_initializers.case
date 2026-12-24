@@ -1,0 +1,24 @@
+// An address taken as a number is known when the program is linked, not to the constant evaluator: "(size_t)&Items[1]" is not
+// the element's offset in the array.
+typedef unsigned long long Number;
+struct Pair { int a; int b; };
+struct Entry { Number id; const void* at; };
+enum Key : Number { None };
+Pair pair;
+int items[3];
+Number member = (Number)&pair.b;
+Number whole = reinterpret_cast<Number>(&pair);
+Number element = (Number)&items[1];
+Number moved = (Number)(void*)&items[1] + 1;
+long long decayed = (long long)(items + 1);
+Key key = (Key)(Number)&pair.b;
+Entry entries[2] = {{(Number)&pair.b, &pair.b}, {(Number)items, items}};
+int apart = (int)((Number)&items[2] - (Number)&items[0]);
+Number field = (Number)&((Pair*)0)->b;
+int run() {
+    int right = member == (Number)&pair.b;
+    right += (whole == (Number)&pair) * 2 + (element == (Number)(items + 1)) * 4 + (moved == element + 1) * 8;
+    right += (decayed == (long long)element) * 16 + ((Number)key == member) * 32;
+    right += (entries[0].id == member && entries[1].id == (Number)items) * 64 + (apart == 8) * 128 + (field == 4) * 256;
+    return right;
+}

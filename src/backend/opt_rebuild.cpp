@@ -799,6 +799,7 @@ Operand reuse(Rebuild* r, u32 at) {
 
 Operand load_whole(Rebuild* r, const Inst& inst);
 Operand choose_lanes(Rebuild* r, const Inst& inst);
+Operand turn_signs(Rebuild* r, const Inst& inst);
 
 Operand make(Rebuild* r, u8 op, TypeId type, Operand a, Operand b);
 
@@ -1190,6 +1191,9 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     if (!value && opt_on(r->o, OPT_FOLD) && (out->insts.data[at].op == OP_OR || out->insts.data[at].op == OP_XOR)) {
         if (Operand chosen = choose_lanes(r, out->insts.data[at])) return chosen;
     }
+    if (!value && opt_on(r->o, OPT_FOLD) && out->insts.data[at].op == OP_FMUL) {
+        if (Operand turned = turn_signs(r, out->insts.data[at])) return turned;
+    }
     if (!value && opt_on(r->o, OPT_REUSE) && can_reuse(r, out->insts.data[at])) {
         Inst* inst = &out->insts.data[at];
         const bool is_low = inst->op == OP_AND && inst->type == T_I64 && is_value(inst->a);
@@ -1257,6 +1261,15 @@ Operand choose_lanes(Rebuild* r, const Inst& inst) {
     r->out->extra.push(b);
     r->out->extra.push(of.condition_type);
     return convert(r, settle(r, put(r, make_inst(OP_SELECT, of.type, of.condition, words)), words), of.type, type);
+}
+
+// A product with numbers that are 1 or -1: the other number with its sign turned or not, or 0.
+Operand turn_signs(Rebuild* r, const Inst& inst) {
+    SignChoice of = {};
+    const TypeId type = inst.type;
+    if (!find_sign_choice(r->m, r->out, inst, &of) || !opt_may(r->o, OPT_FOLD)) return 0;
+    const Operand signs = make(r, OP_XOR, of.type, of.signs, of.turned);
+    return convert(r, make(r, OP_XOR, of.type, convert(r, of.x, type, of.type), signs), of.type, type);
 }
 
 Operand zero_of(Module* m, TypeId t) {

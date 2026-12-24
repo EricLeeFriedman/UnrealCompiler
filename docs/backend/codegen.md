@@ -89,7 +89,8 @@ number alone, and one `insertps` writes both the number and the zeroes (`insert_
 reads them is part of the conversion (`casts_part`).
 
 **Lanes in another order.** Those of floating-point numbers are moved with instructions for such numbers (`shufps`, `movshdup`,
-`movddup`), and only others with `pshufd` (`order_four`): on many processors it takes a cycle more until the one kind can use what
+`movddup`), and only others with `pshufd` (`order_four`). `and`, `or` and `xor` of vectors that come from such
+instructions are `andps`, `orps` and `xorps` (`has_floats`): on many processors it takes a cycle more until the one kind can use what
 the other made.
 
 **A select** is one `blendvps`, `blendvpd` or `pblendvb` with SSE4.1, which reads its mask in `xmm0`. When every

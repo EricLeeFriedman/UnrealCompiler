@@ -270,6 +270,13 @@ struct LaneChoice {
     TypeId yes_type, no_type;
 };
 bool find_lane_choice(Module* m, const Body* b, const Inst& inst, LaneChoice* out);
+// A product with numbers that are 1 or -1, by one bit of each: `x` with its signs turned where `signs`, of `type`, has that bit,
+// or where it has not (by element, what `turned` says: a constant).
+struct SignChoice {
+    Operand x, signs, turned;
+    TypeId type;  // a vector of integers as wide
+};
+bool find_sign_choice(Module* m, const Body* b, const Inst& inst, SignChoice* out);
 // An address as a base and a constant distance from it.
 void address_of(const Module* m, const Inst* insts, Operand address, Operand* base, i64* offset);
 

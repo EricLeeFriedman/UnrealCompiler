@@ -181,6 +181,22 @@ Enc one_sse(const FnCg* c, u32 op, const VecInfo& v, bool* commutes) {
     }
 }
 
+// Whether a vector, by its type one of integers, comes from instructions for floating-point numbers. Many processors take a cycle
+// more to give it to one for integers.
+bool has_floats(FnCg* c, Operand o, u32 depth) {
+    if (!is_value(o)) return false;
+    const Inst& inst = c->insts[op_payload(o) - 1];
+    const Type& t = c->m->types[inst.type];
+    if (t.kind == TY_VECTOR && (t.elem == T_FLOAT || t.elem == T_DOUBLE)) return true;
+    switch (inst.op) {
+        case OP_FCMP: return true;
+        case OP_BITCAST: case OP_SEXT: return depth && has_floats(c, inst.a, depth - 1);
+        case OP_AND: case OP_OR: case OP_XOR: return depth && (has_floats(c, inst.a, depth - 1) || has_floats(c, inst.b, depth - 1));
+        default: return false;
+    }
+}
+constexpr u32 FLOATS_DEPTH = 4;
+
 // `to` = mask ? to : other. Changes `mask`.
 void keep_where(FnCg* c, Reg to, Reg mask, Reg other) {
     x_rr(&c->a, X_PAND, to, mask);
@@ -365,6 +381,7 @@ bool gen_sse_lanes(FnCg* c, u32 i, u32 op, const Operand* operands, TypeId t, u3
     const bool in_reg = c->values[i].cls == C_XMM;
     bool commutes = false;
     if (Enc one = one_sse(c, op, v, &commutes); one && in_reg) {
+        if ((op == OP_AND || op == OP_OR || op == OP_XOR) && (has_floats(c, operands[0], FLOATS_DEPTH) || has_floats(c, operands[1], FLOATS_DEPTH))) one = op == OP_AND ? X_ANDPS : op == OP_OR ? X_ORPS : X_XORPS;
         gen_two(c, i, one, operands[0], operands[1], t, commutes);
         return true;
     }
@@ -757,7 +774,7 @@ void gen_vector_select(FnCg* c, u32 i, const Inst& inst) {
         if (ti.cls == C_XMM) {
             // (Then both have lanes of the same width.)
             if (is_zero(c, x[1]) && is_value(inst.a)) {
-                gen_two(c, i, X_PAND, inst.a, x[0], inst.type, x[0] != inst.a);
+                gen_two(c, i, v.kind == TY_FLOAT || v.kind == TY_DOUBLE ? X_ANDPS : X_PAND, inst.a, x[0], inst.type, x[0] != inst.a);
                 consume(c, x[1]);
                 return;
             }

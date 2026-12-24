@@ -15,12 +15,12 @@ namespace {
 constexpr u32 FAR = 40;  // instructions from the load to the last shuffle: the code generator looks no further than 48
 
 // The load that shuffle `i` takes one half of twice, or OPT_NONE.
-u32 doubled_load(const Module* m, const View& in, u32 i) {
+u32 doubled_load(Module* m, const View& in, u32 i) {
     const u32* x = in.extra + in.insts[i].a;
     const Type& from = m->types.data[x[2]];
     if (!is_value(x[0]) || from.kind != TY_VECTOR || (from.count != 2 && from.count != 4) || m->types.data[in.insts[i].type].count != from.count) return OPT_NONE;
     const u32 half = static_cast<u32>(from.count / 2);
-    if (from.size != 16 || m->types.data[from.elem].size * from.count != 16) return OPT_NONE;
+    if (type_size(m, from.elem) * from.count != 16) return OPT_NONE;
     const u32 first = x[3] < half ? 0 : half;
     for (u32 k = 0; k < from.count; k++) {
         if (x[3 + k] != first + k % half) return OPT_NONE;

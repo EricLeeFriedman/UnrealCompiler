@@ -1308,7 +1308,7 @@ static bool within_requires(const Sema* s, u32 tok) {
 bool has_requires(const Sema* s, u32 decl) {
     u32 tok = s->p->decls.data[decl].tok;
     for (u32 steps = 0; tok > 0 && steps < 512; ++steps) {
-        if (s->p->requires_ends.find(tok) != nullptr) return true;
+        if (s->p->requires_ends.count != 0 && s->p->requires_ends.find(tok) != nullptr) return true;
         --tok;
         if (tok_at(s, tok).kind == Tok::RBrace && within_requires(s, tok)) {
             if (!skip_braces_back(s, &tok)) return false;
@@ -1964,7 +1964,7 @@ u32 leading_requires(const Sema* s, u32 decl) {
     u32 tok = s->p->decls.data[decl].tok;
     u32 first_seen = 0;
     for (u32 steps = 0; tok > 0 && steps < 512; ++steps) {
-        if (const u32* clause = s->p->requires_ends.find(tok); clause != nullptr) return *clause;
+        if (const u32* clause = s->p->requires_ends.count != 0 ? s->p->requires_ends.find(tok) : nullptr; clause != nullptr) return *clause;
         --tok;
         if (tok_at(s, tok).kind == Tok::RBrace && within_requires(s, tok)) {
             if (!skip_braces_back(s, &tok)) return first_seen;

@@ -31,7 +31,7 @@ target triple = "x86_64-pc-windows-msvc19.33.0"
 declare i32 @printf(ptr, ...)
 """ % "".join(chr(ord("a") + i % 26) for i in range(128))
 
-PASSES = "ipfrlbudtjhwsacm"  # (docs/backend/optimizer.md)
+PASSES = "ipfrlbudtjhwsacmk"  # (docs/backend/optimizer.md)
 WIDTHS = [1, 1, 2, 3, 5, 7, 8, 8, 9, 13, 16, 16, 17, 24, 25, 31, 32, 32, 32, 32, 33, 40, 45, 48, 57, 63, 64, 64, 64, 64, 65, 100, 128]
 VECTORS = {"<16 x i8>": (16, "i8"), "<8 x i16>": (8, "i16"), "<4 x i32>": (4, "i32"), "<2 x i64>": (2, "i64"), "<4 x float>": (4, "float"), "<2 x double>": (2, "double")}
 MASKS = {f"<{n} x i1>": n for n in (2, 4, 8, 16)}
@@ -454,7 +454,8 @@ class Module:
             self.fields()
         self.region(r.randint(0, 3))
         total = "0"
-        for name, type in r.choices([v for v in self.values if v[1] not in MASKS], k=r.randint(1, 14)):
+        numbers = [v for v in self.values if v[1] not in MASKS]
+        for name, type in r.choices(numbers, k=r.randint(1, 14)) if numbers else []:
             x = name if type == "i64" else self.convert(name, type, "i64")
             total = self.add(f"mul i64 {total}, 31", "i64")
             total = self.add(f"add i64 {total}, {x}", "i64")

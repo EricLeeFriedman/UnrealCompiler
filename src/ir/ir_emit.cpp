@@ -33993,7 +33993,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             // (A lambda that holds something, "auto&& cap = [k = 6] { return k; };": its closure is the temporary.)
             u32 closure_bytes = 0;
             u32 closure_align = 0;
-            closure_laid_out_at_site(e, referred);
+            closure_laid_out_at_site(e, referred, false);
             if (!closure_size(e, referred, &closure_bytes, &closure_align) || closure_bytes == 0) {
                 fail(e, "a reference of a namespace bound to a closure of no known size");
             } else {

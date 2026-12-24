@@ -14450,6 +14450,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     const bool array = tok_is(s, n.tok + 1, Tok::LSquare);
                     const Type pointee = canonical_type(s, pc.a);
                     if (!array && (s->options.warnings & (kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor)) && pointee.a != 0 && !decl_is_dependent(s, pointee.a) &&
+                        !pp_in_system_header(p->pp, p->toks.data[p->decls.data[pointee.a].tok].loc) &&  // (a class of a system header: not the program's to change)
                         class_deletes_without_virtual_destructor(s, pointee.a, pointee.d)) {
                         const bool abstract = class_is_abstract(s, canonical(s, type_record(s, tag_key(s, pointee.a), pointee.d)) & ~kQualMask);
                         if (s->options.warnings & (abstract ? kWarnDeleteAbstractNonVirtualDtor : kWarnDeleteNonVirtualDtor)) {

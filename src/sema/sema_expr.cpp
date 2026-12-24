@@ -4700,6 +4700,30 @@ static QualType home_class_type(Typer* t, u32 owner) {
     return type_record(s, p->decls.data[in->tmpl].target, of);
 }
 
+// Whether the name at `n`, a Name or a Member, is "__super::x", with nothing between.
+static bool is_super_name(const Sema* s, const Node& n) {
+    const u32 after = n.tok > 1 && kw_at(s, n.tok - 1) == Kw::template_ ? n.tok - 1 : n.tok;
+    return after > 1 && tok_is(s, after - 1, Tok::ColonColon) && kw_at(s, after - 2) == Kw::super;
+}
+
+// "__super::x" by the name `ident`: the member, or the first of the functions that several bases have.
+static bool super_member(Typer* t, u32 ident, u32* decl, u32* inst) {
+    Sema* s = t->s;
+    Entity found[kMostSuperBases] = {};
+    u32 count = 0;
+    Why why = Why::None;
+    const Found any = lookup_super(s, t->env, ident, found, kMostSuperBases, &count, &why);
+    if (any == Found::No) t->invalid = true;
+    if (any != Found::Yes) return false;
+    for (u32 i = 0; i < count && count > 1; ++i) {
+        const DeclKind kind = s->p->decls.data[found[i].decl].kind;
+        if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate && kind != DeclKind::UsingDecl) return false;
+    }
+    *decl = found[0].decl;
+    *inst = found[0].inst;
+    return true;
+}
+
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     Sema* s = t->s;
     // A qualified name is looked up in what its qualifier names, whether or not the parser
@@ -4721,6 +4745,10 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
             QualType type = 0;
             bool is_namespace = false;
             Why why = Why::None;
+            if (is_super_name(s, n)) {
+                // "__super::f": what the class's own bases have of that name.
+                return super_member(t, ident, decl, inst);
+            }
             // (In a lambda with "auto" parameters or template parameters of its own, the
             // qualifier may name them, "TTransform<T>::AreScale3DsEqual": read with this call's types.)
             u32 pushed = (t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0) && t->pack_at == 0 ? bind_auto_subs(t) : 0;
@@ -6386,6 +6414,11 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
     Entity cls = {};
     // (After "template", "p->B::template f<T>()": the qualifier ends before it.)
     u32 after = n.tok >= 2 && kw_at(s, n.tok - 1) == Kw::template_ && tok_is(s, n.tok - 2, Tok::ColonColon) ? n.tok - 1 : n.tok;
+    if (is_super_name(s, n)) {
+        // "this->__super::x": what the bases of the class around this have of that name; of several, a call chooses.
+        if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) return false;
+        return super_member(t, ident, decl, inst);
+    }
     if (after > 0 && tok_is(s, after - 1, Tok::ColonColon)) {
         if (!qualified_member_class(t, n, after, &cls, quals, category, depth)) return false;
     } else if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) {
@@ -8736,7 +8769,27 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             QualType qualifier = 0;
             bool is_namespace = false;
             Why why = Why::None;
-            if (named != 0 && read_qualifier(s, target->extra, target->tok - 1, t->env, &qualifier, &is_namespace, &why) && !is_namespace && qualifier != 0 &&
+            if (named != 0 && is_super_name(s, *target)) {
+                // "__super::operator=(o)": each of the class's own bases has one, which it may only be given.
+                own_operator = super_member(t, named, &found, &inst);
+                if (named == kNameOperatorTok + static_cast<u32>(Tok::Equal)) {
+                    const BaseSpec* bases = nullptr;
+                    u32 count = 0;
+                    if (!super_bases(s, t->env, &bases, &count, &why) || count == 0) return unknown();
+                    for (u32 i = 0; i < count && count > 1; ++i) {
+                        u32 declared = 0;
+                        u32 declared_inst = 0;
+                        const BaseSpec base = bases[i];
+                        // (Of several bases, one with no declared one: which is meant is not told here.)
+                        if (lookup_in_class(s, base.decl, base.inst, named, &declared, &declared_inst, &why, 1) != Found::Yes) return unknown();
+                    }
+                    Expr assigned = {};
+                    if (!own_operator && !t->in_template &&
+                        implicit_assignment_call(t, node, callee, canonical_type(s, type_record(s, tag_key(s, bases[0].decl), bases[0].inst)), depth, &assigned)) {
+                        return assigned;
+                    }
+                }
+            } else if (named != 0 && read_qualifier(s, target->extra, target->tok - 1, t->env, &qualifier, &is_namespace, &why) && !is_namespace && qualifier != 0 &&
                 !is_unresolved(s, qualifier) && canonical_type(s, qualifier).kind == TypeKind::Record) {
                 const Type qc = canonical_type(s, qualifier);
                 Found has = lookup_in_class(s, qc.a, qc.d, named, &found, &inst, &why, 0);
@@ -9149,7 +9202,14 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     // Decided by how many arguments there are? Not for an unqualified call, unless nothing but
     // the declarations lookup found can be meant: no argument has a namespace to look in, and
     // none of the declarations is a friend's, which lookup should not have found.
+    const bool super_call = is_super_name(s, *target);
     bool by_count_ok = written_less == 0 && p->decls.data[found].kind != DeclKind::UsingDecl;
+    if (super_call && by_count_ok) {
+        Entity bases[kMostSuperBases] = {};
+        u32 count = 0;
+        Why why = Why::None;
+        by_count_ok = lookup_super(s, t->env, p->decls.data[found].name, bases, kMostSuperBases, &count, &why) == Found::Yes && count == 1;
+    }
     if (with_adl && by_count_ok) {
         for (u32 i = 0; i < listed && by_count_ok; ++i) {
             Type c = canonical_type(s, arg_type(i).type);
@@ -9361,6 +9421,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     bool written_dependent = false;  // a template argument written names a parameter still unbound here
     auto resolve_now = [&]() -> OverloadResult {
         OverloadResult got = {};
+        s->lookup_super_inst = t->env.inst;
+        s->lookup_super_of = super_call ? t->env.of : 0;
         if (written_less != 0) {
             Temp temp = temp_begin(&s->scratch);
             Array<TArg> written = {};

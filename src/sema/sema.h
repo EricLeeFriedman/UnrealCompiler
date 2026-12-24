@@ -826,6 +826,8 @@ struct Sema {
                                         //   calling function names, candidates beside what lookup finds
     u32 lookup_name_tok;                // for the next resolve_call: the token of a qualified callee's name, whose
                                         //   namespace's using-directives qualified lookup follows. 0: none
+    u32 lookup_super_inst;              // for the next resolve_call, of "__super::name": the function the call is in (0: no such
+    u32 lookup_super_of;                //   call) and its instance; the functions of every base are candidates
     u32 lookup_before;                  // for the next resolve_call: the call's token; functions declared
                                         //   after it are not found by unqualified lookup. 0: no limit
     IncompleteClass incomplete[kMaxIncomplete];  // while type aliases written in classes are read: those

@@ -86,7 +86,6 @@ struct DeclaredSpecials {
     bool any_constructor;
     bool callable_empty;  // a constructor that can be called with no arguments
     bool defaults_given;  // one of those that is not the plain "D()": a template, or "D(int v = 7)"
-    bool constexpr_template_default;  // ... and it is a constexpr template with no parameters
 };
 UC_ASSERT_PLAIN_DATA(DeclaredSpecials);
 
@@ -22981,7 +22980,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     bool ended = canonical_type(s, type).kind == TypeKind::Array && needs_destruction(s, type, 0);
     char* ended_text = ended ? static_cast<char*>(arena_push(e->scratch, 16, 1)) : nullptr;
     int ended_len = ended ? std::snprintf(ended_text, 16, "%%v%u", decl) : 0;
-    if (ended && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::InitList && p->nodes.data[d.init].kind != NodeKind::ParenInit) {
+    if (ended && d.init != 0 && d.kind != DeclKind::Decomposition && p->nodes.data[d.init].kind != NodeKind::InitList && p->nodes.data[d.init].kind != NodeKind::ParenInit) {
         fail(e, "an array of objects with destructors made from this");
         return;
     }
@@ -23458,7 +23457,10 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
         const OverloadResult made = resolve_constructor(s, element, &given, 1, !direct, false);
         const bool chosen = made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone;
         const bool moved = made.kind == Overload::Chosen && made.implicit == kImplicitMove;
+        const u32 parts = e->temp_count;
         for (u64 i = 0; i < ac.b && e->why == nullptr; ++i) {
+            // (A copy that throws destroys the elements copied before it.)
+            if (i != 0) made_part(e, to, each * (i - 1), element, Str{}, kPartObject);
             Str into = offset_address(e, to, each * i);
             Str out_of = offset_address(e, from.text, each * i);
             if (moved) {
@@ -23476,6 +23478,7 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
                 copy_object(e, into, out_of, element, false, 0);
             }
         }
+        parts_done(e, parts);
     } else {
         fail(e, "a structured binding's copy of an array of this kind");
         return false;
@@ -33404,13 +33407,6 @@ static u32 needed_params(const Parser* p, u32 fn) {
     return needed;
 }
 
-static bool takes_params(const Parser* p, u32 fn) {
-    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
-        if (p->decls.data[c].kind == DeclKind::Param && p->scopes.data[p->decls.data[c].scope].owner == fn) return true;
-    }
-    return false;
-}
-
 static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout) {
     const Parser* p = s->p;
     DeclaredSpecials out = {};
@@ -33421,8 +33417,6 @@ static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout) {
             out.any_constructor = true;
             if (needed_params(p, d.target) == 0) {  // (one that must be given an argument cannot)
                 out.callable_empty = out.defaults_given = true;
-                // ("template<class U = T> constexpr A() : B() {}": constexpr and given nothing, as std::atomic's.)
-                if (function_is_constexpr(s, d.target) && !takes_params(p, d.target)) out.constexpr_template_default = true;
             }
             continue;
         }
@@ -33580,7 +33574,7 @@ static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth) {
     const RecordLayout copy = *layout;
     if ((copy.flags & kLayoutPolymorphic) || copy.vbase_count != 0) return false;
     DeclaredSpecials d = declared_specials(s, &copy);
-    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && d.defaults_given && !d.constexpr_template_default)) return false;
+    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && d.defaults_given)) return false;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         Why why = Why::None;
@@ -33629,7 +33623,7 @@ static bool default_leaves_indeterminate(Sema* s, const RecordLayout* layout, u3
     const RecordLayout copy = *layout;
     if (copy.flags & kLayoutUnion) return false;
     DeclaredSpecials d = declared_specials(s, &copy);
-    if (d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) return false;
+    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && d.defaults_given)) return false;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         Why why = Why::None;

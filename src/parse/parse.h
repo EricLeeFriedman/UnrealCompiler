@@ -608,6 +608,8 @@ Str parse_print_declarations(Parser* p, Arena* arena, bool kinds);
 // the body of, outermost first. The function is also asked about each Call and Name, which have
 // no word of their own: what it returns for one is a word and all (" Call@(int;char)"), or
 // nothing; and about each DeclStmt, for what follows that word.
+// (And before the condition of a statement or of "c ? a : b", with that node and this bit.)
+const u32 kBodyCondition = 0x80000000u;
 using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
 Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr);
 // Which branch of the "if constexpr" at `node` is taken: 1 the first, 2 the other (or none,

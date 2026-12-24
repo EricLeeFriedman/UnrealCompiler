@@ -6252,6 +6252,117 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
     return true;
 }
 
+static bool number_type(const Type& c) {
+    return c.kind == TypeKind::Builtin && (builtin_is_integer(c.builtin) || c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble);
+}
+
+// A pointer that may be read through or counted from: not one to void or to a function.
+static bool object_pointer(Sema* s, const Type& c) {
+    if (c.kind != TypeKind::Pointer) return false;
+    const Type to = canonical_type(s, c.a);
+    return to.kind != TypeKind::Function && !(to.kind == TypeKind::Builtin && to.builtin == Builtin::Void);
+}
+
+bool class_operand_choices(Sema* s, const Expr& object, u32* numbers, u32* pointers) {
+    const Type c = canonical_type(s, object.type);
+    const u32 quals = qt_quals(canonical(s, object.type));
+    if (c.kind != TypeKind::Record || (quals & kQualVolatile)) return false;
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count, nullptr, 0, 0)) return false;
+    // (To an object that is not const, one that is not const is the better of two, whatever it gives.)
+    bool any_plain = false;
+    for (u32 i = 0; i < count; ++i) any_plain = any_plain || (!(quals & kQualConst) && !found[i].is_const && !found[i].is_explicit);
+    *numbers = 0;
+    *pointers = 0;
+    for (u32 i = 0; i < count; ++i) {
+        const ConversionFound one = found[i];
+        if (one.is_explicit) continue;
+        if (one.repeated) return false;
+        if ((quals & kQualConst) && !one.is_const) continue;
+        Expr given = expr_of_declared(s, one.target, false);
+        if (given.type == 0) return false;
+        const Type gt = canonical_type(s, given.type);
+        const bool number = number_type(gt) || (gt.kind == TypeKind::Enum && !expr_is_scoped_enum(s, gt));
+        const bool pointer = object_pointer(s, gt);
+        if (!number && !pointer) continue;
+        if (any_plain && one.is_const) {
+            // (Of those that give both kinds, which one the operator takes is not told here.)
+            bool same_kind = false;
+            for (u32 k = 0; k < count && !same_kind; ++k) {
+                if (found[k].is_const || found[k].is_explicit) continue;
+                const Type other = canonical_type(s, expr_of_declared(s, found[k].target, false).type);
+                same_kind = pointer ? object_pointer(s, other) : number_type(other) || other.kind == TypeKind::Enum;
+            }
+            if (!same_kind) return false;
+            continue;
+        }
+        *(number ? numbers : pointers) += 1;
+    }
+    return true;
+}
+
+bool class_made_two_ways(Sema* s, const Expr& object, QualType to) {
+    const Parser* p = s->p;
+    if (object.type == 0 || object.is_list || is_unresolved(s, object.type)) return false;
+    const Type from = canonical_type(s, object.type);
+    const Type made = canonical_type(s, to);
+    const u32 quals = qt_quals(canonical(s, object.type));
+    if (from.kind != TypeKind::Record || made.kind != TypeKind::Record || (quals & kQualVolatile)) return false;
+    if (from.a == made.a && from.d == made.d) return false;
+    bool derived = false;
+    Why why = Why::None;
+    // (An object of a class derived from it is copied.)
+    if (!is_base_of(s, Entity{made.a, made.d}, Entity{from.a, from.d}, &derived, &why, 0) || derived) return false;
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    if (!all_conversion_functions(s, Entity{from.a, from.d}, false, found, &count, nullptr, 0, 0)) return false;
+    const ConversionFound* only = nullptr;
+    for (u32 i = 0; i < count; ++i) {
+        if (found[i].is_explicit || ((quals & kQualConst) && !found[i].is_const)) continue;
+        const Expr given = expr_of_declared(s, found[i].target, false);
+        if (given.type == 0) return false;
+        const Type gt = canonical_type(s, given.type);
+        if (gt.kind != TypeKind::Record) continue;
+        if (gt.a != made.a || gt.d != made.d || only != nullptr || found[i].repeated) return false;
+        only = &found[i];
+    }
+    if (only == nullptr) return false;
+    const OverloadResult r = resolve_constructor(s, canonical(s, to) & ~kQualMask, &object, 1, true, false);
+    if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone || r.inst != made.d || (p->decls.data[r.decl].flags & kDeclTemplated)) return false;
+    const QualType type = decl_type(s, r.decl, r.inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c == 0) return false;
+    const QualType param = canonical(s, s->type_lists.data[ft.b]);
+    const Type pc = type_of(s, param);
+    const bool refers = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef;
+    const QualType taken = refers ? canonical(s, pc.a) : param;
+    const Type tc = type_of(s, taken);
+    if (tc.kind != TypeKind::Record || tc.a != from.a || tc.d != from.d || (qt_quals(taken) & kQualVolatile)) return false;
+    // (Two references to the object: the one that is not to const is the better.)
+    return !refers || ((qt_quals(taken) & kQualConst) != 0) == only->is_const;
+}
+
+bool class_conversion_several_integers(Sema* s, const Expr& object) {
+    const Type c = canonical_type(s, object.type);
+    if (c.kind != TypeKind::Record || (qt_quals(canonical(s, object.type)) & kQualVolatile)) return false;
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    if (!all_conversion_functions(s, Entity{c.a, c.d}, true, found, &count, nullptr, 0, 0)) return false;
+    QualType only = 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (found[i].is_explicit) continue;
+        const Expr given = expr_of_declared(s, found[i].target, false);
+        if (given.type == 0) return false;
+        const Type gt = canonical_type(s, given.type);
+        if (gt.kind != TypeKind::Enum && !(gt.kind == TypeKind::Builtin && builtin_is_integer(gt.builtin))) continue;
+        const QualType plain = canonical(s, given.type) & ~kQualMask;
+        if (only != 0 && plain != only) return true;
+        only = plain;
+    }
+    return false;
+}
+
 bool class_conversion_several(Sema* s, const Expr& object) {
     const Type c = canonical_type(s, object.type);
     const u32 quals = qt_quals(canonical(s, object.type));

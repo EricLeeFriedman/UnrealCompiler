@@ -1320,6 +1320,15 @@ bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct);
 // The same of "delete object", which takes whichever pointer the class converts to: it converts to more than one, [conv]/5.
 bool class_conversion_several(Sema* s, const Expr& object);
+// The same of "switch (object)", which takes whichever integer or enumeration the class converts to.
+bool class_conversion_several_integers(Sema* s, const Expr& object);
+// How many conversion functions an operand `object` of a built-in operator may be converted by: those that give a number or an
+// unscoped enumeration, and those that give a pointer to an object. (Not those that are worse for a const one.) False where that
+// is not certain. Two that give numbers are equally good for "object + 1", whatever the numbers are.
+bool class_operand_choices(Sema* s, const Expr& object, u32* numbers, u32* pointers);
+// Whether "T x = object;" of a class T is ambiguous: a constructor of T and a conversion function of the object's class make it, and
+// neither is better.
+bool class_made_two_ways(Sema* s, const Expr& object, QualType to);
 u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member

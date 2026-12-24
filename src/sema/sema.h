@@ -788,6 +788,7 @@ struct Sema {
     bool outside_built;
     HashMap<u32, u32> member_class_next;   // by name: those member classes, defined for one instance of a class template,
                                            //   not yet asked whose instance that is, as outside_list's index + 1
+    HashMap<u32, u32> member_class_next_all;  // and all of them (and the member enumerations), by name
     HashMap<u64, u32> member_class_insts;  // the instance << 32 | the name to the definition, of those asked
     bool member_classes_built;
     HashMap<u64, u32> special_defs;     // a scope << 32 | a name to the latest explicit specialization of a

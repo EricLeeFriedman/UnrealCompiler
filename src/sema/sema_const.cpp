@@ -1240,7 +1240,7 @@ bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst) {
                     resolved = true;
                 }
             } else if (ct.kind == TypeKind::Enum) {
-                u32 def = tag_definition(s, ct.a);
+                u32 def = enum_definition_in(s, ct.a, ct.d);
                 u32 scope = def != 0 ? p->decls.data[def].own_scope : 0;
                 const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | name.ident) : nullptr;
                 if (found == nullptr || *found == 0) return fail(e, def == 0 ? Why::Incomplete : Why::Substitution);
@@ -7378,7 +7378,7 @@ static bool types_compatible(Sema* s, QualType a, QualType b, u32 depth) {
         const Type& en = ca.kind == TypeKind::Enum ? ca : cb;
         const Type& other = ca.kind == TypeKind::Enum ? cb : ca;
         if (other.kind != TypeKind::Builtin) return false;
-        u32 def = tag_definition(s, en.a);
+        u32 def = enum_definition_in(s, en.a, en.d);
         QualType under = expr_decl_type(s, def != 0 ? def : en.a, en.d);
         return under != 0 && !is_unresolved(s, under) && canonical_type(s, under).kind == TypeKind::Builtin && canonical_type(s, under).builtin == other.builtin;
     }
@@ -10115,7 +10115,7 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
     const Type tc = canonical_type(s, to);
     if (tc.kind == TypeKind::Enum && v.object == 0 && !function_address_value(s, v)) {
         // To an enumeration: to its underlying type first, "(C)300" of an "enum class C : unsigned char" is 44.
-        const u32 def = tag_definition(s, tc.a);
+        const u32 def = enum_definition_in(s, tc.a, tc.d);
         const QualType held = decl_type(s, def != 0 ? def : tc.a, tc.d);
         if (held != 0 && !is_unresolved(s, held)) {
             const Value number = convert_to(s, v, held, &ok);

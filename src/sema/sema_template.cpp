@@ -8154,11 +8154,12 @@ static u32 member_class_specialization(Sema* s, u32 cls, u32 inst) {
         s->member_classes_built = true;
         for (u32 x : noted_decls(s)) {
             const Decl& xd = p->decls.data[x];
-            if (xd.kind != DeclKind::Class || xd.name == 0 || !(xd.flags & kDeclDefinition) || (xd.flags & (kDeclHidden | kDeclFriend))) continue;
+            if ((xd.kind != DeclKind::Class && xd.kind != DeclKind::Enum) || xd.name == 0 || !(xd.flags & kDeclDefinition) || (xd.flags & (kDeclHidden | kDeclFriend))) continue;
             if (p->scopes.data[xd.scope].kind != ScopeKind::Class || xd.parent == p->scopes.data[xd.scope].owner) continue;
             u32* head = s->member_class_next.find_or_add(xd.name, 0);
             s->outside_list.push(Entity{x, *head});
             *head = static_cast<u32>(s->outside_list.count);
+            s->member_class_next_all.put(xd.name, *head);
         }
     }
     const u64 key = (u64{inst} << 32) | d.name;
@@ -8171,6 +8172,26 @@ static u32 member_class_specialization(Sema* s, u32 cls, u32 inst) {
         s->member_class_next.put(d.name, one.inst);
         if (const u32 named = member_class_qualifier(s, one.decl); named != 0) s->member_class_insts.put((u64{named} << 32) | d.name, one.decl);
     }
+}
+
+u32 enum_definition_in(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    const u32 found = tag_definition(s, decl);
+    if (inst == 0 || (s->insts.data[inst].flags & (kInstDependent | kInstRaw))) return found;
+    if (const u32 own = member_class_specialization(s, decl, inst); own != 0) return own;
+    // (The one found may be another instance's: then the one written for none, "template <class T> enum class
+    // A<T>::E : int { a };".)
+    const Decl& d = p->decls.data[decl];
+    if (found == 0 || d.name == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return found;
+    const Decl& fd = p->decls.data[found];
+    if (fd.parent == p->scopes.data[fd.scope].owner || member_class_qualifier(s, found) == 0) return found;
+    const u32* head = s->member_class_next_all.find(d.name);
+    for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+        const u32 x = s->outside_list.data[at - 1].decl;
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind == DeclKind::Enum && xd.scope == d.scope && member_class_qualifier(s, x) == 0) return x;
+    }
+    return decl;
 }
 
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why) {

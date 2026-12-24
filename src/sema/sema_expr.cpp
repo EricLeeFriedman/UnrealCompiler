@@ -918,7 +918,7 @@ Builtin promoted(Sema* s, const Expr& e) {
     Type c = canonical_type(s, e.type);
     if (c.kind == TypeKind::Enum) {
         if (is_scoped_enum(s, c)) return Builtin::None;
-        u32 def = tag_definition(s, c.a);
+        u32 def = enum_definition_in(s, c.a, c.d);
         QualType under = expr_decl_type(s, def != 0 ? def : c.a, c.d);
         if (under == 0 || is_unresolved(s, under)) return Builtin::None;
         c = canonical_type(s, under);
@@ -4792,10 +4792,12 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                 if (type == 0 || is_unresolved(s, type)) return false;
                 const Type c = canonical_type(s, type);
                 if (c.kind == TypeKind::Enum) {
-                    if (n.ref == 0 || in_other_specialization(s, n.ref, c.a)) {
+                    // (A member enumeration of a class template may be defined for one instance alone.)
+                    const bool per_instance = c.d != 0 && n.ref != 0 && s->p->decls.data[n.ref].parent != enum_definition_in(s, c.a, c.d);
+                    if (n.ref == 0 || per_instance || in_other_specialization(s, n.ref, c.a)) {
                         // "T::x" where T is an enum here: one of its enumerators, or nothing
                         // at all ("T::StaticGetTypeLayout()" asked of an enum).
-                        u32 definition = tag_definition(s, c.a);
+                        u32 definition = enum_definition_in(s, c.a, c.d);
                         for (u32 child = definition != 0 ? s->p->decls.data[definition].first_child : 0; child != 0; child = s->p->decls.data[child].next) {
                             const Decl& ed = s->p->decls.data[child];
                             if (ed.kind != DeclKind::Enumerator || ed.name != name.ident) continue;
@@ -8357,7 +8359,7 @@ static int operand_conversion(Sema* s, const Expr& from, QualType param) {
     if (to == given) return 0;
     const Type fc = canonical_type(s, given);
     if (fc.kind == TypeKind::Enum) {
-        u32 def = tag_definition(s, fc.a);
+        u32 def = enum_definition_in(s, fc.a, fc.d);
         QualType under = decl_type(s, def != 0 ? def : fc.a, fc.d);
         if (under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to) return 1;
     }

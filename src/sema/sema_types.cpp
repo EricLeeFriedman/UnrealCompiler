@@ -529,7 +529,7 @@ static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, W
                 *why = Why::Dependent;
                 return false;
             }
-            u32 def = tag_definition(s, decl);
+            u32 def = enum_definition_in(s, decl, inst);
             QualType under = decl_type(s, def != 0 ? def : decl, inst);
             if (under == 0) {
                 *why = Why::Incomplete;
@@ -675,6 +675,7 @@ static bool is_noted(Sema* s, u32 decl) {
         case DeclKind::FunctionTemplate:
         case DeclKind::ClassTemplate:
         case DeclKind::Var: return outside;
+        case DeclKind::Enum: return outside && scope.kind == ScopeKind::Class;
         case DeclKind::Class:
             if ((d.flags & kDeclSpecialization) || (d.reserved & kClassInstantiation) || (outside && scope.kind == ScopeKind::Class)) return true;
             return class_has_declspec(s, decl, str_lit("dllexport")) || (!(d.flags & (kDeclTemplated | kDeclLocal)) && sema_declspec(s, decl, str_lit("dllexport")));
@@ -1040,6 +1041,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->outside_defs.init(&s->arena, 1 << 8);
     s->outside_list.init(&s->arena, 64);
     s->member_class_next.init(&s->arena, 1 << 4);
+    s->member_class_next_all.init(&s->arena, 1 << 4);
     s->member_class_insts.init(&s->arena, 1 << 4);
     s->exported_bases.init(&s->arena, 16);
     s->instantiated_here.init(&s->arena, 16);

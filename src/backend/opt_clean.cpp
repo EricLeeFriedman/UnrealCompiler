@@ -171,7 +171,8 @@ void mark(Clean* c) {
 
 // An address that a load or a store can add up itself is written in the block that uses it, as often as there
 // are such blocks. Kept from one block to another it would take a register, or a place in the frame to be loaded
-// from, beside what it is added up from.
+// from, beside what it is added up from. So is one that a call in a handler or a clean-up is given, which could only be found
+// in the frame there: the clean-ups of an object's members would have each member's address stored when it is made.
 bool adds_up(Module* m, const Inst& inst) {
     i64 by = 0;
     if (inst.op == OP_PTRADD) return int_value(m, inst.b, inst.type, &by) && by >= INT32_MIN && by <= INT32_MAX;
@@ -194,6 +195,7 @@ void find_addresses(Clean* c) {
                 const Operand used = resolve(c, *slot);
                 if (!is_value(used)) continue;
                 if (*slot == address && !as_address++) continue;
+                if (is_call(inst) && call_words(v.extra, inst)->funclet && adds_up(o->m, v.insts[op_payload(used) - 1])) continue;
                 c->is_address[op_payload(used) - 1] |= AT_ELSEWHERE;
             }
         }
@@ -724,12 +726,18 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                     c->map[i] = op_value(at + 1);
                     continue;
                 }
+                const bool in_handler = is_call(inst) && call_words(in.extra, inst)->funclet;
+                if (in_handler) {
+                    const CallArg* args = call_args(in.extra, inst);
+                    get_address(c, call_words(in.extra, inst)->callee, loc);
+                    for (u32 k = 0; k < call_words(in.extra, inst)->arg_count; k++) get_address(c, args[k].value, loc);
+                }
                 u32 at = body_copy(o, out, in, i, loc);
                 o->slots.clear();
                 inst_operand_slots(o->m, out->extra.data, &out->insts.data[at], &o->slots);
                 for (Operand* slot : o->slots) {
                     const bool was_value = is_value(*slot);
-                    *slot = get(c, *slot);
+                    *slot = in_handler ? get_address(c, *slot, loc) : get(c, *slot);
                     // (A phi that turned out to be a constant: it folds.)
                     c->again |= was_value && !is_value(*slot) && inst.op <= OP_BITCAST;
                 }

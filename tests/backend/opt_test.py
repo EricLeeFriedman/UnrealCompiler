@@ -12,6 +12,7 @@ does not run it):
     ; gone: <what no line has>
     ; want: <what is somewhere in it>
     ; count <n>: <what is there that many times>
+    ; bytes <n>: <the bytes that are in the object's code that many times, in hexadecimal>
 
 The modules of tests/backend/codegen are compiled with the optimizer and run too.
 """
@@ -61,6 +62,12 @@ def main():
         if interpreted:
             run(module, "the interpreter, on the optimized module", [objrun, optimized])
         compiled(module, [])
+        for count, code in re.findall(r"^; bytes (\d+): ([0-9a-f]+)$", source, re.M):
+            with open(os.path.join(work, os.path.basename(module)[:-3] + ".obj"), "rb") as f:
+                found = f.read().count(bytes.fromhex(code))
+            if found != int(count):
+                print(f"{os.path.basename(module)}: `{code}` is in the object {found} times, not {count}")
+                failed += 1
         for letter in PASSES:
             compiled(module, ["--no-pass=" + letter])
         for limit in (1, 2, 5, 10, 20):

@@ -196,6 +196,15 @@ clang-cl, which does not keep the `errno` of a negative number either; the root 
 `wcslen` of a string written in the program, or of one of two, are numbers (`length_of`). `sin`, `pow`, `floor` and the like only
 compute (`library_flags`): what is known of memory is known after them, and one that is not used is not called.
 
+**Slots that share a place** (`cg_slots.cpp`). The slots of a function that is copied in are used in its copy alone. The inliner marks where
+that begins and ends (`SlotMark`): a store of an undefined value all over the slot, so every pass treats it as what it is, a write, and moves
+nothing across it that reads or writes the slot. The code generator makes nothing of a mark, follows which slots are in use at the same time,
+and gives those that never are one place in the frame. Three calls that make a string each need room for one. What is stored just before
+a slot's end is not stored.
+
+**Addresses in clean-ups** (`find_addresses`, `opt_clean.cpp`). The clean-ups of an object that is half made get each member's address from the
+object's, rather than from a place in the frame where it was stored as the member was made.
+
 **Zeroes.** What `memset` filled with zeroes is remembered (a `Known` of type `T_VOID`, any number of bytes; what is written into it leaves the
 parts before and after). A load there is a zero, and a zero is not stored there again (`zero_there`): `T x{}` fills an object, and its
 constructor and those of its members often do the same.

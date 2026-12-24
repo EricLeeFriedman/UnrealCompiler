@@ -1896,6 +1896,21 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
     return false;
 }
 
+// E of "std::initializer_list<E>", 0 for any other type.
+static QualType initializer_list_element(Sema* s, QualType type) {
+    const Type t = type_of(s, type);
+    if (t.kind != TypeKind::Record || t.d == 0) return 0;
+    const Parser* p = s->p;
+    const Inst& li = s->insts.data[t.d];
+    if (li.tmpl == 0 || li.arg_count != 1 || s->targs.data[li.first_arg].kind != ArgKind::Type) return 0;
+    const Decl& ld = p->decls.data[li.tmpl];
+    if (ld.name == 0 || ld.name >= kNameSpecial || !str_eq(ident_text(s, ld.name), str_lit("initializer_list"))) return 0;
+    const Scope& lscope = p->scopes.data[ld.scope];
+    const Decl& lns = p->decls.data[lscope.owner];
+    if (lscope.kind != ScopeKind::Namespace || lscope.owner == 0 || lns.name == 0 || lns.name >= kNameSpecial || !str_eq(ident_text(s, lns.name), str_lit("std"))) return 0;
+    return s->targs.data[li.first_arg].type;
+}
+
 // "std::initializer_list<E>" given a list of initializers that are not all of one type, as
 // "{TEXT(\"bytes\"), TEXT(\"KiB\")}" (arrays of different bounds): E from each, as an argument
 // by value, [temp.deduct.call]/1, each agreeing. False if any is not known or they disagree.
@@ -5141,19 +5156,18 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             const Type ht = type_of(s, held);
             if (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst)) held = canonical(s, ht.a);
             const Type lt = type_of(s, held);
-            if (actual.list_uniform && actual.type != 0 && !is_unresolved(s, actual.type) && lt.kind == TypeKind::Record && lt.d != 0 &&
-                ht.kind != TypeKind::RValueRef) {
-                const Inst& li = s->insts.data[lt.d];
-                const Decl& ld = p->decls.data[li.tmpl];
-                Str lname = li.tmpl != 0 && ld.name != 0 && ld.name < kNameSpecial ? ident_text(s, ld.name) : Str{};
-                const Scope& lscope = p->scopes.data[ld.scope];
-                const Decl& lns = p->decls.data[lscope.owner];
-                bool in_std = lscope.kind == ScopeKind::Namespace && lscope.owner != 0 && lns.name != 0 && lns.name < kNameSpecial &&
-                              str_eq(ident_text(s, lns.name), str_lit("std"));
-                if (str_eq(lname, str_lit("initializer_list")) && in_std && li.arg_count == 1 && s->targs.data[li.first_arg].kind == ArgKind::Type) {
+            if (const QualType of = ht.kind != TypeKind::RValueRef ? initializer_list_element(s, held) : 0; of != 0) {
+                if (actual.list_uniform && actual.type != 0 && !is_unresolved(s, actual.type)) {
                     Expr element = expr_of_declared(s, actual.type, false);
                     element.category = kLvalue;
-                    if (deduce_from_argument(&d, s->targs.data[li.first_arg].type, element)) continue;
+                    if (deduce_from_argument(&d, of, element)) continue;
+                }
+                // (Lists in a list, "{{1, 2}, {3}}" for "initializer_list<initializer_list<T>>": T from
+                // the innermost initializers, where they are all of one type.)
+                if (const QualType inner = initializer_list_element(s, of); inner != 0 && actual.list_lists != 0 && actual.list_rows != 0 && !is_unresolved(s, actual.list_rows)) {
+                    Expr element = expr_of_declared(s, actual.list_rows, false);
+                    element.category = kLvalue;
+                    if (deduce_from_argument(&d, inner, element)) continue;
                 }
             }
             if (const int made = deduce_array_from_list(&d, param, actual); made != 0) {

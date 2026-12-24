@@ -1376,6 +1376,39 @@ static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow, bool* is_mutable)
     return false;
 }
 
+// Whether parameter `param` is declared with "auto".
+static bool names_auto(Sema* s, u32 param) {
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end; ++tok) {
+        if (kw_at(s, tok) == Kw::auto_) return true;
+    }
+    return false;
+}
+
+// What the "auto" of a lambda's parameter stands for where the parameter's type is `arg`: X for "auto", "auto&" and "const auto&" of
+// an X, and "auto&&" of an rvalue; X& for "auto&&" of an lvalue. Of a pack, each element's (added to Sema::targs).
+static TArg auto_argument(Sema* s, u32 param, TArg arg) {
+    if (arg.kind == ArgKind::Pack) {
+        TArg pack = arg;
+        pack.value = (u64{s->targs.count} << 32) | pack_count(arg);
+        for (u32 i = 0; i < pack_count(arg); ++i) {
+            const TArg element = s->targs.data[pack_first(arg) + i];
+            s->targs.push(auto_argument(s, param, element));
+        }
+        return pack;
+    }
+    if (arg.kind != ArgKind::Type) return arg;
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    bool is_const = false;
+    bool forwards = false;
+    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) is_const = is_const || kw_at(s, tok) == Kw::const_;
+    for (u32 tok = sx->decl_first; tok < sx->decl_end; ++tok) forwards = forwards || tok_is(s, tok, Tok::AmpAmp);
+    const Type t = canonical_type(s, arg.type);
+    if (t.kind == TypeKind::RValueRef || (t.kind == TypeKind::LValueRef && !forwards)) arg.type = canonical(s, t.a);
+    if (is_const) arg.type = canonical(s, arg.type) & ~u32{kQualConst};
+    return arg;
+}
+
 // The whole name of the call operator of the lambda at `lambda` (not generic), in `inst`:
 // "??R<lambda_1>@?1??f@@YAHXZ@" and its type, as cl.exe writes it: "QEBA@" (the result is not written, deduced or not; clang has "?A?<auto>@@"
 // for a deduced one; "QEAA" for a mutable one), its parameters, and "Z" ("XZ" for none).
@@ -1400,8 +1433,46 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
         u32 written_less = skip_group(s, ln.tok, p->toks.count);
         if (written_less < p->toks.count && tok_is(s, written_less, Tok::Less)) is_generic = true;
     }
-    if (is_generic && !generic) return false;
-    put(m, is_generic ? str_lit("??$?R<auto>@") : str_lit("??R"));
+    // (The instance of its body for one call's types, which a class declared there is in: "??$?RH@", as clang has it.)
+    const u32 params = inst != 0 && is_generic ? s->insts.data[inst].call_params : 0;
+    bool bound = false;
+    if (params != 0) {
+        const u32 first = s->call_params.data[params - 1];
+        u32 own[8] = {};
+        const u32 own_count = lambda_template_params(s, lambda, own, 8);
+        for (u32 param = p->nodes.data[lambda].ref, i = 0; param != 0 && i < p->nodes.data[lambda].op && !bound; param = p->decls.data[param].next, ++i) bound = param == first;
+        for (u32 i = 0; i < own_count && !bound; ++i) bound = own[i] == first;
+    }
+    if (is_generic && !generic && !bound) return false;
+    const u32 call = inst;
+    if (bound) {
+        put(m, str_lit("??$?R"));
+        const Inst in = s->insts.data[inst];
+        // (A template's arguments have names and types numbered of their own.)
+        const Mangler outer = *m;
+        m->name_count = 0;
+        m->type_count = 0;
+        for (u32 pass = 0; pass < 2; ++pass) {
+            // Those written, "[]<class T>", then what each "auto" is.
+            for (u32 k = 0; k < in.bind_count; ++k) {
+                const u32 param = s->call_params.data[params - 1 + k];
+                if ((p->decls.data[param].kind == DeclKind::Param) != (pass == 1)) continue;
+                TArg arg = s->targs.data[in.first_bind + k];
+                if (pass == 1 && names_auto(s, param)) arg = auto_argument(s, param, arg);
+                else if (pass == 1) continue;
+                if (!put_template_arg(m, arg, 0)) return false;
+            }
+        }
+        std::memcpy(static_cast<void*>(m->names), outer.names, sizeof(outer.names));
+        std::memcpy(static_cast<void*>(m->name_insts), outer.name_insts, sizeof(outer.name_insts));
+        std::memcpy(static_cast<void*>(m->types), outer.types, sizeof(outer.types));
+        m->name_count = outer.name_count;
+        m->type_count = outer.type_count;
+        put(m, '@');
+        inst = in.parent;
+    } else {
+        put(m, is_generic ? str_lit("??$?R<auto>@") : str_lit("??R"));
+    }
     // (Its names and types are numbered with those around it, as clang's are, and the ones it
     // adds count after it: "?Visit@V@?1???R<lambda_0>@?0??0P@@UEAA_NPEB_W_N@Z@QEBA?A?<auto>@@XZ@UEAA_N01@Z".)
     u64 at = m->out->pos;
@@ -1417,7 +1488,9 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
     const Node& ln = p->nodes.data[lambda];
     u32 param = ln.ref;
     for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {
-        QualType type = param != 0 ? decl_type(s, param, inst) : 0;
+        QualType type = param != 0 ? decl_type(s, param, call) : 0;
+        TArg given = {};
+        if (bound && (type == 0 || is_unresolved(s, type)) && find_whole_binding(s, call, param, &given) && given.kind == ArgKind::Type) type = given.type;
         if (type == 0 || is_unresolved(s, type)) {
             if (!is_generic) return false;
             put(m, str_lit("<auto>@"));

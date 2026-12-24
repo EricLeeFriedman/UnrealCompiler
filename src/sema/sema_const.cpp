@@ -824,6 +824,8 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                     if (sub.arg.kind == ArgKind::Type && sub.arg.type != 0 && !is_unresolved(s, sub.arg.type)) return sub.arg.type;
                     break;
                 }
+                TArg bound = {};
+                if (find_binding(s, e->env.inst, n.ref, &bound) && bound.kind == ArgKind::Type) return bound.type;
                 return decl_type(s, n.ref, e->env.inst);
             }
             if (kind == DeclKind::TemplateValueParam) {

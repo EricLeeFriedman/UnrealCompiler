@@ -2675,6 +2675,8 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     bool aside_packs = !as_written && !bound && s->pack_subs.count != 0;
     PacksAside aside = {};
     if (aside_packs) aside = packs_aside_begin(s);
+    // (In a class of a generic lambda's body: the types its call has for the lambda's parameters, "decltype(x) Member;".)
+    const u32 call_subs = bind_call_subs(s, inst);
     QualType result = 0;
     u32 align = 0;
     const DeclSyntax* syntax = syntax_or_null(s, decl);
@@ -2966,6 +2968,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
             if (deduced != 0 && !is_unresolved(s, deduced)) result = type_function(s, deduced, params, ft.c, static_cast<u16>(ft.flags & ~kTypeUnresolvedPart));
         }
     }
+    s->pack_subs.truncate(s->pack_subs.count - call_subs);
     if (as_written || bound) return result;
     if (aside_packs) packs_aside_end(s, aside);
     info = info_of(s, decl, inst);

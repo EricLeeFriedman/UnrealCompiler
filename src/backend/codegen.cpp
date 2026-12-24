@@ -896,6 +896,60 @@ bool moves_before_jump(FnCg* c, u32 to, u32 other) {
     return true;
 }
 
+// The registers of variables that making `o` reads.
+u32 variables_read(FnCg* c, Operand o) {
+    if (!is_value(o)) return 0;
+    const Value v = *value_of(c, o);
+    const Inst& inst = c->insts[op_payload(o) - 1];
+    if (v.flags & (VF_LAZY | VF_FOLDED)) {
+        if (!v.var) return 0;
+        const Fold fold = c->folds[v.var];
+        return variables_read(c, fold.base) | variables_read(c, fold.index);
+    }
+    if (v.flags & VF_DEFERRED) {
+        if (inst.op == OP_LOAD) return variables_read(c, inst.a);
+        // (Of anything else that is made where it is used: all of them.)
+        return inst.op == OP_ICMP || inst.op == OP_FCMP || inst.op == OP_AND ? variables_read(c, inst.a) | variables_read(c, inst.b) : ~0u;
+    }
+    const Reg home = home_reg(c, &v);
+    return home == NO_REG ? 0 : reg_bit(home);
+}
+
+// Whether the phis of `to`, further on, are given no more than a constant or two, or what is in other registers, and
+// `other` needs nothing of what is in theirs. Then they are written before the jump, which costs less than a jump around
+// that on the way to `other`. `written` is their registers.
+bool sets_before_jump(FnCg* c, u32 to, u32 other, u32* written) {
+    constexpr u32 MOST = 2;
+    if (!c->arriving || c->parts.count || ((c->block_flags[to] | c->block_flags[other]) & BF_SHADOW)) return false;
+    u32 moves = 0, read = 0;
+    *written = 0;
+    const Block& b = c->blocks[to];
+    for (u32 i = b.first_inst; c->insts[i].op == OP_PHI; i++) {
+        const Value& v = c->values[i];
+        const Operand o = phi_source(c, c->insts[i]);
+        if ((v.flags & VF_DEAD) || is_undef(c, o)) continue;
+        const Reg home = home_reg(c, &v);
+        if (v.cls != C_GPR || home == NO_REG || c->vars[v.var].doubled || c->vars[v.var].is_alloca) return false;
+        i64 constant = 0;
+        if (is_value(o)) {
+            const Value& from = *value_of(c, o);
+            const Reg there = from.flags & (VF_LAZY | VF_FOLDED | VF_DEFERRED) ? NO_REG : home_reg(c, &from);
+            if (there == NO_REG) return false;
+            if (there == home) continue;
+            read |= reg_bit(there);
+        } else if (!const_int(c, o, c->insts[i].type, &constant)) {
+            return false;
+        }
+        if (++moves > MOST) return false;
+        *written |= reg_bit(home);
+    }
+    // (What the phis of `other` are given is read after this.)
+    for (u32 i = c->blocks[other].first_inst; c->insts[i].op == OP_PHI; i++) {
+        if (!(c->values[i].flags & VF_DEAD)) read |= variables_read(c, phi_source(c, c->insts[i]));
+    }
+    return !(*written & (c->arriving[c->position[other]] | read));
+}
+
 // Where the way to `to`, which only this block leads to, goes on to when there is nothing to do on it: the values the
 // next block wants of it are in the registers it wants them in. Then `to` has no code.
 u32 pass_block(FnCg* c, u32 to) {
@@ -950,8 +1004,21 @@ void gen_condbr(FnCg* c, const Inst& inst) {
         jump_to_block(c, other);
         return;
     }
-    Flags fl = gen_condition(c, inst.a);
     const u32 next = next_block(c);
+    for (bool when : {true, false}) {
+        const u32 to = when ? yes : no, other = when ? no : yes;
+        u32 written = 0;
+        if (!(when ? yes_moves : no_moves) || to == next || c->position[to] <= c->at || !sets_before_jump(c, to, ways[!when], &written)) continue;
+        const bool first = !(variables_read(c, inst.a) & written);
+        if (first) gen_edge(c, to);
+        const Flags fl = gen_condition(c, inst.a);
+        if (!first) gen_edge(c, to, true);
+        jump_if(c, fl, when, to);
+        if (when ? no_moves : yes_moves) gen_edge(c, other);
+        jump_to_block(c, other);
+        return;
+    }
+    Flags fl = gen_condition(c, inst.a);
     if (!yes_moves && (no_moves || no == next || yes != next)) {
         jump_if(c, fl, true, yes);
         if (no_moves) gen_edge(c, no);

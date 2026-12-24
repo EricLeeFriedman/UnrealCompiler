@@ -598,6 +598,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         r->pieces.push(Piece{});
         r->piece_heads = push_array_zero<u32>(c->scratch, c->order_count);
         r->busy = push_array_zero<u32>(c->scratch, c->order_count);
+        c->arriving = push_array_zero<u32>(c->scratch, c->order_count);
         r->seen = push_array_zero<u32>(c->scratch, c->order_count);
         r->end = push_array<u32>(c->scratch, c->order_count);
         r->work.init(c->scratch);
@@ -673,6 +674,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         }
         if (!pieces) {
             take_stretch(&r->stretches, v->reg, v->first, last);
+            for (u32 p = v->first; p <= last && c->arriving; p++) c->arriving[p] |= reg_bit(v->reg);
             continue;
         }
         v->first = ~0u;
@@ -680,6 +682,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         for (const Part& p : r->parts) {
             r->piece_heads[p.position] = r->pieces.push(Piece{p.first, p.last, var, r->piece_heads[p.position], p.way});
             r->busy[p.position] |= reg_bit(v->reg);
+            if (p.first == first_of(c, p.position)) c->arriving[p.position] |= reg_bit(v->reg);
             v->first = min_of(v->first, p.position);
             v->last = max_of(v->last, p.position);
         }

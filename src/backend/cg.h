@@ -218,6 +218,7 @@ struct FnCg {
     u32 temps;           // registers temporaries may take: the caller-saved ones, and what was taken of spare_xmms
     u32 spare_xmms;      // callee-saved ones no variable was given: for temporaries, where there are too many
     u32 crowded;         // how often outside of loops there were, since the last of them was taken
+    u32* arriving;       // by position: registers that variables have where the block starts; or null, when that is not known
     u32* lent;           // by position: those they may not, which variables have there; or null
     Lending lend;
     u32* temporaries;    // by position: how many general registers they want at once there, and in the upper half xmm registers; or null

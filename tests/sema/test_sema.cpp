@@ -873,6 +873,31 @@ TEST(sema_says_nothing_of_a_handler_a_captured_or_an_if_exists_variable) {
     CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 0u);
 }
 
+TEST(sema_warns_of_a_declaration_that_hides_another) {
+    const char* text =
+        "int g; namespace M { int nv; }\n"
+        "struct S { int m; static int sm; void f(int m) {} static void st() { int m; int sm; } void h() { int g; } };\n"  // m, sm, g
+        "void a(int p) { int x; { int x; int p; } if (int q = 1) { { int q; } } }\n"  // x, p, q
+        "namespace M { void c() { int nv; } }\n"  // nv
+        "struct P { int x, y; }; P get(); struct Q { int a; void f() { auto [a, b] = get(); } };\n";  // a
+    CHECK_EQ(told(text, kWarnShadow, DiagCode::ShadowedMember), 3u);
+    CHECK_EQ(told(text, kWarnShadow, DiagCode::ShadowedLocal), 3u);
+    CHECK_EQ(told(text, kWarnShadow, DiagCode::ShadowedGlobal), 2u);
+    CHECK_EQ(told(text, kWarnAll, DiagCode::ShadowedLocal), 0u);
+}
+
+TEST(sema_says_nothing_of_what_clang_does_not_call_hidden) {
+    const char* text =
+        "int g; struct E { int k; E(int k) : k(k) {} };\n"
+        "void b() { int y = 0; auto l = [] { int y; int g; }; auto k = [](int y) {}; struct L { void m() { int y; } }; }\n"
+        "namespace N { void c() { int g; } }\n"
+        "void d(int later); void e() { int later; } int later; void h() { try {} catch (int g) {} int w; }\n"
+        "template <class T> void t(T g) {}\n";
+    CHECK_EQ(told(text, kWarnShadow, DiagCode::ShadowedMember), 0u);
+    CHECK_EQ(told(text, kWarnShadow, DiagCode::ShadowedLocal), 0u);
+    CHECK_EQ(told(text, kWarnShadow, DiagCode::ShadowedGlobal), 0u);
+}
+
 TEST(sema_warns_of_a_comparison_whose_result_is_thrown_away) {
     const char* text =
         "struct A { bool operator==(const A&); void operator!=(int); };\n"

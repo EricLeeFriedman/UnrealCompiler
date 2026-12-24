@@ -12771,6 +12771,15 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     t->invalid = true;
                     return unknown();
                 }
+            } else if (t->judging && n.first != 0) {
+                // (Nor is it one of an expression they do not fit, "decltype(sizeof(&T::size))".)
+                ++s->unevaluated;
+                QualType got = type_expr(t, n.first, depth + 1).type;
+                --s->unevaluated;
+                if (t->invalid || got == 0) {
+                    t->invalid = true;
+                    return unknown();
+                }
             }
             return prvalue(type_builtin(s, Builtin::ULongLong));
         }

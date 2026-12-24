@@ -5375,8 +5375,9 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
 
 // Whether the class `given` (a reference to it taken as the class) certainly neither is nor
 // derives from a specialization of the template `wanted` is a specialization of, with
-// arguments that could be its.
-static bool class_certainly_unrelated(Sema* s, QualType wanted, QualType given_type) {
+// arguments that could be its. `not_deduced`: deduction found no template for a template template
+// parameter among the class and its bases, so none that is known is one.
+static bool class_certainly_unrelated(Sema* s, QualType wanted, QualType given_type, bool not_deduced = false) {
     const Type w = type_of(s, canonical(s, wanted));
     const Type g0 = canonical_type(s, given_type);
     const Type given = g0.kind == TypeKind::LValueRef || g0.kind == TypeKind::RValueRef ? canonical_type(s, g0.a) : g0;
@@ -5386,7 +5387,7 @@ static bool class_certainly_unrelated(Sema* s, QualType wanted, QualType given_t
     if (given.kind != TypeKind::Record) return false;
     u32 tmpl_wanted = s->insts.data[w.d].tmpl;
     // (A template template parameter's "T<N>": any template's instance is one it may be.)
-    if (s->p->decls.data[tmpl_wanted].kind == DeclKind::TemplateTemplateParam) return false;
+    if (!not_deduced && s->p->decls.data[tmpl_wanted].kind == DeclKind::TemplateTemplateParam) return false;
     Entity stack[32] = {};
     u32 count = 0;
     stack[count++] = Entity{given.a, given.d};
@@ -6224,7 +6225,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
             if (type_of(s, wanted_class).kind == TypeKind::Record && given.kind == TypeKind::Record && type_of(s, wanted_class).d != 0 &&
                 s->insts.data[type_of(s, wanted_class).d].tmpl != 0) {
-                if (class_certainly_unrelated(s, wanted_class & ~kQualMask, type_record(s, given.a, given.d))) return 0;
+                if (class_certainly_unrelated(s, wanted_class & ~kQualMask, type_record(s, given.a, given.d), true)) return 0;
             }
             // (Nor, for an object of that very template, where an argument of the specialization
             // is written as what the object's certainly is not: "TArray<T*, A>&" given a

@@ -1,0 +1,42 @@
+// Copies and moves of classes with const members, moves that are deleted, and assignments given or defaulted, asked as traits ask.
+struct MA { MA& operator=(MA&&); };
+struct MA2 { MA2(const MA2&); MA2& operator=(MA2&&); };
+struct HMA { MA m; };
+struct M { const int c = 1; }; struct C2 { ~C2() noexcept; M m; }; struct C2b { M m; };
+struct DM { DM(DM&&) = delete; DM(const DM&) = default; }; struct D1 { DM m; }; struct D2 { D1 m; D2(D2&&) = default; }; struct D3 { D1 m; };
+struct DE { DE(); DE(const DE&); DE(DE&&) = delete; }; struct D4 { DE m; D4(D4&&) = default; }; struct D5 { D4 m; D5(D5&&) = default; }; struct D6 { D4 m; };
+struct RA { RA& operator=(const RA&); }; struct WR { int& r; WR& operator=(const WR&) ; WR& operator=(WR&&) = default; };
+struct MR { MR& operator=(MR&&) = delete; MR& operator=(const MR&); }; struct M5 { MR m; M5& operator=(const M5&); M5& operator=(M5&&) = default; };
+struct M6 { MR m; }; struct M7 { MR m; M7& operator=(M7&&) = default; };
+struct N1 { N1& operator=(N1&&) = delete; N1(); }; struct N2 { N2(N2&&) = delete; }; struct N3 { N3(const N3&) = delete; N3(); };
+struct T1 { T1(const T1&) = delete; T1& operator=(const T1&) = delete; }; struct T2 { T1 m; }; struct T3 { const int c; T3(const T3&) = delete; };
+struct T4 { T4(T4&&) = delete; int x; }; struct T5 { T4 t; }; struct T6 { T4 t; ~T6() = default; };
+struct Q1 { Q1& operator=(const Q1&); ~Q1(); };
+struct Q2 { Q2& operator=(Q2&&) noexcept; };
+struct Q3 : Q2 { Q1 m; };
+struct Q4 { Q2 a; Q1 m; };
+struct Q5 { Q2 a; };
+struct Q6 { Q6& operator=(const Q6&); };
+struct Q7 { Q2 a; Q6 m; };
+struct Q8 : Q2 { int m; };
+struct Q9 : Q2 { Q6 m; int k; };
+struct Mk { const int c = 1; }; struct Mn { const int c; }; struct Mr { int& r; }; struct Ma { const int c[2] = {1,2}; }; struct A1 { Mk m; }; struct A2 { Mn m; }; struct A3 { Mr m; }; struct A4 { Ma m; }; struct A5 : Mk {}; struct A6 { Mk m[2]; }; struct A7 { A1 m; };struct A8 { const Mk m; };
+template <class T> constexpr int bits = (__is_constructible(T, const T&) ? 1 : 0) | (__is_constructible(T, T&&) ? 2 : 0) | (__is_assignable(T&, const T&) ? 4 : 0) | (__is_assignable(T&, T&&) ? 8 : 0) | (__is_trivially_constructible(T, T&&) ? 16 : 0) | (__is_trivially_assignable(T&, const T&) ? 32 : 0) | (__is_trivially_assignable(T&, T&&) ? 64 : 0) | (__is_nothrow_assignable(T&, T&&) ? 128 : 0) | (__is_nothrow_assignable(T&, const T&) ? 256 : 0) | (__is_nothrow_constructible(T, const T&) ? 512 : 0);
+static int g0() { return bits<MA> + bits<MA2> * 1024 + bits<HMA> * 1048576; }
+static int g1() { return bits<M> + bits<C2> * 1024 + bits<C2b> * 1048576; }
+static int g2() { return bits<DM> + bits<D1> * 1024 + bits<D2> * 1048576; }
+static int g3() { return bits<D3> + bits<DE> * 1024 + bits<D4> * 1048576; }
+static int g4() { return bits<D5> + bits<D6> * 1024 + bits<RA> * 1048576; }
+static int g5() { return bits<WR> + bits<MR> * 1024 + bits<M5> * 1048576; }
+static int g6() { return bits<M6> + bits<M7> * 1024 + bits<N1> * 1048576; }
+static int g7() { return bits<N2> + bits<N3> * 1024 + bits<T1> * 1048576; }
+static int g8() { return bits<T2> + bits<T3> * 1024 + bits<T4> * 1048576; }
+static int g9() { return bits<T5> + bits<T6> * 1024 + bits<Q1> * 1048576; }
+static int g10() { return bits<Q2> + bits<Q3> * 1024 + bits<Q4> * 1048576; }
+static int g11() { return bits<Q5> + bits<Q6> * 1024 + bits<Q7> * 1048576; }
+static int g12() { return bits<Q8> + bits<Q9> * 1024 + bits<Mk> * 1048576; }
+static int g13() { return bits<Mn> + bits<Mr> * 1024 + bits<Ma> * 1048576; }
+static int g14() { return bits<A1> + bits<A2> * 1024 + bits<A3> * 1048576; }
+static int g15() { return bits<A4> + bits<A5> * 1024 + bits<A6> * 1048576; }
+static int g16() { return bits<A7> + bits<A8> * 1024; }
+int run() { return g0() ^ g1() ^ g2() ^ g3() ^ g4() ^ g5() ^ g6() ^ g7() ^ g8() ^ g9() ^ g10() ^ g11() ^ g12() ^ g13() ^ g14() ^ g15() ^ g16(); }

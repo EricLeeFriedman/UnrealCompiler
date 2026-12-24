@@ -937,11 +937,6 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                     put(m, str_lit("$"));
                 }
                 const u64 var = s->targs.data[head].value;
-                // (A pointer to the first element of a variable is named as the variable.)
-                if (count == 1 && steps[0].reserved2 == 0 && steps[0].value == 0 && vt.kind == TypeKind::Pointer) {
-                    put(m, '1');
-                    return put_variable_name(m, static_cast<u32>(var), static_cast<u32>(var >> 32));
-                }
                 for (u32 i = count; i-- > 0;) put(m, steps[i].reserved2 == 0 ? 'C' : '6');
                 put(m, '1');
                 if (!put_variable_name(m, static_cast<u32>(var), static_cast<u32>(var >> 32))) return false;

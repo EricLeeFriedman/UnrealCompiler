@@ -11,13 +11,13 @@ L0:
   %m3 = alloca [1 x i8], align 1
   %v63 = alloca i32, align 4
   store i32 0, ptr %v63, align 4
-  store i32 1, ptr @"?count@?$T@$1?k@?A0x74C3D617@@3HB@@2HA", align 4
-  store i32 2, ptr @"?count@?$T@$1?m@?A0x74C3D617@@3HB@@2HA", align 4
-  %t0 = load i32, ptr @"?count@?$T@$1?k@?A0x74C3D617@@3HB@@2HA", align 4
+  store i32 1, ptr @"?count@?$T@$1?k@@3HB@@2HA", align 4
+  store i32 2, ptr @"?count@?$T@$1?m@@3HB@@2HA", align 4
+  %t0 = load i32, ptr @"?count@?$T@$1?k@@3HB@@2HA", align 4
   %t1 = icmp eq i32 %t0, 1
   br i1 %t1, label %L1, label %L2
 L1:
-  %t2 = load i32, ptr @"?count@?$T@$1?m@?A0x74C3D617@@3HB@@2HA", align 4
+  %t2 = load i32, ptr @"?count@?$T@$1?m@@3HB@@2HA", align 4
   %t3 = icmp eq i32 %t2, 2
   br label %L2
 L2:
@@ -26,18 +26,18 @@ L2:
   %t6 = zext i1 %t4 to i32
   %t7 = add nsw i32 %t5, %t6
   store i32 %t7, ptr %v63, align 4
-  %t8 = call ptr @"?address@?$T@$1?k@?A0x74C3D617@@3HB@@QEAAPEBHXZ"(ptr %m0)
+  %t8 = call ptr @"?address@?$T@$1?k@@3HB@@QEAAPEBHXZ"(ptr %m0)
   %t9 = icmp eq ptr %t8, @"?k@@3HB"
   br i1 %t9, label %L3, label %L4
 L3:
-  %t10 = call ptr @"?address@?$T@$1?m@?A0x74C3D617@@3HB@@QEAAPEBHXZ"(ptr %m1)
+  %t10 = call ptr @"?address@?$T@$1?m@@3HB@@QEAAPEBHXZ"(ptr %m1)
   %t11 = icmp eq ptr %t10, @"?m@@3HB"
   br label %L4
 L4:
   %t12 = phi i1 [ false, %L2 ], [ %t11, %L3 ]
   br i1 %t12, label %L5, label %L6
 L5:
-  %t13 = call i32 @"?value@?$T@$1?k@?A0x74C3D617@@3HB@@QEAAHXZ"(ptr %m2)
+  %t13 = call i32 @"?value@?$T@$1?k@@3HB@@QEAAHXZ"(ptr %m2)
   %t14 = icmp eq i32 %t13, 7
   br label %L6
 L6:
@@ -46,7 +46,7 @@ L6:
   %t17 = zext i1 %t15 to i32
   %t18 = add nsw i32 %t16, %t17
   store i32 %t18, ptr %v63, align 4
-  %t19 = call i32 @"??$read@$1?k@?A0x74C3D617@@3HB@@YAHXZ"()
+  %t19 = call i32 @"??$read@$1?k@@3HB@@YAHXZ"()
   %t20 = icmp eq i32 %t19, 7
   br i1 %t20, label %L7, label %L8
 L7:
@@ -92,7 +92,7 @@ L16:
   %t40 = phi i1 [ false, %L14 ], [ %t39, %L15 ]
   br i1 %t40, label %L17, label %L18
 L17:
-  %t41 = call i32 @"??$any@$1?k@?A0x74C3D617@@3HB@@YAHXZ"()
+  %t41 = call i32 @"??$any@$1?k@@3HB@@YAHXZ"()
   %t42 = icmp eq i32 %t41, 7
   br label %L18
 L18:
@@ -107,11 +107,11 @@ L18:
   %t50 = zext i1 %t48 to i32
   %t51 = add nsw i32 %t49, %t50
   store i32 %t51, ptr %v63, align 4
-  %t52 = call ptr @"?address@?$ByDefault@$1?k@?A0x74C3D617@@3HB@@QEAAPEBHXZ"(ptr %m3)
+  %t52 = call ptr @"?address@?$ByDefault@$1?k@@3HB@@QEAAPEBHXZ"(ptr %m3)
   %t53 = icmp eq ptr %t52, @"?k@@3HB"
   br i1 %t53, label %L19, label %L20
 L19:
-  %t54 = call ptr @"??$by_default@$1?m@?A0x74C3D617@@3HB@@YAPEBHXZ"()
+  %t54 = call ptr @"??$by_default@$1?m@@3HB@@YAPEBHXZ"()
   %t55 = icmp eq ptr %t54, @"?m@@3HB"
   br label %L20
 L20:
@@ -131,28 +131,28 @@ L22:
   ret i32 %t63
 }
 
-define internal ptr @"?address@?$T@$1?k@?A0x74C3D617@@3HB@@QEAAPEBHXZ"(ptr %this) {
+define internal ptr @"?address@?$T@$1?k@@3HB@@QEAAPEBHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   ret ptr @"?k@@3HB"
 }
 
-define internal ptr @"?address@?$T@$1?m@?A0x74C3D617@@3HB@@QEAAPEBHXZ"(ptr %this) {
+define internal ptr @"?address@?$T@$1?m@@3HB@@QEAAPEBHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   ret ptr @"?m@@3HB"
 }
 
-define internal i32 @"?value@?$T@$1?k@?A0x74C3D617@@3HB@@QEAAHXZ"(ptr %this) {
+define internal i32 @"?value@?$T@$1?k@@3HB@@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   ret i32 7
 }
 
-define internal i32 @"??$read@$1?k@?A0x74C3D617@@3HB@@YAHXZ"() {
+define internal i32 @"??$read@$1?k@@3HB@@YAHXZ"() {
 L0:
   ret i32 7
 }
@@ -199,7 +199,7 @@ L0:
 
 $"??$any@$1?counter@@3HA@@YAHXZ" = comdat any
 
-define internal i32 @"??$any@$1?k@?A0x74C3D617@@3HB@@YAHXZ"() {
+define internal i32 @"??$any@$1?k@@3HB@@YAHXZ"() {
 L0:
   ret i32 7
 }
@@ -211,14 +211,14 @@ L0:
 
 $"??$real@$1?d@Q@@2NB@@YANXZ" = comdat any
 
-define internal ptr @"?address@?$ByDefault@$1?k@?A0x74C3D617@@3HB@@QEAAPEBHXZ"(ptr %this) {
+define internal ptr @"?address@?$ByDefault@$1?k@@3HB@@QEAAPEBHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   ret ptr @"?k@@3HB"
 }
 
-define internal ptr @"??$by_default@$1?m@?A0x74C3D617@@3HB@@YAPEBHXZ"() {
+define internal ptr @"??$by_default@$1?m@@3HB@@YAPEBHXZ"() {
 L0:
   ret ptr @"?m@@3HB"
 }
@@ -232,13 +232,13 @@ L0:
 
 $"??$fits@$0?0@@YAHJ@Z" = comdat any
 
-$"?count@?$T@$1?k@?A0x74C3D617@@3HB@@2HA" = comdat any
+$"?count@?$T@$1?k@@3HB@@2HA" = comdat any
 
-@"?count@?$T@$1?k@?A0x74C3D617@@3HB@@2HA" = linkonce_odr dso_local global [4 x i8] c"\00\00\00\00", comdat, align 4
+@"?count@?$T@$1?k@@3HB@@2HA" = linkonce_odr dso_local global [4 x i8] c"\00\00\00\00", comdat, align 4
 
-$"?count@?$T@$1?m@?A0x74C3D617@@3HB@@2HA" = comdat any
+$"?count@?$T@$1?m@@3HB@@2HA" = comdat any
 
-@"?count@?$T@$1?m@?A0x74C3D617@@3HB@@2HA" = linkonce_odr dso_local global [4 x i8] c"\00\00\00\00", comdat, align 4
+@"?count@?$T@$1?m@@3HB@@2HA" = linkonce_odr dso_local global [4 x i8] c"\00\00\00\00", comdat, align 4
 
 @"?k@@3HB" = internal constant [4 x i8] c"\07\00\00\00", align 4
 

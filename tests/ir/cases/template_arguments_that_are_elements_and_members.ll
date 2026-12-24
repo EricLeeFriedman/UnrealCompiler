@@ -83,7 +83,7 @@ L0:
   store i32 %t42, ptr %v80, align 4
   %t43 = load i32, ptr %v80, align 4
   %t44 = mul nsw i32 %t43, 31
-  %t45 = call i32 @"?get@?$C@$C1?carr@?A0x74C3D617@@3QBHB00@@@QEAAHXZ"(ptr %m0)
+  %t45 = call i32 @"?get@?$C@$C1?carr@@3QBHB00@@@QEAAHXZ"(ptr %m0)
   %t46 = add nsw i32 %t44, %t45
   store i32 %t46, ptr %v80, align 4
   %t47 = load i32, ptr %v80, align 4
@@ -273,7 +273,7 @@ L0:
 
 $"??$deref@$1?arr@@3PAHA@@YAHXZ" = comdat any
 
-define internal i32 @"?get@?$C@$C1?carr@?A0x74C3D617@@3QBHB00@@@QEAAHXZ"(ptr %this) {
+define internal i32 @"?get@?$C@$C1?carr@@3QBHB00@@@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8

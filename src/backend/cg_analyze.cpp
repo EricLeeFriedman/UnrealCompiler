@@ -318,6 +318,18 @@ void widen_loads(FnCg* c) {
     temp_end(temp);
 }
 
+// The processor takes a shift's distance modulo 32, or 64, and `bt` its bit, so what cuts it to that is not needed.
+void drop_shift_masks(FnCg* c) {
+    for (u32 i = c->f->arg_count; i < c->f->inst_count; i++) {
+        Inst& inst = const_cast<Inst&>(c->insts[i]);
+        if ((inst.op != OP_SHL && inst.op != OP_LSHR && inst.op != OP_ASHR) || (inst.type != T_I32 && inst.type != T_I64) || !is_value(inst.b)) continue;
+        const Inst& cut = c->insts[op_payload(inst.b) - 1];
+        const i64 all = inst.type == T_I32 ? 31 : 63;
+        i64 mask = 0;
+        if (cut.op == OP_AND && is_value(cut.a) && const_int(c, cut.b, cut.type, &mask) && (mask & all) == all && in_one_part(c, op_payload(cut.a) - 1, i)) inst.b = cut.a;
+    }
+}
+
 // A function that makes its result where its caller says returns that address, which the IR does not show. Here it does from now on.
 void return_address_of_result(FnCg* c) {
     u32 k = 0;
@@ -832,6 +844,19 @@ bool only_tested(const Analysis* an, u32 i) {
            (bits == 8 || bits == 16 || bits == 32 || bits == 64) && generated_at(an, i) == i && generated_at(an, an->only_user[i]) - i <= FAR;
 }
 
+// Whether shift `i` only says which bit a test asks about: `x & 1 << n` or `x >> n & 1`. That is a `bt`.
+bool only_picks_bit(const Analysis* an, u32 i) {
+    FnCg* c = an->c;
+    const Inst& inst = inst_at(c, i);
+    const Value& v = c->values[i];
+    if ((inst.op != OP_SHL && inst.op != OP_LSHR) || (inst.type != T_I32 && inst.type != T_I64) || v.uses != 1 || (v.flags & VF_CROSS) || !is_value(inst.b)) return false;
+    const u32 by = an->only_user[i];
+    const Inst& user = inst_at(c, by);
+    if (user.op != OP_AND || !(c->values[by].flags & VF_DEFERRED) || inst_at(c, an->only_user[by]).op != OP_ICMP || user.a == user.b) return false;
+    i64 bit = 0;
+    return const_int(c, inst.op == OP_SHL ? inst.a : user.a == op_value(i + 1) ? user.b : user.a, inst.type, &bit) && bit == 1 && generated_at(an, by) - i <= FAR;
+}
+
 // Whether an instruction on whole vectors is one of the processor's that takes `o` from memory, if that is aligned.
 bool reads_vector(FnCg* c, const Inst& user, Operand o) {
     switch (user.op) {
@@ -986,6 +1011,10 @@ void fold_addresses(Analysis* an) {
             if ((inst.op == OP_ICMP || inst.op == OP_FCMP) && v->uses == 1 && an->only_user[i] != ~0u && !(v->flags & VF_CROSS) && !is_vector(c, inst.type)) {
                 const Inst& user = inst_at(c, an->only_user[i]);
                 if (user.op == OP_CONDBR || (user.op == OP_SELECT && user.a == op_value(i + 1))) v->flags |= VF_DEFERRED;
+                continue;
+            }
+            if (an->only_user[i] != ~0u && only_picks_bit(an, i)) {
+                v->flags |= VF_DEFERRED;
                 continue;
             }
             if (i64 by = 0; (inst.op == OP_SHL || inst.op == OP_LSHR || inst.op == OP_ASHR) && !const_int(c, inst.b, inst.type, &by)) c->block_flags[c->order[k]] |= BF_SHIFTS;
@@ -1451,6 +1480,7 @@ void analyze(FnCg* c) {
     if (c->failed) return;
     drop_widening(c);
     widen_loads(c);
+    drop_shift_masks(c);
     if (c->parts.count) separate_parts(&an);
     find_loop_depths(&an);
     guess_runs(c);

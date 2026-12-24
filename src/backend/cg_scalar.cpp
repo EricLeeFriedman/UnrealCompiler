@@ -677,6 +677,20 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
     if (is_deferred(c, p, OP_AND)) {
         const Inst& mask = c->insts[op_payload(p) - 1];
         Operand k = mask.a, l = mask.b;
+        if (is_deferred(c, k, OP_SHL) || is_deferred(c, k, OP_LSHR)) std::swap(k, l);
+        if (is_deferred(c, l, OP_SHL) || is_deferred(c, l, OP_LSHR)) {
+            // (`l` is 1 << n, or x >> n and `k` is 1. In memory the processor would look for the bit beyond the number, and take long.)
+            const Inst shift = c->insts[op_payload(l) - 1];
+            const Operand number = shift.op == OP_SHL ? k : shift.a;
+            const Reg n = use_reg(c, shift.b, cmp.type);
+            Reg x = SCRATCH;
+            if (is_memory(c, number)) x_load(a, size, x, use_loaded(c, number));
+            else x = use_reg(c, number, cmp.type);
+            x_rr(a, x_size(E_0F | 0xA3, size), n, x);
+            consume(c, p);
+            consume(c, q);
+            return one(predicate == P_EQ ? CC_AE : CC_B);
+        }
         if (const_i32(c, k, cmp.type, &imm) || is_memory(c, l)) std::swap(k, l);
         if (const_i32(c, l, cmp.type, &imm)) {
             if (is_memory(c, k) && imm >= 0 && imm <= 255) test_mi8(a, use_loaded(c, k), static_cast<u8>(imm));

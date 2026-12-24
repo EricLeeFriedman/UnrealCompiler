@@ -575,7 +575,7 @@ void consume(FnCg* c, Operand o) {
         consume(c, x[1]);
         return;
     }
-    if (is_deferred(c, o, OP_AND)) {
+    if (is_deferred(c, o, OP_AND) || is_deferred(c, o, OP_SHL) || is_deferred(c, o, OP_LSHR)) {
         consume(c, c->insts[op_payload(o) - 1].a);
         consume(c, c->insts[op_payload(o) - 1].b);
         return;

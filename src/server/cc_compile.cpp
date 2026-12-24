@@ -811,6 +811,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     // UCC_CHECK: which code is checked after it is generated; unset, what source files have.
     const Str check = utf8_of(arena, os_getenv(arena, "UCC_CHECK"));
     sema_options.source_files_only = str_eq(check, str_lit("all")) ? 0u : 1u;
+    sema_options.main_file = cc.source;
     sema_options.mark_defaulted_values = 1;
     sema_begin(sema, parser, sema_options);
     IrOptions ir_options = {};

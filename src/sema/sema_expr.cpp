@@ -23354,6 +23354,16 @@ static void check_declared_expressions(Sema* s, u32 decl) {
     }
 }
 
+// Whether `name` ends with `end`, which is in lower case, in either case.
+static bool ends_in_either_case(Str name, Str end) {
+    if (name.len <= end.len) return false;
+    for (u64 i = 0; i < end.len; ++i) {
+        const char c = name.data[name.len - end.len + i];
+        if ((c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c) != end.data[i]) return false;
+    }
+    return true;
+}
+
 // For each declaration, whether the checks look at it: every one, or with SemaOptions::source_files_only those
 // written in a source file.
 static const u8* decls_to_check(Sema* s, Arena* arena) {
@@ -23361,13 +23371,15 @@ static const u8* decls_to_check(Sema* s, Arena* arena) {
     u8* here = push_array<u8>(arena, count);
     std::memset(here, 1, count);
     if (!s->options.source_files_only) return here;
-    static constexpr Str kSources[] = {str_lit(".cpp"), str_lit(".c"), str_lit(".cc"), str_lit(".cxx")};
+    // (The endings cc_args.cpp takes for C and C++, in either case.)
+    static constexpr Str kSources[] = {str_lit(".cpp"), str_lit(".c"), str_lit(".cc"), str_lit(".cxx"), str_lit(".cp"), str_lit(".c++")};
     for (u32 decl = 1; decl < count; ++decl) {
         Str file = {};
         u32 line = 0;
-        parse_token_place(s->p, s->p->decls.data[decl].tok, &file, &line);
-        bool source = false;
-        for (const Str& end : kSources) source = source || (file.len > end.len && str_eq(Str{file.data + file.len - end.len, end.len}, end));
+        // (Where a macro was used, not where it is written: a function a header's macro writes in a source file is that file's.)
+        parse_token_use(s->p, s->p->decls.data[decl].tok, &file, &line);
+        bool source = str_eq(file, s->options.main_file);
+        for (const Str& end : kSources) source = source || ends_in_either_case(file, end);
         here[decl] = source;
     }
     return here;

@@ -186,7 +186,8 @@ same bytes with and without them; run that check before suspecting them.
 
 ### Checking only source files
 - **What it does:** the error and warning checks of a compile look at declarations and bodies written in source files
-  (`.cpp`, `.c`, `.cc`, `.cxx`), not in headers.
+  (the file compiled, whatever its name, and `.cpp`, `.c`, `.cc`, `.cxx`, `.cp`, `.c++` files), not in headers.
+  A function a header's macro writes where a source file uses it counts as the source file's.
 - **When it is on:** every compile of ours through `ucc.exe`.
 - **Turn it off:** `UCC_CHECK=all` checks headers too. (`UCC_CHECK=off` checks nothing.)
 - **Effect on the output:** output-neutral: it only decides which files are handed to clang-cl for their messages.

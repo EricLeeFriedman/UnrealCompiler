@@ -1514,7 +1514,18 @@ void write_condbr(Rebuild* r, const Inst& inst) {
             return;
         }
     }
-    u32 at = put(r, make_inst(OP_CONDBR, no, condition, yes));
+    // The lowest bit of a number, as of a "bool" that was loaded, is tested as any other bit is: in memory, when it is there.
+    // (What is known on each way is still said of the number of one bit.)
+    Operand tested = condition;
+    if (const Inst cut = is_value(condition) ? r->out->insts.data[op_payload(condition) - 1] : Inst{};
+        cut.op == OP_TRUNC && r->m->types.data[cut.b].kind == TY_INT && r->m->types.data[cut.b].count <= 64 && opt_may(r->o, OPT_FOLD)) {
+        tested = make(r, OP_AND, cut.b, cut.a, op_imm(1));
+        const u32 before = r->out->extra.count;
+        Inst test = make_inst(OP_ICMP, cut.b, tested, op_imm(0));
+        test.sub = P_NE;
+        tested = settle(r, put(r, test), before);
+    }
+    u32 at = put(r, make_inst(OP_CONDBR, no, tested, yes));
     r->out->insts.data[at].flags = inst.flags;
     if (yes == no) return;
     if (u32 s = r->g.place[yes]; pred_count(r, s) == 1) r->facts[s] = Fact{condition, 2};

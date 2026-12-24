@@ -32347,6 +32347,23 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             index = note_used(m, name, var, inst, false);
             m->used.data[index].defined = true;
             return;
+        } else if (canonical_type(s, referred).kind == TypeKind::Closure) {
+            // (A lambda that holds something, "auto&& cap = [k = 6] { return k; };": its closure is the temporary.)
+            u32 closure_bytes = 0;
+            u32 closure_align = 0;
+            closure_laid_out_at_site(e, referred);
+            if (!closure_size(e, referred, &closure_bytes, &closure_align) || closure_bytes == 0) {
+                fail(e, "a reference of a namespace bound to a closure of no known size");
+            } else {
+                temporary_size = closure_bytes;
+                temporary_align = closure_align;
+                const u64 temporary_at = arena_pos(m->scratch);
+                putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(name.len - 1), name.data + 1);
+                temporary = Str{reinterpret_cast<const char*>(m->scratch->base) + temporary_at, arena_pos(m->scratch) - temporary_at};
+                closure_into(e, single, temporary, referred);
+                bound = temporary;
+                held = referred;
+            }
         } else if (!sema_size_align(s, referred, &temporary_size, &temporary_align, &why) || temporary_size == 0 ||
                    (canonical_type(s, referred).kind == TypeKind::Record && plain_layout(s, referred) == nullptr)) {
             fail(e, "a reference of a namespace bound to a temporary of this type");

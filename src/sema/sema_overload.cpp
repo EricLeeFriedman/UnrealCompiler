@@ -5930,6 +5930,19 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             break;
         }
     }
+    if (out.kind == Overload::Chosen && !standard_only && argc == 1 && !args[0].is_list && canonical_type(s, args[0].type).kind != TypeKind::Record) {
+        // "Any a(1)" of a class with "Any(...)": the copy or the move constructor takes an Any made of the 1 before the "..." takes the 1,
+        // and the object is that Any, which nothing copies.
+        bool copies = false;
+        for (const Candidate& cand : set.list) copies = copies || (cand.decl == out.decl && cand.inst == out.inst && cand.implicit == out.implicit && takes_the_class(s, cand, self));
+        if (copies) {
+            const OverloadResult made = constructors_in(s, cls, args, argc, copy_init, braces, sure, true);
+            if (made.kind == Overload::Chosen) {
+                temp_end(temp);
+                return made;
+            }
+        }
+    }
     // ("T(o)" by an explicit conversion function of o's class to T, which the copy and the move take in direct-initialization,
     // [over.match.copy]: whoever asks makes the object with it, where no constructor takes the arguments.)
     u32 explicit_inst = 0;

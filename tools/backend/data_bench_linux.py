@@ -34,7 +34,7 @@ SYSROOT = os.path.join(backends.REPO, "tests", "conformance", "sysroot", "includ
 PLAIN = {"transform", "integrate", "cull", "blend", "bits"}
 
 
-PLACES = 4  # how far apart, in 16 bytes, the places of the code are that are tried
+PLACES = 16  # how far apart, in 16 bytes, the places of the code are that are tried
 
 
 def mean(values):

@@ -26,9 +26,9 @@ L0:
   store ptr %a1, ptr %v55, align 8
   store ptr %a2, ptr %v56, align 8
   %t0 = load ptr, ptr %v29, align 8
-  %t1 = load ptr, ptr %v55, align 8
-  %t2 = load ptr, ptr %v56, align 8
-  call void @"??RWhite@@QEBAXPEAEQEAM@Z"(ptr %t0, ptr %t1, ptr %t2)
+  %t1 = load ptr, ptr %v56, align 8
+  %t2 = load ptr, ptr %v55, align 8
+  call void @"??RWhite@@QEBAXPEAEQEAM@Z"(ptr %t0, ptr %t2, ptr %t1)
   ret void
 }
 
@@ -111,11 +111,11 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 8
   %t2 = load ptr, ptr %t1, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = load ptr, ptr %t3, align 8
-  %t5 = load ptr, ptr %v55, align 8
-  %t6 = load ptr, ptr %v56, align 8
-  call void %t2(ptr %t4, ptr %t5, ptr %t6)
+  %t3 = load ptr, ptr %v56, align 8
+  %t4 = load ptr, ptr %v55, align 8
+  %t5 = load ptr, ptr %this.addr, align 8
+  %t6 = load ptr, ptr %t5, align 8
+  call void %t2(ptr %t6, ptr %t4, ptr %t3)
   ret void
 }
 

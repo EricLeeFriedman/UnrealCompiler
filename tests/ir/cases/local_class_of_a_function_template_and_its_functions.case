@@ -1,0 +1,16 @@
+// A class declared in a function template: calls of its own functions, which hide or replace those of its base, from other templates.
+template <class T> struct Vec { T v; Vec(T a) : v(a) {} Vec(const Vec&) = default; Vec& operator=(const Vec&) = default; Vec(Vec&& o) noexcept : v(o.v) { o.v = 0; } Vec& operator=(Vec&& o) noexcept { v = o.v; o.v = 0; return *this; } };
+template <class T> T&& mv(T& t) { return static_cast<T&&>(t); }
+template <class T> void sw(T& a, T& b) { T t(mv(a)); a = mv(b); b = mv(t); }
+template <class C> struct Base { C data; Base(C c) : data(c) {} Base& operator=(Base&& o) noexcept { data = static_cast<C&&>(o.data); return *this; } void swap(Base& o) { sw(data, o.data); } };
+template <template <class> class> int swapped() {
+  class ac : public Vec<int> { using base = Vec<int>; public: using base::base; ac(const ac&) = default; ac& operator=(const ac&) = default;
+    ac(ac&& o) noexcept : ac(static_cast<const ac&>(o)) {} ac& operator=(ac&& o) noexcept { return operator=(static_cast<const ac&>(o)); } };
+  Base<ac> x{ac{3}}, y{ac{4}}; x.swap(y); int r = x.data.v * 10 + y.data.v; y = static_cast<Base<ac>&&>(x); return r * 100 + y.data.v * 10 + x.data.v - 4000; }
+struct Plain { int v; Plain(int a) : v(a) {} Plain& operator=(const Plain& o) { v = o.v; return *this; } int f(const Plain&) { return 1; } };
+template <class C> int assign(C& a, C& b) { a = b; return a.f(b); }
+template <class Q> int assigned() {
+  struct ac : public Plain { using Plain::Plain; ac& operator=(const ac& o) { v = o.v + 1; return *this; } int f(const ac&) { return 2; } };
+  ac x{3}, y{4}; int r = assign(x, y); return x.v * 10 + r; }
+template <class> struct TT {};
+ int run() { return swapped<TT>() + assigned<int>(); }

@@ -179,11 +179,11 @@ L0:
   %t2 = getelementptr inbounds i8, ptr %m0, i64 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t2, ptr align 1 %t1, i64 16, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v34, ptr align 8 %m0, i64 24, i1 false)
-  %t3 = getelementptr inbounds i8, ptr %m1, i64 16
-  %t4 = load i32, ptr %v32, align 4
-  store i32 %t4, ptr %t3, align 4
-  %t5 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %t5, i64 16, i1 false)
+  %t3 = load ptr, ptr %this.addr, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %t3, i64 16, i1 false)
+  %t4 = getelementptr inbounds i8, ptr %m1, i64 16
+  %t5 = load i32, ptr %v32, align 4
+  store i32 %t5, ptr %t4, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v35, ptr align 8 %m1, i64 24, i1 false)
   %t6 = load ptr, ptr %this.addr, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 %t6, i64 16, i1 false)

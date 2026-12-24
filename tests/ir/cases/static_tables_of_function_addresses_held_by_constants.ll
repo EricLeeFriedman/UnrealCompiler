@@ -19,9 +19,9 @@ L1:
   %t1 = icmp slt i32 %t0, 4
   br i1 %t1, label %L2, label %L4
 L2:
-  %t2 = load i32, ptr %v60, align 4
-  %t3 = load i8, ptr %m0, align 1
-  %t4 = call i32 @"??$Visit@UWrapper@@$0A@$00$01$02@@YAHHHU?$Seq@$0A@$00$01$02@@@Z"(i32 %t2, i32 4, i8 %t3)
+  %t2 = load i8, ptr %m0, align 1
+  %t3 = load i32, ptr %v60, align 4
+  %t4 = call i32 @"??$Visit@UWrapper@@$0A@$00$01$02@@YAHHHU?$Seq@$0A@$00$01$02@@@Z"(i32 %t3, i32 4, i8 %t2)
   call void @"?put@@YAXH@Z"(i32 %t4)
   br label %L3
 L3:

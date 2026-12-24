@@ -58,11 +58,11 @@ L0:
   %t3 = trunc i8 %t2 to i1
   br i1 %t3, label %L1, label %L2
 L1:
-  %t4 = load i32, ptr %v24, align 4
   store ptr %v24, ptr %m2, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %m2, i64 8, i1 false)
-  %t5 = load i64, ptr %m1, align 8
-  %t6 = call i32 @"??$find@V<lambda_2>@?4??f@S@@QEAAHPEAH_N@Z@@@YAHHV<lambda_2>@?4??f@S@@QEAAHPEAH_N@Z@@Z"(i32 %t4, i64 %t5)
+  %t4 = load i64, ptr %m1, align 8
+  %t5 = load i32, ptr %v24, align 4
+  %t6 = call i32 @"??$find@V<lambda_2>@?4??f@S@@QEAAHPEAH_N@Z@@@YAHHV<lambda_2>@?4??f@S@@QEAAHPEAH_N@Z@@Z"(i32 %t5, i64 %t4)
   %t7 = icmp ne i32 %t6, 0
   %t8 = xor i1 %t7, true
   br i1 %t8, label %L3, label %L4

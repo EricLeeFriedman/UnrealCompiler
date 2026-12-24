@@ -7,10 +7,10 @@ L0:
   %m1 = alloca [1 x i8], align 1
   %v31 = alloca i32, align 4
   store i32 %a0, ptr %v31, align 4
-  %t0 = load i32, ptr %v31, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
-  %t1 = load i8, ptr %m0, align 1
-  %t2 = call i32 @"??$call_with_type@V<lambda_1>@?1??can@@YAHH@Z@@@YAHHV<lambda_1>@?1??can@@YAHH@Z@@Z"(i32 %t0, i8 %t1)
+  %t0 = load i8, ptr %m0, align 1
+  %t1 = load i32, ptr %v31, align 4
+  %t2 = call i32 @"??$call_with_type@V<lambda_1>@?1??can@@YAHH@Z@@@YAHHV<lambda_1>@?1??can@@YAHH@Z@@Z"(i32 %t1, i8 %t0)
   ret i32 %t2
 }
 
@@ -20,10 +20,10 @@ L0:
   %m1 = alloca [1 x i8], align 1
   %v35 = alloca i32, align 4
   store i32 %a0, ptr %v35, align 4
-  %t0 = load i32, ptr %v35, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
-  %t1 = load i8, ptr %m0, align 1
-  %t2 = call i32 @"??$call_with_type@V<lambda_1>@?1??direct@@YAHH@Z@@@YAHHV<lambda_1>@?1??direct@@YAHH@Z@@Z"(i32 %t0, i8 %t1)
+  %t0 = load i8, ptr %m0, align 1
+  %t1 = load i32, ptr %v35, align 4
+  %t2 = call i32 @"??$call_with_type@V<lambda_1>@?1??direct@@YAHH@Z@@@YAHHV<lambda_1>@?1??direct@@YAHH@Z@@Z"(i32 %t1, i8 %t0)
   ret i32 %t2
 }
 
@@ -35,11 +35,11 @@ L0:
   %v39 = alloca i32, align 4
   store i32 %a0, ptr %v38, align 4
   store i32 %a1, ptr %v39, align 4
-  %t0 = load i32, ptr %v38, align 4
   store ptr %v39, ptr %m1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
-  %t1 = load i64, ptr %m0, align 8
-  %t2 = call i32 @"??$call_with_type@V<lambda_1>@?1??allocate@@YAHHH@Z@@@YAHHV<lambda_1>@?1??allocate@@YAHHH@Z@@Z"(i32 %t0, i64 %t1)
+  %t0 = load i64, ptr %m0, align 8
+  %t1 = load i32, ptr %v38, align 4
+  %t2 = call i32 @"??$call_with_type@V<lambda_1>@?1??allocate@@YAHHH@Z@@@YAHHV<lambda_1>@?1??allocate@@YAHHH@Z@@Z"(i32 %t1, i64 %t0)
   ret i32 %t2
 }
 

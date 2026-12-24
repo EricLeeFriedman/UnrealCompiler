@@ -295,9 +295,9 @@ L5:
   br i1 %t3, label %L6, label %L8
 L6:
   %t4 = call ptr @"??0Noisy@@QEAA@H@Z"(ptr %v112, i32 3)
-  %t5 = call ptr @"??0Noisy@@QEAA@H@Z"(ptr %m0, i32 2)
-  %t6 = load i32, ptr %v110, align 4
-  call void @"?body@@YA?AUGen@@UNoisy@@AEAU2@H@Z"(ptr sret([8 x i8]) align 8 %v113, ptr %m0, ptr %v112, i32 %t6)
+  %t5 = load i32, ptr %v110, align 4
+  %t6 = call ptr @"??0Noisy@@QEAA@H@Z"(ptr %m0, i32 2)
+  call void @"?body@@YA?AUGen@@UNoisy@@AEAU2@H@Z"(ptr sret([8 x i8]) align 8 %v113, ptr %m0, ptr %v112, i32 %t5)
   store i32 0, ptr %v114, align 4
   br label %L9
 L9:

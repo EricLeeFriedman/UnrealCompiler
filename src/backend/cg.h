@@ -217,7 +217,7 @@ struct FnCg {
     u32 crowded;         // how often outside of loops there were, since the last of them was taken
     u32* lent;           // by position: those they may not, which variables have there; or null
     Lending lend;
-    u32* temporaries;    // by position: how many general registers they want at once there; or null
+    u32* temporaries;    // by position: how many general registers they want at once there, and in the upper half xmm registers; or null
     bool out_of_registers;
     u32 locked;          // registers this instruction is using
     u32 taken;           // registers this instruction took for itself: free again after it
@@ -592,7 +592,9 @@ void round_to_half(FnCg* c);
 Mem incoming_mem(FnCg* c, u32 slot);
 // Bytes the arguments of the function's calls take, its own home space included (0: it makes none).
 u32 outgoing_size(FnCg* c);
+constexpr u32 CC_VECTORCALL = 80;
 bool returns_in_memory(FnCg* c, TypeId t);
+bool is_simple_return(const FnCg* c, const Inst& inst);  // of a constant, or of what has a place of its own
 
 // ---- constants kept in registers (cg_loop_const.cpp) ----------------------------------------------
 

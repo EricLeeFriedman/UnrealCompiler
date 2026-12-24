@@ -426,10 +426,10 @@ L0:
   %t3 = getelementptr inbounds i8, ptr %v126, i64 16
   call void @llvm.memset.p0.i64(ptr align 1 %t3, i8 0, i64 13, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t3, ptr align 1 @.str.1, i64 2, i1 false)
-  %t4 = sext i32 1234567 to i64
+  %t4 = trunc i32 250 to i8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v125, i64 32, i1 false)
-  %t5 = trunc i32 250 to i8
-  call void @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z"(ptr sret([8 x i8]) align 8 %v127, i32 7, i64 %t4, double 0x3FF4000000000000, float 0x400C000000000000, ptr %m0, ptr %v126, i8 %t5)
+  %t5 = sext i32 1234567 to i64
+  call void @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z"(ptr sret([8 x i8]) align 8 %v127, i32 7, i64 %t5, double 0x3FF4000000000000, float 0x400C000000000000, ptr %m0, ptr %v126, i8 %t4)
   store i32 9, ptr %v125, align 4
   %t6 = getelementptr inbounds i8, ptr %v125, i64 8
   %t7 = sitofp i32 0 to double
@@ -445,10 +445,10 @@ L2:
   br label %L1
 L3:
   call void @"??1Gen@@QEAA@XZ"(ptr %v127)
-  %t11 = sext i32 77 to i64
+  %t11 = trunc i32 1 to i8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v125, i64 32, i1 false)
-  %t12 = trunc i32 1 to i8
-  call void @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z"(ptr sret([8 x i8]) align 8 %v128, i32 4, i64 %t11, double 0x3FF4000000000000, float 0x400C000000000000, ptr %m1, ptr %v126, i8 %t12)
+  %t12 = sext i32 77 to i64
+  call void @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z"(ptr sret([8 x i8]) align 8 %v128, i32 4, i64 %t12, double 0x3FF4000000000000, float 0x400C000000000000, ptr %m1, ptr %v126, i8 %t11)
   %t13 = call zeroext i1 @"?next@Gen@@QEAA_NXZ"(ptr %v128)
   %t14 = call zeroext i1 @"?next@Gen@@QEAA_NXZ"(ptr %v128)
   %t15 = call i32 @"?get@Gen@@QEAAHXZ"(ptr %v128)

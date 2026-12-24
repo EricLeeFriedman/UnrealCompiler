@@ -284,14 +284,14 @@ L0:
   %t19 = sitofp i32 4 to float
   %t20 = getelementptr inbounds i8, ptr %v68, i64 12
   store float %t19, ptr %t20, align 4
-  %t21 = load <4 x float>, ptr %v66, align 1
-  %t22 = load <4 x float>, ptr %v67, align 1
-  %t23 = call <4 x float> @"?add@@YA?AT__m128@@T1@0@Z"(<4 x float> %t21, <4 x float> %t22)
+  %t21 = load <4 x float>, ptr %v67, align 1
+  %t22 = load <4 x float>, ptr %v66, align 1
+  %t23 = call <4 x float> @"?add@@YA?AT__m128@@T1@0@Z"(<4 x float> %t22, <4 x float> %t21)
   store <4 x float> %t23, ptr %v69, align 1
-  %t24 = load <4 x float>, ptr %v66, align 1
+  %t24 = load <4 x float>, ptr %v68, align 1
   %t25 = load <4 x float>, ptr %v67, align 1
-  %t26 = load <4 x float>, ptr %v68, align 1
-  %t27 = call <4 x float> @"?blend@@YA?AT__m128@@T1@00@Z"(<4 x float> %t24, <4 x float> %t25, <4 x float> %t26)
+  %t26 = load <4 x float>, ptr %v66, align 1
+  %t27 = call <4 x float> @"?blend@@YA?AT__m128@@T1@00@Z"(<4 x float> %t26, <4 x float> %t25, <4 x float> %t24)
   store <4 x float> %t27, ptr %v70, align 1
   call void @"?set_lane@@YAXAEAT__m128@@HM@Z"(ptr %v69, i32 1, float 0x4059200000000000)
   store <4 x i32> zeroinitializer, ptr %v71, align 1
@@ -310,9 +310,9 @@ L0:
   store i32 2, ptr %t32, align 4
   %t33 = getelementptr inbounds i8, ptr %v72, i64 12
   store i32 1, ptr %t33, align 4
-  %t34 = load <4 x i32>, ptr %v71, align 1
-  %t35 = load <4 x i32>, ptr %v72, align 1
-  %t36 = call <4 x i32> @"?ints@@YA?AT?$__vector@H$03@__clang@@T12@0@Z"(<4 x i32> %t34, <4 x i32> %t35)
+  %t34 = load <4 x i32>, ptr %v72, align 1
+  %t35 = load <4 x i32>, ptr %v71, align 1
+  %t36 = call <4 x i32> @"?ints@@YA?AT?$__vector@H$03@__clang@@T12@0@Z"(<4 x i32> %t35, <4 x i32> %t34)
   store <4 x i32> %t36, ptr %v73, align 1
   store <2 x double> zeroinitializer, ptr %v74, align 1
   store double 0x3FF8000000000000, ptr %v74, align 8
@@ -328,9 +328,9 @@ L0:
   %t43 = load <4 x float>, ptr %v66, align 1
   %t44 = call <4 x i32> @"?reinterpret@@YA?AT?$__vector@H$03@__clang@@T__m128@@@Z"(<4 x float> %t43)
   store <4 x i32> %t44, ptr %v77, align 1
-  %t45 = sitofp i32 3 to double
-  %t46 = sitofp i32 4 to double
-  call void @"?make@@YA?AURegister@@NN@Z"(ptr sret([32 x i8]) align 16 %v78, double %t45, double %t46)
+  %t45 = sitofp i32 4 to double
+  %t46 = sitofp i32 3 to double
+  call void @"?make@@YA?AURegister@@NN@Z"(ptr sret([32 x i8]) align 16 %v78, double %t46, double %t45)
   call void @llvm.memcpy.p0.p0.i64(ptr align 16 %m0, ptr align 16 %v78, i64 32, i1 false)
   call void @"?sum@@YA?AURegister@@AEBU1@U1@@Z"(ptr sret([32 x i8]) align 16 %v79, ptr %v78, ptr %m0)
   %t47 = load <4 x float>, ptr %v66, align 1
@@ -349,7 +349,7 @@ L0:
   store double %t53, ptr %t54, align 8
   %t55 = load <4 x double>, ptr %v81, align 1
   %t56 = load <4 x double>, ptr %v81, align 1
-  %t57 = call <4 x double> @"?wide@@YA?AU__m256d@@U1@0@Z"(<4 x double> %t55, <4 x double> %t56)
+  %t57 = call <4 x double> @"?wide@@YA?AU__m256d@@U1@0@Z"(<4 x double> %t56, <4 x double> %t55)
   store <4 x double> %t57, ptr %v82, align 1
   store <4 x float> zeroinitializer, ptr %v83, align 1
   %t58 = sext i32 0 to i64

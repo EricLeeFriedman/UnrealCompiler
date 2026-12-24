@@ -74,9 +74,9 @@ L0:
   %v27 = alloca ptr, align 8
   store ptr %a0, ptr %v26, align 8
   store ptr %a1, ptr %v27, align 8
-  %t0 = load ptr, ptr %v26, align 8
-  %t1 = load ptr, ptr %v27, align 8
-  %t2 = call ptr @"??0?$Proxy@UFEvent@@V<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEAUFEvent@@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %ret, ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v27, align 8
+  %t1 = load ptr, ptr %v26, align 8
+  %t2 = call ptr @"??0?$Proxy@UFEvent@@V<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEAUFEvent@@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %ret, ptr %t1, ptr %t0)
   ret void
 }
 
@@ -109,9 +109,9 @@ L0:
   %v27 = alloca ptr, align 8
   store ptr %a0, ptr %v26, align 8
   store ptr %a1, ptr %v27, align 8
-  %t0 = load ptr, ptr %v26, align 8
-  %t1 = load ptr, ptr %v27, align 8
-  %t2 = call ptr @"??0?$Proxy@UFEvent@@V<lambda_2>@?1??run@@YAHXZ@@@QEAA@PEAUFEvent@@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %ret, ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v27, align 8
+  %t1 = load ptr, ptr %v26, align 8
+  %t2 = call ptr @"??0?$Proxy@UFEvent@@V<lambda_2>@?1??run@@YAHXZ@@@QEAA@PEAUFEvent@@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %ret, ptr %t1, ptr %t0)
   ret void
 }
 

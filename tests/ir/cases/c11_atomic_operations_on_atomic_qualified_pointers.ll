@@ -13,9 +13,9 @@ L0:
   store i32 7, ptr %v27, align 4
   %t1 = trunc i32 9 to i8
   call void @"?store8@@YAXPEAEE@Z"(ptr %v26, i8 %t1)
-  %t2 = trunc i32 9 to i8
-  %t3 = trunc i32 4 to i8
-  %t4 = call zeroext i1 @"?cas8@@YA_NPEAEEE@Z"(ptr %v26, i8 %t2, i8 %t3)
+  %t2 = trunc i32 4 to i8
+  %t3 = trunc i32 9 to i8
+  %t4 = call zeroext i1 @"?cas8@@YA_NPEAEEE@Z"(ptr %v26, i8 %t3, i8 %t2)
   %t5 = zext i1 %t4 to i8
   store i8 %t5, ptr %v28, align 1
   %t6 = call zeroext i1 @"?cas32@@YA_NPEAIII@Z"(ptr %v27, i32 6, i32 1)

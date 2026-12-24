@@ -89,9 +89,9 @@ L0:
   store double %a1, ptr %v27, align 8
   %t0 = load float, ptr %v26, align 4
   %t1 = call float @"exp2f"(float %t0)
-  %t2 = load float, ptr %v26, align 4
-  %t3 = sitofp i32 2 to float
-  %t4 = call float @"powf"(float %t2, float %t3)
+  %t2 = sitofp i32 2 to float
+  %t3 = load float, ptr %v26, align 4
+  %t4 = call float @"powf"(float %t3, float %t2)
   %t5 = fadd float %t1, %t4
   %t6 = load float, ptr %v26, align 4
   %t7 = call float @"sqrtf"(float %t6)

@@ -62,32 +62,32 @@ L0:
   store i32 5, ptr %v62, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v63, i8 0, i64 4, i1 false)
   store i32 7, ptr %v63, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v61, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v63, i64 4, i1 false)
   %t0 = load i32, ptr %m0, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v62, i64 4, i1 false)
   %t1 = load i32, ptr %m1, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %v63, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %v61, i64 4, i1 false)
   %t2 = load i32, ptr %m2, align 4
-  %t3 = call i32 @"??$mul@UP@@U1@U1@@@YAHUP@@00@Z"(i32 %t0, i32 %t1, i32 %t2)
+  %t3 = call i32 @"??$mul@UP@@U1@U1@@@YAHUP@@00@Z"(i32 %t2, i32 %t1, i32 %t0)
   call void @llvm.memset.p0.i64(ptr align 4 %m3, i8 0, i64 4, i1 false)
-  store i32 1, ptr %m3, align 4
+  store i32 4, ptr %m3, align 4
   %t4 = load i32, ptr %m3, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m4, i8 0, i64 4, i1 false)
   store i32 2, ptr %m4, align 4
   %t5 = load i32, ptr %m4, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m5, i8 0, i64 4, i1 false)
-  store i32 4, ptr %m5, align 4
+  store i32 1, ptr %m5, align 4
   %t6 = load i32, ptr %m5, align 4
-  %t7 = call i32 @"??$orr@UP@@U1@U1@@@YAHUP@@00@Z"(i32 %t4, i32 %t5, i32 %t6)
+  %t7 = call i32 @"??$orr@UP@@U1@U1@@@YAHUP@@00@Z"(i32 %t6, i32 %t5, i32 %t4)
   %t8 = mul nsw i32 %t7, 1000
   %t9 = add nsw i32 %t3, %t8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m6, ptr align 4 %v61, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m6, ptr align 4 %v63, i64 4, i1 false)
   %t10 = load i32, ptr %m6, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m7, ptr align 4 %v62, i64 4, i1 false)
   %t11 = load i32, ptr %m7, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m8, ptr align 4 %v63, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m8, ptr align 4 %v61, i64 4, i1 false)
   %t12 = load i32, ptr %m8, align 4
-  %t13 = call i32 @"??$sub@UP@@U1@U1@@@YAHUP@@00@Z"(i32 %t10, i32 %t11, i32 %t12)
+  %t13 = call i32 @"??$sub@UP@@U1@U1@@@YAHUP@@00@Z"(i32 %t12, i32 %t11, i32 %t10)
   %t14 = mul nsw i32 %t13, 10000
   %t15 = add nsw i32 %t9, %t14
   %t16 = call i32 @"??$subl@HHH@@YAHHHH@Z"(i32 10, i32 2, i32 3)
@@ -100,29 +100,29 @@ L0:
   %t23 = mul nsw i32 %t22, 7
   %t24 = add nsw i32 %t21, %t23
   call void @llvm.memset.p0.i64(ptr align 4 %m9, i8 0, i64 4, i1 false)
-  store i32 10, ptr %m9, align 4
+  store i32 3, ptr %m9, align 4
   %t25 = load i32, ptr %m9, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m10, i8 0, i64 4, i1 false)
   store i32 4, ptr %m10, align 4
   %t26 = load i32, ptr %m10, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m11, i8 0, i64 4, i1 false)
-  store i32 3, ptr %m11, align 4
+  store i32 10, ptr %m11, align 4
   %t27 = load i32, ptr %m11, align 4
-  %t28 = call i32 @"??$qsub@UQ@@U1@U1@@@YA?AUQ@@U0@00@Z"(i32 %t25, i32 %t26, i32 %t27)
+  %t28 = call i32 @"??$qsub@UQ@@U1@U1@@@YA?AUQ@@U0@00@Z"(i32 %t27, i32 %t26, i32 %t25)
   store i32 %t28, ptr %m12, align 4
   %t29 = load i32, ptr %m12, align 4
   %t30 = mul nsw i32 %t29, 11
   %t31 = add nsw i32 %t24, %t30
   call void @llvm.memset.p0.i64(ptr align 4 %m13, i8 0, i64 4, i1 false)
-  store i32 2, ptr %m13, align 4
+  store i32 4, ptr %m13, align 4
   %t32 = load i32, ptr %m13, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m14, i8 0, i64 4, i1 false)
   store i32 3, ptr %m14, align 4
   %t33 = load i32, ptr %m14, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m15, i8 0, i64 4, i1 false)
-  store i32 4, ptr %m15, align 4
+  store i32 2, ptr %m15, align 4
   %t34 = load i32, ptr %m15, align 4
-  %t35 = call i32 @"??$qmul@UQ@@U1@U1@@@YA?AUQ@@U0@00@Z"(i32 %t32, i32 %t33, i32 %t34)
+  %t35 = call i32 @"??$qmul@UQ@@U1@U1@@@YA?AUQ@@U0@00@Z"(i32 %t34, i32 %t33, i32 %t32)
   store i32 %t35, ptr %m16, align 4
   %t36 = load i32, ptr %m16, align 4
   %t37 = mul nsw i32 %t36, 13

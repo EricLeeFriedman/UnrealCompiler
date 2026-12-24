@@ -136,9 +136,9 @@ L2:
   %t9 = zext i1 %t8 to i32
   store i32 %t9, ptr %v40, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v41, ptr align 1 @.str.0, i64 7, i1 false)
-  %t10 = sext i8 100 to i32
-  %t11 = sext i32 6 to i64
-  %t12 = call ptr @"?find@@YAPEBDPEBDH_K@Z"(ptr %v41, i32 %t10, i64 %t11)
+  %t10 = sext i32 6 to i64
+  %t11 = sext i8 100 to i32
+  %t12 = call ptr @"?find@@YAPEBDPEBDH_K@Z"(ptr %v41, i32 %t11, i64 %t10)
   %t13 = ptrtoint ptr %t12 to i64
   %t14 = ptrtoint ptr %v41 to i64
   %t15 = sub i64 %t13, %t14
@@ -153,14 +153,14 @@ L5:
   %t18 = phi i32 [ 0, %L3 ], [ 100, %L4 ]
   store i32 %t18, ptr %v42, align 4
   %t19 = load i32, ptr %v40, align 4
-  %t20 = sext i32 3 to i64
-  %t21 = sext i32 5 to i64
-  %t22 = call zeroext i1 @"?times@@YA_N_K0PEA_K@Z"(i64 %t20, i64 %t21, ptr %v36)
+  %t20 = sext i32 5 to i64
+  %t21 = sext i32 3 to i64
+  %t22 = call zeroext i1 @"?times@@YA_N_K0PEA_K@Z"(i64 %t21, i64 %t20, ptr %v36)
   %t23 = zext i1 %t22 to i32
   %t24 = add nsw i32 %t19, %t23
-  %t25 = xor i64 0, -1
-  %t26 = sext i32 2 to i64
-  %t27 = call zeroext i1 @"?times@@YA_N_K0PEA_K@Z"(i64 %t25, i64 %t26, ptr %v36)
+  %t25 = sext i32 2 to i64
+  %t26 = xor i64 0, -1
+  %t27 = call zeroext i1 @"?times@@YA_N_K0PEA_K@Z"(i64 %t26, i64 %t25, ptr %v36)
   %t28 = zext i1 %t27 to i32
   %t29 = mul nsw i32 %t28, 2
   %t30 = add nsw i32 %t24, %t29
@@ -174,9 +174,9 @@ L5:
   %t38 = zext i1 %t37 to i32
   %t39 = mul nsw i32 %t38, 8
   %t40 = add nsw i32 %t35, %t39
-  %t41 = sext i32 1 to i64
-  %t42 = sext i32 3 to i64
-  %t43 = call zeroext i1 @"?minus@@YA_N_J0PEA_J@Z"(i64 %t41, i64 %t42, ptr %v39)
+  %t41 = sext i32 3 to i64
+  %t42 = sext i32 1 to i64
+  %t43 = call zeroext i1 @"?minus@@YA_N_J0PEA_J@Z"(i64 %t42, i64 %t41, ptr %v39)
   %t44 = zext i1 %t43 to i32
   %t45 = mul nsw i32 %t44, 16
   %t46 = add nsw i32 %t40, %t45

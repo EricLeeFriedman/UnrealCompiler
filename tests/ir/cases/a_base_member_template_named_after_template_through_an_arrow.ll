@@ -9,10 +9,10 @@ L0:
   store i64 %a0, ptr %v28, align 8
   store ptr %a1, ptr %v29, align 8
   %t0 = call ptr @"??C?$Ref@UD@@@@QEBAPEAUD@@XZ"(ptr %v28)
-  %t1 = load ptr, ptr %v29, align 8
-  %t2 = trunc i32 3 to i16
-  store i16 %t2, ptr %m0, align 2
-  call void @"??$Set@F@B@@QEAAXAEAHAEBF@Z"(ptr %t0, ptr %t1, ptr %m0)
+  %t1 = trunc i32 3 to i16
+  store i16 %t1, ptr %m0, align 2
+  %t2 = load ptr, ptr %v29, align 8
+  call void @"??$Set@F@B@@QEAAXAEAHAEBF@Z"(ptr %t0, ptr %t2, ptr %m0)
   ret void
 }
 
@@ -24,10 +24,10 @@ L0:
   store ptr %a0, ptr %v31, align 8
   store ptr %a1, ptr %v32, align 8
   %t0 = load ptr, ptr %v31, align 8
-  %t1 = load ptr, ptr %v32, align 8
-  %t2 = sext i32 1 to i64
-  store i64 %t2, ptr %m0, align 8
-  call void @"??$Set@_J@B@@QEAAXAEAHAEB_J@Z"(ptr %t0, ptr %t1, ptr %m0)
+  %t1 = sext i32 1 to i64
+  store i64 %t1, ptr %m0, align 8
+  %t2 = load ptr, ptr %v32, align 8
+  call void @"??$Set@_J@B@@QEAAXAEAHAEB_J@Z"(ptr %t0, ptr %t2, ptr %m0)
   %t3 = load ptr, ptr %v31, align 8
   %t4 = load ptr, ptr %v32, align 8
   call void @"?Set@D@@QEAAXAEAH@Z"(ptr %t3, ptr %t4)

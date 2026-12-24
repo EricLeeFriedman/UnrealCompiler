@@ -1,0 +1,20 @@
+int drawn;
+int next() { return ++drawn; }
+static auto make() {
+    next();
+    return [](this auto self, int a, int b) { return a + b; };
+}
+struct Object {
+    int v;
+    int plus(this Object self, int a) { return self.v + a; }
+};
+Object object() { return Object{next()}; }
+
+int run() {
+    // (Each closure is made once, whichever call is being evaluated around it.)
+    int sum = make()(make()(1, 2), make()(3, make()(4, 5)));
+    int closures = drawn;
+    drawn = 0;
+    int total = object().plus(object().plus(object().plus(10)));
+    return sum * 10000 + closures * 1000 + total * 10 + drawn;
+}

@@ -199,11 +199,11 @@ L0:
   %v46 = alloca i32, align 4
   %v47 = alloca i16, align 2
   store i32 0, ptr %v44, align 4
-  %t0 = load i128, ptr @"big_global", align 16
+  %t0 = sext i32 7 to i128
   store i128 %t0, ptr %m0, align 16
-  %t1 = sext i32 7 to i128
+  %t1 = load i128, ptr @"big_global", align 16
   store i128 %t1, ptr %m1, align 16
-  %t2 = call <2 x i64> @"wide_add"(ptr %m0, ptr %m1)
+  %t2 = call <2 x i64> @"wide_add"(ptr %m1, ptr %m0)
   store <2 x i64> %t2, ptr %m2, align 16
   %t3 = load i128, ptr %m2, align 16
   store i128 %t3, ptr %v45, align 16
@@ -227,9 +227,9 @@ L0:
   %t18 = add nsw i32 %t17, %t16
   store i32 %t18, ptr %v44, align 4
   store i32 0, ptr %v46, align 4
-  %t19 = trunc i32 300 to i16
-  %t20 = trunc i32 200 to i16
-  %t21 = call i32 @"mul_fits"(i16 %t19, i16 %t20, ptr %v46)
+  %t19 = trunc i32 200 to i16
+  %t20 = trunc i32 300 to i16
+  %t21 = call i32 @"mul_fits"(i16 %t20, i16 %t19, ptr %v46)
   %t22 = icmp ne i32 %t21, 0
   %t23 = xor i1 %t22, true
   br i1 %t23, label %L1, label %L2

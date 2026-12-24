@@ -154,8 +154,6 @@ L0:
   %m2 = alloca [4 x i8], align 4
   %m3 = alloca [16 x i8], align 8
   %m4 = alloca [16 x i8], align 8
-  %m5 = alloca [4 x i8], align 4
-  %m6 = alloca [16 x i8], align 8
   %this.addr = alloca ptr, align 8
   %v29 = alloca ptr, align 8
   %v31 = alloca i32, align 4
@@ -201,14 +199,12 @@ L0:
   %t28 = add nsw i32 %t27, %t26
   store i32 %t28, ptr %v31, align 4
   %t29 = load ptr, ptr %v29, align 8
-  %t30 = call ptr @"??0N@@QEAA@AEBU0@@Z"(ptr %m5, ptr %t29)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v39, ptr align 4 %m5, i64 4, i1 false)
+  %t30 = call ptr @"??0N@@QEAA@AEBU0@@Z"(ptr %v39, ptr %t29)
   %t31 = load ptr, ptr %v29, align 8
-  %t32 = call ptr @"??0N@@QEAA@AEBU0@@Z"(ptr %m6, ptr %t31)
+  %t32 = call ptr @"??0N@@QEAA@AEBU0@@Z"(ptr %v41, ptr %t31)
   %t33 = load ptr, ptr %this.addr, align 8
-  %t34 = getelementptr inbounds i8, ptr %m6, i64 8
+  %t34 = getelementptr inbounds i8, ptr %v41, i64 8
   store ptr %t33, ptr %t34, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v41, ptr align 8 %m6, i64 16, i1 false)
   %t35 = load i32, ptr %v31, align 4
   %t36 = trunc i64 4 to i32
   %t37 = add nsw i32 %t35, %t36
@@ -275,8 +271,6 @@ L0:
 }
 
 $"?ours@Q@@SAHAEBUN@@@Z" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

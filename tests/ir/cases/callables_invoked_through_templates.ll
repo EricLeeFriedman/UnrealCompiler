@@ -175,10 +175,10 @@ L0:
   store ptr %a0, ptr %v36, align 8
   store ptr %a1, ptr %v63, align 8
   store ptr %a2, ptr %v64, align 8
-  %t0 = load ptr, ptr %v36, align 8
+  %t0 = load ptr, ptr %v64, align 8
   %t1 = load ptr, ptr %v63, align 8
-  %t2 = load ptr, ptr %v64, align 8
-  %t3 = call i32 @"??$Inv@AEAV<lambda_1>@?1??q3@@YAHXZ@HH@@YAHAEAV<lambda_1>@?1??q3@@YAHXZ@$$QEAH1@Z"(ptr %t0, ptr %t1, ptr %t2)
+  %t2 = load ptr, ptr %v36, align 8
+  %t3 = call i32 @"??$Inv@AEAV<lambda_1>@?1??q3@@YAHXZ@HH@@YAHAEAV<lambda_1>@?1??q3@@YAHXZ@$$QEAH1@Z"(ptr %t2, ptr %t1, ptr %t0)
   ret i32 %t3
 }
 
@@ -205,9 +205,9 @@ L0:
   %v63 = alloca ptr, align 8
   store ptr %a0, ptr %v36, align 8
   store ptr %a1, ptr %v63, align 8
-  %t0 = load ptr, ptr %v36, align 8
-  %t1 = load ptr, ptr %v63, align 8
-  %t2 = call i32 @"??$Inv@AEAP6AHH@ZH@@YAHAEAP6AHH@Z$$QEAH@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v63, align 8
+  %t1 = load ptr, ptr %v36, align 8
+  %t2 = call i32 @"??$Inv@AEAP6AHH@ZH@@YAHAEAP6AHH@Z$$QEAH@Z"(ptr %t1, ptr %t0)
   ret i32 %t2
 }
 
@@ -222,11 +222,11 @@ L0:
   store ptr %a1, ptr %v63, align 8
   store ptr %a2, ptr %v64, align 8
   %t0 = load ptr, ptr %v13, align 8
-  %t1 = load ptr, ptr %v63, align 8
+  %t1 = load ptr, ptr %v64, align 8
   %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %v64, align 8
+  %t3 = load ptr, ptr %v63, align 8
   %t4 = load i32, ptr %t3, align 4
-  %t5 = call i32 @"lambda.1"(ptr %t0, i32 %t2, i32 %t4)
+  %t5 = call i32 @"lambda.1"(ptr %t0, i32 %t4, i32 %t2)
   ret i32 %t5
 }
 

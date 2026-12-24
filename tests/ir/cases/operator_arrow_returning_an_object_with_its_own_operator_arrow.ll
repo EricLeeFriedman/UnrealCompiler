@@ -179,11 +179,11 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t0, i64 16, i1 false)
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = getelementptr inbounds i8, ptr %t1, i64 16
-  %t3 = load ptr, ptr %t2, align 8
-  %t4 = call ptr @"??0?$Pair@UView@@AEAH@@QEAA@UView@@AEAH@Z"(ptr %ret, ptr %m0, ptr %t3)
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 16
+  %t2 = load ptr, ptr %t1, align 8
+  %t3 = load ptr, ptr %this.addr, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t3, i64 16, i1 false)
+  %t4 = call ptr @"??0?$Pair@UView@@AEAH@@QEAA@UView@@AEAH@Z"(ptr %ret, ptr %m0, ptr %t2)
   ret void
 }
 

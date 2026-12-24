@@ -44,18 +44,40 @@ bool find(const Feature (&table)[N], Str name, i64* value) {
     return find(table, N, name, value);
 }
 
+Str without_underscores(Str name) {
+    bool written = name.len > 4 && std::memcmp(name.data, "__", 2) == 0 && std::memcmp(name.data + name.len - 2, "__", 2) == 0;
+    return written ? Str{name.data + 2, name.len - 4} : name;
+}
+
+// As find; "__packed__" asks what "packed" does, and "gnu::__packed__" and "__gnu__::packed" what "gnu::packed" does.
+template <usize N>
+bool find_name(const Feature (&table)[N], Str name, i64* value) {
+    if (find(table, N, name, value)) return true;
+    u64 colon = 0;
+    while (colon < name.len && name.data[colon] != ':') ++colon;
+    if (colon + 2 >= name.len) return find(table, N, without_underscores(name), value);
+    char plain[128];  // plain-data-ok: filled below
+    Str scope = without_underscores(Str{name.data, colon});
+    Str last = without_underscores(Str{name.data + colon + 2, name.len - colon - 2});
+    if (scope.len + 2 + last.len > sizeof(plain)) return false;
+    std::memcpy(plain, scope.data, scope.len);
+    std::memcpy(plain + scope.len, "::", 2);
+    std::memcpy(plain + scope.len + 2, last.data, last.len);
+    return find(table, N, Str{plain, scope.len + 2 + last.len}, value);
+}
+
 }  // namespace
 
 bool pp_feature_lookup(u32 builtin, Str name, i64* value) {
     *value = 0;
     switch (builtin) {
-        case kPpName_has_feature: return find(kHasFeature, name, value);
-        case kPpName_has_extension: return find(kHasExtension, name, value);
+        case kPpName_has_feature: return find_name(kHasFeature, name, value);
+        case kPpName_has_extension: return find_name(kHasExtension, name, value);
         case kPpName_has_builtin: return find(kHasBuiltin, name, value);
         case kPpName_has_constexpr_builtin: return find(kHasConstexprBuiltin, name, value);
-        case kPpName_has_attribute: return find(kHasAttribute, name, value);
-        case kPpName_has_cpp_attribute: return find(kHasCppAttribute, name, value);
-        case kPpName_has_c_attribute: return find(kHasCAttribute, name, value);
+        case kPpName_has_attribute: return find_name(kHasAttribute, name, value);
+        case kPpName_has_cpp_attribute: return find_name(kHasCppAttribute, name, value);
+        case kPpName_has_c_attribute: return find_name(kHasCAttribute, name, value);
         case kPpName_has_declspec_attribute: return find(kHasDeclspecAttribute, name, value);
         case kPpName_has_warning: return find(kHasWarning, name, value);
         case kPpName_is_identifier: return find(kIsIdentifier, name, value);

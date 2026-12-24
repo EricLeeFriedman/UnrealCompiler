@@ -30,14 +30,14 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v70, align 4
   store ptr %a1, ptr %v71, align 8
-  %t0 = load i32, ptr %v70, align 4
-  %t1 = load ptr, ptr %v71, align 8
-  store ptr %t1, ptr %m1, align 8
-  %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = getelementptr inbounds i8, ptr %m1, i64 8
-  store ptr %t2, ptr %t3, align 8
+  %t0 = load ptr, ptr %v71, align 8
+  store ptr %t0, ptr %m1, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = getelementptr inbounds i8, ptr %m1, i64 8
+  store ptr %t1, ptr %t2, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 16, i1 false)
-  %t4 = call zeroext i1 @"??$Visit@V<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@?$Multi@US3@@US5@@@@SA_NHV<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@Z"(i32 %t0, ptr %m0)
+  %t3 = load i32, ptr %v70, align 4
+  %t4 = call zeroext i1 @"??$Visit@V<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@?$Multi@US3@@US5@@@@SA_NHV<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@Z"(i32 %t3, ptr %m0)
   ret void
 }
 
@@ -51,18 +51,18 @@ L0:
   %v51 = alloca ptr, align 8
   store i32 %a0, ptr %v50, align 4
   store ptr %a1, ptr %v51, align 8
-  %t0 = load i32, ptr %v50, align 4
-  %t1 = load ptr, ptr %v51, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t1, i64 16, i1 false)
-  %t2 = call zeroext i1 @"??$Visit@V<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@?$Single@US3@@@@SA_NHV<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@Z"(i32 %t0, ptr %m0)
+  %t0 = load ptr, ptr %v51, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t0, i64 16, i1 false)
+  %t1 = load i32, ptr %v50, align 4
+  %t2 = call zeroext i1 @"??$Visit@V<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@?$Single@US3@@@@SA_NHV<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@Z"(i32 %t1, ptr %m0)
   br i1 %t2, label %L1, label %L2
 L1:
   ret i1 true
 L2:
-  %t3 = load i32, ptr %v50, align 4
-  %t4 = load ptr, ptr %v51, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %t4, i64 16, i1 false)
-  %t5 = call zeroext i1 @"??$Visit@V<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@?$Multi@US5@@@@SA_NHV<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@Z"(i32 %t3, ptr %m1)
+  %t3 = load ptr, ptr %v51, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %t3, i64 16, i1 false)
+  %t4 = load i32, ptr %v50, align 4
+  %t5 = call zeroext i1 @"??$Visit@V<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@?$Multi@US5@@@@SA_NHV<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@Z"(i32 %t4, ptr %m1)
   ret i1 %t5
 }
 
@@ -145,18 +145,18 @@ L0:
   %v51 = alloca ptr, align 8
   store i32 %a0, ptr %v50, align 4
   store ptr %a1, ptr %v51, align 8
-  %t0 = load i32, ptr %v50, align 4
-  %t1 = load ptr, ptr %v51, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t1, i64 16, i1 false)
-  %t2 = call zeroext i1 @"??$Visit@V<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@?$Single@US5@@@@SA_NHV<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@Z"(i32 %t0, ptr %m0)
+  %t0 = load ptr, ptr %v51, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t0, i64 16, i1 false)
+  %t1 = load i32, ptr %v50, align 4
+  %t2 = call zeroext i1 @"??$Visit@V<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@?$Single@US5@@@@SA_NHV<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@Z"(i32 %t1, ptr %m0)
   br i1 %t2, label %L1, label %L2
 L1:
   ret i1 true
 L2:
-  %t3 = load i32, ptr %v50, align 4
-  %t4 = load ptr, ptr %v51, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %t4, i64 16, i1 false)
-  %t5 = call zeroext i1 @"??$Visit@V<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@?$Multi@$$V@@SA_NHV<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@Z"(i32 %t3, ptr %m1)
+  %t3 = load ptr, ptr %v51, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %t3, i64 16, i1 false)
+  %t4 = load i32, ptr %v50, align 4
+  %t5 = call zeroext i1 @"??$Visit@V<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@?$Multi@$$V@@SA_NHV<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@Z"(i32 %t4, ptr %m1)
   ret i1 %t5
 }
 

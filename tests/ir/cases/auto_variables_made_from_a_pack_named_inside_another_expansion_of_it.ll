@@ -11,9 +11,9 @@ define linkonce_odr dso_local i32 @"?F@?$Ex@$0A@$00@@SAHXZ"() comdat {
 L0:
   %v29 = alloca [8 x i8], align 4
   %v30 = alloca [2 x i32], align 4
-  %t0 = add nsw i32 0, 1
-  %t1 = add nsw i32 1, 1
-  %t2 = call i64 @"??$Make@HH@@YA?AU?$Pair@HH@@HH@Z"(i32 %t0, i32 %t1)
+  %t0 = add nsw i32 1, 1
+  %t1 = add nsw i32 0, 1
+  %t2 = call i64 @"??$Make@HH@@YA?AU?$Pair@HH@@HH@Z"(i32 %t1, i32 %t0)
   store i64 %t2, ptr %v29, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v30, i8 0, i64 8, i1 false)
   %t3 = call i32 @"?get@?$Pair@HH@@QEBAHH@Z"(ptr %v29, i32 0)

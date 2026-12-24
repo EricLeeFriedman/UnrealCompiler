@@ -14,16 +14,16 @@ L0:
   %t1 = mul i64 %t0, 2
   %t2 = getelementptr inbounds i8, ptr %v51, i64 %t1
   store ptr %t2, ptr %v52, align 8
-  %t3 = sext i32 0 to i64
-  %t4 = mul i64 %t3, 2
-  %t5 = getelementptr inbounds i8, ptr %v51, i64 %t4
-  %t6 = load ptr, ptr %v52, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
-  %t7 = call ptr @"??$?0PEB_W@?$Text@_WU?$Alloc@_W@@@@QEAA@PEB_W0AEBU?$Alloc@_W@@@Z"(ptr %v53, ptr %t5, ptr %t6, ptr %m0)
+  %t3 = load ptr, ptr %v52, align 8
+  %t4 = sext i32 0 to i64
+  %t5 = mul i64 %t4, 2
+  %t6 = getelementptr inbounds i8, ptr %v51, i64 %t5
+  %t7 = call ptr @"??$?0PEB_W@?$Text@_WU?$Alloc@_W@@@@QEAA@PEB_W0AEBU?$Alloc@_W@@@Z"(ptr %v53, ptr %t6, ptr %t3, ptr %m0)
+  call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 4, i1 false)
   %t8 = sext i32 0 to i64
   %t9 = mul i64 %t8, 2
   %t10 = getelementptr inbounds i8, ptr %v51, i64 %t9
-  call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 4, i1 false)
   %t11 = call ptr @"??0?$Text@_WU?$Alloc@_W@@@@QEAA@PEB_WAEBU?$Alloc@_W@@@Z"(ptr %v54, ptr %t10, ptr %m1)
   %t12 = load i32, ptr %v53, align 4
   %t13 = mul nsw i32 %t12, 10

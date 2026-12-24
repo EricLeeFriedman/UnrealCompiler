@@ -37,9 +37,9 @@ L0:
   store ptr %a3, ptr %v61, align 8
   store ptr null, ptr %v55, align 8
   %t0 = call ptr @"??C?$NN@PEAUState@@@@QEBAPEAUState@@XZ"(ptr %v52)
-  %t1 = load ptr, ptr %v60, align 8
-  %t2 = load ptr, ptr %v61, align 8
-  %t3 = call ptr @"??$AddTask@DAEAY01$$CBDAEAH@State@@QEAAAEAUNode@@AEAY01$$CBDAEAH@Z"(ptr %t0, ptr %t1, ptr %t2)
+  %t1 = load ptr, ptr %v61, align 8
+  %t2 = load ptr, ptr %v60, align 8
+  %t3 = call ptr @"??$AddTask@DAEAY01$$CBDAEAH@State@@QEAAAEAUNode@@AEAY01$$CBDAEAH@Z"(ptr %t0, ptr %t2, ptr %t1)
   store ptr %t3, ptr %v55, align 8
   %t4 = load i32, ptr %v53, align 4
   %t5 = load ptr, ptr %v55, align 8
@@ -54,8 +54,8 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [8 x i8], align 8
-  %m2 = alloca [8 x i8], align 8
-  %m3 = alloca [4 x i8], align 4
+  %m2 = alloca [4 x i8], align 4
+  %m3 = alloca [8 x i8], align 8
   %v49 = alloca [1 x i8], align 1
   %v56 = alloca [4 x i8], align 4
   %v57 = alloca [4 x i8], align 4
@@ -66,10 +66,10 @@ L0:
   %t0 = call ptr @"??0?$NN@PEAUData@@@@QEAA@PEAUData@@@Z"(ptr %m1, ptr %v57)
   %t1 = load i64, ptr %m1, align 8
   %t2 = call ptr @"lambda.1"(ptr %v49, i64 %t1, i32 1, ptr @.str.0)
-  %t3 = call ptr @"??0?$NN@PEAUState@@@@QEAA@PEAUState@@@Z"(ptr %m2, ptr %v56)
-  %t4 = load i64, ptr %m2, align 8
-  store i32 3, ptr %m3, align 4
-  %t5 = call ptr @"lambda.2"(ptr %v49, i64 %t4, i32 2, ptr @.str.1, ptr %m3)
+  store i32 3, ptr %m2, align 4
+  %t3 = call ptr @"??0?$NN@PEAUState@@@@QEAA@PEAUState@@@Z"(ptr %m3, ptr %v56)
+  %t4 = load i64, ptr %m3, align 8
+  %t5 = call ptr @"lambda.2"(ptr %v49, i64 %t4, i32 2, ptr @.str.1, ptr %m2)
   store ptr %t5, ptr %v58, align 8
   %t6 = load ptr, ptr %v58, align 8
   %t7 = load i32, ptr %t6, align 4

@@ -31,10 +31,10 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v53, align 4
   store ptr %a1, ptr %v54, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %v54, align 8
   %t1 = load i32, ptr %v53, align 4
-  %t2 = load ptr, ptr %v54, align 8
-  %t3 = call i32 @"??$call@U?$Dyn@HHD@@@?$Wrap@HHAEBD@@SAHAEBU?$Dyn@HHD@@HAEBD@Z"(ptr %t0, i32 %t1, ptr %t2)
+  %t2 = load ptr, ptr %this.addr, align 8
+  %t3 = call i32 @"??$call@U?$Dyn@HHD@@@?$Wrap@HHAEBD@@SAHAEBU?$Dyn@HHD@@HAEBD@Z"(ptr %t2, i32 %t1, ptr %t0)
   ret i32 %t3
 }
 
@@ -48,11 +48,11 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v53, align 4
   store ptr %a1, ptr %v54, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v53, align 4
-  %t2 = load ptr, ptr %v54, align 8
-  %t3 = load i8, ptr %t2, align 1
-  %t4 = call i32 @"??$call@U?$Dyn@HHD@@@?$Wrap@HHD@@SAHAEBU?$Dyn@HHD@@HD@Z"(ptr %t0, i32 %t1, i8 %t3)
+  %t0 = load ptr, ptr %v54, align 8
+  %t1 = load i8, ptr %t0, align 1
+  %t2 = load i32, ptr %v53, align 4
+  %t3 = load ptr, ptr %this.addr, align 8
+  %t4 = call i32 @"??$call@U?$Dyn@HHD@@@?$Wrap@HHD@@SAHAEBU?$Dyn@HHD@@HD@Z"(ptr %t3, i32 %t2, i8 %t1)
   ret i32 %t4
 }
 
@@ -81,10 +81,10 @@ L0:
   %t1 = load i32, ptr %t0, align 4
   %t2 = trunc i64 2 to i32
   %t3 = add nsw i32 %t1, %t2
-  %t4 = load i32, ptr %v53, align 4
-  %t5 = load ptr, ptr %v54, align 8
-  %t6 = load i8, ptr %t5, align 1
-  %t7 = call i32 @"??$first@HD@?$Wrap@HHAEBD@@SAHHD@Z"(i32 %t4, i8 %t6)
+  %t4 = load ptr, ptr %v54, align 8
+  %t5 = load i8, ptr %t4, align 1
+  %t6 = load i32, ptr %v53, align 4
+  %t7 = call i32 @"??$first@HD@?$Wrap@HHAEBD@@SAHHD@Z"(i32 %t6, i8 %t5)
   %t8 = add nsw i32 %t3, %t7
   ret i32 %t8
 }
@@ -103,9 +103,9 @@ L0:
   %t1 = load i32, ptr %t0, align 4
   %t2 = trunc i64 2 to i32
   %t3 = add nsw i32 %t1, %t2
-  %t4 = load i32, ptr %v53, align 4
-  %t5 = load i8, ptr %v54, align 1
-  %t6 = call i32 @"??$first@HD@?$Wrap@HHD@@SAHHD@Z"(i32 %t4, i8 %t5)
+  %t4 = load i8, ptr %v54, align 1
+  %t5 = load i32, ptr %v53, align 4
+  %t6 = call i32 @"??$first@HD@?$Wrap@HHD@@SAHHD@Z"(i32 %t5, i8 %t4)
   %t7 = add nsw i32 %t3, %t6
   ret i32 %t7
 }

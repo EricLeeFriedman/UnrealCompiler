@@ -3,14 +3,14 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [1 x i8], align 1
+  %m0 = alloca [1 x i8], align 1
+  %m1 = alloca [4 x i8], align 4
   %v40 = alloca [16 x i8], align 8
   %v41 = alloca [16 x i8], align 8
   %t0 = call ptr @"??$?0$$V@?$State@$$V@@QEAA@XZ"(ptr %v40)
-  store i32 1, ptr %m0, align 4
-  store i8 99, ptr %m1, align 1
-  %t1 = call ptr @"??$?0HD@?$State@HD@@QEAA@$$QEAH$$QEAD@Z"(ptr %v41, ptr %m0, ptr %m1)
+  store i8 99, ptr %m0, align 1
+  store i32 1, ptr %m1, align 4
+  %t1 = call ptr @"??$?0HD@?$State@HD@@QEAA@$$QEAH$$QEAD@Z"(ptr %v41, ptr %m1, ptr %m0)
   %t2 = load i32, ptr %v40, align 4
   %t3 = getelementptr inbounds i8, ptr %v40, i64 8
   %t4 = load i64, ptr %t3, align 8
@@ -50,9 +50,9 @@ L0:
   store ptr %a1, ptr %v44, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load ptr, ptr %v43, align 8
-  %t3 = load ptr, ptr %v44, align 8
-  %t4 = call ptr @"??$?0HD@?$Tup@HD@@QEAA@$$QEAH$$QEAD@Z"(ptr %t1, ptr %t2, ptr %t3)
+  %t2 = load ptr, ptr %v44, align 8
+  %t3 = load ptr, ptr %v43, align 8
+  %t4 = call ptr @"??$?0HD@?$Tup@HD@@QEAA@$$QEAH$$QEAD@Z"(ptr %t1, ptr %t3, ptr %t2)
   %t5 = getelementptr inbounds i8, ptr %t1, i64 8
   %t6 = call ptr @"??0Handle@@QEAA@W4Kind@0@@Z"(ptr %t5, i32 0)
   %t7 = load ptr, ptr %this.addr, align 8

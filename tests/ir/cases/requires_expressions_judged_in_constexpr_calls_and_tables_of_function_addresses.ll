@@ -38,17 +38,6 @@ L0:
 
 $"??$flags@US@@@@YA?AW4F@@XZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$FA@US@@@@YAHH@Z"(i32 %a0) comdat {
-L0:
-  %v39 = alloca i32, align 4
-  store i32 %a0, ptr %v39, align 4
-  %t0 = load i32, ptr %v39, align 4
-  %t1 = add nsw i32 %t0, 1
-  ret i32 %t1
-}
-
-$"??$FA@US@@@@YAHH@Z" = comdat any
-
 define linkonce_odr dso_local i32 @"??$FC@US@@@@YAHHH@Z"(i32 %a0, i32 %a1) comdat {
 L0:
   %v47 = alloca i32, align 4
@@ -63,15 +52,26 @@ L0:
 
 $"??$FC@US@@@@YAHHH@Z" = comdat any
 
+define linkonce_odr dso_local i32 @"??$FA@US@@@@YAHH@Z"(i32 %a0) comdat {
+L0:
+  %v39 = alloca i32, align 4
+  store i32 %a0, ptr %v39, align 4
+  %t0 = load i32, ptr %v39, align 4
+  %t1 = add nsw i32 %t0, 1
+  ret i32 %t1
+}
+
+$"??$FA@US@@@@YAHH@Z" = comdat any
+
 define linkonce_odr dso_local void @"??$make_tup@P6AHH@ZP6AHHH@Z@@YA?AU?$Tup@P6AHH@ZP6AHHH@Z@@P6AHH@ZP6AHHH@Z@Z"(ptr sret([24 x i8]) align 8 %ret, ptr %a0, ptr %a1) comdat {
 L0:
   %v147 = alloca ptr, align 8
   %v148 = alloca ptr, align 8
   store ptr %a0, ptr %v147, align 8
   store ptr %a1, ptr %v148, align 8
-  %t0 = load ptr, ptr %v147, align 8
-  %t1 = load ptr, ptr %v148, align 8
-  %t2 = call ptr @"??0?$Tup@P6AHH@ZP6AHHH@Z@@QEAA@P6AHH@ZP6AHHH@Z@Z"(ptr %ret, ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v148, align 8
+  %t1 = load ptr, ptr %v147, align 8
+  %t2 = call ptr @"??0?$Tup@P6AHH@ZP6AHHH@Z@@QEAA@P6AHH@ZP6AHHH@Z@Z"(ptr %ret, ptr %t1, ptr %t0)
   ret void
 }
 
@@ -83,10 +83,10 @@ L0:
   %v20 = alloca i32, align 4
   store ptr %a0, ptr %v19, align 8
   store i32 %a1, ptr %v20, align 4
-  %t0 = load ptr, ptr %v19, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = load i32, ptr %v20, align 4
-  %t3 = call i32 @"??U@YA?AW4F@@W40@0@Z"(i32 %t1, i32 %t2)
+  %t0 = load i32, ptr %v20, align 4
+  %t1 = load ptr, ptr %v19, align 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = call i32 @"??U@YA?AW4F@@W40@0@Z"(i32 %t2, i32 %t0)
   %t4 = load ptr, ptr %v19, align 8
   store i32 %t3, ptr %t4, align 4
   ret ptr %t4

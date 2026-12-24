@@ -4,8 +4,8 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [8 x i8], align 8
-  %m2 = alloca [4 x i8], align 4
+  %m1 = alloca [4 x i8], align 4
+  %m2 = alloca [8 x i8], align 8
   %m3 = alloca [12 x i8], align 4
   %v47 = alloca [1 x i8], align 1
   %v48 = alloca [12 x i8], align 4
@@ -16,9 +16,9 @@ L0:
   %t1 = call ptr @"??0?$Counted@H@@QEAA@H@Z"(ptr %v50, i32 7)
   %t2 = load i8, ptr %m0, align 1
   %t3 = call i32 @"??$sort_pair@U?$Less@X@@@@YAHHHU?$Less@X@@@Z"(i32 4, i32 2, i8 %t2)
-  store double 0x3FF8000000000000, ptr %m1, align 8
-  store i32 2, ptr %m2, align 4
-  %t4 = call zeroext i1 @"??$?RNH@?$Less@X@@QEBA_N$$QEAN$$QEAH@Z"(ptr %v47, ptr %m1, ptr %m2)
+  store i32 2, ptr %m1, align 4
+  store double 0x3FF8000000000000, ptr %m2, align 8
+  %t4 = call zeroext i1 @"??$?RNH@?$Less@X@@QEBA_N$$QEAN$$QEAH@Z"(ptr %v47, ptr %m2, ptr %m1)
   br i1 %t4, label %L1, label %L2
 L1:
   br label %L3

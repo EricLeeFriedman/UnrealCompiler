@@ -1,0 +1,17 @@
+int a = 3, b = 3; float g = 0.5f; int *p; long long w = 1;
+int s1 = sizeof(!a), s2 = sizeof(a == b), s3 = sizeof(a && b), s4 = sizeof(g < 1), s5 = sizeof(!p), s6 = sizeof(p == 0);
+int t1 = _Generic(!a, int: 1, _Bool: 2, default: 3), t2 = _Generic(a < b, int: 1, _Bool: 2, default: 3), t3 = _Generic((a || b), int: 1, _Bool: 2, default: 3);
+__typeof__(!a) q = 300; __typeof__(a == b) q2 = 77;
+_Bool kept = 5 > 3; char narrow = 1 != 2; float real = 2 >= 1; long long wide = 1 <= 0; int table[4] = {1 == 1, !0, 2 && 0, 0 || 3};
+int pass(int x, int y) { return x * 10 + y; }
+int run(void) {
+    __typeof__(a < b) local = 1000;
+    _Bool flag = a == b; float f = a == b; long long l = !a; unsigned char c = a != b || g; double d = -(a == b);
+    int sum = (a == b) + (a < b) + !a + (p == 0) + !p + ((a && b) << 3) - (a || w);
+    int *at = &table[a == b];
+    int shift = 1 << (a == b), neg = -(a == b), inv = ~(a == b), nest = !(a == b) == (a < b), cond = a ? a == b : 7, cond2 = b ? 9 : !a, comma = (a, a == b);
+    switch (a == b) { case 1: sum += 100; break; case 0: sum += 5; }
+    sum += (a == b) == 1; sum *= (a == b) + 1; l += a == b; flag &= a == b; flag |= a < b; c += !p;
+    return sum + local + flag + (int)f + (int)l + c + (int)d + pass(a == b, !a) + *at + shift + neg + inv + nest + cond + cond2 + comma + kept + narrow + (int)real + (int)wide
+         + s1 * 3 + s2 * 5 + s3 * 7 + s4 * 11 + s5 * 13 + s6 * 17 + t1 * 19 + t2 * 23 + t3 * 29 + q + q2 + (int)sizeof(a == b);
+}

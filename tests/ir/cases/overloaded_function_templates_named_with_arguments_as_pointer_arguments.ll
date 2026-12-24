@@ -63,6 +63,18 @@ L0:
   ret i32 %t15
 }
 
+define linkonce_odr dso_local i32 @"??$Unreg@UNode@@@@YAHAEBUInfo@@@Z"(ptr %a0) comdat {
+L0:
+  %v58 = alloca ptr, align 8
+  store ptr %a0, ptr %v58, align 8
+  %t0 = load ptr, ptr %v58, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = add nsw i32 %t1, 100
+  ret i32 %t2
+}
+
+$"??$Unreg@UNode@@@@YAHAEBUInfo@@@Z" = comdat any
+
 define linkonce_odr dso_local i32 @"??$Reg@UNode@@X@@YAHAEBUInfo@@@Z"(ptr %a0) comdat {
 L0:
   %v46 = alloca ptr, align 8
@@ -78,18 +90,6 @@ L0:
 
 $"??$Reg@UNode@@X@@YAHAEBUInfo@@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$Unreg@UNode@@@@YAHAEBUInfo@@@Z"(ptr %a0) comdat {
-L0:
-  %v58 = alloca ptr, align 8
-  store ptr %a0, ptr %v58, align 8
-  %t0 = load ptr, ptr %v58, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = add nsw i32 %t1, 100
-  ret i32 %t2
-}
-
-$"??$Unreg@UNode@@@@YAHAEBUInfo@@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??$?0$04@Action@@QEAA@P6AHAEBUInfo@@@Z1AEAY04$$CBD@Z"(ptr %this, ptr %a0, ptr %a1, ptr %a2) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -101,9 +101,9 @@ L0:
   store ptr %a1, ptr %v29, align 8
   store ptr %a2, ptr %v30, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v28, align 8
-  %t2 = load ptr, ptr %v29, align 8
-  %t3 = call ptr @"??0Action@@QEAA@P6AHAEBUInfo@@@Z1@Z"(ptr %t0, ptr %t1, ptr %t2)
+  %t1 = load ptr, ptr %v29, align 8
+  %t2 = load ptr, ptr %v28, align 8
+  %t3 = call ptr @"??0Action@@QEAA@P6AHAEBUInfo@@@Z1@Z"(ptr %t0, ptr %t2, ptr %t1)
   %t4 = trunc i64 5 to i32
   %t5 = load ptr, ptr %this.addr, align 8
   %t6 = getelementptr inbounds i8, ptr %t5, i64 16

@@ -27,19 +27,19 @@ L0:
   store i32 4, ptr %t2, align 4
   %t3 = getelementptr inbounds i8, ptr %v23, i64 16
   store i32 5, ptr %t3, align 4
-  %t4 = sext i32 5 to i64
-  %t5 = mul i64 %t4, 4
-  %t6 = getelementptr inbounds i8, ptr %v23, i64 %t5
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 @"??$less_than@$02@@3V<lambda_1>@?$less_than@$02@@B", i64 1, i1 false)
-  %t7 = load i8, ptr %m0, align 1
-  %t8 = call i32 @"??$count@V<lambda_1>@?$less_than@$02@@@@YAHPEBH0V<lambda_1>@?$less_than@$02@@@Z"(ptr %v23, ptr %t6, i8 %t7)
+  %t4 = load i8, ptr %m0, align 1
+  %t5 = sext i32 5 to i64
+  %t6 = mul i64 %t5, 4
+  %t7 = getelementptr inbounds i8, ptr %v23, i64 %t6
+  %t8 = call i32 @"??$count@V<lambda_1>@?$less_than@$02@@@@YAHPEBH0V<lambda_1>@?$less_than@$02@@@Z"(ptr %v23, ptr %t7, i8 %t4)
   %t9 = mul nsw i32 %t8, 10
-  %t10 = sext i32 5 to i64
-  %t11 = mul i64 %t10, 4
-  %t12 = getelementptr inbounds i8, ptr %v23, i64 %t11
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 @"??$less_than@$04@@3V<lambda_1>@?$less_than@$04@@B", i64 1, i1 false)
-  %t13 = load i8, ptr %m1, align 1
-  %t14 = call i32 @"??$count@V<lambda_1>@?$less_than@$04@@@@YAHPEBH0V<lambda_1>@?$less_than@$04@@@Z"(ptr %v23, ptr %t12, i8 %t13)
+  %t10 = load i8, ptr %m1, align 1
+  %t11 = sext i32 5 to i64
+  %t12 = mul i64 %t11, 4
+  %t13 = getelementptr inbounds i8, ptr %v23, i64 %t12
+  %t14 = call i32 @"??$count@V<lambda_1>@?$less_than@$04@@@@YAHPEBH0V<lambda_1>@?$less_than@$04@@@Z"(ptr %v23, ptr %t13, i8 %t10)
   %t15 = add nsw i32 %t9, %t14
   store i32 1, ptr %m2, align 4
   %t16 = call zeroext i1 @"lambda.3"(ptr @"??$less_than@$01@@3V<lambda_1>@?$less_than@$01@@B", ptr %m2)

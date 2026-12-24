@@ -19,7 +19,7 @@ L0:
   store i32 %a0, ptr %v14, align 4
   %t0 = load i32, ptr %v14, align 4
   %t1 = load i32, ptr %v14, align 4
-  %t2 = call i32 @"?add@@YAHHH@Z"(i32 %t0, i32 %t1)
+  %t2 = call i32 @"?add@@YAHHH@Z"(i32 %t1, i32 %t0)
   ret i32 %t2
 }
 

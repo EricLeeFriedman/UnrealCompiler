@@ -48,9 +48,6 @@ L0:
   %m0 = alloca [64 x i8], align 16
   %m1 = alloca [4 x i8], align 4
   %m2 = alloca [4 x i8], align 4
-  %m3 = alloca [4 x i8], align 4
-  %m4 = alloca [4 x i8], align 4
-  %m5 = alloca [4 x i8], align 4
   %v102 = alloca [272 x i8], align 16
   %v103 = alloca [4 x i8], align 4
   %v105 = alloca [4 x i8], align 4
@@ -70,8 +67,7 @@ L0:
   %t7 = getelementptr inbounds i8, ptr %v102, i64 256
   store i32 0, ptr %t7, align 4
   %t8 = call ptr @"??0T@@QEAA@H@Z"(ptr %v103, i32 3)
-  %t9 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %m2, ptr %v103)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %m2, i64 4, i1 false)
+  %t9 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %m1, ptr %v103)
   %t10 = call ptr @"??$?0V<lambda_1>@?2??run@@YAHXZ@@Func@@QEAA@V<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %m0, ptr %m1)
   call void @"?add@Registry@@QEAAXUFunc@@@Z"(ptr %v102, ptr %m0)
   %t11 = sext i32 0 to i64
@@ -88,9 +84,8 @@ L0:
   call void @"??1Func@@QEAA@XZ"(ptr %t17)
   call void @"??1Func@@QEAA@XZ"(ptr %v102)
   %t18 = call ptr @"??0T@@QEAA@H@Z"(ptr %v105, i32 5)
-  %t19 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %m4, ptr %v105)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m3, ptr align 1 %m4, i64 4, i1 false)
-  %t20 = call ptr @"??$?0V<lambda_2>@?3??run@@YAHXZ@@Func@@QEAA@V<lambda_2>@?3??run@@YAHXZ@@Z"(ptr %v106, ptr %m3)
+  %t19 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %m2, ptr %v105)
+  %t20 = call ptr @"??$?0V<lambda_2>@?3??run@@YAHXZ@@Func@@QEAA@V<lambda_2>@?3??run@@YAHXZ@@Z"(ptr %v106, ptr %m2)
   %t21 = call ptr @"??$mv@UFunc@@@@YA$$QEAUFunc@@AEAU0@@Z"(ptr %v106)
   %t22 = call ptr @"??0Func@@QEAA@$$QEAU0@@Z"(ptr %v108, ptr %t21)
   %t23 = call i32 @"??RFunc@@QEAAHH@Z"(ptr %v108, i32 3)
@@ -99,8 +94,7 @@ L0:
   call void @"??1Func@@QEAA@XZ"(ptr %v106)
   call void @"??1T@@QEAA@XZ"(ptr %v105)
   %t24 = call ptr @"??0T@@QEAA@H@Z"(ptr %v109, i32 6)
-  %t25 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %m5, ptr %v109)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v110, ptr align 4 %m5, i64 4, i1 false)
+  %t25 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %v110, ptr %v109)
   %t26 = call ptr @"??$mv@V<lambda_3>@?4??run@@YAHXZ@@@YA$$QEAV<lambda_3>@?4??run@@YAHXZ@AEAV0?4??1@YAHXZ@@Z"(ptr %v110)
   %t27 = call ptr @"??0T@@QEAA@$$QEAU0@@Z"(ptr %v111, ptr %t26)
   store ptr %v111, ptr %v112, align 8
@@ -224,9 +218,9 @@ L0:
   %t1 = getelementptr inbounds i8, ptr %t0, i64 48
   %t2 = load ptr, ptr %t1, align 8
   %t3 = load ptr, ptr %t2, align 8
-  %t4 = load ptr, ptr %this.addr, align 8
-  %t5 = load i32, ptr %v87, align 4
-  %t6 = call i32 %t3(ptr %t4, i32 %t5)
+  %t4 = load i32, ptr %v87, align 4
+  %t5 = load ptr, ptr %this.addr, align 8
+  %t6 = call i32 %t3(ptr %t5, i32 %t4)
   ret i32 %t6
 }
 
@@ -351,9 +345,9 @@ L1:
   %t12 = load ptr, ptr %t11, align 8
   %t13 = getelementptr inbounds i8, ptr %t12, i64 16
   %t14 = load ptr, ptr %t13, align 8
-  %t15 = load ptr, ptr %this.addr, align 8
-  %t16 = load ptr, ptr %v82, align 8
-  call void %t14(ptr %t15, ptr %t16)
+  %t15 = load ptr, ptr %v82, align 8
+  %t16 = load ptr, ptr %this.addr, align 8
+  call void %t14(ptr %t16, ptr %t15)
   br label %L2
 L2:
   %t17 = load ptr, ptr %this.addr, align 8
@@ -555,9 +549,9 @@ L3:
   %t21 = load ptr, ptr %t20, align 8
   %t22 = getelementptr inbounds i8, ptr %t21, i64 16
   %t23 = load ptr, ptr %t22, align 8
-  %t24 = load ptr, ptr %this.addr, align 8
-  %t25 = load ptr, ptr %v84, align 8
-  call void %t23(ptr %t24, ptr %t25)
+  %t24 = load ptr, ptr %v84, align 8
+  %t25 = load ptr, ptr %this.addr, align 8
+  call void %t23(ptr %t25, ptr %t24)
   br label %L4
 L4:
   %t26 = load ptr, ptr %this.addr, align 8
@@ -637,6 +631,4 @@ $"?ops@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@2UOps@@B" = comdat any
 $"?ops@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@2UOps@@B" = comdat any
 
 @"?ops@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@2UOps@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"?call@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAHPEAXH@Z", ptr @"?copy@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAXPEBX@Z", ptr @"?move@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAX0@Z", ptr @"?destroy@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAX@Z" }>, comdat, align 8
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -44,10 +44,9 @@ namespace uc::be {
 
 namespace {
 constexpr u32 TEMP_GPRS = reg_bit(RAX) | reg_bit(RCX) | reg_bit(RDX) | reg_bit(R8) | reg_bit(R9) | reg_bit(R10);
-// What variables may have of these, in blocks where nothing needs them.
-constexpr u32 LENT = reg_bit(RDX) | reg_bit(R8) | reg_bit(R9) | reg_bit(R10);
 constexpr u32 LOOP_ALIGN = 16;  // (what functions are aligned to)
 constexpr u32 TEMP_XMMS = reg_bit(XMM0) | reg_bit(XMM1) | reg_bit(XMM2) | reg_bit(XMM3) | reg_bit(XMM4);
+constexpr u32 LENT = TEMP_GPRS | TEMP_XMMS;  // variables may have these too, in blocks where nothing needs them
 }  // namespace
 
 void cg_fail(FnCg* c, const char* format, ...) {
@@ -276,7 +275,7 @@ bool has_free_xmm(const FnCg* c) {
 }
 
 void claim(FnCg* c, Reg r) {
-    if (c->lent && (c->lent[c->at] & TEMP_GPRS & reg_bit(r))) {
+    if (c->lent && (c->lent[c->at] & LENT & reg_bit(r))) {
         cg_fail(c, "an instruction that needs a register a variable has");
         c->out_of_registers = true;
     }
@@ -807,8 +806,8 @@ void enter_block(FnCg* c) {
         follows = (t.op == OP_BR && t.a == c->block) || (t.op == OP_INVOKE && reinterpret_cast<const CallWords*>(c->extra + t.a)->normal == c->block);
         if (t.op == OP_CONDBR) visit_successors(c, t, [&](u32 to) { follows |= to == c->block; });
     }
-    c->temps = (c->temps | TEMP_GPRS) & ~(c->lent ? c->lent[c->at] & TEMP_GPRS : 0);
-    for (u32 left = c->temps | TEMP_GPRS; left; left &= left - 1) {
+    c->temps = (c->temps | LENT) & ~(c->lent ? c->lent[c->at] & LENT : 0);
+    for (u32 left = c->temps | LENT; left; left &= left - 1) {
         u32 r = static_cast<u32>(std::countr_zero(left));
         if (!c->owner[r]) continue;
         Value* v = &c->values[c->owner[r] - 1];
@@ -1294,6 +1293,7 @@ void write_var_places(FnCg* c, u32 shift) {
     }
 }
 
+constexpr u32 NO_FIELD = ~0u;  // as Fixup::offset: the jump was left out
 constexpr u32 SHORT_BIT = 0x20000000;  // in Fixup::target, beside JUMP_BIT: the field is one byte
 
 u32 fixup_place(const FnCg* c, u32 target) {
@@ -1343,6 +1343,13 @@ void shorten_jumps(FnCg* c, u32 after) {
         while (edits[k].is_pad) k++;
         Edit* e = &edits[k++];
         u32 to = fixup_place(c, fix.target), n = edits_before(to);
+        // One to what comes next is left out. (Not where handlers go by the address a call returns to.)
+        if (e->size == 5 && to == e->end && !c->eh) {
+            fix.offset = NO_FIELD;
+            e->new_size = 0;
+            any = true;
+            continue;
+        }
         u32 grown = n ? edits[n - 1].may_grow : 0;
         bool is_short = to >= e->end ? to - e->end + (grown - e->may_grow) <= 127 : e->end - e->size + 2 - to + (e->may_grow - grown) <= 128;
         if (!is_short) continue;
@@ -1374,9 +1381,11 @@ void shorten_jumps(FnCg* c, u32 after) {
         } else if (e->new_size != e->size) {
             u32 from = e->end - e->size;
             copy_to(from);
-            asm_room(a);
-            put8(a, e->size == 5 ? 0xEB : 0x70 | (old[from + 1] & 15));
-            put8(a, 0);
+            if (e->new_size) {
+                asm_room(a);
+                put8(a, e->size == 5 ? 0xEB : 0x70 | (old[from + 1] & 15));
+                put8(a, 0);
+            }
             done = e->end;
         }
         e->moved = static_cast<i32>(asm_at(a)) - static_cast<i32>(done);
@@ -1389,7 +1398,7 @@ void shorten_jumps(FnCg* c, u32 after) {
     };
     for (u32 b = 0; b < c->f->block_count; b++) c->block_start[b] = moved(c->block_start[b]);
     for (u32& label : a->labels) label = label == ~0u ? label : moved(label);
-    for (Fixup& fix : a->fixups) fix.offset = moved(fix.offset);
+    for (Fixup& fix : a->fixups) fix.offset = fix.offset == NO_FIELD ? NO_FIELD : moved(fix.offset);
     for (CodeReloc& reloc : a->relocs) reloc.offset = moved(reloc.offset);
     for (u32& offset : a->incoming) offset = moved(offset);
     for (EpilogueField& field : c->epilogue_fields) field.offset = moved(field.offset);
@@ -1402,8 +1411,16 @@ void shorten_jumps(FnCg* c, u32 after) {
         call.end = moved(call.end - 1) + 1;  // (not after the padding that may follow it)
     }
     for (EscapedSlot& r : c->recovers) r.at = moved(r.at);
-    for (LineEntry& line : c->lines) line.offset = moved(line.offset);
     c->body_end = moved(c->body_end);
+    // (A line whose only code was a jump that was left out is gone too.)
+    u32 lines = 0;
+    for (const LineEntry& entry : c->lines) {
+        const LineEntry line = {moved(entry.offset), entry.loc};
+        if (lines && c->lines[lines - 1].offset == line.offset) lines--;
+        c->lines[lines++] = line;
+    }
+    while (lines && c->lines[lines - 1].offset >= asm_at(a)) lines--;
+    c->lines.truncate(lines);
 }
 
 // Joins the prologue and the body, fills in what waited for the frame's size, and appends the
@@ -1439,6 +1456,7 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
         }
     }
     for (const Fixup& fix : a->fixups) {
+        if (fix.offset == NO_FIELD) continue;
         u32 to = fixup_place(c, fix.target);
         if (fix.target & SHORT_BIT) a->start[fix.offset] = static_cast<u8>(to - (fix.offset + 1));
         else patch32(a, fix.offset, to - (fix.offset + 4));

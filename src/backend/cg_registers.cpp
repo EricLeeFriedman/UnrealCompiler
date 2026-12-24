@@ -20,7 +20,9 @@ namespace uc::be {
 
 namespace {
 
-constexpr u32 LENT = reg_bit(RDX) | reg_bit(R8) | reg_bit(R9) | reg_bit(R10);
+constexpr u32 LENT_GPRS = reg_bit(RAX) | reg_bit(RCX) | reg_bit(RDX) | reg_bit(R8) | reg_bit(R9) | reg_bit(R10);
+constexpr u32 LENT_XMMS = reg_bit(XMM0) | reg_bit(XMM1) | reg_bit(XMM2) | reg_bit(XMM3) | reg_bit(XMM4);
+constexpr u32 LENT = LENT_GPRS | LENT_XMMS;
 constexpr u32 MOST_VARS = 512;  // past the few hundred that matter most, no register is looked for
 
 // Instructions of one block, both ends included, that a register is taken for.
@@ -47,7 +49,47 @@ struct Registers {
     u32* end;                // and to where in it
     Array<u32> work;
     Array<Part> parts;
+    Array<u32> calls;        // instructions: those that change every lendable register, but only once they have read their operands
+    u32* first_call;         // by position: where its calls start in `calls`, one more at the end
+    // What is in registers when the function starts.
+    u32 arguments[4];        // the variables of the first four arguments, or 0
+    u32 argument_count;
+    u32 full;                // the registers with arguments
+    u32 kept;                // of these, those of arguments that have no variable, or may end up without, and stay there until they are used
 };
+
+constexpr Reg ARG_GPR[4] = {RCX, RDX, R8, R9}, ARG_XMM[4] = {XMM0, XMM1, XMM2, XMM3};
+
+// Where the function's arguments are when it starts.
+void find_arguments(Registers* r) {
+    FnCg* c = r->c;
+    r->full = r->kept = LENT & ~reg_bit(RAX) & ~reg_bit(R10);  // (when it is not as simple as that)
+    r->argument_count = 0;
+    if (c->f->cconv == CC_VECTORCALL) return;
+    const Symbol& symbol = c->m->symbols[c->f->symbol];
+    if (returns_in_memory(c, c->m->type_members[c->m->types[symbol.type].elem])) return;  // (its address is the first)
+    for (u32 k = 0; k < c->f->arg_count; k++) {
+        const TyInfo ti = type_info(c, c->insts[k].type);
+        if (ti.kind != TY_INT && ti.kind != TY_PTR && ti.kind != TY_FLOAT && ti.kind != TY_DOUBLE) return;
+        if (ti.cls == C_MEM) return;
+    }
+    r->full = r->kept = 0;
+    for (u32 k = 0; k < c->f->arg_count && k < 4; k++) {
+        const Value& v = c->values[k];
+        r->arguments[r->argument_count++] = v.uses ? v.var : 0;
+        if (!v.uses) continue;
+        const u32 bit = reg_bit(v.cls == C_XMM ? ARG_XMM[k] : ARG_GPR[k]);
+        r->full |= bit;
+        if (!v.var || c->vars[v.var].only_wanted) r->kept |= bit;
+    }
+}
+
+// The register variable `n` is in when the function starts, if it is such an argument.
+Reg arrives_in(const Registers* r, u32 n) {
+    const u32 inst = r->c->vars[n].inst;
+    if (inst >= r->argument_count || !n || r->arguments[inst] != n) return NO_REG;
+    return r->c->vars[n].cls == C_XMM ? ARG_XMM[inst] : ARG_GPR[inst];
+}
 
 // What phi `phi` gets from `block`.
 Operand phi_given(const FnCg* c, u32 phi, u32 block) {
@@ -254,6 +296,26 @@ u32 wanted_registers(const Registers* r, u32 n) {
     return wanted;
 }
 
+// The register in which the function returns variable `n`, if it does.
+u32 returned_registers(const Registers* r, u32 n) {
+    const FnCg* c = r->c;
+    for (u32 k = r->first_use[n]; k < r->first_use[n + 1]; k++) {
+        if (c->insts[r->uses[k].at].op == OP_RET) return reg_bit(c->vars[n].cls == C_XMM ? XMM0 : RAX);
+    }
+    return 0;
+}
+
+// The registers wanted for what variable `n` is given, where that has none itself yet and is not a variable without one.
+u32 wanted_before(const Registers* r, u32 n) {
+    const FnCg* c = r->c;
+    u32 wanted = 0;
+    for (u32 k = r->first_use[n]; k < r->first_use[n + 1]; k++) {
+        const u32 other = r->uses[k].other;
+        if (other && other != n && c->vars[other].reg == NO_REG && c->vars[other].only_wanted) wanted |= wanted_registers(r, other);
+    }
+    return wanted;
+}
+
 void sort_uses(Registers* r, Slice<const VarUse> uses) {
     FnCg* c = r->c;
     u32 n = c->vars.count;
@@ -265,13 +327,22 @@ void sort_uses(Registers* r, Slice<const VarUse> uses) {
     r->uses = sorted;
 }
 
+// Whether an instruction is a call of a function. It takes what it passes from wherever that is, all at once, and what
+// it returns goes from rax or xmm0 to where it is wanted: such a value may be in any register up to it, or from it on.
+bool is_plain_call(FnCg* c, const Inst& inst) {
+    if (inst.op != OP_CALL) return false;
+    const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
+    return !called_intrinsic(c, call) && !called_asm(c, call);
+}
+
 // Which of the lendable registers the code for an instruction may use without asking for them: all, if it is a call
-// or done with one; those the processor or the code generator names; or none.
+// or done with one; those the processor or the code generator names; or none. (Not asked about plain calls.)
 u32 registers_named(FnCg* c, const Inst& inst) {
     switch (inst.op) {
-        case OP_BR: case OP_CONDBR: case OP_SWITCH: case OP_UNREACHABLE: case OP_RET: case OP_PHI: case OP_ARG: case OP_GEP: case OP_PTRADD:
+        case OP_BR: case OP_CONDBR: case OP_SWITCH: case OP_UNREACHABLE: case OP_PHI: case OP_ARG: case OP_GEP: case OP_PTRADD:
         case OP_LOAD: case OP_STORE: case OP_EXTRACTVALUE: case OP_INSERTVALUE:
             return 0;
+        case OP_RET: return is_simple_return(c, inst) ? 0 : reg_bit(RAX) | reg_bit(XMM0);
         case OP_ALLOCA: return c->dynamic_stack ? LENT : 0;
         case OP_CALL: {
             const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
@@ -281,12 +352,17 @@ u32 registers_named(FnCg* c, const Inst& inst) {
             if (kind == LN_NONE) return LENT;
             const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
             const TyInfo ti = type_info(c, args->type);
-            if (ti.kind == TY_FLOAT || ti.kind == TY_DOUBLE) return kind == LN_FABS || kind == LN_COPYSIGN || kind == LN_SQRT || kind == LN_FMULADD ? 0 : LENT;
+            if (ti.kind == TY_FLOAT || ti.kind == TY_DOUBLE) {
+                if (kind == LN_FABS || kind == LN_SQRT) return reg_bit(XMM0);
+                if (kind == LN_COPYSIGN) return reg_bit(XMM0) | reg_bit(XMM1);
+                return kind == LN_FMULADD ? reg_bit(XMM0) | reg_bit(XMM1) | reg_bit(XMM2) : LENT;
+            }
             if (ti.kind != TY_INT || ti.cls != C_GPR) return LENT;
             if ((ti.bits == 32 || ti.bits == 64) && kind == LN_CTPOP && has_feature(c, FA_POPCNT)) return 0;
-            i64 poison = 0;
+            i64 poison = 0, by = 0;
+            if ((ti.bits == 32 || ti.bits == 64) && (kind == LN_FSHL || kind == LN_FSHR) && args[0].value == args[1].value && const_int(c, args[2].value, args[2].type, &by)) return 0;
             if ((ti.bits == 32 || ti.bits == 64) && (kind == LN_CTTZ || kind == LN_CTLZ) && const_int(c, args[1].value, args[1].type, &poison) && poison) return 0;
-            return reg_bit(RDX) | reg_bit(R8);
+            return reg_bit(RAX) | reg_bit(RCX) | reg_bit(RDX) | reg_bit(R8);
         }
         case OP_SELECT: return is_vector(c, inst.type) ? LENT : 0;
         default: break;
@@ -295,40 +371,99 @@ u32 registers_named(FnCg* c, const Inst& inst) {
     const TyInfo ti = type_info(c, inst.type);
     if (ti.cls == C_MEM || ti.kind == TY_HALF || inst.op == OP_FREM) return LENT;
     if (ti.kind == TY_VECTOR) return inst.op < OP_FADD || inst.op > OP_FDIV ? LENT : 0;
-    if (inst.op >= OP_UDIV && inst.op <= OP_SREM) return reg_bit(RDX);
+    if (inst.op >= OP_UDIV && inst.op <= OP_SREM) return reg_bit(RAX) | reg_bit(RDX);
+    if (inst.op == OP_SHL || inst.op == OP_LSHR || inst.op == OP_ASHR) {
+        i64 by = 0;
+        return const_int(c, inst.b, inst.type, &by) ? 0 : reg_bit(RCX);
+    }
     if (inst.op < OP_TRUNC) return 0;
     const TyInfo from = type_info(c, inst.b);
     return from.cls == C_MEM || from.kind == TY_HALF || from.kind == TY_VECTOR ? LENT : 0;
 }
 
+// Those of `set` that are left when `wanted` of the registers `all` are kept back: first where no argument arrives.
+u32 lend_fewer(u32 set, u32 arguments, u32 all, u32 wanted) {
+    for (u32 round = 0; round < 2; round++) {
+        u32 from = set & all & (round ? arguments : ~arguments);
+        while (from && static_cast<u32>(std::popcount(set & all)) + wanted > static_cast<u32>(std::popcount(all))) {
+            // (The last argument first. rax and xmm0 are where results are returned.)
+            const u32 r = 31 - static_cast<u32>(std::countl_zero(from));
+            from &= ~(1u << r);
+            set &= ~(1u << r);
+        }
+    }
+    return set;
+}
+
 // By position: the registers of temporaries that variables may have there. (What is left is enough for
 // any instruction in such a block; where one needs more after all, the function is made again with none lent in that block.)
-u32* find_lendable(FnCg* c) {
+u32* find_lendable(Registers* r) {
+    FnCg* c = r->c;
+    r->calls.init(c->scratch);
+    r->first_call = push_array<u32>(c->scratch, c->order_count + 1);
     u32* lendable = push_array<u32>(c->scratch, c->order_count);
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
-        // (Until the function's own arguments are in their places some may be in rdx, r8 and r9.)
-        u32 set = k ? c->lend.registers : c->lend.registers & reg_bit(R10);
+        u32 set = c->lend.registers;
         for (u32 n = 0; n < c->lend.full_count; n++) {
             if (c->lend.full[n] == k) set = 0;
         }
-        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && set; i++) set &= ~registers_named(c, c->insts[i]);
-        // (One more than the temporaries want, for the result of the instruction at hand.)
-        for (Reg r : {RDX, R8, R9, R10}) {
-            if (static_cast<u32>(std::popcount(set)) + c->temporaries[k] + 1 > 6) set &= ~reg_bit(r);
+        r->first_call[k] = r->calls.count;
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && set; i++) {
+            if (is_plain_call(c, c->insts[i])) r->calls.push(i);
+            else set &= ~registers_named(c, c->insts[i]);
         }
+        // (One more than the temporaries want, for the result of the instruction at hand.)
+        const u32 wanted = c->temporaries[k];
+        set = lend_fewer(set, r->full, LENT_GPRS, (wanted & 0xFFFF) + 1);
+        set = lend_fewer(set, r->full, LENT_XMMS, (wanted >> 16) + 1);
         lendable[k] = set;
     }
+    r->first_call[c->order_count] = r->calls.count;
     return lendable;
+}
+
+// Whether a call comes where variable `n` is live before it and after it.
+bool lives_through_call(const Registers* r, u32 n, const Part& p) {
+    for (u32 k = r->first_call[p.position]; k < r->first_call[p.position + 1]; k++) {
+        const u32 at = r->calls[k];
+        if (at >= p.first && at < p.last && at != r->c->vars[n].inst) return true;
+    }
+    return false;
 }
 
 // The registers of `set` that are free wherever variable `n` is live, which is in `parts` then.
 u32 free_registers(Registers* r, u32 n, u32 set, const u32* lendable) {
     find_parts_of(r, n);
     for (const Part& p : r->parts) {
-        if (set & LENT) set &= ~LENT | (lendable ? lendable[p.position] : 0);
+        if (!(set & LENT)) break;
+        u32 lent = lendable && !lives_through_call(r, n, p) ? lendable[p.position] : 0;
+        // (Where the function starts an argument stays where it is or goes where none is: they are moved one by one.)
+        if (p.position == 0) lent &= r->c->vars[n].inst >= r->c->f->arg_count ? ~r->kept : ~r->full | (arrives_in(r, n) != NO_REG ? reg_bit(arrives_in(r, n)) : 0);
+        set &= ~LENT | lent;
     }
     return set ? set & ~taken_registers(r, n, set) : 0;
+}
+
+// The registers of `set` in which `n`, or what becomes it or what it becomes, is when the function starts.
+u32 arriving_registers(const Registers* r, u32 n, u32 set) {
+    if (const Reg own = arrives_in(r, n); own != NO_REG) return reg_bit(own) & set;
+    u32 found = 0;
+    for (u32 k = r->first_use[n]; k < r->first_use[n + 1]; k++) {
+        const u32 other = r->uses[k].other;
+        if (other && r->c->vars[other].reg == NO_REG && arrives_in(r, other) != NO_REG) found |= reg_bit(arrives_in(r, other)) & set;
+    }
+    return found;
+}
+
+// Those of arguments that have not chosen yet, and would like to stay where they are.
+u32 waiting_registers(const Registers* r) {
+    u32 waiting = 0;
+    for (u32 k = 0; k < r->argument_count; k++) {
+        const u32 n = r->arguments[k];
+        if (n && r->c->vars[n].reg == NO_REG) waiting |= reg_bit(arrives_in(r, n));
+    }
+    return waiting;
 }
 
 // Those of `set`, which are free for variable `n`, that are free as well for the variables that become it, or that it
@@ -361,9 +496,9 @@ bool take_stretch(Stretches* s, Reg r, u32 first, u32 last) {
 void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const Loop> loops) {
     u32 n = c->vars.count;
     // The callee-saved registers, those that need no REX prefix first.
-    // Then three that calls change, for what is not live at any.
-    static constexpr Reg general[] = {RBX, RSI, RDI, RBP, R14, R15, R12, R13, R9, R10, R8, RDX};
-    static constexpr Reg vector[] = {XMM6, XMM7, XMM8, XMM9, XMM10, XMM11, XMM12, XMM13, XMM14, XMM15};
+    // Then those that calls change, for what is not live at any.
+    static constexpr Reg general[] = {RBX, RSI, RDI, RBP, R14, R15, R12, R13, R9, R10, R8, RDX, RCX, RAX};
+    static constexpr Reg vector[] = {XMM6, XMM7, XMM8, XMM9, XMM10, XMM11, XMM12, XMM13, XMM14, XMM15, XMM4, XMM3, XMM2, XMM1, XMM0};
     Registers registers = {};
     Registers* r = &registers;
     r->c = c;
@@ -392,7 +527,8 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         r->end = push_array<u32>(c->scratch, c->order_count);
         r->work.init(c->scratch);
         r->parts.init(c->scratch);
-        if (c->lend.registers) lendable = find_lendable(c);
+        find_arguments(r);
+        if (c->lend.registers) lendable = find_lendable(r);
     }
     for (u32 k = 0; k < count; k++) {
         const u32 var = ranked[k].var;
@@ -410,7 +546,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         u32 part = v->part == NO_PART || doubled ? 0 : v->part;
         if (part == SEVERAL_PARTS || (part && v->is_alloca)) continue;
         u32* saved = saved_registers(c, part);
-        Slice<const Reg> order = v->cls == C_XMM ? Slice<const Reg>{vector, 10} : Slice<const Reg>{general, 12};
+        Slice<const Reg> order = v->cls == C_XMM ? Slice<const Reg>{vector, 15} : Slice<const Reg>{general, 14};
         u32 set = 0;
         u32 set_to_save = 0;  // a register not used yet costs a save and a restore
         for (Reg reg : order) {
@@ -436,9 +572,14 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         if (!set) continue;
         if (u32 wanted = pieces ? wanted_registers(r, var) & set : 0) {
             set = wanted;
+        } else if (const u32 before = pieces ? wanted_before(r, var) & set : 0) {
+            set = before;
         } else {
             if (pieces) set = shared_registers(r, var, set, lendable);
+            if (const u32 back = pieces ? returned_registers(r, var) & set : 0) set = back;
+            if (const u32 there = pieces ? arriving_registers(r, var, set) : 0) set = there;
             if (set & ~set_to_save) set &= ~set_to_save;
+            if (const u32 others = set & ~waiting_registers(r)) set = others;
         }
         for (Reg reg : order) {
             if (!(set & reg_bit(reg))) continue;
@@ -466,6 +607,10 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         }
         // (Each block it is live in is there once, but for one a phi is both live in and written at the end of.)
         v->gaps = v->last - v->first + 1 > r->parts.count;
+        // (Nor is it there after a call in its last block. A debugger is not told of a place that may have something else in it.)
+        for (const Part& p : r->parts) {
+            if (reg_bit(v->reg) & LENT) v->gaps |= r->first_call[p.position] != r->first_call[p.position + 1];
+        }
         lent |= reg_bit(v->reg) & LENT;
     }
     if (lent) {

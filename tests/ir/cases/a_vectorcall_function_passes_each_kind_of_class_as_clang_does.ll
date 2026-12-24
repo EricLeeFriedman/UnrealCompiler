@@ -257,11 +257,11 @@ L0:
   %t7 = sitofp i32 4 to float
   store float %t7, ptr %t6, align 4
   %t8 = load ptr, ptr %v168, align 8
-  %t9 = sitofp i32 5 to float
+  %t9 = sitofp i32 6 to float
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v169, i64 16, i1 false)
   %t10 = load [4 x float], ptr %m0, align 4
-  %t11 = sitofp i32 6 to float
-  %t12 = call x86_vectorcallcc float %t8(ptr %v160, i32 1, i32 2, i32 3, i32 4, float %t9, [4 x float] inreg %t10, float %t11)
+  %t11 = sitofp i32 5 to float
+  %t12 = call x86_vectorcallcc float %t8(ptr %v160, i32 1, i32 2, i32 3, i32 4, float %t11, [4 x float] inreg %t10, float %t9)
   ret float %t12
 }
 
@@ -274,24 +274,24 @@ L0:
   store ptr @"??_7Derived2@@6B@", ptr %v171, align 8
   store ptr %v171, ptr %v172, align 8
   %t0 = load ptr, ptr %v172, align 8
+  %t1 = sitofp i32 6 to float
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 16, i1 false)
-  %t1 = sitofp i32 1 to float
-  store float %t1, ptr %m0, align 4
-  %t2 = getelementptr inbounds i8, ptr %m0, i64 4
-  %t3 = sitofp i32 2 to float
-  store float %t3, ptr %t2, align 4
-  %t4 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t5 = sitofp i32 3 to float
-  store float %t5, ptr %t4, align 4
-  %t6 = getelementptr inbounds i8, ptr %m0, i64 12
-  %t7 = sitofp i32 4 to float
-  store float %t7, ptr %t6, align 4
-  %t8 = load [4 x float], ptr %m0, align 4
-  %t9 = sitofp i32 6 to float
+  %t2 = sitofp i32 1 to float
+  store float %t2, ptr %m0, align 4
+  %t3 = getelementptr inbounds i8, ptr %m0, i64 4
+  %t4 = sitofp i32 2 to float
+  store float %t4, ptr %t3, align 4
+  %t5 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t6 = sitofp i32 3 to float
+  store float %t6, ptr %t5, align 4
+  %t7 = getelementptr inbounds i8, ptr %m0, i64 12
+  %t8 = sitofp i32 4 to float
+  store float %t8, ptr %t7, align 4
+  %t9 = load [4 x float], ptr %m0, align 4
   %t10 = load ptr, ptr %t0, align 8
   %t11 = getelementptr inbounds ptr, ptr %t10, i64 0
   %t12 = load ptr, ptr %t11, align 8
-  %t13 = call x86_vectorcallcc float %t12(ptr %t0, [4 x float] inreg %t8, i32 5, float %t9)
+  %t13 = call x86_vectorcallcc float %t12(ptr %t0, [4 x float] inreg %t9, i32 5, float %t1)
   ret float %t13
 }
 
@@ -320,8 +320,8 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [16 x i8], align 4
-  %m1 = alloca [16 x i8], align 4
-  %m2 = alloca [16 x i8], align 8
+  %m1 = alloca [16 x i8], align 8
+  %m2 = alloca [16 x i8], align 4
   %m3 = alloca [8 x i8], align 4
   %m4 = alloca [8 x i8], align 4
   %m5 = alloca [8 x i8], align 4
@@ -407,18 +407,18 @@ L0:
   %t25 = sitofp i32 2 to float
   store float %t25, ptr %v186, align 4
   store ptr @"??_7V@@6B@", ptr %v187, align 8
+  %t26 = sitofp i32 8 to float
+  %t27 = sitofp i32 7 to float
+  %t28 = sitofp i32 6 to float
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v179, i64 16, i1 false)
-  %t26 = load [4 x float], ptr %m0, align 4
-  %t27 = sitofp i32 6 to float
-  %t28 = sitofp i32 7 to float
-  %t29 = sitofp i32 8 to float
-  %t30 = call x86_vectorcallcc float @"?late@@YQMUH4@@HHHHHMMM@Z"([4 x float] inreg %t26, i32 1, i32 2, i32 3, i32 4, i32 5, float %t27, float %t28, float %t29)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v179, i64 16, i1 false)
-  %t31 = load [4 x float], ptr %m1, align 4
+  %t29 = load [4 x float], ptr %m0, align 4
+  %t30 = call x86_vectorcallcc float @"?late@@YQMUH4@@HHHHHMMM@Z"([4 x float] inreg %t29, i32 1, i32 2, i32 3, i32 4, i32 5, float %t28, float %t27, float %t26)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v180, i64 16, i1 false)
+  %t31 = sitofp i32 2 to float
   %t32 = sitofp i32 1 to float
-  %t33 = sitofp i32 2 to float
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %v180, i64 16, i1 false)
-  %t34 = call x86_vectorcallcc float @"?two@@YQMUH4@@MMUH2@@@Z"([4 x float] inreg %t31, float %t32, float %t33, ptr %m2)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %v179, i64 16, i1 false)
+  %t33 = load [4 x float], ptr %m2, align 4
+  %t34 = call x86_vectorcallcc float @"?two@@YQMUH4@@MMUH2@@@Z"([4 x float] inreg %t33, float %t32, float %t31, ptr %m1)
   %t35 = fadd float %t30, %t34
   %t36 = call ptr @"??0NT@@QEAA@AEBU0@@Z"(ptr %m3, ptr %v181)
   %t37 = load [2 x float], ptr %m3, align 4
@@ -441,7 +441,7 @@ L0:
   %t50 = load [3 x float], ptr %m6, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m7, ptr align 4 %v184, i64 12, i1 false)
   %t51 = load [3 x float], ptr %m7, align 4
-  %t52 = call x86_vectorcallcc float @"?arr@@YQMUArr@@0@Z"([3 x float] inreg %t50, [3 x float] inreg %t51)
+  %t52 = call x86_vectorcallcc float @"?arr@@YQMUArr@@0@Z"([3 x float] inreg %t51, [3 x float] inreg %t50)
   %t53 = fadd float %t49, %t52
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m8, ptr align 4 %v185, i64 8, i1 false)
   %t54 = load i64, ptr %m8, align 4
@@ -515,9 +515,9 @@ L0:
   %t105 = call float @"?through@@YAMP6Q?AUH4@@M@Z@Z"(ptr @"?ret@@YQ?AUH4@@M@Z")
   %t106 = fadd float %t104, %t105
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m22, ptr align 4 %v179, i64 16, i1 false)
-  %t107 = load [4 x float], ptr %m22, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m23, ptr align 4 %v179, i64 16, i1 false)
-  %t108 = call x86_vectorcallcc float @"?variadicish@@YQMHUH4@@0@Z"(i32 2, [4 x float] inreg %t107, ptr %m23)
+  %t107 = load [4 x float], ptr %m23, align 4
+  %t108 = call x86_vectorcallcc float @"?variadicish@@YQMHUH4@@0@Z"(i32 2, [4 x float] inreg %t107, ptr %m22)
   %t109 = fadd float %t106, %t108
   %t110 = load float, ptr %v188, align 4
   %t111 = fadd float %t110, %t109

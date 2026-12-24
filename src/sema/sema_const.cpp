@@ -10815,7 +10815,8 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                     return true;
                 }
                 const TypeKind target_kind = canonical_type(s, target).kind;
-                if ((target_kind == TypeKind::Builtin || target_kind == TypeKind::Enum) && n.kind != NodeKind::Construct) return cast_by_conversion(e, v, operand, target, true, out, depth);
+                // ("bool(v)" and "int{v}" as "static_cast<bool>(v)".)
+                if (target_kind == TypeKind::Builtin || target_kind == TypeKind::Enum) return cast_by_conversion(e, v, operand, target, true, out, depth);
                 if (e->cells == nullptr || canonical_type(s, target).kind != TypeKind::Record || n.kind == NodeKind::CStyleCast ||
                     kw_at(s, n.tok) != Kw::static_cast_) {
                     return fail(e, Why::Constant);

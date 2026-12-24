@@ -5018,6 +5018,32 @@ static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u
     return ok;
 }
 
+// "f<A>" as a value: the function of the template's instance for those arguments, where
+// one template of that name takes them. (The name may be found as a function that is
+// not a template beside them, "&C::GetSolverTime<P>" beside "float GetSolverTime()".)
+static Expr template_id_value(Typer* t, u32 node, const Node& n, u32 decl, u32 inst) {
+    Sema* s = t->s;
+    u32 fns[4] = {};
+    u32 insts[4] = {};
+    u32 taking = 0;
+    bool none = false;
+    bool maybe = false;
+    if (!template_id_functions(t, n, decl, inst, fns, insts, &taking, &none, &maybe) || maybe) return unknown();
+    if (none && t->judging) {
+        // (No template of that name takes the arguments, its constraints not holding: the
+        // expression is ill-formed, which a requires-expression asks.)
+        t->invalid = true;
+        return unknown();
+    }
+    u32 fn = fns[0];
+    u32 made = insts[0];
+    if (taking != 1 || fn == 0) return unknown();
+    QualType type = expr_decl_type(s, fn, made);
+    if (type == 0 || is_unresolved(s, type)) return unknown();
+    note_callee(s, node_key(t, node), fn, made);
+    return lvalue(canonical(s, type));
+}
+
 // The place of a name nothing declares, as far as a template matters: whether it stands in one, and whether in a class
 // with a base that depends on its parameters (where the base may have it). Told by the two declarations before it.
 struct NamePlace {
@@ -5253,29 +5279,7 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     }
     DeclKind named_kind = t->s->p->decls.data[decl].kind;
     if ((named_kind == DeclKind::FunctionTemplate || named_kind == DeclKind::Function) && tok_is(t->s, n.tok + 1, Tok::Less) && skip_template_args(t->s, n.tok + 1) != 0) {
-        // "f<A>" as a value: the function of the template's instance for those arguments, where
-        // one template of that name takes them. (The name may be found as a function that is
-        // not a template beside them, "&C::GetSolverTime<P>" beside "float GetSolverTime()".)
-        Sema* s = t->s;
-        u32 fns[4] = {};
-        u32 insts[4] = {};
-        u32 taking = 0;
-        bool none = false;
-        bool maybe = false;
-        if (!template_id_functions(t, n, decl, inst, fns, insts, &taking, &none, &maybe) || maybe) return unknown();
-        if (none && t->judging) {
-            // (No template of that name takes the arguments, its constraints not holding: the
-            // expression is ill-formed, which a requires-expression asks.)
-            t->invalid = true;
-            return unknown();
-        }
-        u32 fn = fns[0];
-        u32 made = insts[0];
-        if (taking != 1 || fn == 0) return unknown();
-        QualType type = expr_decl_type(s, fn, made);
-        if (type == 0 || is_unresolved(s, type)) return unknown();
-        note_callee(s, node_key(t, node), fn, made);
-        return lvalue(canonical(s, type));
+        return template_id_value(t, node, n, decl, inst);
     }
     if (named_concept(t->s->p, decl) != 0) {
         // "C<int>" as a value: whether the concept holds. (Also of one a using-declaration
@@ -6429,7 +6433,7 @@ static bool plain_class(Sema* s, QualType type);
 static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned);
 static void report_condition(Typer* t, u32 node, bool integral);
 
-Expr member_expr(Typer* t, const Node& n, u32 depth) {
+Expr member_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     {
         // "v.xy", "v.s01": some lanes of an ext_vector_type vector (a single one is its element).
         Sema* sw = t->s;
@@ -6516,6 +6520,10 @@ not_swizzle:
         case DeclKind::Function:
             if (is_static_member(s, decl)) return decl_expr(t, decl, inst, depth);
             return unknown();
+        case DeclKind::FunctionTemplate:
+            // (And one of a static member template, "g.IsRef<1>", as "C::IsRef<1>" names it.)
+            if (d.target == 0 || !has_specifier(s, d.target, Kw::static_) || !tok_is(s, n.tok + 1, Tok::Less)) return unknown();
+            return template_id_value(t, node, n, decl, inst);
         default: return unknown();
     }
 }
@@ -14250,7 +14258,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
     }
     switch (n.kind) {
         case NodeKind::Name: return name_expr(t, node, n, depth);
-        case NodeKind::Member: return member_expr(t, n, depth);
+        case NodeKind::Member: return member_expr(t, node, n, depth);
         case NodeKind::Call: return call_expr(t, node, n, depth);
         case NodeKind::Lambda: {
             // Its object, of a class of its own. What calling it returns is worked out here,
@@ -15464,6 +15472,20 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     bool l_void = lp.kind == TypeKind::Builtin && lp.builtin == Builtin::Void;
                     bool r_void = rp.kind == TypeKind::Builtin && rp.builtin == Builtin::Void;
                     if (l_deep != r_deep && !l_void && !r_void && !is_unresolved(s, la) && !is_unresolved(s, ra)) return 0;
+                }
+            }
+            if (n.kind == NodeKind::Binary && left.type != 0) {
+                // A pointer compared with a number: ill-formed, but for a null pointer constant ("s.find(c) != s.end()" of a find that gives an index).
+                const Tok op = static_cast<Tok>(n.op);
+                const bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual ||
+                                      op == Tok::GreaterEqual;
+                const Expr right = compares ? type_expr(t, p->nodes.data[n.first].next, 0) : Expr{};
+                if (right.type != 0 && !is_unresolved(s, left.type) && !is_unresolved(s, right.type) && !left.is_null && !right.is_null) {
+                    const Type lc = canonical_type(s, left.type);
+                    const Type rc = canonical_type(s, right.type);
+                    const bool l_number = lc.kind == TypeKind::Enum || (lc.kind == TypeKind::Builtin && is_arithmetic(lc));
+                    const bool r_number = rc.kind == TypeKind::Enum || (rc.kind == TypeKind::Builtin && is_arithmetic(rc));
+                    if ((l_number && (rc.kind == TypeKind::Pointer || rc.kind == TypeKind::Array)) || (r_number && (lc.kind == TypeKind::Pointer || lc.kind == TypeKind::Array))) return 0;
                 }
             }
             if (e.type == 0 && n.kind == NodeKind::Unary && left.type != 0) {

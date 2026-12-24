@@ -8133,7 +8133,27 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
 static int object_operator_call(Eval* e, u32 callee_node, u32 first_arg, u32 name, u32* found, u32* inst, Value* this_value, Value** wanted, Value* out, u32 depth) {
     Sema* s = e->s;
     Value object = {};
-    if (!eval(e, callee_node, &object, depth + 1)) return 0;
+    Eval probe = *e;
+    if (!eval(&probe, callee_node, &object, depth + 1)) {
+        // (A variable whose contents are not known, "if constexpr (IsLoad())" of a parameter: an operator() that reads none of it, as a
+        // member function called on it by name.)
+        const QualType held = s->p->nodes.data[callee_node].kind == NodeKind::Name ? expression_type(e, callee_node, depth + 1) : 0;
+        Type hc = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
+        const QualType whole = hc.kind == TypeKind::LValueRef || hc.kind == TypeKind::RValueRef ? canonical(s, hc.a) : held;
+        if (whole != held) hc = canonical_type(s, whole);
+        Why why = Why::None;
+        if (hc.kind != TypeKind::Record || lookup_in_class(s, hc.a, hc.d, name, found, inst, &why, 0) != Found::Yes) {
+            *e = probe;
+            return 0;
+        }
+        Eval quiet = *e;
+        if (variable_address(&quiet, callee_node, &object)) {
+            *this_value = object;
+            this_value->type = canonical(s, type_record(s, hc.a, hc.d));
+        }
+        return -1;
+    }
+    *e = probe;
     if (is_closure_value(s, object) && name == kNameOperatorCall) {
         e->returned_place = wanted;
         return call_closure_value(e, object, first_arg, out, depth) ? 1 : 0;
@@ -8206,6 +8226,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         // (A variable of a class called, "ranges::size(a)" of the object std::ranges::size:
         // its operator().)
         QualType held = decl_type(s, callee_var, callee_var == callee.ref ? e->env.inst : 0);
+        // (A lambda's "auto" parameter: what this call of the lambda has it be.)
+        if (p->decls.data[callee_var].kind == DeclKind::Param && held != 0 && is_unresolved(s, held)) held = expression_type(e, callee_node, depth + 1);
         const Type hc = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
         const Type object_type = hc.kind == TypeKind::LValueRef || hc.kind == TypeKind::RValueRef ? canonical_type(s, hc.a) : hc;
         object_call = object_type.kind == TypeKind::Record;

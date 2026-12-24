@@ -4915,6 +4915,7 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
 static void type_lambdas_in(Emit* e, u32 node, u32 depth);
 void object_into(Emit* e, u32 node, Str to, QualType type);
 Val declared_expr(Emit* e, u32 node, u32 decl);
+static Val template_id_address(Emit* e, u32 node);
 Val local_value(Emit* e, u32 decl, QualType declared);
 Val seh_recovered(Emit* e, u32 decl, QualType declared);
 void value_into(Emit* e, u32 node, Str to, QualType type);
@@ -5250,12 +5251,13 @@ Val member_expr(Emit* e, u32 node) {
         if (scalar_node(s, node, e->typer.env, &value, &why) || decl_value(s, decl, inst, &value, &why)) return constant_of(e, typed.type, value);
         return fail(e, "an expression that should be a constant and has no value here");
     }
-    if (d.kind == DeclKind::Var || d.kind == DeclKind::VarTemplate || (d.kind == DeclKind::Function && is_static_member(s, decl))) {
+    if (d.kind == DeclKind::Var || d.kind == DeclKind::VarTemplate || (d.kind == DeclKind::Function && is_static_member(s, decl)) ||
+        (d.kind == DeclKind::FunctionTemplate && d.target != 0 && has_specifier(s, d.target, Kw::static_))) {
         // A static member: "a.m" is the class's m, with "a" still evaluated for its effects.
         if (n.op == static_cast<u16>(Tok::Arrow)) arrow_object(e, n.first);
         else expr(e, n.first);
         if (e->why != nullptr) return Val{};
-        return declared_expr(e, node, decl);
+        return d.kind == DeclKind::FunctionTemplate ? template_id_address(e, node) : declared_expr(e, node, decl);
     }
     if (d.kind == DeclKind::Property) {
         PropertyUse use = {};
@@ -9012,6 +9014,19 @@ static bool casts_to_temporary(Emit* e, u32 node) {
     return operand.type != 0 && static_cast_makes_temporary(e, node, canonical(e->s, operand.type) & ~kQualMask, typed);
 }
 
+// "f<A>" as a value: the function semantic analysis chose for it, by its address.
+static Val template_id_address(Emit* e, u32 node) {
+    u32 fn = 0;
+    u32 fn_inst = 0;
+    if (!body_callee(&e->typer, node, &fn, &fn_inst)) return fail(e, "a function template's name as a value, with no function chosen");
+    QualType type = decl_type(e->s, fn, fn_inst);
+    if (type == 0 || is_unresolved(e->s, type)) return fail(e, "a function template's name as a value, with no type");
+    if (home_scope(e->s->p, fn).kind == ScopeKind::Class && !has_specifier(e->s, member_declaration(e->s, fn, fn_inst), Kw::static_)) {
+        return fail(e, "a member function's name as a value");
+    }
+    return function_address(e, fn, fn_inst, canonical(e->s, type) & ~kQualMask);
+}
+
 // What a name means as an operand.
 // A name: the declaration semantic analysis took it for, which is not always the one the
 // parser found (a member of an unnamed struct or union inside the class is found by neither
@@ -9024,16 +9039,7 @@ Val name_expr(Emit* e, u32 node) {
     // (Or found as a function that is not a template beside it, "G<short>" beside "G()".)
     DeclKind named_kind = decl != 0 ? e->s->p->decls.data[decl].kind : DeclKind::None;
     if (named_kind == DeclKind::FunctionTemplate || (named_kind == DeclKind::Function && tok_is(e->s, n.tok + 1, Tok::Less) && skip_template_args(e->s, n.tok + 1) != 0)) {
-        // "f<A>" as a value: the function semantic analysis chose for it, by its address.
-        u32 fn = 0;
-        u32 fn_inst = 0;
-        if (!body_callee(&e->typer, node, &fn, &fn_inst)) return fail(e, "a function template's name as a value, with no function chosen");
-        QualType type = decl_type(e->s, fn, fn_inst);
-        if (type == 0 || is_unresolved(e->s, type)) return fail(e, "a function template's name as a value, with no type");
-        if (home_scope(e->s->p, fn).kind == ScopeKind::Class && !has_specifier(e->s, member_declaration(e->s, fn, fn_inst), Kw::static_)) {
-            return fail(e, "a member function's name as a value");
-        }
-        return function_address(e, fn, fn_inst, canonical(e->s, type) & ~kQualMask);
+        return template_id_address(e, node);
     }
     if (u32 fn = 0, fn_inst = 0; named_kind == DeclKind::Function && body_callee(&e->typer, node, &fn, &fn_inst)) {
         // The name several functions go by, given to a parameter that settled which: that one.

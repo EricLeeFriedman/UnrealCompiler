@@ -1,0 +1,31 @@
+namespace n0 {
+struct P { int a; constexpr P(int x) : a(x) {} constexpr P(const P& o) : a(o.a + 1) {} }; constexpr int f() { P arr[2] = {P(3), P(4)}; int s = 0; for (P x : arr) s = s * 10 + x.a; for (P& x : arr) s = s * 10 + x.a; return s; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n1 {
+struct A { int x, y; }; constexpr int f() { A a[2]{A{1, 2}}; return a[0].x * 10 + a[1].x + 1; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n2 {
+struct P { int a; constexpr P(int x = 2) : a(x) {} }; constexpr int f() { P a[2] = {3}; return a[0].a * 10 + a[1].a; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n3 {
+struct P { int a; constexpr P(int x = 2) : a(x) {} }; constexpr int f() { P a[2][2] = {{1, 2}, {3}}; return a[1][0].a * 10 + a[1][1].a; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n4 {
+struct P { int a; constexpr P(int x) : a(x) {} constexpr P(const P& o) : a(o.a + 1) {} }; struct S { P p; int k; }; constexpr int f() { S a[2] = {{1, 2}, {3, 4}}; S c = a[1]; S* q = &a[1]; S d = *q; P e = q->p; int s = 0; for (int i = 0; i < 2; ++i) s += a[i].k; for (S* z = a; z != a + 2; ++z) s += z->p.a; return c.p.a * 1000 + d.p.a * 100 + e.a * 10 + s; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n5 {
+struct A { int x, y; }; constexpr A tab(int i) { A a[3] = {{1, 2}, {3, 4}, {5, 6}}; a[2].x = 9; return a[i]; } constexpr int f() { A a[] = {{1, 2}, {3, 4}}; A b[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}}; return tab(1).y * 10 + tab(2).x + a[1].x * 100 + b[1][0].y * 1000; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n6 {
+struct A { int x; }; constexpr int sum(const A* a, int n) { int s = 0; for (int i = 0; i < n; ++i) s = s * 10 + a[i].x; return s; } template<int N> constexpr int all(const A (&a)[N]) { return sum(a, N); } constexpr void swap(A& a, A& b) { A t = a; a = b; b = t; } constexpr int f() { A a[3] = {{3}, {1}, {2}}; for (int i = 0; i < 3; ++i) for (int j = i + 1; j < 3; ++j) if (a[j].x < a[i].x) swap(a[i], a[j]); return all(a); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n7 {
+struct D { int n; constexpr D(int x) : n(x) {} }; struct H : D { using D::D; int z = 6; }; constexpr int f() { H h{4}; return h.n * 10 + h.z; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n8 {
+struct B { int p; }; struct H : B { int z; }; constexpr H g{{1}, 2}; constexpr H g2[2] = {{{1}, 2}, {{3}, 4}}; constexpr H mk(int k) { return {{k}, k + 1}; } struct A : B {}; constexpr int f() { const B& b = g; H h{1, 4}; A a{{9}}; A a2{9}; return b.p * 1000 + g2[1].z * 100 + mk(3).z * 10 + h.z + h.p + a.p + a2.p; } int a_[f()]; int run() { return sizeof(a_) / 4 + g.z; }
+}
+namespace n9 {
+struct B { int p; }; class H : B { public: int z = 4; constexpr int s() const { return p + z; } }; constexpr int f() { H h{}; return h.s(); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+int run() { return n0::run() + n1::run() + n2::run() + n3::run() + n4::run() + n5::run() + n6::run() + n7::run() + n8::run() + n9::run(); }

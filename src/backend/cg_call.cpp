@@ -48,6 +48,17 @@ void check_no_ymm(FnCg* c) {
     if (c->m->fn_attrs[c->m->symbols[c->f->symbol].attrs].flags & FA_AVX) cg_fail(c, "a vector over 128 bits, passed or returned with AVX");
 }
 
+// Whether a vector is passed and returned as its elements, each by itself, as LLVM has it: one of one element, and one
+// whose count is no power of two unless it is an xmm register with some lanes to spare.
+bool is_split(FnCg* c, TypeId t) {
+    const VecInfo v = vec_info(c, t);
+    if (v.count == 1) return true;
+    if (v.bits == 1 || std::has_single_bit(v.count)) return false;
+    const u64 bytes = u64{std::bit_ceil(v.count)} * v.stride;
+    if (bytes > 16) check_no_ymm(c);
+    return bytes != 16;
+}
+
 // Appends the parts of an argument of type `t` (or of its member at `offset`).
 void add_parts(FnCg* c, u32 arg, u32 offset, TypeId t, bool whole, Array<Part>* out) {
     const TyInfo ti = type_info(c, t);
@@ -62,8 +73,9 @@ void add_parts(FnCg* c, u32 arg, u32 offset, TypeId t, bool whole, Array<Part>* 
         for (u64 k = 0; k < n; k++) add_parts(c, arg, offset + static_cast<u32>(type_member_offset(c->m, t, k)), type_member(c->m, t, k), false, out);
         return;
     }
-    if (ti.kind == TY_VECTOR && c->m->types[t].count == 1) {  // (as LLVM has it: its one element)
-        add_parts(c, arg, offset, c->m->types[t].elem, false, out);
+    if (ti.kind == TY_VECTOR && is_split(c, t)) {
+        const VecInfo v = vec_info(c, t);
+        for (u32 k = 0; k < v.count; k++) add_parts(c, arg, offset + k * v.stride, v.elem, false, out);
         return;
     }
     if (ti.kind == TY_VECTOR || (ti.kind == TY_INT && ti.bits == 128)) {
@@ -183,7 +195,13 @@ bool return_parts(FnCg* c, TypeId t, u32 offset, u32* gprs, u32* xmms, Array<Ret
         }
         return true;
     }
-    if (ti.kind == TY_VECTOR && c->m->types[t].count == 1) return return_parts(c, c->m->types[t].elem, offset, gprs, xmms, out);
+    if (ti.kind == TY_VECTOR && is_split(c, t)) {
+        const VecInfo v = vec_info(c, t);
+        for (u32 k = 0; k < v.count; k++) {
+            if (!return_parts(c, v.elem, offset + k * v.stride, gprs, xmms, out)) return false;
+        }
+        return true;
+    }
     if (ti.kind == TY_VECTOR || (ti.kind == TY_INT && ti.bits == 128)) {
         u32 bytes = part_bytes(c, t, offset == 0);
         if (bytes > 16) check_no_ymm(c);
@@ -208,6 +226,19 @@ bool return_parts(FnCg* c, TypeId t, u32 offset, u32* gprs, u32* xmms, Array<Ret
     if (*gprs == 3) return false;
     out->push(ReturnPart{offset, t, 0, general[(*gprs)++]});
     return true;
+}
+
+// Only __vectorcall returns a third float or double in an xmm register. (LLVM uses the x87 stack for it elsewhere.)
+void check_returned(FnCg* c, u32 cconv, const Array<ReturnPart>& parts) {
+    for (const ReturnPart& p : parts) {
+        if (cconv != CC_VECTORCALL && !p.size && is_xmm(p.reg) && p.reg > XMM1) cg_fail(c, "more than two floating-point numbers returned in registers");
+    }
+}
+// (And with __vectorcall for a fifth and a sixth, which are in memory here.)
+void check_returned_in_memory(FnCg* c, u32 cconv, TypeId t) {
+    if (cconv != CC_VECTORCALL || !is_vector(c, t)) return;
+    const VecInfo v = vec_info(c, t);
+    if (is_split(c, t) && type_info(c, v.elem).cls == C_XMM && v.count <= 6) cg_fail(c, "more than four floating-point numbers returned in registers");
 }
 
 // A vector of `size` bytes (a power of two), at the bottom of an xmm register.
@@ -244,10 +275,18 @@ bool is_extended(FnCg* c, Operand o, TypeId t, u32 extend, bool from_register) {
 
 }  // namespace
 
-Mem incoming_mem(FnCg* c, u32 slot) {
-    Mem m = mem_base(frame_base(c), static_cast<i32>(8 * slot));
-    m.kind = MEM_INCOMING;
-    return m;
+Mem incoming_mem(FnCg* c, u32 slot) { return frame_mem(c, INCOMING_SLOT + static_cast<i32>(8 * slot)); }
+
+// Whether a call at the function's end puts its own arguments where the function's are.
+bool reuses_arguments(const FnCg* c) {
+    for (u32 b = 0; b < c->f->block_count; b++) {
+        const Block& block = c->blocks[b];
+        for (u32 i = block.first_inst + block.inst_count; i-- > block.first_inst;) {
+            const Inst& inst = c->insts[i];
+            if (inst.op == OP_CALL && (inst.sub == TAIL_MUSTTAIL || inst.sub == TAIL_LAST)) return true;
+        }
+    }
+    return false;
 }
 
 bool returns_in_memory(FnCg* c, TypeId t) {
@@ -279,7 +318,7 @@ u32 outgoing_size(FnCg* c) {
                     break;
                 }
                 if (u32 which = called_intrinsic(c, call)) {
-                    calls |= intrinsic_calls(which);
+                    calls |= intrinsic_calls(which) && !copies_here(c, which, args);
                     break;
                 }
                 calls = true;
@@ -348,6 +387,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
     }
     const bool must_tail = inst.sub == TAIL_MUSTTAIL || inst.sub == TAIL_LAST;
     bool hidden = returns_in_memory(c, inst.type);
+    if (hidden) check_returned_in_memory(c, call->cconv, inst.type);
     Array<Part> parts = {};
     parts.init(c->scratch);
     if (hidden) {
@@ -599,6 +639,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         returned.init(c->scratch);
         u32 gprs = 0, xmms = 0;
         return_parts(c, inst.type, 0, &gprs, &xmms, &returned);
+        check_returned(c, call->cconv, returned);
         Mem to = def_mem(c, i);
         for (const ReturnPart& p : returned) {
             Mem at = mem_plus(to, static_cast<i32>(p.offset));
@@ -628,12 +669,13 @@ void gen_ret(FnCg* c, const Inst& inst) {
             Mem from = use_mem(c, inst.a, inst.type);
             Reg to = take_g(c);
             mov_rm(a, 8, to, frame_mem(c, c->sret_slot));
-            copy_mem(c, mem_base(to, 0), from, ti.cell);
+            copy_mem(c, mem_base(to, 0), from, part_bytes(c, inst.type, false));  // (There may be no more room than that.)
         } else if (ti.cls == C_MEM) {
             Array<ReturnPart> parts = {};
             parts.init(c->scratch);
             u32 gprs = 0, xmms = 0;
             return_parts(c, inst.type, 0, &gprs, &xmms, &parts);
+            check_returned(c, c->f->cconv, parts);
             Mem from = use_mem(c, inst.a, inst.type);
             for (const ReturnPart& p : parts) {
                 Mem at = mem_plus(from, static_cast<i32>(p.offset));
@@ -675,6 +717,7 @@ void gen_arguments(FnCg* c) {
     TypeId returned = m->type_members[m->types[symbol.type].elem];
     c->sret_hidden = returns_in_memory(c, returned);
     if (c->sret_hidden) {
+        check_returned_in_memory(c, c->f->cconv, returned);
         Part p = {};
         p.arg = IN_MEMORY;
         parts.push(p);
@@ -706,6 +749,7 @@ void gen_arguments(FnCg* c) {
     }
     // First what is in registers and stays there or goes to a home of its own: that needs no other register.
     u32 pending = 0, in_xscratch = ~0u;
+    const bool stay = parts.count > 4 && !reuses_arguments(c);  // those on the stack are read from there, where that is all
     for (u32 n = 0; n < parts.count; n++) {
         const Part& p = parts[n];
         if (p.reg == NO_REG || p.arg == IN_MEMORY || c->values[p.arg].uses == 0) continue;
@@ -762,6 +806,9 @@ void gen_arguments(FnCg* c) {
                 copy_mem(c, mem_plus(def_mem(c, p.arg), static_cast<i32>(p.offset)), mem_base(from, 0), p.size);
             }
             pending &= ~reg_bit(from);
+        } else if (p.whole && stay && home_reg(c, v) == NO_REG) {
+            v->slot = INCOMING_SLOT + static_cast<i32>(8 * p.slot);
+            v->flags |= VF_IN_MEM;
         } else if (p.whole) {
             Reg to = def_reg(c, p.arg);
             x_load(a, v->size, to, incoming_mem(c, p.slot));

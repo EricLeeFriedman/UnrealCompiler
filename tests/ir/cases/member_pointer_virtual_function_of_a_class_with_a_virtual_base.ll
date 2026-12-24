@@ -5,181 +5,219 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v30 = alloca [40 x i8], align 8
   %v31 = alloca ptr, align 8
-  %v33 = alloca { ptr, i32 }, align 8
-  %v35 = alloca { ptr, i32 }, align 8
-  %v37 = alloca { ptr, i32 }, align 8
-  %v39 = alloca { ptr, i32 }, align 8
+  %v33 = alloca { ptr, i32, i32 }, align 8
+  %v35 = alloca { ptr, i32, i32 }, align 8
+  %v37 = alloca { ptr, i32, i32 }, align 8
+  %v39 = alloca { ptr, i32, i32 }, align 8
   %v40 = alloca { i32, i32 }, align 4
   %v41 = alloca { i32, i32 }, align 4
   %v42 = alloca i32, align 4
   %t0 = call ptr @"??0A@@QEAA@XZ"(ptr %v30, i32 1)
   store ptr %v30, ptr %v31, align 8
-  store { ptr, i32 } { ptr @"??_9A@@$BA@AA", i32 0 }, ptr %v33, align 8
-  store { ptr, i32 } { ptr @"?f@A@@QEAAHH@Z", i32 0 }, ptr %v35, align 8
-  %t1 = insertvalue { ptr, i32 } zeroinitializer, ptr @"?h@B@@QEAAHH@Z", 0
-  %t2 = extractvalue { ptr, i32 } %t1, 0
-  %t3 = extractvalue { ptr, i32 } %t1, 1
-  %t4 = add i32 %t3, 8
-  %t5 = insertvalue { ptr, i32 } %t1, i32 %t4, 1
-  %t6 = icmp eq ptr %t2, null
-  %t7 = select i1 %t6, { ptr, i32 } zeroinitializer, { ptr, i32 } %t5
-  store { ptr, i32 } %t7, ptr %v37, align 8
-  store { ptr, i32 } zeroinitializer, ptr %v39, align 8
+  store { ptr, i32, i32 } { ptr @"??_9A@@$BA@AA", i32 0, i32 0 }, ptr %v33, align 8
+  store { ptr, i32, i32 } { ptr @"?f@A@@QEAAHH@Z", i32 0, i32 0 }, ptr %v35, align 8
+  %t3 = insertvalue { ptr, i32, i32 } zeroinitializer, ptr @"?h@B@@QEAAHH@Z", 0
+  %t4 = add i32 0, 8
+  %t1 = insertvalue { ptr, i32, i32 } %t3, i32 %t4, 1
+  %t2 = icmp eq ptr @"?h@B@@QEAAHH@Z", null
+  %t5 = select i1 %t2, { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, { ptr, i32, i32 } %t1
+  store { ptr, i32, i32 } %t5, ptr %v37, align 8
+  store { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, ptr %v39, align 8
   store { i32, i32 } { i32 24, i32 0 }, ptr %v40, align 4
-  %t9 = icmp eq i32 0, -1
-  %t11 = add i32 0, 8
-  %t8 = insertvalue { i32, i32 } zeroinitializer, i32 %t11, 0
-  %t12 = select i1 %t9, { i32, i32 } { i32 0, i32 -1 }, { i32, i32 } %t8
-  store { i32, i32 } %t12, ptr %v41, align 4
-  %t13 = load { ptr, i32 }, ptr %v33, align 8
-  %t14 = extractvalue { ptr, i32 } %t13, 0
-  %t15 = extractvalue { ptr, i32 } %t13, 1
-  %t16 = sext i32 %t15 to i64
-  %t17 = getelementptr inbounds i8, ptr %v30, i64 %t16
-  %t18 = call i32 %t14(ptr %t17, i32 3)
-  %t19 = load ptr, ptr %v31, align 8
-  %t20 = load { ptr, i32 }, ptr %v35, align 8
-  %t21 = extractvalue { ptr, i32 } %t20, 0
-  %t22 = extractvalue { ptr, i32 } %t20, 1
-  %t23 = sext i32 %t22 to i64
-  %t24 = getelementptr inbounds i8, ptr %t19, i64 %t23
-  %t25 = call i32 %t21(ptr %t24, i32 1)
-  %t26 = add nsw i32 %t18, %t25
-  %t27 = load { ptr, i32 }, ptr %v37, align 8
-  %t28 = extractvalue { ptr, i32 } %t27, 0
-  %t29 = extractvalue { ptr, i32 } %t27, 1
-  %t30 = sext i32 %t29 to i64
-  %t31 = getelementptr inbounds i8, ptr %v30, i64 %t30
-  %t32 = call i32 %t28(ptr %t31, i32 2)
-  %t33 = add nsw i32 %t26, %t32
-  %t34 = load { i32, i32 }, ptr %v40, align 4
-  %t35 = extractvalue { i32, i32 } %t34, 1
-  %t36 = getelementptr inbounds i8, ptr %v30, i64 16
-  %t37 = load ptr, ptr %t36, align 8
-  %t38 = ashr exact i32 %t35, 2
-  %t39 = getelementptr inbounds i32, ptr %t37, i32 %t38
-  %t40 = load i32, ptr %t39, align 4
-  %t41 = getelementptr inbounds i8, ptr %t36, i32 %t40
-  %t42 = extractvalue { i32, i32 } %t34, 0
-  %t43 = getelementptr inbounds i8, ptr %t41, i32 %t42
-  %t44 = load i32, ptr %t43, align 4
-  %t45 = add nsw i32 %t33, %t44
-  %t46 = load ptr, ptr %v31, align 8
-  %t47 = load { i32, i32 }, ptr %v41, align 4
-  %t48 = extractvalue { i32, i32 } %t47, 1
-  %t49 = getelementptr inbounds i8, ptr %t46, i64 16
-  %t50 = load ptr, ptr %t49, align 8
-  %t51 = ashr exact i32 %t48, 2
-  %t52 = getelementptr inbounds i32, ptr %t50, i32 %t51
-  %t53 = load i32, ptr %t52, align 4
-  %t54 = getelementptr inbounds i8, ptr %t49, i32 %t53
-  %t55 = extractvalue { i32, i32 } %t47, 0
-  %t56 = getelementptr inbounds i8, ptr %t54, i32 %t55
-  %t57 = load i32, ptr %t56, align 4
-  %t58 = add nsw i32 %t45, %t57
-  store i32 %t58, ptr %v42, align 4
-  %t59 = load { ptr, i32 }, ptr %v39, align 8
-  %t60 = extractvalue { ptr, i32 } %t59, 0
-  %t61 = extractvalue { ptr, i32 } zeroinitializer, 0
-  %t62 = extractvalue { ptr, i32 } %t59, 1
-  %t63 = extractvalue { ptr, i32 } zeroinitializer, 1
-  %t64 = icmp eq ptr %t60, %t61
-  %t65 = icmp eq ptr %t60, null
-  %t66 = icmp eq i32 %t62, %t63
-  %t67 = or i1 %t65, %t66
-  %t68 = and i1 %t64, %t67
-  br i1 %t68, label %L1, label %L2
+  %t7 = icmp eq i32 0, -1
+  %t9 = add i32 0, 8
+  %t6 = insertvalue { i32, i32 } zeroinitializer, i32 %t9, 0
+  %t10 = select i1 %t7, { i32, i32 } { i32 0, i32 -1 }, { i32, i32 } %t6
+  store { i32, i32 } %t10, ptr %v41, align 4
+  %t11 = load { ptr, i32, i32 }, ptr %v33, align 8
+  %t12 = extractvalue { ptr, i32, i32 } %t11, 0
+  %t13 = extractvalue { ptr, i32, i32 } %t11, 1
+  %t14 = extractvalue { ptr, i32, i32 } %t11, 2
+  %t15 = getelementptr inbounds i8, ptr %v30, i64 16
+  %t16 = load ptr, ptr %t15, align 8
+  %t17 = ashr exact i32 %t14, 2
+  %t18 = getelementptr inbounds i32, ptr %t16, i32 %t17
+  %t19 = load i32, ptr %t18, align 4
+  %t20 = getelementptr inbounds i8, ptr %t15, i32 %t19
+  %t21 = getelementptr inbounds i8, ptr %t20, i32 %t13
+  %t22 = call i32 %t12(ptr %t21, i32 3)
+  %t23 = load ptr, ptr %v31, align 8
+  %t24 = load { ptr, i32, i32 }, ptr %v35, align 8
+  %t25 = extractvalue { ptr, i32, i32 } %t24, 0
+  %t26 = extractvalue { ptr, i32, i32 } %t24, 1
+  %t27 = extractvalue { ptr, i32, i32 } %t24, 2
+  %t28 = getelementptr inbounds i8, ptr %t23, i64 16
+  %t29 = load ptr, ptr %t28, align 8
+  %t30 = ashr exact i32 %t27, 2
+  %t31 = getelementptr inbounds i32, ptr %t29, i32 %t30
+  %t32 = load i32, ptr %t31, align 4
+  %t33 = getelementptr inbounds i8, ptr %t28, i32 %t32
+  %t34 = getelementptr inbounds i8, ptr %t33, i32 %t26
+  %t35 = call i32 %t25(ptr %t34, i32 1)
+  %t36 = add nsw i32 %t22, %t35
+  %t37 = load { ptr, i32, i32 }, ptr %v37, align 8
+  %t38 = extractvalue { ptr, i32, i32 } %t37, 0
+  %t39 = extractvalue { ptr, i32, i32 } %t37, 1
+  %t40 = extractvalue { ptr, i32, i32 } %t37, 2
+  %t41 = getelementptr inbounds i8, ptr %v30, i64 16
+  %t42 = load ptr, ptr %t41, align 8
+  %t43 = ashr exact i32 %t40, 2
+  %t44 = getelementptr inbounds i32, ptr %t42, i32 %t43
+  %t45 = load i32, ptr %t44, align 4
+  %t46 = getelementptr inbounds i8, ptr %t41, i32 %t45
+  %t47 = getelementptr inbounds i8, ptr %t46, i32 %t39
+  %t48 = call i32 %t38(ptr %t47, i32 2)
+  %t49 = add nsw i32 %t36, %t48
+  %t50 = load { i32, i32 }, ptr %v40, align 4
+  %t51 = extractvalue { i32, i32 } %t50, 1
+  %t52 = getelementptr inbounds i8, ptr %v30, i64 16
+  %t53 = load ptr, ptr %t52, align 8
+  %t54 = ashr exact i32 %t51, 2
+  %t55 = getelementptr inbounds i32, ptr %t53, i32 %t54
+  %t56 = load i32, ptr %t55, align 4
+  %t57 = getelementptr inbounds i8, ptr %t52, i32 %t56
+  %t58 = extractvalue { i32, i32 } %t50, 0
+  %t59 = getelementptr inbounds i8, ptr %t57, i32 %t58
+  %t60 = load i32, ptr %t59, align 4
+  %t61 = add nsw i32 %t49, %t60
+  %t62 = load ptr, ptr %v31, align 8
+  %t63 = load { i32, i32 }, ptr %v41, align 4
+  %t64 = extractvalue { i32, i32 } %t63, 1
+  %t65 = getelementptr inbounds i8, ptr %t62, i64 16
+  %t66 = load ptr, ptr %t65, align 8
+  %t67 = ashr exact i32 %t64, 2
+  %t68 = getelementptr inbounds i32, ptr %t66, i32 %t67
+  %t69 = load i32, ptr %t68, align 4
+  %t70 = getelementptr inbounds i8, ptr %t65, i32 %t69
+  %t71 = extractvalue { i32, i32 } %t63, 0
+  %t72 = getelementptr inbounds i8, ptr %t70, i32 %t71
+  %t73 = load i32, ptr %t72, align 4
+  %t74 = add nsw i32 %t61, %t73
+  store i32 %t74, ptr %v42, align 4
+  %t75 = load { ptr, i32, i32 }, ptr %v39, align 8
+  %t76 = extractvalue { ptr, i32, i32 } %t75, 0
+  %t77 = extractvalue { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, 0
+  %t78 = icmp eq ptr %t76, %t77
+  %t79 = icmp eq ptr %t76, null
+  %t80 = extractvalue { ptr, i32, i32 } %t75, 1
+  %t81 = extractvalue { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, 1
+  %t82 = icmp eq i32 %t80, %t81
+  %t83 = extractvalue { ptr, i32, i32 } %t75, 2
+  %t84 = extractvalue { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, 2
+  %t85 = icmp eq i32 %t83, %t84
+  %t86 = and i1 %t82, %t85
+  %t87 = or i1 %t79, %t86
+  %t88 = and i1 %t78, %t87
+  br i1 %t88, label %L1, label %L2
 L1:
-  %t69 = load { ptr, i32 }, ptr %v33, align 8
-  %t70 = extractvalue { ptr, i32 } %t69, 0
-  %t71 = extractvalue { ptr, i32 } zeroinitializer, 0
-  %t72 = extractvalue { ptr, i32 } %t69, 1
-  %t73 = extractvalue { ptr, i32 } zeroinitializer, 1
-  %t74 = icmp eq ptr %t70, %t71
-  %t75 = icmp eq ptr %t70, null
-  %t76 = icmp eq i32 %t72, %t73
-  %t77 = or i1 %t75, %t76
-  %t78 = and i1 %t74, %t77
-  %t79 = xor i1 %t78, true
+  %t89 = load { ptr, i32, i32 }, ptr %v33, align 8
+  %t90 = extractvalue { ptr, i32, i32 } %t89, 0
+  %t91 = extractvalue { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, 0
+  %t92 = icmp eq ptr %t90, %t91
+  %t93 = icmp eq ptr %t90, null
+  %t94 = extractvalue { ptr, i32, i32 } %t89, 1
+  %t95 = extractvalue { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, 1
+  %t96 = icmp eq i32 %t94, %t95
+  %t97 = extractvalue { ptr, i32, i32 } %t89, 2
+  %t98 = extractvalue { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, 2
+  %t99 = icmp eq i32 %t97, %t98
+  %t100 = and i1 %t96, %t99
+  %t101 = or i1 %t93, %t100
+  %t102 = and i1 %t92, %t101
+  %t103 = xor i1 %t102, true
   br label %L2
 L2:
-  %t80 = phi i1 [ false, %L0 ], [ %t79, %L1 ]
-  br i1 %t80, label %L3, label %L4
+  %t104 = phi i1 [ false, %L0 ], [ %t103, %L1 ]
+  br i1 %t104, label %L3, label %L4
 L3:
-  %t81 = load { ptr, i32 }, ptr %v33, align 8
-  %t82 = load { ptr, i32 }, ptr %v35, align 8
-  %t83 = extractvalue { ptr, i32 } %t81, 0
-  %t84 = extractvalue { ptr, i32 } %t82, 0
-  %t85 = extractvalue { ptr, i32 } %t81, 1
-  %t86 = extractvalue { ptr, i32 } %t82, 1
-  %t87 = icmp eq ptr %t83, %t84
-  %t88 = icmp eq ptr %t83, null
-  %t89 = icmp eq i32 %t85, %t86
-  %t90 = or i1 %t88, %t89
-  %t91 = and i1 %t87, %t90
-  %t92 = xor i1 %t91, true
+  %t105 = load { ptr, i32, i32 }, ptr %v33, align 8
+  %t106 = load { ptr, i32, i32 }, ptr %v35, align 8
+  %t107 = extractvalue { ptr, i32, i32 } %t105, 0
+  %t108 = extractvalue { ptr, i32, i32 } %t106, 0
+  %t109 = icmp eq ptr %t107, %t108
+  %t110 = icmp eq ptr %t107, null
+  %t111 = extractvalue { ptr, i32, i32 } %t105, 1
+  %t112 = extractvalue { ptr, i32, i32 } %t106, 1
+  %t113 = icmp eq i32 %t111, %t112
+  %t114 = extractvalue { ptr, i32, i32 } %t105, 2
+  %t115 = extractvalue { ptr, i32, i32 } %t106, 2
+  %t116 = icmp eq i32 %t114, %t115
+  %t117 = and i1 %t113, %t116
+  %t118 = or i1 %t110, %t117
+  %t119 = and i1 %t109, %t118
+  %t120 = xor i1 %t119, true
   br label %L4
 L4:
-  %t93 = phi i1 [ false, %L2 ], [ %t92, %L3 ]
-  br i1 %t93, label %L5, label %L6
+  %t121 = phi i1 [ false, %L2 ], [ %t120, %L3 ]
+  br i1 %t121, label %L5, label %L6
 L5:
-  %t94 = load { ptr, i32 }, ptr %v35, align 8
-  %t95 = load { ptr, i32 }, ptr %v35, align 8
-  %t96 = extractvalue { ptr, i32 } %t94, 0
-  %t97 = extractvalue { ptr, i32 } %t95, 0
-  %t98 = extractvalue { ptr, i32 } %t94, 1
-  %t99 = extractvalue { ptr, i32 } %t95, 1
-  %t100 = icmp eq ptr %t96, %t97
-  %t101 = icmp eq ptr %t96, null
-  %t102 = icmp eq i32 %t98, %t99
-  %t103 = or i1 %t101, %t102
-  %t104 = and i1 %t100, %t103
+  %t122 = load { ptr, i32, i32 }, ptr %v35, align 8
+  %t123 = load { ptr, i32, i32 }, ptr %v35, align 8
+  %t124 = extractvalue { ptr, i32, i32 } %t122, 0
+  %t125 = extractvalue { ptr, i32, i32 } %t123, 0
+  %t126 = icmp eq ptr %t124, %t125
+  %t127 = icmp eq ptr %t124, null
+  %t128 = extractvalue { ptr, i32, i32 } %t122, 1
+  %t129 = extractvalue { ptr, i32, i32 } %t123, 1
+  %t130 = icmp eq i32 %t128, %t129
+  %t131 = extractvalue { ptr, i32, i32 } %t122, 2
+  %t132 = extractvalue { ptr, i32, i32 } %t123, 2
+  %t133 = icmp eq i32 %t131, %t132
+  %t134 = and i1 %t130, %t133
+  %t135 = or i1 %t127, %t134
+  %t136 = and i1 %t126, %t135
   br label %L6
 L6:
-  %t105 = phi i1 [ false, %L4 ], [ %t104, %L5 ]
-  br i1 %t105, label %L7, label %L8
+  %t137 = phi i1 [ false, %L4 ], [ %t136, %L5 ]
+  br i1 %t137, label %L7, label %L8
 L7:
-  %t106 = load { ptr, i32 }, ptr %v39, align 8
-  %t107 = extractvalue { ptr, i32 } %t106, 0
-  %t108 = icmp ne ptr %t107, null
-  %t109 = xor i1 %t108, true
+  %t138 = load { ptr, i32, i32 }, ptr %v39, align 8
+  %t139 = extractvalue { ptr, i32, i32 } %t138, 0
+  %t140 = icmp ne ptr %t139, null
+  %t141 = xor i1 %t140, true
   br label %L8
 L8:
-  %t110 = phi i1 [ false, %L6 ], [ %t109, %L7 ]
-  br i1 %t110, label %L9, label %L10
+  %t142 = phi i1 [ false, %L6 ], [ %t141, %L7 ]
+  br i1 %t142, label %L9, label %L10
 L9:
-  %t111 = load { i32, i32 }, ptr %v40, align 4
-  %t112 = extractvalue { i32, i32 } %t111, 0
-  %t113 = extractvalue { i32, i32 } { i32 0, i32 -1 }, 0
-  %t114 = icmp eq i32 %t112, %t113
-  %t115 = extractvalue { i32, i32 } %t111, 1
-  %t116 = extractvalue { i32, i32 } { i32 0, i32 -1 }, 1
-  %t117 = icmp eq i32 %t115, %t116
-  %t118 = and i1 %t114, %t117
-  %t119 = xor i1 %t118, true
+  %t143 = load { i32, i32 }, ptr %v40, align 4
+  %t144 = extractvalue { i32, i32 } %t143, 0
+  %t145 = extractvalue { i32, i32 } { i32 0, i32 -1 }, 0
+  %t146 = icmp eq i32 %t144, %t145
+  %t147 = extractvalue { i32, i32 } %t143, 1
+  %t148 = extractvalue { i32, i32 } { i32 0, i32 -1 }, 1
+  %t149 = icmp eq i32 %t147, %t148
+  %t150 = and i1 %t146, %t149
+  %t151 = xor i1 %t150, true
   br label %L10
 L10:
-  %t120 = phi i1 [ false, %L8 ], [ %t119, %L9 ]
-  br i1 %t120, label %L11, label %L12
+  %t152 = phi i1 [ false, %L8 ], [ %t151, %L9 ]
+  br i1 %t152, label %L11, label %L12
 L11:
-  %t121 = load i32, ptr %v42, align 4
-  %t122 = add nsw i32 %t121, 1000
-  store i32 %t122, ptr %v42, align 4
+  %t153 = load i32, ptr %v42, align 4
+  %t154 = add nsw i32 %t153, 1000
+  store i32 %t154, ptr %v42, align 4
   br label %L12
 L12:
-  %t123 = load { ptr, i32 }, ptr %v35, align 8
-  store { ptr, i32 } %t123, ptr %v39, align 8
-  %t124 = load { ptr, i32 }, ptr %v39, align 8
-  %t125 = extractvalue { ptr, i32 } %t124, 0
-  %t126 = extractvalue { ptr, i32 } %t124, 1
-  %t127 = sext i32 %t126 to i64
-  %t128 = getelementptr inbounds i8, ptr %v30, i64 %t127
-  %t129 = call i32 %t125(ptr %t128, i32 5)
-  %t130 = load i32, ptr %v42, align 4
-  %t131 = add nsw i32 %t130, %t129
-  store i32 %t131, ptr %v42, align 4
-  %t132 = load i32, ptr %v42, align 4
-  ret i32 %t132
+  %t155 = load { ptr, i32, i32 }, ptr %v35, align 8
+  store { ptr, i32, i32 } %t155, ptr %v39, align 8
+  %t156 = load { ptr, i32, i32 }, ptr %v39, align 8
+  %t157 = extractvalue { ptr, i32, i32 } %t156, 0
+  %t158 = extractvalue { ptr, i32, i32 } %t156, 1
+  %t159 = extractvalue { ptr, i32, i32 } %t156, 2
+  %t160 = getelementptr inbounds i8, ptr %v30, i64 16
+  %t161 = load ptr, ptr %t160, align 8
+  %t162 = ashr exact i32 %t159, 2
+  %t163 = getelementptr inbounds i32, ptr %t161, i32 %t162
+  %t164 = load i32, ptr %t163, align 4
+  %t165 = getelementptr inbounds i8, ptr %t160, i32 %t164
+  %t166 = getelementptr inbounds i8, ptr %t165, i32 %t158
+  %t167 = call i32 %t157(ptr %t166, i32 5)
+  %t168 = load i32, ptr %v42, align 4
+  %t169 = add nsw i32 %t168, %t167
+  store i32 %t169, ptr %v42, align 4
+  %t170 = load i32, ptr %v42, align 4
+  ret i32 %t170
 }
 
 define linkonce_odr dso_local ptr @"??0A@@QEAA@XZ"(ptr %this, i32 %is_most_derived) comdat {

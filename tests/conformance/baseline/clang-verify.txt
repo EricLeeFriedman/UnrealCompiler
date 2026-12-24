@@ -72,6 +72,7 @@ CXX/class/class.friend/p1-ambiguous.cpp
 CXX/class/class.friend/p1-cxx11.cpp
 CXX/class/class.local/p1-0x.cpp
 CXX/class/class.local/p1.cpp
+CXX/class/class.local/p2.cpp
 CXX/class/class.local/p3.cpp
 CXX/class/class.local/p4.cpp
 CXX/class/class.mem/p5-0x.cpp
@@ -81,6 +82,7 @@ CXX/class/class.static/class.static.data/p4.cpp
 CXX/class/class.union/class.union.anon/p4.cpp
 CXX/class/p1-0x.cpp
 CXX/class/p6-0x.cpp
+CXX/conv/conv.mem/p4.cpp
 CXX/conv/conv.prom/p2.cpp
 CXX/conv/conv.prom/p4.cpp
 CXX/conv/conv.prom/p5.cpp
@@ -107,6 +109,7 @@ CXX/dcl.decl/dcl.init/dcl.init.general/p16-cxx20.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/basic.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/p1.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/p3.cpp
+CXX/dcl.decl/dcl.init/dcl.init.ref/p5-cxx0x-no-extra-copy.cpp
 CXX/dcl.decl/dcl.init/dcl.init.string/p1.cpp
 CXX/dcl.decl/dcl.init/dcl.init.string/p2.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p10.cpp
@@ -132,6 +135,7 @@ CXX/expr/expr.post/expr.static.cast/p9-0x.cpp
 CXX/expr/expr.post/expr.type.conv/p1-0x.cpp
 CXX/expr/expr.post/expr.type.conv/p1.cpp
 CXX/expr/expr.prim/expr.prim.id/mixed-constraints.cpp
+CXX/expr/expr.prim/expr.prim.lambda/p11.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p15.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p18.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p20.cpp
@@ -208,6 +212,7 @@ CXX/temp/temp.constr/temp.constr.decl/p3.cpp
 CXX/temp/temp.constr/temp.constr.order/non-template-functions.cpp
 CXX/temp/temp.decls/p3.cpp
 CXX/temp/temp.decls/temp.alias/p1.cpp
+CXX/temp/temp.decls/temp.class.spec/p9-0x.cpp
 CXX/temp/temp.decls/temp.class.spec/p9.cpp
 CXX/temp/temp.decls/temp.class.spec/temp.class.order/p2.cpp
 CXX/temp/temp.decls/temp.class.spec/temp.class.spec.mfunc/p1.cpp
@@ -217,7 +222,9 @@ CXX/temp/temp.decls/temp.class/temp.mem.func/pr5056.cpp
 CXX/temp/temp.decls/temp.fct/temp.func.order/p2.cpp
 CXX/temp/temp.decls/temp.fct/temp.func.order/p3.cpp
 CXX/temp/temp.decls/temp.fct/temp.func.order/p5.cpp
+CXX/temp/temp.decls/temp.fct/temp.over.link/p4-neg.cpp
 CXX/temp/temp.decls/temp.fct/temp.over.link/p4.cpp
+CXX/temp/temp.decls/temp.fct/temp.over.link/p6.cpp
 CXX/temp/temp.decls/temp.mem/p2.cpp
 CXX/temp/temp.decls/temp.mem/p3.cpp
 CXX/temp/temp.decls/temp.variadic/deduction.cpp
@@ -241,6 +248,7 @@ CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p3-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p4.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p2.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p3.cpp
+CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p11.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p3.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p9-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p1.cpp
@@ -315,6 +323,7 @@ Parser/cxx0x-override-control-keywords.cpp
 Parser/cxx11-brace-initializers.cpp
 Parser/cxx20-using-enum.cpp
 Parser/cxx2a-abbreviated-templates.cpp
+Parser/cxx2a-bitfield-init.cpp
 Parser/declspec-supported.c
 Parser/diag-crash.c
 Parser/ext-int.cpp
@@ -390,6 +399,7 @@ Preprocessor/pragma_sysheader.c
 Preprocessor/undef-x86.c
 Preprocessor/unterminated.c
 Preprocessor/warn-macro-undef.c
+Sema/2007-10-01-BuildArrayRef.c
 Sema/2009-07-17-VoidParameter.c
 Sema/GH126231.cpp
 Sema/GH70594.cpp
@@ -428,6 +438,7 @@ Sema/builtins-gnu-mode.c
 Sema/builtins-x86.cpp
 Sema/c2x-warn-strict-prototypes.c
 Sema/check-increment.c
+Sema/complex-imag.c
 Sema/complex-promotion.c
 Sema/const-init.c
 Sema/const-ptr-int-ptr-cast.c
@@ -544,10 +555,12 @@ SemaCXX/PR9884.cpp
 SemaCXX/PR9902.cpp
 SemaCXX/PR9908.cpp
 SemaCXX/access-control-check.cpp
+SemaCXX/access-member-pointer.cpp
 SemaCXX/address-packed-member-memops.cpp
 SemaCXX/address-space-arithmetic.cpp
 SemaCXX/align-x86-abi7.cpp
 SemaCXX/alignment-of-derived-class.cpp
+SemaCXX/ambig-user-defined-conversions.cpp
 SemaCXX/anonymous-union-cxx11.cpp
 SemaCXX/atomic-builtin-compound-assignment-overload.cpp
 SemaCXX/attr-aligned.cpp
@@ -644,7 +657,6 @@ SemaCXX/lambda-attributes.cpp
 SemaCXX/lambda-expressions-gh56071.cpp
 SemaCXX/lambdas-implicit-explicit-template.cpp
 SemaCXX/libcxx_move_hack.cpp
-SemaCXX/libstdcxx_pointer_return_false_hack.cpp
 SemaCXX/linkage-invalid-decl.cpp
 SemaCXX/local-classes.cpp
 SemaCXX/lookup-template-name-extern-CXX.cpp
@@ -771,6 +783,7 @@ SemaTemplate/implicit-instantiation-1.cpp
 SemaTemplate/instantiate-abbreviated-template.cpp
 SemaTemplate/instantiate-array.cpp
 SemaTemplate/instantiate-attr.cpp
+SemaTemplate/instantiate-case.cpp
 SemaTemplate/instantiate-decl-init.cpp
 SemaTemplate/instantiate-declref-ice.cpp
 SemaTemplate/instantiate-deeply.cpp

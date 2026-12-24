@@ -1,0 +1,20 @@
+// "decltype(sizeof(&T::size))" is no type where T has no size: the overload is left out.
+template <typename T>
+struct has_size {
+    template <typename U> static char (&test(U*, decltype(sizeof(&U::size))* = 0))[2];
+    static char test(...);
+    static constexpr bool value = sizeof(test((T*)0)) == 2;
+};
+
+template <typename T>
+struct has_call {
+    template <typename U> static char (&test(U*, decltype(sizeof(U{}.size()))* = 0))[2];
+    static char test(...);
+    static constexpr bool value = sizeof(test((T*)0)) == 2;
+};
+
+struct A { int size(); };
+
+int run() {
+    return has_size<A>::value + has_size<int>::value * 2 + has_call<A>::value * 4 + has_call<int>::value * 8;
+}

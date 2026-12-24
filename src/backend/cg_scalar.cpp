@@ -145,6 +145,27 @@ void multiply_to_divide(FnCg* c, u64 by, u32 bits, bool sign) {
     }
 }
 
+// Signed division of 32 or 64 bits by plus or minus a power of 2: what a shift would round down is moved up first, when
+// negative. The rest is what is above the multiple.
+void gen_divide_power(FnCg* c, u32 i, const Inst& inst, u64 by, bool negative, bool rest) {
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, inst.type);
+    const Reg x = use_reg(c, inst.a, inst.type), t = take_g(c);
+    lea(a, t, mem_base(x, static_cast<i32>(by - 1)));
+    test_rr(a, ti.size, x, x);
+    cmov_rr(a, CC_NS, ti.size, t, x);
+    if (rest) {
+        alu_ri(a, ALU_AND, ti.size, t, static_cast<i32>(0 - static_cast<u32>(by)));
+        unary_r(a, UN_NEG, ti.size, t);
+        alu_rr(a, ALU_ADD, ti.size, t, x);
+    } else {
+        shift_ri(a, SH_SAR, ti.size, t, static_cast<u8>(std::countr_zero(by)));
+        if (negative) unary_r(a, UN_NEG, ti.size, t);
+    }
+    consume(c, inst.a);
+    def_from(c, i, t, ti.bits == 32 ? VF_ZX : u8{0});
+}
+
 // Division by a constant that is no power of 2, or signed by one. False: it is not one this does.
 bool gen_divide_constant(FnCg* c, u32 i, const Inst& inst, i64 value, bool sign, bool rest) {
     Asm* a = &c->a;
@@ -154,12 +175,16 @@ bool gen_divide_constant(FnCg* c, u32 i, const Inst& inst, i64 value, bool sign,
     if (!sign && ti.bits < 64) by &= (u64{1} << ti.bits) - 1;
     if (sign && value < 0) by = 0 - by;
     if (by == 1 || (!sign && is_pow2(by)) || by >> 63) return false;
+    if (is_pow2(by) && (ti.bits == 32 || ti.bits == 64) && by <= u64{1} << 31) {
+        gen_divide_power(c, i, inst, by, value < 0, rest);
+        return true;
+    }
     claim(c, RDX);
     load_fixed(c, RAX, inst.a, inst.type);
     if (ti.bits < 64) extend_reg(c, RAX, RAX, ti.bits, sign, 8);
     consume(c, inst.a);
     if (is_pow2(by)) {
-        // What a shift would round down is moved up first, when negative.
+        // (The same with 64 bits, for a number of fewer.)
         const u8 log = static_cast<u8>(std::countr_zero(by));
         mov_rr(a, 8, SCRATCH, RAX);
         mov_rr(a, 8, RDX, RAX);

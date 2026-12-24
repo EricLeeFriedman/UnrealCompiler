@@ -1,7 +1,7 @@
-// A member found at instantiation, or of a class not yet complete, is not reported in a template.
+// A member found at instantiation is not reported in a template.
 template <class T> struct Dep : T { void g() { Dep* d = this; d->member; } };
 struct Plain;
-template <class T> void use_incomplete(Plain* p) { p->anything; }
+template <class T> void use_incomplete(Plain* p) { p->anything; }  // error (it never has one)
 struct Plain { int later; };
 struct Outer {
     struct In;

@@ -420,6 +420,7 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
     enum : u32 { kMaxLambdas = 8 };
     u32 lambdas[kMaxLambdas] = {};  // the lambdas whose bodies the current node is inside
     u32 lambda_count = 0;           // may be more than are kept
+    u32 callee = 0;                 // what the last call calls, "a.f" of "a.f(1)": judged with the call
     while (stack.count != 0) {
         u32 id = stack.pop();
         if (id == kLambdaEnd) {
@@ -428,6 +429,12 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
         }
         if (id == kEmptyCompound) {
             put(out, str_lit(" Compound"));
+            continue;
+        }
+        if (id & kBodyCondition) {
+            Temp note = temp_begin(out->scratch);
+            put(out, annotator.annotate(annotator.context, id, annotator.function, lambdas, min_of<u32>(lambda_count, kMaxLambdas), out->scratch));
+            temp_end(note);
             continue;
         }
         const Node& n = p->nodes.data[id];
@@ -458,8 +465,9 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
                 break;
             default: break;
         }
-        if (annotator.annotate != nullptr && (is_expression_word(n.kind) || n.kind == NodeKind::Call || n.kind == NodeKind::Name || n.kind == NodeKind::DeclStmt ||
-                                             n.kind == NodeKind::Construct)) {
+        if (n.kind == NodeKind::Call || (n.kind == NodeKind::Paren && id == callee)) callee = n.first;
+        if (annotator.annotate != nullptr && (is_expression_word(n.kind) || n.kind == NodeKind::Call || ((n.kind == NodeKind::Member || n.kind == NodeKind::Subscript) && id != callee) || n.kind == NodeKind::Name || n.kind == NodeKind::DeclStmt ||
+                                             n.kind == NodeKind::Construct || n.kind == NodeKind::Lambda)) {
             Temp note = temp_begin(out->scratch);
             put(out, annotator.annotate(annotator.context, id, annotator.function, lambdas, min_of<u32>(lambda_count, kMaxLambdas), out->scratch));
             temp_end(note);
@@ -542,6 +550,14 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
             stack.data[a] = stack.data[b - 1];
             stack.data[b - 1] = swap;
         }
+        if (annotator.annotate == nullptr) continue;
+        if (n.kind != NodeKind::If && n.kind != NodeKind::Switch && n.kind != NodeKind::While && n.kind != NodeKind::Do && n.kind != NodeKind::For && n.kind != NodeKind::Conditional) continue;
+        // Before its condition: after the "do" statement's body or the statement before the condition.
+        if (n.first == 0) continue;
+        const bool second = n.kind == NodeKind::Do || n.kind == NodeKind::For || (n.kind != NodeKind::Conditional && (n.reserved & 1) != 0);
+        const u32 before = second ? stack.pop() : 0;
+        stack.push(id | kBodyCondition);
+        if (second) stack.push(before);
     }
     temp_end(temp);
 }

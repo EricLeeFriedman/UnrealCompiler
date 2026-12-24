@@ -1971,14 +1971,16 @@ u8 parse_ordering(Reader* r) {
     return static_cast<u8>(kw->id);
 }
 
-// `syncscope("...")` before an ordering: only the default scope means what we implement.
-void skip_syncscope(Reader* r) {
+// `syncscope("...")` before an ordering. Whether it is "singlethread", which matters to a fence; on others it is as if it
+// were not there.
+bool parse_syncscope(Reader* r) {
     skip_inline(r);
-    if (AT_WORD(r, "syncscope")) {
-        r->p += 9;
-        skip_inline(r);
-        if (*r->p == '(') skip_parens(r);
-    }
+    if (!AT_WORD(r, "syncscope")) return false;
+    r->p += 9;
+    skip_inline(r);
+    const bool thread = memcmp(r->p, "(\"singlethread\")", 16) == 0;
+    if (*r->p == '(') skip_parens(r);
+    return thread;
 }
 
 // The flag words before an instruction's type.
@@ -2027,6 +2029,7 @@ Str parse_metadata_string(Reader* r) {
 
 TypeId parse_pointer_type(Reader* r);
 Operand parse_address(Reader* r, u32 loc);
+inline void push_inst(Reader* r, const Inst& inst) { r->m->insts.push(inst); }
 
 // The arguments of llvm.experimental.constrained.<name>. True: it was one with an instruction, which
 // `inst` now is. False: it is a function, and `callee` the plain one.
@@ -2079,6 +2082,54 @@ bool parse_constrained(Reader* r, Inst* inst, Str name, Operand* callee) {
     return true;
 }
 
+// The arguments of llvm.ucmp and llvm.scmp, which are -1, 0 or 1 as the first is less, the same or more. They are read as
+// what makes that: whether it is more, less whether it is less. `inst` is the last instruction of it.
+void parse_three_way(Reader* r, Inst* inst, TypeId type, bool sign) {
+    Module* m = r->m;
+    Operand sides[2] = {};
+    TypeId of = 0;
+    expect(r, '(');
+    for (u32 k = 0; k < 2; k++) {
+        if (k) expect(r, ',');
+        skip(r);
+        of = parse_type(r);
+        parse_param_attrs(r);
+        // (Named by an instruction of its own: it is used twice, and may be a value that is not read yet.)
+        Inst same = {};
+        same.op = OP_FREEZE;
+        same.type = of;
+        same.a = parse_operand(r, of, next_inst_loc(r, FIELD_A));
+        push_inst(r, same);
+        sides[k] = op_value(m->insts.count - r->fn.first_inst);
+    }
+    expect(r, ')');
+    parse_fn_attrs(r);
+    const Type t = m->types.data[of];
+    const TypeId truth = t.kind == TY_VECTOR ? type_vector(m, T_I1, t.count) : TypeId{T_I1};
+    Operand ways[2] = {};
+    for (u32 k = 0; k < 2; k++) {
+        Inst compare = {};
+        compare.op = OP_ICMP;
+        compare.sub = k ? (sign ? P_SLT : P_ULT) : (sign ? P_SGT : P_UGT);
+        compare.type = of;
+        compare.a = sides[0];
+        compare.b = sides[1];
+        push_inst(r, compare);
+        Inst number = {};
+        number.op = OP_ZEXT;
+        number.type = type;
+        number.a = op_value(m->insts.count - r->fn.first_inst);
+        number.b = truth;
+        push_inst(r, number);
+        ways[k] = op_value(m->insts.count - r->fn.first_inst);
+    }
+    inst->op = OP_SUB;
+    inst->type = type;
+    inst->flags = 0;
+    inst->a = ways[0];
+    inst->b = ways[1];
+}
+
 // A call or invoke after its word (and after any `tail`): the instruction is filled, its extra words pushed.
 // False when the call is one the module does not keep (a debug intrinsic's).
 bool parse_call(Reader* r, Inst* inst) {
@@ -2123,6 +2174,11 @@ bool parse_call(Reader* r, Inst* inst) {
             intrinsic = true;
             debug_call = memcmp(name.data, "llvm.dbg.", 9) == 0 || str_eq(name, str_lit("llvm.experimental.noalias.scope.decl")) || str_eq(name, str_lit("llvm.codeview.annotation"));
             runtime_check = str_eq(name, str_lit("llvm.allow.runtime.check"));
+            if (inst->op == OP_CALL && (memcmp(name.data, "llvm.ucmp.", 10) == 0 || memcmp(name.data, "llvm.scmp.", 10) == 0)) {
+                m->extra.truncate(header_at);
+                parse_three_way(r, inst, type, name.data[5] == 's');
+                return !r->failed;
+            }
             constexpr u32 CONSTRAINED = 30;
             if (name.len > CONSTRAINED && memcmp(name.data, "llvm.experimental.constrained.", CONSTRAINED) == 0) {
                 // The strict forms of floating point: the same operation, with arguments that say what an
@@ -2277,8 +2333,6 @@ bool parse_call(Reader* r, Inst* inst) {
 }
 static_assert(offsetof(CallWords, callee) == 0 && offsetof(CallWords, funclet) == 20 && offsetof(CallWords, normal) == 24 && offsetof(CallWords, unwind) == 28);
 
-inline void push_inst(Reader* r, const Inst& inst) { r->m->insts.push(inst); }
-
 // The arguments of a pad: `[type value, ...]`, pushed as n, then pairs.
 void parse_pad_args(Reader* r) {
     Module* m = r->m;
@@ -2400,7 +2454,7 @@ void parse_inst(Reader* r, Local* result) {
             }
             inst.a = parse_address(r, next_inst_loc(r, FIELD_A));
             if (inst.sub) {
-                skip_syncscope(r);
+                parse_syncscope(r);
                 inst.flags |= static_cast<u16>(parse_ordering(r) << MEM_ORDER_SHIFT);
                 inst.sub = 0;
             }
@@ -2443,7 +2497,7 @@ void parse_inst(Reader* r, Local* result) {
             }
             inst.b = parse_address(r, next_inst_loc(r, FIELD_B));
             if (atomic) {
-                skip_syncscope(r);
+                parse_syncscope(r);
                 inst.flags |= static_cast<u16>(parse_ordering(r) << MEM_ORDER_SHIFT);
             }
             inst.flags |= parse_align_suffix(r);
@@ -2926,7 +2980,7 @@ void parse_inst(Reader* r, Local* result) {
             expect(r, ',');
             inst.type = parse_type(r);
             inst.b = parse_operand(r, inst.type, next_inst_loc(r, FIELD_B));
-            skip_syncscope(r);
+            parse_syncscope(r);
             inst.flags |= static_cast<u16>(parse_ordering(r) << MEM_ORDER_SHIFT);
             inst.flags |= parse_align_suffix(r);
             break;
@@ -2954,7 +3008,7 @@ void parse_inst(Reader* r, Local* result) {
             xpush_operand(r, inst.type);
             TypeId members[2] = {inst.type, T_I1};
             xpush(r, type_struct(m, members, 2, false));
-            skip_syncscope(r);
+            parse_syncscope(r);
             inst.flags |= static_cast<u16>(parse_ordering(r) << MEM_ORDER_SHIFT);
             inst.flags |= static_cast<u16>(parse_ordering(r) << MEM_FAIL_SHIFT);
             inst.flags |= parse_align_suffix(r);
@@ -2962,7 +3016,7 @@ void parse_inst(Reader* r, Local* result) {
         }
         case OP_FENCE:
             defines = false;
-            skip_syncscope(r);
+            if (parse_syncscope(r)) inst.flags |= MEM_THREAD;
             inst.flags |= static_cast<u16>(parse_ordering(r) << MEM_ORDER_SHIFT);
             break;
         case OP_VA_ARG: {

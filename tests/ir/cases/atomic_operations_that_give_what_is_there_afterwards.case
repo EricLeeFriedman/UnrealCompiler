@@ -1,0 +1,22 @@
+// "__atomic_add_fetch" and its kind give what the object holds afterwards, "__atomic_fetch_nand"
+// what it held before.
+static int sum;
+static void take(long long v) { sum = sum * 31 + (int)(v ^ (v >> 32)); }
+int run() {
+    int i = 1000;
+    unsigned char c = 250;
+    long long l = 1ll << 40;
+    take(__atomic_add_fetch(&i, 7, 5));
+    take(__atomic_sub_fetch(&i, 100, 5));
+    take(__atomic_and_fetch(&i, 0xff0, 0));
+    take(__atomic_or_fetch(&i, 5, 3));
+    take(__atomic_xor_fetch(&i, 0xffff, 2));
+    take(__atomic_nand_fetch(&i, 0x1234, 5));
+    take(__atomic_fetch_nand(&i, 0x77, 5));
+    take(__atomic_add_fetch(&c, 10, 5));
+    take(__atomic_sub_fetch(&l, 1, 5));
+    take(i);
+    take(c);
+    take(l);
+    return sum;
+}

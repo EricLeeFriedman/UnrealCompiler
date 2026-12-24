@@ -150,7 +150,7 @@ class Program:
 
 def check(args, seed):
     folder = os.path.join(args.work, str(seed))
-    verdict = wide_fuzz.compare(args, folder, Program(seed).text(), args.backends.split(","), ["clang"] + (["ucc"] if args.ucc_frontend else []))
+    verdict = wide_fuzz.compare(args, folder, Program(seed).text(), args.backends.split(","), ["clang"] + (["ucc"] if args.ucc_frontend else []), wraps=True)
     if verdict[0] == "same":
         shutil.rmtree(folder, ignore_errors=True)
     return verdict

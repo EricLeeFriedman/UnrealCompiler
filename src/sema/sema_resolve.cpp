@@ -127,6 +127,25 @@ bool is_name_token(const PpToken& t) { return t.kind == Tok::Identifier && t.res
 
 static bool attribute_arithmetic(Sema* s, u32* at, u32 end, Env env, u64* out, u32 depth);
 
+// What "alignas(...)" gives whose operand, a type or a value, is `node`. False with *why if that is not known.
+static bool read_alignas(Sema* s, u32 node, Env env, u32* align, Why* why) {
+    const Node& n = s->p->nodes.data[node];
+    if (n.kind != NodeKind::Type) {
+        Value v = {};
+        if (!eval_node(s, node, env, &v, why)) return false;
+        *align = static_cast<u32>(v.bits);
+        return true;
+    }
+    const QualType type = read_type_id(s, n.tok, n.extra, env);
+    if (type == 0) return false;
+    if (is_unresolved(s, type)) {
+        *why = unresolved_why(s, type);
+        return false;
+    }
+    u64 size = 0;
+    return sema_size_align(s, type, &size, align, why);
+}
+
 u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_address, Why* why) {
     u32 align = 0;
     for (u32 t = first; t < end;) {
@@ -146,25 +165,19 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
             u32 after = skip_group(s, t + 1, end);
             const u32* node = s->p->bounds.find(t);
             if (node != nullptr) {
-                const Node& n = s->p->nodes.data[*node];
+                // ("alignas(T...)": of each element, and nothing where there is none.)
+                u32 packs[8] = {};
+                u32 found = 0;
+                u32 count = 0;
+                const bool each = after - 2 > t + 2 && tok_is(s, after - 2, Tok::Ellipsis) && find_packs(s, t + 2, after - 2, env, packs, 8, &found, &count);
                 Why reason = Why::None;
-                bool known = false;
-                if (n.kind == NodeKind::Type) {
-                    QualType type = read_type_id(s, n.tok, n.extra, env);
-                    u64 size = 0;
-                    u32 type_align = 0;
-                    if (type != 0 && is_unresolved(s, type)) {
-                        reason = unresolved_why(s, type);
-                    } else if (type != 0 && sema_size_align(s, type, &size, &type_align, &reason)) {
-                        align = max_of(align, type_align);
-                        known = true;
-                    }
-                } else {
-                    Value v = {};
-                    if (eval_number_node(s, *node, env, &v, &reason)) {
-                        align = max_of<u32>(align, static_cast<u32>(v.bits));
-                        known = true;
-                    }
+                bool known = true;
+                for (u32 i = 0; i < (each ? count : 1u) && known; ++i) {
+                    if (each) pack_begin(s, packs, found, env, i);
+                    u32 one = 0;
+                    known = read_alignas(s, *node, env, &one, &reason);
+                    align = max_of(align, one);
+                    if (each) pack_end(s, found);
                 }
                 // An alignment that is not known must not be taken for none.
                 if (!known && *why == Why::None) *why = reason == Why::None ? Why::Constant : reason;

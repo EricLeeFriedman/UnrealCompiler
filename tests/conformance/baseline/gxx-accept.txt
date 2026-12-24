@@ -1723,6 +1723,7 @@ cpp1y/lambda-generic-trailing1.C
 cpp1y/lambda-generic-uneval1.C
 cpp1y/lambda-generic-variadic10.C
 cpp1y/lambda-generic-variadic11.C
+cpp1y/lambda-generic-variadic12.C
 cpp1y/lambda-generic-variadic13.C
 cpp1y/lambda-generic-variadic14.C
 cpp1y/lambda-generic-variadic16.C
@@ -2057,6 +2058,7 @@ cpp1z/fallthrough2.C
 cpp1z/fold-ice1.C
 cpp1z/fold-lambda2.C
 cpp1z/fold-lambda3.C
+cpp1z/fold-lambda4.C
 cpp1z/fold10.C
 cpp1z/fold11.C
 cpp1z/fold4.C

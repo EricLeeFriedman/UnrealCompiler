@@ -793,7 +793,7 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
 $"??_8X@@7B@" = comdat any
 
-@"??_8X@@7B@" = linkonce_odr dso_local unnamed_addr constant [2 x i32] [i32 -16, i32 16], comdat, align 4
+@"??_8X@@7B@" = linkonce_odr dso_local unnamed_addr constant [2 x i32] [i32 0, i32 16], comdat, align 4
 
 $"??_8W@@7B@" = comdat any
 

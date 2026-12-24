@@ -677,6 +677,11 @@ UC_MS void* rt_memset(void* d, int c, u64 n) { return memset(d, c, n); }
 UC_MS int rt_memcmp(const void* a, const void* b, u64 n) { return memcmp(a, b, n); }
 UC_MS void* rt_memchr(const void* p, int c, u64 n) { return const_cast<void*>(memchr(p, c, n)); }
 UC_ANY_POINTER UC_MS u64 rt_strlen(const char* s) { return strlen(s); }
+UC_MS u64 rt_wcslen(const u16* s) {
+    u64 n = 0;
+    while (s[n]) n++;
+    return n;
+}
 UC_MS u64 rt_strnlen(const char* s, u64 n) { return strnlen(s, n); }
 UC_ANY_POINTER UC_MS char* rt_strcpy(char* d, const char* s) { return strcpy(d, s); }
 UC_MS char* rt_strncpy(char* d, const char* s, u64 n) { return strncpy(d, s, n); }
@@ -934,8 +939,8 @@ const RtSymbol g_symbols[] = {
     UC_SAME(strtoll), UC_SAME(strtoull), UC_F("_strtoi64", rt_strtoll), UC_F("_strtoui64", rt_strtoull), UC_SAME(strtod), UC_SAME(strtof),
     UC_SAME(getenv), UC_SAME(rand), UC_SAME(srand), UC_SAME(qsort), UC_SAME(bsearch),
     // <string.h>, <ctype.h>
-    UC_SAME(memcpy), UC_SAME(memmove), UC_SAME(mempcpy), UC_SAME(memset), UC_SAME(memcmp), UC_SAME(memchr), UC_SAME(strlen), UC_SAME(strnlen), UC_SAME(strcpy),
-    UC_SAME(strncpy), UC_SAME(strcat), UC_SAME(strncat), UC_SAME(strcmp), UC_SAME(strncmp), UC_SAME(strchr), UC_SAME(strrchr), UC_SAME(strstr),
+    UC_SAME(memcpy), UC_SAME(memmove), UC_SAME(mempcpy), UC_SAME(memset), UC_SAME(memcmp), UC_SAME(memchr), UC_SAME(strlen), UC_SAME(wcslen), UC_SAME(strnlen),
+    UC_SAME(strcpy), UC_SAME(strncpy), UC_SAME(strcat), UC_SAME(strncat), UC_SAME(strcmp), UC_SAME(strncmp), UC_SAME(strchr), UC_SAME(strrchr), UC_SAME(strstr),
     UC_SAME(strdup), UC_F("_strdup", rt_strdup), UC_SAME(strspn), UC_SAME(strcspn), UC_SAME(strpbrk), UC_SAME(strtok), UC_SAME(strerror),
     UC_F("_errno", rt_errno), UC_SAME(isalpha), UC_SAME(isdigit), UC_SAME(isalnum), UC_SAME(isspace), UC_SAME(isupper), UC_SAME(islower),
     UC_SAME(isxdigit), UC_SAME(isprint), UC_SAME(ispunct), UC_SAME(iscntrl), UC_SAME(toupper), UC_SAME(tolower),

@@ -762,7 +762,7 @@ $"??_8M1@@7B@" = comdat any
 
 $"??_8Diamond@@7BM2@@@" = comdat any
 
-@"??_8Diamond@@7BM2@@@" = linkonce_odr dso_local unnamed_addr constant [2 x i32] [i32 -40, i32 24], comdat, align 4
+@"??_8Diamond@@7BM2@@@" = linkonce_odr dso_local unnamed_addr constant [2 x i32] [i32 0, i32 24], comdat, align 4
 
 $"??_8Diamond@@7BM1@@@" = comdat any
 
@@ -770,7 +770,7 @@ $"??_8Diamond@@7BM1@@@" = comdat any
 
 $"??_8Leaf@@7BM2@@@" = comdat any
 
-@"??_8Leaf@@7BM2@@@" = linkonce_odr dso_local unnamed_addr constant [2 x i32] [i32 -40, i32 32], comdat, align 4
+@"??_8Leaf@@7BM2@@@" = linkonce_odr dso_local unnamed_addr constant [2 x i32] [i32 0, i32 32], comdat, align 4
 
 $"??_8Leaf@@7BM1@@@" = comdat any
 

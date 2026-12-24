@@ -536,6 +536,7 @@ struct Parser {
     u32 pp_count;                   // how many of the preprocessor's tokens were taken
     Array<PpCall> calls;            // the macro calls the tokens come from, in token order
     u32 pp_calls;                   // how many of the preprocessor's were taken
+    u32 pointer_words_from;         // the tokens before it were gone over for "__uptr" and "__sptr" as names
     Array<u32> linker_pragmas;      // #pragma comment(lib | linker, ...) and detect_mismatch: first token in pp->out, count
     // In a precompiled prefix's image (ir_look_over_prefix, ir/ir.h): the declarations before
     // `looked_over` are the prefix's, and of those the generator goes over only the ones listed,

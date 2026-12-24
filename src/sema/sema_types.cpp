@@ -922,6 +922,12 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->const_calls.init(&s->arena, 1 << 6);
     s->const_call_list.init(&s->arena);
     s->lambda_nodes.init(&s->arena);
+    s->lambda_spans.init(&s->arena);
+    s->lambdas_around_lambdas.init(&s->arena);
+    s->local_numbers.init(&s->arena);
+    s->class_words.init(&s->arena, 1 << 10);
+    s->destroyed.init(&s->arena, 1 << 10);
+    for (HashMap<u64, u32>& known : s->own_specials) known.init(&s->arena);
     s->trait_ids.init(&s->arena, 1 << 8);
     s->spec_insts.init(&s->arena);
     s->written_types.init(&s->arena);

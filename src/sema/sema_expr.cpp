@@ -14760,25 +14760,29 @@ static u32 lambdas_around(Sema* s, u32 tok, u32* out) {
     const Parser* p = s->p;
     u32 seen = s->lambda_nodes_seen == 0 ? 1 : s->lambda_nodes_seen;
     for (; seen < p->nodes.count; ++seen) {
-        if (p->nodes.data[seen].kind == NodeKind::Lambda) s->lambda_nodes.push(seen);
+        const Node& n = p->nodes.data[seen];
+        if (n.kind != NodeKind::Lambda) continue;
+        LambdaSpan span = {n.tok, 0, 0};
+        if (n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) {
+            span.open = p->nodes.data[n.last].tok;
+            if (tok_is(s, span.open, Tok::LBrace)) span.close = skip_group(s, span.open, p->toks.count);
+        }
+        s->lambda_nodes.push(seen);
+        s->lambda_spans.push(span);
     }
     s->lambda_nodes_seen = seen;
     u32 count = 0;
     for (u32 i = 0; i < s->lambda_nodes.count; ++i) {
-        u32 x = s->lambda_nodes.data[i];
-        const Node& n = p->nodes.data[x];
-        if (n.tok >= tok || n.last == 0 || p->nodes.data[n.last].kind != NodeKind::Compound) continue;
-        u32 open = p->nodes.data[n.last].tok;
-        u32 close = tok_is(s, open, Tok::LBrace) ? skip_group(s, open, p->toks.count) : 0;
-        if (close == 0 || tok <= open || tok >= close) continue;
+        const LambdaSpan span = s->lambda_spans.data[i];
+        if (span.tok >= tok || tok <= span.open || tok >= span.close) continue;
         if (count == kMaxLambdaDepth) return 0;
         // (In order of where they start: the outer one first.)
         u32 at = count++;
-        while (at > 0 && p->nodes.data[out[at - 1]].tok > n.tok) {
+        while (at > 0 && p->nodes.data[out[at - 1]].tok > span.tok) {
             out[at] = out[at - 1];
             --at;
         }
-        out[at] = x;
+        out[at] = s->lambda_nodes.data[i];
     }
     return count;
 }

@@ -32539,6 +32539,14 @@ static bool has_template_parameters(const Parser* p, u32 var) {
     return false;
 }
 
+// Takes back what was written from `start`: the lambdas' functions among it, which are generated again
+// where they are next wanted.
+static void take_back(Module* m, u64 start, u32 order) {
+    arena_reset_to(m->out, start);
+    for (u32 i = order; i < m->lambda_order.count; ++i) m->lambdas.data[m->lambda_order.data[i]].emitted = false;
+    m->lambda_order.truncate(order);
+}
+
 static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, bool specialized) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -32617,6 +32625,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     size += flexible_extra(s, held, d.init);  // (its flexible array's elements, "struct A a = {1, {2, 3}}")
     align = max_of(align, sema_decl_align(s, var, inst));  // (or as declared, "alignas(16) T x;")
     u64 start = arena_pos(m->out);
+    const u32 order = m->lambda_order.count;  // (the lambdas' functions written since go with what is taken back)
     Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
     emit_clear(&emit);
     Emit* e = &emit;
@@ -32636,7 +32645,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         u32 closure_align = 0;
         closure_laid_out_at_site(e, held, false);
         if (!closure_size(e, held, &closure_bytes, &closure_align) || closure_bytes == 0) {
-            arena_reset_to(m->out, start);
+            take_back(m, start, order);
             m->failed_globals.push(var);
             return;
         }
@@ -32675,7 +32684,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     // (C makes nothing when the program starts: a variable's initializer is constants, which a
     // program may read before anything runs, as an allocator's tables are.)
     if (p->lang_c && !constant_made) {
-        arena_reset_to(m->out, start);
+        take_back(m, start, order);
         putf(m->out, "; not generated: the initializer of %.*s: %s\n\n", S(name), e->why != nullptr ? e->why : "an initializer of C that is not made of constants");
         m->failed_globals.push(var);
         return;
@@ -32852,7 +32861,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             // ("const FString& Name = Private::Name;", "const TCHAR (&Marker)[5] = TEXT("...");"):
             // that address, constant, as clang has it. (Made when the program starts, another
             // object file's initializer that reads it before then would find null.)
-            arena_reset_to(m->out, start);
+            take_back(m, start, order);
             bool comdat = is_inline;
             const char* linkage = own_copy ? "internal " : is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
             if (specialized_template && !has_specifier(s, var, Kw::static_) && !in_unnamed_namespace(s, var) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";  // (const ones too)
@@ -32952,7 +32961,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     insert_slots(e);
     if (e->why != nullptr) {
         const char* reason = e->why;
-        arena_reset_to(m->out, start);
+        take_back(m, start, order);
         putf(m->out, "; not generated: the initializer of %.*s: %s\n\n", S(name), reason);
         m->failed_globals.push(var);
         return;

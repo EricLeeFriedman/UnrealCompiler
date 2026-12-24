@@ -1784,6 +1784,9 @@ bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, LiteralForm* 
 
 
 static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualType type);
+static bool sizeof_pack_operand(Sema* s, u32 tok);
+static void keep_outer_pack(Typer* t, u32 param);
+static void push_pack_sub(Sema* s, u32 param, u32 types, u32 count);
 static QualType array_from_list(Sema* s, u32 init, Env env, QualType type);
 
 // (Asked where a pack is expanded, one element at a time: the initializer is not in that
@@ -2076,6 +2079,8 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                 bool auto_pack = false;
                 for (u32 tok = first; tok < p->nodes.data[child].tok && !auto_pack; ++tok) {
                     u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+                    // (Not a "sizeof...(a)", which the expansion does not step: "(b + sizeof...(a))...".)
+                    if (sizeof_pack_operand(s, tok)) named = 0;
                     for (u32 i = s->pack_subs.count; named != 0 && i-- > 0 && !auto_pack;) {
                         const PackSub& sub = s->pack_subs.data[i];
                         if (sub.param != named || sub.arg.kind != ArgKind::Pack || p->decls.data[named].kind != DeclKind::Param) continue;
@@ -3106,6 +3111,7 @@ void bind_call_inst(Typer* t, u32 inst) {
                 t->auto_variants[t->auto_count] = t->variant;
                 t->auto_types[t->auto_count++] = arg.type;
             } else if (arg.kind == ArgKind::Pack && p->decls.data[param].kind == DeclKind::Param) {
+                keep_outer_pack(t, param);
                 t->auto_pack = param;
                 t->auto_pack_types = s->type_lists.count;
                 t->auto_pack_count = pack_count(arg);
@@ -3119,6 +3125,14 @@ void bind_call_inst(Typer* t, u32 inst) {
             }
         }
     }
+}
+
+// Before `param` becomes the "auto" pack of `t`: the one bound so far is a lambda's around it.
+static void keep_outer_pack(Typer* t, u32 param) {
+    if (t->auto_pack == 0 || t->auto_pack == param) return;
+    t->outer_pack = t->auto_pack;
+    t->outer_pack_types = t->auto_pack_types;
+    t->outer_pack_count = t->auto_pack_count;
 }
 
 namespace {
@@ -3236,6 +3250,7 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             // the parameters after it, "const Ts&... In, const N& Next").
             u32 after = n.op - i - 1;
             u32 elements = bound_count > i + after ? bound_count - i - after : 0;
+            keep_outer_pack(inner, param);
             inner->auto_pack = param;
             inner->auto_pack_types = s->type_lists.count;
             inner->auto_pack_count = elements;
@@ -3972,6 +3987,11 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out) {
     return pack_use_between(t, second, close, &out->use, nullptr);
 }
 
+// Whether the name at `tok` is a "sizeof...(a)"'s, which an expansion does not step through.
+static bool sizeof_pack_operand(Sema* s, u32 tok) {
+    return tok >= 3 && tok_is(s, tok - 1, Tok::LParen) && tok_is(s, tok - 2, Tok::Ellipsis) && kw_at(s, tok - 3) == Kw::sizeof_;
+}
+
 // Past the last token of the initializer "init" of a capture, "[...xs = f(args)]": at the "," or
 // "]" that ends the capture.
 static u32 capture_end(Sema* s, u32 first) {
@@ -4089,7 +4109,7 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
                     }
                 }
             }
-            if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
+            if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack) || sizeof_pack_operand(s, tok)) continue;
             if (out->param == 0 || out->param == decl) {
                 out->param = decl;
                 continue;
@@ -4184,6 +4204,8 @@ bool body_initializer_packs(Typer* t, u32 initializer, PackUse* out) {
 u32 body_pack_begin(Typer* t, const PackUse& use, u32 index) {
     u32 before = t->pack_at;
     pack_begin(t->s, use.packs, use.found, t->env, index);
+    // (A lambda's pack around this one is not stepped here: whole, for "sizeof...(a)".)
+    if (t->outer_pack != 0 && t->outer_pack != use.param) push_pack_sub(t->s, t->outer_pack, t->outer_pack_types, t->outer_pack_count);
     if (use.param != 0 && use.param == t->auto_pack) {
         // (A lambda's "auto&&... Values": the element's type, for what names it in the pattern,
         // "decltype(Values)".)
@@ -4211,8 +4233,24 @@ u32 body_pack_begin(Typer* t, const PackUse& use, u32 index) {
 }
 
 void body_pack_end(Typer* t, const PackUse& use, u32 before) {
-    pack_end(t->s, use.found + (use.param != 0 && (use.param == t->auto_pack || use.lambda) ? 1u : 0u));
+    pack_end(t->s, use.found + (use.param != 0 && (use.param == t->auto_pack || use.lambda) ? 1u : 0u) + (t->outer_pack != 0 && t->outer_pack != use.param ? 1u : 0u));
     t->pack_at = before;
+}
+
+// Binds "auto" pack `param`, as the types of its elements for one call.
+static void push_pack_sub(Sema* s, u32 param, u32 types, u32 count) {
+    u32 first = s->targs.count;
+    for (u32 i = 0; i < count; ++i) {
+        TArg element = {};
+        element.kind = ArgKind::Type;
+        element.type = s->type_lists.data[types + i];
+        s->targs.push(element);
+    }
+    PackSub sub = {};
+    sub.param = param;
+    sub.arg.kind = ArgKind::Pack;
+    sub.arg.value = (u64{first} << 32) | count;
+    s->pack_subs.push(sub);
 }
 
 // For a lambda with "auto" parameters bound to one call's types: they are pushed on
@@ -4248,18 +4286,11 @@ u32 bind_auto_subs(Typer* t) {
         ++pushed;
     }
     if (t->auto_pack != 0 && !element_bound(t->auto_pack)) {
-        u32 first = s->targs.count;
-        for (u32 i = 0; i < t->auto_pack_count; ++i) {
-            TArg element = {};
-            element.kind = ArgKind::Type;
-            element.type = s->type_lists.data[t->auto_pack_types + i];
-            s->targs.push(element);
-        }
-        PackSub sub = {};
-        sub.param = t->auto_pack;
-        sub.arg.kind = ArgKind::Pack;
-        sub.arg.value = (u64{first} << 32) | t->auto_pack_count;
-        s->pack_subs.push(sub);
+        push_pack_sub(s, t->auto_pack, t->auto_pack_types, t->auto_pack_count);
+        ++pushed;
+    }
+    if (t->outer_pack != 0 && !element_bound(t->outer_pack)) {
+        push_pack_sub(s, t->outer_pack, t->outer_pack_types, t->outer_pack_count);
         ++pushed;
     }
     return pushed;

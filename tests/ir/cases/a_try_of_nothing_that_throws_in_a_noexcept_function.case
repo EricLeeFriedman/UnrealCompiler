@@ -1,0 +1,29 @@
+// In a function declared not to throw, the catchswitch of a try goes on to the pad that calls std::terminate, which
+// is written although no call in the function may throw.
+#define _CPPUNWIND 1
+struct Text {
+    const char* s;
+    const char* c_str() const noexcept { return s; }
+    const char* what() const noexcept {
+        try {
+            return c_str();
+        } catch (...) {
+        }
+        return nullptr;
+    }
+    int length() const noexcept {
+        int n = 0;
+        try {
+            for (const char* at = c_str(); *at; ++at) ++n;
+        } catch (int) {
+            n = -2;
+        } catch (...) {
+            n = -1;
+        }
+        return n;
+    }
+};
+int run() {
+    Text t{"seven"};
+    return t.what()[1] + t.length();
+}

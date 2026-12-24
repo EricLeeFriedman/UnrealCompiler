@@ -426,7 +426,7 @@ void check_bit_field(Sema* s, u32 decl, const DeclSyntax& x) {
     Value width = {};
     Why why = Why::None;
     bool wrong = !(c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)));
-    if (!wrong && eval_node(s, x.extra, Env{0, decl}, &width, &why)) {
+    if (!wrong && eval_number_node(s, x.extra, Env{0, decl}, &width, &why)) {
         u64 size = 0;
         u32 align = 0;
         wrong = (!width.is_unsigned && value_signed(width) < 0) || (width.bits == 0 && d.name != 0) || (!s->p->lang_c && sema_size_align(s, type, &size, &align, &why) && width.bits > size * 8);

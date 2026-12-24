@@ -61,6 +61,7 @@ struct Eval {
     // is not constant read, a function that is not constexpr called, a division by zero, a
     // signed overflow. A failure without it is only one this has no answer to.
     u8 never;
+    u8 followed;  // how many constants' initializers never_constant_node has followed to here
 };
 
 // A parameter declared inside a function's body, not one of the function's own: a
@@ -85,7 +86,8 @@ static bool not_constant(Eval* e, u8 kind = kNeverConstant) {
 // Whether `decl` is a variable that is neither const nor constexpr nor a reference: no constant
 // expression reads it. A variable of a namespace or a static member; and, where nothing is being
 // called (`outside`), a local or a parameter of the function the expression is written in.
-static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside) {
+// (`depth`: how many constants' initializers have been followed to here, "const int n = g(); const int m = n;".)
+static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside, u32 depth) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclPack))) return false;
@@ -98,8 +100,24 @@ static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside) {
         if (kw_at(s, t) == Kw::constexpr_ || kw_at(s, t) == Kw::constinit_) return false;
     }
     QualType type = decl_type(s, decl, inst);
-    if (type == 0 || is_unresolved(s, type) || (qt_quals(canonical(s, type)) & kQualConst)) return false;
+    if (type == 0 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);
+    const u32 quals = qt_quals(canonical(s, type));
+    // A constant is read where its initializer is one: not a volatile, nor a floating or a pointer one that is not constexpr.
+    if ((quals & kQualConst) && !(quals & kQualVolatile) && !(c.kind == TypeKind::Builtin && !builtin_is_integer(c.builtin))) {
+        if (c.kind != TypeKind::Enum && c.kind != TypeKind::Builtin) return false;
+        if (d.kind != DeclKind::Var) return false;
+        if (d.init != 0) return depth < 4 && never_constant_node(s, d.init, Env{inst, decl}, depth + 1) == kNeverConstant;
+        // ("extern const int m;" given no value anywhere.)
+        bool is_extern = false;
+        for (u32 t = sx->spec_first; t < sx->spec_end; ++t) is_extern = is_extern || kw_at(s, t) == Kw::extern_;
+        if (!is_extern || home != ScopeKind::Namespace) return false;
+        for (u32 other = 1; other < p->decls.count; ++other) {
+            const Decl& o = p->decls.data[other];
+            if (o.kind == DeclKind::Var && o.name == d.name && o.scope == d.scope && o.init != 0) return false;
+        }
+        return true;
+    }
     return c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void);
 }
 
@@ -7876,7 +7894,7 @@ static void note_read(Eval* e, u32 node) {
     probe.why = Why::None;
     u32 decl = 0;
     u32 inst = 0;
-    if (resolve_name(&probe, p->nodes.data[node], &decl, &inst) && never_readable(s, value_decl(s, decl), inst, e->frame == nullptr && e->calls == 0)) e->never = kNeverConstant;
+    if (resolve_name(&probe, p->nodes.data[node], &decl, &inst) && never_readable(s, value_decl(s, decl), inst, e->frame == nullptr && e->calls == 0, e->followed)) e->never = kNeverConstant;
 }
 
 static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 depth) {
@@ -9645,8 +9663,9 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     return false;
 }
 
-u8 never_constant_node(Sema* s, u32 node, Env env) {
+u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed) {
     Eval e = {s, env, Why::None, nullptr, 0};
+    e.followed = static_cast<u8>(followed);
     Value out = {};
     if (!eval(&e, node, &out, 0)) note_read(&e, node);
     return e.never;

@@ -8305,6 +8305,23 @@ static u32 lookup_anonymous(const Parser* p, u32 def, u32 name, u32 depth) {
     return 0;
 }
 
+// The enumerator `name` that a "using enum E;" makes a member of the class defined at `def`; 0 if none does. *known says
+// whether every such E is told, and none is a template's.
+static u32 enumerator_used(const Parser* p, u32 def, u32 name, bool* known) {
+    *known = true;
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::UsingEnum) continue;
+        const u32 e = p->decls.data[c].target;
+        if (e == 0 || p->decls.data[e].own_scope == 0 || (p->scopes.data[p->decls.data[e].scope].flags & kScopeTemplated)) {
+            *known = false;
+            continue;
+        }
+        const u32* one = p->names.find((u64{p->decls.data[e].own_scope} << 32) | name);
+        if (one != nullptr && *one != 0) return *one;
+    }
+    return 0;
+}
+
 static void take_unhidden(Sema* s, Entity cls, u32 name, u32* decl, u32* member_inst);
 
 // Depth first, the first base that declares the name winning. Where a virtual base was gone through to reach it, another path's
@@ -8344,12 +8361,9 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
     }
     if (p->scopes.data[scope].flags & kScopeUsingEnum) {
         // "using enum E;": E's enumerators are members.
-        for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
-            const u32 e = p->decls.data[c].kind == DeclKind::UsingEnum ? p->decls.data[c].target : 0;
-            if (e == 0 || p->decls.data[e].own_scope == 0 || (p->scopes.data[p->decls.data[e].scope].flags & kScopeTemplated)) continue;
-            const u32* one = p->names.find((u64{p->decls.data[e].own_scope} << 32) | name);
-            if (one == nullptr || *one == 0) continue;
-            *decl = *one;
+        bool known = false;
+        if (const u32 one = enumerator_used(p, def, name, &known)) {
+            *decl = one;
             *member_inst = 0;
             return Found::Yes;
         }
@@ -8414,6 +8428,12 @@ bool member_places(Sema* s, Entity cls, u32 name, MemberPlaces* out, u32 depth) 
     const u32* own = scope != 0 ? p->names.find((u64{scope} << 32) | name) : nullptr;
     u32 decl = own != nullptr ? *own : 0;
     if (decl == 0) decl = lookup_anonymous(p, def, name, 0);
+    if (decl == 0 && scope != 0 && (p->scopes.data[scope].flags & kScopeUsingEnum)) {
+        bool known = false;
+        decl = enumerator_used(p, def, name, &known);
+        if (decl == 0 && !known) return false;
+        if (decl != 0) env = 0;
+    }
     if (decl != 0) {
         if (out->count == 8 || out->virtual_count + out->path_count > 64) return false;
         MemberPlace place = {cls, decl, env, out->virtual_count, out->path_count};

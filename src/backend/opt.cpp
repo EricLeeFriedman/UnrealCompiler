@@ -1068,7 +1068,7 @@ u32 math_symbol(Opt* o, TypeId type, bool root) {
 }
 
 bool opt_passes(const char* letters, u32* off) {
-    static constexpr char names[] = "ipfrlbudtjhwsacmkn";
+    static constexpr char names[] = "ipfrlbudtjhwsacmkvn";
     for (; *letters; letters++) {
         const char* at = strchr(names, *letters);
         if (!at) return false;

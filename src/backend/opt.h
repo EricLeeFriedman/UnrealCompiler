@@ -29,8 +29,8 @@ enum : u32 {
     OPT_TAIL = 16384,   // c: a call at the end of a function is a jump
     OPT_JOIN = 32768,   // m: stores next to each other are one
     OPT_COMPARE = 65536, // k: a branch in another block compares again
-    OPT_SINK = 131072,  // n: a value that only some ways need is computed there
-    OPT_ALL = 262143,
+    OPT_SINK = 262144,  // n: a value that only some ways need is computed there
+    OPT_ALL = 524287,
 };
 struct OptOptions {
     u32 off;     // OPT_* not to do

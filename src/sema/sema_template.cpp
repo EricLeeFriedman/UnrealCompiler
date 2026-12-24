@@ -2019,7 +2019,12 @@ static u32 member_class_qualifier(Sema* s, u32 member) {
         if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_ || k == Kw::enum_) break;
         --head;
     }
-    if (head == 0 || head >= name - 1) return 0;
+    if (head == 0) return 0;
+    // ("struct alignas(16) A<int>::B": past its attributes.)
+    while (head < name && (tok_is(s, head, Tok::LSquare) || kw_at(s, head) == Kw::alignas_ || kw_at(s, head) == Kw::declspec || kw_at(s, head) == Kw::attribute)) {
+        head = skip_attribute(s, head, name);
+    }
+    if (head >= name - 1) return 0;
     QualType type = 0;
     bool is_namespace = false;
     Why why = Why::None;
@@ -8219,6 +8224,22 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
     return true;
 }
 
+// Member class `cls` of instance `inst` as a key: by its name and those of the classes between it and the template's, so that
+// "A<int>::N" and "A<int>::C::N" are two. (Not by its scope: "A<int*>::N" is found in the general template's, where a
+// partial specialization declares its own.)
+static u64 member_class_key(const Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    u64 key = hash_u64((u64{inst} << 32) | p->decls.data[cls].name);
+    for (u32 scope = p->decls.data[cls].scope; p->scopes.data[scope].kind == ScopeKind::Class;) {
+        const u32 owner = p->scopes.data[scope].owner;
+        const Decl& od = p->decls.data[owner];
+        if (owner == 0 || (od.flags & (kDeclTemplated | kDeclSpecialization))) break;
+        key = hash_u64(key ^ od.name);
+        scope = od.scope;
+    }
+    return key;
+}
+
 // For member class `cls` of a class template's instance `inst`: the definition the program writes for that instance
 // alone, "template <> struct A<int>::N { ... };". 0 if there is none.
 static u32 member_class_specialization(Sema* s, u32 cls, u32 inst) {
@@ -8238,7 +8259,7 @@ static u32 member_class_specialization(Sema* s, u32 cls, u32 inst) {
             s->member_class_next_all.put(xd.name, *head);
         }
     }
-    const u64 key = (u64{inst} << 32) | d.name;
+    const u64 key = member_class_key(s, cls, inst);
     for (;;) {
         if (const u32* known = s->member_class_insts.find(key)) return *known != cls ? *known : 0;
         const u32* next = s->member_class_next.find(d.name);
@@ -8246,7 +8267,7 @@ static u32 member_class_specialization(Sema* s, u32 cls, u32 inst) {
         const Entity one = s->outside_list.data[*next - 1];
         // (Passed before its qualifier is read, which may ask here again.)
         s->member_class_next.put(d.name, one.inst);
-        if (const u32 named = member_class_qualifier(s, one.decl); named != 0) s->member_class_insts.put((u64{named} << 32) | d.name, one.decl);
+        if (const u32 named = member_class_qualifier(s, one.decl); named != 0) s->member_class_insts.put(member_class_key(s, one.decl, named), one.decl);
     }
 }
 

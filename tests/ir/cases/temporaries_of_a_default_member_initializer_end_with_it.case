@@ -1,0 +1,8 @@
+int seen = 0;
+struct D { int k; D(int v) : k(v) { seen = seen * 7 + k; } ~D() { seen = seen * 7 + 1; } };
+struct A { int x = D(2).k; int y = D(3).k; D z{4}; };
+int run() {
+    { A a{}; A b; A c{D(5).k}; A* p = new A{}; delete p; }
+    const int (&r)[3] = {1, 2};
+    return seen + r[0] * 100 + r[1] * 10 + r[2];
+}

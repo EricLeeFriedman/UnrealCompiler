@@ -1,0 +1,44 @@
+// "&C::flow" of a dependent C: a static data member gives an ordinary pointer, a name two unrelated bases have gives
+// nothing, and each decides an overload (how LLVM's GraphTraits and YAML traits ask whether a class has a member).
+template <typename T, T> struct Same;
+struct Field { bool flow; void m(); };
+struct Static { static const bool flow = true; static void m(); static bool late; };
+struct Other { bool flow; };
+struct Func { void flow(); };
+struct D1 : Static, Field {};
+struct Mid : Static {};
+struct D2 : Mid, Field {};
+struct D3 : Field {};
+struct D4 : Other, Field {};
+struct D5 : Func, Field {};
+
+template <typename C> char (&f(Same<bool Field::*, &C::flow>*))[1];
+template <typename C> char (&f(...))[2];
+template <typename C> char (&g(Same<void (Field::*)(), &C::m>*))[1];
+template <typename C> char (&g(...))[2];
+template <typename C> char (&h(Same<bool Field::*, &C::late>*))[1];
+template <typename C> char (&h(...))[2];
+template <typename C> char (&k(Same<const bool*, &C::flow>*))[1];
+template <typename C> char (&k(...))[2];
+template <typename C> char (&d(decltype(&C::flow)*))[1];
+template <typename C> char (&d(...))[2];
+
+template <bool B> struct Base {};
+template <> struct Base<true> { static const bool flow = true; };
+template <class T, bool F> struct Traits : Base<F> {};
+template <class T> struct HasFlow {
+    struct Derived : T, Field {};
+    template <typename C> static char (&test(Same<bool Field::*, &C::flow>*))[1];
+    template <typename C> static char (&test(...))[2];
+    static bool const value = sizeof(test<Derived>(nullptr)) == 2;
+};
+
+int run() {
+    int n = 0;
+    int v[] = {sizeof(f<D1>(nullptr)), sizeof(f<D2>(nullptr)), sizeof(f<D3>(nullptr)), sizeof(f<D4>(nullptr)),
+               sizeof(f<D5>(nullptr)), sizeof(f<Static>(nullptr)), sizeof(g<Static>(nullptr)), sizeof(h<Static>(nullptr)),
+               sizeof(k<Static>(nullptr)), sizeof(k<Field>(nullptr)), sizeof(d<D1>(nullptr)), sizeof(d<Static>(nullptr)),
+               HasFlow<Traits<int, true>>::value, HasFlow<Traits<int, false>>::value};
+    for (int i : v) n = n * 3 + i;
+    return n;
+}

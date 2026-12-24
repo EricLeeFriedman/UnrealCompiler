@@ -1233,6 +1233,8 @@ bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst) {
                         case Found::Unknown: return fail(e, why);
                         default: return fail(e, Why::Substitution);
                     }
+                    // (Declared by two unrelated bases, "&Derived::flow" of "struct Derived : T, Fallback": ambiguous.)
+                    if (name.kind == Tok::Identifier && member_in_unrelated_bases(s, ct.a, ct.d, name.ident)) return fail(e, Why::Substitution);
                     decl = found;
                     inst = found_inst;
                     resolved = true;
@@ -1454,7 +1456,7 @@ int requirement_holds(Eval* e, const Node& r) {
     if (r.op == 3) {
         Value v = {};
         Why why = Why::None;
-        if (!eval_node(s, r.first, e->env, &v, &why)) {
+        if (!eval_constraint(s, r.first, e->env, &v, &why, 0)) {
             if (why == Why::Substitution) return 0;
             fail(e, why == Why::None ? Why::Constraint : why);
             return -1;
@@ -9840,6 +9842,9 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         if (own_operator(a)) return fail(e, Why::Constant);
         if (!condition_value(e, a, n.first, &truth, depth)) return false;
         if (truth == (op == Tok::PipePipe)) {
+            // (Not evaluated, but the template's arguments are put into it all the same, and must fit: "is_void<R>::value ||
+            // is_convertible<decltype(declval<F>()(declval<P>()...)), R>::value" is no answer for an F that cannot be called.)
+            if (right != 0 && e->env.inst != 0 && e->frame == nullptr && e->calls == 0 && unevaluated_invalid(s, right, e->env)) return fail(e, Why::Substitution);
             *out = bool_value(s, truth);
             return true;
         }

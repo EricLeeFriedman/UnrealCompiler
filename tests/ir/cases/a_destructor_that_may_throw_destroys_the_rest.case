@@ -1,0 +1,17 @@
+int seen = 0, bang = 0;
+struct D { int k; D(int k_) : k(k_) {} ~D() noexcept(false) { seen = seen * 3 + k; if (k == bang) throw k; } };
+struct B { D b{1}; };
+struct X : B { D m{2}; D n{3}; ~X() noexcept(false) {} };
+struct Arr { D a[3] = {D(4), D(5), D(6)}; ~Arr() noexcept(false) {} };
+struct Own { int k = 0; ~Own() noexcept(false) { if (k == bang) throw k; } void operator delete(void* p) { seen = seen * 3 + 7; ::operator delete(p); } };
+D make(int k) { return D(k); }
+int run() {
+    for (int b = 0; b < 8; ++b) {
+        bang = b;
+        try { X x; } catch (int e) { seen += e * 100; }
+        try { Arr a; } catch (int e) { seen += e * 100; }
+        try { D c(2); make(3).k; D d(1); } catch (int e) { seen += e * 100; }
+        try { Own* p = new Own; p->k = b; delete p; } catch (int e) { seen += e * 100; }
+    }
+    return seen;
+}

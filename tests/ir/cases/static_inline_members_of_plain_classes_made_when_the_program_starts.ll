@@ -115,7 +115,7 @@ L0:
 
 $"??0Selection@@QEAA@AEBUName@@@Z" = comdat any
 
-@llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?Mutable@Style@@2UName@@A@@YAXXZ", ptr @"?Mutable@Style@@2UName@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?TypeName@Style@@2UName@@B@@YAXXZ", ptr @"?TypeName@Style@@2UName@@B" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?GroupName@TransformSelection@@2UName@@B@@YAXXZ", ptr @"?GroupName@TransformSelection@@2UName@@B" }]
+@llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?GroupName@TransformSelection@@2UName@@B@@YAXXZ", ptr @"?GroupName@TransformSelection@@2UName@@B" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?TypeName@Style@@2UName@@B@@YAXXZ", ptr @"?TypeName@Style@@2UName@@B" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?Mutable@Style@@2UName@@A@@YAXXZ", ptr @"?Mutable@Style@@2UName@@A" }]
 
 @.str.0 = private unnamed_addr constant [3 x i8] c"Zz\00", align 1
 

@@ -229,6 +229,9 @@ static bool same_arguments(Parser* p, u32 a, u32 a_end, u32 a_scope, u32 b, u32 
     bool argument_starts = true;
     u32 depth = 0;
     for (;;) {
+        // (The whole list too: "D<int>::f" of "template <> struct D<int, void>".)
+        if (defaults && depth == 0 && a == a_end && b < b_end && p->toks.data[b].kind == Tok::Comma) return inside_lists(p, b, b_end, 1);
+        if (defaults && depth == 0 && b == b_end && a < a_end && p->toks.data[a].kind == Tok::Comma) return inside_lists(p, a, a_end, 1);
         // (A list closed by the ">>" that closes the whole too has no token of its own here:
         // the rest of the other's is in it.)
         if (defaults && depth != 0 && a == a_end && b < b_end && p->toks.data[b].kind == Tok::Comma) return inside_lists(p, b, b_end, depth);
@@ -317,6 +320,26 @@ static bool written_so(Parser* p, const Decl& spec, u32 spec_end, u32 first, u32
     return same_written(p, spec.tok + 2, spec_end, first, close, theirs, mine);
 }
 
+// Whether the definition being parsed, of a member of the class whose arguments are written at [first, close), is one of the
+// template itself and not of a specialization: they are the parameters of its head, in order, and nothing constrains those.
+static bool names_the_template(Parser* p, u32 first, u32 close, u32 template_qualifiers) {
+    if (p->head_count == 0 || template_qualifiers == 0) return false;
+    const TemplateHead& head = p->heads.data[p->head_first + min_of(p->head_count, template_qualifiers) - 1];
+    const ParameterNames names = parameter_names(p, head.first_tok, head.end_tok);
+    for (u32 t = head.first_tok; t < head.end_tok; ++t) {
+        // (A name that is no parameter may be a concept's.)
+        if (kw_of(p->toks.data[t]) == Kw::requires_ || (is_ident(p->toks.data[t]) && parameter_at(p, names, t) == names.count)) return false;
+    }
+    u32 next = 0;
+    for (u32 t = first; t < close; ++t) {
+        const Tok kind = p->toks.data[t].kind;
+        if (kind == Tok::Comma || kind == Tok::Ellipsis) continue;
+        if (next == names.count || parameter_at(p, names, t) != next) return false;
+        ++next;
+    }
+    return next != 0 && next == names.count;
+}
+
 // "template <class A> class E<Twice<A>, X>::It { ... }", where "E<...>::" leads to the scope of
 // one partial specialization of E, which links to the others: the class It declared in the
 // specialization whose arguments are written with these tokens, and the scope it is in. 0 if
@@ -355,7 +378,7 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
         }
         bool sure = false;
         if (end >= p->toks.count || !written_so(p, spec, end, open + 1, close, n.template_qualifiers, &sure)) continue;
-        if (first != 0 && !sure) continue;
+        if (!sure && (first != 0 || names_the_template(p, open + 1, close, n.template_qualifiers))) continue;
         const u32 found = find_tag(p, lookup_local(p, candidates[i], n.name), false);
         if (found != 0) {
             first = found;
@@ -364,6 +387,26 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
         if (sure) break;
     }
     return first;
+}
+
+// The scopes of the specializations written before class template `tmpl` was defined, where it was only declared, linked from
+// `scope`, the definition's: "D<int>::f" names a member of one of them after it too.
+static void link_earlier_specializations(Parser* p, u32 tmpl, u32 scope) {
+    const u32 home = p->decls.data[tmpl].scope;
+    for (u32 x = p->decls.data[tmpl].prev_named; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.kind != DeclKind::ClassTemplate || d.scope != home || d.target == 0) continue;
+        // (The first of them stands for the template's own scope, and links to the others.)
+        const u32 first = p->decls.data[d.target].own_scope;
+        const u32 owner = first != 0 ? p->scopes.data[first].owner : 0;
+        if (owner == 0 || !(p->decls.data[owner].flags & kDeclSpecialization)) continue;
+        scope_link(p, scope, first);
+        for (u32 l = p->scopes.data[first].first_link; l != 0; l = p->links.data[l].next) {
+            const u32 other = p->links.data[l].scope;
+            const u32 of = p->scopes.data[other].kind == ScopeKind::Class ? p->scopes.data[other].owner : 0;
+            if (of != 0 && (p->decls.data[of].flags & kDeclSpecialization) && p->decls.data[of].target == p->decls.data[owner].target) scope_link(p, scope, other);
+        }
+    }
 }
 
 // "UScriptStruct* TBaseStructure<FColor>::Get() { ... }", with no template head: a member of
@@ -489,7 +532,7 @@ static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qua
         if (sure) return tried;
         if (first == 0) first = tried;
     }
-    return first;
+    return first != 0 && names_the_template(p, open + 1, close, template_qualifiers) ? 0 : first;
 }
 
 // ---- template heads -------------------------------------------------------------------------
@@ -925,6 +968,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         }
     }
     if (name != 0) declare_hidden(p, DeclKind::Class, name, class_scope, cls);
+    if (c.is_template && !qualified && p->decls.data[cls].parent != 0) link_earlier_specializations(p, p->decls.data[cls].parent, class_scope);
     if ((has_args || c.is_specialization) && found != 0) {
         // Names looked up through the template are also looked for in its specializations.
         bool dependent = false;
@@ -1940,15 +1984,23 @@ bool parse_using(Parser* p) {
         NameInfo n = {};
         if (!parse_name(p, &n, kNameNoGuess | kNameWantType)) return false;
         u32 decl = declare_unnamed(p, DeclKind::UsingEnum, n.name, n.name_tok, scope, 0);
-        u32 found = find_tag(p, n.decl, true);
-        if (decl != 0 && found != 0) {
-            p->decls.data[decl].target = found;
-            for (u32 other = lookup_local(p, p->decls.data[found].scope, n.name); other != 0; other = p->decls.data[other].prev_named) {
+        // ("using enum Alias;": the enum it names, where that is known by now.)
+        u32 named = n.decl;
+        for (u32 steps = 0; named != 0 && steps < 32 && p->decls.data[named].kind == DeclKind::Typedef && !(p->decls.data[named].flags & kDeclDependent); ++steps) named = p->decls.data[named].target;
+        u32 found = find_tag(p, named, true);
+        if (found != 0 && p->decls.data[found].own_scope == 0) {
+            // ("enum class E : int;": the definition.)
+            for (u32 other = lookup_local(p, p->decls.data[found].scope, p->decls.data[found].name); other != 0; other = p->decls.data[other].prev_named) {
                 if (p->decls.data[other].kind == DeclKind::Enum && p->decls.data[other].own_scope != 0) {
-                    scope_link(p, scope, p->decls.data[other].own_scope);
+                    found = other;
                     break;
                 }
             }
+        }
+        if (decl != 0) {
+            p->scopes.data[scope].flags |= kScopeUsingEnum;
+            p->decls.data[decl].target = found;
+            if (found != 0 && p->decls.data[found].own_scope != 0) scope_link(p, scope, p->decls.data[found].own_scope);
         }
         return expect(p, Tok::Semi, "expected ';' after using enum");
     }

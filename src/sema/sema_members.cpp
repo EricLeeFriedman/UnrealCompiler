@@ -601,6 +601,30 @@ void check_type_of(Sema* s, u32 decl, const Specifiers& spec) {
 
 // ---- classes ----
 
+// "struct D : I {};" of a class I that is only declared: its bases are not read (class_bases fails),
+// so the names after the ":" and each "," of the list are read here. (A class defined anywhere
+// in the file, and a template or a class made from one, say nothing.)
+static void check_bases_defined(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, cls);
+    const Decl d = p->decls.data[cls];
+    if (p->lang_c || sx == nullptr || (d.flags & kDeclUnion) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    bool list = false;
+    u32 depth = 0;
+    for (u32 t = sx->spec_first; t < sx->spec_end;) {
+        if (tok_is(s, t, Tok::Less) || tok_is(s, t, Tok::LParen)) ++depth;
+        if ((tok_is(s, t, Tok::Greater) || tok_is(s, t, Tok::RParen)) && depth != 0) --depth;
+        const bool starts = depth == 0 && (tok_is(s, t, Tok::Colon) || (list && tok_is(s, t, Tok::Comma)));
+        list = list || starts;
+        ++t;
+        if (!starts) continue;
+        while (t < sx->spec_end && (kw_at(s, t) == Kw::public_ || kw_at(s, t) == Kw::private_ || kw_at(s, t) == Kw::protected_ || kw_at(s, t) == Kw::virtual_)) ++t;
+        u32 end = t;
+        const QualType base = end < sx->spec_end ? read_type_name_at(s, &end, sx->spec_end, Env{}) : 0;
+        if (end != t && base != 0 && !is_unresolved(s, base) && never_defined_class(s, base)) sema_report(s, t, DiagSeverity::Error, DiagCode::NoBaseClass);
+    }
+}
+
 void check_bases(Sema* s, u32 cls) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[cls];
@@ -608,7 +632,10 @@ void check_bases(Sema* s, u32 cls) {
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     Why why = Why::None;
-    if (!class_bases(s, cls, 0, &bases, &count, &why)) return;
+    if (!class_bases(s, cls, 0, &bases, &count, &why)) {
+        check_bases_defined(s, cls);
+        return;
+    }
     bool wrong = count != 0 && (d.flags & kDeclUnion);
     for (u32 i = 0; i < count && !wrong; ++i) {
         if (bases[i].decl == 0) continue;

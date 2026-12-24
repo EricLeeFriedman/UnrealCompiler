@@ -268,6 +268,7 @@ CXX/temp/temp.spec/temp.explicit/p6.cpp
 FixIt/fixit-nullability-declspec.cpp
 FixIt/fixit-static-assert.cpp
 FixIt/fixit-unrecoverable.cpp
+FixIt/format-darwin-enum-class.cpp
 FixIt/member-mismatch.cpp
 FixIt/no-typo.c
 FixIt/typo-crash.cpp
@@ -445,6 +446,7 @@ Sema/eval-info.c
 Sema/ext-int.c
 Sema/fallthrough-attr.c
 Sema/format-string-percentm.c
+Sema/format-strings-bitfield-promotion.c
 Sema/format-strings-bitfield-promotion.cxx
 Sema/format-strings-int-typedefs.c
 Sema/gnu-attributes.c

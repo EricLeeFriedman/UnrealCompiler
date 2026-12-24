@@ -24,9 +24,7 @@ int not_called(int k) {
             int y = x + 2;
             __try { y += raise_it(k + 2); }
             __except (x += 5, y += 7, 1) { x += y + ((int)_exception_code() & 15); }
-           
             __try { if (y > 5) __leave; } __finally {x += y; y = 0; }
-           
         }
         x += 100;
     } __except (_exception_code() == 0xE0000000u + k) { x += 1000; }

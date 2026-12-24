@@ -22755,7 +22755,11 @@ static void check_template_numbers(Sema* s, u32 decl) {
                 const Decl& param = p->decls.data[params[i]];
                 if (param.flags & kDeclPack) break;
                 const u32* node = param.kind == DeclKind::TemplateValueParam ? p->targ_nodes.find(first) : nullptr;
-                const QualType type = node != nullptr && *node != 0 ? decl_type(s, params[i], 0) : 0;
+                // (A type that names a parameter, "template <class T, T N>", reads unresolved: not judged.)
+                const DeclSyntax* px = node != nullptr && *node != 0 ? syntax_or_null(s, params[i]) : nullptr;
+                bool by_value = px != nullptr && px->spec_first != 0;
+                for (u32 k = by_value ? px->decl_first : 0; by_value && k < px->decl_end; ++k) by_value = !tok_is(s, k, Tok::Amp) && !tok_is(s, k, Tok::AmpAmp) && !tok_is(s, k, Tok::Star);
+                const QualType type = by_value ? read_type_id(s, px->spec_first, px->spec_end, Env{0, params[i]}) : 0;
                 const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
                 const bool number = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin));
                 if (number && never_constant_node(s, *node, Env{0, decl}) == kNeverConstant) {
@@ -22787,6 +22791,7 @@ static void check_constant_operands(Sema* s, u32 decl) {
             sema_report(s, first_token(p, sx->extra, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
         }
     }
+    if ((d.kind == DeclKind::Function || d.kind == DeclKind::Param) && !decl_is_dependent(s, decl)) check_template_numbers(s, decl);
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Typedef) return;
     if (!decl_is_dependent(s, decl)) check_template_numbers(s, decl);
     // (A block's own array may have a variable length, as an extension, unless it is static or extern.)

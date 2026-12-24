@@ -370,6 +370,7 @@ void find_passed(FnCg* c);  // fills FnCg::passed_in
 // Flags of an OP_MUL of 64 bits that only `analyze` sets: the upper half of the whole product is wanted.
 // Set by drop_names on an insertelement whose vector is the number in its first element: there are zeroes in the others.
 constexpr u16 INSERT_ALONE = 1u << 14;
+constexpr u16 INSERT_BOTH = 1u << 13;   // a double put in the first lane of a new vector is put in the second as well
 constexpr u16 MUL_HIGH = 1u << 14, MUL_HIGH_SIGNED = 1u << 15;
 // (cg_registers.cpp) Gives registers to the variables that matter most. `exact`: a value has its own
 // only where `uses` say that it is live, and else in every block from its first to its last.

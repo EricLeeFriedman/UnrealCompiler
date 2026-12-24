@@ -58,7 +58,7 @@ parts are, what is not generated yet, and how it is tested.
   can read memory, and so can a widening with the sign), when nothing between the two writes memory (`used_from_memory` in `cg_analyze.cpp`). An `and` that is only
   compared with zero is a `test` (`only_tested`). A vector is read by the instruction too when its load says that the
   address is a multiple of 16. If all that use a loaded vector want single lanes or shuffles of it, each reads what it wants from
-  memory (`lanes_from_memory`): a lane twice is one `movddup`. So is a vector of 8 bytes that is wanted twice (`takes_half`).
+  memory (`lanes_from_memory`): a lane twice is one `movddup`, and so is a number that is put in both lanes of a vector (`INSERT_BOTH`). So is a vector of 8 bytes that is wanted twice (`takes_half`).
 - **Numbers changed in memory.** `x += y`, `-=`, `&=`, `|=` and `^=` of an integer in memory are one instruction, which the store makes:
   when what is stored is only for it, one operand was loaded from the same address, only for this, and nothing in between
   writes memory (`only_changes_memory` in `cg_analyze.cpp`, `change_in_memory` in `cg_memory.cpp`).

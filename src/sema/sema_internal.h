@@ -829,6 +829,32 @@ struct RangeFor {
 UC_ASSERT_PLAIN_DATA(RangeFor);
 // False if the statement at `node` is not one that is followed.
 bool body_range_for(Typer* t, u32 node, RangeFor* out);
+
+// __declspec(property(get=..., put=...)): an expression "o.p", "p" or "o.p[i][j]" that names one
+// calls its accessors, the indexes being their first arguments and the value put's last.
+enum : u32 { kMaxPropertyIndexes = 4 };
+struct PropertyUse {
+    u32 decl;     // the property
+    u32 inst;
+    u32 named;    // the Member or Name node that names it
+    u32 tok;      // its name, for diagnostics
+    u32 indexes[kMaxPropertyIndexes];
+    u32 index_count;
+    Expr object;  // what it is a property of: an lvalue of that class, with its qualifiers
+};
+UC_ASSERT_PLAIN_DATA(PropertyUse);
+struct PropertyCall {
+    u32 fn;
+    u32 inst;
+    Expr result;           // what the call gives
+    QualType value_type;   // put's last parameter
+};
+UC_ASSERT_PLAIN_DATA(PropertyCall);
+// Whether `node` names a property (with subscripts).
+bool body_property(Typer* t, u32 node, PropertyUse* out);
+// The accessor the use calls, chosen by overload resolution: get for the indexes, or put for the
+// indexes and then `value`. False if the property has none or none takes them.
+bool property_accessor(Typer* t, const PropertyUse& use, const Expr* value, PropertyCall* out);
 bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth);
 
 // A function called on an object: the function and the instance it is in.

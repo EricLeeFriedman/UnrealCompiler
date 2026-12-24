@@ -1,0 +1,67 @@
+// __declspec(property): no room in the object; reads call get, writes put, compound assignments and ++ both, once.
+struct V { int a; int b; };
+int log_ = 0;
+void note(int v) { log_ = log_ * 7 + v; }
+struct P {
+    int y;
+    int grid[3][3];
+    V v_;
+    int GetX() { note(1); return y; }
+    int PutX(int v) { note(2); y = v; return v + 1000; }
+    __declspec(property(get=GetX,put=PutX)) int x;
+    int GetAt(int i, int j) { note(3); return grid[i][j]; }
+    int PutAt(int i, int j, int v) { note(4); grid[i][j] = v; return v + 100; }
+    __declspec(property(get=GetAt,put=PutAt)) int at[][];
+    int& GetR() { note(5); return y; }
+    __declspec(property(get=GetR)) int r;
+    V GetV() { note(6); return v_; }
+    void PutV(const V& v) { note(6); v_ = v; }
+    __declspec(property(get=GetV,put=PutV)) V v;
+    int bump() { x = x + 1; this->x += 2; x++; ++x; return x; }
+    int cbump() const;
+    int GetC() const { return 42; }
+    __declspec(property(get=GetC)) int c;
+};
+int P::cbump() const { return c + this->c; }
+struct D : P { int twice() { return x * 2; } };
+struct S { static int s; static int GetS() { return s; } static void PutS(int v) { s = v; } __declspec(property(get=GetS,put=PutS)) int q; };
+int S::s = 0;
+struct Virt { virtual int GetX() { return 1; } __declspec(property(get=GetX)) int x; };
+struct Derived : Virt { int GetX() override { return 2; } };
+class Priv { int m = 0; int GetM() { return m; } void PutM(int v) { m = v; } public: __declspec(property(get=GetM,put=PutM)) int q; int use() { q = 8; q++; return q; } };
+struct Over { int k; int Get() { return k; } void Put(int v) { k = v; } void Put(double v) { k = 1000 + (int)v; } __declspec(property(get=Get,put=Put)) int x; };
+struct Sub { short s; unsigned char uc; char GetC() { return (char)uc; } void PutC(char c) { uc = (unsigned char)c; } __declspec(property(get=GetC,put=PutC)) char c; };
+template <class T> struct Box { T val; T Get() const { return val; } void Put(T v) { val = v; } __declspec(property(get=Get,put=Put)) T item; };
+template <class B> int use_dependent(B& b) { b.item = 3; b.item += 4; return b.item; }
+P& pick(P& p) { note(7); return p; }
+int idx(int v) { note(v); return v; }
+int val() { note(8); return 5; }
+int take(int v) { return v + 1; }
+int run() {
+    P p = {}; int out = 0;
+    pick(p).x = val(); out += log_; log_ = 0;
+    pick(p).x += val(); out += log_ * 3; log_ = 0;
+    out += pick(p).x++ * 11 + p.y; out += log_; log_ = 0;
+    out += ++pick(p).x * 13; out += log_; log_ = 0;
+    out += --p.x + p.x--; log_ = 0;
+    pick(p).at[idx(1)][idx(2)] = val(); out += log_; log_ = 0;
+    pick(p).at[idx(1)][idx(2)] += val(); out += log_; log_ = 0;
+    out += pick(p).at[idx(1)][idx(2)]; out += log_; log_ = 0;
+    out += (p.at[0][0] = 3); log_ = 0;
+    P* pp = &p; pp->x = 9; out += pp->x * 17 + pp->at[0][0];
+    out += p.bump() + p.cbump() + take(p.x);
+    if (p.x) out += 1;
+    int& ref = p.r; ref += 100; out += p.y;
+    V v = {3, 4}; p.v = v; V w = p.v; out += w.a * 10 + w.b;
+    auto [a, b] = p.v; out += a + b;
+    D d = {}; d.x = 6; out += d.twice();
+    S s; s.q = 30; s.q += 1; out += s.q + S::s + (int)sizeof(S);
+    Derived dr; Virt& vr = dr; out += vr.x * 19 + dr.x;
+    Priv pr; out += pr.use();
+    Over o = {}; o.x = 2.5; out += o.x; o.x = 7; out += o.x;
+    Sub sb = {}; sb.c = 300; sb.c += 1; out += sb.c + (int)sizeof(Sub);
+    Box<int> bi = {}; out += use_dependent(bi); Box<short> bs = {}; out += use_dependent(bs);
+    out += (int)sizeof(P) + (int)sizeof(p.x) + (int)__builtin_offsetof(P, v_);
+    int chain; chain = p.at[1][1] = 4; out += chain;
+    return out;
+}

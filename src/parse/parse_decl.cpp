@@ -1444,7 +1444,7 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         // ("typedef int F(int); F f;" declares a function f.)
         kind = DeclKind::Function;
     } else if (ctx == DeclCtx::Class && !ds->is_static && !qualified) {
-        kind = DeclKind::Field;
+        kind = p->property_clause != 0 && p->property_clause >= ds->first_tok ? DeclKind::Property : DeclKind::Field;
     }
     u32 name = d->name;
     u32 guide_for = 0;
@@ -1574,6 +1574,7 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     // "friend int f<>(int);": for parse_print_declarations.
     if (ds->is_friend && d->has_template_args && kind == DeclKind::Function) made->reserved |= 2;
     if (guide_for != 0) made->target = guide_for;
+    if (kind == DeclKind::Property) made->target = p->property_clause;
     // A specialization of a variable template: semantic analysis finds it from the template.
     if (kind == DeclKind::Var && (c.is_specialization || d->has_template_args)) made->target = d->name_decl;
     if (kind == DeclKind::Typedef) {

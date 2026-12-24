@@ -101,7 +101,7 @@ namespace uc {
     X(pack, "pack") X(push, "push") X(pop, "pop") \
     X(unused_pragma, "unused") X(ptm, "pointers_to_members") X(full_generality, "full_generality") X(best_case, "best_case") X(single_inh, "single_inheritance") X(multiple_inh, "multiple_inheritance") X(virtual_inh, "virtual_inheritance") \
     X(vtordisp, "vtordisp") X(on, "on") X(off, "off") X(comment, "comment") X(lib, "lib") X(linker, "linker") X(detect_mismatch, "detect_mismatch") \
-    X(restrict_word, "restrict") X(typeof_word, "typeof") X(typeof_unqual_word, "typeof_unqual") X(vector_size, "vector_size") X(vector_size_, "__vector_size__")
+    X(restrict_word, "restrict") X(typeof_word, "typeof") X(typeof_unqual_word, "typeof_unqual") X(vector_size, "vector_size") X(vector_size_, "__vector_size__") X(property, "property") X(get, "get") X(put, "put")
 
 #define UC_KEYWORD_ENUM(name, spelling) name,
 enum class Kw : u8 {

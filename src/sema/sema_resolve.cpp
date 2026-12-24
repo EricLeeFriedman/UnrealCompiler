@@ -1329,7 +1329,7 @@ static bool names_a_type(const Sema* s, u32 t) {
     u32 ref = t < s->p->tok_ref.count ? s->p->tok_ref.data[t] : 0;
     if (ref == 0) return false;
     switch (s->p->decls.data[ref].kind) {
-        case DeclKind::Var: case DeclKind::Param: case DeclKind::Field: case DeclKind::Function: case DeclKind::Enumerator: return false;
+        case DeclKind::Var: case DeclKind::Param: case DeclKind::Field: case DeclKind::Property: case DeclKind::Function: case DeclKind::Enumerator: return false;
         default: return true;
     }
 }
@@ -2698,6 +2698,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
         case DeclKind::Var:
         case DeclKind::Param:
         case DeclKind::Field:
+        case DeclKind::Property:
         case DeclKind::Function:
         case DeclKind::Typedef:
         case DeclKind::TemplateValueParam: {
@@ -2856,7 +2857,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
             // (On a typedef, or a variable, member or parameter of a number type, GNU's
             // "__attribute__((vector_size(16))) short v;".)
             bool vectorable = d.kind == DeclKind::Typedef ||
-                              ((d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param) && result != 0 && !is_unresolved(s, result) &&
+                              ((d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Property || d.kind == DeclKind::Param) && result != 0 && !is_unresolved(s, result) &&
                                canonical_type(s, result).kind == TypeKind::Builtin);
             if (vectorable) {
                 u32 size = 0;
@@ -2957,7 +2958,7 @@ QualType decl_type(Sema* s, u32 decl, u32 inst) { return read_decl_type(s, decl,
 QualType decl_type_written(Sema* s, u32 decl) {
     if (decl == 0 || decl >= s->p->decls.count) return 0;
     DeclKind kind = s->p->decls.data[decl].kind;
-    bool has_declarator = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field || kind == DeclKind::Function || kind == DeclKind::TemplateValueParam;
+    bool has_declarator = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field || kind == DeclKind::Property || kind == DeclKind::Function || kind == DeclKind::TemplateValueParam;
     if (!has_declarator || !decl_is_dependent(s, decl)) return decl_type(s, decl, 0);
     if (const QualType* known = s->written_types.find(decl)) return *known;
     s->written_types.put(decl, type_unresolved(s, Why::Cycle, s->p->decls.data[decl].tok));

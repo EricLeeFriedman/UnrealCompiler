@@ -69,6 +69,7 @@ enum class DeclKind : u8 {
     Concept,
     Binding,        // one name of a structured binding
     Decomposition,  // the structured binding as a whole
+    Property,  // __declspec(property(get=..., put=...)): a member by name only, with no place in the object; `target`: the token "property"
 };
 
 enum : u16 {
@@ -553,6 +554,7 @@ struct Parser {
     ChildList* orphans; // if set, new declarations are collected here instead (a declarator's parameters)
     ChildList* late_tags;  // if set, where "class X" in a type declares X (inside a base clause)
     u32 tentative;      // > 0: looking ahead; nothing is declared and errors only fail the attempt
+    u32 property_clause;  // the "property" token of the last __declspec(property(...)) stepped over, or 0
     u32 c_linkage;      // > 0: inside extern "C" (in C, everywhere)
     bool lang_c;        // the translation unit is C (PpOptions::lang_c)
     bool c23;           // C, and __STDC_VERSION__ is C23's or later: its keywords are on

@@ -834,6 +834,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::SpecifiersDoNotFit: return "these specifiers do not go together, or not with this declaration";
         case DiagCode::SpecialFunctionForm: return "a constructor, destructor, conversion or operator function cannot be declared so";
         case DiagCode::FunctionQualifiers: return "only a member function that is not static takes const, volatile, & or && after its parameters";
+        case DiagCode::PropertyWithoutAccessor: return "this property declares no get or put function for what is done with it";
+        case DiagCode::AddressOfProperty: return "a property has no address";
         case DiagCode::NotVirtual: return "\"= 0\", override and final are for a virtual function, and override for one that overrides another";
         case DiagCode::OverridesFinal: return "this function overrides one that is final";
         case DiagCode::OverridesOtherReturn: return "a virtual function returns another type than the function it overrides";

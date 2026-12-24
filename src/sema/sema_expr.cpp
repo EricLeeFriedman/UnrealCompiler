@@ -3995,6 +3995,127 @@ static QualType qualified_field_type(Sema* s, const Node& n, Env env);
 
 namespace {
 
+bool object_class(Typer* t, u32 node, bool arrow, Entity* cls, u32* quals, u8* category, u32 depth);
+
+// The name after "get =" or "put =" in property `decl`'s __declspec, or 0.
+static u32 accessor_name(Sema* s, u32 decl, u32 word) {
+    const Parser* p = s->p;
+    for (u32 at = p->decls.data[decl].target + 2; at + 2 < p->toks.count && !tok_is(s, at, Tok::RParen); ++at) {
+        if (tok_at(s, at).kind == Tok::Identifier && tok_at(s, at).ident == p->keywords->words[word] && tok_is(s, at + 1, Tok::Equal)) return tok_at(s, at + 2).ident;
+    }
+    return 0;
+}
+
+static bool call_accessor(Typer* t, const PropertyUse& use, const Expr* value, PropertyCall* out) {
+    Sema* s = t->s;
+    *out = {};
+    const u32 name = accessor_name(s, use.decl, value != nullptr ? kWord_put : kWord_get);
+    u32 first = 0;
+    u32 first_inst = 0;
+    if (name == 0 || !class_member(s, use.object.type, ident_text(s, name), &first, &first_inst)) return false;
+    Expr args[kMaxPropertyIndexes + 1] = {};
+    u32 count = 0;
+    for (u32 i = 0; i < use.index_count; ++i) args[count++] = type_expr(t, use.indexes[i], 0);
+    if (value != nullptr) args[count++] = *value;
+    s->lookup_before = 0;
+    const OverloadResult r = resolve_call(s, t->function, first, name, first_inst, &use.object, args, count, false, nullptr, 0);
+    if (r.kind != Overload::Chosen || r.decl == 0 || r.value.type == 0) return false;
+    want_body(s, r.decl, r.inst);
+    out->fn = r.decl;
+    out->inst = r.inst;
+    out->result = r.value;
+    const QualType type = decl_type(s, r.decl, r.inst);
+    const Type ft = type != 0 ? canonical_type(s, type) : Type{};
+    if (value != nullptr && ft.kind == TypeKind::Function && ft.c >= count) out->value_type = s->type_lists.data[ft.b + count - 1];
+    return true;
+}
+
+// The property a Member or Name node names, and the object.
+static bool property_named(Typer* t, const Node& n, PropertyUse* out) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    out->tok = n.tok;
+    if (n.kind == NodeKind::Member) {
+        u32 quals = 0;
+        u8 category = kLvalue;
+        Entity cls = {};
+        const PpToken& name = tok_at(s, n.tok);
+        if (n.first == 0 || name.kind != Tok::Identifier) return false;
+        if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, &quals, &category, 0)) return false;
+        Why why = Why::None;
+        if (lookup_in_class(s, cls.decl, cls.inst, name.ident, &out->decl, &out->inst, &why, 0) != Found::Yes || p->decls.data[out->decl].kind != DeclKind::Property) return false;
+        out->object = lvalue(type_record(s, tag_key(s, cls.decl), cls.inst) | quals);
+        return true;
+    }
+    if (n.kind != NodeKind::Name || t->cls == 0 || !resolve_name(t, n, &out->decl, &out->inst) || p->decls.data[out->decl].kind != DeclKind::Property) return false;
+    out->object = lvalue(type_record(s, tag_key(s, t->cls), t->cls_inst) | (t->is_const ? u32{kQualConst} : 0u));
+    return true;
+}
+
+static bool find_property(Typer* t, u32 node, PropertyUse* out) {
+    const Parser* p = t->s->p;
+    if (p->property_clause == 0) return false;  // (the program declares none)
+    *out = {};
+    u32 at = node;
+    u32 indexes[kMaxPropertyIndexes] = {};
+    u32 count = 0;
+    for (;;) {
+        while (at != 0 && p->nodes.data[at].kind == NodeKind::Paren) at = p->nodes.data[at].first;
+        if (at == 0 || p->nodes.data[at].kind != NodeKind::Subscript) break;
+        const u32 base = p->nodes.data[at].first;
+        const u32 index = base != 0 ? p->nodes.data[base].next : 0;
+        if (index == 0 || p->nodes.data[index].next != 0 || count == kMaxPropertyIndexes) return false;
+        indexes[count++] = index;
+        at = base;
+    }
+    if (at == 0 || !property_named(t, p->nodes.data[at], out)) return false;
+    out->named = at;
+    out->index_count = count;
+    for (u32 i = 0; i < count; ++i) out->indexes[i] = indexes[count - 1 - i];  // (the first written first)
+    return true;
+}
+
+// An error in the program's own code, not in what is only judged or not evaluated.
+static void property_error(Typer* t, const PropertyUse& use, DiagCode code) {
+    Sema* s = t->s;
+    t->invalid = true;
+    if (!t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0) sema_report(s, use.tok, DiagSeverity::Error, code);
+}
+
+// The value of a use of a property: what get gives, or, with no get to call (the error is where
+// the value is needed), an lvalue of the type it is declared with.
+static Expr property_value(Typer* t, const PropertyUse& use) {
+    PropertyCall call = {};
+    if (call_accessor(t, use, nullptr, &call)) return call.result;
+    if (accessor_name(t->s, use.decl, kWord_get) == 0) property_error(t, use, DiagCode::PropertyWithoutAccessor);
+    QualType declared = expr_decl_type(t->s, use.decl, use.inst);
+    if (declared == 0 || is_unresolved(t->s, declared)) return unknown();
+    for (u32 i = 0; i < use.index_count && declared != 0; ++i) {
+        const Type c = canonical_type(t->s, declared);
+        if (c.kind != TypeKind::Array) break;
+        declared = c.a;
+    }
+    return lvalue(canonical(t->s, declared));
+}
+
+// "o.p = v", "o.p += v", "++o.p" and "o.p++" (`value` null for the last two): the value of each is
+// what put returns, but of "o.p++" what get gave.
+static Expr property_stored(Typer* t, const PropertyUse& use, bool compound, const Expr* value, bool postfix) {
+    PropertyCall get = {};
+    Expr stored = value != nullptr ? *value : Expr{};
+    if (accessor_name(t->s, use.decl, kWord_put) == 0 || (compound && accessor_name(t->s, use.decl, kWord_get) == 0)) {
+        property_error(t, use, DiagCode::PropertyWithoutAccessor);
+        return unknown();
+    }
+    if (compound) {
+        if (!call_accessor(t, use, nullptr, &get)) return unknown();
+        stored = prvalue(canonical(t->s, get.result.type) & ~kQualMask);
+    }
+    PropertyCall put = {};
+    if (!call_accessor(t, use, &stored, &put)) return unknown();
+    return postfix ? prvalue(canonical(t->s, get.result.type) & ~kQualMask) : put.result;
+}
+
 Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -4750,6 +4871,10 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 overloads = 0;
     if (t->s->p->decls.data[decl].kind != DeclKind::Function || (function_overloads(t->s, decl, alone, &overloads) && overloads == 1)) report_deprecated_use(t, n.tok, decl);
     through_variable_template_using(t->s->p, &decl);
+    if (t->s->p->decls.data[decl].kind == DeclKind::Property) {
+        PropertyUse use = {};
+        return property_named(t, n, &use) ? property_value(t, use) : unknown();
+    }
     if (t->s->p->decls.data[decl].kind == DeclKind::VarTemplate) {
         // A variable template's specialization is a variable of the type declared, with the arguments.
         u32 pattern = 0;
@@ -5516,6 +5641,10 @@ not_swizzle:
         }
         case DeclKind::Var: return of_declared(s, expr_decl_type(s, decl, inst), true);
         case DeclKind::Enumerator: return decl_expr(t, decl, inst, depth);
+        case DeclKind::Property: {
+            PropertyUse use = {};
+            return property_named(t, n, &use) ? property_value(t, use) : unknown();
+        }
         case DeclKind::VarTemplate: {
             // A static member variable template named through an object, "a.x<int>": the
             // specialization, as "A::x<int>" names it.
@@ -10653,6 +10782,11 @@ static void check_unused_parameters(Sema* s, Arena* arena) {
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
+    PropertyUse use = {};
+    if (find_property(t, n.first, &use)) {
+        const Expr value = type_expr(t, right_node, depth + 1);
+        return value.type != 0 ? property_stored(t, use, static_cast<Tok>(n.op) != Tok::Equal, &value, false) : unknown();
+    }
     Expr operands[2] = {type_expr(t, n.first, depth + 1), Expr{}};
     if (operands[0].type == 0) return unknown();
     const Type ca = canonical_type(s, operands[0].type);
@@ -12120,6 +12254,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             return prvalue(type_closure(s, node, t->body_inst, closure_bind(t, node)));
         }
         case NodeKind::Subscript: {
+            PropertyUse use = {};
+            if (find_property(t, node, &use)) return property_value(t, use);
             u32 index_node = p->nodes.data[n.first].next;
             Expr comma_index = {};
             if (index_node != 0 && p->nodes.data[index_node].next != 0 && !p->lang_c) {
@@ -12289,6 +12425,15 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Unary: {
             if (n.first == 0) return unknown();
+            PropertyUse use = {};
+            const Tok op = static_cast<Tok>(n.op);
+            if ((op == Tok::PlusPlus || op == Tok::MinusMinus || op == Tok::Amp) && find_property(t, n.first, &use)) {
+                // (A property has no address: "&o.p" is an error.)
+                const Expr one = prvalue(type_builtin(s, Builtin::Int));
+                if (op != Tok::Amp) return property_stored(t, use, true, &one, false);
+                property_error(t, use, DiagCode::AddressOfProperty);
+                return unknown();
+            }
             t->op_key = node_key(t, node);
             t->op_tok = n.tok;
             Expr e = unary_expr(t, n, depth);
@@ -12298,6 +12443,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Postfix: {
             // "x++" is operator++ with an int after x.
+            PropertyUse use = {};
+            if (find_property(t, n.first, &use)) {
+                const Expr one = prvalue(type_builtin(s, Builtin::Int));
+                return property_stored(t, use, true, &one, true);
+            }
             Expr operands[2] = {type_expr(t, n.first, depth + 1), prvalue(type_builtin(s, Builtin::Int))};
             if (operands[0].type == 0) return unknown();
             if (static_cast<Tok>(n.op) == Tok::MinusMinus) report_bool_decrement(t, n, operands[0]);
@@ -13756,7 +13906,7 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
             if (n.kind == NodeKind::Name && resolve_name(&t, n, &named, &named_inst)) {
                 // ("-> decltype(Member)": the member's declared type.)
                 DeclKind kind = p->decls.data[named].kind;
-                QualType declared = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field ? expr_decl_type(s, named, named_inst) : 0;
+                QualType declared = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field || kind == DeclKind::Property ? expr_decl_type(s, named, named_inst) : 0;
                 if (declared != 0 && !is_unresolved(s, declared)) out = declared;
                 // ("-> decltype(T::NumPrealloc)" of an enumerator: its enumeration, the value's type.)
                 if (kind == DeclKind::Enumerator) out = e.type;
@@ -13764,7 +13914,7 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
                 // ("-> decltype(f->x)": the data member's declared type.)
                 u32 quals = 0;
                 u8 category = kLvalue;
-                if (member_decl(&t, n, &named, &named_inst, &quals, &category, 0) && p->decls.data[named].kind == DeclKind::Field) {
+                if (member_decl(&t, n, &named, &named_inst, &quals, &category, 0) && (p->decls.data[named].kind == DeclKind::Field || p->decls.data[named].kind == DeclKind::Property)) {
                     QualType declared = expr_decl_type(s, named, named_inst);
                     if (declared != 0 && !is_unresolved(s, declared)) out = declared;
                 }
@@ -14635,7 +14785,7 @@ static QualType declared_type_of_name(Typer* t, const Node& n) {
         u8 category = 0;
         if (!member_decl(t, n, &decl, &inst, &quals, &category, 0)) return 0;
         DeclKind member_kind = s->p->decls.data[decl].kind;
-        if (member_kind != DeclKind::Field && member_kind != DeclKind::Var) return 0;
+        if (member_kind != DeclKind::Field && member_kind != DeclKind::Var && member_kind != DeclKind::Property) return 0;
         QualType declared = expr_decl_type(s, decl, inst);
         return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
     }
@@ -14651,7 +14801,7 @@ static QualType declared_type_of_name(Typer* t, const Node& n) {
         inst = var_inst;
         kind = DeclKind::Var;
     }
-    if (kind != DeclKind::Var && kind != DeclKind::Param && kind != DeclKind::Field) return 0;
+    if (kind != DeclKind::Var && kind != DeclKind::Param && kind != DeclKind::Field && kind != DeclKind::Property) return 0;
     QualType declared = expr_decl_type(s, decl, inst);
     return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
 }
@@ -15164,7 +15314,7 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         u32 inst = 0;
         u32 quals = 0;
         u8 category = kLvalue;
-        if (member_decl(&t, n, &decl, &inst, &quals, &category, 0) && p->decls.data[decl].kind == DeclKind::Field) {
+        if (member_decl(&t, n, &decl, &inst, &quals, &category, 0) && (p->decls.data[decl].kind == DeclKind::Field || p->decls.data[decl].kind == DeclKind::Property)) {
             QualType declared = expr_decl_type(s, decl, inst);
             if (declared != 0 && !is_unresolved(s, declared)) out = declared;
         }
@@ -17169,6 +17319,9 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
     want_body(s, star.decl, star.inst);
     return true;
 }
+
+bool body_property(Typer* t, u32 node, PropertyUse* out) { return find_property(t, node, out); }
+bool property_accessor(Typer* t, const PropertyUse& use, const Expr* value, PropertyCall* out) { return call_accessor(t, use, value, out); }
 
 bool body_range_for(Typer* t, u32 node, RangeFor* out) { return range_for_info(t, node, out, 0); }
 

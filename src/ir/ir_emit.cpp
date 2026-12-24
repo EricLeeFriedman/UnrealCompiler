@@ -4908,6 +4908,116 @@ Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bi
 Val arrow_object(Emit* e, u32 node);
 
 // "a.m" and "p->m".
+Str binary_arithmetic(Emit* e, Tok op, Val a, Val b, Scalar* result);
+
+// __declspec(property): a use of one calls its accessors. The object is worked out once.
+static Val property_object(Emit* e, const PropertyUse& use) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[use.named];
+    Val object = {};
+    if (n.kind == NodeKind::Member && n.op == static_cast<u16>(Tok::Arrow)) {
+        object = arrow_object(e, n.first);
+        if (e->why == nullptr && canonical_type(s, object.type).kind != TypeKind::Pointer) return fail(e, "-> on something that is not a pointer");
+    } else if (n.kind == NodeKind::Member) {
+        object = expr(e, n.first);
+        if (e->why == nullptr && !object.is_lvalue) return fail(e, "a property of a temporary");
+    } else {
+        object.text = this_pointer(e);
+    }
+    object.type = use.object.type;
+    object.is_lvalue = true;
+    object.scalar = Scalar{};
+    return object;
+}
+
+// An argument of an accessor's parameter of type `param`: a number or pointer converted to it,
+// an object or what a reference binds as it is.
+static Val property_argument(Emit* e, u32 node, QualType param) {
+    if (param != 0 && !is_reference(e->s, param) && canonical_type(e->s, param).kind != TypeKind::Record) return rvalue_for(e, node, param);
+    return expr(e, node);
+}
+
+static QualType accessor_param(Sema* s, const PropertyCall& call, u32 i) {
+    const QualType type = decl_type(s, call.fn, call.inst);
+    const Type ft = type != 0 ? canonical_type(s, type) : Type{};
+    return ft.kind == TypeKind::Function && i < ft.c ? s->type_lists.data[ft.b + i] : 0;
+}
+
+static Val accessor_call(Emit* e, const PropertyCall& call, const Val& object, const Val* args, u32 count) {
+    Sema* s = e->s;
+    Val given[kMaxPropertyIndexes + 2] = {};
+    u32 n = 0;
+    if (!has_specifier(s, member_declaration(s, call.fn, call.inst), Kw::static_)) given[n++] = object;
+    for (u32 i = 0; i < count; ++i) given[n++] = args[i];
+    return call_given(e, 0, call.fn, call.inst, call.result.type, given, n, Str{});
+}
+
+// The value of "o.p" or "o.p[i]": what get returns.
+static Val property_get(Emit* e, const PropertyUse& use) {
+    PropertyCall get = {};
+    if (!property_accessor(&e->typer, use, nullptr, &get)) return fail(e, "a read of a property with no get function that fits");
+    const Val object = property_object(e, use);
+    Val args[kMaxPropertyIndexes] = {};
+    // (Last to first, as any call's arguments.)
+    for (u32 i = use.index_count; i-- > 0 && e->why == nullptr;) args[i] = property_argument(e, use.indexes[i], accessor_param(e->s, get, i));
+    return e->why == nullptr ? accessor_call(e, get, object, args, use.index_count) : Val{};
+}
+
+// "o.p = v" (`op` Equal), "o.p += v" (`op` Plus), and "++o.p", "o.p++" (`rhs` 0: one).
+static Val property_put(Emit* e, const PropertyUse& use, Tok op, u32 rhs, bool postfix) {
+    Sema* s = e->s;
+    const bool compound = op != Tok::Equal;
+    Val args[kMaxPropertyIndexes + 1] = {};
+    Expr value = {};
+    if (rhs != 0) {
+        value = body_expr(&e->typer, rhs);
+    } else {
+        value.type = type_builtin(s, Builtin::Int);
+        value.category = kPrvalue;
+    }
+    PropertyCall get = {};
+    if (compound) {
+        if (!property_accessor(&e->typer, use, nullptr, &get)) return fail(e, "a compound assignment to a property with no get function that fits");
+        if (get.result.type == 0 || canonical_type(s, get.result.type).kind == TypeKind::Record) return fail(e, "a compound assignment to a property of a class");
+        value = {};
+        value.type = canonical(s, get.result.type) & ~kQualMask;
+        value.category = kPrvalue;
+    }
+    PropertyCall put = {};
+    if (value.type == 0 || !property_accessor(&e->typer, use, &value, &put)) return fail(e, "an assignment to a property with no put function that fits");
+    const Val object = property_object(e, use);
+    Val old = {};
+    if (!compound) {
+        // (The arguments last to first: the value, then the indexes.)
+        args[use.index_count] = property_argument(e, rhs, put.value_type);
+        for (u32 i = use.index_count; i-- > 0 && e->why == nullptr;) args[i] = property_argument(e, use.indexes[i], accessor_param(s, put, i));
+    } else {
+        for (u32 i = 0; i < use.index_count && e->why == nullptr; ++i) args[i] = property_argument(e, use.indexes[i], accessor_param(s, get, i));
+        Val right = {};
+        if (rhs != 0) {
+            right = rvalue(e, rhs);
+        } else {
+            right.text = str_lit("1");
+            right.scalar = Scalar{kInt, 32, true};
+            right.type = type_builtin(s, Builtin::Int);
+        }
+        if (e->why != nullptr) return Val{};
+        old = accessor_call(e, get, object, args, use.index_count);
+        if (e->why == nullptr && old.is_lvalue) old = load(e, old);
+        if (e->why != nullptr) return Val{};
+        Scalar made = {};
+        Val computed = {};
+        computed.text = binary_arithmetic(e, op, old, right, &made);
+        computed.scalar = made;
+        computed.type = old.type;
+        if (e->why != nullptr) return Val{};
+        args[use.index_count] = convert(e, computed, canonical(s, put.value_type) & ~kQualMask, false);
+    }
+    if (e->why != nullptr) return Val{};
+    const Val result = accessor_call(e, put, object, args, use.index_count + 1);
+    return postfix ? old : result;
+}
+
 Val member_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -4960,6 +5070,10 @@ Val member_expr(Emit* e, u32 node) {
         else expr(e, n.first);
         if (e->why != nullptr) return Val{};
         return declared_expr(e, node, decl);
+    }
+    if (d.kind == DeclKind::Property) {
+        PropertyUse use = {};
+        return body_property(&e->typer, node, &use) ? property_get(e, use) : fail(e, "a property that is not decided");
     }
     if (d.kind != DeclKind::Field) return fail(e, "a member that is not a field");
     bool arrow = n.op == static_cast<u16>(Tok::Arrow);
@@ -7223,6 +7337,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     const Parser* p = s->p;
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0 || decl == 0) return fail(e, "a name with no type");
+    if (p->decls.data[decl].kind == DeclKind::Property) {
+        PropertyUse use = {};
+        return body_property(&e->typer, node, &use) ? property_get(e, use) : fail(e, "a property that is not decided");
+    }
     for (u32 i = 0; i < e->captured_count; ++i) {
         if (e->captured[i] != decl) continue;
         // In a lambda's function, a variable it captures: its slot holds the address of the
@@ -9371,6 +9489,14 @@ Val assign_expr(Emit* e, u32 node) {
     const Node& n = s->p->nodes.data[node];
     if (body_expr(&e->typer, node).type == 0) return fail(e, "an assignment with no type");
     {
+        PropertyUse use = {};
+        if (body_property(&e->typer, n.first, &use)) {
+            const Tok written = tok_at(s, n.tok).kind;
+            const Tok inner = written == Tok::Equal ? Tok::Equal : compound_operator(written);
+            return inner != Tok::Eof ? property_put(e, use, inner, n.last, false) : fail(e, "an assignment operator not generated yet");
+        }
+    }
+    {
         // An operator= declared "= default" is the one the class would have had anyway: the
         // object is copied as one with none declared is.
         u32 chosen = 0;
@@ -9706,6 +9832,8 @@ Val unary_expr(Emit* e, u32 node) {
     switch (op) {
         case Tok::PlusPlus:
         case Tok::MinusMinus: {
+            PropertyUse use = {};
+            if (body_property(&e->typer, n.first, &use)) return property_put(e, use, op == Tok::PlusPlus ? Tok::Plus : Tok::Minus, 0, false);
             Val old = {};
             return increment(e, n.first, op == Tok::PlusPlus, &old);
         }
@@ -18358,6 +18486,10 @@ Val subscript_expr(Emit* e, u32 node) {
     const Node& n = s->p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a subscript with no type");
+    {
+        PropertyUse use = {};
+        if (body_property(&e->typer, node, &use)) return property_get(e, use);
+    }
     // "a[b, c]" of a pointer or an array: the comma operator (before C++23), so the last index; the
     // others are evaluated first, or by the operator comma function where the first is a class's.
     bool comma_list = false;
@@ -19216,6 +19348,8 @@ static Val expr_here(Emit* e, u32 node) {
         case NodeKind::Unary: return unary_expr(e, node);
         case NodeKind::Postfix: {
             if (body_expr(&e->typer, node).type == 0) return fail(e, "an operator with no type");
+            PropertyUse use = {};
+            if (body_property(&e->typer, n.first, &use)) return property_put(e, use, tok_at(s, n.tok).kind == Tok::PlusPlus ? Tok::Plus : Tok::Minus, 0, true);
             if (is_overloaded(e, node)) return operator_call(e, node);
             Val old = {};
             increment(e, n.first, tok_at(s, n.tok).kind == Tok::PlusPlus, &old);

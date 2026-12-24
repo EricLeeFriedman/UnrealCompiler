@@ -7538,26 +7538,55 @@ static bool class_increment(Eval* e, u32 node, const Node& n, Value* out, u32 de
     return run_function(e, fn, fn_inst, fn_type, args, ft.c, Value{}, out, depth);
 }
 
-// "*it", "-x" or "~x" of object `object` of a class: its operator function, run on it.
-static bool class_unary(Eval* e, u32 node, const Value& object, Value* out, u32 depth) {
+// Operator function `fn` of one operand, run on `operand`.
+static bool unary_operator(Eval* e, u32 fn, u32 fn_inst, const Value& operand, Value* out, u32 depth) {
     Sema* s = e->s;
-    u32 fn = 0;
-    u32 fn_inst = 0;
-    if (!operator_function(s, node, e->env, &fn, &fn_inst, nullptr)) return fail(e, Why::Constant);
     u32 defined = definition_of(s, fn, fn_inst);
     if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
     QualType fn_type = decl_type(s, fn, fn_inst);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
     if (ft.kind != TypeKind::Function || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
     bool member = s->p->scopes.data[s->p->decls.data[fn].scope].kind == ScopeKind::Class && !(s->p->decls.data[fn].flags & kDeclFriend);
-    Value arg = object;
-    if (member) return run_function(e, fn, fn_inst, fn_type, nullptr, 0, object, out, depth);
+    Value arg = operand;
+    if (member) return run_function(e, fn, fn_inst, fn_type, nullptr, 0, operand, out, depth);
     return run_function(e, fn, fn_inst, fn_type, &arg, 1, Value{}, out, depth);
+}
+
+// "*it", "-x" or "~x" of object `object` of a class: its operator function, run on it.
+static bool class_unary(Eval* e, u32 node, const Value& object, Value* out, u32 depth) {
+    u32 fn = 0;
+    u32 fn_inst = 0;
+    if (!operator_function(e->s, node, e->env, &fn, &fn_inst, nullptr)) return fail(e, Why::Constant);
+    return unary_operator(e, fn, fn_inst, object, out, depth);
 }
 
 // Whether `v` is a value of an enumeration, which an operator function may take.
 static bool is_enum_value(const Sema* s, const Value& v) {
     return v.object == 0 && v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Enum;
+}
+
+// The operator function that "a op b", or "op a" where `b` is null, calls for a value of an enumeration, "A | B" by the
+// program's "constexpr E operator|(E, E)": false where none is and the operator is the language's own.
+static bool enum_operator(Eval* e, u32 node, Tok op, const Value& a, const Value* b, u32* fn, u32* inst, bool* reversed) {
+    Sema* s = e->s;
+    if (!is_enum_value(s, a) && (b == nullptr || !is_enum_value(s, *b))) return false;
+    const Expr operands[2] = {value_expr(s, a), b != nullptr ? value_expr(s, *b) : Expr{}};
+    const u32 count = b != nullptr ? 2 : 1;
+    // (Rewritten, C++20: "a != b" by operator==, "a < b" by operator<=>.)
+    const bool equality = op == Tok::EqualEqual || op == Tok::ExclaimEqual;
+    const bool order = op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
+    const Tok names[2] = {op, equality ? Tok::EqualEqual : order ? Tok::Spaceship : op};
+    for (u32 i = 0; i < (names[1] != op ? 2u : 1u); ++i) {
+        const OverloadResult r = resolve_operator(s, e->env.of, kNameOperatorTok + static_cast<u32>(names[i]), operands, count, names[i] == Tok::EqualEqual || names[i] == Tok::Spaceship);
+        if (r.kind == Overload::None) continue;
+        // (Beside the language's own, or not known from the types alone: as typing the expression has it.)
+        if (r.kind != Overload::Chosen || r.worst != 1) return operator_function(s, node, e->env, fn, inst, reversed);
+        *fn = r.decl;
+        *inst = r.inst;
+        *reversed = r.reversed;
+        return true;
+    }
+    return false;
 }
 
 static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 depth) {
@@ -7626,7 +7655,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
     bool reversed = false;
     const bool objects = is_record_value(s, a) || is_record_value(s, b);
     // (Or of an enumeration, "A | B" by the program's "constexpr E operator|(E, E)", where there is one.)
-    if (objects || ((is_enum_value(s, a) || is_enum_value(s, b)) && operator_function(s, node, e->env, &fn, &fn_inst, &reversed))) {
+    if (objects || enum_operator(e, node, op, a, &b, &fn, &fn_inst, &reversed)) {
         // Of an object of a class: the operator function typing chooses, "a == b" by a
         // constexpr "friend bool operator==(const T&, const T&)" or a member taking b.
         if (objects && !operator_function(s, node, e->env, &fn, &fn_inst, &reversed)) return fail(e, Why::Constant);
@@ -8360,11 +8389,12 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 return true;
             }
             if (v.object != 0) return fail(e, Why::Constant);
-            if (is_enum_value(s, v)) {
+            {
                 // (By an operator function of the program's, "~A" by "constexpr E operator~(E)".)
                 u32 own_fn = 0;
                 u32 own_inst = 0;
-                if (operator_function(s, node, e->env, &own_fn, &own_inst, nullptr)) return class_unary(e, node, v, out, depth);
+                bool reversed = false;
+                if (enum_operator(e, node, static_cast<Tok>(n.op), v, nullptr, &own_fn, &own_inst, &reversed)) return unary_operator(e, own_fn, own_inst, v, out, depth);
             }
             // (A lambda's closure: "+[] {...}" is a pointer to its function, which is not a number
             // here, and "!" of it is of that pointer.)

@@ -2328,6 +2328,7 @@ struct Set {
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
     bool overflow;     // more candidates than are looked at: nothing is decided
     bool copy_init;    // constructors for "T x = a": one that is explicit is not a candidate
+    bool no_class;     // an operator none of whose operands is of a class (takes_enumeration)
     bool no_user;      // the arguments convert by standard conversions only ([over.best.ics]/4)
     bool contrived;    // there is no "this" at all, "T::f(x)" from outside every member: a member function
                        // that takes an object fits the contrived one ([over.call.func]/3)
@@ -2602,6 +2603,21 @@ static Entity class_as_named(Sema* s, u32 decl, u32 inst) {
     return named;
 }
 
+// Whether operator function `ft` takes one of its operands, of an enumeration, as that
+// enumeration or a reference to it. (`swapped`: the operands are given the other way round.)
+static bool takes_enumeration(Sema* s, const Type& ft, const Expr* operands, u32 count, bool swapped) {
+    for (u32 k = 0; k < count && k < ft.c; ++k) {
+        const u32 operand = swapped && count == 2 ? 1 - k : k;
+        const QualType enumeration = canonical(s, operands[operand].type) & ~kQualMask;
+        if (type_of(s, enumeration).kind != TypeKind::Enum) continue;
+        QualType param = canonical(s, s->type_lists.data[ft.b + k]);
+        const Type pt = type_of(s, param);
+        if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) param = canonical(s, pt.a);
+        if ((param & ~kQualMask) == enumeration) return true;
+    }
+    return false;
+}
+
 // Adds function `fn` (or the function a template declares) as a candidate for the arguments.
 // `object` is what a member function is called on, or null.
 void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed) {
@@ -2786,6 +2802,8 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         set->list.push(c);
         return;
     }
+    // (Which keep_enum_operators would leave out: before any conversion is looked at.)
+    if (set->no_class && !c.is_template && object == nullptr && !is_unresolved(s, type) && !takes_enumeration(s, ft, args, argc, false)) return;
     if (!is_unresolved(s, ft.a)) c.result = ft.a;
     u32 declared = 0;
     bool pack = false;
@@ -4232,18 +4250,7 @@ void keep_enum_operators(Set* set, const Expr* operands, u32 count) {
         QualType function = c.decl != 0 ? decl_type(s, c.decl, c.inst) : 0;
         bool keep = true;
         if (function != 0 && !is_unresolved(s, function) && canonical_type(s, function).kind == TypeKind::Function) {
-            const Type ft = canonical_type(s, function);
-            keep = false;
-            for (u32 k = 0; k < count && k < ft.c && !keep; ++k) {
-                // (A reversed candidate was given the operands swapped.)
-                u32 operand = c.reversed && count == 2 ? 1 - k : k;
-                QualType enumeration = canonical(s, operands[operand].type) & ~kQualMask;
-                if (type_of(s, enumeration).kind != TypeKind::Enum) continue;
-                Type pt = canonical_type(s, s->type_lists.data[ft.b + k]);
-                QualType param = canonical(s, s->type_lists.data[ft.b + k]);
-                if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) param = canonical(s, pt.a);
-                keep = (param & ~kQualMask) == enumeration;
-            }
+            keep = takes_enumeration(s, canonical_type(s, function), operands, count, c.reversed);
         }
         if (keep) set->list.data[kept++] = c;
     }
@@ -4298,6 +4305,9 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     set.directives_at = local_count != 0 || using_count != 0 ? operator_at : 0;
     bool members_only = name == kNameOperatorCall || name == kNameOperatorSubscript || name == kNameOperatorTok + static_cast<u32>(Tok::Equal) ||
                         name == kNameOperatorTok + static_cast<u32>(Tok::Arrow);
+    bool any_class = false;
+    for (u32 i = 0; i < count; ++i) any_class = any_class || canonical_type(s, operands[i].type).kind == TypeKind::Record;
+    set.no_class = !any_class;
     add_member_candidates(&set, name, &operands[0], operands + 1, count - 1, false);
     if (!members_only) add_nonmember_candidates(&set, function, name, operands, count, false);
     if (with_reversed && count == 2) {
@@ -4305,8 +4315,6 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
         add_member_candidates(&set, name, &swapped[0], swapped + 1, 1, true);
         add_nonmember_candidates(&set, function, name, swapped, 2, true);
     }
-    bool any_class = false;
-    for (u32 i = 0; i < count; ++i) any_class = any_class || canonical_type(s, operands[i].type).kind == TypeKind::Record;
     if (!any_class) keep_enum_operators(&set, operands, count);
     out = choose(&set);
     temp_end(temp);

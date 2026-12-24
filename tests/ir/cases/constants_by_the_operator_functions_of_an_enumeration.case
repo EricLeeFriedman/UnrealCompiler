@@ -15,9 +15,24 @@ constexpr int operator~(W){return 33;} constexpr bool operator!(W){return true;}
 static int t10(){ return S<!W::A>::h()+S<(W::A==9)>::h()+S<(W::A!=9)>::h()*10; }
 static int t5(){ return S<W::A+W::B>::h(); }
 static int t6(){ int a[L|C]; return sizeof(a)/4; }
+
 static int t7(){ switch(77){ case L|C: return 1; default: return 0;} }
-enum X{ x0 = L|C }; int t8(){ return x0; }
+enum X{ x0 = L|C };
+static int t8(){ return x0; }
 static int t9(){ return S<~W::A>::h(); }
+typedef S<W::A+W::B> TT;
+static int t11(){ return TT::h(); }
+struct Mem { S<W::A+W::B> m; static const int k = W::A+W::B; enum { e = W::A+W::B }; int arr[W::A+W::B]; int bf : W::A+W::B; };
+static int t12(){ return decltype(Mem::m)::h()*100 + Mem::k*10 + Mem::e; }
+static int t13(){ Mem m; m.bf=300; return sizeof(m.arr)*10 + (m.bf==300); }
+template<W w> struct Tw { using X = S<w+W::B>; static int g(){ return X::h(); } };
+static int t14(){ return Tw<W::A>::g(); }
+constexpr int gg = W::A+W::B;
+static int t15(){ return gg; }
+struct Dv : S<~W::A> {};
+static int t16(){ return Dv::h(); }
+namespace other { enum class Q{A=1,B=2}; constexpr bool operator<(Q,Q){return false;} }
+static int t17(){ return S<(other::Q::A<other::Q::B)>::h()+2; }
 }
 static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
 int run() {
@@ -30,6 +45,14 @@ int run() {
     h = add(h, n0::t5());
     h = add(h, n0::t6());
     h = add(h, n0::t7());
+    h = add(h, n0::t8());
     h = add(h, n0::t9());
+    h = add(h, n0::t11());
+    h = add(h, n0::t12());
+    h = add(h, n0::t13());
+    h = add(h, n0::t14());
+    h = add(h, n0::t15());
+    h = add(h, n0::t16());
+    h = add(h, n0::t17());
     return static_cast<int>(h & 0x7fffffffu);
 }

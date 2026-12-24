@@ -2768,6 +2768,7 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 if (!ok) break;
                 u32 decl = declare(p, DeclKind::TemplateValueParam, d.has_name ? d.name : 0, d.has_name ? d.name_tok : ds.first_tok,
                                    head->scope, d.is_pack ? kDeclPack : 0);
+                for (u32 t = d.first_tok; t < d.end_tok; ++t) p->has_reference_parameters |= p->toks.data[t].kind == Tok::Amp;
                 adopt(p, &ds.orphans, decl);
                 adopt(p, &d.params, decl);
                 if (decl != 0) {

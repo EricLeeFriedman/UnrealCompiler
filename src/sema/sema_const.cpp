@@ -834,6 +834,10 @@ Value value_of_arg(const Sema* s, const TArg& arg) {
     }
     Value v = make_value(arg.value, 64, false);
     if (arg.type == 0) return v;
+    if (arg.reserved == kArgFloating) {
+        v.type = arg.type;
+        return v;
+    }
     if (arg.reserved == kArgFunction && canonical_type(s, arg.type).kind == TypeKind::Pointer && canonical_type(s, canonical_type(s, arg.type).a).kind == TypeKind::Function) {
         // (A function's address: see function_address_value.)
         v.is_unsigned = true;
@@ -936,7 +940,7 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 if (!find_binding(s, e->env.inst, n.ref, &arg) || arg.kind != ArgKind::Value) return 0;
                 if (arg.reserved == kArgObject || (arg.reserved == kArgParamObject && arg.reserved2 == 0)) return arg.type;
                 // (One declared "auto": the value's own type, which an element of a pack of them has apart from the others.)
-                if (arg.reserved == 0 && arg.reserved2 == kArgAutoType) return arg.type;
+                if (arg.reserved == kArgFloating || (arg.reserved == 0 && arg.reserved2 == kArgAutoType)) return arg.type;
                 if (arg.reserved != kArgVariable) return 0;
                 return canonical_type(s, arg.type).kind == TypeKind::Pointer ? 0 : arg.type;
             }
@@ -11399,6 +11403,42 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     return false;
 }
 
+bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
+    Eval e = {s, env, Why::None, nullptr, 0};
+    if (eval(&e, node, out, 0) && (is_floating(s, *out) || !own_kind(s, *out))) return true;
+    *why = e.why == Why::None ? Why::Constant : e.why;
+    return false;
+}
+
+TArg arg_of_value(Sema* s, const Value& v) {
+    TArg arg = {};
+    arg.kind = ArgKind::Value;
+    arg.type = v.type;
+    arg.value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+    if (is_floating(s, v)) {
+        arg.reserved = kArgFloating;
+        arg.type = canonical(s, v.type) & ~kQualMask;
+        return arg;
+    }
+    if (function_address_value(s, v)) arg.reserved = kArgFunction;  // (a function's address)
+    if (v.type == 0) {
+        arg.reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
+    } else if (!is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::MemberPointer &&
+               canonical_type(s, canonical_type(s, v.type).a).kind != TypeKind::Function) {
+        arg.reserved = kArgMember;  // (a pointer to a data member, "mptr" of "constexpr int X::* mptr = &X::y;")
+        arg.type = canonical(s, v.type);
+    }
+    return arg;
+}
+
+bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out) {
+    if (in.reserved != kArgFloating || !is_floating_type(s, type)) return false;
+    *out = in;
+    out->type = type_of(s, type).canonical & ~kQualMask;
+    out->value = floating_value(s, as_double(value_of_arg(s, in)), out->type).bits;
+    return true;
+}
+
 u8 never_constant_node(Sema* s, u32 node, Env env) {
     Eval e = {s, env, Why::None, nullptr, 0};
     Value out = {};
@@ -12214,7 +12254,7 @@ bool braced_object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
 
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
     // (An object, or a number the class's constructor takes: "B<42>" for "template <A a>".)
-    if ((in.reserved != kArgObject && in.reserved != 0) || in.kind != ArgKind::Value || record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
+    if ((in.reserved != kArgObject && in.reserved != 0 && in.reserved != kArgFloating) || in.kind != ArgKind::Value || record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     own.cap = 4096;
@@ -12606,5 +12646,7 @@ Value value_convert(const Sema* s, Value v, QualType to) {
 }
 
 bool is_function_address(const Sema* s, const Value& v) { return function_address_value(s, v); }
+
+bool floating_type(const Sema* s, QualType t) { return is_floating_type(s, t); }
 
 }  // namespace uc

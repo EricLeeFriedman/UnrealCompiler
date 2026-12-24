@@ -30676,7 +30676,29 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                 bound = reference_to(e, referent, referred);
             }
         } else if (typed.type != 0 && canonical_type(s, from).kind == TypeKind::Record && from != referred) {
-            fail(e, "a reference of a namespace bound to a temporary of another class");
+            // "const Base& r = make_derived();": the temporary is the whole object, of its own class,
+            // which is what is ended with the program, and the reference is bound to its base.
+            u64 base_at = 0;
+            if (canonical_type(s, referred).kind != TypeKind::Record || !class_offset(s, from, referred, &base_at, &down) || down || in_virtual_base(s, from, referred) ||
+                !sema_size_align(s, from, &temporary_size, &temporary_align, &why) || plain_layout(s, from) == nullptr) {
+                fail(e, "a reference of a namespace bound to a temporary of another class");
+            } else {
+                u64 temporary_at = arena_pos(m->scratch);
+                putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(name.len - 1), name.data + 1);
+                temporary = Str{reinterpret_cast<const char*>(m->scratch->base) + temporary_at, arena_pos(m->scratch) - temporary_at};
+                e->static_members = place;
+                e->static_thread = per_thread;
+                e->static_member_count = 1;
+                construct_into(e, from, single == init ? init : single, single == init && in.kind == NodeKind::InitList, temporary);
+                e->static_members = Str{};
+                bound = temporary;
+                if (base_at != 0) {
+                    u64 bound_at = arena_pos(m->scratch);
+                    putf(m->scratch, "getelementptr inbounds (i8, ptr %.*s, i64 %llu)", S(temporary), static_cast<unsigned long long>(base_at));
+                    bound = Str{reinterpret_cast<const char*>(m->scratch->base) + bound_at, arena_pos(m->scratch) - bound_at};
+                }
+                held = from;
+            }
         } else if (!sema_size_align(s, referred, &temporary_size, &temporary_align, &why) || temporary_size == 0 ||
                    (canonical_type(s, referred).kind == TypeKind::Record && plain_layout(s, referred) == nullptr)) {
             fail(e, "a reference of a namespace bound to a temporary of this type");

@@ -962,6 +962,11 @@ Scalar scalar_of(Sema* s, QualType type) {
 // The type of a value in a register.
 enum : u32 { kHvaElements = 14 };
 
+// What the build's backend is given for every function (-msse4.2): a function's own
+// "target-features" replace those rather than add to them, so they are written first, as clang
+// writes every function's, and the function's own after them.
+constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87";
+
 enum : u32 { kFeatureAvx = 1u << 4 };  // in Emit::features
 
 // Whether a value of `sc` in a register is in a ymm one: a vector of 32 bytes, or __vectorcall's
@@ -971,6 +976,12 @@ enum : u32 { kFeatureAvx = 1u << 4 };  // in Emit::features
 static bool in_ymm(Scalar sc) {
     if (sc.kind == kVector) return sc.lanes * sc.bits == 256;
     return sc.kind == kHva && (sc.bits >> 3) >= 8;  // (reg_type's elements from "<8 x float>" on)
+}
+
+// The attributes of a function made to call another, after its parameters: AVX where the result
+// it passes on is in a ymm register (in_ymm).
+static void put_forwarded_features(Arena* out, Scalar result) {
+    if (in_ymm(result)) putf(out, " \"target-features\"=\"%s,+avx\"", kBuildFeatures);
 }
 
 const char* reg_type(Scalar sc) {
@@ -11265,7 +11276,9 @@ Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
             }
             putf(e->scratch, " %%a%u", i);
         }
-        put(e->scratch, str_lit(") {\nL0:\n  "));
+        put(e->scratch, str_lit(")"));
+        put_forwarded_features(e->scratch, result.scalar);
+        put(e->scratch, str_lit(" {\nL0:\n  "));
         bool returns_value = result.how == kPassScalar || result.how == kPassCoerced;
         if (returns_value) put(e->scratch, str_lit("%r = "));
         putf(e->scratch, "call %.*s @\"lambda.%u\"(ptr null", S(result_type), info.number);
@@ -28347,10 +28360,6 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     return emit_call(e, node, 0, 0, 0, false, args, argc, false);
 }
 
-// What the build's backend is given for every function (-msse4.2): a function's own
-// "target-features" replace those rather than add to them, so they are written first, as clang
-// writes every function's, and the function's own after them.
-constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87";
 
 // Writes the instruction sets `e`'s function turned out to need after its parameters: those of
 // its calls of the compiler's own functions ("sha1rnds4" through a macro, "_mm_sha1rnds4_epu32"),
@@ -33322,7 +33331,9 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
     u64 ret_at = arena_pos(m->scratch);
     if (sret) putf(m->scratch, ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
     Str ret = Str{reinterpret_cast<const char*>(m->scratch->base) + ret_at, arena_pos(m->scratch) - ret_at};
-    putf(m->out, "define linkonce_odr dso_local %.*s @\"%.*s\"(ptr %%this%.*s%.*s) comdat {\nL0:\n", S(returned), S(name), S(ret), S(params));
+    putf(m->out, "define linkonce_odr dso_local %.*s @\"%.*s\"(ptr %%this%.*s%.*s)", S(returned), S(name), S(ret), S(params));
+    put_forwarded_features(m->out, result.scalar);
+    put(m->out, str_lit(" comdat {\nL0:\n"));
     put_thunk_this(m->out, adjust, vtordisp);
     bool value = !str_eq(returned, str_lit("void"));
     putf(m->out, "  %s%scall %.*s @\"%.*s\"(ptr %%t0%.*s", value ? "%t1 = " : "", sig != 0 ? "" : "tail ", S(returned), S(target), S(ret));

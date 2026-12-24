@@ -1,6 +1,6 @@
 ; expect: 0
 ; What a pointer to a virtual member function points to: three instructions, and every argument register as it came.
-; bytes 0: 488b01488b4010ffe0
+; bytes 1: 488b01488b4010ffe0
 target triple = "x86_64-pc-windows-msvc"
 @table = internal constant [3 x ptr] [ptr null, ptr @one, ptr @two]
 define void @thunk(ptr %this, ...) "thunk" {

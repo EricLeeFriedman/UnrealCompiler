@@ -212,7 +212,8 @@ enum class NameExists : u8 {
     No,
 };
 // Moves over "(name)", to the "{". False, with an error, where there is no such thing.
-bool parse_exists_condition(Parser* p, NameExists* exists);
+// `dependent`: set where the name is one of a template's parameter, "T::x", which only an instance can answer.
+bool parse_exists_condition(Parser* p, NameExists* exists, bool* dependent = nullptr);
 // At the "{" of a group that is not read: steps over it. `condition` is the token of the "(" before.
 bool skip_exists_group(Parser* p, u32 condition, bool known);
 

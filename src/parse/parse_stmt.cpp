@@ -197,6 +197,31 @@ bool parse_labelled(Parser* p, u32 made) {
     return ok;
 }
 
+// "__if_exists (T::x) { ... }" in a template, at the "{": an "if constexpr (requires { T::x; })"
+// of the group, which each instance takes or not ("requires" asks whether the class has the
+// member, a type one included).
+static bool exists_in_instance(Parser* p, u32 first, u32 condition, NameExists wanted) {
+    const u32 group = p->pos;
+    u32 made = node_new(p, NodeKind::If, first);
+    u32 whole = node_new(p, NodeKind::Requires, condition);
+    u32 requirement = node_new(p, NodeKind::Requirement, condition);
+    p->pos = condition + 1;
+    if (!parse_expression(p)) return false;
+    node_add(p, requirement, p->node);
+    node_add(p, whole, requirement);
+    node_add(p, made, whole);
+    p->pos = group;
+    if (wanted == NameExists::No) node_add(p, made, node_new(p, NodeKind::Null, group));
+    if (!parse_compound_statement(p)) return false;
+    node_add(p, made, p->node);
+    if (made != 0) {
+        p->nodes.data[made].op = 1;
+        p->nodes.data[made].reserved = wanted == NameExists::No ? 2 : 0;
+    }
+    p->node = made;
+    return true;
+}
+
 }  // namespace
 
 bool parse_compound_statement(Parser* p) {
@@ -605,7 +630,11 @@ bool parse_statement(Parser* p) {
                 bump(p);
                 const u32 condition = p->pos;
                 NameExists exists = NameExists::NotKnown;
-                if (!parse_exists_condition(p, &exists)) return false;
+                bool dependent = false;
+                if (!parse_exists_condition(p, &exists, &dependent)) return false;
+                if (dependent && p->tentative == 0) return exists_in_instance(p, first, condition, wanted);
+                // (A group that is the only statement of an "if" or a loop is a block there.)
+                if (exists == wanted) return parse_compound_statement(p);
                 const bool nothing = exists != wanted && exists != NameExists::NotKnown;
                 p->node = node_new(p, nothing ? NodeKind::Null : NodeKind::MsIfExists, first);
                 if (!skip_exists_group(p, condition, nothing)) return false;

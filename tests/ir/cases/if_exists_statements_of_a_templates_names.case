@@ -1,0 +1,11 @@
+struct A { int x; };
+struct B { typedef int U; };
+template <class T> int f() {
+    int r = 0;
+    __if_exists(T::x) { T t{}; t.x = 3; r += t.x; }
+    __if_not_exists(T::x) { r = 50; }
+    __if_exists(T::U) { typename T::U u = 4; r += u; }
+    __if_exists(A::x) { r += 100; }
+    return r;
+}
+int run() { return f<A>() * 1000000 + f<B>() * 1000; }

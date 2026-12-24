@@ -285,7 +285,9 @@ def retarget(source, target):
 
 # (The sysroot declares printf and the rest as functions, which the Windows C library has in a library of
 # its own; its mathematics are in the C library itself.)
-WINDOWS_LIBRARIES = ["-llegacy_stdio_definitions"]
+# The stack is Linux's 8 MB, not Windows' 1 MB: with 1 MB a deeply recursive program dies in both builds
+# (and "passes"), or only in the one whose frames are larger.
+WINDOWS_LINK = ["-llegacy_stdio_definitions", "-Wl,/STACK:8388608"]
 
 
 # How long a program may run, in seconds. Generous: a busy CI machine runs a few at once, and our backend
@@ -314,7 +316,7 @@ def our_module(args, folder):
 
 def link_and_run(clang, folder, module, exe):
     if os.name == "nt":
-        rc, out = sh([clang, "-w", "-O0", module, "-o", exe + ".exe", *WINDOWS_LIBRARIES], folder)
+        rc, out = sh([clang, "-w", "-O0", module, "-o", exe + ".exe", *WINDOWS_LINK], folder)
     else:
         retarget(os.path.join(folder, module), os.path.join(folder, exe + ".host.ll"))
         rc, out = sh([clang, "-w", "-no-pie", "-O0", exe + ".host.ll", "-o", exe, "-lm"], folder)
@@ -329,7 +331,7 @@ def link_and_run(clang, folder, module, exe):
 def compile_and_run(clang, folder, module, exe, level="-O0"):
     """(status, exit status and output): status "pass" when the program ran (whatever it exited with)."""
     if os.name == "nt":
-        rc, out = sh([clang, "-w", level, module, "-o", exe + ".exe", *WINDOWS_LIBRARIES], folder)
+        rc, out = sh([clang, "-w", level, module, "-o", exe + ".exe", *WINDOWS_LINK], folder)
     else:
         retarget(os.path.join(folder, module), os.path.join(folder, exe + ".host.ll"))
         rc, out = sh([clang, "-w", "-no-pie", level, exe + ".host.ll", "-o", exe, "-lm"], folder)

@@ -54,6 +54,9 @@ int pointer_points() {
     Ptr v = {{1, 2, 3}, 4}; v.p[0] = 5; v.p[0]++; v.p[1] += 10; *v.p = *v.p + 1;
     return v.d[0] * 100 + v.d[1] + v.p[2] + v.captured() * 1000;
 }
+struct Bounds { int d[4]; int GetX(int i, int j) { return d[i] + j; } void PutX(int i, int j, int k) { d[i] = j + k; }
+    __declspec(property(get=GetX,put=PutX)) int x[]; __declspec(property(get=GetX,put=PutX)) int y[][][]; int z; };
+int bounds() { Bounds s = {}; s.x[1][2] = 5; s.y[2][1] = 9; return s.x[1][2] * 100 + s.y[2][1] + (int)sizeof(s); }
 P& pick(P& p) { note(7); return p; }
 int idx(int v) { note(v); return v; }
 int val() { note(8); return 5; }
@@ -86,5 +89,6 @@ int run() {
     int chain; chain = p.at[1][1] = 4; out += chain;
     out += review_points();
     out += pointer_points();
+    out += bounds();
     return out;
 }

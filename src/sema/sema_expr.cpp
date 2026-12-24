@@ -4089,15 +4089,12 @@ static bool find_property(Typer* t, u32 node, PropertyUse* out) {
     }
     if (at == 0 || !property_named(t, p->nodes.data[at], out)) return false;
     // ("v.p[0]" of a property declared "int* p" is get's pointer subscripted, not get given an index:
-    // only as many subscripts as it is declared with bounds, "int at[][]", are its arguments.)
-    u32 bounds = 0;
-    for (QualType held = count != 0 ? expr_decl_type(t->s, out->decl, out->inst) : 0; held != 0 && !is_unresolved(t->s, held);) {
-        const Type c = canonical_type(t->s, held);
-        if (c.kind != TypeKind::Array) break;
-        ++bounds;
-        held = c.a;
+    // only a property declared as an array, "int at[]", takes subscripts as arguments, as many as
+    // there are.)
+    if (count != 0) {
+        const QualType held = expr_decl_type(t->s, out->decl, out->inst);
+        if (held != 0 && !is_unresolved(t->s, held) && canonical_type(t->s, held).kind != TypeKind::Array) return false;
     }
-    if (count > bounds) return false;  // (the subscripts past them are read from the value, one by one)
     property_of_qualifier(t->s, p->nodes.data[at].tok, out);
     out->named = at;
     out->index_count = count;

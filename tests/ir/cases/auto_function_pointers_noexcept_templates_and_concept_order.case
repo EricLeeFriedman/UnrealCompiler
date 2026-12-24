@@ -1,0 +1,22 @@
+template <class T> concept Any = true;
+template <class T> concept Stricter = Any<T> && true;
+template <Any T> int ranked(T) { return 1; }
+template <Stricter T> int ranked(T) { return 2; }
+
+template <class T> T identity(T a) noexcept { return a; }
+template <class T> int apply(int (*f)(T), T v) { return f(v); }
+
+int plus_one(int a) noexcept { return a + 1; }
+
+int (&global_ref)(int) = plus_one;
+int (&global_template)(int) = identity;
+
+int run() {
+  int (&t)(int) = identity;
+  auto (&&rr)(int) = plus_one;
+  auto (&r)(int) = plus_one;
+  auto (*q)(int) noexcept = plus_one;
+  auto (*s)(int) = plus_one;
+  int (*p)(int) = identity;
+  return ranked(1) * 10000 + apply(identity, 2) * 1000 + r(3) * 100 + q(4) * 10 + s(5) + p(6) * 100000 + t(7) * 1000000 + rr(8) + global_ref(9) * 3 + global_template(2) * 7;
+}

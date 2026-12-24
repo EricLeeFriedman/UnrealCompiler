@@ -114,8 +114,7 @@ L0:
   %m1 = alloca [1 x i8], align 1
   %m2 = alloca [1 x i8], align 1
   %m3 = alloca [1 x i8], align 1
-  %m4 = alloca [16 x i8], align 4
-  %m5 = alloca [1 x i8], align 1
+  %m4 = alloca [1 x i8], align 1
   %v27 = alloca ptr, align 8
   %v31 = alloca ptr, align 8
   %v33 = alloca ptr, align 8
@@ -126,8 +125,7 @@ L0:
   store ptr @"lambda.4.invoke", ptr %v33, align 8
   store ptr @"lambda.5.invoke", ptr %v37, align 8
   %t0 = load ptr, ptr %v37, align 8
-  call void %t0(ptr sret([16 x i8]) align 4 %m4, i32 5)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v39, ptr align 4 %m4, i64 16, i1 false)
+  call void %t0(ptr sret([16 x i8]) align 4 %v39, i32 5)
   %t1 = load ptr, ptr %v27, align 8
   %t2 = call i32 %t1(i32 4)
   %t3 = load ptr, ptr %v31, align 8
@@ -201,8 +199,6 @@ L0:
   %r = call i32 @"lambda.6"(ptr null, i32 %a0)
   ret i32 %r
 }
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

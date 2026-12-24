@@ -1,0 +1,19 @@
+// C copies a structure from a volatile one wherever it copies a structure: into what is
+// returned, an argument or an initialized object, as a volatile access, as is a copy of a
+// structure with a volatile member.
+struct V { volatile int a; long b; };
+struct P { int x, y, z; };
+struct V given(volatile struct V *q) { return *q; }
+int taken(struct V x) { return x.a + (int)x.b; }
+int argument(volatile struct V *q) { return taken(*q); }
+struct V initialized(volatile struct V *q) { struct V l = *q; return l; }
+int twice(struct V v) { volatile struct V l = v, m = l; return m.a + (int)m.b; }
+void assigned(struct V *v, volatile struct V *q) { *v = *q; }
+int plain(volatile struct P *q) { struct P l = *q; return l.x + l.y * 10 + l.z * 100; }
+int run(void) {
+    volatile struct V v = {1, 2};
+    volatile struct P p = {3, 4, 5};
+    struct V w = {0, 0};
+    assigned(&w, &v);
+    return given(&v).a + argument(&v) * 10 + initialized(&v).b * 100 + twice(w) * 1000 + plain(&p) * 10000;
+}

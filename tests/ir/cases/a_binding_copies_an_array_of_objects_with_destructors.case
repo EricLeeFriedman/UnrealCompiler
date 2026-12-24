@@ -1,0 +1,28 @@
+struct D {
+    int k;
+    static inline int seen = 0;
+    static inline int copies = 0;
+    static inline int fail = 0;
+    D(int v) : k(v) {}
+    D(const D& o) : k(o.k) { if (++copies == fail) throw copies; }
+    ~D() { seen = seen * 3 + k; }
+};
+int run() {
+    for (D::fail = 0; D::fail <= 2; ++D::fail) {
+        D::copies = 0;
+        try {
+            D arr[2] = {D(1), D(2)};
+            auto [a, b] = arr;
+            D::seen += a.k + b.k;
+        } catch (int e) {
+            D::seen += e * 100;
+        }
+    }
+    D::fail = 0;
+    {
+        D rows[2][2] = {{D(3), D(4)}, {D(5), D(6)}};
+        auto [c, d] = rows;
+        D::seen += c[1].k * 1000 + d[0].k * 10000;
+    }
+    return D::seen;
+}

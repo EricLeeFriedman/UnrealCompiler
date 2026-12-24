@@ -1,0 +1,47 @@
+// Members defined outside a class template and outside its specializations written with the same arguments, "B<T>", where only a
+// constraint tells them apart.
+namespace n0 {
+    template <class T> struct B;
+    template <class T> requires (sizeof(T)==4) struct B<T> { typedef int I4; static const typename B<T>::I4 j4 = 0; static int f(); };
+    template <class T> requires (sizeof(T)==4) int B<T>::f() { typename B<T>::I4 i=3; return j4+i; }
+    template <class T> struct B { typedef int I5; static const typename B<T>::I5 j5 = 0; static int f(); };
+    template <class T> int B<T>::f() { typename B<T>::I5 i=5; return i+j5; }
+    int run(){ return B<int>::f()+B<char>::f()*10; }
+}
+namespace n1 {
+    template <class T> struct B { typedef int I5; static const typename B<T>::I5 j5 = 0; static int f();
+    struct In; };
+    template <class T> requires (sizeof(T)==4) struct B<T> { typedef int I4; static const typename B<T>::I4 j4 = 0; static int f();
+    struct In; };  template <class T> int B<T>::f() { typename B<T>::I5 i=5; return i+j5; }
+    template <class U> requires (sizeof(U)==4) int B<U>::f() { typename B<U>::I4 i=3; return j4+i; }
+    template<class T> struct B<T>::In{ I5 a=6; };
+    template<class T> requires (sizeof(T)==4) struct B<T>::In{ I4 a=7; };
+    int run(){ return B<int>::f()+B<char>::f()*10+B<int>::In().a*100+B<char>::In().a*1000; }
+}
+namespace n2 {
+    template<class T> concept C=sizeof(T)==4;
+    template <class T,int N> struct B { static int f(); int g(T,int); };
+    template <C T,int N> struct B<T,N> { static int f(); int g(T,int); };
+    template<class T> struct B<T,3>{ static int f(); };
+    template<class T,int N> int B<T,N>::f(){return 1;}
+    template<C T,int N> int B<T,N>::f(){return 2;}
+    template<typename T,int N> int B<T,N>::g(T,int){return N;}
+    template<C T,int N> int B<T,N>::g(T,int){return N+1;}
+    template<class T> int B<T,3>::f(){return 4;}
+    int run(){ return B<int,1>::f()+B<char,1>::f()*10+B<int,5>().g(1,2)*100+B<char,5>().g(1,2)*1000+B<char,3>::f()*10000; }
+}
+namespace n3 {
+    template<class...T> struct P{ static int f(); };
+    template<class T,class...U> struct P<T,U...>{ static int f(); };
+    template<class...T> int P<T...>::f(){return 1;}
+    template<class T,class...U> int P<T,U...>::f(){return 2;}
+    template<class A,class B> struct Q{ int f(); };
+    template<class A,class B> struct Q<B,A*>{ int f(); };
+    template<class X,class Y> int Q<X,Y>::f(){return 1;}
+    template<class X,class Y> int Q<Y,X*>::f(){return 2;}
+    int run(){ return P<>::f()+P<int>::f()*10+Q<int,int>().f()*100+Q<int,int*>().f()*1000; }
+}
+
+int run() {
+    return n0::run() ^ n1::run() ^ n2::run() ^ n3::run();
+}

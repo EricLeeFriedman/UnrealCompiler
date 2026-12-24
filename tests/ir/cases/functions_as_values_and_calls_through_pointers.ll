@@ -39,7 +39,6 @@ L0:
 
 define dso_local i32 @"?r6@@YAHXZ"() {
 L0:
-  %m0 = alloca [24 x i8], align 8
   %v64 = alloca [16 x i8], align 8
   %v65 = alloca [24 x i8], align 8
   %v66 = alloca [24 x i8], align 8
@@ -57,8 +56,7 @@ L0:
   %t5 = sext i32 0 to i64
   store i64 %t5, ptr %t4, align 8
   %t6 = load ptr, ptr %v64, align 8
-  call void %t6(ptr sret([24 x i8]) align 8 %m0, i32 5, ptr %v65)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v66, ptr align 8 %m0, i64 24, i1 false)
+  call void %t6(ptr sret([24 x i8]) align 8 %v66, i32 5, ptr %v65)
   %t7 = load i64, ptr %v66, align 8
   %t8 = trunc i64 %t7 to i32
   %t9 = getelementptr inbounds i8, ptr %v64, i64 8
@@ -226,8 +224,6 @@ L0:
   %t2 = icmp ne i32 %t1, 0
   ret i1 %t2
 }
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

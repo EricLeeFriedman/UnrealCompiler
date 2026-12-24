@@ -225,21 +225,17 @@ L3:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [16 x i8], align 8
-  %m1 = alloca [16 x i8], align 8
   %v109 = alloca [16 x i8], align 8
   %v110 = alloca [16 x i8], align 8
   %v111 = alloca [8 x i8], align 8
   %v112 = alloca i32, align 4
   %t0 = load atomic volatile ptr, ptr @"?call@@3R6A?AUT@@HH@ZEA" acquire, align 8
-  call void %t0(ptr sret([16 x i8]) align 8 %m0, i32 3, i32 4)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v109, ptr align 8 %m0, i64 16, i1 false)
+  call void %t0(ptr sret([16 x i8]) align 8 %v109, i32 3, i32 4)
   %t1 = getelementptr inbounds i8, ptr %v109, i64 8
   call void @"?destroy@?$coroutine_handle@X@std@@QEBAXXZ"(ptr %t1)
   store i32 1, ptr @"?refuse@@3HA", align 4
   %t2 = load atomic volatile ptr, ptr @"?call@@3R6A?AUT@@HH@ZEA" acquire, align 8
-  call void %t2(ptr sret([16 x i8]) align 8 %m1, i32 1, i32 2)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v110, ptr align 8 %m1, i64 16, i1 false)
+  call void %t2(ptr sret([16 x i8]) align 8 %v110, i32 1, i32 2)
   %t3 = call i64 @"?g@@YA?AUGen@@XZ"()
   store i64 %t3, ptr %v111, align 8
   %t4 = call i32 @"?next@Gen@@QEAAHXZ"(ptr %v111)

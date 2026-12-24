@@ -1,0 +1,29 @@
+// A class whose base has a deleted or private copy cannot be copied, moved or assigned, whether or not it has virtual functions.
+#define EACH(X)                                                                                            \
+    __is_constructible(X##2, X##2) * 8 + __is_constructible(X##2, const X##2&) * 4 +                       \
+        __is_assignable(X##2&, X##2) * 2 + __is_constructible(X##1, X##1)
+#define PAIR(X, ACCESS, VIRTUAL, BODY)          \
+    class X##1 {                                \
+        ACCESS X##1(const X##1&) BODY;          \
+        ACCESS void operator=(const X##1&) BODY; \
+    public:                                     \
+        X##1();                                 \
+        VIRTUAL                                 \
+    };                                          \
+    struct X##2 : X##1 { int a; X##2(int a); };
+#define NOTHING
+PAIR(A, private:, NOTHING, = delete)
+PAIR(B, public:, NOTHING, = delete)
+PAIR(C, private:, virtual ~C1();, = delete)
+PAIR(D, public:, virtual ~D1();, = delete)
+PAIR(E, private:, NOTHING, NOTHING)
+PAIR(F, public:, NOTHING, NOTHING)
+PAIR(G, public:, virtual ~G1();, NOTHING)
+PAIR(H, protected:, virtual ~H1();, NOTHING)
+
+int run() {
+    int v[] = {EACH(A), EACH(B), EACH(C), EACH(D), EACH(E), EACH(F), EACH(G), EACH(H)};
+    unsigned n = 0;
+    for (int i : v) n = n * 16 + i;
+    return static_cast<int>(n);
+}

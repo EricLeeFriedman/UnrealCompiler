@@ -1811,7 +1811,7 @@ L2:
   ret i32 %t16
 L1:
   %cl1 = cleanuppad within none []
-  call void @"??3@YAXPEAX@Z"(ptr %t1) [ "funclet"(token %cl1) ]
+  call void @"??3@YAXPEAX_K@Z"(ptr %t1, i64 32) [ "funclet"(token %cl1) ]
   cleanupret from %cl1 unwind to caller
 }
 
@@ -3168,7 +3168,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 declare i32 @__CxxFrameHandler3(...)
 
-declare dso_local void @"??3@YAXPEAX@Z"(ptr)
+declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
 declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 

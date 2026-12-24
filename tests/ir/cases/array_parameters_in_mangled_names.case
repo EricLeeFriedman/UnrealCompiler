@@ -1,0 +1,28 @@
+// A parameter written as an array is a const pointer in its function's name ("QEA", not "PEA"), whether the array is
+// written there, is a typedef's, or comes from a template argument's member.
+typedef unsigned char Id[16];
+typedef Id Two[2];
+struct Out {
+    int w(const Id u) { return u[0]; }
+    int w2(Id u) { return u[1]; }
+    int w3(const unsigned char u[16]) { return u[2]; }
+    int w5(const Id& u) { return u[3]; }
+};
+int two(const Two t) { return t[1][0]; }
+int rows(Id t[3]) { return t[0][4]; }
+int whole(Id* t) { return (*t)[5]; }
+int plain(int[]) { return 1; }
+int bound(const int[4]) { return 2; }
+int inner(int (*)(Id)) { return 3; }
+int inner_int(int (*)(const int[3])) { return 4; }
+struct T4 { typedef int four[4]; };
+template <class T> int member(typename T::four x) { return x[0]; }
+template <class T> int given(T x) { return x[0]; }
+
+int run() {
+    Id a[2] = {{1, 2, 3, 4, 5, 6}, {7}};
+    int v[4] = {8, 9};
+    Out o;
+    return o.w(a[0]) + o.w2(a[0]) * 10 + o.w3(a[0]) * 100 + o.w5(a[0]) * 1000 + two(a) * 10000 + rows(a) * 100000 +
+           whole(a) * 1000000 + plain(v) + bound(v) + inner(nullptr) + inner_int(nullptr) + member<T4>(v) + given<int[4]>(v);
+}

@@ -1,0 +1,10 @@
+struct B { long long l : 40; long long m : 33; long long n : 64; int p : 7; };
+struct D { long long l : 40 = -2; unsigned long long u : 48 = -1; };
+B a = {-1, -2, -3, -4};
+constexpr B b = {-5, -6, -7, -8};
+D d;
+int run() {
+    static B s = {-9, -10, -11, -12};
+    D x{};
+    return static_cast<int>(a.l + a.m * 3 + a.n * 5 + a.p * 7 + b.l * 11 + b.m * 13 + s.l * 17 + s.m * 19 + d.l * 23 + x.l * 29 + (d.u >> 40));
+}

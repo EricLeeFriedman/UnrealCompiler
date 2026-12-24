@@ -1,0 +1,53 @@
+// Member functions for named objects ("f() &") beside ones for constant objects ("f() const &"): what is
+// no named object, a returned one, a moved one or a member of either, takes the second.
+struct Value { int v; };
+struct Holder {
+    int get() & { return 2; }
+    int get() const & { return 1; }
+    int operator[](int) & { return 2; }
+    int operator[](int) const & { return 1; }
+    int operator()() & { return 2; }
+    int operator()() const & { return 1; }
+    int operator!() & { return 2; }
+    int operator!() const & { return 1; }
+    Value& operator*() & { return own; }
+    const Value& operator*() const & { return shared; }
+    Value* operator->() & { return &own; }
+    const Value* operator->() const & { return &shared; }
+    int* begin() & { return items; }
+    int* end() & { return items + 1; }
+    const int* begin() const & { return others; }
+    const int* end() const & { return others + 2; }
+    Value own{2};
+    static const Value shared;
+    int items[1] = {7};
+    int others[2] = {1, 2};
+};
+const Value Holder::shared{1};
+struct Around { Holder held; };
+struct Through {
+    Holder held;
+    Holder& operator->() & { return held; }
+    Holder operator->() const & { return held; }
+};
+Holder make() { return Holder(); }
+Around make_around() { return Around(); }
+Through make_through() { return Through(); }
+
+int on_named(Holder& h) { return h.get() + h[0] * 10 + h() * 100 + !h * 1000 + (*h).v * 10000 + h->v * 100000; }
+int on_constant(const Holder& h) { return h.get() + h[0] * 10 + h() * 100 + !h * 1000 + (*h).v * 10000 + h->v * 100000; }
+int on_returned() { return make().get() + make()[0] * 10 + make()() * 100 + !make() * 1000 + (*make()).v * 10000 + make()->v * 100000; }
+int on_moved(Holder& h) { return static_cast<Holder&&>(h).get() + make_around().held.get() * 10 + (*static_cast<Holder&&>(h)).v * 100; }
+int through_two(Through& t) { return t->v + make_through()->v * 10; }
+int over_all() {
+    int sum = 0;
+    for (int i : make()) sum += i;  // (the loop names the object)
+    return sum;
+}
+static_assert(__is_same(decltype(*make()), const Value&));
+
+int run() {
+    Holder h;
+    Through t;
+    return on_named(h) + on_constant(h) * 3 + on_returned() * 5 + on_moved(h) * 7 + through_two(t) * 11 + over_all() * 13;
+}

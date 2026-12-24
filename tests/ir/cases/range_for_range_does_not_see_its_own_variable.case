@@ -1,0 +1,23 @@
+// The range of a range-based for is looked up before the loop's own variable is declared: "for (auto x : x)".
+struct P { int a, b; };
+struct L {
+    P p[2];
+    const P* begin() const { return p; }
+    const P* end() const { return p + 2; }
+};
+struct Q {
+    int* a;
+    int n;
+    int* begin() const { return a; }
+    int* end() const { return a + n; }
+};
+int one(const Q& x) { int n = 0; for (auto x : x) n = n * 10 + x; return n; }
+int two(const L& a) { int n = 0; for (const auto& [a, _] : a) n = n * 10 + a; return n; }
+int three(L* b) { int n = 0; for (auto [a, b] : *b) n = n * 10 + b; return n; }
+
+int run() {
+    int v[3] = {1, 2, 3};
+    Q q = {v, 3};
+    L l = {{{4, 5}, {6, 7}}};
+    return one(q) * 10000 + two(l) * 100 + three(&l);
+}

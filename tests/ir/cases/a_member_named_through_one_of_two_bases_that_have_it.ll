@@ -898,16 +898,7 @@ $"??_7B@@6B@" = comdat any
 
 $"??_7W@@6BB@@@" = comdat any
 
-define linkonce_odr dso_local i32 @"?g@X@@WDA@EAAHXZ"(ptr %this) comdat {
-L0:
-  %t0 = getelementptr i8, ptr %this, i64 -48
-  %t1 = tail call i32 @"?g@X@@UEAAHXZ"(ptr %t0)
-  ret i32 %t1
-}
-
-$"?g@X@@WDA@EAAHXZ" = comdat any
-
-@"??_7W@@6BV@@@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?g@X@@WDA@EAAHXZ"], comdat, align 8
+@"??_7W@@6BV@@@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?g@X@@UEAAHXZ"], comdat, align 8
 
 $"??_7W@@6BV@@@" = comdat any
 

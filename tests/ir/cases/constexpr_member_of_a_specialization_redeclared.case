@@ -1,0 +1,24 @@
+// A constexpr static member of an explicit specialization, redeclared outside the class after it was used, as C++14 had to
+// (LLVM's FloatData): it is made where it is used.
+template <class F> struct Data {};
+template <> struct Data<float> { static const unsigned long long n = 3; static constexpr const char* spec = "%af"; };
+template <> struct Data<double> { static constexpr const char* spec = "%a"; static constexpr int k = 4; };
+struct Plain { static constexpr int k = 5; static const int j = 6; };
+int use(const int& i) { return i; }
+template <class F> struct Literal {
+    int print() { return Data<F>::spec[1]; }
+    int size() { return use(Data<F>::k); }
+};
+const char* const* where() { return &Data<double>::spec; }
+constexpr const char* Data<float>::spec;
+constexpr const char* Data<double>::spec;
+constexpr int Data<double>::k;
+const unsigned long long Data<float>::n;
+constexpr int Plain::k;
+const int Plain::j;
+
+int run() {
+    Literal<float> a;
+    Literal<double> b;
+    return a.print() + b.print() + b.size() * 1000 + (*where())[0] + use(Plain::k) * 10000 + use(Plain::j) * 100000;
+}

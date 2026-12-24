@@ -693,6 +693,7 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
     }
     u32 scope = p->decls.data[def].own_scope;
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+    QualType picked_to = 0;  // what the template in *pick_fn converts to
     u32 steps = 0;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
@@ -723,14 +724,30 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
             }
             u32 made = 0;
             int fits = !contextual && d.target != 0 && has_keyword(s, d.target, Kw::explicit_) ? 0 : deduce_conversion(s, x, env, wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? wanted.a : to, &made);
+            const QualType made_type = fits == 1 && (category != 0 || object_quals != 0) ? decl_type(s, d.target, made) : 0;
+            const u32 made_flags = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type).flags : 0;
+            if (made_flags != 0) {
+                // (As for a function that is no template, below: by what its qualifiers let the object be.)
+                const bool any_object = (made_flags & kTypeConst) != 0 && (made_flags & kTypeVolatile) == 0;
+                if (category == kLvalue && (made_flags & kTypeRefRValue)) continue;
+                if (category != 0 && category != kLvalue && (made_flags & kTypeRefLValue) && !any_object) continue;
+                if ((object_quals & kQualConst) && !(made_flags & kTypeConst)) continue;
+            }
             if (fits < 0) *unknown = true;
             if (fits == 1) *any = true;
+            if (fits == 1 && pick_fn != nullptr && *pick_fn != 0 && *pick_fn != ~0u && p->decls.data[*pick_fn].kind == DeclKind::FunctionTemplate && category != 0 &&
+                category != kLvalue && (made_flags & (kTypeRefLValue | kTypeRefRValue)) && picked_to != 0 && picked_to == canonical(s, conversion_target(s, d.target, made))) {
+                // ("operator T() const&" beside "operator T() &&", of an rvalue: the second, and what follows is the same.)
+                if (made_flags & kTypeRefRValue) *pick_fn = x;
+                continue;
+            }
             if (fits != 0 && pick_fn != nullptr) {
                 // (The only one, made for the type wanted: that template, nothing converted after
                 // it. Made for two types, FVariant's "operator T()" to an FName and to an FString,
                 // it is two functions, which tell two conversions apart no better.)
                 bool only = fits == 1 && *pick_fn == 0;
                 *pick_fn = only ? x : ~0u;
+                if (only && made_type != 0) picked_to = canonical(s, conversion_target(s, d.target, made));
                 if (only) *pick = conv_of(Rank::Exact);
                 if (only) *pick_target = 0;
             }
@@ -6395,6 +6412,8 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     bool chosen_explicit = false;
     bool ambiguous = false;
     u32 chosen_flags = 0;
+    u32 for_lvalues = 0;  // a template's "operator T() const&", for an rvalue where nothing else is
+    u32 for_lvalues_inst = 0;
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
@@ -6413,6 +6432,15 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
                 u32 made_flags = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type).flags : 0;
                 if (rvalue && (made_flags & kTypeRefLValue) && (!(made_flags & kTypeConst) || (made_flags & kTypeVolatile))) continue;
                 if (lvalue && (made_flags & kTypeRefRValue)) continue;
+                if (is_const && (made_flags & kTypeRefRValue) && !(made_flags & kTypeConst)) continue;
+                // (For an rvalue "operator T() &&" before "operator T() const&", whichever is declared first.)
+                if (rvalue && (made_flags & kTypeRefLValue)) {
+                    if (for_lvalues == 0) {
+                        for_lvalues = d.target;
+                        for_lvalues_inst = made;
+                    }
+                    continue;
+                }
                 *inst = made;
                 return d.target;
             }
@@ -6461,6 +6489,10 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     if (ambiguous) {
         *ambiguous_out = true;
         return 0;
+    }
+    if (chosen == 0 && for_lvalues != 0) {
+        *inst = for_lvalues_inst;
+        return for_lvalues;
     }
     if (chosen == 0) chosen = deleted;
     if (chosen != 0) return chosen;

@@ -311,6 +311,27 @@ bool parse_template_args(Parser* p) {
     return true;
 }
 
+static bool names_value(DeclKind kind) {
+    return kind == DeclKind::Function || kind == DeclKind::FunctionTemplate || kind == DeclKind::Var || kind == DeclKind::Field || kind == DeclKind::Param ||
+           kind == DeclKind::Enumerator || kind == DeclKind::TemplateValueParam;
+}
+
+// The class or enum that `decl`, a function or variable found before "::", hides in its own scope, [basic.scope.hiding]/2: "int v; struct v
+// { static int a; }; int v::a;". `decl` itself where it hides none, or is no function or variable.
+// (A using-declaration names both.)
+static u32 hidden_type(const Parser* p, u32 decl) {
+    const NameKind named = classify(p, decl);
+    if (named != NameKind::Value && named != NameKind::FuncTemplate) return decl;
+    for (u32 steps = 0; p->decls.data[decl].kind == DeclKind::UsingDecl && p->decls.data[decl].target != 0 && steps < 8; ++steps) decl = p->decls.data[decl].target;
+    if (!names_value(p->decls.data[decl].kind)) return decl;
+    const u32 scope = p->decls.data[decl].scope;
+    for (u32 at = p->decls.data[decl].prev_named; at != 0; at = p->decls.data[at].prev_named) {
+        const Decl& d = p->decls.data[at];
+        if (d.scope == scope && (d.kind == DeclKind::Class || d.kind == DeclKind::Enum)) return at;
+    }
+    return decl;
+}
+
 bool parse_name(Parser* p, NameInfo* out, u32 mode) {
     *out = {};
     u32 ctx = 0;  // the scope to look the next component up in, when `qualified` and not `dependent`
@@ -437,6 +458,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
 
         if (!dependent) {
             decl = qualified ? lookup_member(p, ctx, name) : lookup_unqualified(p, name);
+            if (at(p, Tok::ColonColon)) decl = hidden_type(p, decl);
             if (!qualified && decl != 0 && (at(p, Tok::ColonColon) || (mode & kNameNamespace))) {
                 // Before "::" only a namespace, a type or a template is meant: a function or a
                 // variable of that name nearer by is passed over ("DebugDraw::Shapes()" inside
@@ -446,9 +468,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                 u32 saved_scope = p->scope;
                 for (u32 steps = 0; steps < 16 && decl != 0; ++steps) {
                     DeclKind found_kind = p->decls.data[decl].kind;
-                    bool is_value = found_kind == DeclKind::Function || found_kind == DeclKind::FunctionTemplate || found_kind == DeclKind::Var ||
-                                    found_kind == DeclKind::Field || found_kind == DeclKind::Param || found_kind == DeclKind::Enumerator ||
-                                    found_kind == DeclKind::TemplateValueParam;
+                    bool is_value = names_value(found_kind);
                     // (Where only a namespace is meant, a class or another type too, [basic.lookup.udir].)
                     if (mode & kNameNamespace) is_value = is_value || found_kind == DeclKind::Class || found_kind == DeclKind::Enum || found_kind == DeclKind::Typedef;
                     if (!is_value) break;
@@ -481,6 +501,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                     }
                     p->scope = outer;
                     decl = lookup_unqualified(p, name);
+                    if (!(mode & kNameNamespace)) decl = hidden_type(p, decl);
                 }
                 p->scope = saved_scope;
                 if (decl == 0) {
@@ -512,6 +533,9 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             }
             if (decl != 0) {
                 kind = classify(p, decl);
+                // (Before "::" the function or variable that hides the class or enum does not count.)
+                const DeclKind named = p->decls.data[decl].kind;
+                if (at(p, Tok::ColonColon) && (named == DeclKind::Class || named == DeclKind::Enum)) kind = NameKind::Type;
             } else if (p->lookup_dependent || through_template) {
                 // A specialization of the qualifying template may declare it.
                 kind = NameKind::Dependent;

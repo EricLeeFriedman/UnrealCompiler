@@ -141,6 +141,7 @@ CXX/temp/temp.decls/temp.class.spec/temp.class.spec.mfunc/p1.cpp
 CXX/temp/temp.decls/temp.class/temp.mem.func/p1-retmem.cpp
 CXX/temp/temp.decls/temp.class/temp.mem.func/pr5056.cpp
 CXX/temp/temp.decls/temp.fct/temp.func.order/p2.cpp
+CXX/temp/temp.decls/temp.fct/temp.func.order/p3.cpp
 CXX/temp/temp.decls/temp.fct/temp.func.order/p5.cpp
 CXX/temp/temp.decls/temp.fct/temp.over.link/p4.cpp
 CXX/temp/temp.decls/temp.variadic/deduction.cpp
@@ -385,6 +386,7 @@ SemaCXX/attr-notail.cpp
 SemaCXX/bitfield.cpp
 SemaCXX/bool-increment-SFINAE.cpp
 SemaCXX/builtin-exception-spec.cpp
+SemaCXX/builtin-ptrtomember-overload.cpp
 SemaCXX/builtin-std-move-nobuiltin.cpp
 SemaCXX/builtin_objc_msgSend.cpp
 SemaCXX/builtins-elementwise-math.cpp
@@ -402,6 +404,7 @@ SemaCXX/coroutine-dealloc.cpp
 SemaCXX/coroutine-no-move-ctor.cpp
 SemaCXX/crash-GH121274.cpp
 SemaCXX/cxx11-unused.cpp
+SemaCXX/cxx14-compat.cpp
 SemaCXX/cxx1z-class-template-argument-deduction.cpp
 SemaCXX/cxx20-constinit.cpp
 SemaCXX/cxx23-assume-disabled.cpp
@@ -465,6 +468,7 @@ SemaCXX/pragma-pack.cpp
 SemaCXX/pragma-unused.cpp
 SemaCXX/predefined-expr-msvc.cpp
 SemaCXX/prefetch-enum.cpp
+SemaCXX/ptrtomember-overload-resolution.cpp
 SemaCXX/qualified-member-enum.cpp
 SemaCXX/recursive-lambda.cpp
 SemaCXX/restrict-this.cpp

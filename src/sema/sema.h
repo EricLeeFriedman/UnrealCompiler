@@ -174,6 +174,14 @@ enum : u8 {
                        // its instance << 32; the object its constructor makes of the elements, once the
                        // parameter's type is known, is a kArgObject
 };
+enum : u8 {
+    kArgLambda = 10,   // TArg::reserved of a Value: the function a lambda that captures nothing converts to, "+[] { return 4; }":
+                       // `value` the closure's type | where its object is in Sema::const_cells << 32, and `type` the pointer's
+};
+enum ArgumentLambda : u64 {
+    kLambdaWrittenThere = 1,  // "B<[] { return 4; }>", or the default of a parameter
+    kLambdaOfVariable = 2,    // "constexpr auto f = [] { return 4; };" and "B<f>"
+};
 struct TArg {
     ArgKind kind;
     u8 reserved;
@@ -523,6 +531,7 @@ enum class DiagCode : u16 {
     AmbiguousReference,
     BitFieldTooWide,
     ConstexprNotConstant,
+    NotConstantExpression,
     JumpOutsideLoop,
     CaseOutsideSwitch,
     UndeclaredLabel,
@@ -556,8 +565,13 @@ enum class DiagCode : u16 {
     FormatArgumentType,
     DeprecatedCopy,
     UnusedResult,
+    UnusedButSetVariable,
+    UnusedButSetParameter,
+    UnusedComparison,
     ImplicitFallthrough,
     IncompleteType,
+    IncompletePointee,
+    IncompleteCast,
     MemberWithoutObject,
     MemberInitializerName,
     ThisOutsideMember,
@@ -592,6 +606,7 @@ enum class DiagCode : u16 {
     LocalRedefined,
     VariableConflicting,
     FunctionConflicting,
+    DefinesNoMember,
     FunctionWithoutType,
     MemberRedeclared,
     SpecifiersDoNotFit,
@@ -623,6 +638,20 @@ struct SemaDiag {
     u16 code;     // DiagCode
 };
 UC_ASSERT_PLAIN_DATA(SemaDiag);
+
+// Sema::class_words: what going over a class definition's tokens found, and what they were gone over for.
+constexpr u32 kClassWordsPackedAsked = 1;
+constexpr u32 kClassWordsPacked = 2;     // says "__attribute__((packed))" (says_packed)
+constexpr u32 kClassWordsAccessAsked = 4;
+constexpr u32 kClassWordsOneAccess = 8;  // its fields are all of one access (fields_same_access)
+
+// The "{" and the token after the "}" of a lambda's body (0, 0 where it has none), and the token the lambda is at.
+struct LambdaSpan {
+    u32 tok;
+    u32 open;
+    u32 close;
+};
+UC_ASSERT_PLAIN_DATA(LambdaSpan);
 
 struct Sema {
     Parser* p;
@@ -793,6 +822,7 @@ struct Sema {
                                         //   lambda: an answer it changed during is not kept, it may be known later
     u32 cut_retries;                    // how many failures were not recorded for that (limited by kMaxCutRetries)
     u32 depth_cuts;                     // how many times the limit on that nesting cut an operand short
+    HashMap<u64, u64> argument_lambdas;  // the Lambda nodes whose closures are template arguments (closure_value_arg), and how: ArgumentLambda
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and
                                          //   << 32 the Lambda whose body it is in, if any
     HashMap<u64, u64> deductions;       // a hash of a function template and a call's argument types to what
@@ -827,6 +857,16 @@ struct Sema {
                                        //   are always the same (sema_const.cpp keeps_result)
     Array<u32> lambda_nodes;      // the Lambda nodes among the first lambda_nodes_seen nodes, in order
     u32 lambda_nodes_seen;        //   (sema_expr.cpp lambdas_around)
+    Array<LambdaSpan> lambda_spans;  // for each of lambda_nodes, the tokens its body is between
+    HashMap<u64, u32> lambdas_around_lambdas;  // a function's body << 32 | a Lambda node to the lambda in that body it is
+                                               //   written in, + 1 (0: not in the body), as lambda_around finds it
+    HashMap<u32, u32> local_numbers;  // a class in a function no other object file defines, or in a lambda, to its number
+                                      //   among those of its name there (put_local_home)
+    HashMap<u32, u32> class_words;  // a class definition to what its tokens say, kClassWords..., once asked for
+    HashMap<u32, u32> destroyed;    // a canonical class type to whether ending an object of it runs a destructor
+                                    //   (needs_destruction in ir_emit.cpp): 1 no, 2 yes
+    HashMap<u64, u32> own_specials[5];  // a class definition | instance << 32 to own_special's answer in ir_emit.cpp,
+                                        //   for each of the functions it is asked for
     HashMap<u32, u32> trait_ids;  // an identifier to the type trait it names
     u32 depth;                    // instantiations in progress, to stop a runaway
     // Expressions, by Node, once asked about (sema_expr.cpp).

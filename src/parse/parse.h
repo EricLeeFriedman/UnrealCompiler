@@ -536,6 +536,7 @@ struct Parser {
     u32 pp_count;                   // how many of the preprocessor's tokens were taken
     Array<PpCall> calls;            // the macro calls the tokens come from, in token order
     u32 pp_calls;                   // how many of the preprocessor's were taken
+    u32 pointer_words_from;         // the tokens before it were gone over for "__uptr" and "__sptr" as names
     Array<u32> linker_pragmas;      // #pragma comment(lib | linker, ...) and detect_mismatch: first token in pp->out, count
     // In a precompiled prefix's image (ir_look_over_prefix, ir/ir.h): the declarations before
     // `looked_over` are the prefix's, and of those the generator goes over only the ones listed,
@@ -558,6 +559,7 @@ struct Parser {
     u32 class_depth;    // classes being defined around the current token
     u32 template_depth; // template parameter lists around the current token
     u8 module_unit;     // after "module M;": 1 for an implementation unit, 2 for "export module M;", 0 before any
+    bool module_imported;  // after "import M;" or "import <h>;", whose declarations are not read
     u32 no_greater;     // > 0: a top-level '>' ends the expression (inside template arguments)
     u32 member_object;  // the Node of the object a member's name after "." or "->" is being read for, or 0
     u32 targ_type;      // > 0: reading a template argument as a type-id, where a qualified name

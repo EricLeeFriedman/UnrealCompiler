@@ -1132,7 +1132,7 @@ of its job line. The clang `-verify` conformance run uses it.
 
 Warnings are off by default, so an engine build prints none. clang-cl style flags turn them on,
 in a compile through `ucc.exe` and in `ucc-frontend` alike: `-W<name>`, `-Wno-<name>`, and the
-groups `-Wall` (unused variables, labels and results, printf formats, self-comparisons), `-Wextra` (those,
+groups `-Wall` (unused variables (set ones too), labels and results, printf formats, self-comparisons), `-Wextra` (those,
 unused parameters and signed/unsigned comparisons), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `/W0` to `/W4`
 change nothing yet. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
 compiler's own include directory, and so the MSVC STL), or included by a relative name from such a
@@ -1143,6 +1143,15 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - **`-Wunused-parameter`**: a named parameter of a defined function (templates included) that is
   never used; not a pack, or a parameter with attributes. `#pragma unused(a, b)` marks parameters
   as used.
+- **`-Wunused-comparison`** (also under `-Wunused`, `-Wunused-value`, `-Wall` and
+  `-Weverything`): a statement that compares and throws the answer away (`x == 1;`), built in or
+  by an operator that returns a value. Not where a macro wrote the operator; not in templates or lambdas. The clang-verify harness passes it, as clang has it
+  on by default.
+- **`-Wunused-but-set-variable`** (also under `-Wunused` and `-Wall`): a local of scalar, enum
+  or pointer type (in C a structure too) that is given values and never read (`x = 1;`, `x += 2;`,
+  `x++;`). A step or compound assignment of a volatile object reads it. Not in templates, lambdas
+  or classes.
+- **`-Wunused-but-set-parameter`** (in `-Wextra` and `-Weverything`): the same of a parameter.
 - **`-Wunused-label`**: a label that no `goto` names.
 - **`-Wformat`**: a printf-family call (or a function declared `format(printf, n, m)`) whose
   literal format has more or fewer conversions than arguments, or an argument whose type does

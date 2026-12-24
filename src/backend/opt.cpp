@@ -73,7 +73,13 @@ void put_note(CarryNotes* k, u32 note, u32 at, u32 block_start) {
         if (n.flags & NOTE_JOIN) return;
         n.value = 0;
     }
-    n.value = value_here(k, n.value, block_start);
+    const Operand value = n.value;
+    n.value = value_here(k, value, block_start);
+    // (A bool is an i1 made a byte to be stored. When only the i1 is still wanted, that is the variable.)
+    if (!n.value && is_value(value)) {
+        const Inst& made = k->in.insts[op_payload(value) - 1];
+        if (made.op == OP_ZEXT && made.b == T_I1 && made.type == T_I8) n.value = value_here(k, made.a, block_start);
+    }
     n.at = at;
     k->out->notes.push(n);
 }

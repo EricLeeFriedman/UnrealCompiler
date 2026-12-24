@@ -717,6 +717,9 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
     }
     // For a debugger a variable keeps its place after its last use, in code that nobody optimized.
     const bool keep = c->cg->keep_variables || (c->m->fn_attrs[c->m->symbols[c->f->symbol].attrs].flags & FA_OPTNONE);
+    // Visual Studio reads another register for a breakpoint's condition on a number of 32 bits or less in one of these, and none
+    // right for a floating-point number in any. (MSVC's own programs have that too. The variables window is right.)
+    constexpr u32 MISREAD = reg_bit(RBX) | reg_bit(R12) | reg_bit(R13);
     // First what is worth saving and restoring a register for by itself. Then the others, for as long as all that are left
     // are worth it together: they may share one.
     u32 left = 0;
@@ -737,6 +740,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         const bool frame = is_value(c->f->coro_frame) && v->inst == op_payload(c->f->coro_frame) - 1;
         const bool whole = v->is_alloca || (frame && keep && !v->only_wanted);  // (in one register from its first block to its last)
         if (whole && keep) v->last = max_of(v->last, (c->parts.count ? c->parts[0].last : c->order_count) - 1);
+        if (keep && v->is_alloca && v->cls == C_XMM && v->size <= 8) continue;
         // (Those that are only wanted come last. Without its phi's register such a value is no variable.)
         if (v->only_wanted) c->values[v->inst].var = 0;
         if (k >= MOST_VARS && !v->only_wanted) continue;
@@ -756,6 +760,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         u32 set_to_save = 0;  // a register not used yet costs a save and a restore
         for (Reg reg : order) {
             if (reg == RBP && (c->dynamic_stack || part)) continue;
+            if (keep && v->is_alloca && v->size <= 4 && (reg_bit(reg) & MISREAD)) continue;
             if (reg_bit(reg) & LENT) {
                 if (lendable && !whole) set |= reg_bit(reg);
                 continue;

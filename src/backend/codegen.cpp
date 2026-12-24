@@ -1454,6 +1454,8 @@ void patch32(Asm* a, u32 offset, u32 value) { memcpy(a->start + offset, &value, 
 // Where each variable of the program is, now that every block has its place. `shift`: the size of the prologue.
 void write_var_places(FnCg* c, u32 shift) {
     const DebugVar* vars = c->m->debug_vars.data + c->f->first_debug_var;
+    // The first byte of the epilogue too: a call may end the body, and in its caller's frame a debugger looks where the call returns to.
+    const u32 end = c->is_turned ? asm_at(&c->a) : min_of(c->body_end + 1, asm_at(&c->a));
     u32* starts = nullptr;  // of the blocks, in the order of the code, and where it ends
     Span* spans = nullptr;
     if (c->is_turned && c->f->debug_var_count) {
@@ -1475,7 +1477,7 @@ void write_var_places(FnCg* c, u32 shift) {
         }
         const Value& v = c->values[near ? op_payload(c->f->coro_frame) - 1 : vars[i].slot];
         place.start = shift;
-        place.end = shift + (c->is_turned ? asm_at(&c->a) : c->body_end);
+        place.end = shift + end;
         // (An alloca with neither a variable nor a fixed place is at an address found while the function runs.)
         i32 slot = (v.flags & (VF_LAZY | VF_DEAD)) == VF_LAZY ? v.slot : NO_SLOT;
         if (v.var && !(v.flags & (VF_LAZY | VF_DEAD))) {
@@ -1491,7 +1493,7 @@ void write_var_places(FnCg* c, u32 shift) {
             } else if (in_register) {
                 const u32 next = var.last + 1;
                 only.start = c->block_start[c->order[var.first]];
-                only.end = next < (c->parts.count ? c->parts[0].last : c->order_count) ? c->block_start[c->order[next]] : c->body_end;
+                only.end = next < (c->parts.count ? c->parts[0].last : c->order_count) ? c->block_start[c->order[next]] : end;
             }
             if (count) {
                 place.reg = var.reg;

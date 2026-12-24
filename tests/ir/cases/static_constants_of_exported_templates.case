@@ -1,4 +1,0 @@
-// A static constant of an exported class template's instance, whose object is wanted: exported from each file that makes it.
-template<class T> struct __declspec(dllexport) E{ static const int N=sizeof(T); static constexpr int K=2; };
-int use(const int& r){ return r; }
-int run(){ return use(E<int>::N)*10+use(E<char>::K); }

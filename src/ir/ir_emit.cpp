@@ -1588,11 +1588,18 @@ const RecordLayout* plain_layout(Sema* s, QualType type) {
 }
 
 // Whether arguments `p` and `q` of one parameter are certainly not the same: two types, two numbers, or two packs that have such a pair or
-// are not as long. (Other arguments may be held in other ways where they are one; and a number too, in its upper half.)
+// are not as long. (Other arguments may be held in other ways where they are one.)
 static bool other_argument(Sema* s, const TArg& p, const TArg& q, u32 depth) {
     if (p.kind != q.kind) return false;
     if (p.kind == ArgKind::Type) return p.type != 0 && q.type != 0 && !is_unresolved(s, p.type) && !is_unresolved(s, q.type) && canonical(s, p.type) != canonical(s, q.type);
-    if (p.kind == ArgKind::Value) return p.reserved == 0 && q.reserved == 0 && static_cast<u32>(p.value) != static_cast<u32>(q.value);
+    if (p.kind == ArgKind::Value) {
+        if (p.reserved != 0 || q.reserved != 0) return false;
+        // (Given to a parameter declared "auto", "Au<1>" and "Au<1u>": two types are two arguments.)
+        if (p.reserved2 == kArgAutoType && q.reserved2 == kArgAutoType && p.type != q.type) return true;
+        // (A negative number may be held with its upper half filled or not.)
+        const u64 differ = p.value ^ q.value;
+        return differ != 0 && !((differ >> 32) == 0xFFFFFFFFu && static_cast<u32>(differ) == 0 && (p.value & 0x80000000u) != 0 && ((p.value >> 32) == 0 || (q.value >> 32) == 0));
+    }
     if (p.kind != ArgKind::Pack || depth > 4) return false;
     const u32 count = static_cast<u32>(p.value);
     if (count != static_cast<u32>(q.value)) return true;

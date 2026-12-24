@@ -8586,6 +8586,13 @@ Val name_expr(Emit* e, u32 node) {
         }
         return function_address(e, fn, fn_inst, canonical(e->s, type) & ~kQualMask);
     }
+    if (u32 fn = 0, fn_inst = 0; named_kind == DeclKind::Function && body_callee(&e->typer, node, &fn, &fn_inst)) {
+        // The name several functions go by, given to a parameter that settled which: that one.
+        QualType type = decl_type(e->s, fn, fn_inst);
+        if (type != 0 && !is_unresolved(e->s, type) && (home_scope(e->s->p, fn).kind != ScopeKind::Class || has_specifier(e->s, member_declaration(e->s, fn, fn_inst), Kw::static_))) {
+            return function_address(e, fn, fn_inst, canonical(e->s, type) & ~kQualMask);
+        }
+    }
     if (decl != 0 && named_concept(e->s->p, decl) != 0) {
         Expr typed = body_expr(&e->typer, node);
         if (typed.type == 0) return fail(e, "a name with no type");

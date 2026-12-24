@@ -468,6 +468,8 @@ enum : u8 { kPrvalue = 0, kLvalue = 1, kXvalue = 2 };
 // What is known about an expression. `type` is 0 if it is not known.
 // address_set of an argument that names overloaded functions not settled yet: it deduces nothing, and takes the parameter it is given to.
 constexpr u32 kUnsettledSet = 0xFFFFFFFFu;
+// address_set of an argument that names overloaded functions: Sema::type_lists holds at `address_inst` how many, then the pointer to each.
+constexpr u32 kFunctionSet = 0xFFFFFFFEu;
 
 struct Expr {
     QualType type;
@@ -507,6 +509,9 @@ struct Expr {
     u32 designated;     // a list whose first initializer is designated, "{.X = 1}": the name, X
 };
 UC_ASSERT_PLAIN_DATA(Expr);
+
+// Which function of the set `arg` (kFunctionSet) a parameter of type `to` takes, [over.over]: 1 + its number, 0 for none.
+u32 function_of_set(Sema* s, const Expr& arg, QualType to);
 
 // An expression of a declared type: a reference names what it refers to. `is_object` for a
 // variable, false for what a function returns.

@@ -126,8 +126,9 @@ int compare_conv(const Conv& a, const Conv& b) {
     // (Unless one is through one of several conversion functions: an ambiguous conversion sequence is
     // indistinguishable from any other user-defined one, [over.best.ics]/10.)
     if (a.rank == Rank::User && b.rank == Rank::User && (a.user_several || b.user_several) && !(a.user_fn != 0 && a.user_fn == b.user_fn)) return 0;
-    if (a.rank == Rank::User && a.is_ref && b.is_ref && a.rref != b.rref) return a.rref ? -1 : 1;
-    if (a.rank == Rank::User && a.user_fn != 0 && a.user_fn == b.user_fn) {
+    const bool one_function = a.rank == Rank::User && a.user_fn != 0 && a.user_fn == b.user_fn;
+    if (a.rank == Rank::User && a.is_ref && b.is_ref && a.rref != b.rref && !(one_function && a.second_rank != b.second_rank)) return a.rref ? -1 : 1;
+    if (one_function) {
         // (One conversion function for both: the conversion after it, "operator void*()" to a
         // void* before to a const void*.)
         if (a.second_rank != b.second_rank) return a.second_rank < b.second_rank ? -1 : 1;
@@ -1318,6 +1319,19 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
 // The implicit conversion sequence from `arg` to a parameter of type `to`.
 Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextual, u32 depth) {
     if (arg.address_set == kUnsettledSet) return conv_of(Rank::Exact);
+    if (arg.address_set == kFunctionSet) {
+        if (to == 0 || is_unresolved(s, to)) return conv_of(Rank::Unknown);
+        const Type tc = canonical_type(s, to);
+        const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+        // (A class may be made from a pointer to one of them: not followed.)
+        if ((refers ? canonical_type(s, tc.a) : tc).kind == TypeKind::Record) return conv_of(Rank::Unknown);
+        const u32 one = function_of_set(s, arg, to);
+        if (one == 0) return conv_of(Rank::None);
+        if (refers && canonical_type(s, tc.a).kind == TypeKind::Function) return conv_of(Rank::Exact);
+        Expr pointer = {};
+        pointer.type = s->type_lists.data[arg.address_inst + one];
+        return convert(s, pointer, to, false, false, depth);
+    }
     if (arg.address_set != 0 && to != 0 && !is_unresolved(s, to)) {
         // "&f" of function templates: to a pointer to a function, or to a member, of a type
         // one of them deduces, exactly; to nothing else.
@@ -1699,6 +1713,31 @@ static bool list_in_list_may_make(Sema* s, QualType target, u32 inner, QualType 
 }
 
 }  // namespace
+
+u32 function_of_set(Sema* s, const Expr& arg, QualType to) {
+    const Type tc = canonical_type(s, to);
+    QualType wanted = canonical(s, to) & ~kQualMask;
+    if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) {
+        wanted = canonical(s, tc.a) & ~kQualMask;
+        if (type_of(s, wanted).kind == TypeKind::Function) wanted = type_pointer(s, wanted);
+    }
+    const Type wt = type_of(s, wanted);
+    if ((wt.kind != TypeKind::Pointer && wt.kind != TypeKind::MemberPointer) || canonical_type(s, wt.a).kind != TypeKind::Function) return 0;
+    const u32 count = s->type_lists.data[arg.address_inst];
+    u32 found = 0;
+    for (u32 i = 0; i < count; ++i) {
+        const QualType pointer = canonical(s, s->type_lists.data[arg.address_inst + 1 + i]);
+        if (pointer == wanted) return i + 1;
+        // (A function that does not throw for a pointer to one that may, and a member of a base for a pointer to the derived class's.)
+        const Type pt = type_of(s, pointer);
+        if (pt.kind != wt.kind || type_without_noexcept(s, canonical(s, pt.a)) != type_without_noexcept(s, canonical(s, wt.a))) continue;
+        Expr one = {};
+        one.type = pointer;
+        const Rank rank = convert_value(s, one, wanted, false, false, 1).rank;
+        if (rank != Rank::None && rank != Rank::Unknown) found = i + 1;
+    }
+    return found;
+}
 
 // E, if `type` is std::initializer_list<E>; else 0.
 QualType std_list_element(Sema* s, QualType type) {
@@ -2459,7 +2498,7 @@ bool type_names_deducible(Sema* s, QualType t, u32 depth) {
 // takes only a class that is such a specialization or is derived from one.
 bool template_param_rejects(Sema* s, QualType param, const Expr& arg) {
     if (!is_unresolved(s, param)) return convert_argument(s, arg, param).rank == Rank::None;
-    if (arg.is_list) return false;  // (a list has no type of its own)
+    if (arg.is_list || arg.address_set == kFunctionSet) return false;  // (neither has a type of its own)
     Type pt = type_of(s, type_of(s, param).canonical);
     bool by_reference = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef;
     if (by_reference) pt = type_of(s, type_of(s, pt.a).canonical);

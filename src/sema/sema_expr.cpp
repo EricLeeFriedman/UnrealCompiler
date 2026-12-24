@@ -8269,7 +8269,31 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         bool settled[4] = {};
         u32 pick[4] = {};
         u32 settled_count = 0;
-        for (u32 round = 0; round < set_n && settled_count < set_n; ++round) {
+        // Every name as the set of its functions, for the parameter of the function chosen to take one of. Where that is not told (a class
+        // made from one, a parameter pack), each is tried as said above.
+        for (u32 k = 0; k < set_n; ++k) {
+            Expr& arg = args[sets[k].at];
+            arg = prvalue(sets[k].pointers[0]);
+            arg.address_set = kFunctionSet;
+            arg.address_inst = s->type_lists.count;
+            s->type_lists.push(sets[k].count);
+            for (u32 i = 0; i < sets[k].count; ++i) s->type_lists.push(sets[k].pointers[i]);
+        }
+        const OverloadResult whole = resolve_now();
+        if (whole.kind == Overload::Chosen) {
+            const QualType chosen_type = decl_type(s, whole.decl, whole.inst);
+            const Type ct = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
+            for (u32 k = 0; k < set_n && ct.kind == TypeKind::Function && sets[k].at < ct.c; ++k) {
+                const u32 one = function_of_set(s, args[sets[k].at], s->type_lists.data[ct.b + sets[k].at]);
+                if (one == 0) break;
+                settled[k] = true;
+                pick[k] = one - 1;
+                ++settled_count;
+            }
+            if (settled_count != set_n) return by_count;
+        }
+        const bool by_sets = whole.kind == Overload::Chosen;
+        for (u32 round = 0; round < set_n && settled_count < set_n && whole.kind != Overload::None; ++round) {
             bool progress = false;
             for (u32 k = 0; k < set_n; ++k) {
                 if (settled[k]) continue;
@@ -8321,9 +8345,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             return by_count;
         }
         for (u32 k = 0; k < set_n; ++k) args[sets[k].at] = prvalue(sets[k].pointers[pick[k]]);
-        r = resolve_now();
+        r = by_sets ? whole : resolve_now();
         for (u32 k = 0; k < set_n; ++k) {
-            if (!exact_for(r, k, sets[k].pointers[pick[k]])) return by_count;
+            if (!by_sets && !exact_for(r, k, sets[k].pointers[pick[k]])) return by_count;
         }
         u32 picked_combo = 0;
         for (u32 k = set_n; k-- > 0;) picked_combo = picked_combo * sets[k].count + pick[k];
@@ -8335,9 +8359,10 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             u32 picked = one.fns[at_k];
             args[one.at] = prvalue(one.pointers[at_k]);
             note_callee(s, node_key(t, one.name), picked, one.insts[at_k]);
-            // (The argument "&C::F<P...>" of member function templates was typed before one was
-            // chosen, and had no type: it has that one's now.)
-            if (p->decls.data[picked].kind == DeclKind::Function && (p->decls.data[picked].flags & kDeclTemplated) && written_args[one.at].use == 0) {
+            // (The argument, "&C::F<P...>" of member function templates or "f" given to a "void (*const&)(int)", was typed before
+            // one was chosen, and had no type: it has that one's now.)
+            const bool own_pointer = (p->decls.data[picked].flags & kDeclTemplated) != 0 || type_of(s, canonical(s, one.pointers[at_k])).kind == TypeKind::Pointer;
+            if (p->decls.data[picked].kind == DeclKind::Function && own_pointer && written_args[one.at].use == 0) {
                 for (u32 x = written_args[one.at].node; x != 0 && x != one.name; x = p->nodes.data[x].first) {
                     if (p->nodes.data[x].kind != NodeKind::Paren && p->nodes.data[x].kind != NodeKind::Unary) break;
                     forget_type(t, x);

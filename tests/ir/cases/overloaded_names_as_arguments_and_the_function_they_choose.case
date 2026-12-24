@@ -1,0 +1,42 @@
+// Overloaded functions' names, pointers to functions and converted objects as arguments: which function is called.
+namespace n0 {
+// Several functions by one name, as the argument: the parameter settles which.
+void one(int) {} void one(double) {} void two(double) {} void two(int) {} void two(char) {}
+typedef void (*Fn)(int);
+template <class T> int a(void (*)(T)) { return 1; }
+int a(Fn const&) { return 2; }
+template <class T> int c(void (*)(T), T) { return sizeof(T); }
+template <class T> int h(T&&) { return 1; }
+int h(void (&)(int)) { return 2; }
+int m(Fn&&) { return 1; }
+int m(Fn const&) { return 2; }
+void quiet(int) noexcept {} void quiet(double) {}
+int l(Fn) { return 1; }
+int l(void (*)(int) noexcept) { return 2; }
+struct C { void f(int) {} void f(double) const {} };
+template <class T, class R> int j(T*, void (T::*)(R)) { return sizeof(R); }
+static int t1() { return a(one) * 10 + a(&one); }
+static int t2() { return c(one, 1) * 100 + c(two, 'a') * 10 + c(&two, 1.5); }
+static int t3() { return h(one) * 10 + m(one); }
+static int t4() { C x; return l(quiet) * 10 + j(&x, &C::f); }
+// A pointer to a function points to nothing "const".
+template <class T> int k(const T*) { return 1; }
+int k(bool) { return 3; }
+static int t5() { return k(&t1); }
+// One conversion function, the reference it is bound to after it: int to int is before int to char.
+struct N { int v; operator int() const { return v; } };
+int g(const int&) { return 1; }
+int g(char&&) { return 2; }
+static int t6() { return g(N{3}); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    return static_cast<int>(h & 0x7fffffffu);
+}

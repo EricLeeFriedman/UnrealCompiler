@@ -1751,6 +1751,26 @@ static QualType elements_with_quals(Sema* s, QualType from, QualType pattern, u3
 bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
     Sema* s = d->s;
     // ("&f" of function templates: the parameter is not deduced from it, [temp.deduct.call]/6.)
+    if (arg.address_set == kFunctionSet) {
+        // (Of functions: from the one that fits, or where several do nothing is deduced, [temp.deduct.call]/6.2.)
+        const Type rt = canonical_type(s, param);
+        const bool refers = (rt.kind == TypeKind::LValueRef || rt.kind == TypeKind::RValueRef) && canonical_type(s, rt.a).kind == TypeKind::Function;
+        TArg before[kMaxParams];  // plain-data-ok: copied from the slots on the next line
+        TArg made[kMaxParams];    // plain-data-ok: copied from the slots where a function fits
+        std::memcpy(static_cast<void*>(before), d->slots, sizeof(before));
+        const u32 count = s->type_lists.data[arg.address_inst];
+        u32 fits = 0;
+        for (u32 i = 0; i < count; ++i) {
+            const QualType pointer = s->type_lists.data[arg.address_inst + 1 + i];
+            Expr one = {};
+            one.type = refers ? canonical_type(s, pointer).a : pointer;
+            one.category = refers ? kLvalue : kPrvalue;
+            if (deduce_from_argument(d, param, one) && ++fits == 1) std::memcpy(static_cast<void*>(made), d->slots, sizeof(made));
+            std::memcpy(static_cast<void*>(d->slots), before, sizeof(before));
+        }
+        if (fits == 1) std::memcpy(static_cast<void*>(d->slots), made, sizeof(made));
+        return fits != 0;
+    }
     if (arg.address_set != 0) return true;
     QualType pattern = canonical(s, param);
     QualType from = canonical(s, arg.type);
@@ -1789,8 +1809,8 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
     const Type ppt = type_of(s, pattern);
     const Type fpt = type_of(s, from);
     if (ppt.kind == TypeKind::Pointer && fpt.kind == TypeKind::Pointer) {
-        // "const T*" from "int*".
-        QualType pointee = canonical(s, fpt.a) | qt_quals(canonical(s, ppt.a));
+        // "const T*" from "int*". (Not from a pointer to a function, whose type takes no "const", CWG 1584.)
+        QualType pointee = canonical(s, fpt.a) | (type_of(s, canonical(s, fpt.a)).kind == TypeKind::Function ? 0 : qt_quals(canonical(s, ppt.a)));
         if (deduce_type(d, pattern, type_pointer(s, pointee) | qt_quals(from), 0)) return true;
         std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
     }
@@ -4907,7 +4927,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 temp_end(temp);
                 return 0;
             }
-            if (arg.type == 0) {
+            if (arg.type == 0 || arg.address_set == kFunctionSet) {
                 typed = false;
                 break;
             }
@@ -5039,7 +5059,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
         }
         if (deduce_from_argument(&d, param, actual)) continue;
-        if (d.ambiguous_base) return 0;
+        if (d.ambiguous_base || actual.address_set == kFunctionSet) return 0;
         // Not matched, where nothing is deduced: the argument is converted to the parameter's
         // type once the other arguments have said what that is.
         if (!names_deducible(s, param, 0)) continue;
@@ -5057,6 +5077,18 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if ((want.kind == TypeKind::MemberPointer || want.kind == TypeKind::Pointer) && (given.kind == TypeKind::Record || given.kind == TypeKind::Closure) &&
                 names_undeduced(&d, param, 0)) {
                 return 0;
+            }
+            // (Nor from a number, and between pointers to a function and to anything else nothing is: "void (*)(T)" given an int*, "const T*"
+            // given a function's name.)
+            // (Not where arguments are written, which may say all there is to deduce: "f<X>(0)".)
+            if ((want.kind == TypeKind::MemberPointer || want.kind == TypeKind::Pointer) && written_count == 0 && names_undeduced(&d, param, 0)) {
+                const Type wanted_to = canonical_type(s, want.a);
+                const bool simple = want.kind == TypeKind::MemberPointer || wanted_to.kind == TypeKind::Param || wanted_to.kind == TypeKind::Function;
+                if (simple && (given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum)) return 0;
+                const bool to_function = given.kind == TypeKind::Function || (given.kind == TypeKind::Pointer && canonical_type(s, given.a).kind == TypeKind::Function);
+                const bool to_object = given.kind == TypeKind::Array || (given.kind == TypeKind::Pointer && !to_function && !is_unresolved(s, given.a));
+                if (want.kind == TypeKind::Pointer && wanted_to.kind == TypeKind::Function && to_object) return 0;
+                if (want.kind == TypeKind::Pointer && wanted_to.kind == TypeKind::Param && qt_quals(canonical(s, want.a)) != 0 && to_function) return 0;
             }
             // (An array whose element is deduced already, "T (&)[N]" given a "const int[5]" after T took int from the argument
             // before: the elements differ, no call. An array converts to no other.)

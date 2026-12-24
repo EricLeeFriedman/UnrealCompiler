@@ -5,40 +5,19 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?r@S@@2AEAHEA" = dso_local constant ptr @"?s@S@@2HA", align 8
 
-define internal void @"global.init.0"() {
-L0:
-  %t0 = load ptr, ptr @"?r@S@@2AEAHEA", align 8
-  store ptr %t0, ptr @"?cr@S@@2AEBHEB", align 8
-  ret void
-}
-
-@"?cr@S@@2AEBHEB" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?cr@S@@2AEBHEB" = dso_local constant ptr @"?s@S@@2HA", align 8
 
 @"?arr@S@@2PAHA" = dso_local global [2 x i32] [i32 1, i32 2], align 4
 
-define internal void @"global.init.1"() {
-L0:
-  %t0 = load ptr, ptr @"?r@S@@2AEAHEA", align 8
-  store ptr %t0, ptr @"?p1@@3PEAHEA", align 8
-  ret void
-}
+@"?p1@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr @"?s@S@@2HA" }>, align 8
 
-@"?p1@@3PEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.2"() {
-L0:
-  %t0 = load ptr, ptr @"?cr@S@@2AEBHEB", align 8
-  store ptr %t0, ptr @"?p2@@3PEBHEB", align 8
-  ret void
-}
-
-@"?p2@@3PEBHEB" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?p2@@3PEBHEB" = dso_local global <{ ptr }> <{ ptr @"?s@S@@2HA" }>, align 8
 
 @"?p3@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr @"?s@S@@2HA" }>, align 8
 
 @"?o@@3US@@A" = dso_local global [1 x i8] zeroinitializer, align 1
 
-define internal void @"global.init.3"() {
+define internal void @"global.init.0"() {
 L0:
   %t0 = load ptr, ptr @"?r@S@@2AEAHEA", align 8
   store ptr %t0, ptr @"?p4@@3PEAHEA", align 8
@@ -55,7 +34,7 @@ L0:
 
 @"?po@@3PEAUS@@EA" = dso_local global <{ ptr }> <{ ptr @"?o@@3US@@A" }>, align 8
 
-define internal void @"global.init.4"() {
+define internal void @"global.init.1"() {
 L0:
   %t0 = load ptr, ptr @"?po@@3PEAUS@@EA", align 8
   store ptr @"?s@S@@2HA", ptr @"?p8@@3PEAHEA", align 8
@@ -130,9 +109,6 @@ define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
   call void @"global.init.1"()
-  call void @"global.init.2"()
-  call void @"global.init.3"()
-  call void @"global.init.4"()
   ret void
 }
 

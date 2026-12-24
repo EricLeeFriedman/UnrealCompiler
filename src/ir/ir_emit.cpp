@@ -305,6 +305,8 @@ struct Module {
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
     HashMap<u64, u32> instantiated_names;  // the hash of each function template instance's name that the
                                            //   translation unit instantiates explicitly: 2 if it is exported, else 1
+    HashMap<u64, Str> bound_references;    // the hash of the name of each reference made bound to a constant
+                                           //   address: that address, as a value writes it
     HashMap<u64, u32> declspec_instances;  // the hash of the name of each function template instance an explicit
                                            //   instantiation, extern or not, writes with a __declspec, "extern template
                                            //   ENGINE_API bool FTraceFilter::IsObjectTraceable<true>(const UObject*);":
@@ -31335,6 +31337,8 @@ struct ConstImage {
 };
 UC_ASSERT_PLAIN_DATA(ConstImage);
 
+static bool image_default(Emit* e, ConstImage* image, QualType type, u64 offset, u32 depth);
+static bool casts_to_a_virtual_base(Emit* e, u32 node, u32 depth);
 static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth);
 
 // The name of variable `target` of a namespace, or static member, whose address is a constant
@@ -31370,7 +31374,7 @@ static Str variable_address_text(Emit* e, u32 target) {
 static Str constant_address(Emit* e, Str base, u64 offset) {
     if (offset == 0) return base;
     const u64 at = arena_pos(e->scratch);
-    putf(e->scratch, "getelementptr (i8, ptr %.*s, i64 %llu)", S(base), static_cast<unsigned long long>(offset));
+    putf(e->scratch, "getelementptr (i8, ptr %.*s, i64 %lld)", S(base), static_cast<long long>(offset));
     return Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
 }
 
@@ -31378,6 +31382,15 @@ static Str constant_address(Emit* e, Str base, u64 offset) {
 // "object.Count": "@\"name\"" on the scratch arena, where it is a constant. A class template
 // instance's is made here as where a function names it. Empty for any other expression, and for
 // another DLL's member, a thread's own, or a reference, which holds an address that is read.
+// What the reference `var` (in `inst`) made bound to a constant address is bound to; empty for any other.
+static Str bound_reference(Emit* e, u32 var, u32 inst) {
+    const u64 at = arena_pos(e->m->scratch);
+    if (!sema_mangle(e->s, var, inst, e->m->scratch)) return Str{};
+    const Str name = Str{reinterpret_cast<const char*>(e->m->scratch->base) + at, arena_pos(e->m->scratch) - at};
+    const Str* bound = e->m->bound_references.find(hash_str(name));
+    return bound != nullptr ? *bound : Str{};
+}
+
 static Str static_member_address(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -31388,7 +31401,7 @@ static Str static_member_address(Emit* e, u32 node) {
     if (inst == 0) return variable_address_text(e, member);
     if (is_imported(s, member) || has_specifier(s, member_declaration(s, member, 0), Kw::thread_local_)) return Str{};
     const QualType type = decl_type(s, member, inst);
-    if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return Str{};
+    if (type == 0 || is_unresolved(s, type)) return Str{};
     const u64 written = arena_pos(e->out);
     const u32 outer_place = e->place_of;
     e->place_of = node;
@@ -31396,9 +31409,10 @@ static Str static_member_address(Emit* e, u32 node) {
     e->place_of = outer_place;
     const bool constant = e->why == nullptr && v.is_lvalue && v.text.len != 0 && v.text.data[0] == '@' && arena_pos(e->out) == written;
     e->why = nullptr;
-    if (constant) return v.text;
+    if (constant && !is_reference(s, type)) return v.text;
     arena_reset_to(e->out, written);
-    return Str{};
+    // (A reference: what it is bound to, known once it is made, which naming it did.)
+    return is_reference(s, type) ? bound_reference(e, member, inst) : Str{};
 }
 
 // What reference `var` of a namespace or a class that is not a template is bound to when the
@@ -31418,11 +31432,18 @@ static u32 reference_binding(Emit* e, u32 var) {
     for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64 && init == 0; x = p->decls.data[x].prev_named, ++steps) {
         if (p->decls.data[x].kind == DeclKind::Var && p->decls.data[x].scope == d.scope) init = p->decls.data[x].init;
     }
+    // (A static member's outside its class, "int& N::r = x;".)
+    const u32 outside = init == 0 && p->scopes.data[d.scope].kind == ScopeKind::Class ? sema_template_member_definition(s, var) : 0;
+    if (outside != 0) init = p->decls.data[outside].init;
     while (init != 0 && (p->nodes.data[init].kind == NodeKind::Paren || p->nodes.data[init].kind == NodeKind::ParenInit || p->nodes.data[init].kind == NodeKind::InitList)) {
         init = p->nodes.data[init].first == p->nodes.data[init].last ? p->nodes.data[init].first : 0;
     }
     if (init == 0 || body_expr(&e->typer, init).category == kPrvalue) return 0;
-    return names_referred_type(e, init, canonical_type(s, type).a) ? init : 0;
+    const QualType referred = canonical_type(s, type).a;
+    if (names_referred_type(e, init, referred)) return init;
+    // (Or an array to a reference to one of more qualified elements, "const int (&r)[2] = y;".)
+    const Expr typed = body_expr(&e->typer, init);
+    return typed.type != 0 && !is_unresolved(s, typed.type) && canonical_type(s, typed.type).kind == TypeKind::Array && similar_types(s, canonical(s, typed.type) & ~kQualMask, canonical(s, referred) & ~kQualMask) ? init : 0;
 }
 
 // Lvalue `node` as a constant address: a variable of a namespace or a static member, a string
@@ -31478,7 +31499,12 @@ static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth
                 u32 var_inst = 0;
                 if (!body_variable_instance(&e->typer, node, &pattern, &var_inst) || pattern == 0 || is_imported(s, pattern)) return false;
                 QualType var_type = decl_type(s, pattern, var_inst);
-                if (var_type == 0 || is_unresolved(s, var_type) || is_reference(s, var_type)) return false;
+                if (var_type == 0 || is_unresolved(s, var_type)) return false;
+                if (is_reference(s, var_type)) {
+                    if (p->decls.data[pattern].init == 0 || !made_at_start(e, pattern, var_inst, var_type)) return false;
+                    *base = bound_reference(e, pattern, var_inst);
+                    return base->len != 0;
+                }
                 // (One of a class with no initializer, "template <class T> inline D vt;", is constructed all the same.)
                 QualType element = var_type;
                 while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
@@ -31578,7 +31604,148 @@ static bool pointed_base(Sema* s, QualType own, QualType pointer, u64* offset) {
 // it is not one of those.
 static Str image_text(Emit* e, ConstImage* image);
 
+static Str image_address(Emit* e, u32 node, QualType pointer);
+static Str written_address(Emit* e, u32 node, QualType pointer);
+
+// The type of expression `node` as a pointer, an array's being one to its first element; 0 for any other.
+static QualType pointer_of(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0 || is_unresolved(s, typed.type)) return 0;
+    const Type t = canonical_type(s, typed.type);
+    if (t.kind == TypeKind::Array) return type_pointer(s, t.a);
+    return t.kind == TypeKind::Pointer ? canonical(s, typed.type) & ~kQualMask : 0;
+}
+
+// Constant address `base` of type `from` as one of type `to`, both pointers: moved to the base class, or from it, where they
+// point to two related classes. Empty for a virtual base, which only the object says the place of.
+static Str converted_address(Emit* e, Str base, QualType from, QualType to) {
+    Sema* s = e->s;
+    const QualType a = canonical(s, canonical_type(s, from).a) & ~kQualMask;
+    const QualType b = canonical(s, canonical_type(s, to).a) & ~kQualMask;
+    if (base.len == 0 || a == b || canonical_type(s, a).kind != TypeKind::Record || canonical_type(s, b).kind != TypeKind::Record) return base;
+    if (in_virtual_base(s, a, b) || in_virtual_base(s, b, a)) return Str{};
+    u64 offset = 0;
+    bool down = false;
+    if (!class_offset(s, a, b, &offset, &down)) return base;  // (two classes apart: only a reinterpreting cast says so)
+    return constant_address(e, base, down ? 0 - offset : offset);
+}
+
+// The cast at `node` of a pointer or an array: its operand, and the two types as pointers. 0 for any other expression.
+static u32 pointer_cast(Emit* e, u32 node, QualType* from, QualType* to) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::CStyleCast && (n.kind != NodeKind::NamedCast || kw_at(s, n.tok) == Kw::dynamic_cast_)) return 0;
+    if (n.last == 0 || casts_to_temporary(e, node)) return 0;
+    *to = pointer_of(e, node);
+    *from = *to != 0 ? pointer_of(e, n.last) : 0;
+    return *from != 0 ? n.last : 0;
+}
+
+// Whether a cast written in the address `node` moves it: to a base class or from one at another place, or virtual.
+static bool casts_move(Emit* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    QualType from = 0;
+    QualType to = 0;
+    if (const u32 operand = pointer_cast(e, node, &from, &to); operand != 0) {
+        const QualType a = canonical(s, canonical_type(s, from).a) & ~kQualMask;
+        const QualType b = canonical(s, canonical_type(s, to).a) & ~kQualMask;
+        const bool reinterpreted = n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::reinterpret_cast_;
+        if (!reinterpreted && a != b && canonical_type(s, a).kind == TypeKind::Record && canonical_type(s, b).kind == TypeKind::Record) {
+            u64 offset = 0;
+            bool down = false;
+            if (in_virtual_base(s, a, b) || in_virtual_base(s, b, a) || (class_offset(s, a, b, &offset, &down) && offset != 0)) return true;
+        }
+        return casts_move(e, operand, depth + 1);
+    }
+    if (n.kind == NodeKind::Paren || n.kind == NodeKind::Unary) return casts_move(e, n.first, depth + 1);
+    if (n.kind == NodeKind::Binary) return casts_move(e, n.first, depth + 1) || casts_move(e, n.last, depth + 1);
+    return false;
+}
+
+// Whether a cast anywhere in initializer `node` steps to or from a virtual base, which the evaluator does not follow.
+static bool casts_to_a_virtual_base(Emit* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32 || p->nodes.data[node].kind == NodeKind::Lambda) return false;
+    QualType from = 0;
+    QualType to = 0;
+    if (pointer_cast(e, node, &from, &to) != 0) {
+        const QualType a = canonical(s, canonical_type(s, from).a) & ~kQualMask;
+        const QualType b = canonical(s, canonical_type(s, to).a) & ~kQualMask;
+        if (a != b && canonical_type(s, a).kind == TypeKind::Record && canonical_type(s, b).kind == TypeKind::Record && (in_virtual_base(s, a, b) || in_virtual_base(s, b, a))) return true;
+    }
+    for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) {
+        if (casts_to_a_virtual_base(e, child, depth + 1)) return true;
+    }
+    return false;
+}
+
+// The constant address of an expression that casts another or moves it by a number, "(char*)ints + 5", "&ints[4] - 1",
+// "*(grid + 1)", in that expression's own type, *own. Empty for any other expression.
+static Str moved_address(Emit* e, u32 node, QualType* own) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    QualType from = 0;
+    if (const u32 operand = pointer_cast(e, node, &from, own); operand != 0) {
+        const Str base = image_address(e, operand, from);
+        const bool reinterpreted = n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::reinterpret_cast_;
+        return reinterpreted || base.len == 0 ? base : converted_address(e, base, from, *own);
+    }
+    // ("*(grid + 1)", a row of an array of arrays: where the pointer points.)
+    if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star && n.first != 0 && !is_overloaded(e, node)) {
+        const Expr typed = body_expr(&e->typer, node);
+        from = pointer_of(e, n.first);
+        if (from == 0 || typed.type == 0 || canonical_type(s, typed.type).kind != TypeKind::Array) return Str{};
+        *own = pointer_of(e, node);
+        return image_address(e, n.first, from);
+    }
+    if (n.kind != NodeKind::Binary || n.first == 0 || is_overloaded(e, node)) return Str{};
+    const Tok op = static_cast<Tok>(n.op);
+    if (op != Tok::Plus && op != Tok::Minus) return Str{};
+    u32 left = n.first;
+    u32 right = p->nodes.data[left].next;
+    from = right != 0 ? pointer_of(e, left) : 0;
+    if (from == 0 && right != 0 && op == Tok::Plus) {
+        from = pointer_of(e, right);
+        const u32 other = left;
+        left = right;
+        right = other;
+    }
+    if (from == 0) return Str{};
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    Value count = {};
+    if (!sema_size_align(s, canonical_type(s, from).a, &size, &align, &why) || !scalar_node(s, right, e->typer.env, &count, &why) || count.object != 0) return Str{};
+    const Str base = image_address(e, left, from);
+    if (base.len == 0) return Str{};
+    u64 steps = count.is_unsigned || count.width == 64 ? count.bits : static_cast<u64>(value_signed(count));
+    if (op == Tok::Minus) steps = 0 - steps;
+    *own = from;
+    return constant_address(e, base, steps * size);
+}
+
 static Str image_address(Emit* e, u32 node, QualType pointer) {
+    const Parser* p = e->s->p;
+    u32 inner = node;
+    for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+    const bool data = inner != 0 && canonical_type(e->s, pointer).kind == TypeKind::Pointer;
+    // (What written_address makes is the address as if no cast were written: not where one moves it.)
+    const bool cast_moves = data && casts_move(e, inner, 0);
+    const Str written = cast_moves ? Str{} : written_address(e, node, pointer);
+    if (written.len != 0 || e->why != nullptr || !data) return written;
+    QualType own = 0;
+    const Str moved = moved_address(e, inner, &own);
+    return moved.len != 0 && own != 0 ? converted_address(e, moved, own, pointer) : Str{};
+}
+
+static Str written_address(Emit* e, u32 node, QualType pointer) {
     Sema* s = e->s;
     const Parser* p = s->p;
     u32 inner = node;
@@ -32098,7 +32265,8 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
             v = data_member_null(s, type);  // (a null pointer constant, "{ 0 }")
         } else if (function_address_to(s, inner, e->typer.env, 0, &given, 0) && given.reserved == kArgMember &&
                    canonical_type(s, given.type).kind == TypeKind::MemberPointer &&
-                   (canonical(s, canonical_type(s, given.type).a) & ~kQualMask) == (canonical(s, tc.a) & ~kQualMask)) {
+                   ((canonical(s, canonical_type(s, given.type).a) & ~kQualMask) == (canonical(s, tc.a) & ~kQualMask) ||
+                    same_but_qualifiers(s, canonical_type(s, given.type).a, tc.a))) {
             // (Of a member of a base, "&MI::b" with b in MI's second base: the offset grows by
             // where that base is.)
             QualType from_class = canonical(s, canonical_type(s, given.type).b) & ~kQualMask;
@@ -32600,7 +32768,8 @@ static bool image_union_item(Emit* e, ConstImage* image, const RecordLayout* uni
         if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
         Type fc = canonical_type(s, field_type);
         if (fc.kind == TypeKind::Record && kind == NodeKind::Construct) kind = is_value_init_construct(e, value_node, field_type) ? NodeKind::InitList : p->nodes.data[braced_list_of_construct(e, value_node, field_type)].kind;
-        if ((fc.kind == TypeKind::Record || fc.kind == TypeKind::Array) && kind != NodeKind::InitList) return false;
+        // (An array of characters from a string too, ".c = \"abc\"".)
+        if ((fc.kind == TypeKind::Record || fc.kind == TypeKind::Array) && kind != NodeKind::InitList && !(fc.kind == TypeKind::Array && kind == NodeKind::String)) return false;
         return image_value(e, image, field_type, value_node, offset + s->field_offsets.data[layout.first_field + i] / 8, depth + 1);
     }
     return false;
@@ -33074,6 +33243,7 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
         // (Elements the list leaves out are zero.)
         if (index == c.b || zero_object(s, c.a, 0)) return true;
         for (; index < c.b; ++index) {
+            if (image_default(e, image, c.a, offset + index * size, depth + 1)) continue;
             if (!image_zero(e, image, c.a, offset + index * size)) return false;
         }
         return true;
@@ -33190,6 +33360,36 @@ static Str image_text(Emit* e, ConstImage* image) {
     return Str{reinterpret_cast<const char*>(out->base) + text_at, arena_pos(out) - text_at};
 }
 
+// An object of `type` with no initializer as the implicit constructor makes it: one of a class with virtual functions, its
+// tables' addresses and the values its members' declarations give them; an array's, each element (of a class without virtual
+// functions too). False for any other.
+static bool image_default(Emit* e, ConstImage* image, QualType type, u64 offset, u32 depth) {
+    Sema* s = e->s;
+    const Type c = canonical_type(s, type);
+    if (depth > 8) return false;
+    if (c.kind == TypeKind::Array) {
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if ((c.flags & kTypeIncomplete) || c.b == 0 || c.b > (1u << 16) || !sema_size_align(s, c.a, &size, &align, &why)) return false;
+        for (u64 i = 0; i < c.b; ++i) {
+            if (!image_default(e, image, c.a, offset + i * size, depth + 1)) return false;
+        }
+        return true;
+    }
+    const RecordLayout* layout = c.kind == TypeKind::Record ? plain_layout(s, type) : nullptr;
+    // (An object alone of a class without them is the evaluator's to work out.)
+    if (layout == nullptr || (depth == 0 && !(layout->flags & kLayoutPolymorphic))) return false;
+    // (Not one whose implicit constructor leaves a member with no value, unless it only leaves
+    // zeros: clang makes that when the program starts.)
+    if (!default_is_zeros(s, layout, 0) && default_leaves_indeterminate(s, layout, 0)) return false;
+    const bool before = image->default_made;
+    image->default_made = true;
+    const bool made = image_record(e, image, type, 0, offset, depth);
+    image->default_made = before;
+    return made;
+}
+
 // The constant an object of `type` (`size` bytes) is that variable `var`'s initializer makes,
 // as LLVM's type and value in e->scratch: "[n x i8] c"..."", or "<{ [n x i8] c"...", ptr @x,
 // ... }>" where it holds addresses. False if a part of it is not a constant.
@@ -33199,6 +33399,8 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
     const Parser* p = s->p;
     u32 init = p->decls.data[var].init;
     if (size == 0 || size > (1u << 22)) return false;
+    // (Where a virtual base is, the object says: made when the program starts. The evaluator would write the whole object's address.)
+    if (casts_to_a_virtual_base(e, init, 0)) return false;
     ConstImage image = {};
     image.size = size;
     image.bytes = push_array_zero<u8>(e->scratch, size);
@@ -33210,17 +33412,11 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
     bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::String ||
                                 (held.kind != kNone && held.kind != kVoid && held.kind != kVector) ||
                                 (held.kind == kVector && p->nodes.data[init].kind == NodeKind::CompoundLiteral));
-    // (Or none, for an object of a class with virtual functions that its implicit constructor
-    // makes: its tables' addresses, and the values its members' declarations give them. So too
-    // of one with a destructor, "static FVHACDProfiler VHACDProfiler;" with "virtual
-    // ~FVHACDProfiler() {}": that constructor is constexpr, [class.default.ctor]/4.)
-    const RecordLayout* polymorphic = init == 0 && canonical_type(s, type).kind == TypeKind::Record ? plain_layout(s, type) : nullptr;
-    // (Not one whose implicit constructor leaves a member with no value, unless it only leaves
-    // zeros: clang makes that when the program starts.)
-    if (polymorphic != nullptr && !default_is_zeros(s, polymorphic, 0) && default_leaves_indeterminate(s, polymorphic, 0)) return false;
-    image.default_made = true;
-    bool made_by_default = polymorphic != nullptr && (polymorphic->flags & kLayoutPolymorphic) && image_record(e, &image, type, 0, 0, 0);
-    image.default_made = false;
+    // (Or none, for an object, or an array of them, of a class with virtual functions that its
+    // implicit constructor makes, image_default. So too of one with a destructor, "static
+    // FVHACDProfiler VHACDProfiler;" with "virtual ~FVHACDProfiler() {}": that constructor is
+    // constexpr, [class.default.ctor]/4.)
+    const bool made_by_default = init == 0 && image_default(e, &image, type, 0, 0);
     if (!made_by_default && (evaluated_only || !listed || !image_value(e, &image, type, init, 0, 0))) {
         // (The string literals it wrote stay, unused: LLVM drops them.)
         e->why = nullptr;
@@ -33663,6 +33859,23 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             index = note_used(m, name, var, inst, false);
             m->used.data[index].defined = true;
             return;
+        } else if (canonical_type(s, referred).kind == TypeKind::Closure) {
+            // (A lambda that holds something, "auto&& cap = [k = 6] { return k; };": its closure is the temporary.)
+            u32 closure_bytes = 0;
+            u32 closure_align = 0;
+            closure_laid_out_at_site(e, referred);
+            if (!closure_size(e, referred, &closure_bytes, &closure_align) || closure_bytes == 0) {
+                fail(e, "a reference of a namespace bound to a closure of no known size");
+            } else {
+                temporary_size = closure_bytes;
+                temporary_align = closure_align;
+                const u64 temporary_at = arena_pos(m->scratch);
+                putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(name.len - 1), name.data + 1);
+                temporary = Str{reinterpret_cast<const char*>(m->scratch->base) + temporary_at, arena_pos(m->scratch) - temporary_at};
+                closure_into(e, single, temporary, referred);
+                bound = temporary;
+                held = referred;
+            }
         } else if (!sema_size_align(s, referred, &temporary_size, &temporary_align, &why) || temporary_size == 0 ||
                    (canonical_type(s, referred).kind == TypeKind::Record && plain_layout(s, referred) == nullptr)) {
             fail(e, "a reference of a namespace bound to a temporary of this type");
@@ -33735,6 +33948,9 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s%s, align 8\n\n", S(name), linkage, S(bound), comdat ? ", comdat" : "");
             index = note_used(m, name, var, inst, false);
             m->used.data[index].defined = true;
+            char* kept = static_cast<char*>(arena_push(m->scratch, bound.len, 1));
+            std::memcpy(kept, bound.data, bound.len);
+            m->bound_references.put(hash_str(name), Str{kept, bound.len});
             return;
         }
         if (e->why == nullptr) {
@@ -37715,6 +37931,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->is_wanted.init(scratch, 64);
     m->exported_names.init(scratch, 64);
     m->instantiated_names.init(scratch, 16);
+    m->bound_references.init(scratch, 16);
     m->declspec_instances.init(scratch, 8);
     m->deferred.init(scratch, 16);
     m->strings.init(scratch, 64);

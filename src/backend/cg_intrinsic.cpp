@@ -561,6 +561,8 @@ bool turned_back(FnCg* c, u32 i) {
     return const_int(c, args[1].value, args[1].type, &poison) && poison;
 }
 
+bool is_breakpoint(u32 which) { return entry_of(which).special == IN_DEBUGTRAP; }
+
 bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which) {
     if (which >= X86_FIRST) return which != NOT_KNOWN && x86_gives_number(which - X86_FIRST);
     const u32 lane = intrinsic_lane_kind(which);

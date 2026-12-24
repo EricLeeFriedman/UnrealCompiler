@@ -818,20 +818,45 @@ void separate_parts(Analysis* an) {
     temp_end(temp);
 }
 
+// The blocks for a check that failed, by block: one with a breakpoint in it, and one that only calls what reports the failure and
+// says whether to stop there.
+u8* find_failed_checks(FnCg* c) {
+    constexpr u32 MOST = 8;  // instructions: there is not much in one, and the others are not looked through
+    u8* failed = push_array_zero<u8>(c->scratch, c->f->block_count);
+    u32 count = 0;
+    for (u32 k = 0; k < c->order_count; k++) {
+        const Block& b = c->blocks[c->order[k]];
+        for (u32 i = b.first_inst; b.inst_count <= MOST && i < b.first_inst + b.inst_count; i++) {
+            if (c->insts[i].op != OP_CALL) continue;
+            const u32 which = called_intrinsic(c, reinterpret_cast<const CallWords*>(c->extra + c->insts[i].a));
+            if (which && is_breakpoint(which)) count += !failed[c->order[k]], failed[c->order[k]] = 1;
+        }
+    }
+    for (u32 k = 0; k < c->order_count && count; k++) {
+        const u32 b = c->order[k];
+        const Inst& t = terminator(c, b);
+        if (t.op != OP_CONDBR || !is_value(t.a) || !(failed[t.b] || failed[t.type])) continue;
+        const u32 asked = op_payload(t.a) - 1;
+        if (c->insts[asked].op == OP_CALL && c->block_of[asked] == b && c->blocks[b].inst_count <= MOST) failed[b] = 2;
+    }
+    return count ? failed : nullptr;
+}
+
 // How often each block runs: a loop's eight times as often as what is around it, and of two ways to go on each half as
-// often, but for one that ends the program or unwinds, or that leaves a loop. What is asked before a loop, whether there is
+// often, but for one that ends the program or unwinds, that is for a check that failed, or that leaves a loop. What is asked before a loop, whether there is
 // anything for it to do, is mostly so.
 void guess_runs(FnCg* c) {
     c->block_runs = push_array_zero<u32>(c->scratch, c->order_count);
     u32* runs = c->block_runs;  // (first without the loops, of WHOLE)
     constexpr u32 WHOLE = 1024;
     runs[0] = WHOLE;
+    const u8* failed = find_failed_checks(c);
     for (u32 k = 0; k < c->order_count; k++) {
         const Inst& t = terminator(c, c->order[k]);
         const u32 depth = c->loop_depth[k], share = min_of(runs[k], WHOLE);
         auto is_rare = [&](u32 to) {
             const CallWords* call = t.op == OP_INVOKE ? reinterpret_cast<const CallWords*>(c->extra + t.a) : nullptr;
-            return terminator(c, to).op == OP_UNREACHABLE || (call && to == call->unwind);
+            return terminator(c, to).op == OP_UNREACHABLE || (failed && failed[to]) || (call && to == call->unwind);
         };
         auto starts_loop = [&](u32 to) {
             const Inst& next = terminator(c, to);

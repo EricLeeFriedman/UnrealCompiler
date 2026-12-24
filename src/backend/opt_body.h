@@ -307,5 +307,10 @@ struct SignChoice {
 bool find_sign_choice(Module* m, const Body* b, const Inst& inst, SignChoice* out);
 // An address as a base and a constant distance from it.
 void address_of(const Module* m, const Inst* insts, Operand address, Operand* base, i64* offset);
+// How many bytes before the address the program says to be in the same object as it.
+i64 bytes_before(const Module* m, const Inst* insts, Operand address);
+// Whether what is `ahead` bytes or more after the start of its object is none of the bytes at `base` and up to `end` after it, because
+// `base` is where an object starts. (As a member of what a pointer points to is not one of the variable the pointer is in.)
+bool is_further_on(const Module* m, const Inst* insts, const u32* extra, Operand base, i64 offset, u64 size, i64 ahead);
 
 }  // namespace uc::be

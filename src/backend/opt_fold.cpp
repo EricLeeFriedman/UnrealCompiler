@@ -152,6 +152,30 @@ void address_of(const Module* m, const Inst* insts, Operand address, Operand* ba
     *offset = at;
 }
 
+i64 bytes_before(const Module* m, const Inst* insts, Operand address) {
+    i64 at = 0, most = 0;
+    while (is_value(address)) {
+        const Inst& inst = insts[op_payload(address) - 1];
+        i64 by = 0;
+        if (inst.op != OP_PTRADD || !(inst.flags & GEP_INBOUNDS) || !int_value(m, inst.b, inst.type, &by) || by > INT32_MAX || by < INT32_MIN) break;
+        at += by;
+        most = max_of(most, at);
+        address = inst.a;
+    }
+    return most;
+}
+
+bool is_further_on(const Module* m, const Inst* insts, const u32* extra, Operand base, i64 offset, u64 size, i64 ahead) {
+    if (size > INT32_MAX || offset + static_cast<i64>(size) > ahead) return false;
+    if (is_value(base)) {
+        const Inst& inst = insts[op_payload(base) - 1];
+        if (inst.op != OP_CALL) return inst.op == OP_ALLOCA;
+        const Operand callee = reinterpret_cast<const CallWords*>(extra + inst.a)->callee;
+        return op_kind(callee) == OPK_GLOBAL && m->symbols.data[op_payload(callee)].intrinsic == I_THREAD_VARIABLE;
+    }
+    return op_kind(base) == OPK_GLOBAL && m->symbols.data[op_payload(base)].kind == SYM_VARIABLE;
+}
+
 bool compare_ints(u8 predicate, i64 a, i64 b) {
     u64 ua = static_cast<u64>(a), ub = static_cast<u64>(b);
     switch (predicate) {
@@ -853,6 +877,14 @@ Operand fold_icmp(Folder* f) {
     if (!has_b) {
         // Two numbers that were widened alike compare as they did before.
         const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
+        // A number and the same with a constant added, or two of these, compare as the constants do when nothing went over the end.
+        auto with_added = [&](const Inst* made, Operand of, i64* added) {
+            if (!made || made->op != OP_ADD || !(made->flags & F_NSW) || !int_value(m, made->b, t, added)) return of;
+            return made->a;
+        };
+        i64 more = 0, less = 0;
+        const Operand of = with_added(x, inst->a, &more), other = with_added(y, inst->b, &less);
+        if (is_value(of) && of == other && bits > 1 && (inst->sub >= P_SGT || inst->sub == P_EQ || inst->sub == P_NE)) return op_imm(compare_ints(inst->sub, more, less));
         if (!x || !y || x->op != y->op || x->b != y->b || (x->op != OP_ZEXT && x->op != OP_SEXT) || int_bits(m, x->b) < 8) return 0;
         if (x->op == OP_ZEXT && inst->sub >= P_SGT) inst->sub = static_cast<u8>(inst->sub - P_SGT + P_UGT);
         inst->a = x->a;

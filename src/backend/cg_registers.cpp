@@ -24,7 +24,7 @@ namespace {
 constexpr u32 LENT_GPRS = reg_bit(RAX) | reg_bit(RCX) | reg_bit(RDX) | reg_bit(R8) | reg_bit(R9) | reg_bit(R10);
 constexpr u32 LENT_XMMS = reg_bit(XMM0) | reg_bit(XMM1) | reg_bit(XMM2) | reg_bit(XMM3) | reg_bit(XMM4);
 constexpr u32 LENT = LENT_GPRS | LENT_XMMS;
-constexpr u32 WORTH_SAVING = 4 * ONE_RUN;  // accesses of what a register is saved and restored for
+constexpr u32 WORTH_SAVING = 2 * ONE_RUN;  // accesses of what a register is saved and restored for, which are two themselves
 constexpr u32 MOST_VARS = 512;  // past the few hundred that matter most, no register is looked for
 
 // Instructions of the block at `position` where the variable at hand is live.

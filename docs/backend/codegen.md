@@ -193,6 +193,9 @@ widened with zeroes is read from the narrow one's register or slot, kept in 64 b
 or one move before a loop sees to that (`drop_widening`), so a loop's counter that also indexes something has one register.
 A value that one block makes and needs after a call competes for a callee-saved register like those of several blocks do
 (`past_a_call`): it would be written to the frame before the call and read again after it.
+A register that is not saved yet is saved for values that are read or written at least twice on a usual way through the function
+(`WORTH_SAVING`), as saving and restoring it are two accesses themselves. The code for a check that failed is not on the usual way
+(`find_failed_checks`): a block with a breakpoint, and one that only calls what reports the failure and says whether to stop.
 Only a function with an `indirectbr` keeps the older rule: a register from the first to the last block that uses the value.
 
 **Functions in several parts.** Where a value is live is followed through the funclets, but it takes its register only in the

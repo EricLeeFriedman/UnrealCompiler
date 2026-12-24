@@ -342,6 +342,10 @@ of the loop among it, and it stays as it is. Numbers that are narrower than the 
 What a function writes its result to (`sret`) is taken to be none of the memory whose address it is passed, nor a variable, as clang has it with `noalias`: an
 assignment from a call that reads the variable goes through a temporary (`are_apart`, `opt_join.cpp`; all passes ask that).
 
+A member that is some bytes into its object is in no variable that ends within these bytes (`is_further_on`, `opt_fold.cpp`): the object
+would have begun before the variable. So writing `current->count` does not have `current` read again, for a global `current` or a slot whose
+address is known elsewhere. The program says that it stays in one object with `inbounds`, which `bytes_before` adds up.
+
 **Stores joined** (`opt_join.cpp`). Constants written to neighbouring places are written by one store: of up to eight bytes, or sixteen
 when they are zeroes (an empty string or array is a pointer and two counts) or one half is a number that takes a register of its own. Those
 sixteen are loaded from a constant. What is only loaded to be stored next to each other,
@@ -360,7 +364,8 @@ function is finished, because it would only be in the way of copying one into an
 not in a call stack.
 
 **Switches and divisions** (`write_switch`, `write_inst`). A switch whose other numbers all go one way is a compare, or none when a number
-of one bit is left. Cases that lead to the same place with the same answer are one block (`join_same`, `opt_flow.cpp`), so there is one move for all of
+of one bit is left. A way to a block that is never come to (`unreachable`) is not asked for (`is_never`), and what the branch would have said is
+known on the other. Cases that lead to the same place with the same answer are one block (`join_same`, `opt_flow.cpp`), so there is one move for all of
 them. A number that a branch showed not to be negative is divided as one without a sign. A division that leaves nothing (`exact`, the
 distance of two pointers) is a shift and a product with the inverse of the odd part. What a way that never ran did with a slot is forgotten: the function is rebuilt
 once more, and the slot can be values.

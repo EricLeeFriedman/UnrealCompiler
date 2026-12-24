@@ -791,6 +791,7 @@ bool intrinsic_calls(FnCg* c, const CallWords* call, u32 which);
 u32 copied_in_place(FnCg* c, const CallWords* call, u32 which);
 // True for one that gives a number of 32 bits in a register with zeroes above it.
 bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which);
+bool is_breakpoint(u32 which);  // llvm.debugtrap
 bool x86_gives_number(u32 entry);  // (one of the x86 ones that does)
 bool intrinsic_in_place(u32 which);  // one that writes over its first argument
 bool x86_in_place(u32 entry);

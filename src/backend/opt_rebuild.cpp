@@ -61,7 +61,7 @@ struct Copy {
 // home: the place it is in; slot: of an alloca, plus one; truth: 1 false, 2 true, here; half: the last instruction that takes
 // the lower 32 of its 64 bits, plus one.
 struct Side { u32 home, slot; u8 truth; u32 half; };
-struct Known { Operand base, object, value; TypeId type; i64 offset; u64 size; };  // what is in memory. Of type T_VOID: zeroes, any number of them
+struct Known { Operand base, object, value; TypeId type; i64 offset, ahead; u64 size; };  // what is in memory. Of type T_VOID: zeroes, any number of them
 struct Snapshot { const Known* known; u32 count; };
 struct Undo { u32 what; u32 old; };
 struct HeaderPhi { u32 inst, place, index; };
@@ -1422,17 +1422,21 @@ void find_loop_ends(Rebuild* r) {
         if (end) b = end - 1;
     }
 }
-struct Where { Operand base, object; i64 offset; u64 size; };
+struct Where { Operand base, object; i64 offset, ahead; u64 size; };
 Where where_is(const Rebuild* r, Operand address, u64 size) {
     Where w = {};
     address_of(r->m, r->out->insts.data, address, &w.base, &w.offset);
     w.object = object_of(r, w.base);
+    w.ahead = bytes_before(r->m, r->out->insts.data, address);
     w.size = size;
     return w;
 }
 
 bool may_overlap(const Rebuild* r, const Known& k, const Where& w) {
     if (k.base == w.base) return w.size > u64{1} << 40 || (k.offset < w.offset + static_cast<i64>(w.size) && w.offset < k.offset + static_cast<i64>(k.size));
+    const Inst* insts = r->out->insts.data;
+    const u32* extra = r->out->extra.data;
+    if (is_further_on(r->m, insts, extra, k.base, k.offset, k.size, w.ahead) || is_further_on(r->m, insts, extra, w.base, w.offset, w.size, k.ahead)) return false;
     if (!k.object || !w.object || k.object == w.object) return true;
     if (is_local(r, k.object) || is_local(r, w.object)) return false;
     return !are_apart(r->m, r->out->insts.data, k.object, w.object);
@@ -1447,7 +1451,7 @@ void forget(Rebuild* r, const Where& w) {
         } else if (known.type == T_VOID && known.base == w.base && w.size <= u64{1} << 40) {
             // The zeroes before what is written, and those after it.
             const i64 end = known.offset + static_cast<i64>(known.size), from = w.offset + static_cast<i64>(w.size);
-            if (from < end) after = Known{known.base, known.object, 0, T_VOID, from, static_cast<u64>(end - from)};
+            if (from < end) after = Known{known.base, known.object, 0, T_VOID, from, 0, static_cast<u64>(end - from)};
             if (known.offset < w.offset) {
                 r->known[kept] = known;
                 r->known[kept++].size = static_cast<u64>(w.offset - known.offset);
@@ -1469,7 +1473,7 @@ void forget_shared(Rebuild* r) {
     r->known_count = kept;
 }
 void remember(Rebuild* r, const Where& w, TypeId type, Operand value) {
-    Known k = {w.base, w.object, value, type, w.offset, w.size};
+    Known k = {w.base, w.object, value, type, w.offset, w.ahead, w.size};
     if (r->known_count < MAX_KNOWN) r->known[r->known_count++] = k;
     else r->known[r->known_next++ % MAX_KNOWN] = k;
 }
@@ -2448,6 +2452,11 @@ void write_call(Rebuild* r, u32 i) {
 
 void write_br(Rebuild* r, u32 block) { put(r, make_inst(OP_BR, T_VOID, block, 0)); }
 
+// Whether the program says that it never comes to the block.
+bool is_never(const Rebuild* r, u32 block) {
+    return r->in.insts[r->in.blocks[block].first_inst].op == OP_UNREACHABLE;
+}
+
 void write_condbr(Rebuild* r, Operand condition, u32 yes, u32 no, u16 flags) {
     if (opt_on(r->o, OPT_BRANCH)) {
         for (u32 steps = 0; steps < 8 && is_value(condition); steps++) {
@@ -2463,6 +2472,13 @@ void write_condbr(Rebuild* r, Operand condition, u32 yes, u32 no, u16 flags) {
         if (known || yes == no || is_undef(r->m, condition)) {
             r->o->stats->changes++;
             write_br(r, known && when ? yes : no);
+            return;
+        }
+        if (is_never(r, yes) || is_never(r, no)) {
+            const u32 to = is_never(r, no) ? yes : no;
+            r->o->stats->changes++;
+            write_br(r, to);
+            if (u32 s = r->g.place[to]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, condition, to == yes ? u8{2} : u8{1}};
             return;
         }
     }
@@ -2490,6 +2506,22 @@ void write_condbr(Rebuild* r, Operand condition, u32 yes, u32 no, u16 flags) {
     if (u32 s = r->g.place[no]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, tested, 1};
 }
 
+// Where a switch never comes to its default, and the numbers go to one or two places, one of these is the default: a jump, or fewer
+// compares. (With more of them a table that need not ask whether the number is in it may be the better.)
+void drop_never(Rebuild* r, u32 at) {
+    u32* y = r->out->extra.data + r->out->insts.data[at].b;
+    if (!y[1] || !is_never(r, y[0])) return;
+    const u32 one = y[3];
+    u32 other = one, ones = 0;
+    for (u32 k = 0; k < y[1]; k++) {
+        const u32 to = y[3 + 2 * k];
+        if (to == one) ones++;
+        else if (other != one && to != other) return;
+        else other = to;
+    }
+    y[0] = 2 * ones >= y[1] ? one : other;
+}
+
 void write_switch(Rebuild* r, u32 i) {
     const Inst& inst = r->in.insts[i];
     const u32* x = r->in.extra + inst.b;
@@ -2509,6 +2541,7 @@ void write_switch(Rebuild* r, u32 i) {
     }
     const u32 at = copy(r, i);
     if (!opt_on(r->o, OPT_BRANCH)) return;
+    drop_never(r, at);
     // (A number that goes where all others do needs no mention, and with one left it is a compare.)
     u32* y = r->out->extra.data + r->out->insts.data[at].b;
     u32 left = 0;
@@ -2579,7 +2612,13 @@ bool write_index(Rebuild* r, u32 i) {
         if (size != 1) index = make(r, OP_MUL, T_I64, index, int_operand(m, T_I64, static_cast<i64>(size)));
         address = make(r, OP_PTRADD, T_I64, address, index);
     });
-    r->map[i] = distance ? make(r, OP_PTRADD, T_I64, address, int_operand(m, T_I64, distance)) : address;
+    if (distance) {
+        Inst last = make_inst(OP_PTRADD, T_I64, address, int_operand(m, T_I64, distance));
+        last.flags = inst.flags;
+        const u32 before = r->out->extra.count;
+        address = settle(r, put(r, last), before);
+    }
+    r->map[i] = address;
     return true;
 }
 

@@ -2998,7 +2998,12 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     // (A handler of an array or a function is one of a pointer, [except.handle]/2.)
     if (s->p->decls.data[decl].kind == DeclKind::Var && result != 0 && !is_unresolved(s, result)) {
         const DeclSyntax* handler = syntax_or_null(s, decl);
-        if (handler != nullptr && (handler->extra & kSyntaxHandler)) result = adjust_parameter(s, result);
+        if (handler != nullptr && (handler->extra & kSyntaxHandler)) {
+            // (Not a const one, as the name of a function shows an array parameter: "catch (int a[]) { ++a; }".)
+            const bool is_array = canonical_type(s, result).kind == TypeKind::Array;
+            result = adjust_parameter(s, result);
+            if (is_array) result &= ~kQualMask;
+        }
     }
     info = info_of(s, decl, inst);
     info->type = result;

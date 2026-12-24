@@ -1677,6 +1677,10 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
                 if (noexcept_narrows(s, a, b)) return Answer::Yes;
                 // (The other way, a function that may throw to one that does not: no conversion.)
                 if (type_without_noexcept(s, a & ~kQualMask) == type_without_noexcept(s, b & ~kQualMask)) return Answer::No;
+                // (Qualifiers further in, "int (S::*)[3]" to "const int (S::*)[3]": as an argument is judged.)
+                const Expr value = expr_of_declared(s, from, false);
+                const int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
+                return judged < 0 ? Answer::Unknown : answer(judged == 1);
             }
             return Answer::Unknown;
         case TypeKind::Closure: {

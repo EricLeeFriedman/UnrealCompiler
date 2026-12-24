@@ -1455,7 +1455,7 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 // qualifiers go in at each level, which is not worked out here.)
                 TypeKind fk = canonical_type(s, fm).kind;
                 TypeKind tk = canonical_type(s, tm).kind;
-                bool deeper = (fk == TypeKind::MemberPointer || fk == TypeKind::Pointer) && fk == tk;
+                bool deeper = (fk == TypeKind::MemberPointer || fk == TypeKind::Pointer || fk == TypeKind::Array) && fk == tk;
                 if (!deeper) return conv_of(Rank::None);
                 // ([conv.qual]: a qualifier added at one level needs "const" at every level before it, down to the member's type.)
                 QualType x = fm;
@@ -1466,6 +1466,14 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                     const Type tx = type_of(s, x);
                     const Type ty = type_of(s, y);
                     if (((tx.flags | ty.flags) & kTypeUnresolvedPart) || is_unresolved(s, x) || is_unresolved(s, y)) return conv_of(Rank::Unknown);
+                    if (tx.kind == TypeKind::Array && ty.kind == TypeKind::Array) {
+                        // ("int (S::*)[3]" to "const int (S::*)[3]": an array's qualifiers are its element's.)
+                        if ((tx.flags | ty.flags) & kTypeIncomplete) return conv_of(Rank::Unknown);
+                        if (tx.b != ty.b) return conv_of(Rank::None);
+                        x = canonical(s, tx.a);
+                        y = canonical(s, ty.a);
+                        continue;
+                    }
                     u32 qx = qt_quals(x);
                     u32 qy = qt_quals(y);
                     if ((qx | qy) != qy) return conv_of(Rank::None);

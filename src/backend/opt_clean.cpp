@@ -493,6 +493,7 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                 c->map[i] = op_value(at + 1);
             }
             const u32 end_loc = in.locs ? in.locs[block.first_inst + block.inst_count - 1] : 0;
+            if (count < block.inst_count) body_pass(out, block.first_inst + count);
             Operand test = 0;
             if (c->merged_end[b]) test = put_merged(c, c->merged.data[c->merged_end[b] - 1], end_loc);
             if (c->chooses[b]) {

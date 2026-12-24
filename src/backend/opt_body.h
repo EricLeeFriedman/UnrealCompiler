@@ -20,6 +20,10 @@ struct View {
 };
 UC_ASSERT_PLAIN_DATA(View);
 
+// Before instruction `at` of what a pass writes the code goes through where `from` was, of which nothing is left.
+struct Passed { u32 at, from; };
+UC_ASSERT_PLAIN_DATA(Passed);
+
 // A function's code as a pass writes it. Everything is in the scratch arena, and may move while it grows:
 // a place in it that is filled in later is remembered by its word (word_of).
 struct Body {
@@ -31,6 +35,7 @@ struct Body {
     // When the function has variables of the program (Opt::vars). No pass may decide anything by these.
     Array<DebugNote> notes;
     Array<u32> from;  // beside insts: the instruction that body_copy copied, plus one, or 0
+    Array<Passed> passed;  // in the order of `at`
 };
 UC_ASSERT_PLAIN_DATA(Body);
 
@@ -108,6 +113,10 @@ inline u32 body_put_for(Body* b, const Inst& inst, u32 loc, u32 from) {
     const u32 at = body_put(b, inst, loc);
     if (b->from.arena) b->from.data[at] = from + 1;
     return at;
+}
+// Instruction `from`, the end of a block, is not written: what follows goes on where it went. (The notes before it are kept so.)
+inline void body_pass(Body* b, u32 from) {
+    if (b->from.arena) b->passed.push(Passed{b->insts.count, from});
 }
 inline void body_truncate(Body* b, u32 insts) {
     b->insts.truncate(insts);

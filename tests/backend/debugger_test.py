@@ -3,7 +3,8 @@
 source line, steps, call stacks with function names and lines, a handler, a function of a COMDAT, and the
 values of variables, which are in registers or in the frame, in a function and in its handler, and of global, static
 and thread-local ones, of a coroutine's, and of two variables with one name in two blocks. And in
-another program, which our optimizer has been over, the call stack through functions that were inlined.
+another program, which our optimizer has been over, the call stack through functions that were inlined and the variables of
+each that are still needed.
 
     debugger_test.py --ucc UCC.exe --clang-cl CLANG_CL.exe --work DIR [--cdb CDB.exe] [--visual-studio]
 
@@ -129,7 +130,7 @@ int main() {
 }
 """
 MAIN_RESULT = "result 121"
-# Compiled by our optimizer: a call stack through functions that are inlined into each other.
+# Compiled by our optimizer: a call stack through functions that are inlined into each other, with variables in registers.
 INLINED = """\
 #include <stdio.h>
 __declspec(noinline) int stop(int x) {
@@ -145,17 +146,17 @@ struct Holder {
 __forceinline int outer(int a) {
     Holder holder = {a};
     int made = holder.inner(a + 1);  // outer-call
-    return made + 3;
+    return made + a + 2;     // outer-return
 }
 int main(int argc, char**) {
     int result = 0;
     for (int i = 0; i < 2; i++)
         result += outer(argc + i);  // main-outer
     printf("result %d\\n", result);
-    return result == 31 ? 0 : 1;
+    return result == 32 ? 0 : 1;
 }
 """
-INLINED_RESULT = "result 31"
+INLINED_RESULT = "result 32"
 LINE = {m.group(1): n for source in (SOURCE, INLINED) for n, text in enumerate(source.split("\n"), 1) for m in [re.search(r"// ([a-z-]+)$", text)] if m}
 
 
@@ -322,11 +323,16 @@ STOPS = (
 )
 
 
-def visual_studio(folders, work):
+# And in the optimized program.
+INLINED_STOPS = (
+    ("in-outer", "outer-return", {"a": "1", "made": "11", "holder.kept": "1"}),
+)
+
+
+def visual_studio(folders, all_stops, out):
     """What is wrong with what Visual Studio shows of each program."""
-    out = work / "visual-studio.txt"
     script = pathlib.Path(__file__).with_name("visual_studio.ps1")
-    stops = ";".join(f"{name}:{LINE[line]}:{'|'.join(values)}" for name, line, values in STOPS)
+    stops = ";".join(f"{name}:{LINE[line]}:{'|'.join(values)}" for name, line, values in all_stops)
     command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Folders", ",".join(map(str, folders)), "-Stops", stops, "-Out", str(out)]
     said = ""
     try:
@@ -342,7 +348,7 @@ def visual_studio(folders, work):
     seen = {tuple(row[:3]): row[4] for row in rows if len(row) == 5}
     wrong = []
     for folder in folders:
-        for name, _, values in STOPS:
+        for name, _, values in all_stops:
             if folder.name == "llvm" and name in ("coroutine", "resumed", "resumed-again"):
                 values = {}   # (see judge)
             if (folder.name, name, "stack") not in seen:
@@ -381,21 +387,31 @@ def main():
         if wrong:
             failed = True
             print("---- what cdb said\n" + out + "\n----", flush=True)
-    for name, backend, linker, debug in BUILDS if cdb else ():
+    for name, backend, linker, debug in BUILDS:
         make(args, work / f"inlined-{name}", backend, linker, debug, INLINED, INLINED_RESULT)
+        if not cdb:
+            continue
         s = Session()
         s.step("inlined", f"bp `prog!prog.cpp:{LINE['stop-here']}`", "g", "k", "g", "k")
+        s.step("in-outer", ".frame 2", "dv", "dt holder")
+        s.step("in-main", ".frame 3", "dv")
         s.step("to-the-end", "bc *", "g")
         out, parts = s.run(cdb, work / f"inlined-{name}")
         got = [(function.split("::")[-1], line) for function, line in frames(parts.get("inlined", ""))]
         wanted = [("stop", LINE["stop-here"]), ("inner", LINE["inner-call"]), ("outer", LINE["outer-call"]), ("main", LINE["main-outer"])] * 2
-        ok = got == wanted and INLINED_RESULT in out
-        print(f"inlined-{name}: " + ("the session is as it should be" if ok else f"not as it should be\n  {got}, not {wanted}"), flush=True)
-        if not ok:
+        wrong = [] if got == wanted else [f"{got}, not {wanted}"]
+        for step, value in (("in-outer", r"\ba = 0n2\b"), ("in-outer", r"\+0x000 kept\s+: 0n2\b"), ("in-main", r"\bi = 0n1\b"), ("in-main", r"\bresult = 0n14\b")) if backend != "llvm" else ():
+            if not re.search(value, parts.get(step, "")):
+                wrong.append(f"{step}: a variable is not {value}")
+        if INLINED_RESULT not in out:
+            wrong.append("the program did not run to its end")
+        print(f"inlined-{name}: " + ("the session is as it should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)
+        if wrong:
             failed = True
             print("---- what cdb said\n" + out + "\n----", flush=True)
     if args.visual_studio:
-        wrong = visual_studio([work / name for name, *_ in BUILDS], work)
+        wrong = visual_studio([work / name for name, *_ in BUILDS], STOPS, work / "visual-studio.txt")
+        wrong += visual_studio([work / f"inlined-{name}" for name, backend, *_ in BUILDS if backend != "llvm"], INLINED_STOPS, work / "visual-studio-inlined.txt")
         print("Visual Studio: " + ("everything is as it should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)
         failed = failed or bool(wrong)
     return 1 if failed else 0

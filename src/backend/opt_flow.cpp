@@ -201,6 +201,7 @@ bool opt_turn(Opt* o, const View& in, Body* out) {
             body_put_for(out, make_inst(OP_PHI, inst.type, first, (out->extra.count - first) / 2), loc, i);
         }
         if (test) {
+            body_pass(out, block.first_inst + block.inst_count - 1);
             const Block& copied = in.blocks[test - 1];
             const u32 shift = out->insts.count;
             for (u32 i = copied.first_inst; i < copied.first_inst + copied.inst_count; i++) {

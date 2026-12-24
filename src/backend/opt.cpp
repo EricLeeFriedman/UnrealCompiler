@@ -17,6 +17,7 @@ void body_init(Body* b, Arena* arena, const View& like) {
     if (!like.noted) return;
     b->notes.init(arena, like.notes.count + 16);
     b->from.init(arena, like.inst_count + 16);
+    b->passed.init(arena, 16);
 }
 
 View body_view(const Body* b, const Opt* o) {
@@ -142,21 +143,25 @@ void carry_notes(CarryNotes* k) {
             k->runs[b]++;
         }
     }
+    for (const Passed& p : out->passed) {
+        const u32 b = k->block_of[p.from];
+        if (b != OPT_NONE && !k->runs[b]) k->runs[b] = 1;
+    }
     find_lost(k);
     // (The notes are to be in the order of the instructions, which the blocks need not be in.)
     u64* order = push_array<u64>(o->scratch, out->blocks.count);
     for (u32 b = 0; b < out->blocks.count; b++) order[b] = u64{out->blocks.data[b].first_inst} << 32 | b;
     std::sort(order, order + out->blocks.count);
+    u32 passed = 0;
     for (u32 place = 0; place < out->blocks.count; place++) {
         const u32 at_block = static_cast<u32>(order[place]);
         const Block block = out->blocks.data[at_block];
         const u32 start = block.first_inst, last = start + block.inst_count - 1, body = after_phis(out, at_block);
         u32 run = OPT_NONE, next = 0, end = 0;  // the notes of the block being copied that are still to come
-        for (u32 i = start; i <= last; i++) {
-            const u32 from = out->from.data[i];
-            const u32 b = from ? k->block_of[from - 1] : OPT_NONE;
-            const u32 at = max_of(i, body);
-            if (b != OPT_NONE && b != run) {
+        auto come_to = [&](u32 from, u32 at) {
+            const u32 b = k->block_of[from];
+            if (b == OPT_NONE) return;
+            if (b != run) {
                 for (; next < end; next++) put_note(k, next, at, start);
                 run = b;
                 next = k->first_note[b];
@@ -168,8 +173,13 @@ void carry_notes(CarryNotes* k) {
                     out->notes.push(n);
                 }
             }
-            if (b != OPT_NONE) {
-                for (; next < end && in.notes[next].at < from; next++) put_note(k, next, at, start);
+            for (; next < end && in.notes[next].at <= from; next++) put_note(k, next, at, start);
+        };
+        for (u32 i = start; i <= last; i++) {
+            const u32 at = max_of(i, body);
+            for (; passed < out->passed.count && out->passed.data[passed].at <= i; passed++) come_to(out->passed.data[passed].from, at);
+            if (const u32 from = out->from.data[i]) {
+                come_to(from - 1, at);
                 k->latest[from - 1] = i + 1;
             }
             if (i == last) {

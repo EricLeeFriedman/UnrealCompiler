@@ -2179,9 +2179,16 @@ PhysScene_Chaos.cpp, compiled as the harness compiles our modules (-O2), the mod
 of text (166 MB before those), LLVM takes 4.8 s on it (7.5 s), and the sections come to
 .debug$T 18.6 MB, .debug$H 2.6 MB and .debug$S 1.9 MB, against clang-cl's 24.7 MB, 3.3 MB
 and 3.6 MB (clang-cl describes more classes: those its globals and inlined functions' locals
-name). Writing all 72 modules takes 51 s with debug information and 32 s without. Not
-yet: lexical blocks, lines for the expressions within a statement, and constants that have no
-storage ("constexpr int Limit = 100;" whose address nobody takes).
+name). Writing all 72 modules takes 51 s with debug information and 32 s without.
+
+A class's name is written as clang-cl writes it (`sema_print_debug_name`), because a debugger's
+natvis file finds the view of a type by that name: every argument of a template, the default
+ones too, "," with no space between them, a constant as a number (`TSharedPtr<Foo,1>`, not
+`ESPMode::ThreadSafe`). The views also use what is in a class, so its typedefs, classes and
+enums are among its elements (`(ElementType*)Data`), and a constant static member has its value
+(`extraData`), which our backend writes as an S_CONSTANT record. Not yet: lines for the
+expressions within a statement, and constants of a namespace that have no storage ("constexpr
+int Limit = 100;" whose address nobody takes).
 
 Each variable the module defines is described too (a DIGlobalVariable attached to it, in the
 compile unit's list): those of namespaces, static members, static locals in their function's

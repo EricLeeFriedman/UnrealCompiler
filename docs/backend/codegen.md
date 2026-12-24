@@ -252,7 +252,8 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
   that were inlined already, which those are, their lines and their variables. `debug_info_test.py`, one of the repository's tests, checks on every recorded module that it is well formed and
   changes nothing else in the object, optimized or not; given a folder, on the C and C++ files in it too. `variable_test.py` makes C++ programs that stop in many places, reads each variable
   of the optimized program from the registers and the stack by its records, and compares it with what the program without
-  optimization says it is: a variable may be missing, never wrong. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too.
+  optimization says it is: a variable may be missing, never wrong. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too,
+  and containers like Unreal's through a natvis file. What is checked by hand in an Unreal editor is in [debugger-checks.md](debugger-checks.md).
 - **`__vectorcall`.** `vectorcall_test.py` makes C functions with random parameters and results, and
   has our objects call LLVM's and LLVM's call ours.
 - **Vectors.** `vector_test.py` makes functions of one random vector operation each, and loops with more

@@ -4,7 +4,7 @@ source line, steps, call stacks with function names and lines, a handler, a func
 values of variables, which are in registers or in the frame, in a function and in its handler, and of global, static
 and thread-local ones, of a coroutine's, and of two variables with one name in two blocks. And in
 another program, which our optimizer has been over, the call stack through functions that were inlined and the variables of
-each that are still needed.
+each that are still needed. And in a third, containers like Unreal's seen through a natvis file.
 
     debugger_test.py --ucc UCC.exe --clang-cl CLANG_CL.exe --work DIR [--cdb CDB.exe] [--visual-studio]
 
@@ -157,7 +157,55 @@ int main(int argc, char**) {
 }
 """
 INLINED_RESULT = "result 32"
-LINE = {m.group(1): n for source in (SOURCE, INLINED) for n, text in enumerate(source.split("\n"), 1) for m in [re.search(r"// ([a-z-]+)$", text)] if m}
+# Containers of the kinds Unreal has, and views of them that ask for what its natvis file asks for: a type by its whole
+# name, a default argument and an enumerator's number in it; the element's type by its name in the class; constants
+# that have no storage.
+VIEWED = """\
+#include <stdio.h>
+enum class Mode : unsigned char { NotSafe, Safe };
+template <int Bits> struct Sized { struct Storage { void* data; }; };
+template <class T, class A = Sized<32>> struct List {
+    typedef T Element;
+    typename A::Storage storage;
+    int count;
+};
+template <class T, Mode M = Mode::Safe> struct Shared { T* object; };
+struct NameView {
+    static constexpr unsigned Stride = 8;
+    static constexpr unsigned OffsetBits = 16;
+    static constexpr unsigned OffsetMask = (1 << OffsetBits) - 1;
+    char** blocks() const;
+};
+struct Name { unsigned index; };
+static char block[64] = "none\\0\\0\\0\\0velocity";
+static char* table[2] = {nullptr, block};
+char** AllBlocks = table;
+char** NameView::blocks() const { return AllBlocks; }
+int main() {
+    int numbers[3] = {10, 20, 30};
+    List<int> list = {{numbers}, 3};
+    Name names[2] = {{1 << 16}, {(1 << 16) + 1}};
+    List<Name> named = {{names}, 2};
+    Shared<int> shared = {&numbers[1]};
+    printf("seen %d\\n", list.count + named.count + *shared.object + (NameView().blocks()[1] == block));  // views-seen
+    return 0;
+}
+"""
+VIEWED_RESULT = "seen 26"
+VIEWS = """\
+<?xml version="1.0" encoding="utf-8"?>
+<AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
+  <Type Name="List&lt;*,*&gt;">
+    <DisplayString>Num={count}</DisplayString>
+    <Expand><ArrayItems><Size>count</Size><ValuePointer>(Element*)storage.data</ValuePointer></ArrayItems></Expand>
+  </Type>
+  <Type Name="Shared&lt;*,1&gt;"><DisplayString>Safe={*object}</DisplayString></Type>
+  <Type Name="Name">
+    <DisplayString>{AllBlocks[index &gt;&gt; NameView::OffsetBits] + NameView::Stride * (index &amp; NameView::OffsetMask),sb}</DisplayString>
+  </Type>
+</AutoVisualizer>
+"""
+LINE = {m.group(1): n for source in (SOURCE, INLINED, VIEWED) for n, text in enumerate(source.split("\n"), 1) for m in [re.search(r"// ([a-z-]+)$", text)] if m}
 
 
 def find_cdb():
@@ -231,8 +279,12 @@ def make(args, folder, backend, linker, debug, source=SOURCE, result=MAIN_RESULT
         code, out = run([optimizer, "compile", "--opt", "prog.obj.ucc.ll", "-o", "prog.obj"], cwd=folder)
         if code:
             raise SystemExit(f"our optimizer does not take the module: {out}")
+    views = []
+    if source is VIEWED:
+        (folder / "views.natvis").write_text(VIEWS, encoding="utf-8", newline="\n")
+        views = ["/natvis:views.natvis"]
     linker = microsofts_linker() if linker else os.path.join(os.path.dirname(args.clang_cl), "lld-link.exe")
-    code, out = run([linker, "/nologo", debug, "/incremental:no", "/opt:noref", "/subsystem:console", "/out:prog.exe", "/pdb:prog.pdb", "prog.obj"], cwd=folder)
+    code, out = run([linker, "/nologo", debug, "/incremental:no", "/opt:noref", "/subsystem:console", *views, "/out:prog.exe", "/pdb:prog.pdb", "prog.obj"], cwd=folder)
     if code:
         raise SystemExit(f"the program does not link: {out}")
     if out.strip():
@@ -330,6 +382,10 @@ STOPS = (
 INLINED_STOPS = (
     ("in-stop", "stop-here", {"x": "5"}),
 )
+# (A view's text is the value; one of its elements is asked for by the expression the view has for them.)
+VIEWED_STOPS = (
+    ("views", "views-seen", {"list": "Num=3", "named": "Num=2", "shared": "Safe=20", "names[0]": "none", "names[1]": "velocity", "((List<int,Sized<32> >::Element*)list.storage.data)[2]": "30"}),
+)
 INLINED_STACK = "stop < [Inline Frame] Holder::inner < [Inline Frame] outer < main < "
 
 
@@ -415,9 +471,23 @@ def main():
         if wrong:
             failed = True
             print("---- what cdb said\n" + out + "\n----", flush=True)
+    for name, backend, linker, debug in BUILDS:
+        make(args, work / f"viewed-{name}", backend, linker, debug, VIEWED, VIEWED_RESULT)
+        if not cdb:
+            continue
+        s = Session()
+        s.step("viewed", ".nvload views.natvis", f"bp `prog!prog.cpp:{LINE['views-seen']}`", "g", "dx list", "dx named", "dx shared", "dx names[1]", "g")
+        out, parts = s.run(cdb, work / f"viewed-{name}")
+        wrong = [f"nothing fits {wanted}" for wanted in (r"list\s*: Num=3\b", r"\[2\]\s*: 30\b", r"named\s*: Num=2\b", r"\[0\]\s*: none\b", r"\[1\]\s*: velocity\b",
+                                                         r"shared\s*: Safe=20\b", r"names\[1\]\s*: velocity\b") if not re.search(wanted, parts.get("viewed", ""))]
+        print(f"viewed-{name}: " + ("the views are as they should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)
+        if wrong:
+            failed = True
+            print("---- what cdb said\n" + out + "\n----", flush=True)
     if args.visual_studio:
         wrong = visual_studio([work / name for name, *_ in BUILDS], STOPS, work / "visual-studio.txt")
         wrong += visual_studio([work / f"inlined-{name}" for name, backend, *_ in BUILDS if backend != "llvm"], INLINED_STOPS, work / "visual-studio-inlined.txt", INLINED_STACK)
+        wrong += visual_studio([work / f"viewed-{name}" for name, *_ in BUILDS], VIEWED_STOPS, work / "visual-studio-viewed.txt")
         print("Visual Studio: " + ("everything is as it should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)
         failed = failed or bool(wrong)
     return 1 if failed else 0

@@ -18,13 +18,13 @@ are described, and of each its symbol, its name, whether others see it, what it 
 line of every call: that is what a stack trace shows. Every line of ours must be one LLVM has, or the module.
 The same record of every type, in the same order, with the same hash; and of each function the type, the parameters
 and variables with their types, and the types it can name. The global variables, with their names, types and symbols, and those declared
-in functions.
+in functions. The constants that have no storage, with their types and values.
 
 What is not compared, as it follows from the code: sizes, offsets, frame registers, and a line that has no code
 in ours (counted: the variable it reads is in a register, or its branch goes to what comes next), where a variable is,
 which block it is in (ours has a block once in the function and once in each funclet that has code of it; LLVM gives the
 variables of a block whose code is in several places to the block around it), and calls behind a branch on a
-constant that is never taken, which LLVM keeps at -O0 (counted too). What ours does not have: constants without storage, the variables of coroutines, the command line. LLVM's
+constant that is never taken, which LLVM keeps at -O0 (counted too). What ours does not have: the variables of coroutines, the command line. LLVM's
 records for jump tables are passed over. Of a module that has calls inlined already (from clang -O1 -g), so are those calls the same: which,
 their lines, their variables, and which are in which.
 
@@ -46,9 +46,10 @@ from compare_objects import BadObject
 SECTION, SECREL, REL32 = 10, 11, 4
 SYMBOLS, LINES, STRINGS, FILES, INLINED = 0xF1, 0xF2, 0xF3, 0xF4, 0xF6
 S_FRAMEPROC, S_OBJNAME, S_THUNK32, S_COMPILE3, S_LPROC32_ID, S_GPROC32_ID, S_PROC_ID_END = 0x1012, 0x1101, 0x1102, 0x113C, 0x1146, 0x1147, 0x114F
-S_UDT, S_LOCAL, S_BUILDINFO, S_BLOCK32, S_END, S_INLINESITE, S_INLINESITE_END = 0x1108, 0x113E, 0x114C, 0x1103, 0x6, 0x114D, 0x114E
+S_CONSTANT, S_UDT, S_LOCAL, S_BUILDINFO, S_BLOCK32, S_END, S_INLINESITE, S_INLINESITE_END = 0x1107, 0x1108, 0x113E, 0x114C, 0x1103, 0x6, 0x114D, 0x114E
 # Where a variable is, by the size of what comes before the stretch of code: in a register, in the frame, near a register.
 PLACES = {0x1141: 4, 0x1142: 4, 0x1143: 8, 0x1145: 8}
+NUMBER_SIZES = {0x8000: 1, 0x8001: 2, 0x8002: 2, 0x8003: 4, 0x8004: 4, 0x8009: 8, 0x800A: 8}   # after the two bytes that say which
 S_GLOBALS = {0x110C: "data of this module", 0x110D: "data", 0x1112: "thread data of this module", 0x1113: "thread data"}
 S_PLACES = range(0x113F, 0x1146)
 IS_PARAMETER, IS_OPTIMIZED_OUT = 1, 0x100
@@ -124,6 +125,7 @@ class DebugInfo:
         self.placeless = 0   # variables that are said to be optimized out
         self.named = set()   # (name, type) that go with no function
         self.globals = []    # (name, type, kind, symbol, offset, in a section that goes with another) of those outside functions
+        self.constants = []  # (name, type, the bytes of its value)
         self.build = None
         self.read_types()
         tables = []
@@ -365,6 +367,10 @@ class DebugInfo:
                 (inside.statics if inside else self.globals).append(variable)
                 if around:
                     around[-1][2].append(variable[0])
+            elif kind == S_CONSTANT:
+                number, form = struct.unpack_from("<IH", data, p)
+                value_end = p + 6 + (0 if form < 0x8000 else NUMBER_SIZES[form])
+                self.constants.append((text(value_end), self.type_number(number), bytes(data[p + 4:value_end])))
             elif kind == S_UDT:
                 (inside.named if inside else self.named).add((text(p + 4), self.type_number(struct.unpack_from("<I", data, p)[0])))
             elif kind == S_BUILDINFO:
@@ -493,6 +499,9 @@ def compare(ours, theirs, text=""):
     x, y = ([(v[0], info.type_key(v[1])) + v[2:] for v in info.globals] for info in (ours, theirs))
     if x != y:
         out.append("global variables: ours %s, LLVM's %s" % ([v for v in x if v not in y] or x, [v for v in y if v not in x] or y))
+    x, y = ([(name, info.type_key(number), value) for name, number, value in info.constants] for info in (ours, theirs))
+    if x != y:
+        out.append("constants: ours %s, LLVM's %s" % ([v for v in x if v not in y] or x, [v for v in y if v not in x] or y))
     lines = absent = dropped = called = 0
     known = module_lines(text)
     for symbol in sorted(set(ours.functions) & set(theirs.functions)):

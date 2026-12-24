@@ -20025,32 +20025,14 @@ static void put_debug_name(Arena* out, const char* field, Str name) {
     put(out, str_lit("\""));
 }
 
-// The class's own name as CodeView shows it, its template's arguments with it: "TArray<int,FDefaultAllocator>".
+// The class's or enum's own name as clang writes it into CodeView, its template's arguments with it:
+// "TArray<int,TSizedDefaultAllocator<32> >". (Unreal's natvis file finds its view of a type by this.)
 static Str debug_class_name(DebugTypes* t, QualType record, Arena* arena) {
-    char text[2048] = {};
-    u32 len = sema_print_type_to(t->s, canonical(t->s, record) & ~kQualMask, text, sizeof(text));
-    if (len == 0 || len >= sizeof(text)) return Str{};
-    Str printed = Str{text, len};
-    const Str keys[4] = {str_lit("class "), str_lit("struct "), str_lit("union "), str_lit("enum ")};
-    for (const Str& key : keys) {
-        if (printed.len > key.len && std::memcmp(printed.data, key.data, key.len) == 0) {
-            printed = Str{printed.data + key.len, printed.len - key.len};
-            break;
-        }
-    }
-    // (The last name at the top level, after the namespaces and classes around it.)
-    u64 own = 0;
-    u32 depth = 0;
-    for (u64 i = 0; i + 1 < printed.len; ++i) {
-        char c = printed.data[i];
-        if (c == '<') ++depth;
-        if (c == '>' && depth != 0) --depth;
-        if (depth == 0 && c == ':' && printed.data[i + 1] == ':') own = i + 2;
-    }
-    Str name = Str{printed.data + own, printed.len - own};
+    char text[4096] = {};  // (LLVM cuts a type's name there too)
+    const u32 len = sema_print_debug_name(t->s, canonical(t->s, record) & ~kQualMask, text, sizeof(text));
     u64 at = arena_pos(arena);
-    put(arena, name);
-    return Str{reinterpret_cast<const char*>(arena->base) + at, name.len};
+    put(arena, Str{text, len});
+    return Str{reinterpret_cast<const char*>(arena->base) + at, len};
 }
 
 // The type of class `owner` (the declaration whose scope its members are in) in instance
@@ -20219,6 +20201,35 @@ static bool in_prefix_object(Module* m, u32 decl) {
     return true;
 }
 
+// The value of a static member that is a constant, for a debugger: it may have no storage to read it from.
+static void put_debug_value(DebugTypes* t, u32 decl, u32 inst, QualType type) {
+    Sema* s = t->s;
+    const Type c = canonical_type(s, type);
+    if (!(qt_quals(canonical(s, type)) & kQualConst) || (c.kind != TypeKind::Builtin && c.kind != TypeKind::Enum)) return;
+    const Scalar scalar = scalar_of(s, type);
+    if (scalar.kind == kFloat) {
+        double number = 0.0;
+        if ((scalar.bits != 32 && scalar.bits != 64) || !decl_floating(s, decl, inst, &number)) return;
+        if (scalar.bits == 32) number = static_cast<double>(static_cast<float>(number));
+        u64 bits = 0;
+        std::memcpy(&bits, &number, sizeof(bits));
+        putf(t->out, ", extraData: %s 0x%016llX", scalar.bits == 32 ? "float" : "double", static_cast<unsigned long long>(bits));
+        return;
+    }
+    Value value = {};
+    Why why = Why::None;
+    if (!decl_value(s, decl, inst, &value, &why) || value.object != 0) return;
+    if (c.builtin == Builtin::Bool) {
+        put(t->out, value.bits != 0 ? str_lit(", extraData: i1 true") : str_lit(", extraData: i1 false"));
+        return;
+    }
+    u64 size = 0;
+    u32 align = 0;
+    if (!sema_size_align(s, type, &size, &align, &why) || size > 8) return;
+    const u32 drop = 64 - static_cast<u32>(size) * 8;
+    putf(t->out, ", extraData: i%u %lld", static_cast<u32>(size) * 8, static_cast<long long>(value.bits << drop) >> drop);
+}
+
 static void debug_record(DebugTypes* t, QualType record, u32 id) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -20236,7 +20247,9 @@ static void debug_record(DebugTypes* t, QualType record, u32 id) {
     for (u32 up = rc.a; up != 0 && !local; up = p->decls.data[up].parent) local = (p->decls.data[up].flags & kDeclLocal) != 0;
     bool unique = !local && sema_mangle_class(s, canonical(s, record) & ~kQualMask, scratch);
     Str identifier = unique ? Str{reinterpret_cast<const char*>(scratch->base) + unique_at, arena_pos(scratch) - unique_at} : Str{};
-    u32 scope = debug_scope(t, p->decls.data[rc.a].scope, rc.d != 0 ? s->insts.data[rc.d].parent : 0);
+    // (A template's instance is in what the template is in; a class of an instance, in that instance.)
+    const bool instance = rc.d != 0 && s->insts.data[rc.d].tmpl != 0 && p->decls.data[s->insts.data[rc.d].tmpl].target == rc.a;
+    u32 scope = debug_scope(t, p->decls.data[rc.a].scope, instance ? s->insts.data[rc.d].parent : rc.d);
     u32 line = 0;
     u32 file = debug_place(t, p->decls.data[rc.a].tok, &line);
     // In full where the program has the class complete: one that is no template's, or an
@@ -20332,9 +20345,25 @@ static void debug_record(DebugTypes* t, QualType record, u32 id) {
                 u32 node = t->next++;
                 putf(t->out, "!%u = !DIDerivedType(tag: DW_TAG_member, ", node);
                 put_debug_name(t->out, "name", ident_text(s, cd.name));
-                putf(t->out, ", scope: !%u, baseType: !%u, flags: %s | DIFlagStaticMember)\n", id, type_node, debug_access(cd.reserved));
+                putf(t->out, ", scope: !%u, baseType: !%u, flags: %s | DIFlagStaticMember", id, type_node, debug_access(cd.reserved));
+                put_debug_value(t, child, layout.inst, var_type);
+                put(t->out, str_lit(")\n"));
                 elements.push(node);
                 continue;
+            }
+            // A type declared in the class: a view of it in a natvis file says "(ElementType*)Data".
+            if (!(cd.flags & (kDeclTemplated | kDeclFriend | kDeclHidden | kDeclSpecialization))) {
+                QualType nested = 0;
+                if (cd.kind == DeclKind::Typedef && cd.name != 0 && cd.name < kNameSpecial) {
+                    const QualType under = decl_type(s, child, layout.inst);
+                    if (under != 0 && !is_unresolved(s, under)) nested = type_typedef(s, child, under, layout.inst);
+                } else if (cd.kind == DeclKind::Class && cd.name != 0 && tag_key(s, child) == child) {
+                    nested = type_record(s, child, layout.inst);
+                } else if (cd.kind == DeclKind::Enum && tag_key(s, child) == child) {
+                    nested = type_enum(s, child, layout.inst);
+                }
+                const u32 node = nested != 0 ? debug_type(t, nested) : 0;
+                if (node != 0) elements.push(node);
             }
             if (cd.kind != DeclKind::Function || (cd.flags & (kDeclTemplated | kDeclFriend))) continue;
             // A function's declaration. (Not one declared [[gnu::nodebug]], as Unreal's

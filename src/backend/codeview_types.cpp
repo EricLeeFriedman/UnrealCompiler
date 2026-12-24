@@ -6,6 +6,7 @@
 #include "base/hash.h"
 #include "base/thread_arenas.h"
 
+#include <cstdlib>
 #include <cstring>
 
 namespace uc::be {
@@ -20,6 +21,7 @@ enum : u32 {
     NF_DECLARATION = 1 << 2, NF_ARTIFICIAL = 1 << 3, NF_OBJECT_POINTER = 1 << 4, NF_STATIC = 1 << 5, NF_LVALUE = 1 << 6, NF_RVALUE = 1 << 7,
     NF_VIRTUAL = 1 << 8, NF_INTRODUCED = 1 << 9, NF_BIT_FIELD = 1 << 10, NF_NON_TRIVIAL = 1 << 11, NF_SINGLE = 1 << 12, NF_MULTIPLE = 1 << 13,
     NF_VIRTUAL_BASES = 1 << 14, NF_INDIRECT_BASE = 1 << 15, NF_PURE = 1 << 16,
+    NF_CONSTANT = 1 << 17,  // extraData is a number
 };
 
 struct TypeNode {
@@ -36,7 +38,7 @@ struct TypeNode {
     u32 virtual_index;
     i32 this_adjustment;
     u64 size, offset;  // in bits
-    u64 value;        // extraData when it is a number
+    u64 value;        // extraData when it is a number, sign-extended; a floating one's bits
     Str name;
     Str identifier;
     Str elements;     // the nodes in it, as text: elements, or a function type's types
@@ -135,6 +137,39 @@ u64 number_of(Str text) {
     return negative ? 0 - n : n;
 }
 
+// A number as the module writes it, "i64 128", "i1 true", "double 0x3FF0000000000000" (a float's as the double it is).
+bool read_constant(Str text, u64* value) {
+    u64 space = 0;
+    while (space < text.len && text.data[space] != ' ') space++;
+    if (space == text.len) return false;
+    const Str type = Str{text.data, space}, number = Str{text.data + space + 1, text.len - space - 1};
+    if (is(type, "float") || is(type, "double")) {
+        double d = 0;
+        if (number.len > 2 && number.data[1] == 'x') {
+            u64 bits = 0;
+            for (u64 i = 2; i < number.len; i++) {
+                const char c = number.data[i];
+                bits = bits << 4 | static_cast<u64>(c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
+            }
+            memcpy(&d, &bits, 8);
+        } else {
+            d = strtod(number.data, nullptr);  // (a space or the end of the line is after it)
+        }
+        if (is(type, "double")) {
+            memcpy(value, &d, 8);
+            return true;
+        }
+        const float f = static_cast<float>(d);
+        u32 bits = 0;
+        memcpy(&bits, &f, 4);
+        *value = bits;
+        return true;
+    }
+    if (type.data[0] != 'i') return false;
+    *value = is(number, "true") ? 1 : number_of(number);
+    return true;
+}
+
 TypeNode* node_at(TypeTable* t, u32 node) {
     if (node > t->m->metadata.count) node = 0;
     TypeNode* n = &t->nodes[node];
@@ -154,9 +189,7 @@ TypeNode* node_at(TypeTable* t, u32 node) {
                     n->encoding = value;
                 } else if (is(name, "extraData")) {
                     n->extra = md_ref(value);
-                    u64 space = 0;  // i64 128
-                    while (space < value.len && value.data[space] != ' ') space++;
-                    if (!n->extra && space < value.len) n->value = number_of(Str{value.data + space + 1, value.len - space - 1});
+                    if (!n->extra && read_constant(value, &n->value)) n->flags |= NF_CONSTANT;
                 }
                 break;
             case 'f':
@@ -778,6 +811,7 @@ void collect_parts(TypeTable* t, const TypeNode* n, u64 offset, u32 depth, Class
         if (e->kind == N_MEMBER) {
             if (e->name.len) {
                 parts->members.push(Field{element, 0, offset});
+                if ((e->flags & NF_STATIC) && (e->flags & NF_CONSTANT)) t->constants.push(element);
                 continue;
             }
             // The members of an unnamed struct or union are the class's own.
@@ -1061,6 +1095,7 @@ void types_begin(TypeTable* t, const Module* m, Arena* arena) {
     t->pairs.init(arena, 64);
     t->pair_index.init(arena, 64);
     t->deferred.init(arena, 64);
+    t->constants.init(arena, 64);
     t->local_names.init(arena);
     t->global_names.init(arena, 64);
     t->record.init(arena, 1024);
@@ -1075,6 +1110,30 @@ void types_begin_function(TypeTable* t, u32 subprogram) {
 }
 
 Str types_qualified_name(TypeTable* t, Str name, u32 scope) { return qualified_name(t, name, scope); }
+
+// What a number is of once typedefs and qualifiers are off, an enum's the type it is kept in.
+static const TypeNode* number_type(TypeTable* t, u32 type) {
+    const TypeNode* n = node_at(t, type);
+    for (u32 left = 1000; left && n->base && (n->kind == N_TYPEDEF || n->kind == N_CONST || n->kind == N_VOLATILE || n->kind == N_ENUM); left--) n = node_at(t, n->base);
+    return n;
+}
+
+bool types_is_signed(TypeTable* t, u32 type) {
+    const TypeNode* n = number_type(t, type);
+    return n->kind == N_ENUM || is(n->encoding, "DW_ATE_signed") || is(n->encoding, "DW_ATE_signed_char");
+}
+
+NamedConstant types_constant(TypeTable* t, u32 index) {
+    const TypeNode* n = node_at(t, t->constants.data[index]);
+    NamedConstant c = {};
+    c.type = type_of(t, n->base);
+    c.name = qualified_name(t, n->name, n->scope);
+    c.is_signed = types_is_signed(t, n->base);
+    c.value = n->value;
+    const u64 size = number_type(t, n->base)->size;
+    if (!c.is_signed && size < 64) c.value &= (u64{1} << size) - 1;  // (written with a sign all the same)
+    return c;
+}
 
 u32 types_function(TypeTable* t, u32 subprogram) {
     TypeNode* n = node_at(t, subprogram);

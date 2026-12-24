@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Every case of tests/ir/cases written with debug information is the module written without it,
 plus the debug information: what is left once that is taken out must be the same text. And the
-global variables of one program (GLOBALS) are described as they are declared.
+global variables of one program (GLOBALS) are described as they are declared, and the types of another (TYPES)
+as clang describes them.
 
     debug_info_test.py <ucc-frontend> <work dir> [case ...]
 """
@@ -140,7 +141,7 @@ def lines_described(frontend, work):
         kind = re.search(r"baseType: (!\d+)", described)
         if not kind or f'name: "{underlying}"' not in nodes[kind.group(1)]:
             return f"enum {name} is not described as one of {underlying}: {described}"
-    if not any('name: "Calls<&Made::make, &g>"' in n for n in nodes.values()):
+    if not any('name: "Calls<&Made::make,&g>"' in n for n in nodes.values()):
         return "a class with functions for template arguments is not named as clang names it"
     return None
 
@@ -208,6 +209,101 @@ def without_debug_info(text):
     return "\n".join(line for line in lines if line)
 
 
+# Types as a natvis file asks for them: by the whole name of a template's instance, with the types and the constants in it.
+TYPES = """\
+enum class Mode : unsigned char { NotSafe, Safe };
+enum Plain { P0, P1 };
+struct S { int m; void run(); };
+class C {};
+int target;
+void call(int);
+namespace N { struct Q {}; enum class E { X = 3 }; inline namespace V1 { struct Iv {}; } namespace { struct Hidden {}; } }
+template <int Bits> struct Sized {};
+template <class T, class A = Sized<32>> struct List {
+    typedef T Element;
+    using Pointer = T*;
+    enum { Inline = 4 };
+    enum class State { Empty };
+    struct Node { T value; Node* next; };
+    static constexpr unsigned Stride = sizeof(T);
+    template <class U> struct Other {};
+    T* data;
+};
+template <class T, Mode M> struct Shared { T* p; };
+template <Plain P> struct OfPlain { int x; };
+template <bool B, char Ch, unsigned long long U, long long I> struct Numbers { int x; };
+template <class... A> struct Pack { int n; };
+template <template <class> class T> struct OfTemplate { int n; };
+template <class T> struct Wrap { T t; };
+template <int* P> struct OfPointer { int n; };
+template <void (*F)(int)> struct OfFunction { int n; };
+template <int S::*M> struct OfMember { int n; };
+template <class F> struct Fn { F* f; };
+struct Constants {
+    static constexpr unsigned Mask = ~0u << 3;
+    static const int Below = -7;
+    static constexpr Mode Which = Mode::Safe;
+    static constexpr bool On = true;
+    static constexpr float Half = 0.5f;
+    static constexpr double Tenth = 0.1;
+    static constexpr long long Far = -5000000000;
+    static int Variable;
+    static constexpr const char* Text = "x";
+    typedef struct { int q; } Named;
+    struct { int z; } held;
+    int value;
+};
+int use(Constants& k) {
+    List<S> a; List<C*, Sized<-1>> b; List<List<int>> c; List<N::Q>::Node d; Shared<S, Mode::Safe> e; Shared<S, (Mode)7> f; OfPlain<P1> g;
+    Numbers<true, 'a', 5, -7> h; Numbers<false, '\\n', ~0ull, 0> i; Pack<> j; Pack<int, const S*, Mode> k1; OfTemplate<Wrap> l; OfPointer<&target> m;
+    OfPointer<nullptr> n; OfFunction<&call> o; OfMember<&S::m> p; Fn<int(S, const C&, ...)> q; Fn<void() noexcept> r; List<int S::*> t; List<int[4]> u;
+    List<const char* const> v; List<N::Hidden> w; List<N::Iv> x; List<N::E> y; Constants::Named z; List<decltype(nullptr)> z1; List<bool> z2;
+    return k.value;
+}
+"""
+# What clang calls them (clang++ --target=x86_64-pc-windows-msvc -g -gcodeview).
+TYPE_NAMES = """List<S,Sized<32> >|List<C *,Sized<-1> >|List<List<int,Sized<32> >,Sized<32> >|Shared<S,1>|Shared<S,7>|OfPlain<1>|Numbers<1,'a',5,-7>
+Numbers<0,'\\n',18446744073709551615,0>|Pack<>|Pack<int,const S *,Mode>|OfTemplate<Wrap>|OfPointer<&target>|OfPointer<nullptr>|OfFunction<&call>|OfMember<&S::m>
+Fn<int (S, const C &, ...)>|Fn<void () noexcept>|List<int S::*,Sized<32> >|List<int[4],Sized<32> >|List<const char *const,Sized<32> >
+List<N::(anonymous namespace)::Hidden,Sized<32> >|List<N::V1::Iv,Sized<32> >|List<N::E,Sized<32> >|Named|<unnamed-type-held>|List<std::nullptr_t,Sized<32> >
+List<bool,Sized<32> >""".replace("\n", "|").split("|")
+TYPE_CONSTANTS = {"Mask": "i32 -8", "Below": "i32 -7", "Which": "i8 1", "On": "i1 true", "Half": "float 0x3FE0000000000000", "Tenth": "double 0x3FB999999999999A",
+                  "Far": "i64 -5000000000", "Variable": None, "Text": None}
+
+
+def types_described(frontend, work):
+    """What is wrong with the descriptions of TYPES' types, or None."""
+    text, nodes = module_of(frontend, work, "types", TYPES)
+
+    def field(node, key):
+        found = re.search(key + r': (?:"([^"]*)"|([^,)]+(?: [^,)]+)?))', nodes[node])
+        return found and (found.group(1) if found.group(1) is not None else found.group(2)).replace("\\5C", "\\")
+
+    classes = {field(node, "name"): node for node, line in nodes.items() if "!DICompositeType(" in line and "DIFlagFwdDecl" not in line}
+    missing = [name for name in TYPE_NAMES if name not in classes]
+    if missing:
+        return f"no type is named {missing}; there are {sorted(name for name in classes if name)}"
+
+    def inside(name):
+        return re.findall(r"!\d+", re.search(r"elements: !\{(.*?)\}", nodes[classes[name]]).group(1))
+
+    members = {field(node, "name"): node for node in inside("List<S,Sized<32> >")}
+    for name in ("Element", "Pointer", None, "State", "Node", "Stride"):
+        if name not in members:
+            return f"List<S> has no {name or 'unnamed enum'}, only {sorted(str(name) for name in members)}"
+    if field(field(members["Element"], "baseType"), "name") != "S" or "Other" in members:
+        return "List<S>::Element is not S, or a template is among List<S>'s types"
+    if field(members["Stride"], "extraData") != "i32 4":
+        return f"List<S>::Stride is {field(members['Stride'], 'extraData')}, not 4"
+    around = {field(field(node, "scope"), "name") for node, line in nodes.items() if "!DICompositeType(" in line and field(node, "name") == "Node"}
+    if "List<N::Q,Sized<32> >" not in around or "List" in around:
+        return f"Node is in {sorted(around)}, not in the instances of List"
+    values = {field(node, "name"): field(node, "extraData") for node in inside("Constants") if "DIFlagStaticMember" in nodes[node]}
+    if values != TYPE_CONSTANTS:
+        return f"the constants of a class are {values}, not {TYPE_CONSTANTS}"
+    return None
+
+
 def write_modules(frontend, work, only):
     """The cases, whose modules are now <work>/<index>.debug.ll and .plain.ll, and whether a run failed."""
     shutil.rmtree(work, ignore_errors=True)
@@ -260,6 +356,10 @@ def main():
         if wrong:
             failures += 1
             print("blocks: " + wrong)
+        wrong = types_described(frontend, work)
+        if wrong:
+            failures += 1
+            print("types: " + wrong)
     print(f"{len(cases)} modules, {described} variables described, {failures} failures")
     return 1 if failures or not described else 0
 

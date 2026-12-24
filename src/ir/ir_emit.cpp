@@ -1484,9 +1484,11 @@ static u32 find_own_special(Sema* s, const RecordLayout* layout, u32 name, bool 
         // (Of "Meow(Meow&&)" and "Meow(const Meow&&)", the first is what a member's move calls; of
         // "Meow(Meow&)" and "Meow(const Meow&)", the second is what a member's copy calls, as
         // the one copied is const.)
-        bool referent_const = taken != TypeKind::None && (qt_quals(canonical(s, canonical_type(s, s->type_lists.data[ft.b]).a)) & kQualConst) != 0;
+        bool referent_const = (taken == TypeKind::LValueRef || taken == TypeKind::RValueRef) && (qt_quals(canonical(s, canonical_type(s, s->type_lists.data[ft.b]).a)) & kQualConst) != 0;
         if (taken == TypeKind::LValueRef && (copy == 0 || referent_const)) copy = child;
         if (taken == TypeKind::RValueRef && (move == 0 || !referent_const)) move = child;
+        // ("M& operator=(M other)" is both.)
+        if (taken == TypeKind::Record && copy == 0) copy = child;
     }
     if (moving && move == 0 && defaulted_move) return 0;
     return moving && move != 0 ? move : copy;
@@ -1510,20 +1512,30 @@ const RecordLayout* plain_layout(Sema* s, QualType type) {
     return layout != nullptr && plain_class(s, layout, 0) ? layout : nullptr;
 }
 
-// Whether `a` and `b`, two instances of one class template, are told apart by a type argument:
+// Whether arguments `p` and `q` of one parameter are certainly not the same: two types, two numbers, or two packs that have such a pair or
+// are not as long. (Other arguments may be held in other ways where they are one; and a number too, in its upper half.)
+static bool other_argument(Sema* s, const TArg& p, const TArg& q, u32 depth) {
+    if (p.kind != q.kind) return false;
+    if (p.kind == ArgKind::Type) return p.type != 0 && q.type != 0 && !is_unresolved(s, p.type) && !is_unresolved(s, q.type) && canonical(s, p.type) != canonical(s, q.type);
+    if (p.kind == ArgKind::Value) return p.reserved == 0 && q.reserved == 0 && static_cast<u32>(p.value) != static_cast<u32>(q.value);
+    if (p.kind != ArgKind::Pack || depth > 4) return false;
+    const u32 count = static_cast<u32>(p.value);
+    if (count != static_cast<u32>(q.value)) return true;
+    bool other = false;
+    for (u32 i = 0; i < count && !other; ++i) other = other_argument(s, s->targs.data[(p.value >> 32) + i], s->targs.data[(q.value >> 32) + i], depth + 1);
+    return other;
+}
+
+// Whether `a` and `b`, two instances of one class template, are told apart by an argument:
 // "TVector2<float>" and "TVector2<double>", "TWeakObjectPtr<UObject>" and
-// "TWeakObjectPtr<const UObject>". (By a type argument alone: other arguments may be held in
-// other ways by two instances that are one.)
+// "TWeakObjectPtr<const UObject>", "tuple<int, int>" and "tuple<int, long>".
 bool other_instances(Sema* s, const RecordLayout* a, const RecordLayout* b) {
     if (a->decl != b->decl || a->inst == b->inst || a->inst == 0 || b->inst == 0) return false;
     const Inst& x = s->insts.data[a->inst];
     const Inst& y = s->insts.data[b->inst];
     bool other = false;
     for (u32 i = 0; x.tmpl == y.tmpl && x.bind_count == y.bind_count && i < x.bind_count && !other; ++i) {
-        const TArg& p = s->targs.data[x.first_bind + i];
-        const TArg& q = s->targs.data[y.first_bind + i];
-        other = p.kind == ArgKind::Type && q.kind == ArgKind::Type && p.type != 0 && q.type != 0 && !is_unresolved(s, p.type) &&
-                !is_unresolved(s, q.type) && canonical(s, p.type) != canonical(s, q.type);
+        other = other_argument(s, s->targs.data[x.first_bind + i], s->targs.data[y.first_bind + i], 0);
     }
     return other;
 }
@@ -3885,8 +3897,28 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
         fail(e, "a destructor or a copy with no mangled name yet");
         return;
     }
+    const u32 name_of = p->decls.data[fn].name;
+    const QualType fn_type = name_of != kNameDestructor && name_of != kNameConstructor ? decl_type(s, fn, inst) : 0;
+    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+    if (ft.kind == TypeKind::Function && ft.c != 0 && canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::Record && home_scope(p, fn).owner != 0 && !has_explicit_object_param(p, fn)) {
+        // An assignment that takes the other object by value, "M& operator=(M other)": given a copy of it, or what it is moved to.
+        const QualType cls = type_record(s, tag_key(s, home_scope(p, fn).owner), inst);
+        Val operands[2] = {};
+        operands[0].type = cls;
+        operands[0].text = object;
+        operands[0].is_lvalue = true;
+        operands[1].type = cls;
+        operands[1].text = other;
+        operands[1].is_lvalue = true;
+        operands[1].rvalue = e->moving;
+        const bool moving = e->moving;
+        e->moving = false;
+        call_given(e, 0, fn, inst, ft.a, operands, 2, Str{});
+        e->moving = moving;
+        return;
+    }
     ensure_block(e);
-    bool is_destructor = p->decls.data[fn].name == kNameDestructor;
+    bool is_destructor = name_of == kNameDestructor;
     if (is_destructor) {
         Str at = offset_address(e, object, this_shift(s, fn, inst));
         ensure_block(e);
@@ -11002,6 +11034,9 @@ Val conditional_made(Emit* e, u32 node, Str into) {
                 store(e, held, holder);
                 v.text = holder;
             }
+            // (An object of a class derived from the result's: its part that is the result.)
+            if (e->why == nullptr && v.is_lvalue && operand_type.type != 0 && canonical_type(s, operand_type.type).kind == TypeKind::Record) v.text = reference_to(e, v, typed.type & ~kQualMask);
+            if (e->why == nullptr && v.text.len == 0) return fail(e, "a conditional of an object whose base is not at a known place");
             values[i] = v.text;
         } else if (made.len != 0 && closures) {
             closure_into(e, operands[i], made, typed.type & ~kQualMask);
@@ -12020,7 +12055,10 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                         same = true;
                     }
                     if (!given_here[at].is_lvalue || !same) return fail(e, "an argument of another class");
+                    const bool moving = e->moving;
+                    e->moving = given_here[at].rvalue;
                     copy_object(e, copy, from, param & ~kQualMask, false, 0);
+                    e->moving = moving;
                 } else {
                     object_into(e, arg, copy, param & ~kQualMask);
                 }
@@ -19085,7 +19123,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         fail(e, "an object made from something that is not one of its class");
         return;
     }
-    bool calls = n.kind == NodeKind::Call || ((n.kind == NodeKind::Binary || n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix) &&
+    bool calls = n.kind == NodeKind::Call || ((n.kind == NodeKind::Binary || n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix || n.kind == NodeKind::Subscript) &&
                                              is_overloaded(e, node));
     PropertyUse use = {};
     if (!calls && typed.category == kPrvalue) calls = body_property(&e->typer, node, &use);  // (get's result, made here)
@@ -19107,7 +19145,8 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         fail(e, "an object made from a value that has no address");
         return;
     }
-    e->moving = moving;
+    // (An object no name is given to is moved from, never copied as bytes: it ends too.)
+    e->moving = moving || typed.category == kPrvalue;
     copy_bytes(e, to, from.text, layout);
     e->moving = false;
 }
@@ -23766,6 +23805,17 @@ void statement_in_typer(Emit* e, u32 node) {
     debug_block_go(e, block);
 }
 
+// The statement a loop repeats or an "if" chooses: a declaration alone is a block of its own ([stmt.iter]/2), so what it declares ends
+// with it, each time round.
+void substatement(Emit* e, u32 node) {
+    const u32 alive = e->clean_count;
+    statement(e, node);
+    if (node == 0 || e->why != nullptr || e->s->p->nodes.data[node].kind != NodeKind::DeclStmt || e->clean_count == alive) return;
+    if (!e->terminated) destroy_down_to(e, alive);
+    e->clean_count = alive;
+    eh_mark(e);
+}
+
 // An expression that decides a statement: its temporaries end with it.
 Str full_condition(Emit* e, u32 node) {
     Str bit = condition(e, node);
@@ -24257,7 +24307,7 @@ void range_for_statement(Emit* e, u32 node) {
     e->continue_clean[e->loop_depth] = alive;
     e->break_to[e->loop_depth] = done;
     e->continue_to[e->loop_depth++] = step;
-    statement(e, rf.body);
+    substatement(e, rf.body);
     --e->loop_depth;
     if (!e->terminated) destroy_down_to(e, alive);
     e->clean_count = alive;
@@ -24804,11 +24854,11 @@ void statement_inner(Emit* e, u32 node) {
             u32 end = e->labels++;
             branch_if(e, bit, yes, has_else ? no : end);
             begin_block(e, yes);
-            statement(e, kids[at + 1]);
+            substatement(e, kids[at + 1]);
             if (has_else) {
                 if (!e->terminated) branch(e, end);
                 begin_block(e, no);
-                statement(e, kids[at + 2]);
+                substatement(e, kids[at + 2]);
             }
             begin_block(e, end);
             return;
@@ -24848,7 +24898,7 @@ void statement_inner(Emit* e, u32 node) {
             e->continue_clean[e->loop_depth] = ended ? alive : e->clean_count;
             e->break_to[e->loop_depth] = end;
             e->continue_to[e->loop_depth++] = top;
-            statement(e, n.last);
+            substatement(e, n.last);
             --e->loop_depth;
             if (!e->terminated) {
                 if (ended) destroy_down_to(e, alive);
@@ -24876,7 +24926,7 @@ void statement_inner(Emit* e, u32 node) {
             e->continue_clean[e->loop_depth] = e->clean_count;
             e->break_to[e->loop_depth] = end;
             e->continue_to[e->loop_depth++] = test;
-            statement(e, n.first);
+            substatement(e, n.first);
             --e->loop_depth;
             begin_block(e, test);
             Str bit = full_condition(e, n.last);
@@ -24931,7 +24981,7 @@ void statement_inner(Emit* e, u32 node) {
             e->continue_clean[e->loop_depth] = e->clean_count;
             e->break_to[e->loop_depth] = end;
             e->continue_to[e->loop_depth++] = step;
-            statement(e, kids[3]);
+            substatement(e, kids[3]);
             --e->loop_depth;
             begin_block(e, step);
             statement(e, kids[2]);

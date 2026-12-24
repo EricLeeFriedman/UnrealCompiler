@@ -4944,6 +4944,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         if (needed != 0 && needed != declared) return -1;
         declared = ft.c - expansions;
         needed = declared;
+        // (Unless the template's own pack is before the class's, "g(U&&... u, T&&... t)": a pack that is not last.)
+        for (u32 k = 0; k + 1 < ft.c; ++k) {
+            if (type_of(s, canonical(s, s->type_lists.data[ft.b + k])).kind != TypeKind::PackExpansion) continue;
+            mid_pack = true;
+            pack_at = k;
+        }
     }
     u32 skipped = 0;  // (the elements of a written pack that is not last: parameter i after it takes argument i + skipped)
     if (mid_pack) {
@@ -5037,9 +5043,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 const Type row = type_of(s, pattern);
                 const u32 of = row.kind == TypeKind::Record && row.d != 0 ? s->insts.data[row.d].tmpl : 0;
                 const u32 name = of != 0 ? p->decls.data[of].name : 0;
-                bool from_others = false;  // (another parameter may say what the pack is, "f(void (*)(Ts...), Ts...)")
+                bool from_others = false;  // (another parameter, or an argument written, may say what the pack is, "f(void (*)(Ts...), Ts...)")
                 for (u32 i = 0; i < declared && !from_others; ++i) from_others = param_expands_pack(s, s->type_lists.data[ft.b + i]);
-                const bool takes_lists = from_others || row.kind == TypeKind::Array || row.kind == TypeKind::DependentArray ||
+                const bool takes_lists = from_others || written_count != 0 || row.kind == TypeKind::Array || row.kind == TypeKind::DependentArray ||
                                          (name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("initializer_list")));
                 return takes_lists ? -1 : 0;
             }

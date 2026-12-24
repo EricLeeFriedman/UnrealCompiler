@@ -173,6 +173,22 @@ def test_splitter_text(clang, work):
         check(assembles(clang, work, "edge.ll", a) is not False and assembles(clang, work, "edge.ll", b) is not False, "the split with %d chosen reads" % len(chosen))
 
 
+    # A variable with an alias: whoever names either stays, so that both are not seen as two externals.
+    twin = split_module.Module('''@a = dso_local global i32 0, align 4
+@b = dso_local alias i32, ptr @a
+
+define i32 @both() {
+  %v = load i32, ptr @b
+  ret i32 %v
+}
+
+define i32 @neither() {
+  ret i32 0
+}
+''')
+    check(twin.movable() == ["neither"] and set(twin.pinned()) == {"both"}, "a function that names an aliased variable stays: %s" % twin.pinned())
+
+
 def test_ddmin():
     calls = []
 

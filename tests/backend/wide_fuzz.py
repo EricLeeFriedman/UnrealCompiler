@@ -1111,7 +1111,7 @@ class Program:
         others = [
             lambda: f"if ({self.condition(1)}) {r.choice(('break', 'continue'))};",
             lambda: f"if ({self.condition(1)}) {change()}",
-            lambda: f"{r.choice(writes)[0]}[{i} & 1] = {plus()};",
+            lambda: f"{(w := r.choice(writes))[0]}[{i} & {min(w[2] - 1, 3)}] = {plus()};",
             lambda: f"h({place});",
             lambda: self.assignment(),
         ]
@@ -1384,9 +1384,13 @@ def compare(args, folder, text, backends, frontends):
         for backend in backends:
             obj = os.path.join(folder, f"{backend}.obj")
             mixed = backend == "mixed"
+            if mixed and "__builtin_alloca" in text:  # (see above)
+                continue
             why = build_mixed(args, module, obj) if mixed else build(args, backend, module, obj)
             if why:
-                return "not made" if why.startswith("mixed: llvm") else "not compiled", why, frontend, backend
+                # (LLVM may have taken an alloca into a handler with the function it is in.)
+                theirs = why.startswith("mixed: llvm") or (backend == "ours-on-O2" and "an alloca of a size not known here, in an exception handler" in why)
+                return "not made" if theirs else "not compiled", why, frontend, backend
             got = result(args, [obj, obj + ".rest.obj"] if mixed else [obj])
             if got[:2] == expected[:2]:
                 continue

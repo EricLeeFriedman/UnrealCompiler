@@ -824,6 +824,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::EnumeratorRedefined: return "an enumerator is declared twice in one scope";
         case DiagCode::VariableConflicting: return "a variable is declared again with a different type";
         case DiagCode::LocalRedefined: return "a variable is declared twice in one block";
+        case DiagCode::DefinesNoMember: return "this defines a member that its class or namespace does not declare";
         case DiagCode::FunctionConflicting: return "a function is declared again with a different type";
         case DiagCode::FunctionOnlyAttribute: return "this attribute applies to functions only";
         case DiagCode::IgnoredFunctionAttribute: return "this attribute applies to functions only and is ignored here";

@@ -273,6 +273,8 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst);
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 // Whether member function `fn` is static: it says so, or it is an allocation or deallocation function.
 bool is_static_member(Sema* s, u32 fn);
+// The functions named `name` that class definition `cls` declares itself: the first in Sema::member_fn_list, + 1, or 0.
+u32 member_functions(Sema* s, u32 cls, u32 name);
 // Adds to `out` the functions of the bases of class definition `cls` (in `inst`) that `fn` overrides.
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
 // Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).

@@ -204,10 +204,12 @@ bool same_signature(Sema* s, Entity a, Entity b, bool* unknown) {
 
 u8 method_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 
+}  // namespace
+
 // The first of the functions named `name` that class definition `cls` declares, in
 // Sema::member_fn_list, + 1; 0 if it declares none. (Listed once for each class: a class with
 // hundreds of members is asked about for each function of each class derived from it.)
-static u32 member_functions(Sema* s, u32 cls, u32 name) {
+u32 member_functions(Sema* s, u32 cls, u32 name) {
     const Parser* p = s->p;
     bool added = false;
     s->member_fns_listed.find_or_add(cls, 1, &added);
@@ -236,8 +238,6 @@ static u32 member_functions(Sema* s, u32 cls, u32 name) {
     const u32* head = s->member_fns.find((u64{cls} << 32) | name);
     return head != nullptr ? *head : 0;
 }
-
-}  // namespace
 
 // Adds to `out` the methods of the bases of class definition `cls` (in `inst`) that `fn`
 // overrides: on each path up, the first class that declares a matching virtual function.

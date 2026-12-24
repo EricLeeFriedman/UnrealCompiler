@@ -1,0 +1,20 @@
+typedef float m128 __attribute__((__vector_size__(16), __aligned__(16)));
+m128 g_a = {1, 2, 3, 4};
+static float fn(m128 v) { return v[0] + v[3]; }
+static float fr(const m128& v) { return v[1]; }
+static m128 ret(int k) { if (k) return {9}; return {g_a}; }
+struct S { m128 m; void set() { m = {8, 7}; } };
+int run() {
+  m128 a = {1, 2, 3, 4};
+  m128 v{a};
+  m128 w = {a};
+  float total = v[3] + w[2] + fn({a}) + fn({}) + fr({a}) + ret(1)[0] + ret(0)[3];
+  m128 q = {0};
+  q = {6, 1};
+  total += q[0] + q[1] + q[2];
+  q = {a};
+  total += q[3];
+  S s;
+  s.set();
+  return (int)(total + s.m[0] + s.m[1]);
+}

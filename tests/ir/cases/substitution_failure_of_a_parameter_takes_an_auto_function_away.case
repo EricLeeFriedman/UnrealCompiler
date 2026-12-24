@@ -1,0 +1,20 @@
+// A function template that returns auto is no candidate where the type of a parameter with a default
+// argument cannot be formed: asked before the body, which would give the return type.
+template <class T, bool> struct If {};
+template <class T> struct If<T, true> { using type = T; };
+template <class T> T&& declared();
+struct R { int n() const { return 1; } };
+template <class T> auto size(T&& r, typename If<void, (sizeof(T) > 1000)>::type* = nullptr) { return r.n(); }
+char size(...);
+template <class T> auto part(T& r, typename T::q* = nullptr) { return 1; }
+char part(...);
+template <class T> auto through(T& r) -> decltype(part(r, 0));
+template <class T> char through(const T&);
+char (&other(...))[7];
+template <class T> char (&other(int, T&& r, decltype(size(static_cast<T&&>(r)))*))[9];
+struct Big { char c[2000]; int n() const { return 2; } };
+int run() {
+    R r;
+    Big b;
+    return static_cast<int>(sizeof(size(r)) + 10 * sizeof(size(b)) + 100 * sizeof(part(r)) + 1000 * sizeof(through(r)) + 10000 * sizeof(other(0, r, nullptr)));
+}

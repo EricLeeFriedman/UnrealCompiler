@@ -16,7 +16,7 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v20 = alloca <2 x i64>, align 16
-  %v21 = alloca <8 x i16>, align 1
+  %v21 = alloca <8 x i16>, align 16
   %t0 = trunc i32 4 to i16
   %t1 = call <2 x i64> @"?set1@@YA?AT__m128i@@F@Z"(i16 %t0)
   %t2 = call <2 x i64> @"?add_bias@@YA?AT__m128i@@T1@@Z"(<2 x i64> %t1)
@@ -65,7 +65,7 @@ L0:
 
 define internal <2 x i64> @"?add_bias@@YA?AT__m128i@@T1@@Z"(<2 x i64> %a0) {
 L0:
-  %v17 = alloca <2 x i64>, align 1
+  %v17 = alloca <2 x i64>, align 16
   store <2 x i64> %a0, ptr %v17, align 1
   %t0 = load <2 x i64>, ptr %v17, align 1
   %t1 = bitcast <2 x i64> %t0 to <8 x i16>

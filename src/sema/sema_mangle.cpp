@@ -385,6 +385,11 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
             for (u32 i = inst; i != 0 && cls_inst == 0; i = s->insts.data[i].parent) {
                 if (s->insts.data[i].pattern == scope.owner) cls_inst = i;
             }
+            // (A member specialized for an instance a partial specialization makes is filed with the template's own.)
+            for (u32 i = inst; i != 0 && cls_inst == 0; i = s->insts.data[i].parent) {
+                const u32 tmpl = s->insts.data[i].tmpl;
+                if (tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate && p->decls.data[tmpl].target == scope.owner) cls_inst = i;
+            }
             if (cls_inst == 0) return false;
             const Inst& in = s->insts.data[cls_inst];
             if (in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || in.arg_count == 0) return false;
@@ -720,6 +725,35 @@ static u32 lambda_in_body_around(Sema* s, u32 body, u32 lambda) {
     return *known;
 }
 
+bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length, u32* at, bool with_type, u32 depth);
+
+// A union's value: "7", the union, the member that holds it, its value and "@" ("7TV@@i@0A@@"). Its
+// slot is the first member's, which is the only one a constant gives a value here: not written where
+// another member could be named in its place (one of the same type, or a pointer beside a pointer).
+static bool put_union_value(Mangler* m, QualType type, const RecordLayout& layout, const Value* slots, u32 length, u32* at, u32 depth) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (layout.field_count == 0 || layout.base_count != 0) return false;
+    const u32 first = s->field_decls.data[layout.first_field];
+    const Decl& d = p->decls.data[first];
+    if (d.kind != DeclKind::Field || d.name == 0) return false;
+    const QualType held = canonical(s, decl_type(s, first, layout.inst)) & ~kQualMask;
+    const TypeKind kind = canonical_type(s, held).kind;
+    if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return false;
+    for (u32 i = 1; i < layout.field_count; ++i) {
+        const u32 other = s->field_decls.data[layout.first_field + i];
+        if (p->decls.data[other].kind != DeclKind::Field) return false;
+        const QualType t = canonical(s, decl_type(s, other, layout.inst)) & ~kQualMask;
+        if (t == held || (kind == TypeKind::Pointer && canonical_type(s, t).kind == TypeKind::Pointer)) return false;
+    }
+    put(m, '7');
+    if (!put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
+    put_name(m, ident_text(s, d.name));
+    if (!put_object_value(m, held, slots, length, at, false, depth + 1)) return false;
+    put(m, '@');
+    return true;
+}
+
 // One template argument: a type as it is, with "$$C" and its qualifiers before one that has
 // them; a value as "$0" and the number. A pack's arguments one after another, "$$V" if it has
 // none (an empty pack of values, "$S", is written by the caller, which knows the parameter).
@@ -757,6 +791,15 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
             }
             return true;
         }
+        case TypeKind::Pointer: {
+            // A null one, "PEBD0A@". (An address is not written here.)
+            if (*at >= length) return false;
+            const Value v = slots[(*at)++];
+            if (v.object != 0 || v.bits != 0) return false;
+            if (with_type && !put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
+            put(m, str_lit("0A@"));
+            return true;
+        }
         case TypeKind::Array: {
             if (c.flags & kTypeIncomplete) return false;
             put(m, '3');
@@ -771,7 +814,8 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
         case TypeKind::Record: {
             Why why = Why::None;
             const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
-            if (layout == nullptr || layout->vbase_count != 0 || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr | kLayoutUnion))) return false;
+            if (layout == nullptr || layout->vbase_count != 0 || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr))) return false;
+            if (layout->flags & kLayoutUnion) return put_union_value(m, type, *layout, slots, length, at, depth);
             put(m, '2');
             if (!put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
             for (u32 i = 0; i < layout->base_count; ++i) {
@@ -1055,9 +1099,16 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 put(m, str_lit("$0A@"));
                 return true;
             }
-            if (vt.kind == TypeKind::MemberPointer && !m->auto_value && arg.reserved == 0) {
-                // A null pointer to a member: a data member's is -1 ("$0?0@"), a member function's zero ("$0A@").
-                put(m, type_of(s, canonical(s, vt.a)).kind == TypeKind::Function ? str_lit("$0A@") : str_lit("$0?0@"));
+            if (vt.kind == TypeKind::MemberPointer && arg.reserved == 0) {
+                // A null pointer to a member: a data member's is -1 ("$0?0") but for some classes, a member function's zero ("$0A@").
+                const bool zero = type_of(s, canonical(s, vt.a)).kind == TypeKind::Function || null_data_member_is_zero(s, arg.type);
+                // (For a parameter declared "auto", "$M" and its type first.)
+                put(m, m->auto_value ? str_lit("$M") : str_lit("$0"));
+                if (m->auto_value) {
+                    if (!put_type(m, canonical(s, arg.type) & ~kQualMask, false)) return false;
+                    put(m, '0');
+                }
+                put(m, zero ? str_lit("A@") : str_lit("?0"));
                 return true;
             }
             if (arg.type != 0 && vt.kind != TypeKind::Builtin && vt.kind != TypeKind::Enum) return false;
@@ -2233,6 +2284,17 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
 // written outside the class, the declaration there with the same type.
 u32 in_class_declaration(Sema* s, u32 fn, u32 cls, u32 inst) {
     const Parser* p = s->p;
+    // (A member specialized for an instance of a partial specialization is filed with the template's own: it is the
+    // one the partial specialization declares.)
+    u32 scope = p->decls.data[fn].scope;
+    if (inst != 0) {
+        const u32 pattern = s->insts.data[inst].pattern;
+        const u32 tmpl = s->insts.data[inst].tmpl;
+        if (pattern != 0 && pattern != cls && tmpl != 0 && p->decls.data[tmpl].target == cls && (p->decls.data[pattern].flags & kDeclSpecialization) && p->decls.data[pattern].own_scope != 0) {
+            cls = pattern;
+            scope = p->decls.data[pattern].own_scope;
+        }
+    }
     if (p->decls.data[fn].parent == cls) return fn;
     // (A member template's function is declared as the template: only a template is its
     // declaration, not a function of the same type beside it, "I& Load(int)" and
@@ -2244,7 +2306,7 @@ u32 in_class_declaration(Sema* s, u32 fn, u32 cls, u32 inst) {
     if (fn_templated && p->decls.data[fn_parent].parent == cls) return fn;
     QualType type = decl_type(s, fn, inst);
     if (type == 0 || is_unresolved(s, type)) return 0;
-    const u32* latest = p->names.find((u64{p->decls.data[fn].scope} << 32) | p->decls.data[fn].name);
+    const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[fn].name);
     for (u32 named = latest != nullptr ? *latest : 0; named != 0; named = p->decls.data[named].prev_named) {
         // (A member template is declared there as the template: its function is the declaration.)
         const Decl& nd = p->decls.data[named];

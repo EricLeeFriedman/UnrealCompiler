@@ -715,7 +715,7 @@ L0:
   %t0 = call ptr @"??0E@n0@@QEAA@XZ"(ptr %v84, i32 1)
   store i32 8, ptr %v85, align 4
   %t1 = load i32, ptr %v85, align 4
-  %t3 = icmp eq i32 %t1, -1
+  %t3 = icmp eq i32 %t1, 0
   %t5 = add i32 %t1, -16
   %t2 = insertvalue { i32, i32 } zeroinitializer, i32 %t5, 0
   %t6 = select i1 %t3, { i32, i32 } { i32 0, i32 -1 }, { i32, i32 } %t2

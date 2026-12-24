@@ -1,0 +1,5 @@
+struct S { static constexpr auto m = [](auto... a) { static int n = 0; n += sizeof...(a); return n; }; };
+auto v = [](auto... a) { static int n = 0; n += sizeof...(a); return n; };
+inline auto w = [](auto x, auto... a) { static int n = 0; n += sizeof...(a); return n; };
+extern "C" int printf(const char*, ...);
+int run() { int a = S::m(1, 2), b = S::m(1), c = S::m(), d = S::m(1.0); printf("%d %d %d %d\n", a, b, c, d); a = v(1, 2), b = v(1), c = v(), d = v(1.0); printf("%d %d %d %d\n", a, b, c, d); a = w(1, 2), b = w(1), c = w(1.0), d = w(1, 1.0); printf("%d %d %d %d\n", a, b, c, d); return 0; }

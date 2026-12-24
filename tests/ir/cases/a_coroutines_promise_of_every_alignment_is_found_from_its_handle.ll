@@ -579,19 +579,19 @@ L16:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m8)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L18, label %L19
+  %t33 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t34 = icmp ne ptr %t33, null
+  br i1 %t34, label %L18, label %L19
 L18:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t35 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t33, i64 %t35)
   br label %L19
 L19:
   br label %L3
 L3:
   %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)
-  %t33 = load i64, ptr %m0, align 8
-  ret i64 %t33
+  %t36 = load i64, ptr %m0, align 8
+  ret i64 %t36
 }
 
 $"??$c@$03@@YA?AU?$P@$03@@H@Z" = comdat any
@@ -832,19 +832,19 @@ L16:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m8)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L18, label %L19
+  %t33 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t34 = icmp ne ptr %t33, null
+  br i1 %t34, label %L18, label %L19
 L18:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t35 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t33, i64 %t35)
   br label %L19
 L19:
   br label %L3
 L3:
   %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)
-  %t33 = load i64, ptr %m0, align 8
-  ret i64 %t33
+  %t36 = load i64, ptr %m0, align 8
+  ret i64 %t36
 }
 
 $"??$c@$07@@YA?AU?$P@$07@@H@Z" = comdat any
@@ -1037,19 +1037,19 @@ L16:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m8)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L18, label %L19
+  %t33 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t34 = icmp ne ptr %t33, null
+  br i1 %t34, label %L18, label %L19
 L18:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t35 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t33, i64 %t35)
   br label %L19
 L19:
   br label %L3
 L3:
   %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)
-  %t33 = load i64, ptr %m0, align 8
-  ret i64 %t33
+  %t36 = load i64, ptr %m0, align 8
+  ret i64 %t36
 }
 
 $"??$c@$0BA@@@YA?AU?$P@$0BA@@@H@Z" = comdat any
@@ -1242,19 +1242,19 @@ L16:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m8)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L18, label %L19
+  %t33 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t34 = icmp ne ptr %t33, null
+  br i1 %t34, label %L18, label %L19
 L18:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t35 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t33, i64 %t35)
   br label %L19
 L19:
   br label %L3
 L3:
   %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)
-  %t33 = load i64, ptr %m0, align 8
-  ret i64 %t33
+  %t36 = load i64, ptr %m0, align 8
+  ret i64 %t36
 }
 
 $"??$c@$0CA@@@YA?AU?$P@$0CA@@@H@Z" = comdat any
@@ -1447,19 +1447,19 @@ L16:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m8)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L18, label %L19
+  %t33 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t34 = icmp ne ptr %t33, null
+  br i1 %t34, label %L18, label %L19
 L18:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t35 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t33, i64 %t35)
   br label %L19
 L19:
   br label %L3
 L3:
   %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)
-  %t33 = load i64, ptr %m0, align 8
-  ret i64 %t33
+  %t36 = load i64, ptr %m0, align 8
+  ret i64 %t36
 }
 
 $"??$c@$0EA@@@YA?AU?$P@$0EA@@@H@Z" = comdat any
@@ -1652,19 +1652,19 @@ L16:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m8)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L18, label %L19
+  %t33 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t34 = icmp ne ptr %t33, null
+  br i1 %t34, label %L18, label %L19
 L18:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t35 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t33, i64 %t35)
   br label %L19
 L19:
   br label %L3
 L3:
   %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)
-  %t33 = load i64, ptr %m0, align 8
-  ret i64 %t33
+  %t36 = load i64, ptr %m0, align 8
+  ret i64 %t36
 }
 
 $"??$c@$0IA@@@YA?AU?$P@$0IA@@@H@Z" = comdat any

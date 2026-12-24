@@ -48,8 +48,8 @@ L0:
 
 define dso_local <4 x float> @"?andnot@@YA?AT__m128@@T1@0@Z"(<4 x float> %a0, <4 x float> %a1) {
 L0:
-  %v21 = alloca <4 x float>, align 1
-  %v22 = alloca <4 x float>, align 1
+  %v21 = alloca <4 x float>, align 16
+  %v22 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v21, align 1
   store <4 x float> %a1, ptr %v22, align 1
   %t0 = load <4 x float>, ptr %v21, align 1
@@ -64,8 +64,8 @@ L0:
 
 define dso_local <4 x i32> @"?greater@@YA?AT?$__vector@H$03@__clang@@T12@0@Z"(<4 x i32> %a0, <4 x i32> %a1) {
 L0:
-  %v24 = alloca <4 x i32>, align 1
-  %v25 = alloca <4 x i32>, align 1
+  %v24 = alloca <4 x i32>, align 16
+  %v25 = alloca <4 x i32>, align 16
   store <4 x i32> %a0, ptr %v24, align 1
   store <4 x i32> %a1, ptr %v25, align 1
   %t0 = load <4 x i32>, ptr %v24, align 1
@@ -77,8 +77,8 @@ L0:
 
 define dso_local <4 x i32> @"?below@@YA?AT?$__vector@H$03@__clang@@T?$__vector@I$03@2@0@Z"(<4 x i32> %a0, <4 x i32> %a1) {
 L0:
-  %v27 = alloca <4 x i32>, align 1
-  %v28 = alloca <4 x i32>, align 1
+  %v27 = alloca <4 x i32>, align 16
+  %v28 = alloca <4 x i32>, align 16
   store <4 x i32> %a0, ptr %v27, align 1
   store <4 x i32> %a1, ptr %v28, align 1
   %t0 = load <4 x i32>, ptr %v27, align 1
@@ -90,8 +90,8 @@ L0:
 
 define dso_local <4 x i32> @"?same@@YA?AT?$__vector@H$03@__clang@@T__m128@@0@Z"(<4 x float> %a0, <4 x float> %a1) {
 L0:
-  %v30 = alloca <4 x float>, align 1
-  %v31 = alloca <4 x float>, align 1
+  %v30 = alloca <4 x float>, align 16
+  %v31 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v30, align 1
   store <4 x float> %a1, ptr %v31, align 1
   %t0 = load <4 x float>, ptr %v30, align 1
@@ -103,8 +103,8 @@ L0:
 
 define dso_local <2 x i64> @"?not_above@@YA?AT__m128i@@U__m128d@@0@Z"(<2 x double> %a0, <2 x double> %a1) {
 L0:
-  %v33 = alloca <2 x double>, align 1
-  %v34 = alloca <2 x double>, align 1
+  %v33 = alloca <2 x double>, align 16
+  %v34 = alloca <2 x double>, align 16
   store <2 x double> %a0, ptr %v33, align 1
   store <2 x double> %a1, ptr %v34, align 1
   %t0 = load <2 x double>, ptr %v33, align 1
@@ -116,8 +116,8 @@ L0:
 
 define dso_local <8 x i16> @"?unequal@@YA?AT?$__vector@F$07@__clang@@T12@0@Z"(<8 x i16> %a0, <8 x i16> %a1) {
 L0:
-  %v36 = alloca <8 x i16>, align 1
-  %v37 = alloca <8 x i16>, align 1
+  %v36 = alloca <8 x i16>, align 16
+  %v37 = alloca <8 x i16>, align 16
   store <8 x i16> %a0, ptr %v36, align 1
   store <8 x i16> %a1, ptr %v37, align 1
   %t0 = load <8 x i16>, ptr %v36, align 1
@@ -129,7 +129,7 @@ L0:
 
 define dso_local <4 x i32> @"?negated@@YA?AT?$__vector@H$03@__clang@@T12@@Z"(<4 x i32> %a0) {
 L0:
-  %v39 = alloca <4 x i32>, align 1
+  %v39 = alloca <4 x i32>, align 16
   store <4 x i32> %a0, ptr %v39, align 1
   %t0 = load <4 x i32>, ptr %v39, align 1
   %t1 = sub <4 x i32> zeroinitializer, %t0
@@ -138,7 +138,7 @@ L0:
 
 define dso_local <4 x float> @"?negated_f@@YA?AT__m128@@T1@@Z"(<4 x float> %a0) {
 L0:
-  %v41 = alloca <4 x float>, align 1
+  %v41 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v41, align 1
   %t0 = load <4 x float>, ptr %v41, align 1
   %t1 = fneg <4 x float> %t0
@@ -147,7 +147,7 @@ L0:
 
 define dso_local <4 x i32> @"?as_is@@YA?AT?$__vector@H$03@__clang@@T12@@Z"(<4 x i32> %a0) {
 L0:
-  %v43 = alloca <4 x i32>, align 1
+  %v43 = alloca <4 x i32>, align 16
   store <4 x i32> %a0, ptr %v43, align 1
   %t0 = load <4 x i32>, ptr %v43, align 1
   ret <4 x i32> %t0
@@ -155,7 +155,7 @@ L0:
 
 define dso_local i32 @"?sum@@YAHT?$__vector@H$03@__clang@@@Z"(<4 x i32> %a0) {
 L0:
-  %v45 = alloca <4 x i32>, align 1
+  %v45 = alloca <4 x i32>, align 16
   store <4 x i32> %a0, ptr %v45, align 1
   %t0 = sext i32 0 to i64
   %t1 = mul i64 %t0, 4

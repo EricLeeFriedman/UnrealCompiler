@@ -1,0 +1,30 @@
+// A member defined for one instance that a partial specialization makes, and a deduction guide
+// that says "explicit", which "S x = e" leaves out.
+template <class T> struct S {
+  static int s;
+  int f() { return 1; }
+};
+template <class T> struct S<T*> {
+  static int s;
+  int f();
+  int g() { return 2; }
+};
+template <class T> int S<T*>::s = 3;
+template <class T> int S<T*>::f() { return 3; }
+template <> int S<char*>::f() { return 5; }
+template <> int S<char*>::g() { return 6; }
+template <> int S<char*>::s = 7;
+
+template <class T> struct G {
+  int v;
+  G(T) : v(sizeof(T)) {}
+};
+explicit G(char) -> G<long long>;
+
+int run() {
+  S<char*> a;
+  S<int*> b;
+  G x('a');
+  G y = 'b';
+  return a.f() + b.f() * 10 + a.g() * 100 + b.g() * 1000 + S<char*>::s * 10000 + S<int*>::s * 100000 + x.v * 1000000 + y.v * 10000000;
+}

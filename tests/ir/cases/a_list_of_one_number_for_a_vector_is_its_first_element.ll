@@ -5,10 +5,10 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v18 = alloca <8 x float>, align 1
+  %v18 = alloca <8 x float>, align 32
   %v19 = alloca [32 x i8], align 8
-  %v20 = alloca <4 x float>, align 1
-  %v21 = alloca [2 x <4 x float>], align 1
+  %v20 = alloca <4 x float>, align 16
+  %v21 = alloca [2 x <4 x float>], align 16
   %t0 = sitofp i32 1 to float
   %t1 = insertelement <8 x float> zeroinitializer, float %t0, i32 0
   store <8 x float> %t1, ptr %v18, align 1

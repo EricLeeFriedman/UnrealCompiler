@@ -1,0 +1,22 @@
+// An address given to an "auto" parameter, matched by partial specializations for its type.
+int g;
+void f() {}
+struct M { int x; long long y; void set(int) {} int get(char, char) const { return 0; } };
+struct N { int x; };
+
+template <auto V> struct S { static const int v = 1; };
+template <class T, T* V> struct S<V> { static const int v = 2 + sizeof(T); };
+template <class C, class T, T C::*V> struct S<V> { static const int v = 20 + sizeof(T); };
+template <class C, class R, class... A, R (C::*V)(A...)> struct S<V> { static const int v = 40 + sizeof...(A); };
+template <class C, class R, class... A, R (C::*V)(A...) const> struct S<V> { static const int v = 50 + sizeof...(A); };
+
+template <auto V> struct OfM { static const int v = 1; };
+template <class T, T M::*V> struct OfM<V> { static const int v = 2; };
+
+template <class X, auto V> struct Two { static const int v = 1; };
+template <class C, int C::*V> struct Two<C, V> { static const int v = 2; };
+
+int run() {
+  return (S<&g>::v + S<0>::v * 10 + S<&M::x>::v * 100 + S<&M::y>::v * 10000) + (S<&M::set>::v + S<&M::get>::v * 100) * 1000000 +
+         OfM<&M::x>::v + OfM<&N::x>::v * 3 + Two<M, &M::x>::v * 5 + Two<int, &M::x>::v * 7;
+}

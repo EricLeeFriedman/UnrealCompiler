@@ -3,9 +3,9 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v21 = alloca <4 x i32>, align 1
-  %v22 = alloca <4 x i32>, align 1
-  %v23 = alloca <4 x i32>, align 1
+  %v21 = alloca <4 x i32>, align 16
+  %v22 = alloca <4 x i32>, align 16
+  %v23 = alloca <4 x i32>, align 16
   store <4 x i32> zeroinitializer, ptr %v21, align 1
   store i32 1, ptr %v21, align 4
   %t0 = getelementptr inbounds i8, ptr %v21, i64 4
@@ -46,8 +46,8 @@ L0:
 
 define linkonce_odr dso_local <4 x i32> @"?shuffle@?$shuffled@T?$__vector@H$03@__clang@@$0A@$00$03$04@@SA?AT?$__vector@H$03@__clang@@T23@0@Z"(<4 x i32> %a0, <4 x i32> %a1) comdat {
 L0:
-  %v17 = alloca <4 x i32>, align 1
-  %v18 = alloca <4 x i32>, align 1
+  %v17 = alloca <4 x i32>, align 16
+  %v18 = alloca <4 x i32>, align 16
   store <4 x i32> %a0, ptr %v17, align 1
   store <4 x i32> %a1, ptr %v18, align 1
   %t0 = load <4 x i32>, ptr %v17, align 1

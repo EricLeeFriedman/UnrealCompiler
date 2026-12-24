@@ -1,0 +1,30 @@
+// A variable outside a function, made from a list, with a member whose initializer names the object: typed in the class.
+struct Node {
+    int value = 3;
+    int* at = &value;
+    Node* self = this;
+    int list[3];
+    int* second = &list[1];
+};
+union Either {
+    char letter;
+    char* at = &letter;
+};
+struct Outer {
+    int number;
+    Node node;
+};
+Node made = {};
+Node listed = {5};
+Either either = {};
+Outer outer[2] = {{1}, {2}};
+
+int run() {
+    static Node kept = {7};
+    Node local = {};
+    int result = (made.at == &made.value) + (made.self == &made) * 2 + (made.second == made.list + 1) * 4;
+    result += *listed.at * 10 + (either.at == &either.letter) * 100;
+    result += (outer[1].node.at == &outer[1].node.value) * 200 + (outer[1].node.self == &outer[1].node) * 400;
+    result += *kept.at * 1000 + (kept.self == &kept) * 10000 + (local.at == &local.value) * 20000;
+    return result;
+}

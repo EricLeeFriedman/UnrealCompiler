@@ -1,0 +1,42 @@
+// An array parameter made from a list with a pack expanded in it, and std::initializer_list<T>
+// deduced from initializers that have T's type once decayed; "{}" deduces nothing.
+namespace std {
+template <class T> struct initializer_list {
+    const T* b;
+    const T* e;
+    constexpr initializer_list() : b(nullptr), e(nullptr) {}
+    const T* begin() const { return b; }
+    const T* end() const { return e; }
+};
+}  // namespace std
+struct Id { unsigned id; Id() : id(0) {} Id(unsigned i) : id(i) {} Id(const int*) : id(99) {} Id(bool) = delete; };
+template <class It, unsigned N> struct Args {
+    It at;
+    Id ids[N ? N : 1];
+    Args(It at, const Id (&given)[N ? N : 1] = {}) : at(at) { for (unsigned i = 0; i != N; ++i) ids[i] = given[i]; }
+};
+Id to(Id o) { return o; }
+template <class... T> Args<int*, sizeof...(T)> args(T... ids) { using A = Args<int*, sizeof...(T)>; return A(nullptr, {to(ids)...}); }
+template <class T> int length(std::initializer_list<T> l) { return static_cast<int>(l.end() - l.begin()); }
+template <class T, class E> int contained(std::initializer_list<T> l, const E& e) {
+    int n = 0;
+    for (const T& t : l) n += t[0] == e;
+    return n;
+}
+template <class T> struct Same { static const bool value = false; };
+template <> struct Same<int> { static const bool value = true; };
+template <bool> struct If {};
+template <> struct If<true> { using type = int; };
+struct Ref {
+    int n = 0;
+    Ref() = default;
+    Ref(int n) : n(n) {}
+    template <class U> typename If<Same<U>::value>::type operator=(U&&) = delete;
+    template <class U> typename If<Same<U>::value>::type operator=(std::initializer_list<U>) = delete;
+};
+int run() {
+    Args<int*, 0> none(nullptr);
+    Ref r(4);
+    r = {};
+    return static_cast<int>(args(3u).ids[0].id + 10 * args(3u, 4u).ids[1].id + none.ids[0].id) + 100 * length({"ab", "cde", "f"}) + 1000 * contained({"small", "tiny", "s"}, 's') + 10000 * (r.n + 1);
+}

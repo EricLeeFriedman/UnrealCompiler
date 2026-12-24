@@ -141,19 +141,19 @@ L17:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m9)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L19, label %L20
+  %t37 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t38 = icmp ne ptr %t37, null
+  br i1 %t38, label %L19, label %L20
 L19:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t39 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t37, i64 %t39)
   br label %L20
 L20:
   br label %L3
 L3:
   %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)
-  %t37 = load i64, ptr %m0, align 8
-  ret i64 %t37
+  %t40 = load i64, ptr %m0, align 8
+  ret i64 %t40
 }
 
 define dso_local i64 @"?prefs@@YA?AURP@@H@Z"(i32 %a0) presplitcoroutine {
@@ -263,19 +263,19 @@ L16:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m9)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L18, label %L19
+  %t23 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t24 = icmp ne ptr %t23, null
+  br i1 %t24, label %L18, label %L19
 L18:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t25 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t23, i64 %t25)
   br label %L19
 L19:
   br label %L3
 L3:
   %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)
-  %t23 = load i64, ptr %m0, align 8
-  ret i64 %t23
+  %t26 = load i64, ptr %m0, align 8
+  ret i64 %t26
 }
 
 define dso_local void @"?smash@@YAXXZ"() {

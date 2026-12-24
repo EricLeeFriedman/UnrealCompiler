@@ -3,8 +3,8 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local <4 x float> @"?shuffle@@YA?AT__m128@@T1@0@Z"(<4 x float> %a0, <4 x float> %a1) {
 L0:
-  %v15 = alloca <4 x float>, align 1
-  %v16 = alloca <4 x float>, align 1
+  %v15 = alloca <4 x float>, align 16
+  %v16 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v15, align 1
   store <4 x float> %a1, ptr %v16, align 1
   %t0 = load <4 x float>, ptr %v15, align 1
@@ -15,7 +15,7 @@ L0:
 
 define dso_local <4 x float> @"?swizzle@@YA?AT__m128@@T1@@Z"(<4 x float> %a0) {
 L0:
-  %v18 = alloca <4 x float>, align 1
+  %v18 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v18, align 1
   %t0 = load <4 x float>, ptr %v18, align 1
   %t1 = load <4 x float>, ptr %v18, align 1
@@ -25,8 +25,8 @@ L0:
 
 define dso_local <2 x double> @"?shuffle2@@YA?AU__m128d@@U1@0@Z"(<2 x double> %a0, <2 x double> %a1) {
 L0:
-  %v20 = alloca <2 x double>, align 1
-  %v21 = alloca <2 x double>, align 1
+  %v20 = alloca <2 x double>, align 16
+  %v21 = alloca <2 x double>, align 16
   store <2 x double> %a0, ptr %v20, align 1
   store <2 x double> %a1, ptr %v21, align 1
   %t0 = load <2 x double>, ptr %v20, align 1
@@ -37,8 +37,8 @@ L0:
 
 define dso_local <4 x float> @"?pick@@YA?AT__m128@@T1@0@Z"(<4 x float> %a0, <4 x float> %a1) {
 L0:
-  %v23 = alloca <4 x float>, align 1
-  %v24 = alloca <4 x float>, align 1
+  %v23 = alloca <4 x float>, align 16
+  %v24 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v23, align 1
   store <4 x float> %a1, ptr %v24, align 1
   %t0 = load <4 x float>, ptr %v23, align 1
@@ -49,7 +49,7 @@ L0:
 
 define dso_local <4 x float> @"?spread@@YA?AT__m128@@T1@@Z"(<4 x float> %a0) {
 L0:
-  %v26 = alloca <4 x float>, align 1
+  %v26 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v26, align 1
   %t0 = load <4 x float>, ptr %v26, align 1
   %t1 = load <4 x float>, ptr %v26, align 1
@@ -59,7 +59,7 @@ L0:
 
 define dso_local <2 x float> @"?low@@YA?AT?$__vector@M$01@__clang@@T__m128@@@Z"(<4 x float> %a0) {
 L0:
-  %v28 = alloca <4 x float>, align 1
+  %v28 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v28, align 1
   %t0 = load <4 x float>, ptr %v28, align 1
   %t1 = load <4 x float>, ptr %v28, align 1
@@ -69,7 +69,7 @@ L0:
 
 define dso_local <4 x float> @"?roots@@YA?AT__m128@@T1@@Z"(<4 x float> %a0) {
 L0:
-  %v30 = alloca <4 x float>, align 1
+  %v30 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v30, align 1
   %t0 = load <4 x float>, ptr %v30, align 1
   %t1 = call <4 x float> @llvm.sqrt.v4f32(<4 x float> %t0)
@@ -78,7 +78,7 @@ L0:
 
 define dso_local <2 x double> @"?roots2@@YA?AU__m128d@@U1@@Z"(<2 x double> %a0) {
 L0:
-  %v32 = alloca <2 x double>, align 1
+  %v32 = alloca <2 x double>, align 16
   store <2 x double> %a0, ptr %v32, align 1
   %t0 = load <2 x double>, ptr %v32, align 1
   %t1 = call <2 x double> @llvm.sqrt.v2f64(<2 x double> %t0)
@@ -87,8 +87,8 @@ L0:
 
 define dso_local <4 x i32> @"?less@@YA?AT?$__vector@H$03@__clang@@T__m128@@0@Z"(<4 x float> %a0, <4 x float> %a1) {
 L0:
-  %v34 = alloca <4 x float>, align 1
-  %v35 = alloca <4 x float>, align 1
+  %v34 = alloca <4 x float>, align 16
+  %v35 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v34, align 1
   store <4 x float> %a1, ptr %v35, align 1
   %t0 = load <4 x float>, ptr %v34, align 1
@@ -102,8 +102,8 @@ L0:
 
 define dso_local <4 x i32> @"?unequal@@YA?AT?$__vector@H$03@__clang@@T__m128@@0@Z"(<4 x float> %a0, <4 x float> %a1) {
 L0:
-  %v37 = alloca <4 x float>, align 1
-  %v38 = alloca <4 x float>, align 1
+  %v37 = alloca <4 x float>, align 16
+  %v38 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v37, align 1
   store <4 x float> %a1, ptr %v38, align 1
   %t0 = load <4 x float>, ptr %v37, align 1
@@ -117,8 +117,8 @@ L0:
 
 define dso_local <4 x i32> @"?not_less@@YA?AT?$__vector@H$03@__clang@@T__m128@@0@Z"(<4 x float> %a0, <4 x float> %a1) {
 L0:
-  %v40 = alloca <4 x float>, align 1
-  %v41 = alloca <4 x float>, align 1
+  %v40 = alloca <4 x float>, align 16
+  %v41 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v40, align 1
   store <4 x float> %a1, ptr %v41, align 1
   %t0 = load <4 x float>, ptr %v40, align 1
@@ -141,7 +141,7 @@ L0:
   %v50 = alloca <2 x double>, align 16
   %v51 = alloca <4 x float>, align 16
   %v52 = alloca <4 x float>, align 16
-  %v53 = alloca <2 x float>, align 1
+  %v53 = alloca <2 x float>, align 8
   %v54 = alloca <4 x float>, align 16
   %v55 = alloca <4 x float>, align 16
   %v56 = alloca <2 x double>, align 16

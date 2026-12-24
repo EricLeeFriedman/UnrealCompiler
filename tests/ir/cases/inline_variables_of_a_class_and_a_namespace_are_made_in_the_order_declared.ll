@@ -46,18 +46,6 @@ $"??0T@@QEAA@XZ" = comdat any
 
 @llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?first@S@@2UT@@A@@YAXXZ", ptr @"?first@S@@2UT@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?second@S@@2UT@@A@@YAXXZ", ptr @"?second@S@@2UT@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__Ethird@@3UT@@A@@YAXXZ", ptr @"?third@@3UT@@A" }]
 
-define linkonce_odr dso_local void @"??__E?second@S@@2UT@@A@@YAXXZ"() comdat {
-L0:
-  %t0 = call ptr @"??0T@@QEAA@XZ"(ptr @"?second@S@@2UT@@A")
-  ret void
-}
-
-$"??__E?second@S@@2UT@@A@@YAXXZ" = comdat any
-
-$"?second@S@@2UT@@A" = comdat any
-
-@"?second@S@@2UT@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
-
 define linkonce_odr dso_local void @"??__E?first@S@@2UT@@A@@YAXXZ"() comdat {
 L0:
   %t0 = call ptr @"??0T@@QEAA@XZ"(ptr @"?first@S@@2UT@@A")
@@ -69,4 +57,16 @@ $"??__E?first@S@@2UT@@A@@YAXXZ" = comdat any
 $"?first@S@@2UT@@A" = comdat any
 
 @"?first@S@@2UT@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+
+define linkonce_odr dso_local void @"??__E?second@S@@2UT@@A@@YAXXZ"() comdat {
+L0:
+  %t0 = call ptr @"??0T@@QEAA@XZ"(ptr @"?second@S@@2UT@@A")
+  ret void
+}
+
+$"??__E?second@S@@2UT@@A@@YAXXZ" = comdat any
+
+$"?second@S@@2UT@@A" = comdat any
+
+@"?second@S@@2UT@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 

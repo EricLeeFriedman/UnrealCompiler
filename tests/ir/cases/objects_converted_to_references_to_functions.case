@@ -1,0 +1,24 @@
+using F = int(int);
+int plus_two(int x) { return x + 2; }
+int twice(int x) { return x * 2; }
+
+struct Plain { operator F&() const { return plus_two; } };
+struct Base { F* held; operator F&() { return *held; } };
+struct Derived : Base {};
+struct Holder { F& r; };
+
+int use(F& x) { return x(1); }
+F& give(const Plain& v) { return v; }
+
+Plain global;
+F& global_ref = global;
+
+int run() {
+  Plain v;
+  Derived d;
+  d.held = twice;
+  Holder h{v};
+  F& local = d;
+  auto q = [&x = static_cast<F&>(v)] { return x(1); };
+  return use(v) + use(d) * 10 + h.r(2) * 100 + give(v)(3) * 1000 + local(4) * 10000 + q() * 100000 + global_ref(5) * 1000000;
+}

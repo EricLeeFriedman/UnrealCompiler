@@ -11,14 +11,14 @@ L0:
 
 define internal i32 @"?narrow@@YAHXZ"() "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+sse4.2" {
 L0:
-  %v27 = alloca <16 x i8>, align 1
-  %v28 = alloca <8 x i16>, align 1
-  %v29 = alloca <4 x i32>, align 1
-  %v30 = alloca <4 x float>, align 1
-  %v31 = alloca <16 x i8>, align 1
-  %v32 = alloca <8 x i16>, align 1
-  %v33 = alloca <4 x i32>, align 1
-  %v34 = alloca <4 x float>, align 1
+  %v27 = alloca <16 x i8>, align 16
+  %v28 = alloca <8 x i16>, align 16
+  %v29 = alloca <4 x i32>, align 16
+  %v30 = alloca <4 x float>, align 16
+  %v31 = alloca <16 x i8>, align 16
+  %v32 = alloca <8 x i16>, align 16
+  %v33 = alloca <4 x i32>, align 16
+  %v34 = alloca <4 x float>, align 16
   %v35 = alloca i32, align 4
   %v36 = alloca i32, align 4
   store <16 x i8> zeroinitializer, ptr %v27, align 1
@@ -162,13 +162,13 @@ L0:
 
 define internal i32 @"?wide@@YAHXZ"() "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+avx2,+fma,+bmi,+bmi2,+lzcnt" {
 L0:
-  %v38 = alloca <8 x i32>, align 1
-  %v39 = alloca <8 x float>, align 1
-  %v40 = alloca <32 x i8>, align 1
+  %v38 = alloca <8 x i32>, align 32
+  %v39 = alloca <8 x float>, align 32
+  %v40 = alloca <32 x i8>, align 32
   %v41 = alloca i32, align 4
-  %v42 = alloca <8 x i32>, align 1
-  %v43 = alloca <8 x float>, align 1
-  %v44 = alloca <8 x float>, align 1
+  %v42 = alloca <8 x i32>, align 32
+  %v43 = alloca <8 x float>, align 32
+  %v44 = alloca <8 x float>, align 32
   %v45 = alloca i64, align 8
   %v46 = alloca i32, align 4
   %v47 = alloca i32, align 4

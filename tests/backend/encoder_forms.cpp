@@ -143,6 +143,7 @@ const Form FORMS[] = {
     {X_MOVQ_ST, "movq", 'x', 'x', 8, true, false, true}, {X_MOVHPS_ST, "movhps", 'x', 'x', 8, true, false, true},
     {X_MOVD_TO_XMM, "movd", 'x', '4', 4, false, false, false}, {X_MOVD_TO_XMM | E_W, "movq", 'x', '8', 8, false, false, false},
     {X_MOVD_FROM_XMM, "movd", 'x', '4', 4, true, false, false}, {X_MOVD_FROM_XMM | E_W, "movq", 'x', '8', 8, true, false, false},
+    SSE(X_MOVDDUP, "movddup", 8), SSE(X_MOVSLDUP, "movsldup", 16), SSE(X_MOVSHDUP, "movshdup", 16),
     SSE(X_MOVHLPS, "movhlps", 0), SSE(X_MOVLHPS, "movlhps", 0),
     {X_MOVMSKPS, "movmskps", '4', 'x', 0, false, false, false}, {X_MOVMSKPD, "movmskpd", '4', 'x', 0, false, false, false},
     {X_PMOVMSKB, "pmovmskb", '4', 'x', 0, false, false, false},

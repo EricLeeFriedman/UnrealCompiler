@@ -30,6 +30,59 @@ join:
   ret i32 %r
 }
 
+; The address of a variable, and a number that is a float.
+define internal ptr @address(ptr %p) noinline {
+entry:
+  %n = getelementptr i8, ptr %p, i64 8
+  %c = load i32, ptr %n
+  %z = icmp ne i32 %c, 0
+  br i1 %z, label %some, label %join
+some:
+  %d = load ptr, ptr %p
+  br label %join
+join:
+  %v = phi ptr [ @nothing, %entry ], [ %d, %some ]
+  ret ptr %v
+}
+
+define internal double @real(ptr %p, i32 %k, double %x) noinline {
+entry:
+  %z = icmp ne i32 %k, 0
+  br i1 %z, label %some, label %join
+some:
+  %d = load double, ptr %p
+  %e = fmul double %d, %x
+  br label %join
+join:
+  %v = phi double [ 2.5, %entry ], [ %e, %some ]
+  %r = fadd double %v, %x
+  ret double %r
+}
+
+define internal i32 @both_of_these() {
+  %list = alloca { ptr, i32 }
+  %count = getelementptr i8, ptr %list, i64 8
+  store ptr %count, ptr %list
+  store i32 0, ptr %count
+  %a = call ptr @address(ptr %list)
+  %a0 = icmp ne ptr %a, @nothing
+  store i32 3, ptr %count
+  %b = call ptr @address(ptr %list)
+  %b0 = icmp ne ptr %b, %count
+  %x = alloca double
+  store double 4.0, ptr %x
+  %c = call double @real(ptr %x, i32 0, double 1.5)
+  %c0 = fcmp une double %c, 4.0
+  %d = call double @real(ptr %x, i32 9, double 1.5)
+  %d0 = fcmp une double %d, 7.5
+  %e = or i1 %a0, %b0
+  %f = or i1 %c0, %d0
+  %g = or i1 %e, %f
+  %r = zext i1 %g to i32
+  ret i32 %r
+}
+@nothing = internal constant [2 x i8] zeroinitializer
+
 ; What is compared may be in the register that the phi has.
 define internal i32 @compared(i32 %a, i32 %b) noinline {
 entry:
@@ -101,5 +154,8 @@ define i32 @main() {
   %g4 = select i1 %f4, i32 4, i32 %g3
   %g5 = select i1 %f5, i32 5, i32 %g4
   %g6 = select i1 %f6, i32 6, i32 %g5
-  ret i32 %g6
+  %h = call i32 @both_of_these()
+  %h0 = icmp ne i32 %h, 0
+  %g7 = select i1 %h0, i32 7, i32 %g6
+  ret i32 %g7
 }

@@ -1,0 +1,48 @@
+// What an exception leaves undone in a function with a __try: a static variable being made is given up, for the next
+// time through to make, in the __try block, in the __except block and outside both; and an object beside it is destroyed.
+#define _CPPUNWIND 1
+int ended;
+__declspec(noinline) int makes(int at) { if (at < 0) *(volatile int*)0 = 1; return at + 1; }
+struct Counted {
+    int n;
+    Counted(int at) : n(makes(at)) {}
+    ~Counted() { ended += 1; }
+};
+int in_the_try(int at) {
+    __try {
+        static int first = makes(at);
+        return first;
+    } __except (1) {
+        static int second = makes(at + 20);
+        return second * 100;
+    }
+}
+int beside_the_try(int at) {
+    static int before = makes(at);
+    int sum = before;
+    __try {
+        sum += makes(at);
+    } __except (1) {
+        sum = -1;
+    }
+    return sum;
+}
+int with_objects(int at) {
+    Counted outside(1);
+    int sum = 0;
+    __try {
+        Counted inside(2);
+        sum = makes(at);
+    } __except (1) {
+        sum = 40;
+    }
+    return sum + outside.n;
+}
+int run() {
+    int sum = in_the_try(-5);           // 1600, and the first is not made
+    sum += in_the_try(3);               // 4
+    sum += beside_the_try(2);           // 6
+    sum += with_objects(0) * 10000;     // 3
+    sum += with_objects(-1) * 1000;     // 42
+    return sum + ended * 100000;        // 4
+}

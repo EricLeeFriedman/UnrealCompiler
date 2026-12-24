@@ -1,0 +1,31 @@
+#pragma once
+#include <memory>
+#include <utility>
+namespace std {
+template <class A, class R> struct unary_function { using argument_type = A; using result_type = R; };
+template <class A, class B, class R> struct binary_function { using first_argument_type = A; using second_argument_type = B; using result_type = R; };
+template <class T = void> struct less { bool operator()(const T& a, const T& b) const { return a < b; } };
+template <class T = void> struct greater { bool operator()(const T& a, const T& b) const { return b < a; } };
+template <class T = void> struct plus { T operator()(const T& a, const T& b) const { return a + b; } };
+template <class T = void> struct multiplies { T operator()(const T& a, const T& b) const { return a * b; } };
+template <class T = void> struct equal_to { bool operator()(const T& a, const T& b) const { return a == b; } };
+template <class F> class function;
+template <class R, class... A> class function<R(A...)> {
+public:
+    function() {}
+    template <class F> function(F f) : held_(new Held<F>(std::move(f))) {}
+    function(const function& other) : held_(other.held_ ? other.held_->copy() : nullptr) {}
+    function& operator=(const function& other) { held_ = unique_ptr<Base>(other.held_ ? other.held_->copy() : nullptr); return *this; }
+    R operator()(A... a) const { return held_->call(std::forward<A>(a)...); }
+    explicit operator bool() const { return static_cast<bool>(held_); }
+private:
+    struct Base { virtual ~Base() {} virtual R call(A... a) = 0; virtual Base* copy() const = 0; };
+    template <class F> struct Held : Base {
+        F f;
+        explicit Held(F g) : f(std::move(g)) {}
+        R call(A... a) override { return f(std::forward<A>(a)...); }
+        Base* copy() const override { return new Held(f); }
+    };
+    unique_ptr<Base> held_;
+};
+}

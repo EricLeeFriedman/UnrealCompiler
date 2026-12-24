@@ -1,0 +1,240 @@
+// Inside the optimizer: a function while it is being rewritten, and what the files opt*.cpp call in each other.
+#pragma once
+
+#include "backend/opt.h"
+#include "base/hash.h"
+
+namespace uc::be {
+
+constexpr u32 OPT_NONE = 0xFFFFFFFF;
+
+// A function's code as a pass reads it: the module's tables, or what the pass before it wrote.
+struct View {
+    const Inst* insts;
+    const u32* extra;
+    const Block* blocks;
+    const u32* locs;  // beside insts, or null
+    u32 inst_count, block_count, arg_count;
+    Slice<const DebugNote> notes;  // by instruction; `var` is an entry of Opt::vars
+    bool noted;                    // what is written from this has notes too
+};
+UC_ASSERT_PLAIN_DATA(View);
+
+// Before instruction `at` of what a pass writes the code goes through where `from` was, of which nothing is left.
+struct Passed { u32 at, from; };
+UC_ASSERT_PLAIN_DATA(Passed);
+
+// A function's code as a pass writes it. Everything is in the scratch arena, and may move while it grows:
+// a place in it that is filled in later is remembered by its word (word_of).
+struct Body {
+    Array<Inst> insts;
+    Array<u32> extra;
+    Array<Block> blocks;
+    Array<u32> locs;  // beside insts, when the module has line numbers
+    u32 arg_count;
+    // When the function has variables of the program (Opt::vars). No pass may decide anything by these.
+    Array<DebugNote> notes;
+    Array<u32> from;  // beside insts: the instruction that body_copy copied, plus one, or 0
+    Array<Passed> passed;  // in the order of `at`
+};
+UC_ASSERT_PLAIN_DATA(Body);
+
+// What is known of a symbol that is called.
+enum : u8 {
+    SYM_NOUNWIND = 1,   // never unwinds
+    SYM_NOMEM = 2,      // it neither reads nor writes memory the program sees, and comes back
+    SYM_PURE = 4,       // and whose result depends on its arguments alone
+    SYM_INTRINSIC = 8,
+    SYM_COUNTS = 16,    // an intrinsic that counts bits: its result is no more than there are
+};
+// What callers need to know of a function, by its entry in Module::functions.
+struct FnInfo {
+    u32 size;         // its instructions after its own optimization, but for those that make no code
+    u32 group;        // of functions that call each other
+    u32 slots;        // bytes of its stack slots
+    u8 inlinable;     // its body may be copied into a caller
+    u8 always;        // and must be, where it can
+    u8 hint;          // the programmer asked (`inline`)
+    u8 has_pads;      // it handles exceptions
+    u8 pad_calls;     // a handler or cleanup of its own makes a plain call that may throw
+    u8 inner_unwind;  // one of its handlers or cleanups unwinds to another
+    u8 straight;      // it is one block: all of it runs when it is called
+    u8 only_once;     // nothing but one call refers to it
+    u8 skip;          // it is left as it is
+};
+UC_ASSERT_PLAIN_DATA(FnInfo);
+
+struct Opt {
+    Module* m;
+    Arena* scratch;      // of the function being rewritten
+    OptOptions options;
+    OptStats* stats;
+    u8* sym;             // by symbol: SYM_*
+    u32 sym_count;       // there is room for MOST_MADE_SYMBOLS more
+    FnInfo* info;        // by function
+    u32 function;        // the one being rewritten
+    // Values outside the code that follow it: the coroutine's frame, then the slot of each variable a debugger knows.
+    Array<Operand> followed;
+    Array<DebugVar> vars;     // those variables, with the ones of what was inlined; `slot` is as it was before
+    Operand* replaced;        // by instruction opt_rebuild wrote: the value to use instead, or 0
+    Array<Operand*> slots;    // of the instruction at hand
+    Array<u32*> block_slots;
+};
+UC_ASSERT_PLAIN_DATA(Opt);
+
+// The lowest `bits` bits of a number.
+inline u64 mask_of(u32 bits) { return bits >= 64 ? ~u64{0} : (u64{1} << bits) - 1; }
+
+// Whether a pass may make its next change. Counts it if so.
+inline bool opt_may(Opt* o, u32 pass) {
+    if (o->options.off & pass) return false;
+    if (o->options.limit && o->stats->changes >= o->options.limit) return false;
+    o->stats->changes++;
+    return true;
+}
+inline bool opt_on(const Opt* o, u32 pass) { return !(o->options.off & pass) && !(o->options.limit && o->stats->changes >= o->options.limit); }
+
+// ---- bodies ---------------------------------------------------------------------------------------
+
+void body_init(Body* b, Arena* arena, const View& like);
+View body_view(const Body* b, const Opt* o);
+inline Inst make_inst(u8 op, TypeId type, Operand a, Operand b) {
+    Inst inst = {};
+    inst.op = op;
+    inst.type = type;
+    inst.a = a;
+    inst.b = b;
+    return inst;
+}
+inline u32 body_put(Body* b, const Inst& inst, u32 loc) {
+    if (b->locs.arena) b->locs.push(loc);
+    if (b->from.arena) b->from.push(0);
+    return b->insts.push(inst);
+}
+// As it, of one that stands for instruction `from` of what the pass reads, at the same place.
+inline u32 body_put_for(Body* b, const Inst& inst, u32 loc, u32 from) {
+    const u32 at = body_put(b, inst, loc);
+    if (b->from.arena) b->from.data[at] = from + 1;
+    return at;
+}
+// Instruction `from`, the end of a block, is not written: what follows goes on where it went. (The notes before it are kept so.)
+inline void body_pass(Body* b, u32 from) {
+    if (b->from.arena) b->passed.push(Passed{b->insts.count, from});
+}
+inline void body_truncate(Body* b, u32 insts) {
+    b->insts.truncate(insts);
+    if (b->locs.arena) b->locs.truncate(insts);
+    if (b->from.arena) b->from.truncate(insts);
+}
+inline void body_open(Body* b) { b->blocks.push(Block{b->insts.count, 0}); }
+inline void body_close(Body* b) {
+    Block* block = &b->blocks.last();
+    block->inst_count = b->insts.count - block->first_inst;
+}
+// Copies an instruction with its extra words. Its operands and blocks are still those of `from`.
+u32 body_copy(Opt* o, Body* b, const View& from, u32 inst, u32 loc);
+
+// At the end of a pass that wrote `out` with body_copy: what is outside the code follows it. `map`: by instruction of `in`,
+// its value in `out`, or 0; null: the same. `aside` (or null): by block of `in`, whether its code now runs on other ways too.
+//
+// A note goes with the instruction it is before, or the next one of its block that is left. When its value is not in
+// `out`, or there are several and none in the block the note goes to, the variable is not known from there on.
+void carry_over(Opt* o, const View& in, Body* out, const Operand* map, const u8* aside);
+// (For a pass that changes `b` in place.) What goes to `to` no longer goes through `block`, whose notes are lost.
+void forget_notes(Opt* o, Body* b, u32 block, u32 to);
+
+// A 32-bit word of a body: of an instruction, or with WORD_EXTRA an extra word.
+constexpr u32 WORD_EXTRA = 0x80000000;
+inline u32 word_of(const Body* b, const u32* p) {
+    const u32* insts = reinterpret_cast<const u32*>(b->insts.data);
+    if (p >= insts && p < insts + u64{b->insts.count} * 4) return static_cast<u32>(p - insts);
+    return static_cast<u32>(p - b->extra.data) | WORD_EXTRA;
+}
+inline u32* word_at(const Body* b, u32 word) {
+    return word & WORD_EXTRA ? b->extra.data + (word & ~WORD_EXTRA) : reinterpret_cast<u32*>(b->insts.data) + word;
+}
+
+inline const Inst& block_end(const View& v, u32 block) { return v.insts[v.blocks[block].first_inst + v.blocks[block].inst_count - 1]; }
+inline const CallWords* call_words(const u32* extra, const Inst& inst) { return reinterpret_cast<const CallWords*>(extra + inst.a); }
+inline const CallArg* call_args(const u32* extra, const Inst& inst) { return reinterpret_cast<const CallArg*>(extra + inst.a + CALL_WORDS); }
+inline bool is_value(Operand o) { return op_kind(o) == OPK_VALUE && o != 0; }
+inline bool is_call(const Inst& inst) { return inst.op == OP_CALL || inst.op == OP_INVOKE; }
+
+// Reverse postorder of the blocks that can be reached.
+void order_blocks(Opt* o, const View& v, Array<u32>* order);
+// Which block leads to which, and which are on every way to another. A block is its place in `order`, 0 being the entry.
+struct Graph {
+    Array<u32> order;   // blocks of the view that can be reached, in reverse postorder
+    u32* place;         // by block of the view, or OPT_NONE
+    u32 n;
+    u32 *first_pred, *preds, *first_succ, *succs;
+    u32 *idom, *pre, *below;  // below: how many blocks it dominates, itself included
+    u32* walk;          // places, each after the one that dominates it
+};
+UC_ASSERT_PLAIN_DATA(Graph);
+void read_graph(Opt* o, const View& v, Graph* g);
+inline bool dominates(const Graph* g, u32 a, u32 b) { return g->pre[b] - g->pre[a] < g->below[a]; }
+// The function a call calls, as SYM_* say it is known, or 0 for one through a pointer.
+inline u8 callee_flags(const Opt* o, const CallWords* call) {
+    return op_kind(call->callee) == OPK_GLOBAL && op_payload(call->callee) < o->sym_count ? o->sym[op_payload(call->callee)] : u8{0};
+}
+bool call_unwinds(const Opt* o, const CallWords* call);
+// Whether an instruction may go when nothing uses its value.
+bool is_removable(const Opt* o, const View& v, const Inst& inst);
+// About how many instructions of the processor's one makes. 0: none, or none of its own.
+u32 inst_size(const Opt* o, const u32* extra, const Inst& inst);
+constexpr u32 MOST_MADE_SYMBOLS = 8;
+// The symbol of one of LLVM's own functions on a number of type `type`, which takes `count` of them: llvm.bswap.i32, say.
+u32 intrinsic_symbol(Opt* o, const char* name, TypeId type, u32 count);
+// The size of what is allocated, or false when it is not known here or not in the entry block.
+bool fixed_alloca(Opt* o, const Inst& inst, u64* size);
+
+// ---- the passes -----------------------------------------------------------------------------------
+
+// Each reads `in` and writes `out`, but for one. False: there was nothing to do, and `out` was not touched.
+bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality);
+bool opt_unroll(Opt* o, const View& in, Body* out);
+bool opt_turn(Opt* o, const View& in, Body* out);
+// The last one: a branch on two tests joined by "and" or "or" becomes two, and what a way out of a loop gives the phis it
+// goes to is given in a block of its own.
+bool opt_split(Opt* o, const View& in, Body* out);
+// Writes `out` always. True: with what it found out, more slots can be made into values another time.
+bool opt_rebuild(Opt* o, const View& in, Body* out);
+void opt_jumps(Opt* o, Body* b);  // (in place)
+// Writes `out` always. True: an address is chosen from two now, so that opt_rebuild may find something, or a side of a
+// branch only makes numbers now.
+bool opt_clean(Opt* o, const View& in, Body* out);
+bool opt_thread(Opt* o, const View& in, Body* out);  // of what opt_clean wrote; opt_rebuild has to follow
+bool opt_widen(Opt* o, Body* b, Body* out);  // of what opt_clean wrote, which it changes when it returns true
+bool opt_hoist(Opt* o, const View& in, Body* out);  // of what opt_clean wrote
+bool opt_address(Opt* o, Body* b, Body* out);  // of what the others wrote, as the last
+// (These two in place, on the module, when all functions are done.)
+void opt_join(Opt* o, const Function& f, const View& v);
+void opt_tail(Opt* o, const Function& f, const View& v);
+
+// ---- constants (opt_fold.cpp) ---------------------------------------------------------------------
+
+// The value of an integer or pointer constant, sign-extended from its width (i1: 0 or 1).
+bool int_value(const Module* m, Operand o, TypeId t, i64* out);
+Operand int_operand(Module* m, TypeId t, i64 value);
+// The answer of an integer compare (P_*) of constants as int_value gives them.
+bool compare_ints(u8 predicate, i64 a, i64 b);
+u8 opposite(u8 predicate);  // of an integer or a float compare
+inline u32 width_of(const Module* m, TypeId t) { return static_cast<u32>(m->types.data[t].count); }
+// The numbers of `bits` bits for which "x predicate k" is `wanted`: `count` of them from `first` on, going around.
+// (Of 64 bits, all of them are a count of 0.)
+void numbers_of(u8 predicate, u64 k, u32 bits, bool wanted, u64* first, u64* count);
+// Whether two such rows of numbers are one together, and not all there are: that one.
+bool one_row(const u64* first, const u64* count, u64 mask, u64* start, u64* together);
+bool float_value(const Module* m, Operand o, TypeId t, u64* bits);
+Operand float_operand(Module* m, TypeId t, u64 bits);
+inline bool is_undef(const Module* m, Operand o) {
+    return op_kind(o) == OPK_CONST && (m->consts.data[op_payload(o)].kind == CK_UNDEF || m->consts.data[op_payload(o)].kind == CK_POISON);
+}
+// What `inst` (the last of `b`, its operands in place) is known to be, or 0. It may be changed to a simpler one
+// that does the same; and it may only look at values, not use new instructions.
+Operand fold_inst(Opt* o, Body* b, Inst* inst);
+// An address as a base and a constant distance from it.
+void address_of(const Module* m, const Inst* insts, Operand address, Operand* base, i64* offset);
+
+}  // namespace uc::be

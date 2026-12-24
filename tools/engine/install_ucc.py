@@ -94,6 +94,11 @@ EDITS = [
     Edit("Platform/Windows/VCCompileAction.cs", "CompilerVersion = environment.CompilerVersion.ToString();",
          ["\t\t\tif (CompilerType == WindowsCompiler.Ucc) { CompilerVersion = UccPackage.CompileVersion(CompilerVersion, environment.CompilerPath); } " + MARKER],
          within="public VCCompileAction(VCEnvironment environment)", why="a new package recompiles"),
+    # 15. That is only looked at when UBT makes a target's makefile, and a makefile is used again for as long as what
+    #    this function returns is the same: with the package and the backend in it, a change of either is seen.
+    Edit("Platform/Windows/UEBuildWindows.cs", "base.GetExternalBuildMetadata(ProjectFile, Metadata);",
+         ["\t\t\tMetadata.Append(UccPackage.BuildMetadata(ProjectFile)); " + MARKER],
+         why="a change of ucc.cfg or UCC_BACKEND is seen"),
     # 8. Its own intermediate folders (<Target>Ucc, as IWYU builds get <Target>IWYU), so Ucc and
     #    MSVC objects never overwrite each other and switching compilers rebuilds nothing.
     Edit("Configuration/UEBuildTarget.cs", "ProfilingCompile,",

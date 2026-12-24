@@ -685,11 +685,32 @@ L4:
   %t13 = icmp ne ptr %t12, null
   %t14 = zext i1 %t13 to i32
   %t15 = add nsw i32 %t2, %t14
-  %t16 = sext i32 2 to i64
-  %t17 = load ptr, ptr %v56, align 8
-  %t18 = call i32 @wmemcmp(ptr %t17, ptr @.str.0, i64 %t16)
-  %t19 = add nsw i32 %t15, %t18
-  ret i32 %t19
+  %t16 = load ptr, ptr %v56, align 8
+  %t17 = sext i32 2 to i64
+  br label %L5
+L5:
+  %t18 = phi ptr [ %t16, %L4 ], [ %t21, %L8 ]
+  %t19 = phi ptr [ @.str.0, %L4 ], [ %t22, %L8 ]
+  %t20 = phi i64 [ %t17, %L4 ], [ %t23, %L8 ]
+  %t24 = icmp eq i64 %t20, 0
+  br i1 %t24, label %L9, label %L6
+L6:
+  %t25 = load i16, ptr %t18, align 2
+  %t26 = load i16, ptr %t19, align 2
+  %t27 = icmp ugt i16 %t25, %t26
+  br i1 %t27, label %L9, label %L7
+L7:
+  %t28 = icmp ult i16 %t25, %t26
+  br i1 %t28, label %L9, label %L8
+L8:
+  %t21 = getelementptr inbounds i16, ptr %t18, i64 1
+  %t22 = getelementptr inbounds i16, ptr %t19, i64 1
+  %t23 = sub i64 %t20, 1
+  br label %L5
+L9:
+  %t29 = phi i32 [ 0, %L5 ], [ 1, %L6 ], [ -1, %L7 ]
+  %t30 = add nsw i32 %t15, %t29
+  ret i32 %t30
 }
 
 define dso_local i32 @"?strings@@YAHPEBD@Z"(ptr %a0) {
@@ -1209,8 +1230,6 @@ declare float @llvm.round.f32(float)
 declare float @llvm.trunc.f32(float)
 
 declare i64 @wcslen(ptr)
-
-declare i32 @wmemcmp(ptr, ptr, i64)
 
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -346,6 +346,8 @@ struct TemplateHead {
     ChildList params;
     u32 scope;
     u32 empty;  // template <>
+    u32 first_tok;  // its tokens from the "<" to the end of its requires-clause: [first_tok, end_tok)
+    u32 end_tok;
 };
 UC_ASSERT_PLAIN_DATA(TemplateHead);
 
@@ -468,6 +470,15 @@ struct NameScopes {
 };
 UC_ASSERT_PLAIN_DATA(NameScopes);
 
+// A lambda's node, the token it is at, and the "{" of its body and the token after its "}" (0, 0 where it has none).
+struct LambdaSpan {
+    u32 node;
+    u32 tok;
+    u32 open;
+    u32 close;
+};
+UC_ASSERT_PLAIN_DATA(LambdaSpan);
+
 struct Parser {
     Pp* pp;
     const KeywordTable* keywords;
@@ -509,6 +520,7 @@ struct Parser {
     HashMap<u32, u32> targ_nodes;   // a template argument that is an expression: its first token to
                                     //   its Node (0 if it was only parsed while looking ahead)
     HashMap<u32, u32> requires_clauses;  // a requires-clause's "requires" token to its expression's Node
+    HashMap<u32, u32> requires_ends;     // the token after a requires-clause with a lambda in it to its "requires" token
     bool cxx_designator_chains;     // a C++ list has a chain of designators, ".a.b = 1" (a clang extension)
     HashMap<u32, u32> decltypes;    // a decl-specifier's "decltype" token to its operand's Node
     HashMap<u32, u32> knr_lists;    // in C, an identifier list's "(" to the function it declares,
@@ -522,7 +534,7 @@ struct Parser {
     Array<PackChange> ptms;         // #pragma pointers_to_members, in token order: the model + 1 it forces
                                     //   on the classes after it (0: best_case, the class's own)
     Array<PackChange> vtordisps;    // #pragma vtordisp, in token order: its mode + 1
-    Array<u32> pragma_unused;       // the identifiers named by #pragma unused(a, b)
+    Array<u32> pragma_unused;       // the identifiers named by #pragma unused(a, b), or in an unread __if_exists statement
     Array<PackChange> diag_changes; // #pragma clang/GCC diagnostic and MSVC warning, in token order: the warnings turned off
                                     //   after it (bit 0: -Wdeprecated-declarations, C4996)
     u32 diag_off;                   // the same after the tokens taken so far, and what pushes kept
@@ -546,6 +558,11 @@ struct Parser {
     Array<u32> look_functions;
     Array<u32> look_classes;
     Array<u32> look_noted;          // and those the passes of sema that gather something go over (noted_decls)
+    Array<u32> look_directives;     // and the using-directives (block_directives)
+    u32 looked_nodes;               // The same of the nodes before `looked_nodes`: the lambdas among them, and the
+    Array<LambdaSpan> look_lambdas;  //  tokens before `looked_tokens`: which of the words Sema::gnu_words is of are
+    u32 looked_tokens;              //   in an "__attribute__" among them
+    u32 look_gnu_words;
 
     u32 pos;            // the current token
     u32 scope;          // the current scope
@@ -609,6 +626,8 @@ Str parse_print_declarations(Parser* p, Arena* arena, bool kinds);
 // the body of, outermost first. The function is also asked about each Call and Name, which have
 // no word of their own: what it returns for one is a word and all (" Call@(int;char)"), or
 // nothing; and about each DeclStmt, for what follows that word.
+// (And before the condition of a statement or of "c ? a : b", with that node and this bit.)
+const u32 kBodyCondition = 0x80000000u;
 using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
 Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr);
 // Which branch of the "if constexpr" at `node` is taken: 1 the first, 2 the other (or none,

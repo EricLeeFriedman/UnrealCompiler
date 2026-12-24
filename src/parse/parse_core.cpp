@@ -461,6 +461,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->bounds.init(&p->arena, 1 << 10);
     p->targ_nodes.init(&p->arena, 1 << 12);
     p->requires_clauses.init(&p->arena, 1 << 8);
+    p->requires_ends.init(&p->arena, 1 << 8);
     p->decltypes.init(&p->arena, 1 << 8);
     p->knr_lists.init(&p->arena, 1 << 4);
     p->noexcepts.init(&p->arena, 1 << 8);

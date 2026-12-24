@@ -24,6 +24,9 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       build: ${{ steps.diff.outputs.build }}
+      # The backend's own jobs. A pull request labelled "errors-only" (it adds errors or warnings and leaves the
+      # code we generate as it is) goes in without them: they run on `main` after it.
+      backend: ${{ steps.diff.outputs.build == 'true' && !(github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'errors-only')) }}
       package: ${{ steps.diff.outputs.package }}
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +38,7 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then base="${{ github.event.pull_request.base.sha }}"; else base="${{ github.event.before }}"; fi
           if ! git cat-file -e "$base^{commit}" 2>/dev/null; then echo "build=true" >> "$GITHUB_OUTPUT"; echo "package=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           changed="$(git diff --name-only "$base" HEAD)"
-          if echo "$changed" | grep -qE '^(src/|tests/|tools/lint/|tools/profile/|build\.py$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -qE '^(src/|tests/|tools/lint/|tools/backend/|tools/profile/|build\.py$|\.github/workflows/ci\.yml$)'; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
@@ -215,8 +218,6 @@ jobs:
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
-      - name: Build
-        run: python build.py --compiler cl --config release --out build/package
       - uses: actions/cache@v4
         id: llvm
         with:
@@ -231,6 +232,10 @@ jobs:
           7z x llvm-setup.exe -ollvm -y | Out-Null
           Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
           Get-ChildItem llvm/bin/clang-cl.exe, llvm/bin/lld-link.exe, llvm/lib/clang
+      # clang-cl with link-time optimization: our frontend takes about 10% less time than when cl
+      # builds it. No other job builds it so, so its tests run here.
+      - name: Build and test
+        run: python build.py all --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --lto --out build/package
       - name: Make the package
         id: make
         shell: pwsh
@@ -331,6 +336,114 @@ jobs:
         with:
           name: conformance-results
           path: "*.json"
+
+  # The backend's suites (docs/backend-testing.md): each module is compiled to a Windows object by a
+  # reference backend and by a candidate, both objects are run by ucc-objrun and must do the same.
+  # Until our backend makes objects the two are LLVM at -O2 and at -O0, which proves the runner and the
+  # driver: no test in tests/conformance/baseline/backend-*.txt may stop passing.
+  # LLVM here is the version our modules are written for and the Windows jobs use, from LLVM's own
+  # release: the reference must not change with the runner's image.
+  backend:
+    name: Backend suites
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/conformance-cache
+          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-linux-clang
+      - name: Fetch clang ${{ env.LLVM_VERSION }} from LLVM's release
+        if: steps.llvm.outputs.cache-hit != 'true'
+        run: |
+          mkdir llvm
+          curl -sSL --retry 3 "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz" \
+            | tar -xJ -C llvm --strip-components=1 --wildcards '*/bin/clang' '*/bin/clang++' '*/bin/clang-[0-9]*' '*/lib/clang/*'
+      - name: The clang the backends are
+        run: llvm/bin/clang --version
+      - name: Build the frontend and the object runner
+        run: python3 build.py --compiler clang++ --config release --out build
+      - name: The object runner's own tests
+        run: python3 tests/objrun/objrun_test.py build/bin/ucc-objrun --backend build/bin/ucc-backend
+      - name: Fetch the suites at their pinned commits
+        run: python3 tests/conformance/conformance.py fetch --cache ~/conformance-cache
+      - name: GCC torture, clang's modules
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture.json
+          python3 tests/conformance/conformance.py check backend-torture.json
+      - name: llvm-test-suite SingleSource, clang's modules
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource.json
+          python3 tests/conformance/conformance.py check backend-singlesource.json
+      - name: The recorded modules of tests/ir/cases
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-cases --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-cases.json
+          python3 tests/conformance/conformance.py check backend-cases.json
+      - name: GCC torture, our frontend's modules
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --ir ucc --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --ucc-frontend build/bin/ucc-frontend --out backend-torture-ucc.json
+          python3 tests/conformance/conformance.py check backend-torture-ucc.json
+      - name: llvm-test-suite SingleSource, our frontend's modules
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --ir ucc --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --ucc-frontend build/bin/ucc-frontend --out backend-singlesource-ucc.json
+          python3 tests/conformance/conformance.py check backend-singlesource-ucc.json
+      - name: llvm-test-suite SingleSource in C++, clang's modules
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource-cxx --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-cxx.json
+          python3 tests/conformance/conformance.py check backend-singlesource-cxx.json
+      - name: llvm-test-suite SingleSource in C++, our frontend's modules
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource-cxx --ir ucc --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --ucc-frontend build/bin/ucc-frontend --out backend-singlesource-cxx-ucc.json
+          python3 tests/conformance/conformance.py check backend-singlesource-cxx-ucc.json
+      # The same suites with our IR in the middle (stage 2): the candidate reads each module into the
+      # backend's IR, verifies it, prints it back as LLVM IR and compiles that with LLVM at -O2, and
+      # must do the same as LLVM at -O2 on the module itself.
+      - name: "Through our IR: GCC torture, clang's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --candidate printed-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture-printed.json
+          python3 tests/conformance/conformance.py check backend-torture-printed.json
+      - name: "Through our IR: llvm-test-suite SingleSource, clang's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --candidate printed-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-printed.json
+          python3 tests/conformance/conformance.py check backend-singlesource-printed.json
+      - name: "Through our IR: The recorded modules of tests/ir/cases"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-cases --candidate printed-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-cases-printed.json
+          python3 tests/conformance/conformance.py check backend-cases-printed.json
+      - name: "Through our IR: GCC torture, our frontend's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --ir ucc --ucc-frontend build/bin/ucc-frontend --candidate printed-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture-ucc-printed.json
+          python3 tests/conformance/conformance.py check backend-torture-ucc-printed.json
+      - name: "Through our IR: llvm-test-suite SingleSource, our frontend's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --ir ucc --ucc-frontend build/bin/ucc-frontend --candidate printed-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-ucc-printed.json
+          python3 tests/conformance/conformance.py check backend-singlesource-ucc-printed.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-results
+          path: "backend-*.json"
 
   # llvm-test-suite's C++ programs, which need a C++ standard library: on Windows, against the
   # runner's own Visual Studio headers and libraries, nothing of them kept in this repository.
@@ -437,9 +550,702 @@ jobs:
           name: msvc-stl-results-${{ strategy.job-index }}
           path: "*.json"
 
+  # The backend's bisector and fuzz loop (docs/backend-bisect.md). Every recorded module is split in
+  # half and must run as it did whole. Then random programs from Csmith and YARPGen, as modules
+  # from clang and from our frontend, are built by LLVM at -O0 and at -O2 and must print the same:
+  # the two stand in for our backend and its reference until our backend exists.
+  backend-fuzz:
+    name: Backend bisector and fuzz
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: tools
+        with:
+          path: ~/fuzz-tools
+          key: fuzz-tools-${{ hashFiles('tools/backend/fuzz.py') }}
+      - name: Build Csmith and YARPGen at their pinned commits
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: python3 tools/backend/fuzz.py setup --tools ~/fuzz-tools
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-linux-clang
+      - name: Fetch clang ${{ env.LLVM_VERSION }} from LLVM's release
+        if: steps.llvm.outputs.cache-hit != 'true'
+        run: |
+          mkdir llvm
+          curl -sSL --retry 3 "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz" \
+            | tar -xJ -C llvm --strip-components=1 --wildcards '*/bin/clang' '*/bin/clang++' '*/bin/clang-[0-9]*' '*/lib/clang/*'
+      - name: The clang the backends are
+        run: llvm/bin/clang --version
+      - name: Build the frontend
+        run: python3 build.py --compiler clang++ --config release --out build
+      - name: Every recorded module, split in half
+        run: python3 tests/backend/bisect_test.py split-work --cases tests/ir/cases --clang "$PWD/llvm/bin/clang++"
+      - name: Fuzz LLVM -O0 against LLVM -O2
+        run: >
+          python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work fuzz-work --good llvm-O2 --bad llvm-O0 --clang "$PWD/llvm/bin/clang"
+          --seconds 300 --seed "$(( GITHUB_RUN_NUMBER * 100000 ))" --ucc-frontend build/bin/ucc-frontend --require-same
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: backend-fuzz-failures
+          path: |
+            fuzz-work/failures
+            fuzz-work/summary.json
+
+  # Mixed objects (docs/backend-testing.md): every program of the backend's suites again, with a random
+  # half of each module's functions compiled by the candidate and the rest by the reference, loaded
+  # as one program. It proves that the two backends' objects fit together: calls, returns, structs
+  # passed and data shared across them. LLVM at -O0 stands in for our backend until it makes objects.
+  backend-mixed:
+    name: Backend mixed objects
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/conformance-cache
+          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-linux-clang
+      - name: Fetch clang ${{ env.LLVM_VERSION }} from LLVM's release
+        if: steps.llvm.outputs.cache-hit != 'true'
+        run: |
+          mkdir llvm
+          curl -sSL --retry 3 "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz" \
+            | tar -xJ -C llvm --strip-components=1 --wildcards '*/bin/clang' '*/bin/clang++' '*/bin/clang-[0-9]*' '*/lib/clang/*'
+      - name: The clang the backends are
+        run: llvm/bin/clang --version
+      - name: Build the frontend and the object runner
+        run: python3 build.py --compiler clang++ --config release --out build
+      - name: Fetch the suites at their pinned commits
+        run: python3 tests/conformance/conformance.py fetch --cache ~/conformance-cache
+      - name: "Vector operations, against the interpreter and LLVM"
+        if: always()
+        run: UCC_LLVM_CLANG="$PWD/llvm/bin/clang" python3 tests/backend/vector_test.py build/bin/ucc-backend build/bin/ucc-objrun vector-work 1 40
+      - name: "GCC torture, clang's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --mixed --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture-mixed.json
+          python3 tests/conformance/conformance.py check backend-torture-mixed.json
+      - name: "llvm-test-suite SingleSource, clang's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --mixed --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-mixed.json
+          python3 tests/conformance/conformance.py check backend-singlesource-mixed.json
+      - name: "The recorded modules of tests/ir/cases"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-cases --mixed --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-cases-mixed.json
+          python3 tests/conformance/conformance.py check backend-cases-mixed.json
+      - name: "GCC torture, our frontend's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --ir ucc --ucc-frontend build/bin/ucc-frontend --mixed --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture-ucc-mixed.json
+          python3 tests/conformance/conformance.py check backend-torture-ucc-mixed.json
+      - name: "llvm-test-suite SingleSource, our frontend's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --ir ucc --ucc-frontend build/bin/ucc-frontend --mixed --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-ucc-mixed.json
+          python3 tests/conformance/conformance.py check backend-singlesource-ucc-mixed.json
+      # Optimized functions next to LLVM's in one program.
+      - name: "Mixed objects with our optimizer"
+        if: always()
+        run: |
+          status=0
+          for run in "backend-cases clang" "backend-torture clang" "backend-singlesource clang" "backend-torture ucc" "backend-singlesource ucc"; do
+            read -r suite ir <<< "$run"
+            python3 tests/conformance/conformance.py run $suite --ir $ir --ucc-frontend build/bin/ucc-frontend --mixed --candidate ours-opt --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out $suite-$ir-mixed-opt.json
+            python3 tests/conformance/conformance.py check $suite-$ir-mixed-opt.json || status=1
+          done
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-mixed-results
+          path: "backend-*.json"
+
+  # The interpreter (docs/backend/interp.md): every program of the backend's suites run straight from the
+  # backend's IR by ucc-objrun, with no code generated, against LLVM at -O2. It proves that our IR means
+  # what LLVM IR means. SingleSource/Benchmarks and UnitTests/Vector/build2.c are left out here: interpreted,
+  # they take over an hour.
+  backend-interp:
+    name: Backend interpreter
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/conformance-cache
+          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-linux-clang
+      - name: Fetch clang ${{ env.LLVM_VERSION }} from LLVM's release
+        if: steps.llvm.outputs.cache-hit != 'true'
+        run: |
+          mkdir llvm
+          curl -sSL --retry 3 "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz" \
+            | tar -xJ -C llvm --strip-components=1 --wildcards '*/bin/clang' '*/bin/clang++' '*/bin/clang-[0-9]*' '*/lib/clang/*'
+      - name: The clang the reference is
+        run: llvm/bin/clang --version
+      - name: Build the frontend, the backend and the object runner
+        run: python3 build.py --compiler clang++ --config release --out build
+      - name: Fetch the suites at their pinned commits
+        run: python3 tests/conformance/conformance.py fetch --cache ~/conformance-cache
+      - name: "GCC torture, clang's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --candidate interp --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture-interp.json
+          python3 tests/conformance/conformance.py check backend-torture-interp.json
+      - name: "llvm-test-suite SingleSource, clang's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --candidate interp --reference llvm-O2 --skip Benchmarks/ --skip Vector/build2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-interp.json
+          python3 tests/conformance/conformance.py check backend-singlesource-interp.json --skip Benchmarks/ --skip Vector/build2
+      - name: "The recorded modules of tests/ir/cases"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-cases --candidate interp --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-cases-interp.json
+          python3 tests/conformance/conformance.py check backend-cases-interp.json
+      - name: "GCC torture, our frontend's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --ir ucc --ucc-frontend build/bin/ucc-frontend --candidate interp --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture-ucc-interp.json
+          python3 tests/conformance/conformance.py check backend-torture-ucc-interp.json
+      - name: "llvm-test-suite SingleSource, our frontend's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --ir ucc --ucc-frontend build/bin/ucc-frontend --candidate interp --reference llvm-O2 --skip Benchmarks/ --skip Vector/build2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-ucc-interp.json
+          python3 tests/conformance/conformance.py check backend-singlesource-ucc-interp.json --skip Benchmarks/ --skip Vector/build2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-interp-results
+          path: "backend-*.json"
+
+  # Our own backend (docs/backend/codegen.md): every program of the backend's suites compiled by it, whole
+  # and mixed with LLVM's objects, against LLVM at -O2; the encoder against LLVM's disassembler; the data
+  # sections of its objects against LLVM's; and random programs.
+  backend-ours:
+    name: Backend code generator
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/conformance-cache
+          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+      - uses: actions/cache@v4
+        id: tools
+        with:
+          path: ~/fuzz-tools
+          key: fuzz-tools-${{ hashFiles('tools/backend/fuzz.py') }}
+      - name: Build Csmith and YARPGen at their pinned commits
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: python3 tools/backend/fuzz.py setup --tools ~/fuzz-tools
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-linux-clang-tools
+      - name: Fetch clang ${{ env.LLVM_VERSION }} from LLVM's release
+        if: steps.llvm.outputs.cache-hit != 'true'
+        run: |
+          mkdir llvm
+          curl -sSL --retry 3 "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz" \
+            | tar -xJ -C llvm --strip-components=1 --wildcards '*/bin/clang' '*/bin/clang++' '*/bin/clang-[0-9]*' '*/bin/llvm-mc' '*/lib/clang/*'
+      - name: The clang the reference is
+        run: llvm/bin/clang --version && llvm/bin/llvm-mc --version
+      - name: Build the frontend, the backend and the object runner
+        run: python3 build.py --compiler clang++ --config release --out build
+      - name: Fetch the suites at their pinned commits
+        run: python3 tests/conformance/conformance.py fetch --cache ~/conformance-cache
+      - name: "The encoder, disassembled by LLVM"
+        if: always()
+        run: UCC_LLVM_MC="$PWD/llvm/bin/llvm-mc" python3 tests/backend/encoder_test.py build/bin/encoder_forms
+      - name: "__vectorcall between our code and LLVM's"
+        if: always()
+        run: UCC_LLVM_CLANG="$PWD/llvm/bin/clang" python3 tests/backend/vectorcall_test.py build/bin/ucc-backend build/bin/ucc-objrun vectorcall-work 1 40
+      - name: "GCC torture, clang's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --candidate ours --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture-ours.json
+          python3 tests/conformance/conformance.py check backend-torture-ours.json
+          python3 tests/conformance/conformance.py run backend-torture --mixed --candidate ours --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture-ours-mixed.json
+          python3 tests/conformance/conformance.py check backend-torture-ours-mixed.json
+      - name: "llvm-test-suite SingleSource, clang's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --candidate ours --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-ours.json
+          python3 tests/conformance/conformance.py check backend-singlesource-ours.json
+          python3 tests/conformance/conformance.py run backend-singlesource --mixed --candidate ours --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-ours-mixed.json
+          python3 tests/conformance/conformance.py check backend-singlesource-ours-mixed.json
+      - name: "The recorded modules of tests/ir/cases"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-cases --candidate ours --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-cases-ours.json
+          python3 tests/conformance/conformance.py check backend-cases-ours.json
+          python3 tests/conformance/conformance.py run backend-cases --mixed --candidate ours --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-cases-ours-mixed.json
+          python3 tests/conformance/conformance.py check backend-cases-ours-mixed.json
+      - name: "GCC torture, our frontend's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --ir ucc --ucc-frontend build/bin/ucc-frontend --candidate ours --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture-ucc-ours.json
+          python3 tests/conformance/conformance.py check backend-torture-ucc-ours.json
+          python3 tests/conformance/conformance.py run backend-torture --ir ucc --ucc-frontend build/bin/ucc-frontend --mixed --candidate ours --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture-ucc-ours-mixed.json
+          python3 tests/conformance/conformance.py check backend-torture-ucc-ours-mixed.json
+      - name: "llvm-test-suite SingleSource, our frontend's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --ir ucc --ucc-frontend build/bin/ucc-frontend --candidate ours --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-ucc-ours.json
+          python3 tests/conformance/conformance.py check backend-singlesource-ucc-ours.json
+          python3 tests/conformance/conformance.py run backend-singlesource --ir ucc --ucc-frontend build/bin/ucc-frontend --mixed --candidate ours --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-ucc-ours-mixed.json
+          python3 tests/conformance/conformance.py check backend-singlesource-ucc-ours-mixed.json
+      - name: "Data sections, symbols and relocations against LLVM's, on the recorded modules that compile"
+        if: always()
+        run: |
+          sed 's|.*|tests/ir/cases/&.ll|' tests/conformance/baseline/backend-cases.ours.txt > modules.txt
+          python3 tools/backend/compare_objects.py -j 4 --command compile --backend build/bin/ucc-backend --clang "$PWD/llvm/bin/clang" --work compare-work @modules.txt
+      - name: "Debug information against LLVM's, on the recorded modules"
+        if: always()
+        run: |
+          python3 tests/ir/debug_info_test.py build/bin/ucc-frontend debug-info-work > /dev/null
+          ls debug-info-work/*.debug.ll > debug-modules.txt
+          python3 tools/backend/compare_debug_info.py -j 4 --backend build/bin/ucc-backend --clang "$PWD/llvm/bin/clang" --work debug-compare-work @debug-modules.txt
+      - name: "The same code with and without debug information, on GCC torture too; variables of optimized code"
+        if: always()
+        run: |
+          python3 tests/backend/debug_info_test.py build/bin/ucc-frontend build/bin/ucc-backend debug-same-work ~/conformance-cache/llvm-test-suite/SingleSource/Regression/C/gcc-c-torture/execute
+          python3 tests/backend/variable_test.py build/bin/ucc-frontend build/bin/ucc-backend build/bin/ucc-objrun variables-work --programs 2000
+      - name: "The C++ programs of llvm-test-suite, clang's modules and our frontend's"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource-cxx --candidate ours --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-cxx-ours.json
+          python3 tests/conformance/conformance.py check backend-singlesource-cxx-ours.json
+          python3 tests/conformance/conformance.py run backend-singlesource-cxx --ir ucc --ucc-frontend build/bin/ucc-frontend --candidate ours --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-cxx-ucc-ours.json
+          python3 tests/conformance/conformance.py check backend-singlesource-cxx-ucc-ours.json
+      - name: "Exceptions: the object runner's tests, and random programs against LLVM"
+        if: always()
+        run: |
+          python3 tests/objrun/objrun_test.py build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --backend build/bin/ucc-backend
+          python3 tests/backend/eh_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work eh-fuzz-work --seeds "$(( GITHUB_RUN_NUMBER * 1000 ))" "$(( GITHUB_RUN_NUMBER * 1000 + 100 ))"
+      - name: Fuzz our backend against LLVM -O2
+        if: always()
+        run: >
+          python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work fuzz-work --good llvm-O2 --bad ours --clang "$PWD/llvm/bin/clang"
+          --seconds 300 --seed "$(( GITHUB_RUN_NUMBER * 100000 + 50000 ))" --ucc-frontend build/bin/ucc-frontend --require-same
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-ours-results
+          path: |
+            backend-*.json
+            fuzz-work/failures
+            fuzz-work/summary.json
+            eh-fuzz-work
+            wide-fuzz-work
+  # Optimized modules (docs/backend/optimizer.md): our code generator on what LLVM's optimizer makes of each
+  # module (phis, selects and values that live across blocks, which no frontend writes), and on what ours makes.
+  backend-optimized-ir:
+    name: Backend on optimized modules
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/conformance-cache
+          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+      - uses: actions/cache@v4
+        id: fuzz-tools
+        with:
+          path: ~/fuzz-tools
+          key: fuzz-tools-${{ hashFiles('tools/backend/fuzz.py') }}
+      - name: Build Csmith and YARPGen at their pinned commits
+        if: steps.fuzz-tools.outputs.cache-hit != 'true'
+        run: python3 tools/backend/fuzz.py setup --tools ~/fuzz-tools
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-linux-clang
+      - name: Fetch clang ${{ env.LLVM_VERSION }} from LLVM's release
+        if: steps.llvm.outputs.cache-hit != 'true'
+        run: |
+          mkdir llvm
+          curl -sSL --retry 3 "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz" \
+            | tar -xJ -C llvm --strip-components=1 --wildcards '*/bin/clang' '*/bin/clang++' '*/bin/clang-[0-9]*' '*/lib/clang/*'
+      - name: Build the backend and the object runner
+        run: python3 build.py --compiler clang++ --config release --out build
+      - name: Fetch the suites at their pinned commits
+        run: python3 tests/conformance/conformance.py fetch --cache ~/conformance-cache
+      - name: "backend-cases"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-cases --candidate ours-on-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-cases-on-O2.json
+          python3 tests/conformance/conformance.py check backend-cases-on-O2.json
+      - name: "backend-torture"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --candidate ours-on-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture-on-O2.json
+          python3 tests/conformance/conformance.py check backend-torture-on-O2.json
+      - name: "backend-singlesource"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --candidate ours-on-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-on-O2.json
+          python3 tests/conformance/conformance.py check backend-singlesource-on-O2.json
+      - name: "The suites with our optimizer"
+        if: always()
+        run: |
+          status=0
+          for suite in backend-cases backend-torture backend-singlesource backend-singlesource-cxx; do
+            python3 tests/conformance/conformance.py run $suite --candidate ours-opt --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out $suite-ours-opt.json
+            python3 tests/conformance/conformance.py check $suite-ours-opt.json || status=1
+          done
+          exit $status
+      - name: "Our frontend's modules with our optimizer"
+        if: always()
+        run: |
+          status=0
+          for suite in backend-torture backend-singlesource backend-singlesource-cxx; do
+            python3 tests/conformance/conformance.py run $suite --ir ucc --ucc-frontend build/bin/ucc-frontend --candidate ours-opt --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out $suite-ucc-ours-opt.json
+            python3 tests/conformance/conformance.py check $suite-ucc-ours-opt.json || status=1
+          done
+          exit $status
+      - name: "And with LLVM at -O0 in place of our code generator: what our optimizer wrote is what LLVM reads"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --candidate opt-O0 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-torture-opt-O0.json
+          python3 tests/conformance/conformance.py check backend-torture-opt-O0.json
+      - name: Random C++ programs that throw, with our optimizer
+        if: always()
+        run: |
+          python3 tests/backend/eh_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work eh-fuzz-work --optimize --seeds "$(( GITHUB_RUN_NUMBER * 1000 + 100 ))" "$(( GITHUB_RUN_NUMBER * 1000 + 400 ))"
+      - name: Random C++ programs of many kinds, with our optimizer, and half ours and half LLVM's
+        if: always()
+        run: >
+          python3 tests/backend/wide_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work wide-fuzz-work
+          --ucc-frontend build/bin/ucc-frontend --backends ours-opt,ours,mixed,ours-on-O2 --seconds 180
+          --seeds "$(( GITHUB_RUN_NUMBER * 100000 ))" "$(( GITHUB_RUN_NUMBER * 100000 + 1 ))"
+      - name: Random functions in LLVM IR, with our optimizer and without
+        if: always()
+        run: >
+          python3 tests/backend/ir_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work wide-fuzz-work/ir
+          --seconds 60 --seeds "$(( GITHUB_RUN_NUMBER * 100000 ))" "$(( GITHUB_RUN_NUMBER * 100000 + 1 ))"
+      - name: Random programs with __try, __except and __finally, with our optimizer and without
+        if: always()
+        run: >
+          python3 tests/backend/seh_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work wide-fuzz-work/seh
+          --seconds 30 --seeds "$(( GITHUB_RUN_NUMBER * 100000 ))" "$(( GITHUB_RUN_NUMBER * 100000 + 1 ))"
+      - name: Fuzz our backend with its optimizer against LLVM -O2
+        if: always()
+        run: >
+          python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work fuzz-work-opt --good llvm-O2 --bad ours-opt --clang "$PWD/llvm/bin/clang"
+          --seconds 240 --seed "$(( GITHUB_RUN_NUMBER * 100000 + 70000 ))" --ucc-frontend build/bin/ucc-frontend --require-same
+      - name: "The speed of the `data` benchmark's code (reported, not judged; the answers are checked)"
+        if: always()
+        run: UCC_BACKEND_EXE=build/bin/ucc-backend python3 tools/backend/data_bench_linux.py --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" llvm-O2 llvm-O0 ours ours-on-O2 ours-opt opt-O0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-optimized-ir-results
+          path: |
+            *-on-O2.json
+            *-ours-opt.json
+            eh-fuzz-work
+            wide-fuzz-work
+            fuzz-work-opt/failures
+            fuzz-work-opt/summary.json
+            *-opt-O0.json
+
+  # Our own backend on Windows (docs/backend-testing.md, "On Windows"): the self-build and the C++
+  # suites again, each with UCC_BACKEND=ours, so our backend makes the objects and LLVM only those
+  # of modules ours does not compile. Those are counted, with why, and are not passes. A suite
+  # with no baseline yet (tests/conformance/baseline/<suite>.backend-ours.txt) is only reported.
+  backend-self-host:
+    name: Backend self-host
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }} and its license
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
+          Get-ChildItem llvm/bin/clang-cl.exe, llvm/bin/lld-link.exe, llvm/lib/clang
+      - name: Stage 1 (clang-cl), stage 2 and stage 3 (our frontend and our backend)
+        shell: pwsh
+        run: python build.py selfhost --compiler "$PWD\llvm\bin\clang-cl.exe" --real-clang-cl "$PWD\llvm\bin\clang-cl.exe" --out build\selfhost --backend ours-only
+      - name: The same with our optimizer
+        shell: pwsh
+        env:
+          UCC_BACKEND_OPT: "--opt-check"
+        run: python build.py selfhost --compiler "$PWD\llvm\bin\clang-cl.exe" --real-clang-cl "$PWD\llvm\bin\clang-cl.exe" --out build\selfhost-opt --backend ours-only
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: backend-self-host-logs
+          path: |
+            build/selfhost*/*/frontend.log
+            build/selfhost*/differ/**
+            build/selfhost*/*/obj/*.ucc.ll
+
+  backend-cxx-windows:
+    name: Backend C++ programs (Windows)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }}
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
+      - uses: actions/cache@v4
+        with:
+          path: conformance-cache
+          key: conformance-win-${{ hashFiles('tests/conformance/conformance.py') }}
+      - name: Build ucc.exe
+        shell: pwsh
+        run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
+      - name: Fetch the suites at their pinned commits
+        run: python tests/conformance/conformance.py fetch --cache conformance-cache
+      - name: llvm-test-suite SingleSource, C++
+        shell: pwsh
+        run: |
+          python tests/conformance/conformance.py run singlesource-cxx --backend ours --cache conformance-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out singlesource-cxx.json
+          python tests/conformance/conformance.py check singlesource-cxx.json
+      - name: The same with our optimizer
+        shell: pwsh
+        env:
+          UCC_BACKEND_OPT: "--opt-check"
+        run: |
+          python tests/conformance/conformance.py run singlesource-cxx --backend ours --cache conformance-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out singlesource-cxx-opt.json
+          python tests/conformance/conformance.py check singlesource-cxx-opt.json
+      - name: What does not pass, and why
+        if: always()
+        run: |
+          python tests/conformance/conformance.py show singlesource-cxx.json
+          python tests/conformance/conformance.py show singlesource-cxx-opt.json
+      - name: A program with our debug information in the Windows debugger and Visual Studio's
+        if: always()
+        shell: pwsh
+        run: python tests/backend/debugger_test.py --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --work debugger-work --visual-studio
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-cxx-windows-results
+          path: "*.json"
+
+  backend-c-windows:
+    name: Backend C programs (Windows)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }}
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
+      - uses: actions/cache@v4
+        with:
+          path: conformance-cache
+          key: conformance-win-${{ hashFiles('tests/conformance/conformance.py') }}
+      - name: Build ucc.exe
+        shell: pwsh
+        run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
+      - name: Fetch the suites at their pinned commits
+        run: python tests/conformance/conformance.py fetch --cache conformance-cache
+      - name: GCC torture
+        if: always()
+        shell: pwsh
+        run: |
+          python tests/conformance/conformance.py run torture --backend ours --cache conformance-cache --ucc-frontend build\bin\ucc-frontend.exe --clang "$PWD\llvm\bin\clang.exe" --out torture.json
+          python tests/conformance/conformance.py check torture.json
+      - name: "GCC torture: what does not pass, and why"
+        if: always()
+        run: python tests/conformance/conformance.py show torture.json
+      - name: llvm-test-suite SingleSource, C
+        if: always()
+        shell: pwsh
+        run: |
+          python tests/conformance/conformance.py run singlesource --backend ours --cache conformance-cache --ucc-frontend build\bin\ucc-frontend.exe --clang "$PWD\llvm\bin\clang.exe" --out singlesource.json
+          python tests/conformance/conformance.py check singlesource.json
+      - name: "llvm-test-suite SingleSource, C: what does not pass, and why"
+        if: always()
+        run: python tests/conformance/conformance.py show singlesource.json
+      # Against the same baselines: the optimizer may lose no test that passes without it.
+      - name: Both again with our optimizer
+        if: always()
+        shell: pwsh
+        env:
+          UCC_BACKEND_OPT: "--opt-check"
+        run: |
+          $failed = 0
+          foreach ($suite in "torture", "singlesource") {
+            python tests/conformance/conformance.py run $suite --backend ours --cache conformance-cache --ucc-frontend build\bin\ucc-frontend.exe --clang "$PWD\llvm\bin\clang.exe" --out "$suite-opt.json"
+            python tests/conformance/conformance.py check "$suite-opt.json"
+            if ($LASTEXITCODE -ne 0) { $failed = 1 }
+            python tests/conformance/conformance.py show "$suite-opt.json"
+          }
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-c-windows-results
+          path: "*.json"
+
+  backend-msvc-stl:
+    name: Backend MSVC STL tests (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["0/2", "1/2"]
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }}
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
+      - name: Build ucc.exe
+        shell: pwsh
+        run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
+      - name: Fetch the MSVC STL's tests for the runner's STL
+        run: python tests/conformance/conformance.py fetch-stl --cache stl-cache
+      - name: MSVC STL tests
+        shell: pwsh
+        run: |
+          python tests/conformance/conformance.py run msvc-stl --backend ours --shard "${{ matrix.shard }}" --cache stl-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out msvc-stl.json
+          python tests/conformance/conformance.py check msvc-stl.json
+      - name: What does not pass, and why
+        if: always()
+        run: python tests/conformance/conformance.py show msvc-stl.json
+      - name: MSVC STL tests with our optimizer
+        if: always()
+        shell: pwsh
+        env:
+          UCC_BACKEND_OPT: "--opt-check"
+        run: |
+          python tests/conformance/conformance.py run msvc-stl --backend ours --shard "${{ matrix.shard }}" --cache stl-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out msvc-stl-opt.json
+          python tests/conformance/conformance.py check msvc-stl-opt.json
+      - name: With our optimizer, what does not pass, and why
+        if: always()
+        run: python tests/conformance/conformance.py show msvc-stl-opt.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-msvc-stl-results-${{ strategy.job-index }}
+          path: "*.json"
+
   passed:
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'Not run for a draft' || 'CI passed' }}
-    needs: [changes, windows, linux, self-host, ubt, package, conformance, conformance-windows, conformance-msvc-stl]
+    needs: [changes, windows, linux, self-host, ubt, package, conformance, backend, conformance-windows, conformance-msvc-stl, backend-fuzz, backend-mixed, backend-interp, backend-ours, backend-optimized-ir, backend-self-host, backend-cxx-windows, backend-c-windows, backend-msvc-stl]
     if: always()
     runs-on: ubuntu-24.04
     steps:

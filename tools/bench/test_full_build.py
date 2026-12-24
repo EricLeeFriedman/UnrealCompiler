@@ -68,6 +68,18 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(listing.read_text().split("\t")[1].strip() + ".ll", front["ProducedItems"][0])
             json.dumps(out)
 
+    def test_with_a_package_every_clang_cl_compile_is_ucc_exe(self):
+        actions = [
+            action(1, "Compile", CLANG_CL, "/c /YcSharedPCH.h Core.cpp /FoX/SharedPCH.h.obj", ["X/SharedPCH.h.obj", "X/SharedPCH.h.pch"]),
+            action(2, "Compile", CLANG_CL, "/c /YuSharedPCH.h A.cpp /FoX/A.cpp.obj", ["X/A.cpp.obj"], [1]),
+            action(3, "Compile", "rc.exe", "A.rc", ["X/A.res"]),
+            action(4, "Link", "lld-link.exe", "@X/Mod.dll.rsp", ["X/Mod.dll"], [1, 2, 3]),
+        ]
+        out = full_build.plan_with_package(actions, Path("P"))
+        ucc = str(Path("P") / "Win64" / "toolchain" / "bin" / "ucc.exe")
+        self.assertEqual([a["CommandPath"] for a in out], [ucc, ucc, "rc.exe", "lld-link.exe"])
+        self.assertEqual([dict(a, CommandPath="") for a in out], [dict(a, CommandPath="") for a in actions])
+
     def test_llvm_step_takes_the_compile_s_instruction_sets(self):
         sets = full_build.instruction_set_flags
         self.assertEqual(sets(["-msse4.2", "-mwaitpkg", "-Xclang", "-mno-constructor-aliases", "-mllvm", "-x", "/arch:AVX2", "-mwaitpkg"]),

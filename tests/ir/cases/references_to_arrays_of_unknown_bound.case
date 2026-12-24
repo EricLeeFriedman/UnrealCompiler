@@ -1,0 +1,30 @@
+// A reference to an array of unknown bound binds to an array of any bound.
+namespace n0 {
+int g(const int (&a)[]) { return a[1]; }
+int h(int (&)[], int) { return 1; } int h(const int (&)[3], int) { return 2; }
+int i(int (&&)[]) { return 1; } int i(const int (&)[]) { return 2; }
+int j(int (*)[]) { return 1; } int j(int (*)[3]) { return 2; }
+int k(const int (&)[]) { return 1; } int k(int (&)[]) { return 2; }
+int l(int*) { return 1; } int l(const int (&)[]) { return 2; }
+int m(int (&)[]) { return 1; } int m(...) { return 2; }
+typedef int A3[3];
+static int t1() { int a[3] = {4, 5, 6}; return g(a); }
+static int t3() { return i(A3{1, 2, 3}); }
+static int t4() { int a[3] = {}; return j(&a); }
+static int t5() { int a[3] = {}; const int b[2] = {}; return k(a) * 10 + k(b); }
+static int t7() { int a[3] = {}; return m(a); }
+static int t8() { int a[3] = {7, 8, 9}; int (&r)[] = a; const int (&c)[] = a; return r[1] * 10 + c[2]; }
+static int t9() { int a[3] = {}; return i(a); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    return static_cast<int>(h & 0x7fffffffu);
+}

@@ -81,6 +81,7 @@ HOST_DIFFERENCES = {
     "elements_of_a_static_list_are_destroyed_when_a_later_one_throws": "catching needs the Windows runtime",
     "constructor_handlers_and_c_functions_that_may_throw": "catching needs the Windows runtime",
     "virtual_bases_are_ended_when_a_constructor_throws": "catching needs the Windows runtime",
+    "arrays_and_calls_by_the_programs_own_operator_new": "catching needs the Windows runtime",
     "lambda_call_in_try_may_throw": "catching needs the Windows runtime",
     "a_throwing_arm_beside_a_class_object_or_in_parentheses": "catching needs the Windows runtime",
     "a_conditional_with_a_bool_arm_that_throws_has_its_other_arm_s_value": "catching needs the Windows runtime",

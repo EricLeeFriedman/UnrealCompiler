@@ -8370,6 +8370,18 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         if (instance_plain && in_pack_expansion(s, target->tok)) instance_plain = false;
     }
+    if (r.kind == Overload::None && target->kind == NodeKind::Name && found != 0 && p->decls.data[found].name >= kNameOperatorNew &&
+        p->decls.data[found].name <= kNameOperatorDeleteArray && p->scopes.data[p->decls.data[found].scope].kind != ScopeKind::Class) {
+        // "::operator new(n)" beside the program's own "operator new(size_t, const Tag&)": the
+        // global allocation functions, which every translation unit declares (as above).
+        const u32 name = p->decls.data[found].name;
+        const bool allocates = name == kNameOperatorNew || name == kNameOperatorNewArray;
+        const bool first_fits = argc != 0 && args[0].type != 0 && (allocates ? is_arithmetic(canonical_type(s, args[0].type)) : canonical_type(s, args[0].type).kind == TypeKind::Pointer);
+        if (first_fits && (argc == 1 || (argc == 2 && !allocates && args[1].type != 0 && is_arithmetic(canonical_type(s, args[1].type))))) {
+            s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);
+            return allocates ? prvalue(type_pointer(s, type_builtin(s, Builtin::Void))) : prvalue(type_builtin(s, Builtin::Void));
+        }
+    }
     if (r.kind == Overload::None) {
         t->invalid = true;
         // A program that calls a function by name where no function of that name can take the

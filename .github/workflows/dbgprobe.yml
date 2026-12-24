@@ -25,9 +25,9 @@ jobs:
             Push-Location C:\dbg\$n
             if ($n -eq "msvc") { cl /nologo /c /O2 /Ob2 /Z7 /Zo /MD prog.cpp /Foprog.obj } else { Copy-Item "$env:GITHUB_WORKSPACE\tools\dbgprobe\$n.bin" prog.obj }
             link /nologo /debug /incremental:no /opt:noref /subsystem:console /out:prog.exe /pdb:prog.pdb prog.obj msvcrt.lib ucrt.lib vcruntime.lib legacy_stdio_definitions.lib
-            "bp prog!stop","g","g","k 5",".frame 2","dv","dt holder","?? holder.kept","dv /V","kd","q" | Set-Content s.txt
+            "bp prog!stop","g","g","k 5",".frame 2","dv","dt holder","?? holder.kept","?? holder","dv /V",".frame 1","dv","q" | Set-Content s.txt
             Write-Output "=== $n"
-            & $cdb -lines -y . -srcpath . -cf s.txt prog.exe | Select-Object -Last 60
+            & $cdb -lines -y . -srcpath . -cf s.txt prog.exe | Select-Object -Last 75
             Pop-Location
           }
           exit 0

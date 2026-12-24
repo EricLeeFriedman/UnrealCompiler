@@ -1,0 +1,36 @@
+name: Visual Studio probe
+on:
+  push:
+    branches: [claude/project-thread-fvafy2]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - name: Programs
+        shell: pwsh
+        run: |
+          foreach ($n in "ours", "fast", "llvm", "msvc") {
+            mkdir C:\dbg\$n | Out-Null
+            Copy-Item tools\vsprobe\prog.cpp C:\dbg\$n
+            Push-Location C:\dbg\$n
+            if ($n -eq "msvc") { cl /nologo /c /O2 /Ob2 /Z7 /Zo /MD prog.cpp /Foprog.obj } else { Copy-Item "$env:GITHUB_WORKSPACE\tools\vsprobe\$n.bin" prog.obj }
+            link /nologo /debug /incremental:no /opt:noref /subsystem:console /out:prog.exe /pdb:prog.pdb prog.obj msvcrt.lib ucrt.lib vcruntime.lib legacy_stdio_definitions.lib
+            .\prog.exe
+            Pop-Location
+          }
+          dumpbin /nologo /disasm:nobytes /linenumbers C:\dbg\msvc\prog.obj | Select-Object -First 90
+          exit 0
+      - name: Probe
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\vsprobe\probe.ps1 -Folders "C:\dbg\ours,C:\dbg\fast,C:\dbg\llvm,C:\dbg\msvc" -Out C:\dbg\out.txt
+          Get-Content C:\dbg\out.txt

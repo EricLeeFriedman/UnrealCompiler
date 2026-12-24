@@ -139,6 +139,60 @@ def lines_described(frontend, work):
     return None
 
 
+# Variables with one name in several blocks, in and beside each other. Each is named as BLOCKS_TREE has it.
+BLOCKS = """\
+int g(int);
+struct P { int code; };
+int f(int n) {
+    int total = 0;
+    for (int i = 0; i < n; i++) {
+        int square = g(i);
+        total += square;
+    }
+    for (short i = 0; i < 3; i++) {
+        if (int k = g(i)) { int inner = g(k); total += inner; } else { static int never = 3; total += g(never++); }
+    }
+    { { int deep = g(1); total += g(deep); } int after = g(2); total += after; }
+    try { int tried = g(3); total += tried; } catch (const P& p) { int seen = g(p.code); total += seen; }
+    switch (int q = g(n)) { case 1: { int one = g(q); total += one; } }
+    int array[3] = {1, 2, 3};
+    for (int x : array) { total += g(x); }
+    { g(77); }
+    total += ({ int value = g(4); value + 1; });
+    return total;
+}
+"""
+# The variables of f, then, in a list, those of each block in it.
+BLOCKS_TREE = ["n", "total", "array", ["i", ["square"]], ["i", ["k", ["inner"], ["never"]]], ["after", ["deep"]], ["tried"], ["p", ["seen"]],
+               ["q", ["one"]], ["x"], ["value"]]
+
+
+def blocks_described(frontend, work):
+    """What is wrong with the blocks of BLOCKS, or None."""
+    text, nodes = module_of(frontend, work, "blocks", BLOCKS)
+    inside = {node: [] for node, what in nodes.items() if "!DILexicalBlock(" in what or "!DISubprogram(" in what and "DISPFlagDefinition" in what}
+    top = [inside[node] for node in inside if "!DISubprogram(" in nodes[node]]
+    for node, what in nodes.items():
+        if "!DILocalVariable(" in what or "!DIGlobalVariable(" in what:
+            inside[re.search(r"scope: (!\d+)", what).group(1)].append(re.search(r'name: "([^"]*)"', what).group(1))
+    for node, what in nodes.items():
+        if "!DILexicalBlock(" in what:
+            inside[re.search(r"scope: (!\d+)", what).group(1)].append(inside[node])
+
+    def in_order(tree):
+        return sorted((in_order(x) if isinstance(x, list) else x for x in tree), key=lambda x: (isinstance(x, list), str(x)))
+
+    if len(top) != 1 or in_order(top[0]) != in_order(BLOCKS_TREE):
+        return f"{[in_order(tree) for tree in top]}, not {in_order(BLOCKS_TREE)}"
+    # The code of a block is in it: the call that makes each variable.
+    for argument, name in ((1, "deep"), (2, "after"), (3, "tried"), (4, "value"), (77, None)):
+        call = re.search(rf"\(i32 {argument}\)[^!]*!dbg (!\d+)$", text, re.M)
+        scope = re.search(r"scope: (!\d+)", nodes[call.group(1)]).group(1)
+        if (name or "total") not in inside[scope]:
+            return f"g({argument}) is in the block of {inside[scope]}"
+    return None
+
+
 def without_debug_info(text):
     lines = []
     for line in text.split("\n"):
@@ -196,6 +250,10 @@ def main():
         if wrong:
             failures += 1
             print("lines and enumerations: " + wrong)
+        wrong = blocks_described(frontend, work)
+        if wrong:
+            failures += 1
+            print("blocks: " + wrong)
     print(f"{len(cases)} modules, {described} variables described, {failures} failures")
     return 1 if failures or not described else 0
 

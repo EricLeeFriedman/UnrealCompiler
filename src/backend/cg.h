@@ -570,6 +570,10 @@ void gen_bitcast(FnCg* c, u32 i, const Inst& inst);  // with a vector on either 
 void gen_vector_select(FnCg* c, u32 i, const Inst& inst);
 void gen_extractelement(FnCg* c, u32 i, const Inst& inst);
 void gen_insertelement(FnCg* c, u32 i, const Inst& inst);
+// Whether a load of a vector says that its address is a multiple of 16, as other instructions than a load need it.
+bool is_aligned_16(FnCg* c, const Inst& load);
+// The vector of which `inst` can read the lanes it wants from memory, if that is what a load is of; or 0.
+Operand lanes_read(FnCg* c, const Inst& inst);
 void gen_shuffle(FnCg* c, u32 i, const Inst& inst);
 void gen_bool_vector_load(FnCg* c, u32 i, const Inst& inst);   // (of those that are not masks)
 void gen_bool_vector_store(FnCg* c, const Inst& inst);

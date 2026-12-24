@@ -250,6 +250,14 @@ bool in_frame(FnCg* c, Operand o) {
 
 }  // namespace
 
+// Whether an operand has zeroes above its width, in the register it is in or will be put in.
+bool has_zeroes_above(FnCg* c, Operand o, TypeId t) {
+    i32 imm = 0;
+    if (is_undef(c, o)) return false;
+    if (const_i32(c, o, t, &imm)) return imm >= 0 || t == T_I1;
+    return is_value(o) && (value_of(c, o)->flags & VF_ZX);
+}
+
 void gen_binary(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     if (inst.op == OP_SHL || inst.op == OP_LSHR || inst.op == OP_ASHR) return gen_shift(c, i, inst);
@@ -258,6 +266,7 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
     u8 clean = ti.bits == 32 ? VF_ZX : u8{0};
     Operand p = inst.a, q = inst.b;
     i32 imm = 0;
+    if (inst.op >= OP_AND && inst.op <= OP_XOR && has_zeroes_above(c, p, inst.type) && has_zeroes_above(c, q, inst.type)) clean = VF_ZX;
     if (inst.op != OP_SUB && const_i32(c, p, inst.type, &imm)) {
         p = inst.b;
         q = inst.a;
@@ -272,6 +281,7 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
         return;
     }
     if (const_i32(c, q, inst.type, &imm)) {
+        if (inst.type == T_I1) imm &= 1;
         Reg x = use_reg(c, p, inst.type);
         consume(c, p);
         Reg to = def_reg(c, i, x);
@@ -452,6 +462,11 @@ void gen_freeze(FnCg* c, u32 i, const Inst& inst) {
     if (v->cls == C_MEM) {
         copy_mem(c, def_mem(c, i), use_mem(c, inst.a, inst.type), type_info(c, inst.type).cell);
         consume(c, inst.a);
+        return;
+    }
+    if (!is_value(inst.a)) {
+        load_to(c, def_reg(c, i), inst.a, inst.type);
+        def_done(c, i);
         return;
     }
     Reg x = use_reg(c, inst.a, inst.type);
@@ -949,6 +964,7 @@ void gen_select(FnCg* c, u32 i, const Inst& inst) {
         return;
     }
     if (v->cls == C_XMM && gen_min_max(c, i, inst)) return;
+    const u8 clean = v->cls == C_GPR && has_zeroes_above(c, x[0], inst.type) && has_zeroes_above(c, x[1], inst.type) ? VF_ZX : u8{0};
     // Both values are in registers before the compare: loading one could need the flags' place.
     c->flags_free = true;
     Reg yes = use_reg(c, x[0], inst.type), no = use_reg(c, x[1], inst.type);
@@ -980,7 +996,7 @@ void gen_select(FnCg* c, u32 i, const Inst& inst) {
     if (to != start) mov_rr(a, v->size, to, start);
     cmov_rr(a, start_yes ? cond_not(fl.a) : fl.a, v->size, to, other);
     if (fl.mode != FL_ONE) cmov_rr(a, start_yes ? cond_not(fl.b) : fl.b, v->size, to, other);
-    def_done(c, i);
+    def_done(c, i, clean);
 }
 
 }  // namespace uc::be

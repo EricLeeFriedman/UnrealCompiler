@@ -454,6 +454,8 @@ Value value_convert(const Sema* s, Value v, QualType to);
 bool decl_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 // The same, where the value may also be floating (see sema_const.cpp).
 bool decl_value_any(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
+// The value of a constant of a floating type.
+bool decl_floating(Sema* s, u32 decl, u32 inst, double* out);
 // The member `name` of the class `cls`: its declaration and the instance it is in.
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);
 // For class type `self`: *declares if it declares an operator= of its own, and *can_move if it
@@ -615,6 +617,11 @@ struct Typer {
 UC_ASSERT_PLAIN_DATA(Typer);
 // For a check of a function's statements (sema_statements.cpp): the typer of its body.
 void body_typer_begin(Sema* s, Typer* t, u32 function);
+
+// The name an unnamed class or enum gets from what is declared with it, "<unnamed-type-Table>", on Sema::arena; empty if
+// nothing is. (An unnamed class's members in a class are numbered, "<unnamed-type-$S1>".)
+Str unnamed_type_name(Sema* s, u32 cls);
+Str unnamed_enum_variable_name(Sema* s, u32 cls);
 
 enum class LiteralForm : u8;
 // Starts on the body of `function`, typed in `inst` or, with 0, as it is written.

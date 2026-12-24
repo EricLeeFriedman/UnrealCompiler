@@ -34,7 +34,7 @@ REFUSED = (
     ("<2 x i128>", "<2 x i32>", "trunc <2 x i128> %a to <2 x i32>"),
     ("<2 x i64>", "<2 x i128>", "zext <2 x i64> %a to <2 x i128>"),
     ("<2 x i128>", "<2 x i1>", "icmp ult <2 x i128> %a, zeroinitializer"),
-    ("i32", "<16 x i2>", "bitcast i32 %a to <16 x i2>"),
+    ("i128", "<64 x i2>", "bitcast i128 %a to <64 x i2>"),
 )
 
 

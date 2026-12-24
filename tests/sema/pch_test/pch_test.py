@@ -131,7 +131,7 @@ def main(frontend, work):
     # an instance names are declared, or Chain<Chain<...>> would go on without end.
     if not has(obj, r'DICompositeType[^\n]*name: "Chain<int>"[^\n]*elements:'):
         fail("%s/t.pch.ll does not describe Chain<int>" % w)
-    if not has(obj, r'DICompositeType[^\n]*name: "Chain<struct Chain<int> >"[^\n]*DIFlagFwdDecl'):
+    if not has(obj, r'DICompositeType[^\n]*name: "Chain<Chain<int> >"[^\n]*DIFlagFwdDecl'):
         fail("%s/t.pch.ll should only declare Chain<Chain<int>>" % w)
 
     # The shared image: made by a's job, read by b's; refused (and the headers read) for c's, whose

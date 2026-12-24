@@ -501,7 +501,33 @@ static bool own_field(const Sema* s, const RecordLayout* layout, u32 field) {
 }
 
 // The object expression `node` names: a variable of static storage, or an element or member of one, "arr[1]", "om.y".
-static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth) {
+// Steps `at`, a class, into the base of its that declares `field`: each base on the way is a step.
+static bool add_base_steps(Sema* s, Subobject* at, u32 field, u32 depth) {
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, at->type, &why);
+    if (layout == nullptr || depth > kMaxPlaceSteps) return false;
+    if (own_field(s, layout, field)) return true;
+    for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        if (base.inst != 0 || at->count == kMaxPlaceSteps) continue;
+        Subobject in = *at;
+        TArg& step = in.steps[in.count++];
+        step = {};
+        step.kind = ArgKind::Value;
+        step.reserved = kArgPlacePart;
+        step.reserved2 = 2;
+        step.value = base.decl;
+        in.type = type_record(s, tag_key(s, base.decl), 0) | qt_quals(at->type);
+        in.offset += base.offset;
+        if (add_base_steps(s, &in, field, depth + 1)) {
+            *at = in;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth, bool past_end = false) {
     const Parser* p = s->p;
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
     const Node& n = p->nodes.data[node];
@@ -526,10 +552,20 @@ static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth) {
             subscript = n.first;
         }
         return subobject_of(s, array, env, at, depth + 1) && eval_number_node(s, subscript, env, &index, &why) && index.object == 0 &&
-               add_element_step(s, at, static_cast<i64>(arg_of_value(s, index).value), false);
+               add_element_step(s, at, static_cast<i64>(arg_of_value(s, index).value), past_end);
     }
     if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star && n.first != 0) {
-        return subobject_of(s, n.first, env, at, depth + 1) && add_element_step(s, at, 0, false);
+        // ("*arr" is "arr[0]", "*(arr + 2)" is "arr[2]".)
+        u32 operand = n.first;
+        while (p->nodes.data[operand].kind == NodeKind::Paren && p->nodes.data[operand].first != 0) operand = p->nodes.data[operand].first;
+        const Node& sum = p->nodes.data[operand];
+        Value index = {};
+        Why why = Why::None;
+        if (sum.kind != NodeKind::Binary || static_cast<Tok>(sum.op) != Tok::Plus || sum.first == 0) {
+            return subobject_of(s, operand, env, at, depth + 1) && add_element_step(s, at, 0, past_end);
+        }
+        return subobject_of(s, sum.first, env, at, depth + 1) && eval_number_node(s, p->nodes.data[sum.first].next, env, &index, &why) && index.object == 0 &&
+               add_element_step(s, at, static_cast<i64>(arg_of_value(s, index).value), past_end);
     }
     if (n.kind != NodeKind::Member || static_cast<Tok>(n.op) != Tok::Period || n.first == 0 || !subobject_of(s, n.first, env, at, depth + 1)) return false;
     const PpToken& word = tok_at(s, n.tok);
@@ -545,9 +581,14 @@ static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth) {
     field_bit_width(s, field, inst, &bit_field);
     const QualType type = decl_type(s, field, inst);
     const RecordLayout* layout = sema_type_layout(s, at->type, &why);
-    if (bit_field || type == 0 || is_unresolved(s, type) || layout == nullptr || !field_place(s, layout, field, &offset, 0)) return false;
-    // (A base's member has the base as a step of its own: not held.)
-    if (layout->base_count != 0 && !own_field(s, layout, field)) return false;
+    if (bit_field || type == 0 || is_unresolved(s, type) || layout == nullptr) return false;
+    // (A base's member has the base as a step of its own.)
+    if (layout->base_count != 0 && !own_field(s, layout, field)) {
+        if (!add_base_steps(s, at, field, 0) || at->count == kMaxPlaceSteps) return false;
+        layout = sema_type_layout(s, at->type, &why);
+        if (layout == nullptr) return false;
+    }
+    if (!field_place(s, layout, field, &offset, 0)) return false;
     const TypeKind kind = canonical_type(s, type).kind;
     if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return false;
     TArg& step = at->steps[at->count++];
@@ -575,7 +616,8 @@ static bool subobject_arg(Sema* s, u32 node, Env env, bool references, TArg* out
     const bool star = kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[operand].op) == Tok::Star;
     if (!sum && !star && kind != NodeKind::Subscript && kind != NodeKind::Member && kind != NodeKind::Paren) return false;
     Subobject at = {};
-    if (!subobject_of(s, operand, env, &at, 0)) return false;
+    // ("&arr[N]", one past the end, is an address as any.)
+    if (!subobject_of(s, operand, env, &at, 0, address)) return false;
     if (sum) {
         Value index = {};
         Why why = Why::None;

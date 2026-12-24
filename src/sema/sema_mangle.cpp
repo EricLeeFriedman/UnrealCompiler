@@ -946,6 +946,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                         put_number(m, static_cast<i64>(steps[i].value));
                         put(m, '@');
                     } else {
+                        // (A member, or a base, of no template: its name.)
                         const Decl& field = s->p->decls.data[static_cast<u32>(steps[i].value)];
                         put_name(m, strtab_get(&s->p->pp->session->idents, StrId{field.name}));
                         put(m, '@');

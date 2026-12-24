@@ -506,12 +506,15 @@ static bool floating_of_text(Sema* s, Str text, Value* out) {
 }
 
 // (A floating value is false at zero, -0.0 too.)
+bool is_closure_value(const Sema* s, const Value& v);
 bool is_record_value(const Sema* s, const Value& v);
 
 // (A pointer into an array is never null, at its first element too: "if (InString)" of a
 // string literal's characters, whose `bits` are the index 0.)
 bool is_true(const Sema* s, Value v) {
     if (v.object != 0 && !is_record_value(s, v)) return true;
+    // (A lambda's closure: true, as the pointer to its function it converts to is.)
+    if (is_closure_value(s, v)) return true;
     return is_floating(s, v) ? as_double(v) != 0 : v.bits != 0;
 }
 
@@ -767,6 +770,14 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         // A pointer to a data member, of its own type: itself (its offset).
         *ok = true;
         return v;
+    }
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool && is_closure_value(s, v)) {
+        // A lambda's closure to bool, "bool b = [] {};": true, as the pointer to its function it
+        // converts to is.
+        *ok = true;
+        Value r = int_value(1);
+        r.type = type_of(s, t).canonical;
+        return r;
     }
     if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool && v.object != 0 && !is_record_value(s, v)) {
         // A pointer into an array, to bool: true, at its first element too ("bool b = Str;").

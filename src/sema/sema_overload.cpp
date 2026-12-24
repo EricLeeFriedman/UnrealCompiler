@@ -993,7 +993,8 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                 }
                 if (canonical(s, fn) == canonical(s, t.a)) {
                     Conv c = conv_of(Rank::User);
-                    c.second_rank = Rank::Exact;
+                    // (The pointer of the lambda's own calling convention first, as clang has it.)
+                    c.second_rank = type_of(s, canonical(s, t.a)).flags & kTypeVectorcall ? Rank::Promotion : Rank::Exact;
                     c.from_closure = true;
                     return c;
                 }

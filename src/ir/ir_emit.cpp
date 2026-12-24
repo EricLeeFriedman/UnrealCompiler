@@ -36094,10 +36094,17 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         }
         if (var_template || inline_member) {
             // A variable template's specialization: defined here, zero, and one kept by the program.
-            putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %sglobal ", S(used.name), S(used.name), per_thread ? "thread_local " : "");
+            QualType var_type = decl_type(s, used.decl, used.inst);
+            QualType held = canonical(s, var_type);
+            u32 quals = qt_quals(held);
+            while (type_of(s, held).kind == TypeKind::Array) {
+                held = canonical(s, type_of(s, held).a);
+                quals |= qt_quals(held);
+            }
+            const bool is_constant = (quals & kQualConst) != 0 && (inline_member || has_specifier(s, used.decl, Kw::constexpr_)) && !has_mutable_member(s, held, 0);
+            putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s%s ", S(used.name), S(used.name), per_thread ? "thread_local " : "", is_constant ? "constant" : "global");
             u64 at = arena_pos(out);
             u32 var_align = 1;
-            QualType var_type = decl_type(s, used.decl, used.inst);
             if (!put_object_type(s, out, var_type, &var_align)) {
                 // (An object whose class is not one of plain bytes: as many bytes.)
                 arena_reset_to(out, at);

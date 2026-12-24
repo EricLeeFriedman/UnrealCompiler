@@ -78,12 +78,15 @@ same bytes with and without them; run that check before suspecting them.
   not over all: 6,400 of 395,000 for the largest shared PCH.
   The image also lists the header's using-directives and lambdas, and which of a few
   `__attribute__` words it writes, which sema otherwise looks for in every token and expression.
-- **When it is on:** in every compile without debug information that uses a precompiled header image. (With
-  it, a declaration gone over may make a template's instance that is then described, so all are.)
+- **When it is on:** in every compile that uses a precompiled header image; with debug information,
+  only where the PCH's object describes the header's types (`pch_debug_info = 1`, the default).
 - **Turn it off:** with the image: `pch_image = 0` in `ucc.cfg`, or `UCC_NO_PCH_IMAGE=1`.
 - **Effect on the output:** output-neutral. On 2,488 unity files put together from the
   editor's sources, each module is the same bytes as from the compiler without this, and on a sample of 42
-  without the image too. `sema.pch` checks a small prefix with each such case.
+  without the image too. `sema.pch` checks a small prefix with each such case. With debug information the
+  code is the same, and the debug information leaves out template instances that only a declaration of the
+  header names and nothing in the compile uses (`TFunction<EMenuPlacement()>`, about 1 class in 100), as
+  clang-cl's does. A compile that uses one describes it.
 - **Risks:** correctness: a declaration of the header that gives nothing on its own, but does in a
   compile whose source adds to it in a way not looked for, would be missing from the object, which
   the link reports as an unresolved symbol. The ways looked for are the same name declared again in
@@ -93,7 +96,7 @@ same bytes with and without them; run that check before suspecting them.
   type checking and code generation of all 2,488 files 2,076 s to 1,407 s, and the whole frontend 2,466 s to
   1,768 s (summed over the files, four at a time on 4 cores at 2.1 GHz, no debug information). Small files
   gain the most: on every 40th file the frontend's CPU time went from 76 s to 46 s. With debug information,
-  where only sema's searches are saved, 42 files went from 94 s to 85 s.
+  the header's types described by the PCH's object, 31 files went from 44.4 s to 36.2 s.
 
 ### A PCH's debug types described once
 - **What it does:** the PCH's object describes every class the header defines, and compiles that

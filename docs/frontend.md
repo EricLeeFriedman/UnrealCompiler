@@ -235,7 +235,8 @@ The image has three more such lists, for what sema looks for in the whole transl
 using-directives, the lambdas (each with the tokens its body is between), and which of the words
 `sema_writes_gnu_attribute` is asked about are written in an `__attribute__`.
 
-With debug information the generator still goes over all of the prefix: what that makes is described.
+With debug information too, if the prefix's own object describes its types (below). If not, the
+generator still goes over all of the prefix, as what that makes is described.
 
 With `--pch-obj` (and `--ir`) on both steps, the prefix's exported functions are defined once,
 as clang-cl does in a /Yc PCH's object: `--pch-out FILE` also writes `FILE.ll`, the module of
@@ -273,14 +274,14 @@ only through a prefix class, and is either an instance the PCH could not complet
 a class only declared there) or a class the prefix names in a way that is not a declaration of
 it. The debugger shows those as declared unless another object describes them.
 
-The frontend route (`ucc.exe`, server/cc_compile.cpp) has no image of ours, but under
-`Compiler=Ucc` each compile's first forced include is a PCH whose object describes every class
+On the frontend route (`ucc.exe`, server/cc_compile.cpp), under
+`Compiler=Ucc`, each compile's first forced include is a PCH whose object describes every class
 the PCH defines: our own create (`/Yc`, `IrOptions::pch_object` on the whole translation unit,
 [build-scheduler.md](build-scheduler.md#precompiled-headers-on-the-frontend-route)), or clang-cl's
 with `-fpch-debuginfo` (`pch_debug_info`) where ours gave up.
 So with `frontend_debug_info` and `pch_debug_info` both on, a compile whose first forced include
-has its `.pch` beside it (how clang's driver finds a PCH for `-include`) parses that header
-apart, then the rest, and declares the classes it defines (`IrOptions::prefix_types`) as above:
+has its `.pch` beside it (how clang's driver finds a PCH for `-include`) starts from its image, or
+parses that header apart, then the rest, and declares the classes it defines (`IrOptions::prefix_types`) as above:
 not instances, and not classes in an unnamed namespace, whose unique names carry a hash of the
 main file's name. Its exported functions are still defined in the module. `ucc-frontend
 --pch-types` does the same. On 40 compile suite jobs (4 at a time, LLVM at -O2):

@@ -5,8 +5,8 @@ With --pch-obj, the prefix's exported function is defined in the precompiled pre
 and only declared in main.cpp's. A shared image (--prefix-includes 1: only the first forced
 include, as a UBT shared PCH) made by one module's job serves another module's, with its own
 definitions and include directories, and the same module as without it.
-With --pch-types (no image: the frontend route, when the PCH's object describes its types), the
-prefix's classes are only declared for the debugger, and everything else is as without it.
+With --pch-types (the frontend route, when the PCH's object describes its types), with the image
+or without, the prefix's classes are only declared for the debugger, and the code is as without it.
 
     python pch_test.py <ucc-frontend> <scratch folder>
 """
@@ -41,7 +41,7 @@ def main(frontend, work):
     for name in ("b_plain", "b_pch"):
         (work / (name + ".txt")).write_text("%s/b.job\t%s/%s\n" % (w, w, name))
     (work / "c.txt").write_text("%s/c.job\t%s/c\n" % (w, w))
-    for name in ("plain", "pch", "obj", "types"):
+    for name in ("plain", "pch", "obj", "types", "pch_types"):
         (work / (name + ".txt")).write_text("%s/t.job\t%s/%s\n" % (w, w, name))
 
     def call(*args):
@@ -90,6 +90,17 @@ def main(frontend, work):
     run("--jobs", w + "/obj.txt", "--ir", "--pch-obj", "--pch", w + "/t.pch")
     if read("plain.ll") != read("pch.ll"):
         fail("the module made from the precompiled prefix differs: compare %s/plain.ll and %s/pch.ll" % (w, w))
+
+    # --pch-types with the image: the module goes over only the prefix's declarations the image
+    # lists, debug information or not. The code is the same, and what main.cpp uses is described.
+    run("--jobs", w + "/pch_types.txt", "--ir", "--pch-types", "--pch", w + "/t.pch")
+    pch_types = read("pch_types.ll")
+    if code_only(pch_types) != code_only(types):
+        fail("--pch-types with the image changed the code: compare %s/types.ll and %s/pch_types.ll" % (w, w))
+    if not has(pch_types, r'DICompositeType[^\n]*name: "Exported"[^\n]*DIFlagFwdDecl') or \
+       not has(pch_types, r'DICompositeType[^\n]*name: "Forward"[^\n]*elements:') or \
+       not has(pch_types, r'DICompositeType[^\n]*name: "Box<int>"[^\n]*elements:'):
+        fail("%s/pch_types.ll should declare Exported and describe Forward and Box<int>" % w)
 
     # What main.cpp's own declarations make of the prefix's, which the image lists only as they were
     # without them.

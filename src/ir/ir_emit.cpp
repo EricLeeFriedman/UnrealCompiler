@@ -33768,11 +33768,17 @@ static void look_note(Module* m, const IrStats* stats, u32 decl, LookMark* mark,
     *mark = look_mark(m, stats);
 }
 
+// The declarations before this one are the prefix's, and a module goes over only those the image
+// lists (ir_look_over_prefix). With debug information it goes over all of them, as an instance of a
+// template that going over a declaration makes is described with its members though nothing else
+// here uses it: unless the prefix's own object describes the prefix's types.
+static u32 looked_over(const Module* m) { return m->debug && m->prefix_types == 0 ? 0 : m->s->p->looked_over; }
+
 // The special members every exported class defined in the translation unit exports.
 static void emit_exported_specials(Module* m, IrStats* stats) {
     Sema* s = m->s;
     const Parser* p = s->p;
-    const DeclWalk walk = walk_decls(p, m->debug ? 0 : p->looked_over, p->look_classes, m->scratch);
+    const DeclWalk walk = walk_decls(p, looked_over(m), p->look_classes, m->scratch);
     LookMark mark = look_mark(m, stats);
     for (u32 i = 0; i < walk.count; ++i) {
         if (m->look_over != nullptr && i != 0) look_note(m, stats, walk_decl(walk, i - 1), &mark, &m->look_over->look_classes);
@@ -34285,9 +34291,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     put(out, str_lit("target triple = \"x86_64-pc-windows-msvc\"\n\n"));
     // The variables first: each one whose value is computed when the program starts is then
     // known, made or not, before a function names it.
-    // (With debug information, over all of the prefix too: an instance of a template that going over
-    // a declaration makes is described with its members, though nothing else here uses it.)
-    const DeclWalk variables = walk_decls(p, m->debug ? 0 : p->looked_over, p->look_variables, scratch);
+    const DeclWalk variables = walk_decls(p, looked_over(m), p->look_variables, scratch);
     LookMark mark = look_mark(m, stats);
     for (u32 i = 0; i < variables.count; ++i) {
         if (m->look_over != nullptr && i != 0) look_note(m, stats, walk_decl(variables, i - 1), &mark, &m->look_over->look_variables);
@@ -34341,7 +34345,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         }
     }
     if (m->look_over != nullptr && variables.count != 0) look_note(m, stats, walk_decl(variables, variables.count - 1), &mark, &m->look_over->look_variables);
-    const DeclWalk functions = walk_decls(p, m->debug ? 0 : p->looked_over, p->look_functions, scratch);
+    const DeclWalk functions = walk_decls(p, looked_over(m), p->look_functions, scratch);
     for (u32 i = 0; i < functions.count; ++i) {
         if (m->look_over != nullptr && i != 0) look_note(m, stats, walk_decl(functions, i - 1), &mark, &m->look_over->look_functions);
         u32 decl = walk_decl(functions, i);

@@ -1,6 +1,14 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
+@"?zero@@3DB" = internal constant i8 0, align 1
+
+@"?none@@3HB" = internal constant i32 0, align 4
+
+@"?first@@3W4Color@@B" = internal constant i32 0, align 4
+
+@"?nowhere@@3QEBHEB" = internal constant ptr null, align 8
+
 @"?sizes@@3PAHA" = dso_local global [3 x i32] zeroinitializer, align 4
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -9,7 +17,7 @@ L0:
   %t0 = udiv i64 12, 4
   %t1 = trunc i64 %t0 to i32
   store i32 %t1, ptr %v24, align 4
-  %t2 = call zeroext i1 @"??$is_zero@D@@YA_NAEBD@Z"(ptr @.str.0)
+  %t2 = call zeroext i1 @"??$is_zero@D@@YA_NAEBD@Z"(ptr @"?zero@@3DB")
   br i1 %t2, label %L1, label %L2
 L1:
   %t3 = load i32, ptr %v24, align 4
@@ -17,7 +25,7 @@ L1:
   store i32 %t4, ptr %v24, align 4
   br label %L2
 L2:
-  %t5 = call zeroext i1 @"??$is_zero@H@@YA_NAEBH@Z"(ptr @.str.1)
+  %t5 = call zeroext i1 @"??$is_zero@H@@YA_NAEBH@Z"(ptr @"?none@@3HB")
   br i1 %t5, label %L3, label %L4
 L3:
   %t6 = load i32, ptr %v24, align 4
@@ -70,8 +78,4 @@ L0:
 }
 
 $"??$is_zero@H@@YA_NAEBH@Z" = comdat any
-
-@.str.0 = private unnamed_addr constant [1 x i8] c"\00", align 1
-
-@.str.1 = private unnamed_addr constant [4 x i8] c"\00\00\00\00", align 4
 

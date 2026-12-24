@@ -1,0 +1,11 @@
+// A variable template of a class with a constructor and no initializer is constructed at start;
+// a partial specialization's variables are shared between files, as the primary template's are.
+int made = 0;
+int gone = 0;
+struct N { N() : n(7) { ++made; } ~N() { ++gone; } int n; };
+template <class T> N n;
+template <> N n<int>;
+template <class T> N n<T*>;
+template <class T> int v = 1;
+template <class T> int v<T*> = 2;
+int run() { return n<int>.n * 100 + n<char*>.n * 10 + n<long>.n + made * 1000 + v<short*> * 10000 + v<int> * 100000; }

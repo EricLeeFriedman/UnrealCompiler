@@ -1,18 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"global.init.0"() {
-L0:
-  %t0 = call i32 @"?digits@@YAHH@Z"(i32 2)
-  store i32 %t0, ptr @"?known@@3HB", align 4
-  ret void
-}
-
-@"?known@@3HB" = internal global [4 x i8] zeroinitializer, align 4
-
 @"?seed@@3HA" = dso_local global i32 3, align 4
 
-define internal void @"global.init.1"() {
+define internal void @"global.init.0"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 4 @"?made@@3PAHA", i8 0, i64 8, i1 false)
   %t0 = load i32, ptr @"?seed@@3HA", align 4
@@ -24,7 +15,7 @@ L0:
 
 @"?made@@3PAHA" = dso_local global [8 x i8] zeroinitializer, align 4
 
-define internal void @"global.init.2"() {
+define internal void @"global.init.1"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 4 @"?sized@@3PAHA", i8 0, i64 12, i1 false)
   %t0 = load i32, ptr @"?seed@@3HA", align 4
@@ -35,7 +26,7 @@ L0:
 
 @"?sized@@3PAHA" = dso_local global [12 x i8] zeroinitializer, align 4
 
-define internal void @"global.init.3"() {
+define internal void @"global.init.2"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 4 @"?from_call@@3PAHA", i8 0, i64 8, i1 false)
   %t0 = call i32 @"?digits@@YAHH@Z"(i32 1)
@@ -140,7 +131,6 @@ L0:
   call void @"global.init.0"()
   call void @"global.init.1"()
   call void @"global.init.2"()
-  call void @"global.init.3"()
   ret void
 }
 

@@ -1,6 +1,6 @@
 # Testing a backend: the object runner and the differential driver
 
-Our own backend takes a module and writes a Windows x64 object. LLVM does the same today, so for
+Our own backend takes a module and writes a Windows x64 object. LLVM can do the same, so for
 every module there is a reference answer: the object LLVM writes. This page describes the two
 tools that use it. They need no Windows, no linker and no Unreal build, and run in seconds on any
 Linux x86-64 machine.
@@ -9,9 +9,9 @@ Linux x86-64 machine.
 - The backend suites of `tests/conformance/conformance.py` compile each module with a reference
   backend and with a candidate, run both objects, and report the first difference.
 
-Until our backend exists, the candidate is LLVM at `-O0` and the reference is LLVM at `-O2`. Two
-code generators that share little are compared on every program, which proves the tools before
-they are pointed at our own code.
+Unless told otherwise, the candidate is LLVM at `-O0` and the reference is LLVM at `-O2`. Two
+code generators that share little are compared on every program, which proves the tools themselves.
+`--candidate ours` or `ours-opt` points them at our own backend.
 
 ## Running it
 
@@ -387,8 +387,8 @@ and the Smoke filter, 1,049 tests. LLVM `-O2` on the same modules passes all of 
 - **What the ramp found:** a closure given by value with the size of another instance of its lambda (a fault of the
   frontend that LLVM hid by inlining the call), branches on constants around another processor's inline assembly, and
   modules with debug information, which our reader refused.
-- **Speed of the code:** the tests of `System.Core` take about 3 times as long as with LLVM `-O2` (421 s against
-  136 s in all), and up to 25 times in tests that are mostly arithmetic. Ours does not optimise yet.
+- **Speed of the code:** the tests of `System.Core` took about 3 times as long as with LLVM `-O2` (421 s against
+  136 s in all), and up to 25 times in tests that are mostly arithmetic. These builds were made without our optimizer.
 
 **With debug information**, on 2026-12-22 (unity, Development, an i9-12900HK with 14 cores and 64 GB):
 
@@ -459,7 +459,7 @@ compiles each module with our backend and with clang at `-O0` and `-O2`, and rep
 - **CPU time**, ours by step (reading and verifying the text, generating code, laying out the object,
   writing the file) and LLVM's as the clang process `ucc.exe` would start, with and without what clang
   takes to start. `--min-speedup 10` exits with 1 when ours is not ten times quicker than both levels
-  with that start left out: the gate for stage 4's "ten times less CPU than LLVM".
+  with that start left out.
 - **Object, code and unwind data sizes.**
 - **Stack frames:** for every function that both objects have, the stack its prologue takes, read
   from `.xdata`: the distribution of ours over LLVM's and the functions where ours is largest.
@@ -473,11 +473,11 @@ On 80 modules spread evenly over the UE compile suite (83 MB of text, 53,728 fun
 | code | 4.9 MB | 5.8 MB | 2.9 MB |
 | stack frames of the functions in both objects | | ours are 0.89 times LLVM's in total, median 1.00 | ours are 1.03 times, median 1.00 |
 
-These are the times of our code generator, which does not inline or optimize yet. No module is slow for its size: over the
+These are the times of our code generator alone, without the optimizer. No module is slow for its size: over the
 suite, compiling takes 9 ms for each MB of text in the median module and at most 12.4 ms (1,329 modules in a row, those over 0.5 MB).
 
 Use large modules: on a small one, creating the object file is most of our time and the start of the process
-most of clang's. `UCC_KEEP_IR=1` leaves the modules of a real build beside its objects. In a real build, `ucc-build --profile` with `UCC_BACKEND=ours`
+most of clang's. `UCC_KEEP_IR=1` leaves the modules of a real build beside its objects. In a real build, `ucc-build --profile` with our own backend
 gives the same steps for every compile ([profiling.md](profiling.md#the-phase-record)).
 
 ## The list our backend has to pass
@@ -488,33 +488,33 @@ reference itself behaves (LLVM `-O0` against LLVM `-O2`, measured on 2026-12-22 
 all of it. The counted sets of the first five rows are now those of our backend's own runs. Our backend's column is updated by the pull request that moves it;
 each suite has a baseline in `tests/conformance/baseline`, and CI fails if a test in it stops passing.
 
-| Suite | What it checks | Runs on | Counted | Ours | Due by |
-|---|---|---|---|---|---|
-| `backend-cases`: the modules recorded in `tests/ir/cases` | C++ as our frontend writes it: classes, virtual calls, lambdas, statics | Linux | 1,955 | 1,955 | stage 3 |
-| `backend-torture`, clang's IR | C code generation, with the frontend ruled out | Linux | 1,482 | 1,482 | stage 3 |
-| `backend-torture`, our IR | the same, on the IR of a real build | Linux | 1,487 | 1,487 | stage 3 |
-| `backend-singlesource`, clang's IR | larger C programs and benchmarks, output compared | Linux | 233 | 233 | stage 3 |
-| `backend-singlesource`, our IR | the same, on our IR | Linux | 247 | 247 | stage 3 |
-| Through our IR: each program above read, verified and printed by us, then compiled by LLVM `-O2` | that our reader and printer lose nothing ([backend/ir.md](backend/ir.md)) | Linux | 5,071 | 5,071 | stage 2 |
-| The interpreter on all of the above | that our IR means what LLVM IR means ([backend/interp.md](backend/interp.md)) | Linux | 5,066 | 5,066 | stage 2 |
-| Mixed objects: each program above with half its functions from each backend | calls, returns, struct passing across the two | Linux | 5,057 (what LLVM `-O0` mixed with LLVM `-O2` passes, of 5,068, when set; 5,384 now) | 5,382 | stage 3 |
-| Encoder: every instruction form we emit, disassembled by LLVM | the bytes of each instruction | Linux | 137,580 | 137,580 | stage 3 |
-| Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | 1 hour, 7,889 modules the same | stage 3 |
-| `backend-singlesource-cxx`, clang's IR and ours | C++ programs with exceptions, against a small stand-in library | Linux | 97 and 96 | 97 and 96 | stage 4 |
-| `tests/backend/eh_fuzz.py`: random C++ programs that throw | order of clean-ups, which handler, the values handlers see | Linux | 3,000 programs with no difference | 1 hour, over 12,000 with no difference | stage 4 |
-| `tests/backend/wide_fuzz.py`: random C++ programs, optimized | vectors, floats, structs by value, small integers, switches, aliasing, classes, atomics, exceptions, loops, calls passed on | Linux | an hour with no difference | two hours, 10,283 programs with no difference (2 more, on LLVM `-O2`'s module, were refused) | stage 7 |
-| `tests/backend/ir_fuzz.py`: random functions in LLVM IR | integers of any width, vectors, loops, dropped values, few registers | Linux | an hour with no difference | 1 hour, 22,799 of 22,800 the same; the other, a shift of a vector of `i128` that LLVM `-O2` made, is refused now | stage 7 |
-| `tests/backend/seh_fuzz.py`: random programs with `__try` | filters, `__finally`, hardware exceptions | Linux | an hour with no difference | 1 hour, 16,372 the same; one program overflowed a signed integer, which the test now allows for | stage 7 |
-| llvm-test-suite `SingleSource`, C++ | exceptions, the C++ run time, the STL in use | Windows | 102 | 102 | stage 4 |
-| MSVC STL `tests/std` | the standard library Unreal builds against: Windows ABI, unwinding, threads, atomics | Windows | the tests the LLVM route passes (758 on 2026-12-22) | 758 | stage 4 |
-| Self-host | a 100,000-line program: stage 2 passes its tests, stages 2 and 3 give the same objects | Windows | 107 objects | 107 | stage 4 |
-| The UE compile suite, compiled | every construct of 23,080 modules, with no module handed to LLVM | Linux | 23,080 (19.2 million functions; 88 functions in 14 modules are not in the IR, as the frontend does not generate them yet) | 23,080 | stage 4 |
-| The UE compile suite, objects compared | symbols, COMDATs, relocations, data bytes and exception tables against LLVM's object; frame sizes | Linux | a sample of 463 | 449, and 14 but for code that never runs | stage 4 |
-| Editor automation tests, every module of the editor ours ([below](#the-unreal-editor)) | Unreal itself | Windows desktop | `System.Core` 623, Smoke 426 | 622 and 426 (1 needs line numbers) | stage 5 |
+| Suite | What it checks | Runs on | Counted | Ours |
+|---|---|---|---|---|
+| `backend-cases`: the modules recorded in `tests/ir/cases` | C++ as our frontend writes it: classes, virtual calls, lambdas, statics | Linux | 1,955 | 1,955 |
+| `backend-torture`, clang's IR | C code generation, with the frontend ruled out | Linux | 1,482 | 1,482 |
+| `backend-torture`, our IR | the same, on the IR of a real build | Linux | 1,487 | 1,487 |
+| `backend-singlesource`, clang's IR | larger C programs and benchmarks, output compared | Linux | 233 | 233 |
+| `backend-singlesource`, our IR | the same, on our IR | Linux | 247 | 247 |
+| Through our IR: each program above read, verified and printed by us, then compiled by LLVM `-O2` | that our reader and printer lose nothing ([backend/ir.md](backend/ir.md)) | Linux | 5,071 | 5,071 |
+| The interpreter on all of the above | that our IR means what LLVM IR means ([backend/interp.md](backend/interp.md)) | Linux | 5,066 | 5,066 |
+| Mixed objects: each program above with half its functions from each backend | calls, returns, struct passing across the two | Linux | 5,057 (what LLVM `-O0` mixed with LLVM `-O2` passes, of 5,068, when set; 5,384 now) | 5,382 |
+| Encoder: every instruction form we emit, disassembled by LLVM | the bytes of each instruction | Linux | 137,580 | 137,580 |
+| Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | 1 hour, 7,889 modules the same |
+| `backend-singlesource-cxx`, clang's IR and ours | C++ programs with exceptions, against a small stand-in library | Linux | 97 and 96 | 97 and 96 |
+| `tests/backend/eh_fuzz.py`: random C++ programs that throw | order of clean-ups, which handler, the values handlers see | Linux | 3,000 programs with no difference | 1 hour, over 12,000 with no difference |
+| `tests/backend/wide_fuzz.py`: random C++ programs, optimized | vectors, floats, structs by value, small integers, switches, aliasing, classes, atomics, exceptions, loops, calls passed on | Linux | an hour with no difference | two hours, 10,283 programs with no difference (2 more, on LLVM `-O2`'s module, were refused) |
+| `tests/backend/ir_fuzz.py`: random functions in LLVM IR | integers of any width, vectors, loops, dropped values, few registers | Linux | an hour with no difference | 1 hour, 22,799 of 22,800 the same; the other, a shift of a vector of `i128` that LLVM `-O2` made, is refused now |
+| `tests/backend/seh_fuzz.py`: random programs with `__try` | filters, `__finally`, hardware exceptions | Linux | an hour with no difference | 1 hour, 16,372 the same; one program overflowed a signed integer, which the test now allows for |
+| llvm-test-suite `SingleSource`, C++ | exceptions, the C++ run time, the STL in use | Windows | 102 | 102 |
+| MSVC STL `tests/std` | the standard library Unreal builds against: Windows ABI, unwinding, threads, atomics | Windows | the tests the LLVM route passes (758 on 2026-12-22) | 758 |
+| Self-host | a 100,000-line program: stage 2 passes its tests, stages 2 and 3 give the same objects | Windows | 107 objects | 107 |
+| The UE compile suite, compiled | every construct of 23,080 modules, with no module handed to LLVM | Linux | 23,080 (19.2 million functions; 88 functions in 14 modules are not in the IR, as the frontend does not generate them yet) | 23,080 |
+| The UE compile suite, objects compared | symbols, COMDATs, relocations, data bytes and exception tables against LLVM's object; frame sizes | Linux | a sample of 463 | 449, and 14 but for code that never runs |
+| Editor automation tests, every module of the editor ours ([below](#the-unreal-editor)) | Unreal itself | Windows desktop | `System.Core` 623, Smoke 426 | 622 and 426 (1 needs line numbers) |
 
 Speed of the code we make has its own target and benchmark programs: [backend/speed-benchmarks.md](backend/speed-benchmarks.md).
 
 Not on the list, and why: clang's `-verify` and `clang-accept` suites test the frontend (a module
 either exists or it does not; the backend adds nothing), and LLVM's own code generation tests
-compare LLVM's assembly text, which ours will not match. A candidate to add in stage 4:
+compare LLVM's assembly text, which ours will not match. A candidate to add:
 llvm-test-suite's `MultiSource` programs, for larger C and C++ programs than `SingleSource` has.

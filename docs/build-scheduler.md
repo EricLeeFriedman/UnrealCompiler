@@ -15,7 +15,7 @@ each one starts from, and which actions the most other work is waiting on.
 argument added to PCH compiles ([PCH debug info](#pch-debug-info)). Our frontend comes in through
 the compiler, not the scheduler: under `Compiler=Ucc` the compiler UBT runs is our shim as
 `ucc.exe` ([packaging.md](packaging.md)), and in the drop-in toolchain installed with
-`-Frontend` it is our shim as `clang-cl.exe`. Either way it compiles each C++ file with our frontend and LLVM
+`-Frontend` it is our shim as `clang-cl.exe`. Either way it compiles each C++ file with our frontend, and our own backend or LLVM
 ([below](#our-frontend-in-a-stock-ubt-build)). That works under UBT's own executors as well as
 under `ucc-build`. What lives here is the scheduler itself, its analysis of the build, and a
 route for handing our frontend whole groups of files at once, which is not used yet.
@@ -226,7 +226,8 @@ shim (`clang-cl.exe --ucc-frontend <the same arguments>`):
    `full_build.py` keeps one file per set. The first compile with a set pays one clang-cl run
    for it; the rest read the file.
 3. Our frontend, in that process: preprocessor, parser, semantic analysis, the LLVM module.
-4. LLVM: the real `clang.exe` beside clang-cl makes the object from the module with
+4. LLVM, unless `backend` in `ucc.cfg` has [our own backend](self-host.md#the-switch) make the object in the same process, as
+   the package's does for Development and Debug builds: the real `clang.exe` beside clang-cl makes the object from the module with
    `full_build.py`'s `BACKEND_FLAGS` (`-O2`, the build's `/Ox`), where `/Fo` says, and the
    instruction sets the compile asks for: its `-m` flags (UBT's `-mwaitpkg`, without which
    `_tpause` is not selected) and `/arch`, as the processor clang-cl takes it for.
@@ -486,7 +487,7 @@ Windows' management service (WMI) used about 800 s of CPU time during one clean 
 build itself used, and both go up with the number of processes started. With workers it was 380 s, and the build took
 223 s in place of 249 s.
 
-So with our own backend (`UCC_BACKEND=ours`), a build with at least 100 compiles of ours starts the compiler
+So with our own backend (`backend` in `ucc.cfg`, or `UCC_BACKEND`), a build with at least 100 compiles of ours starts the compiler
 once for each job (`ucc.exe --ucc-worker`) and gives it one compile after another over a pipe
 (`src/server/worker.h`). A worker does what the two processes do, the log included, and gives back all of the
 memory of a compile that succeeded before the next one.

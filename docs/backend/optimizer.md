@@ -104,7 +104,7 @@ For each function:
    it goes it does, on each instruction as it is written:
    - *stack slots to values*: a slot, or a part of one (a member of a struct), that is only read and
      written as a scalar becomes values, with phis where paths meet. Copies of whole structs between
-     slots are split into their parts first. Uses that overlap share a part (`add_part`): integers give way, so those of
+     slots are split into their parts first, and so is a struct of up to 8 members that is loaded or stored as one value (`visit_members`), as a function that returns one ends. Uses that overlap share a part (`add_part`): integers give way, so those of
      a few bytes (3, 5, 6 and 7 too, as bit-fields are read and written: `add_odd`) are put into and taken out of the larger one they are bytes of, one that is read over two floats is put
      together from them, and a number in a vector is an element of it. Left on the stack, a number written in pieces and
      read whole costs about 12 cycles, for which the processor waits until the pieces are in the cache. When an offset
@@ -113,7 +113,8 @@ For each function:
      two" takes and gives addresses, and would keep both on the stack;
    - *folding*: constants, identities (`x + 0`), casts of casts and of numbers known to be small, shifts and masks of numbers put together from others (`bits_of`, `only_for`), address arithmetic added up, compares
      and selects with a known answer, distances and comparisons of two addresses made from one (`places_of`: the length of
-     a list written in the code is a constant), whether a compare-and-exchange did it (its own answer, `ask_exchange`), conversions and shuffles of constant vectors. An index into structs of a size that is
+     a list written in the code is a constant), whether a compare-and-exchange did it (its own answer, `ask_exchange`), conversions and shuffles of constant vectors. A shuffle of shuffles is one, when one instruction can do it.
+     Lanes chosen with the mask of a comparison (`b ^ (mask & (a ^ b))`, or with `and`, `andnot` and `or`) are a select (`opt_vector.cpp`). An index into structs of a size that is
      no power of two is multiplied by an instruction of its own (`write_index`), so another use of it is not another
      multiplication. The remainder of a division by a constant is made from the quotient, which one of the two often
      wants next to it (`write_remainder`);
@@ -127,7 +128,8 @@ For each function:
      visited, so their code costs nothing.
 3. **Clean.** Backward: what nothing uses is dropped, blocks with one way in are joined to the block
    before, empty blocks disappear, and a small `if` that only chooses a value becomes a `select`.
-4. **Learn.** What callers can use is noted: that the function never unwinds (so an `invoke` of it is a
+4. **Learn.** What callers can use is noted: that the function only reads what they can see and comes back (`only_reads`), so they still know
+   what they loaded before the call; that the function never unwinds (so an `invoke` of it is a
    `call`, and the cleanup only it could reach goes away), and that all it does is to make its result: a small function
    with no loads and stores, that calls only such functions and certainly returns.
 
@@ -217,9 +219,15 @@ where another phi is given it: a counter stays as it is when that would cost as 
 **What a loop need not repeat** (`opt_hoist.cpp`). Last, on the cleaned code, what gives the same in every round is
 computed before the loop, from the innermost loop out. A load moves only when a round cannot end without it (or its
 memory is known to be there) and nothing in the loop may write what it reads; a division, only by a constant. A value
-kept through a loop takes a register, so an address that a load adds up itself stays, and so does one cheap step that
+kept through a loop takes a register, so an address that a load adds up itself stays (not one of two parts that an index is added to), and so does one cheap step that
 not every round takes. It took `hash` from 1.29 to 1.14 times `-O2`'s time and `bits.simd` from 1.41 to 1.28.
 
+**One number for an index and its 64 bits.** A loop that looks through a table with an index of 32 bits often keeps it with zeros
+above as well, for the addresses. `opt_clean` drops the wide phi when it is the narrow one with zeros above on every way (`find_halves`), and `opt_rebuild` makes the lower half of a number from
+the instruction that takes it, if there is one; the generator then has one register for the two (`drop_widening` in `cg_analyze.cpp`).
+
+**Compared again** (`opt_compare.cpp`). A branch whose condition was computed in another block has a comparison of its own again: the
+processor's flags do not last that long, and a number kept for it takes a register and a test.
 What a round stores and the next one loads from the same place is handed on in a register (`Carried`), when nothing else in the loop
 may write there; the store stays. A test that a loop is only entered with is known inside it too. Either can show the rebuild
 something new, so it is run once more.
@@ -272,6 +280,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `h` | what does not change in a loop is computed in every round, and what a round stores is loaded in the next |
 | `c` | a call at the end of a function returns to it |
 | `m` | stores next to each other stay apart |
+| `k` | what a comparison gave is kept for the branches of other blocks that need it |
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays, and so does a branch on two tests joined by `and` or `or` |
 
 Changes the passes make count against `--opt-limit=N`. With a limit the optimizer stops changing things after
@@ -281,7 +290,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## Variables for the debugger

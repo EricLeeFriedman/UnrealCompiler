@@ -178,8 +178,10 @@ def loops(frontend, backend, work):
     subprocess.run([backend, "compile", "--opt", str(work / "loops.ll"), "-o", str(work / "loops.obj")], timeout=60, check=True)
     f, = compare_debug_info.DebugInfo((work / "loops.obj").read_bytes(), True).functions.values()
     found = [(line, at) for at, _, line in f.lines if line in (7, 8, 9, 10, 11, 13, 16)]
-    aligned = all(at % 16 == 0 for line, at in found if line in (7, 16))
-    return None if [line for line, _ in found] == [7, 8, 9, 10, 11, 13, 16] and aligned else f"their lines are at {found}"
+    # (The last block of the first loop may have been moved to its start: turn_loops in cg_layout.cpp.)
+    first = min((at for line, at in found if line != 16), default=1)
+    aligned = first % 16 == 0 and all(at % 16 == 0 for line, at in found if line == 16)
+    return None if sorted(line for line, _ in found) == [7, 8, 9, 10, 11, 13, 16] and aligned else f"their lines are at {found}"
 
 
 INLINED = """\

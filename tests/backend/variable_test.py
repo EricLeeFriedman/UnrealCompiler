@@ -235,9 +235,13 @@ def compare(seed, maker, truth, lines, made):
 
         missing = set(values)
 
+        def is_in(site):
+            return any(start <= at < start + (size or 0) for start, size, *_ in site.code) or any(map(is_in, site.sites))
+
         def scopes(inside):
+            # (Of the calls that were inlined a debugger shows the variables of those whose code this is.)
             yield inside
-            for site in inside.sites:
+            for site in filter(is_in, inside.sites):
                 yield from scopes(site)
 
         for scope in scopes(function):
@@ -277,7 +281,7 @@ def main():
     parser.add_argument("objrun")
     parser.add_argument("work")
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--programs", type=int, default=60)
+    parser.add_argument("--programs", type=int, default=100)
     args = parser.parse_args()
     if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
         print("SKIPPED: ucc-objrun runs on Linux x86-64 only")

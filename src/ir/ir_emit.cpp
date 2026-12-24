@@ -7083,9 +7083,11 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
         return fail(e, "a pointer to a member function that is not named");
     }
     // (Or found as a function that is not a template beside it, "&C::f<A>" beside "C::f()".)
-    // (The "<" of "&C::operator<" is the operator's name.)
-    const u32 name_tok = p->nodes.data[named].tok;
-    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate || tok_is(s, name_tok + (kw_at(s, name_tok) == Kw::operator_ ? 2 : 1), Tok::Less)) {
+    // (The "<" of "&C::operator<" is the operator's name, and that of "&C::operator Y<X>&" is in
+    // the type a conversion function converts to: neither has a template's arguments.)
+    u32 arguments = p->nodes.data[named].tok + 1;
+    if (kw_at(s, arguments - 1) == Kw::operator_) arguments = tok_at(s, arguments).kind == Tok::Identifier ? 0 : arguments + 1;
+    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate || (arguments != 0 && tok_is(s, arguments, Tok::Less))) {
         // "&C::f<A>": the specialization semantic analysis chose for it.
         if (!body_callee(&e->typer, named, &decl, &inst)) return fail(e, "a pointer to a member function template's specialization not chosen");
     }

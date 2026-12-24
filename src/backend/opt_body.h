@@ -219,7 +219,6 @@ u32 align_of(Module* m, const Inst& inst);  // of a load or store, as in its fla
 bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality);
 bool opt_unroll(Opt* o, const View& in, Body* out);
 bool opt_unroll_turned(Opt* o, const View& in, Body* out);  // (of what opt_clean or opt_thread wrote)
-bool opt_turn(Opt* o, const View& in, Body* out);
 // The last one: a branch on two tests joined by "and" or "or" becomes two, and what a way out of a loop gives the phis it
 // goes to is given in a block of its own.
 bool opt_split(Opt* o, const View& in, Body* out);
@@ -249,8 +248,14 @@ void opt_tail(Opt* o, const Function& f, const View& v);
 bool int_value(const Module* m, Operand o, TypeId t, i64* out);
 // Among the flags of a phi of integers: none of its values is below zero, as of what counts up from nothing.
 constexpr u16 PHI_NOT_NEGATIVE = 1 << 14;
-// And of one that chooses between small numbers, the largest, plus one, in these six bits. (0: not known.)
-constexpr u32 PHI_MOST_SHIFT = 8, PHI_MOST_MASK = 63;
+// And of one that chooses between small numbers, the largest, plus one, in these six bits. (0: not known. The last two: it is a byte,
+// or two of them, with zeros above.)
+constexpr u32 PHI_MOST_SHIFT = 8, PHI_MOST_MASK = 63, PHI_BYTE = 62, PHI_TWO_BYTES = 63;
+// The largest that those flags allow, or all ones.
+inline u64 phi_most(u32 flags) {
+    const u32 known = flags >> PHI_MOST_SHIFT & PHI_MOST_MASK;
+    return known == PHI_BYTE ? 0xFF : known == PHI_TWO_BYTES ? 0xFFFF : u64{known} - 1;
+}
 // The largest an integer may be, as an unsigned number, by how it was made.
 u64 most_of(Opt* o, Body* b, Operand value, TypeId t);
 bool is_not_negative(Opt* o, Body* b, Operand value, TypeId t);

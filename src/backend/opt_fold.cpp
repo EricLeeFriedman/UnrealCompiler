@@ -242,7 +242,7 @@ u64 bits_of(const Folder* f, Operand o, TypeId t, u32 depth) {
             return mask_of(static_cast<u32>(std::bit_width(never_all ? bits - 1 : bits)));
         }
         case OP_PHI:
-            if (const u32 known = x->flags >> PHI_MOST_SHIFT & PHI_MOST_MASK) return mask_of(static_cast<u32>(std::bit_width(known - 1)));
+            if (const u64 most = phi_most(x->flags); most != ~u64{0}) return mask_of(static_cast<u32>(std::bit_width(most)));
             return x->flags & PHI_NOT_NEGATIVE ? all >> 1 : all;
         default: return all;
     }
@@ -260,7 +260,7 @@ u64 most_of(const Folder* f, Operand o, TypeId t, u32 depth) {
     }
     if (x->op == OP_UREM && int_value(f->m, x->b, t, &by) && by > 0) return min_of(most, static_cast<u64>(by) - 1);
     if (x->op == OP_ZEXT && f->m->types.data[x->b].kind == TY_INT && int_bits(f->m, x->b) <= 64) return min_of(most, most_of(f, x->a, x->b, depth + 1));
-    if (const u32 known = x->op == OP_PHI ? x->flags >> PHI_MOST_SHIFT & PHI_MOST_MASK : 0) return min_of(most, u64{known} - 1);
+    if (x->op == OP_PHI) return min_of(most, phi_most(x->flags));
     return most;
 }
 

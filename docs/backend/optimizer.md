@@ -160,9 +160,7 @@ says that it is optimized out.
 **Later stages use this too.** Each function keeps a list of the functions inlined into it, so a store
 of machine code can key on everything the code was made from.
 
-**Loops and jumps** (`opt_flow.cpp`). Before a function is rebuilt, a loop that tests at its start gets a copy of
-the test at its end (`opt_turn`), if the test is small and calls nothing. That is simple there because the
-variables are still in memory, so no value of the test is used outside it. After the rebuild, a block that holds only
+**Jumps** (`opt_flow.cpp`). After the rebuild, a block that holds only
 phis and a branch on one of them is passed by whoever comes to it with a constant (`opt_jumps`): that is what
 `a && b` leaves behind. Several such blocks may follow each other, and the last ways in take the branch along (`decide_before`): several only when each
 compares something itself, because then the branch takes the comparison as it is. A phi of
@@ -172,10 +170,16 @@ compared and negated to mask something.
 **Ways that are known** (`opt_thread.cpp`). After cleaning, a block of a few instructions that decides where to go on by
 something that is known on the way to it (a phi of constants, a number that says which cleanup it was, a test that was
 made before) is copied to the end of the blocks that know, and each goes where it leads. This is what a `return` or
-`break` inside a loop leaves: a flag, tested in every round and once more after the loop. It also gives a loop that still
-tests at its start its test at the end. A value that then has two definitions goes through a stack slot, and the rebuild
+`break` inside a loop leaves: a flag, tested in every round and once more after the loop. It also gives a loop that
+tests at its start, as `while` and `for` are written, its test at the end, so that a round makes one jump and not two. (Not before the
+first rebuild: while the test is the only way into a round, what it says is known in all of the round, and an array's check of the same index
+falls away.) A value that then has two definitions goes through a stack slot, and the rebuild
 that follows makes it a value again, with phis where they belong. That may show another such way, so it is done up to three
 times. It took `cull` from 1.37 to 1.05 times `-O2`'s time and `hash` from 1.23 to 1.14.
+
+**A number kept twice** (`find_halves` in `opt_clean.cpp`). Two phis that are the same number, one with zeros above it, become one: of 32 and 64 bits the
+narrow one stays, and of a byte (or two) and 32 bits the wide one, whose flags then say that it is a byte (`PHI_BYTE`). A lookup in a hash table with small
+indexes took a copy in each step for it.
 
 **Tests and small ifs** (`opt_clean.cpp`). Two tests of one number that lead to one place are one test when the numbers
 that lead there are one row, going around: `c >= '0' && c <= '9'` is `c - '0' < 10`. An `if` whose sides only make

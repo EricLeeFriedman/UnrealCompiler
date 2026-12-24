@@ -320,7 +320,8 @@ bool has_no_signs(FnCg* c, Operand o, u32 bits) {
 }
 
 // A number that is loaded and wanted with its sign in more bits as well, as an array's count is that is compared and then used as an
-// index, is loaded that way, and what widened it is not needed: whoever uses the narrow one looks at its lower part.
+// index, is loaded that way, and what widened it is not needed: whoever uses the narrow one looks at its lower part. A byte, or two,
+// is loaded with zeroes above it as it is.
 void widen_loads(FnCg* c) {
     const u32 n = c->f->inst_count;
     auto loaded = [&](const Inst& inst) -> u32 {
@@ -340,12 +341,18 @@ void widen_loads(FnCg* c) {
         const_cast<Inst&>(c->insts[at]).flags |= LOAD_SIGNED;
         widened++;
     }
-    if (!widened) return;
+    const auto is_byte = [](const Inst& inst) { return inst.op == OP_ZEXT && inst.b != T_I32 && (inst.type == T_I32 || inst.type == T_I64); };
     for (u32 i = c->f->arg_count; i < n; i++) {
         const Inst& inst = c->insts[i];
         if (inst.op != OP_ZEXT) continue;
-        if (const u32 at = loaded(inst)) const_cast<Inst&>(c->insts[at]).flags &= static_cast<u16>(~LOAD_SIGNED);
+        const u32 at = loaded(inst);
+        if (!at) continue;
+        const_cast<Inst&>(c->insts[at]).flags &= static_cast<u16>(~LOAD_SIGNED);
+        if (!is_byte(inst) || !in_one_part(c, at, i)) continue;
+        c->values[at].size = 8;
+        widened++;
     }
+    if (!widened) return;
     // (Of what a function looks like that is generated again, too, where they are replaced already.)
     for (u32 i = c->f->arg_count; i < n; i++) {
         if (c->insts[i].op == OP_LOAD && (c->insts[i].flags & LOAD_SIGNED)) c->values[i].size = 8;
@@ -360,8 +367,13 @@ void widen_loads(FnCg* c) {
             if (!is_value(*slot)) continue;
             const u32 made = op_payload(*slot) - 1;
             const Inst& inst = c->insts[made];
-            if (inst.op != OP_SEXT || (inst.type != T_I32 && inst.type != T_I64)) continue;
+            const bool zeroes = is_byte(inst);
+            if (!zeroes && (inst.op != OP_SEXT || (inst.type != T_I32 && inst.type != T_I64))) continue;
             const u32 at = loaded(inst);
+            if (zeroes) {
+                if (at && in_one_part(c, at, made)) *slot = inst.a;
+                continue;
+            }
             // (One of 32 bits that is kept in 64 has zeroes above it, not its sign.)
             if (!at || !(c->insts[at].flags & LOAD_SIGNED) || !in_one_part(c, at, made) || (inst.type == T_I32 && c->values[made].size == 8)) continue;
             *slot = inst.a;

@@ -1912,11 +1912,15 @@ u64 most_on_way(const Rebuild* r, Operand next, u64 at_first, i64 step, TypeId t
     return p == P_NE && step == 1 && at_first < end_of_it ? end_of_it - 1 : ~u64{0};
 }
 
-// What the flags of a phi say of the largest it is given.
-u16 most_flags(u64 most) { return most < PHI_MOST_MASK ? static_cast<u16>((most + 1) << PHI_MOST_SHIFT | PHI_NOT_NEGATIVE) : u16{0}; }
+// What the flags of a phi of so many bits say of the largest it is given.
+u16 most_flags(u64 most, u32 bits) {
+    const u32 known = most < PHI_BYTE - 1 ? static_cast<u32>(most) + 1 : most <= 0xFF && bits > 8 ? PHI_BYTE : most <= 0xFFFF && bits > 16 ? PHI_TWO_BYTES : 0;
+    return known ? static_cast<u16>(known << PHI_MOST_SHIFT | PHI_NOT_NEGATIVE) : u16{0};
+}
 
 // What is known of phi `i` of `in`, at the head of a loop, as flags of it: it has no sign when it starts at no less than zero on
-// each way in and is only added to on each way round.
+// each way in and is only added to on each way round, or is a smaller
+// number with zeros above there.
 u16 counts_up(Rebuild* r, u32 b, u32 i) {
     const Inst& phi = r->in.insts[i];
     const u32 bits = int_bits(r->m, phi.type);
@@ -1938,10 +1942,14 @@ u16 counts_up(Rebuild* r, u32 b, u32 i) {
         i64 more = 0;
         if (!is_value(v)) return 0;
         const Inst& sum = r->in.insts[op_payload(v) - 1];
+        if (sum.op == OP_ZEXT && r->m->types.data[sum.b].kind == TY_INT) {
+            most = max_of(most, (u64{1} << int_bits(r->m, sum.b)) - 1);
+            continue;
+        }
         if (sum.op != OP_ADD || !(sum.flags & F_NSW) || sum.a != op_value(i + 1) || !int_value(r->m, sum.b, phi.type, &more) || more < 0) return 0;
         most = max_of(most, most_on_way(r, v, at_first, more, phi.type, pairs[2 * k + 1], r->g.order.data[b]));
     }
-    return static_cast<u16>(PHI_NOT_NEGATIVE | most_flags(most));
+    return static_cast<u16>(PHI_NOT_NEGATIVE | most_flags(most, bits));
 }
 
 // Whether phi `k` of a block all of whose edges are written is given the same computation on each, of what is there before:
@@ -1973,8 +1981,8 @@ u16 most_given(const Rebuild* r, const u32* words, u32 pairs, TypeId type) {
     const u32 bits = int_bits(r->m, type);
     if (bits < 8 || bits > 64 || type == T_PTR) return 0;
     u64 most = 0;
-    for (u32 e = 0; e < pairs && most < PHI_MOST_MASK; e++) most = max_of(most, most_of(r->o, r->out, words[2 * e], type));
-    return most_flags(most);
+    for (u32 e = 0; e < pairs && most <= 0xFFFF; e++) most = max_of(most, most_of(r->o, r->out, words[2 * e], type));
+    return most_flags(most, bits);
 }
 
 void write_phis(Rebuild* r, u32 b, bool header) {

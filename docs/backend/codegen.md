@@ -212,7 +212,9 @@ cuts a shift's distance to 0 to 31, or to 63, is left out: the processor does th
 several loads or stores want it, that happens once (`under_index`).
 
 **Loaded with their sign.** A number that is loaded and used with its sign in more bits as well, as a count is that is compared and
-then indexes something, is loaded with `movsx` or `movsxd` and kept once (`widen_loads`).
+then indexes something, is loaded with `movsx` or `movsxd` and kept once (`widen_loads`). A byte or two are
+loaded with zeroes above them as it is, so what widens them so is dropped: a step of a lookup in a hash table with small indexes takes 5 instructions,
+and 6 in LLVM's code.
 
 **Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. What the next call is passed is made in that argument's
 register, also where a variable has it in this block, if none has before the call (`is_free_to_call`). When none is,

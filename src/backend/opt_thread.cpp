@@ -11,7 +11,7 @@ namespace uc::be {
 namespace {
 
 constexpr u32 MOST_COPIED = 16;   // instructions of one copy
-constexpr u32 MOST_GROWTH = 256;  // and of all in one function
+constexpr u32 MOST_GROWTH = 256;  // and of all in one function, but for the tests of loops
 constexpr u32 MOST_WAYS = 8;      // out of a block that is copied
 
 struct Copy {
@@ -243,8 +243,8 @@ void find_copies(Thread* t) {
                 if (copy.to == OPT_NONE || copy.to == block) continue;
                 if (before.op == OP_CONDBR) copy.block = t->in.block_count;  // (which one is said when all are found)
             }
-            if (growth + size > MOST_GROWTH || !opt_may(o, is_head ? OPT_TURN : OPT_JUMP)) continue;
-            growth += size;
+            if ((!is_head && growth + size > MOST_GROWTH) || !opt_may(o, is_head ? OPT_TURN : OPT_JUMP)) continue;
+            growth += is_head ? 0 : size;
             t->copies_of[from] = t->copies.push(copy) + 1;
         }
     }

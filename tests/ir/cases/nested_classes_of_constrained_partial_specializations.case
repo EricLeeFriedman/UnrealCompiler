@@ -1,0 +1,32 @@
+// A member of a class nested in a partial specialization belongs to the one whose head it repeats.
+template <class T> concept Small = sizeof(T) <= 4;
+template <class T> struct R;
+int g;
+
+template <class T> requires Small<T>
+struct R<T*> {
+    struct In { int f(); static int s; struct Deep { int d(); }; };
+};
+template <class T> requires (!Small<T>)
+struct R<T*> {
+    struct In { int f(); static int s; struct Deep { int d(); }; };
+};
+
+template <class T> requires Small<T> int R<T*>::In::f() { return 3; }
+template <class T> requires (!Small<T>) int R<T*>::In::f() { return 4; }
+template <class T> requires Small<T> int R<T*>::In::s = 5;
+template <class T> requires (!Small<T>) int R<T*>::In::s = 6;
+template <class T> requires Small<T> int R<T*>::In::Deep::d() { return 7; }
+template <class T> requires (!Small<T>) int R<T*>::In::Deep::d() { return 8; }
+
+int run() {
+    int out = 0;
+    {
+        R<int*>::In a;
+        R<double*>::In b;
+        out = a.f() * 100 + b.f() * 10 + R<int*>::In::s + R<double*>::In::s;
+    }
+    R<int*>::In::Deep x;
+    R<double*>::In::Deep y;
+    return out * 10000 + x.d() * 100 + y.d() * 10 + g;
+}

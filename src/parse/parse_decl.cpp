@@ -350,7 +350,18 @@ static u32 written_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_s
 static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_scope, u32 template_qualifiers) {
     u32 t = name_tok;
     if (t != 0 && p->toks.data[t - 1].kind == Tok::Tilde) --t;  // a destructor's, "D<R, V>::~D()"
-    if (t < 3 || qualifier_scope == 0 || p->toks.data[t - 1].kind != Tok::ColonColon || p->toks.data[t - 2].kind != Tok::Greater) return 0;
+    if (t < 3 || qualifier_scope == 0 || p->toks.data[t - 1].kind != Tok::ColonColon) return 0;
+    if (p->toks.data[t - 2].kind == Tok::Identifier) {
+        // "R<T*>::In::f": the In of the specialization written so.
+        const Scope& named = p->scopes.data[qualifier_scope];
+        if (named.kind != ScopeKind::Class || named.owner == 0) return 0;
+        const Decl& in = p->decls.data[named.owner];
+        const u32 spec = written_partial_specialization_scope(p, t - 2, in.scope, template_qualifiers);
+        if (spec == 0 || spec == in.scope) return 0;
+        const u32 found = find_tag(p, lookup_local(p, spec, in.name), false);
+        return found != 0 ? class_scope_of(p, found) : 0;
+    }
+    if (p->toks.data[t - 2].kind != Tok::Greater) return 0;
     u32 close = t - 2;
     u32 depth = 0;
     u32 open = close;

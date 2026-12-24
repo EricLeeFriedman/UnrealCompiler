@@ -19858,7 +19858,27 @@ static bool has_coroutine_operator(const Parser* p, u32 node, u32 depth) {
     if (node == 0 || depth > 400) return false;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::CoAwait || n.kind == NodeKind::CoYield || n.kind == NodeKind::CoReturn) return true;
-    if (n.kind == NodeKind::Lambda) return false;
+    if (n.kind == NodeKind::DeclStmt) {
+        // (It has no children: what its declarations are initialized with, "int n = co_await a;".)
+        for (u32 decl = n.ref; decl < n.extra; ++decl) {
+            const Decl& d = p->decls.data[decl];
+            if (d.parent == n.last && d.kind != DeclKind::Typedef && has_coroutine_operator(p, d.init, depth + 1)) return true;
+        }
+        return false;
+    }
+    if (n.kind == NodeKind::Lambda) {
+        // (A lambda's body is its own; what its captures are made from, "[x = co_await a]", is
+        // not. The capture's name is its variable's, which holds that.)
+        u32 nesting = 0;
+        for (u32 i = n.tok; i < p->toks.count; ++i) {
+            const Tok kind = p->toks.data[i].kind;
+            if (kind == Tok::LSquare) ++nesting;
+            if (kind == Tok::RSquare && --nesting == 0) break;
+            const u32 var = kind == Tok::Identifier ? p->tok_ref.data[i] : 0;
+            if (var != 0 && p->decls.data[var].kind == DeclKind::Var && p->decls.data[var].tok == i && has_coroutine_operator(p, p->decls.data[var].init, depth + 1)) return true;
+        }
+        return false;
+    }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
         if (has_coroutine_operator(p, child, depth + 1)) return true;
     }

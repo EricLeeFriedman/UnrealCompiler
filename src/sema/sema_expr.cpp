@@ -13029,6 +13029,13 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                         if (t->op_key != 0) s->callees.put(t->op_key, (u64{only_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(whole));
                         return lvalue(whole);
                     }
+                    // (Or an object of a class with a conversion function to it, "Leaf = It->second" by "operator ArrayRef<T>() const".)
+                    u32 converter_inst = 0;
+                    if (canonical_type(s, operands[1].type).kind == TypeKind::Record &&
+                        class_conversion_to(s, operands[1].type, whole, &converter_inst, false) != 0) {
+                        if (t->op_key != 0) s->callees.put(t->op_key, (u64{0xFFFFFFFFu} << 32) | kWhyClass);
+                        return lvalue(whole);
+                    }
                 }
             }
             if (quick.type == 0 && operands[1].type != 0 && canonical_type(s, operands[1].type).kind == TypeKind::Record) {
@@ -17523,7 +17530,13 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
             u32 member = 0;
             u32 member_inst = 0;
             Why why = Why::None;
-            if (lookup_in_class(s, around.owner, 0, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) != Found::Yes || p->decls.data[member].kind != DeclKind::Field) return 0;
+            // (Or of a class around it, "struct S { V Items; struct Saved { decltype(Items) Kept; }; };".)
+            Found has = Found::No;
+            for (u32 scope = p->decls.data[env.of].scope; has == Found::No && p->scopes.data[scope].kind == ScopeKind::Class && p->scopes.data[scope].owner != 0;
+                 scope = p->scopes.data[scope].parent) {
+                has = lookup_in_class(s, p->scopes.data[scope].owner, 0, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0);
+            }
+            if (has != Found::Yes || p->decls.data[member].kind != DeclKind::Field) return 0;
             QualType type = decl_type(s, member, member_inst);
             return type != 0 && !is_unresolved(s, type) ? type : 0;
         }

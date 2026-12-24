@@ -2020,6 +2020,31 @@ static Expr list_row(Sema* s, const Expr& list, u32 index) {
     return row;
 }
 
+// Whether the one initializer of a list may start aggregate `type`: it converts to the first member, or to the first element of an array, or
+// starts that one without braces of its own, "{1}" for "struct { int Rows[4]; }". True where that is not told.
+static bool starts_aggregate(Sema* s, const Expr& item, QualType type) {
+    for (u32 depth = 0; depth < 8; ++depth) {
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::Array) {
+            type = c.a;
+        } else {
+            Why why = Why::None;
+            const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+            if (layout == nullptr || layout->base_count != 0) return true;
+            if (layout->field_count == 0) return depth != 0;
+            type = decl_type(s, s->field_decls.data[layout->first_field], layout->inst);
+        }
+        if (type == 0 || is_unresolved(s, type) || convert(s, item, type, true, false, 0).rank != Rank::None) return true;
+        const Type member = canonical_type(s, type);
+        // (An array of characters may be made from a string.)
+        if (member.kind == TypeKind::Array ? canonical_type(s, member.a).kind == TypeKind::Builtin && canonical_type(s, item.type).kind != TypeKind::Record
+                                           : member.kind != TypeKind::Record || !plain_aggregate(s, type)) {
+            return member.kind == TypeKind::Array;
+        }
+    }
+    return true;
+}
+
 Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     if (arg.is_list) {
         // A list in braces: an object of the parameter's class, made by a constructor or
@@ -2428,6 +2453,10 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 Expr element = list_element(s, arg);
                 return convert(s, element, to, false, false, 0);
             }
+        }
+        if (arg.list_count == 1 && arg.list_lists == 0 && arg.list_nested == 0 && arg.designated == 0 && arg.type != 0 && !is_unresolved(s, arg.type) &&
+            canonical_type(s, arg.type).builtin != Builtin::Void && plain_aggregate(s, target & ~kQualMask) && !starts_aggregate(s, list_element(s, arg), target & ~kQualMask)) {
+            return conv_of(Rank::None);
         }
         if (arg.list_count > 1 && !list_may_make(s, target, arg.list_count, arg.list_lists >= 3 && arg.list_lists < 255 ? arg.list_lists - 1u : 0u, arg.list_lists != 0)) return conv_of(Rank::None);
         if (arg.list_count != 0 && arg.list_count <= kMaxListRows && arg.list_row_count == arg.list_count) {

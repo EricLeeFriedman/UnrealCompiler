@@ -528,17 +528,24 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         if (sources[n].kind == AT_REG) add_move(parts[n].reg, sources[n].reg);
         uses_xscratch |= parts[n].reg == XSCRATCH;
     }
-    // (A jump comes after the registers of the function's caller have been restored.)
-    u32 passing = reg_bit(SCRATCH) | (must_tail ? ~0u : 0);
+    u32 passing = reg_bit(SCRATCH);
     for (const Part& p : parts) passing |= p.reg == NO_REG ? 0 : reg_bit(p.reg);
     if (m->types[call->fn_type].flags & TYF_VARARG) passing |= reg_bit(RCX) | reg_bit(RDX) | reg_bit(R8) | reg_bit(R9);
     Reg called = RAX;
     if (!direct && callee.kind == AT_REG) {
-        if (!(passing & reg_bit(callee.reg))) called = callee.reg;
+        // (A jump comes after the registers of the function's caller have been restored.)
+        if (!must_tail && !(passing & reg_bit(callee.reg))) called = callee.reg;
         add_move(called, callee.reg);
     }
     if (callee.kind == AT_ADDRESS && callee.mem.base != NO_REG) {
-        if (!(passing & reg_bit(callee.mem.base))) called = callee.mem.base;
+        // (Not in the way of an argument that is in rax: that would be a ring.)
+        for (u32 k = 0; k < move_count; k++) called = moves[k].from == RAX ? R10 : called;
+        // (An argument that is there already does not mind.)
+        bool stays = !(passing & reg_bit(callee.mem.base));
+        for (u32 n = 0; n < parts.count && !(m->types[call->fn_type].flags & TYF_VARARG); n++) {
+            stays |= parts[n].reg == callee.mem.base && sources[n].kind == AT_REG && sources[n].reg == callee.mem.base && !extension(parts[n]);
+        }
+        if (stays) called = callee.mem.base;
         add_move(called, callee.mem.base);
         callee.mem.base = called;
     }

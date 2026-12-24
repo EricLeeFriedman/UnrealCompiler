@@ -220,12 +220,14 @@ bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size,
     if (call->fn_attrs && (m->fn_attrs.data[call->fn_attrs].flags & FA_NOINLINE)) return false;
     const FnInfo& to = o->info[s.body];
     const Function& body = m->functions.data[s.body];
-    if (!to.inlinable || to.group == o->info[o->function].group || body.arg_count != call->arg_count) return false;
+    if (!to.inlinable || to.group == o->info[o->function].group || body.arg_count > call->arg_count) return false;
+    // (What a body leaves alone of `...` is not needed: one that asks for it is not inlinable.)
+    if (body.arg_count < call->arg_count && !(m->types.data[s.type].flags & TYF_VARARG)) return false;
     // (C lets a function be called as another type than its own.)
     const TypeId* types = m->type_members.data + m->types.data[s.type].elem;
     const CallArg* args = call_args(v.extra, inst);
     if (types[0] != inst.type) return false;
-    for (u32 k = 0; k < call->arg_count; k++) if (types[k + 1] != args[k].type) return false;
+    for (u32 k = 0; k < body.arg_count; k++) if (types[k + 1] != args[k].type) return false;
     const Function& self = m->functions.data[o->function];
     if (self.coro_frame && to.has_pads) return false;
     if (body.personality && self.personality && body.personality != self.personality) return false;
@@ -370,7 +372,7 @@ void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand*
               callee.inst_count, callee.block_count, callee.arg_count};
     u32 frame = push_frame(n, v);
     const Frame f = n->frames.data[frame];
-    for (u32 k = 0; k < call->arg_count; k++) f.map[k] = is_value(args[k].value) ? caller.map[op_payload(args[k].value) - 1] : args[k].value;
+    for (u32 k = 0; k < callee.arg_count; k++) f.map[k] = is_value(args[k].value) ? caller.map[op_payload(args[k].value) - 1] : args[k].value;
     SiteLines lines = {};
     lines.call = loc;
     if (loc && callee.subprogram) {

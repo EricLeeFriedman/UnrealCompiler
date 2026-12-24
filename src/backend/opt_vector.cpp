@@ -2,7 +2,7 @@
 //
 // SSE code chooses lanes with masks: "b ^ (mask & (a ^ b))", or "(mask & a) | (~mask & b)", where `mask` is what a
 // comparison gave. Both are a select, which the code generator makes one instruction of where the processor has it, and
-// the usual three where not. What the constants in such code do to bits known from other constants is worked out here.
+// the usual three where not. A product with 1 or -1, as chosen by a comparison or a sign, only turns signs. What the constants in such code do to bits known from other constants is worked out here.
 #include "backend/opt_body.h"
 
 namespace uc::be {
@@ -137,6 +137,27 @@ bool find_lane_choice(Module* m, const Body* b, const Inst& inst, LaneChoice* ou
                                             : bits_of_vector(m, no, t, x) && bits_of_vector(m, same, apart->type, y) && x[0] == y[0] && x[1] == y[1];
             if (is_no) return opposite ? take(mask, no, t, yes, apart->type) : take(mask, yes, apart->type, no, t);
         }
+    }
+    return false;
+}
+
+bool find_sign_choice(Module* m, const Body* b, const Inst& inst, SignChoice* out) {
+    const Type of = m->types.data[inst.type];
+    if (inst.op != OP_FMUL || of.kind != TY_VECTOR || type_size(m, inst.type) != 16 || (of.elem != T_FLOAT && of.elem != T_DOUBLE)) return false;
+    const u64 sign = of.elem == T_FLOAT ? 0x8000000080000000 : u64{1} << 63, one = of.elem == T_FLOAT ? 0x3F8000003F800000 : 0x3FF0000000000000;
+    for (u32 side = 0; side < 2; side++) {
+        const Operand by = side ? inst.a : inst.b;
+        alignas(8) u64 ones[2] = {}, kept[2] = {};
+        const Inst* number = with_constant(m, b, by, OP_XOR, ones);
+        if (!number) number = with_constant(m, b, by, OP_OR, ones);
+        const Inst* signs = number && (ones[0] & ~sign) == one && (ones[1] & ~sign) == one ? with_constant(m, b, number->a, OP_AND, kept) : nullptr;
+        if (!signs || ((kept[0] | kept[1]) & ~sign) || signs->type != number->type || (number->op == OP_OR && !(ones[0] == one && ones[1] == one))) continue;
+        const u64 turned[2] = {ones[0] & sign, ones[1] & sign};
+        out->x = side ? inst.b : inst.a;
+        out->signs = number->a;
+        out->turned = number_of_bytes(m, number->type, reinterpret_cast<const u8*>(turned));
+        out->type = number->type;
+        return out->turned != 0;
     }
     return false;
 }

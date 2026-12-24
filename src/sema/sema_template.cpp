@@ -1309,6 +1309,22 @@ static bool skip_braces_back(const Sema* s, u32* tok) {
     return false;
 }
 
+// A walk back over the tokens of a requires-clause: at the token `*tok`, with `*parens` the
+// parentheses it is inside, true if a braced initializer within them, "requires (v == V{0, 0})",
+// or within a template's arguments ended there, which is passed over (false also where its "{"
+// is not found, with *tok 0).
+static bool passed_braced_initializer(const Sema* s, u32* tok, u32* parens) {
+    Tok kind = tok_at(s, *tok).kind;
+    if (kind == Tok::RParen) ++*parens;
+    if (kind == Tok::LParen && *parens != 0) --*parens;
+    if (kind != Tok::RBrace) return false;
+    // (Or in a template's arguments, "requires less<v, V{3}>": no declaration ends before a ">" or a ",".)
+    const Tok next = tok_at(s, *tok + 1).kind;
+    if (*parens == 0 && next != Tok::Greater && next != Tok::GreaterGreater && next != Tok::Comma) return false;
+    if (!skip_braces_back(s, tok)) *tok = 0;
+    return true;
+}
+
 // Whether the "}" at `tok` ends a requires-expression's braces: its "{" follows "requires" or
 // the parameters of one, "requires(T x)".
 static bool within_requires(const Sema* s, u32 tok) {
@@ -1330,6 +1346,7 @@ static bool within_requires(const Sema* s, u32 tok) {
 
 bool has_requires(const Sema* s, u32 decl) {
     u32 tok = s->p->decls.data[decl].tok;
+    u32 parens = 0;  // how deep in parentheses the walk back is
     for (u32 steps = 0; tok > 0 && steps < 512; ++steps) {
         if (s->p->requires_ends.count != 0 && s->p->requires_ends.find(tok) != nullptr) return true;
         --tok;
@@ -1337,6 +1354,7 @@ bool has_requires(const Sema* s, u32 decl) {
             if (!skip_braces_back(s, &tok)) return false;
             continue;
         }
+        if (passed_braced_initializer(s, &tok, &parens)) continue;
         const PpToken& t = tok_at(s, tok);
         if (t.kind == Tok::Semi || t.kind == Tok::LBrace || t.kind == Tok::RBrace) return false;
         Kw k = kw_of(t);
@@ -2021,6 +2039,7 @@ u32 leading_requires(const Sema* s, u32 decl) {
     }
     u32 tok = s->p->decls.data[decl].tok;
     u32 first_seen = 0;
+    u32 parens = 0;  // how deep in parentheses the walk back is
     for (u32 steps = 0; tok > 0 && steps < 512; ++steps) {
         if (const u32* clause = s->p->requires_ends.count != 0 ? s->p->requires_ends.find(tok) : nullptr; clause != nullptr) return *clause;
         --tok;
@@ -2028,6 +2047,7 @@ u32 leading_requires(const Sema* s, u32 decl) {
             if (!skip_braces_back(s, &tok)) return first_seen;
             continue;
         }
+        if (passed_braced_initializer(s, &tok, &parens)) continue;
         const PpToken& t = tok_at(s, tok);
         // (An empty braced initializer in the clause, "requires (T{} + T{})": passed over.)
         if (t.kind == Tok::RBrace && tok >= 2 && tok_at(s, tok - 1).kind == Tok::LBrace && (tok_at(s, tok - 2).kind == Tok::Identifier || tok_at(s, tok - 2).kind == Tok::Greater)) {
@@ -4721,6 +4741,26 @@ static bool empty_array_made(Sema* s, QualType written, QualType made, u32 depth
     return empty_array_made(s, w.a, m.a, depth + 1);
 }
 
+// "f<\"text\">()", "f<v>()" or "f<5>()": what is written for a value parameter, where the parameter
+// takes an object of a class made from it, in *out (else *out is left as it is). 1, or 0 where it
+// does not fit, -1 where that cannot be told.
+static int explicit_class_arg(Sema* s, u32 tmpl, u32 parent, u32 param, TArg* bound, u32 count, const TArg& in, TArg* out) {
+    if (in.kind != ArgKind::Value || (in.reserved != kArgObject && in.reserved != 0)) return 1;
+    QualType type = value_param_type(s, tmpl, parent, param, bound, count);
+    if (in.reserved == 0) {
+        // A number: the object the class's constructor makes of it.
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return 1;
+        Why why = Why::None;
+        if (!convert_arg(s, tmpl, parent, param, bound, count, in, out, &why)) return 0;
+        return out->kind == ArgKind::Dependent ? -1 : 1;
+    }
+    if (parameter_object_arg(s, in, type, out) || object_arg_converted(s, in, type, out)) return 1;
+    // An object for a parameter of class type: the class's object made from it.
+    QualType record = class_param_type(s, param, type, in, parent);
+    if (record != 0 && object_arg(s, record, in, out)) return 1;
+    return record != 0 && string_does_not_fit(s, record, in) ? 0 : -1;
+}
+
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
     // (kDeduceAddress: the function's address is taken, "&f<A>": nothing is deduced from a call,
@@ -4751,10 +4791,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // written from its place on, "shuffle<1, 0>(v)" for "template <int... Ix, int N,
             // typename T>". Where what is written is not all of the pack's kind, that is not
             // followed.)
+            const DeclKind pack_kind = p->decls.data[d.params[i]].kind;
             bool others = false;
             for (u32 k = i + 1; k < d.count; ++k) others |= !(p->decls.data[d.params[k]].flags & kDeclPack);
             if (others) {
-                DeclKind pack_kind = p->decls.data[d.params[i]].kind;
                 for (u32 k = i; k < written_count; ++k) {
                     bool fits = (pack_kind == DeclKind::TemplateTypeParam && written[k].kind == ArgKind::Type) ||
                                 (pack_kind == DeclKind::TemplateValueParam && written[k].kind == ArgKind::Value && written[k].reserved == 0);
@@ -4765,17 +4805,25 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 d.slots[i] = written[i];
                 break;
             }
-            TArg pack = {};
-            pack.kind = ArgKind::Pack;
-            pack.value = (u64{s->targs.count} << 32) | (written_count - i);
             for (u32 k = i; k < written_count; ++k) {
                 if (written[k].kind != ArgKind::Type && written[k].kind != ArgKind::Value && written[k].kind != ArgKind::Template) return -1;
             }
-            for (u32 k = i; k < written_count; ++k) {
-                TArg element = written[k];
+            // (The elements first: making a class's object, "total<\"a\", \"bb\">()", adds to targs too.)
+            Temp temp = temp_begin(&s->scratch);
+            TArg* elements = push_array<TArg>(&s->scratch, written_count - i);
+            int fits = 1;
+            for (u32 k = i; k < written_count && fits == 1; ++k) {
+                TArg& element = elements[k - i];
+                element = written[k];
+                if (pack_kind == DeclKind::TemplateValueParam) fits = explicit_class_arg(s, tmpl, parent, d.params[i], d.slots, i, written[k], &element);
                 keep_auto_type(s, d.params[i], &element);
-                s->targs.push(element);
             }
+            TArg pack = {};
+            pack.kind = ArgKind::Pack;
+            pack.value = (u64{s->targs.count} << 32) | (written_count - i);
+            for (u32 k = i; k < written_count && fits == 1; ++k) s->targs.push(elements[k - i]);
+            temp_end(temp);
+            if (fits != 1) return fits;
             d.slots[i] = pack;
             if (i < 64) d.written_packs |= u64{1} << i;
             break;
@@ -4853,15 +4901,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if (d.slots[i].kind == ArgKind::Dependent) return -1;
             continue;
         }
-        if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam &&
-            parameter_object_arg(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
-            continue;
-        }
-        if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam &&
-            !object_arg_converted(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
-            // An object for a parameter of class type: the class's object made from it.
-            QualType record = class_param_type(s, d.params[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i], parent);
-            if (record == 0 || !object_arg(s, record, written[i], &d.slots[i])) return record != 0 && string_does_not_fit(s, record, written[i]) ? 0 : -1;
+        if (param_kind == DeclKind::TemplateValueParam) {
+            int fits = explicit_class_arg(s, tmpl, parent, d.params[i], d.slots, i, written[i], &d.slots[i]);
+            if (fits != 1) return fits;
         }
     }
     // The function's type with the template's own parameters still in it. For a member of a

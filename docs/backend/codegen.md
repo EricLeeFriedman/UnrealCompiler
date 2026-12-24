@@ -40,6 +40,8 @@ parts are, what is not generated yet, and how it is tested.
   the first when something in the loop jumps to it. Each time around then takes one jump instead of two, and a processor
   gets past one taken jump in a cycle at most. What is done only on a way out of the loop, and is jumped over otherwise, goes to the end of the function. Only innermost
   loops of up to 1024 bytes, in functions without exceptions.
+- **Two loops that start with the same block**, one in the other, are told apart by a phi that stays as it is on the inner one's
+  way back (`inner_end` in `cg_analyze.cpp`), so what the inner one uses counts for more and it is the one that is turned.
 - **Names for registers**: the low bits of a value are its own register under another name. A value made only for such a name
   gets a register of its own only when the name has one too (`loses_its_name`), or it would be given away too early.
 - **What a later block passes to a call** is made in the call's register too (`passed_registers`), as in `if (p) Free(p)`: also in one that

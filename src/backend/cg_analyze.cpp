@@ -547,6 +547,25 @@ struct Analysis {
     u32* access_type;   // by alloca: the type it is loaded and stored as; ~0: not only loaded and stored whole
 };
 
+// The end of a loop inside `loop` that has the same start, as two loops have when the outer one's own start is left out: a
+// phi that is itself on some of the ways back, all of them before the others, is what only the outer loop changes. Or `loop.last`.
+u32 inner_end(FnCg* c, const Loop& loop) {
+    const Block& head = c->blocks[c->order[loop.first]];
+    for (u32 i = head.first_inst; c->insts[i].op == OP_PHI; i++) {
+        const Inst& phi = c->insts[i];
+        u32 same = 0, other = NO_BLOCK;  // the last way back on which it stays, and the first on which it does not
+        for (u32 k = 0; k < phi.b; k++) {
+            const u32 from = c->position[c->extra[phi.a + 2 * k + 1]];
+            if (from == ~0u || from < loop.first) continue;
+            if (c->extra[phi.a + 2 * k] == op_value(i + 1)) same = max_of(same, from);
+            else other = min_of(other, from);
+        }
+        if (same >= loop.first && other != NO_BLOCK && same < other) return same;
+    }
+    return loop.last;
+}
+
+// (A loop comes right after one in it that has the same start.)
 void find_loops(Analysis* an) {
     FnCg* c = an->c;
     an->loops.init(c->scratch);
@@ -562,6 +581,15 @@ void find_loops(Analysis* an) {
             }
             an->loops.push(Loop{head, k});
         });
+    }
+    for (u32 n = 0; n < an->loops.count; n++) {
+        const Loop loop = an->loops[n];
+        const u32 last = inner_end(c, loop);
+        if (last == loop.last) continue;
+        an->loops[n].last = last;
+        an->loops.push(loop);
+        for (u32 k = an->loops.count - 1; k > n + 1; k--) std::swap(an->loops[k], an->loops[k - 1]);
+        n++;
     }
 }
 
@@ -632,8 +660,9 @@ void find_loop_depths(Analysis* an) {
     u32* starts = push_array_zero<u32>(c->scratch, u64{c->order_count} + 1);  // by position: how many loops start before it
     for (const Loop& loop : an->loops) starts[loop.first + 1] = 1;
     for (u32 k = 1; k <= c->order_count; k++) starts[k] += starts[k - 1];
-    for (const Loop& loop : an->loops) {
-        if (starts[loop.last + 1] != starts[loop.first + 1]) continue;
+    for (u32 n = 0; n < an->loops.count; n++) {
+        const Loop loop = an->loops[n];
+        if (starts[loop.last + 1] != starts[loop.first + 1] || (n && an->loops[n - 1].first == loop.first)) continue;
         c->block_flags[c->order[loop.first]] |= BF_LOOP;
         if (loop.first != loop.last) c->inner_loops.push(loop);
     }

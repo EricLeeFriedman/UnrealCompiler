@@ -3245,6 +3245,7 @@ struct Associated {
     Entity classes[kMaxAssociated];
     u32 defs[kMaxAssociated];      // their definitions, 0 for one that has none
     bool with_args[kMaxAssociated];  // whether its template arguments were associated too
+    bool alone[kMaxAssociated];      // whether only the class itself is: found for its member enumeration
     u32 class_count;
     u32 scopes[64];
     u32 scope_count;
@@ -3290,6 +3291,7 @@ static void associate_class_of_enum(Sema* s, Associated* a, u32 owner, u32 inst)
     if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) def = 0;
     a->classes[a->class_count] = cls;
     a->defs[a->class_count] = def;
+    a->alone[a->class_count] = true;
     a->with_args[a->class_count++] = false;
 }
 
@@ -3357,8 +3359,14 @@ void associate_template_args(Sema* s, Associated* a, u32 inst, u32 depth) {
 // deriving from SetBase<Sel, Weak<Ext>>, Sequencer's FOutlinerSelection).
 void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
     const Parser* p = s->p;
+    u32 slot = a->class_count;
     for (u32 i = 0; i < a->class_count; ++i) {
         if (a->classes[i].decl != cls.decl || a->classes[i].inst != cls.inst) continue;
+        if (a->alone[i]) {
+            // (Found first for its enumeration: what comes with the class itself is still to be found.)
+            slot = i;
+            break;
+        }
         // (Found first as a base, and now as the type of an argument: its arguments too.)
         if (!base && !a->with_args[i] && has_own_template_args(s, cls) && depth <= 64) {
             a->with_args[i] = true;
@@ -3366,13 +3374,14 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
         }
         return;
     }
-    if (a->class_count == kMaxAssociated || depth > 64) {
+    if (slot == kMaxAssociated || depth > 64) {
         a->unknown = true;
         return;
     }
-    u32 slot = a->class_count++;
+    if (slot == a->class_count) ++a->class_count;
     a->classes[slot] = cls;
     a->defs[slot] = 0;
+    a->alone[slot] = false;
     a->with_args[slot] = !base;
     // Its namespace: the innermost one around it, with those inline in it or it is inline in.
     u32 sc = p->decls.data[cls.decl].scope;

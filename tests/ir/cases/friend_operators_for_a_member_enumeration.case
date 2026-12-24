@@ -19,6 +19,11 @@ static int t6(){ return int(B<int>::F::x|B<int>::F::y); }
 static int t7(){ return int(N<int>::In::F::x|N<int>::In::F::y); }
 static int t8(){ return (N<int>::g + N<int>::g)*10 + use(N<char>::g); }
 static int t9(){ return int(C<B<int> >().r()); }
+struct Ab { int n; Ab(int k) : n(k) {} friend int operator->*(Ab a, Ab b) { return a.n * 10 + b.n; } };
+struct Bb : Ab { Bb() : Ab(3) {} enum E { e = 4 }; };
+template<class T> struct Bt : Ab { Bt() : Ab(5) {} enum E { e = 6 }; };
+static int t10() { return (Bb::e ->* Bb()) * 100 + (Bb() ->* Bb::e); }
+static int t11() { return (Bt<int>::e ->* Bt<int>()) * 100 + (Bt<int>() ->* Bt<int>::e); }
 }
 static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
 int run() {
@@ -32,5 +37,7 @@ int run() {
     h = add(h, n0::t7());
     h = add(h, n0::t8());
     h = add(h, n0::t9());
+    h = add(h, n0::t10());
+    h = add(h, n0::t11());
     return static_cast<int>(h & 0x7fffffffu);
 }

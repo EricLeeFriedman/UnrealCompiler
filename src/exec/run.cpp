@@ -37,10 +37,20 @@ struct Runner {
     u32 ready_count;
     u32* ready_remote;  // the same, for actions an agent could run (RemoteRunner); either may run them here
     u32 ready_remote_count;
+    // Actions that are ready but over their pool's depth (Graph::pool_depths): a heap per pool, whose places in
+    // `pool_waiting` start at its pool_first.
+    u32* pool_waiting;
+    u32* pool_first;
+    u32* pool_waiting_count;
+    u32* pool_running;  // actions of the pool that are in the ready heaps or running
     u8* local_only;     // per action: an agent gave it back, so it runs here
     ActionResult* results;
     u32 total;
     u32 finished;       // succeeded, failed or skipped
+    u32 shown;          // actions a line was printed for, of `shown_total`: neither counts Route::Group,
+    u32 shown_total;    // nor actions that turned out to be up to date
+    bool console_busy;  // a Route::Console action runs, so what others print waits in `held`
+    Text held;
     u32 started;
     u32 running;
     u32 running_local;  // of `running`, those on this machine (the memory brake counts these)
@@ -116,7 +126,8 @@ static void remote_demand(Runner* r) {
     if (r->options.remote.demand) r->options.remote.demand(r->options.remote.context, r->ready_remote_count);
 }
 
-static void ready_push(Runner* r, Arena* scratch, u32 action) {
+// Puts an action that may start into a ready heap.
+static void queue_ready(Runner* r, Arena* scratch, u32 action) {
     r->results[action].state = ActionState::Ready;
     // (IR's size is known only now that what writes it has run.)
     Action* a = &r->graph->actions[action];
@@ -127,6 +138,30 @@ static void ready_push(Runner* r, Arena* scratch, u32 action) {
     } else {
         heap_push(*r->graph, r->ready, &r->ready_count, action);
     }
+}
+
+// An action whose prerequisites are done: it may start, unless its pool is full.
+static void ready_push(Runner* r, Arena* scratch, u32 action) {
+    const u32 pool = r->graph->actions[action].pool;
+    if (r->graph->pool_depths[pool] != 0) {
+        if (r->pool_running[pool] == r->graph->pool_depths[pool]) {
+            r->results[action].state = ActionState::Ready;
+            heap_push(*r->graph, r->pool_waiting + r->pool_first[pool], &r->pool_waiting_count[pool], action);
+            return;
+        }
+        ++r->pool_running[pool];
+    }
+    queue_ready(r, scratch, action);
+}
+
+// An action of `pool` has ended: the most urgent one that waits for its place may start.
+static void pool_release(Runner* r, Arena* scratch, u32 pool) {
+    if (r->graph->pool_depths[pool] == 0) return;
+    if (r->pool_waiting_count[pool] == 0) {
+        --r->pool_running[pool];
+        return;
+    }
+    queue_ready(r, scratch, heap_pop(*r->graph, r->pool_waiting + r->pool_first[pool], &r->pool_waiting_count[pool]));
 }
 
 // The most urgent ready action of either heap, for a local job slot.
@@ -268,6 +303,11 @@ void compile_workers_stop(CompileWorkers* workers) {
 SpawnResult run_action(void* context, Arena* arena, const Graph& graph, u32 index) {
     ActionRunner* runner = static_cast<ActionRunner*>(context);
     const Action& action = graph.actions[index];
+    if (action.route == Route::Group) {
+        SpawnResult result = {};
+        result.started = true;
+        return result;
+    }
     if (action.route == Route::Stamp) return stamp_outputs(arena, graph, action);
     if (action.route == Route::Worker && runner->workers) {
         SpawnResult result = {};
@@ -279,6 +319,7 @@ SpawnResult run_action(void* context, Arena* arena, const Graph& graph, u32 inde
     desc.arguments = graph_str(&graph, action.command_args);
     desc.working_dir = graph_str(&graph, action.working_dir);
     desc.below_normal_priority = true;  // as UBT's executors do, so a build leaves the machine usable
+    desc.inherit_stdio = action.route == Route::Console;
     if (action.route == Route::Server && runner->server) {
         bool ran = false;
         SpawnResult result = compile_server_run(runner->server, arena, desc, &ran);
@@ -317,11 +358,25 @@ static void skip_dependents(Runner* r, Arena* arena, u32 failed) {
 // [x64] Actor.cpp" for every action, then its output. An action whose tool names its input
 // itself, as cl does (bShouldOutputStatusDescription false), has that first line of its output
 // in place of its status, and the rest after. One an agent ran ends " (remote)".
+static void put_status(Text* text, const Runner* r, u32 sequence, const Action& action, Str status) {
+    put_char(text, '[');
+    put_u64(text, sequence);
+    put_char(text, '/');
+    put_u64(text, r->shown_total);
+    put(text, "] ");
+    Str description = graph_str(r->graph, action.description);
+    put(text, description);
+    if (description.len != 0) put_char(text, ' ');
+    put(text, status);
+}
+
 static Str report_text(Runner* r, Arena* arena, u32 index, const SpawnResult& spawn, u32 sequence, bool remote) {
     const Graph& graph = *r->graph;
     const Action& action = graph.actions[index];
+    const char* program = r->options.program ? r->options.program : "ucc-build";
     bool failed = !spawn.started || spawn.exit_code != 0;
-    bool show_status = failed || !r->options.quiet;
+    // (A console action's line was printed when it started.)
+    bool show_status = (failed || !r->options.quiet) && action.route != Route::Console;
     bool show_log = failed || (!r->options.quiet && (action.flags & kActionShowLog));
     Str status = graph_str(&graph, action.status);
     Str log = spawn.output;
@@ -336,15 +391,7 @@ static Str report_text(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
     Text text = {};
     text_init(&text, arena);
     if (show_status) {
-        put_char(&text, '[');
-        put_u64(&text, sequence);
-        put_char(&text, '/');
-        put_u64(&text, r->total);
-        put(&text, "] ");
-        Str description = graph_str(&graph, action.description);
-        put(&text, description);
-        if (description.len != 0) put_char(&text, ' ');
-        put(&text, status);
+        put_status(&text, r, sequence, action, status);
         if (remote) put(&text, " (remote)");
         put_char(&text, '\n');
     }
@@ -353,13 +400,15 @@ static Str report_text(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
         if (log.data[log.len - 1] != '\n') put_char(&text, '\n');
     }
     if (!spawn.started) {
-        put(&text, "ucc-build: could not start ");
+        put(&text, program);
+        put(&text, ": could not start ");
         put(&text, graph_str(&graph, action.command_path));
         put(&text, " (system error ");
         put_u64(&text, spawn.os_error);
         put(&text, ")\n");
     } else if (failed) {
-        put(&text, "ucc-build: ");
+        put(&text, program);
+        put(&text, ": ");
         put(&text, graph_str(&graph, action.status));
         put(&text, " failed with exit code ");
         put_i64(&text, spawn.exit_code);
@@ -368,8 +417,14 @@ static Str report_text(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
     return text_str(&text);
 }
 
+// Prints, or keeps for later while an action has the console. Holds the lock.
+static void print_text(Runner* r, Str text) {
+    if (r->console_busy) put(&r->held, text);
+    else if (text.len) ucc::os_write_stdout({reinterpret_cast<const u8*>(text.data), text.len});
+}
+
 // Starts the bookkeeping for `index`, which the caller has taken off a heap. Holds the lock.
-static ActionResult* begin_action(Runner* r, u32 index, bool remote) {
+static void begin_action(Runner* r, Arena* arena, u32 index, bool remote) {
     ActionResult* result = &r->results[index];
     result->state = ActionState::Running;
     result->remote = remote;
@@ -377,7 +432,18 @@ static ActionResult* begin_action(Runner* r, u32 index, bool remote) {
     result->start_ns = ucc::os_now_ns() - r->started_ns;
     r->summary.peak_running = max_of(r->summary.peak_running, ++r->running);
     if (!remote) ++r->running_local;
-    return result;
+    const Action& action = r->graph->actions[index];
+    if (action.route != Route::Console) return;
+    // Its pool holds one action, so nobody else has the console.
+    ++r->shown;
+    if (!r->options.quiet) {
+        Text text = {};
+        text_init(&text, arena);
+        put_status(&text, r, r->shown, action, graph_str(r->graph, action.status));
+        put_char(&text, '\n');
+        print_text(r, text_str(&text));
+    }
+    r->console_busy = true;
 }
 
 // Records how `index` ended and readies what waited on it. Takes and releases the lock.
@@ -406,9 +472,18 @@ static void end_action(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
     if (!remote) --r->running_local;
     ++r->finished;
     // Numbered in the order actions finish, so the numbers on screen count up.
-    Str text = report_text(r, arena, index, spawn, r->finished, remote);
+    const bool silent = ok && (spawn.up_to_date || action.route == Route::Group);
+    Str text = {};
+    if (!silent) {
+        if (action.route != Route::Console) ++r->shown;
+        text = report_text(r, arena, index, spawn, r->shown, remote);
+    } else if (action.route != Route::Group) {
+        --r->shown_total;
+        ++r->summary.up_to_date;
+    }
+    pool_release(r, arena, action.pool);
     if (ok) {
-        ++r->summary.succeeded;
+        r->summary.succeeded += !silent;
         for (u32 e = action.dependents.first, e_end = e + action.dependents.count; e < e_end; ++e) {
             u32 after = graph->reverse_edges[e];
             // An action skipped because the run is stopping no longer waits on anything.
@@ -417,7 +492,7 @@ static void end_action(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
     } else {
         ++r->summary.failed;
         skip_dependents(r, arena, index);
-        if (r->options.stop_on_error && !r->stopping) {
+        if (r->options.stop_on_error && !r->stopping && r->summary.failed > r->options.failures_allowed) {
             r->stopping = true;
             for (u32 i = 0; i < r->total; ++i) {
                 ActionState state = r->results[i].state;
@@ -425,11 +500,17 @@ static void end_action(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
             }
             r->ready_count = 0;
             r->ready_remote_count = 0;
+            for (u32 pool = 0; pool < graph->pool_depths.count; ++pool) r->pool_waiting_count[pool] = 0;
             remote_demand(r);
         }
     }
     // Printed under the lock so the lines of two actions never interleave.
-    if (text.len) ucc::os_write_stdout({reinterpret_cast<const u8*>(text.data), text.len});
+    if (action.route == Route::Console) {
+        r->console_busy = false;
+        print_text(r, text_str(&r->held));
+        r->held.chars.clear();
+    }
+    print_text(r, text);
     cond_wake_all(&r->changed);
     lock_release(&r->lock);
 }
@@ -471,7 +552,7 @@ static void local_worker(Worker* worker) {
         }
 
         u32 index = ready_pop(r);
-        begin_action(r, index, false);
+        begin_action(r, arena, index, false);
         lock_release(&r->lock);
 
         SpawnResult spawn = r->run_action(r->context, arena, *r->graph, index);
@@ -505,7 +586,7 @@ static void remote_worker(Worker* worker) {
         have_slot = false;
         u32 index = heap_pop(*r->graph, r->ready_remote, &r->ready_remote_count);
         remote_demand(r);
-        begin_action(r, index, true);
+        begin_action(r, arena, index, true);
         lock_release(&r->lock);
 
         SpawnResult spawn = remote.run(remote.context, arena, *r->graph, index);
@@ -516,7 +597,7 @@ static void remote_worker(Worker* worker) {
             ++r->summary.returned;
             r->local_only[index] = 1;
             r->results[index].remote = false;
-            ready_push(r, arena, index);
+            queue_ready(r, arena, index);  // (it has its place in its pool still)
             cond_wake_all(&r->changed);
         } else {
             end_action(r, arena, index, spawn, true);
@@ -565,8 +646,19 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
     r->ready = push_array<u32>(&graph->arena, u64{n} + 1);
     r->ready_remote = push_array<u32>(&graph->arena, u64{n} + 1);
     r->local_only = push_array_zero<u8>(&graph->arena, u64{n} + 1);
+    const u32 pools = graph->pool_depths.count;
+    r->pool_waiting = push_array<u32>(&graph->arena, u64{n} + 1);
+    r->pool_first = push_array_zero<u32>(&graph->arena, u64{pools} + 1);
+    r->pool_waiting_count = push_array_zero<u32>(&graph->arena, pools);
+    r->pool_running = push_array_zero<u32>(&graph->arena, pools);
+    text_init(&r->held, &graph->arena);
     lock_init(&r->lock);
     cond_init(&r->changed);
+    for (u32 i = 0; i < n; ++i) {
+        ++r->pool_first[graph->actions[i].pool + 1];
+        r->shown_total += graph->actions[i].route != Route::Group;
+    }
+    for (u32 pool = 0; pool < pools; ++pool) r->pool_first[pool + 1] += r->pool_first[pool];
     for (u32 i = 0; i < n; ++i) r->missing[i] = graph->actions[i].prereqs.count;
     for (u32 i = 0; i < n; ++i) {
         if (r->missing[i] == 0) ready_push(r, &graph->scratch, i);
@@ -613,7 +705,7 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
     *results = Slice<ActionResult>{r->results, n};
     *summary = r->summary;
     // With no worker at all (thread creation failed) nothing ran, which is not success.
-    return r->summary.succeeded == n;
+    return r->finished == n && r->summary.failed == 0 && r->summary.skipped == 0;
 }
 
 }  // namespace uc::exec

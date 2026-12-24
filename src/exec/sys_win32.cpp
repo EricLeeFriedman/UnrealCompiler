@@ -109,6 +109,34 @@ bool file_touch(Arena* scratch, Str path) {
     return ok;
 }
 
+u64 file_time(Arena* scratch, Str path) {
+    Temp temp = temp_begin(scratch);
+    WIN32_FILE_ATTRIBUTE_DATA info = {};
+    bool ok = GetFileAttributesExW(wide(scratch, path).ptr, GetFileExInfoStandard, &info) != 0;
+    temp_end(temp);
+    if (!ok) return 0;
+    return static_cast<u64>(info.ftLastWriteTime.dwHighDateTime) << 32 | info.ftLastWriteTime.dwLowDateTime;
+}
+
+u64 file_clock() {
+    FILETIME now = {};
+    GetSystemTimePreciseAsFileTime(&now);
+    return static_cast<u64>(now.dwHighDateTime) << 32 | now.dwLowDateTime;
+}
+
+Str program_find(Arena* arena, Str name) {
+    const DWORD kRoom = 32768;
+    Temp temp = temp_begin(arena);
+    // (A name with a slash is looked for where it says, others in the PATH.)
+    wchar_t* full = push_array<wchar_t>(arena, kRoom);
+    DWORD len = SearchPathW(nullptr, wide(arena, name).ptr, L".exe", kRoom, full, nullptr);
+    if (len == 0 || len >= kRoom) {
+        temp_end(temp);
+        return name;
+    }
+    return narrow(arena, full, len);
+}
+
 // Creates one directory whose parent exists. `*no_parent` reports that the parent does not.
 static bool make_dir(Arena* scratch, Str path, bool* no_parent) {
     Temp temp = temp_begin(scratch);

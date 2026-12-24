@@ -22,6 +22,8 @@ bool graph_init(Graph* graph) {
     graph->reverse_edges.init(&graph->arena);
     graph->files.init(&graph->arena);
     graph->rsp_args.init(&graph->arena);
+    graph->pool_depths.init(&graph->arena);
+    graph->pool_depths.push(0);
     graph->order.init(&graph->arena);
     graph->compiles.init(&graph->arena);
     graph->groups.init(&graph->arena);

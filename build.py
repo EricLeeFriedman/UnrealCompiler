@@ -80,7 +80,8 @@ COMPONENTS = {
                                               "compile.cpp", "x64.cpp", "codegen.cpp", "cg_analyze.cpp", "cg_registers.cpp", "cg_asm.cpp", "cg_call.cpp", "cg_debug.cpp", "cg_eh.cpp", "cg_intrinsic.cpp",
                                               "asm_text.cpp", "cg_lane.cpp", "cg_memory.cpp", "cg_scalar.cpp", "cg_vector.cpp", "cg_vector_cast.cpp", "cg_layout.cpp", "cg_slots.cpp", "cg_loop_const.cpp", "cg_shuffle.cpp", "cg_wide.cpp", "cg_x86.cpp",
                                               "opt.cpp", "opt_address.cpp", "opt_clean.cpp", "opt_compare.cpp", "opt_flow.cpp", "opt_fold.cpp", "opt_hoist.cpp", "opt_inline.cpp", "opt_join.cpp", "opt_lanes.cpp", "opt_loops.cpp", "opt_pack.cpp", "opt_rebuild.cpp", "opt_sink.cpp", "opt_tail.cpp", "opt_thread.cpp", "opt_unroll.cpp", "opt_vector.cpp", "opt_widen.cpp")], ["base"]),
-    "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "pch_images.cpp",
+    "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "ninja_deps.cpp", "ninja_file.cpp", "ninja_log.cpp",
+                                             "ninja_plan.cpp", "ninja_run.cpp", "our_compilers.cpp", "pch_images.cpp",
                                              "report.cpp", "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
                   ["server_core", "base"]),
 }
@@ -118,6 +119,7 @@ PROGRAMS = [
     Program("ucc-server", ["src/server/server_main.cpp"], ["server_core", "heap_guard"],
             version=("ucc-server", "ucc-server.exe")),
     Program("ucc-build", ["src/exec/main.cpp"], ["exec_core", "heap_guard"], version=("ucc-build", "ucc-build.exe")),
+    Program("ucc-ninja", ["src/exec/ninja_main.cpp"], ["exec_core", "heap_guard"], version=("ucc-ninja", "ucc-ninja.exe")),
     # The backend as a program, for tests and measurements.
     Program("ucc-backend", ["src/backend/backend_main.cpp"], ["backend"]),
     # Test programs.
@@ -516,6 +518,7 @@ def tests(bin_dir, info, out):
     t["exec.unit"] = ([b("uc_exec_test")], {})
     t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build"),
                              "--ucc-server", b("ucc-server")], {})
+    t["exec.ninja"] = ([py, str(REPO / "tests/exec/ninja_test.py"), "--ucc-ninja", b("ucc-ninja")], {"timeout": 300})
     t["exec.workers"] = ([py, str(REPO / "tests/exec/worker_test.py"), "--ucc-build", b("ucc-build"), "--shim", b("ucc-shim"),
                           "--compiler", b("ucc_fake_compiler")], {})
     t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("ucc-objrun"), "--backend", b("ucc-backend")], {"skip": "SKIPPED:", "timeout": 300})

@@ -22,6 +22,15 @@ bool file_size(Arena* scratch, Str path, u64* size);
 bool file_delete(Arena* scratch, Str path);
 // Makes a file's last write time now. False if the file is not there.
 bool file_touch(Arena* scratch, Str path);
+// A file's last write time, or a directory's, for comparing with others and with file_clock. 0 if it
+// is not there.
+u64 file_time(Arena* scratch, Str path);
+// The time now, in the same units and by the most precise clock: no file written before has a later time. (A
+// file system may stamp files by a clock that runs a few milliseconds behind it.)
+u64 file_clock();
+// The program a command names, as the system looks for it: where the name says if it has a slash, else
+// in the PATH, with ".exe" added on Windows. `name` as it is if it is not found.
+Str program_find(Arena* arena, Str name);
 
 // Creates a directory and any parents it lacks. True if it exists afterwards.
 bool dir_create(Arena* scratch, Str path);
@@ -149,6 +158,7 @@ struct SpawnResult {
     u64 wall_ns;
     u64 cpu_ns;     // user and kernel time of the process and, on Windows, those it started; 0 if unknown
     Str output;     // in the arena passed to spawn_and_wait
+    bool up_to_date;  // nothing was started: the action's outputs are good as they are (exec/ninja_run.h)
     bool returned;  // a remote run that its agent gave back unfinished (exec/uba.h): run it here
     u64 peak_bytes; // the most memory it used, where known (a remote run's, from its agent); 0 if not
 };

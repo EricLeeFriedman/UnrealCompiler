@@ -35,6 +35,8 @@ enum class Route : u8 {
     Server,    // the compile server runs the same command, in a process that stays up between builds
     Worker,    // our compiler compiles it in a process that stays for the build's other compiles (graph_route_to_workers)
     Stamp,     // an action it waits on wrote its outputs too (graph_ispc_once): give them the time of now
+    Console,   // as Spawn, but the command has our console to itself (Ninja's pool of that name)
+    Group,     // no command: only a name for what it waits on (Ninja's `phony`), and not counted as an action
 };
 
 constexpr u8 kActionDeleteOutputsOnError = 1;  // UBT: bDeleteProducedItemsOnError
@@ -68,6 +70,7 @@ struct Action {
     Range dependents;       // in Graph::reverse_edges: actions waiting on this one
     Range outputs;          // in Graph::files: what it produces
     Range rsp;              // in Graph::rsp_args: the response file's arguments, unquoted
+    u32 pool;               // in Graph::pool_depths: actions of which only so many run at once; 0: no limit
     u32 cost_ms;            // estimated run time
     u32 peak_mb;            // memory it peaked at in an earlier build (history_apply); 0 if unknown
     u32 priority;           // cost of the longest chain of actions from this one to the end of the build
@@ -116,6 +119,7 @@ struct Graph {
     Array<u32> reverse_edges;
     Array<StrId> files;
     Array<StrId> rsp_args;
+    Array<u32> pool_depths;  // per pool (Action::pool): how many of its actions run at once. Element 0 is unused
     Array<u32> order;  // every action after its prerequisites
 
     Array<Compile> compiles;  // parallel to `actions` after graph_analyze

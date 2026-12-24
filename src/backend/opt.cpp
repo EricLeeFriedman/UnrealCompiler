@@ -2,6 +2,9 @@
 #include "backend/opt_body.h"
 #include <bit>
 
+#include <algorithm>
+#include <cstdio>
+
 namespace uc::be {
 
 // ---- bodies ---------------------------------------------------------------------------------------
@@ -13,10 +16,14 @@ void body_init(Body* b, Arena* arena, const View& like) {
     b->blocks.init(arena, like.block_count + 8);
     if (like.locs) b->locs.init(arena, like.inst_count + 16);
     b->arg_count = like.arg_count;
+    if (!like.noted) return;
+    b->notes.init(arena, static_cast<u32>(like.notes.count) + 16);
+    b->from.init(arena, like.inst_count + 16);
+    b->passed.init(arena, 16);
 }
 
-View body_view(const Body* b, const Opt*) {
-    return View{b->insts.data, b->extra.data, b->blocks.data, b->locs.arena ? b->locs.data : nullptr, b->insts.count, b->blocks.count, b->arg_count};
+View body_view(const Body* b, const Opt* o) {
+    return View{b->insts.data, b->extra.data, b->blocks.data, b->locs.arena ? b->locs.data : nullptr, b->insts.count, b->blocks.count, b->arg_count, {b->notes.data, b->notes.count}, o->vars.count != 0};
 }
 
 u32 body_copy(Opt* o, Body* b, const View& from, u32 i, u32 loc) {
@@ -27,7 +34,200 @@ u32 body_copy(Opt* o, Body* b, const View& from, u32 i, u32 loc) {
         *field = b->extra.count;
         b->extra.append(from.extra + at, count);
     }
-    return body_put(b, inst, loc);
+    return body_put_for(b, inst, loc, i);
+}
+
+namespace {
+
+// The instruction a note at the start of a block is before: the first that is no phi.
+u32 after_phis(const Body* b, u32 block) {
+    u32 i = b->blocks.data[block].first_inst;
+    while (b->insts.data[i].op == OP_PHI) i++;
+    return i;
+}
+
+struct CarryNotes {
+    Opt* o;
+    View in;
+    Body* out;
+    const Operand* map;
+    const u8* aside;
+    u32* block_of;                // by instruction of `in`
+    u32* first_note;              // by block of `in`: its first note, one more at the end of all by `end_note`
+    u32* end_note;
+    u32* runs;                    // by block of `in`: how often its code is in `out`
+    u32* latest;                  // by instruction of `in`: the last one written in this block of `out` that is it, plus one
+    Array<u32>* lost;             // by block of `in`: variables' notes that were in blocks before it that are gone
+};
+
+Operand value_here(const CarryNotes* k, Operand value, u32 block_start) {
+    if (!is_value(value)) return value;
+    const u32 i = op_payload(value) - 1;
+    if (i < k->in.arg_count || k->runs[k->block_of[i]] <= 1) return k->map ? k->map[i] : value;
+    return k->latest[i] > block_start ? op_value(k->latest[i]) : 0;
+}
+
+void put_note(CarryNotes* k, u32 note, u32 at, u32 block_start) {
+    DebugNote n = k->in.notes[note];
+    if (k->aside && k->aside[k->block_of[n.at]]) {
+        if (n.flags & NOTE_JOIN) return;
+        n.value = 0;
+    }
+    n.value = value_here(k, n.value, block_start);
+    n.at = at;
+    k->out->notes.push(n);
+}
+
+// What the notes of a block that is not in `out` say, or were to say of a block like that before it, is not known in those after it.
+void find_lost(CarryNotes* k) {
+    const u32 blocks = k->in.block_count;
+    Array<u32> work = {};
+    work.init(k->o->scratch, 16);
+    k->lost = push_array_zero<Array<u32>>(k->o->scratch, blocks);
+    Array<u32> order = {};
+    order.init(k->o->scratch, blocks);
+    order_blocks(k->o, k->in, &order);
+    auto lose = [&](u32 block, u32 note) {
+        Array<u32>* list = &k->lost[block];
+        const DebugNote& n = k->in.notes[note];
+        for (u32 other : *list) {
+            const DebugNote& x = k->in.notes[other];
+            if (x.var == n.var && x.offset == n.offset && x.size == n.size) return false;
+        }
+        if (!list->arena) list->init(k->o->scratch, 4);
+        list->push(note);
+        return true;
+    };
+    for (u32 b : order) {
+        if (k->runs[b]) continue;
+        for (u32 note = k->first_note[b]; note < k->end_note[b]; note++) {
+            if (!(k->in.notes[note].flags & NOTE_JOIN) && lose(b, note) && (!work.count || work.last() != b)) work.push(b);
+        }
+    }
+    while (work.count) {
+        const u32 b = work.pop();
+        k->o->block_slots.clear();
+        inst_successor_slots(const_cast<u32*>(k->in.extra), const_cast<Inst*>(&block_end(k->in, b)), &k->o->block_slots);
+        for (const u32* to : k->o->block_slots) {
+            bool more = false;
+            for (u32 e = 0; e < k->lost[b].count; e++) more |= lose(*to, k->lost[b].data[e]);
+            if (more && !k->runs[*to]) work.push(*to);
+        }
+    }
+}
+
+void carry_notes(CarryNotes* k) {
+    Opt* o = k->o;
+    const View& in = k->in;
+    Body* out = k->out;
+    k->block_of = push_array<u32>(o->scratch, in.inst_count);
+    memset(k->block_of, 0xFF, u64{in.inst_count} * 4);
+    k->first_note = push_array_zero<u32>(o->scratch, in.block_count);
+    k->end_note = push_array_zero<u32>(o->scratch, in.block_count);
+    for (u32 b = 0; b < in.block_count; b++) {
+        const Block& block = in.blocks[b];
+        for (u32 i = 0; i < block.inst_count; i++) k->block_of[block.first_inst + i] = b;
+    }
+    for (u32 n = 0; n < in.notes.count; n++) {
+        const u32 b = k->block_of[in.notes[n].at];
+        if (!k->end_note[b]) k->first_note[b] = n;
+        k->end_note[b] = n + 1;
+    }
+    k->runs = push_array_zero<u32>(o->scratch, in.block_count);
+    k->latest = push_array_zero<u32>(o->scratch, in.inst_count);
+    for (const Block& block : out->blocks) {
+        u32 run = OPT_NONE;
+        for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
+            if (!out->from.data[i]) continue;
+            const u32 b = k->block_of[out->from.data[i] - 1];
+            if (b == OPT_NONE || b == run) continue;
+            run = b;
+            k->runs[b]++;
+        }
+    }
+    for (const Passed& p : out->passed) {
+        const u32 b = k->block_of[p.from];
+        if (b != OPT_NONE && !k->runs[b]) k->runs[b] = 1;
+    }
+    find_lost(k);
+    // (The notes are to be in the order of the instructions, which the blocks need not be in.)
+    u64* order = push_array<u64>(o->scratch, out->blocks.count);
+    for (u32 b = 0; b < out->blocks.count; b++) order[b] = u64{out->blocks.data[b].first_inst} << 32 | b;
+    std::sort(order, order + out->blocks.count);
+    u32 passed = 0;
+    for (u32 place = 0; place < out->blocks.count; place++) {
+        const u32 at_block = static_cast<u32>(order[place]);
+        const Block block = out->blocks.data[at_block];
+        const u32 start = block.first_inst, last = start + block.inst_count - 1, body = after_phis(out, at_block);
+        u32 run = OPT_NONE, next = 0, end = 0;  // the notes of the block being copied that are still to come
+        auto come_to = [&](u32 from, u32 at) {
+            const u32 b = k->block_of[from];
+            if (b == OPT_NONE) return;
+            if (b != run) {
+                for (; next < end; next++) put_note(k, next, at, start);
+                run = b;
+                next = k->first_note[b];
+                end = k->end_note[b];
+                for (u32 note : k->lost[b]) {
+                    DebugNote n = in.notes[note];
+                    n.value = 0;
+                    n.at = at;
+                    out->notes.push(n);
+                }
+            }
+            for (; next < end && in.notes[next].at <= from; next++) put_note(k, next, at, start);
+        };
+        for (u32 i = start; i <= last; i++) {
+            const u32 at = max_of(i, body);
+            for (; passed < out->passed.count && out->passed.data[passed].at <= i; passed++) come_to(out->passed.data[passed].from, at);
+            if (const u32 from = out->from.data[i]) {
+                come_to(from - 1, at);
+                k->latest[from - 1] = i + 1;
+            }
+            if (i == last) {
+                for (; next < end; next++) put_note(k, next, i, start);
+            }
+        }
+    }
+}
+
+}  // namespace
+
+void carry_over(Opt* o, const View& in, Body* out, const Operand* map, const u8* aside) {
+    for (Operand& followed : o->followed) {
+        if (is_value(followed) && map) followed = map[op_payload(followed) - 1];
+    }
+    if (!in.notes.count) return;
+    CarryNotes notes = {};
+    notes.o = o;
+    notes.in = in;
+    notes.out = out;
+    notes.map = map;
+    notes.aside = aside;
+    carry_notes(&notes);
+}
+
+void forget_notes(Opt* o, Body* b, u32 block, u32 to) {
+    if (!b->notes.count) return;
+    const Block& gone = b->blocks.data[block];
+    const u32 at = after_phis(b, to), count = b->notes.count;
+    auto before = [](const DebugNote& x, u32 inst) { return x.at < inst; };
+    const u32 place = static_cast<u32>(std::lower_bound(b->notes.begin(), b->notes.end(), at, before) - b->notes.begin());
+    const u32 first = static_cast<u32>(std::lower_bound(b->notes.begin(), b->notes.end(), gone.first_inst, before) - b->notes.begin());
+    // (Before those that are there.)
+    Array<DebugNote> forgotten = {};
+    forgotten.init(o->scratch, 8);
+    for (u32 n = first; n < count && b->notes.data[n].at < gone.first_inst + gone.inst_count; n++) {
+        DebugNote note = b->notes.data[n];
+        if (note.flags & NOTE_JOIN) continue;
+        note.at = at;
+        note.value = 0;
+        forgotten.push(note);
+    }
+    if (!forgotten.count) return;
+    b->notes.push_n(forgotten.count);
+    memmove(b->notes.data + place + forgotten.count, b->notes.data + place, u64{count - place} * sizeof(DebugNote));
+    memcpy(b->notes.data + place, forgotten.data, u64{forgotten.count} * sizeof(DebugNote));
 }
 
 void order_blocks(Opt* o, const View& v, Array<u32>* order) {
@@ -238,7 +438,8 @@ struct Driver {
 
 View function_view(const Module* m, const Function& f) {
     return View{m->insts.data + f.first_inst, m->extra.data + f.first_extra, m->blocks.data + f.first_block,
-                m->inst_locs.count ? m->inst_locs.data + f.first_inst : nullptr, f.inst_count, f.block_count, f.arg_count};
+                m->inst_locs.count ? m->inst_locs.data + f.first_inst : nullptr, f.inst_count, f.block_count, f.arg_count,
+                {m->debug_notes.data + f.first_debug_note, f.debug_note_count}, f.debug_var_count != 0};
 }
 
 // Calls visit(symbol) for every symbol a constant names.
@@ -281,7 +482,7 @@ void find_symbols(Driver* d) {
     Module* m = d->opt.m;
     u32 n = m->symbols.count;
     d->opt.sym_count = n;
-    d->opt.sym = push_array_zero<u8>(d->keep, n);
+    d->opt.sym = push_array_zero<u8>(d->keep, u64{n} + MOST_MADE_SYMBOLS);
     d->block_taken = push_array_zero<u8>(d->keep, n);
     d->uses = push_array_zero<u32>(d->keep, n);
     d->called_only = push_array<u8>(d->keep, n);
@@ -494,6 +695,7 @@ bool only_reads(Opt* o, const Function& f) {
 }
 
 // After a function's last pass: what its callers may know of it.
+constexpr u32 MOST_PURE_BLOCKS = 32;  // of a function that is looked at for whether all it does is to make its result
 void learn(Driver* d, u32 index) {
     Opt* o = &d->opt;
     Module* m = o->m;
@@ -501,22 +703,23 @@ void learn(Driver* d, u32 index) {
     const u32* extra = function_extra(m, &f);
     FnInfo* info = &o->info[index];
     bool unwinds = false, edge_out = false;
+    bool memory = f.block_count > MOST_PURE_BLOCKS, traps = false;  // it may do something with memory; it may divide
     u32 size = 0;
     u64 slots = 0;
     for (u32 i = f.arg_count; i < f.inst_count; i++) {
         const Inst& inst = m->insts.data[f.first_inst + i];
+        size += inst_size(o, extra, inst);
         switch (inst.op) {
             case OP_ALLOCA: {
                 u64 bytes = 0;
                 if (fixed_alloca(o, inst, &bytes)) slots += bytes;
                 break;
             }
-            case OP_BR: case OP_RET: case OP_UNREACHABLE: case OP_BITCAST: case OP_PTRTOINT: case OP_INTTOPTR: case OP_PHI: break;
-            case OP_PTRADD: size += op_kind(inst.b) != OPK_IMM; break;
             case OP_CALL: case OP_INVOKE: {
                 const CallWords* call = call_words(extra, inst);
                 u8 known = callee_flags(o, call);
-                size += known & SYM_INTRINSIC ? 1 : 3 + call->arg_count;
+                memory |= !(known & SYM_NOMEM) || inst.op == OP_INVOKE;
+                traps |= !(known & SYM_PURE);
                 if (!call_unwinds(o, call)) break;
                 if (inst.op == OP_CALL) unwinds = true;
                 if (inst.op == OP_CALL && call->funclet) info->pad_calls = 1;
@@ -524,17 +727,23 @@ void learn(Driver* d, u32 index) {
             }
             case OP_CATCHSWITCH:
                 info->has_pads = 1;
-                size += 4;
                 if (extra[inst.a + 1] == NO_BLOCK) edge_out = true;
                 else info->inner_unwind = 1;
                 break;
-            case OP_CLEANUPPAD: info->has_pads = 1; size += 4; break;
+            case OP_CLEANUPPAD: info->has_pads = 1; break;
             case OP_CLEANUPRET:
                 if (inst.b == NO_BLOCK) edge_out = true;
                 else info->inner_unwind = 1;
                 break;
-            default: size++; break;
+            case OP_LOAD: case OP_STORE: case OP_ATOMICRMW: case OP_CMPXCHG: case OP_FENCE: case OP_VA_ARG: case OP_INDIRECTBR:
+                memory = true;
+                break;
+            case OP_UDIV: case OP_SDIV: case OP_UREM: case OP_SREM:
+                traps = true;
+                break;
+            default: break;
         }
+        if (inst.op == OP_UNREACHABLE || inst.op == OP_ALLOCA || inst.op == OP_CATCHSWITCH || inst.op == OP_CLEANUPPAD) memory = true;
     }
     info->size = size;
     info->straight = f.block_count == 1;
@@ -542,6 +751,15 @@ void learn(Driver* d, u32 index) {
     const Symbol& s = m->symbols.data[f.symbol];
     if (!unwinds && !edge_out && opt_on(o, OPT_UNWIND) && body_is_known(s)) o->sym[f.symbol] |= SYM_NOUNWIND;
     if (opt_on(o, OPT_FORWARD) && body_is_known(s) && only_reads(o, f)) o->sym[f.symbol] |= SYM_READS;
+    // (Its blocks are in an order in which only a loop goes back, and one may never end.)
+    for (u32 b = 0; b < f.block_count && !memory; b++) {
+        const Block& block = m->blocks.data[f.first_block + b];
+        Inst end = m->insts.data[f.first_inst + block.first_inst + block.inst_count - 1];
+        o->block_slots.clear();
+        inst_successor_slots(const_cast<u32*>(extra), &end, &o->block_slots);
+        for (const u32* slot : o->block_slots) memory |= *slot <= b;
+    }
+    if (!memory && !unwinds && !edge_out && !f.coro_frame && opt_on(o, OPT_REUSE) && body_is_known(s)) o->sym[f.symbol] |= traps ? SYM_NOMEM : SYM_NOMEM | SYM_PURE;
     if (d->uses[f.symbol] == 1 && d->called_only[f.symbol] && (s.linkage == L_INTERNAL || s.linkage == L_PRIVATE)) info->only_once = 1;
 }
 
@@ -558,6 +776,9 @@ void store_body(Opt* o, Function* f, const Body* b) {
     m->blocks.append(b->blocks.data, b->blocks.count);
     m->extra.append(b->extra.data, b->extra.count);
     if (b->locs.arena) m->inst_locs.append(b->locs.data, b->locs.count);
+    f->first_debug_note = m->debug_notes.count;
+    f->debug_note_count = b->notes.count;
+    m->debug_notes.append(b->notes.data, b->notes.count);
 }
 
 constexpr u32 MOST_THREADED = 3;  // times that ways through a function are sought, as one found may show another
@@ -573,8 +794,9 @@ void optimize_function(Driver* d, u32 index) {
         o->block_slots.init(o->scratch, 64);
         o->followed.init(o->scratch, f->debug_var_count + 1);
         o->followed.push(f->coro_frame);
-        const DebugVar* vars = m->debug_vars.data + f->first_debug_var;
-        for (u32 i = 0; i < f->debug_var_count; i++) o->followed.push(vars[i].slot & DEBUG_VAR_IN_CORO ? 0 : op_value(vars[i].slot + 1));
+        o->vars.init(o->scratch, f->debug_var_count);
+        o->vars.append(m->debug_vars.data + f->first_debug_var, f->debug_var_count);
+        for (const DebugVar& var : o->vars) o->followed.push(var.slot & DEBUG_VAR_IN_CORO ? 0 : op_value(var.slot + 1));
         View v = function_view(m, *f);
         Body bodies[6] = {}, unrolled[3] = {};
         if (opt_inline(o, v, &bodies[0], &f->personality)) v = body_view(&bodies[0], o);
@@ -600,16 +822,17 @@ void optimize_function(Driver* d, u32 index) {
             opt_jumps(o, &rebuilt);
             chose = opt_clean(o, body_view(&rebuilt, o), &bodies[2]);
         }
-        Body wide = {}, addressed = {}, compared = {};
+        Body wide = {}, addressed = {}, split = {}, compared = {};
         Body* last = opt_widen(o, &bodies[2], &wide) ? &wide : &bodies[2];
         if (opt_hoist(o, body_view(last, o), &bodies[4])) last = &bodies[4];
         if (opt_address(o, last, &addressed)) last = &addressed;
+        if (opt_split(o, body_view(last, o), &split)) last = &split;
         if (opt_compare(o, last, &compared)) last = &compared;
         store_body(o, f, last);
         f->coro_frame = o->followed.data[0];
         u32 first_var = m->debug_vars.count;
-        for (u32 i = 0; i < f->debug_var_count; i++) {
-            DebugVar var = m->debug_vars.data[f->first_debug_var + i];
+        for (u32 i = 0; i < o->vars.count; i++) {
+            DebugVar var = o->vars.data[i];
             Operand slot = o->followed.data[i + 1];
             if (!(var.slot & DEBUG_VAR_IN_CORO)) {
                 bool there = is_value(slot) && m->insts.data[f->first_inst + op_payload(slot) - 1].op == OP_ALLOCA;
@@ -617,7 +840,13 @@ void optimize_function(Driver* d, u32 index) {
             }
             m->debug_vars.push(var);
         }
+        // (A slot that is left, but what was stored there is not, has nothing to show.)
+        for (u32 n = 0; n < f->debug_note_count; n++) {
+            const DebugNote& note = m->debug_notes.data[f->first_debug_note + n];
+            if (!(note.flags & NOTE_JOIN)) m->debug_vars.data[first_var + note.var].slot = DEBUG_VAR_NO_SLOT;
+        }
         f->first_debug_var = first_var;
+        f->debug_var_count = o->vars.count;
         temp_end(temp);
         // (These were in what was just given back.)
         o->slots.init(o->scratch);
@@ -688,8 +917,39 @@ void drop_functions(Driver* d) {
 
 }  // namespace
 
+u32 inst_size(const Opt* o, const u32* extra, const Inst& inst) {
+    switch (inst.op) {
+        case OP_ALLOCA: case OP_BR: case OP_RET: case OP_UNREACHABLE: case OP_BITCAST: case OP_PTRTOINT: case OP_INTTOPTR: case OP_PHI: case OP_CLEANUPRET: return 0;
+        case OP_PTRADD: return op_kind(inst.b) != OPK_IMM;
+        case OP_TRUNC: return inst.type == T_I1;              // (the same register)
+        case OP_ZEXT: return inst.b != T_I32 && inst.b != T_I1;  // (32 bits have zeroes above them, and so has a flag)
+        case OP_CALL: case OP_INVOKE: {
+            const CallWords* call = call_words(extra, inst);
+            return callee_flags(o, call) & SYM_INTRINSIC ? 1 : 3 + call->arg_count;
+        }
+        case OP_CATCHSWITCH: case OP_CLEANUPPAD: return 4;
+        default: return 1;
+    }
+}
+
+u32 intrinsic_symbol(Opt* o, const char* name, TypeId type, u32 count) {
+    Module* m = o->m;
+    char text[48] = {};
+    const int len = snprintf(text, sizeof(text), "llvm.%s.i%u", name, static_cast<u32>(m->types.data[type].count));
+    const u32 found = symbol_named(m, Str{text, static_cast<u64>(len)});
+    Symbol* s = &m->symbols.data[found];
+    if (s->kind != SYM_NONE) return found;
+    TypeId types[4] = {type, type, type, type};
+    UC_CHECK(count < 4 && found == o->sym_count);
+    s->kind = SYM_FUNCTION;
+    s->intrinsic = I_OTHER;
+    s->type = type_function(m, types, count + 1, false);
+    o->sym[o->sym_count++] = intrinsic_flags(Str{text + 5, static_cast<u64>(len) - 5});
+    return found;
+}
+
 bool opt_passes(const char* letters, u32* off) {
-    static constexpr char names[] = "ipfrlbudtjhwsac";
+    static constexpr char names[] = "ipfrlbudtjhwsacmk";
     for (; *letters; letters++) {
         const char* at = strchr(names, *letters);
         if (!at) return false;
@@ -718,6 +978,11 @@ void opt_module(Module* m, const OptOptions& options, Arena* scratch, OptStats* 
     for (u32 index : d->order) optimize_function(d, index);
     for (u32 i = 1; i < m->functions.count; i++) stats->insts_after += m->functions.data[i].inst_count;
     d->opt.slots.init(scratch, 256);
+    for (u32 i = 1; i < m->functions.count; i++) {
+        if (d->opt.info[i].skip) continue;
+        opt_join(&d->opt, m->functions.data[i], function_view(m, m->functions.data[i]));
+        if (!d->opt.info[i].has_pads) opt_tail(&d->opt, m->functions.data[i], function_view(m, m->functions.data[i]));
+    }
     drop_functions(d);
     temp_end(temp);
 }

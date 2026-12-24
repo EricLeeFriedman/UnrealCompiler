@@ -5,6 +5,10 @@
 // The callee was optimized before (opt.cpp goes callees first), so what is copied is as small as it gets.
 #include "backend/opt_body.h"
 
+#include "base/hash_map.h"
+
+#include <algorithm>
+
 namespace uc::be {
 
 namespace {
@@ -34,6 +38,15 @@ struct Frame {
 struct BlockPatch { u32 word; u32* block; };  // the word is to be what *block is at the end
 struct PhiPatch { u32 inst; u32 frame; u32 from; };
 
+// The lines of a callee at one site: they are those of a function that was inlined there.
+struct SiteLines {
+    u32 call;                 // the call's line; 0: the callee's code gets that for its own
+    u32 site;                 // in Module::debug_sites
+    HashMap<u32, u32> locs;   // entries of Module::debug_locs in the callee, to what they are here
+    HashMap<u32, u32> sites;  // and of Module::debug_sites
+    u32 last, last_new;       // the one looked up last
+};
+
 struct Inliner {
     Opt* o;
     Module* m;
@@ -44,6 +57,8 @@ struct Inliner {
     Array<u32> exits;
     Array<BlockPatch> patches;
     Array<PhiPatch> phis;
+    Array<DebugVar> vars;       // of the callees
+    Array<Operand> var_slots;   // beside them: what Opt::followed gets
 };
 
 u32 cur_block(const Inliner* n) { return n->out->blocks.count - 1; }
@@ -51,6 +66,137 @@ void put_br(Inliner* n, u32* to, u32 loc) {
     u32 at = body_put(n->out, make_inst(OP_BR, T_VOID, 0, 0), loc);
     n->patches.push(BlockPatch{at * 4 + 2, to});
     body_close(n->out);
+}
+
+constexpr u32 LOOKED_AT = 4;  // times the size up to which a function is copied, that one may have to be gone through for a call
+
+// The size a function would have where it is copied: arguments that are constants decide branches in it and make
+// numbers, and what an argument points to may be a stack slot of the caller's, which then is a value.
+u32 size_here(Opt* o, const View& v, const Inst& inst, const Function& f) {
+    Module* m = o->m;
+    const CallArg* args = call_args(v.extra, inst);
+    enum : u8 { ANY, NUMBER, SLOT, NOT_NULL };  // SLOT: an address in the slot argument `number` points to
+    struct Value { u8 kind; i64 number; };
+    Temp temp = temp_begin(o->scratch);
+    Value* values = push_array_zero<Value>(o->scratch, f.inst_count);
+    bool* reached = push_array_zero<bool>(o->scratch, f.block_count);
+    u32* saved = push_array_zero<u32>(o->scratch, u64{f.arg_count} + 1);  // by argument: loads and stores through it
+    // (What these two grow into here is given back with the rest, so they are as before when it is.)
+    const Array<Operand*> slots = o->slots;
+    const Array<u32*> block_slots = o->block_slots;
+    bool any = false;
+    for (u32 k = 0; k < f.arg_count; k++) {
+        const Operand a = args[k].value;
+        Operand base = a;
+        i64 at = 0;
+        if (args[k].type == T_PTR) address_of(m, v.insts, a, &base, &at);
+        if (int_value(m, a, args[k].type, &values[k].number)) values[k].kind = NUMBER;
+        else if (is_value(base) && v.insts[op_payload(base) - 1].op == OP_ALLOCA) values[k] = Value{SLOT, k};
+        else if (op_kind(a) == OPK_GLOBAL) values[k].kind = NOT_NULL;
+        any |= values[k].kind != ANY;
+    }
+    u32 size = 0;
+    if (!any) {
+        temp_end(temp);
+        return ~0u;
+    }
+    const Inst* insts = m->insts.data + f.first_inst;
+    const Block* blocks = m->blocks.data + f.first_block;
+    const u32* extra = function_extra(m, &f);
+    constexpr u32 LOST = 1u << 31;  // the address of the slot goes elsewhere
+    auto of = [&](Operand x, TypeId t) {
+        Value y = {};
+        if (is_value(x)) return values[op_payload(x) - 1];
+        if (int_value(m, x, t, &y.number)) y.kind = NUMBER;
+        return y;
+    };
+    auto cut = [&](i64 number, TypeId t) {
+        const u32 bits = m->types.data[t].kind == TY_INT ? static_cast<u32>(m->types.data[t].count) : 64;
+        return Value{NUMBER, static_cast<i64>(static_cast<u64>(number) << (64 - bits)) >> (64 - bits)};
+    };
+    reached[0] = true;
+    // (Only a loop goes back, to a block that was reached before.)
+    for (u32 b = 0; b < f.block_count; b++) {
+        if (!reached[b]) continue;
+        for (u32 i = blocks[b].first_inst; i < blocks[b].first_inst + blocks[b].inst_count; i++) {
+            const Inst& x = insts[i];
+            if (x.op == OP_CONDBR || x.op == OP_SWITCH) {
+                const Value on = of(x.a, x.op == OP_CONDBR ? T_I1 : x.type);
+                if (on.kind == NUMBER) {
+                    u32 to = on.number ? x.b : x.type;
+                    if (x.op == OP_SWITCH) {
+                        const u32* w = extra + x.b;
+                        to = w[0];
+                        for (u32 k = 0; k < w[1]; k++) {
+                            i64 which = 0;
+                            if (int_value(m, w[2 + 2 * k], x.type, &which) && which == on.number) to = w[3 + 2 * k];
+                        }
+                    }
+                    reached[to] = true;
+                    continue;
+                }
+            }
+            if (op_is_terminator(x.op)) {
+                Inst end = x;
+                o->block_slots.clear();
+                inst_successor_slots(const_cast<u32*>(extra), &end, &o->block_slots);
+                for (const u32* slot : o->block_slots) reached[*slot] = true;
+            }
+            if (x.op == OP_ICMP) {
+                const Value p = of(x.a, x.type), q = of(x.b, x.type);
+                if (p.kind == NUMBER && q.kind == NUMBER) values[i] = Value{NUMBER, compare_ints(x.sub, p.number, q.number) ? -1 : 0};
+                else if ((p.kind == SLOT || p.kind == NOT_NULL) && q.kind == NUMBER && q.number == 0 && (x.sub == P_EQ || x.sub == P_NE)) values[i] = Value{NUMBER, x.sub == P_NE ? -1 : 0};
+                else size++;
+                continue;
+            }
+            if ((x.op >= OP_ADD && x.op <= OP_XOR) || x.op == OP_TRUNC || x.op == OP_ZEXT || x.op == OP_SEXT) {
+                const bool one = x.op >= OP_TRUNC;
+                const Value p = of(x.a, one ? static_cast<TypeId>(x.b) : x.type), q = one ? Value{NUMBER, 0} : of(x.b, x.type);
+                const u32 bits = m->types.data[one ? x.b : x.type].kind == TY_INT ? static_cast<u32>(m->types.data[one ? x.b : x.type].count) : 0;
+                if (p.kind == NUMBER && q.kind == NUMBER && bits && bits <= 64) {
+                    const u64 n = static_cast<u64>(p.number), k = static_cast<u64>(q.number);
+                    switch (x.op) {
+                        case OP_ADD: values[i] = cut(static_cast<i64>(n + k), x.type); break;
+                        case OP_SUB: values[i] = cut(static_cast<i64>(n - k), x.type); break;
+                        case OP_AND: values[i] = cut(static_cast<i64>(n & k), x.type); break;
+                        case OP_OR: values[i] = cut(static_cast<i64>(n | k), x.type); break;
+                        case OP_XOR: values[i] = cut(static_cast<i64>(n ^ k), x.type); break;
+                        case OP_SHL: if (k < bits) values[i] = cut(static_cast<i64>(n << k), x.type); break;
+                        case OP_TRUNC: case OP_SEXT: if (m->types.data[x.type].count <= 64) values[i] = cut(p.number, x.type); break;
+                        case OP_ZEXT: if (m->types.data[x.type].count <= 64) values[i] = cut(static_cast<i64>(n << (64 - bits) >> (64 - bits)), x.type); break;
+                        default: break;
+                    }
+                    if (values[i].kind == NUMBER) continue;
+                }
+            }
+            size += inst_size(o, extra, x);
+            if (x.op == OP_LOAD || x.op == OP_STORE) {
+                if (const Value to = of(x.op == OP_LOAD ? x.a : x.b, T_PTR); to.kind == SLOT) saved[to.number]++;
+                if (x.op == OP_LOAD) continue;
+                if (const Value stored = of(x.a, x.type); stored.kind == SLOT) saved[stored.number] |= LOST;
+                continue;
+            }
+            if (x.op == OP_PTRADD) {
+                if (const Value to = of(x.a, T_PTR); to.kind == SLOT && op_kind(x.b) == OPK_IMM) {
+                    values[i] = to;
+                    continue;
+                }
+            }
+            Inst any_inst = x;
+            o->slots.clear();
+            inst_operand_slots(m, const_cast<u32*>(extra), &any_inst, &o->slots);
+            for (const Operand* slot : o->slots) {
+                if (is_value(*slot) && values[op_payload(*slot) - 1].kind == SLOT) saved[values[op_payload(*slot) - 1].number] |= LOST;
+            }
+        }
+    }
+    for (u32 k = 0; k < f.arg_count; k++) {
+        if (values[k].kind == SLOT && !(saved[k] & LOST)) size -= saved[k];
+    }
+    o->slots = slots;
+    o->block_slots = block_slots;
+    temp_end(temp);
+    return size;
 }
 
 // Whether a call is replaced by the body of what it calls. `cold`: where it is, the program seldom is.
@@ -81,11 +227,31 @@ bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size,
     *callee = s.body;
     if (to.always) return true;
     if (to.slots && (to.slots > MOST_SLOTS || taken_in + to.slots > MOST_SLOTS)) return false;
-    i32 size = static_cast<i32>(to.size) - 4 - static_cast<i32>(call->arg_count);
+    const i32 call_size = 6 + static_cast<i32>(call->arg_count);
+    i32 size = static_cast<i32>(to.size) - call_size;
     i32 most = cold ? SIZE_COLD : to.only_once ? SIZE_ONLY_ONCE : to.hint ? SIZE_HINT : SIZE_PLAIN;
     if (to.straight) most += most / 2;
     if (caller_size > SIZE_CALLER) most = SIZE_COLD;
+    if (size > most && most && size <= most * static_cast<i32>(LOOKED_AT) && call->arg_count) {
+        const u32 here = size_here(o, v, inst, body);
+        if (here != ~0u) size = static_cast<i32>(here) - call_size;
+    }
     return size <= most;
+}
+
+// The notes of the function being copied that are before instruction `i`, from `next` on. `first_var`: where its variables are.
+void take_notes(Inliner* n, u32 frame, Slice<const DebugNote> notes, u32* next, u32 i, u32 first_var) {
+    for (; *next < notes.count && notes[*next].at == i; ++*next) {
+        DebugNote note = notes[*next];
+        note.at = n->out->insts.count;
+        note.var += first_var;
+        if (is_value(note.value)) note.value = n->frames.data[frame].map[op_payload(note.value) - 1];
+        n->out->notes.push(note);
+    }
+}
+// The first of them in a block.
+u32 first_note(Slice<const DebugNote> notes, const Block& block) {
+    return static_cast<u32>(std::lower_bound(notes.begin(), notes.end(), block.first_inst, [](const DebugNote& x, u32 i) { return x.at < i; }) - notes.begin());
 }
 
 // Copies instruction `i` of a frame. Its phis' pairs and the blocks it names wait for the end.
@@ -127,6 +293,32 @@ u32 push_frame(Inliner* n, const View& v) {
     return n->frames.push(f);
 }
 
+u32 line_here(Module* m, SiteLines* lines, u32 loc);
+
+u32 site_here(Module* m, SiteLines* lines, u32 site) {
+    if (!site) return lines->site;
+    if (const u32* known = lines->sites.find(site)) return *known;
+    DebugSite made = m->debug_sites.data[site];
+    made.loc = line_here(m, lines, made.loc);
+    return *lines->sites.put(site, m->debug_sites.push(made));
+}
+
+u32 line_here(Module* m, SiteLines* lines, u32 loc) {
+    if (!lines->site) return lines->call;
+    if (!loc) return 0;
+    if (loc == lines->last) return lines->last_new;
+    const u32* known = lines->locs.find(loc);
+    u32 here = known ? *known : 0;
+    if (!known) {
+        DebugLoc made = m->debug_locs.data[loc];
+        made.site = site_here(m, lines, made.site);
+        here = *lines->locs.put(loc, m->debug_locs.push(made));
+    }
+    lines->last = loc;
+    lines->last_new = here;
+    return here;
+}
+
 // Writes the callee of a site where the call is; what the call returned is `*result`.
 void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand* result) {
     Opt* o = n->o;
@@ -137,11 +329,19 @@ void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand*
     const Frame caller = n->frames.data[0];
     const CallWords* call = call_words(caller.v.extra, call_inst);
     const CallArg* args = call_args(caller.v.extra, call_inst);
-    View v = {m->insts.data + callee.first_inst, m->extra.data + callee.first_extra, m->blocks.data + callee.first_block, nullptr,
+    const u32* locs = m->inst_locs.count ? m->inst_locs.data + callee.first_inst : nullptr;
+    View v = {m->insts.data + callee.first_inst, m->extra.data + callee.first_extra, m->blocks.data + callee.first_block, locs,
               callee.inst_count, callee.block_count, callee.arg_count};
     u32 frame = push_frame(n, v);
     const Frame f = n->frames.data[frame];
     for (u32 k = 0; k < call->arg_count; k++) f.map[k] = is_value(args[k].value) ? caller.map[op_payload(args[k].value) - 1] : args[k].value;
+    SiteLines lines = {};
+    lines.call = loc;
+    if (loc && callee.subprogram) {
+        lines.site = m->debug_sites.push(DebugSite{callee.subprogram, loc});
+        lines.locs.init(o->scratch);
+        lines.sites.init(o->scratch);
+    }
     Operand funclet = is_value(call->funclet) ? caller.map[op_payload(call->funclet) - 1] : call->funclet;
     bool invoke = call_inst.op == OP_INVOKE;
     u32* unwind = invoke ? &caller.first_new[call->unwind] : nullptr;
@@ -158,12 +358,16 @@ void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand*
     Return* returned = push_array<Return>(o->scratch, returns);
     u32 return_count = 0, slot = site->first_slot;
     TypeId type = T_VOID;
+    const Slice<const DebugNote> notes = {m->debug_notes.data + callee.first_debug_note, lines.site ? callee.debug_note_count : 0};
+    const u32 first_var = o->vars.count + n->vars.count;
     for (u32 b : order) {
         if (b != 0) body_open(out);
         f.first_new[b] = cur_block(n);
         const Block& block = v.blocks[b];
+        u32 note = first_note(notes, block);
         for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
             const Inst& inst = v.insts[i];
+            take_notes(n, frame, notes, &note, i, first_var);
             if (inst.op == OP_ALLOCA) {
                 f.map[i] = op_value(++slot);
                 continue;
@@ -175,7 +379,7 @@ void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand*
                 if (!falls_out) put_br(n, after, loc);
                 continue;
             }
-            u32 at = copy(n, frame, i, loc);
+            u32 at = copy(n, frame, i, locs ? line_here(m, &lines, locs[i]) : 0);
             f.map[i] = op_value(at + 1);
             Inst* put = &out->insts.data[at];
             u32* x = out->extra.data;
@@ -216,6 +420,15 @@ void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand*
         f.last_new[b] = cur_block(n);
     }
     site->exit_count = n->exits.count - site->first_exit;
+    for (u32 k = 0; k < callee.debug_var_count && lines.site; k++) {
+        DebugVar var = m->debug_vars.data[callee.first_debug_var + k];
+        var.site = site_here(m, &lines, var.site);
+        // (One in the frame of a coroutine is found from there by the coroutine alone.)
+        bool there = !(var.slot & DEBUG_VAR_IN_CORO);
+        n->var_slots.push(there ? f.map[var.slot] : 0);
+        if (!there) var.slot = DEBUG_VAR_NO_SLOT;
+        n->vars.push(var);
+    }
     if (falls_out) {
         *result = returned[0].value;
         return;
@@ -307,11 +520,15 @@ bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality) {
     }
     if (!n->sites.count) return false;
     o->stats->calls_inlined += n->sites.count;
-    body_init(out, o->scratch, in);
+    View like = in;
+    for (const Site& site : n->sites) like.noted |= m->functions.data[site.callee].debug_var_count != 0;
+    body_init(out, o->scratch, like);
     n->frames.init(o->scratch, n->sites.count + 1);
     n->exits.init(o->scratch, 16);
     n->patches.init(o->scratch, in.block_count * 2 + 16);
     n->phis.init(o->scratch, 16);
+    n->vars.init(o->scratch);
+    n->var_slots.init(o->scratch);
     push_frame(n, in);
     const Frame caller = n->frames.data[0];
     for (u32 i = 0; i < in.arg_count; i++) caller.map[i] = op_value(body_put(out, in.insts[i], 0) + 1);
@@ -329,8 +546,10 @@ bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality) {
         if (b != 0) body_open(out);
         caller.first_new[b] = cur_block(n);
         const Block& block = in.blocks[b];
+        u32 note = first_note(in.notes, block);
         for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
             u32 loc = in.locs ? in.locs[i] : 0;
+            take_notes(n, 0, in.notes, &note, i, 0);
             if (!n->site_of[i]) {
                 caller.map[i] = op_value(copy(n, 0, i, loc) + 1);
                 continue;
@@ -345,6 +564,8 @@ bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality) {
     for (Operand& followed : o->followed) {
         if (is_value(followed)) followed = caller.map[op_payload(followed) - 1];
     }
+    o->vars.append(n->vars.data, n->vars.count);
+    o->followed.append(n->var_slots.data, n->var_slots.count);
     return true;
 }
 

@@ -39,7 +39,9 @@ bool md_is_flag(Str line, Str name);
 Str md_list(const Module* m, Str value);
 // Steps through a list. `at` starts at 0; false after the last one. A null is node 0.
 bool md_list_next(Str list, u64* at, u32* node);
-// What a DILocation says. `node` is not 0.
-DebugLoc md_location(const Module* m, u32 node);
+// What a DILocation says, but for `site`: `inlined_at` is the node of the call it was inlined at, or 0. `node` is not 0.
+DebugLoc md_location(const Module* m, u32 node, u32* inlined_at);
+// The function a scope is in, or 0.
+u32 md_function_of(const Module* m, u32 scope);
 
 }  // namespace uc::be

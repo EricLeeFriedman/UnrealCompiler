@@ -614,21 +614,8 @@ TypeId parse_type(Reader* r) {
 // ---- symbols --------------------------------------------------------------------------------------
 
 u32 symbol_for(Reader* r, Str name) {
-    Module* m = r->m;
-    StrId id = strtab_intern(&m->strings, name);
-    if (id.value >= m->symbol_of_name.count) {
-        u32 old = m->symbol_of_name.count;
-        u32 grown = max_of(id.value + 1, old * 2);
-        memset(m->symbol_of_name.push_n(grown - old), 0, u64{grown - old} * sizeof(u32));
-    }
-    u32 symbol = m->symbol_of_name.data[id.value];
-    if (symbol == 0) [[unlikely]] {
-        Symbol s = {};
-        s.name = id;
-        symbol = m->symbols.push(s);
-        m->symbol_of_name.data[id.value] = symbol;
-        if (symbol > OP_PAYLOAD) fail(r, "too many symbols");
-    }
+    const u32 symbol = symbol_named(r->m, name);
+    if (symbol > OP_PAYLOAD) [[unlikely]] fail(r, "too many symbols");
     return symbol;
 }
 
@@ -743,7 +730,13 @@ void read_debug_var(Reader* r) {
     p += 14;
     bool pointer = strncmp(p, "DW_OP_deref", 11) == 0;
     if (pointer) p += 11;
-    if (*p == ')' && node && node < DEBUG_VAR_POINTER) r->m->debug_vars.push(DebugVar{l->id - 1, node | (pointer ? DEBUG_VAR_POINTER : 0)});
+    if (*p != ')' || !node || node >= DEBUG_VAR_POINTER) return;
+    // Its place, which says whether its function was inlined: the record's last argument, or the call's !dbg.
+    p++;
+    constexpr Str after = str_lit("), !dbg ");
+    if (strncmp(p, ", ", 2) == 0) p += 2;
+    else if (strncmp(p, after.data, after.len) == 0) p += after.len;
+    r->m->debug_vars.push(DebugVar{l->id - 1, node | (pointer ? DEBUG_VAR_POINTER : 0), *p == '!' ? md_ref(Str{p, static_cast<u64>(r->end - p)}) : 0});
 }
 
 // The id of a local used at slot `loc`; when it is not defined yet, the link that goes in the slot for now.
@@ -1322,6 +1315,66 @@ u64 parse_c_string(Reader* r, u64* size) {
     return start;
 }
 
+void parse_init(Reader* r, TypeId type, u64 base, u64 offset);
+
+// `bytes` as a constant of `type`: a number, or a vector of numbers.
+Operand constant_of_bytes(Reader* r, TypeId type, const u8* bytes) {
+    Module* m = r->m;
+    const Type t = m->types.data[type];
+    Const c = {};
+    c.type = type;
+    if (t.kind == TY_VECTOR) {
+        // (Its elements are numbers, which add nothing to const_elems themselves.)
+        c.kind = CK_AGG;
+        c.bits = m->const_elems.count;
+        const u64 each = type_size(m, static_cast<TypeId>(t.elem));
+        for (u64 i = 0; i < t.count && !r->failed; i++) {
+            m->const_elems.push(constant_of_bytes(r, static_cast<TypeId>(t.elem), bytes + i * each));
+        }
+        return op_const(m->consts.push(c));
+    }
+    const bool fp = t.kind == TY_FLOAT || t.kind == TY_DOUBLE || t.kind == TY_HALF;
+    if (!fp && (t.kind != TY_INT || t.count > 64 || t.count % 8)) {
+        fail(r, "a constant bitcast to a type that is not whole numbers of up to 64 bits");
+        return 0;
+    }
+    u64 bits = 0;
+    memcpy(&bits, bytes, fp ? t.size : t.count / 8);
+    if (!fp) return int_operand(r, type, bits, static_cast<u32>(t.count));
+    c.kind = CK_FP;
+    c.bits = bits;
+    return op_const(m->consts.push(c));
+}
+
+// At the `(` of a bitcast of numbers or a vector of them to `type`: the constant it makes.
+Operand parse_constant_bitcast(Reader* r, TypeId type) {
+    Module* m = r->m;
+    expect(r, '(');
+    const TypeId from = parse_type(r);
+    const u64 size = type_size(m, from);
+    if (r->failed || size > 64 || size != type_size(m, type)) {
+        fail(r, "a constant bitcast we do not read");
+        return 0;
+    }
+    // Written where the bytes of variables go, and taken away again.
+    const u32 start = m->data.count, relocs = m->relocs.count;
+    memset(m->data.push_n(static_cast<u32>(size)), 0, size);
+    parse_init(r, from, start, 0);
+    u8 bytes[64] = {};
+    memcpy(bytes, m->data.data + start, size);
+    m->data.truncate(start);
+    if (m->relocs.count != relocs) fail(r, "a constant bitcast of an address");
+    skip(r);
+    if (!AT_WORD(r, "to")) {
+        fail(r, "expected 'to'");
+        return 0;
+    }
+    r->p += 2;
+    parse_type(r);
+    expect(r, ')');
+    return r->failed ? 0 : constant_of_bytes(r, type, bytes);
+}
+
 // A value of `type` used at slot `loc` (CHAIN_END: where no value of the function may be).
 Operand parse_operand(Reader* r, TypeId type, u32 loc) {
     skip_inline(r);
@@ -1383,6 +1436,10 @@ Operand parse_operand(Reader* r, TypeId type, u32 loc) {
     if (!kw) {
         fail(r, "expected a value", Str{r->p, min_of<u64>(static_cast<u64>(r->end - r->p), 24)});
         return 0;
+    }
+    if (kw->id == KK_BITCAST && t.kind != TY_PTR) {
+        r->p += len;
+        return parse_constant_bitcast(r, type);
     }
     switch (kw->id) {
         case KK_TRUE:
@@ -1591,6 +1648,24 @@ void parse_init(Reader* r, TypeId type, u64 base, u64 offset) {
         parse_init(r, elem_type, base, offset);
         expect(r, ')');
         for (u64 i = 1; i < t.count; i++) memcpy(m->data.data + base + offset + i * elem_size, m->data.data + base + offset, elem_size);
+        return;
+    }
+    if (AT_WORD(r, "bitcast")) {
+        // The bytes are the same whatever the type.
+        r->p += 7;
+        expect(r, '(');
+        const TypeId from = parse_type(r);
+        if (!r->failed && type_size(m, from) != type_size(m, type)) fail(r, "a bitcast between types of two sizes");
+        if (r->failed) return;
+        parse_init(r, from, base, offset);
+        skip(r);
+        if (!AT_WORD(r, "to")) {
+            fail(r, "expected 'to'");
+            return;
+        }
+        r->p += 2;
+        parse_type(r);
+        expect(r, ')');
         return;
     }
     Rel rel = {};
@@ -3705,6 +3780,27 @@ void mark_metadata(Reader* r, Str text, u32 depth) {
     }
 }
 
+// Which entries of debug_locs and debug_sites the nodes became, by node plus one; 0: not yet.
+struct LocsMade { u32 *locs, *sites, count; };
+
+// The entry of debug_locs of a DILocation, with the calls it was inlined at.
+u32 make_loc(Module* m, LocsMade* made, u32 node, u32 depth) {
+    if (!node || node > made->count) return 0;
+    if (made->locs[node]) return made->locs[node];
+    u32 at = 0;
+    DebugLoc loc = md_location(m, node, &at);
+    if (at && at <= made->count && depth < 1000) {  // (Nothing has checked that calls inlined into each other end.)
+        if (!made->sites[at]) {
+            u32 call = make_loc(m, made, at, depth + 1), function = md_function_of(m, loc.scope);
+            // (Without a line for the call there is no place to say that it was inlined at.)
+            if (call && function) made->sites[at] = m->debug_sites.push(DebugSite{function, call});
+        }
+        loc.site = made->sites[at];
+        if (!loc.site) loc.line = 0;
+    }
+    return made->locs[node] = m->debug_locs.push(loc);
+}
+
 // Keeps the metadata when the object should have debug information: there is a compile unit, and the
 // module's flags ask for CodeView. inst_locs has metadata nodes until now.
 void keep_debug_info(Reader* r) {
@@ -3737,14 +3833,13 @@ void keep_debug_info(Reader* r) {
 
     m->debug_locs.push(DebugLoc{});
     inst_locs_fill(m, m->insts.count, 0);
-    u32* made = push_array_zero<u32>(r->scratch, u64{count} + 1);  // by node plus one: its entry of debug_locs
-    for (u32& loc : m->inst_locs) {
-        if (loc == 0 || loc > count) {
-            loc = 0;
-            continue;
-        }
-        if (!made[loc]) made[loc] = m->debug_locs.push(md_location(m, loc));
-        loc = made[loc];
+    m->debug_sites.push(DebugSite{});
+    LocsMade made = {push_array_zero<u32>(r->scratch, u64{count} + 1), push_array_zero<u32>(r->scratch, u64{count} + 1), count};
+    for (u32& loc : m->inst_locs) loc = make_loc(m, &made, loc, 0);
+    // (Until now `site` is the node of the variable's own DILocation. One that is in no code needs no site.)
+    for (DebugVar& var : m->debug_vars) {
+        u32 loc = m->debug_sites.count > 1 ? make_loc(m, &made, var.site, 0) : 0;
+        var.site = m->debug_locs.data[loc].site;
     }
 }
 

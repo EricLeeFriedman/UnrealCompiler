@@ -74,7 +74,9 @@ class Fixture:
         path = self.root / (name + ".json")
         path.write_text(json.dumps({"Environment": {}, "Actions": actions}), encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
-        env.update(UCC_TEST_PREDEFINES=str(PREDEFINES), UCC_DISABLE="1", UCC_BACKEND=backend, SOURCE_DATE_EPOCH="0")
+        env.update(UCC_TEST_PREDEFINES=str(PREDEFINES), UCC_DISABLE="1", SOURCE_DATE_EPOCH="0")
+        if backend:
+            env.update(UCC_BACKEND=backend)
         report = self.root / (name + ".report.json")
         r = subprocess.run([str(self.args.ucc_build), "run", str(path), "--jobs", "4", "--report", str(report), *options],
                            env=env, capture_output=True, text=True, timeout=280)
@@ -137,6 +139,9 @@ def real(t):
         t.check(int(m[1]) >= COUNT - bad - 1 and int(m[2]) <= 4 + bad + 1, "nearly all compiles, in few processes: %s" % m[0])
     r, _ = t.build("llvm", list(compiles()), backend="llvm")
     t.check("processes that stayed" not in r.stdout, "none with LLVM")
+    t.configure(t.root / "auto.log", ["backend = auto"])
+    r, _ = t.build("auto", list(compiles()), backend=None)
+    t.check("processes that stayed" in r.stdout, "with `backend` in ucc.cfg too: %s" % r.stdout[-600:])
     r, _ = t.build("few", list(compiles())[:20])
     t.check("processes that stayed" not in r.stdout, "none in a small build")
 

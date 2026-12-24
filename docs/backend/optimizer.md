@@ -93,7 +93,8 @@ For each function:
 1. **Inline.** The function is copied with the bodies of the calls it takes in spliced into place. The
    callee must be defined in the module. `__forceinline` is always taken; otherwise the callee's size
    after its own optimization, less what the call itself costs, must be small: 45 instructions, 65 when the
-   programmer wrote `inline`, and half as many again when it is one block, as LLVM has it. A callee's fixed stack
+   programmer wrote `inline`, and half as many again when it is one block, as LLVM has it. The size is counted for this call (`size_here`): what
+   a constant that is passed decides, and loads and stores through a pointer to one of the caller's own slots, are likely to go. A callee's fixed stack
    slots move to the caller's entry, and one with more than 4 KB of them, or that brings the caller past 4 KB
    taken in, is not inlined: they would be there for as long as the caller runs. In a caller that handles exceptions, the callee's calls unwind to
    where the call did, and inside a funclet they are given that funclet. Not taken in: `noinline`,
@@ -119,18 +120,21 @@ For each function:
    - *reuse*: an instruction with the same operation and operands as one that dominates it is that
      one. A load is the last value stored or loaded there, when nothing between can have changed it, and two halves
      loaded from beside each other are one load (`load_whole`). What is written to a slot nothing reads is not written;
+   - *bits moved around*: shifts and masks that turn a number around, or its bytes, are one instruction
+     (`move_bits`): each byte of an `or` is followed to where it came from, so it does not matter in what order it was written;
    - *branches*: a branch on a known condition goes one way, and blocks no longer reached are never
      visited, so their code costs nothing.
 3. **Clean.** Backward: what nothing uses is dropped, blocks with one way in are joined to the block
    before, empty blocks disappear, and a small `if` that only chooses a value becomes a `select`.
 4. **Learn.** What callers can use is noted: that the function only reads what they can see and comes back (`only_reads`), so they still know
    what they loaded before the call; that the function never unwinds (so an `invoke` of it is a
-   `call`, and the cleanup only it could reach goes away), that it only reads memory.
+   `call`, and the cleanup only it could reach goes away), and that all it does is to make its result: a small function
+   with no loads and stores, that calls only such functions and certainly returns.
 
 At the end, `linkonce_odr` and internal functions nothing refers to any more are dropped, which is
 where inlining pays back its cost: they are not generated, written or linked.
 
-Not there yet: "only reads memory" of 4, the list of functions inlined.
+Not there yet: the list of functions inlined, and "only reads memory".
 
 Later, and only if the measurements ask: strength reduction. Vectorizing plain
 loops is not planned; the target does not count them.
@@ -139,8 +143,8 @@ loops is not planned; the target does not count them.
 one says so. Volatile and atomic accesses are never moved, merged or dropped. Memory whose address
 escaped is changed by every call and by any store that could overlap it.
 
-**Debug information.** The line of an inlined instruction is the line of the outermost call, as the
-module's own inlined code already has it. A variable that became values has no place in the frame, and
+**Debug information.** An inlined instruction keeps its line and gets an entry that says at which call it was inlined
+(`line_here` in `opt_inline.cpp`), and the callee's variables become the caller's, with the same entry. A variable that became values has no place in the frame, and
 says that it is optimized out.
 
 **Later stages use this too.** Each function keeps a list of the functions inlined into it, so a store
@@ -168,7 +172,9 @@ numbers (two instructions together, no load, division or call) for at most two p
 instruction (`minss`). What is made on
 a side that was not taken promises nothing, so it loses its `nsw` and `nuw`. Two tests for some
 bits of a number, the sign being one, are one too: `(f & 1) || (f & 4)`. A choice that is all that is left of a side is sought
-again, so `x < low ? low : x > high ? high : x` has no branch.
+again, so `x < low ? low : x > high ? high : x` has no branch. Two ranges in one condition (`is letter`, either case) are
+each one test (`join_tests`), and `a != 0 || b != 0` is one test of `a | b`. A load that both sides of a branch start with is made once, before it
+(`load_early`): both ways would have made it, so it cannot fault where neither did.
 
 **Bit-fields.** What a bit-field is compared with is moved to where the field is, rather than the field down (`compare_in_place`,
 `opt_rebuild.cpp`), and `(x | some) & others` masks first, so that the constants of fields written one after another come
@@ -199,13 +205,35 @@ the instruction that takes it, if there is one; the generator then has one regis
 
 **Compared again** (`opt_compare.cpp`). A branch whose condition was computed in another block has a comparison of its own again: the
 processor's flags do not last that long, and a number kept for it takes a register and a test.
+What a round stores and the next one loads from the same place is handed on in a register (`Carried`), when nothing else in the loop
+may write there; the store stays. A test that a loop is only entered with is known inside it too. Either can show the rebuild
+something new, so it is run once more.
+
+**Two branches for two tests** (`opt_split` in `opt_flow.cpp`). The very last pass undoes what helped the others: a branch on the
+`and` or `or` of two compares becomes two branches, because the processor tests and branches in one step and would need three
+instructions to join the answers. A way out of a loop that carries values gets a block of its own, so their moves
+are not made in every round.
 
 **Addresses worked out once** (`opt_address.cpp`). An instruction can name a variable and a constant distance from it, but
 not with an index as well: that address takes an instruction of its own, and one kind of port. Such an address becomes a value, made
 before the outermost loop that uses it (for at most eight variables), or before the first of several uses one after the other
 with no call between them. So does the address of a `thread_local` variable, which takes three loads to find, with an index or not;
-one that is named for a single load or store stays where it is, because the instruction can add the variable's place itself. The value is a `freeze` of the variable, which nothing looks through, so this pass is the last. A
+one that is named for a single load or store stays where it is, because the instruction can add the variable's place itself. The value is a `freeze` of the variable, which nothing looks through, so only the splitting of branches comes after it. A
 transform multiplication over two arrays took half the time, and `hash` went from 1.14 to 1.01 times `-O2`'s.
+
+**Stores joined** (`opt_join.cpp`). Constants written to neighbouring places are written by one store of up to eight bytes, or sixteen
+when they are zeroes: an empty string or array is a pointer and two counts. What is only loaded to be stored next to each other,
+as when such a thing is moved, is loaded and stored at once too. Nothing between the first and the last of them may read or write memory that
+could be the same. Like the calls at the end this is done when every function is finished: what a part of a wide store wrote would be harder
+to follow in a function that this one is copied into.
+
+**Calls at the end** (`opt_tail.cpp`). A call whose result the function returns, or after which it only returns, is a jump: the
+callee returns to the function's caller. Functions that pass a call on, with another argument or to a virtual function, are
+two or three instructions then and have no frame. The callee's arguments must fit where the function's own were, both must
+return the same way, and no other code may know the address of something in the frame, which is gone by then. A function that handles
+exceptions keeps its calls. Where several ways lead to one `return`, those that end in such a call return themselves. This is done when every
+function is finished, because it would only be in the way of copying one into another. As with clang, the function that jumped is
+not in a call stack.
 
 ## Switching passes off
 
@@ -226,9 +254,11 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `w` | short loops with a known number of rounds are not written out |
 | `s` | a counter that is widened with its sign keeps its 32 bits |
 | `a` | the address of a variable is worked out at each use with an index, and that of a `thread_local` one at each use |
-| `c` | what a comparison gave is kept for the branches of other blocks that need it |
-| `h` | what does not change in a loop is computed in every round |
-| `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays |
+| `h` | what does not change in a loop is computed in every round, and what a round stores is loaded in the next |
+| `c` | a call at the end of a function returns to it |
+| `m` | stores next to each other stay apart |
+| `k` | what a comparison gave is kept for the branches of other blocks that need it |
+| `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays, and so does a branch on two tests joined by `and` or `or` |
 
 Changes the passes make count against `--opt-limit=N`. With a limit the optimizer stops changing things after
 the Nth, so a fault is bisected to the change that causes it. `ucc-backend opt module.ll -o out.ll`
@@ -237,8 +267,26 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
+
+## Variables for the debugger
+
+A variable that becomes a value has no slot a debugger could read. So where the module has debug information, a function's code has
+notes beside it (`DebugNote`): from this instruction on, this variable, or these bytes of it, is that value. `opt_rebuild`
+makes them, where it takes a store away and where it makes a phi. Every pass after it writes new code by copying, and says of each
+instruction which one it is a copy of (`Body::from`); at its end `carry_over` goes through both once and takes the notes along. A
+note whose value is gone, or is in the new code several times and not in the note's own block, says that the variable is not
+known from there on. So do the notes of code that is gone, in what comes after it.
+
+- **No pass may look at a note** to decide anything: the code must be the same with and without debug information, and
+  `debug_info_test.py` compares it.
+- **A pass that copies code calls `carry_over`**, with the map from old values to new ones. One that changes a value in
+  place, so that it is another number, makes it a new one or forgets its notes (`forget_notes`).
+- When in doubt a variable is not known. `variable_test.py` finds what is shown and wrong.
+
+Of the variables in 50 of our own source files 77% have a place somewhere; of LLVM's at `-O2`, 69%. It takes 40%
+more time to optimize and generate the code, 28% more for all of the backend, and makes objects a third larger.
 
 ## The code generator
 
@@ -257,6 +305,6 @@ It stays one pass ([codegen.md](codegen.md)). What optimized code needs of it:
 1. Every backend suite passes with all passes on, and with each pass off in turn; the interpreter gives
    the same answers on the module before and after the passes. No program in the baselines is lost.
 2. An hour of fuzzing with the passes on finds no difference.
-3. `data` and `ue-core` meet the target.
+3. `data` and `ue-core` are measured against the target. (Decided 2026-12-24: the merge into `main` does not wait for it.)
 4. Compiling stays at least ten times cheaper than LLVM `-O2` (`tools/backend/compare_cost.py`).
 5. The whole editor, built with the passes on, passes the tests it passes today.

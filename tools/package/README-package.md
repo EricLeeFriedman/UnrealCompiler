@@ -44,8 +44,9 @@ With `Compiler=Ucc`, UBT prints which package it uses:
 Compiler=Ucc: using D:\Dev\MyGame\ThirdParty\UnrealCompiler (version 2026-12-14-abc1234)
 ```
 
-Our frontend compiles each C++ and C file to its object, and LLVM, shipped in this package, makes the
-machine code and links. Anything our frontend cannot compile yet goes to the package's own LLVM clang-cl, so the build always completes. Nothing comes
+Our compiler compiles each C++ and C file to its object, machine code included. For Shipping and Test builds LLVM,
+shipped in this package, makes the machine code (`backend = llvm` in `Win64\toolchain\bin\ucc.cfg` has it do so for
+every build), and its linker links. Anything our frontend cannot compile yet goes to the package's own LLVM clang-cl, so the build always completes. Nothing comes
 from an LLVM or Visual Studio compiler on the machine; MSVC's libraries and the Windows SDK do,
 as for every Windows build. `%LOCALAPPDATA%\UnrealCompiler\frontend.log` says who compiled each
 file and why.
@@ -64,14 +65,13 @@ build's actions whatever the compiler is, and never changes them.
 
 | File | What it is |
 |---|---|
-| `LICENSE.md` | UnrealCompiler's license, PolyForm Noncommercial 1.0.0 |
+| `LICENSE.md` | UnrealCompiler's license, MIT |
 | `ucc-package.txt` | format and version; UBT refuses a format it does not know |
 | `Win64\ucc-build.exe` | the build scheduler UBT hands each build to |
 | `Win64\ucc-server.exe` | the compile server (optional: `UCC_BUILD_ARGS=--server <path>`) |
 | `Win64\toolchain\` | `Compiler=Ucc`: our frontend as `bin\ucc.exe` with `bin\ucc.cfg`, LLVM's `lld-link.exe`, LLVM 20's clang-cl and clang's headers |
 | `Engine\` | the engine change and its installer |
 
-UnrealCompiler is licensed under PolyForm Noncommercial 1.0.0 (`LICENSE.md`): you may use it for noncommercial
-purposes only; ask for a separate license for commercial use. LLVM is redistributed under
-its license, Apache 2.0 with LLVM exceptions
+UnrealCompiler is licensed under the MIT license (`LICENSE.md`): you may use it for any purpose, commercial
+use included. LLVM is redistributed under its license, Apache 2.0 with LLVM exceptions
 (`Win64\toolchain\LICENSE-LLVM.TXT`). Nothing from Microsoft is included.

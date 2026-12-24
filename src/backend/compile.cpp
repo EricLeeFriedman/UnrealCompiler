@@ -82,6 +82,7 @@ bool backend_prepare(Backend* b, BackendError* error) {
 bool backend_generate(Backend* b, BackendError* error) {
     if (!backend_prepare(b, error)) return false;
     CodegenError codegen_error = {};
+    b->codegen.keep_variables = !b->opt.optimize;
     if (codegen_module(&b->codegen, &b->module, &codegen_error)) return true;
     snprintf(error->message, sizeof(error->message), "%s%s", kNotGenerated, codegen_error.message);
     error->function = symbol_name(&b->module, b->module.functions[codegen_error.function].symbol);

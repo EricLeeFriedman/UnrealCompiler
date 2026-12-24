@@ -62,6 +62,7 @@ CXX/basic/basic.stc/basic.stc.dynamic/p2-nodef.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-noexceptions.cpp
 CXX/class.access/class.protected/p1-cxx11.cpp
 CXX/class.derived/class.abstract/p5.cpp
+CXX/class.derived/class.member.lookup/gh22413.cpp
 CXX/class.derived/class.member.lookup/p9.cpp
 CXX/class.derived/p2.cpp
 CXX/class/class.base/class.base.init/p5-0x.cpp
@@ -195,12 +196,15 @@ CXX/special/class.dtor/p2.cpp
 CXX/special/class.free/p1.cpp
 CXX/special/class.free/p6.cpp
 CXX/special/class.inhctor/p7.cpp
+CXX/special/class.inhctor/p8.cpp
 CXX/stmt.stmt/stmt.ambig/p1-0x.cpp
 CXX/stmt.stmt/stmt.dcl/p3-0x.cpp
 CXX/stmt.stmt/stmt.label/p1.cpp
 CXX/stmt.stmt/stmt.select/stmt.switch/p2-0x.cpp
 CXX/temp/concept/p4.cpp
 CXX/temp/temp.arg/temp.arg.type/p2-cxx0x.cpp
+CXX/temp/temp.constr/temp.constr.constr/function-templates.cpp
+CXX/temp/temp.constr/temp.constr.decl/p3.cpp
 CXX/temp/temp.constr/temp.constr.order/non-template-functions.cpp
 CXX/temp/temp.decls/p3.cpp
 CXX/temp/temp.decls/temp.alias/p1.cpp
@@ -263,7 +267,10 @@ CXX/temp/temp.spec/temp.explicit/p3-0x.cpp
 CXX/temp/temp.spec/temp.explicit/p6.cpp
 FixIt/fixit-nullability-declspec.cpp
 FixIt/fixit-static-assert.cpp
+FixIt/fixit-unrecoverable.cpp
+FixIt/member-mismatch.cpp
 FixIt/no-typo.c
+FixIt/typo-crash.cpp
 FixIt/typo-using.cpp
 Lexer/badstring_in_if0.c
 Lexer/comment-utf8.c
@@ -627,6 +634,7 @@ SemaCXX/imaginary-constants.cpp
 SemaCXX/implicit-int.cpp
 SemaCXX/incomplete-array-extent.cpp
 SemaCXX/indirect-goto.cpp
+SemaCXX/invalid-aligned-attr.cpp
 SemaCXX/invalid-if-constexpr.cpp
 SemaCXX/invalid-template-declaration.cpp
 SemaCXX/issue547.cpp
@@ -656,6 +664,7 @@ SemaCXX/no-warn-composite-pointer-type.cpp
 SemaCXX/nothrow-as-noexcept-ctor.cpp
 SemaCXX/nullability-declspec.cpp
 SemaCXX/nullptr-98.cpp
+SemaCXX/out-of-line-def-mismatch.cpp
 SemaCXX/overload-bitint.cpp
 SemaCXX/overload-value-dep-arg.cpp
 SemaCXX/overloaded-builtin-operators-0x.cpp
@@ -664,6 +673,8 @@ SemaCXX/override-in-system-header.cpp
 SemaCXX/placement-new-ms-__noop.cpp
 SemaCXX/pointer-forward-declared-class-conversion.cpp
 SemaCXX/pr18284-crash-on-invalid.cpp
+SemaCXX/pr47804.cpp
+SemaCXX/pr48848.cpp
 SemaCXX/pr50497-crash-typeid.cpp
 SemaCXX/pr62174.cpp
 SemaCXX/pr98102.cpp
@@ -701,6 +712,7 @@ SemaCXX/trivial-destructor.cpp
 SemaCXX/try-print-as-string-literal-type-check.cpp
 SemaCXX/type-traits-nonobject.cpp
 SemaCXX/typeof.cpp
+SemaCXX/typo-correction-cxx11.cpp
 SemaCXX/typo-correction-cxx17.cpp
 SemaCXX/unused-functions.cpp
 SemaCXX/unused-with-error.cpp
@@ -754,6 +766,7 @@ SemaTemplate/gh57362.cpp
 SemaTemplate/gh57943.cpp
 SemaTemplate/gh61159.cpp
 SemaTemplate/implicit-instantiation-1.cpp
+SemaTemplate/instantiate-abbreviated-template.cpp
 SemaTemplate/instantiate-array.cpp
 SemaTemplate/instantiate-attr.cpp
 SemaTemplate/instantiate-decl-init.cpp
@@ -768,6 +781,7 @@ SemaTemplate/instantiate-member-specialization.cpp
 SemaTemplate/instantiate-non-type-template-parameter.cpp
 SemaTemplate/instantiate-overloaded-arrow.cpp
 SemaTemplate/instantiate-partial-spec.cpp
+SemaTemplate/instantiate-requires-clause.cpp
 SemaTemplate/instantiate-static-local.cpp
 SemaTemplate/instantiation-default-3.cpp
 SemaTemplate/issue150.cpp
@@ -775,6 +789,7 @@ SemaTemplate/member-function-template.cpp
 SemaTemplate/member-initializers.cpp
 SemaTemplate/member-specialization.cpp
 SemaTemplate/nested-linkage.cpp
+SemaTemplate/nss-recovery.cpp
 SemaTemplate/operator-function-id-template.cpp
 SemaTemplate/overload-uneval.cpp
 SemaTemplate/partial-order.cpp
@@ -789,6 +804,7 @@ SemaTemplate/template-class-traits.cpp
 SemaTemplate/template-friend-definition-in-template.cpp
 SemaTemplate/trailing-return-short-circuit.cpp
 SemaTemplate/typename-specifier-2.cpp
+SemaTemplate/typo-variadic.cpp
 SemaTemplate/unresolved-construct.cpp
 SemaTemplate/using-decl.cpp
 SemaTemplate/value-dependent-bitfield-cond.cpp

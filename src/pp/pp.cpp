@@ -2066,6 +2066,20 @@ Str pp_spelling(const Pp* pp, Arena* arena, const PpToken& token) {
     return Str{out, length};
 }
 
+bool pp_macro_is_on(const Pp* pp, const char* name) {
+    StrId ident = {};
+    if (!strtab_find(&pp->session->idents, str_from_cstr(name), &ident)) return false;
+    const u32 index = macro_index(pp, ident.value);
+    if (index == 0) return false;
+    const PpMacro& macro = pp->macros.data[index];
+    if (macro.builtin) return false;
+    const PpFile& file = macro.file != 0 ? pp->session->files.data[macro.file] : pp->predefines;
+    const Directive& d = file.directives[macro.directive];
+    if (d.end_tok != d.body_tok + 1) return false;
+    const PpToken& body = file.tokens[d.body_tok];
+    return body.kind == Tok::Number && !(body.length == 1 && file.text.data[body.loc] == '0');
+}
+
 bool pp_presumed(Pp* pp, u32 loc, Str* file, u32* line) {
     if (loc >= kPpScratchBase) return false;
     u32 index = tu_file_at(pp, loc);
@@ -2078,6 +2092,27 @@ bool pp_presumed(Pp* pp, u32 loc, Str* file, u32* line) {
         if (f.line_name.len != 0) *file = f.line_name;
     }
     return true;
+}
+
+bool pp_in_macro_definition(Pp* pp, u32 loc) {
+    if (loc >= kPpScratchBase) return true;
+    u32 index = tu_file_at(pp, loc);
+    const PpTuFile& f = pp->tu_files.data[index];
+    PpFile* tables = f.file != 0 ? &pp->session->files.data[f.file] : &pp->predefines;
+    u32 line = pp_file_line(pp->session, tables, loc - f.loc_base);
+    const char* text = tables->text.data;
+    // To the first line of the directive: each line before it ends in a backslash.
+    while (line > 1) {
+        u32 end = tables->line_starts[line - 1];
+        while (end > 0 && (text[end - 1] == '\n' || text[end - 1] == '\r' || text[end - 1] == ' ' || text[end - 1] == '\t')) --end;
+        if (end == 0 || text[end - 1] != '\\') break;
+        --line;
+    }
+    u32 at = tables->line_starts[line - 1];
+    while (text[at] == ' ' || text[at] == '\t') ++at;
+    if (text[at] != '#') return false;
+    for (++at; text[at] == ' ' || text[at] == '\t';) ++at;
+    return at + 6 <= tables->text.len && __builtin_memcmp(text + at, "define", 6) == 0;
 }
 
 bool pp_in_system_header(Pp* pp, u32 loc) {

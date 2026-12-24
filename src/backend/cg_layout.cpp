@@ -233,6 +233,25 @@ void turn_loops(FnCg* c) {
     for (u32& offset : a->incoming) offset = moved(offset);
     for (EpilogueField& field : c->epilogue_fields) field.offset = moved(field.offset);
     for (EscapedSlot& r : c->recovers) r.at = moved(r.at);
+    // (Where a value was is said of each piece by itself.)
+    for (u32 n = 0, ranges = c->places ? c->places->ranges.count : 0; n < ranges; n++) {
+        const ValueRange r = c->places->ranges[n];
+        const u32 end = r.last == ~0u ? r.end : min_of(r.last + 1, r.end);
+        bool first = true;
+        for (u32 at = r.start; at < end;) {
+            const Piece* next = std::upper_bound(pieces, pieces + piece_count, at, [](u32 x, const Piece& p) { return x < p.start; });
+            const u32 to = next == pieces + piece_count ? end : min_of(end, next->start);
+            ValueRange part = r;
+            part.start = moved(at);
+            part.end = moved(to - 1) + 1;
+            part.last = ~0u;
+            part.arrives = r.arrives && first;
+            if (first) c->places->ranges[n] = part;
+            else c->places->ranges.push(part);
+            first = false;
+            at = to;
+        }
+    }
     c->epilogue_end = moved(c->epilogue_end - 1) + 1;
     c->body_end = moved(c->body_end);
 }

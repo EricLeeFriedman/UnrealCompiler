@@ -592,38 +592,22 @@ Mem use_loaded(FnCg* c, Operand o) {
     return data_address(c, load.a, load.flags);
 }
 
-Operand changed_in_memory(FnCg* c, const Inst& inst, const Inst& store) {
-    constexpr u32 NOT_PLAIN = MEM_VOLATILE | MEM_ORDER;
-    if ((inst.op != OP_ADD && inst.op != OP_SUB && inst.op != OP_AND && inst.op != OP_OR && inst.op != OP_XOR) || store.op != OP_STORE || (store.flags & NOT_PLAIN)) return 0;
-    const TyInfo& ti = type_info(c, inst.type);
-    if (ti.kind != TY_INT || (ti.bits != 8 && ti.bits != 16 && ti.bits != 32 && ti.bits != 64)) return 0;
-    if (is_value(store.b) && c->insts[op_payload(store.b) - 1].op == OP_ALLOCA) return 0;  // (it may have a register)
-    const Operand operands[] = {inst.a, inst.b};
-    for (const Operand o : operands) {
-        if (is_value(o)) {
-            const Inst& load = c->insts[op_payload(o) - 1];
-            if (load.op == OP_LOAD && load.a == store.b && load.type == inst.type && !(load.flags & NOT_PLAIN)) return o;
-        }
-        if (inst.op == OP_SUB) break;
-    }
-    return 0;
-}
-
 namespace {
 
-// Stores what instruction `made` makes of a number that is where it goes: one instruction does it all.
-void change_in_memory(FnCg* c, u32 made, const Inst& store) {
-    Asm* a = &c->a;
-    const Inst& inst = c->insts[made];
-    const Operand loaded = changed_in_memory(c, inst, store), other = inst.a == loaded ? inst.b : inst.a;
-    const Alu op = inst.op == OP_ADD ? ALU_ADD : inst.op == OP_SUB ? ALU_SUB : inst.op == OP_AND ? ALU_AND : inst.op == OP_OR ? ALU_OR : ALU_XOR;
-    const u32 size = type_info(c, inst.type).store;
+// "x += y" and the like, in memory.
+void gen_update(FnCg* c, const Inst& store, const Inst& made) {
+    const Alu op = made.op == OP_ADD ? ALU_ADD : made.op == OP_SUB ? ALU_SUB : made.op == OP_AND ? ALU_AND : made.op == OP_OR ? ALU_OR : ALU_XOR;
+    const bool second = is_memory(c, made.b);
+    const Operand loaded = second ? made.b : made.a, by = second ? made.a : made.b;
+    const u32 size = type_info(c, store.type).store;
     const Mem m = data_address(c, store.b, store.flags);
-    if (i32 imm = 0; const_i32(c, other, inst.type, &imm)) alu_mi(a, op, size, m, imm);
-    else alu_mr(a, op, size, m, use_reg(c, other, inst.type));
-    c->values[made].uses = 0;
+    i32 imm = 0;
+    if (!const_i32(c, by, store.type, &imm)) alu_mr(&c->a, op, size, m, use_reg(c, by, store.type));
+    else if (op == ALU_XOR && imm == -1) unary_m(&c->a, UN_NOT, size, m);
+    else alu_short_mi(&c->a, op, size, m, imm);
+    value_of(c, store.a)->uses = 0;
     consume(c, loaded);
-    consume(c, other);
+    consume(c, by);
     consume_address(c, store.b);
 }
 
@@ -656,12 +640,9 @@ void gen_store(FnCg* c, u32 i, const Inst& inst) {
         consume_address(c, inst.b);
         return;
     }
+    if (is_value(inst.a) && (value_of(c, inst.a)->flags & VF_DEFERRED)) return gen_update(c, inst, c->insts[op_payload(inst.a) - 1]);
     if (is_bool_vector(c, inst.type)) {
         gen_bool_vector_store(c, inst);
-        return;
-    }
-    if (is_value(inst.a) && (value_of(c, inst.a)->flags & VF_DEFERRED) && changed_in_memory(c, c->insts[op_payload(inst.a) - 1], inst)) {
-        change_in_memory(c, op_payload(inst.a) - 1, inst);
         return;
     }
     Mem m = data_address(c, inst.b, inst.flags);
@@ -767,13 +748,13 @@ void gen_ptradd(FnCg* c, u32 i, const Inst& inst) {
         Reg to = def_reg(c, i, m.kind == MEM_BASE && m.index == NO_REG ? m.base : NO_REG);
         if (is_one_register(m) && m.disp == 0) {
             if (by == 0) { if (to != m.base) mov_rr(a, 8, to, m.base); }
-            else if (to == m.base) alu_ri(a, ALU_ADD, 8, to, static_cast<i32>(by));
+            else if (to == m.base) alu_short_ri(a, ALU_ADD, 8, to, static_cast<i32>(by));
             else lea(a, to, mem_base(m.base, static_cast<i32>(by)));
         } else if (i64{m.disp} + by == static_cast<i32>(m.disp + by)) {
             lea(a, to, mem_plus(m, static_cast<i32>(by)));
         } else {
             lea(a, to, m);
-            alu_ri(a, ALU_ADD, 8, to, static_cast<i32>(by));
+            alu_short_ri(a, ALU_ADD, 8, to, static_cast<i32>(by));
         }
         def_done(c, i);
         return;
@@ -858,7 +839,7 @@ void gen_gep(FnCg* c, u32 i, const Inst& inst) {
     for (u32 k = 0; k < inst.b; k++) consume(c, x[2 + 2 * k]);
     Reg to = def_reg(c, i, sum);
     if (index != NO_REG) lea(a, to, mem_index(sum, index, scale, static_cast<i32>(disp)));
-    else if (to == sum && disp) alu_ri(a, ALU_ADD, 8, to, static_cast<i32>(disp));
+    else if (to == sum && disp) alu_short_ri(a, ALU_ADD, 8, to, static_cast<i32>(disp));
     else if (disp) lea(a, to, mem_base(sum, static_cast<i32>(disp)));
     else if (to != sum) mov_rr(a, 8, to, sum);
     def_done(c, i);
@@ -958,6 +939,17 @@ void gen_calling_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
 
 }  // namespace
 
+void gen_atomic_update(FnCg* c, const Inst& inst) {
+    const Alu op = inst.sub == RMW_ADD ? ALU_ADD : inst.sub == RMW_SUB ? ALU_SUB : inst.sub == RMW_AND ? ALU_AND : inst.sub == RMW_OR ? ALU_OR : ALU_XOR;
+    const u32 size = type_info(c, inst.type).store;
+    const Mem m = data_address(c, inst.a, inst.flags);
+    i32 imm = 0;
+    if (const_i32(c, inst.b, inst.type, &imm)) lock_alu_mi(&c->a, op, size, m, imm);
+    else lock_alu_mr(&c->a, op, size, m, use_reg(c, inst.b, inst.type));
+    consume_address(c, inst.a);
+    consume(c, inst.b);
+}
+
 void gen_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     const TyInfo ti = type_info(c, inst.type);
@@ -972,12 +964,7 @@ void gen_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
     const bool plain = inst.sub == RMW_ADD || inst.sub == RMW_SUB || inst.sub == RMW_AND || inst.sub == RMW_OR || inst.sub == RMW_XOR;
     if (plain && !c->values[i].uses && !(c->values[i].flags & VF_CROSS)) {
         // What was there is not asked for.
-        const Alu op = inst.sub == RMW_ADD ? ALU_ADD : inst.sub == RMW_SUB ? ALU_SUB : inst.sub == RMW_AND ? ALU_AND : inst.sub == RMW_OR ? ALU_OR : ALU_XOR;
-        const Mem m = data_address(c, inst.a, inst.flags);
-        lock_alu_mr(a, op, size, m, use_reg(c, inst.b, inst.type));
-        consume_address(c, inst.a);
-        consume(c, inst.b);
-        return;
+        return gen_atomic_update(c, inst);
     }
     if (inst.sub == RMW_XCHG || inst.sub == RMW_ADD || inst.sub == RMW_SUB) {
         Mem m = data_address(c, inst.a, inst.flags);

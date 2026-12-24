@@ -1503,13 +1503,12 @@ static Str cl_function_text(Sema* s, u32 fn, u32 inst, bool name_only, Arena* ar
     const char* data = out.data;
     // (The text is on the scratch arena, which `arena` may be: then it is copied above what was
     // built, and all of it is the caller's to release.)
-    if (arena != &s->scratch) temp_end(temp);
     if (ok) {
         char* at = static_cast<char*>(arena_push(arena, len, 1));
         std::memcpy(at, data, len);
         result = Str{at, len};
     }
-    if (!ok && arena == &s->scratch) temp_end(temp);
+    if (!ok || arena != &s->scratch) temp_end(temp);
     return result;
 }
 

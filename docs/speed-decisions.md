@@ -234,7 +234,7 @@ several threads.
 ### One compiler process for many compiles (workers, `ucc-build`)
 - **What it does:** `ucc-build` keeps one process of our compiler per job and gives it one compile after another, in place of two
   processes for each file.
-- **When it is on:** builds with our own backend (`UCC_BACKEND=ours`) through `ucc-build`, with at least 100 compiles of ours and no agents.
+- **When it is on:** builds with our own backend (`backend` in `ucc.cfg`, or `UCC_BACKEND`) through `ucc-build`, with at least 100 compiles of ours and no agents.
 - **Turn it off:** `ucc-build --no-workers`.
 - **Effect on the output:** output-neutral: `exec.workers` compares objects, dependency files and log with and without.
 - **Risks:** correctness: something one compile leaves in the process could change the next one's object; every arena of a compile is
@@ -245,14 +245,15 @@ several threads.
 - **What it does:** our backend ([backend/codegen.md](backend/codegen.md)) makes the object from our
   frontend's module, in the same process and without writing the module to disk. LLVM makes the
   whole object when our backend does not compile the module.
-- **When it is on:** only with `UCC_BACKEND=ours` or `ours-only` in the environment. Off by default.
-- **Turn it off:** unset `UCC_BACKEND`, and rebuild: Unreal Build Tool does not see that it changed.
-- **Effect on the output:** changes the objects (other code, and unoptimised whatever `/O` says, unless
-  `UCC_BACKEND_OPT=1` asks for our own optimizer: slower compiles, faster programs).
+- **When it is on:** with `backend = auto`, which the package's `ucc.cfg` has, for every configuration but Shipping and Test; or
+  with `UCC_BACKEND=ours` or `ours-only` in the environment, for all.
+- **Turn it off:** `backend = llvm` in `ucc.cfg`, or `UCC_BACKEND=llvm` for one build. Unreal Build Tool rebuilds by itself.
+- **Effect on the output:** changes the objects (other code; with `auto` or `UCC_BACKEND_OPT=1` optimized by our own optimizer,
+  otherwise unoptimised whatever `/O` says).
 - **Risks:** correctness: any miscompile of ours; one link holds objects of both backends, which
-  must agree on calls, unwinding and COMDATs. Behaviour: the program runs slower and uses more stack; a debugger
-  has no line numbers or types for these objects. The fallback hides what our backend does not compile
-  unless `frontend.log` is read (`ours-only` makes it an error). Binary size: the code is about twice LLVM
+  must agree on calls, unwinding and COMDATs. Behaviour: the program runs a little slower than LLVM `-O2`'s, and much slower
+  without the optimizer. The fallback hides what our backend does not compile
+  unless `frontend.log` is read (`ours-only` makes it an error). Binary size: without the optimizer the code is about twice LLVM
   `-O2`'s.
 - **Measured:** `tools/backend/compare_cost.py` on the ten largest recorded modules that compile (0.5 MB of
   text): 4 ms, against 152 ms for clang `-O0` and 391 ms for `-O2`, or 47 and 273 ms without clang's start. On

@@ -24,6 +24,7 @@ struct Merged {
     u64 first, count;  // the numbers that lead there: so many from `first` on, going around
     u64 mask;          // or, when this is not 0, those that have any of these bits
     u32 to, otherwise;
+    Operand other;   // another number of which any bit will do as well, or 0
 };
 
 // A small "if" whose one or two sides only make numbers: both are made, and selects choose.
@@ -139,7 +140,9 @@ void mark(Clean* c) {
             // (Of two tests made one, only the number is used.)
             const bool is_end = i + 1 == block.first_inst + block.inst_count;
             if (is_end && c->merged_end[b]) {
-                use(c->merged.data[c->merged_end[b] - 1].value);
+                const Merged& merged = c->merged.data[c->merged_end[b] - 1];
+                use(merged.value);
+                if (merged.other) use(merged.other);
                 continue;
             }
             if (is_end && c->chooses[b]) use(v.insts[i].a);
@@ -204,26 +207,6 @@ Operand get(const Clean* c, Operand o) {
     return c->map[op_payload(o) - 1];
 }
 
-u32 width_of(const Module* m, TypeId t) { return static_cast<u32>(m->types.data[t].count); }
-
-// The numbers of `bits` bits for which "x predicate k" is `wanted`: `count` of them from `first` on, going around.
-// (Of 64 bits, all of them are a count of 0.)
-void numbers_of(u8 predicate, u64 k, u32 bits, bool wanted, u64* first, u64* count) {
-    const u64 mask = mask_of(bits), lowest = u64{1} << (bits - 1);  // (the lowest signed one)
-    const u64 below = (k - lowest) & mask;                          // how many signed ones are less than k
-    switch (predicate) {
-        case P_EQ: case P_NE: *first = k, *count = 1; break;
-        case P_ULT: case P_UGE: *first = 0, *count = k; break;
-        case P_ULE: case P_UGT: *first = 0, *count = k + 1; break;
-        case P_SLT: case P_SGE: *first = lowest, *count = below; break;
-        default: *first = lowest, *count = below + 1; break;  // P_SLE and P_SGT
-    }
-    const bool other = predicate == P_NE || predicate == P_UGE || predicate == P_UGT || predicate == P_SGE || predicate == P_SGT;
-    if (other != wanted) return;
-    *first = (*first + *count) & mask;
-    *count = mask - *count + 1;
-}
-
 // Whether a comparison is the test for any of some bits of a number, or for none of them. The sign is one.
 bool tests_bits(const Clean* c, const Inst& cmp, Operand* number, u64* mask, bool* any) {
     const Module* m = c->o->m;
@@ -268,7 +251,10 @@ bool find_merged(Clean* c, u32 b, Merged* merged, u32* second) {
         bool any[2] = {};
         const bool of_bits = tests_bits(c, x, &of[0], &masks[0], &any[0]) && tests_bits(c, y, &of[1], &masks[1], &any[1]) && of[0] == of[1] &&
                              any[0] == yes && any[1] == (next_end.b == to);
-        if (!of_bits && (resolve(c, x.a) != resolve(c, y.a) || bits < 8 || bits > 64 || !int_value(o->m, x.b, x.type, &k) || !int_value(o->m, y.b, y.type, &l))) continue;
+        // (Any bit of either.)
+        const bool of_two = !of_bits && x.b == op_imm(0) && y.b == op_imm(0) && x.sub == (yes ? P_NE : P_EQ) && y.sub == (next_end.b == to ? P_NE : P_EQ) &&
+                            is_value(resolve(c, x.a)) && is_value(resolve(c, y.a)) && resolve(c, x.a) != resolve(c, y.a) && bits >= 8 && bits <= 64;
+        if (!of_bits && !of_two && (resolve(c, x.a) != resolve(c, y.a) || bits < 8 || bits > 64 || !int_value(o->m, x.b, x.type, &k) || !int_value(o->m, y.b, y.type, &l))) continue;
         // Nothing else happens between them, and it makes no difference which of them led there.
         bool good = true;
         const Block& between = v.blocks[next];
@@ -288,7 +274,13 @@ bool find_merged(Clean* c, u32 b, Merged* merged, u32* second) {
         if (!good) continue;
         if (of_bits) {
             if (!opt_may(o, OPT_JUMP)) return false;
-            *merged = Merged{of[0], x.type, 0, 0, masks[0] | masks[1], to, next_end.b == to ? next_end.type : next_end.b};
+            *merged = Merged{of[0], x.type, 0, 0, masks[0] | masks[1], to, next_end.b == to ? next_end.type : next_end.b, 0};
+            *second = next;
+            return true;
+        }
+        if (of_two) {
+            if (!opt_may(o, OPT_JUMP)) return false;
+            *merged = Merged{x.a, x.type, 0, 0, 0, to, next_end.b == to ? next_end.type : next_end.b, resolve(c, y.a)};
             *second = next;
             return true;
         }
@@ -296,18 +288,12 @@ bool find_merged(Clean* c, u32 b, Merged* merged, u32* second) {
         u64 first[2] = {}, count[2] = {};
         numbers_of(x.sub, static_cast<u64>(k) & mask, bits, yes, &first[0], &count[0]);
         numbers_of(y.sub, static_cast<u64>(l) & mask, bits, next_end.b == to, &first[1], &count[1]);
-        if (!count[0] || !count[1] || count[0] > mask || count[1] > mask) continue;  // (none, or all)
-        for (u32 n = 0; n < 2; n++) {
-            // (Where the second starts in the first, or right after it, the two are one row of numbers.)
-            const u64 after = (first[1 - n] - first[n]) & mask;
-            if (after > count[n]) continue;
-            if (count[1 - n] > mask - after) return false;  // (all of them)
-            const u64 together = max_of(count[n], after + count[1 - n]);
-            if (!opt_may(o, OPT_JUMP)) return false;
-            *merged = Merged{x.a, x.type, first[n], together, 0, to, next_end.b == to ? next_end.type : next_end.b};
-            *second = next;
-            return true;
-        }
+        u64 start = 0, together = 0;
+        if (!one_row(first, count, mask, &start, &together)) continue;
+        if (!opt_may(o, OPT_JUMP)) return false;
+        *merged = Merged{x.a, x.type, start, together, 0, to, next_end.b == to ? next_end.type : next_end.b, 0};
+        *second = next;
+        return true;
     }
     return false;
 }
@@ -318,7 +304,11 @@ Operand put_merged(Clean* c, const Merged& t, u32 loc) {
     const u64 mask = mask_of(width_of(m, t.type));
     auto number = [&](u64 n) { return int_operand(m, t.type, static_cast<i64>(n)); };
     Inst test = make_inst(OP_ICMP, t.type, get(c, t.value), 0);
-    if (t.mask) {
+    if (t.other) {
+        test.a = op_value(body_put(c->out, make_inst(OP_OR, t.type, test.a, get(c, t.other)), loc) + 1);
+        test.sub = P_NE;
+        test.b = op_imm(0);
+    } else if (t.mask) {
         test.a = op_value(body_put(c->out, make_inst(OP_AND, t.type, test.a, number(t.mask)), loc) + 1);
         test.sub = P_NE;
         test.b = op_imm(0);
@@ -526,10 +516,65 @@ Operand get_address(Clean* c, Operand address, u32 loc) {
     if (op_payload(c->local[i]) > start) return c->local[i];
     if (c->map[i] && !opt_may(c->o, OPT_FOLD)) return c->map[i];
     const u32 at = body_copy(c->o, c->out, c->in, i, loc);
+    if (c->out->from.arena) c->out->from.data[at] = 0;  // (not where it was)
     c->o->slots.clear();
     inst_operand_slots(c->o->m, c->out->extra.data, &c->out->insts.data[at], &c->o->slots);
     for (Operand* slot : c->o->slots) *slot = get(c, *slot);
     return c->local[i] = op_value(at + 1);
+}
+
+constexpr u32 MOST_EARLY = 2, MOST_BEFORE_EARLY = 16;
+
+// Loads that both ways from the end of block `b` start with are made before it, so that there is one of each; one way
+// at least is come to from nowhere else. That the later ones are not needed any more is found by another round.
+void load_early(Clean* c, u32 b, u32 loc) {
+    const View& v = c->in;
+    Module* m = c->o->m;
+    const Inst& end = block_end(v, b);
+    if (end.op != OP_CONDBR || end.b == end.type) return;
+    const u32 ways[2] = {end.b, end.type};
+    if ((c->edges[ways[0]] != 1 && c->edges[ways[1]] != 1) || c->first[ways[0]] != OPT_NONE || c->first[ways[1]] != OPT_NONE || !opt_on(c->o, OPT_FORWARD)) return;
+    struct Early { Operand base; i64 offset; TypeId type; u16 flags; };
+    Early early[2][4] = {};
+    u32 count[2] = {};
+    for (u32 way = 0; way < 2; way++) {
+        const Block& block = v.blocks[ways[way]];
+        const u32 last = block.first_inst + min_of(block.inst_count - 1, MOST_BEFORE_EARLY);
+        for (u32 i = block.first_inst; i < last && count[way] < 4; i++) {
+            const Inst& inst = v.insts[i];
+            if (inst.op == OP_STORE || inst.op == OP_CALL || inst.op == OP_ATOMICRMW || inst.op == OP_CMPXCHG || inst.op == OP_FENCE || inst.op == OP_VA_ARG) break;
+            if (inst.op != OP_LOAD || !c->live[i] || (c->o->replaced && c->o->replaced[i])) continue;
+            if (inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS)) break;
+            Early* e = &early[way][count[way]];
+            Operand address = resolve(c, inst.a);
+            *e = Early{0, 0, inst.type, inst.flags};
+            for (i64 by = 0; is_value(address); address = resolve(c, v.insts[op_payload(address) - 1].a)) {
+                const Inst& sum = v.insts[op_payload(address) - 1];
+                if (sum.op != OP_PTRADD || !int_value(m, sum.b, sum.type, &by)) break;
+                e->offset += by;
+            }
+            e->base = address;
+            const u32 from = is_value(address) ? op_payload(address) - 1 : 0;
+            bool made_there = false;
+            for (u32 to : ways) made_there |= is_value(address) && from >= v.blocks[to].first_inst && from < v.blocks[to].first_inst + v.blocks[to].inst_count;
+            count[way] += !made_there;
+        }
+        if (!count[way]) return;
+    }
+    u32 made = 0;
+    for (u32 k = 0; k < count[0] && made < MOST_EARLY; k++) {
+        const Early& e = early[0][k];
+        bool both = false;
+        for (u32 n = 0; n < count[1]; n++) both |= early[1][n].base == e.base && early[1][n].offset == e.offset && early[1][n].type == e.type && early[1][n].flags == e.flags;
+        if (!both || !opt_may(c->o, OPT_FORWARD)) continue;
+        Operand address = get_address(c, e.base, loc);
+        if (e.offset) address = op_value(body_put(c->out, make_inst(OP_PTRADD, T_I64, address, int_operand(m, T_I64, e.offset)), loc) + 1);
+        Inst load = make_inst(OP_LOAD, e.type, address, 0);
+        load.flags = e.flags;
+        body_put(c->out, load, loc);
+        c->again = true;
+        made++;
+    }
 }
 
 // Whether block `from`, which went to `block`, still does.
@@ -560,6 +605,7 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
     c->joined = push_array_zero<u32>(o->scratch, in.block_count);
     c->is_joined = push_array_zero<u8>(o->scratch, in.block_count);
     c->first = push_array<u32>(o->scratch, in.block_count);
+    memset(c->first, 0xFF, u64{in.block_count} * 4);  // (not written yet)
     c->last = push_array<u32>(o->scratch, in.block_count);
     c->map = push_array_zero<Operand>(o->scratch, in.inst_count);
     for (u32 b : c->order) {
@@ -632,6 +678,7 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
             c->first[b] = c->last[b] = out->blocks.count - 1;
             const Block& block = in.blocks[b];
             u32 count = block.inst_count - (c->joined[b] || c->merged_end[b] || c->chosen_end[b] ? 1 : 0);
+            const bool goes_on = !c->joined[b] && !c->merged_end[b] && !c->chosen_end[b] && !c->chooses[b] && !c->first_test[b];
             const bool is_side = c->chosen_end[b] || (c->first_test[b] && !c->chooses[b] && block_end(in, b).op == OP_BR);
             u32 halves = c->half ? block.first_inst : OPT_NONE;  // where the phis start that may be others with zeros above
             for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
@@ -639,11 +686,12 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                 if (inst.op != OP_PHI && halves != OPT_NONE) {
                     for (; halves < i; halves++) {
                         if (!c->live[halves] || !c->half[halves]) continue;
-                        c->map[halves] = op_value(body_put(out, make_inst(OP_ZEXT, T_I64, c->map[c->half[halves] - 1], T_I32), in.locs ? in.locs[halves] : 0) + 1);
+                        c->map[halves] = op_value(body_put_for(out, make_inst(OP_ZEXT, T_I64, c->map[c->half[halves] - 1], T_I32), in.locs ? in.locs[halves] : 0, halves) + 1);
                     }
                     halves = OPT_NONE;
                 }
                 if (i >= block.first_inst + count) break;
+                if (goes_on && i + 1 == block.first_inst + count) load_early(c, b, in.locs ? in.locs[i] : 0);
                 if (!c->live[i] || (o->replaced && o->replaced[i]) || (c->half && c->half[i])) continue;
                 u32 loc = in.locs ? in.locs[i] : 0;
                 if (inst.op == OP_PHI) {
@@ -653,7 +701,7 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                         c->map[i] = given_to(c, i, b, k);
                         continue;
                     }
-                    u32 at = body_put(out, make_inst(OP_PHI, inst.type, 0, 0), loc);
+                    u32 at = body_put_for(out, make_inst(OP_PHI, inst.type, 0, 0), loc, i);
                     phis.push(PhiPatch{at, i, b});
                     c->map[i] = op_value(at + 1);
                     continue;
@@ -673,12 +721,18 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                 u32 at = body_copy(o, out, in, i, loc);
                 o->slots.clear();
                 inst_operand_slots(o->m, out->extra.data, &out->insts.data[at], &o->slots);
-                for (Operand* slot : o->slots) *slot = get(c, *slot);
+                for (Operand* slot : o->slots) {
+                    const bool was_value = is_value(*slot);
+                    *slot = get(c, *slot);
+                    // (A phi that turned out to be a constant: it folds.)
+                    c->again |= was_value && !is_value(*slot) && inst.op <= OP_BITCAST;
+                }
                 // (Made whether it is wanted or not, it promises nothing.)
                 if (is_side) out->insts.data[at].flags = 0;
                 c->map[i] = op_value(at + 1);
             }
             const u32 end_loc = in.locs ? in.locs[block.first_inst + block.inst_count - 1] : 0;
+            if (count < block.inst_count) body_pass(out, block.first_inst + count);
             Operand test = 0;
             if (c->merged_end[b]) test = put_merged(c, c->merged.data[c->merged_end[b] - 1], end_loc);
             if (c->chooses[b]) {
@@ -713,10 +767,18 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
         inst_successor_slots(out->extra.data, &out->insts.data[block.first_inst + block.inst_count - 1], &o->block_slots);
         for (u32* slot : o->block_slots) *slot = c->first[*slot];
     }
-    for (Operand& followed : o->followed) {
-        followed = resolve(c, followed);
-        if (is_value(followed)) followed = c->map[op_payload(followed) - 1];
+    for (Operand& followed : o->followed) followed = resolve(c, followed);
+    u8* aside = nullptr;
+    if (in.notes.count) {
+        for (u32 i = in.arg_count; i < in.inst_count; i++) {
+            if (!o->replaced || !o->replaced[i]) continue;
+            const Operand now = resolve(c, op_value(i + 1));
+            c->map[i] = is_value(now) ? c->map[op_payload(now) - 1] : now;
+        }
+        aside = push_array_zero<u8>(o->scratch, in.block_count);
+        for (u32 b : c->order) aside[b] = c->merged_end[b] || c->chosen_end[b] || (c->first_test[b] && !c->chooses[b] && block_end(in, b).op == OP_BR);
     }
+    carry_over(o, in, out, c->map, aside);
     o->replaced = nullptr;
     return c->again;
 }

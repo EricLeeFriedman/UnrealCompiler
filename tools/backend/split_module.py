@@ -29,6 +29,8 @@ Functions that cannot move stay with the rest, and `--list` says why:
   * A function that shares its COMDAT group with another symbol, unless it is local.
   * A function another symbol is an alias of, or that `blockaddress` names from outside it, or
     that llvm.used lists.
+  * A function that names a variable which has an alias, or that alias: in a module of its own it
+    would see two unrelated external variables, which a compiler may take to be different.
   * An SEH filter that reads its function's frame (llvm.localrecover), and that function.
 """
 import argparse
@@ -221,6 +223,24 @@ class Module:
             if "blockaddress" in line:
                 for m in re.finditer(r"blockaddress\s*\(\s*@(" + NAME + ")", line):
                     self._pin_function(m.group(1), "blockaddress names it from outside", owner)
+        aliased = self._aliased_variables()
+        for i, line in enumerate(self.blank):
+            owner = self.owner[i]
+            if aliased and owner is not None and owner.kind == "define" and any(m.group(0)[1:] in aliased for m in SYMBOL.finditer(line)):
+                self._pin_function(owner.name, "it names a variable that has an alias", None)
+
+    def _aliased_variables(self):
+        """The names (as written) of the aliases of variables and of the variables they are of."""
+        names = set()
+        for a in self.order:
+            if a.kind != "alias":
+                continue
+            targets = [m.group(0)[1:] for m in SYMBOL.finditer(self.blank[a.first], a.type_end)]
+            variables = [t for t in targets if t in self.symbols and self.symbols[t].kind == "global"]
+            if variables:
+                names.update(variables)
+                names.add(a.name)
+        return names
 
     def _pin_function(self, name, why, unless_owner):
         s = self.symbols.get(name)

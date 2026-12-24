@@ -445,9 +445,13 @@ creation switched off parsed the 72 compiles in the same time, within the run-to
 
 - **No types.** Overloads are not told apart, nothing is instantiated, and no semantic error
   is reported: the parser accepts programs clang rejects.
-- **Not in the tree yet**: the inside of an MSVC `__asm { }` block
-  and of `__if_exists`, and expressions inside a type (an array bound in a cast's type, a
-  template argument). They are parsed and checked for syntax, but no nodes are kept.
+- **Not in the tree yet**: the inside of an MSVC `__asm { }` block, and expressions inside a
+  type (an array bound in a cast's type, a template argument). They are parsed and checked for
+  syntax, but no nodes are kept.
+- **`__if_exists` and `__if_not_exists`** outside a function are read as declarations of the scope
+  around them when their condition holds. A group whose condition depends on a template parameter,
+  or asks about a name that begins with an underscore and is not found, is stepped over. In a
+  function's body a group whose condition does not hold is nothing, and any other is not generated.
 - **Guesses** (above) are right on everything in the 72 compiles, but they are guesses.
 - **Which arguments depend on a template parameter** is not followed. Two rules about how
   clang names a declaration ask for it (an inherited constructor's using-declaration, a friend
@@ -865,8 +869,8 @@ judged by deducing the template for that one argument.
 
 What is not modelled is never guessed at. A conversion this cannot judge (a constructor
 template whose arguments are not deduced, pointers that differ more than one level in), or a function template whose arguments
-are not deduced here (a parameter pack that is not last, a requires-expression, a type parameter
-written with a concept, a match that fails by a rule not followed), makes a candidate a "maybe". Such a
+are not deduced here (a parameter pack that is not last, a requires-expression, a match
+that fails by a rule not followed), makes a candidate a "maybe". Such a
 template is only ruled out where that is certain: a parameter that does not depend on the
 template's parameters cannot take the argument, or a parameter `TFoo<T>` meets an argument that
 is neither a `TFoo` nor derived from one.
@@ -875,11 +879,12 @@ Of two function templates that take the arguments equally well, the more special
 one whose parameter types the other's can be deduced from, and not the other way round
 (`f(T, T)` before `f(T, U)`, `f(T*)` before `f(T)`). A template without a parameter pack is
 before one that ends in a pack, and where each is deducible from the other, the one with more
-qualifiers under its reference parameters is (`const volatile T&` before `const T&`). Which is
-the more constrained is not worked out: neither wins. A template declared twice in one scope
+qualifiers under its reference parameters is (`const volatile T&` before `const T&`). Of two
+alike but for their constraints, the one whose constraints include the other's wins; a concept
+before `auto` in a parameter is a constraint like any other. A template declared twice in one scope
 (declared, then defined) is one candidate; two are taken for one template when they have as
 many template and function parameters, each is deducible from the other, they return the same
-type for this call and neither is constrained. A value parameter that defaults to `nullptr`
+type for this call and have the same constraints. A value parameter that defaults to `nullptr`
 (`TEnableIf<...>::Type* = nullptr`) is deduced as the null pointer. With a maybe in play, the answer is given only if it does not
 depend on it: a candidate that takes every argument exactly cannot be beaten; neither can one
 that beats each maybe even if the maybe's unjudged conversions turn out as well as they can
@@ -1127,7 +1132,7 @@ of its job line. The clang `-verify` conformance run uses it.
 
 Warnings are off by default, so an engine build prints none. clang-cl style flags turn them on,
 in a compile through `ucc.exe` and in `ucc-frontend` alike: `-W<name>`, `-Wno-<name>`, and the
-groups `-Wall` (unused variables, labels and results, printf formats, self-comparisons), `-Wextra` (those,
+groups `-Wall` (unused variables (set ones too), labels and results, printf formats, self-comparisons), `-Wextra` (those,
 unused parameters and signed/unsigned comparisons), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `/W0` to `/W4`
 change nothing yet. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
 compiler's own include directory, and so the MSVC STL), or included by a relative name from such a
@@ -1138,6 +1143,15 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - **`-Wunused-parameter`**: a named parameter of a defined function (templates included) that is
   never used; not a pack, or a parameter with attributes. `#pragma unused(a, b)` marks parameters
   as used.
+- **`-Wunused-comparison`** (also under `-Wunused`, `-Wunused-value`, `-Wall` and
+  `-Weverything`): a statement that compares and throws the answer away (`x == 1;`), built in or
+  by an operator that returns a value. Not where a macro wrote the operator; not in templates or lambdas. The clang-verify harness passes it, as clang has it
+  on by default.
+- **`-Wunused-but-set-variable`** (also under `-Wunused` and `-Wall`): a local of scalar, enum
+  or pointer type (in C a structure too) that is given values and never read (`x = 1;`, `x += 2;`,
+  `x++;`). A step or compound assignment of a volatile object reads it. Not in templates, lambdas
+  or classes.
+- **`-Wunused-but-set-parameter`** (in `-Wextra` and `-Weverything`): the same of a parameter.
 - **`-Wunused-label`**: a label that no `goto` names.
 - **`-Wformat`**: a printf-family call (or a function declared `format(printf, n, m)`) whose
   literal format has more or fewer conversions than arguments, or an argument whose type does
@@ -1491,9 +1505,7 @@ it: a reference for an lvalue, which is what Unreal's `CHARTEXT` returns a strin
 as. `(void)x` works x out and makes nothing of it, a lambda that is never called included.
 
 An object where a number or a pointer is wanted (`through_conversion`): its class's
-conversion function is called, the one semantic analysis types the expression by, which is
-there when every conversion function of the class (and its bases) to something that is not a
-class is to one type (`class_scalar_function`). As a condition an `explicit operator bool`
+conversion function is called, the one semantic analysis types the expression by. As a condition an `explicit operator bool`
 counts too. A conversion function's own definition returns the type it is named by.
 
 A variable template's specialization, `v<args>`, is a variable of the declared type with
@@ -1649,8 +1661,9 @@ element of an array; for a class that `std::tuple_size<E>` has a value for, what
 returns, found as a call would find it, with `std::tuple_element<i, E>::type` the name's type
 (TTuple, TPair and std::pair are such classes); otherwise the class's own members, in order.
 Each name has a slot holding the address of what it names, given when the Decomposition is
-made (`bind_names`). Not followed: a class whose members are a base's, a member `get`, a
-binding to a bit-field, one that is static, and one a lambda captures.
+made (`bind_names`). What `get<i>` returns by value is kept in a temporary that lasts as long as
+the name. A binding may be static or stand outside a function; its hidden variable is then the
+module's ("?$S1@..."). A `thread_local` one inside a function is not generated.
 
 A static local variable whose first value is not known while compiling is made the first
 time its declaration is come to, as the C++ runtime's guard arranges for threads (as clang
@@ -1921,8 +1934,11 @@ its converting constructors and the source's conversion functions, "no" where no
 "TStringView(x)" is ill-formed where no deduction guide and no constructor deduces all of the
 class template's parameters (MakeStringView of an FName), which a trailing decltype asks.
 
-A lambda in the initializer of a variable of a namespace (not one declared static) is named
-"<lambda_N>", N counted in that initializer, then the variable's name and where it is. A
+A lambda in the initializer of a variable of a namespace is named "<lambda_N>", N counted in
+that initializer, then the variable's name and where it is. Where the variable is not inline, the
+name also has the main file's mark, the "?A0x..." of an unnamed namespace, so that two files'
+lambdas of one name stay apart in the program. A class or an enumeration with no name in a
+namespace has the mark too, and so does a static function or variable in a template's arguments. A
 closure holding objects with constructors or destructors is passed by value as such a class
 is: by the address of the caller's copy, which the callee ends.
 
@@ -2004,11 +2020,14 @@ or an array deduces nothing; where no other parameter depends on the template's 
 them has no default, the template is no candidate (TPagedArray's Append of a container, or of
 another TPagedArray, given "{0, 1}"). Nor is one whose "const T*" is given a null pointer. A
 std::initializer_list parameter is made from the braces as a constructor's is ("{}" an empty
-one). A conversion by a constructor is one where some constructor takes the argument, though
+one). Between functions that take lists, a list converts as well as the worst of its elements
+does, and one that certainly narrows makes no call. A conversion by a constructor is one where some constructor takes the argument, though
 others might too: that would be ambiguous, which ranks the same. is_constructible of a
 scalar from a class is yes where a conversion function converts implicitly. A deleted
 conversion function, or one a using-declaration names (found in the base), is not the one a
-class converts to a number by; of "operator T() const&" and "operator T() &&", the first.
+class converts to a number by. Of several conversion functions the one that binds the object best
+is called ("operator T() &&" for a temporary), then the one whose result converts best, then one
+that is not a template.
 
 A lambda's parameters with defaults may be left out of a call, which then passes the
 defaults written in the lambda. "T{{a, b}}" for a class with a constructor from a
@@ -2507,8 +2526,8 @@ An object made or assigned by a move its class does not write (the one it is giv
 declared "= default") is moved base by base and member by member: a member that is an object
 by its class's own constructor or operator= that takes something about to end, if it has
 one, else by its copy. (They were copied, which is wrong for a member that only moves: its
-bytes were shared.) "return x;" where x is a variable or a parameter of the function, not a
-reference and not static, makes the object returned from x as from something about to end;
+bytes were shared.) "return x;" where x is a variable or a parameter of the function, not
+static and not an lvalue reference, makes the object returned from x as from something about to end;
 the copy clang leaves out there altogether is not left out.
 
 A function with a body that only this module can define (inline, a template's instance) is
@@ -2554,8 +2573,9 @@ where it is wanted, with no copy between.
 
 An object made from braces by a constructor that takes a std::initializer_list: braces mean
 that constructor where every argument is something an element is made from. The elements are
-made in an array that lasts as long as the expression, and the list is where the array begins
-and where it ends (or how many it has, if the library's class is written so). A class with
+made in an array, and the list is where the array begins and where it ends (or how many it has, if the
+library's class is written so). The array lasts as long as the expression, or as long as the
+variable where a variable or a member of it holds the list. A class with
 several such constructors, or one that is a template, is not followed.
 
 A fold expression is its pattern once for each element of its packs: with a comma, one after
@@ -2730,9 +2750,9 @@ A default argument is an expression of where the function is declared: it is typ
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
 
-Not generated yet: a closure given to anything else (a template's parameter most of all,
-which is how `Algo` and the delegates take them), a lambda with an `auto` parameter,
-`[*this]`, and a copy captured of an object that has a constructor or a destructor.
+A closure that holds objects is made where it is kept (a variable, an argument, a capture, a
+member, a function's result), and `delete` ends what it holds. Not generated yet: an array of
+closures.
 
 Vectors: `v[i]` of a vector that is a value is `extractelement`; `-v`, `+v` and `~v` work element by element, and a comparison of two vectors gives a
 vector of signed integers as wide as the elements, all ones where it holds (`long` elements
@@ -2782,13 +2802,16 @@ template's specialization, or to a member of a class template's, names the funct
 instance. The generator asks for that pair (`Module::wanted`), and generates it like any
 other function: the template's body typed in the instance (`body_begin` with the instance),
 its types read there, under the name the instance gives it (`sema_mangle`), and `linkonce_odr`
-since every object file that uses it makes it. Nothing is generated for a template itself.
+since every object file that uses it makes it. An instance of a function template declared
+`static` in a namespace is `internal`, this object file's own. Nothing is generated for a template itself.
 
 A reference or a pointer to an object of a derived class, used as one to a base class, is
 moved to the base's part of the object, which the layout places (`class_offset`): in an
 argument, a reference being bound, a returned reference, a cast, a pointer conversion. A null
 pointer stays null. `static_cast` back down subtracts. A cast to a reference of the same
-class, which is what `std::move` and `std::forward` are, is the same object. An argument
+class, which is what `std::move` and `std::forward` are, is the same object. A call's
+arguments are evaluated last to first, as MSVC and clang-cl do on Windows; the initializers in
+braces, and the operands of `<<`, `>>`, `,`, `&&`, `||` and `->*`, go first to last. An argument
 left out is its parameter's default, generated where the call is. `if constexpr` generates
 only the branch taken, and declares only that branch's variables; `if consteval` takes its
 else. A static member of a class that is not a template is a variable like any other, and
@@ -2829,12 +2852,13 @@ is a funclet left by `catchret`, and a class caught by value is destroyed as it 
 function-try-block puts the body, and a constructor's member initializers, in a try, and a
 constructor's handler that ends throws again. Under `/EHsc` (which predefines `_CPPUNWIND`, and
 which UBT gives every module of an editor build) an exception also destroys what it passes: a
-call made while locals, temporaries or a constructor's finished bases and members have
-destructors to run is an invoke whose cleanup pad destroys them, newest first, and goes on to
+call made while locals, temporaries, finished parts of an object or array being made, or a
+constructor's finished bases and members have destructors to run is an invoke whose cleanup pad destroys them, newest first, and goes on to
 the try's `catchswitch` or the caller (`eh_mark`, `eh_end`). Calls of destructors, of functions
 declared `noexcept` and, as `/EHsc` allows, of C functions are plain calls. `__try`/`__except`/`__leave` use `__C_specific_handler`.
-Not yet: cleanups for an array of objects partly made, for `new` whose constructor throws, and for
-a function with both objects to destroy and a `__try` (which clang-cl refuses too); a destructor's
+When the constructor in a `new` throws, the memory goes back through the matching `operator delete`,
+and a static local variable whose initializer throws is made again by the next call.
+Not yet: cleanups for a class's virtual bases when something made after them throws, and for a function with both objects to destroy and a `__try` (which clang-cl refuses too); a destructor's
 function-try-block.
 
 A virtual destructor has one slot in the class's table, and what is there is not the

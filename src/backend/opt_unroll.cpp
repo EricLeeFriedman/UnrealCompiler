@@ -356,7 +356,7 @@ void write_copy(Unroll* u, Body* out, const Rolled& loop, u32 copy) {
             const u32 loc = in.locs ? in.locs[i] : 0;
             if (in.insts[i].op == OP_PHI) {
                 const Inst phi = write_phi(u, out, i, b, copy);
-                body_put(out, phi, loc);
+                body_put_for(out, phi, loc, i);
                 continue;
             }
             if (i + 1 == block.first_inst + block.inst_count) {
@@ -365,7 +365,7 @@ void write_copy(Unroll* u, Body* out, const Rolled& loop, u32 copy) {
                 else if (last) to = loop.out;
                 else if (b == loop.latch) to = block_in(u, copy + 1, loop.head);
                 if (to != OPT_NONE) {
-                    body_put(out, make_inst(OP_BR, T_VOID, to, 0), loc);
+                    body_put_for(out, make_inst(OP_BR, T_VOID, to, 0), loc, i);
                     continue;
                 }
             }
@@ -453,6 +453,7 @@ bool opt_unroll(Opt* o, const View& in, Body* out) {
         for (u32 copy = 1; copy <= loop.rounds; copy++) write_copy(u, out, loop, copy);
     }
     UC_CHECK(out->insts.count == insts && out->blocks.count == blocks);
+    carry_over(o, in, out, nullptr, nullptr);
     return true;
 }
 

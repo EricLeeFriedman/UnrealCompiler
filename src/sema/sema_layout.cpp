@@ -471,7 +471,7 @@ bool field_says_packed(const Sema* s, u32 field) {
 // Whether the class `def` says "__attribute__((packed))" between its class-key and its name, or
 // just after its body, "union u { int a; } __attribute__((__packed__));": its fields are
 // aligned to 1, as #pragma pack(1) has them.
-bool says_packed(const Sema* s, u32 def) {
+static bool packed_in_text(const Sema* s, u32 def) {
     if (says_after_class_key(s, def, str_lit("packed")) || says_after_class_key(s, def, str_lit("__packed__"))) return true;
     const Parser* p = s->p;
     u32 tok = p->decls.data[def].tok;
@@ -500,6 +500,13 @@ bool says_packed(const Sema* s, u32 def) {
         ++tok;
     }
     return false;
+}
+
+// (Asked for each instance of a class template, and it goes over the whole class.)
+bool says_packed(Sema* s, u32 def) {
+    u32* known = s->class_words.find_or_add(def, 0);
+    if ((*known & kClassWordsPackedAsked) == 0) *known |= kClassWordsPackedAsked | (packed_in_text(s, def) ? kClassWordsPacked : 0);
+    return (*known & kClassWordsPacked) != 0;
 }
 
 Element base_element(Builder* b, const RecordLayout* layout) {

@@ -95,6 +95,7 @@ bool opt_compare(Opt* o, Body* b, Body* out) {
     for (Operand& followed : o->followed) {
         if (is_value(followed)) followed = map[op_payload(followed) - 1];
     }
+    carry_over(o, in, out, map, nullptr);
     return true;
 }
 

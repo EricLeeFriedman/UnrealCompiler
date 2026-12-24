@@ -349,6 +349,18 @@ and signed zeros, small structs by value, 8 and 16-bit numbers, switches of ever
 through another, virtual calls, lambdas, variadic calls, atomics, and exceptions through all of it. Every program is
 defined in LLVM IR, so LLVM `-O0` and our backend must print the same. `--reduce` makes a failure small. Its first 1,000
 programs found two with a wrong result, from an argument that only a handler uses, and nine instructions we did not generate.
+`--backends` says what is compared: our optimizer, our code generator alone or on LLVM `-O2`'s module, and `mixed`, a program with
+half its functions from us and half from LLVM. `--ucc-frontend` runs each program from our frontend's module too, with
+stand-ins for the intrinsics it does not know in clang's headers. CI gives it three minutes with new seeds every time.
+
+`tests/backend/ir_fuzz.py` writes LLVM IR itself, with what a frontend seldom gives: integers of any width, vectors and
+numbers mixed freely, values that nothing uses, more of them at once than there are registers. LLVM `-O0` and our backend,
+with its optimizer and without, must print the same. Its first 33,000 programs found one with a wrong result, from the sign
+of an integer of more than 64 bits, and two shapes of code that we refused to compile. CI gives it a minute.
+
+`tests/backend/seh_fuzz.py` makes programs with `__try`, `__except` and `__finally`: filters that change variables, take an
+exception, pass it on or let the program go on; ways out of a block with a `__finally`; hardware and C++ exceptions through
+both, and functions with C++ objects between them. CI gives it half a minute.
 
 An hour of fuzzing (4,367 programs from Csmith and YARPGen, most of them as clang's module and as
 our frontend's) found no difference: 7,889 modules did the same, 5 were too slow to tell, and 840 were not
@@ -421,6 +433,20 @@ python tests/conformance/conformance.py check r.json
   the results file from the job's artifact and run `check <results> --update`; from then on a test that
   is lost fails the job. (For `msvc-stl`, once for each half.)
 
+## With the optimizer in CI
+
+The optimizer may lose no test that passes without it. Where CI runs it:
+
+| Where | What runs with the optimizer |
+|---|---|
+| Backend on optimized modules | the `backend-*` suites as whole modules, from clang's IR and ours, random programs and random exceptions |
+| Backend mixed objects | optimized functions beside LLVM `-O2`'s in one program (`backend-*.mixed.ours-opt.txt`) |
+| Backend self-host, Backend C++ programs, C programs and MSVC STL tests (Windows) | the same suites a second time with `UCC_BACKEND_OPT=--opt-check`, against the baselines of the run without it |
+| Backend optimizer passes (`backend-passes.yml`) | the Linux suites once for each pass, with that pass off (`UCC_OPT_FLAGS`) |
+
+The last one takes about two hours of runners, so it is not part of a pull request: it runs after merges
+into `backend`, two passes at a time, and only the newest merge waits its turn.
+
 ## What it costs
 
 ```sh
@@ -475,7 +501,9 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 | Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | 1 hour, 7,889 modules the same | stage 3 |
 | `backend-singlesource-cxx`, clang's IR and ours | C++ programs with exceptions, against a small stand-in library | Linux | 97 and 96 | 97 and 96 | stage 4 |
 | `tests/backend/eh_fuzz.py`: random C++ programs that throw | order of clean-ups, which handler, the values handlers see | Linux | 3,000 programs with no difference | 3,000 (LLVM's own levels disagree on 1) | stage 4 |
-| `tests/backend/wide_fuzz.py`: random C++ programs, optimized | vectors, floats, structs by value, small integers, switches, aliasing, classes, atomics, exceptions | Linux | an hour with no difference | 3,500 programs with no difference | stage 7 |
+| `tests/backend/wide_fuzz.py`: random C++ programs, optimized | vectors, floats, structs by value, small integers, switches, aliasing, classes, atomics, exceptions, loops, calls passed on | Linux | an hour with no difference | 38,000 programs with no difference | stage 7 |
+| `tests/backend/ir_fuzz.py`: random functions in LLVM IR | integers of any width, vectors, loops, dropped values, few registers | Linux | an hour with no difference | not run for an hour yet | stage 7 |
+| `tests/backend/seh_fuzz.py`: random programs with `__try` | filters, `__finally`, hardware exceptions | Linux | an hour with no difference | not run for an hour yet | stage 7 |
 | llvm-test-suite `SingleSource`, C++ | exceptions, the C++ run time, the STL in use | Windows | 102 | 102 | stage 4 |
 | MSVC STL `tests/std` | the standard library Unreal builds against: Windows ABI, unwinding, threads, atomics | Windows | the tests the LLVM route passes (758 on 2026-12-22) | 758 | stage 4 |
 | Self-host | a 100,000-line program: stage 2 passes its tests, stages 2 and 3 give the same objects | Windows | 107 objects | 107 | stage 4 |

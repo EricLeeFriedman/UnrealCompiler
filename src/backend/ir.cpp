@@ -32,7 +32,9 @@ void tables_begin(Module* m) {
     m->passthrough.init(&m->arenas[next++]);
     m->inst_locs.init(&m->arenas[next++]);
     m->debug_locs.init(&m->arenas[next++]);
+    m->debug_sites.init(&m->arenas[next++]);
     m->debug_vars.init(&m->arenas[next++]);
+    m->debug_notes.init(&m->arenas[next++]);
     m->debug_globals.init(&m->arenas[next++]);
     m->metadata.init(&m->arenas[next++]);
     m->compile_unit = 0;
@@ -469,6 +471,19 @@ void inst_operands(Module* m, const Function* f, const Inst* inst, Array<TypedOp
     walk_operands(m, function_extra(m, f), const_cast<Inst*>(inst), [&](Operand& slot, TypeId type) { out->push(TypedOperand{slot, type}); });
 }
 
+bool small_i128(const Module* m, Operand o, i64* out) {
+    if (op_kind(o) == OPK_IMM) {
+        *out = op_imm_value(o);
+        return true;
+    }
+    if (op_kind(o) != OPK_CONST) return false;
+    const Const k = m->consts[op_payload(o)];
+    if (k.type != T_I128 || k.kind != CK_BIGINT) return false;
+    const u64 low = m->words[static_cast<u32>(k.bits)], high = m->words[static_cast<u32>(k.bits) + 1];
+    *out = static_cast<i64>(low);
+    return high == (low >> 63 ? ~u64{0} : 0) && fits_imm(*out);
+}
+
 void inst_operand_slots(Module* m, u32* extra, Inst* inst, Array<Operand*>* out) {
     walk_operands(m, extra, inst, [&](Operand& slot, TypeId) { out->push(&slot); });
 }
@@ -573,6 +588,18 @@ u32* inst_extra_field(const Module* m, const u32* extra, Inst* inst, u32* count)
             *count = 0;
             return nullptr;
     }
+}
+
+u32 symbol_named(Module* m, Str name) {
+    const StrId id = strtab_intern(&m->strings, name);
+    if (id.value >= m->symbol_of_name.count) {
+        const u32 old = m->symbol_of_name.count, grown = max_of(id.value + 1, old * 2);
+        memset(m->symbol_of_name.push_n(grown - old), 0, u64{grown - old} * sizeof(u32));
+    }
+    if (const u32 symbol = m->symbol_of_name.data[id.value]) return symbol;
+    Symbol s = {};
+    s.name = id;
+    return m->symbol_of_name.data[id.value] = m->symbols.push(s);
 }
 
 }  // namespace uc::be

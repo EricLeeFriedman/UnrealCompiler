@@ -56,7 +56,6 @@ u32 first_not_phi(const FnCg* c, u32 block) {
     while (c->insts[i].op == OP_PHI) i++;
     return i;
 }
-bool op_is_pad(u8 op) { return op == OP_CATCHSWITCH || op == OP_CATCHPAD || op == OP_CLEANUPPAD; }
 // The block a pad, given as an operand, starts.
 u32 pad_block(const FnCg* c, Operand pad) { return c->block_of[op_payload(pad) - 1]; }
 

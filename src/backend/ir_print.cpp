@@ -784,7 +784,7 @@ void put_inst(Writer* w, const Inst& inst, u32 value) {
             CallWords call;  // plain-data-ok: memcpy fills it
             memcpy(&call, extra + inst.a, sizeof(call));
             const u32* args = extra + inst.a + CALL_WORDS;
-            if (inst.sub == TAIL_TAIL) put(w, "tail ");
+            if (inst.sub == TAIL_TAIL || inst.sub == TAIL_LAST) put(w, "tail ");
             if (inst.sub == TAIL_MUSTTAIL) put(w, "musttail ");
             if (inst.sub == TAIL_NOTAIL) put(w, "notail ");
             put_word(w, OP_WORDS[inst.op]);

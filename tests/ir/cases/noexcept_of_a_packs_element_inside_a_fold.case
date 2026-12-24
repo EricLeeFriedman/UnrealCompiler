@@ -1,0 +1,1 @@
+template<class... T> int f(T... t) { constexpr bool b = (noexcept(t + 1) && ...); constexpr bool c = (noexcept(T()) && ... && true); const bool d = (noexcept(t.~T()) || ...); bool z = (noexcept(t + 1) && ...); return b * 1000 + c * 100 + d * 10 + z; } struct S { S operator+(int) const noexcept(false); }; int run() { return f(1, 2) + f(1) * 3; }

@@ -1,0 +1,5 @@
+// "__declspec(dllexport)" on a static member of a class that is not exported: defined and exported, used or not.
+struct A{ __declspec(dllexport) inline static int a; __declspec(dllexport) inline static int b=1; __declspec(dllexport) static constexpr int c=2; __declspec(dllexport) static const int d=3; };
+struct B{ struct C{ __declspec(dllexport) inline static int n; }; };
+struct V{ int v[4]; V():v{1,2,3,4}{} int at(int i){ return v[i]; } }; struct W{ __declspec(dllexport) inline static V made; };
+int run(){ return A::b+A::c+W::made.at(1); }

@@ -6596,6 +6596,30 @@ u32 sema_instantiated_static(Sema* s, u32 decl, u32* inst) {
     return 0;
 }
 
+u32 sema_instantiated_variable(Sema* s, u32 decl, u32* inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    *inst = 0;
+    if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || !tok_is(s, d.tok + 1, Tok::Less) || declared_extern(s, decl)) return 0;
+    u32 tmpl = 0;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256 && tmpl == 0; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].kind == DeclKind::VarTemplate) tmpl = x;
+    }
+    if (tmpl == 0) return 0;
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> written = {};
+    written.init(&s->scratch, 8);
+    Why why = Why::None;
+    u32 pattern = 0;
+    const bool made = read_template_args(s, d.tok + 1, Env{0, decl}, &written, &why) &&
+                      variable_template_instance(s, template_key(s, tmpl), 0, written.data, written.count, &pattern, inst, &why);
+    temp_end(temp);
+    // (One the program specializes, "template <> int vt<int>;", is defined by that.)
+    if (!made || ((p->decls.data[pattern].flags & kDeclSpecialization) && !(p->decls.data[pattern].flags & kDeclTemplated))) return 0;
+    return pattern;
+}
+
 u32 sema_instantiated_member(Sema* s, u32 decl, u32* inst) {
     *inst = 0;
     return declared_extern(s, decl) ? 0 : instantiated_member(s, decl, inst);

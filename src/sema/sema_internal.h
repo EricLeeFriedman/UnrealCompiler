@@ -667,6 +667,8 @@ u32 sema_friend_template_definition(Sema* s, u32 fn, u32 inst, u32* out);
 u32 sema_instantiated_member(Sema* s, u32 decl, u32* inst);
 // ... and of a static data member, "template int X<int>::m;": the member, with the instance in *inst; else 0.
 u32 sema_instantiated_static(Sema* s, u32 decl, u32* inst);
+// ... and of a variable template, "template int vt<int>;": the declaration that defines it, with the instance in *inst; else 0.
+u32 sema_instantiated_variable(Sema* s, u32 decl, u32* inst);
 // Whether the definition `definition` of a member function of class template instance `inst` is
 // imported by an explicit instantiation of it, extern or not, declared "__declspec(dllimport)":
 // "extern template CORE_API void TSizedHeapAllocator<32, FMemory>::ForAnyElementType::

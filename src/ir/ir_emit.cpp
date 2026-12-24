@@ -25660,7 +25660,7 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         // (A static member with its value in its class, inline or constexpr: inline, each object
         // file's, kept once by the program.)
         // (MSVC's "static const int N = 3;" too, as clang-cl has it.)
-        if (!is_function && d.parent == scope.owner && d.init != 0) {
+        if (!is_function && d.parent == scope.owner && (d.init != 0 || declared_inline(s, decl))) {
             *comdat = true;
             return "linkonce_odr dso_local ";
         }
@@ -25698,7 +25698,10 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         // (So is a constexpr one of a namespace, "constexpr FLazyName HLSLSourceID = ...;": const.)
         bool namespace_constexpr = has_specifier(s, decl, Kw::constexpr_) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace;
         // (Not in C, where a const variable has external linkage like any other.)
-        if ((((quals & kQualConst) && !(quals & kQualVolatile)) || namespace_constexpr) && !variable_is_extern(s, decl) && !s->p->lang_c) return "internal ";
+        if ((((quals & kQualConst) && !(quals & kQualVolatile)) || namespace_constexpr) && !variable_is_extern(s, decl) && !sema_declspec(s, decl, str_lit("dllexport")) &&
+            !s->p->lang_c) {
+            return "internal ";
+        }
     }
     if (is_function && (declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
         *comdat = true;
@@ -31553,6 +31556,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     if (!specialized && !explicit_member && inst != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && member_declared_exported(s, var, inst)) {
         shared_linkage = "weak_odr dso_local dllexport ";
     }
+    // (An inline one that says it is exported, or is a member of an exported class, is exported likewise.)
+    if (!specialized && is_inline && inst == 0 && sema_declspec(s, var, str_lit("dllexport"))) shared_linkage = "weak_odr dso_local dllexport ";
     // (A thread_local one is made for each thread, by __tls_init, and ended by __tlregdtor.)
     bool per_thread = has_specifier(s, var, Kw::thread_local_);
     // (So is a static member declared constexpr in its class: inline.)
@@ -34844,7 +34849,7 @@ static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth
             // (Defined in the class, or outside it for every instance; one only declared is
             // defined elsewhere, or by an explicit specialization, which is its own.)
             u32 outside = cd.init == 0 ? sema_template_member_definition(s, child) : 0;
-            if (cd.init == 0 && outside == 0) continue;
+            if (cd.init == 0 && outside == 0 && !has_specifier(s, child, Kw::inline_)) continue;
             u32 made = outside != 0 && p->decls.data[outside].init != 0 ? outside : child;
             QualType type = decl_type(s, made, inst);
             if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) continue;
@@ -34864,11 +34869,26 @@ static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth
     }
 }
 
+// The variable `made` of instance `inst` that the explicit instantiation `decl` defines.
+static void define_instantiated(Module* m, u32 decl, u32 made, u32 inst, QualType type) {
+    Sema* s = m->s;
+    const u64 at = arena_pos(m->scratch);
+    if (!sema_mangle(s, made, inst, m->scratch)) return;
+    const Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+    m->instantiated_names.put(hash_str(name), sema_declspec(s, decl, str_lit("dllexport")) || sema_declspec(s, made, str_lit("dllexport")) ? 2 : 1);
+    made_at_start(m, made, inst, type);
+}
+
 // A static data member an explicit instantiation names alone, "template int X<int>::m;": defined here, "weak_odr".
 static void instantiate_static(Module* m, u32 decl) {
     Sema* s = m->s;
     const Parser* p = s->p;
     u32 inst = 0;
+    if (const u32 pattern = sema_instantiated_variable(s, decl, &inst); pattern != 0) {
+        const QualType type = decl_type(s, pattern, inst);
+        if (type != 0 && !is_unresolved(s, type) && !is_reference(s, type)) define_instantiated(m, decl, pattern, inst, type);
+        return;
+    }
     const u32 member = sema_instantiated_static(s, decl, &inst);
     if (member == 0 || class_has_declspec(s, decl, str_lit("dllimport")) || is_imported(s, member)) return;
     const Decl& d = p->decls.data[member];
@@ -34877,12 +34897,7 @@ static void instantiate_static(Module* m, u32 decl) {
     const u32 made = outside != 0 && p->decls.data[outside].init != 0 ? outside : member;
     const QualType type = decl_type(s, made, inst);
     if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return;
-    const u64 at = arena_pos(m->scratch);
-    if (!sema_mangle(s, made, inst, m->scratch)) return;
-    const Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
-    const bool exported = sema_declspec(s, decl, str_lit("dllexport")) || member_declared_exported(s, member, inst);
-    m->instantiated_names.put(hash_str(name), exported ? 2 : 1);
-    made_at_start(m, made, inst, type);
+    define_instantiated(m, decl, made, inst, type);
 }
 
 // The explicit instantiation definitions of class templates' instances, "template struct
@@ -35628,8 +35643,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // StoreIndexBits = 14;" in "struct COREUOBJECT_API FMapHandle": exported from each object
         // file that defines the class, used or not, as clang-cl does, for the modules that import
         // it to read.)
-        if (d.init != 0 && data_owner != 0 && !(p->decls.data[data_owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) &&
-            !(d.flags & kDeclTemplated) && !decl_is_dependent(s, data_owner) && class_is_exported(s, data_owner) &&
+        // (Or one that says it is exported itself, "static ENGINE_API inline FOnDraw OnDraw;" in a class that is
+        // not, which may have no value written.)
+        const bool given = d.init != 0 || has_specifier(s, decl, Kw::inline_);
+        if (given && data_owner != 0 && !(p->decls.data[data_owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) &&
+            !(d.flags & kDeclTemplated) && !decl_is_dependent(s, data_owner) && (class_is_exported(s, data_owner) || sema_declspec_own(s, decl, str_lit("dllexport"))) &&
             !class_has_declspec(s, data_owner, str_lit("dllimport")) && !in_unnamed_namespace(s, decl)) {
             emit_variable(m, decl);
         }

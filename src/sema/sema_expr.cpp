@@ -602,8 +602,10 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
     u32 placed = is_template ? d.parent : fn;
     const Decl& pd = p->decls.data[placed];
     QualType type = 0;
-    bool in_class_template = inst != 0 && !is_template && p->scopes.data[pd.scope].kind == ScopeKind::Class && p->scopes.data[pd.scope].owner != 0 &&
-                             (p->decls.data[p->scopes.data[pd.scope].owner].flags & kDeclTemplated) != 0;
+    // (Or of a class inside a class template, "template <> int C<int>::Inner::f()".)
+    const u32 member_of = inst != 0 && !is_template && p->scopes.data[pd.scope].kind == ScopeKind::Class ? p->scopes.data[pd.scope].owner : 0;
+    bool in_class_template = member_of != 0 && ((p->decls.data[member_of].flags & kDeclTemplated) != 0 ||
+                                                (!(p->decls.data[member_of].flags & (kDeclSpecialization | kDeclLocal)) && decl_is_dependent(s, member_of)));
     const u32 primary_scope = inst != 0 && !is_template && p->scopes.data[pd.scope].kind == ScopeKind::Class ? partial_primary_scope(s, p->scopes.data[pd.scope].owner) : 0;
     if (in_class_template || primary_scope != 0) {
         // A member of a class template's instance that the program defines for that instance
@@ -16793,6 +16795,14 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
     t.pack_at = s->const_pack_at;
     ++s->unevaluated;
     int r = expression_throws(&t, operand, 0);
+    if (r != 1 && env.of != 0 && p->decls.data[env.of].kind == DeclKind::Field && p->nodes.data[operand].kind == NodeKind::InitList) {
+        // (A member's own initializer in braces, "ConstantRange Use{64, true};": the constructor they choose may throw.)
+        const QualType made = decl_type(s, env.of, env.inst);
+        if (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Record) {
+            const OverloadResult c = constructor_for(&t, canonical(s, made) & ~kQualMask, operand, true, 0);
+            if (c.kind == Overload::Chosen && c.decl != 0 && function_throws(s, c.decl, c.inst, 0) == 1) r = 1;
+        }
+    }
     --s->unevaluated;
     return r;
 }

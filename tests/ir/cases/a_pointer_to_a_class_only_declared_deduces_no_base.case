@@ -1,0 +1,4 @@
+// A template that takes a pointer to a specialization is not deduced from a pointer to a class that is only declared.
+template<class T> struct Re { int x; }; struct Known : Re<Known> {}; struct Other {}; struct Fwd;
+template<class T> static bool isR(Re<T>*) { return true; } static bool isR(...) { return false; }
+int run(){ return isR((Known*)nullptr) + isR((Other*)nullptr)*10 + isR((Fwd*)nullptr)*100 + 5; }

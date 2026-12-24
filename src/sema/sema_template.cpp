@@ -5045,7 +5045,8 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 const u32 name = of != 0 ? p->decls.data[of].name : 0;
                 bool from_others = false;  // (another parameter, or an argument written, may say what the pack is, "f(void (*)(Ts...), Ts...)")
                 for (u32 i = 0; i < declared && !from_others; ++i) from_others = param_expands_pack(s, s->type_lists.data[ft.b + i]);
-                const bool takes_lists = from_others || written_count != 0 || row.kind == TypeKind::Array || row.kind == TypeKind::DependentArray ||
+                for (u32 w = 0; w < written_count && w < d.count; ++w) from_others = from_others || (p->decls.data[d.params[w]].flags & kDeclPack) != 0;
+                const bool takes_lists = from_others || row.kind == TypeKind::Array || row.kind == TypeKind::DependentArray ||
                                          (name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("initializer_list")));
                 return takes_lists ? -1 : 0;
             }

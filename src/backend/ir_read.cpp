@@ -1856,6 +1856,8 @@ u32 fn_attr_flags(Module* m, Str text, u32 depth) {
             if (depth == 0 && group < m->attr_groups.count && m->attr_groups.data[group].data) flags |= fn_attr_flags(m, m->attr_groups.data[group], 1);
         } else if (*p == '"') {
             p++;
+            static constexpr char features[] = "target-features\"";
+            if (static_cast<u64>(end - p) >= sizeof(features) - 1 && memcmp(p, features, sizeof(features) - 1) == 0) flags |= FA_FEATURES;
             for (; p < end && *p != '"'; p++) {
                 if (*p != '+') continue;
                 for (const Feature& f : FEATURES) {
@@ -4050,7 +4052,11 @@ bool ir_read(Module* m, Str text, Arena* scratch_arena, ReadError* error) {
         }
     }
     if (!r->failed) {
-        for (u32 i = 1; i < m->fn_attrs.count; i++) m->fn_attrs.data[i].flags = fn_attr_flags(m, strtab_get(&m->strings, m->fn_attrs.data[i].text), 0);
+        for (u32 i = 1; i < m->fn_attrs.count; i++) {
+            const u32 flags = fn_attr_flags(m, strtab_get(&m->strings, m->fn_attrs.data[i].text), 0);
+            m->fn_attrs.data[i].flags = flags & FA_FEATURES ? flags : flags | FA_BUILD_FEATURES | m->more_features;
+        }
+        m->fn_attrs.data[0].flags |= m->more_features;
         // Metadata kept for the printer: the named lists that are not debug information, and the
         // nodes they reach. Nothing an instruction named is kept, as no instruction names it now.
         std::sort(r->md_nodes.begin(), r->md_nodes.end(), [](const MdNode& a, const MdNode& b) { return a.number < b.number; });

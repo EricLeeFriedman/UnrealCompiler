@@ -359,6 +359,8 @@ u32 registers_named(FnCg* c, const Inst& inst) {
         case OP_BR: case OP_CONDBR: case OP_SWITCH: case OP_UNREACHABLE: case OP_PHI: case OP_ARG: case OP_GEP: case OP_PTRADD:
         case OP_LOAD: case OP_STORE: case OP_EXTRACTVALUE: case OP_INSERTVALUE:
             return 0;
+        case OP_CLEANUPPAD: case OP_CLEANUPRET: return 0;  // (Nothing is in a register when the unwinder calls a clean-up.)
+        case OP_CATCHPAD: case OP_CATCHRET: return reg_bit(RAX);
         case OP_RET: return is_simple_return(c, inst) ? 0 : reg_bit(RAX) | reg_bit(XMM0);
         case OP_ALLOCA: return c->dynamic_stack ? LENT : 0;
         case OP_FENCE: return 0;
@@ -595,6 +597,15 @@ void want_arguments(FnCg* c, const Inst& inst) {
         if (!c->passed_in) c->passed_in = push_array_zero<Reg>(c->scratch, c->f->inst_count);
         c->passed_in[op_payload(o) - 1] = static_cast<Reg>((v.cls == C_XMM ? ARG_XMM[k + hidden] : ARG_GPR[k + hidden]) + 1);
     }
+    // And the table a virtual function is found in wants to be where nothing is passed.
+    Operand table = call->callee;
+    if (is_value(table) && c->insts[op_payload(table) - 1].op == OP_LOAD && (value_of(c, table)->flags & VF_DEFERRED)) table = c->insts[op_payload(table) - 1].a;
+    if (is_value(table) && (value_of(c, table)->flags & VF_FOLDED)) table = c->folds[value_of(c, table)->var].base;
+    if (!is_value(table)) return;
+    const Value& v = *value_of(c, table);
+    if (v.cls != C_GPR || v.var || (v.flags & (VF_CROSS | VF_FOLDED | VF_LAZY | VF_DEFERRED)) || c->block_of[op_payload(table) - 1] != c->block_of[&inst - c->insts]) return;
+    if (!c->passed_in) c->passed_in = push_array_zero<Reg>(c->scratch, c->f->inst_count);
+    if (Reg* wanted = &c->passed_in[op_payload(table) - 1]; !*wanted) *wanted = static_cast<Reg>(RAX + 1);
 }
 
 }  // namespace
@@ -695,6 +706,9 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
     }
     // For a debugger a variable keeps its place after its last use, in code that nobody optimized.
     const bool keep = c->cg->keep_variables || (c->m->fn_attrs[c->m->symbols[c->f->symbol].attrs].flags & FA_OPTNONE);
+    // Visual Studio reads another register for a breakpoint's condition on a number of 32 bits or less in one of these, and none
+    // right for a floating-point number in any. (MSVC's own programs have that too. The variables window is right.)
+    constexpr u32 MISREAD = reg_bit(RBX) | reg_bit(R12) | reg_bit(R13);
     // First what is worth saving and restoring a register for by itself. Then the others, for as long as all that are left
     // are worth it together: they may share one.
     u32 left = 0;
@@ -715,6 +729,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         const bool frame = is_value(c->f->coro_frame) && v->inst == op_payload(c->f->coro_frame) - 1;
         const bool whole = v->is_alloca || (frame && keep && !v->only_wanted);  // (in one register from its first block to its last)
         if (whole && keep) v->last = max_of(v->last, (c->parts.count ? c->parts[0].last : c->order_count) - 1);
+        if (keep && v->is_alloca && v->cls == C_XMM && v->size <= 8) continue;
         // (Those that are only wanted come last. Without its phi's register such a value is no variable.)
         if (v->only_wanted) c->values[v->inst].var = 0;
         if (k >= MOST_VARS && !v->only_wanted) continue;
@@ -734,6 +749,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         u32 set_to_save = 0;  // a register not used yet costs a save and a restore
         for (Reg reg : order) {
             if (reg == RBP && (c->dynamic_stack || part)) continue;
+            if (keep && v->is_alloca && v->size <= 4 && (reg_bit(reg) & MISREAD)) continue;
             if (reg_bit(reg) & LENT) {
                 if (lendable && !whole) set |= reg_bit(reg);
                 continue;

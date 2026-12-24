@@ -172,6 +172,23 @@ u64 bits_of(const Folder* f, Operand o, TypeId t, u32 depth) {
         default: return all;
     }
 }
+
+// The largest that integer `o` may be, as an unsigned number.
+u64 most_of(const Folder* f, Operand o, TypeId t, u32 depth) {
+    const u64 most = bits_of(f, o, t, 0);
+    const Inst* x = made_by(f, o);
+    if (!x || depth == 3 || f->m->types.data[t].kind != TY_INT) return most;
+    i64 by = 0;
+    if (x->op == OP_SELECT) {
+        const u32* sides = f->b->extra.data + x->b;
+        return min_of(most, max_of(most_of(f, sides[0], t, depth + 1), most_of(f, sides[1], t, depth + 1)));
+    }
+    if (x->op == OP_UREM && int_value(f->m, x->b, t, &by) && by > 0) return min_of(most, static_cast<u64>(by) - 1);
+    if (x->op == OP_ZEXT && f->m->types.data[x->b].kind == TY_INT && int_bits(f->m, x->b) <= 64) return min_of(most, most_of(f, x->a, x->b, depth + 1));
+    if (const u32 known = x->op == OP_PHI ? x->flags >> PHI_MOST_SHIFT & PHI_MOST_MASK : 0) return min_of(most, u64{known} - 1);
+    return most;
+}
+
 u32 low_bits(const Folder* f, Operand o, TypeId t) {
     const u32 bits = int_bits(f->m, t);
     return bits > 64 ? bits : static_cast<u32>(std::bit_width(bits_of(f, o, t, 0)));
@@ -758,9 +775,35 @@ Operand fold_icmp(Folder* f) {
         if (equality && t == T_PTR && never_null(f, inst->a)) return op_imm(inst->sub == P_NE);
     }
     if (inst->sub == P_ULT && b == 1) inst->sub = P_EQ, inst->b = op_imm(0), b = 0, equality = true;
+    if (!equality && bits > 1) {
+        // Nothing is beyond the least and the most, which leaves only the number itself.
+        const bool is_signed = inst->sub >= P_SGT;
+        const u64 with = static_cast<u64>(b) & mask_of(bits), most = is_signed ? mask_of(bits) >> 1 : mask_of(bits), least = is_signed ? most + 1 : 0;
+        const u8 p = is_signed ? static_cast<u8>(inst->sub - P_SGT + P_UGT) : inst->sub;
+        if (with == most && (p == P_UGT || p == P_ULE)) return op_imm(p == P_ULE);
+        if (with == least && (p == P_ULT || p == P_UGE)) return op_imm(p == P_UGE);
+        if (with == most) inst->sub = p == P_ULT ? P_NE : P_EQ, equality = true;
+        else if (with == least) inst->sub = p == P_UGT ? P_NE : P_EQ, equality = true;
+    }
     const Inst* x = made_by(f, inst->a);
     if (!x) return 0;
-    if (const u64 most = bits_of(f, inst->a, t, 0), all = mask_of(bits); !equality && t != T_I1 && most != all) {
+    if (const u32 from = x->op == OP_SEXT && inst->sub >= P_SGT ? int_bits(m, x->b) : 0; from > 1) {
+        // One that was widened is compared as it was, or is on one side of what it never was.
+        if (extend(static_cast<u64>(b), from) != b) return op_imm((b > 0) == (inst->sub == P_SLT || inst->sub == P_SLE));
+        inst->a = x->a;
+        inst->type = x->b;
+        inst->b = int_operand(m, x->b, b);
+        return fold_icmp(f);
+    }
+    if (equality && t != T_I1 && (static_cast<u64>(b) & mask_of(bits) & ~bits_of(f, inst->a, t, 0))) return op_imm(inst->sub == P_NE);
+    if (i64 far = 0; x->op == OP_ADD && (inst->sub == P_ULT || inst->sub == P_UGE) && int_value(m, x->b, t, &far) && far == b) {
+        // The numbers from one up to the last there is.
+        inst->sub = opposite(inst->sub);
+        inst->a = x->a;
+        inst->b = int_operand(m, t, extend(0 - static_cast<u64>(b), bits));
+        return fold_icmp(f);
+    }
+    if (const u64 most = most_of(f, inst->a, t, 0), all = mask_of(bits); !equality && t != T_I1 && most != all) {
         // All the numbers it can be are on one side of this one.
         const u64 with = static_cast<u64>(b) & all;
         const bool is_signed = inst->sub >= P_SGT, same_sign = most <= all >> 1;
@@ -799,7 +842,7 @@ Operand fold_icmp(Folder* f) {
     if (x->op == OP_ADD && int_value(m, x->b, t, &inner)) {
         inst->a = x->a;
         inst->b = int_operand(m, t, extend(static_cast<u64>(b) - static_cast<u64>(inner), bits));
-        return 0;
+        return fold_icmp(f);
     }
     if (x->op == OP_LSHR && int_value(m, x->b, t, &inner) && inner > 0 && inner < static_cast<i64>(bits)) {
         if (inner == static_cast<i64>(bits) - 1 && (b == 0 || b == 1)) {
@@ -1029,6 +1072,9 @@ Operand fold_cast(Folder* f) {
             } else if (x->op == OP_TRUNC && x->b == to && to_bits && to_bits <= 64) {
                 *inst = make_inst(OP_AND, to, x->a, int_operand(m, to, static_cast<i64>(mask_of(from_bits))));
                 return fold_int(f);
+            } else if (x->op == OP_TRUNC && to_bits && to_bits <= 64 && int_bits(m, x->b) <= 64 && (bits_of(f, x->a, x->b, 0) & ~mask_of(from_bits)) == 0) {
+                // (Nothing but zeroes was cut off.)
+                *inst = make_inst(int_bits(m, x->b) > to_bits ? OP_TRUNC : OP_ZEXT, to, x->a, x->b);
             }
             return 0;
         case OP_SEXT:
@@ -1143,6 +1189,9 @@ Operand fold_select(Folder* f) {
         if (yes && !no) return inst->a;
         *inst = make_inst(OP_XOR, T_I1, inst->a, op_imm(1));
         return fold_int(f);
+    }
+    if (const u32 bits = int_bits(m, inst->type); m->types.data[inst->type].kind == TY_INT && bits >= 8 && bits <= 64 && int_value(m, x[0], inst->type, &yes) && yes == 1 && int_value(m, x[1], inst->type, &no) && no == 0) {
+        *inst = make_inst(OP_ZEXT, inst->type, inst->a, T_I1);
     }
     return 0;
 }
@@ -1377,6 +1426,12 @@ bool is_not_negative(Opt* o, Body* b, Operand value, TypeId t) {
     const Folder f = {o, o->m, b, nullptr};
     const u32 bits = int_bits(o->m, t);
     return bits && bits <= 64 && bits_of(&f, value, t, 0) <= mask_of(bits) >> 1;
+}
+
+u64 most_of(Opt* o, Body* b, Operand value, TypeId t) {
+    const Folder f = {o, o->m, b, nullptr};
+    const u32 bits = int_bits(o->m, t);
+    return bits && bits <= 64 ? most_of(&f, value, t, 0) : ~u64{0};
 }
 
 Operand fold_inst(Opt* o, Body* b, Inst* inst) {

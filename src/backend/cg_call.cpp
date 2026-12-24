@@ -489,7 +489,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         c->locked = c->taken = 0;
     }
 
-    // The callee, when it is an address that is computed: in rax, which passes nothing. Or that is what it is read through.
+    // The callee, when it is an address that is computed: in a register that passes nothing, or rax. Or that is what it is read through.
     u32 callee_symbol = op_kind(call->callee) == OPK_GLOBAL ? op_payload(call->callee) : 0;
     bool direct = callee_symbol && (symbol_is_plain(c, callee_symbol) || m->symbols[callee_symbol].dll == DLL_IMPORT);
     for (u32 n = 0; n < parts.count; n++) {
@@ -528,10 +528,19 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         if (sources[n].kind == AT_REG) add_move(parts[n].reg, sources[n].reg);
         uses_xscratch |= parts[n].reg == XSCRATCH;
     }
-    if (!direct && callee.kind == AT_REG) add_move(RAX, callee.reg);
+    // (A jump comes after the registers of the function's caller have been restored.)
+    u32 passing = reg_bit(SCRATCH) | (must_tail ? ~0u : 0);
+    for (const Part& p : parts) passing |= p.reg == NO_REG ? 0 : reg_bit(p.reg);
+    if (m->types[call->fn_type].flags & TYF_VARARG) passing |= reg_bit(RCX) | reg_bit(RDX) | reg_bit(R8) | reg_bit(R9);
+    Reg called = RAX;
+    if (!direct && callee.kind == AT_REG) {
+        if (!(passing & reg_bit(callee.reg))) called = callee.reg;
+        add_move(called, callee.reg);
+    }
     if (callee.kind == AT_ADDRESS && callee.mem.base != NO_REG) {
-        add_move(RAX, callee.mem.base);
-        callee.mem.base = RAX;
+        if (!(passing & reg_bit(callee.mem.base))) called = callee.mem.base;
+        add_move(called, callee.mem.base);
+        callee.mem.base = called;
     }
     auto move = [&](Reg to, Reg from) {
         if (is_xmm(to)) x_rr(a, X_MOVAPS, to, from);
@@ -622,7 +631,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
     if (c->eh && c->last_call == asm_at(a)) nops(a, 1);
     u32 start = asm_at(a);
     if (callee.kind == AT_ADDRESS) call_m(a, callee.mem);
-    else if (!direct) call_r(a, RAX);
+    else if (!direct) call_r(a, called);
     else if (m->symbols[callee_symbol].dll == DLL_IMPORT) call_m(a, mem_ref(ref_make(REF_IMPORT, callee_symbol), 0));
     else call_ref(a, ref_make(REF_SYMBOL, callee_symbol));
     c->last_call = asm_at(a);
@@ -726,10 +735,6 @@ void gen_arguments(FnCg* c) {
         const Inst& arg = c->insts[k];
         u32 flags = arg.a ? m->param_attrs[arg.a].flags : 0;
         if (flags & (PA_INALLOCA | PA_PREALLOCATED | PA_NEST)) cg_fail(c, "an inalloca, preallocated or nest argument");
-        if ((flags & PA_SRET) && c->sret_slot == NO_SLOT && parts.count < 4) {
-            c->sret_slot = frame_alloc(c, 8, 8);
-            mov_mr(a, 8, frame_mem(c, c->sret_slot), ARG_GPR[parts.count]);
-        }
         u32 first = parts.count;
         add_parts(c, k, 0, arg.type, true, &parts);
         if (is_hva(c, c->f->cconv, arg.type, arg.a) && !mark_hva(&parts, first)) cg_fail(c, "an aggregate of vectors that has no registers");

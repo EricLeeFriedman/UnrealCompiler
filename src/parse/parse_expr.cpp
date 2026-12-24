@@ -478,7 +478,8 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                     u32 holder = p->decls.data[decl].scope;
                     for (u32 sc = p->scope; sc != 0; sc = p->scopes.data[sc].parent) {
                         if (sc == holder) break;
-                        if (p->scopes.data[sc].kind == ScopeKind::Class && lookup_member(p, sc, name) == decl) {
+                        // (Or found from the namespace around an unnamed one, "Target::create()" in it after "enum Keys { Target };".)
+                        if ((p->scopes.data[sc].kind == ScopeKind::Class || p->scopes.data[sc].kind == ScopeKind::Namespace) && lookup_member(p, sc, name) == decl) {
                             holder = sc;
                             break;
                         }

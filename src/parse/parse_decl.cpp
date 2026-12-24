@@ -712,7 +712,8 @@ void note_template_name(Parser* p, u32 name) {
 
 // Steps over a function's body without parsing it: [try] [: initializers] { ... } [handlers].
 // At "::" after a decltype: whether "::A<...>::B" follows and then a name, as a declaration of
-// that name would have it. (Moves the position: for a look ahead.)
+// that name would have it, or what no expression ends in, "SmallVector<decltype(G)::Node*, 4>".
+// (Moves the position: for a look ahead.)
 static bool qualified_name_then_name(Parser* p) {
     for (u32 steps = 0; steps < 16 && at(p, Tok::ColonColon); ++steps) {
         bump(p);
@@ -735,7 +736,10 @@ static bool qualified_name_then_name(Parser* p) {
             if (depth == 0) break;
         }
     }
-    return at(p, Tok::Identifier);
+    if (at(p, Tok::Identifier)) return true;
+    bool points = false;
+    for (; at(p, Tok::Star) || at(p, Tok::Amp) || at(p, Tok::AmpAmp); points = true) bump(p);
+    return points && (at(p, Tok::Comma) || at(p, Tok::RParen) || angles_closed(cur(p)) != 0);
 }
 
 bool skip_function_body(Parser* p) {

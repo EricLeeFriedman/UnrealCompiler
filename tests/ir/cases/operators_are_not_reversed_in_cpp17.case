@@ -1,0 +1,19 @@
+// Before C++20 no operator is rewritten: 6 == w is the built-in one.
+// The reversed operator would be as good, and is no candidate before C++20.
+struct Fixed { long long v; Fixed(long long x = 0) : v(x) {} bool operator==(const Fixed& o) { return v == o.v; } bool operator!=(const Fixed& o) { return !(*this == o); } };
+struct Base { int n; };
+struct It : Base { bool operator==(const Base& o) const { return n == o.n; } bool operator==(int k) const { return k == 7; } };
+struct Wide { int n; operator int() const { return n; } };
+bool operator==(const Wide& a, long b) { return a.n + 1 == b; }
+int run() {
+    Fixed a(3), b(3);
+    It i; i.n = 4; It j; j.n = 4;
+    Wide w = {5};
+    int r = 0;
+    if (a == b) r |= 1;
+    if (a != Fixed(4)) r |= 2;
+    if (i == j) r |= 4;
+    if (6 == w) r |= 8;
+    if (w == 6L) r |= 16;
+    return r;
+}

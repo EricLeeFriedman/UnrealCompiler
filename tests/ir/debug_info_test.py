@@ -335,15 +335,17 @@ def write_modules(frontend, work, only):
     """The cases, whose modules are now <work>/<index>.debug.ll and .plain.ll, and whether a run failed."""
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    (work / "predefines.h").write_text("")
+    (work / "predefines.h").write_text("")  # (module_of's)
     cases = gen_ir_cases.read_cases(str(REPO / "tests/ir/cases"), only)
     listing = {"debug": [], "plain": []}
     for index, case in enumerate(cases):
         name = case["name"]
-        main_file = f"{index}.c" if name.endswith("_in_c") else f"{index}main23.cpp" if name.endswith("_in_cpp23") else f"{index}.cpp"
+        main_file = f"{index}{gen_ir_cases.main_file_of(name)}"
+        predefines = work / f"{index}.predefines.h"
+        predefines.write_text(gen_ir_cases.predefines_of(name), encoding="utf-8", newline="\n")
         (work / main_file).write_text(case["text"], encoding="utf-8", newline="\n")
         job = work / f"{index}.job"
-        job.write_text(f"cwd {work}\nmain {main_file}\npredefines {work / 'predefines.h'}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n", encoding="utf-8", newline="\n")
+        job.write_text(f"cwd {work}\nmain {main_file}\npredefines {predefines}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n", encoding="utf-8", newline="\n")
         for kind, lines in listing.items():
             lines.append(f"{job}\t{work / f'{index}.{kind}'}\n")
     runs = []

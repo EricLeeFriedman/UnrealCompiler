@@ -1,0 +1,8 @@
+// An overloaded name written as an argument for a pack of functions, or for a parameter declared as a function.
+struct A {}; struct B {}; struct S { const char* p; S(const char* q) : p(q) {} };
+typedef int Fn(A&, B&); 
+int dep(A&) { return 1; } int dep(A&, B&) { return 2; }
+template <Fn... F> int on(const S& c, int& d, bool o = false) { A a; B b; return (F(a, b) + ... + d); }
+template <Fn... F> int on(const S& c) { int d = 30; return on<F...>(c, d); }
+int one(A&, B&) { return 5; }
+int run() { int d = 100; return on<dep>("x", d) + on<one>("y") + on<dep, one>("z"); }

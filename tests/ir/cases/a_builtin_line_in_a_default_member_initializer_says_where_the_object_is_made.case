@@ -1,0 +1,19 @@
+extern "C" int printf(const char*, ...);
+struct P { int a; unsigned l = __builtin_LINE(); const char* f = __builtin_FUNCSIG(); unsigned c = __builtin_COLUMN(); };
+struct C { unsigned l = __builtin_LINE(); const char* f = __builtin_FUNCSIG(); int v;
+  C()
+   : v(1) {}
+  C(int x) : v(x)
+  {} };
+struct D { unsigned l = __builtin_LINE(); D() = default; };
+void pp(P p) { printf("P %u %u %s|", p.l, p.c, p.f); }
+void show(const C& c) { printf("C %u %s|", c.l, c.f); }
+int run() {
+  P p = {1
+  };
+  pp(p); pp(P{
+    2}); pp({3}); P arr[2] = {{4},
+    {5}}; pp(arr[0]); pp(arr[1]);
+  P* q = new P{6}; pp(*q); delete q;
+  C a; show(a); show(C(2)); D d; printf("D %u|", d.l);
+  return 0; }

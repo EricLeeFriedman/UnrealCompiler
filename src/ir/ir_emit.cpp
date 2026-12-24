@@ -541,6 +541,8 @@ struct Emit {
     bool args_in_order;    // set for one call: its arguments are evaluated first to last (see emit_call)
     u32 call_site;         // while a call's default arguments are generated: the call's token, which is
                            //   where "__builtin_LINE()" written in one of them is
+    u32 list_site;         // while a braced list makes an object: its closing brace, which "__builtin_LINE()"
+                           //   in the default member initializers of what it leaves out says
     u32 epilogue;          // a destructor: the label where that begins
     bool coroutine;        // a coroutine: what of its promise `co` names, the slot the promise is in,
     Coroutine co;          //   the label co_return and the body's end go to (to final_suspend), the one
@@ -14258,7 +14260,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (wants_function && signature.len == 0) {
             // The function the call is in, by its name alone, where its signature is not composed.
             const Decl& in = p->decls.data[e->fn];
-            file = in.name != 0 && in.name < kNameSpecial ? ident_text(s, in.name) : str_lit("");
+            // (At namespace scope, in no function: empty.)
+            file = in.kind == DeclKind::Function && in.name != 0 && in.name < kNameSpecial ? ident_text(s, in.name) : str_lit("");
             if (in.name == kNameConstructor || in.name == kNameDestructor) {
                 // (A constructor's is its class's name, a destructor's with "~" before it.)
                 u32 owner = p->scopes.data[in.scope].owner;
@@ -17475,7 +17478,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
 // The fields of an object of a plain class from a list of initializers: zeros, then each
 // initializer in its field, in order. A field that is an object takes a list or an object.
 u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
-void list_into(Emit* e, u32 list, Str to, QualType type) {
+static void list_into_at(Emit* e, u32 list, Str to, QualType type) {
     const Node& items = e->s->p->nodes.data[list];
     // (A union takes one initializer, for its first member.)
     const RecordLayout* layout = plain_layout(e->s, type);
@@ -17492,6 +17495,19 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
         return;
     }
     list_items_into(e, items.first, to, type, false);
+}
+
+void list_into(Emit* e, u32 list, Str to, QualType type) {
+    const Parser* p = e->s->p;
+    const u32 before = e->list_site;
+    u32 at = list != 0 ? p->nodes.data[list].tok : 0;
+    for (u32 depth = 0; at != 0 && at + 1 < p->toks.count; ++at) {
+        if (tok_is(e->s, at, Tok::LBrace)) ++depth;
+        if (tok_is(e->s, at, Tok::RBrace) && --depth == 0) break;
+    }
+    e->list_site = at;
+    list_into_at(e, list, to, type);
+    e->list_site = before;
 }
 
 // Whether a member or base of class type `type`, given `item` that is not a list in braces,
@@ -18263,6 +18279,13 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     Typer around = e->typer;
     QualType this_before = e->this_class;
     Str at_before = e->this_at;
+    // (In a default member initializer "__builtin_LINE()" and its like are where the object is made: the list's
+    // closing brace, or the constructor, as clang has it.)
+    const u32 site_before = e->call_site;
+    if (fd.init != 0 && e->call_site == 0) {
+        const bool in_constructor = e->fn != 0 && p->decls.data[e->fn].name == kNameConstructor;
+        e->call_site = e->list_site != 0 ? e->list_site : in_constructor ? p->decls.data[e->fn].tok : 0;
+    }
     if (fd.init != 0) {
         body_begin(s, &e->typer, field, layout->inst);
         e->this_class = type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
@@ -18281,6 +18304,7 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     e->typer = around;
     e->this_class = this_before;
     e->this_at = at_before;
+    e->call_site = site_before;
 }
 
 void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualType field_type, TypeKind kind, u64 bits, Str address) {
@@ -26759,6 +26783,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
     };
     // (Each member's initializer is a full expression: its temporaries end before the next
     // member is made, "k(val(T(x)))".)
+    const u32 site_before = e->call_site;
     for (u32 i = 0; i < layout->field_count && e->why == nullptr; ++i, flush_temps(e)) {
         u32 field = s->field_decls.data[layout->first_field + i];
         const Decl& fd = p->decls.data[field];
@@ -26799,6 +26824,8 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
         }
         TypeKind kind = canonical_type(s, field_type).kind;
         u32 init = mi != 0 ? list_of(mi) : fd.init;
+        // (In a default member initializer "__builtin_LINE()" and its like are the constructor's.)
+        e->call_site = mi == 0 && fd.init != 0 && site_before == 0 && e->fn != 0 && p->decls.data[e->fn].name == kNameConstructor ? p->decls.data[e->fn].tok : site_before;
         if (union_given && mi == 0) init = 0;
         // (Of the members of a union, only the one that is given a value is made.)
         if (in_union && init == 0) continue;
@@ -26884,6 +26911,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
         }
         store_member(e, value, address, layout, field, bits);
     }
+    e->call_site = site_before;
 }
 
 // What a constructor does before its body: each base, then each member in the order they are

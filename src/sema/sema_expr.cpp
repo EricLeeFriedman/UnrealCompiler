@@ -8309,55 +8309,6 @@ static void judge_base_access(Typer* t, const OverloadResult& r, const Expr* arg
     }
 }
 
-// How many base class subobjects of class `base` an object of class `derived` has, counting a
-// virtual base once however many ways it is reached; false if that is not known. `virtual_seen`: one of
-// those ways has a virtual base in it. `walked` holds the virtual bases that have been looked into.
-struct BaseCount {
-    Entity walked[64];
-    u32 walked_count;
-    u32 count;
-    bool virtual_seen;
-};
-
-UC_ASSERT_PLAIN_DATA(BaseCount);
-
-static bool count_base_subobjects(Sema* s, Entity base, Entity derived, BaseCount* c, u32 depth) {
-    if (base.decl == derived.decl && base.inst == derived.inst) {
-        ++c->count;
-        return true;
-    }
-    if (depth > 1000) return false;
-    Why why = Why::None;
-    u32 def = 0;
-    u32 env = 0;
-    const BaseSpec* bases = nullptr;
-    u32 n = 0;
-    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &n, &why)) return false;
-    for (u32 i = 0; i < n; ++i) {
-        if (bases[i].decl == 0) return false;
-        const Entity b = {bases[i].decl, bases[i].inst};
-        if (bases[i].is_virtual) {
-            bool again = false;
-            for (u32 k = 0; k < c->walked_count && !again; ++k) again = c->walked[k].decl == b.decl && c->walked[k].inst == b.inst;
-            if (again) continue;  // (one object, with all that is in it)
-            if (c->walked_count == 64) return false;
-            c->walked[c->walked_count++] = b;
-        }
-        const u32 before = c->count;
-        if (!count_base_subobjects(s, base, b, c, depth + 1)) return false;
-        if (bases[i].is_virtual && c->count > before) c->virtual_seen = true;
-    }
-    return true;
-}
-
-static bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bool* virtual_seen) {
-    BaseCount c = {};
-    if (!count_base_subobjects(s, base, derived, &c, 0)) return false;
-    *count = c.count;
-    *virtual_seen = c.virtual_seen;
-    return true;
-}
-
 // An object, or what a pointer or reference refers to, of class `from` converted to class `to`: an error where one is a base of
 // the other and it is not told which one ([class.member.lookup], [conv.ptr]/3), or, from the base down, where it is a virtual
 // base ([expr.static.cast]/11). `down` asks about the conversion from the base down, `exempt` says that a base the class itself
@@ -11084,9 +11035,15 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     if (p->nodes.data[value_node].kind == NodeKind::InitList) {
         const bool scalar = to.kind == TypeKind::Pointer || (to.kind == TypeKind::Builtin && to.builtin != Builtin::Void);
         const u32 only = p->nodes.data[value_node].first;
-        if (!scalar || only == 0 || p->nodes.data[only].next != 0) return;
+        if ((!scalar && to.kind != TypeKind::Enum) || only == 0 || p->nodes.data[only].next != 0) return;
         const NodeKind kind = p->nodes.data[only].kind;
         if (kind == NodeKind::InitList || kind == NodeKind::Designator || kind == NodeKind::Pack) return;
+        if (!scalar) {
+            // (A number in it may be made an enumeration; an object of a class is converted as without the list, explicitly too.)
+            const Expr held = type_expr(t, only, 0);
+            if (p->lang_c || held.type == 0 || is_unresolved(s, held.type) || canonical_type(s, held.type).kind != TypeKind::Record) return;
+            direct = true;
+        }
         value_node = only;
     }
     if (!p->lang_c && (to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef || to.kind == TypeKind::Pointer || to.kind == TypeKind::MemberPointer)) {
@@ -11111,6 +11068,16 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     Expr value = type_expr(t, value_node, 0);
     if (value.type == 0 || is_unresolved(s, value.type) || value.is_list) return;
     const Type from = canonical_type(s, value.type);
+    const Type referred = to_reference ? canonical_type(s, to.a) : to;
+    if (from.kind == TypeKind::Record && (to_enum || (to_reference && (referred.kind == TypeKind::Enum || referred.kind == TypeKind::Pointer || (referred.kind == TypeKind::Builtin && referred.builtin != Builtin::Void))))) {
+        // (An object of a class: where its conversion functions are all known and none converts it. A returned local is taken as
+        // an rvalue first.)
+        if (!class_converts_to_no(s, value, type, direct)) return;
+        const bool either = returned && returned_as_rvalue(p, value_node, value);
+        value.category = kXvalue;
+        if (either && !class_converts_to_no(s, value, type, direct)) return;
+        return sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+    }
     if (to_enum || to_reference) {
         // (A class that may be converted to it, a function whose overload the type chooses and an array are left alone.)
         const bool number = from.kind == TypeKind::Builtin && from.builtin != Builtin::Void;
@@ -13659,7 +13626,7 @@ Expr cast_expr(Typer* t, const Node& n) {
         ((c.kind == TypeKind::Builtin && is_arithmetic(c)) || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum)) {
         const Expr given = type_expr(t, value_node, 1);
         if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Record && !report_ambiguous_conversion(t, n.tok, given, type, true) &&
-            c.kind == TypeKind::Enum && s->unevaluated == 0 && class_gives_no(s, given, type)) {
+            s->unevaluated == 0 && class_converts_to_no(s, given, type, true)) {
             // (A number that the class converts to is made no enumeration.)
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
         }

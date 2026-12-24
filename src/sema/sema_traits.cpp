@@ -2320,6 +2320,55 @@ bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst) {
     return (facts & kClassPolymorphic) != 0;
 }
 
+// How many base class subobjects of class `base` an object of class `derived` has, counting a
+// virtual base once however many ways it is reached; false if that is not known. `virtual_seen`: one of
+// those ways has a virtual base in it. `walked` holds the virtual bases that have been looked into.
+struct BaseCount {
+    Entity walked[64];
+    u32 walked_count;
+    u32 count;
+    bool virtual_seen;
+};
+
+UC_ASSERT_PLAIN_DATA(BaseCount);
+
+static bool count_base_subobjects(Sema* s, Entity base, Entity derived, BaseCount* c, u32 depth) {
+    if (base.decl == derived.decl && base.inst == derived.inst) {
+        ++c->count;
+        return true;
+    }
+    if (depth > 1000) return false;
+    Why why = Why::None;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 n = 0;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &n, &why)) return false;
+    for (u32 i = 0; i < n; ++i) {
+        if (bases[i].decl == 0) return false;
+        const Entity b = {bases[i].decl, bases[i].inst};
+        if (bases[i].is_virtual) {
+            bool again = false;
+            for (u32 k = 0; k < c->walked_count && !again; ++k) again = c->walked[k].decl == b.decl && c->walked[k].inst == b.inst;
+            if (again) continue;  // (one object, with all that is in it)
+            if (c->walked_count == 64) return false;
+            c->walked[c->walked_count++] = b;
+        }
+        const u32 before = c->count;
+        if (!count_base_subobjects(s, base, b, c, depth + 1)) return false;
+        if (bases[i].is_virtual && c->count > before) c->virtual_seen = true;
+    }
+    return true;
+}
+
+bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bool* virtual_seen) {
+    BaseCount c = {};
+    if (!count_base_subobjects(s, base, derived, &c, 0)) return false;
+    *count = c.count;
+    *virtual_seen = c.virtual_seen;
+    return true;
+}
+
 bool is_direct_base(Sema* s, Entity derived, Entity base) {
     u32 def = 0;
     u32 env = 0;

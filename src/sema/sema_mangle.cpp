@@ -65,6 +65,8 @@ void put_name(Mangler* m, Str name) {
 
 bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function);
 
+}  // namespace
+
 // The name clang gives a class with no name that a declaration after it is declared with,
 // "struct { ... } ParallelSetup;" in a class: "<unnamed-type-ParallelSetup>". Empty if there
 // is none.
@@ -154,6 +156,8 @@ Str unnamed_enum_variable_name(Sema* s, u32 cls) {
     }
     return Str{};
 }
+
+namespace {
 
 // The names of scope `sc` and those around it, innermost first, and the "@" that ends them.
 // `inst` is the instance they are read in: a class template among the scopes is then the

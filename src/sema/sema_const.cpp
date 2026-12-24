@@ -11241,6 +11241,14 @@ bool eval_floating_node(Sema* s, u32 node, Env env, double* out) {
     return true;
 }
 
+bool decl_floating(Sema* s, u32 decl, u32 inst, double* out) {
+    Value v = {};
+    Why why = Why::None;
+    if (!decl_value_any(s, decl, inst, &v, &why) || v.object != 0 || v.width == 0) return false;
+    *out = number_double(s, v);
+    return true;
+}
+
 bool decl_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     if (!decl_value_any(s, decl, inst, out, why)) return false;
     if (!own_kind(s, *out)) return true;

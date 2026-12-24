@@ -64,7 +64,8 @@ try {
             $stack = Wait-For "the call stack" { @($debugger.CurrentThread.StackFrames | ForEach-Object { $_.FunctionName }) -join " < " }
             Say @($name, $stopName, "stack", "", $stack)
             foreach ($expression in $rest.Split("|")) {
-                $seen = $debugger.GetExpression($expression, $false, 10000)
+                # ($true is for the value as a natvis view shows it.)
+                $seen = $debugger.GetExpression($expression, $true, 10000)
                 Say @($name, $stopName, $expression, "$($seen.Type)", "$($seen.Value)")
             }
             while ($debugger.Breakpoints.Count) { $debugger.Breakpoints.Item(1).Delete() }

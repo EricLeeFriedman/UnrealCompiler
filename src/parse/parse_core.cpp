@@ -294,7 +294,37 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
     }
 }
 
+// "#pragma clang optimize off | on" and "#pragma optimize("", off | on)". (clang takes no other list than "" of MSVC's.)
+void pragma_optimize(Parser* p, const PpToken* t, u32 count) {
+    u32 bit = 0;
+    u32 word = 0;
+    if (count >= 3 && spelled_as(p, t[0], "clang") && spelled_as(p, t[1], "optimize")) {
+        bit = 1;
+        word = 2;
+    } else if (count >= 6 && spelled_as(p, t[0], "optimize") && t[1].kind == Tok::LParen && t[2].kind == Tok::StringLiteral && t[3].kind == Tok::Comma &&
+               t[5].kind == Tok::RParen) {
+        u64 mark = p->arena.pos;
+        if (pp_spelling(p->pp, &p->arena, t[2]).len == 2) bit = 2;
+        p->arena.pos = mark;
+        word = 4;
+    }
+    if (bit == 0) return;
+    u32 now = p->optimize_off;
+    if (spelled_as(p, t[word], "off")) now |= bit;
+    if (spelled_as(p, t[word], "on")) now &= ~bit;
+    if (now == p->optimize_off) return;
+    p->optimize_off = now;
+    PackChange change = {p->toks.count, now};
+    p->optimize_changes.push(change);
+}
+
 }  // namespace
+
+bool parse_optimize_off_at(const Parser* p, u32 tok) {
+    u32 off = 0;
+    for (u64 i = 0; i < p->optimize_changes.count && p->optimize_changes.data[i].tok <= tok; ++i) off = p->optimize_changes.data[i].value;
+    return off != 0;
+}
 
 u32 parse_warnings_off_at(const Parser* p, u32 tok) {
     u32 off = 0;
@@ -333,6 +363,7 @@ void take_tokens(Parser* p, u32 from) {
                 pragma_pointers_to_members(p, pp->out.data + pragma_first, i - pragma_first);
                 pragma_unused(p, pp->out.data + pragma_first, i - pragma_first);
                 pragma_diagnostic(p, pp->out.data + pragma_first, i - pragma_first);
+                pragma_optimize(p, pp->out.data + pragma_first, i - pragma_first);
                 // What the object file tells the linker: kept for the module.
                 const PpToken& word = pp->out.data[pragma_first];
                 const u32* words = keywords->words;
@@ -426,6 +457,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->packs.init(&p->arena);
     p->vtordisps.init(&p->arena);
     p->diag_changes.init(&p->arena);
+    p->optimize_changes.init(&p->arena);
     p->ptms.init(&p->arena);
     p->pragma_unused.init(&p->arena);
     p->vtordisp_value = 0;

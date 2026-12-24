@@ -252,13 +252,17 @@ everything else in the object are the same with and without them.
   one aligned to more than 16 bytes.
 - In a coroutine, a handler does not find the variables that outlive a suspension, nor does a part so short that it
   keeps the address of the frame in no register (`.destroy`): only a record that LLVM's linker drops could say where they are.
-- Constants that have no storage, which our frontend does not describe either.
+- Constants of a namespace that have no storage, which our frontend does not describe. (Those of a class it does, and
+  an S_CONSTANT record has their value, as it has that of a constant variable the optimizer dropped.)
 - Columns, the command line in the build record, the blocks inside an inlined function (its variables are all the function's,
   as LLVM has it), annotations, heap allocation sites and
   jump table records.
 
 **What differs from LLVM's on purpose.** LLVM gives the variables of a block whose code is in several places to the block
-around it; ours stay in their block, which then spans what is between the places. A variable read from its register has no code, so a line
+around it; ours stay in their block, which then spans what is between the places. A variable
+that the optimizer made a constant has an S_CONSTANT record when it is that same number wherever it has a value. One that
+changes says that it is optimized out, since the record holds for all of its scope: LLVM writes one anyway, and a loop's
+index then shows 0 in every round. A variable read from its register has no code, so a line
 that does only that has no entry: a breakpoint there stops at the next line that has one. The table
 of a class's virtual functions says what kind of pointers it has, where LLVM writes 0. And a
 reference to a variable of 64 bytes or more has the size of a pointer, where LLVM's has the
@@ -294,7 +298,8 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
   that were inlined already, which those are, their lines and their variables. `debug_info_test.py`, one of the repository's tests, checks on every recorded module that it is well formed and
   changes nothing else in the object, optimized or not; given a folder, on the C and C++ files in it too. `variable_test.py` makes C++ programs that stop in many places, reads each variable
   of the optimized program from the registers and the stack by its records, and compares it with what the program without
-  optimization says it is: a variable may be missing, never wrong. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too.
+  optimization says it is: a variable may be missing, never wrong. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too,
+  and containers like Unreal's through a natvis file. What is checked by hand in an Unreal editor is in [debugger-checks.md](debugger-checks.md).
 - **`__vectorcall`.** `vectorcall_test.py` makes C functions with random parameters and results, and
   has our objects call LLVM's and LLVM's call ours. It does the same with vectors of odd sizes, such as
   `<3 x double>`, which LLVM passes an element at a time.

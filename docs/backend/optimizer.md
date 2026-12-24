@@ -267,6 +267,8 @@ and hash buckets, the main bodies of the functions of 173 of Unreal's modules ha
 
 In a loop, the step of a counter or a pointer goes behind the last use of what it steps from. `*Text++` has the step first, so both were wanted
 at once, which took two registers, and a move and a jump at the end of each round.
+A test of the counter before its step (`n != 1`, then `n - 1`) asks about the step (`n - 1 != 0`), so that the counter before it is not kept. What a round
+makes narrower or wider only for the code after the loop, as the index of the word that `TConstSetBitIterator` stops at, is made there, on each way out.
 
 **Compared again** (`opt_compare.cpp`). A branch whose condition was computed in another block has a comparison of its own again: the
 processor's flags do not last that long, and a number kept for it takes a register and a test.
@@ -332,6 +334,8 @@ sixteen are loaded from a constant. What is only loaded to be stored next to eac
 as when such a thing is moved, is loaded and stored at once too. Nothing between the first and the last of them may read or write memory that
 could be the same. Like the calls at the end this is done when every function is finished: what a part of a wide store wrote would be harder
 to follow in a function that this one is copied into.
+In the same way `((A ^ X.A) | (B ^ X.B) | (C ^ X.C) | (D ^ X.D)) == 0`, as an `FGuid` is compared, is done with two numbers of 64 bits, also when one side was
+loaded before the loop.
 
 **Calls at the end** (`opt_tail.cpp`). A call whose result the function returns, or after which it only returns, is a jump: the
 callee returns to the function's caller. Functions that pass a call on, with another argument or to a virtual function, are

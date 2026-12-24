@@ -802,6 +802,41 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
     }
 }
 
+// A variable's whole name, as a template's argument that refers to it has it.
+static bool put_variable_name(Mangler* m, u32 var, u32 var_inst) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (p->decls.data[var].flags & kDeclLocal) {
+        // A function's static local: named as the function names it.
+        u32 fn = 0;
+        for (u32 at = p->decls.data[var].scope, steps = 0; at > 1 && steps < 64; at = p->scopes.data[at].parent, ++steps) {
+            if (p->scopes.data[at].kind == ScopeKind::Function && p->scopes.data[at].owner != 0) {
+                fn = p->scopes.data[at].owner;
+                break;
+            }
+        }
+        return fn != 0 && sema_mangle_static_local(s, var, fn, var_inst, 0, m->out);
+    }
+    u64 at = m->out->pos;
+    if (!(var_inst == 0 ? sema_mangle_constant(s, var, m->out) : sema_mangle(s, var, var_inst, m->out))) return false;
+    if (var_inst == 0 && own_namespace_variable(s, var)) {
+        // (One that is this object file's alone, "static int Count;": marked so after its name.)
+        char* text = reinterpret_cast<char*>(m->out->base);
+        u64 end = m->out->pos;
+        u64 after = at;
+        while (after < end && text[after] != '@') ++after;
+        if (after == end) return true;  // (a name of C's)
+        ++after;
+        put_own_mark(m);
+        char mark[16] = {};
+        u64 length = m->out->pos - end;
+        std::memcpy(mark, text + end, length);
+        std::memmove(text + after + length, text + after, end - after);
+        std::memcpy(text + after, mark, length);
+    }
+    return true;
+}
+
 bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
     Sema* s = m->s;
     if (depth > 8) return false;
@@ -909,36 +944,41 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 } else {
                     put(m, str_lit("$1"));
                 }
-                u32 var = static_cast<u32>(arg.value);
-                const Parser* p = s->p;
-                if (p->decls.data[var].flags & kDeclLocal) {
-                    // A function's static local: named as the function names it.
-                    u32 fn = 0;
-                    for (u32 at = p->decls.data[var].scope, steps = 0; at > 1 && steps < 64; at = p->scopes.data[at].parent, ++steps) {
-                        if (p->scopes.data[at].kind == ScopeKind::Function && p->scopes.data[at].owner != 0) {
-                            fn = p->scopes.data[at].owner;
-                            break;
-                        }
-                    }
-                    return fn != 0 && sema_mangle_static_local(s, var, fn, static_cast<u32>(arg.value >> 32), 0, m->out);
+                return put_variable_name(m, static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32));
+            }
+            if (arg.reserved == kArgSubobject) {
+                // An element or a member of a variable, "$C1?arr@@3PAHA00@" and "$61?om@@3UM@@Ay@@": "C" or "6" for each step, the
+                // last first, "1" and the variable's name, then "0" and the index, or the member's name, of each.
+                const u32 head = static_cast<u32>(arg.value);
+                const u32 count = s->targs.data[head].reserved2;
+                const TArg* steps = s->targs.data + head + 3;
+                if (m->auto_value) {
+                    put(m, str_lit("$M"));
+                    // (A parameter declared "auto&": the reference's type.)
+                    const QualType written = vt.kind == TypeKind::Pointer ? canonical(s, arg.type) : type_reference(s, canonical(s, arg.type), false);
+                    if (!put_type(m, written, false)) return false;
+                } else {
+                    put(m, str_lit("$"));
                 }
-                u32 var_inst = static_cast<u32>(arg.value >> 32);
-                u64 at = m->out->pos;
-                if (!(var_inst == 0 ? sema_mangle_constant(s, var, m->out) : sema_mangle(s, var, var_inst, m->out))) return false;
-                if (var_inst == 0 && own_namespace_variable(s, var)) {
-                    // (One that is this object file's alone, "static int Count;": marked so after its name.)
-                    char* text = reinterpret_cast<char*>(m->out->base);
-                    u64 end = m->out->pos;
-                    u64 after = at;
-                    while (after < end && text[after] != '@') ++after;
-                    if (after == end) return true;  // (a name of C's)
-                    ++after;
-                    put_own_mark(m);
-                    char mark[16] = {};
-                    u64 length = m->out->pos - end;
-                    std::memcpy(mark, text + end, length);
-                    std::memmove(text + after + length, text + after, end - after);
-                    std::memcpy(text + after, mark, length);
+                const u64 var = s->targs.data[head].value;
+                // (A pointer to the first element of a variable is named as the variable.)
+                if (count == 1 && steps[0].reserved2 == 0 && steps[0].value == 0 && vt.kind == TypeKind::Pointer) {
+                    put(m, '1');
+                    return put_variable_name(m, static_cast<u32>(var), static_cast<u32>(var >> 32));
+                }
+                for (u32 i = count; i-- > 0;) put(m, steps[i].reserved2 == 0 ? 'C' : '6');
+                put(m, '1');
+                if (!put_variable_name(m, static_cast<u32>(var), static_cast<u32>(var >> 32))) return false;
+                for (u32 i = 0; i < count; ++i) {
+                    if (steps[i].reserved2 == 0) {
+                        put(m, '0');
+                        put_number(m, static_cast<i64>(steps[i].value));
+                        put(m, '@');
+                    } else {
+                        const Decl& field = s->p->decls.data[static_cast<u32>(steps[i].value)];
+                        put_name(m, strtab_get(&s->p->pp->session->idents, StrId{field.name}));
+                        put(m, '@');
+                    }
                 }
                 return true;
             }

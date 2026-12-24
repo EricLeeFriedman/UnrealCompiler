@@ -181,6 +181,13 @@ enum : u8 {
 enum : u8 {
     kArgFloating = 11,  // TArg::reserved of a Value: a floating number, "S<1.5f>": `value` the bits of the double it is, and
                         // `type` its type, the parameter's
+    kArgSubobject = 12,  // ... an element or a member of a variable of static storage, "U<arr[1]>", "P<&om.x>": `value` where its
+                         // place is in Sema::targs, and `type` the subobject's (a pointer to it, where its address was given).
+    // The place, which equal places share: the header, TArg::reserved2 the number of its steps, `value` the variable | its instance
+    // << 32 and `type` the subobject's; then where it is in the variable, in bytes; the expression written | its instance << 32; and
+    // its steps, from the variable in.
+    kArgPlace = 13,
+    kArgPlacePart = 14,  // (TArg::reserved2 of a step: 0 an element, `value` its index; 1 a member, `value` its field)
 };
 enum ArgumentLambda : u64 {
     kLambdaWrittenThere = 1,  // "B<[] { return 4; }>", or the default of a parameter

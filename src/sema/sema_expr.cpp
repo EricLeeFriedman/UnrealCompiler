@@ -4412,7 +4412,7 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 }
                 // (A variable it refers to: that variable. Its address: a pointer.)
                 if (arg.reserved == kArgUuid) return prvalue(canonical(s, arg.type) & ~kQualMask);
-                if (arg.reserved == kArgVariable) return canonical_type(s, arg.type).kind == TypeKind::Pointer ? prvalue(canonical(s, arg.type) & ~kQualMask) : lvalue(canonical(s, arg.type));
+                if (arg.reserved == kArgVariable || arg.reserved == kArgSubobject) return canonical_type(s, arg.type).kind == TypeKind::Pointer ? prvalue(canonical(s, arg.type) & ~kQualMask) : lvalue(canonical(s, arg.type));
                 if (arg.type == 0) {
                     // A literal written for a function template's parameter carries no type:
                     // the parameter's own, where that is a type and not another parameter.

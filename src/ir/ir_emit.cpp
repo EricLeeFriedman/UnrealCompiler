@@ -7548,6 +7548,39 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             QualType wanted = typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::MemberPointer ? typed.type : given.type;
             return member_function_value(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), wanted);
         }
+        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgSubobject) {
+            // An element or a member of a variable: so far into it; its address, for a pointer.
+            const u32 head = static_cast<u32>(given.value);
+            const u64 var = s->targs.data[head].value;
+            const u32 var_decl = static_cast<u32>(var);
+            const u32 var_inst = static_cast<u32>(var >> 32);
+            const u32 saved_member = e->forced_member;
+            const u32 saved_member_inst = e->forced_member_inst;
+            if (var_inst != 0) {
+                e->forced_member = var_decl;
+                e->forced_member_inst = var_inst;
+            }
+            const u32 outer_place = e->place_of;
+            e->place_of = node;
+            Val variable = declared_expr(e, node, var_decl);
+            e->place_of = outer_place;
+            e->forced_member = saved_member;
+            e->forced_member_inst = saved_member_inst;
+            if (e->why != nullptr) return variable;
+            if (!variable.is_lvalue) return fail(e, "a template's parameter that refers into a variable with no address");
+            const u64 offset = s->targs.data[head + 1].value;
+            if (offset != 0) {
+                ensure_block(e);
+                Str moved = temp_name(e);
+                putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %llu\n", S(moved), S(variable.text), static_cast<unsigned long long>(offset));
+                variable.text = moved;
+            }
+            const bool pointer = canonical_type(s, given.type).kind == TypeKind::Pointer;
+            variable.is_lvalue = !pointer;
+            variable.type = pointer ? canonical(s, given.type) & ~kQualMask : canonical(s, given.type);
+            variable.scalar = scalar_of(s, variable.type);
+            return variable;
+        }
         if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgUuid) {
             // The address of a class's GUID, "&__uuidof(C)".
             u8 g[16] = {};
@@ -25171,11 +25204,12 @@ static bool static_closure_walk(Sema* s, u32 inst, u32 depth) {
         const Inst& in = s->insts.data[i];
         for (u32 k = 0; k < in.arg_count + in.bind_count; ++k) {
             const TArg& arg = s->targs.data[k < in.arg_count ? in.first_arg + k : in.first_bind + (k - in.arg_count)];
-            if (arg.kind == ArgKind::Value && arg.reserved == kArgVariable) {
+            if (arg.kind == ArgKind::Value && (arg.reserved == kArgVariable || arg.reserved == kArgSubobject)) {
+                const u64 var = arg.reserved == kArgVariable ? arg.value : s->targs.data[static_cast<u32>(arg.value)].value;
                 // (A variable this object file has alone, "constexpr int perm4[][4]", or its
                 // address: another object file's of that name is another.)
                 bool comdat = false;
-                if (plain_linkage_of(s, static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32), false, &comdat)[0] == 'i') return true;
+                if (plain_linkage_of(s, static_cast<u32>(var), static_cast<u32>(var >> 32), false, &comdat)[0] == 'i') return true;
                 continue;
             }
             if (arg.kind != ArgKind::Type || arg.type == 0 || is_unresolved(s, arg.type)) continue;

@@ -81,6 +81,9 @@ u32 size_here(Opt* o, const View& v, const Inst& inst, const Function& f) {
     Value* values = push_array_zero<Value>(o->scratch, f.inst_count);
     bool* reached = push_array_zero<bool>(o->scratch, f.block_count);
     u32* saved = push_array_zero<u32>(o->scratch, u64{f.arg_count} + 1);  // by argument: loads and stores through it
+    // (What these two grow into here is given back with the rest, so they are as before when it is.)
+    const Array<Operand*> slots = o->slots;
+    const Array<u32*> block_slots = o->block_slots;
     bool any = false;
     for (u32 k = 0; k < f.arg_count; k++) {
         const Operand a = args[k].value;
@@ -190,6 +193,8 @@ u32 size_here(Opt* o, const View& v, const Inst& inst, const Function& f) {
     for (u32 k = 0; k < f.arg_count; k++) {
         if (values[k].kind == SLOT && !(saved[k] & LOST)) size -= saved[k];
     }
+    o->slots = slots;
+    o->block_slots = block_slots;
     temp_end(temp);
     return size;
 }

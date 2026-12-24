@@ -359,7 +359,7 @@ class DebugInfo:
                 alone = s.selection == 5
                 if self.strict and not inside and alone != bool(home and home.selection):
                     raise BadObject("%s is described in a section that does not go with it" % symbol.name)
-                if self.strict and home and symbol.value + offset >= home.size:
+                if self.strict and home and symbol.value + offset >= max(home.size, 1):   # (C has arrays of nothing)
                     raise BadObject("%s is described outside its section" % symbol.name)
                 variable = (text(p + 10), self.type_number(struct.unpack_from("<I", data, p)[0]), S_GLOBALS[kind], symbol.name, offset, alone)
                 (inside.statics if inside else self.globals).append(variable)

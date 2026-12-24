@@ -213,6 +213,12 @@ with no call between them. So does the address of a `thread_local` variable, whi
 one that is named for a single load or store stays where it is, because the instruction can add the variable's place itself. The value is a `freeze` of the variable, which nothing looks through, so only the splitting of branches comes after it. A
 transform multiplication over two arrays took half the time, and `hash` went from 1.14 to 1.01 times `-O2`'s.
 
+**Stores joined** (`opt_join.cpp`). Constants written to neighbouring places are written by one store of up to eight bytes, or sixteen
+when they are zeroes: an empty string or array is a pointer and two counts. What is only loaded to be stored next to each other,
+as when such a thing is moved, is loaded and stored at once too. Nothing between the first and the last of them may read or write memory that
+could be the same. Like the calls at the end this is done when every function is finished: what a part of a wide store wrote would be harder
+to follow in a function that this one is copied into.
+
 **Calls at the end** (`opt_tail.cpp`). A call whose result the function returns, or after which it only returns, is a jump: the
 callee returns to the function's caller. Functions that pass a call on, with another argument or to a virtual function, are
 two or three instructions then and have no frame. The callee's arguments must fit where the function's own were, both must
@@ -242,6 +248,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `a` | the address of a variable is worked out at each use with an index, and that of a `thread_local` one at each use |
 | `h` | what does not change in a loop is computed in every round, and what a round stores is loaded in the next |
 | `c` | a call at the end of a function returns to it |
+| `m` | stores next to each other stay apart |
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays, and so does a branch on two tests joined by `and` or `or` |
 
 Changes the passes make count against `--opt-limit=N`. With a limit the optimizer stops changing things after
@@ -251,7 +258,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_clean.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## Variables for the debugger

@@ -6496,16 +6496,43 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
         }
         return;
     }
+    // ("\0" in the middle of the text: the rest is never read.)
+    for (u32 i = 0; i + 2 < len; ++i) {
+        if (text[i] != '\\') continue;
+        if (text[i + 1] == '0' && !(text[i + 2] >= '0' && text[i + 2] <= '7')) {
+            sema_report(s, ln.tok, DiagSeverity::Warning, DiagCode::FormatEmbeddedNul);
+            return;
+        }
+        ++i;  // (the escaped character)
+    }
+    // A width or precision written "*" is an argument too, of type int.
+    auto star_argument = [&](u32 arg) {
+        if (arg >= argc || arg_types[arg].type == 0) return;
+        const Type c = canonical_type(s, arg_types[arg].type);
+        const bool integer = (c.kind == TypeKind::Enum && !is_scoped_enum(s, c)) ||
+                             (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin) && c.builtin != Builtin::Long && c.builtin != Builtin::ULong &&
+                              c.builtin != Builtin::LongLong && c.builtin != Builtin::ULongLong && c.builtin != Builtin::Int128 && c.builtin != Builtin::UInt128);
+        if (!integer) sema_report(s, p->nodes.data[arg_nodes[arg]].tok, DiagSeverity::Warning, DiagCode::FormatStarNotInt);
+    };
     for (u32 i = 0; i < len; ++i) {
         if (text[i] != '%') continue;
         ++i;
         if (i < len && text[i] == '%') continue;
-        while (i < len && (text[i] == '-' || text[i] == '+' || text[i] == ' ' || text[i] == '#' || text[i] == '0' || text[i] == '\'')) ++i;
-        if (i < len && text[i] == '*') { ++next_arg; ++i; } else while (i < len && text[i] >= '0' && text[i] <= '9') ++i;
+        bool sign = false;
+        bool alternate = false;
+        bool zero = false;
+        for (; i < len && (text[i] == '-' || text[i] == '+' || text[i] == ' ' || text[i] == '#' || text[i] == '0' || text[i] == '\''); ++i) {
+            sign = sign || text[i] == '+' || text[i] == ' ';
+            alternate = alternate || text[i] == '#';
+            zero = zero || text[i] == '0';
+        }
+        if (i < len && text[i] == '*') { star_argument(next_arg++); ++i; } else while (i < len && text[i] >= '0' && text[i] <= '9') ++i;
         if (i < len && text[i] == '$') return;  // (positional)
+        bool precision = false;
         if (i < len && text[i] == '.') {
             ++i;
-            if (i < len && text[i] == '*') { ++next_arg; ++i; } else while (i < len && text[i] >= '0' && text[i] <= '9') ++i;
+            precision = true;
+            if (i < len && text[i] == '*') { star_argument(next_arg++); ++i; } else while (i < len && text[i] >= '0' && text[i] <= '9') ++i;
         }
         u8 length = 0;
         if (i < len && text[i] == 'h') { length = 2; ++i; if (i < len && text[i] == 'h') { length = 1; ++i; } }
@@ -6514,10 +6541,33 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
         else if (i < len && text[i] == 'j') { length = 6; ++i; }
         else if (i < len && text[i] == 'z') { length = 7; ++i; }
         else if (i < len && text[i] == 't') { length = 8; ++i; }
-        if (i >= len) return;
+        if (i >= len) {
+            sema_report(s, ln.tok, DiagSeverity::Warning, DiagCode::FormatIncompleteSpecifier);
+            return;
+        }
         char kind = text[i];
-        if (!(kind == 'd' || kind == 'i' || kind == 'u' || kind == 'o' || kind == 'x' || kind == 'X' || kind == 'c' || kind == 's' || kind == 'p' || kind == 'f' ||
-              kind == 'F' || kind == 'e' || kind == 'E' || kind == 'g' || kind == 'G' || kind == 'a' || kind == 'A' || kind == 'n' || kind == 'S' || kind == 'C')) return;
+        const bool integral = kind == 'd' || kind == 'i' || kind == 'u' || kind == 'o' || kind == 'x' || kind == 'X';
+        const bool floating = kind == 'f' || kind == 'F' || kind == 'e' || kind == 'E' || kind == 'g' || kind == 'G' || kind == 'a' || kind == 'A';
+        const bool character = kind == 'c' || kind == 'C';
+        const bool string = kind == 's' || kind == 'S';
+        if (!(integral || floating || character || string || kind == 'p' || kind == 'n')) {
+            // (Microsoft's "%I64d", "%ws" and "%Z", and what other libraries add, are left alone.)
+            if (kind != 'I' && kind != 'w' && kind != 'Z' && kind != 'b' && kind != 'B' && kind != 'm' && kind != '@' && kind != '\\') {
+                sema_report(s, ln.tok, DiagSeverity::Warning, DiagCode::FormatInvalidSpecifier);
+            }
+            return;
+        }
+        // Flags, a precision and a length that the conversion gives no meaning to. ("%hs" and "%hc" are
+        // Microsoft's; "%lf" is "%f".)
+        const bool signed_one = kind == 'd' || kind == 'i' || floating;
+        bool meaningless = (sign && !signed_one) || (alternate && !(kind == 'o' || kind == 'x' || kind == 'X' || floating)) || (zero && !(integral || floating)) ||
+                           (precision && !(integral || floating || string));
+        if (length == 1) meaningless = meaningless || !(integral || kind == 'n');
+        if (length == 2) meaningless = meaningless || !(integral || character || string || kind == 'n');
+        if (length == 3) meaningless = meaningless || kind == 'p';
+        if (length == 4 || length >= 6) meaningless = meaningless || !(integral || kind == 'n');
+        if (length == 5) meaningless = meaningless || !(integral || floating);
+        if (meaningless) sema_report(s, ln.tok, DiagSeverity::Warning, DiagCode::FormatMeaninglessModifier);
         if (count == 32) return;
         conversions[count++] = Conversion{kind, length, next_arg++};
     }
@@ -6558,6 +6608,7 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
             case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
                 ok = a.kind == TypeKind::Builtin && (a.builtin == Builtin::Float || a.builtin == Builtin::Double || a.builtin == Builtin::LongDouble);
                 if (ok && a.builtin == Builtin::LongDouble && v.length != 5 && builtin_size(Builtin::LongDouble) != builtin_size(Builtin::Double)) ok = false;
+                if (ok && v.length == 5 && a.builtin != Builtin::LongDouble) ok = false;
                 break;
             case 's': case 'S': ok = a.kind == TypeKind::Pointer || a.kind == TypeKind::Array; break;
             case 'p': ok = a.kind == TypeKind::Pointer || a.kind == TypeKind::Array || a.kind == TypeKind::Function || (a.kind == TypeKind::Builtin && a.builtin == Builtin::NullPtr); break;

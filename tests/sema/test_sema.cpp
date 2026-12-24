@@ -773,6 +773,23 @@ TEST(sema_starts_each_unit_empty) {
     fixture_end(&f);
 }
 
+TEST(format_warnings_of_printf_calls) {
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f,
+                  "int printf(const char*, ...);\nenum class E { a };\nvoid f(int i, double d, const char* s) {\n"
+                  "    printf(\"%y\", i);\n    printf(\"%\", i);\n    printf(\"%#d\", i);\n    printf(\"%*d\", d, i);\n"
+                  "    printf(\"%d\\0x\", i);\n    printf(\"%Lf\", d);\n    printf(\"%d\", E::a);\n"
+                  "    printf(\"%hs %lf %I64d %-05.2f %+i\", s, d, 1LL, d, i);\n}\n"));
+    f.sema.options.warnings = kWarnFormat;
+    sema_print_expression_types(&f.sema, &f.out_arena);
+    const DiagCode wanted[] = {DiagCode::FormatInvalidSpecifier, DiagCode::FormatIncompleteSpecifier, DiagCode::FormatMeaninglessModifier, DiagCode::FormatStarNotInt,
+                               DiagCode::FormatEmbeddedNul, DiagCode::FormatArgumentType, DiagCode::FormatArgumentType};
+    CHECK_EQ(f.sema.diags.count, 7u);
+    for (u32 i = 0; i < 7 && i < f.sema.diags.count; ++i) CHECK_EQ(f.sema.diags.data[i].code, static_cast<u16>(wanted[i]));
+    fixture_end(&f);
+}
+
 TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     u32 w = 0;
     CHECK_EQ(sema_apply_warning_flag(w, str_lit("/W4")), 0u);

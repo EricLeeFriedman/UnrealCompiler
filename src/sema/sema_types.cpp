@@ -799,6 +799,11 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FormatMissingArguments: return "a printf format has more conversions than data arguments";
         case DiagCode::FormatExtraArguments: return "a data argument is not used by the printf format";
         case DiagCode::FormatArgumentType: return "a printf conversion does not take the type of its argument";
+        case DiagCode::FormatInvalidSpecifier: return "a printf format has a conversion that is not one";
+        case DiagCode::FormatIncompleteSpecifier: return "a printf format ends in the middle of a conversion";
+        case DiagCode::FormatMeaninglessModifier: return "a printf conversion has a flag, precision or length that means nothing for it";
+        case DiagCode::FormatStarNotInt: return "the argument for a printf width or precision is not an int";
+        case DiagCode::FormatEmbeddedNul: return "a printf format has a null character before its end";
         case DiagCode::ImplicitFallthrough: return "a case label is reached by falling through from the statement before it";
         case DiagCode::UnusedLabel: return "unused label";
         case DiagCode::UnusedParameter: return "unused parameter";

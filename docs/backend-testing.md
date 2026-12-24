@@ -415,6 +415,20 @@ python tests/conformance/conformance.py check r.json
   the results file from the job's artifact and run `check <results> --update`; from then on a test that
   is lost fails the job. (For `msvc-stl`, once for each half.)
 
+## With the optimizer in CI
+
+The optimizer may lose no test that passes without it. Where CI runs it:
+
+| Where | What runs with the optimizer |
+|---|---|
+| Backend on optimized modules | the `backend-*` suites as whole modules, from clang's IR and ours, random programs and random exceptions |
+| Backend mixed objects | optimized functions beside LLVM `-O2`'s in one program (`backend-*.mixed.ours-opt.txt`) |
+| Backend self-host, Backend C++ programs, C programs and MSVC STL tests (Windows) | the same suites a second time with `UCC_BACKEND_OPT=--opt-check`, against the baselines of the run without it |
+| Backend optimizer passes (`backend-passes.yml`) | the Linux suites once for each pass, with that pass off (`UCC_OPT_FLAGS`) |
+
+The last one takes about two hours of runners, so it is not part of a pull request: it runs after merges
+into `backend`, two passes at a time, and only the newest merge waits its turn.
+
 ## What it costs
 
 ```sh

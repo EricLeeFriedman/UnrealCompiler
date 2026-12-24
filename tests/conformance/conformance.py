@@ -299,7 +299,10 @@ def our_module(args, folder):
     our backend makes of it. (name, "") or (None, why our backend does not compile it)."""
     if args.backend != "ours":
         return "ucc.ll", ""
-    rc, out = sh([args.ucc_backend, "compile", "ucc.ll", "-o", "ucc.obj"], folder, 120)
+    # (UCC_BACKEND_OPT turns the optimizer on here as it does in the shim: 1, or the optimizer's flags.)
+    optimize = os.environ.get("UCC_BACKEND_OPT", "")
+    flags = [] if optimize in ("", "0") else ["--opt"] + ([] if optimize == "1" else optimize.split())
+    rc, out = sh([args.ucc_backend, "compile", *flags, "ucc.ll", "-o", "ucc.obj"], folder, 120)
     if rc == 0:
         return "ucc.obj", ""
     if rc != 1:

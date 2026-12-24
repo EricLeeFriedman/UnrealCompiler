@@ -1,0 +1,70 @@
+name: Backend optimizer passes
+
+# The backend's suites with each of our optimizer's passes switched off by itself
+# (docs/backend/optimizer.md, gate 1). A pass that only works because another cleans up after it shows
+# here. Too long for every pull request, so it runs on what was merged into `backend`: one run at a
+# time, and of the merges made meanwhile only the newest runs next. Two jobs at once, to leave the
+# runners to pull requests.
+on:
+  push:
+    branches: [backend]
+    paths: ["src/**", "tests/**", "tools/backend/**", "build.py", ".github/workflows/backend-passes.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: backend-passes
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  without:
+    name: Without pass ${{ matrix.pass }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        # The letters of docs/backend/optimizer.md, "Switching passes off".
+        pass: [i, p, f, r, l, b, u, d, t, w, h, j]
+    env:
+      LLVM_VERSION: "20.1.8"
+      UCC_OPT_FLAGS: "--opt-check --no-pass=${{ matrix.pass }}"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/conformance-cache
+          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-linux-clang
+      - name: Fetch clang ${{ env.LLVM_VERSION }} from LLVM's release
+        if: steps.llvm.outputs.cache-hit != 'true'
+        run: |
+          mkdir llvm
+          curl -sSL --retry 3 "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz" \
+            | tar -xJ -C llvm --strip-components=1 --wildcards '*/bin/clang' '*/bin/clang++' '*/bin/clang-[0-9]*' '*/lib/clang/*'
+      - name: Build the frontend, the backend and the object runner
+        run: python3 build.py --compiler clang++ --config release --out build
+      - name: Fetch the suites at their pinned commits
+        run: python3 tests/conformance/conformance.py fetch --cache ~/conformance-cache
+      # Against the baselines of the run with every pass on: no pass may be needed for a program to work.
+      - name: The suites
+        run: |
+          status=0
+          for run in "backend-cases clang" "backend-torture clang" "backend-singlesource clang" "backend-singlesource-cxx clang" "backend-torture ucc" "backend-singlesource ucc"; do
+            read -r suite ir <<< "$run"
+            python3 tests/conformance/conformance.py run $suite --ir $ir --ucc-frontend build/bin/ucc-frontend --candidate ours-opt --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out $suite-$ir.json
+            python3 tests/conformance/conformance.py check $suite-$ir.json || status=1
+          done
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: without-pass-${{ matrix.pass }}
+          path: "backend-*.json"

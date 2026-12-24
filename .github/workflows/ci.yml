@@ -605,7 +605,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       LLVM_VERSION: "20.1.8"
     steps:
@@ -659,6 +659,17 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run backend-singlesource --ir ucc --ucc-frontend build/bin/ucc-frontend --mixed --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out backend-singlesource-ucc-mixed.json
           python3 tests/conformance/conformance.py check backend-singlesource-ucc-mixed.json
+      # Optimized functions next to LLVM's in one program.
+      - name: "Mixed objects with our optimizer"
+        if: always()
+        run: |
+          status=0
+          for run in "backend-cases clang" "backend-torture clang" "backend-singlesource clang" "backend-torture ucc" "backend-singlesource ucc"; do
+            read -r suite ir <<< "$run"
+            python3 tests/conformance/conformance.py run $suite --ir $ir --ucc-frontend build/bin/ucc-frontend --mixed --candidate ours-opt --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out $suite-$ir-mixed-opt.json
+            python3 tests/conformance/conformance.py check $suite-$ir-mixed-opt.json || status=1
+          done
+          exit $status
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -914,6 +925,15 @@ jobs:
             python3 tests/conformance/conformance.py check $suite-ours-opt.json || status=1
           done
           exit $status
+      - name: "Our frontend's modules with our optimizer"
+        if: always()
+        run: |
+          status=0
+          for suite in backend-torture backend-singlesource backend-singlesource-cxx; do
+            python3 tests/conformance/conformance.py run $suite --ir ucc --ucc-frontend build/bin/ucc-frontend --candidate ours-opt --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out $suite-ucc-ours-opt.json
+            python3 tests/conformance/conformance.py check $suite-ucc-ours-opt.json || status=1
+          done
+          exit $status
       - name: "And with LLVM at -O0 in place of our code generator: what our optimizer wrote is what LLVM reads"
         if: always()
         run: |
@@ -1112,6 +1132,21 @@ jobs:
       - name: "llvm-test-suite SingleSource, C: what does not pass, and why"
         if: always()
         run: python tests/conformance/conformance.py show singlesource.json
+      # Against the same baselines: the optimizer may lose no test that passes without it.
+      - name: Both again with our optimizer
+        if: always()
+        shell: pwsh
+        env:
+          UCC_BACKEND_OPT: "--opt-check"
+        run: |
+          $failed = 0
+          foreach ($suite in "torture", "singlesource") {
+            python tests/conformance/conformance.py run $suite --backend ours --cache conformance-cache --ucc-frontend build\bin\ucc-frontend.exe --clang "$PWD\llvm\bin\clang.exe" --out "$suite-opt.json"
+            python tests/conformance/conformance.py check "$suite-opt.json"
+            if ($LASTEXITCODE -ne 0) { $failed = 1 }
+            python tests/conformance/conformance.py show "$suite-opt.json"
+          }
+          exit $failed
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1163,6 +1198,17 @@ jobs:
       - name: What does not pass, and why
         if: always()
         run: python tests/conformance/conformance.py show msvc-stl.json
+      - name: MSVC STL tests with our optimizer
+        if: always()
+        shell: pwsh
+        env:
+          UCC_BACKEND_OPT: "--opt-check"
+        run: |
+          python tests/conformance/conformance.py run msvc-stl --backend ours --shard "${{ matrix.shard }}" --cache stl-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out msvc-stl-opt.json
+          python tests/conformance/conformance.py check msvc-stl-opt.json
+      - name: With our optimizer, what does not pass, and why
+        if: always()
+        run: python tests/conformance/conformance.py show msvc-stl-opt.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

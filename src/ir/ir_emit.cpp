@@ -189,6 +189,7 @@ struct LambdaInfo {
                          // closure is ended where it was made, and is not copied yet
     bool called;         // something written calls it, or takes its address
     bool invoker;        // "lambda.N.invoke", the function it converts to, is defined
+    bool vector_invoker; //   and "lambda.N.invoke.vector", the __vectorcall one
     u32 explicit_at;     // the template arguments written for the call it is generated for,
     u32 explicit_count;  //   "f.operator()<T>()": where they are in Sema::targs, and how many
 };
@@ -11276,10 +11277,16 @@ Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
     const Type wanted = canonical_type(s, target);
     // (A "void*" is made of that pointer too.)
     const bool to_void = wanted.kind == TypeKind::Pointer && canonical_type(s, wanted.a).kind == TypeKind::Builtin && canonical_type(s, wanted.a).builtin == Builtin::Void;
-    if (wanted.kind != TypeKind::Pointer || (!to_void && (canonical(s, wanted.a) & ~kQualMask) != (canonical(s, info.fn_type) & ~kQualMask))) {
+    // (Or to a pointer to a __vectorcall function of the same result and parameters.)
+    const Type pointed = wanted.kind == TypeKind::Pointer ? canonical_type(s, wanted.a) : Type{};
+    bool vector = pointed.kind == TypeKind::Function && (pointed.flags & kTypeVectorcall) && !(ft.flags & kTypeVectorcall) && pointed.c == ft.c &&
+                  (canonical(s, pointed.a) & ~kQualMask) == (canonical(s, ft.a) & ~kQualMask);
+    for (u32 i = 0; i < ft.c && vector; ++i) vector = (canonical(s, s->type_lists.data[pointed.b + i]) & ~kQualMask) == (canonical(s, s->type_lists.data[ft.b + i]) & ~kQualMask);
+    if (wanted.kind != TypeKind::Pointer || (!to_void && !vector && (canonical(s, wanted.a) & ~kQualMask) != (canonical(s, info.fn_type) & ~kQualMask))) {
         return fail(e, "a lambda converted to a pointer to a function of another type");
     }
-    if (!m->lambdas.data[index].invoker) {
+    const char* kind = vector ? ".vector" : "";
+    if (vector ? !m->lambdas.data[index].vector_invoker : !m->lambdas.data[index].invoker) {
         // define internal <result> @"lambda.N.invoke"(<sret>, <params>) { call @"lambda.N"(ptr null, ...) }
         Emit writer = {};
         writer.s = s;
@@ -11289,7 +11296,13 @@ Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
         Passing result = result_passing(m, s, ft.a, false);
         Str result_type = {};
         if (result.how == kPassBad) return fail(e, "a function that returns this type");
+        const Passing inner_result = result;
+        if (vector) result = vectorcall_result(s, true, ft.a, false, result);
+        if (result.how != inner_result.how || (result.how == kPassCoerced && std::strcmp(reg_type(result.scalar), reg_type(inner_result.scalar)) != 0)) {
+            return fail(e, "a __vectorcall pointer to a lambda that returns this type");
+        }
         put(e->scratch, str_lit("define internal "));
+        if (vector) put(e->scratch, str_lit("x86_vectorcallcc "));
         u64 type_at = arena_pos(e->scratch);
         if (result.how == kPassScalar) {
             put_signature_type(&writer, ft.a, true);
@@ -11297,7 +11310,7 @@ Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
             put(e->scratch, str_from_cstr(result.how == kPassCoerced ? reg_type(result.scalar) : "void"));
         }
         result_type = Str{reinterpret_cast<const char*>(e->scratch->base) + type_at, arena_pos(e->scratch) - type_at};
-        putf(e->scratch, " @\"lambda.%u.invoke\"(", info.number);
+        putf(e->scratch, " @\"lambda.%u.invoke%s\"(", info.number, kind);
         bool first = true;
         if (result.how == kPassAddress) {
             putf(e->scratch, "ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
@@ -11306,6 +11319,7 @@ Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
         for (u32 i = 0; i < ft.c; ++i) {
             Passing pass = param_passing(m, s, s->type_lists.data[ft.b + i]);
             if (pass.how == kPassBad) return fail(e, "a parameter of this type");
+            if (vector) pass = vectorcall_param(s, pointed, i, false, pass);
             if (!first) put(e->scratch, str_lit(", "));
             first = false;
             if (pass.how == kPassScalar) {
@@ -11316,8 +11330,19 @@ Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
             putf(e->scratch, " %%a%u", i);
         }
         put(e->scratch, str_lit(")"));
-        put_forwarded_features(e->scratch, result.scalar);
+        // (A vector in a register that the lambda takes by address is kept in memory for it.)
+        bool wide = in_ymm(result.scalar);
+        for (u32 i = 0; i < ft.c && vector; ++i) wide = wide || in_ymm(vectorcall_param(s, pointed, i, false, param_passing(m, s, s->type_lists.data[ft.b + i])).scalar);
+        if (wide) putf(e->scratch, " \"target-features\"=\"%s,+avx\"", kBuildFeatures);
         put(e->scratch, str_lit(" {\nL0:\n  "));
+        for (u32 i = 0; i < ft.c && vector; ++i) {
+            const Passing inner = param_passing(m, s, s->type_lists.data[ft.b + i]);
+            const Passing outer = vectorcall_param(s, pointed, i, false, inner);
+            if (inner.how != kPassAddress || outer.how == kPassAddress) continue;
+            if (outer.how != kPassCoerced && outer.how != kPassScalar) return fail(e, "a __vectorcall pointer to a lambda with a parameter of this type");
+            const char* type = outer.how == kPassCoerced ? reg_type(outer.scalar) : mem_type(scalar_of(s, s->type_lists.data[ft.b + i]));
+            putf(e->scratch, "%%m%u = alloca %s, align %u\n  store %s %%a%u, ptr %%m%u, align %u\n  ", i, type, inner.align, type, i, i, inner.align);
+        }
         bool returns_value = result.how == kPassScalar || result.how == kPassCoerced;
         if (returns_value) put(e->scratch, str_lit("%r = "));
         putf(e->scratch, "call %.*s @\"lambda.%u\"(ptr null", S(result_type), info.number);
@@ -11325,6 +11350,12 @@ Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
         for (u32 i = 0; i < ft.c; ++i) {
             Passing pass = param_passing(m, s, s->type_lists.data[ft.b + i]);
             put(e->scratch, str_lit(", "));
+            const Passing outer = vector ? vectorcall_param(s, pointed, i, false, pass) : pass;
+            if (pass.how == kPassAddress && outer.how != kPassAddress) {
+                putf(e->scratch, "ptr %%m%u", i);
+                continue;
+            }
+            if (outer.how != pass.how) return fail(e, "a __vectorcall pointer to a lambda with a parameter of this type");
             if (pass.how == kPassScalar) {
                 put_signature_type(&writer, s->type_lists.data[ft.b + i], false);
             } else {
@@ -11338,11 +11369,12 @@ Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
             put(e->scratch, str_lit(")\n  ret void\n}\n\n"));
         }
         m->static_definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at});
-        m->lambdas.data[index].invoker = true;
+        if (vector) m->lambdas.data[index].vector_invoker = true;
+        else m->lambdas.data[index].invoker = true;
         m->lambdas.data[index].called = true;
     }
-    char* text = static_cast<char*>(arena_push(e->scratch, 32, 1));
-    int len = std::snprintf(text, 32, "@\"lambda.%u.invoke\"", info.number);
+    char* text = static_cast<char*>(arena_push(e->scratch, 40, 1));
+    int len = std::snprintf(text, 40, "@\"lambda.%u.invoke%s\"", info.number, kind);
     Val v = {};
     v.text = Str{text, static_cast<u64>(len)};
     v.type = canonical(s, target) & ~kQualMask;

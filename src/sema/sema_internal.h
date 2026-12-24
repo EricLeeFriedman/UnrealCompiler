@@ -140,6 +140,8 @@ bool ttp_default_args(Sema* s, u32 ttp, u32 inst, const TArg* args, u32 count, A
 bool inst_complete(Sema* s, u32 inst, Why* why);
 // The definition of a record type (declaration, instance) and the instance its members are read in.
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why);
+// Whether the type is, or is an array of, a class the translation unit never defines.
+bool never_defined_class(Sema* s, QualType type);
 // A class written "template <> struct A<int>": a specialization with no parameters of its own,
 // outside every template.
 bool is_explicit_specialization(const Sema* s, u32 class_decl);
@@ -795,6 +797,10 @@ bool declares_comma_operator(Sema* s);
 // Whether the requires-clause after function `fn`'s declarator holds in `inst`: 1 (also if it
 // has none), 0, or -1 if it is not evaluated.
 bool has_trailing_requires(const Sema* s, u32 fn);
+// Fills Sema::lambda_spans with the lambdas of the nodes made since it was last asked to.
+void lambda_spans_fill(Sema* s);
+// Which of the words sema_writes_gnu_attribute knows the program writes in an "__attribute__" (Sema::gnu_words).
+u32 gnu_words_written(Sema* s);
 // Whether functions `a_fn` and `b_fn` have the same requires-clause after their declarators, written
 // alike, or neither has one: two declarations of one function, as far as that tells.
 bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn);

@@ -6626,16 +6626,43 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
         }
         return;
     }
+    // ("\0" in the middle of the text: the rest is never read.)
+    for (u32 i = 0; i + 2 < len; ++i) {
+        if (text[i] != '\\') continue;
+        if (text[i + 1] == '0' && !(text[i + 2] >= '0' && text[i + 2] <= '7')) {
+            sema_report(s, ln.tok, DiagSeverity::Warning, DiagCode::FormatEmbeddedNul);
+            return;
+        }
+        ++i;  // (the escaped character)
+    }
+    // A width or precision written "*" is an argument too, of type int.
+    auto star_argument = [&](u32 arg) {
+        if (arg >= argc || arg_types[arg].type == 0) return;
+        const Type c = canonical_type(s, arg_types[arg].type);
+        const bool integer = (c.kind == TypeKind::Enum && !is_scoped_enum(s, c)) ||
+                             (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin) && c.builtin != Builtin::Long && c.builtin != Builtin::ULong &&
+                              c.builtin != Builtin::LongLong && c.builtin != Builtin::ULongLong && c.builtin != Builtin::Int128 && c.builtin != Builtin::UInt128);
+        if (!integer) sema_report(s, p->nodes.data[arg_nodes[arg]].tok, DiagSeverity::Warning, DiagCode::FormatStarNotInt);
+    };
     for (u32 i = 0; i < len; ++i) {
         if (text[i] != '%') continue;
         ++i;
         if (i < len && text[i] == '%') continue;
-        while (i < len && (text[i] == '-' || text[i] == '+' || text[i] == ' ' || text[i] == '#' || text[i] == '0' || text[i] == '\'')) ++i;
-        if (i < len && text[i] == '*') { ++next_arg; ++i; } else while (i < len && text[i] >= '0' && text[i] <= '9') ++i;
+        bool sign = false;
+        bool alternate = false;
+        bool zero = false;
+        for (; i < len && (text[i] == '-' || text[i] == '+' || text[i] == ' ' || text[i] == '#' || text[i] == '0' || text[i] == '\''); ++i) {
+            sign = sign || text[i] == '+' || text[i] == ' ';
+            alternate = alternate || text[i] == '#';
+            zero = zero || text[i] == '0';
+        }
+        if (i < len && text[i] == '*') { star_argument(next_arg++); ++i; } else while (i < len && text[i] >= '0' && text[i] <= '9') ++i;
         if (i < len && text[i] == '$') return;  // (positional)
+        bool precision = false;
         if (i < len && text[i] == '.') {
             ++i;
-            if (i < len && text[i] == '*') { ++next_arg; ++i; } else while (i < len && text[i] >= '0' && text[i] <= '9') ++i;
+            precision = true;
+            if (i < len && text[i] == '*') { star_argument(next_arg++); ++i; } else while (i < len && text[i] >= '0' && text[i] <= '9') ++i;
         }
         u8 length = 0;
         if (i < len && text[i] == 'h') { length = 2; ++i; if (i < len && text[i] == 'h') { length = 1; ++i; } }
@@ -6644,10 +6671,33 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
         else if (i < len && text[i] == 'j') { length = 6; ++i; }
         else if (i < len && text[i] == 'z') { length = 7; ++i; }
         else if (i < len && text[i] == 't') { length = 8; ++i; }
-        if (i >= len) return;
+        if (i >= len) {
+            sema_report(s, ln.tok, DiagSeverity::Warning, DiagCode::FormatIncompleteSpecifier);
+            return;
+        }
         char kind = text[i];
-        if (!(kind == 'd' || kind == 'i' || kind == 'u' || kind == 'o' || kind == 'x' || kind == 'X' || kind == 'c' || kind == 's' || kind == 'p' || kind == 'f' ||
-              kind == 'F' || kind == 'e' || kind == 'E' || kind == 'g' || kind == 'G' || kind == 'a' || kind == 'A' || kind == 'n' || kind == 'S' || kind == 'C')) return;
+        const bool integral = kind == 'd' || kind == 'i' || kind == 'u' || kind == 'o' || kind == 'x' || kind == 'X';
+        const bool floating = kind == 'f' || kind == 'F' || kind == 'e' || kind == 'E' || kind == 'g' || kind == 'G' || kind == 'a' || kind == 'A';
+        const bool character = kind == 'c' || kind == 'C';
+        const bool string = kind == 's' || kind == 'S';
+        if (!(integral || floating || character || string || kind == 'p' || kind == 'n')) {
+            // (Microsoft's "%I64d", "%ws" and "%Z", and what other libraries add, are left alone.)
+            if (kind != 'I' && kind != 'w' && kind != 'Z' && kind != 'b' && kind != 'B' && kind != 'm' && kind != '@' && kind != '\\') {
+                sema_report(s, ln.tok, DiagSeverity::Warning, DiagCode::FormatInvalidSpecifier);
+            }
+            return;
+        }
+        // Flags, a precision and a length that the conversion gives no meaning to. ("%hs" and "%hc" are
+        // Microsoft's; "%lf" is "%f".)
+        const bool signed_one = kind == 'd' || kind == 'i' || floating;
+        bool meaningless = (sign && !signed_one) || (alternate && !(kind == 'o' || kind == 'x' || kind == 'X' || floating)) || (zero && !(integral || floating)) ||
+                           (precision && !(integral || floating || string));
+        if (length == 1) meaningless = meaningless || !(integral || kind == 'n');
+        if (length == 2) meaningless = meaningless || !(integral || character || string || kind == 'n');
+        if (length == 3) meaningless = meaningless || kind == 'p';
+        if (length == 4 || length >= 6) meaningless = meaningless || !(integral || kind == 'n');
+        if (length == 5) meaningless = meaningless || !(integral || floating);
+        if (meaningless) sema_report(s, ln.tok, DiagSeverity::Warning, DiagCode::FormatMeaninglessModifier);
         if (count == 32) return;
         conversions[count++] = Conversion{kind, length, next_arg++};
     }
@@ -6666,24 +6716,29 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
         QualType at = arg_types[v.arg].type;
         const Type a = canonical_type(s, at);
         bool ok = true;
+        // (An unscoped enumeration is promoted to an integer; a scoped one is passed as it is, no integer.)
+        const bool scoped = is_scoped_enum(s, a);
         switch (v.kind) {
             case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': {
-                if (a.kind == TypeKind::Enum) break;
+                if (a.kind == TypeKind::Enum) { ok = !scoped; break; }
                 if (a.kind != TypeKind::Builtin) { ok = a.kind != TypeKind::Pointer && a.kind != TypeKind::Array && a.kind != TypeKind::Function; break; }
                 Builtin b = a.builtin;
                 bool floating = b == Builtin::Float || b == Builtin::Double || b == Builtin::LongDouble || b == Builtin::Float16 || b == Builtin::Float128;
                 if (floating) { ok = false; break; }
                 // (The rank of the integer after the promotions: int, long or long long.)
                 u32 rank = b == Builtin::Long || b == Builtin::ULong ? 1 : b == Builtin::LongLong || b == Builtin::ULongLong ? 2 : b == Builtin::Int128 || b == Builtin::UInt128 ? 3 : 0;
+                // (In C a bit-field of no more bits than an int has is promoted to one, whatever its type.)
+                if (p->lang_c && arg_types[v.arg].bit_width != 0 && arg_types[v.arg].bit_width <= 33) rank = 0;
                 if (v.length == 0 || v.length == 1 || v.length == 2) ok = rank == 0;
                 else if (v.length == 3) ok = rank == 1;
                 else if (v.length == 4) ok = rank == 2;
                 break;
             }
-            case 'c': case 'C': ok = a.kind == TypeKind::Enum || (a.kind == TypeKind::Builtin && a.builtin != Builtin::Float && a.builtin != Builtin::Double && a.builtin != Builtin::LongDouble); break;
+            case 'c': case 'C': ok = (a.kind == TypeKind::Enum && !scoped) || (a.kind == TypeKind::Builtin && a.builtin != Builtin::Float && a.builtin != Builtin::Double && a.builtin != Builtin::LongDouble); break;
             case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
                 ok = a.kind == TypeKind::Builtin && (a.builtin == Builtin::Float || a.builtin == Builtin::Double || a.builtin == Builtin::LongDouble);
                 if (ok && a.builtin == Builtin::LongDouble && v.length != 5 && builtin_size(Builtin::LongDouble) != builtin_size(Builtin::Double)) ok = false;
+                if (ok && v.length == 5 && a.builtin != Builtin::LongDouble) ok = false;
                 break;
             case 's': case 'S': ok = a.kind == TypeKind::Pointer || a.kind == TypeKind::Array; break;
             case 'p': ok = a.kind == TypeKind::Pointer || a.kind == TypeKind::Array || a.kind == TypeKind::Function || (a.kind == TypeKind::Builtin && a.builtin == Builtin::NullPtr); break;
@@ -6692,6 +6747,8 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
         if (!ok) sema_report(s, p->nodes.data[arg_nodes[v.arg]].tok, DiagSeverity::Warning, DiagCode::FormatArgumentType);
     }
 }
+
+static void require_complete(Typer* t, QualType type, u32 tok, DiagCode code);
 
 Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     // "(o.*m)(args)": the member function is named here, where it is called.
@@ -6704,6 +6761,8 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     t->called_member = member ? bn.first : 0;
     Expr e = call_expr_inner(t, node, n, depth);
     t->called_member = outer;
+    // (The result by value must be of a complete class, [expr.call]; not asked inside decltype.)
+    if (e.type != 0 && e.category == kPrvalue) require_complete(t, e.type, n.tok, DiagCode::IncompleteCast);
     return e;
 }
 
@@ -8819,7 +8878,6 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
     if (bad) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
 }
 
-static bool never_defined_class(Sema* s, QualType type);
 
 // Whether an expression here is checked for its own errors: not one judged to see whether it is
 // valid, nor in a template or an operand that is not evaluated.
@@ -9660,6 +9718,18 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
     return true;
 }
 
+// Whether the type is, or is an array of, a class the translation unit never defines: not a
+// template, not a class made from one.
+bool never_defined_class(Sema* s, QualType type) {
+    const Parser* p = s->p;
+    Type c = canonical_type(s, type);
+    for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) c = canonical_type(s, c.a);
+    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0) return false;
+    const Decl& cls = p->decls.data[c.a];
+    if ((cls.kind != DeclKind::Class) || (cls.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[cls.scope].flags & kScopeTemplated)) return false;
+    return tag_definition(s, c.a) == 0;
+}
+
 namespace {
 
 // Whether every operator= class `self` declares that is no template takes the class itself (by
@@ -10120,18 +10190,6 @@ static void check_constexpr_import(Sema* s, u32 decl) {
     if (name.kind != NodeKind::Name || name.ref == 0 || name.ref >= p->decls.count) return;
     if (!declared_imported(s, name.ref)) return;
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
-}
-
-// Whether the type is, or is an array of, a class the translation unit never defines: not a
-// template, not a class made from one.
-static bool never_defined_class(Sema* s, QualType type) {
-    const Parser* p = s->p;
-    Type c = canonical_type(s, type);
-    for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) c = canonical_type(s, c.a);
-    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0) return false;
-    const Decl& cls = p->decls.data[c.a];
-    if ((cls.kind != DeclKind::Class) || (cls.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[cls.scope].flags & kScopeTemplated)) return false;
-    return tag_definition(s, c.a) == 0;
 }
 
 // A variable or field whose type is a class the translation unit never defines: an error, wherever
@@ -12099,6 +12157,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         }
     }
     if (type == 0 || is_unresolved(s, type)) return unknown();
+    require_complete(t, type, n.tok, DiagCode::IncompleteCast);
     // ("new T(v)" and "new T{v}" of a number or a pointer: the value must convert.)
     if (!array && !t->judging && t->body_inst == 0 && s->unevaluated == 0) {
         for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
@@ -15092,7 +15151,7 @@ static bool names_init_capture(Sema* s, u32 node, u32 depth) {
 }
 
 // The Lambda nodes whose bodies token `tok` is in, outermost first: how many. (Looked for
-// through every Lambda node, Sema::lambda_nodes: a lambda in a variable's initializer is not a
+// through every Lambda node, Sema::lambda_spans: a lambda in a variable's initializer is not a
 // child of the statement.)
 // Whether the expression names a local variable or parameter (not inside a lambda in it): inside a lambda, a
 // copy it captures is what "decltype(x)" and "decltype((x))" see (const where the lambda is not mutable).
@@ -15111,24 +15170,33 @@ static bool names_local_variable(Sema* s, u32 node, u32 depth) {
     return false;
 }
 
-static u32 lambdas_around(Sema* s, u32 tok, u32* out) {
+// The lambdas among the program's nodes, Sema::lambda_spans, up to date.
+void lambda_spans_fill(Sema* s) {
     const Parser* p = s->p;
-    u32 seen = s->lambda_nodes_seen == 0 ? 1 : s->lambda_nodes_seen;
+    u32 seen = s->lambda_nodes_seen;
+    if (seen == 0) {
+        // (The prefix's are listed in its image.)
+        if (p->look_lambdas.count != 0) s->lambda_spans.append(p->look_lambdas.data, p->look_lambdas.count);
+        seen = max_of(p->looked_nodes, 1u);
+    }
     for (; seen < p->nodes.count; ++seen) {
         const Node& n = p->nodes.data[seen];
         if (n.kind != NodeKind::Lambda) continue;
-        LambdaSpan span = {n.tok, 0, 0};
+        LambdaSpan span = {seen, n.tok, 0, 0};
         if (n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) {
             span.open = p->nodes.data[n.last].tok;
             if (tok_is(s, span.open, Tok::LBrace)) span.close = skip_group(s, span.open, p->toks.count);
         }
-        s->lambda_nodes.push(seen);
         s->lambda_spans.push(span);
     }
     s->lambda_nodes_seen = seen;
+}
+
+static u32 lambdas_around(Sema* s, u32 tok, u32* out) {
+    const Parser* p = s->p;
+    lambda_spans_fill(s);
     u32 count = 0;
-    for (u32 i = 0; i < s->lambda_nodes.count; ++i) {
-        const LambdaSpan span = s->lambda_spans.data[i];
+    for (const LambdaSpan& span : s->lambda_spans) {
         if (span.tok >= tok || tok <= span.open || tok >= span.close) continue;
         if (count == kMaxLambdaDepth) return 0;
         // (In order of where they start: the outer one first.)
@@ -15137,7 +15205,7 @@ static u32 lambdas_around(Sema* s, u32 tok, u32* out) {
             out[at] = out[at - 1];
             --at;
         }
-        out[at] = s->lambda_nodes.data[i];
+        out[at] = span.node;
     }
     return count;
 }
@@ -17034,12 +17102,9 @@ static void put_class_instance(Sema* s, u32 fn, u32 inst, Arena* out) {
 static void expression_tables_begin(Sema* s) {
     if (s->expr_types.count != 0) return;
     u32 count = s->p->nodes.count;
-    s->expr_types.init(&s->arena, count);
-    std::memset(static_cast<void*>(s->expr_types.push_n(count)), 0, u64{count} * sizeof(u32));
-    s->expr_info.init(&s->arena, count);
-    std::memset(static_cast<void*>(s->expr_info.push_n(count)), 0, count);
-    s->expr_bits.init(&s->arena, count);
-    std::memset(static_cast<void*>(s->expr_bits.push_n(count)), 0, count);
+    s->expr_types.init_zero(&s->arena, count);
+    s->expr_info.init_zero(&s->arena, count);
+    s->expr_bits.init_zero(&s->arena, count);
 }
 
 void body_begin(Sema* s, Typer* t, u32 function, u32 inst) {
@@ -20282,6 +20347,30 @@ static void check_decltype_alias(Sema* s, u32 decl) {
     decl_type(s, decl, 0);
 }
 
+// "I f() {...}", "void f(I i) {...}" of a class I never defined: a definition needs its result and
+// parameters complete ([dcl.fct.def.general]).
+static void check_definition_complete(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || p->lang_c) return;
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl) ||
+        pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    const QualType ft = decl_type(s, decl, 0);
+    if (ft == 0 || is_unresolved(s, ft)) return;
+    const Type f = canonical_type(s, ft);
+    if (f.kind != TypeKind::Function) return;
+    if (f.a != 0 && !is_unresolved(s, f.a) && canonical_type(s, f.a).kind == TypeKind::Record && never_defined_class(s, f.a)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+        return;
+    }
+    for (u32 param = d.first_child; param != 0; param = p->decls.data[param].next) {
+        if (p->decls.data[param].kind != DeclKind::Param) continue;
+        const QualType of = decl_type(s, param, 0);
+        if (of == 0 || is_unresolved(s, of) || canonical_type(s, of).kind != TypeKind::Record || !never_defined_class(s, of)) continue;
+        sema_report(s, p->decls.data[param].tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+    }
+}
+
 static void check_returns(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -21129,6 +21218,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     parse_print_bodies(s->p, arena, annotate_expression, &a);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_call(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_returns(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_definition_complete(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_c_function_bodies(s, decl);
     // The bodies of the template instances that calls resolved to: typing one may ask for more.
     for (u32 i = 0; i < s->body_insts.count; ++i) {

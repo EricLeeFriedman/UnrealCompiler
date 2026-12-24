@@ -185,6 +185,22 @@ runnable editor unity files and evaluated on the other 119, LTO+PGO took 251 s a
 LTO alone (−6.5%), with identical IR. `-march=x86-64-v3` (AVX2) on top gained 1.5%, within the
 noise, so build.py leaves it out.
 
+The published package ([packaging.md](packaging.md)) is built by clang-cl with `--lto` and without a
+profile. On a GitHub Windows runner, compiling our own 78 source files (the least of 3 runs, our
+frontend alone):
+
+| Built by | Frontend |
+|---|---|
+| cl | 5.22 s |
+| clang-cl | 4.76 s |
+| clang-cl, `--lto` | 4.70 s |
+| clang-cl, `--lto` and PGO trained on the same 78 files | 4.26 s |
+
+The last one is flattered by being trained on what it is timed with. With gcc on Linux, a profile
+trained on our own sources did not make the Unreal files faster (32 files, 3% slower than no
+optimization at link time and no profile), and the editor's sources cannot be used in public CI, so
+the package has none.
+
 `tools/bench/llvm_ab.py` times the LLVM step itself with two or more clang builds on the same
 modules (the largest of a build's `<work>/ll`), in turns, and checks their objects are the same
 bytes. It is how to tell whether a clang trained on our modules would be faster than the one

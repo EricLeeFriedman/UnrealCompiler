@@ -24640,6 +24640,15 @@ static void check_parts_made(Sema* s, u32 decl) {
     }
 }
 
+// Forgets the types of the expression at `node` and its operands, which its evaluation as a constant gave them with nothing reported.
+static void forget_operand_types(Typer* t, u32 node, u32 depth) {
+    if (node == 0 || depth > 64) return;
+    const Node& n = t->s->p->nodes.data[node];
+    if (n.kind == NodeKind::Lambda) return;
+    forget_type(t, node);
+    for (u32 child = n.first; child != 0; child = t->s->p->nodes.data[child].next) forget_operand_types(t, child, depth + 1);
+}
+
 // The expressions of a declaration that nothing else types: what a constructor gives its members and bases, an
 // enumerator's value, a bit-field's width, an array's bound.
 static void check_declared_expressions(Sema* s, u32 decl) {
@@ -24680,6 +24689,7 @@ static void check_declared_expressions(Sema* s, u32 decl) {
         if (!begun) typer_begin(s, &t, decl);
         begun = true;
         if (t.in_template) return;
+        forget_operand_types(&t, nodes[i], 0);
         type_written_operand(&t, nodes[i], 0);
     }
 }

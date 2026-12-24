@@ -1,0 +1,5 @@
+struct S { int v; constexpr int operator+(const S& o) const { return v + o.v; } constexpr int operator+(int o) const { return v * 100 + o; } constexpr int operator[](int i) const { return v + i; } constexpr int operator()(int i) const { return v * i; } };
+constexpr S k{2};
+template<int N> int g() { return N; }
+template<S s> requires (s.operator+(s) == 6) int h() { return g<s.operator+(5)>(); }
+int run() { return g<k.operator+(k)>() * 1000000 + g<k.operator+(5)>() * 1000 + g<k.operator[](5)>() * 100 + g<k.operator()(5)>() + h<S{3}>(); }

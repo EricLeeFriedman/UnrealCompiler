@@ -838,6 +838,20 @@ bool join_tests(Rebuild* r, u32 at) {
     return true;
 }
 
+// Two tests that are widened and then joined: joined first. The instruction that joins them is the last.
+bool join_bits(Rebuild* r, u32 at) {
+    Body* out = r->out;
+    const Inst joins = out->insts.data[at];
+    if (joins.type == T_I1 || !is_value(joins.a) || !is_value(joins.b)) return false;
+    const Inst x = out->insts.data[op_payload(joins.a) - 1], y = out->insts.data[op_payload(joins.b) - 1];
+    if (x.op != OP_ZEXT || y.op != OP_ZEXT || x.b != T_I1 || y.b != T_I1 || !opt_may(r->o, OPT_FOLD)) return false;
+    body_truncate(out, at);
+    r->sides.truncate(at);
+    const Operand both = make(r, joins.op, T_I1, x.a, y.a);
+    put(r, make_inst(OP_ZEXT, joins.type, both, T_I1));
+    return true;
+}
+
 // "(x | some) & others", the last instruction, as "(x & others) | (some & others)": constants that follow each other,
 // as where one bit-field after another is written, then come together.
 bool mask_first(Rebuild* r, u32 at) {
@@ -1066,7 +1080,7 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Operand value = 0;
     const u8 op = out->insts.data[at].op;
     if (opt_on(r->o, OPT_FOLD)) {
-        if (((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && compare_in_place(r, at)) || (op == OP_AND && mask_first(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
+        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && compare_in_place(r, at)) || (op == OP_AND && mask_first(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
         for (u32 tries = 0; tries < 4 && !value; tries++) {
             Inst before = out->insts.data[at];
             value = fold_inst(r->o, out, &out->insts.data[at]);
@@ -1648,6 +1662,31 @@ Operand one_value(const Rebuild* r, u32 b, u32 k) {
     return any && !is_there(r, value, b) ? 0 : value;
 }
 
+// Whether phi `i` of `in`, at the head of a loop, starts at no less than zero on each way in and is only added to on each
+// way round.
+bool counts_up(Rebuild* r, u32 b, u32 i) {
+    const Inst& phi = r->in.insts[i];
+    const u32 bits = int_bits(r->m, phi.type);
+    if (bits < 8 || bits > 64) return false;
+    const u32* pairs = r->in.extra + phi.a;
+    for (u32 k = 0; k < phi.b; k++) {
+        const Operand v = pairs[2 * k];
+        const u32 from = r->g.place[pairs[2 * k + 1]];
+        if (from == OPT_NONE) continue;
+        if (from < b) {
+            if (is_value(v) && !r->map[op_payload(v) - 1]) return false;
+            if (!is_not_negative(r->o, r->out, get(r, v), phi.type)) return false;
+            continue;
+        }
+        if (v == op_value(i + 1)) continue;
+        i64 more = 0;
+        if (!is_value(v)) return false;
+        const Inst& sum = r->in.insts[op_payload(v) - 1];
+        if (sum.op != OP_ADD || !(sum.flags & F_NSW) || sum.a != op_value(i + 1) || !int_value(r->m, sum.b, phi.type, &more) || more < 0) return false;
+    }
+    return true;
+}
+
 void write_phis(Rebuild* r, u32 b, bool header) {
     u32 count = r->phi_count[b], width = 1 + count;
     const Operand* edge = r->incoming + r->first_incoming[b];
@@ -1662,6 +1701,7 @@ void write_phis(Rebuild* r, u32 b, bool header) {
             u32* words = x->push_n(pairs * 2);
             if (header) {
                 memset(words, 0, u64{pairs} * 8);
+                if (k < r->in_phis[b] && counts_up(r, b, first + k)) r->out->insts.data[at].flags = PHI_NOT_NEGATIVE;
                 r->headers.push(HeaderPhi{at, b, k});
             } else {
                 for (u32 e = 0; e < pairs; e++) {

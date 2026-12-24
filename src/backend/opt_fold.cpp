@@ -168,6 +168,7 @@ u64 bits_of(const Folder* f, Operand o, TypeId t, u32 depth) {
         case OP_SHL: return by_known() ? (bits_of(f, x->a, t, depth + 1) << v) & all : all;
         case OP_LSHR: return by_known() ? bits_of(f, x->a, t, depth + 1) >> v : all;
         case OP_CALL: return callee_flags(f->o, call_words(f->b->extra.data, *x)) & SYM_COUNTS ? mask_of(static_cast<u32>(std::bit_width(bits))) : all;
+        case OP_PHI: return x->flags & PHI_NOT_NEGATIVE ? all >> 1 : all;
         default: return all;
     }
 }
@@ -713,7 +714,21 @@ Operand fold_icmp(Folder* f) {
     }
     if (inst->sub == P_ULT && b == 1) inst->sub = P_EQ, inst->b = op_imm(0), b = 0, equality = true;
     const Inst* x = made_by(f, inst->a);
-    if (!x || !equality) return 0;
+    if (!x) return 0;
+    if (const u64 most = bits_of(f, inst->a, t, 0), all = mask_of(bits); !equality && t != T_I1 && most != all) {
+        // All the numbers it can be are on one side of this one.
+        const u64 with = static_cast<u64>(b) & all;
+        const bool is_signed = inst->sub >= P_SGT, same_sign = most <= all >> 1;
+        if (!is_signed || (same_sign && b >= 0)) {
+            const u8 p = is_signed ? static_cast<u8>(inst->sub - P_SGT + P_UGT) : inst->sub;
+            if (most < with || (most == with && (p == P_UGT || p == P_ULE))) return op_imm(p == P_ULT || p == P_ULE);
+            if (with == 0 && p == P_UGE) return op_imm(1);
+            if (with == 0 && p == P_ULT) return op_imm(0);
+        } else if (same_sign) {
+            return op_imm(inst->sub == P_SGT || inst->sub == P_SGE);
+        }
+    }
+    if (!equality) return 0;
     i64 inner = 0;
     if (t == T_I1) {
         // x == true, x != false; and the two that are its opposite.
@@ -958,8 +973,8 @@ Operand fold_cast(Folder* f) {
                 inst->a = x->a;
                 inst->b = x->b;
                 inst->flags = 0;
-            } else if (from_bits && low_bits(f, inst->a, from) < from_bits) {
-                // (The sign is known to be 0. What was cut off may not be.)
+            } else if (from_bits && x->op != OP_PHI && low_bits(f, inst->a, from) < from_bits) {
+                // (The sign is known to be 0. What was cut off may not be. A counter is widened by opt_widen, with its sign.)
                 if (x->op == OP_TRUNC && x->b == to && low_bits(f, x->a, to) < from_bits) return x->a;
                 inst->op = OP_ZEXT;
                 inst->flags = 0;
@@ -984,6 +999,8 @@ Operand fold_ptradd(Folder* f) {
     i64 by = 0;
     if (int_value(m, inst->b, inst->type, &by)) {
         if (by == 0) return inst->a;
+        i64 base = 0;
+        if (int_value(m, inst->a, T_PTR, &base)) return int_operand(m, T_PTR, static_cast<i64>(static_cast<u64>(base) + static_cast<u64>(by)));
         const Inst* x = made_by(f, inst->a);
         i64 inner = 0;
         if (x && x->op == OP_PTRADD && int_value(m, x->b, x->type, &inner)) {
@@ -1216,6 +1233,12 @@ Operand fold_extractvalue(Folder* f) {
 }
 
 }  // namespace
+
+bool is_not_negative(Opt* o, Body* b, Operand value, TypeId t) {
+    const Folder f = {o, o->m, b, nullptr};
+    const u32 bits = int_bits(o->m, t);
+    return bits && bits <= 64 && bits_of(&f, value, t, 0) <= mask_of(bits) >> 1;
+}
 
 Operand fold_inst(Opt* o, Body* b, Inst* inst) {
     Folder folder = {o, o->m, b, inst};

@@ -222,6 +222,9 @@ void opt_tail(Opt* o, const Function& f, const View& v);
 
 // The value of an integer or pointer constant, sign-extended from its width (i1: 0 or 1).
 bool int_value(const Module* m, Operand o, TypeId t, i64* out);
+// Among the flags of a phi of integers: none of its values is below zero, as of what counts up from nothing.
+constexpr u16 PHI_NOT_NEGATIVE = 1 << 14;
+bool is_not_negative(Opt* o, Body* b, Operand value, TypeId t);
 Operand int_operand(Module* m, TypeId t, i64 value);
 // The answer of an integer compare (P_*) of constants as int_value gives them.
 bool compare_ints(u8 predicate, i64 a, i64 b);

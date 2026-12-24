@@ -93,8 +93,8 @@ Any other value is an error. What to know when it is on:
 ## What our compiler does and does not do here
 
 Our frontend does the preprocessing, parsing, semantic analysis and IR generation of every file;
-LLVM (the bundled clang) optimizes the module and writes the object (unless our own backend is
-asked to, above), and lld-link links, as in
-any `Compiler=Ucc` build. `ucc.exe` reads the system directories the same way clang-cl does
+LLVM (the bundled clang) optimizes the module and writes the object, unless our own backend is
+asked to (above), and lld-link links. (A `Compiler=Ucc` build with the package differs in one thing: its
+`ucc.cfg` asks for our backend.) `ucc.exe` reads the system directories the same way clang-cl does
 outside a build tool: clang's own headers first, then `/imsvc`, then the `INCLUDE` and
 `EXTERNAL_INCLUDE` environment variables unless `/X` is given.

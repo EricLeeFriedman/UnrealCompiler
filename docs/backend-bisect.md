@@ -3,9 +3,8 @@
 Our own backend makes objects that are interchangeable with LLVM's: the same symbols, calling
 convention and unwind format. So when a program or a build made by our backend goes wrong, a
 script can find the function by swapping backends, and nobody has to find it in a debugger. These
-are the tools for that, and for finding such failures before a real build does. They are stage 0
-of the backend plan and exist before the backend: until it does, they are run with LLVM at `-O0`
-as the backend under test and LLVM at `-O2` as the reference.
+are the tools for that, and for finding such failures before a real build does. The reference is
+usually LLVM at `-O2`. With LLVM at `-O0` as the backend under test, the tools themselves are tested.
 
 | Tool | What it does |
 |---|---|
@@ -15,7 +14,8 @@ as the backend under test and LLVM at `-O2` as the reference.
 | `tools/backend/fuzz.py` | Random C programs from Csmith and YARPGen through both backends |
 
 A backend, to all three, is a command that makes an object from a module, with `{in}` and `{out}`
-in it, or one of `llvm-O0`, `llvm-O1`, `llvm-O2` (clang on the module).
+in it, or one of `llvm-O0`, `llvm-O1`, `llvm-O2` (clang on the module), `ours` (our code generator alone) and
+`ours-opt` (with our optimizer).
 
 ## Splitting a module
 
@@ -110,7 +110,7 @@ python tools/backend/hybrid.py bisect --ours 10% --check "python tools/bench/ful
 
 ```sh
 python3 tools/backend/fuzz.py setup --tools ~/fuzz-tools
-python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good llvm-O2 --bad llvm-O0 \
+python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good llvm-O2 --bad ours-opt \
     --seconds 3600 --ucc-frontend build/bin/ucc-frontend
 ```
 
@@ -161,6 +161,7 @@ is the test it uses: one program from its source files, exit status 0 when the b
   module in half and checks that the halves, at each mix of `-O0` and `-O2`, link and return what
   the whole module returns.
 - CI's "Backend bisector and fuzz" job runs the second, and fuzzes LLVM `-O0` against LLVM `-O2`
-  for five minutes with both generators and both frontends. No difference is allowed.
+  for five minutes with both generators and both frontends. No difference is allowed. The jobs "Backend code generator" and
+  "Backend on optimized modules" fuzz our own backend against LLVM `-O2`, without and with its optimizer.
 
 Fuzzing for longer than a CI job is done by hand, with the seeds and the time given: no scheduled workflow does it.

@@ -28,8 +28,8 @@ same bytes with and without them; run that check before suspecting them.
 ## In the build today
 
 ### Our frontend in place of clang-cl's, with clang-cl as the fallback
-- **What it does:** each C or C++ compile runs our frontend and then the LLVM step. A compile
-  our frontend cannot finish (an error, a function or initializer left out, a module LLVM rejects,
+- **What it does:** each C or C++ compile runs our frontend and then our own backend or the LLVM step
+  ([below](#our-own-backend-in-place-of-llvm)). A compile our frontend cannot finish (an error, a function or initializer left out, a module LLVM rejects,
   a crash, or the time limit) is compiled by clang-cl instead.
 - **When it is on:** `frontend = 1` in `ucc.cfg` (the package's default).
 - **Turn it off:** `UCC_FRONTEND=0` for one build, or `frontend = 0`.
@@ -263,6 +263,6 @@ several threads.
   text): 4 ms, against 152 ms for clang `-O0` and 391 ms for `-O2`, or 47 and 273 ms without clang's start. On
   all 23,336 modules of the editor's non-unity build, module files to objects with 24 processes at once on a 24-thread
   desktop, two runs each: 116 and 130 s, against 1,019 and 1,024 s for LLVM `-O2`; 1,058 and 1,041 CPU seconds against
-  21,319 and 21,078. LLVM optimises and ours does not.
+  21,319 and 21,078. LLVM optimised in these runs and ours did not.
   A clean unity build of the editor takes 281 s with it, 2,261 s with clang-cl and 2,265 s with MSVC
   ([benchmark-headline.md](benchmark-headline.md#results)).

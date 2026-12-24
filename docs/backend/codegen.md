@@ -1,7 +1,8 @@
 # The baseline code generator
 
 `ucc-backend compile module.ll -o module.obj` turns a module of [our IR](ir.md) into a Windows x64
-object, with no LLVM in it. It is the fast, unoptimised half of our own backend: one pass over
+object, with no LLVM in it. It is the second half of our own backend, after [the optimizer](optimizer.md),
+and all of it when nothing is optimized (`/Od`): one pass over
 each function that chooses instructions, assigns registers and writes bytes together. The design
 is described where it is written, at the top of `src/backend/codegen.cpp`; this page says what the
 parts are, what is not generated yet, and how it is tested.
@@ -23,7 +24,7 @@ parts are, what is not generated yet, and how it is tested.
 | `coff.h`, `coff.cpp` | The object writer: sections, COMDATs, symbols, relocations, `.pdata` and `.xdata` |
 | `cg_debug.cpp`, `codeview.h`, `codeview.cpp`, `codeview_types.h`, `codeview_types.cpp`, `blake3.h`, `blake3.cpp`, `metadata.h`, `metadata.cpp` | [Debug information](#debug-information): the symbols, the types, the hash of a type, and reading the metadata nodes they come from |
 | `coro.h`, `coro.cpp` | Before all of it: coroutines made into ordinary functions ([coroutines.md](coroutines.md)) |
-| `compile.h`, `compile.cpp` | The steps in a row, as `ucc.exe` calls them with `UCC_BACKEND=ours` ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
+| `compile.h`, `compile.cpp` | The steps in a row, as `ucc.exe` calls them when our backend makes the object ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
 
 ## Smaller and faster forms
 

@@ -20,7 +20,10 @@ made of:
     atomic    interlocked operations and volatile variables
     loop      arrays on the stack, summed, filled, copied and searched, with counters of every width, up and down,
               with pointers that walk, a loop in a loop, and loops made of goto: some with two ways in, state machines,
-              switches into a loop, variables that change places each round; memory of any size from the stack
+              switches into a loop, a number in memory that each round reads and writes, variables that change places each round; memory of any size from the stack
+
+    call      functions that end in a call of another with what they were given in another order, through pointers too, and
+              small functions that only read, called again and again
 
 `--only int,float` leaves the other kinds out. Every program is defined behaviour in LLVM IR: a signed operation that
 could overflow (the generator keeps the range of every expression) is done on unsigned numbers, indices are masked,
@@ -48,7 +51,7 @@ CONFORMANCE = os.path.join(REPO, "tests", "conformance")
 SYSROOT = os.path.join(CONFORMANCE, "sysroot", "include")
 TARGET = "--target=x86_64-pc-windows-msvc"
 FEATURES = ["-msse4.2"]
-KINDS = ("int", "float", "vector", "struct", "pointer", "switch", "object", "throw", "atomic", "loop")
+KINDS = ("int", "float", "vector", "struct", "pointer", "switch", "object", "throw", "atomic", "loop", "call")
 
 INTS = {"i8": (8, True), "u8": (8, False), "i16": (16, True), "u16": (16, False), "i32": (32, True), "u32": (32, False), "i64": (64, True), "u64": (64, False)}
 FLOATS = ("f32", "f64")
@@ -148,6 +151,11 @@ class Struct:
         self.parts = []   # (path, struct): structs inside
 
 
+def literal_at(n, type):
+    lo, hi = limits(type)
+    return max(lo, min(hi, n))
+
+
 class Program:
     """The C++ text of one seed."""
 
@@ -185,7 +193,11 @@ class Program:
             else:
                 out.append(f"{how}{type} {name}[{count}] = {{{', '.join(values)}}};")
             self.globals.append((name, type, count))
-        for f in range(r.randint(2, 5)):
+        self.scope, self.counters, self.fixed, self.readers = [], {}, set(), []  # (readers: as functions)
+        if "call" in self.kinds:
+            for _ in range(r.randint(1, 4)):
+                out.append(self.reader())
+        for f in range(r.randint(2, 5) + (2 if "call" in self.kinds else 0)):
             out.append(self.function(f))
         out.append(self.main())
         # (Some are compiled with debug information, which must not change what a program does.)
@@ -387,6 +399,10 @@ class Program:
                 choices.append(lambda t=t: Value(f"to_{t}({f()})" if t not in ("i8", "u16") else f"to_{t}((f32){f()})", t))
             choices.append(lambda: Value(f"bits<u32>(clean((f32){f()}))", "u32"))
             choices.append(lambda: Value(f"bits<u64>(clean((f64){f()}))", "u64"))
+        choices.append(lambda: self.turned(inner))
+        found = [f for f in self.readers if f[1] in INTS]
+        if found:
+            choices += [lambda: Value((f := r.choice(found)) and self.call(f, depth - 1), f[1])] * 6
         if "vector" in self.kinds:
             v = lambda t: self.vector(t, depth - 1)
             more = [
@@ -411,6 +427,32 @@ class Program:
             choices.append(lambda: Value(f"many({(n := r.randint(1, 9))}, {', '.join([inner('i32'), self.number('f64', depth - 1), inner('u64'), inner('u16')][i & 3] for i in range(n))})", "i64"))
         return r.choice(choices)()
 
+    def turned(self, inner):
+        """A number put together from its own bits, or from bytes in memory: a rotation, a swap of bytes, a load."""
+        r, t = self.r, self.r.choice(("u32", "u64"))
+        bits, one, kind = INTS[t][0], "u" if t == "u32" else "ull", r.random()
+        if kind < .4:
+            sizes = [(g, INTS[u][0] // 8 * c) for g, u, c in self.globals if u in INTS and INTS[u][0] // 8 * c >= bits // 8]
+            if sizes:
+                g, size = r.choice(sizes)
+                at, count = r.randint(0, size - bits // 8), r.choice((2, bits // 8, bits // 8))
+                order = list(range(count))
+                if r.random() < .4:
+                    order.reverse()
+                if r.random() < .15:
+                    r.shuffle(order)
+                return Value("(" + " | ".join(f"(({t})((const u8*){g})[{at + b}] << {i * 8})" for i, b in enumerate(order)) + ")", t)
+        x = inner(t)
+        if kind < .7:
+            n = r.randrange(1, bits)
+            other = bits - n if r.random() < .85 else r.randrange(1, bits)
+            return Value(f"(({x} << {n}) {r.choice('|^+')} ({x} >> {other}))", t)
+        masks = [0xFF << 8 * i for i in range(bits // 8)]
+        parts = [f"(({x} {'<<' if i < bits // 16 else '>>'} {abs(bits - 8 - 16 * i)}) & {masks[bits // 8 - 1 - i]:#x}{one})" for i in range(bits // 8)]
+        if r.random() < .3:
+            parts.pop(r.randrange(len(parts)))
+        return Value("(" + " | ".join(parts) + ")", t)
+
     def condition(self, depth):
         r = self.r
         kind = r.random()
@@ -418,6 +460,15 @@ class Program:
             return f"({self.condition(depth - 1)} {r.choice(('&&', '||'))} {self.condition(depth - 1)})"
         if kind < .25:
             return f"!({self.condition(depth - 1)})"
+        if kind > .97 or (kind > .8 and "switch" in self.kinds and r.random() < .3):  # one number in or out of ranges
+            a = self.integer(min(depth - 1, 1))
+            t = promoted(a.type)
+            near = r.choice((0, 0, 48, 65, 97, 128, -1, 1000, *limits(t)))
+            ends = sorted(literal_at(near + r.randint(-3, 40), t) for _ in range(4))
+            lo, hi, lo2, hi2 = (literal(n, t) for n in ends)
+            return r.choice((f"({a.text} >= {lo} && {a.text} <= {hi})", f"({a.text} < {lo} || {a.text} > {hi})", f"({a.text} == {lo} || {a.text} == {hi} || {a.text} == {hi2})",
+                             f"(({a.text} >= {lo} && {a.text} <= {hi}) || ({a.text} >= {lo2} && {a.text} < {hi2}))", f"({a.text} != {lo} && {a.text} != {lo2} && {a.text} < {hi2})",
+                             f"({a.text} > {lo} && {a.text} != {hi} && {self.condition(depth - 1)})"))
         op = r.choice(("<", "<=", ">", ">=", "==", "!="))
         if "float" in self.kinds and kind < .5:
             t = r.choice(FLOATS)
@@ -446,6 +497,9 @@ class Program:
             return f"({self.condition(depth - 1)} ? {inner()} : {inner()})"
         if kind < .86:
             return f"{r.choice(('smaller', 'larger'))}<{type}>({inner()}, {inner()})"
+        found = [f for f in self.readers if f[1] == type]
+        if found and r.random() < .5:
+            return self.call(r.choice(found), depth - 1)
         if kind < .95:
             return f"__builtin_{r.choice(('fabs', 'sqrt', 'floor', 'ceil', 'trunc'))}{f}({inner()})"
         if "vector" in self.kinds:
@@ -957,6 +1011,8 @@ class Program:
             return self.s_array(level, loop, inner)
         if r.random() < .2:
             return self.odd_loop(level, inner)
+        if r.random() < .25:
+            return self.carried_loop(a, t, count, level, inner)
         i, x, kind = self.name("j"), self.name("x"), r.random()
         ct = r.choice(("i32", "i32", "u32", "u32", "i64", "u64", "u8", "i16", "u16"))
         n = count if r.random() < .6 else r.randint(1, count)
@@ -1030,6 +1086,43 @@ class Program:
             return [f"i32 {m} = {r.randint(1, 9)};", f"{again}: {{"] + inner(False) + ["}", f"if (--{m} > 0 && {self.condition(2)}) goto {again};"]
         return before + [f"{head} {{"] + body(lambda: inner(True)) + ["}"]
 
+    def carried_loop(self, a, t, count, level, inner):
+        """A loop in which a number stays in memory from round to round, and something else may be the same memory."""
+        r, i, m = self.r, self.name("j"), self.name("n")
+        place = f"{a}[{r.randrange(count)}]"
+        out = [f"i32 {m} = {r.choice((str(r.randint(1, 20)), f'({self.integer(1).text} & 15)'))};"]
+        if r.random() < .4:
+            p = self.name("p")
+            out += [f"{t}* {p} = {r.choice((f'&{place}', self.pointer(t)))};"]
+            self.scope.append((p, "*" + t))
+            place = f"(*{p})"
+        kept = list(self.scope), set(self.fixed), dict(self.counters)
+        self.scope.append((i, "i32"))
+        self.fixed.add(i)
+        plus = lambda: self.value(t, 1)
+        if t in INTS:
+            change = lambda: f"{place} = ({t})((u64){place} {r.choice('+-*^|&')} (u64){plus()});"
+        elif t in FLOATS:
+            change = lambda: f"{place} = {place} {r.choice('+-*')} {plus()};"
+        else:
+            change = lambda: f"{place} = {'_mm_xor_si128' if t == 'vi' else '_mm_add_ps' if t == 'v4f' else '_mm_add_pd'}({place}, {plus()});"
+        writes = [g for g in self.arrays() if g[1] == t]
+        size = 16 if t in VECTORS else 8 if t == "f64" else 4 if t == "f32" else INTS[t][0] // 8
+        others = [
+            lambda: f"if ({self.condition(1)}) {r.choice(('break', 'continue'))};",
+            lambda: f"if ({self.condition(1)}) {change()}",
+            lambda: f"{r.choice(writes)[0]}[{i} & 1] = {plus()};",
+            lambda: f"h({place});",
+            lambda: self.assignment(),
+        ]
+        if t in INTS:  # (part of it, or of its neighbours)
+            others.append(lambda: f"((u8*){a})[{r.randrange(count * size)}] ^= (u8){i};")
+            others.append(lambda: f"memset((u8*){a} + {r.randrange(count * size - 1)}, {i}, 2);")
+        body = [change()] + [r.choice(others)() for _ in range(r.randint(0, 3))]
+        r.shuffle(body)
+        self.scope, self.fixed, self.counters = kept
+        return out + [f"for (i32 {i} = 0; {i} < {m}; {i}++) {{"] + ["  " + l for l in body] + ["}", f"h({place});"]
+
     def odd_loop(self, level, inner):
         """A loop of a shape that few people write."""
         r, m = self.r, self.name("n")
@@ -1065,8 +1158,77 @@ class Program:
 
     # ---- functions -----------------------------------------------------------------------------------
 
+    def reader(self):
+        """A function that changes nothing, and often reads only what it is given."""
+        r, name = self.r, self.name("pure")
+        types = [t for t in self.types if t not in VECTORS]
+        result, globals = r.choice(types), self.globals
+        self.scope = [(self.name("a"), r.choice(types)) for _ in range(r.randint(0, 4))]
+        parameters = [t for _, t in self.scope]
+        texts = ", ".join(f"{t} {n}" for n, t in self.scope)
+        if r.random() < .6:
+            self.globals = []
+        out = [f"{r.choice(('NOINLINE static', 'NOINLINE static', 'static'))} {result} {name}({texts}) {{"]
+        if r.random() < .4:
+            out += [f"  if ({self.condition(1)}) return {self.value(result, 1)};"]
+        if r.random() < .3:
+            n = self.name("j")
+            out += [f"  {result} x = {self.value(result, 1)};", f"  for (i32 {n} = 0; {n} < {r.randint(2, 9)}; {n}++) x = ({result})(x {r.choice('+-')} {self.value(result, 1)});" if result in FLOATS else
+                    f"  for (i32 {n} = 0; {n} < {r.randint(2, 9)}; {n}++) x = ({result})((u64)x * 3 + (u64){self.value(result, 1)});", "  return x;", "}"]
+        else:
+            out += [f"  return {self.value(result, 3)};", "}"]
+        self.globals, self.scope = globals, []
+        self.readers.append((name, result, parameters))
+        return "\n".join(out)
+
+    def forward(self, number):
+        """A function that passes on what it is given."""
+        r = self.r
+        spell = lambda t: (f"const {t[0].name}&" if isinstance(t, tuple) else t.name if isinstance(t, Struct) else t[1:] + "*" if t[0] == "*" else t)
+        name, callee = f"f{number}", r.choice(self.functions)
+        _, result, wanted = callee
+        given = list(wanted)
+        r.shuffle(given)
+        if r.random() < .3 and given:
+            given.pop()
+        given += [r.choice(self.types + self.structs) for _ in range(r.randint(0, 3))]
+        self.scope, self.counters, self.fixed, self.result = [], {}, set(), result
+        named = [(self.name("a"), t) for t in given]
+        self.scope = [(n, t) for n, t in named if not isinstance(t, tuple)]
+
+        def passed(t):
+            same = [n for n, u in named if u == t or (isinstance(t, tuple) and u is t[0])]
+            if same and r.random() < .8:
+                return r.choice(same)
+            if isinstance(t, tuple):
+                return f"{t[0].name}()"
+            if isinstance(t, str) and t[0] == "*":
+                return self.pointer(t[1:])
+            numbers = [n for n, u in named if u in INTS]
+            return f"({t}){r.choice(numbers)}" if t in INTS and numbers and r.random() < .6 else self.value(t, 1)
+
+        def last():
+            """A call of it, or of another with the same result."""
+            f = callee if r.random() < .7 else r.choice([g for g in self.functions if g[1] == result])
+            by, before = f[0], ""
+            if r.random() < .25:
+                by, before = self.name("to"), f"{spell(result)} (*volatile {{}})({', '.join(spell(t) for t in f[2])}) = {f[0]}; "
+            return f"{{ {before.format(by)}return {by}({', '.join(passed(t) for t in f[2])}); }}"
+
+        out = [f"{r.choice(('NOINLINE static', 'NOINLINE static', 'static', ''))} {spell(result)} {name}({', '.join(f'{spell(t)} {n}' for n, t in named)}) {{", f"  if (--fuel < 0) return {spell(result)}();"]
+        self.room = 8
+        for _ in range(r.choice((0, 0, 1, 2, 3))):
+            out += ["  " + l for l in self.statement(2, False)]
+        if r.random() < .5:
+            out += [f"  if ({self.condition(2)}) {last()}"]
+        out += ["  " + last(), "}"]
+        self.functions.append((name, result, given))
+        return "\n".join(out)
+
     def function(self, number):
         r = self.r
+        if "call" in self.kinds and self.functions and r.random() < .5:
+            return self.forward(number)
         name = f"f{number}"
         types = self.types + self.structs * 3
         self.result = r.choice(types)

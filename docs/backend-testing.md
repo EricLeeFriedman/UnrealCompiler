@@ -349,6 +349,9 @@ and signed zeros, small structs by value, 8 and 16-bit numbers, switches of ever
 through another, virtual calls, lambdas, variadic calls, atomics, and exceptions through all of it. Every program is
 defined in LLVM IR, so LLVM `-O0` and our backend must print the same. `--reduce` makes a failure small. Its first 1,000
 programs found two with a wrong result, from an argument that only a handler uses, and nine instructions we did not generate.
+`--backends` says what is compared: our optimizer, our code generator alone or on LLVM `-O2`'s module, and `mixed`, a program with
+half its functions from us and half from LLVM. `--ucc-frontend` runs each program from our frontend's module too, with
+stand-ins for the intrinsics it does not know in clang's headers. CI gives it three minutes with new seeds every time.
 
 An hour of fuzzing (4,367 programs from Csmith and YARPGen, most of them as clang's module and as
 our frontend's) found no difference: 7,889 modules did the same, 5 were too slow to tell, and 840 were not
@@ -475,7 +478,7 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 | Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | 1 hour, 7,889 modules the same | stage 3 |
 | `backend-singlesource-cxx`, clang's IR and ours | C++ programs with exceptions, against a small stand-in library | Linux | 97 and 96 | 97 and 96 | stage 4 |
 | `tests/backend/eh_fuzz.py`: random C++ programs that throw | order of clean-ups, which handler, the values handlers see | Linux | 3,000 programs with no difference | 3,000 (LLVM's own levels disagree on 1) | stage 4 |
-| `tests/backend/wide_fuzz.py`: random C++ programs, optimized | vectors, floats, structs by value, small integers, switches, aliasing, classes, atomics, exceptions | Linux | an hour with no difference | 3,500 programs with no difference | stage 7 |
+| `tests/backend/wide_fuzz.py`: random C++ programs, optimized | vectors, floats, structs by value, small integers, switches, aliasing, classes, atomics, exceptions, loops, calls passed on | Linux | an hour with no difference | 38,000 programs with no difference | stage 7 |
 | llvm-test-suite `SingleSource`, C++ | exceptions, the C++ run time, the STL in use | Windows | 102 | 102 | stage 4 |
 | MSVC STL `tests/std` | the standard library Unreal builds against: Windows ABI, unwinding, threads, atomics | Windows | the tests the LLVM route passes (758 on 2026-12-22) | 758 | stage 4 |
 | Self-host | a 100,000-line program: stage 2 passes its tests, stages 2 and 3 give the same objects | Windows | 107 objects | 107 | stage 4 |

@@ -1,0 +1,52 @@
+namespace n0 {
+constexpr int f() { int x = 1; const long& r = x; const int& s = x; x = 5; return r * 10 + s; } static_assert(f() == 15); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n1 {
+constexpr void add(int& t, const int& v) { t += v; t += v; } constexpr int f() { int x = 3; add(x, x); return x; } static_assert(f() == 12); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n2 {
+struct A { int d[4]{}; constexpr int& operator[](int i) { return d[i]; } constexpr int& at(int i) { return d[i]; } }; constexpr void sw(int& a, int& b) { int t = a; a = b; b = t; } constexpr int f() { A a; for (int i = 0; i < 4; ++i) a[i] = i + 1; sw(a[0], a[3]); int& r = a[1]; r = 9; int& q = a.at(2); q++; return a[0] * 1000 + a[1] * 100 + a[2] * 10 + a[3]; } static_assert(f() == 4941); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n3 {
+constexpr int g(int d, int& out) { if (d == 0) return 0; int mine = d; int& r = out; g(d - 1, mine); r += mine; return r; } constexpr int f() { int o = 0; g(4, o); return o; } static_assert(f() == 10); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n4 {
+constexpr int f() { unsigned char c = 250; auto& r = c; r += 10; auto g = [&] { c += 1; return c; }; int x = g(); short s = 5; [&s](int v) { s = v; }(70000); return x * 10 + (s == 4464); } static_assert(f() == 51); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n5 {
+constexpr int f() { int n = 1; bool b = true; int m = 2; (b ? n : m) = 8; int& r = b ? m : n; r = 3; (n += 2) *= 2; ++(++n); int& s = (n -= 1); s++; return n * 10 + m; } static_assert(f() == 223); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n6 {
+enum E { A, B }; constexpr int f() { E e = A; auto& r = e; r = B; const int& i = e; e = A; double d = 1.5; double& q = d; q *= 2; bool b = false; [&] { b = d == 3.0; }(); return r * 100 + i * 10 + b; } static_assert(f() == 11); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n7 {
+constexpr int f() { int n = 1; auto& r = n; r = 5; auto&& s = n; s++; return n * 10 + r; } static_assert(f() == 66); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n8 {
+constexpr int f() { int n = 1; [](auto& x) { x = 5; ++x; }(n); [](int& x) { x *= 2; }(n); return n; } static_assert(f() == 12); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n9 {
+constexpr int f() { int a[3] = {1, 2, 3}; for (auto& x : a) x *= 2; for (int& x : a) { auto& y = x; y++; } int s = 0; for (const auto& x : a) s = s * 10 + x; return s; } static_assert(f() == 357); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n10 {
+struct S { int n = 0; constexpr S& add(int k) { auto& self = *this; self.n += k; return self; } constexpr int& ref() { return n; } }; constexpr int f() { S s; s.add(2).add(3); s.ref() = 9; int& r = s.ref(); r += 1; auto& t = s.add(1); t.n *= 2; return s.n; } static_assert(f() == 22); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n11 {
+constexpr void swap2(int& a, int& b) { int t = a; a = b; b = t; } constexpr int f() { int a[4] = {4, 3, 2, 1}; for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j) if (a[j] < a[i]) swap2(a[i], a[j]); return a[0] * 1000 + a[1] * 100 + a[2] * 10 + a[3]; } static_assert(f() == 1234); int a[f()]; int run() { return sizeof(a); }
+}
+int run() {
+    int r = 0;
+    r = (r * 31 + n0::run()) % 1000003;
+    r = (r * 31 + n1::run()) % 1000003;
+    r = (r * 31 + n2::run()) % 1000003;
+    r = (r * 31 + n3::run()) % 1000003;
+    r = (r * 31 + n4::run()) % 1000003;
+    r = (r * 31 + n5::run()) % 1000003;
+    r = (r * 31 + n6::run()) % 1000003;
+    r = (r * 31 + n7::run()) % 1000003;
+    r = (r * 31 + n8::run()) % 1000003;
+    r = (r * 31 + n9::run()) % 1000003;
+    r = (r * 31 + n10::run()) % 1000003;
+    r = (r * 31 + n11::run()) % 1000003;
+    return r;
+}

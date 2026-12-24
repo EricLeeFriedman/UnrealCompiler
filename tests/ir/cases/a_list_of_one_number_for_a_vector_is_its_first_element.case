@@ -1,0 +1,11 @@
+typedef float __attribute__((__vector_size__(16))) f4;
+typedef float __attribute__((__vector_size__(32))) f8;
+struct H { f4 m[2]; };
+H global{{{1, 2, 3, 4}, {5}}};
+int run() {
+    f8 a = f8{1};
+    H x{{{1, 2, 3, 4}, {6}}};
+    f4 y = {7, 8};
+    f4 z[2] = {{y}, {9}};
+    return static_cast<int>(a[0] + a[7] * 3 + x.m[1][0] * 5 + x.m[1][1] * 7 + global.m[1][0] * 11 + z[0][1] * 13 + z[1][0] * 17);
+}

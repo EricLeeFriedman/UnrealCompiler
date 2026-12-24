@@ -5510,6 +5510,18 @@ bool variable_array_size(Emit* e, QualType type, Val* size);
 Str variable_bytes(Emit* e, QualType type, u32 depth);
 
 // A vector from a list of its elements, "{a, b, c, d}": those, and zeros after them.
+// Whether the braces at `list`, for a vector, hold its elements: "{1}" does, as "{1, 2}" does, and "{v}" of a
+// vector is v.
+static bool lists_elements(Emit* e, u32 list) {
+    const Parser* p = e->s->p;
+    const Node& n = p->nodes.data[list];
+    if (n.first == 0) return false;
+    if (n.first != n.last) return true;
+    if (p->nodes.data[n.first].kind == NodeKind::InitList) return false;
+    const Expr item = body_expr(&e->typer, n.first);
+    return item.type != 0 && !is_unresolved(e->s, item.type) && canonical_type(e->s, item.type).kind != TypeKind::Vector;
+}
+
 Val vector_from_list(Emit* e, QualType type, u32 list) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -17230,7 +17242,9 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             // "{}" is a number's zero, "{x}" is x.
             const Node& list = p->nodes.data[item];
             QualType element = c.a & ~kQualMask;
-            if (list.first == 0) {
+            if (canonical_type(s, element).kind == TypeKind::Vector && lists_elements(e, item)) {
+                vector_list_into(e, item, address, element);
+            } else if (list.first == 0) {
                 Val zero = {};
                 zero.type = element;
                 zero.scalar = scalar_of(s, element);
@@ -18147,7 +18161,7 @@ void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualTyp
         const Node& in = p->nodes.data[init];
         Val value = {};
         Scalar sc = scalar_of(s, field_type);
-        if (sc.kind == kVector && in.kind == NodeKind::InitList && in.first != in.last) {
+        if (sc.kind == kVector && in.kind == NodeKind::InitList && lists_elements(e, init)) {
             // A vector from its elements.
             store(e, vector_from_list(e, field_type, init), address);
             return;
@@ -20555,7 +20569,7 @@ static Val expr_here(Emit* e, u32 node) {
                 if (packed) operand = one_pack.count == 0 ? 0 : p->nodes.data[first_operand].first;
                 if (operand != 0 && !packed && p->nodes.data[operand].kind == NodeKind::InitList) {
                     const Node& list = p->nodes.data[operand];
-                    if (scalar.kind == kVector && list.first != list.last && p->nodes.data[operand].next == 0) return vector_from_list(e, typed.type, operand);
+                    if (scalar.kind == kVector && p->nodes.data[operand].next == 0 && lists_elements(e, operand)) return vector_from_list(e, typed.type, operand);
                     if (list.first != list.last || p->nodes.data[operand].next != 0) return fail(e, "a number made from a list of several");
                     operand = list.first;
                 } else if (operand != 0 && !packed && p->nodes.data[operand].next != 0) {
@@ -26588,7 +26602,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             return;
         }
         u32 value_node = init;
-        if (sc.kind == kVector && in.first != in.last && (in.kind == NodeKind::InitList || in.kind == NodeKind::MemInit)) {
+        if (sc.kind == kVector && (in.kind == NodeKind::InitList ? lists_elements(e, init) : in.kind == NodeKind::MemInit && in.first != in.last)) {
             // A vector from its elements, "m{a, b, c, d}".
             store(e, vector_from_list(e, field_type, init), address);
             continue;

@@ -638,6 +638,16 @@ static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* b
         if (pointer) *out = dependent_arg(Why::Constant);  // (a reference to a pointer: not held)
         return true;
     }
+    if (canonical_type(s, in.type).kind == TypeKind::LValueRef) {
+        // (A pointer variable for a parameter that is no reference: the pointer it holds.)
+        Value held = {};
+        Why unknown = Why::None;
+        if (!decl_value(s, static_cast<u32>(in.value), static_cast<u32>(in.value >> 32), &held, &unknown) || held.object != 0) {
+            *out = dependent_arg(unknown == Why::None ? Why::Constant : unknown);
+            return true;
+        }
+        return convert_arg(s, tmpl, parent, param, bound, count, arg_of_value(s, held), out, why);
+    }
     bool known = type != 0 && !is_unresolved(s, type);
     if (known && canonical_type(s, type).kind == TypeKind::Pointer) {
         // (An array, to a pointer to its first element: the same address.)
@@ -6686,8 +6696,13 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
     if (!address && kind == TypeKind::Pointer) {
         // A constexpr pointer, "constexpr int* cp = &g;" and "r<cp>": the address it was made of.
         const Decl& held = p->decls.data[decl];
-        return inst == 0 && held.init != 0 && has_specifier(s, decl, Kw::constexpr_) && p->nodes.data[held.init].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[held.init].op) == Tok::Amp &&
-               static_variable_arg(s, held.init, Env{0, decl}, out, true);
+        if (inst == 0 && held.init != 0 && has_specifier(s, decl, Kw::constexpr_) && p->nodes.data[held.init].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[held.init].op) == Tok::Amp) {
+            return static_variable_arg(s, held.init, Env{0, decl}, out, true);
+        }
+        if (!any_type) return false;
+        // (The variable itself, for a parameter that is a reference: its type written as a reference to it, which a pointer given
+        // as an address is not.)
+        type = type_reference(s, canonical(s, type), false);
     }
     *out = {};
     out->kind = ArgKind::Value;

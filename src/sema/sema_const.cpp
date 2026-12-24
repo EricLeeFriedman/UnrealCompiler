@@ -942,6 +942,7 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 // (One declared "auto": the value's own type, which an element of a pack of them has apart from the others.)
                 if (arg.reserved == kArgFloating || (arg.reserved == 0 && arg.reserved2 == kArgAutoType)) return arg.type;
                 if (arg.reserved != kArgVariable && arg.reserved != kArgSubobject) return 0;
+                if (canonical_type(s, arg.type).kind == TypeKind::LValueRef) return canonical_type(s, arg.type).a;
                 return canonical_type(s, arg.type).kind == TypeKind::Pointer ? 0 : arg.type;
             }
             if (kind != DeclKind::Var && kind != DeclKind::Field) return 0;

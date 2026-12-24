@@ -761,6 +761,12 @@ bool is_assignment_operator(Tok kind) {
     }
 }
 
+// Whether the expression `node` is an operator between operands, not in parentheses.
+static bool operator_unparenthesized(const Parser* p, u32 node) {
+    NodeKind kind = p->nodes.data[node].kind;
+    return kind == NodeKind::Binary || kind == NodeKind::Assign || kind == NodeKind::Conditional;
+}
+
 bool is_fold_operator(Tok kind) { return binary_precedence(kind) != 0 || is_assignment_operator(kind) || kind == Tok::Comma; }
 
 // A node with an operator and two operands.
@@ -1010,6 +1016,7 @@ bool parse_primary(Parser* p) {
                     bump(p);
                     ok = parse_cast_expression(p);
                     u32 operand = p->node;
+                    if (ok && binary_precedence(tk(p)) != 0 && p->tentative == 0) ok = fail(p, "an operand of a fold expression must be in parentheses");
                     while (ok && binary_precedence(tk(p)) != 0) {
                         u32 op_tok = p->pos;
                         bump(p);
@@ -1024,15 +1031,20 @@ bool parse_primary(Parser* p) {
                 if (ok && is_fold_operator(tk(p)) && peek(p).kind == Tok::Ellipsis) {
                     // ( e op ... ) and ( e op ... op e )
                     made = node_wrap(p, NodeKind::Fold, open, inner);
-                    if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
+                    Tok folded = tk(p);
+                    if (made != 0) p->nodes.data[made].op = static_cast<u16>(folded);
+                    if (inner != 0 && p->tentative == 0 && operator_unparenthesized(p, inner)) ok = fail(p, "an operand of a fold expression must be in parentheses");
                     bump(p);
                     bump(p);
-                    if (!at(p, Tok::RParen)) {
+                    if (ok && !at(p, Tok::RParen)) {
                         if (!is_fold_operator(tk(p))) {
                             ok = fail(p, "expected an operator in a fold expression");
+                        } else if (tk(p) != folded && p->tentative == 0) {
+                            ok = fail(p, "a fold expression has one operator, written twice");
                         } else {
                             bump(p);
                             ok = parse_assignment_expression(p);
+                            if (ok && p->node != 0 && p->tentative == 0 && operator_unparenthesized(p, p->node)) ok = fail(p, "an operand of a fold expression must be in parentheses");
                             node_add(p, made, p->node);
                         }
                     }
@@ -1846,6 +1858,14 @@ bool parse_requires_expression(Parser* p) {
         ok = parse_parameter_clause(p, &d, true);
         if (ok) refuse_star_bound(p, &d);
         if (ok && d.proto_scope != 0 && p->tentative == 0) p->scopes.data[d.proto_scope].reserved = kScopeOfRequires;
+        if (ok && p->tentative == 0 && p->pos >= 3 && p->toks.data[p->pos - 2].kind == Tok::Ellipsis &&
+            (p->toks.data[p->pos - 3].kind == Tok::Comma || p->toks.data[p->pos - 3].kind == Tok::LParen)) {
+            ok = fail(p, "a requires expression's parameters cannot end in '...'");
+        }
+        for (u32 one = d.params.first; ok && p->tentative == 0 && one != 0; one = p->decls.data[one].next) {
+            if (p->decls.data[one].init != 0) ok = fail(p, "a requires expression's parameters have no default arguments");
+            if (one == d.params.last) break;
+        }
         if (ok) {
             // clang's list has a requires-expression's parameters twice (once as the
             // declarations of its body, once as its parameters); so does ours.
@@ -1866,6 +1886,7 @@ bool parse_requires_expression(Parser* p) {
         }
     }
     ok = ok && expect(p, Tok::LBrace, "expected '{' in a requires expression");
+    if (ok && at(p, Tok::RBrace) && p->tentative == 0) ok = fail(p, "a requires expression needs at least one requirement");
     while (ok && !at(p, Tok::RBrace) && !at(p, Tok::Eof)) {
         u32 requirement = node_new(p, NodeKind::Requirement, p->pos);
         u16 form = 0;

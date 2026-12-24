@@ -7450,12 +7450,6 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         if (!body_variable_instance(&e->typer, node, &pattern, &var_inst)) return fail(e, "a variable template's specialization that is not known");
         QualType var_type = decl_type(s, pattern, var_inst);
         if (var_type != 0 && is_unresolved(s, var_type) && unresolved_why(s, var_type) == Why::Auto && typed.type != 0) var_type = typed.type;  // "auto v = init"
-        if (var_type != 0 && !is_unresolved(s, var_type) && canonical_type(s, var_type).kind == TypeKind::Record && has_specifier(s, pattern, Kw::constexpr_)) {
-            // A constexpr object whose value constant evaluation made: its bytes, as a constant of
-            // this module's own ("TrimmedMemberFunctionName<"&A::F">").
-            Val known = constant_object(e, node, var_type);
-            if (known.text.len != 0 || e->why != nullptr) return known;
-        }
         if (var_type == 0 || is_unresolved(s, var_type)) return fail(e, "a variable template's specialization of this type");
         if (is_reference(s, var_type)) {
             // "template <class T> auto& f = c<T>;": the specialization holds the address of what

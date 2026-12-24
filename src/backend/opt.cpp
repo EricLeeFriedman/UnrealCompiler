@@ -933,7 +933,10 @@ void optimize_function(Driver* d, u32 index) {
 void pack_function(Opt* o, u32 index) {
     Function* f = &o->m->functions.data[index];
     Temp temp = temp_begin(o->scratch);
+    // (What these grow into is given back with the rest, so they are as before when it is.)
     const Array<Operand*> slots = o->slots;
+    const Array<u32*> block_slots = o->block_slots;
+    o->block_slots.init(o->scratch, 64);
     o->function = index;
     follow(o, *f);
     Body packed = {};
@@ -942,6 +945,7 @@ void pack_function(Opt* o, u32 index) {
         store_followed(o, f);
     }
     o->slots = slots;
+    o->block_slots = block_slots;
     temp_end(temp);
 }
 

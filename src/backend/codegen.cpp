@@ -336,6 +336,8 @@ bool known_value(FnCg* c, Operand o, TypeId type, u32* budget, i64* out) {
     u32 at = op_payload(o) - 1;
     const Inst& inst = c->insts[at];
     i64 a = 0, b = 0;
+    // (One of 32 bits may stand for itself with zeroes above: drop_widening.)
+    auto widened = [&](i64 value) { return inst.type == T_I32 && type == T_I64 ? static_cast<i64>(static_cast<u32>(value)) : value; };
     switch (inst.op) {
         case OP_ICMP: {
             if (!known_value(c, inst.a, inst.type, budget, &a) || !known_value(c, inst.b, inst.type, budget, &b)) return false;
@@ -360,7 +362,7 @@ bool known_value(FnCg* c, Operand o, TypeId type, u32* budget, i64* out) {
         }
         case OP_XOR: case OP_AND: case OP_OR:
             if (!known_value(c, inst.a, inst.type, budget, &a) || !known_value(c, inst.b, inst.type, budget, &b)) return false;
-            *out = inst.op == OP_XOR ? a ^ b : inst.op == OP_AND ? a & b : a | b;
+            *out = widened(inst.op == OP_XOR ? a ^ b : inst.op == OP_AND ? a & b : a | b);
             return true;
         case OP_PHI: {
             // The same from every block that can go to this one.
@@ -373,7 +375,7 @@ bool known_value(FnCg* c, Operand o, TypeId type, u32* budget, i64* out) {
                 if (!known_value(c, from[2 * e], inst.type, budget, &b) || (found++ != 0 && a != b)) return false;
                 a = b;
             }
-            *out = a;
+            *out = widened(a);
             return found != 0;
         }
         default: return false;

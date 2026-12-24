@@ -27,3 +27,14 @@ void function(int parameter) {
         default: break;
     }
 }
+
+// A failure that is recovered from counts for nothing, and neither does what is not evaluated.
+static_assert(!__builtin_constant_p(1 / 0) || true);
+static_assert(!__builtin_constant_p(2147483647 + 1) || true);
+static_assert(!__builtin_constant_p(plain / 0) || true);
+static_assert(!__builtin_constant_p(not_constexpr()) || true);
+static_assert(!noexcept(1 / 0) || true);
+static_assert(sizeof(1 / 0) == sizeof(int));
+static_assert(true || 1 / 0);
+static_assert(true ? true : 1 / 0);
+static_assert(false ? not_constexpr() : 1);

@@ -856,8 +856,10 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             u32 found = 0;
             u32 inst = 0;
             Why saved = e->why;
+            bool never = e->never;
             bool named = resolve_name(e, callee, &found, &inst);
             e->why = saved;
+            e->never = never;
             if (!named) return 0;
             DeclKind kind = s->p->decls.data[found].kind;
             if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return 0;
@@ -2586,12 +2588,14 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
     // The value first, then the place, once: "out[n++] = a[i]" steps n once ([expr.ass]/1:
     // the right operand is sequenced before the left).
     Value value = {};
+    bool never = e->never;
     if (!stepped && !eval(e, s->p->nodes.data[n.first].next, &value, depth + 1)) {
         // "p = &f<A>" to a pointer to a function: what it points to is not held here.
         QualType target = op == Tok::Equal ? expression_type(e, n.first, depth + 1) : 0;
         const Type tc = target != 0 && !is_unresolved(s, target) ? canonical_type(s, target) : Type{};
         if (tc.kind != TypeKind::Pointer || canonical_type(s, tc.a).kind != TypeKind::Function) return false;
         e->why = Why::None;
+        e->never = never;
         Value* written = place_of(e, n.first, depth + 1);
         if (written == nullptr || is_persistent_slot(s, written)) return fail(e, Why::Call);
         *written = unknown_value();
@@ -4837,11 +4841,13 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
     if (init != 0 && in.kind != NodeKind::ParenInit && in.kind != NodeKind::InitList) {
         Value v = {};
         QualType whole = 0;
+        bool never = e->never;
         if (!eval(e, init, &v, depth + 1)) {
             // ("TConstArrayView<FTestPair> Paths = StaticPaths;" of an array whose elements are
             // not known: its address, to a converting constructor.)
             if (!opaque_array_name(e, init, &v, &whole)) return false;
             e->why = Why::None;
+            e->never = never;
             Expr typed_array = {};
             typed_array.type = whole;
             typed_array.category = kLvalue;
@@ -4901,12 +4907,14 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
             continue;
         }
         if (argc >= kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList) return fail(e, Why::Call);
+        bool never = e->never;
         if (!eval(e, arg, &args[argc], depth + 1)) {
             // (Or an array variable whose elements are not known, given whole to a reference to an
             // array, "TConstArrayView<FTestPair> Paths = StaticPaths;": its address.)
             QualType whole = 0;
             if (!opaque_array_name(e, arg, &args[argc], &whole)) return false;
             e->why = Why::None;
+            e->never = never;
             typed[argc] = {};
             typed[argc].type = whole;
             typed[argc].category = kLvalue;
@@ -4916,6 +4924,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         typed[argc] = constructor_arg(e, arg, args[argc], depth);
         ++argc;
     }
+    bool never = e->never;
     if (construct(e, type, args, typed, argc, out, depth)) return true;
     // (Braces of numbers taken as an array above that no constructor takes so: each a list the
     // chosen constructor's parameter is made of, "TcFieldData{13, 0, 0, 8}".)
@@ -4936,6 +4945,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
     }
     if (!retried) return false;
     e->why = Why::None;
+    e->never = never;
     return construct(e, type, args, typed, argc, out, depth);
 }
 
@@ -5143,8 +5153,10 @@ bool eval_member_of(Eval* e, u32 node, Value* out, u32 depth) {
     if (e->cells != nullptr) return eval_member(e, node, out, depth);
     // (Of an object a call returns, that call keeps it: read as it is.)
     Why before = e->why;
+    bool never = e->never;
     if (eval_member(e, node, out, depth)) return true;
     e->why = before;
+    e->never = never;
     Sema* s = e->s;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
@@ -5561,9 +5573,11 @@ static int constant_p_call(Eval* e, const Node& callee, u32 first_arg, Value* ou
     bool known = inner != 0 && p->nodes.data[inner].kind == NodeKind::String;
     if (!known && !names_changing(s, first_arg, 0)) {
         Why before = e->why;
+        bool never = e->never;
         Value value = {};
         known = eval(e, first_arg, &value, depth + 1) && value.object == 0;
         e->why = before;
+        e->never = never;
     }
     *out = int_value(known ? 1 : 0);
     return 1;
@@ -5969,10 +5983,12 @@ static int base_assign_call(Eval* e, const Node& callee, u32 first_arg, Value* o
         return -1;
     }
     Why saved_why = e->why;
+    bool never = e->never;
     u32 named = 0;
     u32 named_inst = 0;
     bool user = resolve_name(e, callee, &named, &named_inst) && named != 0 && p->decls.data[named].kind == DeclKind::Function && p->decls.data[named].init != 0;
     e->why = saved_why;
+    e->never = never;
     if (user) return -1;
     Value given = {};
     if (!eval(e, first_arg, &given, depth + 1)) return 0;
@@ -6330,6 +6346,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     } else {
         if (int done = base_assign_call(e, callee, first_arg, out, depth); done >= 0) return done == 1;
         Why saved = e->why;
+        bool never = e->never;
         u32 found_by_arguments = 0;
         u32 found_inst = 0;
         if (!resolve_name(e, callee, &found, &inst)) {
@@ -6338,6 +6355,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             // call's typing chose.)
             if ((callee.extra == 0 || callee.extra == callee.tok) && call_node != 0 && operator_function(s, call_node, e->env, &found_by_arguments, &found_inst, nullptr)) {
                 e->why = saved;
+                e->never = never;
                 found = found_by_arguments;
                 inst = found_inst;
             } else {
@@ -6411,12 +6429,14 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             ++argc;
             continue;
         }
+        bool never = e->never;
         if (!eval(e, arg, &args[argc], depth + 1)) {
             // A pointer to member ("&S::m", "P{}"): its type alone, for a function that does
             // not read it (Unreal's TIsMemberPointerToFunction). Reading it fails.
             QualType held = expression_type(e, arg, depth + 1);
             if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::MemberPointer) {
                 e->why = Why::None;
+                e->never = never;
                 args[argc] = {};
                 args[argc].type = canonical(s, held) & ~kQualMask;
                 ++argc;
@@ -6433,6 +6453,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             if (array != 0 && canonical_type(s, array).kind == TypeKind::Array && !(canonical_type(s, array).flags & kTypeIncomplete) && named != 0 &&
                 p->nodes.data[named].kind == NodeKind::Name && p->nodes.data[named].ref != 0 && p->decls.data[p->nodes.data[named].ref].kind == DeclKind::Var) {
                 e->why = Why::None;
+                e->never = never;
                 args[argc] = {};
                 args[argc].type = array & ~kQualMask;
                 unread_args |= 1u << argc;

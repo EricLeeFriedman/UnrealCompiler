@@ -359,6 +359,8 @@ u32 registers_named(FnCg* c, const Inst& inst) {
         case OP_BR: case OP_CONDBR: case OP_SWITCH: case OP_UNREACHABLE: case OP_PHI: case OP_ARG: case OP_GEP: case OP_PTRADD:
         case OP_LOAD: case OP_STORE: case OP_EXTRACTVALUE: case OP_INSERTVALUE:
             return 0;
+        case OP_CLEANUPPAD: case OP_CLEANUPRET: return 0;  // (Nothing is in a register when the unwinder calls a clean-up.)
+        case OP_CATCHPAD: case OP_CATCHRET: return reg_bit(RAX);
         case OP_RET: return is_simple_return(c, inst) ? 0 : reg_bit(RAX) | reg_bit(XMM0);
         case OP_ALLOCA: return c->dynamic_stack ? LENT : 0;
         case OP_FENCE: return 0;

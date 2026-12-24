@@ -131,7 +131,7 @@ L0:
 
 $"?value@Foo@@2HB" = comdat any
 
-@"?value@Foo@@2HB" = linkonce_odr dso_local constant i32 5, comdat, align 4
+@"?value@Foo@@2HB" = linkonce_odr dso_local constant [4 x i8] c"\05\00\00\00", comdat, align 4
 
 @"??$member@H@@3AEBHEB" = internal constant ptr @"?value@Foo@@2HB", align 8
 

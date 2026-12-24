@@ -1,0 +1,68 @@
+// __try with __finally and with __except in members, templates, lambdas and overloads: the blocks' functions and
+// the filters' name the variables of the function they are in, "this" and what a lambda captures.
+extern "C" void RaiseException(unsigned long, unsigned long, unsigned long, const unsigned long long*);
+extern "C" unsigned long _exception_code(void);
+extern "C" int _abnormal_termination(void);
+int seen;
+__declspec(noinline) void note(int k) { seen = seen * 3 + k; }
+__declspec(noinline) int raise_it(int k) { if (k & 1) RaiseException(0xE0000000u + k, 0, 0, nullptr); return k; }
+struct D { int v; D(int x) : v(x) { note(v); } ~D() { note(v + 50); } };
+struct Big { int a[6]; Big(const Big&); Big(int k) { for (int& x : a) x = k; } ~Big() { note(a[1]); } };
+Big::Big(const Big& o) { for (int i = 0; i < 6; ++i) a[i] = o.a[i] + 1; }
+template <class T> T tmpl(T a, int k) {
+    T r = a;
+    __try { r = r + raise_it(k); } __finally { r = r * 2; note(_abnormal_termination()); }
+    return r;
+}
+struct S {
+    int m;
+    int go(int k) { int got = 0; __try { got = raise_it(k); } __finally { m += got + k; auto l = [this, &got] { return m + got; }; note(l()); } return m; }
+    int filt(int k) { __try { raise_it(k); } __except (m == 4 ? 1 : 0) { return (int)_exception_code() & 0xFF; } return -1; }
+};
+int byval(const Big& bb, const Big& c, int k) { Big b(bb); __try { note(raise_it(k)); } __finally { note(b.a[2] + c.a[3]); b.a[1] = 9; } return b.a[1]; }
+int in_lambda(int k) {
+    int n = 3; int& ref = n;
+    auto l = [&, k](int p) { int own = 5; __try { own += raise_it(k + p); } __except ((n += k), _exception_code() == 0xE0000000u + k + p ? 1 : 0) { return own + n; } return own - n; };
+    auto f = [k, n](int p) mutable { __try { n += p; if (p == 2) return n; } __finally { n += k; note(n); } return n; };
+    ref += 1;
+    return l(1) * 100 + f(2) * 10 + f(3);
+}
+int gotos(int k) {
+    int r = 0;
+    for (int i = 0; i < 3; ++i) {
+        __try { D d(i); if (i == k) goto out; { if (i + 1 == k) continue; } __try { r += 5; if (k == 7) goto in; } __finally { r += 100; } in: r += 1; } __finally { r += 10; note(r); }
+    }
+out:
+    return r;
+}
+int cond(int a, int b, int c) { __try { raise_it(1); } __except (a == 1 ? b == 2 : c == 3) { return 1; } return 0; }
+int both(int k) { static int count; __try { static D once(4); count += raise_it(k); } __finally { static int inner; inner += 2; count += inner; } return count; }
+int over(int a) { __try { raise_it(a); } __except (a == 1) { return 1; } return 0; }
+int over(char a) { __try { raise_it(a); } __except (a == 3) { return 2; } return 0; }
+template <class F> int guarded(F f) { int r = 0; __try { r = f(); } __except (1) { r = -((int)_exception_code() & 0xFF); } return r; }
+int t1() { return tmpl(3, 2) + (int)tmpl(1.5, 4) * 100; }
+int t2() { return guarded([] { return tmpl(3, 1); }) + seen; }
+int t3() { S s{4}; int a = s.go(2); int b = guarded([&] { return s.go(3); }); return a * 10000 + b * 1000 + s.m * 100 + seen % 1000; }
+int t4() { S s{4}; return s.filt(5) + s.filt(2) * 100; }
+int t5() { return guarded([] { return byval(Big(1), Big(2), 2); }) * 1000 + guarded([] { return byval(Big(1), Big(2), 3); }) + seen % 1000; }
+int t6() { return in_lambda(2) + in_lambda(3) * 1000 + seen % 1000; }
+int t8() { int r = 0; for (int k = 0; k < 4; ++k) r = r * 13 + gotos(k); return r + gotos(7) + seen % 1000; }
+int t9() { return cond(1, 2, 0) + cond(0, 0, 3) * 10 + guarded([] { return cond(1, 1, 3); }) * 100; }
+int t10() { return both(2) + both(4) * 100 + guarded([] { return both(1); }) * 10000 + both(6) * 7; }
+int t11() { return over(1) + over((char)3) * 10; }
+
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, t1());
+    h = add(h, t2());
+    h = add(h, t3());
+    h = add(h, t4());
+    h = add(h, t5());
+    h = add(h, t6());
+    h = add(h, t8());
+    h = add(h, t9());
+    h = add(h, t10());
+    h = add(h, t11());
+    return static_cast<int>(h & 0x7fffffffu);
+}

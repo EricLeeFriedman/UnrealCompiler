@@ -1344,7 +1344,8 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 c = conv_of(Rank::Conversion);
                 c.depth = static_cast<u8>(min_of(d, 255));
             }
-            c.qualifies = qt_quals(fm) != qt_quals(tm) || deep_gained;
+            // (Dropping noexcept is a conversion too: the pointer that needs none is the better one.)
+            c.qualifies = qt_quals(fm) != qt_quals(tm) || deep_gained || noexcept_dropped(s, fm, tm);
             return c;
         }
         case TypeKind::Array:
@@ -2877,9 +2878,9 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             // class's parameters too, which are not deduced but given, "const TSharedPtr<U, M>&"
             // in a constructor template of TInst<U, M>, given a TSharedRef<U> to convert.)
             QualType written_param = s->type_lists.data[wt.b + i];
-            if (!(inst != 0 && is_unresolved(s, written_param)) && template_param_rejects(s, written_param, args[i])) return;
+            if (args[i].address_set == 0 && !(inst != 0 && is_unresolved(s, written_param)) && template_param_rejects(s, written_param, args[i])) return;
             if (args[i].is_list && list_not_deduced(s, decl, in_inst, i)) return;
-            if (!args[i].is_list && null_not_deduced(s, s->type_lists.data[wt.b + i], args[i])) return;
+            if (!args[i].is_list && args[i].address_set == 0 && null_not_deduced(s, s->type_lists.data[wt.b + i], args[i])) return;
         }
         if (wt.kind == TypeKind::Function && wt.c != 0 && set->written_count == 0) {
             // A braced list given to a function parameter pack "TArgs&&... Args": nothing is
@@ -4071,14 +4072,15 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
             order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, a.conv_count);
             if (order != 0) return order;
         }
-        // (Alike but that one is constrained and the other is not: the constrained one.)
-        order = function_template_constraint_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
-        if (order != 0) return order;
         // (Of two that take the call alike, one whose parameters end in a pack, given nothing for
-        // it, is the less specialized: "Logf(const F&)" before "Logf(const F&, Types...)".)
+        // it, is the less specialized: "Logf(const F&)" before "Logf(const F&, Types...)",
+        // whatever constrains them: only parameters of the same types are compared by that, [temp.func.order]/6.)
         bool a_pack = function_ends_in_pack(s, a.tmpl);
         bool b_pack = function_ends_in_pack(s, b.tmpl);
         if (a_pack != b_pack) return a_pack ? 1 : -1;
+        // (Alike but that one is constrained and the other is not: the constrained one.)
+        order = function_template_constraint_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
+        if (order != 0) return order;
         return 0;
     }
     if (a.reversed != b.reversed) return a.reversed ? 1 : -1;  // the operator as written, before the rewritten one
@@ -4659,6 +4661,13 @@ int converts_by_function(Sema* s, QualType cls, QualType to) {
 int expr_converts(Sema* s, const Expr& value, QualType to) {
     Conv c = convert_argument(s, value, to);
     return c.rank == Rank::None ? 0 : c.rank == Rank::Unknown ? -1 : 1;
+}
+
+int expr_conversion_order(Sema* s, const Expr& value, QualType a, QualType b) {
+    const Conv to_a = convert_argument(s, value, a);
+    const Conv to_b = convert_argument(s, value, b);
+    if (to_a.rank == Rank::None || to_b.rank == Rank::None || to_a.rank == Rank::Unknown || to_b.rank == Rank::Unknown) return 0;
+    return -compare_conv(to_a, to_b);
 }
 
 // Whether `value` is a class made by value from its own lvalue that its copy constructor, deleted, cannot make.

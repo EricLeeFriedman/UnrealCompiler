@@ -1,0 +1,11 @@
+struct P { int x, y; };
+struct I { int a, b; }; struct O { I i; int c; };
+struct S { const char* s; int n; };
+struct Q { int x; int y = 9; };
+int braces() { P* q = new P[2]{{1, 2}, {3}}; int r = q[0].x * 1000 + q[0].y * 100 + q[1].x * 10 + q[1].y; delete[] q; return r; }
+int larger(int n) { P* q = new P[n]{{1, 2}, {3, 4}}; int r = 0; for (int i = 0; i < n; i++) r = r * 10 + q[i].x + q[i].y; delete[] q; return r; }
+int designated() { P* q = new P[3]{{.y = 1}, {.x = 2}}; int r = q[0].y * 100 + q[1].x * 10 + q[2].x; delete[] q; return r; }
+int nested() { O* q = new O[2]{{{1, 2}, 3}, {4, 5, 6}}; int r = q[0].i.b * 100 + q[0].c * 10 + q[1].i.a + q[1].c * 1000; delete[] q; return r; }
+int strings() { S* q = new S[2]{{"ab", 2}}; int r = q[0].s[1] + q[0].n * 1000 + (q[1].s == nullptr); delete[] q; return r; }
+int defaults(int n) { Q* q = new Q[n]{{1}}; int r = q[0].y * 100 + q[n - 1].y * 10 + q[n - 1].x; delete[] q; return r; }
+int run() { return braces() + larger(4) * 3 + designated() * 5 + nested() * 7 + strings() * 11 + defaults(3) * 13; }

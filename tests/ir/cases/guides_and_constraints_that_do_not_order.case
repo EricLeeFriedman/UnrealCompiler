@@ -1,0 +1,21 @@
+// Deduction guides are compared by the conversions they need, a guide that is no template losing to the class's own where
+// it needs one, and one parameter goes before a pack, whatever constrains the template with the pack.
+template <class T> struct Held { T t; int n; Held(T a) : t(a), n(1) {} Held(...) : n(4) {} };
+Held(char) -> Held<double>;
+template <class T> Held(T) -> Held<T*>;
+int by_template_guide() { Held x(nullptr); return sizeof(x.t); }
+template <class T> struct Kept { T* t; int n; Kept(T) : t(nullptr), n(1) {} };
+Kept(char) -> Kept<bool>;
+Kept(short) -> Kept<int>;
+int by_constructor() { Kept x(2.5); return sizeof(*x.t); }
+int by_exact_guide() { Kept x(static_cast<short>(1)); return sizeof(*x.t); }
+template <class T> concept Whole = __is_integral(T);
+template <class T, class... Z> int one_or_pack(T&) { return 1; }
+template <Whole T, class... Z> int one_or_pack(T, Z...) { return 2; }
+int one_before_pack() { int i = 1; return one_or_pack(i); }
+template <class R, class A> int arity(R (*)(A)) { return 1; }
+template <class R, class... A> int arity(R (*)(A...)) { return 2; }
+int plain_function(int x) noexcept { return x + 4; }
+int single_parameter() { return arity(plain_function); }
+int through_deduced_pointer() { auto (*q)(int) = plain_function; return q(1); }
+int run() { return by_template_guide() + 10 * (by_constructor() + 10 * (by_exact_guide() + 10 * (one_before_pack() + 10 * (single_parameter() + 10 * through_deduced_pointer())))); }

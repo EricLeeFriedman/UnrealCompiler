@@ -1,0 +1,4 @@
+const int arr[3] = {1,2,3}; const int& r = arr[2]; struct S { int a, b; }; const S s = {4,5}; const int& rb = s.b; static const S t[2] = {{6,7},{8,9}}; const int* p = &t[1].b; const S& rt = t[1]; const S* prt = &rt; constexpr S cs = {1,9}; const int& csb = cs.b; const S& unused = cs; const int* pu = &unused.a;
+namespace { const S an[2] = {{1,2},{3,4}}; int ai = 5; S as; } const int& ra = an[1].a; int& rai = ai; int* prai = &rai; S& ras = as; int* pras = &ras.b;
+enum { N = 1 }; const char* const names[] = {"a","bc"}; const char* const& nm = names[N]; const char* const* pnm = &nm; const char& chr = "xyz"[N];
+int run() { as.b = 3; if (r != 3 || rb != 5 || *p != 9 || rt.a != 8 || prt->b != 9 || csb != 9 || *pu != 1) return 1; if (ra != 3 || *prai != 5 || *pras != 3 || nm[1] != 'c' || (*pnm)[0] != 'b' || chr != 'y') return 2; return 0; }

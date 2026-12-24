@@ -1,0 +1,4 @@
+// "template int Y<int>::m;" defines the one member, which another file's "extern template" counts on.
+template<class T> struct Y{ static int m; static int u; static T arr[2]; }; template<class T> int Y<T>::m=2; template<class T> int Y<T>::u; template<class T> T Y<T>::arr[2]={1,2};
+template int Y<int>::m; template int Y<char>::u; template int Y<int>::arr[2]; template int Y<long>::m;
+int run(){ return Y<long>::m*10+Y<bool>::m; }

@@ -440,7 +440,10 @@ struct Driver {
     Array<u32> order;   // functions, callees first
     u32* uses;          // by symbol: how often the module's code and data name it
     u8* called_only;    // by symbol: every use of it in code is as what a call calls, and data does not name it
+    Operand* given;     // by function and argument, the first MOST_GIVEN: what all calls pass, 0 when none was seen, GIVEN_MORE when they differ
 };
+constexpr u32 MOST_GIVEN = 8;
+constexpr Operand GIVEN_MORE = ~Operand{0};
 
 View function_view(const Module* m, const Function& f) {
     return View{m->insts.data + f.first_inst, m->extra.data + f.first_extra, m->blocks.data + f.first_block,
@@ -533,6 +536,7 @@ void find_symbols(Driver* d) {
     d->block_taken = push_array_zero<u8>(d->keep, n);
     d->uses = push_array_zero<u32>(d->keep, n);
     d->called_only = push_array<u8>(d->keep, n);
+    d->given = push_array_zero<Operand>(d->keep, u64{m->functions.count} * MOST_GIVEN);
     memset(d->called_only, 1, n);
     for (u32 s = 1; s < n; s++) {
         const Symbol& symbol = m->symbols.data[s];
@@ -555,6 +559,55 @@ void find_symbols(Driver* d) {
         d->uses[s]++;
         d->called_only[s] = 0;
     });
+}
+
+// What a call of a function of this module that only the module can call passes. (`call`: null when that is not known.)
+void note_given(Driver* d, u32 callee, const CallWords* call, const CallArg* args) {
+    const Module* m = d->opt.m;
+    const Function& f = m->functions.data[callee];
+    const Symbol& s = m->symbols.data[f.symbol];
+    if (s.linkage != L_INTERNAL && s.linkage != L_PRIVATE) return;
+    const bool fits = call && call->arg_count == f.arg_count;
+    for (u32 k = 0; k < f.arg_count && k < MOST_GIVEN; k++) {
+        Operand* given = &d->given[u64{callee} * MOST_GIVEN + k];
+        if (*given == GIVEN_MORE) continue;
+        const TypeId type = m->insts.data[f.first_inst + k].type;
+        const Type& t = m->types.data[type];
+        const Operand o = fits && args[k].type == type ? args[k].value : 0;
+        const u32 kind = op_kind(o);
+        const bool constant = o && (kind == OPK_IMM || kind == OPK_GLOBAL || (kind == OPK_CONST && m->consts.data[op_payload(o)].kind != CK_UNDEF && m->consts.data[op_payload(o)].kind != CK_POISON));
+        const bool plain = (t.kind == TY_INT && t.count <= 64) || t.kind == TY_PTR || t.kind == TY_FLOAT || t.kind == TY_DOUBLE;
+        const bool floats = t.kind == TY_FLOAT || t.kind == TY_DOUBLE;
+        if (!constant || !plain || (*given && *given != o && !(floats && same_number(m, *given, o)))) *given = GIVEN_MORE;
+        else if (!*given) *given = o;
+    }
+}
+
+// An argument that is the same constant in every call is that constant in the function.
+void use_given(Driver* d, u32 index) {
+    Opt* o = &d->opt;
+    Module* m = o->m;
+    const Function& f = m->functions.data[index];
+    if (!d->called_only[f.symbol]) return;
+    Operand given[MOST_GIVEN] = {};
+    bool any = false;
+    for (u32 k = 0; k < f.arg_count && k < MOST_GIVEN; k++) {
+        const Operand value = d->given[u64{index} * MOST_GIVEN + k];
+        const Inst& arg = m->insts.data[f.first_inst + k];
+        // (The address of a copy that the call makes is not the one it is given.)
+        const bool copied = arg.a && (m->param_attrs.data[arg.a].flags & (PA_BYVAL | PA_INALLOCA | PA_PREALLOCATED | PA_NEST | PA_BYREF));
+        if (!value || value == GIVEN_MORE || copied || !opt_may(o, OPT_FOLD)) continue;
+        given[k] = value;
+        any = true;
+    }
+    if (!any) return;
+    for (u32 i = f.arg_count; i < f.inst_count; i++) {
+        o->slots.clear();
+        inst_operand_slots(m, function_extra(m, &f), &m->insts.data[f.first_inst + i], &o->slots);
+        for (Operand* slot : o->slots) {
+            if (is_value(*slot) && op_payload(*slot) <= f.arg_count && op_payload(*slot) <= MOST_GIVEN && given[op_payload(*slot) - 1]) *slot = given[op_payload(*slot) - 1];
+        }
+    }
 }
 
 // What of a function decides whether it is rewritten and whether it may be copied, and what it calls.
@@ -602,12 +655,16 @@ void look_at(Driver* d, u32 index, Array<u32>* callees) {
         if (call->fn_attrs && (m->fn_attrs.data[call->fn_attrs].flags & FA_RETURNS_TWICE)) skip = true;
         // (Text of the machine's may name labels, or registers a larger function needs.)
         if (op_kind(call->callee) == OPK_CONST && !(attrs & FA_ALWAYSINLINE) && has_assembly(m, call->callee)) inlinable = false;
-        if (op_kind(call->callee) != OPK_GLOBAL) continue;
+        if (op_kind(call->callee) != OPK_GLOBAL) {
+            visit_symbols(m, call->callee, [&](u32 symbol) { d->called_only[symbol] = 0; });
+            continue;
+        }
         u32 callee = op_payload(call->callee);
         const Symbol& to = m->symbols.data[callee];
         if (to.kind != SYM_FUNCTION) continue;
         if (to.body && (to.flags & SF_DEFINED)) {
             callees->push(to.body);
+            note_given(d, to.body, call, call_args(extra, inst));
             continue;
         }
         Str name = symbol_name(m, callee);
@@ -886,6 +943,7 @@ void optimize_function(Driver* d, u32 index) {
         o->function = index;
         o->slots.init(o->scratch, 64);
         o->block_slots.init(o->scratch, 64);
+        use_given(d, index);
         follow(o, *f);
         View v = function_view(m, *f);
         Body bodies[5] = {}, unrolled[3] = {};

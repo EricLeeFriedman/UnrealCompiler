@@ -758,8 +758,26 @@ Operand fold_icmp(Folder* f) {
         if (equality && t == T_PTR && never_null(f, inst->a)) return op_imm(inst->sub == P_NE);
     }
     if (inst->sub == P_ULT && b == 1) inst->sub = P_EQ, inst->b = op_imm(0), b = 0, equality = true;
+    if (!equality && bits > 1) {
+        // Nothing is beyond the least and the most, which leaves only the number itself.
+        const bool is_signed = inst->sub >= P_SGT;
+        const u64 with = static_cast<u64>(b) & mask_of(bits), most = is_signed ? mask_of(bits) >> 1 : mask_of(bits), least = is_signed ? most + 1 : 0;
+        const u8 p = is_signed ? static_cast<u8>(inst->sub - P_SGT + P_UGT) : inst->sub;
+        if (with == most && (p == P_UGT || p == P_ULE)) return op_imm(p == P_ULE);
+        if (with == least && (p == P_ULT || p == P_UGE)) return op_imm(p == P_UGE);
+        if (with == most) inst->sub = p == P_ULT ? P_NE : P_EQ, equality = true;
+        else if (with == least) inst->sub = p == P_UGT ? P_NE : P_EQ, equality = true;
+    }
     const Inst* x = made_by(f, inst->a);
     if (!x) return 0;
+    if (const u32 from = x->op == OP_SEXT && inst->sub >= P_SGT ? int_bits(m, x->b) : 0; from > 1) {
+        // One that was widened is compared as it was, or is on one side of what it never was.
+        if (extend(static_cast<u64>(b), from) != b) return op_imm((b > 0) == (inst->sub == P_SLT || inst->sub == P_SLE));
+        inst->a = x->a;
+        inst->type = x->b;
+        inst->b = int_operand(m, x->b, b);
+        return fold_icmp(f);
+    }
     if (const u64 most = bits_of(f, inst->a, t, 0), all = mask_of(bits); !equality && t != T_I1 && most != all) {
         // All the numbers it can be are on one side of this one.
         const u64 with = static_cast<u64>(b) & all;

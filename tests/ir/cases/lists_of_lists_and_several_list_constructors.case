@@ -1,0 +1,157 @@
+// Lists in braces whose elements are lists, for classes made from a std::initializer_list, and classes with several
+// constructors from one.
+typedef decltype(sizeof(0)) size_t; namespace std { template <class T> class initializer_list { const T* b; size_t n; public: constexpr initializer_list() : b(nullptr), n(0) {} constexpr initializer_list(const T* f, size_t c) : b(f), n(c) {} constexpr const T* begin() const { return b; } constexpr const T* end() const { return b + n; } constexpr size_t size() const { return n; } }; }
+template <class T> using IL = std::initializer_list<T>;
+namespace ll {
+template <class T> struct Vec { T d[8]; int n; Vec() : n(0) {} explicit Vec(int c) : n(c) {} Vec(int c, const T& v) : n(c) { for (int i = 0; i < c && i < 8; ++i) d[i] = v; } Vec(IL<T> l) : n(0) { for (auto& x : l) d[n++] = x; } template <class It> Vec(It a, It b, decltype(*a)* = 0) : n(100) {} };
+struct S { int a; IL<int> l; }; struct P { int a; int b; }; struct Q { int a; P p; }; struct SV { int a; Vec<int> v; };
+struct Str { int k; Str() : k(0) {} Str(const char* s) : k(s[0]) {} Str(const char* s, int n) : k(s[0] + n) {} };
+template <class K, class V> struct Pair { K first; V second; Pair() {} Pair(const K& k, const V& v) : first(k), second(v) {} };
+inline namespace tests {
+int t0() { Vec<Vec<int>> v = {{1, 2}, {3}}; return v.n * 100 + v.d[0].n * 10 + v.d[1].n; }
+int t1() { Vec<Vec<int>> v{{1, 2}, {3, 4, 5}}; return v.n * 100 + v.d[0].n * 10 + v.d[1].d[2]; }
+int t2() { Vec<P> v = {{1, 2}, {3, 4}}; return v.n * 100 + v.d[0].b * 10 + v.d[1].a; }
+int t3() { Vec<Q> v = {{1, {2, 3}}, {3, {4, 5}}}; return v.n * 100 + v.d[0].p.b * 10 + v.d[1].p.a; }
+int t4() { Vec<SV> v = {{1, {2, 3}}, {3, {4}}}; return v.n * 100 + v.d[0].v.n * 10 + v.d[1].v.n; }
+int t5() { Vec<Str> v = {"ab", "cd"}; return v.n * 1000 + v.d[0].k; }
+int t6() { Vec<Str> v = {{"ab", 1}, {"cd", 2}, "x"}; return v.n * 1000 + v.d[1].k; }
+int t7() { Vec<Pair<Str, int>> v = {{"ab", 1}, {"cd", 2}}; return v.n * 1000 + v.d[1].first.k + v.d[0].second; }
+int t8() { Vec<Pair<int, Vec<int>>> v = {{1, {1, 2}}, {2, {3}}}; return v.n * 100 + v.d[0].second.n * 10 + v.d[1].second.d[0]; }
+int t9() { Vec<Vec<Vec<int>>> v = {{{1, 2}, {3}}, {{4}}}; return v.n * 100 + v.d[0].n * 10 + v.d[1].d[0].d[0]; }
+int t10() { Vec<int> v[2] = {{1, 2, 3}, {4}}; return v[0].n * 10 + v[1].d[0]; }
+int t11() { Vec<Vec<int>> v = {{}, {1}}; return v.n * 100 + v.d[0].n * 10 + v.d[1].n; }
+int t12() { Vec<Vec<int>> v; v = {{1, 2}, {3}}; return v.n * 100 + v.d[0].n * 10 + v.d[1].n; }
+int t13() { auto f = [](const Vec<Vec<int>>& v) { return v.n * 100 + v.d[0].n * 10; }; return f({{1, 2, 3}, {3}}) + f({{4}}); }
+int t14() { IL<IL<int>> l = {{1, 2}, {3}}; return int(l.size()) * 100 + int(l.begin()[0].size()) * 10 + l.begin()[1].begin()[0]; }
+int t15() { Vec<IL<int>> v{{1, 2}, {3}}; return v.n; }
+int t16() { Vec<S> v = {{1, {2}}, {3, {4}}}; return v.n * 10 + v.d[1].a; }
+int t17() { Vec<Vec<P>> v = {{{1, 2}, {3, 4}}, {{5, 6}}}; return v.n * 100 + v.d[0].n * 10 + v.d[1].d[0].b; }
+int t18() { Vec<Pair<Pair<int, int>, Vec<P>>> v = {{{1, 2}, {{3, 4}, {5, 6}}}}; return v.n * 100 + v.d[0].second.n * 10 + v.d[0].second.d[1].b; }
+}
+}
+namespace lm {
+struct S { int a; IL<int> l; };
+template <class T> struct V1 { int n; V1(IL<T> l) : n(int(l.size())) {} };
+template <class T> struct V2 { int n; V2(int c, const T& v) : n(c+50) {} V2(IL<T> l) : n(int(l.size())) {} };
+template <class T> struct V3 { int n; explicit V3(int c) : n(c+50) {} V3(IL<T> l) : n(int(l.size())) {} };
+template <class T> struct V4 { int n; template<class It> V4(It a, It b) : n(80) {} V4(IL<T> l) : n(int(l.size())) {} };
+struct H { int n; H(IL<S> l) : n(int(l.size())) {} };
+int h(IL<S> l) { return l.begin()[1].l.begin()[0]; }
+int h2(IL<IL<int>> l) { return l.begin()[1].begin()[0]; }
+inline namespace tests {
+int t0() { V1<IL<int>> v{{1, 2}, {3}}; return v.n; }
+int t1() { V1<S> v = {{1, {2}}, {3, {4}}}; return v.n; }
+int t2() { V2<IL<int>> v{{1, 2}, {3}}; return v.n; }
+int t3() { V2<S> v = {{1, {2}}, {3, {4}}}; return v.n; }
+int t4() { V3<S> v = {{1, {2}}, {3, {4}}}; return v.n; }
+int t5() { V4<S> v = {{1, {2}}, {3, {4}}}; return v.n; }
+int t6() { H v = {{1, {2}}, {3, {4}}}; return v.n; }
+int t7() { return h({{1, {2}}, {3, {4}}}); }
+int t8() { return h2({{1, 2}, {3}}); }
+int t9() { V1<S> v{{1, {2}}}; return v.n; }
+int t10() { V1<V1<int>> v{{1, 2}, {3}}; return v.n; }
+}
+}
+namespace lp {
+template <class T> struct Vec { T d[8]; int n; Vec() : n(0) {} explicit Vec(int c) : n(c) {} Vec(int c, const T& v) : n(c) { for (int i = 0; i < c && i < 8; ++i) d[i] = v; } Vec(IL<T> l) : n(0) { for (auto& x : l) d[n++] = x; } template <class It> Vec(It a, It b, decltype(*a)* = 0) : n(100) {} };
+struct S { int a; IL<int> l; }; struct P { int a; int b; }; struct Q { int a; P p; }; struct SV { int a; Vec<int> v; };
+struct Str { int k; Str() : k(0) {} Str(const char* s) : k(s[0]) {} Str(const char* s, int n) : k(s[0] + n) {} };
+template <class K, class V> struct Pair { K first; V second; Pair() {} Pair(const K& k, const V& v) : first(k), second(v) {} };
+template <class T> struct Lst { int n; int s; Lst(IL<T> l) : n(int(l.size())), s(0) {} };
+struct Deep { int a; IL<IL<int>> l; }; struct Hold { Lst<S> x; Lst<IL<int>> y; Hold() : x{{1, {2}}, {3, {4, 5}}}, y{{1}, {2, 3}, {}} {} };
+int sum(const Deep& d) { int r = d.a; for (auto& x : d.l) for (int y : x) r = r * 10 + y; return r; }
+int sumv(IL<Deep> l) { int r = 0; for (auto& d : l) r = r * 7 + sum(d); return r; }
+struct Over { int k; Over(IL<IL<int>>) : k(1) {} Over(IL<S>) : k(2) {} };
+struct Over2 { int k; Over2(IL<IL<int>>) : k(1) {} Over2(IL<int>) : k(2) {} };
+Lst<Deep> ret() { return {{1, {{2, 3}, {4}}}, {5, {}}}; }
+inline namespace tests {
+int t0() { return sum({1, {{2, 3}, {4}}}); }
+int t1() { return sumv({{1, {{2, 3}, {4}}}, {5, {{6}}}}); }
+int t2() { Hold h; return h.x.n * 10 + h.y.n; }
+int t3() { return ret().n; }
+int t5() { return Over2{{1, 2}, {3, 4, 5}}.k * 10 + Over2{1, 2}.k; }
+int t6() { Lst<Deep>* p = new Lst<Deep>{{1, {{2, 3}, {4}}}, {5, {}}}; return p->n; }
+int t7() { Lst<S> a[2] = {{{1, {2}}}, {{1, {2}}, {3, {4}}}}; return a[0].n * 10 + a[1].n; }
+int t8() { Lst<Lst<S>> a = {{{1, {2}}}, {{1, {2}}, {3, {4}}}}; return a.n; }
+int t9() { static Lst<S> a = {{1, {2}}, {3, {4}}}; return a.n; }
+int t10() { auto f = [](Lst<S> a, Lst<IL<int>> b) { return a.n * 10 + b.n; }; return f({{1, {2}}, {3, {4}}}, {{1}, {2}, {3}}); }
+int t11() { Lst<S> a{S{1, {2}}, {3, {4}}}; IL<int> z = {1, 2}; Lst<IL<int>> b{z, {3}}; return a.n * 10 + b.n; }
+int t12() { Vec<Pair<int, Lst<S>>*> v = {}; Vec<Pair<Str, IL<int>>> w = {{"a", {1, 2}}, {{"b", 1}, {3}}}; return v.n + w.n * 10 + w.d[1].first.k; }
+}
+}
+namespace lq {
+template <class T> struct Vec { T d[8]; int n; Vec() : n(0) {} explicit Vec(int c) : n(c) {} Vec(int c, const T& v) : n(c) { for (int i = 0; i < c && i < 8; ++i) d[i] = v; } Vec(IL<T> l) : n(0) { for (auto& x : l) d[n++] = x; } template <class It> Vec(It a, It b, decltype(*a)* = 0) : n(100) {} };
+struct S { int a; IL<int> l; }; struct P { int a; int b; }; struct Q { int a; P p; }; struct SV { int a; Vec<int> v; };
+struct Str { int k; Str() : k(0) {} Str(const char* s) : k(s[0]) {} Str(const char* s, int n) : k(s[0] + n) {} };
+template <class K, class V> struct Pair { K first; V second; Pair() {} Pair(const K& k, const V& v) : first(k), second(v) {} };
+struct M1 { int k; M1(IL<int>) : k(1) {} M1(IL<double>) : k(2) {} M1(IL<const char*>) : k(3) {} M1(int, int) : k(4) {} };
+struct M2 { int k; M2(IL<Str>) : k(1) {} M2(IL<const char*>) : k(2) {} };
+struct M3 { int k; M3(IL<Str>) : k(1) {} M3(IL<int>) : k(2) {} M3(const M3& o) : k(o.k + 10) {} };
+struct M4 { int k; M4(IL<P>, int = 3) : k(1) {} M4(IL<IL<int>>, int, int) : k(2) {} M4(IL<int>) : k(3) {} };
+struct M5 { int k; M5(const IL<long long>&) : k(1) {} M5(IL<unsigned char>) : k(2) {} };
+struct M6 { int k; M6(IL<int>) : k(1) {} M6(IL<long>) : k(2) {} };
+int fm(M1 m) { return m.k; }
+inline namespace tests {
+int t0() { return M1{1, 2}.k * 1000 + M1{1.5, 2.5}.k * 100 + M1{"a", "b"}.k * 10 + M1(1, 2).k; }
+int t1() { M2 a{"a", "b"}; M2 b = {"a"}; return a.k * 10 + b.k; }
+int t2() { M3 a{"a", "b"}; M3 b = {1, 2, 3}; M3 c{b}; return a.k * 1000 + b.k * 100 + c.k; }
+int t3() { M4 a{{1, 2}, {3, 4}}; M4 b{1, 2}; return a.k * 10 + b.k; }
+int t4() { M5 a{1ll, 2ll}; return a.k; }
+int t5() { return fm({1, 2}) * 100 + fm({1.5}) * 10 + fm({"x"}); }
+int t6() { M6 a = {1, 2}; M6 b{1l}; M6* p = new M6{1l, 2l}; return a.k * 100 + b.k * 10 + p->k; }
+int t7() { M1 a[2] = {{1, 2}, {1.5}}; return a[0].k * 10 + a[1].k; }
+}
+}
+int run() {
+    if (ll::t0() != 221) return 1;
+    if (ll::t1() != 225) return 2;
+    if (ll::t2() != 223) return 3;
+    if (ll::t3() != 234) return 4;
+    if (ll::t4() != 221) return 5;
+    if (ll::t5() != 2097) return 6;
+    if (ll::t6() != 3101) return 7;
+    if (ll::t7() != 2100) return 8;
+    if (ll::t8() != 223) return 9;
+    if (ll::t9() != 224) return 10;
+    if (ll::t10() != 34) return 11;
+    if (ll::t11() != 201) return 12;
+    if (ll::t12() != 221) return 13;
+    if (ll::t13() != 340) return 14;
+    if (ll::t14() != 223) return 15;
+    if (ll::t15() != 2) return 16;
+    if (ll::t16() != 23) return 17;
+    if (ll::t17() != 226) return 18;
+    if (ll::t18() != 126) return 19;
+    if (lm::t0() != 2) return 20;
+    if (lm::t1() != 2) return 21;
+    if (lm::t2() != 2) return 22;
+    if (lm::t3() != 2) return 23;
+    if (lm::t4() != 2) return 24;
+    if (lm::t5() != 2) return 25;
+    if (lm::t6() != 2) return 26;
+    if (lm::t7() != 4) return 27;
+    if (lm::t8() != 3) return 28;
+    if (lm::t9() != 1) return 29;
+    if (lm::t10() != 2) return 30;
+    if (lp::t0() != 1234) return 31;
+    if (lp::t1() != 8694) return 32;
+    if (lp::t2() != 23) return 33;
+    if (lp::t3() != 2) return 34;
+    if (lp::t5() != 12) return 35;
+    if (lp::t6() != 2) return 36;
+    if (lp::t7() != 12) return 37;
+    if (lp::t8() != 2) return 38;
+    if (lp::t9() != 2) return 39;
+    if (lp::t10() != 23) return 40;
+    if (lp::t11() != 22) return 41;
+    if (lp::t12() != 119) return 42;
+    if (lq::t0() != 1234) return 43;
+    if (lq::t1() != 22) return 44;
+    if (lq::t2() != 1212) return 45;
+    if (lq::t3() != 13) return 46;
+    if (lq::t4() != 1) return 47;
+    if (lq::t5() != 123) return 48;
+    if (lq::t6() != 122) return 49;
+    if (lq::t7() != 12) return 50;
+    return 0;
+}

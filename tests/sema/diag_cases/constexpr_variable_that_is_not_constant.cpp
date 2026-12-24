@@ -1,4 +1,4 @@
-// A constexpr variable with no value, or given another variable that is no constant, is an error.
+// A constexpr variable with no value, or given what is certainly no constant, is an error.
 int plain = 3;
 const int five = 5;
 constexpr int six = 6;
@@ -7,7 +7,7 @@ int* pointer = &plain;
 constexpr int fine1 = 1;
 constexpr int fine2 = five;
 constexpr int fine3 = six;
-constexpr int fine4 = fine1 + plain;  // (not judged: an expression)
+constexpr int sum = fine1 + plain;  // error
 constexpr const int* fine5 = &five;
 constexpr int fine6 = sizeof(plain);
 

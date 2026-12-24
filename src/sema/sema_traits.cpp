@@ -418,6 +418,30 @@ static bool befriends(Sema* s, u32 base, u32 key, u32 derived) {
     return false;
 }
 
+// Whether a class is a base class subobject twice under `bases`, at any depth: `seen` holds the `*count` looked at so far.
+// (Where there are more than fit, or bases that are not known, no.)
+static bool repeated_base(Sema* s, const BaseSpec* bases, u32 base_count, Entity* seen, u32* count, u32 depth) {
+    for (u32 i = 0; i < base_count && depth <= 16; ++i) {
+        const Entity base = {bases[i].decl, bases[i].inst};
+        if (base.decl == 0) continue;  // (a lambda's closure)
+        for (u32 k = 0; k < *count; ++k) {
+            if (seen[k].decl == base.decl && seen[k].inst == base.inst) return true;
+        }
+        if (*count == 64) return false;
+        seen[(*count)++] = base;
+        u32 def = 0;
+        u32 env = 0;
+        const BaseSpec* theirs = nullptr;
+        u32 their_count = 0;
+        Why why = Why::None;
+        if (class_pattern(s, base.decl, base.inst, &def, &env, &why) && class_bases(s, def, env, &theirs, &their_count, &why) &&
+            repeated_base(s, theirs, their_count, seen, count, depth + 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[def];
@@ -476,6 +500,12 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         }
     }
     if (bases_with_fields > 1) facts |= kClassNotStandardLayout;
+    // (Nor has it standard layout where two of its base class subobjects are of one class, [class.prop]/3.)
+    if (base_count > 1) {
+        Entity seen[64] = {};
+        u32 seen_count = 0;
+        if (repeated_base(s, bases, base_count, seen, &seen_count, 0)) facts |= kClassNotStandardLayout;
+    }
     bool own_fields = false;
     bool own_default = false;
     bool declares_move = false;
@@ -514,11 +544,12 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 if (ct.kind == TypeKind::RValueRef) facts |= kClassDeletedCopy;
             } else if ((qt_quals(canonical(s, type)) & kQualConst) && member.init == 0) {
                 facts |= kClassReferenceOrConst;
-            } else if (ct.kind == TypeKind::Closure) {
-                // (A lambda that captures has a deleted copy assignment, [expr.prim.lambda.closure]/13,
-                // so the class's defaulted one is deleted too. Nor has it a default constructor.)
-                facts |= closure_facts(s, type, depth + 1) & ~(member.init == 0 ? 0u : kClassDeletedDefault);
             }
+            // (A lambda that captures, or an array of them, has a deleted copy assignment, [expr.prim.lambda.closure]/13, so
+            // the class's defaulted one is deleted too. Nor has it a default constructor.)
+            QualType element = type;
+            while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+            if (canonical_type(s, element).kind == TypeKind::Closure) facts |= closure_facts(s, element, depth + 1) & ~(member.init == 0 ? 0u : kClassDeletedDefault);
             Entity cls = {};
             if (member_class(s, type, &cls)) {
                 u32 inner = 0;

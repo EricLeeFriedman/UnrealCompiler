@@ -32,6 +32,7 @@ declare i32 @printf(ptr, ...)
 
 WIDTHS = [1, 1, 2, 3, 5, 7, 8, 8, 9, 13, 16, 16, 17, 24, 25, 31, 32, 32, 32, 32, 33, 40, 45, 48, 57, 63, 64, 64, 64, 64, 65, 100, 128]
 VECTORS = {"<16 x i8>": (16, "i8"), "<8 x i16>": (8, "i16"), "<4 x i32>": (4, "i32"), "<2 x i64>": (2, "i64"), "<4 x float>": (4, "float"), "<2 x double>": (2, "double")}
+MASKS = {f"<{n} x i1>": n for n in (2, 4, 8, 16)}
 FLOATS = {"float": 32, "double": 64}
 COMPARES = ("eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge")
 FLOAT_COMPARES = ("oeq", "one", "olt", "ole", "ogt", "oge", "ord", "ueq", "une", "ult", "ule", "ugt", "uge", "uno")
@@ -78,6 +79,9 @@ class Module:
             count, element = VECTORS[type]
             if r.random() < .2:
                 return "zeroinitializer"
+            if r.random() < .1:  # (the bits of a vector of another type)
+                other = r.choice([t for t in VECTORS if t != type])
+                return f"bitcast ({other} {'zeroinitializer' if self.is_float(other) or self.is_float(type) else self.plain(other)} to {type})"
             same = self.constant(element) if r.random() < .4 else None
             return "<" + ", ".join(f"{element} {same or self.constant(element)}" for _ in range(count)) + ">"
         top = (1 << w) - 1
@@ -86,15 +90,52 @@ class Module:
             return "true" if v else "false"
         return str(v if v <= top >> 1 else v - top - 1)
 
+    def plain(self, type):
+        """A constant vector of numbers written as such."""
+        count, element = VECTORS[type]
+        return "<" + ", ".join(f"{element} {self.constant(element)}" for _ in range(count)) + ">"
+
+    def mask(self, count, depth=2):
+        """A vector of the results of compares: made by one, or out of others."""
+        r, type = self.r, f"<{count} x i1>"
+        have = [name for name, t in self.values if t == type]
+        if have and r.random() < .5:
+            return r.choice(have)
+        kind = r.random()
+        if depth and kind < .3:
+            return self.add(f"{r.choice(('and', 'or', 'xor'))} {type} {self.mask(count, depth - 1)}, {self.mask(count, depth - 1)}", type)
+        if depth and kind < .4:
+            return self.add(f"xor {type} {self.mask(count, depth - 1)}, <{', '.join(['i1 true'] * count)}>", type)
+        if depth and kind < .45:
+            return self.add(f"select {type} {self.mask(count, depth - 1)}, {type} {self.mask(count, depth - 1)}, {type} {self.mask(count, depth - 1)}", type)
+        of = r.choice([t for t in VECTORS if VECTORS[t][0] == count])
+        if self.is_float(of):
+            return self.add(f"fcmp {r.choice(FLOAT_COMPARES)} {of} {self.value(of, .05)}, {self.value(of, .3)}", type)
+        return self.add(f"icmp {r.choice(COMPARES)} {of} {self.value(of, .05)}, {self.value(of, .3)}", type)
+
+    def from_mask(self, type):
+        """A vector chosen by, or made of, the results of compares; or a number with a bit for each."""
+        r = self.r
+        count, element = VECTORS[type]
+        kind, mask = r.random(), self.mask(count)
+        if kind < .5:
+            self.add(f"select <{count} x i1> {mask}, {type} {self.value(type, .2)}, {type} {self.value(type, .3)}", type)
+        elif kind < .75 and element not in FLOATS:
+            self.add(f"{r.choice(('sext', 'zext'))} <{count} x i1> {mask} to {type}", type)
+        elif kind < .9:
+            self.add(f"bitcast <{count} x i1> {mask} to i{count}", f"i{count}")
+        else:
+            self.add(f"extractelement <{count} x i1> {mask}, i32 {r.randrange(count)}", "i1")
+
     def value(self, type, constants=.2):
         """An operand: a constant, a value there is, or one that is made for it out of another type's."""
         r = self.r
-        if r.random() < constants or not self.values:
+        if r.random() < constants or not any(t not in MASKS for _, t in self.values):
             return self.constant(type)
         have = [name for name, t in self.values if t == type]
         if have and r.random() < .85:
             return r.choice(have[-12:] if r.random() < .6 else have)
-        name, other = r.choice(self.values)
+        name, other = r.choice([v for v in self.values if v[1] not in MASKS])
         return name if other == type else self.convert(name, other, type)
 
     def bits(self, name, type):
@@ -204,7 +245,9 @@ class Module:
 
     def special(self, type):
         r, w = self.r, width(type)
-        if type in VECTORS:
+        if type in VECTORS and r.random() < .6:
+            self.from_mask(type)
+        elif type in VECTORS:
             count = VECTORS[type][0]
             order = ", ".join(f"i32 {r.randrange(2 * count)}" for _ in range(count))
             self.add(f"shufflevector {type} {self.value(type, .05)}, {type} {self.value(type, .3)}, <{count} x i32> <{order}>", type)
@@ -339,7 +382,7 @@ class Module:
         self.values = [(f"%a{i}", t) for i, t in enumerate(arguments)]
         self.region(r.randint(0, 3))
         total = "0"
-        for name, type in r.sample(self.values, min(len(self.values), r.randint(1, 14))):
+        for name, type in r.choices([v for v in self.values if v[1] not in MASKS], k=r.randint(1, 14)):
             x = name if type == "i64" else self.convert(name, type, "i64")
             total = self.add(f"mul i64 {total}, 31", "i64")
             total = self.add(f"add i64 {total}, {x}", "i64")

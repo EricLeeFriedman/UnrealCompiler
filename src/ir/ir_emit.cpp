@@ -26748,7 +26748,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                     break;
                 }
                 e->pack_param = param;
-                e->pack_first_slot = p->decls.count + 1;
+                // (Past the slots of a pack it captures.)
+                e->pack_first_slot = p->decls.count + 1 + (info.pack_param != 0 ? u32{kMaxCallArgs} : 0u);
                 e->pack_count = elements;
                 e->pack_type_at = ft.b + count;
             }
@@ -26799,6 +26800,13 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             putf(e->out, "  %%v%u = alloca ptr, align 8\n", decl);
         }
         if (info.pack_param != 0) {
+            // (The lambda's own pack beside it, "[=](auto... j) { f((t + j)...); }": the second.)
+            if (e->pack_param != 0 && e->pack_param != info.pack_param) {
+                e->pack2_param = e->pack_param;
+                e->pack2_first_slot = e->pack_first_slot;
+                e->pack2_count = e->pack_count;
+                e->pack2_type_at = e->pack_type_at;
+            }
             e->pack_param = info.pack_param;
             e->pack_first_slot = p->decls.count + 1;
             e->pack_count = info.pack_count;

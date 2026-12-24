@@ -3803,6 +3803,17 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out) {
     return pack_use_between(t, second, close, &out->use, nullptr);
 }
 
+// Whether each of the `count` parameter packs in `params` has `length` elements.
+static bool others_as_long(Typer* t, const u32* params, u32 count, u32 length) {
+    for (u32 i = 0; i < count; ++i) {
+        u32 at = 0;
+        u32 elements = 0;
+        u32 types = 0;
+        if (!param_pack_range(t->s, params[i], t->body_inst, &at, &elements, &types) || elements != length) return false;
+    }
+    return true;
+}
+
 // The packs named by the tokens from `first` up to `end`, as body_pack_use gives them, but for
 // those in `inner` (if given).
 bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner) {
@@ -3829,6 +3840,8 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
     }
     from[ranges] = next;
     to[ranges++] = end;
+    u32 others[4] = {};
+    u32 other_count = 0;
     for (u32 r = 0; r < ranges; ++r) {
         for (u32 tok = from[r]; tok < to[r]; ++tok) {
             const PpToken& word = tok_at(s, tok);
@@ -3842,8 +3855,22 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
                 if (init != 0 && p->nodes.data[init].kind == NodeKind::Name) decl = p->nodes.data[init].ref;
             }
             if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
-            if (out->param != 0 && out->param != decl) return false;
-            out->param = decl;
+            if (out->param == 0 || out->param == decl) {
+                out->param = decl;
+                continue;
+            }
+            // (Two parameter packs expanded together, "(a + b)...": they are as long as each
+            // other. A lambda's "auto" pack is the one kept, whose types are bound per element.)
+            u32 other = decl;
+            if (decl == t->auto_pack) {
+                other = out->param;
+                out->param = decl;
+            }
+            bool seen = false;
+            for (u32 k = 0; k < other_count; ++k) seen = seen || others[k] == other;
+            if (seen) continue;
+            if (other_count == 4) return false;
+            others[other_count++] = other;
         }
     }
     bool named = true;
@@ -3868,7 +3895,7 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
         // (A lambda's "auto&&... Values", bound for this call.)
         if (out->found != 0 && t->auto_pack_count != out->count) return false;
         out->count = t->auto_pack_count;
-        return true;
+        return others_as_long(t, others, other_count, out->count);
     }
     if (out->param != 0) {
         u32 at = 0;
@@ -3885,6 +3912,7 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
         }
         if (out->found != 0 && count != out->count) return false;
         out->count = count;
+        if (!others_as_long(t, others, other_count, count)) return false;
     }
     return out->param != 0 || out->found != 0;
 }

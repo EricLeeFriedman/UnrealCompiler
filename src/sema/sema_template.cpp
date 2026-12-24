@@ -1603,13 +1603,12 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
                     return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
                 }
             }
-            if (arg.kind == ArgKind::Value && arg.reserved == kArgFunction && arg.type != 0 && !is_unresolved(s, arg.type)) {
-                // (A function's address given to "R (*F)(A...)": R and A are those of the function's type,
-                // [temp.deduct.type]/9.)
+            if (arg.kind == ArgKind::Value && arg.reserved != kArgObject && arg.type != 0 && !is_unresolved(s, arg.type)) {
+                // (An address given to "R (*F)(A...)" or "T C::*V": R and A, or T and C, are those of its
+                // type, [temp.deduct.type]/9. A value of another kind of type, "S<0>", matches neither.)
                 QualType declared = decl_type_written(s, static_cast<u32>(pattern.value));
-                if (declared != 0 && is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Pointer) {
-                    return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
-                }
+                const TypeKind kind = declared != 0 && is_unresolved(s, declared) ? canonical_type(s, declared).kind : TypeKind::Builtin;
+                if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
             }
             return true;
         }

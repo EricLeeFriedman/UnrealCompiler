@@ -881,6 +881,16 @@ TEST(sema_warns_of_unused_arrays_references_and_deduced_variables) {
     CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 8u);
 }
 
+TEST(sema_warns_of_a_delete_that_does_not_reach_the_derived_destructor) {
+    const char* text =
+        "struct A { virtual void f(); }; struct B { virtual void f() = 0; }; struct C { virtual ~C(); virtual void f(); };\n"
+        "struct D final { virtual void f(); }; struct E : A { }; struct F : C { }; struct P { int x; }; template <class T> struct U { void f(T* p) { delete p; } };\n"
+        "void g(A* a, B* b, C* c, D* d, E* e, F* f, P* p, A* many) { delete a; delete b; delete c; delete d; delete e; delete f; delete p; delete[] many; }\n";
+    CHECK_EQ(told(text, kWarnDeleteNonVirtualDtor, DiagCode::DeleteNonVirtualDtor), 2u);  // a, e
+    CHECK_EQ(told(text, kWarnDeleteAbstractNonVirtualDtor, DiagCode::DeleteAbstractNonVirtualDtor), 1u);  // b
+    CHECK_EQ(told(text, 0u, DiagCode::DeleteNonVirtualDtor), 0u);
+}
+
 TEST(sema_warns_of_a_declaration_that_hides_another) {
     const char* text =
         "int g; namespace M { int nv; }\n"
@@ -948,6 +958,7 @@ TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     w = sema_apply_warning_flag(w, str_lit("-Wno-inaccessible-base"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-unused-result"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-unused-comparison"));
+    w = sema_apply_warning_flag(w, str_lit("-Wno-delete-non-virtual-dtor"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-unused-but-set-variable"));
     CHECK_EQ(w, 0u);
     w = sema_apply_warning_flag(w, str_lit("-Wunused"));

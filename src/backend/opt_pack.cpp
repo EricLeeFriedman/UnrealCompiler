@@ -521,7 +521,8 @@ bool try_start(Packer* p, const Start& start, i32* more) {
             const u32 value = pack_values(p, values, elem, 0);
             p->packs.data[store - 1].operands[0] = value;
             const Pack& of = p->packs.data[value - 1];
-            made = of.kind == PACK_OP || of.kind == PACK_PHI || (of.kind == PACK_GATHER && may_be_pack(p, of));
+            // (What is only loaded to be stored is for opt_join, but what was loaded for something else is there already.)
+            made = of.kind == PACK_OP || of.kind == PACK_PHI || (of.kind == PACK_LOAD && value <= count) || (of.kind == PACK_GATHER && may_be_pack(p, of));
         } else {
             const u8 kind = p->packs.data[pack_values(p, lanes, elem, 0) - 1].kind;
             made = kind == PACK_OP || kind == PACK_LOAD || kind == PACK_PHI;

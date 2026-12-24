@@ -180,7 +180,8 @@ times. It took `cull` from 1.37 to 1.05 times `-O2`'s time and `hash` from 1.23 
 **Tests and small ifs** (`opt_clean.cpp`). Two tests of one number that lead to one place are one test when the numbers
 that lead there are one row, going around: `c >= '0' && c <= '9'` is `c - '0' < 10`. An `if` whose sides only make
 numbers (two instructions together, no load, division or call) for at most two phis becomes selects. One that chooses the smaller or the larger of two floats does too, which is one
-instruction (`minss`). What is made on
+instruction (`minss`), also when one of them is a constant. A side may compare two floats, so `x < low ? low : x < high ? x : high` of three variables,
+which chooses one of their addresses, chooses one of their numbers and leaves none in memory. What is made on
 a side that was not taken promises nothing, so it loses its `nsw` and `nuw`. Two tests for some
 bits of a number, the sign being one, are one too: `(f & 1) || (f & 4)`. A choice that is all that is left of a side is sought
 again, so `x < low ? low : x > high ? high : x` has no branch. Two ranges in one condition (`is letter`, either case) are

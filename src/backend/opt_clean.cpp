@@ -393,7 +393,8 @@ bool only_makes_numbers(const Clean* c, u32 side, u32* count) {
         const bool is_cast = inst.op == OP_TRUNC || inst.op == OP_ZEXT || inst.op == OP_SEXT;
         const bool cheap = inst.op == OP_ADD || inst.op == OP_SUB || (inst.op >= OP_SHL && inst.op <= OP_XOR) || inst.op == OP_ICMP || is_cast || inst.op == OP_PTRADD ||
                            (inst.op == OP_SELECT && v.extra[inst.b + 2] == T_I1);
-        if (!cheap || (type.kind != TY_PTR && (type.kind != TY_INT || type.count > 64))) return false;
+        const bool compared = inst.op == OP_FCMP && (inst.type == T_FLOAT || inst.type == T_DOUBLE);
+        if (!compared && (!cheap || (type.kind != TY_PTR && (type.kind != TY_INT || type.count > 64)))) return false;
         if (is_cast && (c->o->m->types.data[inst.b].kind != TY_INT || c->o->m->types.data[inst.b].count > 64)) return false;
         if (!(used >> (i - block.first_inst) & 1)) continue;
         if (++*count > MOST_EITHER_WAY) return false;
@@ -411,7 +412,8 @@ bool is_min_max(const Clean* c, Operand condition, Operand x, Operand y) {
     const Inst& test = c->in.insts[op_payload(condition) - 1];
     if (test.op != OP_FCMP || (test.type != T_FLOAT && test.type != T_DOUBLE)) return false;
     const Operand a = resolve(c, test.a), b = resolve(c, test.b);
-    return ((x == a && y == b) || (x == b && y == a)) && (test.sub == P_OLT || test.sub == P_OGT || test.sub == P_FUGE || test.sub == P_FULE);
+    const Module* m = c->o->m;
+    return ((same_number(m, x, a) && same_number(m, y, b)) || (same_number(m, x, b) && same_number(m, y, a))) && (test.sub == P_OLT || test.sub == P_OGT || test.sub == P_FUGE || test.sub == P_FULE);
 }
 
 // Whether what the branch at the end of block `b` decides can be a choice of numbers.

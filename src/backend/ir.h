@@ -557,6 +557,15 @@ u64 type_member_offset(Module* m, TypeId t, u64 index);
 
 // ---- reading a function ---------------------------------------------------------------------------
 
+// Whether two operands of one floating-point type are the same: a constant may be written more than once.
+inline bool same_number(const Module* m, Operand a, Operand b) {
+    if (a == b) return true;
+    if (op_kind(a) != OPK_CONST || op_kind(b) != OPK_CONST) return false;
+    const Const &x = m->consts.data[op_payload(a)], &y = m->consts.data[op_payload(b)];
+    if ((x.kind != CK_FP && x.kind != CK_ZERO) || (y.kind != CK_FP && y.kind != CK_ZERO)) return false;
+    return (x.kind == CK_FP ? x.bits : 0) == (y.kind == CK_FP ? y.bits : 0);
+}
+
 inline Slice<Inst> function_insts(const Module* m, const Function* f) { return Slice<Inst>{m->insts.data + f->first_inst, f->inst_count}; }
 inline Slice<Block> function_blocks(const Module* m, const Function* f) { return Slice<Block>{m->blocks.data + f->first_block, f->block_count}; }
 inline u32* function_extra(const Module* m, const Function* f) { return m->extra.data + f->first_extra; }

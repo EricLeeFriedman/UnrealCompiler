@@ -279,8 +279,8 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--programs", type=int, default=60)
     args = parser.parse_args()
-    if platform.machine().lower() not in ("x86_64", "amd64"):
-        print("SKIPPED: this runs x86-64 code")
+    if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
+        print("SKIPPED: ucc-objrun runs on Linux x86-64 only")
         return 0
     work = pathlib.Path(args.work).resolve()
     work.mkdir(parents=True, exist_ok=True)

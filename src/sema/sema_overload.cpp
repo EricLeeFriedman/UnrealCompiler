@@ -961,6 +961,12 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                 if (!(pointee.flags & kTypeVariadic)) return conv_of(Rank::None);
             }
         }
+        if (may && t.kind == TypeKind::Pointer && type_of(s, canonical(s, t.a)).kind == TypeKind::Builtin && lambda_generic(s, f.a, f.d) == 0) {
+            // To "void*", from the pointer to its function.
+            Conv c = conv_of(Rank::User);
+            c.second_rank = Rank::Conversion;
+            return c;
+        }
         Conv c = conv_of(may ? Rank::Unknown : Rank::None);
         c.user_at_best = true;
         return c;
@@ -1323,8 +1329,16 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         if (to == 0 || is_unresolved(s, to)) return conv_of(Rank::Unknown);
         const Type tc = canonical_type(s, to);
         const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
-        // (A class may be made from a pointer to one of them: not followed.)
-        if ((refers ? canonical_type(s, tc.a) : tc).kind == TypeKind::Record) return conv_of(Rank::Unknown);
+        if ((refers ? canonical_type(s, tc.a) : tc).kind == TypeKind::Record) {
+            // (A class made from a pointer to one of them: which is not followed.)
+            bool none = true;
+            for (u32 i = 0; i < s->type_lists.data[arg.address_inst] && none; ++i) {
+                Expr pointer = {};
+                pointer.type = s->type_lists.data[arg.address_inst + 1 + i];
+                none = convert(s, pointer, to, user_ok, false, depth).rank == Rank::None;
+            }
+            return conv_of(none ? Rank::None : Rank::Unknown);
+        }
         const u32 one = function_of_set(s, arg, to);
         if (one == 0) return conv_of(Rank::None);
         if (refers && canonical_type(s, tc.a).kind == TypeKind::Function) return conv_of(Rank::Exact);
@@ -2039,6 +2053,26 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 made.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
                 made.list_element = canonical(s, at.a) & ~kQualMask;
                 return made;
+            }
+        }
+        if (arg.list_count == 1 && arg.list_nested == 0 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void &&
+            (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer || target_kind == TypeKind::Enum)) {
+            // One initializer of another type, "{1.5}" for a "const char* const&" or "{b}" for a "float&&": what it converts to by
+            // itself, bound to the reference. (Not told here for an object that has conversion functions.)
+            const QualType from = canonical(s, arg.type) & ~kQualMask;
+            const Type ft = type_of(s, from);
+            u32 fn = 0;
+            u32 fn_inst = 0;
+            if (ft.kind == TypeKind::Record && scalar_conversion(s, from, false, kConvertAny, &fn, &fn_inst) == 0) return conv_of(Rank::None);
+            if (ft.kind == TypeKind::Builtin || ft.kind == TypeKind::Enum || ft.kind == TypeKind::Pointer || ft.kind == TypeKind::MemberPointer) {
+                Expr element = expr_of_declared(s, arg.type, false);
+                element.category = arg.list_category;
+                element.is_null = arg.list_zero;
+                Conv c = convert(s, element, target & ~kQualMask, false, false, 0);
+                if (c.to_bool) return conv_of(Rank::Unknown);
+                c.is_ref = is_ref;
+                c.rref = tc.kind == TypeKind::RValueRef;
+                return c;
             }
         }
         if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);

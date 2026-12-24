@@ -10660,7 +10660,9 @@ Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
     }
     const Type ft = canonical_type(s, info.fn_type);
     const Type wanted = canonical_type(s, target);
-    if (wanted.kind != TypeKind::Pointer || (canonical(s, wanted.a) & ~kQualMask) != (canonical(s, info.fn_type) & ~kQualMask)) {
+    // (A "void*" is made of that pointer too.)
+    const bool to_void = wanted.kind == TypeKind::Pointer && canonical_type(s, wanted.a).kind == TypeKind::Builtin && canonical_type(s, wanted.a).builtin == Builtin::Void;
+    if (wanted.kind != TypeKind::Pointer || (!to_void && (canonical(s, wanted.a) & ~kQualMask) != (canonical(s, info.fn_type) & ~kQualMask))) {
         return fail(e, "a lambda converted to a pointer to a function of another type");
     }
     if (!m->lambdas.data[index].invoker) {

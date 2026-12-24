@@ -1933,6 +1933,11 @@ static int deduce_array_from_list(Deduction* d, QualType param, const Expr& list
             if (deduce_type(d, referred, made, 0)) return 1;
         }
     }
+    // (Of no initializers, "{}" for "const T (&)[3]": nothing is deduced.)
+    if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && list.list_count == 0 && list.designated == 0) {
+        const Type rt = type_of(s, canonical(s, ht.a));
+        if (rt.kind == TypeKind::Array && !(rt.flags & kTypeIncomplete)) return 1;
+    }
     if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && !list.list_uniform && list.list_count != 0) {
         // (Of initializers that are lists themselves, to an array whose element is a
         // parameter written, "to_array<tuple<int, int>>({{1, 3}, {3, 5}})": N from how
@@ -5028,7 +5033,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             const Type bare_type = ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef ? canonical_type(s, ht.a) : lt;
             TypeKind bare = bare_type.kind;
             u32 list_tmpl = bare_type.kind == TypeKind::Record && bare_type.d != 0 ? s->insts.data[bare_type.d].tmpl : 0;
-            bool not_a_list = lt.kind == TypeKind::Pointer || lt.kind == TypeKind::Param || bare == TypeKind::Param ||
+            bool not_a_list = lt.kind == TypeKind::Pointer || lt.kind == TypeKind::MemberPointer || lt.kind == TypeKind::Param || bare == TypeKind::Param ||
                               (list_tmpl != 0 && p->decls.data[list_tmpl].name != 0 && p->decls.data[list_tmpl].name < kNameSpecial &&
                                !str_eq(ident_text(s, p->decls.data[list_tmpl].name), str_lit("initializer_list")));
             // (Or a type named through a parameter, "const typename TReg<T>::RealType&": a context

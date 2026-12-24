@@ -7167,10 +7167,20 @@ static void judge_base_access(Typer* t, const OverloadResult& r, const Expr* arg
 }
 
 // How many base class subobjects of class `base` an object of class `derived` has, counting a
-// virtual base once however many ways it is reached; false if that is not known.
-static bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bool* virtual_seen, u32 depth) {
+// virtual base once however many ways it is reached; false if that is not known. `virtual_seen`: one of
+// those ways has a virtual base in it. `walked` holds the virtual bases that have been looked into.
+struct BaseCount {
+    Entity walked[64];
+    u32 walked_count;
+    u32 count;
+    bool virtual_seen;
+};
+
+UC_ASSERT_PLAIN_DATA(BaseCount);
+
+static bool count_base_subobjects(Sema* s, Entity base, Entity derived, BaseCount* c, u32 depth) {
     if (base.decl == derived.decl && base.inst == derived.inst) {
-        *count += 1;
+        ++c->count;
         return true;
     }
     if (depth > 1000) return false;
@@ -7182,13 +7192,26 @@ static bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bo
     if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &n, &why)) return false;
     for (u32 i = 0; i < n; ++i) {
         if (bases[i].decl == 0) return false;
-        u32 before = *count;
-        if (!base_subobjects(s, base, Entity{bases[i].decl, bases[i].inst}, count, virtual_seen, depth + 1)) return false;
-        if (bases[i].is_virtual && *count > before) {
-            if (*virtual_seen) *count = before;  // (a virtual base is one object)
-            *virtual_seen = true;
+        const Entity b = {bases[i].decl, bases[i].inst};
+        if (bases[i].is_virtual) {
+            bool again = false;
+            for (u32 k = 0; k < c->walked_count && !again; ++k) again = c->walked[k].decl == b.decl && c->walked[k].inst == b.inst;
+            if (again) continue;  // (one object, with all that is in it)
+            if (c->walked_count == 64) return false;
+            c->walked[c->walked_count++] = b;
         }
+        const u32 before = c->count;
+        if (!count_base_subobjects(s, base, b, c, depth + 1)) return false;
+        if (bases[i].is_virtual && c->count > before) c->virtual_seen = true;
     }
+    return true;
+}
+
+static bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bool* virtual_seen) {
+    BaseCount c = {};
+    if (!count_base_subobjects(s, base, derived, &c, 0)) return false;
+    *count = c.count;
+    *virtual_seen = c.virtual_seen;
     return true;
 }
 
@@ -7210,7 +7233,7 @@ static bool report_base_not_told(Typer* t, u32 tok, QualType from, QualType to, 
     } else {
         u32 count = 0;
         bool is_virtual = false;
-        if (!base_subobjects(s, source, target, &count, &is_virtual, 0) || count == 0 || (count == 1 && !is_virtual)) return false;
+        if (!base_subobjects(s, source, target, &count, &is_virtual) || count == 0 || (count == 1 && !is_virtual)) return false;
         if (count == 1) code = DiagCode::VirtualBaseToDerived;
     }
     sema_report(s, tok, DiagSeverity::Error, code);
@@ -11483,8 +11506,8 @@ static bool static_cast_certainly_invalid(Sema* s, QualType to, QualType from) {
     u32 down = 0;
     bool seen_up = false;
     bool seen_down = false;
-    if (!base_subobjects(s, Entity{tt.a, tt.d}, Entity{ft.a, ft.d}, &up, &seen_up, 0)) return false;
-    if (!base_subobjects(s, Entity{ft.a, ft.d}, Entity{tt.a, tt.d}, &down, &seen_down, 0)) return false;
+    if (!base_subobjects(s, Entity{tt.a, tt.d}, Entity{ft.a, ft.d}, &up, &seen_up)) return false;
+    if (!base_subobjects(s, Entity{ft.a, ft.d}, Entity{tt.a, tt.d}, &down, &seen_down)) return false;
     return up != 1 && down != 1;
 }
 

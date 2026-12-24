@@ -44,7 +44,7 @@ L0:
 
 @"?a@@3AEAHEA" = dso_local constant ptr @"?n@@3HA", align 8
 
-@"?b@@3AEAY02$$CBDEB" = dso_local constant ptr @.str.0, align 8
+@"?b@@3AEAY02$$CBDEA" = dso_local constant ptr @.str.0, align 8
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

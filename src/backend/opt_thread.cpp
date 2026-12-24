@@ -94,16 +94,29 @@ bool may_copy(const Thread* t, u32 block, u32* size) {
 
 // ---- what is known on the way ----------------------------------------------------------------------
 
-// Whether an i1 is known on the way from `from` to `to`: a branch on it led there. 0: no, 1: false, 2: true.
-u32 truth_on_way(const Thread* t, Operand v, u32 from, u32 to) {
+// What decides a branch: an i1, or whether `a` is `b` when there is no such value.
+struct Question { Operand v, a, b; };
+
+// What the i1 a branch goes by says of the question. 0: nothing, 1: the same, 2: the opposite.
+u32 says(const Thread* t, Operand decides, const Question& q) {
+    if (q.v) return decides == q.v;
+    if (!is_value(decides)) return 0;
+    const Inst& inst = t->in.insts[op_payload(decides) - 1];
+    if (inst.op != OP_ICMP || inst.a != q.a || inst.b != q.b || inst.sub > P_NE) return 0;
+    return inst.sub == P_EQ ? 1 : 2;
+}
+
+// Whether the answer is known on the way from `from` to `to`: a branch led there. 0: no, 1: false, 2: true.
+u32 truth_on_way(const Thread* t, const Question& q, u32 from, u32 to) {
     const Graph& g = t->g;
     u32 at = g.place[from], next = g.place[to];
     for (u32 steps = 0; steps < 16; steps++) {
         const Inst& end = end_of(t, g.order.data[at]);
-        if (end.op == OP_CONDBR && end.a == v && end.b != end.type && next != OPT_NONE) {
+        const u32 same = end.op == OP_CONDBR && end.b != end.type && next != OPT_NONE ? says(t, end.a, q) : 0;
+        if (same) {
             const u32 there = g.order.data[next];
-            if (end.b == there) return 2;
-            if (end.type == there) return 1;
+            if (end.b == there) return same == 1 ? 2 : 1;
+            if (end.type == there) return same;
         }
         if (at == 0) return 0;
         const bool one = g.first_pred[at + 1] - g.first_pred[at] == 1;
@@ -119,7 +132,7 @@ bool number_on_way(const Thread* t, Operand v, TypeId type, u32 block, u32 from,
     if (int_value(m, v, type, out)) return true;
     if (!is_value(v) || depth > 4) return false;
     if (!is_in(t, v, block)) {
-        const u32 truth = type == T_I1 ? truth_on_way(t, v, from, block) : 0;
+        const u32 truth = type == T_I1 ? truth_on_way(t, Question{v, 0, 0}, from, block) : 0;
         *out = truth == 2;
         return truth != 0;
     }
@@ -133,8 +146,16 @@ bool number_on_way(const Thread* t, Operand v, TypeId type, u32 block, u32 from,
             return number_on_way(t, given, type, block, from, depth + 1, out);
         }
         case OP_ICMP:
-            if (m->types.data[inst.type].kind != TY_INT || !number_on_way(t, inst.a, inst.type, block, from, depth + 1, &a) ||
-                !number_on_way(t, inst.b, inst.type, block, from, depth + 1, &b)) return false;
+            if (m->types.data[inst.type].kind != TY_INT && inst.type != T_PTR) return false;
+            if (!number_on_way(t, inst.b, inst.type, block, from, depth + 1, &b)) return false;
+            if (!number_on_way(t, inst.a, inst.type, block, from, depth + 1, &a)) {
+                // (What it is may not be known, but that it is not that.)
+                const Operand is = is_in(t, inst.a, block) && t->in.insts[op_payload(inst.a) - 1].op == OP_PHI ? entry_of(t, t->in.insts[op_payload(inst.a) - 1], from) : inst.a;
+                if (inst.sub > P_NE || !is_value(is) || is_in(t, is, block) || is_in(t, inst.b, block)) return false;
+                const u32 equal = !b && t->in.insts[op_payload(is) - 1].op == OP_ALLOCA ? 1 : truth_on_way(t, Question{0, is, inst.b}, from, block);
+                *out = (equal == 2) == (inst.sub == P_EQ);
+                return equal != 0;
+            }
             if (inst.type == T_I1 && inst.sub >= P_SGT) a = -a, b = -b;  // (one bit is its own sign)
             *out = compare_ints(inst.sub, a, b);
             return true;

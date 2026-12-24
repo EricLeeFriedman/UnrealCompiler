@@ -616,7 +616,7 @@ class Program:
             return f"{to} {r.choice(('<<', '>>'))}= {r.randrange(INTS[type][0])};"
         if INTS[type][0] < 32 or type[0] == "u":  # (the sum is of ints, which it can't overflow)
             small = Value(f"({type if type[0] == 'u' else 'i16'})(i16){a.text}", "i16")
-            return f"{to} {r.choice('+-')}= {small.text};" if r.random() < .5 else f"{to}{r.choice(('++', '--'))};"
+            return f"{to} {r.choice('+-')}= {small.text};" if r.random() < .5 else f"({to}){r.choice(('++', '--'))};"
         return f"{to} = {a.text};"
 
     def block(self, level, loop):

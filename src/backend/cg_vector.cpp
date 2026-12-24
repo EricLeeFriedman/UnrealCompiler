@@ -851,7 +851,7 @@ bool vector_asks_first(FnCg* c, const Inst& inst) {
     i64 at = 0;
     switch (inst.op) {
         case OP_SHUFFLEVECTOR:
-            if (widens_half(c, inst)) return true;
+            if (takes_half(c, inst)) return true;
             return has_feature(c, FA_SSSE3) && in_register(x[inst.a + 2]) && !is_mask(type_info(c, x[inst.a + 2])) &&
                    (in_register(inst.type) || (c->values[&inst - c->insts].flags & VF_DEFERRED));
         case OP_EXTRACTELEMENT: return in_register(x[inst.b]) && const_int(c, x[inst.b + 1], x[inst.b + 2], &at) && at >= 0 && at < lanes_of(c, x[inst.b]).count;

@@ -196,7 +196,16 @@ bool shuffle_with_zero(FnCg* c, Reg to, Reg x, const u8* bytes) {
 
 }  // namespace
 
-bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* wanted, bool y_is_zero) {
+void order_four(FnCg* c, Reg to, Reg x, u8 order, bool floats) {
+    const bool sse3 = floats && has_feature(c, FA_SSSE3);
+    if (sse3 && order == 0x44) x_rr(&c->a, X_MOVDDUP, to, x);
+    else if (sse3 && order == 0xA0) x_rr(&c->a, X_MOVSLDUP, to, x);
+    else if (sse3 && order == 0xF5) x_rr(&c->a, X_MOVSHDUP, to, x);
+    else if (floats) { move_x(c, to, x); x_rri(&c->a, X_SHUFPS, to, to, order); }
+    else x_rri(&c->a, X_PSHUFD, to, x, order);
+}
+
+bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* wanted, bool y_is_zero, bool floats) {
     Asm* a = &c->a;
     u8 bytes[16] = {}, lanes[16] = {};
     bool any_x = false, any_y = false;
@@ -248,7 +257,8 @@ bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* wanted, bool y_is_ze
             return true;
         }
         if (log == 2 && !any_y) {
-            x_rri(a, X_PSHUFD, to, x, control(lanes));
+            const bool odd = lane_is(lanes[0], 1) && lane_is(lanes[1], 1) && lane_is(lanes[2], 3) && lane_is(lanes[3], 3);
+            order_four(c, to, x, odd ? u8{0xF5} : control(lanes), floats);
             return true;
         }
         if (log == 3 && any_y && lane_is(lanes[0], 2) && lane_is(lanes[1], 1)) {
@@ -496,6 +506,8 @@ bool one_shuffle(FnCg* c, const Inst& inst, OneShuffle* out) {
     *out = {};
     if (v.count == 4) {
         out->order = static_cast<u8>(lanes[0] | lanes[1] << 2 | lanes[2] << 4 | lanes[3] << 6);
+        out->twice = out->order == 0x44 || out->order == 0xEE;
+        out->element = out->order == 0xEE;
         return true;
     }
     if (x[3] == ~0u) lanes[0] = lanes[1];
@@ -535,6 +547,21 @@ bool widens_half(FnCg* c, const Inst& inst) {
     return true;
 }
 
+// Whether it is them twice.
+static bool doubles_half(FnCg* c, const Inst& inst) {
+    const u32* x = c->extra + inst.a;
+    const TyInfo ti = type_info(c, inst.type);
+    if (!is_half(c, x[2]) || ti.cls != C_XMM || ti.size != 16 || is_mask(ti) || !is_value(x[0])) return false;
+    const VecInfo from = lanes_of(c, x[2]), to = lanes_of(c, inst.type);
+    if (!has_sse_lanes(to) || from.stride != to.stride) return false;
+    for (u32 k = 0; k < to.count; k++) {
+        if (x[3 + k] != ~0u && x[3 + k] != k % from.count) return false;
+    }
+    return true;
+}
+
+bool takes_half(FnCg* c, const Inst& inst) { return widens_half(c, inst) || doubles_half(c, inst); }
+
 bool is_aligned_16(FnCg* c, const Inst& load) {
     return ((load.flags & MEM_ALIGN) ? u64{1} << ((load.flags & MEM_ALIGN) - 1) : type_align(c->m, load.type)) >= 16;
 }
@@ -567,10 +594,13 @@ void gen_shuffle(FnCg* c, u32 i, const Inst& inst) {
         def_done(c, i);
         return;
     }
-    if (widens_half(c, inst)) {
+    if (const bool once = widens_half(c, inst); once || doubles_half(c, inst)) {
         const Mem m = is_memory(c, x[0]) ? use_loaded(c, x[0]) : use_mem(c, x[0], x[2]);
         consume(c, x[0]);
-        x_load(&c->a, 8, def_reg(c, i), m);
+        const Reg to = def_reg(c, i);
+        if (once || !has_feature(c, FA_SSSE3)) x_load(&c->a, 8, to, m);
+        else x_rm(&c->a, X_MOVDDUP, to, m);
+        if (!once && !has_feature(c, FA_SSSE3)) x_rr(&c->a, X_MOVLHPS, to, to);
         def_done(c, i);
         return;
     }
@@ -619,7 +649,7 @@ void gen_shuffle(FnCg* c, u32 i, const Inst& inst) {
         const Reg spare = has_feature(c, FA_SSSE3) ? NO_REG : take_x(c);
         // (Only of bytes without SSSE3 can there be no way: that is asked with a register to spare.)
         if (spare != NO_REG) {
-            if (!shuffle_bytes(c, spare, r[0], r[1], s.bytes, second_zero)) {
+            if (!shuffle_bytes(c, spare, r[0], r[1], s.bytes, second_zero, from.kind == TY_FLOAT || from.kind == TY_DOUBLE)) {
                 shuffle_in_memory(c, i, inst);
                 return;
             }
@@ -631,7 +661,7 @@ void gen_shuffle(FnCg* c, u32 i, const Inst& inst) {
         consume(c, x[0]);
         consume(c, x[1]);
         Reg to = def_reg(c, i, r[0]);
-        shuffle_bytes(c, to, r[0], r[1], s.bytes, second_zero);
+        shuffle_bytes(c, to, r[0], r[1], s.bytes, second_zero, from.kind == TY_FLOAT || from.kind == TY_DOUBLE);
         def_done(c, i);
         return;
     }
@@ -646,7 +676,7 @@ void gen_shuffle(FnCg* c, u32 i, const Inst& inst) {
         if (s.count == 0) continue;
         load_chunk(c, first, s.o[0], x[2], s.at[0]);
         if (s.count == 2) load_chunk(c, second, s.o[1], x[2], s.at[1]);
-        shuffle_bytes(c, to, first, second, s.bytes, false);
+        shuffle_bytes(c, to, first, second, s.bytes, false, from.kind == TY_FLOAT || from.kind == TY_DOUBLE);
         x_store(&c->a, 16, mem_plus(out, static_cast<i32>(16 * n)), to);
     }
     consume(c, x[0]);
@@ -680,7 +710,7 @@ u32 defined_lanes(FnCg* c, Operand o, TypeId type) {
         if (is_undef(c, o)) return lanes;
         if (!is_value(o)) return ~0u;
         const Inst& inst = c->insts[op_payload(o) - 1];
-        if (inst.op != OP_INSERTELEMENT || inst.type != type) return ~0u;
+        if (inst.op != OP_INSERTELEMENT || inst.type != type || (inst.flags & INSERT_ALONE)) return ~0u;
         const u32* x = c->extra + inst.a;
         i64 at = 0;
         if (!const_int(c, x[2], x[3], &at) || at < 0 || at > 31) return ~0u;
@@ -802,7 +832,7 @@ void gen_extractelement(FnCg* c, u32 i, const Inst& inst) {
         if (result->cls == C_XMM) {
             Reg to = def_reg(c, i, from);
             if (at == 0) move_x(c, to, from);
-            else x_rri(a, X_PSHUFD, to, from, static_cast<u8>(v.bits == 64 ? 0xEE : at * 0x55));
+            else order_four(c, to, from, static_cast<u8>(v.bits == 64 || at == 2 ? 0xEE : at == 1 ? 0xF5 : 0xFF), true);
         } else if (v.bits >= 32 && !mask) {
             if (at) {
                 part = XSCRATCH;
@@ -841,6 +871,7 @@ void gen_insertelement(FnCg* c, u32 i, const Inst& inst) {
     i64 at = 0;
     if (ti.cls == C_XMM && !is_mask(ti) && const_int(c, x[2], x[3], &at) && at >= 0 && at < v.count) {
         const bool alone = at == 0 && is_zero_vector(c, x[0]);
+        const u8 zeroes = inst.flags & INSERT_ALONE ? static_cast<u8>(14 & ~(1u << at)) : u8{0};  // (elements that become zero)
         if (is_memory(c, x[1])) {
             const Mem m = use_loaded(c, x[1]);
             const bool fresh = at == 0 && (alone || is_undef(c, x[0]));
@@ -854,7 +885,7 @@ void gen_insertelement(FnCg* c, u32 i, const Inst& inst) {
                 move_x(c, to, base);
                 if (v.bits == 64 && at == 1) x_rm(a, X_MOVHPS, to, m);
                 else if (v.bits == 64) x_rmi(a, X_PINSRD | E_W, to, m, 0);
-                else x_rmi(a, v.kind == TY_FLOAT ? X_INSERTPS : X_PINSRD, to, m, static_cast<u8>(v.kind == TY_FLOAT ? at << 4 : at));
+                else x_rmi(a, v.kind == TY_FLOAT ? X_INSERTPS : X_PINSRD, to, m, static_cast<u8>(v.kind == TY_FLOAT ? at << 4 | zeroes : at));
             }
             def_done(c, i);
             return;
@@ -875,6 +906,15 @@ void gen_insertelement(FnCg* c, u32 i, const Inst& inst) {
             consume(c, x[1]);
             const Reg to = def_reg(c, i, base);
             sse_three(c, X_INSERTPS, to, base, base, 1 << at);
+            def_done(c, i);
+            return;
+        }
+        if (inst.flags & INSERT_ALONE) {
+            const Reg base = use_reg(c, x[0], inst.type), other = use_reg(c, x[1], v.elem);
+            consume(c, x[0]);
+            consume(c, x[1]);
+            const Reg to = def_reg(c, i, base);
+            sse_three(c, X_INSERTPS, to, base, other, static_cast<i32>(at << 4 | zeroes));
             def_done(c, i);
             return;
         }

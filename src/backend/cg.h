@@ -367,6 +367,8 @@ Operand first_operand(FnCg* c, const Inst& inst);
 bool made_in_place(FnCg* c, const Inst& inst);
 void find_passed(FnCg* c);  // fills FnCg::passed_in
 // Flags of an OP_MUL of 64 bits that only `analyze` sets: the upper half of the whole product is wanted.
+// Set by drop_names on an insertelement whose vector is the number in its first element: there are zeroes in the others.
+constexpr u16 INSERT_ALONE = 1u << 14;
 constexpr u16 MUL_HIGH = 1u << 14, MUL_HIGH_SIGNED = 1u << 15;
 // (cg_registers.cpp) Gives registers to the variables that matter most. `exact`: a value has its own
 // only where `uses` say that it is live, and else in every block from its first to its last.
@@ -684,7 +686,10 @@ void bits_to_mask(FnCg* c, Reg to, Reg bits, u32 count);
 
 // (cg_shuffle.cpp) The bytes of `to`, each from x (0 to 15) or y (16 to 31), or any (0xFF). `to` may be x, not y.
 // False, and nothing done, when it would be no better than through memory. Changes XSCRATCH and SCRATCH.
-bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* bytes, bool y_is_zero);
+bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* bytes, bool y_is_zero, bool floats);
+// The four numbers of 32 bits of x in another order (the control byte of pshufd). `floats` says what they are: many processors
+// take a cycle more to bring a number from an instruction for integers to one for floating point.
+void order_four(FnCg* c, Reg to, Reg x, u8 order, bool floats);
 // What a shuffle of up to 8 bytes takes from one vector in a register: what makes the lanes wider can read them there.
 struct VectorPart {
     Operand vector;
@@ -697,6 +702,8 @@ bool part_of_vector(FnCg* c, const Inst& shuffle, VectorPart* out);
 // Whether a shuffle's result is the 8 bytes of a vector in memory, as they are there, with anything above: what is made
 // is a load of 8 bytes, which leaves zeroes above.
 bool widens_half(FnCg* c, const Inst& shuffle);
+// The same, or those 8 bytes twice.
+bool takes_half(FnCg* c, const Inst& shuffle);
 // (cg_vector_cast.cpp) Whether a cast of the part does that.
 bool casts_part(FnCg* c, const Inst& cast);
 // Whether one is made with vector instructions, not an element at a time.

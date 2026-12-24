@@ -465,7 +465,7 @@ void gen_vector_cast(FnCg* c, u32 i, const Inst& inst) {
             from = use_reg(c, part.vector, part.type);
             if (!part.low) {
                 const Reg own = take_x(c);
-                shuffle_bytes(c, own, from, from, part.bytes, false);
+                shuffle_bytes(c, own, from, from, part.bytes, false, false);
                 from = own;
             }
         } else {

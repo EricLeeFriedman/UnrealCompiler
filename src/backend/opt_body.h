@@ -216,8 +216,9 @@ bool opt_clean(Opt* o, const View& in, Body* out);
 bool opt_thread(Opt* o, const View& in, Body* out);  // of what opt_clean wrote; opt_rebuild has to follow
 bool opt_widen(Opt* o, Body* b, Body* out);  // of what opt_clean wrote, which it changes when it returns true
 bool opt_hoist(Opt* o, const View& in, Body* out);  // of what opt_clean wrote
-bool opt_address(Opt* o, Body* b, Body* out);  // of what the others wrote, as the last but two
-bool opt_compare(Opt* o, Body* b, Body* out);  // of that, as the last
+bool opt_address(Opt* o, Body* b, Body* out);  // of what the others wrote, as the last but three
+bool opt_compare(Opt* o, Body* b, Body* out);  // of that
+bool opt_lanes(Opt* o, Body* b, Body* out);  // of that, as the last
 // (These two in place, on the module, when all functions are done.)
 void opt_join(Opt* o, const Function& f, const View& v);
 void opt_tail(Opt* o, const Function& f, const View& v);

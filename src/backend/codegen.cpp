@@ -274,11 +274,7 @@ bool has_free_xmm(const FnCg* c) {
     return false;
 }
 
-void claim(FnCg* c, Reg r) {
-    if (c->lent && (c->lent[c->at] & LENT & reg_bit(r))) {
-        cg_fail(c, "an instruction that needs a register a variable has");
-        c->out_of_registers = true;
-    }
+void vacate(FnCg* c, Reg r) {
     if (c->owner[r]) {
         Value* v = &c->values[c->owner[r] - 1];
         u32 free = class_mask(c, v->cls) & ~c->locked & ~c->taken & ~reg_bit(r);
@@ -303,6 +299,14 @@ void claim(FnCg* c, Reg r) {
     }
     c->taken |= reg_bit(r);
     c->locked |= reg_bit(r);
+}
+
+void claim(FnCg* c, Reg r) {
+    if (c->lent && (c->lent[c->at] & LENT & reg_bit(r))) {
+        cg_fail(c, "an instruction that needs a register a variable has");
+        c->out_of_registers = true;
+    }
+    vacate(c, r);
 }
 
 bool const_int(FnCg* c, Operand o, TypeId t, i64* out) {

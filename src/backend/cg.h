@@ -500,6 +500,8 @@ bool has_free_xmm(const FnCg* c);
 inline Reg take_x(FnCg* c) { return take_reg(c, C_XMM); }
 // This very register, its value (if any is still needed) moved elsewhere.
 void claim(FnCg* c, Reg r);
+// The same where variables may have that register in this block, but the one that has it now is what is wanted there, or none has.
+void vacate(FnCg* c, Reg r);
 
 // The register that holds operand `o` of type `t` (loaded, or made, if it was not in one), locked.
 // It must not be written: other uses may follow.
@@ -758,7 +760,7 @@ bool address_parts(FnCg* c, const Inst& inst, Operand* base, Operand* index, u64
 Operand lanes_read(FnCg* c, const Inst& inst);
 void gen_shuffle(FnCg* c, u32 i, const Inst& inst);
 bool is_packed_vector(FnCg* c, TypeId t);  // of i1, i2 or the like: in memory bits without gaps, in the frame whole bytes for each
-void check_whole_bytes(FnCg* c, TypeId t);  // (one of more than 64 bits, but for those of i1, is refused)
+void check_whole_bytes(FnCg* c, TypeId t);  // (one of more than 64 bits is refused when an element would be in two words)
 void gen_packed_vector_load(FnCg* c, u32 i, const Inst& inst);   // (of those that are not masks)
 void gen_packed_vector_store(FnCg* c, const Inst& inst);
 void load_mask(FnCg* c, Reg to, const Mem& m, u32 count);        // between a mask and its bits in memory

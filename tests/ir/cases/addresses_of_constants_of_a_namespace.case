@@ -1,0 +1,69 @@
+// "&Name" of a const number or pointer: the variable itself, one for all that ask.
+namespace n0 {
+extern const char* const j; const char* const j = "y"; const char* const& k = j; int run() { return k[0]; }
+}
+namespace n1 {
+const char* const j = "y"; const char* const& k = j; int run() { return k[0] + (&k == &j); }
+}
+namespace n2 {
+int* const j = nullptr; int* const& k = j; const int z = 4; const int& y = z; const int w[2] = {1, 2}; const int& v = w[1]; constexpr double dd = 2; const double& de = dd; int run() { return (k == nullptr) + y + v + (int)de; }
+}
+namespace n3 {
+const char* const j = "y"; static const char* const l = "z"; constexpr const char* m = "w"; int run() { const char* const* p = &j; const char* const& q = l; const char* const* r = &m; return **p + *q + **r + (p == &j); }
+}
+namespace n4 {
+const char* const j = "y"; const char* const* p = &j; static const char* const l = "z"; const char* const& q = l; int run() { return **p + *q + (p == &j); }
+}
+namespace n5 {
+int g = 4; int* const a = &g; int* const* p = &a; int* const& q = a; void f() {} void (*const h)() = f; void (*const* k)() = &h; int run() { return **p + *q + (*k == f) + (p == &q); }
+}
+namespace n6 {
+int n = 2; const double x = n * 2.5; const double* p = &x; const float y = 1.0f / 3; const float& z = y; const float* zz = &y; int run() { return (int)(*p * 10) + (int)(z * 10) + (zz == &z); }
+}
+namespace n7 {
+int f() { return 6; } const int x = f(); const int* p = &x; const int& r = x; int run() { return *p + r + (p == &r) + (&x == p); }
+}
+namespace n8 {
+struct T { const char* const* n; int k; }; const char* const a = "aa"; const char* const b = "bc"; const T t[] = {{&a, 1}, {&b, 2}}; int run() { return (*t[1].n)[1] + t[0].k; }
+}
+namespace n9 {
+template <class T> struct A { static constexpr const char* n = "q"; static constexpr T v = 5; static constexpr double d = 2.5; }; struct B { static constexpr const char* n = "r"; static const char* const w; }; const char* const B::w = "s"; int run() { const char* const* p = &A<int>::n; const char* const& q = A<int>::n; const char* const* r = &B::n; const int& k = A<int>::v; const double& d = A<int>::d; return **p + *q + (p == &q) + **r + k + (int)(d * 2) + **&B::w; }
+}
+namespace n10 {
+thread_local int t = 3; int* const p = &t; int run() { int* const* q = &p; return **q; }
+}
+namespace n11 {
+namespace A { namespace { const char* const s = "k"; } inline namespace v1 { extern const char* const t; const char* const t = "m"; } const char* const* all[] = {&s, &t}; } int run() { return **A::all[0] + **A::all[1]; }
+}
+namespace n12 {
+struct S { int a, b; int f() { return a; } }; int S::* const m = &S::b; int (S::* const f)() = &S::f; int S::* const* pm = &m; int (S::* const& rf)() = f; int run() { S s{1, 2}; return s.*m + s.**pm * 10 + (s.*rf)() * 100 + (s.*f)(); }
+}
+namespace n13 {
+enum E { a = 3 }; const E e = a; const E* pe = &e; const float f = 1.5f; const float* const pf = &f; const float* const* ppf = &pf; const bool b = true; const bool& rb = b; const long double ld = 2; const long double* pl = &ld; int run() { return *pe + (int)(**ppf * 2) + rb + (int)*pl; }
+}
+namespace n14 {
+const volatile int v = 3; volatile int w = 4; const volatile int* pv = &v; int run() { w = w + 1; return *pv + w + v; }
+}
+namespace n15 {
+const char* const n[] = {"a", "bb", "ccc"}; const char* const* const e = n + 3; const char* const* const* pe = &e; int run() { int r = 0; for (auto p = n; p != *pe; ++p) r = r * 10 + (*p)[0]; return r + (int)(e - n); }
+}
+int run() {
+    unsigned r = 0;
+    r = r * 31 + static_cast<unsigned>(n0::run());
+    r = r * 31 + static_cast<unsigned>(n1::run());
+    r = r * 31 + static_cast<unsigned>(n2::run());
+    r = r * 31 + static_cast<unsigned>(n3::run());
+    r = r * 31 + static_cast<unsigned>(n4::run());
+    r = r * 31 + static_cast<unsigned>(n5::run());
+    r = r * 31 + static_cast<unsigned>(n6::run());
+    r = r * 31 + static_cast<unsigned>(n7::run());
+    r = r * 31 + static_cast<unsigned>(n8::run());
+    r = r * 31 + static_cast<unsigned>(n9::run());
+    r = r * 31 + static_cast<unsigned>(n10::run());
+    r = r * 31 + static_cast<unsigned>(n11::run());
+    r = r * 31 + static_cast<unsigned>(n12::run());
+    r = r * 31 + static_cast<unsigned>(n13::run());
+    r = r * 31 + static_cast<unsigned>(n14::run());
+    r = r * 31 + static_cast<unsigned>(n15::run());
+    return static_cast<int>(r);
+}

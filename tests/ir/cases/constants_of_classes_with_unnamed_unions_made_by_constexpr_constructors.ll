@@ -20,43 +20,19 @@ L2:
   %t6 = phi i1 [ false, %L0 ], [ %t5, %L1 ]
   br i1 %t6, label %L3, label %L4
 L3:
-  %t7 = call float @"?Sum@LC@@QEBAMXZ"(ptr @"?Grey@@3ULC@@B")
-  %t8 = fcmp oeq float %t7, 0x4000000000000000
+  %t7 = fcmp oeq float 0x4000000000000000, 0x4000000000000000
   br label %L4
 L4:
-  %t9 = phi i1 [ false, %L2 ], [ %t8, %L3 ]
-  br i1 %t9, label %L5, label %L6
+  %t8 = phi i1 [ false, %L2 ], [ %t7, %L3 ]
+  br i1 %t8, label %L5, label %L6
 L5:
   br label %L7
 L6:
   br label %L7
 L7:
-  %t10 = phi i32 [ 0, %L5 ], [ 1, %L6 ]
-  ret i32 %t10
+  %t9 = phi i32 [ 0, %L5 ], [ 1, %L6 ]
+  ret i32 %t9
 }
-
-define linkonce_odr dso_local float @"?Sum@LC@@QEBAMXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load float, ptr %t0, align 4
-  %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = getelementptr inbounds i8, ptr %t2, i64 4
-  %t4 = load float, ptr %t3, align 4
-  %t5 = fadd float %t1, %t4
-  %t6 = load ptr, ptr %this.addr, align 8
-  %t7 = getelementptr inbounds i8, ptr %t6, i64 8
-  %t8 = load float, ptr %t7, align 4
-  %t9 = fadd float %t5, %t8
-  %t10 = load ptr, ptr %this.addr, align 8
-  %t11 = getelementptr inbounds i8, ptr %t10, i64 12
-  %t12 = load float, ptr %t11, align 4
-  %t13 = fadd float %t9, %t12
-  ret float %t13
-}
-
-$"?Sum@LC@@QEBAMXZ" = comdat any
 
 $"?Default@Style@@2ULC@@B" = comdat any
 

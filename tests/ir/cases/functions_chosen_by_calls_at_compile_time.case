@@ -1,0 +1,145 @@
+// The function a call made at compile time runs, numbers it converts from and to floating types, and
+// references that calls return. The value of a floating constant is used where it is read.
+namespace n0 {
+constexpr float g1(float x){return x*2;} constexpr float A=g1(90); constinit float B=g1(1)+1; static_assert(g1(2)==4); constexpr double g2(double x,int y=2){return x*y;} constexpr double C=g2(3); constexpr float g3(const float&x){return x;} constexpr float D=g3(4); constexpr float g4(float&&x){x+=1;return x;} constexpr float E=g4(4); int arr[(int)g1(3)]; int run(){return (int)(A+B+C+D+E)+sizeof(arr);}
+}
+namespace n1 {
+constexpr int g1(int x){return x*2;} constexpr int A=g1(2.75); constexpr int g2(const int&x){return x;} constexpr int B=g2(-3.5f); constexpr unsigned char g3(unsigned char c){return c;} constexpr int C=g3(200.9); constexpr bool g4(bool b){return b;} constexpr int D=g4(0.5)+g4(0.0); int run(){return A*1000+B*10+C+D;}
+}
+namespace n2 {
+constexpr int f(int){return 1;} constexpr int f(double){return 2;} constexpr int f(long long){return 3;} constexpr int f(const char*){return 4;} constexpr int f(bool){return 5;}
+enum E{e1};enum class F{a};enum S:short{s1}; constexpr int A=f(1)+f('a')*10+f(1.5f)*100+f(true)*1000+f("x")*10000+f((short)2)*100000+f(e1)*1000000+f(s1)*10000000; constexpr int B=f(1ll)+f(nullptr==nullptr)*10; int run(){return A+B;}
+}
+namespace n3 {
+constexpr int f(float){return 1;} constexpr int f(double){return 2;} constexpr int f(long double){return 3;} template<class T> constexpr int g(T){return 1;} constexpr int g(double){return 2;} constexpr int h(float){return 1;} constexpr int h(unsigned long long){return 2;}
+constexpr int A=f(1.f)+f(1.0)*10+f(1.0L)*100+g(1)*1000+g(1.0)*10000+g(1.f)*100000+h(1.0f)*1000000+h(1ull)*10000000; int run(){return A;}
+}
+namespace n4 {
+constexpr int f(int){return 1;} constexpr int f(long){return 2;} constexpr int f(unsigned){return 3;} constexpr int f(unsigned long long){return 4;}
+constexpr int A=f((short)1)+f((unsigned short)1)*10+f('c')*100+f(1u)*1000+f(1l)*10000+f(true)*100000; int run(){return A;}
+}
+namespace n5 {
+struct S{constexpr int f(float)const{return 1;}constexpr int f(int)const{return 2;}constexpr int f(int,float=1)const=delete;}; struct T{constexpr int f(float x)const{return (int)(x*2);}constexpr int f(const T&)const{return 7;}static constexpr float s(float x){return x/2;}constexpr int operator()(double d)const{return (int)(d*4);}constexpr int operator[](float i)const{return (int)i;}}; constexpr T t; constexpr int A=t.f(3)+t.f(t)*10+(int)(T::s(5)*100)+t(2)*1000+t[4]*100000; int run(){return A;}
+}
+namespace n6 {
+template<class T> constexpr T Clamp(T x,T a,T b){return x<a?a:x>b?b:x;} constexpr float Lerp(float a,float b,float t){return a+(b-a)*t;} constexpr float Deg(float r){return r*57.29578f;} constexpr float K=Lerp(0,10,0.25f)+Deg(1)+Clamp(5.f,0.f,3.f); struct V{float x,y;constexpr V(float a,float b):x(a),y(b){}}; constexpr float dot(V a,V b){return a.x*b.x+a.y*b.y;} constexpr float M=dot(V(1,2),{3,4}); int run(){return (int)(K*1000)+(int)M*1000000;}
+}
+namespace n7 {
+constexpr double pw(double b,int e){double r=1;while(e-->0)r*=b;return r;} int a[(int)pw(2,5)]; template<int N> struct I{static constexpr int v=N;}; enum{X=(int)pw(3,3)}; int run(){switch(27){case (int)pw(3,3):return sizeof(a)+I<(int)pw(2,4)>::v+X;}return 0;}
+}
+namespace n8 {
+namespace n{struct A{int k;friend constexpr int g(A a,float f){return a.k+(int)(f*2);}};constexpr int g(A a,int f){return a.k*10+f;}constexpr int k(A,double d){return (int)(d*2);}} constexpr n::A a{3}; constexpr int A=g(a,2)*100+g(a,2.f)+k(a,3)*10000; int run(){return A;}
+}
+namespace n9 {
+constexpr int f(float a,int b=2,double c=3){return (int)(a*100+b*10+c);} template<class...T> constexpr float sum(T...t){return (0.f+...+t);} constexpr float avg(float a,float b){return (a+b)/2;} constexpr int A=f(1)+f(1,1)+f(1,1,1)*1000+(int)(sum(1,2.5f,3)*100000)+(int)(avg(1,2)*2); int run(){return A;}
+}
+namespace n10 {
+struct V{int a[4]{1,2,3,4};constexpr int&at(int i){return a[i];}constexpr const int&at(int i)const{return a[i];}constexpr int&front(){return at(0);}}; constexpr void sw(int&a,int&b){int t=a;a=b;b=t;} constexpr void inc(int&a){++a;} constexpr int two(const int&a,int b){return a*10+b;}
+constexpr int f(){V v;sw(v.at(0),v.at(1));inc(v.at(2));int i=0;sw(v.at(i++),v.at(i++));inc(v.front());const V&c=v;return two(c.at(1),v.at(1)+=5)*10000+v.a[0]*1000+v.a[1]*100+v.a[2]*10+v.a[3];} constinit int v=f();int run(){return v;}
+}
+namespace n11 {
+constexpr int g=3; struct S{int i=2;constexpr const double&d()const{return tmp;}double tmp=1.5;constexpr const int&k()const{return g;}constexpr operator int&(){return i;}}; constexpr double two(const double&a,double b){return a*10+b;} constexpr int ti(const int&a,int b){return a*10+b;}
+constexpr int f(){S s;return (int)(two(s.d(),s.tmp+=1)*100)+ti(s.k(),s.i++)+ti(s,++s.i);} constinit int v=f();int run(){return v;}
+}
+namespace n12 {
+constexpr int idv(int x){return x;} constexpr const int&idr(const int&x){return x;} template<class T>constexpr T&&mv(T&x){return static_cast<T&&>(x);} constexpr int two(const int&a,const int&b){return a*10+b;} constexpr int take(int&&a,int b){a+=b;return a;}
+constexpr int f(){int i=1;int r=two(idv(i),++i);r=r*100+two(idr(i),i+=2);r=r*100+take(mv(i),i++);return r*100+two(idr(i),idr(i))+i;} constinit int v=f();int run(){return v;}
+}
+namespace n13 {
+constexpr int&pick(int&a,int&b,bool c){return c?a:b;} constexpr int&bump(int&a){return ++a;} constexpr int&setr(int&a,int v){return a=v;} constexpr void add(int&a,int b){a+=b;}
+constexpr int f(){int a=1,b=2;add(pick(a,b,true),5);add(pick(a,b,false),pick(a,b,true));add(bump(a),bump(a));add(setr(b,4),3);return a*100+b;} constinit int v=f();int run(){return v;}
+}
+namespace n14 {
+template<class T,int N> constexpr T&nth(T(&a)[N],int i){return a[i];} constexpr const char&ch(const char*s,int i){return s[i];} constexpr int eq(const char&a,const char&b){return a==b;} constexpr void add(int&a,int b){a+=b;}
+constexpr int f(){int a[3]{1,2,3};add(nth(a,1),nth(a,2));add(nth(a,0),1);return a[0]*100+a[1]*10+a[2]+eq(ch("abc",0),ch("abd",0))*1000+eq(ch("abc",2),ch("abd",2))*2000;} constinit int v=f();int run(){return v;}
+}
+namespace n15 {
+struct Q{int d[8]{};int h=0,t=0;constexpr void push(const int&v){d[t++]=v;}constexpr int pop(){return d[h++];}constexpr int&front(){return d[h];}};
+constexpr int two(const int&a,int b){return a*10+b;} constexpr int f(){Q q;q.push(1);q.push(2);q.push(q.front());int r=two(q.front(),q.pop());q.push(q.pop()+q.front());return r*1000+q.d[3]*100+two(q.d[0],q.d[0]=9);} constinit int F=f();int run(){return F;}
+}
+namespace n16 {
+struct O{int s=0;constexpr O&put(const int&x,int y){s=s*10+x+y;return *this;}}; constexpr int f(){O o;int i=1;o.put(i,i++).put(i,1).put(i++,i);return o.s;} constinit int v=f();int run(){return v;}
+}
+namespace n17 {
+template<class T> constexpr void swp(T&a,T&b){T t=(T&&)a;a=(T&&)b;b=(T&&)t;}
+template<class T,int N> struct Arr{T d[N];constexpr T&operator[](int i){return d[i];}constexpr const T&operator[](int i)const{return d[i];}constexpr T*begin(){return d;}constexpr T*end(){return d+N;}};
+template<class T,int N> constexpr Arr<T,N> sorted(Arr<T,N> a){for(int i=0;i<N;++i)for(int j=i+1;j<N;++j)if(a[j]<a[i])swp(a[i],a[j]);return a;}
+template<class T,int N> constexpr Arr<T,N> reversed(Arr<T,N> a){T*b=a.begin(),*e=a.end();while(b!=e&&b!=--e)swp(*b++,*e);return a;}
+constexpr auto A=sorted(Arr<int,5>{{3,1,5,2,4}});constexpr auto B=reversed(A);int run(){static_assert(B[0]==5);return A[0]+B[1]*10+B[4]*100;}
+}
+namespace n18 {
+struct S{const char*p;int n;constexpr S(const char*s):p(s),n(0){while(s[n])++n;}constexpr char at(int i)const{return p[i];}};
+constexpr unsigned mix(unsigned h,unsigned char c){return (h^c)*16777619u;} constexpr unsigned hash(S s){unsigned h=2166136261u;int i=0;while(i<s.n)h=mix(h,s.at(i++));return h;}
+constexpr bool take(const S&s,int&pos,char c){return pos<s.n&&s.at(pos)==c?(++pos,true):false;} constexpr int num(const S&s,int&pos){int r=0;while(pos<s.n&&s.at(pos)>='0'&&s.at(pos)<='9')r=r*10+(s.at(pos++)-'0');return r;}
+constexpr int parse(S s){int pos=0;int v=num(s,pos);while(pos<s.n){if(take(s,pos,'+'))v+=num(s,pos);else if(take(s,pos,'*'))v*=num(s,pos);else return -1;}return v;}
+constexpr int K=parse("12+3*4");constexpr unsigned H=hash("abc");int run(){return K*100+(int)(H%97);}
+}
+namespace n19 {
+struct V3{float x,y,z;constexpr V3(float a,float b,float c):x(a),y(b),z(c){}constexpr V3 operator+(const V3&o)const{return V3(x+o.x,y+o.y,z+o.z);}constexpr V3&operator+=(const V3&o){x+=o.x;y+=o.y;z+=o.z;return *this;}};
+constexpr float dot(const V3&a,const V3&b){return a.x*b.x+a.y*b.y+a.z*b.z;} constexpr float f(){V3 a(1,2,3),b(4,5,6);float r=dot(a,a+=b);r+=dot(a+b,b+=a);V3 c(r,r+=1,r);return dot(c,c);} constexpr float F=f();int run(){return (int)(F/100);}
+}
+namespace n20 {
+struct Q{int d[8]{};int h=0,t=0;constexpr void push(const int&v){d[t++]=v;}constexpr int pop(){return d[h++];}constexpr int&front(){return d[h];}};
+constexpr int two(const int&a,int b){return a*10+b;} constexpr int f(){Q q;q.push(1);q.push(2);q.push(q.front());int r=two(q.front(),q.pop());q.push(q.pop()+q.front());return r*1000+q.d[3]*100+two(q.d[0],q.d[0]=9);} constexpr int F=f();int run(){return F;}
+}
+namespace n21 {
+template<class T> constexpr const T&mn(const T&a,const T&b){return b<a?b:a;} template<class T> constexpr const T&mx(const T&a,const T&b){return a<b?b:a;}
+constexpr int f(){int i=3,j=5;int r=mn(i,j)+mx(i,j+=2)*10+mn(mx(i,++i),j)*100;int a[]={4,2,9};int m=a[0];for(int k=1;k<3;)m=mx(m,a[k++]);return r+m*1000;} constexpr int F=f();int run(){return F;}
+}
+namespace n22 {
+constexpr int fib(int n,int&calls){++calls;return n<2?n:fib(n-1,calls)+fib(n-2,calls);} constexpr int g(const int&c,int r){return c*1000+r;} constexpr int f(){int c=0;return g(c,fib(10,c));} constinit int F=f();int run(){return F;}
+}
+namespace n23 {
+template<class T>struct rr{using t=T;};template<class T>struct rr<T&>{using t=T;};template<class T>constexpr T&&fwd(typename rr<T>::t&x){return static_cast<T&&>(x);}
+template<class F,class...A>constexpr decltype(auto) inv(F&&f,A&&...a){return fwd<F>(f)(fwd<A>(a)...);} struct Ad{constexpr int operator()(int&a,const int&b,int c)const{a+=b;return a*100+b*10+c;}};
+constexpr int f(){int i=1,j=2;int r=inv(Ad{},i,j,j+=1);r=r*1000+inv([](int&a,int b){a+=b;return a;},i,++i);return r+i;} constexpr int F=f();int run(){return F;}
+}
+namespace n24 {
+constexpr int len(const char*&p,const int&n){int k=0;while(*p&&k<n)++p,++k;return k;} constexpr int f(){const char*s="hello";int n=2;int r=len(s,n);r=r*10+len(s,n+=1);return r*1000+*s;} constexpr int F=f();int run(){return F;}
+}
+namespace n25 {
+struct A{int k;};struct B{A a;int z;constexpr B(A x,int y):a(x),z(y){}};struct C{B b;constexpr C(A&x):b(x,++x.k){}};constexpr int f(){A a{1};C c(a);C d{a};return c.b.a.k*1000+c.b.z*100+d.b.a.k*10+a.k;} constexpr int F=f();int run(){return F;}
+}
+namespace n26 {
+constexpr float f(float x){return x*0.1f;} constexpr float F=f(3); constexpr double D=f(3)+0.1; const float G=1.0f/F; const float H=0.1; constexpr float I{f(2)}; constexpr float J(f(4)); static const float Inf=1e300*1e300; const float nz=-0.0f; const double third=1/3.0; constexpr float dn=1e-40f;
+struct S{static constexpr float a=F*2;static constexpr double b=a;static inline const float c=f(9);}; template<class T> struct M{static constexpr T v=T(f(7));}; int run(){float r=F+(float)D+G+H+I+J+S::a+(float)S::b+S::c+M<float>::v+(float)M<double>::v;const float&q=F;static_assert(M<int>::v==0);return (int)(r*1000)+(Inf>1)+(1/nz<0)*2+(int)(third*100)+(dn>0)*7+(q==F)*9+(int)(__builtin_fabsf(F)*100);}
+}
+namespace n27 {
+template<class T> struct M{static constexpr T h(T x){return x/2;} static constexpr T v=h(5);template<int N>static constexpr T w(){return h(N)+v;}}; int run(){return (int)(M<double>::w<3>()*1000);}
+}
+namespace n28 {
+template<class T> struct M{static constexpr T h(T x){return x/2;} static constexpr T v=h(5);}; int run(){return (int)(M<float>::v*10)+M<int>::v*100;}
+}
+int run() {
+    unsigned r = 0;
+    r = r * 31 + static_cast<unsigned>(n0::run());
+    r = r * 31 + static_cast<unsigned>(n1::run());
+    r = r * 31 + static_cast<unsigned>(n2::run());
+    r = r * 31 + static_cast<unsigned>(n3::run());
+    r = r * 31 + static_cast<unsigned>(n4::run());
+    r = r * 31 + static_cast<unsigned>(n5::run());
+    r = r * 31 + static_cast<unsigned>(n6::run());
+    r = r * 31 + static_cast<unsigned>(n7::run());
+    r = r * 31 + static_cast<unsigned>(n8::run());
+    r = r * 31 + static_cast<unsigned>(n9::run());
+    r = r * 31 + static_cast<unsigned>(n10::run());
+    r = r * 31 + static_cast<unsigned>(n11::run());
+    r = r * 31 + static_cast<unsigned>(n12::run());
+    r = r * 31 + static_cast<unsigned>(n13::run());
+    r = r * 31 + static_cast<unsigned>(n14::run());
+    r = r * 31 + static_cast<unsigned>(n15::run());
+    r = r * 31 + static_cast<unsigned>(n16::run());
+    r = r * 31 + static_cast<unsigned>(n17::run());
+    r = r * 31 + static_cast<unsigned>(n18::run());
+    r = r * 31 + static_cast<unsigned>(n19::run());
+    r = r * 31 + static_cast<unsigned>(n20::run());
+    r = r * 31 + static_cast<unsigned>(n21::run());
+    r = r * 31 + static_cast<unsigned>(n22::run());
+    r = r * 31 + static_cast<unsigned>(n23::run());
+    r = r * 31 + static_cast<unsigned>(n24::run());
+    r = r * 31 + static_cast<unsigned>(n25::run());
+    r = r * 31 + static_cast<unsigned>(n26::run());
+    r = r * 31 + static_cast<unsigned>(n27::run());
+    r = r * 31 + static_cast<unsigned>(n28::run());
+    return static_cast<int>(r % 1000003);
+}

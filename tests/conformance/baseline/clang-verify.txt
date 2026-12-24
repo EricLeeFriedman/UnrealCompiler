@@ -707,6 +707,7 @@ SemaCXX/restrict-this.cpp
 SemaCXX/short-wchar-sign.cpp
 SemaCXX/single-element-init-list.cpp
 SemaCXX/source_location.cpp
+SemaCXX/static-cast-complete-type.cpp
 SemaCXX/static-initializers.cpp
 SemaCXX/subst-restrict.cpp
 SemaCXX/suppress-availability-error-cf-options.cpp

@@ -1,0 +1,16 @@
+// A reference of a namespace bound to a temporary of a class derived from the one referred to: the
+// temporary is of its own class, ended with the program, and the reference is bound to its base.
+int ended = 0;
+struct Base { int b; ~Base() { ended += b; } };
+struct Derived : Base { int d; };
+struct Other { int o; };
+struct Both : Other, Base { int x; };
+Derived make_derived() { Derived r; r.b = 1; r.d = 2; return r; }
+Both make_both() { Both r; r.o = 5; r.b = 3; r.x = 4; return r; }
+const Base& r1 = make_derived();
+const Base& r2 = make_both();
+Base&& r3 = make_derived();
+int run0() { return r1.b * 100 + r2.b * 10 + r3.b; }
+int local() { static const Base& a = make_both(); return a.b; }
+struct H { static inline const Base& m = make_derived(); };
+int run() { return run0() * 10 + local() + H::m.b; }

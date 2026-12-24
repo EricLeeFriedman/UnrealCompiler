@@ -1,0 +1,29 @@
+// Conversion functions to decltype(nullptr) beside one to a pointer, volatile ones, and operators that two fit alike in requirements.
+namespace n0 {
+// Conversion functions to nullptr's type, and volatile ones.
+int hits = 0;
+struct N { int v; operator decltype(nullptr)() const { hits += 1; return nullptr; } operator int*() const { hits += 10; return const_cast<int*>(&v); } };
+static int took() { int h = hits; hits = 0; return h; }
+static int t1() { N x{1}; int a = !x ? 1 : 2; int b = x ? 3 : 4; bool c = x && a; return took() * 100 + a * 10 + b + c; }
+static int t2() { N x{1}; bool c = took() == 0; void* v = &x; void* a = c ? x : v; void* b = c ? v : x; return took() * 10 + (a == nullptr) + (b == v); }
+static int t3() { N x{1}; int* p = &x.v; void* v = p; bool a = x == nullptr; int h = took(); bool b = x == v; h = h * 100 + took(); bool c = x == p; h = h * 100 + took(); return h * 8 + a * 4 + b * 2 + c; }
+struct V { int v; operator int() volatile { hits += 1; return v; } operator int*() const volatile { hits += 10; return const_cast<int*>(&v); } };
+static int t4() { V b{3}; bool x = b == &b.v; int h = took(); bool y = b != nullptr; h = h * 100 + took(); int z = b + 4; h = h * 100 + took(); return h * 100 + x * 10 + y + z; }
+static int t5() { volatile V b{0}; bool x = b == &b.v; bool n = !b; return took() * 10 + x + n; }
+// An operator that two conversion functions fit alike is no valid expression.
+struct D { operator double() const { return 1; } operator int() const { return 2; } };
+template <class T> concept Adds = requires(T t) { t + 1; };
+template <class T> concept Negates = requires(T t) { -t; };
+static int t6() { return Adds<D> * 8 + Negates<D> * 4 + Adds<int> * 2 + Adds<N>; }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    return static_cast<int>(h & 0x7fffffffu);
+}

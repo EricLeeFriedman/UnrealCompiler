@@ -966,6 +966,17 @@ static bool gnu_brackets_to_attribute(Parser* p, u32 start, u32 end) {
     return true;
 }
 
+// Notes a "property(get=..., put=...)" among the tokens [first, end) of a __declspec's parentheses.
+static void note_property_clause(Parser* p, u32 first, u32 end) {
+    for (u32 i = first + 1; i + 1 < end; ++i) {
+        const PpToken& t = p->toks.data[i];
+        if (t.kind == Tok::Identifier && t.ident == p->keywords->words[kWord_property] && p->toks.data[i + 1].kind == Tok::LParen) {
+            p->property_clause = i;
+            p->has_properties = 1;
+        }
+    }
+}
+
 bool skip_attributes(Parser* p) {
     bool any = false;
     for (;;) {
@@ -984,8 +995,9 @@ bool skip_attributes(Parser* p) {
             if (!at(p, Tok::LParen) || !skip_balanced(p)) return any;
             if (gnu && p->pos >= start + 4) parse_aligned_operands(p, start + 2, p->pos - 2);
             if (gnu && p->pos >= start + 4 && p->toks.data[start + 1].kind == Tok::LParen) check_attribute_list(p, start + 2, p->pos - 2, false);
+            if (declspec) note_property_clause(p, start, p->pos);
             // (__declspec(empty_bases(1)): the names in it are read as an attribute list, without the second pair of parentheses.)
-            else if (declspec && p->pos >= start + 3) check_attribute_list(p, start + 1, p->pos - 1, false);
+            if (declspec && p->pos >= start + 3) check_attribute_list(p, start + 1, p->pos - 1, false);
         } else {
             return any;
         }

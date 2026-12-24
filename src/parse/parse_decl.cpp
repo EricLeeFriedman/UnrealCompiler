@@ -73,8 +73,50 @@ static bool same_tokens(Parser* p, u32 a, u32 a_end, u32 b, u32 b_end) {
     return true;
 }
 
+// The names of a template head's parameters, in order: the identifiers its "<...>", from the "<"
+// at `open`, ends a parameter with.
+struct ParameterNames {
+    u32 names[16];
+    u32 count;
+};
+
+static ParameterNames parameter_names(Parser* p, u32 open, u32 end) {
+    ParameterNames found = {};
+    u32 depth = 0;
+    for (u32 t = open; t + 1 < end; ++t) {
+        const Tok kind = p->toks.data[t].kind;
+        if (kind == Tok::Less || kind == Tok::LParen) ++depth;
+        if (kind == Tok::RParen && depth != 0) --depth;
+        if (u32 closed = angles_closed(p->toks.data[t]); closed != 0) {
+            if (depth <= closed) break;
+            depth -= closed;
+        }
+        const Tok next = p->toks.data[t + 1].kind;
+        if (depth == 1 && is_ident(p->toks.data[t]) && (next == Tok::Comma || next == Tok::Greater || next == Tok::GreaterGreater) && found.count < 16) {
+            found.names[found.count++] = p->toks.data[t].ident;
+        }
+    }
+    return found;
+}
+
+// Which of `names` the token is, else their count.
+static u32 parameter_at(const Parser* p, const ParameterNames& names, u32 t) {
+    u32 i = 0;
+    while (i < names.count && !(is_ident(p->toks.data[t]) && p->toks.data[t].ident == names.names[i])) ++i;
+    return i;
+}
+
+// Whether tokens `x` and `y` are the same, the parameters of one list, `a`, named for those of
+// another, `b`, by their places.
+static bool same_renamed(Parser* p, u32 x, u32 y, const ParameterNames& a, const ParameterNames& b) {
+    const u32 i = parameter_at(p, a, x);
+    const u32 j = parameter_at(p, b, y);
+    if (i < a.count || j < b.count) return i < a.count && j < b.count && i == j;
+    return same_tokens(p, x, x + 1, y, y + 1);
+}
+
 // Like same_tokens, but the lists may close with ">>" in one and "> >" in the other.
-static bool same_written(Parser* p, u32 a, u32 a_end, u32 b, u32 b_end) {
+static bool same_written(Parser* p, u32 a, u32 a_end, u32 b, u32 b_end, const ParameterNames& a_names, const ParameterNames& b_names) {
     u32 as[256] = {};
     u32 bs[256] = {};
     u32 count = written_tokens(p->toks.data, a, a_end, as, 256);
@@ -83,7 +125,7 @@ static bool same_written(Parser* p, u32 a, u32 a_end, u32 b, u32 b_end) {
         u32 x = as[i] & ~kWrittenSplit;
         u32 y = bs[i] & ~kWrittenSplit;
         if (!(as[i] & kWrittenSplit) && !(bs[i] & kWrittenSplit)) {
-            if (!same_tokens(p, x, x + 1, y, y + 1)) return false;
+            if (!same_renamed(p, x, y, a_names, b_names)) return false;
             continue;
         }
         if (p->toks.data[x].kind != Tok::Greater || p->toks.data[y].kind != Tok::Greater) return false;
@@ -226,18 +268,53 @@ static bool same_arguments(Parser* p, u32 a, u32 a_end, u32 a_scope, u32 b, u32 
     }
 }
 
-// Whether partial specialization `spec` is declared with the head, "template <class T> requires (C<T>)", that the last of the
-// `template_qualifiers` qualifiers of the definition being parsed has: specializations may be written alike but for that.
-static bool declared_with_this_head(Parser* p, const Decl& spec, u32 template_qualifiers) {
-    if (p->head_count == 0 || template_qualifiers == 0) return false;
-    const TemplateHead& head = p->heads.data[p->head_first + min_of(p->head_count, template_qualifiers) - 1];
-    const u32 length = head.end_tok - head.first_tok;
-    u32 key = spec.tok;  // (its "struct", which attributes may follow)
+// The "<" of the head of partial specialization `spec`, and the end of the head, its "struct"
+// (which attributes may follow), given that it is `length` tokens long.
+static bool head_of(Parser* p, const Decl& spec, u32 length, u32* open) {
+    u32 key = spec.tok;
     for (u32 steps = 0; key > length && steps < 64; ++steps) {
         const Kw kw = kw_of(p->toks.data[--key]);
-        if (kw == Kw::struct_ || kw == Kw::class_ || kw == Kw::union_) return key > length && same_tokens(p, key - length, key, head.first_tok, head.end_tok);
+        if (kw == Kw::struct_ || kw == Kw::class_ || kw == Kw::union_) {
+            *open = key - length;
+            return key > length;
+        }
     }
     return false;
+}
+
+// Whether partial specialization `spec` is written with the arguments [first, close) and,
+// `*sure`, with the head, "template <class T> requires (C<T>)", that the last of the
+// `template_qualifiers` qualifiers of the definition being parsed has: specializations may be
+// written alike but for that. The definition may name the parameters otherwise.
+static bool written_so(Parser* p, const Decl& spec, u32 spec_end, u32 first, u32 close, u32 template_qualifiers, bool* sure) {
+    *sure = false;
+    ParameterNames theirs = {};
+    ParameterNames mine = {};
+    u32 open = 0;
+    if (p->head_count != 0 && template_qualifiers != 0) {
+        const TemplateHead& head = p->heads.data[p->head_first + min_of(p->head_count, template_qualifiers) - 1];
+        const u32 length = head.end_tok - head.first_tok;
+        mine = parameter_names(p, head.first_tok, head.end_tok);
+        if (head_of(p, spec, length, &open)) {
+            theirs = parameter_names(p, open, open + length);
+            bool same = theirs.count == mine.count;
+            for (u32 i = 0; i < length && same; ++i) same = same_renamed(p, open + i, head.first_tok + i, theirs, mine);
+            *sure = same;
+        }
+        // (A head of another length, a constrained one: its parameters are still found, before its "struct".)
+        if (!*sure) {
+            u32 key = spec.tok;
+            for (u32 steps = 0; key > 0 && steps < 64; ++steps) {
+                const Kw kw = kw_of(p->toks.data[key]);
+                if (kw == Kw::template_) {
+                    theirs = parameter_names(p, key + 1, spec.tok);
+                    break;
+                }
+                --key;
+            }
+        }
+    }
+    return same_written(p, spec.tok + 2, spec_end, first, close, theirs, mine);
 }
 
 // "template <class A> class E<Twice<A>, X>::It { ... }", where "E<...>::" leads to the scope of
@@ -276,8 +353,8 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
                 if (level == 0) break;
             }
         }
-        if (end >= p->toks.count || !same_written(p, spec.tok + 2, end, open + 1, close)) continue;
-        const bool sure = declared_with_this_head(p, spec, n.template_qualifiers);
+        bool sure = false;
+        if (end >= p->toks.count || !written_so(p, spec, end, open + 1, close, n.template_qualifiers, &sure)) continue;
         if (first != 0 && !sure) continue;
         const u32 found = find_tag(p, lookup_local(p, candidates[i], n.name), false);
         if (found != 0) {
@@ -350,7 +427,31 @@ static u32 written_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_s
 static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_scope, u32 template_qualifiers) {
     u32 t = name_tok;
     if (t != 0 && p->toks.data[t - 1].kind == Tok::Tilde) --t;  // a destructor's, "D<R, V>::~D()"
-    if (t < 3 || qualifier_scope == 0 || p->toks.data[t - 1].kind != Tok::ColonColon || p->toks.data[t - 2].kind != Tok::Greater) return 0;
+    if (t < 3 || qualifier_scope == 0 || p->toks.data[t - 1].kind != Tok::ColonColon) return 0;
+    if (p->toks.data[t - 2].kind == Tok::Identifier) {
+        // "R<T*>::In::f": the In of the specialization written so.
+        const Scope& named = p->scopes.data[qualifier_scope];
+        if (named.kind != ScopeKind::Class || named.owner == 0) return 0;
+        const Decl& in = p->decls.data[named.owner];
+        // (In may be declared in several specializations, and the one found first is any of
+        // them: they are all reached from the template.)
+        u32 outer = in.scope;
+        const Scope& held = p->scopes.data[outer];
+        if (held.kind == ScopeKind::Class && held.owner != 0 && (p->decls.data[held.owner].flags & kDeclSpecialization)) {
+            const Decl& found_in = p->decls.data[held.owner];
+            for (u32 other = lookup_local(p, found_in.scope, found_in.name); other != 0; other = p->decls.data[other].prev_named) {
+                if (p->decls.data[other].kind != DeclKind::ClassTemplate) continue;
+                bool dependent = false;
+                if (u32 primary = uc::qualifier_scope(p, other, &dependent); primary != 0) outer = primary;
+                break;
+            }
+        }
+        const u32 spec = written_partial_specialization_scope(p, t - 2, outer, template_qualifiers);
+        if (spec == 0 || spec == in.scope) return 0;
+        const u32 found = find_tag(p, lookup_local(p, spec, in.name), false);
+        return found != 0 ? class_scope_of(p, found) : 0;
+    }
+    if (p->toks.data[t - 2].kind != Tok::Greater) return 0;
     u32 close = t - 2;
     u32 depth = 0;
     u32 open = close;
@@ -383,8 +484,9 @@ static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qua
                 if (level == 0) break;
             }
         }
-        if (end >= p->toks.count || !same_written(p, spec.tok + 2, end, open + 1, close)) continue;
-        if (declared_with_this_head(p, spec, template_qualifiers)) return tried;
+        bool sure = false;
+        if (end >= p->toks.count || !written_so(p, spec, end, open + 1, close, template_qualifiers, &sure)) continue;
+        if (sure) return tried;
         if (first == 0) first = tried;
     }
     return first;
@@ -1490,7 +1592,7 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         // ("typedef int F(int); F f;" declares a function f.)
         kind = DeclKind::Function;
     } else if (ctx == DeclCtx::Class && !ds->is_static && !qualified) {
-        kind = DeclKind::Field;
+        kind = p->property_clause != 0 && p->property_clause >= ds->first_tok ? DeclKind::Property : DeclKind::Field;
     }
     u32 name = d->name;
     u32 guide_for = 0;
@@ -1620,6 +1722,7 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     // "friend int f<>(int);": for parse_print_declarations.
     if (ds->is_friend && d->has_template_args && kind == DeclKind::Function) made->reserved |= 2;
     if (guide_for != 0) made->target = guide_for;
+    if (kind == DeclKind::Property) made->target = p->property_clause;
     // A specialization of a variable template: semantic analysis finds it from the template.
     if (kind == DeclKind::Var && (c.is_specialization || d->has_template_args)) made->target = d->name_decl;
     if (kind == DeclKind::Typedef) {
@@ -2376,8 +2479,11 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     }
                     {
                         u32 key_tok = p->pos;
+                        // (A property clause of a member of the class is that member's, not this declaration's.)
+                        const u32 clause = p->property_clause;
                         ok = parse_class_specifier(p, ds, outer, ctx == DeclCtx::Namespace || ctx == DeclCtx::Class || ctx == DeclCtx::Block,
                                                    ctx == DeclCtx::Block || ds->is_alias_target);
+                        p->property_clause = clause;
                         if (!ok) break;
                         p->tok_ref.data[key_tok] = ds->type_decl;
                         p->closers.put(key_tok, p->pos);

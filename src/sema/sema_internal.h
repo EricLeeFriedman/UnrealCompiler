@@ -283,6 +283,8 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst);
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 // Whether member function `fn` is static: it says so, or it is an allocation or deallocation function.
 bool is_static_member(Sema* s, u32 fn);
+// The functions named `name` that class definition `cls` declares itself: the first in Sema::member_fn_list, + 1, or 0.
+u32 member_functions(Sema* s, u32 cls, u32 name);
 // Adds to `out` the functions of the bases of class definition `cls` (in `inst`) that `fn` overrides.
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
 // Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).
@@ -500,6 +502,8 @@ enum : u8 { kPrvalue = 0, kLvalue = 1, kXvalue = 2 };
 // What is known about an expression. `type` is 0 if it is not known.
 // address_set of an argument that names overloaded functions not settled yet: it deduces nothing, and takes the parameter it is given to.
 constexpr u32 kUnsettledSet = 0xFFFFFFFFu;
+// address_set of an argument that names overloaded functions: Sema::type_lists holds at `address_inst` how many, then the pointer to each.
+constexpr u32 kFunctionSet = 0xFFFFFFFEu;
 
 struct Expr {
     QualType type;
@@ -513,6 +517,7 @@ struct Expr {
     bool list_whole;    // it is a variable's whole initializer, "T x{a, b}", for a constructor from a std::initializer_list alone
     bool list_uniform;  // they all have `type`, the first one's, as far as that was looked into
     u8 list_category;   // the first initializer's category, as `category` is
+    u8 list_quals;      // and its qualifiers, which `type` leaves out
     u8 list_nulls;      // bit i set: the i-th initializer of `list_elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
     bool list_zero;     // its only initializer is the literal 0 of a number's type: it fits any number, so it never narrows
     bool list_literal;  // its only initializer is an integer literal, "{1}": it fits any integer type, so it never narrows to one
@@ -539,6 +544,9 @@ struct Expr {
     u32 designated;     // a list whose first initializer is designated, "{.X = 1}": the name, X
 };
 UC_ASSERT_PLAIN_DATA(Expr);
+
+// Which function of the set `arg` (kFunctionSet) a parameter of type `to` takes, [over.over]: 1 + its number, 0 for none.
+u32 function_of_set(Sema* s, const Expr& arg, QualType to);
 
 // An expression of a declared type: a reference names what it refers to. `is_object` for a
 // variable, false for what a function returns.
@@ -693,6 +701,8 @@ struct PackUse {
 };
 UC_ASSERT_PLAIN_DATA(PackUse);
 // False if the node is not such an argument, or its packs have no arguments here.
+// The packs that the initializer of an init-capture pack names, "[...xs = f(args)]".
+bool body_capture_pack(Typer* t, u32 init, PackUse* out);
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
 // "throw x", in parentheses or not.
 bool is_throw_operand(const Parser* p, u32 node);
@@ -894,6 +904,32 @@ struct RangeFor {
 UC_ASSERT_PLAIN_DATA(RangeFor);
 // False if the statement at `node` is not one that is followed.
 bool body_range_for(Typer* t, u32 node, RangeFor* out);
+
+// __declspec(property(get=..., put=...)): an expression "o.p", "p" or "o.p[i][j]" that names one
+// calls its accessors, the indexes being their first arguments and the value put's last.
+enum : u32 { kMaxPropertyIndexes = 4 };
+struct PropertyUse {
+    u32 decl;     // the property
+    u32 inst;
+    u32 named;    // the Member or Name node that names it
+    u32 tok;      // its name, for diagnostics
+    u32 indexes[kMaxPropertyIndexes];
+    u32 index_count;
+    Expr object;  // what it is a property of: an lvalue of that class, with its qualifiers
+};
+UC_ASSERT_PLAIN_DATA(PropertyUse);
+struct PropertyCall {
+    u32 fn;
+    u32 inst;
+    Expr result;           // what the call gives
+    QualType value_type;   // put's last parameter
+};
+UC_ASSERT_PLAIN_DATA(PropertyCall);
+// Whether `node` names a property (with subscripts).
+bool body_property(Typer* t, u32 node, PropertyUse* out);
+// The accessor the use calls, chosen by overload resolution: get for the indexes, or put for the
+// indexes and then `value`. False if the property has none or none takes them.
+bool property_accessor(Typer* t, const PropertyUse& use, const Expr* value, PropertyCall* out);
 bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth);
 
 // A function called on an object: the function and the instance it is in.
@@ -1016,6 +1052,7 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name);
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst);
 QualType body_closure_result(Typer* t, u32 lambda);
 bool body_is_init_capture(Sema* s, u32 decl);
+bool init_capture_by_reference(Sema* s, u32 decl);
 // Whether a lambda's parameters end in a C ellipsis, "[X](...) { ... }".
 bool lambda_c_variadic(Sema* s, u32 lambda);
 bool lambda_is_consteval(Sema* s, u32 lambda);
@@ -1075,6 +1112,8 @@ u32 definition_of(Sema* s, u32 fn, u32 inst);
 // "template <> UEnum* StaticEnum<EColor>() { ... }": the instance of the template it is, in
 // *inst, and the template's function; 0 if that is not known.
 u32 specialized_template(Sema* s, u32 spec, u32* inst);
+// The instance of its variable template that "template <> int v<char> = 2;" (`spec`) is, or 0.
+u32 specialized_variable(Sema* s, u32 spec);
 // The same for a member template's specialization in instance `owner` of its class template,
 // "template <> template <> int C<int>::f<int>(int)".
 u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst);
@@ -1279,6 +1318,8 @@ Str named_suffix(Sema* s, u32 tok);
 // would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
 // "TIdentity<T>::Type", where the parameter is only used.
 bool names_deducible(Sema* s, QualType t, u32 depth);
+bool similar_types(Sema* s, QualType a, QualType b);
+bool param_expands_pack(Sema* s, QualType t);  // type_expands_pack
 // Whether `value` converts implicitly to type `to`: 1, 0, or -1 if that is not judged.
 int expr_converts(Sema* s, const Expr& value, QualType to);
 bool expr_copy_deleted(Sema* s, const Expr& value, QualType to);

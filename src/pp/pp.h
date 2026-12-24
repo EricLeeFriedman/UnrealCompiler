@@ -392,6 +392,8 @@ Str pp_spelling(const Pp* pp, Arena* arena, const PpToken& token);
 // Where `loc` is: the file as __FILE__ would name it and the 1-based line, both after #line.
 // Returns false for scratch locations.
 bool pp_presumed(Pp* pp, u32 loc, Str* file, u32* line);
+// Whether the token at `loc` is one a macro wrote: its text is in a #define, or it was made by pasting.
+bool pp_in_macro_definition(Pp* pp, u32 loc);
 // Whether `loc` is in a system header: one found in a system directory (-isystem, /imsvc, /external:I,
 // the compiler's own include directory), or included by one by a relative name.
 bool pp_in_system_header(Pp* pp, u32 loc);

@@ -292,6 +292,17 @@ void put_quals(Buf* out, u32 quals) {
 void put_value(Sema* s, Buf* out, const TArg& arg) {
     const Parser* p = s->p;
     const Type c = arg.type != 0 ? canonical_type(s, arg.type) : Type{};
+    if (arg.reserved == kArgFunction) {
+        // "&Ns::Class::function", without the arguments of a function template's instance. (Clang
+        // leaves out the "&" where the parameter is a reference, which the argument does not say.)
+        const u32 fn = static_cast<u32>(arg.value);
+        const u32 name = p->decls.data[fn].name;
+        if (name != 0 && name < kNameSpecial) {
+            put(out, "&");
+            put_qualified(s, out, fn, static_cast<u32>(arg.value >> 32), false, false);
+            return;
+        }
+    }
     if (c.kind == TypeKind::Enum) {
         // The enumerator with that value, by its qualified name.
         u32 def = tag_definition(s, c.a);

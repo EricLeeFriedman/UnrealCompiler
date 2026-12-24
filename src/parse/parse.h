@@ -347,6 +347,8 @@ struct TemplateHead {
     ChildList params;
     u32 scope;
     u32 empty;  // template <>
+    u32 first_tok;  // its tokens from the "<" to the end of its requires-clause: [first_tok, end_tok)
+    u32 end_tok;
 };
 UC_ASSERT_PLAIN_DATA(TemplateHead);
 
@@ -469,6 +471,15 @@ struct NameScopes {
 };
 UC_ASSERT_PLAIN_DATA(NameScopes);
 
+// A lambda's node, the token it is at, and the "{" of its body and the token after its "}" (0, 0 where it has none).
+struct LambdaSpan {
+    u32 node;
+    u32 tok;
+    u32 open;
+    u32 close;
+};
+UC_ASSERT_PLAIN_DATA(LambdaSpan);
+
 struct Parser {
     Pp* pp;
     const KeywordTable* keywords;
@@ -547,6 +558,11 @@ struct Parser {
     Array<u32> look_functions;
     Array<u32> look_classes;
     Array<u32> look_noted;          // and those the passes of sema that gather something go over (noted_decls)
+    Array<u32> look_directives;     // and the using-directives (block_directives)
+    u32 looked_nodes;               // The same of the nodes before `looked_nodes`: the lambdas among them, and the
+    Array<LambdaSpan> look_lambdas;  //  tokens before `looked_tokens`: which of the words Sema::gnu_words is of are
+    u32 looked_tokens;              //   in an "__attribute__" among them
+    u32 look_gnu_words;
 
     u32 pos;            // the current token
     u32 scope;          // the current scope
@@ -561,6 +577,7 @@ struct Parser {
     u32 class_depth;    // classes being defined around the current token
     u32 template_depth; // template parameter lists around the current token
     u8 module_unit;     // after "module M;": 1 for an implementation unit, 2 for "export module M;", 0 before any
+    bool module_imported;  // after "import M;" or "import <h>;", whose declarations are not read
     u32 no_greater;     // > 0: a top-level '>' ends the expression (inside template arguments)
     u32 member_object;  // the Node of the object a member's name after "." or "->" is being read for, or 0
     u32 targ_type;      // > 0: reading a template argument as a type-id, where a qualified name

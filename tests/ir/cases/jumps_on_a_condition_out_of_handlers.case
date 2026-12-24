@@ -1,0 +1,42 @@
+// A break, continue, goto or switch in a handler, on a condition, that leaves it, or leaves several handlers one in the
+// other: a block for each way out ends the handler (catchret) and goes on from there.
+void may(int x) { if (x > 0) throw x; }
+int nested(int k) {
+  int s = 0;
+  for (;;) {
+    try { throw k; } catch (int e) {
+      try { throw 2.0; } catch (double) { if (e == k + s - 3) break; s++; }
+    }
+  }
+  return s;
+}
+int switches(int k) {
+  int s = 0;
+  for (int i = 0; i < 9; ++i) {
+    try { may(i + k); } catch (int e) {
+      switch (e) { case 1: continue; case 2: goto out; case 3: case 4: return s; case 5: s++; break; case 6: goto out; default: s += 2; }
+      try { may(e); } catch (...) { if (e == 7) goto out; if (e == 8) continue; s += 4; }
+    }
+    s += 8;
+  }
+out:
+  return s;
+}
+int three(int k) {
+  int s = 0;
+  for (;;) {
+    try { may(1); } catch (...) {
+      try { may(2); } catch (...) {
+        try { may(3); } catch (...) { if (s++ > k) break; if (s == 2 || k == 9) continue; if (k == 8) return 3; s += 3; }
+        s += 5;
+      }
+    }
+    s += 7;
+  }
+  return s;
+}
+int run() {
+  int r = nested(5);
+  for (int i = -8; i < 9; ++i) r = (r * 3 + switches(i)) % 100003;
+  return r * 100 + three(4) + three(8) * 7;
+}

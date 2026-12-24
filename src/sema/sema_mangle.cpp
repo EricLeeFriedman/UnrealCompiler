@@ -963,6 +963,19 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 put_number(m, static_cast<i64>(arg.value));
                 return true;
             }
+            if (arg.reserved == kArgLambda) {
+                // (The function of a lambda's closure, its "__invoke": named by the closure.)
+                put(m, str_lit("$1?__invoke@"));
+                if (!put_type(m, static_cast<QualType>(arg.value & 0xFFFFFFFFu), false)) return false;
+                put(m, '@');
+                return true;
+            }
+            if (arg.reserved == kArgObject && vt.kind == TypeKind::Closure) {
+                put(m, str_lit("$2"));
+                if (!put_type(m, canonical(s, arg.type) & ~kQualMask, false)) return false;
+                put(m, '@');
+                return true;
+            }
             if (arg.reserved == kArgObject && vt.kind == TypeKind::Record) {
                 // An object of a class: "$" and its value.
                 u32 length = 0;
@@ -1792,6 +1805,19 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             u32 function = static_cast<u32>(*fn & 0xFFFFFFFFu);
             const Decl& fd = p->decls.data[function];
             u32 in_decltype = 0;
+            if (const u64* argument = s->argument_lambdas.find(c.a); argument != nullptr && *argument == kLambdaWrittenThere) {
+                // (A template argument, "B<[] { return 4; }>", or the default of a parameter: a name by where it is, this file's alone.)
+                char text[40] = {};
+                const u32 at = p->nodes.data[c.a].tok;
+                const int len = c.d != 0 ? std::snprintf(text, sizeof(text), "<lambda_%u_arg_%u>", at, c.d) : std::snprintf(text, sizeof(text), "<lambda_%u_arg>", at);
+                char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
+                std::memcpy(kept, text, static_cast<u64>(len));
+                put(m, 'V');
+                put_name(m, Str{kept, static_cast<u64>(len)});
+                put_own_mark(m);
+                put(m, '@');
+                return true;
+            }
             if ((fd.kind == DeclKind::Function || fd.kind == DeclKind::Typedef) && decltype_lambda_ordinal(s, c.a, &in_decltype)) {
                 // Written in "decltype(...)": "<lambda_N_>" in a function (N counted through the
                 // file, as cl.exe does), "<lambda_N>" where a type is named at namespace scope.
@@ -2557,6 +2583,7 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
     u32 count = 0;
     if (cap == 0) return 0;
     out[count++] = decl;
+    if (s->declared_once.data[decl] != 0) return count;
     bool is_function = d.kind == DeclKind::Function;
     QualType type = is_function ? decl_type(s, decl, 0) : 0;
     if (is_function && (type == 0 || is_unresolved(s, type))) return count;
@@ -2604,6 +2631,7 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
         QualType want = canonical(s, type);
         u32 start = *at - 1;
         u32 listed = s->overload_list.data[start];
+        bool all_known = true;
         for (u32 i = 0; i < listed && count < cap; ++i) {
             u32 x = s->overload_list.data[start + 1 + 2 * i];
             if (x == decl) continue;
@@ -2611,17 +2639,24 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
             if (other == 0) {
                 // (Not known when listed, perhaps being read then: asked again.)
                 QualType now = decl_type(s, x, 0);
-                if (now == 0 || is_unresolved(s, now)) continue;
+                if (now == 0 || is_unresolved(s, now)) {
+                    all_known = false;
+                    continue;
+                }
                 other = canonical(s, now);
             }
             if (other != want) continue;
             if (d.name == kNameConversion) {
                 QualType a = conversion_target(s, decl, 0);
                 QualType b = conversion_target(s, x, 0);
-                if (a == 0 || b == 0 || canonical(s, a) != canonical(s, b)) continue;
+                if (a == 0 || b == 0 || canonical(s, a) != canonical(s, b)) {
+                    all_known = all_known && a != 0 && b != 0;
+                    continue;
+                }
             }
             out[count++] = x;
         }
+        if (count == 1 && all_known) s->declared_once.data[decl] = 1;
         return count;
     }
     u32 steps = 0;

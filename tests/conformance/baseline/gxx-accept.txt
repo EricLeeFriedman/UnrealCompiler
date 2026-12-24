@@ -91,6 +91,7 @@ conversion/cond6.C
 conversion/memfn1.C
 conversion/op2.C
 conversion/op6.C
+conversion/op7.C
 conversion/pr59879.C
 conversion/ptrmem1.C
 conversion/real-to-int1.C
@@ -2313,6 +2314,7 @@ cpp2a/concepts-pr71965.C
 cpp2a/concepts-pr78173.C
 cpp2a/concepts-pr85846.C
 cpp2a/concepts-pr86002.C
+cpp2a/concepts-pr91525.C
 cpp2a/concepts-pr92078.C
 cpp2a/concepts-pr95497.C
 cpp2a/concepts-requires10.C
@@ -2502,8 +2504,10 @@ cpp2a/lambda-pack-init1.C
 cpp2a/lambda-pack-init3.C
 cpp2a/lambda-pack-init6.C
 cpp2a/lambda-requires1.C
+cpp2a/lambda-targ1.C
 cpp2a/lambda-targ2a.C
 cpp2a/lambda-targ3.C
+cpp2a/lambda-targ4.C
 cpp2a/lambda-targ5.C
 cpp2a/lambda-this1.C
 cpp2a/lambda-this2.C
@@ -3849,6 +3853,7 @@ template/dependent-name14.C
 template/dependent-name17.C
 template/dependent-name18.C
 template/dependent-name2.C
+template/dependent-name4.C
 template/dependent-name7.C
 template/dependent-name8.C
 template/dependent-name9.C
@@ -4146,6 +4151,7 @@ template/parm-cv1.C
 template/parm-cv2.C
 template/partial-order1.C
 template/partial-order3.C
+template/partial-order4.C
 template/partial-specialization.C
 template/partial-specialization10.C
 template/partial-specialization11.C

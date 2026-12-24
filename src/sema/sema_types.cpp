@@ -695,46 +695,85 @@ Slice<u32> noted_decls(Sema* s) {
     return Slice<u32>{s->noted.data, s->noted.count};
 }
 
-bool sema_name_is_declared(Sema* s, u32 ident) {
+// Whether `d` is a variable or parameter of a block or function.
+static bool declared_in_block(const Parser* p, const Decl& d) {
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || d.scope == 0) return false;
+    const ScopeKind kind = p->scopes.data[d.scope].kind;
+    return kind == ScopeKind::Block || kind == ScopeKind::Function;
+}
+
+// What the declarations of `ident` that a lookup finds in the first scopes it is declared in tell: 0 if there are
+// none, 2 if they are all variables and parameters of blocks and functions, else 1, as in Sema::declared_names, which
+// holds every declaration and need not be made where this is enough. `*before`: whether one is at `tok` or before.
+static u32 declared_at_sight(const Parser* p, u32 ident, u32 tok, bool* before) {
+    *before = false;
+    if (ident >= p->name_scopes.count) return 0;
+    const NameScopes& in = p->name_scopes.data[ident];
+    u32 seen = 0;
+    for (u32 i = 0; i < in.count && i < 3; ++i) {
+        const u32* at = p->names.find((u64{in.scopes[i]} << 32) | ident);
+        if (at == nullptr || *at == 0) continue;
+        const Decl& d = p->decls.data[*at];
+        if (d.name != ident) continue;
+        *before = *before || d.tok <= tok;
+        if (declared_in_block(p, d)) seen = seen == 0 ? 2 : seen;
+        else seen = 1;
+    }
+    return seen;
+}
+
+// Fills Sema::declared_names and declared_first, from every declaration.
+static void name_tables_begin(Sema* s) {
+    if (s->declared_names_built) return;
     const Parser* p = s->p;
-    if (!s->declared_names_built) {
-        s->declared_names_built = true;
-        s->declared_names.init(&s->arena, 1 << 12);
-        s->declared_first.init(&s->arena, 1 << 12);
-        for (u32 d = 1; d < p->decls.count; ++d) {
-            const Decl& decl = p->decls.data[d];
-            if (decl.name == 0) continue;
-            const u32* first = s->declared_first.find(decl.name);
-            if (first == nullptr || decl.tok < *first) s->declared_first.put(decl.name, decl.tok);
-            // 2: only variables and parameters of blocks and functions so far; 1: anything else.
-            const bool local = (decl.kind == DeclKind::Var || decl.kind == DeclKind::Param) && decl.scope != 0 &&
-                               (p->scopes.data[decl.scope].kind == ScopeKind::Block || p->scopes.data[decl.scope].kind == ScopeKind::Function);
-            const u32* have = s->declared_names.find(decl.name);
-            if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
-        }
-        // (What an __if_exists that was stepped over may declare.)
-        for (u32 i = 0; i < p->skipped_groups.count; ++i) {
-            u32 depth = 0;
-            for (u32 t = p->skipped_groups.data[i]; t < p->toks.count; ++t) {
-                const PpToken& tok = p->toks.data[t];
-                depth += tok.kind == Tok::LBrace;
-                if (tok.kind == Tok::RBrace && --depth == 0) break;
-                if (tok.kind == Tok::Identifier && tok.reserved == 0) s->declared_names.put(tok.ident, 1);
-            }
+    s->declared_names_built = true;
+    s->declared_names.init(&s->arena, 1 << 12);
+    s->declared_first.init(&s->arena, 1 << 12);
+    for (u32 d = 1; d < p->decls.count; ++d) {
+        const Decl& decl = p->decls.data[d];
+        if (decl.name == 0) continue;
+        const u32* first = s->declared_first.find(decl.name);
+        if (first == nullptr || decl.tok < *first) s->declared_first.put(decl.name, decl.tok);
+        // 2: only variables and parameters of blocks and functions so far; 1: anything else.
+        const bool local = declared_in_block(p, decl);
+        const u32* have = s->declared_names.find(decl.name);
+        if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
+    }
+    // (What an __if_exists that was stepped over may declare.)
+    for (u32 i = 0; i < p->skipped_groups.count; ++i) {
+        u32 depth = 0;
+        for (u32 t = p->skipped_groups.data[i]; t < p->toks.count; ++t) {
+            const PpToken& tok = p->toks.data[t];
+            depth += tok.kind == Tok::LBrace;
+            if (tok.kind == Tok::RBrace && --depth == 0) break;
+            if (tok.kind == Tok::Identifier && tok.reserved == 0) s->declared_names.put(tok.ident, 1);
         }
     }
+}
+
+bool sema_name_is_declared(Sema* s, u32 ident) {
+    const Parser* p = s->p;
+    bool before = false;
+    if (!s->declared_names_built && declared_at_sight(p, ident, 0, &before) != 0) return true;
+    name_tables_begin(s);
     if (p->module_unit != 0) return true;  // (what a module exports is not read: any name may be declared there)
     return s->declared_names.find(ident) != nullptr;
 }
 
 bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident) {
+    bool before = false;
+    if (!s->declared_names_built && declared_at_sight(s->p, ident, 0, &before) == 1) return true;
+    name_tables_begin(s);
     if (!sema_name_is_declared(s, ident)) return false;
     const u32* have = s->declared_names.find(ident);
     return have == nullptr || *have != 2;
 }
 
 bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok) {
-    if (!sema_name_is_declared(s, ident) || s->p->module_unit != 0) return false;
+    if (s->p->module_unit != 0) return false;
+    bool before = false;
+    if (!s->declared_names_built && declared_at_sight(s->p, ident, tok, &before) != 0 && before) return false;
+    name_tables_begin(s);
     const u32* first = s->declared_first.find(ident);
     return first != nullptr && *first > tok;
 }
@@ -753,6 +792,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NoLiteralOperator: return "no literal operator with this suffix can take this literal";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
+        case DiagCode::NotConstantExpression: return "an expression that must be a constant is not one";
         case DiagCode::NoMember: return "the class has no member of this name";
         case DiagCode::BitFieldTooWide: return "the width of a bit-field exceeds the width of its type";
         case DiagCode::AmbiguousConversion: return "the class converts to the type wanted here by two conversion functions that are equally good";
@@ -799,15 +839,25 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FormatMissingArguments: return "a printf format has more conversions than data arguments";
         case DiagCode::FormatExtraArguments: return "a data argument is not used by the printf format";
         case DiagCode::FormatArgumentType: return "a printf conversion does not take the type of its argument";
+        case DiagCode::FormatInvalidSpecifier: return "a printf format has a conversion that is not one";
+        case DiagCode::FormatIncompleteSpecifier: return "a printf format ends in the middle of a conversion";
+        case DiagCode::FormatMeaninglessModifier: return "a printf conversion has a flag, precision or length that means nothing for it";
+        case DiagCode::FormatStarNotInt: return "the argument for a printf width or precision is not an int";
+        case DiagCode::FormatEmbeddedNul: return "a printf format has a null character before its end";
         case DiagCode::ImplicitFallthrough: return "a case label is reached by falling through from the statement before it";
         case DiagCode::UnusedLabel: return "unused label";
         case DiagCode::UnusedParameter: return "unused parameter";
+        case DiagCode::UnusedButSetVariable: return "a local variable is given values that are never read";
+        case DiagCode::UnusedComparison: return "the result of this comparison is thrown away";
+        case DiagCode::UnusedButSetParameter: return "a parameter is given values that are never read";
         case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
         case DiagCode::UnusedVariable: return "a local variable is never used";
         case DiagCode::UnusedResult: return "the result is thrown away, and the function or its type says it must be used";
         case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
+        case DiagCode::IncompletePointee: return "arithmetic on a pointer to a class that is never defined";
+        case DiagCode::IncompleteCast: return "a value of a class that is never defined is made";
         case DiagCode::TypedefConflicting: return "a typedef is declared again as another type";
         case DiagCode::InlineInBlock: return "a function declared in a block cannot be inline";
         case DiagCode::JumpBypassesVariable: return "a goto jumps past the declaration of a variable that is initialized or has a non-trivial constructor or destructor";
@@ -824,6 +874,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::EnumeratorRedefined: return "an enumerator is declared twice in one scope";
         case DiagCode::VariableConflicting: return "a variable is declared again with a different type";
         case DiagCode::LocalRedefined: return "a variable is declared twice in one block";
+        case DiagCode::DefinesNoMember: return "this defines a member that its class or namespace does not declare";
         case DiagCode::FunctionConflicting: return "a function is declared again with a different type";
         case DiagCode::FunctionOnlyAttribute: return "this attribute applies to functions only";
         case DiagCode::IgnoredFunctionAttribute: return "this attribute applies to functions only and is ignored here";
@@ -892,13 +943,9 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->types.init(&s->type_arena, 1 << 14);
     s->type_hash.init(&s->arena, 1 << 14);
     s->type_lists.init(&s->arena, 1 << 12);
-    s->info.init(&s->info_arena, p->decls.count);
-    DeclInfo* infos = s->info.push_n(p->decls.count);
-    std::memset(static_cast<void*>(infos), 0, u64{p->decls.count} * sizeof(DeclInfo));
-    s->tag_keys.init(&s->arena, p->decls.count);
-    std::memset(static_cast<void*>(s->tag_keys.push_n(p->decls.count)), 0, u64{p->decls.count} * sizeof(u32));
-    s->tag_defs.init(&s->arena, p->decls.count);
-    std::memset(static_cast<void*>(s->tag_defs.push_n(p->decls.count)), 0, u64{p->decls.count} * sizeof(u32));
+    s->info.init_zero(&s->info_arena, p->decls.count);
+    s->tag_keys.init_zero(&s->arena, p->decls.count);
+    s->tag_defs.init_zero(&s->arena, p->decls.count);
     s->info_index.init(&s->arena, 1 << 12);
     s->member_fns_listed.init(&s->arena, 1 << 8);
     s->member_fns.init(&s->arena, 1 << 10);
@@ -926,9 +973,10 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->const_variable_blocks.init(&s->arena, 1 << 4);
     s->const_calls.init(&s->arena, 1 << 6);
     s->const_call_list.init(&s->arena);
-    s->lambda_nodes.init(&s->arena);
     s->lambda_spans.init(&s->arena);
     s->lambdas_around_lambdas.init(&s->arena);
+    s->declared_once.init_zero(&s->arena, p->decls.count);
+    s->param_needs.init_zero(&s->arena, p->decls.count);
     s->local_numbers.init(&s->arena);
     s->class_words.init(&s->arena, 1 << 10);
     s->destroyed.init(&s->arena, 1 << 10);
@@ -974,9 +1022,11 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->assignable_members.init(&s->arena, 1 << 8);
     s->moved_members.init(&s->arena, 1 << 8);
     s->lambda_functions.init(&s->arena, 1 << 8);
+    s->argument_lambdas.init(&s->arena, 1 << 4);
     s->models.init(&s->arena, 1 << 8);
     s->operator_results.init(&s->arena, 1 << 10);
     s->operator_result_words.init(&s->arena);
+    s->constructor_results.init(&s->arena, 1 << 10);
     for (HashMap<u64, u64>& cache : s->conversions) cache.init(&s->arena);
     s->inst_specs.init(&s->arena);
     s->spec_args.init(&s->arena);

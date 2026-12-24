@@ -1,0 +1,20 @@
+// The elements of a list that a static object holds, already made when a later one's constructor throws, are
+// destroyed; the next call makes them all again.
+#define _CPPUNWIND 1
+typedef decltype(sizeof(0)) size_t; namespace std { template <class T> class initializer_list { const T* b; size_t n; public: constexpr initializer_list() : b(nullptr), n(0) {} constexpr initializer_list(const T* f, size_t c) : b(f), n(c) {} constexpr const T* begin() const { return b; } constexpr const T* end() const { return b + n; } constexpr size_t size() const { return n; } }; }
+template <class T> using IL = std::initializer_list<T>;
+int order = 1, live = 0, tries = 0, throw_at = 0;
+struct Th { int v; Th(int a) : v(a) { if (++tries == throw_at) throw a; ++live; } Th(const Th& o) : v(o.v) { ++live; } ~Th() { --live; order = order * 7 % 10007 + v; } };
+struct Sh { int a; IL<Th> l; }; struct Two { Th a, b; }; struct Mix { Th x; Two g; IL<Th> l; };
+int object(int k) { try { static Sh s = {1, {Th(k), Th(k + 1), Th(k + 2)}}; return s.l.begin()[2].v; } catch (int e) { return 50 + e; } }
+int list(int k) { try { static IL<Th> s = {Th(k), Th(k + 1)}; return s.begin()[1].v; } catch (int e) { return 50 + e; } }
+int nested(int k) { try { static IL<Sh> s = {{1, {Th(k), Th(k + 1)}}, {2, {Th(k + 2)}}}; return s.begin()[1].l.begin()[0].v; } catch (int e) { return 50 + e; } }
+int mixed(int k) { try { static Mix s = {k, {k + 1, k + 2}, {k + 3, k + 4}}; return s.l.begin()[1].v; } catch (int e) { return 50 + e; } }
+int twice(int (*f)(int), int at) { live = 0; tries = 0; throw_at = at; order = 1; int a = f(3); if (live != 0 && at != 9) return -live; int b = f(6); return a * 100 + b + order * 10000; }
+int run() {
+    if (twice(object, 3) != 805508) return 1;
+    if (twice(list, 2) != 105407) return 2;
+    if (twice(nested, 2) != 105408) return 3;
+    if (twice(mixed, 5) != 47355710) return 4;
+    return 0;
+}

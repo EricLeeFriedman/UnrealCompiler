@@ -231,7 +231,12 @@ their class, specializations, explicit instantiations, exported classes) share o
 So no pass goes over every declaration (or, for the lambdas of `decltype`s, every `decltype`)
 again for each specialization of a member template or each lambda named.
 
-With debug information the generator still goes over all of the prefix: what that makes is described.
+The image has three more such lists, for what sema looks for in the whole translation unit: the
+using-directives, the lambdas (each with the tokens its body is between), and which of the words
+`sema_writes_gnu_attribute` is asked about are written in an `__attribute__`.
+
+With debug information too, if the prefix's own object describes its types (below). If not, the
+generator still goes over all of the prefix, as what that makes is described.
 
 With `--pch-obj` (and `--ir`) on both steps, the prefix's exported functions are defined once,
 as clang-cl does in a /Yc PCH's object: `--pch-out FILE` also writes `FILE.ll`, the module of
@@ -269,14 +274,14 @@ only through a prefix class, and is either an instance the PCH could not complet
 a class only declared there) or a class the prefix names in a way that is not a declaration of
 it. The debugger shows those as declared unless another object describes them.
 
-The frontend route (`ucc.exe`, server/cc_compile.cpp) has no image of ours, but under
-`Compiler=Ucc` each compile's first forced include is a PCH whose object describes every class
+On the frontend route (`ucc.exe`, server/cc_compile.cpp), under
+`Compiler=Ucc`, each compile's first forced include is a PCH whose object describes every class
 the PCH defines: our own create (`/Yc`, `IrOptions::pch_object` on the whole translation unit,
 [build-scheduler.md](build-scheduler.md#precompiled-headers-on-the-frontend-route)), or clang-cl's
 with `-fpch-debuginfo` (`pch_debug_info`) where ours gave up.
 So with `frontend_debug_info` and `pch_debug_info` both on, a compile whose first forced include
-has its `.pch` beside it (how clang's driver finds a PCH for `-include`) parses that header
-apart, then the rest, and declares the classes it defines (`IrOptions::prefix_types`) as above:
+has its `.pch` beside it (how clang's driver finds a PCH for `-include`) starts from its image, or
+parses that header apart, then the rest, and declares the classes it defines (`IrOptions::prefix_types`) as above:
 not instances, and not classes in an unnamed namespace, whose unique names carry a hash of the
 main file's name. Its exported functions are still defined in the module. `ucc-frontend
 --pch-types` does the same. On 40 compile suite jobs (4 at a time, LLVM at -O2):
@@ -1132,7 +1137,7 @@ of its job line. The clang `-verify` conformance run uses it.
 
 Warnings are off by default, so an engine build prints none. clang-cl style flags turn them on,
 in a compile through `ucc.exe` and in `ucc-frontend` alike: `-W<name>`, `-Wno-<name>`, and the
-groups `-Wall` (unused variables, labels and results, printf formats, self-comparisons), `-Wextra` (those,
+groups `-Wall` (unused variables (set ones too), labels and results, printf formats, self-comparisons), `-Wextra` (those,
 unused parameters and signed/unsigned comparisons), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `/W0` to `/W4`
 change nothing yet. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
 compiler's own include directory, and so the MSVC STL), or included by a relative name from such a
@@ -1143,6 +1148,15 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - **`-Wunused-parameter`**: a named parameter of a defined function (templates included) that is
   never used; not a pack, or a parameter with attributes. `#pragma unused(a, b)` marks parameters
   as used.
+- **`-Wunused-comparison`** (also under `-Wunused`, `-Wunused-value`, `-Wall` and
+  `-Weverything`): a statement that compares and throws the answer away (`x == 1;`), built in or
+  by an operator that returns a value. Not where a macro wrote the operator; not in templates or lambdas. The clang-verify harness passes it, as clang has it
+  on by default.
+- **`-Wunused-but-set-variable`** (also under `-Wunused` and `-Wall`): a local of scalar, enum
+  or pointer type (in C a structure too) that is given values and never read (`x = 1;`, `x += 2;`,
+  `x++;`). A step or compound assignment of a volatile object reads it. Not in templates, lambdas
+  or classes.
+- **`-Wunused-but-set-parameter`** (in `-Wextra` and `-Weverything`): the same of a parameter.
 - **`-Wunused-label`**: a label that no `goto` names.
 - **`-Wformat`**: a printf-family call (or a function declared `format(printf, n, m)`) whose
   literal format has more or fewer conversions than arguments, or an argument whose type does

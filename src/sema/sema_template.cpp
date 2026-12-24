@@ -3968,6 +3968,26 @@ static int subsumes(Sema* s, const Normalized* a, const Normalized* b, u32* step
     return 1;
 }
 
+// Whether each atom of `c`, and of the operands of a disjunction in it, is one that may_hold_more is not said of.
+static bool atoms_are_told(Sema* s, const Normalized* c, u32 depth) {
+    constexpr u32 kMostOperands = 16;
+    u32 begins[kMostOperands] = {};
+    u32 ends[kMostOperands] = {};
+    bool told = !c->failed && depth < 8;
+    for (u32 i = 0; i < c->count && told; ++i) {
+        const u32 operands = disjunction_operands(s, c, i, begins, ends, kMostOperands);
+        if (operands == 0) told = !may_hold_more(s, c->toks + c->starts[i], c->counts[i]);
+        for (u32 o = 0; o < operands && told; ++o) {
+            Temp temp = temp_begin(&s->scratch);
+            Normalized operand = normalized_begin(s);
+            append_normalized(s, c, i, begins[o], ends[o], &operand);
+            told = atoms_are_told(s, &operand, depth + 1);
+            temp_end(temp);
+        }
+    }
+    return told;
+}
+
 // Which of two normalized constraints subsumes the other: -1 if `a`, 1 if `b`, 0 if neither, both or not told.
 static int subsumption_order(Sema* s, const Normalized* a, const Normalized* b) {
     if (a->failed || b->failed) return 0;
@@ -4271,7 +4291,11 @@ static bool function_constraints_apart(Sema* s, u32 a_fn, const Deduction* a_own
     }
     normalize_function_constraints(s, a_fn, a_own, stand, &a);
     if (!a.failed) normalize_function_constraints(s, b_fn, b_own, stand, &b);
-    const bool apart = !a.failed && !b.failed && has_own_atom(s, &a, &b, stand, a_own->count) && has_own_atom(s, &b, &a, stand, a_own->count);
+    bool apart = !a.failed && !b.failed && has_own_atom(s, &a, &b, stand, a_own->count) && has_own_atom(s, &b, &a, stand, a_own->count);
+    if (!apart && atoms_are_told(s, &a, 0) && atoms_are_told(s, &b, 0)) {
+        u32 steps = 256;
+        apart = subsumes(s, &a, &b, &steps) == 0 && subsumes(s, &b, &a, &steps) == 0;
+    }
     temp_end(temp);
     return apart;
 }

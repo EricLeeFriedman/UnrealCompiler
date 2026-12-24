@@ -106,3 +106,12 @@ template <C1 T, class U> int g(T, U); template <C1 T, C1 U> int g(T, U); int g1 
 // A concept named with its namespace is followed.
 template <X::C T> int h(T); template <class T> requires X::C<T> && C2<T> int h(T); int h1 = h(1);
 }
+// A disjunction is implied by what implies an operand of it, and by no more.
+namespace either {
+template<class T> concept Whole = __is_integral(T);
+template<class T> concept Wide = Whole<T> && sizeof(T) >= 4;
+template<class T> concept Counted = requires(T t) { t + 1; };
+template <Whole T> int a(T); template <class T> requires Whole<T> || Counted<T> int a(T); int a1 = a(1);
+template <Counted T> int b(T); template <class T> requires Whole<T> || Wide<T> int b(T); int b1 = b(1);  // error
+template <class T> requires Whole<T> || Counted<T> int c(T); template <class T> requires Wide<T> || Whole<T> int c(T); int c1 = c(1);
+}

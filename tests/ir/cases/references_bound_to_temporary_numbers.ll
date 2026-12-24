@@ -32,9 +32,9 @@ L0:
   %m2 = alloca [8 x i8], align 8
   %m3 = alloca [4 x i8], align 4
   %m4 = alloca [8 x i8], align 8
-  %m5 = alloca [8 x i8], align 8
+  %m5 = alloca [1 x i8], align 1
   %m6 = alloca [1 x i8], align 1
-  %m7 = alloca [1 x i8], align 1
+  %m7 = alloca [8 x i8], align 8
   %v37 = alloca [5 x [16 x i8]], align 8
   %v38 = alloca ptr, align 8
   %v39 = alloca ptr, align 8
@@ -98,11 +98,11 @@ L0:
   %t28 = sext i32 6 to i64
   store i64 %t28, ptr %m4, align 8
   %t29 = call i32 @"??$lower@UGap@@P6A_KAEBU1@@Z@@YAHPEBUGap@@HAEB_KP6A_KAEBU0@@Z@Z"(ptr %v37, i32 5, ptr %m4, ptr @"?AtOf@@YA_KAEBUGap@@@Z")
-  %t30 = sext i32 4 to i64
-  store i64 %t30, ptr %m5, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m6, ptr align 1 %m7, i64 1, i1 false)
-  %t31 = load i8, ptr %m6, align 1
-  %t32 = call i32 @"??$lower@UGap@@V<lambda_1>@?1??go@@YAHXZ@@@YAHPEBUGap@@HAEB_KV<lambda_1>@?1??go@@YAHXZ@@Z"(ptr %v37, i32 5, ptr %m5, i8 %t31)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m5, ptr align 1 %m6, i64 1, i1 false)
+  %t30 = load i8, ptr %m5, align 1
+  %t31 = sext i32 4 to i64
+  store i64 %t31, ptr %m7, align 8
+  %t32 = call i32 @"??$lower@UGap@@V<lambda_1>@?1??go@@YAHXZ@@@YAHPEBUGap@@HAEB_KV<lambda_1>@?1??go@@YAHXZ@@Z"(ptr %v37, i32 5, ptr %m7, i8 %t30)
   %t33 = mul nsw i32 %t32, 10
   %t34 = add nsw i32 %t29, %t33
   %t35 = load ptr, ptr %v38, align 8

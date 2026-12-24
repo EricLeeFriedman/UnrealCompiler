@@ -89,10 +89,10 @@ L0:
   %v84 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v84, align 8
-  %t0 = load ptr, ptr %v84, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = call ptr @"??$Get@$0A@@?$TB@U?$Seq@$0A@@@H@@QEAAAEAHXZ"(ptr %t1)
-  %t3 = call i32 @"??$Invoke@AEAV<lambda_1>@?1??run@@YAHXZ@AEAH@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@AEAH@Z"(ptr %t0, ptr %t2)
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = call ptr @"??$Get@$0A@@?$TB@U?$Seq@$0A@@@H@@QEAAAEAHXZ"(ptr %t0)
+  %t2 = load ptr, ptr %v84, align 8
+  %t3 = call i32 @"??$Invoke@AEAV<lambda_1>@?1??run@@YAHXZ@AEAH@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@AEAH@Z"(ptr %t2, ptr %t1)
   ret i32 %t3
 }
 

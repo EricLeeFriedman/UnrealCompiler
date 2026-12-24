@@ -741,11 +741,16 @@ bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok) {
 
 const char* sema_diag_text(DiagCode code) {
     switch (code) {
+        case DiagCode::AmbiguousOperator: return "more than one operator function fits these operands equally well";
         case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
         case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
+        case DiagCode::MemberOfNonClass: return "a member is named of something that is not a class, or through the wrong one of '.' and '->'";
+        case DiagCode::NotDeletable: return "what is deleted is not a pointer";
         case DiagCode::NoDeductionGuide: return "no viable constructor or deduction guide for deduction of template arguments";
+        case DiagCode::CastNotAllowed: return "this cast is not allowed between these types";
         case DiagCode::UndeclaredIdentifier: return "a name that is not declared";
         case DiagCode::UnknownTypeName: return "a type name that is not declared";
+        case DiagCode::NoLiteralOperator: return "no literal operator with this suffix can take this literal";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
         case DiagCode::NoMember: return "the class has no member of this name";
@@ -753,6 +758,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AmbiguousConversion: return "the class converts to the type wanted here by two conversion functions that are equally good";
         case DiagCode::AmbiguousConstructor: return "the call of the class's constructors is ambiguous: two are equally good";
         case DiagCode::BaseInTwoPlaces: return "the class has more than one base of the class pointed to: which one is meant is ambiguous";
+        case DiagCode::VirtualBaseToDerived: return "a virtual base cannot be converted to a class derived from it";
         case DiagCode::BaseInaccessible: return "this base class is also a base of another base: no conversion can name it (it is ambiguous)";
         case DiagCode::AmbiguousSpecialization: return "two partial specializations of the class template match, neither more specialized than the other";
         case DiagCode::AmbiguousReference: return "a name that is in two namespaces that using-directives make visible here";
@@ -798,6 +804,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnusedParameter: return "unused parameter";
         case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
         case DiagCode::UnusedVariable: return "a local variable is never used";
+        case DiagCode::UnusedResult: return "the result is thrown away, and the function or its type says it must be used";
         case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
@@ -820,6 +827,23 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FunctionConflicting: return "a function is declared again with a different type";
         case DiagCode::FunctionOnlyAttribute: return "this attribute applies to functions only";
         case DiagCode::IgnoredFunctionAttribute: return "this attribute applies to functions only and is ignored here";
+        case DiagCode::MemberRedeclared: return "a member of this name, or a function with these parameters, is already declared in the class";
+        case DiagCode::SpecifiersDoNotFit: return "these specifiers do not go together, or not with this declaration";
+        case DiagCode::SpecialFunctionForm: return "a constructor, destructor, conversion or operator function cannot be declared so";
+        case DiagCode::FunctionQualifiers: return "only a member function that is not static takes const, volatile, & or && after its parameters";
+        case DiagCode::NotVirtual: return "\"= 0\", override and final are for a virtual function, and override for one that overrides another";
+        case DiagCode::OverridesFinal: return "this function overrides one that is final";
+        case DiagCode::OverridesOtherReturn: return "a virtual function returns another type than the function it overrides";
+        case DiagCode::BitFieldForm: return "a bit-field needs an integer type and a width from 1 to that type's";
+        case DiagCode::StaticMemberValue: return "a static member that is not inline is given a value in its class only if it is a const number, and a constexpr one always";
+        case DiagCode::NoBaseClass: return "a base cannot be a union, a final class, one that is not complete or one named twice, and a union has none";
+        case DiagCode::TypeCannotBe: return "there is no such type: an array of references, functions, void or arrays without a bound, a pointer to a reference, a reference to void, or a function that returns an array or a function";
+        case DiagCode::VoidParameter: return "void as a parameter means that there is none: it stands alone, with no name and no qualifiers";
+        case DiagCode::DefaultArgumentMissing: return "a parameter after one with a default argument needs one too";
+        case DiagCode::MainForm: return "main returns int, takes nothing or an int and one or two more, and is not static, inline or constexpr";
+        case DiagCode::VoidObject: return "nothing can be declared of type void";
+        case DiagCode::ArrayWithoutBound: return "this array needs a bound: it is given no value here, or is not the last member";
+        case DiagCode::MemberOfItsOwnClass: return "a class cannot have a member of its own type";
         case DiagCode::FunctionWithoutType: return "a function is declared with no type";
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
         case DiagCode::VariableRedefined: return "a variable is defined twice with the same type";

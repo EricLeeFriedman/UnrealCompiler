@@ -38,13 +38,13 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = sitofp i32 %t1 to float
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = getelementptr inbounds i8, ptr %t3, i64 4
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 4
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = sitofp i32 %t2 to float
+  %t4 = load ptr, ptr %this.addr, align 8
   %t5 = load i32, ptr %t4, align 4
   %t6 = sitofp i32 %t5 to float
-  %t7 = call ptr @"??0V@@QEAA@MM@Z"(ptr %ret, float %t2, float %t6)
+  %t7 = call ptr @"??0V@@QEAA@MM@Z"(ptr %ret, float %t6, float %t3)
   ret void
 }
 

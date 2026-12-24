@@ -85,8 +85,8 @@ L3:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [16 x i8], align 8
-  %m1 = alloca [4 x i8], align 4
+  %m0 = alloca [4 x i8], align 4
+  %m1 = alloca [16 x i8], align 8
   %v30 = alloca [16 x i8], align 8
   %v31 = alloca [4 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 8 %v30, i8 0, i64 16, i1 false)
@@ -97,10 +97,10 @@ L0:
   store i64 %t2, ptr %t1, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v31, i8 0, i64 4, i1 false)
   store i32 4, ptr %v31, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v30, i64 16, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v31, i64 4, i1 false)
-  %t3 = load i32, ptr %m1, align 4
-  %t4 = call i32 (i32, ...) @"?read_all@@YAHHZZ"(i32 5, i32 1, double 0x4000000000000000, ptr %m0, i32 %t3, ptr @.str.0)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v31, i64 4, i1 false)
+  %t3 = load i32, ptr %m0, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v30, i64 16, i1 false)
+  %t4 = call i32 (i32, ...) @"?read_all@@YAHHZZ"(i32 5, i32 1, double 0x4000000000000000, ptr %m1, i32 %t3, ptr @.str.0)
   ret i32 %t4
 }
 

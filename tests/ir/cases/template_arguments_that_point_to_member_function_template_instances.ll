@@ -35,19 +35,19 @@ L0:
   store ptr %a0, ptr %v56, align 8
   store i32 %a1, ptr %v57, align 4
   store ptr %a2, ptr %v58, align 8
-  %t0 = load ptr, ptr %v56, align 8
-  %t1 = load ptr, ptr %v58, align 8
-  %t2 = call zeroext i1 @"??$Use@$1??$Pop@UFMany@@@Q@@QEAA?AUV@@XZ$0BJAA@@S@@SA_NPEAVQ@@HAEAI@Z"(ptr %t0, i32 1, ptr %t1)
+  %t0 = load ptr, ptr %v58, align 8
+  %t1 = load ptr, ptr %v56, align 8
+  %t2 = call zeroext i1 @"??$Use@$1??$Pop@UFMany@@@Q@@QEAA?AUV@@XZ$0BJAA@@S@@SA_NPEAVQ@@HAEAI@Z"(ptr %t1, i32 1, ptr %t0)
   br i1 %t2, label %L2, label %L1
 L1:
-  %t3 = load ptr, ptr %v56, align 8
-  %t4 = sext i32 1 to i64
-  %t5 = mul i64 %t4, 4
-  %t6 = getelementptr inbounds i8, ptr %t3, i64 %t5
-  %t7 = load i32, ptr %v57, align 4
-  %t8 = sub nsw i32 %t7, 1
-  %t9 = load ptr, ptr %v58, align 8
-  %t10 = call zeroext i1 @"??$Use@$1??$Steal@UFMany@@@Q@@QEAA?AUV@@XZ$0BJAA@@S@@SA_NPEAVQ@@HAEAI@Z"(ptr %t6, i32 %t8, ptr %t9)
+  %t3 = load ptr, ptr %v58, align 8
+  %t4 = load i32, ptr %v57, align 4
+  %t5 = sub nsw i32 %t4, 1
+  %t6 = load ptr, ptr %v56, align 8
+  %t7 = sext i32 1 to i64
+  %t8 = mul i64 %t7, 4
+  %t9 = getelementptr inbounds i8, ptr %t6, i64 %t8
+  %t10 = call zeroext i1 @"??$Use@$1??$Steal@UFMany@@@Q@@QEAA?AUV@@XZ$0BJAA@@S@@SA_NPEAVQ@@HAEAI@Z"(ptr %t9, i32 %t5, ptr %t3)
   br label %L2
 L2:
   %t11 = phi i1 [ true, %L0 ], [ %t10, %L1 ]
@@ -64,19 +64,19 @@ L0:
   store ptr %a0, ptr %v56, align 8
   store i32 %a1, ptr %v57, align 4
   store ptr %a2, ptr %v58, align 8
-  %t0 = load ptr, ptr %v56, align 8
-  %t1 = load ptr, ptr %v58, align 8
-  %t2 = call zeroext i1 @"??$Use@$1??$Pop@UFFew@@@Q@@QEAA?AUV@@XZ$0BJA@@S@@SA_NPEAVQ@@HAEAI@Z"(ptr %t0, i32 1, ptr %t1)
+  %t0 = load ptr, ptr %v58, align 8
+  %t1 = load ptr, ptr %v56, align 8
+  %t2 = call zeroext i1 @"??$Use@$1??$Pop@UFFew@@@Q@@QEAA?AUV@@XZ$0BJA@@S@@SA_NPEAVQ@@HAEAI@Z"(ptr %t1, i32 1, ptr %t0)
   br i1 %t2, label %L2, label %L1
 L1:
-  %t3 = load ptr, ptr %v56, align 8
-  %t4 = sext i32 1 to i64
-  %t5 = mul i64 %t4, 4
-  %t6 = getelementptr inbounds i8, ptr %t3, i64 %t5
-  %t7 = load i32, ptr %v57, align 4
-  %t8 = sub nsw i32 %t7, 1
-  %t9 = load ptr, ptr %v58, align 8
-  %t10 = call zeroext i1 @"??$Use@$1??$Steal@UFFew@@@Q@@QEAA?AUV@@XZ$0BJA@@S@@SA_NPEAVQ@@HAEAI@Z"(ptr %t6, i32 %t8, ptr %t9)
+  %t3 = load ptr, ptr %v58, align 8
+  %t4 = load i32, ptr %v57, align 4
+  %t5 = sub nsw i32 %t4, 1
+  %t6 = load ptr, ptr %v56, align 8
+  %t7 = sext i32 1 to i64
+  %t8 = mul i64 %t7, 4
+  %t9 = getelementptr inbounds i8, ptr %t6, i64 %t8
+  %t10 = call zeroext i1 @"??$Use@$1??$Steal@UFFew@@@Q@@QEAA?AUV@@XZ$0BJA@@S@@SA_NPEAVQ@@HAEAI@Z"(ptr %t9, i32 %t5, ptr %t3)
   br label %L2
 L2:
   %t11 = phi i1 [ true, %L0 ], [ %t10, %L1 ]

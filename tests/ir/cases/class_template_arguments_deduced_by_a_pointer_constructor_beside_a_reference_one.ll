@@ -161,12 +161,12 @@ L0:
   %t1 = zext i1 %a2 to i8
   store i8 %t1, ptr %v30, align 1
   %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = load ptr, ptr %v28, align 8
-  %t4 = load i8, ptr %v29, align 1
-  %t5 = trunc i8 %t4 to i1
-  %t6 = load i8, ptr %v30, align 1
-  %t7 = trunc i8 %t6 to i1
-  %t8 = call ptr @"??0?$TScopeLock@UFLock@@@@QEAA@PEAUFLock@@_N1@Z"(ptr %t2, ptr %t3, i1 zeroext %t5, i1 zeroext %t7)
+  %t3 = load i8, ptr %v30, align 1
+  %t4 = trunc i8 %t3 to i1
+  %t5 = load i8, ptr %v29, align 1
+  %t6 = trunc i8 %t5 to i1
+  %t7 = load ptr, ptr %v28, align 8
+  %t8 = call ptr @"??0?$TScopeLock@UFLock@@@@QEAA@PEAUFLock@@_N1@Z"(ptr %t2, ptr %t7, i1 zeroext %t6, i1 zeroext %t4)
   %t9 = load ptr, ptr %this.addr, align 8
   ret ptr %t9
 }

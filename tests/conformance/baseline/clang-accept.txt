@@ -186,6 +186,7 @@ Lexer/long-long.cpp
 Lexer/numeric-literal-trash.c
 Lexer/pragma-mark.c
 Lexer/rdr-6096838.c
+Lexer/unknown-char.c
 Misc/driver-verify.c
 Misc/pragma-attribute-cxx.cpp
 Misc/predefines.c
@@ -215,6 +216,7 @@ Preprocessor/c2x.c
 Preprocessor/c2y.c
 Preprocessor/comment_save_if.c
 Preprocessor/cxx_oper_keyword_ms_compat.cpp
+Preprocessor/cxx_true.cpp
 Preprocessor/disabled-cond-diags.c
 Preprocessor/embed___has_embed.c
 Preprocessor/embed___has_embed_supported.c
@@ -224,15 +226,18 @@ Preprocessor/embed_feature_test.cpp
 Preprocessor/embed_init.c
 Preprocessor/embed_path_chevron.c
 Preprocessor/embed_path_quote.c
+Preprocessor/embed_search_paths.c
 Preprocessor/embed_single_entity.c
 Preprocessor/expr_multichar.c
 Preprocessor/hardware_interference.cpp
 Preprocessor/header_is_main_file.c
 Preprocessor/ignore-pragmas.c
 Preprocessor/include-next.c
+Preprocessor/is_target_environment_version.c
 Preprocessor/macro-reserved-ms.c
 Preprocessor/macro_paste_identifier_error.c
 Preprocessor/macro_redefined.c
+Preprocessor/optimize.c
 Preprocessor/undef-x86.c
 Sema/GH126231.cpp
 Sema/GH70594.cpp
@@ -281,7 +286,6 @@ Sema/enum-increment.c
 Sema/enum-packed.c
 Sema/eval-info.c
 Sema/ext-typecheck-comparison-of-pointer-integer.c
-Sema/flexible-array-in-union.c
 Sema/format-string-percentm.c
 Sema/format-strings-bitfield-promotion.cxx
 Sema/fp-eval-pragma-with-float-double_t-1.c
@@ -379,6 +383,7 @@ SemaCXX/attr-extension-diags.cpp
 SemaCXX/attr-nodebug.cpp
 SemaCXX/attr-notail.cpp
 SemaCXX/bitfield.cpp
+SemaCXX/bool-increment-SFINAE.cpp
 SemaCXX/builtin-exception-spec.cpp
 SemaCXX/builtin-std-move-nobuiltin.cpp
 SemaCXX/builtin_objc_msgSend.cpp
@@ -443,6 +448,7 @@ SemaCXX/member-expr-static.cpp
 SemaCXX/member-pointer-size.cpp
 SemaCXX/ms-iunknown-template-function.cpp
 SemaCXX/ms_integer_suffix.cpp
+SemaCXX/new-delete-predefined-decl-2.cpp
 SemaCXX/new-delete-predefined-decl.cpp
 SemaCXX/no-warn-composite-pointer-type.cpp
 SemaCXX/nothrow-as-noexcept-ctor.cpp
@@ -487,8 +493,6 @@ SemaCXX/value-dependent-exprs.cpp
 SemaCXX/vararg-default-arg.cpp
 SemaCXX/vtordisp-mode.cpp
 SemaCXX/warn-inline-namespace-reopened-noninline-disable.cpp
-SemaCXX/warn-new-overaligned-2.cpp
-SemaCXX/warn-new-overaligned-3.cpp
 SemaCXX/warn-self-assign-overloaded-disable.cpp
 SemaCXX/warn-static-const-float.cpp
 SemaCXX/warn-throw-out-noexcept-coro.cpp

@@ -8,9 +8,9 @@ L0:
   %v46 = alloca i32, align 4
   store i32 %a0, ptr %v46, align 4
   %t0 = load i32, ptr %v46, align 4
-  %t1 = load i32, ptr %v46, align 4
-  %t2 = add nsw i32 %t1, 1
-  %t3 = call ptr @"??0ObjectPath@@QEAA@HH@Z"(ptr %ret, i32 %t0, i32 %t2)
+  %t1 = add nsw i32 %t0, 1
+  %t2 = load i32, ptr %v46, align 4
+  %t3 = call ptr @"??0ObjectPath@@QEAA@HH@Z"(ptr %ret, i32 %t2, i32 %t1)
   ret void
 }
 

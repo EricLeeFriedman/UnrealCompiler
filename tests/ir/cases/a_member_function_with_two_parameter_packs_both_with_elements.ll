@@ -3,24 +3,24 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
+  %m0 = alloca [2 x i8], align 2
   %m1 = alloca [1 x i8], align 1
-  %m2 = alloca [2 x i8], align 2
+  %m2 = alloca [4 x i8], align 4
   %m3 = alloca [4 x i8], align 4
   %v45 = alloca [1 x i8], align 1
   %v46 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
-  store i32 3, ptr %m0, align 4
-  %t0 = load i32, ptr %m0, align 4
+  call void @llvm.memset.p0.i64(ptr align 2 %m0, i8 0, i64 2, i1 false)
+  %t0 = trunc i32 4 to i16
+  store i16 %t0, ptr %m0, align 2
+  %t1 = load i16, ptr %m0, align 2
   call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
-  %t1 = zext i1 true to i8
-  store i8 %t1, ptr %m1, align 1
-  %t2 = load i8, ptr %m1, align 1
-  call void @llvm.memset.p0.i64(ptr align 2 %m2, i8 0, i64 2, i1 false)
-  %t3 = trunc i32 4 to i16
-  store i16 %t3, ptr %m2, align 2
-  %t4 = load i16, ptr %m2, align 2
-  %t5 = call i32 @"?Each@?$SetImpl@UTr@@U?$Meta@H@@_NF@@QEBAHHU?$TRead@H@@U?$TRead@_N@@U?$TRead@F@@@Z"(ptr %v45, i32 1, i32 %t0, i8 %t2, i16 %t4)
+  %t2 = zext i1 true to i8
+  store i8 %t2, ptr %m1, align 1
+  %t3 = load i8, ptr %m1, align 1
+  call void @llvm.memset.p0.i64(ptr align 4 %m2, i8 0, i64 4, i1 false)
+  store i32 3, ptr %m2, align 4
+  %t4 = load i32, ptr %m2, align 4
+  %t5 = call i32 @"?Each@?$SetImpl@UTr@@U?$Meta@H@@_NF@@QEBAHHU?$TRead@H@@U?$TRead@_N@@U?$TRead@F@@@Z"(ptr %v45, i32 1, i32 %t4, i8 %t3, i16 %t1)
   call void @llvm.memset.p0.i64(ptr align 4 %m3, i8 0, i64 4, i1 false)
   store i32 5, ptr %m3, align 4
   %t6 = load i32, ptr %m3, align 4

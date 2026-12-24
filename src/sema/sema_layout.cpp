@@ -189,8 +189,16 @@ bool same_signature(Sema* s, Entity a, Entity b, bool* unknown) {
             return false;
         }
     }
-    // A conversion function converts to its return type, which is part of its name.
-    if (s->p->decls.data[a.decl].name == kNameConversion && fa.a != fb.a && !same_type_as_written(s, fa.a, fb.a, 0)) return false;
+    // What a conversion function converts to is its name (which its type does not say).
+    if (s->p->decls.data[a.decl].name == kNameConversion) {
+        QualType ca = conversion_target(s, a.decl, a.inst);
+        QualType cb = conversion_target(s, b.decl, b.inst);
+        if (ca == 0 || cb == 0) {
+            *unknown = true;
+            return false;
+        }
+        if (canonical(s, ca) != canonical(s, cb) && !same_type_as_written(s, ca, cb, 0)) return false;
+    }
     return true;
 }
 
@@ -229,6 +237,8 @@ static u32 member_functions(Sema* s, u32 cls, u32 name) {
     return head != nullptr ? *head : 0;
 }
 
+}  // namespace
+
 // Adds to `out` the methods of the bases of class definition `cls` (in `inst`) that `fn`
 // overrides: on each path up, the first class that declares a matching virtual function.
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth) {
@@ -250,6 +260,7 @@ void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, 
             *unknown = true;
             continue;
         }
+        if (base == cls && base_inst == inst) continue;  // ("class Q : Q", an error)
         bool found = false;
         u32 first = member_functions(s, base, name);
         for (u32 at = first; at != 0; at = s->member_fn_list.data[at - 1].next) {
@@ -272,6 +283,8 @@ void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, 
         }
     }
 }
+
+namespace {
 
 u8 method_facts(Sema* s, u32 fn, u32 inst, bool* unknown) {
     {
@@ -1460,24 +1473,35 @@ const RecordLayout* sema_layout_if_done(Sema* s, QualType record) {
 // them: the functions of one name are together, where the first thing of that name is declared
 // (a function, virtual or not, or anything else: "using IAnalyticsProvider::StartSession;" puts
 // IAnalyticsProviderET's new StartSession before its new RecordEvents, whose overrides come
-// first), and among themselves in the reverse of the order they are declared in.
+// first), and among themselves in the reverse of the order they are declared in. (Conversion
+// functions to different types have different names.)
 static void ordered_virtuals(Sema* s, u32 def, u32 inst, Array<u32>* out, bool* unknown) {
     const Parser* p = s->p;
     Temp temp = temp_begin(&s->scratch);
-    Array<u32> names = {};
+    struct Name {
+        u32 name;
+        QualType target;  // what a conversion function converts to
+    };
+    Array<Name> names = {};
     names.init(&s->scratch);
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& d = p->decls.data[c];
         if (d.name == 0 || d.kind == DeclKind::Enumerator || (d.flags & kDeclFriend)) continue;
+        QualType target = 0;
+        if (d.name == kNameConversion) {
+            if (d.kind != DeclKind::Function) continue;
+            target = canonical(s, conversion_target(s, c, inst));
+        }
         bool seen = false;
-        for (u32 name : names) seen = seen || name == d.name;
-        if (!seen) names.push(d.name);
+        for (const Name& name : names) seen = seen || (name.name == d.name && name.target == target);
+        if (!seen) names.push(Name{d.name, target});
     }
-    for (u32 name : names) {
+    for (const Name& name : names) {
         u32 group_at = out->count;
         for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
             const Decl& d = p->decls.data[c];
-            if (d.kind != DeclKind::Function || d.name != name || (d.flags & kDeclFriend) || d.parent != def) continue;
+            if (d.kind != DeclKind::Function || d.name != name.name || (d.flags & kDeclFriend) || d.parent != def) continue;
+            if (d.name == kNameConversion && canonical(s, conversion_target(s, c, inst)) != name.target) continue;
             if (method_facts(s, c, inst, unknown) & kFactVirtual) out->push(c);
         }
         for (u32 x = group_at, y = out->count; x + 1 < y; ++x, --y) {

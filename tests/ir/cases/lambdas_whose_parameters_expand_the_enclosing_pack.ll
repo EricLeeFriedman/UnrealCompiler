@@ -26,7 +26,7 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 8 %m1, i8 0, i64 8, i1 false)
   store ptr @"?half@@YAHN@Z", ptr %m1, align 8
   %t5 = load i64, ptr %m1, align 8
-  %t6 = call i32 @"??$forward@UEvent@@N@@YAHUEvent@@0N@Z"(i64 %t4, i64 %t5, double 0x4022000000000000)
+  %t6 = call i32 @"??$forward@UEvent@@N@@YAHUEvent@@0N@Z"(i64 %t5, i64 %t4, double 0x4022000000000000)
   %t7 = mul nsw i32 %t6, 10000
   %t8 = add nsw i32 %t3, %t7
   ret i32 %t8
@@ -69,19 +69,19 @@ L0:
 define linkonce_odr dso_local i32 @"??$direct@ND@@YAHH@Z"(i32 %a0) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [8 x i8], align 8
-  %m2 = alloca [1 x i8], align 1
+  %m1 = alloca [1 x i8], align 1
+  %m2 = alloca [8 x i8], align 8
   %v31 = alloca i32, align 4
   %v34 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v31, align 4
   %t0 = load i32, ptr %v31, align 4
   store i32 %t0, ptr %m0, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v34, ptr align 4 %m0, i64 4, i1 false)
-  %t1 = sitofp i32 1 to double
-  store double %t1, ptr %m1, align 8
-  %t2 = trunc i32 1 to i8
-  store i8 %t2, ptr %m2, align 1
-  %t3 = call i32 @"lambda.2"(ptr %v34, ptr %m1, ptr %m2)
+  %t1 = trunc i32 1 to i8
+  store i8 %t1, ptr %m1, align 1
+  %t2 = sitofp i32 1 to double
+  store double %t2, ptr %m2, align 8
+  %t3 = call i32 @"lambda.2"(ptr %v34, ptr %m2, ptr %m1)
   ret i32 %t3
 }
 
@@ -167,9 +167,9 @@ L0:
   store i32 %a0, ptr %v55, align 4
   store i32 %a1, ptr %v56, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v55, align 4
-  %t2 = load i32, ptr %v56, align 4
-  %t3 = call i32 @"lambda.5"(ptr %t0, i32 %t1, i32 %t2)
+  %t1 = load i32, ptr %v56, align 4
+  %t2 = load i32, ptr %v55, align 4
+  %t3 = call i32 @"lambda.5"(ptr %t0, i32 %t2, i32 %t1)
   ret i32 %t3
 }
 

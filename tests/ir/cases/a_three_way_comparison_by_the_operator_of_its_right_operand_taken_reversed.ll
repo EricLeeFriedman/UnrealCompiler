@@ -70,11 +70,11 @@ L0:
   %v101 = alloca i32, align 4
   %t0 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %v100, ptr @.str.0)
   store i32 0, ptr %v101, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v100, i64 8, i1 false)
-  %t1 = load i64, ptr %m1, align 8
-  %t2 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m2, ptr @.str.1)
+  %t1 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m1, ptr @.str.1)
+  %t2 = load i64, ptr %m1, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %v100, i64 8, i1 false)
   %t3 = load i64, ptr %m2, align 8
-  %t4 = call i8 @"??$?__MD@@YA?AUstrong_ordering@std@@U?$BasicView@D@@0@Z"(i64 %t1, i64 %t3)
+  %t4 = call i8 @"??$?__MD@@YA?AUstrong_ordering@std@@U?$BasicView@D@@0@Z"(i64 %t3, i64 %t2)
   store i8 %t4, ptr %m0, align 1
   %t5 = load i8, ptr %m0, align 1
   %t6 = call zeroext i1 @"??Mstd@@YA_NUstrong_ordering@0@H@Z"(i8 %t5, i32 0)
@@ -85,11 +85,11 @@ L1:
   store i32 %t8, ptr %v101, align 4
   br label %L2
 L2:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m4, ptr align 8 %v100, i64 8, i1 false)
-  %t9 = load i64, ptr %m4, align 8
-  %t10 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m5, ptr @.str.2)
+  %t9 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m4, ptr @.str.2)
+  %t10 = load i64, ptr %m4, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m5, ptr align 8 %v100, i64 8, i1 false)
   %t11 = load i64, ptr %m5, align 8
-  %t12 = call i8 @"??$?__MD@@YA?AUstrong_ordering@std@@U?$BasicView@D@@0@Z"(i64 %t9, i64 %t11)
+  %t12 = call i8 @"??$?__MD@@YA?AUstrong_ordering@std@@U?$BasicView@D@@0@Z"(i64 %t11, i64 %t10)
   store i8 %t12, ptr %m3, align 1
   %t13 = call ptr @"??0Zero@std@@QEAA@H@Z"(ptr %m6, i32 0)
   %t14 = load i8, ptr %m7, align 1
@@ -107,11 +107,11 @@ L3:
   store i32 %t20, ptr %v101, align 4
   br label %L4
 L4:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m11, ptr align 8 %v100, i64 8, i1 false)
-  %t21 = load i64, ptr %m11, align 8
-  %t22 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m12, ptr @.str.3)
+  %t21 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m11, ptr @.str.3)
+  %t22 = load i64, ptr %m11, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m12, ptr align 8 %v100, i64 8, i1 false)
   %t23 = load i64, ptr %m12, align 8
-  %t24 = call i8 @"??$?__MD@@YA?AUstrong_ordering@std@@U?$BasicView@D@@0@Z"(i64 %t21, i64 %t23)
+  %t24 = call i8 @"??$?__MD@@YA?AUstrong_ordering@std@@U?$BasicView@D@@0@Z"(i64 %t23, i64 %t22)
   store i8 %t24, ptr %m10, align 1
   %t25 = call ptr @"??0Zero@std@@QEAA@H@Z"(ptr %m13, i32 0)
   %t26 = load i8, ptr %m14, align 1
@@ -129,11 +129,11 @@ L5:
   store i32 %t32, ptr %v101, align 4
   br label %L6
 L6:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m18, ptr align 8 %v100, i64 8, i1 false)
-  %t33 = load i64, ptr %m18, align 8
-  %t34 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m19, ptr @.str.4)
+  %t33 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m18, ptr @.str.4)
+  %t34 = load i64, ptr %m18, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m19, ptr align 8 %v100, i64 8, i1 false)
   %t35 = load i64, ptr %m19, align 8
-  %t36 = call i8 @"??$?__MD@@YA?AUstrong_ordering@std@@U?$BasicView@D@@0@Z"(i64 %t33, i64 %t35)
+  %t36 = call i8 @"??$?__MD@@YA?AUstrong_ordering@std@@U?$BasicView@D@@0@Z"(i64 %t35, i64 %t34)
   store i8 %t36, ptr %m17, align 1
   %t37 = call ptr @"??0Zero@std@@QEAA@H@Z"(ptr %m20, i32 0)
   %t38 = load i8, ptr %m21, align 1
@@ -151,11 +151,11 @@ L7:
   store i32 %t44, ptr %v101, align 4
   br label %L8
 L8:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m25, ptr align 8 %v100, i64 8, i1 false)
-  %t45 = load i64, ptr %m25, align 8
-  %t46 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m26, ptr @.str.5)
+  %t45 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m25, ptr @.str.5)
+  %t46 = load i64, ptr %m25, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m26, ptr align 8 %v100, i64 8, i1 false)
   %t47 = load i64, ptr %m26, align 8
-  %t48 = call i8 @"??$?__MD@@YA?AUstrong_ordering@std@@U?$BasicView@D@@0@Z"(i64 %t45, i64 %t47)
+  %t48 = call i8 @"??$?__MD@@YA?AUstrong_ordering@std@@U?$BasicView@D@@0@Z"(i64 %t47, i64 %t46)
   store i8 %t48, ptr %m24, align 1
   %t49 = call ptr @"??0Zero@std@@QEAA@H@Z"(ptr %m27, i32 0)
   %t50 = load i8, ptr %m28, align 1

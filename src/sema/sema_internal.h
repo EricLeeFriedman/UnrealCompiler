@@ -204,8 +204,8 @@ enum class Found : u8 { No, Yes, Unknown };
 // A member `name` of a class, looked for in its definition and then in its bases. With Yes,
 // *decl is the latest declaration of the name and *member_inst the instance it is in.
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth);
-// Whether a member `name` that the class does not declare is declared by two of its direct bases that
-// have nothing to do with one another (no virtual bases, no templates): the lookup is ambiguous.
+// Whether the lookup of a member `name` in a class is certainly ambiguous, [class.member.lookup]: it is declared in two of
+// the class's base subobjects, neither hiding the other, and the declarations differ or are of a member that is not static.
 bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name);
 void through_using(Sema* s, u32* decl, u32* inst);
 // A using-declaration in a class naming a member function of a base, "using FBase::Get;": that
@@ -217,6 +217,10 @@ bool using_member_function(Sema* s, u32* decl, u32* inst);
 bool using_base_function(Sema* s, u32* decl, u32* inst);
 // A name that the classes around `env.of` inherit: looked for in their bases, as they are in `env.inst`.
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why);
+// Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.
+// The parser looks in every specialization of the template that a class inherits from, "struct D : A<char> { type x; };", so
+// that a name it found there may be another specialization's: it is to be looked up again in the bases as they are.
+bool in_other_specialization(const Sema* s, u32 decl, u32 of);
 // The template parameter packs named in tokens [first, end) that have arguments in `env`: their
 // declarations in `out`, and the number of elements they agree on in *count. False if a pack
 // there has no argument, the counts differ, or there is none.
@@ -262,6 +266,10 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst);
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 // Whether member function `fn` is static: it says so, or it is an allocation or deallocation function.
 bool is_static_member(Sema* s, u32 fn);
+// Adds to `out` the functions of the bases of class definition `cls` (in `inst`) that `fn` overrides.
+void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
+// Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).
+void check_declared(Sema* s);
 // The bases from the class `type` down to `home` (a tag key), whose constructor of instance `inst` the class inherits by
 // using-declarations: how many, in `path`. 0 if it does not, or they are more than `cap`.
 u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualType* path, u32 cap);
@@ -278,7 +286,10 @@ bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u3
 
 // A string literal written as a template argument: the array of its characters, kept in
 // Sema::const_cells, as a kArgObject. False if `node` is not a string literal this reads.
-bool string_arg(Sema* s, u32 node, TArg* out);
+// (`suffixed`: also one with a suffix of the program's own, whose characters are what is wanted.)
+bool string_arg(Sema* s, const Node& n, bool suffixed, TArg* out);
+// The unit at `index` of the string `arg`, as string_arg made it.
+bool string_arg_unit(Sema* s, const TArg& arg, u32 index, u64* out);
 // A template argument that is an object (kArgObject), for a parameter of class type `record`:
 // the object of that class its constexpr constructor makes from it, as a kArgObject.
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out);
@@ -454,6 +465,7 @@ struct Expr {
     bool is_list;  // an argument that is a list in braces, "f({a, b})": it has no type of its own, and
                    // makes an object of whatever class the parameter is, if that class can be made of it
     u8 list_count; // how many initializers such a list has, 255 for more
+    bool list_whole;    // it is a variable's whole initializer, "T x{a, b}", for a constructor from a std::initializer_list alone
     bool list_uniform;  // they all have `type`, the first one's, as far as that was looked into
     u8 list_category;   // the first initializer's category, as `category` is
     u8 list_nulls;      // bit i set: the i-th initializer of `list_elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
@@ -544,6 +556,7 @@ struct Typer {
 };
 UC_ASSERT_PLAIN_DATA(Typer);
 
+enum class LiteralForm : u8;
 // Starts on the body of `function`, typed in `inst` or, with 0, as it is written.
 // Whether the variable `var`, or a declaration of it before this one, is declared extern:
 // "extern const int n; const int n = 3;" is a name other object files use.
@@ -646,6 +659,9 @@ QualType body_closure_overload_arg(Typer* t, QualType closure, u32 arg, u32 inde
 bool body_closure_member_call(Typer* t, u32 call, u32* object_node, TArg* explicit_args, u32* explicit_count);
 // `t` set to where the lambda of `closure` is written, with the types its "auto" parameters had.
 bool body_closure_site(Sema* s, Typer* t, QualType closure);
+// The types of the objects (classes, arrays and other closures) the closure `closure` holds copies of, up to `cap` in `types`: what
+// decides how it is copied and ended. False if not known. (It is asked before the generator lays the closure out.)
+bool body_closure_copies(Sema* s, QualType closure, QualType* types, u32 cap, u32* count);
 // The typer for the body of the lambda `closure` is the class of, called as `function`
 // (body_closure_function's): where the lambda is written, inside it, its "auto" parameters
 // standing for that call's types. False if where it is written is not known.
@@ -653,9 +669,14 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function);
 // "abc"_x in a body: the literal operator that is called, the instance it is in, and the type
 // the string has without its suffix, an array of characters. False if the node is not such a
 // literal or the operator is not chosen.
-bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* array);
-bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, bool* raw);
+bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, LiteralForm* form, QualType* array);
+bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, LiteralForm* form);
+bool body_character_literal_operator(Typer* t, u32 node, u32* fn, u32* inst);
 u64 number_user_suffix(Str text, bool* floating);
+// The value of the integer literal `text`, without a suffix. False if a character is no digit of it.
+bool integer_of_text(Str text, u64* out);
+// The value of the character literal at `tok`, with its type.
+bool character_value(Sema* s, u32 tok, Value* out);
 bool body_uuidof(Typer* t, u32 node, u8* guid);
 bool class_uuid(Sema* s, u32 cls, u8* guid);
 QualType guid_type(Sema* s);
@@ -730,7 +751,8 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
 // (also for a class with constructor templates only, or with deduction guides of its own,
 // which are not followed). `tok` is where the name is written. Of an alias template: the class
 // template it names, see deduce_alias_arguments.
-QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok);
+// (`guides_before`: only the deduction guides written before this token are there; 0 for all.)
+QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, u32 guides_before = 0);
 QualType copied_specialization(Sema* s, u32 tmpl, QualType type);
 // Whether class template `tmpl` has a parameter that is neither a pack nor given a default, and no deduction guide
 // written for it: "X x;" gives it no argument to deduce that parameter from.
@@ -742,8 +764,8 @@ bool class_arguments_not_deducible_from_nothing(Sema* s, u32 tmpl);
 bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots);
 
 // Whether deducing the class template's arguments from these certainly fails: no deduction guide
-// written for it, and no constructor, deduces them all.
-bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc);
+// written for it, and no constructor, deduces them all. (`from_list`: they are the elements of a list in braces.)
+bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, bool from_list, u32 guides_before = 0);
 // The type of variable `decl` declared with a class template's name and no arguments,
 // "TGuard guard(mutex);": see deduce_class_arguments. 0 if it is not declared so.
 QualType deduced_class_variable(Typer* t, u32 decl, u32 depth);
@@ -755,7 +777,12 @@ bool declares_comma_operator(Sema* s);
 bool has_trailing_requires(const Sema* s, u32 fn);
 // Whether functions `a_fn` and `b_fn` have the same requires-clause after their declarators, written
 // alike, or neither has one: two declarations of one function, as far as that tells.
-bool same_trailing_clause(const Sema* s, u32 a_fn, u32 b_fn);
+bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn);
+// Whether functions `a_fn` and `b_fn`, a declaration and a definition alike in their types, have the same requires-clauses, before
+// and after their declarators: Differ where one has a clause and the other none, which makes them two functions, Unsure where both
+// have one, written differently.
+enum class ClauseMatch : u8 { Differ, Unsure, Same };
+ClauseMatch compare_clauses(Sema* s, u32 a_fn, u32 b_fn);
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
 // Of two functions' trailing requires-clauses, which subsumes the other, written as a conjunction
 // of parts token for token the same in each: -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither is seen
@@ -964,6 +991,8 @@ QualType body_named_class(Typer* t, u32 node);
 u32 member_qualifier_start(Sema* s, u32 after);
 QualType class_or_base_named(Sema* s, Entity cls, u32 ident);
 bool body_name(Typer* t, u32 node, u32* decl, u32* inst);  // the declaration a Name node names
+// A member found as a using-declaration alone in its class, "using Base::m;": *decl and *inst made the base's.
+void base_members_of_using(Sema* s, u32* decl, u32* inst);
 // The declaration of member function `fn` inside its class: itself, or for a definition
 // written outside the class, the declaration there. `fn` for what is not a member.
 u32 member_declaration(Sema* s, u32 fn, u32 inst);
@@ -1059,6 +1088,7 @@ struct OverloadResult {
     bool far;       // Chosen: no argument fits exactly or by a promotion
     bool deleted_arg;  // Chosen: some argument is a class taken by value that its deleted copy constructor cannot make
     bool all_far;   // not Chosen, by resolve_operator: of every candidate, viable or maybe, the same
+    bool template_seen;  // by resolve_literal_operator: a template of the suffix was looked at
     bool each_user; // not Chosen, by resolve_operator: every candidate, viable or maybe, takes some operand
                     //   only by a user-defined conversion
     bool surely_ambiguous;  // kWhyAmbiguous between functions that are not templates, nothing maybe,
@@ -1150,7 +1180,26 @@ int constructor_usable(Sema* s, const OverloadResult& r);
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct);
 // The literal operator a literal with `suffix` calls from inside `function`, by unqualified
 // lookup: `args` are what the literal passes, a string's first character and its length.
-OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc, const TArg* written = nullptr, u32 written_count = 0);
+OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc, const TArg* written = nullptr, u32 written_count = 0, bool of_literal = false);
+
+// What the literal operator a literal with a suffix of the program's own names is called with.
+enum class LiteralForm : u8 {
+    Value,      // the number, the character, or the string's first character and its length
+    Arguments,  // nothing: the literal is its template arguments
+    Text,       // the number's characters, as a string
+};
+struct LiteralCall {
+    OverloadResult r;
+    LiteralForm form;
+};
+UC_ASSERT_PLAIN_DATA(LiteralCall);
+// The operator called for the number, the character (of type `type`) or the string (whose suffix
+// is on token `suffixed`, its elements `element`) written in `function`.
+LiteralCall number_literal_call(Sema* s, u32 function, u32 tok);
+LiteralCall character_literal_call(Sema* s, u32 function, u32 tok, QualType type);
+LiteralCall string_literal_call(Sema* s, u32 function, const Node& n, u32 suffixed, QualType element);
+// The suffix a string's or a character's token ends in, on the scratch arena.
+Str literal_suffix(Sema* s, u32 tok);
 // Whether type `t`, written with a template's parameters, names one where an argument's type
 // would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
 // "TIdentity<T>::Type", where the parameter is only used.
@@ -1177,6 +1226,9 @@ QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid);
 // Its value category (kLvalue, ...), or -1 where it is not known.
 int unevaluated_category(Sema* s, u32 node, Env env);
 
+// Whether a using-directive is written in function `from`'s body before token `before`, in a block that is still open there.
+bool block_directives_open(Sema* s, u32 from, u32 before);
+
 // ---- C (sema_c_init.cpp) ----
 // Rewrites each initializer list of a C translation unit that has designators into a
 // positional one, as sema and the emitter read lists (sema_begin calls it).
@@ -1202,6 +1254,19 @@ int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32
 // one such type to convert to (`explicit_too` counts explicit ones, as a condition does), 0 if
 // they have none, -1 if there are several or it cannot be told.
 int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out);
+// What a built-in operator takes an operand of a class as, by the operator and the operand beside it: zero is a number before a
+// pointer.
+struct OperandWanted {
+    QualType beside;   // the other operand's type where that is a pointer or an enumeration it is compared with, else 0
+    bool pointer;      // a pointer before a number: "*x", "x[i]", "x == p", "x - p"
+    bool any_pointer;  // one to void too
+};
+UC_ASSERT_PLAIN_DATA(OperandWanted);
+// (`other` of type 0: none. `first`: the operand is the left one.)
+OperandWanted operand_wanted(Sema* s, Tok op, const Expr& other, bool first);
+// class_scalar_conversion for an operand of a built-in operator: of several implicit ones, the one the operator takes.
+int class_operand_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out, OperandWanted wanted);
+u32 class_operand_function(Sema* s, QualType cls, bool explicit_too, u32* inst, OperandWanted wanted);
 // Whether an object of a class converts to `to`, a number or a pointer, by a conversion function
 // (explicit ones too) or a lambda's closure it derives from: 1, 0, or -1 if that is not known.
 int class_scalar_conversion_to(Sema* s, const Expr& object, QualType to);
@@ -1211,6 +1276,16 @@ bool direct_initialized(const Sema* s, u32 init);
 // Whether conversion function `a` binds an object of `cls` (a reference to the class where the object's category is known) better
 // than `b` does, which decides before what they convert to, [over.match.best].
 bool conversion_binds_better(Sema* s, QualType cls, u32 a, u32 a_inst, u32 b, u32 b_inst);
+// The conversion function that gives a value of type `to`, a number, an enumeration or a pointer, from an object of `from` (a
+// reference to the class where the object's category is known), [over.match.conv]: of those of the class and its bases that give
+// `to` or what a standard conversion makes one, the one that binds the object best, then the one whose result converts best, then
+// one that is not a template. `direct`: a cast, "T x(object)" or a condition, which explicit ones take part in. 1 with *fn, the
+// instance it is a member in and `*holder`, the class it is a member of; 0 if there is none, -1 if that is not decided here. `to` a
+// reference: the one it is bound by, [over.match.ref], one that gives an lvalue it can refer to first where it is to an lvalue.
+int value_conversion(Sema* s, QualType from, QualType to, bool direct, u32* fn, u32* inst, QualType* holder);
+// Of the conversion functions to the type `found` gives in its class, "a.operator T()": the one an object with qualifiers `quals`,
+// an rvalue or not, calls. `found` itself where that is not decided here.
+u32 conversion_named(Sema* s, u32 found, u32 inst, u32 quals, bool rvalue);
 // The one conversion function of class `cls` to a pointer that is not explicit, with the instance
 // it is a member in ("Ref == nullptr" beside its operator bool); 0 if none or several.
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst);

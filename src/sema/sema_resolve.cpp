@@ -1078,6 +1078,15 @@ Named read_name(Reader* r, bool* single_param) {
                     if (!own.late) cur = own;
                 }
             }
+            if (decl != 0 && !cur.late && is_name_token(tok_at(s, name_tok)) && in_other_specialization(s, decl, r->env.of)) {
+                u32 found = 0;
+                u32 found_inst = 0;
+                Why why = Why::None;
+                if (lookup_inherited(s, r->env, ident, &found, &found_inst, &why) == Found::Yes && found != decl) {
+                    Named own = resolve_decl(s, found, found_inst, name_tok, less != 0);
+                    if (!own.late) cur = own;
+                }
+            }
             if (decl == 0 || cur.late) {
                 // Nothing the parser could see declares it, or a base that is a template's
                 // specialization does: look in the bases as they are in this instance.
@@ -1125,7 +1134,7 @@ Named read_name(Reader* r, bool* single_param) {
                     Named member = {};
                     bool resolved = false;
                     u32 parsed = s->p->tok_ref.data[name_tok];
-                    if (cls_inst == 0 && parsed != 0) {
+                    if (cls_inst == 0 && parsed != 0 && !in_other_specialization(s, parsed, cls)) {
                         member = resolve_decl(s, parsed, 0, name_tok, less != 0);
                         resolved = !member.late;
                         // ("C::TA" of a base's name injected into a template, "Ort::Session::Base"
@@ -2665,6 +2674,25 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
             } else {
                 // Without a fixed type, Microsoft's enums are int.
                 result = type_builtin(s, Builtin::Int);
+            }
+            break;
+        case DeclKind::Decomposition:
+            // (A structured binding's object outside a function is a variable of its namespace.
+            // One in a function is typed where its body is.)
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & kDeclLocal)) {
+                Typer t = {};
+                body_begin_variable(s, &t, decl);
+                result = body_auto_type(&t, decl);
+            }
+            break;
+        case DeclKind::Binding:
+            // (A name of a structured binding of a tuple-like class outside a function is a
+            // variable too: a reference to what "get<i>" gives, [dcl.struct.bind].)
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & kDeclLocal)) {
+                Typer t = {};
+                body_begin_variable(s, &t, decl);
+                BindingOf b = {};
+                if (binding_of(&t, decl, &b) && b.kind == kBindTuple && b.element != 0) result = type_reference(s, b.element, b.got.category != kLvalue);
             }
             break;
         case DeclKind::Var:

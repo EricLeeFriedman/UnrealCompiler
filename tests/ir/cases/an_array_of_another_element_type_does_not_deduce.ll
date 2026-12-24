@@ -13,10 +13,10 @@ L0:
   %v51 = alloca i64, align 8
   %t0 = sext i32 3 to i64
   store i64 %t0, ptr %v51, align 8
-  %t1 = call ptr @"??$?0$04@?$Checked@D_K@@QEAA@AEAY04$$CBD@Z"(ptr %m0, ptr @.str.0)
-  %t2 = load i64, ptr %m0, align 8
-  %t3 = load i64, ptr %v51, align 8
-  %t4 = call i32 @"??$Printf@_K@S@@SAHU?$Checked@D_K@@_K@Z"(i64 %t2, i64 %t3)
+  %t1 = load i64, ptr %v51, align 8
+  %t2 = call ptr @"??$?0$04@?$Checked@D_K@@QEAA@AEAY04$$CBD@Z"(ptr %m0, ptr @.str.0)
+  %t3 = load i64, ptr %m0, align 8
+  %t4 = call i32 @"??$Printf@_K@S@@SAHU?$Checked@D_K@@_K@Z"(i64 %t3, i64 %t1)
   %t5 = call ptr @"??$?0$02@?$Checked@_QH@@QEAA@AEAY02$$CB_Q@Z"(ptr %m1, ptr @.str.1)
   %t6 = load i64, ptr %m1, align 8
   %t7 = call i32 @"??$Printf@H@S@@SAHU?$Checked@_QH@@H@Z"(i64 %t6, i32 1)

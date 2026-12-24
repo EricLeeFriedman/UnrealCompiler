@@ -20,10 +20,10 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v51, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = call ptr @"??0FArguments@?$Row@U?$SP@UElem@@@@@@QEAA@XZ"(ptr %m0)
-  %t2 = call ptr @"?Show@FArguments@?$Row@U?$SP@UElem@@@@@@QEAAAEAU12@_N@Z"(ptr %m0, i1 zeroext true)
-  %t3 = load i32, ptr %v51, align 4
-  call void @"?Construct@?$MultiRow@U?$SP@UElem@@@@@@QEAAXAEBUFArguments@?$Row@U?$SP@UElem@@@@@@H@Z"(ptr %t0, ptr %t2, i32 %t3)
+  %t1 = load i32, ptr %v51, align 4
+  %t2 = call ptr @"??0FArguments@?$Row@U?$SP@UElem@@@@@@QEAA@XZ"(ptr %m0)
+  %t3 = call ptr @"?Show@FArguments@?$Row@U?$SP@UElem@@@@@@QEAAAEAU12@_N@Z"(ptr %m0, i1 zeroext true)
+  call void @"?Construct@?$MultiRow@U?$SP@UElem@@@@@@QEAAXAEBUFArguments@?$Row@U?$SP@UElem@@@@@@H@Z"(ptr %t0, ptr %t3, i32 %t1)
   ret void
 }
 
@@ -99,10 +99,10 @@ L0:
   store ptr %a0, ptr %v38, align 8
   store i32 %a1, ptr %v39, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v38, align 8
-  %t2 = load i32, ptr %v39, align 4
-  %t3 = mul nsw i32 %t2, 2
-  call void @"?Construct@?$Row@U?$SP@UElem@@@@@@QEAAXAEBUFArguments@1@H@Z"(ptr %t0, ptr %t1, i32 %t3)
+  %t1 = load i32, ptr %v39, align 4
+  %t2 = mul nsw i32 %t1, 2
+  %t3 = load ptr, ptr %v38, align 8
+  call void @"?Construct@?$Row@U?$SP@UElem@@@@@@QEAAXAEBUFArguments@1@H@Z"(ptr %t0, ptr %t3, i32 %t2)
   ret void
 }
 

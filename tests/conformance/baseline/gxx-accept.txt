@@ -488,6 +488,7 @@ cpp0x/constexpr-temp2.C
 cpp0x/constexpr-template1.C
 cpp0x/constexpr-template10.C
 cpp0x/constexpr-template11.C
+cpp0x/constexpr-template12.C
 cpp0x/constexpr-template3.C
 cpp0x/constexpr-template6.C
 cpp0x/constexpr-template7.C
@@ -758,6 +759,7 @@ cpp0x/initlist-array21.C
 cpp0x/initlist-array3.C
 cpp0x/initlist-array5.C
 cpp0x/initlist-array6.C
+cpp0x/initlist-array9.C
 cpp0x/initlist-base1.C
 cpp0x/initlist-base3.C
 cpp0x/initlist-cast1.C
@@ -2222,6 +2224,7 @@ cpp2a/bit-cast15.C
 cpp2a/bit-cast6.C
 cpp2a/bit-cast8.C
 cpp2a/bit-cast9.C
+cpp2a/bitfield3.C
 cpp2a/bitfield4.C
 cpp2a/char8_t1.C
 cpp2a/class-deduction-aggr10.C
@@ -2602,6 +2605,7 @@ cpp2a/spaceship-eq9.C
 cpp2a/spaceship-rewrite2.C
 cpp2a/spaceship-sfinae1.C
 cpp2a/spaceship-synth11.C
+cpp2a/spaceship-union1.C
 cpp2a/srcloc14.C
 cpp2a/typename11.C
 cpp2a/typename12.C
@@ -2644,6 +2648,7 @@ eh/comdat1.C
 eh/cond2.C
 eh/cond3.C
 eh/crash1.C
+eh/ctor3.C
 eh/dead1.C
 eh/div.C
 eh/goto1.C
@@ -2703,6 +2708,7 @@ expr/ptrmem6a.C
 expr/ptrmem7.C
 expr/rshift1.C
 expr/sizeof2.C
+expr/static_cast1.C
 expr/static_cast2.C
 expr/static_cast3.C
 expr/static_cast4.C
@@ -3404,6 +3410,7 @@ parse/casting-operator1.C
 parse/comma1.C
 parse/cond2.C
 parse/cond5.C
+parse/cond7.C
 parse/condexpr1.C
 parse/constant2.C
 parse/constant3.C
@@ -4661,6 +4668,7 @@ torture/pr82154.C
 torture/pr82902.C
 torture/pr83293.C
 torture/pr83471.C
+torture/pr83482.C
 torture/pr83619.C
 torture/pr83713.C
 torture/pr83718.C
@@ -4679,6 +4687,7 @@ torture/pr91155.C
 torture/pr91270.C
 torture/pr91280.C
 torture/pr92421.C
+torture/pr93273.C
 torture/pr94202.C
 torture/pr94216.C
 torture/pr95548.C
@@ -4752,6 +4761,7 @@ tree-ssa/pr93516.C
 tree-ssa/pr93667.C
 tree-ssa/pr93845.C
 tree-ssa/pr95649.C
+tree-ssa/pr96979.C
 tree-ssa/sra-1.C
 tree-ssa/ssa-sra-3.C
 tree-ssa/tmmti.C
@@ -5188,6 +5198,7 @@ warn/Wunused-var-7.C
 warn/Wunused-var-8.C
 warn/Wunused-var-9.C
 warn/Wunused-var30.C
+warn/Wuse-after-free.C
 warn/Wuse-after-free2.C
 warn/Wuse-after-free3.C
 warn/Wuse-after-free4.C

@@ -173,6 +173,11 @@ instructions that will still be there, counted without what folds in each copy).
 loop left. The counter is a constant in each copy, so what was computed from it folds. It took `cull.simd` from 1.31 to
 1.03 times `-O2`'s time. A loop that calls a function that was not inlined stays one.
 
+**Counters that index** (`opt_widen.cpp`). `a[i]` with an `i` of 32 bits widens it with its sign in every round, because an
+address has 64 bits. A counter that may not overflow (`nsw`) is counted in 64 bits instead, with what is a constant or unchanging
+distance from it and the compare that ends the loop. What still wants 32 bits takes the lower half, which costs nothing but
+where another phi is given it: a counter stays as it is when that would cost as much as it saves.
+
 **What a loop need not repeat** (`opt_hoist.cpp`). Last, on the cleaned code, what gives the same in every round is
 computed before the loop, from the innermost loop out. A load moves only when a round cannot end without it (or its
 memory is known to be there) and nothing in the loop may write what it reads; a division, only by a constant. A value
@@ -196,6 +201,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `d` | functions nothing refers to stay |
 | `t` | loops that test at their start keep doing so |
 | `w` | short loops with a known number of rounds are not written out |
+| `s` | a counter that is widened with its sign keeps its 32 bits |
 | `h` | what does not change in a loop is computed in every round |
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays |
 
@@ -206,7 +212,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_hoist.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## The code generator

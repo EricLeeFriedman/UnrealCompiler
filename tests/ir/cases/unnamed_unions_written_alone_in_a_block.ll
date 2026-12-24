@@ -20,10 +20,10 @@ L0:
   %t2 = call ptr @"??$As@PEBH@@YAPEBHPEBX@Z"(ptr %v37)
   store ptr %t2, ptr %v38, align 8
   call void @llvm.memset.p0.i64(ptr align 1 %v39, i8 0, i64 64, i1 false)
-  %t3 = sext i32 1 to i64
-  %t4 = getelementptr inbounds i8, ptr %v39, i64 %t3
-  %t5 = sext i32 16 to i64
-  %t6 = call ptr @"??$AlignTop@PEBD@@YAPEBDPEBX_K@Z"(ptr %t4, i64 %t5)
+  %t3 = sext i32 16 to i64
+  %t4 = sext i32 1 to i64
+  %t5 = getelementptr inbounds i8, ptr %v39, i64 %t4
+  %t6 = call ptr @"??$AlignTop@PEBD@@YAPEBDPEBX_K@Z"(ptr %t5, i64 %t3)
   store ptr %t6, ptr %v40, align 8
   %t7 = load ptr, ptr %v40, align 8
   %t8 = icmp ugt ptr %t7, %v39

@@ -655,13 +655,13 @@ L0:
   %m5 = alloca [8 x i8], align 8
   %v116 = alloca [8 x i8], align 8
   %v117 = alloca [8 x i8], align 8
-  call void @"?fib@@YA?AUGen@@HH@Z"(ptr sret([8 x i8]) align 8 %m1, i32 0, i32 1)
-  call void @"?take@@YA?AUGen@@U1@H@Z"(ptr sret([8 x i8]) align 8 %m0, ptr %m1, i32 10)
-  call void @"?fib@@YA?AUGen@@HH@Z"(ptr sret([8 x i8]) align 8 %m4, i32 3, i32 5)
-  call void @"?take@@YA?AUGen@@U1@H@Z"(ptr sret([8 x i8]) align 8 %m3, ptr %m4, i32 4)
-  call void @"?tree@@YA?AUGen@@H@Z"(ptr sret([8 x i8]) align 8 %m5, i32 4)
-  call void @"?inter@@YA?AUGen@@U1@0@Z"(ptr sret([8 x i8]) align 8 %m2, ptr %m3, ptr %m5)
-  call void @"?inter@@YA?AUGen@@U1@0@Z"(ptr sret([8 x i8]) align 8 %v116, ptr %m0, ptr %m2)
+  call void @"?tree@@YA?AUGen@@H@Z"(ptr sret([8 x i8]) align 8 %m1, i32 4)
+  call void @"?fib@@YA?AUGen@@HH@Z"(ptr sret([8 x i8]) align 8 %m3, i32 3, i32 5)
+  call void @"?take@@YA?AUGen@@U1@H@Z"(ptr sret([8 x i8]) align 8 %m2, ptr %m3, i32 4)
+  call void @"?inter@@YA?AUGen@@U1@0@Z"(ptr sret([8 x i8]) align 8 %m0, ptr %m2, ptr %m1)
+  call void @"?fib@@YA?AUGen@@HH@Z"(ptr sret([8 x i8]) align 8 %m5, i32 0, i32 1)
+  call void @"?take@@YA?AUGen@@U1@H@Z"(ptr sret([8 x i8]) align 8 %m4, ptr %m5, i32 10)
+  call void @"?inter@@YA?AUGen@@U1@0@Z"(ptr sret([8 x i8]) align 8 %v116, ptr %m4, ptr %m0)
   call void @"?tree@@YA?AUGen@@H@Z"(ptr sret([8 x i8]) align 8 %v117, i32 5)
   br label %L1
 L1:

@@ -90,13 +90,11 @@ L0:
 
 define dso_local void @"?by_value@@YA?AUC@@U1@@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0) {
 L0:
-  %m0 = alloca [4 x i8], align 4
   %v36 = alloca ptr, align 8
   %v38 = alloca [4 x i8], align 4
   store ptr %a0, ptr %v36, align 8
   %t0 = load ptr, ptr %v36, align 8
-  %t1 = call ptr @"??0C@@QEAA@AEBU0@@Z"(ptr %m0, ptr %t0)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v38, ptr align 4 %m0, i64 4, i1 false)
+  %t1 = call ptr @"??0C@@QEAA@AEBU0@@Z"(ptr %v38, ptr %t0)
   call void @"lambda.3"(ptr %v38, ptr sret([4 x i8]) align 4 %ret)
   ret void
 }
@@ -115,21 +113,19 @@ define dso_local i32 @"?by_value_twice@@YAHUC@@@Z"(ptr %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
-  %m2 = alloca [4 x i8], align 4
   %v39 = alloca ptr, align 8
   %v41 = alloca [4 x i8], align 4
   %v42 = alloca i32, align 4
   store ptr %a0, ptr %v39, align 8
   %t0 = load ptr, ptr %v39, align 8
-  %t1 = call ptr @"??0C@@QEAA@AEBU0@@Z"(ptr %m0, ptr %t0)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v41, ptr align 4 %m0, i64 4, i1 false)
-  call void @"lambda.4"(ptr %v41, ptr sret([4 x i8]) align 4 %m1)
-  %t2 = load i32, ptr %m1, align 4
+  %t1 = call ptr @"??0C@@QEAA@AEBU0@@Z"(ptr %v41, ptr %t0)
+  call void @"lambda.4"(ptr %v41, ptr sret([4 x i8]) align 4 %m0)
+  %t2 = load i32, ptr %m0, align 4
   store i32 %t2, ptr %v42, align 4
   %t3 = load i32, ptr %v42, align 4
   %t4 = mul nsw i32 %t3, 100
-  call void @"lambda.4"(ptr %v41, ptr sret([4 x i8]) align 4 %m2)
-  %t5 = load i32, ptr %m2, align 4
+  call void @"lambda.4"(ptr %v41, ptr sret([4 x i8]) align 4 %m1)
+  %t5 = load i32, ptr %m1, align 4
   %t6 = add nsw i32 %t4, %t5
   ret i32 %t6
 }
@@ -148,18 +144,16 @@ define dso_local i32 @"?an_init_capture@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
-  %m2 = alloca [4 x i8], align 4
   %v44 = alloca [4 x i8], align 4
   %v46 = alloca i32, align 4
-  %t0 = call ptr @"??0C@@QEAA@H@Z"(ptr %m0, i32 5)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v44, ptr align 4 %m0, i64 4, i1 false)
-  call void @"lambda.5"(ptr %v44, ptr sret([4 x i8]) align 4 %m1)
-  %t1 = load i32, ptr %m1, align 4
+  %t0 = call ptr @"??0C@@QEAA@H@Z"(ptr %v44, i32 5)
+  call void @"lambda.5"(ptr %v44, ptr sret([4 x i8]) align 4 %m0)
+  %t1 = load i32, ptr %m0, align 4
   store i32 %t1, ptr %v46, align 4
   %t2 = load i32, ptr %v46, align 4
   %t3 = mul nsw i32 %t2, 100
-  call void @"lambda.5"(ptr %v44, ptr sret([4 x i8]) align 4 %m2)
-  %t4 = load i32, ptr %m2, align 4
+  call void @"lambda.5"(ptr %v44, ptr sret([4 x i8]) align 4 %m1)
+  %t4 = load i32, ptr %m1, align 4
   %t5 = add nsw i32 %t3, %t4
   ret i32 %t5
 }

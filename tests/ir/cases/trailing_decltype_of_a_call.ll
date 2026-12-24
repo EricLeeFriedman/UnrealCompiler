@@ -62,18 +62,18 @@ L0:
   %t7 = call i32 @"??$A4@AEAV<lambda_1>@?1??run@@YAHXZ@H@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@$$QEAH@Z"(ptr %v44, ptr %m3)
   %t8 = mul nsw i32 %t7, 1000
   %t9 = add nsw i32 %t6, %t8
-  store i32 1, ptr %m4, align 4
-  store i32 2, ptr %m5, align 4
-  %t10 = call i32 @"??$A5@AEAV<lambda_2>@?1??run@@YAHXZ@HH@@YAHAEAV<lambda_2>@?1??run@@YAHXZ@$$QEAH1@Z"(ptr %v47, ptr %m4, ptr %m5)
+  store i32 2, ptr %m4, align 4
+  store i32 1, ptr %m5, align 4
+  %t10 = call i32 @"??$A5@AEAV<lambda_2>@?1??run@@YAHXZ@HH@@YAHAEAV<lambda_2>@?1??run@@YAHXZ@$$QEAH1@Z"(ptr %v47, ptr %m5, ptr %m4)
   %t11 = mul nsw i32 %t10, 10000
   %t12 = add nsw i32 %t9, %t11
   store i32 4, ptr %m6, align 4
   %t13 = call i32 @"??$A6@AEAV<lambda_1>@?1??run@@YAHXZ@H@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@$$QEAH@Z"(ptr %v44, ptr %m6)
   %t14 = mul nsw i32 %t13, 1000000
   %t15 = add nsw i32 %t12, %t14
-  store i32 2, ptr %m7, align 4
-  store i32 3, ptr %m8, align 4
-  %t16 = call i32 @"??$A4@AEAV<lambda_2>@?1??run@@YAHXZ@HH@@YAHAEAV<lambda_2>@?1??run@@YAHXZ@$$QEAH1@Z"(ptr %v47, ptr %m7, ptr %m8)
+  store i32 3, ptr %m7, align 4
+  store i32 2, ptr %m8, align 4
+  %t16 = call i32 @"??$A4@AEAV<lambda_2>@?1??run@@YAHXZ@HH@@YAHAEAV<lambda_2>@?1??run@@YAHXZ@$$QEAH1@Z"(ptr %v47, ptr %m8, ptr %m7)
   %t17 = mul nsw i32 %t16, 10000000
   %t18 = add nsw i32 %t15, %t17
   ret i32 %t18
@@ -140,11 +140,11 @@ L0:
   store ptr %a1, ptr %v51, align 8
   store ptr %a2, ptr %v52, align 8
   %t0 = load ptr, ptr %v33, align 8
-  %t1 = load ptr, ptr %v51, align 8
+  %t1 = load ptr, ptr %v52, align 8
   %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %v52, align 8
+  %t3 = load ptr, ptr %v51, align 8
   %t4 = load i32, ptr %t3, align 4
-  %t5 = call i32 @"lambda.1"(ptr %t0, i32 %t2, i32 %t4)
+  %t5 = call i32 @"lambda.1"(ptr %t0, i32 %t4, i32 %t2)
   ret i32 %t5
 }
 
@@ -174,11 +174,11 @@ L0:
   store ptr %a1, ptr %v51, align 8
   store ptr %a2, ptr %v52, align 8
   %t0 = load ptr, ptr %v27, align 8
-  %t1 = load ptr, ptr %v51, align 8
+  %t1 = load ptr, ptr %v52, align 8
   %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %v52, align 8
+  %t3 = load ptr, ptr %v51, align 8
   %t4 = load i32, ptr %t3, align 4
-  %t5 = call i32 @"lambda.1"(ptr %t0, i32 %t2, i32 %t4)
+  %t5 = call i32 @"lambda.1"(ptr %t0, i32 %t4, i32 %t2)
   ret i32 %t5
 }
 

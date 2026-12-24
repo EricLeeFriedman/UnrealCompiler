@@ -55,9 +55,9 @@ L0:
   store float %a0, ptr %v31, align 4
   store float %a1, ptr %v32, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load float, ptr %v31, align 4
-  %t2 = load float, ptr %v32, align 4
-  %t3 = call ptr @"??0?$TInterval@M@@QEAA@MM@Z"(ptr %t0, float %t1, float %t2)
+  %t1 = load float, ptr %v32, align 4
+  %t2 = load float, ptr %v31, align 4
+  %t3 = call ptr @"??0?$TInterval@M@@QEAA@MM@Z"(ptr %t0, float %t2, float %t1)
   %t4 = load ptr, ptr %this.addr, align 8
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5
@@ -72,9 +72,9 @@ L0:
   %v35 = alloca ptr, align 8
   store ptr %a0, ptr %v34, align 8
   store ptr %a1, ptr %v35, align 8
-  %t0 = load ptr, ptr %v34, align 8
-  %t1 = load ptr, ptr %v35, align 8
-  call void @"?Intersect@@YA?AU?$TInterval@M@@AEBU1@0@Z"(ptr sret([8 x i8]) align 4 %m0, ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v35, align 8
+  %t1 = load ptr, ptr %v34, align 8
+  call void @"?Intersect@@YA?AU?$TInterval@M@@AEBU1@0@Z"(ptr sret([8 x i8]) align 4 %m0, ptr %t1, ptr %t0)
   %t2 = call ptr @"??0FFloatInterval@@QEAA@AEBU?$TInterval@M@@@Z"(ptr %ret, ptr %m0)
   ret void
 }
@@ -90,9 +90,9 @@ L0:
   store i32 %a0, ptr %v42, align 4
   store i32 %a1, ptr %v43, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v42, align 4
-  %t2 = load i32, ptr %v43, align 4
-  %t3 = call ptr @"??0?$TInterval@H@@QEAA@HH@Z"(ptr %t0, i32 %t1, i32 %t2)
+  %t1 = load i32, ptr %v43, align 4
+  %t2 = load i32, ptr %v42, align 4
+  %t3 = call ptr @"??0?$TInterval@H@@QEAA@HH@Z"(ptr %t0, i32 %t2, i32 %t1)
   %t4 = load ptr, ptr %this.addr, align 8
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5
@@ -107,9 +107,9 @@ L0:
   %v46 = alloca ptr, align 8
   store ptr %a0, ptr %v45, align 8
   store ptr %a1, ptr %v46, align 8
-  %t0 = load ptr, ptr %v45, align 8
-  %t1 = load ptr, ptr %v46, align 8
-  call void @"?Intersect@@YA?AU?$TInterval@H@@AEBU1@0@Z"(ptr sret([8 x i8]) align 4 %m0, ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v46, align 8
+  %t1 = load ptr, ptr %v45, align 8
+  call void @"?Intersect@@YA?AU?$TInterval@H@@AEBU1@0@Z"(ptr sret([8 x i8]) align 4 %m0, ptr %t1, ptr %t0)
   %t2 = call ptr @"??0FIntInterval@@QEAA@AEBU?$TInterval@H@@@Z"(ptr %ret, ptr %m0)
   ret void
 }
@@ -134,40 +134,40 @@ L2:
   br i1 %t4, label %L3, label %L4
 L3:
   %t5 = load ptr, ptr %v22, align 8
-  %t6 = load i32, ptr %t5, align 4
-  %t7 = load ptr, ptr %v23, align 8
-  %t8 = load i32, ptr %t7, align 4
-  %t9 = icmp sgt i32 %t6, %t8
-  br i1 %t9, label %L5, label %L6
+  %t6 = getelementptr inbounds i8, ptr %t5, i64 4
+  %t7 = load i32, ptr %t6, align 4
+  %t8 = load ptr, ptr %v23, align 8
+  %t9 = getelementptr inbounds i8, ptr %t8, i64 4
+  %t10 = load i32, ptr %t9, align 4
+  %t11 = icmp slt i32 %t7, %t10
+  br i1 %t11, label %L5, label %L6
 L5:
-  %t10 = load ptr, ptr %v22, align 8
+  %t12 = load ptr, ptr %v22, align 8
+  %t13 = getelementptr inbounds i8, ptr %t12, i64 4
   br label %L7
 L6:
-  %t11 = load ptr, ptr %v23, align 8
+  %t14 = load ptr, ptr %v23, align 8
+  %t15 = getelementptr inbounds i8, ptr %t14, i64 4
   br label %L7
 L7:
-  %t12 = phi ptr [ %t10, %L5 ], [ %t11, %L6 ]
-  %t13 = load i32, ptr %t12, align 4
-  %t14 = load ptr, ptr %v22, align 8
-  %t15 = getelementptr inbounds i8, ptr %t14, i64 4
-  %t16 = load i32, ptr %t15, align 4
-  %t17 = load ptr, ptr %v23, align 8
-  %t18 = getelementptr inbounds i8, ptr %t17, i64 4
+  %t16 = phi ptr [ %t13, %L5 ], [ %t15, %L6 ]
+  %t17 = load i32, ptr %t16, align 4
+  %t18 = load ptr, ptr %v22, align 8
   %t19 = load i32, ptr %t18, align 4
-  %t20 = icmp slt i32 %t16, %t19
-  br i1 %t20, label %L8, label %L9
+  %t20 = load ptr, ptr %v23, align 8
+  %t21 = load i32, ptr %t20, align 4
+  %t22 = icmp sgt i32 %t19, %t21
+  br i1 %t22, label %L8, label %L9
 L8:
-  %t21 = load ptr, ptr %v22, align 8
-  %t22 = getelementptr inbounds i8, ptr %t21, i64 4
+  %t23 = load ptr, ptr %v22, align 8
   br label %L10
 L9:
-  %t23 = load ptr, ptr %v23, align 8
-  %t24 = getelementptr inbounds i8, ptr %t23, i64 4
+  %t24 = load ptr, ptr %v23, align 8
   br label %L10
 L10:
-  %t25 = phi ptr [ %t22, %L8 ], [ %t24, %L9 ]
+  %t25 = phi ptr [ %t23, %L8 ], [ %t24, %L9 ]
   %t26 = load i32, ptr %t25, align 4
-  %t27 = call ptr @"??0?$TInterval@H@@QEAA@HH@Z"(ptr %ret, i32 %t13, i32 %t26)
+  %t27 = call ptr @"??0?$TInterval@H@@QEAA@HH@Z"(ptr %ret, i32 %t26, i32 %t17)
   ret void
 L4:
   %t28 = call ptr @"??0?$TInterval@H@@QEAA@XZ"(ptr %ret)
@@ -184,11 +184,11 @@ L0:
   store double %a0, ptr %v69, align 8
   store double %a1, ptr %v70, align 8
   store double %a2, ptr %v71, align 8
-  %t0 = load double, ptr %v69, align 8
+  %t0 = load double, ptr %v70, align 8
   %t1 = load double, ptr %v71, align 8
-  %t2 = call double @"??$Min@N@Generic@@SANNN@Z"(double %t0, double %t1)
-  %t3 = load double, ptr %v70, align 8
-  %t4 = call double @"??$Max@N@Generic@@SANNN@Z"(double %t2, double %t3)
+  %t2 = load double, ptr %v69, align 8
+  %t3 = call double @"??$Min@N@Generic@@SANNN@Z"(double %t2, double %t1)
+  %t4 = call double @"??$Max@N@Generic@@SANNN@Z"(double %t3, double %t0)
   ret double %t4
 }
 
@@ -202,11 +202,11 @@ L0:
   store i32 %a0, ptr %v69, align 4
   store i32 %a1, ptr %v70, align 4
   store i32 %a2, ptr %v71, align 4
-  %t0 = load i32, ptr %v69, align 4
+  %t0 = load i32, ptr %v70, align 4
   %t1 = load i32, ptr %v71, align 4
-  %t2 = call i32 @"??$Min@H@Generic@@SAHHH@Z"(i32 %t0, i32 %t1)
-  %t3 = load i32, ptr %v70, align 4
-  %t4 = call i32 @"??$Max@H@Generic@@SAHHH@Z"(i32 %t2, i32 %t3)
+  %t2 = load i32, ptr %v69, align 4
+  %t3 = call i32 @"??$Min@H@Generic@@SAHHH@Z"(i32 %t2, i32 %t1)
+  %t4 = call i32 @"??$Max@H@Generic@@SAHHH@Z"(i32 %t3, i32 %t0)
   ret i32 %t4
 }
 
@@ -251,40 +251,40 @@ L2:
   br i1 %t4, label %L3, label %L4
 L3:
   %t5 = load ptr, ptr %v22, align 8
-  %t6 = load float, ptr %t5, align 4
-  %t7 = load ptr, ptr %v23, align 8
-  %t8 = load float, ptr %t7, align 4
-  %t9 = fcmp ogt float %t6, %t8
-  br i1 %t9, label %L5, label %L6
+  %t6 = getelementptr inbounds i8, ptr %t5, i64 4
+  %t7 = load float, ptr %t6, align 4
+  %t8 = load ptr, ptr %v23, align 8
+  %t9 = getelementptr inbounds i8, ptr %t8, i64 4
+  %t10 = load float, ptr %t9, align 4
+  %t11 = fcmp olt float %t7, %t10
+  br i1 %t11, label %L5, label %L6
 L5:
-  %t10 = load ptr, ptr %v22, align 8
+  %t12 = load ptr, ptr %v22, align 8
+  %t13 = getelementptr inbounds i8, ptr %t12, i64 4
   br label %L7
 L6:
-  %t11 = load ptr, ptr %v23, align 8
+  %t14 = load ptr, ptr %v23, align 8
+  %t15 = getelementptr inbounds i8, ptr %t14, i64 4
   br label %L7
 L7:
-  %t12 = phi ptr [ %t10, %L5 ], [ %t11, %L6 ]
-  %t13 = load float, ptr %t12, align 4
-  %t14 = load ptr, ptr %v22, align 8
-  %t15 = getelementptr inbounds i8, ptr %t14, i64 4
-  %t16 = load float, ptr %t15, align 4
-  %t17 = load ptr, ptr %v23, align 8
-  %t18 = getelementptr inbounds i8, ptr %t17, i64 4
+  %t16 = phi ptr [ %t13, %L5 ], [ %t15, %L6 ]
+  %t17 = load float, ptr %t16, align 4
+  %t18 = load ptr, ptr %v22, align 8
   %t19 = load float, ptr %t18, align 4
-  %t20 = fcmp olt float %t16, %t19
-  br i1 %t20, label %L8, label %L9
+  %t20 = load ptr, ptr %v23, align 8
+  %t21 = load float, ptr %t20, align 4
+  %t22 = fcmp ogt float %t19, %t21
+  br i1 %t22, label %L8, label %L9
 L8:
-  %t21 = load ptr, ptr %v22, align 8
-  %t22 = getelementptr inbounds i8, ptr %t21, i64 4
+  %t23 = load ptr, ptr %v22, align 8
   br label %L10
 L9:
-  %t23 = load ptr, ptr %v23, align 8
-  %t24 = getelementptr inbounds i8, ptr %t23, i64 4
+  %t24 = load ptr, ptr %v23, align 8
   br label %L10
 L10:
-  %t25 = phi ptr [ %t22, %L8 ], [ %t24, %L9 ]
+  %t25 = phi ptr [ %t23, %L8 ], [ %t24, %L9 ]
   %t26 = load float, ptr %t25, align 4
-  %t27 = call ptr @"??0?$TInterval@M@@QEAA@MM@Z"(ptr %ret, float %t13, float %t26)
+  %t27 = call ptr @"??0?$TInterval@M@@QEAA@MM@Z"(ptr %ret, float %t26, float %t17)
   ret void
 L4:
   %t28 = call ptr @"??0?$TInterval@M@@QEAA@XZ"(ptr %ret)

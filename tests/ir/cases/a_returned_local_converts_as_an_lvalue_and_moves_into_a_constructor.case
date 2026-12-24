@@ -1,0 +1,46 @@
+// "return c;" of a local: its conversion function as for an lvalue, "operator int() const &" beside one for "&&", also to a type that is converted to again; an rvalue where a constructor takes it.
+struct CI { operator int() const& { return 5; } operator int() && { return 6; } };
+struct CD { operator double() const& { return 5; } operator double() && { return 6; } };
+struct CP { operator const char*() const& { return "a"; } operator const char*() && { return "b"; } };
+struct W { int v; W(const CI&) : v(1) {} W(CI&&) : v(2) {} };
+struct B { int v; }; struct CB { operator B() const& { return {7}; } operator B() && { return {8}; } };
+struct Z { int v; Z(int x) : v(x) {} };
+struct CZ { operator Z() & { return 1; } operator Z() && { return 2; } };
+struct CR { int x; operator const int&() const& { static int a = 5; return a; } operator int&&() && { static int b = 6; return (int&&)b; } };
+static long f0() { CI c; return c; }
+static int t0() { return f0(); }
+static int f1() { CI c; return c; }
+static int t1() { return f1(); }
+static int f2(CI c) { return c; }
+static int t2() { return f2(CI()); }
+static double f3() { CD c; return c; }
+static int t3() { return f3(); }
+static const char* f4() { CP c; return c; }
+static int t4() { return *f4(); }
+static W f5() { CI c; return c; }
+static int t5() { return f5().v; }
+static B f6() { CB c; return c; }
+static int t6() { return f6().v; }
+static Z f7() { CZ c; return c; }
+static int t7() { return f7().v; }
+static bool f8() { CI c; return c == 6; }
+static int t8() { return f8(); }
+static int f9() { CR c; return c; }
+static int t9() { return f9(); }
+static const int& f10() { static CR c; return c; }
+static int t10() { return f10(); }
+static int f11(CI&& c) { return c; }
+static int t11() { return f11(CI()); }
+static B f12(CB&& c) { return c; }
+static int t12() { return f12(CB()).v; }
+struct MO { operator int() && { return 9; } };
+struct MB { operator int() & { return 3; } operator long() && { return 4; } };
+static long f14() { MB c; return c; }
+static int t14() { return f14(); }
+static short f15(CI c) { return c; }
+static int t15() { return f15(CI()); }
+static double f16(CR c) { return c; }
+static int t16() { return f16(CR()); }
+static const void* f17(CP c) { return c; }
+static int t17() { return *(const char*)f17(CP()); }
+int run() { return t0() * 1 + t1() * 2 + t2() * 3 + t3() * 4 + t4() * 5 + t5() * 6 + t6() * 7 + t7() * 8 + t8() * 9 + t9() * 10 + t10() * 11 + t11() * 12 + t12() * 13 + t14() * 14 + t15() * 15 + t16() * 16 + t17() * 17; }

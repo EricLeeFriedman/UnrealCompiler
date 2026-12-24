@@ -102,25 +102,15 @@ L0:
   store ptr %a0, ptr %v33, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v33, align 8
-  %t2 = call ptr @"?data_of@@YAPEA_WAEAUStr@@@Z"(ptr %t1)
+  %t2 = call i32 @"?len_of@@YAHAEBUStr@@@Z"(ptr %t1)
   %t3 = load ptr, ptr %v33, align 8
-  %t4 = call i32 @"?len_of@@YAHAEBUStr@@@Z"(ptr %t3)
-  call void @"?assign@Str@@AEAAXPEB_WH@Z"(ptr %t0, ptr %t2, i32 %t4)
+  %t4 = call ptr @"?data_of@@YAPEA_WAEAUStr@@@Z"(ptr %t3)
+  call void @"?assign@Str@@AEAAXPEB_WH@Z"(ptr %t0, ptr %t4, i32 %t2)
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5
 }
 
 $"??$?4AEAUStr@@@Str@@QEAAAEAU0@AEAU0@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"?data_of@@YAPEA_WAEAUStr@@@Z"(ptr %a0) comdat {
-L0:
-  %v42 = alloca ptr, align 8
-  store ptr %a0, ptr %v42, align 8
-  %t0 = load ptr, ptr %v42, align 8
-  ret ptr %t0
-}
-
-$"?data_of@@YAPEA_WAEAUStr@@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?len_of@@YAHAEBUStr@@@Z"(ptr %a0) comdat {
 L0:
@@ -133,6 +123,16 @@ L0:
 }
 
 $"?len_of@@YAHAEBUStr@@@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"?data_of@@YAPEA_WAEAUStr@@@Z"(ptr %a0) comdat {
+L0:
+  %v42 = alloca ptr, align 8
+  store ptr %a0, ptr %v42, align 8
+  %t0 = load ptr, ptr %v42, align 8
+  ret ptr %t0
+}
+
+$"?data_of@@YAPEA_WAEAUStr@@@Z" = comdat any
 
 define linkonce_odr dso_local void @"?assign@Str@@AEAAXPEB_WH@Z"(ptr %this, ptr %a0, i32 %a1) comdat {
 L0:

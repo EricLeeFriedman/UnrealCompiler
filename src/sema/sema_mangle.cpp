@@ -2708,7 +2708,9 @@ bool mangle_variable(Mangler* m, u32 var) {
     Sema* s = m->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
-    if (d.name == 0 || d.name >= kNameSpecial) return false;
+    bool binding_object = d.kind == DeclKind::Decomposition;
+    char number[16] = {};
+    if (!binding_object && (d.name == 0 || d.name >= kNameSpecial)) return false;
     QualType type = decl_type(s, var, m->inst);
     if (type == 0 || is_unresolved(s, type)) return false;
     QualType q = canonical(s, type);
@@ -2726,7 +2728,7 @@ bool mangle_variable(Mangler* m, u32 var) {
     // no such variable, "template <class T> constexpr T Max = ...".)
     bool of_var_template = m->inst != 0 && s->insts.data[m->inst].tmpl != 0 && p->decls.data[s->insts.data[m->inst].tmpl].kind == DeclKind::VarTemplate;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const && !variable_is_extern(s, var) && !inline_var && c.kind != TypeKind::Record &&
-        c.kind != TypeKind::Closure && c.kind != TypeKind::Vector && !of_var_template) {
+        c.kind != TypeKind::Closure && c.kind != TypeKind::Vector && !of_var_template && !binding_object) {
         // (But one whose value is computed when the program starts, "const int32 Id =
         // Register(...)", is a variable the module defines, named as any other.)
         Value value = {};
@@ -2756,7 +2758,19 @@ bool mangle_variable(Mangler* m, u32 var) {
         if (shared_namespace(p, p->decls.data[in->tmpl].scope) && sema_static_template(s, var, m->inst)) put_own_mark(m);
         if (!put_scope(m, var, around)) return false;
     } else {
-        put_name(m, ident_text(s, d.name));
+        if (binding_object) {
+            // "?$S1@@3PAHA", as clang names it: the number counts the namespaces' structured
+            // bindings in the order declared.
+            u32 ordinal = 0;
+            for (u32 x = 1; x <= var; ++x) {
+                const Decl& other = p->decls.data[x];
+                ordinal += other.kind == DeclKind::Decomposition && p->scopes.data[other.scope].kind == ScopeKind::Namespace ? 1u : 0u;
+            }
+            int len = std::snprintf(number, sizeof(number), "$S%u", ordinal);
+            put_name(m, Str{number, static_cast<u64>(len)});
+        } else {
+            put_name(m, ident_text(s, d.name));
+        }
         u32 placed = d.scope;
         if (d.flags & kDeclLocal) {
             // (Declared extern in a block: the namespace's around it.)
@@ -3189,7 +3203,11 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
     }
     decl = partial_member_declaration(s, decl, inst);
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::Function && d.kind != DeclKind::Var) return false;
+    // (A structured binding outside a function: its hidden object is a variable of the namespace.)
+    bool binding_object = d.kind == DeclKind::Decomposition && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+    // (So is each name of one of a tuple-like class, a reference.)
+    bool binding_reference = d.kind == DeclKind::Binding && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+    if (d.kind != DeclKind::Function && d.kind != DeclKind::Var && !binding_object && !binding_reference) return false;
     // (A member function defined for one instance of its class template, "template <> void
     // C<int>::f() {}", is that instance's member like any other.)
     // (Or a static data member's, "template <> const FVector3f FVector3f::ZeroVector(0, 0, 0);",

@@ -1,0 +1,26 @@
+struct Throws {
+    Throws(int) noexcept(false) {}
+};
+struct Quiet {
+    Quiet(int) noexcept {}
+};
+template<class... Ts> struct C {
+    template<class... A> static bool made(A... a) noexcept((noexcept(Ts(a)) && ...)) { return true; }
+};
+template<class... A> bool values() noexcept((noexcept(A()) && ...)) { return true; }
+template<class... A> bool named(A... a) noexcept((noexcept(a) && ...)) { return true; }
+template<class... A> bool converted(A... a) noexcept((noexcept(A(a)) && ...)) { return true; }
+template<class... A> constexpr bool inside(A... a) { return (noexcept(a) && ...); }
+
+int run() {
+    constexpr bool b = inside(1, 2L);
+    int r = 0;
+    r = r * 2 + noexcept(C<int, long>::made(1, 2));
+    r = r * 2 + noexcept(C<int, Throws>::made(1, 2));
+    r = r * 2 + noexcept(C<Quiet, int>::made(1, 2));
+    r = r * 2 + noexcept(values<int, int*>());
+    r = r * 2 + noexcept(named(1, 'c'));
+    r = r * 2 + noexcept(converted(1.0, 2));
+    r = r * 2 + b;
+    return r;
+}

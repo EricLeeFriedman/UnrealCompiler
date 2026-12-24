@@ -20,10 +20,10 @@ L0:
   %v46 = alloca [4 x i8], align 4
   %t0 = call ptr @"??0?$V3@N@@QEAA@NNN@Z"(ptr %v42, double 0x3FF8000000000000, double 0x4004000000000000, double 0x400C000000000000)
   %t1 = call ptr @"??0F3@@QEAA@AEBU?$V3@N@@@Z"(ptr %v43, ptr %v42)
-  %t2 = sitofp i32 4 to float
+  %t2 = sitofp i32 6 to float
   %t3 = sitofp i32 5 to float
-  %t4 = sitofp i32 6 to float
-  %t5 = call ptr @"??0?$V3@M@@QEAA@MMM@Z"(ptr %v44, float %t2, float %t3, float %t4)
+  %t4 = sitofp i32 4 to float
+  %t5 = call ptr @"??0?$V3@M@@QEAA@MMM@Z"(ptr %v44, float %t4, float %t3, float %t2)
   %t6 = call ptr @"??0F3@@QEAA@AEBU?$V3@M@@H@Z"(ptr %v45, ptr %v44, i32 0)
   %t7 = call ptr @"??0W@@QEAA@H@Z"(ptr %v46, i32 7)
   %t8 = load float, ptr %v43, align 4

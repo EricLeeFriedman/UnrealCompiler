@@ -5,16 +5,16 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [1 x i8], align 1
-  %m2 = alloca [8 x i8], align 8
-  %m3 = alloca [1 x i8], align 1
+  %m2 = alloca [1 x i8], align 1
+  %m3 = alloca [8 x i8], align 8
   %v30 = alloca [16 x i8], align 8
   %v31 = alloca [16 x i8], align 8
   %t0 = call ptr @"??0Name@@QEAA@PEBD@Z"(ptr %m0, ptr @.str.0)
   store i8 1, ptr %m1, align 1
   %t1 = call ptr @"??0Entry@@QEAA@AEBUName@@AEBW4Kind@@H@Z"(ptr %v30, ptr %m0, ptr %m1, i32 3)
-  %t2 = call ptr @"??0Name@@QEAA@PEBD@Z"(ptr %m2, ptr @.str.1)
-  store i8 2, ptr %m3, align 1
-  %t3 = call ptr @"??0Entry@@QEAA@AEBUName@@AEBW4Kind@@H@Z"(ptr %v31, ptr %m2, ptr %m3, i32 0)
+  store i8 2, ptr %m2, align 1
+  %t2 = call ptr @"??0Name@@QEAA@PEBD@Z"(ptr %m3, ptr @.str.1)
+  %t3 = call ptr @"??0Entry@@QEAA@AEBUName@@AEBW4Kind@@H@Z"(ptr %v31, ptr %m3, ptr %m2, i32 0)
   %t4 = getelementptr inbounds i8, ptr %v30, i64 8
   %t5 = load i8, ptr %t4, align 1
   %t6 = zext i8 %t5 to i32

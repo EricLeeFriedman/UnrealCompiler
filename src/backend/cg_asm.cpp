@@ -437,7 +437,8 @@ void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, con
             else load_to(c, RAX, args[to.arg].value, args[to.arg].type);
             m = mem_base(RAX, 0);
         }
-        copy_mem(c, m, inputs[k], type_info(c, p.type).store);
+        // (No more than there is room for: the address of a number may be written where the number is.)
+        copy_mem(c, m, inputs[k], min_of<u32>(type_info(c, p.type).store, type_info(c, to.type).store));
     }
 
     // The registers get what they start with. (load_to may use SCRATCH: that one is last.)

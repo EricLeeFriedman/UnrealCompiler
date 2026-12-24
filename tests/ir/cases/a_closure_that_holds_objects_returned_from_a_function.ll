@@ -25,23 +25,17 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
-  %m2 = alloca [4 x i8], align 4
-  %m3 = alloca [4 x i8], align 4
-  %m4 = alloca [4 x i8], align 4
   %v33 = alloca i32, align 4
   %v34 = alloca [4 x i8], align 4
   %v35 = alloca [4 x i8], align 4
   store i32 0, ptr %v33, align 4
   %t0 = call ptr @"??0Box@@QEAA@H@Z"(ptr %v34, i32 3)
-  %t1 = call ptr @"??0Box@@QEAA@AEBU0@@Z"(ptr %m0, ptr %v34)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v35, ptr align 4 %m0, i64 4, i1 false)
-  call void @"??$Proj@AEAV<lambda_1>@?2??run@@YAHXZ@@@YA?A_PAEAV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %m2, ptr %v35)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %m2, i64 4, i1 false)
-  %t2 = call i32 @"??$use@V<lambda_1>@?2??run@@YAHXZ@@@YAHV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %m1)
+  %t1 = call ptr @"??0Box@@QEAA@AEBU0@@Z"(ptr %v35, ptr %v34)
+  call void @"??$Proj@AEAV<lambda_1>@?2??run@@YAHXZ@@@YA?A_PAEAV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %m0, ptr %v35)
+  %t2 = call i32 @"??$use@V<lambda_1>@?2??run@@YAHXZ@@@YAHV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %m0)
   store i32 %t2, ptr %v33, align 4
-  call void @"??$Proj@V<lambda_1>@?2??run@@YAHXZ@@@YA?A_P$$QEAV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %m4, ptr %v35)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m3, ptr align 1 %m4, i64 4, i1 false)
-  %t3 = call i32 @"??$use@V<lambda_1>@?2??run@@YAHXZ@@@YAHV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %m3)
+  call void @"??$Proj@V<lambda_1>@?2??run@@YAHXZ@@@YA?A_P$$QEAV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %m1, ptr %v35)
+  %t3 = call i32 @"??$use@V<lambda_1>@?2??run@@YAHXZ@@@YAHV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %m1)
   %t4 = load i32, ptr %v33, align 4
   %t5 = add nsw i32 %t4, %t3
   store i32 %t5, ptr %v33, align 4
@@ -164,6 +158,4 @@ L0:
 }
 
 $"??0Box@@QEAA@$$QEAU0@@Z" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

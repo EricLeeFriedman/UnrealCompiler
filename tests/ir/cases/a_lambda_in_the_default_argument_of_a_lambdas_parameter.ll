@@ -75,10 +75,10 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 8
   %t2 = load ptr, ptr %t1, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = load ptr, ptr %t3, align 8
-  %t5 = load i32, ptr %v27, align 4
-  %t6 = call zeroext i1 %t2(ptr %t4, i32 %t5)
+  %t3 = load i32, ptr %v27, align 4
+  %t4 = load ptr, ptr %this.addr, align 8
+  %t5 = load ptr, ptr %t4, align 8
+  %t6 = call zeroext i1 %t2(ptr %t5, i32 %t3)
   ret i1 %t6
 }
 

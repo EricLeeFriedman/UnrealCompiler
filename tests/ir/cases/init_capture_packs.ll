@@ -80,13 +80,13 @@ L0:
   store ptr %c1, ptr %v33, align 8
   %c2 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c2, ptr %v34, align 8
-  %t0 = load ptr, ptr %v32, align 8
+  %t0 = load ptr, ptr %v34, align 8
   %t1 = load i32, ptr %t0, align 4
   %t2 = load ptr, ptr %v33, align 8
   %t3 = load i32, ptr %t2, align 4
-  %t4 = load ptr, ptr %v34, align 8
+  %t4 = load ptr, ptr %v32, align 8
   %t5 = load i32, ptr %t4, align 4
-  %t6 = call i32 @"??$sum@HH@@YAHHHH@Z"(i32 %t1, i32 %t3, i32 %t5)
+  %t6 = call i32 @"??$sum@HH@@YAHHHH@Z"(i32 %t5, i32 %t3, i32 %t1)
   ret i32 %t6
 }
 
@@ -123,11 +123,11 @@ L0:
   store ptr %c0, ptr %v32, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
   store ptr %c1, ptr %v33, align 8
-  %t0 = load ptr, ptr %v32, align 8
+  %t0 = load ptr, ptr %v33, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = load ptr, ptr %v33, align 8
+  %t2 = load ptr, ptr %v32, align 8
   %t3 = load i32, ptr %t2, align 4
-  %t4 = call i32 @"??$sum@H@@YAHHH@Z"(i32 %t1, i32 %t3)
+  %t4 = call i32 @"??$sum@H@@YAHHH@Z"(i32 %t3, i32 %t1)
   %t5 = sext i32 %t4 to i64
   %t6 = add i64 %t5, 2
   ret i64 %t6
@@ -177,9 +177,9 @@ L0:
   store i32 %a1, ptr %v32, align 4
   store i32 %a2, ptr %v33, align 4
   %t0 = load i32, ptr %v13, align 4
-  %t1 = load i32, ptr %v32, align 4
-  %t2 = load i32, ptr %v33, align 4
-  %t3 = call i32 @"??$sum@H@@YAHHH@Z"(i32 %t1, i32 %t2)
+  %t1 = load i32, ptr %v33, align 4
+  %t2 = load i32, ptr %v32, align 4
+  %t3 = call i32 @"??$sum@H@@YAHHH@Z"(i32 %t2, i32 %t1)
   %t4 = add nsw i32 %t0, %t3
   ret i32 %t4
 }

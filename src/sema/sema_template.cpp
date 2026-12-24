@@ -376,7 +376,7 @@ QualType class_param_type(Sema* s, u32 param, QualType type, const TArg& in, u32
         u32 list = static_cast<u32>(in.value & 0xFFFFFFFFu);
         if (list == 0 || p->nodes.data[list].kind != NodeKind::InitList || p->nodes.data[list].first != 0) return 0;
         // (Nothing is deduced from no argument: the class with its parameters' defaults and packs empty, where that is valid.)
-        if (class_deduction_fails(s, template_key(s, named), owner, nullptr, 0)) return 0;
+        if (class_deduction_fails(s, template_key(s, named), owner, nullptr, 0, false)) return 0;
         QualType made = apply_template(s, template_key(s, named), owner, nullptr, 0, name_tok);
         return made != 0 && !is_unresolved(s, made) ? made : 0;
     }
@@ -463,6 +463,19 @@ static bool parameter_object_arg(Sema* s, const TArg& in, QualType type, TArg* o
     return true;
 }
 
+// Whether `in` is a string that no constructor of class `record` takes, "ab" for "struct S { S(const char (&)[4]); };": the
+// parameter is not filled by it.
+static bool string_does_not_fit(Sema* s, QualType record, const TArg& in) {
+    if (record == 0 || in.type == 0 || is_unresolved(s, record) || is_unresolved(s, in.type) || canonical_type(s, record).kind != TypeKind::Record ||
+        canonical_type(s, in.type).kind != TypeKind::Array) {
+        return false;
+    }
+    Expr string = {};
+    string.type = in.type;
+    string.category = kLvalue;
+    return resolve_constructor(s, record, &string, 1, false, false).surely_none;
+}
+
 // A number given to a value parameter declared "auto" has the type it was written with: val<0> and val<0u> are two types, and f<0>
 // and f<0LL> two functions. (Marked, so that args_equal compares the types; for any other parameter they are the parameter's.)
 static void keep_auto_type(Sema* s, u32 param, TArg* arg) {
@@ -529,7 +542,12 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 // An object for a parameter of class type: the class's object made from it.
                 QualType record = class_param_type(s, param, type, in, parent);
                 TArg made = {};
-                *out = record != 0 && object_arg(s, record, in, &made) ? made : dependent_arg(Why::Constant);
+                const bool ok = record != 0 && object_arg(s, record, in, &made);
+                if (!ok && string_does_not_fit(s, record, in)) {
+                    *why = Why::Substitution;
+                    return false;
+                }
+                *out = ok ? made : dependent_arg(Why::Constant);
                 return true;
             }
             if (in.reserved == kArgFunction && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::MemberPointer &&
@@ -1807,6 +1825,79 @@ static bool deduce_from_list_elements(Deduction* d, QualType element_param, cons
     return true;
 }
 
+// A reference to an array whose bound is a parameter, "const T (&)[N]", given a list in braces: N from how many
+// initializers there are, and T from them where they say it, [temp.deduct.call]/1. False if nothing is deduced.
+static bool deduce_array_from_list(Deduction* d, QualType param, const Expr& list) {
+    Sema* s = d->s;
+    const Type ht = type_of(s, canonical(s, param));
+    // (A list of initializers all of one type given to a reference to an array whose bound
+    // is a parameter, "const T (&)[N]": T from them as from an array's elements, N from how
+    // many there are, [temp.deduct.call]/1. "MakeStaticArray<E>({A, B, C})".)
+    if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && list.list_uniform && list.list_count != 0 && list.type != 0 &&
+        !is_unresolved(s, list.type)) {
+        QualType referred = canonical(s, ht.a);
+        const Type rt = type_of(s, referred);
+        if (rt.kind == TypeKind::DependentArray) {
+            // (Where the element is written out, "const fn_t (&)[N]", each initializer is
+            // converted to it and only N comes from how many there are: not their own
+            // type, which may be a function's.)
+            QualType spelled = canonical(s, rt.a);
+            QualType element = !is_unresolved(s, spelled) ? spelled : (canonical(s, list.type) & ~kQualMask) | qt_quals(spelled);
+            // (Where the element is a parameter already given a type, "f<wchar_t>({..})",
+            // each initializer is converted to that type.)
+            const Type element_type = type_of(s, spelled);
+            if (element_type.kind == TypeKind::Param) {
+                int element_slot = slot_of(d, element_type.a);
+                if (element_slot >= 0 && d->slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d->slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
+            }
+            QualType made = type_array(s, element, list.list_count, false) | qt_quals(referred);
+            if (deduce_type(d, referred, made, 0)) return true;
+        }
+    }
+    // (Rows given to a reference to an array of arrays, "const T (&)[N][M]": each row is
+    // deduced from as a list of its own, so a bound of the rows that is a parameter needs
+    // them all of one length, [temp.deduct.type]/2.)
+    if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && list.list_lists != 0 && list.list_rows != 0 && list.list_count != 0) {
+        QualType referred = canonical(s, ht.a);
+        const Type rt = type_of(s, referred);
+        const bool rows = rt.kind == TypeKind::Array || rt.kind == TypeKind::DependentArray;
+        const Type row = rows ? type_of(s, canonical(s, rt.a)) : Type{};
+        u32 length = 0;
+        if (row.kind == TypeKind::DependentArray && list.list_lists - 1u == list.list_widest) length = list.list_widest;
+        if (row.kind == TypeKind::Array && list.list_widest <= row.b) length = row.b;
+        if (length != 0 && (rt.kind == TypeKind::DependentArray || list.list_count <= rt.b)) {
+            QualType spelled = canonical(s, row.a);
+            QualType element = !is_unresolved(s, spelled) ? spelled : (list.list_rows & ~kQualMask) | qt_quals(spelled);
+            const Type element_type = type_of(s, spelled);
+            if (element_type.kind == TypeKind::Param) {
+                int element_slot = slot_of(d, element_type.a);
+                if (element_slot >= 0 && d->slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d->slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
+            }
+            QualType line = type_array(s, element, length, false) | qt_quals(canonical(s, rt.a));
+            QualType made = type_array(s, line, rt.kind == TypeKind::Array ? rt.b : list.list_count, false) | qt_quals(referred);
+            if (deduce_type(d, referred, made, 0)) return true;
+        }
+    }
+    if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && !list.list_uniform && list.list_count != 0) {
+        // (Of initializers that are lists themselves, to an array whose element is a
+        // parameter written, "to_array<tuple<int, int>>({{1, 3}, {3, 5}})": N from how
+        // many there are, each made an element as the call converts it.)
+        QualType referred = canonical(s, ht.a);
+        const Type rt = type_of(s, referred);
+        const Type et = rt.kind == TypeKind::DependentArray ? type_of(s, canonical(s, rt.a)) : Type{};
+        int slot = et.kind == TypeKind::Param ? slot_of(d, et.a) : -1;
+        QualType known = slot >= 0 && d->slots[slot].kind == ArgKind::Type ? d->slots[slot].type : 0;
+        // (Or one that names no parameter, "P (&&)[N]".)
+        if (rt.kind == TypeKind::DependentArray && slot < 0 && !is_unresolved(s, rt.a) && et.kind != TypeKind::Param) known = rt.a;
+        if (known != 0) {
+            QualType element = (canonical(s, known) & ~kQualMask) | qt_quals(canonical(s, rt.a));
+            QualType made = type_array(s, element, list.list_count, false) | qt_quals(referred);
+            if (deduce_type(d, referred, made, 0)) return true;
+        }
+    }
+    return false;
+}
+
 // The "requires" token of a clause after the declarator of function `fn`, or 0.
 u32 trailing_requires(const Sema* s, u32 fn) {
     const DeclSyntax* sx = syntax_or_null(s, fn);
@@ -2171,14 +2262,51 @@ static int binding_order(Sema* s, Type a, Type b, u32 argc) {
     return a_better ? 1 : -1;
 }
 
-static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Expr* args, u32 argc, u32 tok);
+// The template parameter that type `type` is, with any pointers, a reference and qualifiers around it; 0 if it is
+// anything else.
+static u32 plain_parameter_of(Sema* s, QualType type) {
+    Type t = canonical_type(s, type);
+    for (u32 steps = 0; steps < 32 && (t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef); ++steps) t = canonical_type(s, t.a);
+    return t.kind == TypeKind::Param ? t.a : 0;
+}
+
+// Whether every parameter type of function type `ft` is a template parameter or builtin type with any pointers, a
+// reference and qualifiers around it, and `ft` takes no other arguments.
+static bool takes_only_plain_types(Sema* s, const Type& ft) {
+    if (ft.flags & kTypeVariadic) return false;
+    for (u32 i = 0; i < ft.c; ++i) {
+        Type t = canonical_type(s, s->type_lists.data[ft.b + i]);
+        for (u32 steps = 0; steps < 32 && (t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef); ++steps) t = canonical_type(s, t.a);
+        if (t.kind != TypeKind::Param && t.kind != TypeKind::Builtin) return false;
+    }
+    return true;
+}
+
+// Whether constructor template `tmpl`, of function type `ft` as written, has a parameter no argument can tell: neither
+// a pack nor given a default, and none of its function's parameter types, all plain ones, names it.
+static bool has_untold_parameter(Sema* s, u32 tmpl, const Type& ft) {
+    if (!takes_only_plain_types(s, ft)) return false;
+    Deduction own = {};
+    deduction_begin(s, &own, tmpl);
+    for (u32 i = 0; i < own.count; ++i) {
+        const Decl& pd = s->p->decls.data[own.params[i]];
+        const DeclSyntax* sx = syntax_or_null(s, own.params[i]);
+        const bool given = pd.init != 0 || (pd.flags & kDeclPack) || (pd.kind != DeclKind::TemplateValueParam && sx != nullptr && sx->spec_first != 0);
+        bool told = false;
+        for (u32 k = 0; k < ft.c && !told; ++k) told = plain_parameter_of(s, s->type_lists.data[ft.b + k]) == own.params[i];
+        if (!given && !told) return true;
+    }
+    return false;
+}
+
+static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Expr* args, u32 argc, u32 tok, u32 guides_before);
 
 // (`preset`: arguments already given for some of the template's parameters, by position, the
 // rest ArgKind::None; nullptr for none.)
 // (`constructors_only`: the guides its constructors make, not those written for it; then
 // `chosen` is set to the function type, as written, of the constructor whose guide is chosen.)
 static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, const TArg* preset, u32 preset_count,
-                                  bool constructors_only = false, Type* chosen = nullptr) {
+                                  u32 guides_before, bool constructors_only = false, Type* chosen = nullptr) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
     if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return 0;
@@ -2201,6 +2329,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         // count, std::forward_list's beyond the queue's and the rest a later header declares.)
         for (u32 g = latest != nullptr ? *latest : 0, count = 0, steps = 0; g != 0 && count < 64 && steps < 4096; g = p->decls.data[g].prev_named, ++steps) {
             const Decl& gd = p->decls.data[g];
+            if (guides_before != 0 && gd.tok > guides_before) continue;
             if (gd.target == td.name && gd.scope == td.scope) ++count;
             if (gd.kind == DeclKind::Function && gd.target == td.name && gd.scope == td.scope) {
                 // "TColumn(TWeakObjectPtr<const UScriptStruct>) -> TColumn<void>;": a guide that is
@@ -2265,7 +2394,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             // [over.match.best]/2.5 before 2.10: "M(initializer_list<value_type>)", of
             // "pair<const K, V>", over "M(initializer_list<pair<K, V>>) -> M<K, V>".)
             Type ctor_written = {};
-            QualType implicit = deduce_class_with(s, tmpl, parent, args, argc, tok, preset, preset_count, true, &ctor_written);
+            QualType implicit = deduce_class_with(s, tmpl, parent, args, argc, tok, preset, preset_count, guides_before, true, &ctor_written);
             // (Only where a constructor of the class it makes takes the arguments: a constructor
             // template whose default template argument rules it out, std::tuple's
             // "tuple(_Tag, _This2&&, _Rest2&&...)" for an _Exact_args_t, is no guide.)
@@ -2308,6 +2437,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         }
         const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
         if (ft.kind != TypeKind::Function) return 0;
+        if (d.kind == DeclKind::FunctionTemplate && has_untold_parameter(s, x, ft)) continue;
         // How many arguments it needs: up to the last parameter with no default.
         u32 declared = 0;
         u32 needed = 0;
@@ -2371,6 +2501,12 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 const Type ht = type_of(s, held);
                 if (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst)) held = canonical(s, ht.a);
                 const Type lt = type_of(s, held);
+                if (!args[i].list_whole && !is_unresolved(s, param)) {
+                    // (A parameter that names none of the class's own: the list is converted to it.)
+                    fits = expr_converts(s, args[i], param) != 0;
+                    continue;
+                }
+                if (!args[i].list_whole && deduce_array_from_list(&deduction, param, args[i])) continue;
                 fits = false;
                 if ((args[i].list_uniform || args[i].list_elems != 0) && lt.kind == TypeKind::Record && lt.d != 0) {
                     const Inst& li = s->insts.data[lt.d];
@@ -2616,9 +2752,9 @@ bool class_arguments_not_deducible_from_nothing(Sema* s, u32 tmpl) {
     return false;
 }
 
-QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok) {
-    if (s->p->decls.data[tmpl].kind == DeclKind::AliasTemplate) return deduce_alias_arguments(s, tmpl, parent, args, argc, tok);
-    return deduce_class_with(s, tmpl, parent, args, argc, tok, nullptr, 0);
+QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, u32 guides_before) {
+    if (s->p->decls.data[tmpl].kind == DeclKind::AliasTemplate) return deduce_alias_arguments(s, tmpl, parent, args, argc, tok, guides_before);
+    return deduce_class_with(s, tmpl, parent, args, argc, tok, nullptr, 0, guides_before);
 }
 
 // "P x(a)" of an alias template, "template <class T> using P = R<long, T*>;" (C++20,
@@ -2626,7 +2762,7 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
 // the alias gives that name none of its parameters already bound, and the class made must be
 // one the alias names, its own parameters deduced from it. (Not the guides the standard forms,
 // which can also reject a class the arguments convert to.)
-static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Expr* args, u32 argc, u32 tok) {
+static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Expr* args, u32 argc, u32 tok, u32 guides_before) {
     const Parser* p = s->p;
     // The type it stands for, of its own parameters: "R<long, T*>". (Type parameters only.)
     u32 params[kMaxParams] = {};
@@ -2648,7 +2784,7 @@ static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Exp
         if (given.kind == ArgKind::Type && given.type != 0 && !is_unresolved(s, given.type)) preset[i] = given;
         if (given.kind == ArgKind::Value) preset[i] = given;
     }
-    QualType made = deduce_class_with(s, in.tmpl, 0, args, argc, tok, preset, in.arg_count);
+    QualType made = deduce_class_with(s, in.tmpl, 0, args, argc, tok, preset, in.arg_count, guides_before);
     if (made == 0 || is_unresolved(s, made)) return 0;
     Deduction d = {};
     deduction_begin(s, &d, alias);
@@ -2677,8 +2813,69 @@ static bool derives_from_instance_of(Sema* s, u32 decl, u32 inst, u32 tmpl, u32 
     return false;
 }
 
-bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc) {
+// Whether the first parameter of function type `ft` is a std::initializer_list or a reference to one, or a type that is
+// not known to be none: it may take all the elements of a list in braces as one argument.
+static bool may_take_a_list(Sema* s, const Type& ft) {
+    if (ft.c == 0) return false;
+    Type t = canonical_type(s, s->type_lists.data[ft.b]);
+    if (t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef) t = canonical_type(s, t.a);
+    if (t.kind == TypeKind::Param || t.kind == TypeKind::Builtin || t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum) return false;
+    if (t.kind != TypeKind::Record) return true;
+    if (t.d == 0 || s->insts.data[t.d].tmpl == 0) return false;
+    const u32 name = s->p->decls.data[s->insts.data[t.d].tmpl].name;
+    return name == 0 || name >= kNameSpecial || str_eq(ident_text(s, name), str_lit("initializer_list"));
+}
+
+// Whether class `cls` of template `tmpl`, which declares no constructor, certainly makes no aggregate of the
+// arguments: it has no bases, and its fields, each of a plain type, are too few or tell one parameter two types.
+static bool aggregate_deduction_fails(Sema* s, u32 tmpl, u32 cls, const Expr* args, u32 argc) {
     const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, cls);
+    if (sx == nullptr) return false;
+    for (u32 t = sx->spec_first; t < sx->spec_end && !tok_is(s, t, Tok::LBrace); ++t) {
+        if (tok_is(s, t, Tok::Colon)) return false;
+    }
+    Deduction d = {};
+    deduction_begin(s, &d, tmpl);
+    d.class_params = true;
+    u32 at = 0;
+    for (u32 c = p->decls.data[cls].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& fd = p->decls.data[c];
+        if (fd.kind == DeclKind::UsingDecl || fd.kind == DeclKind::Class) return false;
+        if (fd.kind != DeclKind::Field) continue;
+        const QualType type = decl_type_written(s, c);
+        const u32 param = type != 0 ? plain_parameter_of(s, type) : 0;
+        if ((fd.flags & kDeclPack) || param == 0 || slot_of(&d, param) < 0) return false;
+        if (at < argc && !deduce_from_argument(&d, type, args[at])) return true;
+        ++at;
+    }
+    return at != 0 && argc > at;
+}
+
+// Whether alias template `alias` has a parameter that is neither a pack nor given a default and that its type does not
+// name: no deduction tells it, whatever the arguments, [over.match.class.deduct]/3.
+static bool alias_has_untold_parameter(Sema* s, u32 alias) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = p->decls.data[alias].target != 0 ? syntax_or_null(s, p->decls.data[alias].target) : nullptr;
+    if (sx == nullptr || sx->spec_first == 0 || sx->spec_end <= sx->spec_first) return false;
+    u32 params[kMaxParams] = {};
+    const u32 count = template_params(s, alias, params, kMaxParams);
+    if (count >= kMaxParams) return false;
+    for (u32 i = 0; i < count; ++i) {
+        const Decl& pd = p->decls.data[params[i]];
+        const DeclSyntax* px = syntax_or_null(s, params[i]);
+        if (pd.kind != DeclKind::TemplateValueParam && (pd.kind != DeclKind::TemplateTypeParam || px == nullptr || px->spec_first != 0)) continue;
+        if (pd.init != 0 || (pd.flags & kDeclPack)) continue;
+        bool named = false;
+        for (u32 t = sx->spec_first; t < sx->spec_end && !named; ++t) named = pd.name != 0 && tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == pd.name;
+        if (!named) return true;
+    }
+    return false;
+}
+
+bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, bool from_list, u32 guides_before) {
+    const Parser* p = s->p;
+    if (parent == 0 && p->decls.data[tmpl].kind == DeclKind::AliasTemplate) return alias_has_untold_parameter(s, tmpl);
     u32 cls = p->decls.data[tmpl].target;
     if (parent != 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return false;
     if (argc == 0) {
@@ -2696,8 +2893,9 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         }
         return false;
     }
+    // (Nor is a list in braces among the arguments.)
     for (u32 i = 0; i < argc; ++i) {
-        if (args[i].type == 0 || is_unresolved(s, args[i].type)) return false;
+        if (args[i].type == 0 || is_unresolved(s, args[i].type) || args[i].list_count != 0) return false;
     }
     // (An argument that is a specialization of it is copied, and one derived from a class may be
     // one derived from a specialization of it: neither is judged. A specialization of another
@@ -2705,7 +2903,7 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
     if (argc == 1) {
         const Type only = canonical_type(s, args[0].type);
         if (only.kind == TypeKind::Record && only.d != 0 && s->insts.data[only.d].tmpl == tmpl) return false;
-        if (only.kind == TypeKind::Record && only.d != 0 && derives_from_instance_of(s, only.a, only.d, tmpl, 0)) return false;
+        if (only.kind == TypeKind::Record && derives_from_instance_of(s, only.a, only.d, tmpl, 0)) return false;
     }
     // Every parameter of the class template must be deduced or have a default (map's _Pr and
     // _Alloc): none is a pack.
@@ -2720,19 +2918,26 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
     const u32* latest = p->names.find((u64{td.scope} << 32) | kNameDeductionGuide);
     for (u32 g = latest != nullptr ? *latest : 0, count = 0; g != 0; g = p->decls.data[g].prev_named) {
         const Decl& gd = p->decls.data[g];
+        if (guides_before != 0 && gd.tok > guides_before) continue;
         if (gd.kind == DeclKind::Function && gd.target == td.name && gd.scope == td.scope) return false;  // (not judged)
         if (gd.kind != DeclKind::FunctionTemplate || gd.target != td.name || gd.scope != td.scope) continue;
         if (++count > 64) return false;
+        u32 fn = 0;
+        for (u32 c = gd.first_child; c != 0 && fn == 0; c = p->decls.data[c].next) {
+            if (p->decls.data[c].kind == DeclKind::Function) fn = c;
+        }
+        // (The elements of a list are one argument to a parameter that is a std::initializer_list.)
+        if (from_list) {
+            const QualType written = fn != 0 ? decl_type_written(s, fn) : 0;
+            const Type wt = written != 0 ? canonical_type(s, written) : Type{};
+            if (wt.kind != TypeKind::Function || may_take_a_list(s, wt)) return false;
+        }
         u32 inst = 0;
         int deduced = deduce_call(s, g, 0, nullptr, 0, args, argc, &inst);
         if (deduced < 0) return false;
         if (deduced == 0) continue;
         // (Deduced, and still not viable: an argument that does not convert to its parameter,
         // "ref_view(R&) -> ref_view<R>" given a temporary.)
-        u32 fn = 0;
-        for (u32 c = gd.first_child; c != 0 && fn == 0; c = p->decls.data[c].next) {
-            if (p->decls.data[c].kind == DeclKind::Function) fn = c;
-        }
         QualType guide = fn != 0 ? decl_type(s, fn, inst) : 0;
         const Type ft = guide != 0 && !is_unresolved(s, guide) ? canonical_type(s, guide) : Type{};
         if (ft.kind != TypeKind::Function || ft.c < argc) return false;
@@ -2750,7 +2955,7 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         scope = p->decls.data[xd.target].own_scope;
     }
     const u32* constructors = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
-    if (constructors == nullptr || *constructors == 0) return false;
+    if (constructors == nullptr || *constructors == 0) return scope != 0 && aggregate_deduction_fails(s, tmpl, p->scopes.data[scope].owner, args, argc);
     u32 steps = 0;
     for (u32 x = *constructors; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
@@ -2761,7 +2966,8 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return false;
         QualType written = decl_type_written(s, fn);
         const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
-        if (ft.kind != TypeKind::Function) return false;
+        if (ft.kind != TypeKind::Function || (from_list && may_take_a_list(s, ft))) return false;
+        if (d.kind == DeclKind::FunctionTemplate && has_untold_parameter(s, x, ft)) continue;
         u32 declared = 0;
         u32 needed = 0;
         bool pack = false;
@@ -2782,11 +2988,26 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
             return false;
         }
         if (declared != ft.c) return false;
-        if (argc < needed || argc > ft.c) continue;
+        if (argc < needed || (argc > ft.c && !(ft.flags & kTypeVariadic))) continue;
+        // (A parameter whose type is not followed, the class's own name in "C(const C&, const A&)", given a specialization of the
+        // class: what it tells is not known here.)
+        for (u32 i = 0; i < argc && i < ft.c; ++i) {
+            Type t = canonical_type(s, s->type_lists.data[ft.b + i]);
+            for (u32 n = 0; n < 32 && (t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef); ++n) t = canonical_type(s, t.a);
+            if (t.kind != TypeKind::Unresolved) continue;
+            const Type given = canonical_type(s, args[i].type);
+            if (given.kind == TypeKind::Record && ((given.d != 0 && s->insts.data[given.d].tmpl == tmpl) || derives_from_instance_of(s, given.a, given.d, tmpl, 0))) return false;
+        }
         Deduction deduction = {};
         deduction_begin(s, &deduction, tmpl);
-        for (u32 i = 0; i < argc; ++i) deduce_from_argument(&deduction, s->type_lists.data[ft.b + i], args[i]);
+        deduction.class_params = true;
+        // (A parameter told two types by arguments of plain types, "C(T, T)" given an int and a double, is told none.)
         bool all = true;
+        for (u32 i = 0; i < argc && i < ft.c; ++i) {
+            const QualType param = s->type_lists.data[ft.b + i];
+            const u32 plain = plain_parameter_of(s, param);
+            if (!deduce_from_argument(&deduction, param, args[i]) && plain != 0 && slot_of(&deduction, plain) >= 0) all = false;
+        }
         for (u32 i = 0; i < deduction.count && all; ++i) all = deduction.slots[i].kind != ArgKind::None || p->decls.data[deduction.params[i]].init != 0;
         if (all) return false;
     }
@@ -2796,24 +3017,111 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst) { return clause_holds(s, trailing_requires(s, fn), Env{inst, fn}); }
 bool has_trailing_requires(const Sema* s, u32 fn) { return trailing_requires(s, fn) != 0; }
 
-bool same_trailing_clause(const Sema* s, u32 a_fn, u32 b_fn) {
-    u32 a = trailing_requires(s, a_fn);
-    u32 b = trailing_requires(s, b_fn);
-    if (a == 0 || b == 0) return a == b;
-    // Token by token, up to what ends the clause: its kind, and an identifier's name.
-    int depth = 0;
-    for (u32 i = 1; i < 512 && a + i < s->p->toks.count && b + i < s->p->toks.count; ++i) {
+// Whether the tokens from `a` and from `b`, `n` of each, are the same.
+static bool same_tokens(Sema* s, u32 a, u32 b, u32 n) {
+    for (u32 i = 0; i < n; ++i) {
         const PpToken& x = tok_at(s, a + i);
         const PpToken& y = tok_at(s, b + i);
-        // (Both end where the clause does, one before a body and the other before a ';', a
-        // declaration and its definition.)
-        auto ends = [](Tok k) { return k == Tok::LBrace || k == Tok::Semi || k == Tok::Equal || k == Tok::Colon; };
-        if (depth == 0 && ends(x.kind) && ends(y.kind)) return true;
-        if (x.kind != y.kind || (x.kind == Tok::Identifier && x.ident != y.ident) || (x.kind == Tok::Number && x.length != y.length)) return false;
-        if (x.kind == Tok::LParen || x.kind == Tok::LSquare || x.kind == Tok::LBrace) ++depth;
-        if (x.kind == Tok::RParen || x.kind == Tok::RSquare || x.kind == Tok::RBrace) --depth;
+        if (x.kind != y.kind) return false;
+        if (x.kind == Tok::Identifier && x.ident != y.ident) return false;
+        if (x.kind >= Tok::Number && x.kind <= Tok::Utf32StringLiteral) {
+            Temp temp = temp_begin(&s->scratch);
+            bool same = str_eq(pp_spelling(s->p->pp, &s->scratch, x), pp_spelling(s->p->pp, &s->scratch, y));
+            temp_end(temp);
+            if (!same) return false;
+        }
     }
-    return false;
+    return true;
+}
+
+// The token after the constraint-expression of the requires-clause at `req`, primaries joined by "&&" and "||", or 0 if it is
+// not read so.
+static u32 clause_expression_end(const Sema* s, u32 req) {
+    const u32 count = s->p->toks.count;
+    u32 tok = req + 1;
+    while (tok < count) {
+        // A primary: a group, a requires-expression, a literal, or a name with its qualifiers and template arguments.
+        if (kw_at(s, tok) == Kw::requires_) {
+            ++tok;
+            if (tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, count);
+            if (!tok_is(s, tok, Tok::LBrace)) return 0;
+            tok = skip_group(s, tok, count);
+        } else if (tok_is(s, tok, Tok::LParen)) {
+            tok = skip_group(s, tok, count);
+        } else if (kw_at(s, tok) == Kw::true_ || kw_at(s, tok) == Kw::false_ || tok_is(s, tok, Tok::Number)) {
+            ++tok;
+        } else {
+            for (;;) {
+                if (tok_is(s, tok, Tok::ColonColon)) ++tok;
+                if (kw_at(s, tok) == Kw::template_) ++tok;
+                if (tok >= count || tok_at(s, tok).kind != Tok::Identifier) return 0;
+                ++tok;
+                if (tok_is(s, tok, Tok::Less)) tok = skip_template_args(s, tok);
+                if (tok == 0) return 0;
+                if (!tok_is(s, tok, Tok::ColonColon)) break;
+            }
+        }
+        if (!tok_is(s, tok, Tok::AmpAmp) && !tok_is(s, tok, Tok::PipePipe)) return tok;
+        ++tok;
+    }
+    return 0;
+}
+
+// The place of function parameter `param` among its function's, from 1.
+static u32 function_param_place(const Parser* p, u32 param) {
+    u32 place = 1;
+    for (u32 c = p->decls.data[p->decls.data[param].parent].first_child; c != 0 && c != param; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Param) ++place;
+    }
+    return place;
+}
+
+// Whether the requires-clauses at `a` and `b` are written alike, token for token, a parameter of a template (the function's own or
+// one around it) or of the function in each standing for the one at its place in the other. Two of one function are.
+static bool same_clause(Sema* s, u32 a, u32 b) {
+    const Parser* p = s->p;
+    const u32 a_end = clause_expression_end(s, a);
+    const u32 b_end = clause_expression_end(s, b);
+    if (a_end == 0 || b_end == 0 || a_end - a != b_end - b) return false;
+    for (u32 i = 1; a + i < a_end; ++i) {
+        const PpToken& x = tok_at(s, a + i);
+        if (x.kind == Tok::Identifier && tok_at(s, b + i).kind == Tok::Identifier) {
+            const u32 u = p->tok_ref.data[a + i];
+            const u32 v = p->tok_ref.data[b + i];
+            const DeclKind uk = p->decls.data[u].kind;
+            const DeclKind vk = p->decls.data[v].kind;
+            const bool u_param = u != 0 && is_template_param(uk);
+            const bool v_param = v != 0 && is_template_param(vk);
+            if (u_param != v_param) return false;
+            if (u_param) {
+                if (uk != vk || param_depth(s, u) != param_depth(s, v) || (s->param_pos.data[u] & 0xFFFF) != (s->param_pos.data[v] & 0xFFFF)) return false;
+                continue;
+            }
+            if (u != 0 && v != 0 && uk == DeclKind::Param && vk == DeclKind::Param) {
+                if (function_param_place(p, u) != function_param_place(p, v)) return false;
+                continue;
+            }
+        }
+        if (!same_tokens(s, a + i, b + i, 1)) return false;
+    }
+    return true;
+}
+
+bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn) {
+    const u32 a = trailing_requires(s, a_fn);
+    const u32 b = trailing_requires(s, b_fn);
+    return a == 0 || b == 0 ? a == b : same_clause(s, a, b);
+}
+
+ClauseMatch compare_clauses(Sema* s, u32 a_fn, u32 b_fn) {
+    const u32 a_trailing = trailing_requires(s, a_fn);
+    const u32 b_trailing = trailing_requires(s, b_fn);
+    const u32 a_leading = leading_requires(s, a_fn);
+    const u32 b_leading = leading_requires(s, b_fn);
+    if ((a_trailing != 0) != (b_trailing != 0) || (a_leading != 0) != (b_leading != 0)) return ClauseMatch::Differ;
+    if (a_trailing != 0 && !same_clause(s, a_trailing, b_trailing)) return ClauseMatch::Unsure;
+    if (a_leading != 0 && !same_clause(s, a_leading, b_leading)) return ClauseMatch::Unsure;
+    return ClauseMatch::Same;
 }
 
 namespace {
@@ -2856,23 +3164,6 @@ static bool conjunction_parts(const Sema* s, u32 begin, u32 end, u32* starts, u3
         start = tok + 1;
     }
     return depth == 0;
-}
-
-// Whether the tokens from `a` and from `b`, `n` of each, are the same.
-static bool same_tokens(Sema* s, u32 a, u32 b, u32 n) {
-    for (u32 i = 0; i < n; ++i) {
-        const PpToken& x = tok_at(s, a + i);
-        const PpToken& y = tok_at(s, b + i);
-        if (x.kind != y.kind) return false;
-        if (x.kind == Tok::Identifier && x.ident != y.ident) return false;
-        if (x.kind >= Tok::Number && x.kind <= Tok::Utf32StringLiteral) {
-            Temp temp = temp_begin(&s->scratch);
-            bool same = str_eq(pp_spelling(s->p->pp, &s->scratch, x), pp_spelling(s->p->pp, &s->scratch, y));
-            temp_end(temp);
-            if (!same) return false;
-        }
-    }
-    return true;
 }
 
 // The parts of function `fn`'s trailing requires-clause: up to the body, "= default" or the
@@ -3230,11 +3521,9 @@ static u32* tokens_with_params(Sema* s, u32 begin, u32 end, const Deduction* own
 }
 
 // The constraints of a function template of the parameters `own`, normalized into `out`: the concept each type parameter is written
-// with ("template <C T>", "C<A> auto x"), and the trailing requires-clause. `stand` holds the token that stands for each parameter.
-// (A clause after the template's head is not followed.)
+// with ("template <C T>", "C<A> auto x"), and its requires-clauses. `stand` holds the token that stands for each parameter.
 static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own, const u32* stand, Normalized* out) {
     const Parser* p = s->p;
-    if (leading_requires(s, fn) != 0) out->failed = true;
     for (u32 i = 0; i < own->count && !out->failed; ++i) {
         const u32 param = own->params[i];
         // (A pack's constraint, "C... T", is a fold over it: not followed.)
@@ -3319,21 +3608,17 @@ static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own
         }
         if (!out->failed) normalize_into(s, p->decls.data[concept_decl].scope, seq, len, out, 1);
     }
-    const u32 clause = trailing_requires(s, fn);
-    if (clause == 0 || out->failed) return;
-    u32 end = 0;
-    int depth = 0;
-    for (u32 tok = clause + 1; tok < p->toks.count && tok < clause + 512 && end == 0; ++tok) {
-        const Tok k = tok_at(s, tok).kind;
-        if (depth == 0 && (k == Tok::LBrace || k == Tok::Semi || k == Tok::Equal || k == Tok::Colon)) end = tok;
-        if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++depth;
-        if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --depth;
+    // Then the clause after the template's head and the one after the declarator.
+    const u32 clauses[2] = {leading_requires(s, fn), trailing_requires(s, fn)};
+    for (u32 clause : clauses) {
+        if (clause == 0 || out->failed) continue;
+        const u32 end = clause_expression_end(s, clause);
+        if (end == 0) {
+            out->failed = true;
+            return;
+        }
+        normalize_into(s, p->decls.data[fn].scope, tokens_with_params(s, clause + 1, end, own, stand), end - (clause + 1), out, 0);
     }
-    if (end <= clause + 1) {
-        out->failed = true;
-        return;
-    }
-    normalize_into(s, p->decls.data[fn].scope, tokens_with_params(s, clause + 1, end, own, stand), end - (clause + 1), out, 0);
 }
 
 // Of two function templates of like parameters, both constrained, the one whose constraints subsume the other's
@@ -4259,7 +4544,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             !object_arg_converted(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
             // An object for a parameter of class type: the class's object made from it.
             QualType record = class_param_type(s, d.params[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i], parent);
-            if (record == 0 || !object_arg(s, record, written[i], &d.slots[i])) return -1;
+            if (record == 0 || !object_arg(s, record, written[i], &d.slots[i])) return record != 0 && string_does_not_fit(s, record, written[i]) ? 0 : -1;
         }
     }
     // The function's type with the template's own parameters still in it. For a member of a
@@ -4506,71 +4791,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     if (deduce_from_argument(&d, s->targs.data[li.first_arg].type, element)) continue;
                 }
             }
-            // (A list of initializers all of one type given to a reference to an array whose bound
-            // is a parameter, "const T (&)[N]": T from them as from an array's elements, N from how
-            // many there are, [temp.deduct.call]/1. "MakeStaticArray<E>({A, B, C})".)
-            if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && actual.list_uniform && actual.list_count != 0 && actual.type != 0 &&
-                !is_unresolved(s, actual.type)) {
-                QualType referred = canonical(s, ht.a);
-                const Type rt = type_of(s, referred);
-                if (rt.kind == TypeKind::DependentArray) {
-                    // (Where the element is written out, "const fn_t (&)[N]", each initializer is
-                    // converted to it and only N comes from how many there are: not their own
-                    // type, which may be a function's.)
-                    QualType spelled = canonical(s, rt.a);
-                    QualType element = !is_unresolved(s, spelled) ? spelled : (canonical(s, actual.type) & ~kQualMask) | qt_quals(spelled);
-                    // (Where the element is a parameter already given a type, "f<wchar_t>({..})",
-                    // each initializer is converted to that type.)
-                    const Type element_type = type_of(s, spelled);
-                    if (element_type.kind == TypeKind::Param) {
-                        int element_slot = slot_of(&d, element_type.a);
-                        if (element_slot >= 0 && d.slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d.slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
-                    }
-                    QualType made = type_array(s, element, actual.list_count, false) | qt_quals(referred);
-                    if (deduce_type(&d, referred, made, 0)) continue;
-                }
-            }
-            // (Rows given to a reference to an array of arrays, "const T (&)[N][M]": each row is
-            // deduced from as a list of its own, so a bound of the rows that is a parameter needs
-            // them all of one length, [temp.deduct.type]/2.)
-            if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && actual.list_lists != 0 && actual.list_rows != 0 && actual.list_count != 0) {
-                QualType referred = canonical(s, ht.a);
-                const Type rt = type_of(s, referred);
-                const bool rows = rt.kind == TypeKind::Array || rt.kind == TypeKind::DependentArray;
-                const Type row = rows ? type_of(s, canonical(s, rt.a)) : Type{};
-                u32 length = 0;
-                if (row.kind == TypeKind::DependentArray && actual.list_lists - 1u == actual.list_widest) length = actual.list_widest;
-                if (row.kind == TypeKind::Array && actual.list_widest <= row.b) length = row.b;
-                if (length != 0 && (rt.kind == TypeKind::DependentArray || actual.list_count <= rt.b)) {
-                    QualType spelled = canonical(s, row.a);
-                    QualType element = !is_unresolved(s, spelled) ? spelled : (actual.list_rows & ~kQualMask) | qt_quals(spelled);
-                    const Type element_type = type_of(s, spelled);
-                    if (element_type.kind == TypeKind::Param) {
-                        int element_slot = slot_of(&d, element_type.a);
-                        if (element_slot >= 0 && d.slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d.slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
-                    }
-                    QualType line = type_array(s, element, length, false) | qt_quals(canonical(s, rt.a));
-                    QualType made = type_array(s, line, rt.kind == TypeKind::Array ? rt.b : actual.list_count, false) | qt_quals(referred);
-                    if (deduce_type(&d, referred, made, 0)) continue;
-                }
-            }
-            if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && !actual.list_uniform && actual.list_count != 0) {
-                // (Of initializers that are lists themselves, to an array whose element is a
-                // parameter written, "to_array<tuple<int, int>>({{1, 3}, {3, 5}})": N from how
-                // many there are, each made an element as the call converts it.)
-                QualType referred = canonical(s, ht.a);
-                const Type rt = type_of(s, referred);
-                const Type et = rt.kind == TypeKind::DependentArray ? type_of(s, canonical(s, rt.a)) : Type{};
-                int slot = et.kind == TypeKind::Param ? slot_of(&d, et.a) : -1;
-                QualType known = slot >= 0 && d.slots[slot].kind == ArgKind::Type ? d.slots[slot].type : 0;
-                // (Or one that names no parameter, "P (&&)[N]".)
-                if (rt.kind == TypeKind::DependentArray && slot < 0 && !is_unresolved(s, rt.a) && et.kind != TypeKind::Param) known = rt.a;
-                if (known != 0) {
-                    QualType element = (canonical(s, known) & ~kQualMask) | qt_quals(canonical(s, rt.a));
-                    QualType made = type_array(s, element, actual.list_count, false) | qt_quals(referred);
-                    if (deduce_type(&d, referred, made, 0)) continue;
-                }
-            }
+            if (deduce_array_from_list(&d, param, actual)) continue;
             // (Given to a pointer, a template's parameter itself, or a specialization of a class
             // template that is not std::initializer_list: nothing is deduced from the list,
             // [temp.deduct.call]/1. A parameter nothing else deduces then has no argument.)
@@ -5942,7 +6163,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             return true;
         }
         // A string literal, for a parameter of a class type made from one.
-        if (string_arg(s, *node, out)) return true;
+        if (string_arg(s, p->nodes.data[*node], false, out)) return true;
         // A variable, for a parameter that is a reference or a pointer (convert_arg makes it its
         // value for one that is not).
         if (static_variable_arg(s, *node, env, out)) return true;
@@ -6840,53 +7061,159 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
     return Found::No;
 }
 
-bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
+namespace {
+
+// Where the search for a member name through a class's bases found it: a base subobject whose class declares it.
+struct MemberPlace {
+    Entity cls;        // the class
+    u32 decl;          // the latest declaration of the name in it
+    u32 decl_inst;     // and the instance it is in
+    u32 virtual_first; // the virtual bases gone through to get there, itself among them: MemberPlaces::virtuals
+    u32 virtual_count;
+};
+UC_ASSERT_PLAIN_DATA(MemberPlace);
+
+struct MemberPlaces {
+    MemberPlace list[8];
+    u32 count;
+    Entity seen[32];      // the virtual bases gone into: each is one subobject however many paths lead to it
+    u32 seen_count;
+    Entity virtuals[64];
+    u32 virtual_count;
+    Entity path[32];      // the virtual bases on the way to where the search is
+    u32 path_count;
+};
+UC_ASSERT_PLAIN_DATA(MemberPlaces);
+
+// Whether class `decl` (of instance `inst`) is known whole: not a template's pattern, nor an instance made of arguments not known.
+bool class_known_whole(const Sema* s, u32 decl, u32 inst) {
+    if (inst != 0) return !(s->insts.data[inst].flags & (kInstDependent | kInstRaw));
+    return !(s->p->decls.data[decl].flags & (kDeclTemplated | kDeclSpecialization));
+}
+
+// The subobjects of `cls` whose classes declare `name` with no class nearer to `cls` on the way declaring it,
+// [class.member.lookup]/4. False where that cannot be told.
+bool member_places(Sema* s, Entity cls, u32 name, MemberPlaces* out, u32 depth) {
     const Parser* p = s->p;
-    // (A class template's instance too, known whole, "TOutlinerModelMixin<FViewModel>": not its pattern.)
-    auto whole = [&](u32 decl, u32 of) {
-        if (of != 0) return !(s->insts.data[of].flags & (kInstDependent | kInstRaw));
-        return !(p->decls.data[decl].flags & (kDeclTemplated | kDeclSpecialization));
-    };
-    if (!whole(class_decl, inst)) return false;
+    if (depth > 64 || cls.decl == 0 || !class_known_whole(s, cls.decl, cls.inst)) return false;
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (!class_pattern(s, class_decl, inst, &def, &env, &why)) return false;
-    u32 scope = p->decls.data[def].own_scope;
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    const u32 scope = p->decls.data[def].own_scope;
     const u32* own = scope != 0 ? p->names.find((u64{scope} << 32) | name) : nullptr;
-    if (own != nullptr && *own != 0) return false;
-    if (lookup_anonymous(p, def, name, 0) != 0) return false;
+    u32 decl = own != nullptr ? *own : 0;
+    if (decl == 0) decl = lookup_anonymous(p, def, name, 0);
+    if (decl != 0) {
+        if (out->count == 8 || out->virtual_count + out->path_count > 64) return false;
+        MemberPlace place = {cls, decl, env, out->virtual_count, out->path_count};
+        for (u32 i = 0; i < out->path_count; ++i) out->virtuals[out->virtual_count++] = out->path[i];
+        out->list[out->count++] = place;
+        return true;
+    }
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     if (!class_bases(s, def, env, &bases, &count, &why)) return false;
-    Entity owners[8] = {};
-    u32 found = 0;
+    const u32 first = count != 0 ? static_cast<u32>(bases - s->base_specs.data) : 0;
     for (u32 i = 0; i < count; ++i) {
-        if (bases[i].is_virtual || bases[i].decl == 0 || found >= 8 || !whole(bases[i].decl, bases[i].inst)) return false;
-        u32 d = 0;
-        u32 d_inst = 0;
-        Found r = lookup_in_class(s, bases[i].decl, bases[i].inst, name, &d, &d_inst, &why, 0);
-        if (r == Found::Unknown) return false;
-        if (r == Found::No) continue;
-        const Decl& dd = p->decls.data[d];
-        if ((dd.kind != DeclKind::Field && dd.kind != DeclKind::Function && dd.kind != DeclKind::Var) || (dd.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack))) return false;
-        u32 owner = p->scopes.data[dd.scope].owner;
-        if (owner == 0 || p->decls.data[owner].kind != DeclKind::Class || !whole(owner, d_inst)) return false;
-        owners[found] = Entity{owner, d_inst};
-        ++found;
-    }
-    if (found < 2) return false;
-    // (Where two of the classes that declare it are one, or one derives from another, a rule other than ambiguity may decide.)
-    for (u32 i = 0; i < found; ++i) {
-        for (u32 j = i + 1; j < found; ++j) {
-            if (owners[i].decl == owners[j].decl && owners[i].inst == owners[j].inst) return false;
-            bool related = false;
-            Why rel_why = Why::None;
-            if (!is_base_of(s, owners[i], owners[j], &related, &rel_why, 0) || related) return false;
-            if (!is_base_of(s, owners[j], owners[i], &related, &rel_why, 0) || related) return false;
+        const BaseSpec base = s->base_specs.data[first + i];  // (the list may move while the classes below are read)
+        if (base.is_virtual) {
+            bool again = false;
+            for (u32 k = 0; k < out->seen_count && !again; ++k) again = out->seen[k].decl == base.decl && out->seen[k].inst == base.inst;
+            if (again) continue;
+            if (out->seen_count == 32 || out->path_count == 32) return false;
+            out->seen[out->seen_count++] = Entity{base.decl, base.inst};
+            out->path[out->path_count++] = Entity{base.decl, base.inst};
         }
+        if (!member_places(s, Entity{base.decl, base.inst}, name, out, depth + 1)) return false;
+        if (base.is_virtual) --out->path_count;
     }
     return true;
+}
+
+// Whether every function (or the field) that `decl` is the latest declaration of in its class is not static; *kind_known
+// is false where it declares something else, or some are static and some not.
+bool member_not_static(Sema* s, u32 decl, bool* kind_known) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    *kind_known = true;
+    if (d.kind == DeclKind::Field) return true;
+    if (d.kind == DeclKind::Var) return false;
+    u32 with = 0;
+    u32 without = 0;
+    for (u32 x = decl; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.scope != d.scope) continue;
+        const u32 fn = xd.kind == DeclKind::FunctionTemplate ? xd.target : x;
+        if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function || (xd.flags & kDeclFriend)) {
+            *kind_known = false;
+            return false;
+        }
+        if (is_static_member(s, fn)) ++with; else ++without;
+    }
+    *kind_known = with == 0 || without == 0;
+    return with == 0;
+}
+
+}  // namespace
+
+bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
+    const Parser* p = s->p;
+    MemberPlaces places;  // plain-data-ok: the counts are set on the next line, and the lists read only below them
+    places.count = places.seen_count = places.virtual_count = places.path_count = 0;
+    if (!member_places(s, Entity{class_decl, inst}, name, &places, 0) || places.count < 2) return false;
+    // One in a virtual base that another's class has too is hidden by it, [class.member.lookup]/6.
+    MemberPlace left[8] = {};
+    u32 count = 0;
+    for (u32 i = 0; i < places.count; ++i) {
+        const MemberPlace& a = places.list[i];
+        bool hidden = false;
+        for (u32 k = 0; k < places.count && !hidden; ++k) {
+            const Entity other = places.list[k].cls;
+            for (u32 v = 0; v < a.virtual_count && k != i && !hidden; ++v) {
+                const Entity base = places.virtuals[a.virtual_first + v];
+                if (base.decl == other.decl && base.inst == other.inst) continue;
+                Why why = Why::None;
+                if (!is_base_of(s, base, other, &hidden, &why, 0)) return false;
+            }
+        }
+        if (!hidden) left[count++] = a;
+    }
+    if (count < 2) return false;
+    // What each place declares: a using-declaration, the base's function it names.
+    for (u32 i = 0; i < count; ++i) {
+        MemberPlace& a = left[i];
+        if (p->decls.data[a.decl].kind == DeclKind::UsingDecl) {
+            if (p->decls.data[a.decl].prev_named != 0 && p->decls.data[p->decls.data[a.decl].prev_named].scope == p->decls.data[a.decl].scope) return false;
+            if (!using_member_function(s, &a.decl, &a.decl_inst)) return false;
+        }
+        const Decl& d = p->decls.data[a.decl];
+        if (d.kind != DeclKind::Field && d.kind != DeclKind::Function && d.kind != DeclKind::Var && d.kind != DeclKind::FunctionTemplate) return false;
+        if (d.flags & (kDeclFriend | kDeclHidden | kDeclPack)) return false;
+    }
+    for (u32 i = 1; i < count; ++i) {
+        // Two classes' own declarations of the name.
+        if (left[i].decl != left[0].decl || left[i].decl_inst != left[0].decl_inst) return true;
+    }
+    // One declaration, of a class the object has more than one of: which is meant matters unless it is static.
+    bool known = false;
+    return member_not_static(s, left[0].decl, &known) && known;
+}
+
+bool in_other_specialization(const Sema* s, u32 decl, u32 of) {
+    const Parser* p = s->p;
+    for (u32 sc = p->decls.data[decl].scope; sc > 1 && (p->scopes.data[sc].kind == ScopeKind::Class || p->scopes.data[sc].kind == ScopeKind::Enum); sc = p->scopes.data[sc].parent) {
+        const u32 cls = p->scopes.data[sc].owner;
+        if (cls == 0 || !(p->decls.data[cls].flags & kDeclSpecialization) || !is_explicit_specialization(s, cls)) continue;
+        // (`of` may be that class itself, or a friend defined in it, whose scope is the namespace.)
+        const u32 parent = p->decls.data[of].parent;
+        if (p->decls.data[of].own_scope == sc || (parent != 0 && p->decls.data[parent].own_scope == sc)) return false;
+        for (u32 at = p->decls.data[of].scope; at > 1; at = p->scopes.data[at].parent) {
+            if (at == sc) return false;
+        }
+        return true;
+    }
+    return false;
 }
 
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why) {

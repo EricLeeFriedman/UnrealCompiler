@@ -501,17 +501,23 @@ enum class DiagSeverity : u8 { None, Error, Warning };
 enum class DiagCode : u16 {
     None,
     NoMatchingFunction,
+    NoLiteralOperator,
     UndeclaredIdentifier,
     UnknownTypeName,
     AmbiguousCall,
+    AmbiguousOperator,
     NoMatchingConstructor,
     NoDeductionGuide,
+    CastNotAllowed,
+    MemberOfNonClass,
+    NotDeletable,
     InvalidConversion,
     NoMember,
     MemberInTwoBases,
     AmbiguousConstructor,
     AmbiguousConversion,
     BaseInTwoPlaces,
+    VirtualBaseToDerived,
     BaseInaccessible,
     AmbiguousSpecialization,
     AmbiguousReference,
@@ -549,6 +555,7 @@ enum class DiagCode : u16 {
     FormatExtraArguments,
     FormatArgumentType,
     DeprecatedCopy,
+    UnusedResult,
     ImplicitFallthrough,
     IncompleteType,
     MemberWithoutObject,
@@ -586,6 +593,23 @@ enum class DiagCode : u16 {
     VariableConflicting,
     FunctionConflicting,
     FunctionWithoutType,
+    MemberRedeclared,
+    SpecifiersDoNotFit,
+    SpecialFunctionForm,
+    FunctionQualifiers,
+    NotVirtual,
+    OverridesFinal,
+    OverridesOtherReturn,
+    BitFieldForm,
+    StaticMemberValue,
+    NoBaseClass,
+    TypeCannotBe,
+    VoidParameter,
+    DefaultArgumentMissing,
+    MainForm,
+    VoidObject,
+    ArrayWithoutBound,
+    MemberOfItsOwnClass,
     FunctionOnlyAttribute,
     IgnoredFunctionAttribute,
     Count,
@@ -759,8 +783,11 @@ struct Sema {
     u32 copy_probe;                     // inside this many probes of whether a class can be copied (convert_value's), which do not nest
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own
                                         //   class or friends), not the outside's
+    u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
                                         //   the functions they name are not wanted as bodies
+    u32 closure_waits;                  // how many times what a class is was not known for want of the captures of a
+                                        //   lambda: an answer it changed during is not kept, it may be known later
     u32 cut_retries;                    // how many failures were not recorded for that (limited by kMaxCutRetries)
     u32 depth_cuts;                     // how many times the limit on that nesting cut an operand short
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and

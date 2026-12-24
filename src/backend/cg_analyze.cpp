@@ -621,21 +621,22 @@ bool made_in_place(FnCg* c, const Inst& inst) {
     return inst.op < OP_UDIV || inst.op > OP_SREM;
 }
 
-// How many general registers the temporaries of each block want at once.
+// How many general registers the temporaries of each block want at once, and in the upper half how many xmm registers.
 void count_temporaries(FnCg* c, const u32* last_use) {
     c->temporaries = push_array<u32>(c->scratch, c->order_count);
     Temp temp = temp_begin(c->scratch);
-    u32* ends = push_array_zero<u32>(c->scratch, c->f->inst_count);
+    u32* ends[2] = {push_array_zero<u32>(c->scratch, c->f->inst_count), push_array_zero<u32>(c->scratch, c->f->inst_count)};
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
-        u32 live = 0, most = 0;
+        u32 live[2] = {}, most[2] = {};
         for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) {
-            live -= ends[i];
+            for (u32 n = 0; n < 2; n++) live[n] -= ends[n][i];
             if (last_use[i] <= i) continue;  // (a use in the block comes later; one of a value with none is 0)
-            ends[last_use[i]]++;
-            most = max_of(most, ++live);
+            const u32 n = c->values[i].cls == C_XMM;
+            ends[n][last_use[i]]++;
+            most[n] = max_of(most[n], ++live[n]);
         }
-        c->temporaries[k] = most;
+        c->temporaries[k] = min_of(most[0], 0xFFFFu) | min_of(most[1], 0xFFFFu) << 16;
     }
     temp_end(temp);
 }
@@ -720,7 +721,7 @@ void find_live_ranges(Analysis* an) {
             return;
         }
         if (v.var) touch(v.var, position, at, other);
-        else if (last_use && v.cls == C_GPR) last_use[op_payload(o) - 1] = max_of(last_use[op_payload(o) - 1], at);
+        else if (last_use && (v.cls == C_GPR || v.cls == C_XMM) && !(v.flags & VF_DEFERRED)) last_use[op_payload(o) - 1] = max_of(last_use[op_payload(o) - 1], at);
         // (What drops or adds the bits above a value may be another name for its register.)
         const Inst& made = inst_at(c, op_payload(o) - 1);
         if ((made.op == OP_TRUNC || made.op == OP_ZEXT) && !(v.flags & VF_CROSS) && an->exact) self(self, made.a, position, at, 0);

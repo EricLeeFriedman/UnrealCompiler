@@ -1343,7 +1343,7 @@ void find_live_ranges(Analysis* an) {
         }
         last_seen[op_payload(o) - 1] = max_of(last_seen[op_payload(o) - 1], at);
         const Inst& made = inst_at(c, op_payload(o) - 1);
-        if ((made.op == OP_TRUNC || made.op == OP_ZEXT) && !(v.flags & VF_CROSS)) self(self, made.a, at);
+        if (may_be_name(made) && !(v.flags & VF_CROSS)) self(self, made.a, at);
     };
     // A value of one block that is needed after a call would be stored before it and loaded again.
     auto add_past_calls = [&](u32 position) {
@@ -1421,12 +1421,12 @@ void find_live_ranges(Analysis* an) {
         }
         if (v.var) touch(v.var, position, at, other);
         else if (last_use && (v.cls == C_GPR || v.cls == C_XMM) && !(v.flags & VF_DEFERRED)) last_use[op_payload(o) - 1] = max_of(last_use[op_payload(o) - 1], at);
-        // (What drops or adds the bits above a value may be another name for its register.)
+        // (What drops or adds the bits above a value, or takes an address for a number, may be another name for its register.)
         const Inst& made = inst_at(c, op_payload(o) - 1);
         // (Not where the wide one has a register only if the narrow one has the same, and one of its own.)
-        const bool only_for_it = (made.op == OP_TRUNC || made.op == OP_ZEXT) && is_value(made.a) && value_of(c, made.a)->var && c->vars[value_of(c, made.a)->var].only_wanted &&
+        const bool only_for_it = may_be_name(made) && is_value(made.a) && value_of(c, made.a)->var && c->vars[value_of(c, made.a)->var].only_wanted &&
                                  value_of(c, made.a)->uses == 1;
-        if ((made.op == OP_TRUNC || made.op == OP_ZEXT) && !only_for_it && !(v.flags & VF_CROSS) && an->exact) self(self, made.a, position, at, 0);
+        if (may_be_name(made) && !only_for_it && !(v.flags & VF_CROSS) && an->exact) self(self, made.a, position, at, 0);
     };
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];

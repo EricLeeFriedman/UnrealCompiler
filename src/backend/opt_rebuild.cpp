@@ -1229,6 +1229,7 @@ Operand answer_on_ways(const Rebuild* r, const Inst& test) {
         const u32 at = is_value(made) ? r->sides.data[op_payload(made) - 1].home : 0;
         if (i64 a = 0, b = 0; made && int_value(r->m, made, test.type, &a)) {
             if (!int_value(r->m, test.b, test.type, &b)) return 0;
+            if (test.type == T_I1 && test.sub >= P_SGT) a = -a, b = -b;  // (one bit is its own sign)
             here = op_imm(compare_ints(test.sub, a, b));
         } else if (is_value(made) && at != home && dominates(r, at, home)) {
             // (What was there before the phi is still the same here, with what is known of it.)

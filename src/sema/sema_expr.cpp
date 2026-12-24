@@ -2682,7 +2682,13 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
     const Node in = p->nodes.data[d.init];
     bool outside = false;
     u32 owner = through_parameter || through_member ? given_owner : owner_inst(s, named, t->env.inst, &outside);
-    if (outside) return 0;
+    // (A member template of a base that is an instance, named with nothing before it: the base says whose.)
+    if (outside) {
+        u32 key = 0;
+        if (!of_class_template || !read_class_template_name(s, name_tok, name_tok + 1, t->env, &key, &given_owner) || given_owner == 0) return 0;
+        named = key;
+        owner = given_owner;
+    }
     if (d.init != 0 && in.kind == NodeKind::InitList && is_designated_list(s, in.first)) {
         return designated_deduced_class(t, template_key(s, named), owner, in.first, name_tok, depth);
     }

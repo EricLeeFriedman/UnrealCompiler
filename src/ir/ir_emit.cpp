@@ -31201,10 +31201,16 @@ static bool is_value_init_construct(Emit* e, u32 node, QualType type) {
 
 // A member a list leaves out: zeros (and -1 for pointers to data members), or the value its
 // declaration in its class gives it ("int K = 5;", of a class that is no template's instance).
-static bool image_left_out(Emit* e, ConstImage* image, u32 inst, QualType type, u32 member_init, u64 offset, u32 depth) {
-    if (member_init == 0) return image_zero(e, image, type, offset);
+static bool image_left_out(Emit* e, ConstImage* image, u32 inst, QualType type, u32 member, u64 offset, u32 depth) {
+    const u32 init = e->s->p->decls.data[member].init;
+    if (init == 0) return image_zero(e, image, type, offset);
     if (inst != 0) return false;
-    return image_value(e, image, type, member_init, offset, depth + 1);
+    // (Typed where it is written, in the class: "char* x = &y;" of a member y.)
+    const Typer around = e->typer;
+    body_begin(e->s, &e->typer, member, inst);
+    const bool made = image_value(e, image, type, init, offset, depth + 1);
+    e->typer = around;
+    return made;
 }
 
 // (`node` 0: an object with no initializer, made by its implicit default constructor. `as_base`:
@@ -31543,7 +31549,7 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
                 QualType field_type = decl_type(s, field, layout.inst);
                 if (bit_field || field_type == 0 || is_unresolved(s, field_type)) return false;
                 // (The image is zero already: the other members' bytes.)
-                return image_left_out(e, image, layout.inst, field_type, fd.init, offset + s->field_offsets.data[layout.first_field + i] / 8, depth);
+                return image_left_out(e, image, layout.inst, field_type, field, offset + s->field_offsets.data[layout.first_field + i] / 8, depth);
             }
             return image_zero(e, image, type, offset);
         }
@@ -31682,13 +31688,13 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
             const Node& dn = p->nodes.data[item];
             if (tok_at(s, dn.tok).kind != Tok::Identifier || dn.last == 0 || fd.name == 0) return false;
             if (tok_at(s, dn.tok).ident != fd.name) {
-                if (!image_left_out(e, image, layout.inst, field_type, fd.init, offset + bits / 8, depth)) return false;
+                if (!image_left_out(e, image, layout.inst, field_type, field, offset + bits / 8, depth)) return false;
                 continue;
             }
             value_node = dn.last;
         }
         if (item == 0) {
-            if (!image_left_out(e, image, layout.inst, field_type, fd.init, offset + bits / 8, depth)) return false;
+            if (!image_left_out(e, image, layout.inst, field_type, field, offset + bits / 8, depth)) return false;
             continue;
         }
         NodeKind kind = p->nodes.data[value_node].kind;

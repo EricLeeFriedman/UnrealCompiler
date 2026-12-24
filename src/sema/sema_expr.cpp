@@ -2756,6 +2756,18 @@ bool this_is_const(const Typer* t) {
     return copier != 0 && !lambda_is_mutable(t->s, copier) ? true : t->is_const;
 }
 
+// Whether the statement the token stands in may have it unevaluated, "sizeof(a)": some such word comes before it there. Not every
+// place that types an operand of one says that it is unevaluated.
+static bool in_unevaluated_words(Sema* s, u32 tok) {
+    for (u32 i = tok; i > 0 && tok - i < 256; --i) {
+        if (tok_is(s, i - 1, Tok::Semi) || tok_is(s, i - 1, Tok::LBrace) || tok_is(s, i - 1, Tok::RBrace)) return false;
+        const Kw k = kw_at(s, i - 1);
+        if (k == Kw::sizeof_ || k == Kw::alignof_ || k == Kw::decltype_ || k == Kw::noexcept_ || k == Kw::typeid_ || k == Kw::typeof_ || k == Kw::requires_ ||
+            k == Kw::builtin_offsetof) return true;
+    }
+    return true;
+}
+
 // A local variable or parameter named inside lambdas it was declared outside of: what the
 // name is there. Captured by copy, it names the closure's copy, which is const unless the
 // lambda is mutable; captured by reference, or not captured, the variable itself. `from` is
@@ -4368,7 +4380,8 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 if (t->cls == 0 && !local && s->unevaluated != 0) return field_expr(s, decl, inst, 0);
                 if (t->cls == 0 && !local) {
                     // (A static member function has no "this". "&S::a" and "decltype(S::a)" name the member without one.)
-                    if (t->free_function && t->use_tok != 0 && !t->judging && !t->in_template && t->body_inst == 0 && !p->lang_c && !tok_is(s, t->use_tok - 1, Tok::ColonColon)) {
+                    if (t->free_function && t->use_tok != 0 && s->unevaluated == 0 && !t->judging && !t->in_template && t->body_inst == 0 && !p->lang_c && !tok_is(s, t->use_tok - 1, Tok::ColonColon) &&
+                        !in_unevaluated_words(s, t->use_tok)) {
                         sema_report(s, t->use_tok, DiagSeverity::Error, DiagCode::FieldWithoutObject);
                     }
                     return unknown();

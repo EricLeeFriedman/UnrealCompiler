@@ -20,3 +20,5 @@ struct U {
   static int h() { int U::*p = &U::a; decltype(a) x = sizeof(a); U u{}; u.a = 1; return u.a; }
   int i() { return a + U::a; }
 };
+template <typename T, int N> char (&Count(const T (&)[N]))[N + 1];
+struct H { unsigned char bytes[20]; static constexpr int len() { return (sizeof(Count(bytes)) - 1) * 2; } static int other() { int k[sizeof(bytes)]; return alignof(decltype(bytes)) + sizeof bytes + sizeof(bytes + 0); } };

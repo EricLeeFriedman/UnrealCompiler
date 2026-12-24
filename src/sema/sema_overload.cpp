@@ -711,7 +711,7 @@ static bool conversion_functions_from(Sema* s, Entity from, bool without_templat
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (depth > 8 || !class_pattern(s, from.decl, from.inst, &def, &env, &why)) return false;
+    if (depth > 64 || !class_pattern(s, from.decl, from.inst, &def, &env, &why)) return false;
     u32 scope = p->decls.data[def].own_scope;
     if (scope == 0) return false;
     u32 below[kConversionsKept] = {};  // those that hide a base's: the ones passed in and the class's own
@@ -795,6 +795,21 @@ static bool never_converts(Sema* s, Entity cls) {
     ConversionFound found[kConversionsKept] = {};
     u32 count = 0;
     return all_conversion_functions(s, cls, false, found, &count) && count == 0;
+}
+
+// Whether class `cls` is known whole and each conversion function it or a base has is to something that is no class, nor a reference to one.
+static bool never_converts_to_class(Sema* s, Entity cls) {
+    if (cls.inst != 0 && (s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) return false;
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    if (!all_conversion_functions(s, cls, false, found, &count)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (found[i].target == 0 || is_unresolved(s, found[i].target) || (s->p->decls.data[found[i].decl].flags & kDeclTemplated)) return false;
+        Type to = canonical_type(s, found[i].target);
+        if (to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef) to = canonical_type(s, to.a);
+        if (to.kind == TypeKind::Record) return false;
+    }
+    return true;
 }
 
 // Whether an object with the qualifiers `quals` can be converted by it.
@@ -6000,7 +6015,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         bool ellipsis = false;
         for (const Candidate& cand : set.list) ellipsis = ellipsis || (cand.conv_count == 1 && cand.conv[0].rank == Rank::Ellipsis);
         const Type given = ellipsis ? canonical_type(s, args[0].type) : Type{};
-        if (ellipsis && (given.kind != TypeKind::Record || never_converts(s, Entity{given.a, given.d}))) {
+        if (ellipsis && (given.kind != TypeKind::Record || never_converts_to_class(s, Entity{given.a, given.d}))) {
             u32 kept = 0;
             for (u32 i = 0; i < set.list.count; ++i) {
                 const Candidate& cand = set.list.data[i];

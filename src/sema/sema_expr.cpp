@@ -2070,7 +2070,24 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                 u32 found = 0;
                 u32 count = 0;
                 u32 first = first_token(p, p->nodes.data[child].first, 0);
-                if (inst == 0 || first >= p->nodes.data[child].tok) return type;
+                if (first >= p->nodes.data[child].tok) return type;
+                // (A pack of a generic lambda's "auto" parameters, "{a...}" of "auto... a": as
+                // many as the call gave, which are bound where the body is typed.)
+                bool auto_pack = false;
+                for (u32 tok = first; tok < p->nodes.data[child].tok && !auto_pack; ++tok) {
+                    u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+                    for (u32 i = s->pack_subs.count; named != 0 && i-- > 0 && !auto_pack;) {
+                        const PackSub& sub = s->pack_subs.data[i];
+                        if (sub.param != named || sub.arg.kind != ArgKind::Pack || p->decls.data[named].kind != DeclKind::Param) continue;
+                        count = static_cast<u32>(sub.arg.value);
+                        auto_pack = true;
+                    }
+                }
+                if (auto_pack) {
+                    bound += count;
+                    continue;
+                }
+                if (inst == 0) return type;
                 if (!find_packs(s, first, p->nodes.data[child].tok, env, packs, 8, &found, &count) &&
                     !find_outer_packs(s, p->nodes.data[child].first, first, p->nodes.data[child].tok, env, packs, 8, &found, &count)) {
                     // (A function parameter pack, "V(vs)..." of "Ts... vs": as many as the
@@ -21181,6 +21198,12 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
     // operand the parser keeps apart), or through an alias declared in the lambda ("using
     // FType = typename decltype(Policy)::FType; FType Value{};").
     bool names = false;
+    // ("int x[] = {a...};" of an "auto... a": its bound is what the call gave.)
+    for (u32 tok = sx->decl_first; t->auto_pack != 0 && d.init != 0 && tok + 1 < sx->decl_end && !names; ++tok) {
+        if (!tok_is(s, tok, Tok::LSquare) || !tok_is(s, tok + 1, Tok::RSquare)) continue;
+        const u32 end = skip_group(s, p->nodes.data[d.init].tok, p->toks.count);
+        for (u32 at = p->nodes.data[d.init].tok; at < end && !names; ++at) names = p->tok_ref.data[at] == t->auto_pack;
+    }
     // (An alias declared in a lambda this one is inside, "using MatchType = decltype(Dummy);"
     // around "[&](int Index) { MatchType Value{}; }", too.)
     u32 lambda_tok = p->nodes.data[t->lambdas[0]].tok;
@@ -21207,6 +21230,8 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
     const Typer* outer = s->emit_typer;
     s->emit_typer = t;
     QualType type = decl_type_fresh(s, decl, t->body_inst != 0 ? t->env.inst : 0);
+    // (The declaration is read with no expansion's packs: its bound from them, with them.)
+    if (d.init != 0 && type != 0) type = array_from_list(s, d.init, Env{t->body_inst != 0 ? t->env.inst : 0, decl}, type);
     s->emit_typer = outer;
     s->pack_subs.truncate(s->pack_subs.count - pushed);
     return type != 0 && !is_unresolved(s, type) ? type : 0;

@@ -7644,6 +7644,8 @@ static bool static_member_named(Emit* e, u32 node, u32* decl, u32* inst) {
 // template, "template<> int A<short>::v;", with a definition or only declared.
 static bool static_member_specialized(Sema* s, u32 member, u32 inst) {
     const Decl& d = s->p->decls.data[member];
+    // ("constexpr const char* A<short>::spec;" of a class "template<> struct A<short>" says again what the class defines.)
+    if (!(s->p->scopes.data[d.scope].flags & kScopeTemplated) && (has_specifier(s, member, Kw::constexpr_) || has_specifier(s, member, Kw::inline_))) return false;
     outside_definitions(s);
     const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
     for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {

@@ -1,0 +1,22 @@
+// g(U&&... u, T&&... t) with T the class's pack: U is not last, so it is empty unless written.
+namespace n0 {
+template<typename...T> struct S { template<typename...U> int g(U &&...u, T &&...t) {return sizeof...(U)*10+sizeof...(T);} };
+static int t1(){ return S<int>().g(0); }
+static int t2(){ return S<int>().g<int>(0,1); }
+static int t3(){ return S<int,int>().g(0,1); }
+static int t4(){ return S<>().g(); }
+template<class A,class B> struct tup{A a;B b;}; template<typename...T> struct R { template<typename...U> int h(tup<T,U>&&...a) {return sizeof...(U)*10+sizeof...(T);}  template<class V,typename...U> int k(V v,U &&...u, T &&...t) {return v*100+sizeof...(U)*10+sizeof...(T);}};
+static int t5(){ return R<int,int>().h(tup<int,char>{},tup<int,int>{}); }
+static int t6(){ return R<int,int>().k(1,2,3); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    return static_cast<int>(h & 0x7fffffffu);
+}

@@ -2555,6 +2555,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     u32 stars = 0;
     if (!is_auto) return unknown();
     bool member_pointer = false;
+    bool function_pointer = false;  // "auto (*q)(int) = g;": the initializer's own type, a pointer to a function
     Tok paren_op = Tok::None;
     if (!simple_declarator(s, decl, &op) && paren_array_declarator(s, decl, &paren_op)) {
         // "auto (*p)[3] = &a;", "auto (&r)[3] = a;": the initializer's own type, if it is the pointer
@@ -2575,7 +2576,19 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
             for (u32 tok = sx->decl_first; tok < name && tok + 1 < sx->decl_end; ++tok) {
                 if (tok_is(s, tok, Tok::ColonColon) && tok_is(s, tok + 1, Tok::Star)) member_pointer = true;
             }
-            if (!member_pointer) return unknown();
+            // ("(* const q)(int)": qualifiers of the pointer itself.)
+            u32 at = sx->decl_first + 2;
+            u32 own = 0;
+            for (; at < name; ++at) {
+                const Kw k = kw_at(s, at);
+                if (k != Kw::const_ && k != Kw::volatile_) break;
+                own |= k == Kw::const_ ? kQualConst : kQualVolatile;
+            }
+            function_pointer = !member_pointer && at == name && name + 2 < sx->decl_end && tok_is(s, sx->decl_first, Tok::LParen) &&
+                               tok_is(s, sx->decl_first + 1, Tok::Star) && tok_is(s, name + 1, Tok::RParen) && tok_is(s, name + 2, Tok::LParen) &&
+                               skip_group(s, name + 2, sx->decl_end) == sx->decl_end;
+            if (function_pointer) quals |= own;
+            if (!member_pointer && !function_pointer) return unknown();
         }
         op = Tok::Star;
     }
@@ -2585,6 +2598,12 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     if (member_pointer) {
         if (c.kind != TypeKind::MemberPointer) return unknown();
         return lvalue((canonical(s, e.type) & ~kQualMask) | quals);
+    }
+    if (function_pointer) {
+        const QualType pointer = c.kind == TypeKind::Function ? type_pointer(s, canonical(s, e.type) & ~kQualMask) : canonical(s, e.type) & ~kQualMask;
+        const Type pc = type_of(s, pointer);
+        if (pc.kind != TypeKind::Pointer || canonical_type(s, pc.a).kind != TypeKind::Function) return unknown();
+        return lvalue(pointer | quals);
     }
     if (stars != 0) {
         // Pointers as many as written: what the innermost points to, qualified as "const auto"
@@ -19876,7 +19895,12 @@ QualType body_auto_type(Typer* t, u32 decl) {
             if (c.kind != TypeKind::Array) return 0;
             return type_reference(s, e.type, array_op == Tok::AmpAmp);
         }
-        if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) return canonical_type(s, e.type).kind == TypeKind::MemberPointer ? e.type : 0;
+        if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) {
+            // A pointer to member, or "auto (*q)(int)": auto_variable gave the pointer's own type.
+            const Type c = canonical_type(s, e.type);
+            if (c.kind == TypeKind::MemberPointer) return e.type;
+            return c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Function ? e.type : 0;
+        }
         return ref == Tok::None ? e.type : type_reference(s, e.type, ref == Tok::AmpAmp);
     }
     if (op == Tok::Amp) return type_reference(s, e.type, false);

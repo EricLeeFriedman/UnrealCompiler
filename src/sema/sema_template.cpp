@@ -3672,6 +3672,7 @@ struct Normalized {
     u32 tok_cap;
     u32 starts[64];
     u32 counts[64];
+    u32 scopes[64];    // where the names of the atom are looked up
     bool written[64];  // the atom stands in the clause itself, not in a concept that it names
     u32 count;
     u32 in_concept;  // how many concepts are being followed
@@ -3714,7 +3715,7 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
             return;
         }
     }
-    // A conjunction: each operand in turn. (A disjunction is taken whole, as one atom.)
+    // A conjunction: each operand in turn. (A disjunction is taken whole, as one atom, which `subsumes` takes apart.)
     int level = 0;
     u32 cuts[32] = {};
     u32 cut_count = 0;
@@ -3855,6 +3856,7 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
     }
     out->starts[out->count] = out->tok_count;
     out->counts[out->count] = n;
+    out->scopes[out->count] = scope;
     out->written[out->count] = out->in_concept == 0;
     ++out->count;
     for (u32 i = 0; i < n; ++i) out->toks[out->tok_count++] = seq[i];
@@ -3891,14 +3893,89 @@ static bool same_atom(Sema* s, const Normalized* a, u32 j, const Normalized* b, 
     return shared;
 }
 
-// Whether every atom of `b` is one of `a`'s, written alike.
-static bool atoms_include(Sema* s, const Normalized* a, const Normalized* b) {
-    for (u32 i = 0; i < b->count; ++i) {
-        bool found = false;
-        for (u32 j = 0; j < a->count && !found; ++j) found = same_atom(s, a, j, b, i);
-        if (!found) return false;
+// The operands of the atom at `at` of `from`, if it is a disjunction: where each begins in its tokens and ends. 0 if it is none, or a
+// fold, "(C<T> || ...)", which is one constraint.
+static u32 disjunction_operands(Sema* s, const Normalized* from, u32 at, u32* begins, u32* ends, u32 max) {
+    const u32* toks = from->toks + from->starts[at];
+    const u32 n = from->counts[at];
+    int level = 0;
+    u32 count = 0;
+    u32 begin = 0;
+    for (u32 i = 0; i <= n; ++i) {
+        if (i < n) {
+            const PpToken& t = tok_at(s, toks[i]);
+            if (t.kind == Tok::LParen || t.kind == Tok::LSquare || t.kind == Tok::LBrace || t.kind == Tok::Less) ++level;
+            if (t.kind == Tok::RParen || t.kind == Tok::RSquare || t.kind == Tok::RBrace) --level;
+            level -= static_cast<int>(angles_closed(t));
+            if (level != 0 || t.kind != Tok::PipePipe) continue;
+        }
+        if (count == max || i == begin || (i == begin + 1 && tok_is(s, toks[begin], Tok::Ellipsis))) return 0;
+        begins[count] = begin;
+        ends[count++] = i;
+        begin = i + 1;
     }
-    return true;
+    return count > 1 ? count : 0;
+}
+
+// Atom `at` of `from`, or of that its tokens from `begin` to `end`, normalized onto the end of `out`.
+static void append_normalized(Sema* s, const Normalized* from, u32 at, u32 begin, u32 end, Normalized* out) {
+    out->in_concept = from->written[at] ? 0 : 1;
+    normalize_into(s, from->scopes[at], from->toks + from->starts[at] + begin, end - begin, out, 0);
+}
+
+static Normalized normalized_begin(Sema* s) {
+    Normalized out = {};
+    out.tok_cap = 8192;
+    out.toks = push_array<u32>(&s->scratch, out.tok_cap);
+    return out;
+}
+
+// Whether the constraint `a` subsumes `b`, [temp.constr.order]: whichever operand holds of each disjunction in `a`, every atom of `b` is
+// one of `a`'s, or is a disjunction with an operand of which that is so. -1 if that takes more than `*steps`, or a part is not read.
+static int subsumes(Sema* s, const Normalized* a, const Normalized* b, u32* steps) {
+    if (*steps == 0) return -1;
+    --*steps;
+    constexpr u32 kMostOperands = 16;
+    u32 begins[kMostOperands] = {};
+    u32 ends[kMostOperands] = {};
+    for (u32 j = 0; j < a->count; ++j) {
+        const u32 operands = disjunction_operands(s, a, j, begins, ends, kMostOperands);
+        if (operands == 0) continue;
+        int all = 1;
+        for (u32 o = 0; o < operands && all == 1; ++o) {
+            Temp temp = temp_begin(&s->scratch);
+            Normalized with = normalized_begin(s);
+            for (u32 k = 0; k < a->count; ++k) append_normalized(s, a, k, k == j ? begins[o] : 0, k == j ? ends[o] : a->counts[k], &with);
+            all = with.failed ? -1 : subsumes(s, &with, b, steps);
+            temp_end(temp);
+        }
+        return all;
+    }
+    for (u32 i = 0; i < b->count; ++i) {
+        const u32 operands = disjunction_operands(s, b, i, begins, ends, kMostOperands);
+        int found = 0;
+        for (u32 j = 0; j < a->count && operands == 0 && found == 0; ++j) found = same_atom(s, a, j, b, i) ? 1 : 0;
+        for (u32 o = 0; o < operands && found != 1; ++o) {
+            Temp temp = temp_begin(&s->scratch);
+            Normalized operand = normalized_begin(s);
+            append_normalized(s, b, i, begins[o], ends[o], &operand);
+            const int one = operand.failed ? -1 : subsumes(s, a, &operand, steps);
+            if (one != 0) found = one;
+            temp_end(temp);
+        }
+        if (found != 1) return found;
+    }
+    return 1;
+}
+
+// Which of two normalized constraints subsumes the other: -1 if `a`, 1 if `b`, 0 if neither, both or not told.
+static int subsumption_order(Sema* s, const Normalized* a, const Normalized* b) {
+    if (a->failed || b->failed) return 0;
+    u32 steps = 256;
+    const int a_over_b = subsumes(s, a, b, &steps);
+    const int b_over_a = a_over_b >= 0 ? subsumes(s, b, a, &steps) : -1;
+    if (b_over_a < 0 || a_over_b == b_over_a) return 0;
+    return a_over_b == 1 ? -1 : 1;
 }
 
 // Function `fn`'s trailing requires-clause normalized, into `out`.
@@ -3929,20 +4006,11 @@ static void normalize_trailing(Sema* s, u32 fn, Normalized* out) {
 // "requires copy_constructible<T>", copyable being copy_constructible and more).
 static int normalized_order(Sema* s, u32 a_fn, u32 b_fn) {
     Temp temp = temp_begin(&s->scratch);
-    Normalized a = {};
-    Normalized b = {};
-    a.tok_cap = 8192;
-    b.tok_cap = 8192;
-    a.toks = push_array<u32>(&s->scratch, a.tok_cap);
-    b.toks = push_array<u32>(&s->scratch, b.tok_cap);
+    Normalized a = normalized_begin(s);
+    Normalized b = normalized_begin(s);
     normalize_trailing(s, a_fn, &a);
     normalize_trailing(s, b_fn, &b);
-    int order = 0;
-    if (!a.failed && !b.failed) {
-        bool a_over_b = atoms_include(s, &a, &b);
-        bool b_over_a = atoms_include(s, &b, &a);
-        if (a_over_b != b_over_a) order = a_over_b ? -1 : 1;
-    }
+    const int order = subsumption_order(s, &a, &b);
     temp_end(temp);
     return order;
 }
@@ -4133,12 +4201,8 @@ static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own
 // ([temp.constr.order]): -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither, both or not told.
 static int function_constraints_order(Sema* s, u32 a_fn, const Deduction* a_own, u32 b_fn, const Deduction* b_own) {
     Temp temp = temp_begin(&s->scratch);
-    Normalized a = {};
-    Normalized b = {};
-    a.tok_cap = 8192;
-    b.tok_cap = 8192;
-    a.toks = push_array<u32>(&s->scratch, a.tok_cap);
-    b.toks = push_array<u32>(&s->scratch, b.tok_cap);
+    Normalized a = normalized_begin(s);
+    Normalized b = normalized_begin(s);
     // (The parameters of both are `a`'s, place by place.)
     u32* stand = push_array<u32>(&s->scratch, a_own->count + 1);
     for (u32 i = 0; i < a_own->count; ++i) {
@@ -4147,12 +4211,7 @@ static int function_constraints_order(Sema* s, u32 a_fn, const Deduction* a_own,
     }
     normalize_function_constraints(s, a_fn, a_own, stand, &a);
     if (!a.failed) normalize_function_constraints(s, b_fn, b_own, stand, &b);
-    int order = 0;
-    if (!a.failed && !b.failed) {
-        const bool a_over_b = atoms_include(s, &a, &b);
-        const bool b_over_a = atoms_include(s, &b, &a);
-        if (a_over_b != b_over_a) order = a_over_b ? -1 : 1;
-    }
+    const int order = subsumption_order(s, &a, &b);
     temp_end(temp);
     return order;
 }
@@ -4203,12 +4262,8 @@ static bool function_constraints_apart(Sema* s, u32 a_fn, const Deduction* a_own
         if (x.kind != y.kind || (x.flags & kDeclPack) != (y.flags & kDeclPack)) return false;
     }
     Temp temp = temp_begin(&s->scratch);
-    Normalized a = {};
-    Normalized b = {};
-    a.tok_cap = 8192;
-    b.tok_cap = 8192;
-    a.toks = push_array<u32>(&s->scratch, a.tok_cap);
-    b.toks = push_array<u32>(&s->scratch, b.tok_cap);
+    Normalized a = normalized_begin(s);
+    Normalized b = normalized_begin(s);
     u32* stand = push_array<u32>(&s->scratch, a_own->count + 1);
     for (u32 i = 0; i < a_own->count; ++i) {
         stand[i] = param_token(s, a_own->params[i]);
@@ -4225,20 +4280,11 @@ static bool function_constraints_apart(Sema* s, u32 a_fn, const Deduction* a_own
 // the concepts of their type parameters: -1 if `a_spec`, 1 if `b_spec`, 0 if neither or not told.
 int spec_constraint_order(Sema* s, u32 a_spec, u32 b_spec) {
     Temp temp = temp_begin(&s->scratch);
-    Normalized a = {};
-    Normalized b = {};
-    a.tok_cap = 8192;
-    b.tok_cap = 8192;
-    a.toks = push_array<u32>(&s->scratch, a.tok_cap);
-    b.toks = push_array<u32>(&s->scratch, b.tok_cap);
+    Normalized a = normalized_begin(s);
+    Normalized b = normalized_begin(s);
     normalize_param_constraints(s, a_spec, &a);
     normalize_param_constraints(s, b_spec, &b);
-    int order = 0;
-    if (!a.failed && !b.failed) {
-        bool a_over_b = atoms_include(s, &a, &b);
-        bool b_over_a = atoms_include(s, &b, &a);
-        if (a_over_b != b_over_a) order = a_over_b ? -1 : 1;
-    }
+    const int order = subsumption_order(s, &a, &b);
     temp_end(temp);
     return order;
 }

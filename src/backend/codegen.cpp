@@ -1914,6 +1914,8 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     // (The function starts on its first line. The jumps are on the lines of what asks.)
     auto add_early = [&](u32 offset, u32 inst) {
         const u32 loc = c->locs[inst];
+        // (Two that return the same are one, on the line of the first.)
+        if (cg->lines.count > out.first_line && cg->lines.last().offset >= offset) return;
         if (loc && c->m->debug_locs.data[loc].line) cg->lines.push(LineEntry{offset, loc});
     };
     for (u32 k = 0; k < c->early_count && c->lines.count; k++) add_early(c->early[k].jump, c->early[k].at);

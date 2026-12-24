@@ -829,7 +829,7 @@ void learn(Driver* d, u32 index) {
         const Inst& inst = m->insts.data[f.first_inst + i];
         const u32 own = inst_size(o, extra, inst);
         size += own;
-        if (m->types.data[inst.type].kind == TY_VECTOR) vectors += own;
+        if (inst.op != OP_CONDBR && m->types.data[inst.type].kind == TY_VECTOR) vectors += own;  // (a jump has a block there)
         switch (inst.op) {
             case OP_ALLOCA: {
                 u64 bytes = 0;

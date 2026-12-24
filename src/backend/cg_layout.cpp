@@ -75,6 +75,7 @@ struct Turn {
     u32 split, leaves;     // where the loop is to start, after the jump `leaves`, or 0
     u32 first_cut, end_cut;
     bool falls;            // what is before `last` goes on into it
+    u32 ends;              // the jump to `after` right before `last`, or 0: it goes back to `last` instead, when it leaves nothing
 };
 UC_ASSERT_PLAIN_DATA(Turn);
 
@@ -165,6 +166,7 @@ bool find_turn(FnCg* c, const Loop& loop, u32 own_blocks, Turn* t, Array<Cut>* c
         t->after = a.fixups[t->back].offset + 4;
         const Fixup* before = last_fix > first_fix ? &a.fixups[last_fix - 1] : nullptr;
         t->falls = !(before && is_jump(*before) && before->offset + 4 == t->last && !is_jcc(a, *before));
+        if (t->falls && before && is_jcc(a, *before) && before->offset + 4 == t->last && place_of(c, *before) == t->after) t->ends = last_fix - 1;
         // (The jump over what comes right before the last block goes straight there now.)
         u32 kept = t->first_cut;
         for (u32 n = t->first_cut; n < t->end_cut; n++) {
@@ -277,8 +279,9 @@ void turn_loops(FnCg* c) {
         pad_nops(a, before->size);
         move_without_cuts(t, t.last, t.after - JCC_SIZE);
         jcc_to(a, opposite(t.back), after);
-        move_without_cuts(t, t.head, t.last);
-        if (t.falls) jmp_to(a, t.last_block);
+        move_without_cuts(t, t.head, t.ends ? t.last - JCC_SIZE : t.last);
+        if (t.ends) jcc_to(a, opposite(t.ends), t.last_block);
+        else if (t.falls) jmp_to(a, t.last_block);
         asm_bind(a, after);
         done = t.after;
     }

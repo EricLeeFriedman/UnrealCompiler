@@ -3,7 +3,7 @@
 (docs/backend-testing.md).
 
     python3 tests/backend/wide_fuzz.py <ucc-backend> <ucc-objrun> --work <dir> [--clang <clang>] [--ucc-frontend <exe>]
-        [--seeds FROM TO | --seconds N] [--backends ours-opt,ours,ours-on-O2] [--only <kinds>] [--reduce] [-j N]
+        [--seeds FROM TO | --seconds N] [--backends ours-opt,ours,ours-on-O2,mixed] [--only <kinds>] [--reduce] [-j N]
 
 A program is made from its seed. It has a few structs, global arrays and functions, and what it computes goes into a
 checksum that each function prints as it goes on, so the first line that differs says where to look. What it is
@@ -18,6 +18,12 @@ made of:
     object    classes with virtual functions, constructors and destructors, lambdas, function pointers, varargs
     throw     exceptions through all of that
     atomic    interlocked operations and volatile variables
+    loop      arrays on the stack, summed, filled, copied and searched, with counters of every width, up and down,
+              with pointers that walk, a loop in a loop, and loops made of goto: some with two ways in, state machines,
+              switches into a loop, a number in memory that each round reads and writes, variables that change places each round; memory of any size from the stack
+
+    call      functions that end in a call of another with what they were given in another order, through pointers too, and
+              small functions that only read, called again and again
 
 `--only int,float` leaves the other kinds out. Every program is defined behaviour in LLVM IR: a signed operation that
 could overflow (the generator keeps the range of every expression) is done on unsigned numbers, indices are masked,
@@ -40,16 +46,18 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "tools", "backend"))
 import backends  # noqa: E402
+import split_module  # noqa: E402
 CONFORMANCE = os.path.join(REPO, "tests", "conformance")
 SYSROOT = os.path.join(CONFORMANCE, "sysroot", "include")
 TARGET = "--target=x86_64-pc-windows-msvc"
 FEATURES = ["-msse4.2"]
-KINDS = ("int", "float", "vector", "struct", "pointer", "switch", "object", "throw", "atomic")
+KINDS = ("int", "float", "vector", "struct", "pointer", "switch", "object", "throw", "atomic", "loop", "call")
 
 INTS = {"i8": (8, True), "u8": (8, False), "i16": (16, True), "u16": (16, False), "i32": (32, True), "u32": (32, False), "i64": (64, True), "u64": (64, False)}
 FLOATS = ("f32", "f64")
 VECTORS = ("v4f", "v2d", "vi")
 
+DEBUG_MARK = "// with debug information"
 HEAD = '''#include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
@@ -143,6 +151,11 @@ class Struct:
         self.parts = []   # (path, struct): structs inside
 
 
+def literal_at(n, type):
+    lo, hi = limits(type)
+    return max(lo, min(hi, n))
+
+
 class Program:
     """The C++ text of one seed."""
 
@@ -154,7 +167,7 @@ class Program:
         if not self.kinds & {"int", "float", "vector"}:
             self.kinds.add(r.choice([k for k in ("int", "float", "vector") if k in kinds] or ["int"]))
         self.names = 0
-        self.indexing = False
+        self.indexing = self.handler = False
         self.structs = []
         self.functions = []  # (name, result type, parameter types)
         self.scalars = list(INTS) if "int" in self.kinds else r.sample(sorted(INTS), 3)
@@ -174,16 +187,21 @@ class Program:
             count = r.choice((1, 4, 8, 16, 16, 32))
             name = self.name("g")
             values = [self.constant(type) for _ in range(r.randint(0, min(count, 8)))]
-            how = r.choice(("static ", "static ", "", "alignas(16) static ", "alignas(16) "))
+            how = r.choice(("static ", "static ", "", "alignas(16) static ", "alignas(16) ", "static thread_local "))
             if type in VECTORS:
                 out.append(f"{how}{type} {name}[{count}];")
             else:
                 out.append(f"{how}{type} {name}[{count}] = {{{', '.join(values)}}};")
             self.globals.append((name, type, count))
-        for f in range(r.randint(2, 5)):
+        self.scope, self.counters, self.fixed, self.readers = [], {}, set(), []  # (readers: as functions)
+        if "call" in self.kinds:
+            for _ in range(r.randint(1, 4)):
+                out.append(self.reader())
+        for f in range(r.randint(2, 5) + (2 if "call" in self.kinds else 0)):
             out.append(self.function(f))
         out.append(self.main())
-        self.text = "\n".join(out) + "\n"
+        # (Some are compiled with debug information, which must not change what a program does.)
+        self.text = "\n".join(([DEBUG_MARK] if r.random() < .25 else []) + out) + "\n"
 
     def name(self, prefix):
         self.names += 1
@@ -256,6 +274,8 @@ class Program:
                 found += [f"(({type}){n}.{p})" if u[-1] == ":" and not write else f"{n}.{p}" for p, u in t.fields if u.rstrip(":") == type][:6]
             elif t == "*" + type:
                 found.append("*" + n)
+            elif t[0] == "[" and t[1] == type and not (write and n in self.fixed):
+                found.append((n, t[2]))
         for n, t, count in self.globals:
             if t == type:
                 found.append((n, count))
@@ -379,6 +399,10 @@ class Program:
                 choices.append(lambda t=t: Value(f"to_{t}({f()})" if t not in ("i8", "u16") else f"to_{t}((f32){f()})", t))
             choices.append(lambda: Value(f"bits<u32>(clean((f32){f()}))", "u32"))
             choices.append(lambda: Value(f"bits<u64>(clean((f64){f()}))", "u64"))
+        choices.append(lambda: self.turned(inner))
+        found = [f for f in self.readers if f[1] in INTS]
+        if found:
+            choices += [lambda: Value((f := r.choice(found)) and self.call(f, depth - 1), f[1])] * 6
         if "vector" in self.kinds:
             v = lambda t: self.vector(t, depth - 1)
             more = [
@@ -403,6 +427,32 @@ class Program:
             choices.append(lambda: Value(f"many({(n := r.randint(1, 9))}, {', '.join([inner('i32'), self.number('f64', depth - 1), inner('u64'), inner('u16')][i & 3] for i in range(n))})", "i64"))
         return r.choice(choices)()
 
+    def turned(self, inner):
+        """A number put together from its own bits, or from bytes in memory: a rotation, a swap of bytes, a load."""
+        r, t = self.r, self.r.choice(("u32", "u64"))
+        bits, one, kind = INTS[t][0], "u" if t == "u32" else "ull", r.random()
+        if kind < .4:
+            sizes = [(g, INTS[u][0] // 8 * c) for g, u, c in self.globals if u in INTS and INTS[u][0] // 8 * c >= bits // 8]
+            if sizes:
+                g, size = r.choice(sizes)
+                at, count = r.randint(0, size - bits // 8), r.choice((2, bits // 8, bits // 8))
+                order = list(range(count))
+                if r.random() < .4:
+                    order.reverse()
+                if r.random() < .15:
+                    r.shuffle(order)
+                return Value("(" + " | ".join(f"(({t})((const u8*){g})[{at + b}] << {i * 8})" for i, b in enumerate(order)) + ")", t)
+        x = inner(t)
+        if kind < .7:
+            n = r.randrange(1, bits)
+            other = bits - n if r.random() < .85 else r.randrange(1, bits)
+            return Value(f"(({x} << {n}) {r.choice('|^+')} ({x} >> {other}))", t)
+        masks = [0xFF << 8 * i for i in range(bits // 8)]
+        parts = [f"(({x} {'<<' if i < bits // 16 else '>>'} {abs(bits - 8 - 16 * i)}) & {masks[bits // 8 - 1 - i]:#x}{one})" for i in range(bits // 8)]
+        if r.random() < .3:
+            parts.pop(r.randrange(len(parts)))
+        return Value("(" + " | ".join(parts) + ")", t)
+
     def condition(self, depth):
         r = self.r
         kind = r.random()
@@ -410,6 +460,15 @@ class Program:
             return f"({self.condition(depth - 1)} {r.choice(('&&', '||'))} {self.condition(depth - 1)})"
         if kind < .25:
             return f"!({self.condition(depth - 1)})"
+        if kind > .97 or (kind > .8 and "switch" in self.kinds and r.random() < .3):  # one number in or out of ranges
+            a = self.integer(min(depth - 1, 1))
+            t = promoted(a.type)
+            near = r.choice((0, 0, 48, 65, 97, 128, -1, 1000, *limits(t)))
+            ends = sorted(literal_at(near + r.randint(-3, 40), t) for _ in range(4))
+            lo, hi, lo2, hi2 = (literal(n, t) for n in ends)
+            return r.choice((f"({a.text} >= {lo} && {a.text} <= {hi})", f"({a.text} < {lo} || {a.text} > {hi})", f"({a.text} == {lo} || {a.text} == {hi} || {a.text} == {hi2})",
+                             f"(({a.text} >= {lo} && {a.text} <= {hi}) || ({a.text} >= {lo2} && {a.text} < {hi2}))", f"({a.text} != {lo} && {a.text} != {lo2} && {a.text} < {hi2})",
+                             f"({a.text} > {lo} && {a.text} != {hi} && {self.condition(depth - 1)})"))
         op = r.choice(("<", "<=", ">", ">=", "==", "!="))
         if "float" in self.kinds and kind < .5:
             t = r.choice(FLOATS)
@@ -438,6 +497,9 @@ class Program:
             return f"({self.condition(depth - 1)} ? {inner()} : {inner()})"
         if kind < .86:
             return f"{r.choice(('smaller', 'larger'))}<{type}>({inner()}, {inner()})"
+        found = [f for f in self.readers if f[1] == type]
+        if found and r.random() < .5:
+            return self.call(r.choice(found), depth - 1)
         if kind < .95:
             return f"__builtin_{r.choice(('fabs', 'sqrt', 'floor', 'ceil', 'trunc'))}{f}({inner()})"
         if "vector" in self.kinds:
@@ -593,8 +655,12 @@ class Program:
         for n, t in self.scope:
             if isinstance(t, Struct):
                 found += [f"&{n}.{p}" for p, u in t.fields if u == type][:3]
-        found += [f"&{n}[{self.index(c)}]" for n, t, c in self.globals if t == type]
+        found += [f"&{n}[{self.index(c)}]" for n, t, c in self.arrays() if t == type]
         return r.choice(found)
+
+    def arrays(self):
+        """(name, type, count) of the arrays that may be written."""
+        return self.globals + [(n, t[1], t[2]) for n, t in self.scope if isinstance(t, tuple) and n not in self.fixed]
 
     # ---- statements ----------------------------------------------------------------------------------
 
@@ -612,9 +678,10 @@ class Program:
             return f"{to} = ({type})({unsigned(promoted(type))}({to}) {r.choice('+-*')} {a.text});"
         if kind < .6:
             return f"{to} {r.choice('&|^')}= {a.text};"
+        field = "." in to  # (perhaps a bit-field, which is an int in a sum or a shift, if it fits in one)
         if kind < .8:
-            return f"{to} {r.choice(('<<', '>>'))}= {r.randrange(INTS[type][0])};"
-        if INTS[type][0] < 32 or type[0] == "u":  # (the sum is of ints, which it can't overflow)
+            return f"{to} {r.choice(('<<', '>>'))}= {r.randrange(min(INTS[type][0], 32 if field else 64))};"
+        if INTS[type][0] < 32 or (type[0] == "u" and not field):  # (the sum is of ints, which it can't overflow)
             small = Value(f"({type if type[0] == 'u' else 'i16'})(i16){a.text}", "i16")
             return f"{to} {r.choice('+-')}= {small.text};" if r.random() < .5 else f"({to}){r.choice(('++', '--'))};"
         return f"{to} = {a.text};"
@@ -655,6 +722,8 @@ class Program:
             choices += ["objects"] * 4
         if "atomic" in kinds:
             choices += ["atomics"] * 3
+        if "loop" in kinds:
+            choices += ["array"] * 2 + ["frame"] + (["loops"] * 5 if level < 4 else [])
         if "vector" in kinds:
             choices += ["store"] * 4
         if "throw" in kinds:
@@ -860,15 +929,22 @@ class Program:
         if how == "=":
             self.fixed |= {m for m, _ in kept}
             # (Fields of a copied struct can't be written either: only what is read is taken from them.)
-            self.scope = [(m, t) for m, t in kept if not isinstance(t, Struct)] + [(x, type)]
+            self.scope = [(m, t) for m, t in kept if not isinstance(t, (Struct, tuple))] + [(x, type)]
         self.result = result
         body = self.block(level + 1, False) + [f"  return {self.value(result, 2)};"]
         self.scope, self.result, self.fixed = kept, kept_result, fixed
         return [f"auto {n} = [{how}]({type} {x}) -> {result} {{"] + body + ["};", f"h({n}({self.value(type, 2)}));", f"h({n}({self.value(type, 2)}));"]
 
     def s_try(self, level, loop, inner):
-        r = self.r
-        out = ["try {"] + inner() + [f"  raise({self.value('u32', 2)});"] + (inner() if r.random() < .5 else []) + ["}"]
+        r, body, handler = self.r, inner, self.handler
+
+        def inner():
+            self.handler = True
+            made = body()
+            self.handler = handler
+            return made
+
+        out = ["try {"] + body() + [f"  raise({self.value('u32', 2)});"] + (body() if r.random() < .5 else []) + ["}"]
         for type, use in r.sample((("i32", "{}"), ("f64", "{}"), ("Watch&", "{}.v"), ("Watch", "{}.v"), ("u16", "{}")), r.randint(0, 3)):
             e = self.name("e")
             if type == "Watch" and any("Watch&" in l for l in out):
@@ -905,10 +981,254 @@ class Program:
             return out + [f"{type} {e} = {expected};", f"h(__atomic_compare_exchange_n({at}, &{e}, {self.value(type, 2)}, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));", f"h({e}); h(({type})*({at}));"]
         return out + [f"__atomic_{op}_fetch({at}, {self.value(type, 1)}, __ATOMIC_SEQ_CST);", f"h(({type})*({at}));"]
 
+    def s_array(self, level, loop, inner):
+        r, n = self.r, self.name("b")
+        type, count = r.choice(self.types), r.choice((2, 4, 4, 8, 8, 16, 32))
+        some = ", ".join(self.value(type, 1) if r.random() < .3 else self.constant(type) for _ in range(r.randint(0, count)))
+        self.scope.append((n, ("[", type, count)))
+        return [f"{r.choice(('', '', 'alignas(16) '))}{type} {n}[{count}] = {{{some}}};"]
+
+    def s_frame(self, level, loop, inner):
+        """Memory of a size that is not known, or more of it than a page, from the stack."""
+        r, n, j = self.r, self.name("b"), self.name("j")
+        type, count = r.choice(self.types), r.choice((2, 4, 8, 16))
+        self.fixed.add(j)
+        self.scope.append((j, "i32"))
+        fill = f"for (i32 {j} = 0; {j} < {count}; {j}++) {n}[{j}] = {self.value(type, 1)};"
+        self.scope.pop()
+        size = f"({count} + ({self.integer(1).text} & 63))"
+        self.scope.append((n, ("[", type, count)))
+        if r.random() < .3 or self.handler:  # (a handler can't have memory of an unknown size)
+            at = r.choice((0, 300, 1000))
+            # (Elements far into a large array, by the name the rest of the program has for them.)
+            return [f"{type} large{n}[{at + count}]; {type}* {n} = large{n} + {at};", fill, f"h({n}[{r.randrange(count)}]);"]
+        return [f"{type}* {n} = ({type}*)__builtin_alloca({size} * sizeof({type}));", fill]
+
+    def s_loops(self, level, loop, inner):
+        r = self.r
+        a, t, count = r.choice([x for x in self.arrays() if x[2] > 1] or [("", "", 0)])
+        if not a:
+            return self.s_array(level, loop, inner)
+        if r.random() < .2:
+            return self.odd_loop(level, inner)
+        if r.random() < .25:
+            return self.carried_loop(a, t, count, level, inner)
+        i, x, kind = self.name("j"), self.name("x"), r.random()
+        ct = r.choice(("i32", "i32", "u32", "u32", "i64", "u64", "u8", "i16", "u16"))
+        n = count if r.random() < .6 else r.randint(1, count)
+        before = []
+        if r.random() < .4:  # a number of rounds that is not known
+            m = self.name("n")
+            before, n = [f"{ct} {m} = ({ct})({self.integer(1).text} & {count - 1});"], m
+        head = r.choice((f"for ({ct} {i} = 0; {i} < {n}; {i}++)", f"for ({ct} {i} = 0; {i} != {n}; ++{i})", f"for ({ct} {i} = {n}; {i}-- > 0;)",
+                         f"for ({ct} {i} = {n}; {i}-- > 0;)", f"for ({ct} {i} = 0; {i} < {n}; {i} += {r.randint(2, 5)})"))
+        kept = list(self.scope), set(self.fixed)
+
+        def body(make):
+            """What `make` gives where the counter can be read."""
+            self.scope.append((i, ct))
+            self.fixed.add(i)
+            made = make()
+            self.scope, self.fixed = list(kept[0]), set(kept[1])
+            return made
+
+        if kind < .3:  # a sum of some kind
+            what = f"{a}[{i}]"
+            if t in INTS:
+                w = r.choice(("u8", "u16", "u32", "u32", "u64", "u64", t))
+                start = self.constant(w)
+                step = r.choice((f"{x} = ({w})((u64){x} {r.choice('+-*^&|')} (u64){what})", f"{x} = {x} < ({w}){what} ? ({w}){what} : {x}", f"{x} = ({w}){what} < {x} ? ({w}){what} : {x}"))
+            elif t in FLOATS:
+                w = r.choice(FLOATS)
+                start = self.constant(w)
+                step = r.choice((f"{x} = {x} {r.choice('+-*')} {what}", f"{x} = {x} < {what} ? {what} : {x}", f"{x} += ({w}){what} * ({w}){what}"))
+            else:
+                w, start = t, self.constant(t)
+                step = f"{x} = " + (f"clean({r.choice(('_mm_add', '_mm_mul', '_mm_sub'))}_{'ps' if t == 'v4f' else 'pd'}({x}, {what}))" if t != "vi" else f"{r.choice(('_mm_add_epi32', '_mm_xor_si128', '_mm_max_epi16', '_mm_sub_epi8', '_mm_add_epi64'))}({x}, {what})")
+            if r.random() < .3:
+                step = f"if ({body(lambda: self.condition(2))}) {step}"
+            self.scope.append((x, w))
+            return before + [f"{w} {x} = {start};", f"{head} {step};", f"h({x});"]
+        if kind < .55:  # one array from others
+            to = i if r.random() < .6 else f"({i} + {r.randint(1, 5)}) & {count - 1}"
+            others = [y for y in self.arrays() if y[1] == t and y[2] == count]
+            b = r.choice(others)[0]
+            shift = i if r.random() < .5 else f"({i} + {r.randint(1, 5)}) & {count - 1}"
+            simple = f"{b}[{shift}]"
+            line = body(lambda: r.choice((simple, simple, self.value(t, 2), f"{self.condition(1)} ? {simple} : {self.value(t, 1)}")))
+            return before + [f"{head} {a}[{to}] = {line};"]
+        if kind < .68:  # a pointer that walks
+            back = r.random() < .3
+            walk = f"for ({t}* {x} = {a} + {n}; {x} != {a};)" if back else f"for ({t}* {x} = {a}; {x} != {a} + {n}; {x}++)"
+            at = f"*--{x}" if back else f"*{x}"
+            return before + [f"{walk} {{ {at} = {self.value(t, 2)}; }}" if r.random() < .5 else f"{walk} h({at});"]
+        if kind < .76 and t in INTS:  # a search
+            return before + [f"{ct} {i} = 0;", f"while ({i} < {n} && {a}[{i}] {r.choice(('!=', '<', '>=', '=='))} {self.constant(t)}) {i}++;", f"h({i});"]
+        if kind < .84:
+            same = [y for y in self.arrays() if y[1] == t and y[0] != a]
+            if same:
+                b, _, size = r.choice(same)
+                size = min(size, count)
+                if t in INTS and r.random() < .4:
+                    return [f"h(memcmp({a}, {b}, {size} * sizeof({t})) {r.choice(('== 0', '< 0', '> 0'))});"]
+                return [r.choice((f"memcpy({a}, {b}, {size} * sizeof({t}));", f"for (i32 {i} = 0; {i} < {size}; {i}++) {a}[{i}] = {b}[{i}];"))]
+        if kind < .92 and count >= 4:  # rows and columns
+            j, rows = self.name("j"), count // 4 if count < 16 else 4
+            columns = count // rows
+            self.scope += [(i, ct), (j, "i32")]
+            self.fixed |= {i, j}
+            at = r.choice((f"{i} * {columns} + {j}", f"{j} * {rows} + {i}" if rows * columns == count else f"{i} * {columns} + {j}"))
+            line = f"{a}[{at}] = {self.value(t, 2)};" if r.random() < .6 else f"h({a}[{at}]);"
+            self.scope, self.fixed = list(kept[0]), set(kept[1])
+            return [f"for ({ct} {i} = 0; {i} < {rows}; {i}++) for (i32 {j} = 0; {j} < {columns}; {j}++) {line}"]
+        if kind < .96:  # one made of goto
+            again, m = self.name("again"), self.name("n")
+            return [f"i32 {m} = {r.randint(1, 9)};", f"{again}: {{"] + inner(False) + ["}", f"if (--{m} > 0 && {self.condition(2)}) goto {again};"]
+        return before + [f"{head} {{"] + body(lambda: inner(True)) + ["}"]
+
+    def carried_loop(self, a, t, count, level, inner):
+        """A loop in which a number stays in memory from round to round, and something else may be the same memory."""
+        r, i, m = self.r, self.name("j"), self.name("n")
+        place = f"{a}[{r.randrange(count)}]"
+        out = [f"i32 {m} = {r.choice((str(r.randint(1, 20)), f'({self.integer(1).text} & 15)'))};"]
+        if r.random() < .4:
+            p = self.name("p")
+            out += [f"{t}* {p} = {r.choice((f'&{place}', self.pointer(t)))};"]
+            self.scope.append((p, "*" + t))
+            place = f"(*{p})"
+        kept = list(self.scope), set(self.fixed), dict(self.counters)
+        self.scope.append((i, "i32"))
+        self.fixed.add(i)
+        plus = lambda: self.value(t, 1)
+        if t in INTS:
+            change = lambda: f"{place} = ({t})((u64){place} {r.choice('+-*^|&')} (u64){plus()});"
+        elif t in FLOATS:
+            change = lambda: f"{place} = {place} {r.choice('+-*')} {plus()};"
+        else:
+            change = lambda: f"{place} = {'_mm_xor_si128' if t == 'vi' else '_mm_add_ps' if t == 'v4f' else '_mm_add_pd'}({place}, {plus()});"
+        writes = [g for g in self.arrays() if g[1] == t]
+        size = 16 if t in VECTORS else 8 if t == "f64" else 4 if t == "f32" else INTS[t][0] // 8
+        others = [
+            lambda: f"if ({self.condition(1)}) {r.choice(('break', 'continue'))};",
+            lambda: f"if ({self.condition(1)}) {change()}",
+            lambda: f"{(w := r.choice(writes))[0]}[{i} & {min(w[2] - 1, 3)}] = {plus()};",
+            lambda: f"h({place});",
+            lambda: self.assignment(),
+        ]
+        if t in INTS:  # (part of it, or of its neighbours)
+            others.append(lambda: f"((u8*){a})[{r.randrange(count * size)}] ^= (u8){i};")
+            others.append(lambda: f"memset((u8*){a} + {r.randrange(count * size - 1)}, {i}, 2);")
+        body = [change()] + [r.choice(others)() for _ in range(r.randint(0, 3))]
+        r.shuffle(body)
+        self.scope, self.fixed, self.counters = kept
+        return out + [f"for (i32 {i} = 0; {i} < {m}; {i}++) {{"] + ["  " + l for l in body] + ["}", f"h({place});"]
+
+    def odd_loop(self, level, inner):
+        """A loop of a shape that few people write."""
+        r, m = self.r, self.name("n")
+        kind = r.random()
+        part = lambda: ["{"] + (inner(False) if r.random() < .5 and level < 3 else ["  " + self.assignment()]) + ["}"]
+        rounds = f"i32 {m} = {r.randint(2, 9)};"
+        if kind < .35:  # variables that change places
+            type = r.choice(self.types)
+            names = [self.name("v") for _ in range(r.randint(2, 5))]
+            out = [rounds] + [f"{type} {n} = {self.value(type, 1)};" for n in names]
+            self.scope += [(n, type) for n in names]
+            t, order = self.name("t"), r.sample(names, len(names))
+            out += [f"while ({m}-- > 0) {{", f"  {type} {t} = {order[0]};"] + [f"  {x} = {y};" for x, y in zip(order, order[1:])] + [f"  {order[-1]} = {t if r.random() < .6 else self.value(type, 1)};"]
+            if r.random() < .5:
+                out += [f"  if ({self.condition(1)}) {r.choice(('break', 'continue'))};", f"  swapped({names[0]}, {names[1]});"]
+            return out + ["}"] + [f"h({n});" for n in names]
+        if kind < .55:  # two ways in
+            a, b, end = self.name("one"), self.name("two"), self.name("end")
+            return [rounds, f"if ({self.condition(2)}) goto {b};", f"{a}:"] + part() + [f"if (--{m} <= 0) goto {end};", f"{b}:"] + part() + [
+                f"if ({self.condition(2)} && --{m} > 0) goto {a};", f"if (--{m} > 0) goto {b};", f"{end}: h({m});"]
+        n = r.randint(3, 6)
+        if kind < .8:  # a state machine
+            state = self.name("v")
+            out = [rounds, f"u32 {state} = (u32){self.integer(1).text} % {n}u;", f"while ({m}-- > 0) switch ({state}) {{"]
+            for i in range(n):
+                to = str(r.randrange(n + 1)) if r.random() < .6 else f"{self.condition(1)} ? {r.randrange(n)} : {r.randrange(n)}"
+                out += [f"case {i}:"] + part() + [f"{state} = {to};"] + (["break;"] if r.random() < .8 else [])
+            return out + [f"default: {state} = 0;", "}", f"h({state});"]
+        out = [rounds, f"switch ((u32){self.integer(1).text} % {n}u) {{", "do {"]  # a switch into a loop
+        for i in r.sample(range(n), n):
+            out += [f"case {i}:"] + part()
+        return out + [f"}} while (--{m} > 0 && {self.condition(1)});", "}", f"h({m});"]
+
     # ---- functions -----------------------------------------------------------------------------------
+
+    def reader(self):
+        """A function that changes nothing, and often reads only what it is given."""
+        r, name = self.r, self.name("pure")
+        types = [t for t in self.types if t not in VECTORS]
+        result, globals = r.choice(types), self.globals
+        self.scope = [(self.name("a"), r.choice(types)) for _ in range(r.randint(0, 4))]
+        parameters = [t for _, t in self.scope]
+        texts = ", ".join(f"{t} {n}" for n, t in self.scope)
+        if r.random() < .6:
+            self.globals = []
+        out = [f"{r.choice(('NOINLINE static', 'NOINLINE static', 'static'))} {result} {name}({texts}) {{"]
+        if r.random() < .4:
+            out += [f"  if ({self.condition(1)}) return {self.value(result, 1)};"]
+        if r.random() < .3:
+            n = self.name("j")
+            out += [f"  {result} x = {self.value(result, 1)};", f"  for (i32 {n} = 0; {n} < {r.randint(2, 9)}; {n}++) x = ({result})(x {r.choice('+-')} {self.value(result, 1)});" if result in FLOATS else
+                    f"  for (i32 {n} = 0; {n} < {r.randint(2, 9)}; {n}++) x = ({result})((u64)x * 3 + (u64){self.value(result, 1)});", "  return x;", "}"]
+        else:
+            out += [f"  return {self.value(result, 3)};", "}"]
+        self.globals, self.scope = globals, []
+        self.readers.append((name, result, parameters))
+        return "\n".join(out)
+
+    def forward(self, number):
+        """A function that passes on what it is given."""
+        r = self.r
+        spell = lambda t: (f"const {t[0].name}&" if isinstance(t, tuple) else t.name if isinstance(t, Struct) else t[1:] + "*" if t[0] == "*" else t)
+        name, callee = f"f{number}", r.choice(self.functions)
+        _, result, wanted = callee
+        given = list(wanted)
+        r.shuffle(given)
+        if r.random() < .3 and given:
+            given.pop()
+        given += [r.choice(self.types + self.structs) for _ in range(r.randint(0, 3))]
+        self.scope, self.counters, self.fixed, self.result = [], {}, set(), result
+        named = [(self.name("a"), t) for t in given]
+        self.scope = [(n, t) for n, t in named if not isinstance(t, tuple)]
+
+        def passed(t):
+            same = [n for n, u in named if u == t or (isinstance(t, tuple) and u is t[0])]
+            if same and r.random() < .8:
+                return r.choice(same)
+            if isinstance(t, tuple):
+                return f"{t[0].name}()"
+            if isinstance(t, str) and t[0] == "*":
+                return self.pointer(t[1:])
+            numbers = [n for n, u in named if u in INTS]
+            return f"({t}){r.choice(numbers)}" if t in INTS and numbers and r.random() < .6 else self.value(t, 1)
+
+        def last():
+            """A call of it, or of another with the same result."""
+            f = callee if r.random() < .7 else r.choice([g for g in self.functions if g[1] == result])
+            by, before = f[0], ""
+            if r.random() < .25:
+                by, before = self.name("to"), f"{spell(result)} (*volatile {{}})({', '.join(spell(t) for t in f[2])}) = {f[0]}; "
+            return f"{{ {before.format(by)}return {by}({', '.join(passed(t) for t in f[2])}); }}"
+
+        out = [f"{r.choice(('NOINLINE static', 'NOINLINE static', 'static', ''))} {spell(result)} {name}({', '.join(f'{spell(t)} {n}' for n, t in named)}) {{", f"  if (--fuel < 0) return {spell(result)}();"]
+        self.room = 8
+        for _ in range(r.choice((0, 0, 1, 2, 3))):
+            out += ["  " + l for l in self.statement(2, False)]
+        if r.random() < .5:
+            out += [f"  if ({self.condition(2)}) {last()}"]
+        out += ["  " + last(), "}"]
+        self.functions.append((name, result, given))
+        return "\n".join(out)
 
     def function(self, number):
         r = self.r
+        if "call" in self.kinds and self.functions and r.random() < .5:
+            return self.forward(number)
         name = f"f{number}"
         types = self.types + self.structs * 3
         self.result = r.choice(types)
@@ -932,7 +1252,8 @@ class Program:
         self.room = r.choice((10, 20, 40, 60))  # statements
         for _ in range(r.randint(3, 9)):
             out += ["  " + l for l in self.statement(0, False)]
-        out += [f"  h({n});" for n, t in self.scope if isinstance(t, Struct) or t[0] != "*"][:12]
+        out += [f"  h({n});" for n, t in self.scope if isinstance(t, Struct) or t[0] not in "*["][:12]
+        out += [f"  for (int i = 0; i < {t[2]}; i++) h({n}[i]);" for n, t in self.scope if isinstance(t, tuple)]
         out += [f"  return {self.value(self.result, 2)};", "}"]
         self.functions.append((name, self.result, parameters))
         return "\n".join(out)
@@ -976,8 +1297,13 @@ def run(*command, timeout=60, cwd=None):
         return subprocess.CompletedProcess(command, "timeout", "", "")
 
 
+def has_debug_mark(source):
+    with open(source, encoding="utf-8") as f:
+        return f.readline().strip() == DEBUG_MARK
+
+
 def clang_module(args, source, module):
-    r = run(args.clang, TARGET, "-nostdinc", "-isystem", SYSROOT, "-isystem", args.intrinsics, "-ffreestanding", *FEATURES, "-Wno-everything", "-Werror=return-type", "-Werror=uninitialized", "-O2", "-Xclang", "-disable-llvm-passes",
+    r = run(args.clang, *(["-g", "-gcodeview"] if has_debug_mark(source) else []), TARGET, "-nostdinc", "-isystem", SYSROOT, "-isystem", args.intrinsics, "-ffreestanding", *FEATURES, "-Wno-everything", "-Werror=return-type", "-Werror=uninitialized", "-O2", "-Xclang", "-disable-llvm-passes",
             "-S", "-emit-llvm", "-std=c++20", "-fexceptions", "-fcxx-exceptions", "-fms-extensions", source, "-o", module)
     return "" if r.returncode == 0 else "clang: " + r.stderr[:800]
 
@@ -993,7 +1319,7 @@ def frontend_module(args, source, module):
         f.write(f"cwd {folder}\nmain {source}\nS {SYSROOT}\nS {args.intrinsics}\npredefines {folder}/predefines.h\nlang c++\n")
     with open(os.path.join(folder, "t.list"), "w", encoding="utf-8") as f:
         f.write(f"{folder}/t.job\t{folder}/ucc\n")
-    r = run(args.ucc_frontend, "--jobs", "t.list", "--ir", "--no-debug-info", cwd=folder)
+    r = run(args.ucc_frontend, "--jobs", "t.list", "--ir", "" if has_debug_mark(source) else "--no-debug-info", cwd=folder)
     counts = re.search(r"functions (\d+) generated (\d+)", r.stdout)
     if r.returncode != 0 or counts is None or counts.group(1) != counts.group(2):
         return "our frontend: " + (r.stdout + r.stderr)[-800:]
@@ -1016,9 +1342,26 @@ def build(args, backend, module, obj):
     return "" if r.returncode == 0 else f"{backend} did not compile it ({r.returncode}): {(r.stdout + r.stderr)[:500]}"
 
 
+def build_mixed(args, module, obj):
+    """Half of the functions by us, with our optimizer, and the others by LLVM."""
+    with open(module, encoding="utf-8") as f:
+        whole = split_module.Module(f.read())
+    parts = whole.split(split_module.half(whole, 1))
+    for text, backend, to in zip(parts, ("llvm-O2", "ours-opt"), (obj + ".rest.obj", obj)):
+        with open(to + ".ll", "w", encoding="utf-8") as f:
+            f.write(text)
+        why = build(args, backend, to + ".ll", to)
+        if why:
+            return "mixed: " + why
+    return ""
+
+
 def result(args, objects):
     r = run(args.objrun, *objects, timeout=20)
     return r.returncode, r.stdout, r.stderr
+
+
+ALLOCA = re.compile(r"(\w+)\* (\w+) = \(\w+\*\)__builtin_alloca\((.*)\);")  # (what s_frame writes)
 
 
 def compare(args, folder, text, backends, frontends):
@@ -1029,7 +1372,18 @@ def compare(args, folder, text, backends, frontends):
         f.write(text)
     for frontend in frontends:
         module = os.path.join(folder, f"{frontend}.ll")
-        why = (clang_module if frontend == "clang" else frontend_module)(args, source, module) or build(args, "llvm-O0", module, reference)
+        to_ir = clang_module if frontend == "clang" else frontend_module
+        why = to_ir(args, source, module)
+        plain = module
+        if not why and "__builtin_alloca" in text:
+            # (LLVM's handlers don't find their way back when something is thrown in one and the function has an alloca of
+            # an unknown size: what it takes from the stack for a call there is not in the unwind information. It gets the
+            # same program with arrays that are large enough.)
+            plain, arrays = os.path.join(folder, f"{frontend}-arrays.ll"), os.path.join(folder, "arrays.cpp")
+            with open(arrays, "w", encoding="utf-8") as f:
+                f.write(ALLOCA.sub(r"\1 array\2[80]; \1* \2 = ((void)(\3), array\2);", text))
+            why = to_ir(args, arrays, plain)
+        why = why or build(args, "llvm-O0", plain, reference)
         if why:
             return "not made", why, frontend, ""
         expected = result(args, [reference])
@@ -1037,15 +1391,21 @@ def compare(args, folder, text, backends, frontends):
             return "not made", f"the reference ends with {expected[0]}: {expected[2][:300]}", frontend, ""
         for backend in backends:
             obj = os.path.join(folder, f"{backend}.obj")
-            why = build(args, backend, module, obj)
+            mixed = backend == "mixed"
+            if mixed and "__builtin_alloca" in text:  # (see above)
+                continue
+            why = build_mixed(args, module, obj) if mixed else build(args, backend, module, obj)
             if why:
-                return "not compiled", why, frontend, backend
-            got = result(args, [obj])
+                # (LLVM may have taken an alloca into a handler with the function it is in.)
+                theirs = why.startswith("mixed: llvm") or (backend == "ours-on-O2" and "an alloca of a size not known here, in an exception handler" in why)
+                return "not made" if theirs else "not compiled", why, frontend, backend
+            got = result(args, [obj, obj + ".rest.obj"] if mixed else [obj])
             if got[:2] == expected[:2]:
                 continue
-            build(args, "llvm-O2", module, os.path.join(folder, "llvm-O2.obj"))
+            build(args, "llvm-O2", plain, os.path.join(folder, "llvm-O2.obj"))
             if result(args, [os.path.join(folder, "llvm-O2.obj")])[:2] != expected[:2]:
-                return "disputed", "LLVM -O2 differs from -O0 too", frontend, backend
+                same = result(args, [os.path.join(folder, "llvm-O2.obj")])[:2] == got[:2]
+                return "disputed", "LLVM -O2 differs from -O0 too" + (" and agrees with us" if same else ""), frontend, backend
             lines = [(a, b) for a, b in zip(expected[1].splitlines(), got[1].splitlines()) if a != b]
             return "different", f"exit status {got[0]}; first line that differs: {lines[0] if lines else 'none'}. {got[2][:300]}", frontend, backend
     return "same", "", "", ""
@@ -1154,7 +1514,7 @@ def main():
     p.add_argument("--work", required=True)
     p.add_argument("--clang", default="clang")
     p.add_argument("--ucc-frontend", help="also compile each program with our frontend")
-    p.add_argument("--backends", default="ours-opt", help="of ours-opt, ours and ours-on-O2, with commas (default ours-opt)")
+    p.add_argument("--backends", default="ours-opt", help="of ours-opt, ours, ours-on-O2 and mixed (half the functions ours-opt, the others LLVM -O2), with commas (default ours-opt)")
     p.add_argument("--opt-flags", default="", help="for ours-opt, as in --opt-flags=--no-pass=ir")
     p.add_argument("--only", default=",".join(KINDS), help="the kinds of code, with commas")
     p.add_argument("--seeds", nargs=2, type=int, default=(1, 101), metavar=("FROM", "TO"))

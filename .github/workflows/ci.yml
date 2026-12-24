@@ -856,6 +856,7 @@ jobs:
             fuzz-work/failures
             fuzz-work/summary.json
             eh-fuzz-work
+            wide-fuzz-work
   # Optimized modules (docs/backend/optimizer.md): our code generator on what LLVM's optimizer makes of each
   # module (phis, selects and values that live across blocks, which no frontend writes), and on what ours makes.
   backend-optimized-ir:
@@ -928,6 +929,17 @@ jobs:
         if: always()
         run: |
           python3 tests/backend/eh_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work eh-fuzz-work --optimize --seeds "$(( GITHUB_RUN_NUMBER * 1000 + 100 ))" "$(( GITHUB_RUN_NUMBER * 1000 + 400 ))"
+      - name: Random C++ programs of many kinds, with our optimizer, and half ours and half LLVM's
+        if: always()
+        run: >
+          python3 tests/backend/wide_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work wide-fuzz-work
+          --ucc-frontend build/bin/ucc-frontend --backends ours-opt,ours,mixed,ours-on-O2 --seconds 180
+          --seeds "$(( GITHUB_RUN_NUMBER * 100000 ))" "$(( GITHUB_RUN_NUMBER * 100000 + 1 ))"
+      - name: Random functions in LLVM IR, with our optimizer and without
+        if: always()
+        run: >
+          python3 tests/backend/ir_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work wide-fuzz-work/ir
+          --seconds 60 --seeds "$(( GITHUB_RUN_NUMBER * 100000 ))" "$(( GITHUB_RUN_NUMBER * 100000 + 1 ))"
       - name: Fuzz our backend with its optimizer against LLVM -O2
         if: always()
         run: >
@@ -944,6 +956,7 @@ jobs:
             *-on-O2.json
             *-ours-opt.json
             eh-fuzz-work
+            wide-fuzz-work
             fuzz-work-opt/failures
             fuzz-work-opt/summary.json
             *-opt-O0.json

@@ -3266,6 +3266,11 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 continue;
             }
             if (args[i].type == 0) return 0;
+            const TypeKind member_kind = type_of(s, canonical(s, param)).kind;
+            if ((member_kind == TypeKind::Array || member_kind == TypeKind::DependentArray) && canonical_type(s, args[i].type).kind == TypeKind::Array) {
+                // (A string literal for an array member is deduced as for "const T (&)[N]".)
+                param = type_reference(s, canonical(s, param) | kQualConst, false);
+            }
             if (is_unresolved(s, param)) fits = deduce_from_argument(&deduction, param, args[i]);
             ++i;
         }

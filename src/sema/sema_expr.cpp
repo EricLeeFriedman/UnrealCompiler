@@ -6898,7 +6898,7 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
                 const u32 pointer = class_pointer_function(s, type_reference(s, canonical(s, object.type), object.category != kLvalue), &pointer_inst);
                 const QualType gives = pointer != 0 ? conversion_target(s, pointer, pointer_inst) : 0;
                 if (gives != 0 && !is_unresolved(s, gives)) target = canonical_type(s, gives);
-                if (target.kind == TypeKind::LValueRef) target = canonical_type(s, target.a);
+                if (target.kind == TypeKind::LValueRef || target.kind == TypeKind::RValueRef) target = canonical_type(s, target.a);
             }
             // (Or a reference to one, "operator F&()": the call is of the function it gives.)
             const Type pointee = target.kind == TypeKind::Pointer ? canonical_type(s, target.a) : target.kind == TypeKind::Function ? target : Type{};
@@ -18083,7 +18083,19 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             copy_init = true;
         } else {
             Expr value = type_expr(t, init, depth + 1);
-            if (value.type == 0) return unknown_result;
+            u32 set_name = 0;
+            u32 set_fns[4] = {};
+            u32 set_insts[4] = {};
+            QualType set_pointers[4] = {};
+            u32 set_count = 0;
+            if (value.type == 0 && !direct && p->nodes.data[init].next == 0 && argument_function_set(t, init, &set_name, set_fns, set_insts, set_pointers, &set_count)) {
+                // "K b = f;" of several functions: the constructor chosen for a pointer to one picks it, as below.
+                first_arg = init;
+                copy_init = true;
+            } else if (value.type == 0) {
+                return unknown_result;
+            }
+            if (first_arg == 0) {
             // A value of the class itself: the object is that value, no constructor between.
             if (value.category == kPrvalue && (canonical(s, value.type) & ~kQualMask) == self) return none;
             if (t->returned == init && moved_when_returned(t, init, value, depth)) value.category = kXvalue;
@@ -18093,6 +18105,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 OverloadResult r = resolve_constructor(s, type, args, argc, true, false);
                 if (r.kind == Overload::Unknown && converts_itself(s, type, args[0])) return none;
                 return through_conversion(s, type, r);
+            }
             }
         }
         u32 list_nodes[kMaxCallArgs] = {};  // for each argument that is a list in braces, its node
@@ -18203,8 +18216,9 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             packed = packed || kind == NodeKind::Pack;
         }
         if (packed || set_total != 0 || template_at != ~0u) nulls_from = 0;
-        if (template_at != ~0u) {
-            if (set_total != 0 || any_list) return unknown_result;
+        // The constructor chosen where the argument at `template_at` is some function of templates, and the instance
+        // its parameter there then picks.
+        auto by_template = [&]() -> OverloadResult {
             const OverloadResult r = resolve_constructor(s, type, args, argc, copy_init, braces);
             if (r.kind != Overload::Chosen || r.implicit != kImplicitNone) return unknown_result;
             const QualType chosen_type = decl_type(s, r.decl, r.inst);
@@ -18220,6 +18234,10 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             note_callee(s, node_key(t, template_name), picked, picked_inst);
             judge_chosen(t, picked);
             return r;
+        };
+        if (template_at != ~0u) {
+            if (set_total != 0 || any_list) return unknown_result;
+            return by_template();
         }
         if (set_total != 0) {
             // Each choice of one function from each in turn, as pointers to them: the one whose
@@ -18250,6 +18268,21 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 ++fits;
                 picked = combo;
                 picked_result = tried;
+            }
+            if (fits == 0 && set_total == 1 && !any_list) {
+                // (No plain function fits: a template of the name may, "K c(h);" of "h(T *)" beside "h(int)".)
+                u32 tmpl = 0;
+                u32 tmpl_inst = 0;
+                const Node& named = p->nodes.data[sets[0].name];
+                if (named.kind == NodeKind::Name && !tok_is(s, named.tok + 1, Tok::Less) && resolve_name(t, named, &tmpl, &tmpl_inst) &&
+                    p->decls.data[tmpl].kind == DeclKind::FunctionTemplate) {
+                    template_at = sets[0].at;
+                    template_name = sets[0].name;
+                    args[template_at] = prvalue(type_builtin(s, Builtin::NullPtr));
+                    args[template_at].address_set = tmpl;
+                    args[template_at].address_inst = tmpl_inst;
+                    return by_template();
+                }
             }
             if (fits != 1) return unknown_result;
             for (u32 k = 0; k < set_total; ++k) {

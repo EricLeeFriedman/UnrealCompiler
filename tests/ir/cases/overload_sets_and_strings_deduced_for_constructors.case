@@ -1,0 +1,25 @@
+// A set of plain functions and function templates given to a constructor, copy-initialization
+// from one, a conversion to a function reference made a pointer, and a string literal for an
+// aggregate's array member.
+template <class T> int h(T*) { return 9; }
+int h(int) { return 3; }
+template <class T, class U> int h(T, U) { return 1; }
+int f1(int a) { return a + 1; }
+using F = int(int);
+
+struct K { int (*p)(int); K(int (*q)(int)) : p(q) {} };
+struct K2 { int (*p)(int*); K2(int (*q)(int*)) : p(q) {} };
+struct A { operator F&() const { return f1; } };
+struct C { F& r; operator F&&() { return static_cast<F&&>(r); } };
+template <class T, unsigned N> struct O { T a[N]; int n; };
+
+int run() {
+  K b = h;
+  K d(h);
+  K2 c(h);
+  A a;
+  int (*p)(int) = a;
+  C e{f1};
+  O s{"abc", 4};
+  return b.p(1) + d.p(1) * 10 + c.p(0) * 100 + p(1) * 1000 + e(5) * 10000 + (int)sizeof(s) * 100000 + s.a[1] * 1000000;
+}

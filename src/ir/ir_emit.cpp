@@ -12470,6 +12470,17 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     if (target == 0 || is_unresolved(s, target)) return fail(e, "a value of this type");
     bool by_reference = is_reference(s, target);
     QualType value_type = by_reference ? canonical_type(s, target).a : target;
+    if (by_reference && canonical_type(s, value_type).kind == TypeKind::Function) {
+        // ("operator F&()": what it gives is the function, and as a value the pointer to it.)
+        bool not_told = false;
+        if ((function_facts(s, fn, inst, &not_told) & kFactVirtual) != 0 || not_told) return fail(e, "a virtual conversion function to a reference to a function");
+        Val made = call_given(e, 0, fn, inst, target, &object, 1, Str{});
+        if (e->why != nullptr) return Val{};
+        made.is_lvalue = false;
+        made.type = type_pointer(s, canonical(s, value_type) & ~kQualMask);
+        made.scalar = scalar_of(s, made.type);
+        return made;
+    }
     Scalar sc = scalar_of(s, value_type);
     // (A reference to an object is that object: an operator-> may return one, for its own operator->.)
     bool refers_to_object = by_reference && sc.kind == kNone && canonical_type(s, value_type).kind == TypeKind::Record;
@@ -16360,7 +16371,7 @@ Val call_expr(Emit* e, u32 node) {
                               : 0;
                 QualType gives = convert != 0 ? conversion_target(s, convert, convert_inst) : 0;
                 const Type gc = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives) : Type{};
-                const bool to_reference = gc.kind == TypeKind::LValueRef && canonical_type(s, gc.a).kind == TypeKind::Function;
+                const bool to_reference = (gc.kind == TypeKind::LValueRef || gc.kind == TypeKind::RValueRef) && canonical_type(s, gc.a).kind == TypeKind::Function;
                 if (to_reference || (gc.kind == TypeKind::Pointer && canonical_type(s, gc.a).kind == TypeKind::Function)) {
                     through_object = true;
                     pc = to_reference ? canonical_type(s, gc.a) : gc;

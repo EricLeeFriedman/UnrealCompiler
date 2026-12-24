@@ -31714,6 +31714,8 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
                 continue;
             }
             if (!scalar_node(s, value_node, e->typer.env, &value, &why) || value.object != 0) return false;
+            // (As the member's type first: -1 given a "long long x : 40" is all forty bits.)
+            value = value_convert(s, value, field_type);
             u64 v = width == 64 ? value.bits : value.bits & ((u64{1} << width) - 1);
             u64 at = offset * 8 + bits;
             for (u32 k = 0; k < width; ++k) {

@@ -855,7 +855,8 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         for (const Part& p : r->parts) {
             r->piece_heads[p.position] = r->pieces.push(VarPiece{p.first, p.last, var, r->piece_heads[p.position], p.way});
             r->busy[p.position] |= reg_bit(v->reg);
-            if (p.first == first_of(c, p.position)) c->arriving[p.position] |= reg_bit(v->reg);
+            // (What the block's first instruction makes is not there yet.)
+            if (p.first == first_of(c, p.position) && (v->inst != p.first || c->insts[v->inst].op == OP_PHI)) c->arriving[p.position] |= reg_bit(v->reg);
             v->first = min_of(v->first, p.position);
             v->last = max_of(v->last, p.position);
         }

@@ -11923,6 +11923,88 @@ static void check_unused_variables(Sema* s, Arena* arena) {
     arena->pos = mark;
 }
 
+// -Wshadow: a local variable or parameter with the name of one of an enclosing block or function, of a member of the
+// class its function is a member of, or of a variable of an enclosing namespace. As clang has it without the further
+// -Wshadow-* flags: not a constructor's parameter, not what a lambda's body hides outside the lambda (that is
+// -Wshadow-uncaptured-local where it is not captured), and not in templates.
+static void check_shadowed_declaration(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param && d.kind != DeclKind::Binding) || d.name == 0 || d.name >= kNameSpecial) return;
+    if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack | kDeclDependent)) return;
+    if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal)) return;
+    u32 function = 0;
+    for (u32 up = d.parent, steps = 0; up != 0 && steps < 64; up = p->decls.data[up].parent, ++steps) {
+        const Decl& o = p->decls.data[up];
+        if (function == 0 && o.kind == DeclKind::Function) function = up;
+        if (o.kind == DeclKind::Function && (o.flags & kDeclTemplated)) return;
+        if (o.kind == DeclKind::Class && (o.flags & (kDeclTemplated | kDeclSpecialization))) return;
+        if (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::ClassTemplate) return;
+    }
+    if (function == 0) return;
+    const Decl& fn = p->decls.data[function];
+    if (fn.init == 0 || p->nodes.data[fn.init].kind != NodeKind::Body) return;  // (a parameter of a declaration only)
+    if (d.kind == DeclKind::Param && fn.name == kNameConstructor) return;
+    if (d.kind == DeclKind::Var && has_specifier(s, decl, Kw::extern_)) return;
+    // (An init-capture, "[x = x]", stands in the captures' scope and hides nothing for clang.)
+    if (d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Function) return;
+    if (d.kind == DeclKind::Param && d.parent != function) return;  // (a parameter of a function type written in another)
+
+    bool past_lambda = false;
+    bool past_class = false;
+    u32 scope = d.scope;
+    for (u32 steps = 0; steps < 64; ++steps) {
+        const Scope& at = p->scopes.data[scope];
+        past_lambda = past_lambda || at.reserved == kScopeOfLambda || p->lambda_scopes.find(scope) != nullptr;
+        scope = at.parent;
+        if (scope == 0) return;
+        const Scope& around = p->scopes.data[scope];
+        if (around.flags & kScopeTemplated) return;
+        const u32* latest = p->names.find((u64{scope} << 32) | d.name);
+        u32 walked = 0;
+        for (u32 x = latest != nullptr ? *latest : 0; x != 0 && walked < 64; x = p->decls.data[x].prev_named, ++walked) {
+            const Decl& o = p->decls.data[x];
+            if (o.scope != scope || x == decl || (o.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization))) continue;
+            DiagCode code = DiagCode::ShadowedLocal;
+            if (around.kind == ScopeKind::Class) {
+                if (past_lambda || (o.kind != DeclKind::Field && o.kind != DeclKind::Var)) continue;
+                // (A static member function sees no fields. "static" is written in the class only.)
+                bool is_static = has_specifier(s, function, Kw::static_);
+                const u32* same = p->names.find((u64{scope} << 32) | fn.name);
+                for (u32 m = same != nullptr ? *same : 0, k = 0; m != 0 && !is_static && k < 64; m = p->decls.data[m].prev_named, ++k) is_static = has_specifier(s, m, Kw::static_) || (p->decls.data[m].kind == DeclKind::FunctionTemplate && has_specifier(s, p->decls.data[m].target, Kw::static_));
+                if (o.kind == DeclKind::Field && is_static) continue;
+                code = DiagCode::ShadowedMember;
+            } else if (around.kind == ScopeKind::Namespace) {
+                if (past_lambda || (o.kind != DeclKind::Var && o.kind != DeclKind::Binding) || o.tok > d.tok) continue;
+                code = DiagCode::ShadowedGlobal;
+            } else {
+                if (past_lambda || past_class || (o.kind != DeclKind::Var && o.kind != DeclKind::Param && o.kind != DeclKind::Binding) || o.tok > d.tok) continue;
+            }
+            sema_report(s, d.tok, DiagSeverity::Warning, code);
+            return;
+        }
+        if (around.kind == ScopeKind::Namespace) return;  // (clang says nothing of one further out)
+        // (A local class's members do not see the locals of the function around it.)
+        past_class = past_class || around.kind == ScopeKind::Class;
+    }
+}
+
+static void check_shadows(Sema* s, Arena* arena) {
+    if (!(s->options.warnings & kWarnShadow)) return;
+    const Parser* p = s->p;
+    u64 mark = arena->pos;
+    u8* handler = push_array_zero<u8>(arena, p->decls.count);  // (clang says nothing of a handler's variable)
+    for (u32 n = 1; n < p->nodes.count; ++n) {
+        const Node& node = p->nodes.data[n];
+        if (node.kind != NodeKind::Handler || node.first == 0 || p->nodes.data[node.first].kind != NodeKind::DeclStmt) continue;
+        for (u32 decl = p->nodes.data[node.first].ref; decl < p->nodes.data[node.first].extra && decl < p->decls.count; ++decl) handler[decl] = 1;
+    }
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        if (!handler[decl]) check_shadowed_declaration(s, decl);
+    }
+    arena->pos = mark;
+}
+
 // -Wunused-parameter: a parameter of a function that is defined (a body) and never named in anything. Not
 // where the function or the parameter has an attribute (naked, unused, maybe_unused), or a pack.
 static void check_unused_parameters(Sema* s, Arena* arena) {
@@ -22674,6 +22756,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     check_unused_variables(s, arena);
     check_set_but_unused(s, arena);
     check_unused_parameters(s, arena);
+    check_shadows(s, arena);
     if (s->options.warnings & kWarnDeprecated) {
         for (u32 decl = 1; decl < p->decls.count; ++decl) check_deprecated_copy(s, decl);
     }

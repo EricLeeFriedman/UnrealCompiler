@@ -859,6 +859,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnusedParameter: return "unused parameter";
         case DiagCode::UnusedButSetVariable: return "a local variable is given values that are never read";
         case DiagCode::UnusedComparison: return "the result of this comparison is thrown away";
+        case DiagCode::ShadowedLocal: return "this declaration hides a local variable or parameter";
+        case DiagCode::ShadowedMember: return "this declaration hides a member of the class";
+        case DiagCode::ShadowedGlobal: return "this declaration hides a variable of a namespace";
         case DiagCode::UnusedButSetParameter: return "a parameter is given values that are never read";
         case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
         case DiagCode::UnusedVariable: return "a local variable is never used";

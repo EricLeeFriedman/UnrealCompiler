@@ -53,6 +53,10 @@ enum : u8 { kWidthUnknownPlace = 6 };
 enum : u64 { kCapturedByCopy = 1 };
 enum : u8 { kMarkerThis = 3 };
 
+// What *Eval::returned_place holds before a call whose value will do where the place is not known.
+static Value g_place_if_known;  // (only its address is used)
+constexpr Value* kPlaceIfKnown = &g_place_if_known;
+
 static Value place_in_frame(const Frame* frame, u32 index) {
     Value v = {};
     v.bits = (u64{frame->depth} << 48) | (u64{index} << 32) | frame->decls[index];
@@ -93,6 +97,7 @@ struct Eval {
     Value this_value;  // inside a constructor: the object it makes; else `object` is 0
     Value** returned_place;  // for a call whose result is assigned to, "r[i] = v" by a class's
                              // operator[]: where its return statement puts the place it names
+                             // (or null, if that is not known and it held kPlaceIfKnown)
     bool in_default_argument;  // a parameter's default argument: where a call is written is not known
     u32 call_node;             // the call eval_call is about to make, for eval_call_in (which is given a copy)
     bool without_suffix;       // of the string evaluated its characters are wanted, whatever suffix it has
@@ -3936,6 +3941,24 @@ static bool copy_closure(Eval* e, Value* v, u8 category) {
     return true;
 }
 
+static bool may_write(const Parser* p, u32 node, u32 depth);
+
+// Whether "return x;" of the function being run, which returns a reference, makes that refer to a number
+// converted from `node`, not to what `node` names: "const double& f() { return i; }".
+static bool returns_temporary(Eval* e, u32 node) {
+    Sema* s = e->s;
+    if (e->closure != 0 || e->env.of == 0 || s->p->decls.data[e->env.of].kind != DeclKind::Function) return false;
+    const QualType type = decl_type(s, e->env.of, e->env.inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || is_unresolved(s, ft.a)) return false;
+    const Type rt = canonical_type(s, ft.a);
+    if (rt.kind != TypeKind::LValueRef && rt.kind != TypeKind::RValueRef) return false;
+    const TypeKind kind = is_unresolved(s, rt.a) ? TypeKind::None : canonical_type(s, rt.a).kind;
+    if (kind != TypeKind::Builtin && kind != TypeKind::Enum) return false;
+    const QualType given = scalar_lvalue_type(e, node);
+    return given != 0 && !binds_directly(s, ft.a, given);
+}
+
 Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -3980,14 +4003,21 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                 // (Not of the calls made on the way to it, "data[at(i)]".)
                 Value** wanted = e->returned_place;
                 e->returned_place = nullptr;
-                Value* place = n.first != 0 ? place_of(e, n.first, depth + 1) : nullptr;
-                if (place == nullptr) {
+                const bool needed = *wanted != kPlaceIfKnown;
+                const Why why = e->why;
+                const bool never = e->never;
+                Value* place = !returns_temporary(e, n.first) ? place_of(e, n.first, depth + 1) : nullptr;
+                if (place == nullptr && (needed || may_write(p, n.first, 0))) {
                     fail(e, Why::Call);
                     return Flow::Fail;
                 }
                 *wanted = place;
-                *result = *place;
-                return Flow::Return;
+                if (place != nullptr) {
+                    *result = *place;
+                    return Flow::Return;
+                }
+                e->why = why;
+                e->never = never;
             }
             if (n.first != 0 && p->nodes.data[n.first].kind == NodeKind::InitList && e->env.of != 0 && p->decls.data[e->env.of].kind == DeclKind::Function) {
                 // "return {a, b};": an object of the function's class result, from those.
@@ -5821,6 +5851,23 @@ static bool eval_argument(Eval* e, u32 node, Value* out, Value* place, QualType*
             if (pointer.bits >= length) return fail(e, Why::Call);
             *out = slots[pointer.bits];
             if (out->width > kWidthPlace) place_entry(e, &slots[pointer.bits], place);
+            return true;
+        }
+    }
+    if (n.kind == NodeKind::Call && e->cells != nullptr) {
+        // ("v.at(i)" of a function that returns a reference to a number: what its return statement names.)
+        *type = scalar_lvalue_type(e, inside);
+        if (*type != 0) {
+            Value* at = kPlaceIfKnown;
+            Value** outer = e->returned_place;
+            e->returned_place = &at;
+            e->call_node = inside;
+            const bool ran = eval_call(e, n, out, depth);
+            e->returned_place = outer;
+            if (!ran) return false;
+            if (at == kPlaceIfKnown) at = nullptr;
+            if (at != nullptr && out->width > kWidthPlace && (place_entry(e, at, place) || is_persistent_slot(s, at))) return true;
+            if (written_after(p, node)) place->width = kWidthUnknownPlace;
             return true;
         }
     }
@@ -8216,11 +8263,11 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     // for T.)
     u32 candidates = 0;
     u32 substitution_failed = 0;
-    // Those that take the arguments. Of more than one, or where a number is converted from or to a floating type
-    // ("Rad(90)" of "Rad(float)"), overload resolution proper says which is called, below.
+    // Those that take the arguments. Of more than one overload resolution proper says which is called, below, or
+    // where that one converts a number from or to a floating type, "Rad(90)" of "Rad(float)".
     u32 takes[16];  // plain-data-ok: filled below up to `take_count`
     u32 take_count = 0;
-    bool converts = false;
+    bool converts = false;  // the one chosen does
     // (Called by its address: that function alone, not others of its name.)
     for (u32 x = found; x != 0 && steps < 256; x = by_address ? 0 : p->decls.data[x].prev_named, ++steps) {
         const Decl d = p->decls.data[x];
@@ -8516,7 +8563,13 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         }
         if (take_count < 16) takes[take_count] = fn;
         ++take_count;
-        converts = converts || by_conversion;
+        // (One that takes every number as it is, or as another of its kind, before one that does not.)
+        if (chosen != 0 && by_conversion && !converts) continue;
+        if (chosen != 0 && !by_conversion && converts) {
+            chosen = 0;
+            ambiguous = false;
+        }
+        converts = by_conversion;
         // (A match by "..." is worse than any other, [over.ics.rank]/2.)
         bool by_ellipsis = ft.c != argc;
         if (chosen != 0 && by_ellipsis && !chosen_by_ellipsis) continue;
@@ -8571,7 +8624,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 fn_type = decl_type(s, fn, fn_inst);
                 ambiguous = fn_type == 0 || is_unresolved(s, fn_type) || canonical_type(s, fn_type).kind != TypeKind::Function;
             }
-        } else if (converts && candidates != 1) {
+        } else if (converts && take_count > 1) {
             return fail(e, Why::Call);
         }
     }
@@ -8628,15 +8681,17 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     // Where the numbers and pointers are that the function's parameters refer to. (Not for a call
     // that may be made twice, below.)
     bool any_place = false;
+    const bool may_run_twice = named_object != 0 && (is_unresolved(s, ft.a) || canonical_type(s, ft.a).kind == TypeKind::Pointer);
     for (u32 i = 0; i < argc; ++i) {
         const Type pt = i < ft.c && !is_unresolved(s, s->type_lists.data[ft.b + i]) ? canonical_type(s, s->type_lists.data[ft.b + i]) : Type{};
         const bool is_reference = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef;
         if (placed & (1u << i)) {
             if (i >= ft.c) places[i] = {};
-            if (!place_for(s, i < ft.c ? s->type_lists.data[ft.b + i] : 0, place_types[i], &places[i]) || (named_object != 0 && places[i].width == kWidthPlace)) return fail(e, Why::Call);
+            if (!place_for(s, i < ft.c ? s->type_lists.data[ft.b + i] : 0, place_types[i], &places[i])) return fail(e, Why::Call);
+            if (may_run_twice && places[i].width == kWidthPlace && writes_through(s, s->type_lists.data[ft.b + i])) return fail(e, Why::Call);
         } else if ((pt.kind == TypeKind::Record || pt.kind == TypeKind::Closure) && (is_record_value(s, args[i]) || is_closure_value(s, args[i])) && arg_nodes[i] != 0) {
             if (!(expanded & (1u << i))) places[i] = parameter_place(e, s->type_lists.data[ft.b + i], arg_nodes[i], args[i], depth);
-        } else if (!is_reference || named_object != 0 || (list_args & (1u << i)) || args[i].width <= kWidthPlace || arg_nodes[i] == 0) {
+        } else if (!is_reference || may_run_twice || (list_args & (1u << i)) || args[i].width <= kWidthPlace || arg_nodes[i] == 0) {
             places[i] = {};
         } else if (!(expanded & (1u << i))) {
             places[i] = parameter_place(e, s->type_lists.data[ft.b + i], arg_nodes[i], args[i], depth);

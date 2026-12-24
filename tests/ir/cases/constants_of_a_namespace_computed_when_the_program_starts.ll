@@ -526,13 +526,11 @@ L0:
   %t1 = sitofp i32 10 to double
   %t2 = fmul double %t0, %t1
   %t3 = fptosi double %t2 to i32
-  %t4 = sitofp i32 180 to double
-  %t5 = fdiv double 0x400921F9F01B866E, %t4
-  %t6 = sitofp i32 10000 to double
-  %t7 = fmul double %t5, %t6
-  %t8 = fptosi double %t7 to i32
-  %t9 = add nsw i32 %t3, %t8
-  ret i32 %t9
+  %t4 = sitofp i32 10000 to double
+  %t5 = fmul double 0x3F91DF45A50DE270, %t4
+  %t6 = fptosi double %t5 to i32
+  %t7 = add nsw i32 %t3, %t6
+  ret i32 %t7
 }
 
 define dso_local i32 @"?g@n6@@YA?AW4E@1@XZ"() {
@@ -769,12 +767,9 @@ L0:
   %t10 = fadd double %t4, %t9
   %t11 = load double, ptr @"?w@n12@@3NB", align 8
   %t12 = fadd double %t10, %t11
-  %t13 = sitofp i32 4 to double
-  %t14 = sitofp i32 2 to double
-  %t15 = fmul double %t13, %t14
-  %t16 = fadd double %t12, %t15
-  %t17 = fptosi double %t16 to i32
-  ret i32 %t17
+  %t13 = fadd double %t12, 0x4020000000000000
+  %t14 = fptosi double %t13 to i32
+  ret i32 %t14
 }
 
 define dso_local double @"?g@n13@@YANXZ"() {
@@ -947,39 +942,35 @@ L0:
 
 define dso_local i32 @"?run@n18@@YAHXZ"() {
 L0:
-  %t0 = sitofp i32 2 to float
-  %t1 = fmul float 0x400921FB60000000, %t0
-  %t2 = sitofp i32 10 to float
-  %t3 = fmul float %t1, %t2
-  %t4 = fptosi float %t3 to i32
-  %t5 = call float @"?f@n18@@YAMAEBM@Z"(ptr @"?Inv@n18@@3MB")
-  %t6 = sitofp i32 1000 to float
-  %t7 = fmul float %t5, %t6
-  %t8 = fptosi float %t7 to i32
-  %t9 = add nsw i32 %t4, %t8
-  %t10 = zext i1 true to i32
-  %t11 = add nsw i32 %t9, %t10
-  %t12 = add nsw i32 %t11, 314
-  %t13 = sext i32 1 to i64
-  %t14 = mul i64 %t13, 4
-  %t15 = getelementptr inbounds i8, ptr @"?Tab@n18@@3QBMB", i64 %t14
-  %t16 = load float, ptr %t15, align 4
-  %t17 = fptosi float %t16 to i32
-  %t18 = add nsw i32 %t12, %t17
-  %t19 = call float @"?f@n18@@YAMAEBM@Z"(ptr @"?Neg@n18@@3MB")
-  %t20 = fptosi float %t19 to i32
-  %t21 = add nsw i32 %t18, %t20
-  %t22 = sitofp i32 1 to float
-  %t23 = fadd float 0x400921FB60000000, %t22
-  %t24 = fptosi float %t23 to i32
-  %t25 = add nsw i32 %t21, %t24
-  %t26 = sitofp i32 10 to double
-  %t27 = fmul double 0x7E37E43C8800759C, %t26
-  %t28 = sitofp i32 1 to double
-  %t29 = fcmp ogt double %t27, %t28
-  %t30 = zext i1 %t29 to i32
-  %t31 = add nsw i32 %t25, %t30
-  ret i32 %t31
+  %t0 = sitofp i32 10 to float
+  %t1 = fmul float 0x401921FB60000000, %t0
+  %t2 = fptosi float %t1 to i32
+  %t3 = call float @"?f@n18@@YAMAEBM@Z"(ptr @"?Inv@n18@@3MB")
+  %t4 = sitofp i32 1000 to float
+  %t5 = fmul float %t3, %t4
+  %t6 = fptosi float %t5 to i32
+  %t7 = add nsw i32 %t2, %t6
+  %t8 = zext i1 true to i32
+  %t9 = add nsw i32 %t7, %t8
+  %t10 = add nsw i32 %t9, 314
+  %t11 = sext i32 1 to i64
+  %t12 = mul i64 %t11, 4
+  %t13 = getelementptr inbounds i8, ptr @"?Tab@n18@@3QBMB", i64 %t12
+  %t14 = load float, ptr %t13, align 4
+  %t15 = fptosi float %t14 to i32
+  %t16 = add nsw i32 %t10, %t15
+  %t17 = call float @"?f@n18@@YAMAEBM@Z"(ptr @"?Neg@n18@@3MB")
+  %t18 = fptosi float %t17 to i32
+  %t19 = add nsw i32 %t16, %t18
+  %t20 = fptosi float 0x401090FDC0000000 to i32
+  %t21 = add nsw i32 %t19, %t20
+  %t22 = sitofp i32 10 to double
+  %t23 = fmul double 0x7E37E43C8800759C, %t22
+  %t24 = sitofp i32 1 to double
+  %t25 = fcmp ogt double %t23, %t24
+  %t26 = zext i1 %t25 to i32
+  %t27 = add nsw i32 %t21, %t26
+  ret i32 %t27
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {

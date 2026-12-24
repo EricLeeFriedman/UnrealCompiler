@@ -1816,6 +1816,15 @@ void branch_if(Emit* e, Str condition, u32 yes, u32 no) {
 
 // ---- loads, stores and conversions -----------------------------------------------------------
 
+// A floating constant, "0x3FF0000000000000": of a float, the double of its value.
+static Str double_text(Arena* scratch, double value) {
+    u64 pattern = 0;
+    std::memcpy(&pattern, &value, sizeof(pattern));
+    char* text = static_cast<char*>(arena_push(scratch, 24, 1));
+    const int length = std::snprintf(text, 24, "0x%016llX", static_cast<unsigned long long>(pattern));
+    return Str{text, static_cast<u64>(length)};
+}
+
 Val constant_of(Emit* e, QualType type, const Value& value);
 
 Val constant(Emit* e, QualType type, u64 bits) {
@@ -8160,7 +8169,16 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             }
             // (Or that the evaluator works out all the same: "const float Third = 1.0f / Three;".)
             double worked_out = 0;
-            if (number && sc.kind == kFloat && d.init != 0 && plain_init && !plain_constant && eval_floating_node(s, number_init, Env{0, decl}, &worked_out)) plain_constant = true;
+            // That value then, and not its expression once more: a call in it, "constexpr float F = f();", is made
+            // once, by the evaluator.
+            if (number && sc.kind == kFloat && d.init != 0 && plain_init && !plain_constant && (sc.bits == 32 || sc.bits == 64) && !decl_is_dependent(s, decl) &&
+                eval_floating_node(s, number_init, Env{0, decl}, &worked_out)) {
+                v.type = declared & ~kQualMask;
+                v.scalar = sc;
+                v.is_lvalue = false;
+                v.text = double_text(e->scratch, sc.bits == 32 ? static_cast<double>(static_cast<float>(worked_out)) : worked_out);
+                return v;
+            }
             // (A const pointer that is not constexpr, whose initializer is plainly an address: a
             // string literal, "const TCHAR* const X = TEXT("...")", or "&Y". Such a variable has
             // no name of its own in the module: its initializer is computed where it is read.)

@@ -37,14 +37,7 @@ L0:
 
 @"?v@n10@@3HA" = dso_local global i32 2143, align 4
 
-define internal void @"global.init.2"() {
-L0:
-  %t0 = call i32 @"?f@n11@@YAHXZ"()
-  store i32 %t0, ptr @"?v@n11@@3HA", align 4
-  ret void
-}
-
-@"?v@n11@@3HA" = dso_local global [4 x i8] zeroinitializer, align 4
+@"?v@n11@@3HA" = dso_local global i32 4810, align 4
 
 @"?v@n12@@3HA" = dso_local global i32 45, align 4
 
@@ -70,14 +63,7 @@ L0:
 
 @"?v3@n21@@3HA" = dso_local global i32 223, align 4
 
-define internal void @"global.init.3"() {
-L0:
-  %t0 = call i32 @"?f4@n21@@YAHXZ"()
-  store i32 %t0, ptr @"?v4@n21@@3HA", align 4
-  ret void
-}
-
-@"?v4@n21@@3HA" = dso_local global [4 x i8] zeroinitializer, align 4
+@"?v4@n21@@3HA" = dso_local global i32 55, align 4
 
 @"?v5@n21@@3HA" = dso_local global i32 55, align 4
 
@@ -109,7 +95,7 @@ L0:
 
 @"?v@n30@@3HA" = dso_local global i32 122323, align 4
 
-define internal void @"global.init.4"() {
+define internal void @"global.init.2"() {
 L0:
   %t0 = call i32 @"?f@n31@@YAHXZ"()
   store i32 %t0, ptr @"?v@n31@@3HA", align 4
@@ -376,49 +362,6 @@ L0:
 
 $"?f@n1@@YAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"?f@n11@@YAHXZ"() comdat {
-L0:
-  %v147 = alloca [4 x i8], align 4
-  %v148 = alloca i32, align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %v147, i8 0, i64 4, i1 false)
-  store i32 1, ptr %v147, align 4
-  store i32 2, ptr %v148, align 4
-  %t0 = load i32, ptr %v148, align 4
-  %t1 = add nsw i32 %t0, 3
-  store i32 %t1, ptr %v148, align 4
-  %t2 = load i32, ptr %v148, align 4
-  call void @"?add@S@n11@@QEAAXAEAHH@Z"(ptr %v147, ptr %v148, i32 %t2)
-  %t3 = load i32, ptr %v147, align 4
-  %t4 = add nsw i32 %t3, 1
-  store i32 %t4, ptr %v147, align 4
-  %t5 = load i32, ptr %v147, align 4
-  call void @"?add@S@n11@@QEAAXAEAHH@Z"(ptr %v147, ptr %v147, i32 %t5)
-  %t6 = load i32, ptr %v147, align 4
-  %t7 = mul nsw i32 %t6, 100
-  %t8 = load i32, ptr %v148, align 4
-  %t9 = add nsw i32 %t7, %t8
-  ret i32 %t9
-}
-
-$"?f@n11@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?f4@n21@@YAHXZ"() comdat {
-L0:
-  %v260 = alloca i32, align 4
-  %v261 = alloca [4 x i8], align 4
-  store i32 4, ptr %v260, align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %v261, i8 0, i64 4, i1 false)
-  store i32 1, ptr %v261, align 4
-  %t0 = load i32, ptr %v260, align 4
-  %t1 = add nsw i32 %t0, 1
-  store i32 %t1, ptr %v260, align 4
-  %t2 = load i32, ptr %v260, align 4
-  %t3 = call i32 @"?g@S@n21@@QEBAHAEBHH@Z"(ptr %v261, ptr %v260, i32 %t2)
-  ret i32 %t3
-}
-
-$"?f4@n21@@YAHXZ" = comdat any
-
 define linkonce_odr dso_local i32 @"?f@n31@@YAHXZ"() comdat {
 L0:
   %v458 = alloca i32, align 4
@@ -496,48 +439,6 @@ L0:
 
 $"??0D@n1@@QEAA@AEAH@Z" = comdat any
 
-define linkonce_odr dso_local void @"?add@S@n11@@QEAAXAEAHH@Z"(ptr %this, ptr %a0, i32 %a1) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v143 = alloca ptr, align 8
-  %v144 = alloca i32, align 4
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v143, align 8
-  store i32 %a1, ptr %v144, align 4
-  %t0 = load i32, ptr %v144, align 4
-  %t1 = load ptr, ptr %v143, align 8
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = add nsw i32 %t2, %t0
-  store i32 %t3, ptr %t1, align 4
-  %t4 = load ptr, ptr %v143, align 8
-  %t5 = load i32, ptr %t4, align 4
-  %t6 = load ptr, ptr %this.addr, align 8
-  %t7 = load i32, ptr %t6, align 4
-  %t8 = add nsw i32 %t7, %t5
-  store i32 %t8, ptr %t6, align 4
-  ret void
-}
-
-$"?add@S@n11@@QEAAXAEAHH@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"?g@S@n21@@QEBAHAEBHH@Z"(ptr %this, ptr %a0, i32 %a1) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v253 = alloca ptr, align 8
-  %v254 = alloca i32, align 4
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v253, align 8
-  store i32 %a1, ptr %v254, align 4
-  %t0 = load ptr, ptr %v253, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = mul nsw i32 %t1, 10
-  %t3 = load i32, ptr %v254, align 4
-  %t4 = add nsw i32 %t2, %t3
-  ret i32 %t4
-}
-
-$"?g@S@n21@@QEBAHAEBHH@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??0M@n31@@QEAA@AEAHHAEBH@Z"(ptr %this, ptr %a0, i32 %a1, ptr %a2) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -591,12 +492,8 @@ L0:
   call void @"global.init.0"()
   call void @"global.init.1"()
   call void @"global.init.2"()
-  call void @"global.init.3"()
-  call void @"global.init.4"()
   ret void
 }
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

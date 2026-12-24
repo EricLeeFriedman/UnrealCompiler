@@ -16606,17 +16606,14 @@ Val call_expr(Emit* e, u32 node) {
                 u32 member = 0;
                 u32 member_inst = 0;
                 Why member_why = Why::None;
-                convert = lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No
-                              ? class_pointer_function(s, type_reference(s, canonical(s, pointed.type), pointed.category != kLvalue), &convert_inst)
-                              : 0;
-                if (convert == 0) {
-                    // (Several: by the arguments.)
+                convert = 0;
+                if (lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No) {
+                    // (Of several surrogate call functions, the one for these arguments.)
                     Expr given[kMaxCallArgs] = {};
                     u32 count = 0;
                     for (u32 arg = p->nodes.data[n.first].next; arg != 0 && count < kMaxCallArgs; arg = p->nodes.data[arg].next) given[count++] = body_expr(&e->typer, arg);
-                    if (lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No) {
-                        convert = surrogate_function(s, pointed.type, given, count, &convert_inst);
-                    }
+                    convert = surrogate_function(s, pointed, given, count, &convert_inst);
+                    if (convert == 0) convert = class_pointer_function(s, type_reference(s, canonical(s, pointed.type), pointed.category != kLvalue), &convert_inst);
                 }
                 QualType gives = convert != 0 ? conversion_target(s, convert, convert_inst) : 0;
                 const Type gc = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives) : Type{};

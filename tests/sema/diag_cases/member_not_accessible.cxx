@@ -100,3 +100,14 @@ void* operator new(unsigned long long, Allocation& a) { return a.memory; }
 void Named::f(Allocation& a) { a.memory = 0; }
 void Other::f(Allocation& a) { a.memory = 0; }  // error
 struct Another { static void only(Allocation& a) { a.memory = 0; } };  // error
+
+// A friend declared behind attributes or "decltype" reaches the class's private members.
+class Attributed {
+    int hidden;
+    friend __attribute__((__visibility__("hidden"))) bool operator==(Attributed a, Attributed b);
+    [[nodiscard]] friend int __declspec(noinline) peek(Attributed a);
+    friend decltype(1 + 1) look(Attributed a);
+};
+bool operator==(Attributed a, Attributed b) { return a.hidden == b.hidden; }
+int peek(Attributed a) { return a.hidden; }
+int look(Attributed a) { return a.hidden; }

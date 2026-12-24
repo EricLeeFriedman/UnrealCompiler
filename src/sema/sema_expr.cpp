@@ -5466,6 +5466,12 @@ static bool may_be_friend(Sema* s, u32 cls, const AccessContext& c) {
         if (level != 1 || kw_at(s, at) != Kw::friend_) continue;
         // (As far as a function's parameters.)
         for (++at; at < count && !tok_is(s, at, Tok::Semi) && !tok_is(s, at, Tok::LBrace) && !tok_is(s, at, Tok::LParen); ++at) {
+            // (Over "__attribute__((...))", "[[...]]" and "decltype(...)", whose parentheses are not the function's.)
+            const Kw kw = kw_at(s, at);
+            if (kw == Kw::attribute || kw == Kw::declspec || kw == Kw::alignas_ || kw == Kw::decltype_ || kw == Kw::typeof_ || (tok_is(s, at, Tok::LSquare) && tok_is(s, at + 1, Tok::LSquare))) {
+                at = skip_attribute(s, at, count) - 1;
+                continue;
+            }
             const PpToken& word = tok_at(s, at);
             if (word.kind != Tok::Identifier) continue;
             const bool is_operator = kw_at(s, at) == Kw::operator_;

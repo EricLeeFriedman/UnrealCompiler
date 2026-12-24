@@ -954,6 +954,19 @@ class Program:
         return "\n".join(out + ["  return 0;", "}"])
 
 
+# What our frontend does not know in clang 18's headers, by something of the same types.
+STAND_INS = "\n".join(f"#define {a} {b}" for a, b in (
+    ("_mm_cvtsd_ss(a, b)", "_mm_move_ss(a, _mm_castpd_ps(b))"), ("_mm_minpos_epu16(a)", "_mm_abs_epi16(a)"),
+    *((f"_mm_{op}_{t}", f"_mm_{to}_{t}") for op, to in (("hadd", "add"), ("hsub", "sub"), ("addsub", "div")) for t in ("ps", "pd")),
+    *((f"_mm_crc32_{t}(a, b)", "((a) * 33u + (b))") for t in ("u8", "u16", "u32")),
+    *((f"_mm_{op}_{t}(a, b)", f"_mm_{op}i_{t}(a, _mm_cvtsi128_si32(b) & 15)") for op in ("sll", "srl", "sra") for t in ("epi16", "epi32")),
+    *((f"_mm_{op}s_{t}", f"_mm_{op}_{t.replace('u', 'i')}") for op in ("add", "sub") for t in ("epi8", "epu8", "epi16", "epu16")),
+    ("_mm_avg_epu8", "_mm_max_epu8"), ("_mm_avg_epu16", "_mm_max_epu16"), ("_mm_sad_epu8", "_mm_min_epu8"),
+    ("_mm_mpsadbw_epu8(a, b, n)", "_mm_maddubs_epi16(a, b)"), ("_mm_alignr_epi8(a, b, n)", "_mm_xor_si128(_mm_srli_si128(b, n), a)"),
+    ("_mm_blend_epi16(a, b, n)", "_mm_blendv_epi8(a, b, _mm_set1_epi32((n) * 0x1010101))"),
+    *((f"__atomic_{op}_fetch", f"__atomic_fetch_{op}") for op in ("add", "sub", "and", "or", "xor")), ("__atomic_fetch_nand", "__atomic_fetch_and")))
+
+
 # ---- compiling and comparing --------------------------------------------------------------------------
 
 def run(*command, timeout=60, cwd=None):
@@ -992,7 +1005,7 @@ def frontend_module(args, source, module):
 def build(args, backend, module, obj):
     """"" or why there is no object."""
     if backend.startswith("llvm-"):
-        r = run(args.clang, TARGET, "-c", backend[4:], "-w", "-x", "ir", module, "-o", obj)
+        r = run(args.clang, TARGET, "-c", backend[4:], *FEATURES, "-w", "-x", "ir", module, "-o", obj)
     else:
         if backend == "ours-on-O2":
             before, module = module, obj + ".O2.ll"
@@ -1123,6 +1136,8 @@ def check(args, seed):
     folder = os.path.join(args.work, str(seed))
     shutil.rmtree(folder, ignore_errors=True)
     text = Program(seed, args.kinds).text
+    if args.ucc_frontend:
+        text = text.replace("#include <smmintrin.h>\n", "#include <smmintrin.h>\n" + STAND_INS + "\n", 1)
     verdict, why, frontend, backend = compare(args, folder, text, args.backends, args.frontends)
     if verdict == "same":
         shutil.rmtree(folder)

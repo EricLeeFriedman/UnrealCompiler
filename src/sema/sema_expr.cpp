@@ -9156,7 +9156,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             // (Through an object's operator->, and what that returns, down to a pointer.)
             for (u32 steps = 0; steps < 8 && written.type != 0 && canonical_type(s, written.type).kind == TypeKind::Record; ++steps) {
                 u32 arrow_inst = 0;
-                u32 arrow = body_arrow_function(s, written.type, &arrow_inst);
+                u32 arrow = body_arrow_function(s, written.type, written.category != kLvalue, &arrow_inst);
                 QualType arrow_type = arrow != 0 ? expr_decl_type(s, arrow, arrow_inst) : 0;
                 const Type at = arrow_type != 0 && !is_unresolved(s, arrow_type) ? canonical_type(s, arrow_type) : Type{};
                 written = at.kind == TypeKind::Function ? of_declared(s, at.a, false) : unknown();

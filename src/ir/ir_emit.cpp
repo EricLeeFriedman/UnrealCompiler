@@ -26076,7 +26076,9 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
             quals = qt_quals(canonical(s, at));
         }
         // (So is a constexpr one of a namespace, "constexpr FLazyName HLSLSourceID = ...;": const.)
-        bool namespace_constexpr = has_specifier(s, decl, Kw::constexpr_) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+        // (A reference is no const object: "constexpr int& r = x;" is seen by other object files.)
+        bool namespace_constexpr = has_specifier(s, decl, Kw::constexpr_) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
+                                   !(type != 0 && !is_unresolved(s, type) && is_reference(s, type));
         // (Not in C, where a const variable has external linkage like any other.)
         if ((((quals & kQualConst) && !(quals & kQualVolatile)) || namespace_constexpr) && !variable_is_extern(s, decl) && !sema_declspec(s, decl, str_lit("dllexport")) &&
             !s->p->lang_c) {
@@ -31855,7 +31857,6 @@ static void type_lambdas_in(Emit* e, u32 node, u32 depth) {
 // written, and false returned, if one is not.
 // (With `evaluated_only`, only as the evaluator works out a constexpr constructor's object: for
 // one with a destructor, which a list does not make without its constructor.)
-static bool image_reference(Emit* e, ConstImage* image, QualType referred, u32 node, u64 offset);
 static bool constant_definition(Emit* e, Str name, const char* linkage, bool comdat, bool is_constant, QualType type, u32 var, u32 inst, u64 size, u32 align, bool evaluated_only) {
     Str value = {};
     if (!constant_value_text(e, is_constant, type, var, inst, size, evaluated_only, &value)) return false;
@@ -32037,6 +32038,19 @@ static bool has_template_parameters(const Parser* p, u32 var) {
         if (kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) return true;
     }
     return false;
+}
+
+// Whether the expression at `node` names a bit-field, "u.j".
+static bool names_bit_field(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    u32 field = 0;
+    u32 inst = 0;
+    if (p->nodes.data[node].kind != NodeKind::Member || !body_member(&e->typer, node, &field, &inst) || field == 0 || p->decls.data[field].kind != DeclKind::Field) return false;
+    bool is_bit_field = false;
+    (void)field_bit_width(s, field, inst, &is_bit_field);
+    return is_bit_field;
 }
 
 static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, bool specialized) {
@@ -32225,8 +32239,12 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         m->used.data[index].defined = true;
         return;
     }
+    const u64 header_at = arena_pos(m->out);
     putf(m->out, "define %s void @\"%.*s\"() %s{\nL0:\n", is_inline ? "linkonce_odr dso_local" : "internal", S(init_name), is_inline ? "comdat " : "");
     e->slots_at = arena_pos(m->out);
+    const u64 header_len = e->slots_at - header_at;
+    char* header = static_cast<char*>(arena_push(m->scratch, header_len, 1));
+    std::memcpy(header, m->out->base + header_at, header_len);
     char* text = static_cast<char*>(arena_push(m->scratch, name.len + 3, 1));
     text[0] = '@';
     text[1] = '"';
@@ -32252,7 +32270,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         u64 offset = 0;
         bool down = false;
         // (A cast that makes a temporary is bound as a value is: to a variable of the module.)
-        bool binds = typed.type != 0 && typed.category != kPrvalue && !(in.kind != NodeKind::InitList && casts_to_temporary(e, single)) &&
+        // (Not a bit-field, which a const reference takes a copy of.)
+        bool binds = typed.type != 0 && typed.category != kPrvalue && !(in.kind != NodeKind::InitList && casts_to_temporary(e, single)) && !names_bit_field(e, single) &&
                      (from == referred || in_virtual_base(s, from, referred) || (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
                                            class_offset(s, from, referred, &offset, &down) && !down));
         Str bound = {};
@@ -32312,6 +32331,22 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                 }
                 held = from;
             }
+        } else if (canonical_type(s, referred).kind == TypeKind::Closure && single == canonical_type(s, referred).a && tok_is(s, p->nodes.data[single].tok + 1, Tok::RSquare) && !per_thread) {
+            // ("const auto& l = [](int x) { ... };": the closure holds nothing, a byte of the module's, and the reference
+            // its address.)
+            arena_reset_to(m->out, start);
+            bool comdat = is_inline;
+            const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
+            const u64 byte_at = arena_pos(m->scratch);
+            putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(name.len - 1), name.data + 1);
+            const Str byte = Str{reinterpret_cast<const char*>(m->scratch->base) + byte_at, arena_pos(m->scratch) - byte_at};
+            if (is_inline) putf(m->out, "$%.*s = comdat any\n\n", static_cast<int>(byte.len - 1), byte.data + 1);
+            putf(m->out, "%.*s = %sglobal [1 x i8] zeroinitializer%s, align 1\n\n", S(byte), is_inline ? "linkonce_odr dso_local " : "internal ", is_inline ? ", comdat" : "");
+            if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+            putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s%s, align 8\n\n", S(name), linkage, S(byte), comdat ? ", comdat" : "");
+            index = note_used(m, name, var, inst, false);
+            m->used.data[index].defined = true;
+            return;
         } else if (!sema_size_align(s, referred, &temporary_size, &temporary_align, &why) || temporary_size == 0 ||
                    (canonical_type(s, referred).kind == TypeKind::Record && plain_layout(s, referred) == nullptr)) {
             fail(e, "a reference of a namespace bound to a temporary of this type");
@@ -32323,7 +32358,12 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             // the reference its address, nothing made when the program starts, as clang has them.)
             Str value_text = {};
             if (!per_thread && !own_copy && !needs_destruction(s, referred, 0) && constant_value_text(e, false, referred, var, inst, temporary_size, false, &value_text)) {
-                arena_reset_to(m->out, start);
+                // (The function begun for it is not wanted. What the value needed, a lambda's function, was written before it:
+                // kept, ahead of the two variables.)
+                u64 cut = start;
+                while (cut + header_len <= arena_pos(m->out) && std::memcmp(m->out->base + cut, header, header_len) != 0) ++cut;
+                if (cut + header_len > arena_pos(m->out)) cut = start;
+                arena_reset_to(m->out, cut);
                 bool comdat = is_inline;
                 const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
                 if (specialized_template && !has_specifier(s, var, Kw::static_) && !in_unnamed_namespace(s, var) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";
@@ -32341,7 +32381,9 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                 e->static_members = place;
         e->static_thread = per_thread;
                 e->static_member_count = 1;
-                construct_into(e, referred, single == init ? init : single, single == init && in.kind == NodeKind::InitList, temporary);
+                // ("const Q& q = {5};": the braces are the object's list; "{other}" of its class copies.)
+                const bool list = in.kind == NodeKind::InitList && (single == init || from != referred);
+                construct_into(e, referred, list ? init : single, list, temporary);
                 e->static_members = Str{};
             } else {
                 Val value = convert(e, rvalue(e, single), referred, false);

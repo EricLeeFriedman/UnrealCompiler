@@ -2866,7 +2866,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     }
                 }
                 if (d.init != 0 && !as_written && inst != 0 && result != 0 && is_unresolved(s, result) &&
-                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
+                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template || decltype_auto) &&
                     d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & kDeclLocal) && s->insts.data[inst].tmpl != 0 &&
                     p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::VarTemplate) {
                     // A variable template's specialization declared "auto": what its initializer makes

@@ -391,7 +391,7 @@ double number_in(const Sema* s, const Value& v, QualType type) {
 bool floating_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
     QualType type = 0;
     if (is_floating(s, a)) type = a.type;
-    if (is_floating(s, b) && (type == 0 || canonical_type(s, b.type).builtin != Builtin::Float)) type = b.type;
+    if (is_floating(s, b) && (type == 0 || (canonical_type(s, b.type).builtin != Builtin::Float && canonical_type(s, type).builtin != Builtin::LongDouble))) type = b.type;
     if (a.object != 0 || b.object != 0 || type == 0) return false;
     double x = number_in(s, a, type);
     double y = number_in(s, b, type);
@@ -416,7 +416,7 @@ bool floating_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
 }
 
 // A floating literal: "1.5", "1.f", "2e3", "0x1p-2", with its type (float for an f suffix,
-// else double; long double is a double here).
+// long double, which holds what a double does, for an l; else double).
 static bool floating_of_text(Sema* s, Str text, Value* out);
 bool eval_floating(Sema* s, u32 tok, Value* out) {
     const PpToken& token = tok_at(s, tok);
@@ -449,7 +449,10 @@ static bool floating_of_text(Sema* s, Str text, Value* out) {
                 continue;
             }
         }
-        if ((c == 'l' || c == 'L') && i + 1 == text.len) continue;
+        if ((c == 'l' || c == 'L') && i + 1 == text.len) {
+            b = Builtin::LongDouble;
+            continue;
+        }
         if (count + 1 >= sizeof(digits)) {
             ok = false;
             break;

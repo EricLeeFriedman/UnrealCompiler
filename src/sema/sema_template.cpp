@@ -7325,7 +7325,7 @@ bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u3
     u32 pattern = 0;
     u32 inst = 0;
     if (!variable_template_instance(s, tmpl, parent, args, count, &pattern, &inst, why)) return false;
-    return decl_value(s, pattern, inst, out, why);
+    return decl_value_any(s, pattern, inst, out, why);
 }
 
 bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32* pattern, u32* inst_out, Why* why) {

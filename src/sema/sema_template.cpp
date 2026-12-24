@@ -3674,8 +3674,10 @@ struct Normalized {
     u32 counts[64];
     u32 scopes[64];    // where the names of the atom are looked up
     bool written[64];  // the atom stands in the clause itself, not in a concept that it names
+    u32 origins[64];   // else: the concept whose expression it is, 0 where that is not one declaration
     u32 count;
     u32 in_concept;  // how many concepts are being followed
+    u32 origin;      // the concept being followed
     bool failed;  // too many atoms or tokens, or brackets that do not match
 };
 
@@ -3843,7 +3845,10 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
                 for (u32 i = 0; i < len; ++i) copy[i] = out->toks[first + i];
                 out->tok_count = first;
                 ++out->in_concept;
+                const u32 outer = out->origin;
+                out->origin = concept_decl;
                 normalize_into(s, inner_scope, copy, len, out, depth + 1);
+                out->origin = outer;
                 --out->in_concept;
             }
             return;
@@ -3858,6 +3863,7 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
     out->counts[out->count] = n;
     out->scopes[out->count] = scope;
     out->written[out->count] = out->in_concept == 0;
+    out->origins[out->count] = out->origin;
     ++out->count;
     for (u32 i = 0; i < n; ++i) out->toks[out->tok_count++] = seq[i];
 }
@@ -3882,6 +3888,8 @@ static bool may_hold_more(const Sema* s, const u32* toks, u32 n) {
 static bool same_atom(Sema* s, const Normalized* a, u32 j, const Normalized* b, u32 i) {
     const u32 n = b->counts[i];
     if (a->counts[j] != n) return false;
+    // (Two concepts' expressions are two, however alike they read: "A = true" and the "true" of "B = A<T> && true".)
+    if (a->origins[j] != 0 && b->origins[i] != 0 && a->origins[j] != b->origins[i]) return false;
     const u32* x = a->toks + a->starts[j];
     const u32* y = b->toks + b->starts[i];
     bool shared = (!a->written[j] && !b->written[i]) || n == 1 || may_hold_more(s, x, n);
@@ -3920,6 +3928,7 @@ static u32 disjunction_operands(Sema* s, const Normalized* from, u32 at, u32* be
 // Atom `at` of `from`, or of that its tokens from `begin` to `end`, normalized onto the end of `out`.
 static void append_normalized(Sema* s, const Normalized* from, u32 at, u32 begin, u32 end, Normalized* out) {
     out->in_concept = from->written[at] ? 0 : 1;
+    out->origin = from->origins[at];
     normalize_into(s, from->scopes[at], from->toks + from->starts[at] + begin, end - begin, out, 0);
 }
 
@@ -4201,7 +4210,9 @@ static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own
             for (u32 k = 0; k < count; ++k) seq[len++] = which < name_count ? given[which][k] : t;
         }
         ++out->in_concept;
+        out->origin = concept_decl;
         if (!out->failed) normalize_into(s, p->decls.data[concept_decl].scope, seq, len, out, 1);
+        out->origin = 0;
         --out->in_concept;
     }
     // Then the clause after the template's head and the one after the declarator.

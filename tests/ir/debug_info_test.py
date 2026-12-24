@@ -355,6 +355,21 @@ def write_modules(frontend, work, only):
     return cases, any(codes)
 
 
+def refused_by_llvm(text):
+    """What LLVM drops a module's debug information for, or merges in it, or None."""
+    nodes = dict(re.findall(r"^(!\d+) = (?:distinct )?(.*)$", text, re.M))
+    seen = set()
+    for node, line in nodes.items():
+        if line.startswith("!DILocalVariable(") and nodes.get(re.search(r"type: (!\d+)", line).group(1), "").startswith("!DISubroutineType("):
+            return f"a variable is a function: {line}"
+        if "tag: DW_TAG_member, name: " in line and "DIFlagStaticMember" not in line:
+            member = re.search(r'name: "([^"]*)"', line).group(1), re.search(r"scope: (!\d+)", line).group(1)
+            if member in seen:
+                return f"two members of a class have one name: {line}"
+            seen.add(member)
+    return None
+
+
 def main():
     frontend, work, only = sys.argv[1], pathlib.Path(sys.argv[2]).resolve(), sys.argv[3:]
     cases, failed = write_modules(frontend, work, only)
@@ -365,6 +380,10 @@ def main():
         described += debug.count("!DILocalVariable(")
         left, wanted = without_debug_info(debug), without_debug_info(plain)
         mark = MARK.search(debug)
+        wrong = refused_by_llvm(debug)
+        if wrong:
+            failures += 1
+            print(f"case {case['name']}: {wrong}")
         if left == wanted and not mark:
             continue
         failures += 1

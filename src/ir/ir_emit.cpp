@@ -20329,6 +20329,12 @@ static void debug_var(Emit* e, u32 decl, QualType type, u32 arg, bool deref) {
     putf(e->out, "  ;var %u\n", e->m->debug_vars.count - 1);
 }
 
+// A lambda's capture, whose slot holds its address. A function has no size, so that one is a reference, which is that address.
+static void debug_capture(Emit* e, u32 decl, QualType type) {
+    const bool function = canonical_type(e->s, type).kind == TypeKind::Function;
+    debug_var(e, decl, function ? type_reference(e->s, type, false) : type, 0, !function);
+}
+
 // "!<id>": a metadata node's number. (The descriptions are mostly these: written without a
 // format string's cost.)
 static void put_node(Arena* out, u32 id) {
@@ -20556,12 +20562,21 @@ static void debug_closure(DebugTypes* t, QualType closure, u32 id) {
     };
     if (at != nullptr) {
         const LambdaInfo info = t->m->lambdas.data[*at];
+        u32 of_pack = 0;
         for (u32 i = 0; i < info.capture_count; ++i) {
             const Capture c = t->m->captures.data[info.first_capture + i];
             const u32 decl = c.element != 0 ? info.pack_param : c.decl;
             const u32 called = decl != 0 ? s->p->decls.data[decl].name : 0;
             if (called == 0 || called >= kNameSpecial || c.type == 0 || is_unresolved(s, c.type)) continue;
-            member(ident_text(s, called), c.by_ref ? type_reference(s, c.type, false) : c.type, c.offset);
+            // (LLVM takes two members of one name for the same one, so a pack's are "args", "args$1", "args$2".)
+            Str text = ident_text(s, called);
+            if (c.element != 0 && of_pack++ != 0) {
+                const u64 start = arena_pos(scratch);
+                putf(scratch, "%.*s$%u", static_cast<int>(text.len), text.data, of_pack - 1);
+                text = Str{reinterpret_cast<const char*>(scratch->base) + start, arena_pos(scratch) - start};
+            }
+            const bool reference = c.by_ref || canonical_type(s, c.type).kind == TypeKind::Function;
+            member(text, reference ? type_reference(s, c.type, false) : c.type, c.offset);
         }
         if (info.this_offset != kNoThis && info.this_class != 0) member(str_lit("__this"), info.copy_this ? info.this_class : type_pointer(s, info.this_class), info.this_offset);
     }
@@ -27513,14 +27528,14 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 e->indirect[e->indirect_count++] = slot;
                 putf(e->out, "  %%v%u = alloca ptr, align 8\n", slot);
                 e->pack_param = info.pack_param;
-                debug_var(e, slot, c.type, 0, true);
+                debug_capture(e, slot, c.type);
                 e->pack_param = own_pack;
                 continue;
             }
             u32 decl = c.decl;
             e->captured[e->captured_count++] = decl;
             putf(e->out, "  %%v%u = alloca ptr, align 8\n", decl);
-            debug_var(e, decl, c.type, 0, true);
+            debug_capture(e, decl, c.type);
         }
         if (info.pack_param != 0) {
             // (The lambda's own pack beside it, "[=](auto... j) { f((t + j)...); }": the second.)

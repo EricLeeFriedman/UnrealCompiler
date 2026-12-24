@@ -2042,6 +2042,31 @@ static bool starts_another_declaration(Kw k) {
            k == Kw::using_ || k == Kw::auto_ || is_builtin_type(k);
 }
 
+// Whether the qualified name here ends in "::*": "A::B::*", "A<T>::*", a pointer to a member.
+static bool at_member_pointer(const Parser* p) {
+    u32 i = p->pos;
+    u32 angles = 0;
+    for (;; ++i) {
+        Tok kind = p->toks.data[i].kind;
+        if (angles == 0) {
+            if (kind == Tok::ColonColon && p->toks.data[i + 1].kind == Tok::Star) return true;
+            if (kind == Tok::Less) {
+                ++angles;
+            } else if (kind != Tok::ColonColon && kind != Tok::Identifier) {
+                return false;
+            }
+        } else if (kind == Tok::Less) {
+            ++angles;
+        } else if (kind == Tok::Greater) {
+            --angles;
+        } else if (kind == Tok::GreaterGreater) {
+            angles = angles > 2 ? angles - 2 : 0;
+        } else if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::Eof) {
+            return false;
+        }
+    }
+}
+
 static bool semicolon_missing_after(Parser* p, u32 body_close) {
     u32 saved = p->pos;
     p->pos = body_close;
@@ -2091,7 +2116,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         if (t.kind != Tok::ColonColon && t.kind != Tok::Identifier) break;
         // "struct A { A(); } A::A() {}": the class's own constructor cannot be declared here.
         if (body_close != 0 && p->tentative == 0 && ds->tag_decl != 0 && t.kind == Tok::Identifier && t.ident == p->decls.data[ds->tag_decl].name &&
-            peek(p).kind == Tok::ColonColon) {
+            peek(p).kind == Tok::ColonColon && !at_member_pointer(p)) {
             return semicolon_missing_after(p, body_close);
         }
         if (t.kind == Tok::Identifier && t.reserved != 0) {
@@ -2099,7 +2124,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
             bool done = false;
             // "struct A { } struct B { };": none of these can follow a class's or an enum's body in one
             // declaration, so the ";" after it was forgotten. Said at the "}", as clang does.
-            if (body_close != 0 && p->tentative == 0 && starts_another_declaration(k)) return semicolon_missing_after(p, body_close);
+            // (In C "auto" is a storage class, and can.)
+            if (body_close != 0 && p->tentative == 0 && starts_another_declaration(k) && !(p->lang_c && k == Kw::auto_)) return semicolon_missing_after(p, body_close);
             switch (k) {
                 case Kw::typedef_: ds->is_typedef = true; friend_storage(p, ds); bump(p); continue;
                 case Kw::friend_:

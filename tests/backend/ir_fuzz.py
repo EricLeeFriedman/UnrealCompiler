@@ -26,6 +26,7 @@ HEAD = """target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i12
 target triple = "x86_64-pc-windows-msvc19.33.0"
 
 @memory = global [128 x i8] c"%s", align 16
+@places = global [4 x ptr] [ptr @memory, ptr getelementptr (i8, ptr @memory, i64 40), ptr getelementptr (i8, ptr @memory, i64 8), ptr getelementptr (i8, ptr @memory, i64 64)], align 16
 @format = private constant [9 x i8] c"%%016llx\\0A\\00"
 declare i32 @printf(ptr, ...)
 """ % "".join(chr(ord("a") + i % 26) for i in range(128))
@@ -287,6 +288,74 @@ class Module:
                 v = self.bits(v, type)
             self.lines.append(f"  store {type} {v}, ptr {place}, align 1")
 
+    def pointer(self):
+        """Where 64 bytes are that a function may use: known, or read from memory."""
+        r = self.r
+        if r.random() < .3:
+            return f"getelementptr (i8, ptr @memory, i64 {r.randrange(9) * 8})"
+        self.count += 1
+        name = f"%p{self.count}"
+        self.lines.append(f"  {name} = load ptr, ptr getelementptr (i8, ptr @places, i64 {r.randrange(4) * 8}), align 8")
+        return name
+
+    def at(self, base, offset):
+        if offset == 0:
+            return base
+        if base[0] != "%":
+            return f"getelementptr (i8, ptr @memory, i64 {int(base.rsplit(' ', 1)[1][:-1]) + offset})"
+        self.count += 1
+        name = f"%p{self.count}"
+        self.lines.append(f"  {name} = getelementptr inbounds i8, ptr {base}, i64 {offset}")
+        return name
+
+    def fields(self):
+        """Neighbouring places written or copied one after the other, as the members of a structure are."""
+        r = self.r
+        to, source = self.pointer(), self.pointer()
+        size = r.choice((1, 2, 4, 4, 8, 8, 8))
+        type, first, shift = f"i{size * 8}", r.randrange(3) * size, r.choice((0, size, 2 * size, 16))
+        places = [first + k * size for k in range(r.randint(2, 6))]
+        if r.random() < .5:
+            r.shuffle(places)
+        kind, early = r.random(), {}
+        if r.random() < .4:  # (everything is read before anything is written)
+            early = {o: self.add(f"load {type}, ptr {self.at(source, o + shift if o + shift < 64 else o)}, align 1", type) for o in places}
+        for o in places:
+            if kind < .3 or r.random() < .1:
+                v = r.choice(("0", "0", "-1", self.constant(type)))
+            elif kind < .9:
+                v = early.get(o) or self.add(f"load {type}, ptr {self.at(source, o + shift if o + shift < 64 else o)}, align 1", type)
+            elif size == 8 and to[0] == "%":
+                self.lines.append(f"  store ptr {to}, ptr {self.at(to, o)}, align 1")
+                self.lines.append(f"  store i64 {self.value('i64', .5)}, ptr {self.at(to, o)}, align 1")
+                continue
+            else:
+                v = self.value(type)
+            self.lines.append(f"  store {type} {v}, ptr {self.at(to, o)}, align 1")
+            if r.random() < .1:
+                self.instruction()
+
+    def update(self):
+        """A number in memory changed where it is, by one thread or as if by several."""
+        r = self.r
+        type = r.choice(("i8", "i16", "i32", "i32", "i64", "i64"))
+        place = self.at(self.pointer(), r.randrange(7) * 8)
+        op = r.choice(("add", "sub", "and", "or", "xor"))
+        if r.random() < .3:
+            by = self.value(type, .6)
+            was = self.add(f"atomicrmw {op} ptr {place}, {type} {by} seq_cst, align {width(type) // 8}", type)
+            if r.random() < .6:
+                self.add(f"icmp {r.choice(('eq', 'ne'))} {type} {was}, {r.choice((by, by, '1', '0'))}", "i1")
+            return
+        was = self.add(f"load {type}, ptr {place}, align 1", type)
+        by = self.value(type, .5)
+        if r.random() < .2:
+            self.instruction()
+        now = self.add(f"{op} {type} {was}, {by}" if r.random() < .8 else f"{op} {type} {by}, {was}", type)
+        self.lines.append(f"  store {type} {now}, ptr {place}, align 1")
+        if r.random() < .6:  # (nothing else uses them)
+            self.values = [v for v in self.values if v[0] not in (was, now)]
+
     def instruction(self):
         r, type = self.r, self.type()
         kind = r.random()
@@ -301,7 +370,7 @@ class Module:
         elif kind < .82:
             self.special(type)
         elif kind < .9:
-            self.memory()
+            r.choice((self.memory, self.memory, self.fields, self.update))()
         elif kind < .94 and self.functions:
             name, result, arguments = r.choice(self.functions)
             passed = ", ".join(f"{t} {self.value(t)}" for t in arguments)
@@ -376,10 +445,12 @@ class Module:
 
     def function(self, number):
         r = self.r
-        arguments = [self.type() for _ in range(r.randint(1, 7))]
+        arguments = [self.type() for _ in range(r.choice((0, 1, 1, 2, 2, 3, 4, 5, 6, 7)))]
         arguments = ["i64" if width(t) > 64 else t for t in arguments]
         self.lines, self.count, self.block = [], 0, "entry"
         self.values = [(f"%a{i}", t) for i, t in enumerate(arguments)]
+        if r.random() < .3:
+            self.fields()
         self.region(r.randint(0, 3))
         total = "0"
         for name, type in r.choices([v for v in self.values if v[1] not in MASKS], k=r.randint(1, 14)):

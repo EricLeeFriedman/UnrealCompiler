@@ -9,6 +9,7 @@ struct Place { Operand base, object; i64 from; u64 size; };
 struct Piece {
     Place to, source;
     u32 store, load;
+    bool copies;  // it writes what `load` reads (which may be the function's first instruction)
     i64 value;
 };
 UC_ASSERT_PLAIN_DATA(Piece);
@@ -80,6 +81,7 @@ bool read_piece(Join* j, u32 i, u32 first, Piece* p) {
     p->load = op_payload(inst.a) - 1;
     const Inst& load = j->insts[p->load];
     if (load.op != OP_LOAD || p->load < first || p->load > i || load.type != inst.type || !is_plain(load)) return false;
+    p->copies = true;
     p->source = place_of(j, load.a, load.type);
     return true;
 }
@@ -90,7 +92,7 @@ u32 align_of(Module* m, const Inst& inst) {
 
 // Whether the two loads can be one where the later of them is.
 bool loads_meet(const Join* j, const Piece& low, const Piece& high) {
-    if (!low.load || !high.load || low.source.base != high.source.base || low.source.from + static_cast<i64>(low.source.size) != high.source.from) return false;
+    if (low.source.base != high.source.base || low.source.from + static_cast<i64>(low.source.size) != high.source.from) return false;
     const u32 from = min_of(low.load, high.load), to = max_of(low.load, high.load);
     if (from == to || to - from > FAR) return false;
     if (!j->uses) count_uses(const_cast<Join*>(j));
@@ -124,13 +126,13 @@ void drop(Join* j, u32 i) {
 // Makes `p`, the later store, write what `q` does too, if one instruction can.
 bool join(Join* j, const Piece& q, Piece* p) {
     Module* m = j->o->m;
-    if (q.to.base != p->to.base || q.to.size != p->to.size || (q.load != 0) != (p->load != 0)) return false;
+    if (q.to.base != p->to.base || q.to.size != p->to.size || q.copies != p->copies) return false;
     const u32 half = static_cast<u32>(p->to.size), size = 2 * half;
     const bool below = q.to.from + static_cast<i64>(half) == p->to.from;
     if (size > 16 || (!below && p->to.from + static_cast<i64>(half) != q.to.from)) return false;
     const Piece low = below ? q : *p, high = below ? *p : q;
     i64 value = 0;
-    if (p->load) {
+    if (p->copies) {
         if (!loads_meet(j, low, high)) return false;
     } else if (size == 16) {
         if (low.value || high.value) return false;
@@ -143,7 +145,7 @@ bool join(Join* j, const Piece& q, Piece* p) {
     const TypeId type = size == 16 ? type_vector(m, T_I64, 2) : size == 8 ? T_I64 : size == 4 ? T_I32 : T_I16;
     Inst store = make_inst(OP_STORE, type, 0, j->insts[low.store].b);
     store.flags = static_cast<u16>(align_of(m, j->insts[low.store]));
-    if (p->load) {
+    if (p->copies) {
         Inst load = make_inst(OP_LOAD, type, j->insts[low.load].a, 0);
         load.flags = static_cast<u16>(align_of(m, j->insts[low.load]));
         const u32 at = max_of(low.load, high.load);

@@ -611,6 +611,8 @@ void find_update(Analysis* an, u32 at) {
         if (written) continue;
         c->values[by].flags |= VF_DEFERRED;
         c->values[from].flags |= VF_DEFERRED;
+        an->only_user[by] = at;  // (which may have been another that is dropped)
+        an->only_user[from] = by;
         return;
     }
 }
@@ -643,7 +645,7 @@ void fold_addresses(Analysis* an) {
         for (u32 i = b.first_inst + b.inst_count; i-- > b.first_inst;) {
             const Inst& inst = inst_at(c, i);
             Value* v = &c->values[i];
-            if (only_zero_asked(an, i, touched)) v->flags |= VF_DEFERRED;
+            if (an->only_user[i] != ~0u && only_zero_asked(an, i, touched)) v->flags |= VF_DEFERRED;
             if (may_write(inst)) written = i;
             if (written == i || inst.op == OP_LOAD) touched = i;
             if (inst.op == OP_STORE) find_update(an, i);

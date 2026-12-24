@@ -524,6 +524,8 @@ Operand fold_int(Folder* f) {
             if (!x || b < 0 || b >= static_cast<i64>(bits)) return 0;
             // (What was multiplied and lost nothing is divided again.)
             if (inst->op == OP_ASHR && x->op == OP_SHL && x->b == inst->b && ((x->flags & F_NSW) || sign_bits(f, x->a, t) > static_cast<u32>(b))) return x->a;
+            // (No sign to move in.)
+            if (inst->op == OP_ASHR && !(bits_of(f, inst->a, t, 0) & ~(mask_of(bits) >> 1))) inst->op = OP_LSHR;
             if (inst->op != OP_ASHR && narrow(inst->op == OP_SHL ? mask_of(bits) >> b : (mask_of(bits) << b) & mask_of(bits))) return 0;
             // Out and back again: the low or the high bits alone.
             if (inst->op == OP_LSHR && x->op == OP_SHL && x->b == inst->b) {

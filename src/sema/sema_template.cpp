@@ -989,6 +989,11 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 *out = object_arg(s, type, in, &made) ? made : dependent_arg(Why::Constant);
                 return true;
             }
+            if (in.reserved == kArgMember && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Pointer) {
+                // A data member's address for a parameter that is a pointer to an object, "X<const bool*, &C::flow>" of a flow that is not static.
+                *why = Why::Substitution;
+                return false;
+            }
             if (!convert_value(s, type, in, out)) *out = dependent_arg(Why::Constant);
             keep_auto_type(s, param, out);
             return true;
@@ -1170,6 +1175,7 @@ struct Deduction {
                              //   type a function's address is given to, as reference collapsing
                              //   makes "T&&" of an lvalue reference
     bool ambiguous_base;     // a class argument has two bases that are specializations of the parameter's template and give different arguments
+    u32 other_base;          // the instance of the one base an argument that did not match has of the parameter's template
     bool class_params;       // the parameters are a class template's, deduced from its constructors:
                              //   "T&&" of one is not a forwarding reference, [temp.deduct.call]/3
     u64 written_packs;       // the packs (by slot) whose first elements are written, "f<int>(t)":
@@ -2235,6 +2241,8 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         bool any_template = pct.d != 0 && s->p->decls.data[s->insts.data[pct.d].tmpl].kind == DeclKind::TemplateTemplateParam;
         TArg first[kMaxParams];  // plain-data-ok: copied from the slots when a base gives a deduction
         bool found = false;
+        u32 unmatched = 0;  // the bases that are specializations of that template and do not match
+        d->other_base = 0;
         Entity first_base = {};
         Entity stack[64] = {};
         u32 count = 0;
@@ -2272,6 +2280,9 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
                                 return false;
                             }
                         }
+                    } else {
+                        ++unmatched;
+                        d->other_base = bases[i].inst;
                     }
                     std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
                 }
@@ -2282,6 +2293,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
             std::memcpy(static_cast<void*>(d->slots), first, sizeof(first));
             return true;
         }
+        if (unmatched != 1) d->other_base = 0;
     }
     return false;
 }
@@ -2478,19 +2490,35 @@ static u32 auto_constraint_end(const Sema* s, u32 tok) {
     return name || before.kind == Tok::Greater || before.kind == Tok::GreaterGreater ? tok - 1 : 0;
 }
 
+// Whether the constraint at `node` holds in `env`: 1, 0, or -1 if it is not evaluated. The operands of "&&" and "||" are
+// constraints themselves, [temp.constr.normal]: "sizeof(T) > 2 || T::value" holds for a double, which has no value.
+static int constraint_holds(Sema* s, u32 node, Env env, u32 depth) {
+    const Node& n = s->p->nodes.data[node];
+    if (depth < 64 && n.kind == NodeKind::Paren && n.first != 0) return constraint_holds(s, n.first, env, depth + 1);
+    const Tok op = n.kind == NodeKind::Binary ? static_cast<Tok>(n.op) : Tok::None;
+    const u32 right = n.first != 0 ? s->p->nodes.data[n.first].next : 0;
+    if (depth < 64 && (op == Tok::AmpAmp || op == Tok::PipePipe) && right != 0) {
+        const int decides = op == Tok::PipePipe ? 1 : 0;
+        const int a = constraint_holds(s, n.first, env, depth + 1);
+        if (a == decides) return a;
+        const int b = constraint_holds(s, right, env, depth + 1);
+        return b == decides || a >= 0 ? b : -1;
+    }
+    Value v = {};
+    Why why = Why::None;
+    if (!eval_truth_node(s, node, env, &v, &why)) {
+        // (An expression that cannot be formed with these arguments, "T{} + T{}" of a class with no "operator+", is not satisfied.)
+        return why == Why::Substitution || unevaluated_invalid(s, node, env) ? 0 : -1;
+    }
+    return v.bits != 0 ? 1 : 0;
+}
+
 // Whether the requires-clause at `tok` holds in `env`: 1, 0, or -1 if it is not evaluated (a
 // requires-expression, a concept this does not follow). 1 if there is no clause.
 int clause_holds(Sema* s, u32 tok, Env env) {
     if (tok == 0) return 1;
     const u32* node = s->p->requires_clauses.find(tok);
-    if (node == nullptr || *node == 0) return -1;
-    Value v = {};
-    Why why = Why::None;
-    if (!eval_truth_node(s, *node, env, &v, &why)) {
-        // (An expression that cannot be formed with these arguments, "T{} + T{}" of a class with no "operator+", is not satisfied.)
-        return why == Why::Substitution || unevaluated_invalid(s, *node, env) ? 0 : -1;
-    }
-    return v.bits != 0 ? 1 : 0;
+    return node == nullptr || *node == 0 ? -1 : constraint_holds(s, *node, env, 0);
 }
 
 // A type parameter written with a concept, "template <std::integral T>": the constraint is not
@@ -5906,7 +5934,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 return 0;
             }
         }
+        d.other_base = 0;
         if (deduce_from_argument(&d, param, actual)) continue;
+        const u32 other_base = d.other_base;
         if (d.ambiguous_base || actual.address_set == kFunctionSet) return 0;
         // Not matched, where nothing is deduced: the argument is converted to the parameter's
         // type once the other arguments have said what that is.
@@ -6008,11 +6038,13 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     return 0;
                 }
             }
-            if (want.kind == TypeKind::Record && given.kind == TypeKind::Record && want.d != 0 && given.d != 0 &&
-                s->insts.data[want.d].tmpl == s->insts.data[given.d].tmpl && s->insts.data[want.d].tmpl != 0 &&
-                s->insts.data[want.d].arg_count == s->insts.data[given.d].arg_count) {
+            // (Or as its base has in its place, given a class derived from a std::string.)
+            const u32 given_inst = other_base != 0 ? other_base : given.d;
+            if (want.kind == TypeKind::Record && given.kind == TypeKind::Record && want.d != 0 && given_inst != 0 &&
+                s->insts.data[want.d].tmpl == s->insts.data[given_inst].tmpl && s->insts.data[want.d].tmpl != 0 &&
+                s->insts.data[want.d].arg_count == s->insts.data[given_inst].arg_count) {
                 const Inst& wi = s->insts.data[want.d];
-                const Inst& gi = s->insts.data[given.d];
+                const Inst& gi = s->insts.data[given_inst];
                 for (u32 k = 0; k < wi.arg_count; ++k) {
                     const TArg wa = s->targs.data[wi.first_arg + k];
                     const TArg ga = s->targs.data[gi.first_arg + k];
@@ -7389,10 +7421,15 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
     bool address = p->nodes.data[node].kind == NodeKind::Unary && p->nodes.data[node].op == static_cast<u16>(Tok::Amp);
     if (address) node = p->nodes.data[node].first;
     const Node& n = p->nodes.data[node];
-    if (node == 0 || n.kind != NodeKind::Name || n.ref == 0) return false;
-    const Decl& d = p->decls.data[n.ref];
+    if (node == 0 || n.kind != NodeKind::Name) return false;
     u32 decl = n.ref;
     u32 inst = 0;
+    if (decl == 0) {
+        // "&C::flow" of a parameter C, where the class it is here has a static data member of that name.
+        if (!address || n.extra == 0 || n.extra == n.tok || !resolve_name_node(s, node, env, &decl, &inst) || decl == 0) return false;
+        if (p->decls.data[decl].kind != DeclKind::Var || p->scopes.data[p->decls.data[decl].scope].kind != ScopeKind::Class) return false;
+    }
+    const Decl& d = p->decls.data[decl];
     if (d.kind == DeclKind::VarTemplate) {
         // A variable template's instance, "vt<int>": the declaration that defines it.
         if (!tok_is(s, n.tok + 1, Tok::Less)) return false;
@@ -8419,6 +8456,23 @@ static u32 lookup_anonymous(const Parser* p, u32 def, u32 name, u32 depth) {
     return 0;
 }
 
+// The enumerator `name` that a "using enum E;" makes a member of the class defined at `def`; 0 if none does. *known says
+// whether every such E is told, and none is a template's.
+static u32 enumerator_used(const Parser* p, u32 def, u32 name, bool* known) {
+    *known = true;
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::UsingEnum) continue;
+        const u32 e = p->decls.data[c].target;
+        if (e == 0 || p->decls.data[e].own_scope == 0 || (p->scopes.data[p->decls.data[e].scope].flags & kScopeTemplated)) {
+            *known = false;
+            continue;
+        }
+        const u32* one = p->names.find((u64{p->decls.data[e].own_scope} << 32) | name);
+        if (one != nullptr && *one != 0) return *one;
+    }
+    return 0;
+}
+
 static void take_unhidden(Sema* s, Entity cls, u32 name, u32* decl, u32* member_inst);
 
 // Depth first, the first base that declares the name winning. Where a virtual base was gone through to reach it, another path's
@@ -8455,6 +8509,15 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
         *decl = inner;
         *member_inst = env;
         return Found::Yes;
+    }
+    if (p->scopes.data[scope].flags & kScopeUsingEnum) {
+        // "using enum E;": E's enumerators are members.
+        bool known = false;
+        if (const u32 one = enumerator_used(p, def, name, &known)) {
+            *decl = one;
+            *member_inst = 0;
+            return Found::Yes;
+        }
     }
     const BaseSpec* bases = nullptr;
     u32 count = 0;
@@ -8516,6 +8579,12 @@ bool member_places(Sema* s, Entity cls, u32 name, MemberPlaces* out, u32 depth) 
     const u32* own = scope != 0 ? p->names.find((u64{scope} << 32) | name) : nullptr;
     u32 decl = own != nullptr ? *own : 0;
     if (decl == 0) decl = lookup_anonymous(p, def, name, 0);
+    if (decl == 0 && scope != 0 && (p->scopes.data[scope].flags & kScopeUsingEnum)) {
+        bool known = false;
+        decl = enumerator_used(p, def, name, &known);
+        if (decl == 0 && !known) return false;
+        if (decl != 0) env = 0;
+    }
     if (decl != 0) {
         if (out->count == 8 || out->virtual_count + out->path_count > 64) return false;
         MemberPlace place = {cls, decl, env, out->virtual_count, out->path_count};
@@ -8556,7 +8625,7 @@ bool visible_places(Sema* s, const MemberPlaces& places, MemberPlace (&left)[8],
                 const Entity base = places.virtuals[a.virtual_first + v];
                 if (base.decl == other.decl && base.inst == other.inst) continue;
                 Why why = Why::None;
-                if (!is_base_of(s, base, other, &hidden, &why, 0)) return false;
+                if (!is_virtual_base_of(s, base, other, &hidden, &why, 0)) return false;
             }
         }
         if (!hidden) left[(*count)++] = a;
@@ -8612,6 +8681,7 @@ bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
     u32 count = 0;
     if (!visible_places(s, places, left, &count) || count < 2) return false;
     // What each place declares: a using-declaration, the base's function it names.
+    u32 types = 0;
     for (u32 i = 0; i < count; ++i) {
         MemberPlace& a = left[i];
         if (p->decls.data[a.decl].kind == DeclKind::UsingDecl) {
@@ -8619,8 +8689,28 @@ bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
             if (!using_member_function(s, &a.decl, &a.decl_inst)) return false;
         }
         const Decl& d = p->decls.data[a.decl];
-        if (d.kind != DeclKind::Field && d.kind != DeclKind::Function && d.kind != DeclKind::Var && d.kind != DeclKind::FunctionTemplate) return false;
         if (d.flags & (kDeclFriend | kDeclHidden | kDeclPack)) return false;
+        switch (d.kind) {
+            case DeclKind::Class: case DeclKind::Enum: case DeclKind::Typedef: ++types; break;
+            case DeclKind::Field: case DeclKind::Function: case DeclKind::Var: case DeclKind::FunctionTemplate: case DeclKind::Enumerator:
+            case DeclKind::ClassTemplate: case DeclKind::AliasTemplate: case DeclKind::VarTemplate: break;
+            default: return false;
+        }
+    }
+    if (types == count) {
+        // (One type under the name in each: no error, whichever declaration is meant.)
+        QualType first = 0;
+        bool differ = false;
+        for (u32 i = 0; i < count; ++i) {
+            const DeclKind kind = p->decls.data[left[i].decl].kind;
+            const QualType type = kind == DeclKind::Class  ? type_record(s, tag_key(s, left[i].decl), left[i].decl_inst)
+                                  : kind == DeclKind::Enum ? type_enum(s, tag_key(s, left[i].decl), left[i].decl_inst)
+                                                           : decl_type(s, left[i].decl, left[i].decl_inst);
+            if (type == 0 || is_unresolved(s, type)) return false;
+            if (first == 0) first = canonical(s, type);
+            differ = differ || canonical(s, type) != first;
+        }
+        return differ;
     }
     for (u32 i = 1; i < count; ++i) {
         // Two classes' own declarations of the name.

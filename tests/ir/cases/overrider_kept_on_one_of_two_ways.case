@@ -1,0 +1,21 @@
+// A virtual base's function overridden in two classes on the ways to it, one of them a virtual base that the other overrides in turn:
+// that one's function is the table's, whichever way is looked at last.
+struct Base { virtual int first() { return 1; } virtual int second() { return 1; } int a = 1; };
+struct Middle : virtual Base { int first() override { return 2; } int second() override { return 2; } int b = 1; };
+struct Plain : virtual Middle { int m = 1; };
+struct Over : virtual Middle { int first() override { return 3; } int o = 1; };
+struct OverFirst : Over, Plain { };
+struct PlainFirst : Plain, Over { };
+struct Mixed : Plain, virtual Over { };
+struct Most : virtual OverFirst, virtual PlainFirst { int first() override { return 5; } int second() override { return 4; } };
+
+int asked(Base& x) { return x.first() * 10 + x.second(); }
+
+int run() {
+    OverFirst d;
+    PlainFirst e;
+    Mixed f;
+    Most g;
+    Middle& b = d;
+    return asked(d) + asked(e) * 100 + (asked(f) + asked(g) * 100) % 7919 * 10000 + b.first() * 100000000;
+}

@@ -145,7 +145,8 @@ u32 lookup_unqualified(Parser* p, u32 name);
 // What a name is looked up as: anything, a name before "::", a namespace's, or the class or enum of "struct X".
 enum class NameFilter : u8 { None, BeforeScope, Namespace, Tag };
 // Keeps, in Parser::rivals, what else the name at `tok`, found to be `found`, is in another namespace that is seen along
-// with that one's: after "N::", N's scope in `qualifier`; else 0, from the current scope.
+// with that one's: after "N::", N's scope in `qualifier`; else 0, from the current scope. And that a class's bases declare more
+// than one member of the name.
 void note_name_rivals(Parser* p, u32 name, u32 tok, u32 found, u32 qualifier, NameFilter filter);
 NameKind classify(const Parser* p, u32 decl);
 // The scope `decl` stands for before "::". 0 if there is none to look in; `*dependent` then

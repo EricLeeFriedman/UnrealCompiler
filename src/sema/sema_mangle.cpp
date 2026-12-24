@@ -1387,6 +1387,8 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
     } else {
         const Parser* p = s->p;
         u32 declared = fn != 0 ? p->decls.data[fn].first_child : 0;
+        const QualType as_declared = fn != 0 ? decl_type(s, fn, m->inst) : 0;
+        const Type dt = as_declared != 0 ? type_of(s, as_declared) : Type{};
         for (u32 i = 0; i < ft.c; ++i) {
             // The parameter's own declaration, in order, if the function has them.
             while (declared != 0 && (p->decls.data[declared].kind != DeclKind::Param || p->scopes.data[p->decls.data[declared].scope].owner != fn)) {
@@ -1421,6 +1423,8 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
                 }
                 declared = p->decls.data[declared].next;
             }
+            // (An array, "const uuid_t u" or a "T u" with T an array: a const pointer, which adjust_parameter keeps.)
+            if (dt.kind == TypeKind::Function && i < dt.c && (qt_quals(s->type_lists.data[dt.b + i]) & kQualConst) != 0 && canonical_type(s, s->type_lists.data[dt.b + i]).kind == TypeKind::Pointer) own |= kQualConst;
             // A parameter's own qualifiers are dropped, but for a pointer's, which the name
             // keeps ("T* const p" is "Q"); an array is a pointer to its element and a function
             // a pointer to it.

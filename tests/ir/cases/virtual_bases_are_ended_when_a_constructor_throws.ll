@@ -324,7 +324,7 @@ L2:
   ret i32 %t5
 L3:
   %cl3 = cleanuppad within none []
-  call void @"??3@YAXPEAX@Z"(ptr %t0) [ "funclet"(token %cl3) ]
+  call void @"??3@YAXPEAX_K@Z"(ptr %t0, i64 32) [ "funclet"(token %cl3) ]
   cleanupret from %cl3 unwind label %L1
 }
 
@@ -1784,8 +1784,6 @@ declare void @__std_terminate()
 declare void @_CxxThrowException(ptr, ptr)
 
 declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
-
-declare dso_local void @"??3@YAXPEAX@Z"(ptr)
 
 declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 

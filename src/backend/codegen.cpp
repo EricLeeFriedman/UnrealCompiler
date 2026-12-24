@@ -336,6 +336,8 @@ bool known_value(FnCg* c, Operand o, TypeId type, u32* budget, i64* out) {
     u32 at = op_payload(o) - 1;
     const Inst& inst = c->insts[at];
     i64 a = 0, b = 0;
+    // (One of 32 bits may stand for itself with zeroes above: drop_widening.)
+    auto widened = [&](i64 value) { return inst.type == T_I32 && type == T_I64 ? static_cast<i64>(static_cast<u32>(value)) : value; };
     switch (inst.op) {
         case OP_ICMP: {
             if (!known_value(c, inst.a, inst.type, budget, &a) || !known_value(c, inst.b, inst.type, budget, &b)) return false;
@@ -360,7 +362,12 @@ bool known_value(FnCg* c, Operand o, TypeId type, u32* budget, i64* out) {
         }
         case OP_XOR: case OP_AND: case OP_OR:
             if (!known_value(c, inst.a, inst.type, budget, &a) || !known_value(c, inst.b, inst.type, budget, &b)) return false;
-            *out = inst.op == OP_XOR ? a ^ b : inst.op == OP_AND ? a & b : a | b;
+            *out = widened(inst.op == OP_XOR ? a ^ b : inst.op == OP_AND ? a & b : a | b);
+            return true;
+        case OP_ZEXT:
+            // (Seen through, as it may be gone the next time this is asked.)
+            if (inst.b != T_I32 || inst.type != T_I64 || !known_value(c, inst.a, inst.b, budget, &a)) return false;
+            *out = static_cast<i64>(static_cast<u32>(a));
             return true;
         case OP_PHI: {
             // The same from every block that can go to this one.
@@ -373,7 +380,7 @@ bool known_value(FnCg* c, Operand o, TypeId type, u32* budget, i64* out) {
                 if (!known_value(c, from[2 * e], inst.type, budget, &b) || (found++ != 0 && a != b)) return false;
                 a = b;
             }
-            *out = a;
+            *out = widened(a);
             return found != 0;
         }
         default: return false;
@@ -1130,9 +1137,67 @@ void compare_with(FnCg* c, Reg r, u32 size, u64 value) {
     }
 }
 
-// Cases sorted[lo, hi) of a switch on `r`: a jump table when they are dense, else by halves.
+constexpr u32 MOST_ASKED = 3;  // places that one row of cases goes to when bits say which
+
+// The end of the longest row of cases from sorted[lo] on that bits can tell apart: the values are less than 64 apart, and there are
+// enough of them for each place they go to that this takes fewer instructions than a compare for each. `lo` when there is none.
+u32 cases_in_bits(const Case* cases, u32 lo, u32 hi) {
+    u32 targets[MOST_ASKED] = {}, count = 0, end = lo;
+    for (u32 k = lo; k < hi && cases[k].value - cases[lo].value < 64; k++) {
+        u32 t = 0;
+        while (t < count && targets[t] != cases[k].target) t++;
+        if (t == MOST_ASKED) break;
+        if (t == count) targets[count++] = cases[k].target;
+        if (k + 1 - lo >= 2 * count + 1) end = k + 1;
+    }
+    return end;
+}
+
+// Goes where cases sorted[lo, hi) do, which are less than 64 apart: a bit of a constant for each value says so. Other numbers go to
+// `otherwise`, or, when `falls`, on to what comes next, which may be as well what `otherwise` is.
+void gen_cases_in_bits(FnCg* c, Reg r, Reg spare, u32 size, u32 otherwise, const Case* cases, u32 lo, u32 hi, bool falls) {
+    Asm* a = &c->a;
+    // (Of small numbers the bits are those of the numbers themselves.)
+    const u64 lowest = cases[hi - 1].value < 64 ? 0 : cases[lo].value;
+    const u64 range = cases[hi - 1].value - lowest;
+    Reg from = r;
+    if (lowest) {
+        from = spare;
+        if (static_cast<i64>(lowest) == static_cast<i32>(lowest) && lowest != static_cast<u64>(INT32_MIN)) {
+            x_rm(a, size == 8 ? X_LEA : 0x8D, spare, mem_base(r, -static_cast<i32>(lowest)));
+        } else {
+            mov_ri(a, spare, u64{0} - lowest);
+            alu_rr(a, ALU_ADD, size, spare, r);
+        }
+    }
+    alu_ri(a, ALU_CMP, size, from, static_cast<i32>(range));
+    jcc_to(a, CC_A, otherwise);
+    u64 asked = 0;
+    for (u32 k = lo; k < hi; k++) {
+        if (asked >> (cases[k].value - lowest) & 1) continue;
+        u64 mask = 0;
+        for (u32 n = k; n < hi; n++) {
+            if (cases[n].target == cases[k].target) mask |= u64{1} << (cases[n].value - lowest);
+        }
+        asked |= mask;
+        mov_ri(a, SCRATCH, mask);
+        x_rr(a, x_size(E_0F | 0xA3, range >= 32 ? 8 : 4), from, SCRATCH);  // bt (which of 32 bits would be asked of 32 as well)
+        jcc_to(a, CC_B, cases[k].target);
+    }
+    if (!falls) jmp_to(a, otherwise);
+}
+
+// Cases sorted[lo, hi) of a switch on `r`: by bits when they go to few places, a jump table when they are dense, else by halves.
 void gen_cases(FnCg* c, Reg r, Reg spare, u32 size, u32 otherwise, const Case* cases, u32 lo, u32 hi, Array<Table>* tables) {
     Asm* a = &c->a;
+    if (const u32 end = cases_in_bits(cases, lo, hi); end > lo && end == hi) {
+        return gen_cases_in_bits(c, r, spare, size, otherwise, cases, lo, hi, false);
+    } else if (end > lo && hi - end <= 3) {
+        const u32 rest = asm_label(a);
+        gen_cases_in_bits(c, r, spare, size, rest, cases, lo, end, true);
+        asm_bind(a, rest);
+        lo = end;
+    }
     if (hi - lo <= 3) {
         for (u32 k = lo; k < hi; k++) {
             compare_with(c, r, size, cases[k].value);
@@ -1163,7 +1228,13 @@ void gen_cases(FnCg* c, Reg r, Reg spare, u32 size, u32 otherwise, const Case* c
         tables->push(table);
         return;
     }
+    // (A row that bits tell apart stays together.)
     u32 middle = lo + (hi - lo) / 2;
+    for (u32 k = lo, end = lo; k < middle; k = end) {
+        end = cases_in_bits(cases, k, hi);
+        if (end == k) end++;
+        if (end > middle) middle = end == hi || (k > lo && middle - k < end - middle) ? k : end;
+    }
     u32 upper = asm_label(a);
     compare_with(c, r, size, cases[middle].value);
     jcc_to(a, CC_AE, upper);
@@ -1564,6 +1635,13 @@ bool goes_to(const FnCg* c, u32 target, u32 label) {
     return next != end && next->offset == at + 1 && next->target == (label | JUMP_BIT);
 }
 
+// Whether a call that a handler may be for returns to `offset`.
+bool returns_at(const FnCg* c, u32 offset) {
+    const EhCall *begin = c->eh_calls.data, *end = begin + c->eh_calls.count;
+    const EhCall* call = std::lower_bound(begin, end, offset, [](const EhCall& x, u32 at) { return x.end < at; });
+    return call != end && call->end == offset;
+}
+
 // Jumps are written with a distance of four bytes, since most go to code that is not there yet. Now that
 // all of it is, those that go less than 128 bytes get the form with one, and everything after them moves up. The code
 // goes `after` a prologue of that many bytes, so where a loop starts at a multiple of LOOP_ALIGN is known only now.
@@ -1604,8 +1682,8 @@ void shorten_jumps(FnCg* c, u32 after) {
         while (edits[k].is_pad) k++;
         Edit* e = &edits[k++];
         u32 to = fixup_place(c, fix.target), n = edits_before(to);
-        // One to what comes next is left out. (Not where handlers go by the address a call returns to.)
-        if (e->size == 5 && to == e->end && !c->eh) {
+        // One to what comes next is left out. (Not after a call that may throw: handlers go by the address it returns to.)
+        if (e->size == 5 && to == e->end && !returns_at(c, e->end - e->size)) {
             fix.offset = NO_FIELD;
             e->new_size = 0;
             any = true;

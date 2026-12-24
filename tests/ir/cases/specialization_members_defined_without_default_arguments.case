@@ -1,0 +1,26 @@
+// "D<A>::h" defines a member of the specialization declared as "D<A, void>", also when the specialization came before the
+// primary template's definition (llvm::DenseMapInfo).
+template <class T, class E = void> struct D;
+struct A { int v; };
+struct B { int v; };
+template <> struct D<A, void> { static unsigned h(int); static unsigned g(int); static int s; };
+template <> struct D<B, void> { static unsigned h(int); static unsigned g(int); void m(); static int s; int z; };
+template <class T, class E> struct D { static unsigned h(int); int z; };
+template <class T, class E> unsigned D<T, E>::h(int k) { return k + 9; }
+template <> struct D<int, void> { static unsigned h(int); static unsigned g(int); };
+unsigned D<A, void>::h(int k) { return k + 1; }
+unsigned D<A>::g(int k) { return k + 2; }
+unsigned D<B>::h(int k) { return k + 3; }
+unsigned D<B, void>::g(int k) { return k + 4; }
+void D<B>::m() { z = s; }
+int D<B, void>::s = 3;
+int D<A>::s = 4;
+unsigned D<int, void>::h(int k) { return k + 5; }
+unsigned D<int>::g(int k) { return k + 6; }
+
+int run() {
+    D<B> b;
+    b.m();
+    return D<char>::h(0) + D<A>::h(1) * 10 + D<A>::g(0) * 100 + D<B>::h(1) * 1000 + D<B>::g(0) * 10000 +
+           D<int>::h(0) * 100000 + D<int>::g(0) * 1000000 + D<A>::s + b.z;
+}

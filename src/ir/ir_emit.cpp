@@ -85,6 +85,7 @@ struct DeclaredSpecials {
     bool deleted[kSpecialDestructor + 1];
     bool any_constructor;
     bool callable_empty;  // a constructor that can be called with no arguments
+    bool defaults_given;  // one of those that is not the plain "D()": a template, or "D(int v = 7)"
 };
 UC_ASSERT_PLAIN_DATA(DeclaredSpecials);
 
@@ -106,7 +107,7 @@ bool scalar_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
 // parts side by side, { T, T }. kMember: a pointer to a member of the Microsoft ABI's virtual or
 // unspecified inheritance model, `bits` fields (2 to 4) of { ptr, i32, ... } for a function (lane_float)
 // and { i32, i32, ... } for data; null is the last field -1 (a function: its pointer null).
-// kHva: a homogeneous aggregate __vectorcall passes in vector registers, as an array of them: `bits` is
+// kHva: a homogeneous aggregate __vectorcall passes in vector registers, as a struct of them: `bits` is
 // its element's number (hva_element) times 8, plus how many there are.
 enum : u8 { kNone, kVoid, kBool, kInt, kFloat, kPointer, kVector, kPair, kComplex, kMember, kHva };
 enum : u32 { kNoLabel = 0xFFFFFFFFu };
@@ -364,6 +365,7 @@ struct Module {
     Array<Str> global_init_names;  //   each one's name ("global.init.<n>", or for an inline variable "??__E" and its name),
     Array<Str> global_init_keys;   //   and for an inline variable that variable's name, the comdat that keeps it; else empty
     Array<u32> global_init_priorities;  //   and the priority its variable's "__attribute__((init_priority(n)))" gives, 65535 if none
+    Array<u32> global_init_orders;      //   and its variable's declaration, ~0u for a template's instance and the like
     Array<Str> attribute_ctors;    // C functions declared "__attribute__((constructor))", which run when the program starts too
     Array<u32> attribute_ctor_priorities;  // ... and the priority each gives, 65535 if none
     Array<Str> attribute_dtors;    // C functions declared "__attribute__((destructor))", which run when it ends
@@ -400,6 +402,7 @@ enum : u32 {
     kCallDeleteArrayAligned = 4,
     kCallGuardAbort = 5,
     kCallClearBit = 6,      // none: this thread's bit for a thread_local variable is cleared, `temp_at` the instruction
+    kCallWritten = 7,       // the callee and its arguments, which the caller has had declared
     kCallFirstDelete = 16,  // and on: Module::given_back_by's, `temp_at` its arguments in their parentheses
 };
 
@@ -515,6 +518,7 @@ struct Emit {
     u32 static_member_count; //   member is bound to is a variable of the module that lives as long as it
     bool static_thread;      //   (each thread's own: that variable is thread_local)
     bool move_value;       // the object value_into is asked to make next is moved from what it is given
+    bool flushing_over_parts;  // flush_temps has parts listed above the temporary being destroyed
     bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
                            //   object, whose virtual bases are not this one's to make or end
     bool copy_nonconst;    // set while the parts of a class whose implicit copy takes "C&" are copied: their source is not const
@@ -961,7 +965,8 @@ const char* reg_type(Scalar sc) {
         case kPointer: return "ptr";
         case kPair: return "{ ptr, i32 }";
         case kHva: {
-#define UC_HVA(T) {"[1 x " T "]", "[2 x " T "]", "[3 x " T "]", "[4 x " T "]"}
+// (A struct, not an array: only of a struct does LLVM, and our backend, take "inreg" to mean a homogeneous aggregate.)
+#define UC_HVA(T) {"{ " T " }", "{ " T ", " T " }", "{ " T ", " T ", " T " }", "{ " T ", " T ", " T ", " T " }"}
             static const char* const arrays[kHvaElements][4] = {UC_HVA("float"), UC_HVA("double"), UC_HVA("<4 x float>"), UC_HVA("<2 x double>"), UC_HVA("<16 x i8>"), UC_HVA("<8 x i16>"),
                                                                 UC_HVA("<4 x i32>"), UC_HVA("<2 x i64>"), UC_HVA("<8 x float>"), UC_HVA("<4 x double>"), UC_HVA("<32 x i8>"), UC_HVA("<16 x i16>"),
                                                                 UC_HVA("<8 x i32>"), UC_HVA("<4 x i64>")};
@@ -1099,16 +1104,16 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
                 u32 index = 0;
                 // (The slot's function is its own class's: where it takes "this" is in an
                 // object of that class, which is the base this table is from or a class
-                // derived from it, at the same place; or, for an override of functions of two
-                // bases, before it, which a thunk adjusts.)
+                // derived from it, at the same place; or elsewhere (an override of functions of
+                // two bases, or of a virtual base's), which a thunk adjusts.)
                 const Parser* pp = s->p;
                 u32 owner = pp->decls.data[slot.decl].parent;
                 Why owner_why = Why::None;
                 const RecordLayout* ol = owner != 0 ? layout_of(s, tag_key(s, owner), slot.inst, &owner_why) : nullptr;
                 u64 owner_at = 0;
-                ok = ol != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) && place <= tables.data[t].offset &&
-                     (part_layout_at(s, layout, ol, tables.data[t].offset - place) ||
-                      (part_layout_place(s, layout, ol, &owner_at) && owner_at + place < tables.data[t].offset));
+                ok = ol != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) &&
+                     ((place <= tables.data[t].offset && part_layout_at(s, layout, ol, tables.data[t].offset - place)) ||
+                      (part_layout_place(s, layout, ol, &owner_at) && owner_at + place != tables.data[t].offset));
             }
         }
         temp_end(temp);
@@ -1641,6 +1646,16 @@ bool vbptr_maker_place(Sema* s, QualType cls, u32* at) {
 // base, its vbtable entry, and the part's offset within it.
 bool vbase_place(Sema* s, const RecordLayout* layout, u32 cls, const RecordLayout* target, const RecordLayout** vbase, u32* index, u64* within) {
     if (layout->vbase_count == 0 || !(layout->flags & kLayoutVbptr)) return false;
+    // (A base of the class's own before one inside another, as base_layout_place chooses.)
+    for (u32 i = 0; target != nullptr && i < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        if (layout_of(s, base.decl, base.inst, &why) != target) continue;
+        if (i + layout->vbase_count < layout->base_count) return false;
+        *vbase = target;
+        *within = 0;
+        return vbtable_index(s, layout, target, index, 0);
+    }
     for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
@@ -2296,6 +2311,8 @@ bool class_offset(Sema* s, QualType from, QualType to, u64* offset, bool* down) 
     const RecordLayout* b = sema_type_layout(s, to, &why);
     *down = false;
     if (a == nullptr || b == nullptr) return false;
+    // (A virtual base that another base has a part of too: the virtual one, whose place the object's vbtable says.)
+    if (a->vbase_count != 0 && in_virtual_base(s, from, to)) return false;
     // The base that is that very class first: of two bases that are instances of one
     // template, "E<int, 0>" and "E<long, 1>", the one meant.
     if (base_layout_place(s, a, b, offset, 0)) return true;
@@ -3212,7 +3229,8 @@ Str table_address(Emit* e, Str object, const RecordLayout* layout, u64 offset) {
         const BasePlace base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
         const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        if (bl == nullptr || base.offset > offset || offset - base.offset >= (bl->nv_size != 0 ? bl->nv_size : 1)) continue;
+        // (An empty virtual base may be where one with a table is: the table is not in it.)
+        if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || base.offset > offset || offset - base.offset >= (bl->nv_size != 0 ? bl->nv_size : 1)) continue;
         u32 index = 0;
         if (!vbtable_index(s, layout, bl, &index, 0)) {
             fail(e, "a table of virtual functions in a virtual base whose place is not known");
@@ -3567,7 +3585,23 @@ u32 address_align(Emit* e, Str address, u32 align) {
     return known != nullptr && *known < align ? *known : align;
 }
 
-void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assign = false) {
+// Whether a member of the class of `layout`, or of a member of its, is volatile.
+static bool has_volatile_member(Sema* s, const RecordLayout* layout, u32 depth) {
+    for (u32 i = 0; i < layout->field_count && depth < 64; ++i) {
+        QualType type = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        QualType held = canonical(s, type);
+        while (canonical_type(s, held).kind == TypeKind::Array) held = canonical(s, canonical_type(s, held).a | (held & kQualMask));
+        if (qt_quals(held) & kQualVolatile) return true;
+        Why why = Why::None;
+        const Type t = canonical_type(s, held);
+        const RecordLayout* inner = t.kind == TypeKind::Record ? layout_of(s, t.a, t.d, &why) : nullptr;
+        if (inner != nullptr && has_volatile_member(s, inner, depth + 1)) return true;
+    }
+    return false;
+}
+
+void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assign = false, bool of_volatile = false) {
     if (e->why != nullptr || layout->size == 0) return;
     if (from.len != 0 && !bytes_class(e->s, layout, 0)) {
         // A class with a copy of its own, or members that have: not its bytes.
@@ -3586,8 +3620,11 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
             kept = temp_name(e);
             putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(kept), S(to));
         }
-        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", address_align(e, to, layout->align), S(to),
-             address_align(e, from, layout->align), S(from), layout->size);
+        // (In C, a copy from or to a volatile object, or of a structure with a volatile member,
+        // is a volatile access, as clang has it.)
+        const bool access = e->s->p->lang_c && (of_volatile || has_volatile_member(e->s, layout, 0));
+        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 %s)\n", address_align(e, to, layout->align), S(to),
+             address_align(e, from, layout->align), S(from), layout->size, access ? "true" : "false");
         if (kept.len != 0) {
             putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(kept), S(to));
         } else {
@@ -3960,6 +3997,9 @@ void call_special(Emit* e, QualType type, u32 kind, Str to, Str from, bool part)
 }
 
 void destroy_object(Emit* e, Str address, QualType type, u32 depth);
+// Notes that a call of the destructor `fn` may throw: it is "noexcept(false)".
+static void note_destructor_throws(Emit* e, u32 fn, u32 inst);
+static void list_parts_before(Emit* e, Str address, const RecordLayout* layout, u32 bases, u32 fields);
 
 // The first so many of the elements at `array`, objects of type `element`, are destroyed, last first: as many as the slot `index` says,
 // which counts down.
@@ -4051,8 +4091,15 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
         }
         // (An array of those arrays: still no elements.)
         if (element_size == 0) return;
+        // (Where an element's destructor may throw, the ones before it are still destroyed.)
+        const bool may_throw = ending_throws(s, element) == 1;
+        const u32 before = e->temp_count;
         if (array.b <= 4) {
-            for (u32 i = array.b; i-- > 0 && e->why == nullptr;) destroy_object(e, offset_address(e, address, u64{i} * element_size), element, depth + 1);
+            for (u32 i = array.b; i-- > 0 && e->why == nullptr;) {
+                for (u32 j = 0; may_throw && j < i; ++j) made_part(e, address, u64{j} * element_size, element);
+                destroy_object(e, offset_address(e, address, u64{i} * element_size), element, depth + 1);
+                if (may_throw) parts_done(e, before);
+            }
             return;
         }
         // (A longer one in a loop, its index counting down.)
@@ -4060,7 +4107,9 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store i64 %u, ptr %.*s, align 8\n", array.b, S(index));
+        if (may_throw) made_part(e, address, 0, element, index);
         destroy_counted(e, address, element, index, depth);
+        if (may_throw) parts_done(e, before);
         return;
     }
     if (canonical_type(s, type).kind != TypeKind::Record || depth > kMaxObjectNesting) {
@@ -4075,41 +4124,80 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
     }
     const RecordLayout layout = *found;
     u32 own = own_special(s, &layout, kNameDestructor);
+    // (Where a destructor in it may throw, what is not yet ended is still destroyed.)
+    const bool may_throw = ending_throws(s, type) == 1;
+    const u32 whole = e->temp_count;
+    const RecordLayout* order[32];  // plain-data-ok: filled to vbases by collect_vbases, for a class with virtual bases only
+    u32 vbase_listed[32];           // plain-data-ok: where each is among the temporaries, filled where it is read
+    u32 vbases = 0;
+    if (!part && layout.vbase_count != 0 && !collect_vbases(s, &layout, order, &vbases, 32, 0)) {
+        fail(e, "an object with more virtual bases than are followed");
+        return;
+    }
+    for (u32 i = 0; may_throw && !e->flushing_over_parts && i < vbases; ++i) {
+        u64 offset = 0;
+        vbase_listed[i] = e->temp_count;
+        if (vbase_offset(s, &layout, order[i], &offset)) made_part(e, address, offset, layout_type(s, order[i]), Str{}, kPartBase);
+    }
     if (own != 0) {
         special_call(e, own, layout.inst, address, Str{});
+        if (e->why == nullptr && ending_throws(s, type) == 1) note_destructor_throws(e, own, layout.inst);
     } else {
+        // (Before each, the bases and members that are ended after it.)
+        const bool listing = may_throw && !e->flushing_over_parts;
+        const u32 direct = layout.base_count - layout.vbase_count;
         for (u32 i = layout.field_count; i-- > 0 && e->why == nullptr;) {
             u32 field = s->field_decls.data[layout.first_field + i];
             if (p->decls.data[field].kind != DeclKind::Field) continue;
             QualType field_type = decl_type(s, field, layout.inst);
             if (!needs_destruction(s, field_type, 0)) continue;
+            const u32 before = e->temp_count;
+            if (listing) list_parts_before(e, address, &layout, direct, i);
             destroy_object(e, offset_address(e, address, s->field_offsets.data[layout.first_field + i] / 8), field_type & ~kQualMask, depth + 1);
+            if (listing) parts_done(e, before);
         }
-        for (u32 i = layout.base_count - layout.vbase_count; i-- > 0 && e->why == nullptr;) {
+        for (u32 i = direct; i-- > 0 && e->why == nullptr;) {
             const BasePlace base = s->bases.data[layout.first_base + i];
             const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
             if (bl == nullptr) continue;
+            const u32 before = e->temp_count;
+            if (listing) list_parts_before(e, address, &layout, i, 0);
             e->part = true;
             destroy_object(e, offset_address(e, address, base.offset), layout_type(s, bl), depth + 1);
+            if (listing) parts_done(e, before);
         }
     }
     // The whole object's virtual bases, last made first, after the rest (as "??_D" ends them):
     // a part's are not its own to end.
     if (part || layout.vbase_count == 0) return;
-    const RecordLayout* order[32] = {};
-    u32 vbases = 0;
-    if (!collect_vbases(s, &layout, order, &vbases, 32, 0)) {
-        fail(e, "an object with more virtual bases than are followed");
-        return;
-    }
     for (u32 i = vbases; i-- > 0 && e->why == nullptr;) {
         u64 offset = 0;
         if (!vbase_offset(s, &layout, order[i], &offset)) {
             fail(e, "a virtual base whose place is not known");
             return;
         }
+        if (may_throw && !e->flushing_over_parts) parts_done(e, vbase_listed[i] > whole ? vbase_listed[i] : whole);
         e->part = true;
         destroy_object(e, offset_address(e, address, offset), layout_type(s, order[i]), depth + 1);
+    }
+}
+
+// Lists the first `bases` non-virtual bases of the object of `layout`'s class at `address`, and
+// its first `fields` members, as what an exception from here on destroys.
+static void list_parts_before(Emit* e, Str address, const RecordLayout* layout, u32 bases, u32 fields) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    for (u32 i = 0; i < bases && e->why == nullptr; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl != nullptr) made_base(e, address, base.offset, layout_type(s, bl), bl->vbase_count != 0);
+    }
+    for (u32 i = 0; i < fields && e->why == nullptr; ++i) {
+        const u32 field = s->field_decls.data[layout->first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) continue;
+        const QualType type = decl_type(s, field, layout->inst);
+        if (needs_destruction(s, type, 0)) made_part(e, address, s->field_offsets.data[layout->first_field + i] / 8, type & ~kQualMask);
     }
 }
 
@@ -4715,13 +4803,13 @@ static void made_base(Emit* e, Str to, u64 offset, QualType type, bool has_virtu
 }
 
 // An exception from here on makes the call `call` of the function `which` says (kCall...), until parts_done.
-static void call_if_thrown(Emit* e, u32 which, Str call) {
+static void call_if_thrown(Emit* e, u32 which, Str call, Str flag = Str{}) {
     if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr) return;
     if (e->temp_count == kMaxTemps) return (void)fail(e, "this many things to undo as an exception passes");
     const u32 i = e->temp_count++;
     e->stacks.temp_at[i] = call;
     e->stacks.temp_type[i] = which;
-    e->stacks.temp_flag[i] = Str{};
+    e->stacks.temp_flag[i] = flag;
     e->stacks.temp_held[i] = Str{};
     e->stacks.temp_part[i] = kPartCall;
     e->stacks.temp_eh_key[i] = nullptr;
@@ -4794,6 +4882,10 @@ void flush_temps(Emit* e) {
             continue;
         }
         if (e->terminated) continue;
+        // (A "noexcept(false)" destructor: what it throws destroys those made before its temporary.)
+        if (e->m->unwind && ending_throws(e->s, e->stacks.temp_type[i]) == 1) eh_mark(e);
+        // (Parts kept above the temporaries: nothing more can be listed over them.)
+        e->flushing_over_parts = kept != all;
         const Str flag = e->stacks.temp_flag[i];
         if (flag.len == 0) {
             destroy_object(e, e->stacks.temp_at[i], e->stacks.temp_type[i], 0);
@@ -4801,6 +4893,7 @@ void flush_temps(Emit* e) {
             destroy_if_made(e, e->stacks.temp_at[i], e->stacks.temp_held[i], flag, e->stacks.temp_type[i]);
         }
     }
+    e->flushing_over_parts = false;
     e->temp_count = e->temp_floor;
     for (; kept < all && e->why == nullptr; ++kept) {
         if (kept != e->temp_count) temp_moved(e, kept, e->temp_count);
@@ -4841,8 +4934,15 @@ void params_destroyed_first_to_last(Emit* e, u32 from) {
 // Destroys the variables made since `down_to` of them were alive, last made first. They stay
 // listed: this is one way out of their block, and there may be others.
 void destroy_down_to(Emit* e, u32 down_to) {
-    for (u32 i = e->clean_count; i-- > down_to && e->why == nullptr;) {
+    const u32 alive = e->clean_count;
+    for (u32 i = alive; i-- > down_to && e->why == nullptr;) {
         const bool is_finally = e->clean_type[i] == 0 && e->clean_fn[i].len != 0 && e->clean_at[i].len == 0;
+        if (!e->seh_personality && e->m->unwind && e->clean_type[i] != 0 && ending_throws(e->s, e->clean_type[i]) == 1) {
+            // (What a "noexcept(false)" destructor throws goes on from before its object was made:
+            // it is not destroyed twice.)
+            e->clean_count = i;
+            eh_mark(e);
+        }
         if (e->seh_personality && (is_finally || e->clean_eh_key[i] == e->clean_made_as[i])) {
             // (Beside a "__try" any call may throw, a destructor's too. What it throws goes on from
             // before the object was made: it is not destroyed twice.)
@@ -4874,6 +4974,10 @@ void destroy_down_to(Emit* e, u32 down_to) {
         destroy_object(e, e->clean_at[i], e->clean_type[i], 0);
     }
     e->eh_leaving = false;
+    if (e->clean_count != alive) {
+        e->clean_count = alive;
+        eh_mark(e);
+    }
 }
 
 // Before a return: everything alive is destroyed.
@@ -5307,14 +5411,18 @@ Val rvalue(Emit* e, u32 node) {
 Val arrow_object(Emit* e, u32 node) {
     Sema* s = e->s;
     Val v = expr(e, node);
+    bool passing = false;  // the object is what an operator-> returned by value
     for (u32 steps = 0; e->why == nullptr && v.scalar.kind == kNone && canonical_type(s, v.type).kind == TypeKind::Record; ++steps) {
         if (!v.is_lvalue || steps == 8) return fail(e, "-> on a temporary object");
         u32 inst = 0;
-        u32 fn = body_arrow_function(s, v.type, &inst);
+        const QualType object = steps == 0 ? object_as(e, node, v) : passing ? type_reference(s, v.type, true) : v.type;
+        u32 fn = body_arrow_function(s, object, &inst);
         if (fn == 0) return fail(e, "-> on an object whose operator-> is not decided");
         QualType type = expr_decl_type(s, fn, inst);
         if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return fail(e, "-> on an object whose operator-> is not decided");
-        v = member_result(e, v, fn, inst, canonical_type(s, type).a);
+        const QualType result = canonical_type(s, type).a;
+        passing = canonical_type(s, result).kind != TypeKind::LValueRef;
+        v = member_result(e, v, fn, inst, result);
     }
     if (e->why != nullptr) return Val{};
     return v.is_lvalue ? load(e, v) : v;
@@ -5440,6 +5548,18 @@ bool variable_array_size(Emit* e, QualType type, Val* size);
 Str variable_bytes(Emit* e, QualType type, u32 depth);
 
 // A vector from a list of its elements, "{a, b, c, d}": those, and zeros after them.
+// Whether the braces at `list`, for a vector, hold its elements: "{1}" does, as "{1, 2}" does, and "{v}" of a
+// vector is v.
+static bool lists_elements(Emit* e, u32 list) {
+    const Parser* p = e->s->p;
+    const Node& n = p->nodes.data[list];
+    if (n.first == 0) return false;
+    if (n.first != n.last) return true;
+    if (p->nodes.data[n.first].kind == NodeKind::InitList) return false;
+    const Expr item = body_expr(&e->typer, n.first);
+    return item.type != 0 && !is_unresolved(e->s, item.type) && canonical_type(e->s, item.type).kind != TypeKind::Vector;
+}
+
 Val vector_from_list(Emit* e, QualType type, u32 list) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -6081,6 +6201,11 @@ Str mangled(Emit* e, u32 decl, u32 inst) {
     u64 start = arena_pos(e->scratch);
     if (!sema_mangle(e->s, decl, inst, e->scratch)) return Str{};
     return Str{reinterpret_cast<const char*>(e->scratch->base) + start, arena_pos(e->scratch) - start};
+}
+
+static void note_destructor_throws(Emit* e, u32 fn, u32 inst) {
+    Used* used = find_used(e->m, mangled(e, fn, inst));
+    if (used != nullptr) used->throws = 2;
 }
 
 // The scope function `fn` is a member of: a function template's function is where its
@@ -7586,6 +7711,8 @@ static bool static_member_named(Emit* e, u32 node, u32* decl, u32* inst) {
 // template, "template<> int A<short>::v;", with a definition or only declared.
 static bool static_member_specialized(Sema* s, u32 member, u32 inst) {
     const Decl& d = s->p->decls.data[member];
+    // ("constexpr const char* A<short>::spec;" of a class "template<> struct A<short>" says again what the class defines.)
+    if (!(s->p->scopes.data[d.scope].flags & kScopeTemplated) && (has_specifier(s, member, Kw::constexpr_) || has_specifier(s, member, Kw::inline_))) return false;
     outside_definitions(s);
     const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
     for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
@@ -9675,6 +9802,24 @@ Val binary_expr(Emit* e, u32 node) {
         }
     }
     if ((op == Tok::EqualEqual || op == Tok::ExclaimEqual) && a.type != 0 && b.type != 0) {
+        // Pointers to members of two classes, one a base of the other, "gd == &B::b" with gd an
+        // "int Derived::*": both as pointers to members of the derived one, [expr.eq]/3.
+        const Type ma = canonical_type(s, a.type);
+        const Type mb = canonical_type(s, b.type);
+        if (ma.kind == TypeKind::MemberPointer && mb.kind == TypeKind::MemberPointer) {
+            const QualType ca = canonical(s, ma.b) & ~kQualMask;
+            const QualType cb = canonical(s, mb.b) & ~kQualMask;
+            u64 offset = 0;
+            bool down = false;
+            if (ca != cb && class_offset(s, ca, cb, &offset, &down)) {
+                if (down) {
+                    a = convert(e, a, b.type & ~kQualMask, false);
+                } else {
+                    b = convert(e, b, a.type & ~kQualMask, false);
+                }
+                if (e->why != nullptr) return Val{};
+            }
+        }
         // A pointer to a data member compared with null: with -1.
         bool a_member = canonical_type(s, a.type).kind == TypeKind::MemberPointer && (a.scalar.kind == kInt || a.scalar.kind == kMember);
         bool b_member = canonical_type(s, b.type).kind == TypeKind::MemberPointer && (b.scalar.kind == kInt || b.scalar.kind == kMember);
@@ -10198,7 +10343,7 @@ Val assign_expr(Emit* e, u32 node) {
             // (What is not an lvalue is moved, where the class is given an operator= that
             // moves: each member by its own function that moves, if it has one.)
             e->moving = body_assignment_moves(&e->typer, node);
-            copy_bytes(e, left.text, from.text, layout, true);
+            copy_bytes(e, left.text, from.text, layout, true, is_volatile(e, left) || is_volatile(e, from));
             e->moving = false;
             return left;
         }
@@ -11620,7 +11765,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             Why vb_why = Why::None;
             const RecordLayout* bl = layout_of(s, base.decl, base.inst, &vb_why);
             u32 index = 0;
-            if (bl == nullptr || base.offset > table_at || table_at - base.offset >= (bl->vbase_count != 0 ? bl->nv_size : bl->size)) continue;
+            if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || base.offset > table_at || table_at - base.offset >= (bl->vbase_count != 0 ? bl->nv_size : bl->size)) continue;
             if (!(copy.flags & kLayoutVbptr) || !vbtable_index(s, &copy, bl, &index, 0)) break;
             object = offset_address(e, virtual_base_address(e, object, copy.vbptr_offset, index), table_at - base.offset);
             found = true;
@@ -14434,7 +14579,9 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     // (__builtin_verbose_trap's two strings say why, for a debugger: the trap is what is generated.)
     bool verbose_trap = str_eq(name, str_lit("__builtin_verbose_trap")) && argc == 2;
     if (verbose_trap) name = str_lit("__builtin_trap");
-    if ((str_eq(name, str_lit("__builtin_unreachable")) || str_eq(name, str_lit("__builtin_trap")) || str_eq(name, str_lit("__debugbreak"))) && (argc == 0 || verbose_trap)) {
+    if ((str_eq(name, str_lit("__builtin_unreachable")) || str_eq(name, str_lit("__builtin_trap")) || str_eq(name, str_lit("__debugbreak")) ||
+         str_eq(name, str_lit("__builtin_debugtrap"))) &&
+        (argc == 0 || verbose_trap)) {
         ensure_block(e);
         if (str_eq(name, str_lit("__builtin_unreachable"))) {
             put(e->out, str_lit("  unreachable\n"));
@@ -14484,6 +14631,12 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         // Memory is not to be reordered across it by the compiler: a fence for this thread.
         ensure_block(e);
         put(e->out, str_lit("  fence syncscope(\"singlethread\") seq_cst\n"));
+        return v;
+    }
+    if (str_eq(name, str_lit("__faststorefence")) && argc == 0) {
+        // Stores before it are seen before any load after it: a full fence, as clang-cl has it.
+        ensure_block(e);
+        put(e->out, str_lit("  fence seq_cst\n"));
         return v;
     }
     {
@@ -15070,6 +15223,35 @@ static bool is_destroying_delete(Sema* s, const Type& ft) {
 // one with no placement arguments (`allocator` 0), of the class's own ones the one told the alignment for a type aligned more than
 // the allocator aligns, and one not told the size before one that is. For one with them, the one with the same parameters after the
 // first. 1 if found, 0 if it is the global one that is called, -1 for none.
+// How many templates "operator delete" in `scope` (a class's instance `inst`, or 0) have a specialization of the parameters
+// a placement allocation function of type `like` calls for, [expr.new]: its own, the first a "void*". The one found in *out.
+static int deduced_delete(Sema* s, u32 scope, u32 name, u32 inst, const Type& like, Entity* out) {
+    const Parser* p = s->p;
+    if (like.kind != TypeKind::Function || like.c == 0 || like.c > 16) return 0;
+    QualType params[16] = {};
+    params[0] = type_pointer(s, type_builtin(s, Builtin::Void));
+    for (u32 k = 1; k < like.c; ++k) params[k] = s->type_lists.data[like.b + k];
+    Expr wanted = {};
+    wanted.type = type_function(s, type_builtin(s, Builtin::Void), params, like.c, like.flags & kTypeVariadic);
+    const u32* latest = p->names.find((u64{scope} << 32) | name);
+    int count = 0;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::FunctionTemplate || d.target == 0) continue;
+        u32 made = 0;
+        if (deduce_call(s, x, inst, nullptr, 0, &wanted, kDeduceAddress, &made) != 1 || made == 0) continue;
+        const QualType type = decl_type(s, d.target, made);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        const Type ft = canonical_type(s, type);
+        bool same = ft.kind == TypeKind::Function && ft.c == like.c;
+        for (u32 k = 0; k < like.c && same; ++k) same = canonical(s, s->type_lists.data[ft.b + k]) == canonical(s, params[k]);
+        if (!same) continue;
+        *out = Entity{d.target, made};
+        ++count;
+    }
+    return count;
+}
+
 static int matching_delete(Sema* s, QualType made, bool is_array, bool global, bool over_aligned, u32 allocator, u32 allocator_inst, Entity* out) {
     const Parser* p = s->p;
     const u32 name = is_array ? kNameOperatorDeleteArray : kNameOperatorDelete;
@@ -15087,6 +15269,7 @@ static int matching_delete(Sema* s, QualType made, bool is_array, bool global, b
         if (allocator == 0) return 0;
         if (home_scope(p, allocator).kind == ScopeKind::Class) return -1;  // (its class has none: the global ones take no such arguments)
         scope = p->decls.data[allocator].scope;
+        while (p->scopes.data[scope].kind == ScopeKind::TemplateParams) scope = p->scopes.data[scope].parent;
         inst = 0;
     }
     const u32* latest = p->names.find((u64{scope} << 32) | name);
@@ -15120,6 +15303,11 @@ static int matching_delete(Sema* s, QualType made, bool is_array, bool global, b
         best = fits;
         *out = Entity{x, inst};
     }
+    if (allocator != 0) {
+        const int templates = deduced_delete(s, scope, name, inst, like, out);
+        // (A function and a template's that both match: neither is called, as clang has it.)
+        if (templates != 0) return templates == 1 && best == 0 ? 1 : -1;
+    }
     return best > 0 ? 1 : -1;
 }
 
@@ -15136,7 +15324,10 @@ static void give_back_if_thrown(Emit* e, QualType made, bool is_array, bool glob
             call_if_thrown(e, is_array ? kCallDeleteArrayAligned : kCallDeleteAligned,
                            kept_text(e, "@\"%s@YAXPEAXW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u)", is_array ? "??_V" : "??3", S(memory), align));
         } else {
-            call_if_thrown(e, is_array ? kCallDeleteArray : kCallDelete, kept_text(e, "@\"%s@YAXPEAX@Z\"(ptr %.*s)", is_array ? "??_V" : "??3", S(memory)));
+            // (The sized form, as clang calls it: told the bytes that were asked for.)
+            call_if_thrown(e, kCallWritten, kept_text(e, "@\"%s@YAXPEAX_K@Z\"(ptr %.*s, i64 %.*s)", is_array ? "??_V" : "??3", S(memory), S(bytes)));
+            e->m->uses_delete = e->m->uses_delete || !is_array;
+            e->m->uses_delete_array_sized = e->m->uses_delete_array_sized || is_array;
         }
         return;
     }
@@ -15487,9 +15678,15 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         u32 allocator_inst = 0;
         if (!array && !global && own_allocation(s, made, kNameOperatorNew)) {
             // The class's own "operator new(size_t)": given the size, the memory is what it returns.
-            if (!body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
-                return fail(e, "new of a class with its own operator new");
+            if (!body_callee(&e->typer, node, &allocator, &allocator_inst)) {
+                // (None takes the size alone: an over-aligned class's may be told the alignment only, as below.)
+                const Type made_class = canonical_type(s, made);
+                Why lookup_why = Why::None;
+                if (align <= 16 || lookup_in_class(s, made_class.a, made_class.d, kNameOperatorNew, &allocator, &allocator_inst, &lookup_why, 0) != Found::Yes) {
+                    return fail(e, "new of a class with its own operator new");
+                }
             }
+            if (home_scope(p, allocator).kind != ScopeKind::Class) return fail(e, "new of a class with its own operator new");
             Val alignment = {};
             if (align > 16) {
                 // A type aligned more than the allocator aligns: the class's form told the alignment,
@@ -15506,6 +15703,8 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                         alignment.type = s->type_lists.data[xf.b + 1];
                     }
                 }
+                const Type chosen = canonical_type(s, decl_type(s, allocator, allocator_inst));
+                if (aligned == 0 && chosen.c != 1) return fail(e, "new of a class with its own operator new");
                 if (aligned != 0) {
                     allocator = aligned;
                     char* align_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
@@ -16018,6 +16217,30 @@ Val delete_expr(Emit* e, u32 node) {
         Str index = temp_slot(e, 8, 8);
         if (e->why != nullptr) return Val{};
         putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(length), S(index));
+        // (A destructor that may throw: the rest are still ended and the memory freed.)
+        const bool may_throw = ending_throws(s, held) == 1;
+        const u32 before_parts = e->temp_count;
+        Str bytes = {};
+        Str total = {};
+        if (may_throw) {
+            bytes = temp_name(e);
+            total = temp_name(e);
+            putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(length), static_cast<unsigned long long>(size));
+            putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(total), S(bytes), cookie);
+            if (own_array) {
+                Str args = kept_text(e, "(ptr %.*s", S(memory));
+                if (own_deleter.sized) args = kept_text(e, "%.*s, i64 %.*s", S(args), S(total));
+                if (own_deleter.align_type != 0) args = kept_text(e, "%.*s, i64 %u", S(args), align);
+                call_if_thrown(e, kCallFirstDelete + e->m->given_back_by.push(Entity{own_deleter.fn, own_deleter.inst}), kept_text(e, "%.*s)", S(args)));
+            } else if (align > 16) {
+                call_if_thrown(e, kCallDeleteArrayAligned, kept_text(e, "@\"??_V@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %.*s, i64 %u)", S(memory), S(total), align));
+                e->m->uses_delete_array_sized_aligned = true;
+            } else {
+                call_if_thrown(e, kCallDeleteArray, kept_text(e, "@\"??_V@YAXPEAX_K@Z\"(ptr %.*s, i64 %.*s)", S(memory), S(total)));
+                e->m->uses_delete_array_sized = true;
+            }
+            made_part(e, pointer.text, 0, held, index);
+        }
         u32 head = e->labels++;
         u32 body = e->labels++;
         u32 done = e->labels++;
@@ -16039,10 +16262,14 @@ Val delete_expr(Emit* e, u32 node) {
         ensure_block(e);
         branch(e, head);
         begin_block(e, done);
-        Str bytes = temp_name(e);
-        Str total = temp_name(e);
-        putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(length), static_cast<unsigned long long>(size));
-        putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(total), S(bytes), cookie);
+        if (may_throw) {
+            parts_done(e, before_parts);
+        } else {
+            bytes = temp_name(e);
+            total = temp_name(e);
+            putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(length), static_cast<unsigned long long>(size));
+            putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(total), S(bytes), cookie);
+        }
         if (own_array) {
             call_own_array_delete(e, node, own_deleter, memory, total, align);
             if (e->why != nullptr) return Val{};
@@ -16083,8 +16310,20 @@ Val delete_expr(Emit* e, u32 node) {
             e->m->uses_delete_plain = true;
         }
     } else {
+        // (Its memory is freed though its destructor throws.)
+        const u32 before_delete = e->temp_count;
+        if (is_class && ending_throws(s, held) == 1) {
+            if (align > 16) {
+                call_if_thrown(e, kCallDeleteAligned, kept_text(e, "@\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %llu, i64 %u)", S(pointer.text), static_cast<unsigned long long>(size), align));
+                e->m->uses_delete_aligned = true;
+            } else {
+                call_if_thrown(e, kCallDelete, kept_text(e, "@\"??3@YAXPEAX_K@Z\"(ptr %.*s, i64 %llu)", S(pointer.text), static_cast<unsigned long long>(size)));
+                e->m->uses_delete = true;
+            }
+        }
         if (is_class || canonical_type(s, held).kind == TypeKind::Closure) destroy_object(e, pointer.text, held, 0);
         if (e->why != nullptr) return Val{};
+        parts_done(e, before_delete);
         ensure_block(e);
         if (align > 16) {
             // (A type aligned more than the allocator aligns: the form that is told the alignment.)
@@ -16351,6 +16590,7 @@ Val call_expr(Emit* e, u32 node) {
                         args[argc++] = arg;
                     }
                     e->closure = &call;
+                    e->into = into;  // (a class it returns is made there)
                     return emit_call(e, node, 0, 0, 0, false, args, argc, false);
                 }
             }
@@ -16415,6 +16655,7 @@ Val call_expr(Emit* e, u32 node) {
                 // ("__builtin_memset(p, 0, n)" where nothing declares memset: the function the call itself declares.)
                 const Node& named = p->nodes.data[through];
                 e->args_in_order = argc > 1 && named.kind == NodeKind::Name && named.ref != 0 && expanded_library_call(s, named.ref);
+                e->into = into;  // (a class it returns is made there)
                 return emit_call(e, node, 0, 0, 0, false, args, argc, false);
             }
         }
@@ -16566,7 +16807,7 @@ Val call_expr(Emit* e, u32 node) {
         if (cd.kind == DeclKind::Function && cd.name != 0 && cd.name < kNameSpecial && home_scope(p, callee).kind != ScopeKind::Class) {
             Str text = ident_text(s, cd.name);
             static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
-                                                   "_mm_mfence", "_mm_pause", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
+                                                   "_mm_mfence", "_mm_pause", "__faststorefence", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
                                                    "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh", "_setjmp", "_setjmpex",
                                                    "_exception_info", "_exception_code", "__exception_info", "__exception_code", "_abnormal_termination", "__abnormal_termination", "__rdtsc", "__cpuid", "__cpuidex",
                                                    "_xgetbv", "__readgsqword", "__readgsdword", "__readgsword", "__readgsbyte",
@@ -17123,7 +17364,9 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             // "{}" is a number's zero, "{x}" is x.
             const Node& list = p->nodes.data[item];
             QualType element = c.a & ~kQualMask;
-            if (list.first == 0) {
+            if (canonical_type(s, element).kind == TypeKind::Vector && lists_elements(e, item)) {
+                vector_list_into(e, item, address, element);
+            } else if (list.first == 0) {
                 Val zero = {};
                 zero.type = element;
                 zero.scalar = scalar_of(s, element);
@@ -18010,7 +18253,16 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         e->this_class = type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
         e->this_at = to;
     }
+    // (A default member initializer is a full-expression of its own, [intro.execution]: its temporaries end with it. Not a
+    // reference member's, which may keep one.)
+    const bool own_end = fd.init != 0 && kind != TypeKind::LValueRef && kind != TypeKind::RValueRef;
+    const u32 floor = e->temp_floor;
+    if (own_end) e->temp_floor = e->temp_count;
     default_member_from(e, layout, field, field_type, kind, bits, address);
+    if (own_end) {
+        flush_temps(e);
+        e->temp_floor = floor;
+    }
     e->typer = around;
     e->this_class = this_before;
     e->this_at = at_before;
@@ -18037,7 +18289,7 @@ void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualTyp
         const Node& in = p->nodes.data[init];
         Val value = {};
         Scalar sc = scalar_of(s, field_type);
-        if (sc.kind == kVector && in.kind == NodeKind::InitList && in.first != in.last) {
+        if (sc.kind == kVector && in.kind == NodeKind::InitList && lists_elements(e, init)) {
             // A vector from its elements.
             store(e, vector_from_list(e, field_type, init), address);
             return;
@@ -18398,6 +18650,14 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 converted_into(e, only, source, from, type, converter, converter_inst, to);
                 return;
             }
+        }
+    }
+    if (r.kind != Overload::Chosen && p->lang_c && init != 0) {
+        // (C copies a structure from a volatile one too, which no constructor of C++'s takes.)
+        const Expr given = body_expr(&e->typer, init);
+        if (given.type != 0 && canonical(s, given.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
+            value_into(e, init, to, type);
+            return;
         }
     }
     if (r.kind != Overload::Chosen && p->lang_c && init != 0 && union_from_member(e, type, init, to)) return;
@@ -19071,7 +19331,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         return;
     }
     e->moving = moving;
-    copy_bytes(e, to, from.text, layout);
+    copy_bytes(e, to, from.text, layout, false, is_volatile(e, from));
     e->moving = false;
 }
 
@@ -19370,7 +19630,11 @@ Val cast_expr(Emit* e, u32 node) {
                 u64 offset = 0;
                 bool named = n.kind == NodeKind::NamedCast;
                 bool down = false;
-                if (layout != nullptr && base != nullptr && (base_layout_place(s, layout, base, &offset, 0) || base_place(s, layout, base->decl, &offset, 0, base))) {
+                // (A virtual base is where the object's vbtable says.)
+                const Str part = !(named && kw_at(s, n.tok) == Kw::reinterpret_cast_) ? virtual_base_part(e, object.text, from, to) : Str{};
+                if (part.len != 0) {
+                    v.text = part;
+                } else if (layout != nullptr && base != nullptr && (base_layout_place(s, layout, base, &offset, 0) || base_place(s, layout, base->decl, &offset, 0, base))) {
                     v.text = offset_address(e, object.text, offset);
                 } else if (class_offset(s, from, to, &offset, &down) && down && !(named && kw_at(s, n.tok) == Kw::reinterpret_cast_)) {
                     // To a class derived from the object's: the object the base is part of.
@@ -19548,6 +19812,8 @@ Val subscript_expr(Emit* e, u32 node) {
 Val throw_expr(Emit* e, u32 node);  // (below, with the special members it makes)
 void try_statement(Emit* e, u32 node);
 void try_block(Emit* e, u32 block, u32 ctor, bool rethrow);
+void destructor_parts(Emit* e);
+void destructor_end(Emit* e);
 void seh_try_statement(Emit* e, u32 node);
 namespace {
 
@@ -20445,7 +20711,7 @@ static Val expr_here(Emit* e, u32 node) {
                 if (packed) operand = one_pack.count == 0 ? 0 : p->nodes.data[first_operand].first;
                 if (operand != 0 && !packed && p->nodes.data[operand].kind == NodeKind::InitList) {
                     const Node& list = p->nodes.data[operand];
-                    if (scalar.kind == kVector && list.first != list.last && p->nodes.data[operand].next == 0) return vector_from_list(e, typed.type, operand);
+                    if (scalar.kind == kVector && p->nodes.data[operand].next == 0 && lists_elements(e, operand)) return vector_from_list(e, typed.type, operand);
                     if (list.first != list.last || p->nodes.data[operand].next != 0) return fail(e, "a number made from a list of several");
                     operand = list.first;
                 } else if (operand != 0 && !packed && p->nodes.data[operand].next != 0) {
@@ -22873,7 +23139,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     bool ended = canonical_type(s, type).kind == TypeKind::Array && needs_destruction(s, type, 0);
     char* ended_text = ended ? static_cast<char*>(arena_push(e->scratch, 16, 1)) : nullptr;
     int ended_len = ended ? std::snprintf(ended_text, 16, "%%v%u", decl) : 0;
-    if (ended && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::InitList && p->nodes.data[d.init].kind != NodeKind::ParenInit) {
+    if (ended && d.init != 0 && d.kind != DeclKind::Decomposition && p->nodes.data[d.init].kind != NodeKind::InitList && p->nodes.data[d.init].kind != NodeKind::ParenInit) {
         fail(e, "an array of objects with destructors made from this");
         return;
     }
@@ -22947,11 +23213,27 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
                                              canonical_type(s, canonical_type(s, type).a).kind == TypeKind::Record)) {
             QualType referred = is_reference(s, type) ? canonical(s, canonical_type(s, type).a) : 0;
             u32 referred_quals = qt_quals(referred);
+            Type made = referred != 0 ? canonical_type(s, referred) : Type{};
+            // ("const int (&r)[] = {1, 2}": an array of as many as are written.)
+            if (made.kind == TypeKind::Array && (made.flags & kTypeIncomplete) && canonical_type(s, made.a).kind != TypeKind::Array) {
+                u64 count = 0;
+                bool plain = true;
+                for (u32 item = in->first; item != 0; item = p->nodes.data[item].next, ++count) {
+                    plain = plain && p->nodes.data[item].kind != NodeKind::Designator && p->nodes.data[item].kind != NodeKind::Pack;
+                }
+                if (plain) {
+                    referred = type_array(s, made.a, count, false) | referred_quals;
+                    made = canonical_type(s, referred);
+                }
+            }
+            const bool made_array = made.kind == TypeKind::Array && !(made.flags & kTypeIncomplete);
+            // (An array's "const" is its elements'.)
+            for (Type at = made; at.kind == TypeKind::Array; at = canonical_type(s, at.a)) referred_quals |= qt_quals(canonical(s, at.a));
             bool takes_temporary = referred != 0 && (canonical_type(s, type).kind == TypeKind::RValueRef || ((referred_quals & kQualConst) && !(referred_quals & kQualVolatile)));
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
-            if (!takes_temporary || canonical_type(s, referred).kind != TypeKind::Record || !sema_size_align(s, referred, &size, &align, &why)) {
+            if (!takes_temporary || (made.kind != TypeKind::Record && !made_array) || !sema_size_align(s, referred, &size, &align, &why)) {
                 fail(e, "a variable with more than one initializer");
                 return;
             }
@@ -22963,7 +23245,12 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             Str held_at = lasting ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
             const bool members_were = e->variable_members;
             e->variable_members = true;
-            construct_into(e, referred & ~kQualMask, init, false, held_at);
+            if (made_array) {
+                // (A reference to an array, "const T (&r)[3] = {a, b};": the array made from the list.)
+                array_into(e, init, held_at, referred & ~kQualMask);
+            } else {
+                construct_into(e, referred & ~kQualMask, init, false, held_at);
+            }
             e->variable_members = members_were;
             if (e->why != nullptr) return;
             ensure_block(e);
@@ -23314,6 +23601,8 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
     Why why = Why::None;
     const Type ac = canonical_type(s, type);
     QualType element = ac.a & ~kQualMask;
+    // (An array of arrays of objects: the objects one after another, whichever row each is in.)
+    u64 count = ac.b;
     if (!sema_size_align(s, type, &size, &align, &why) || ac.b == 0) {
         fail(e, "a structured binding's copy of an array whose size is not known");
         return false;
@@ -23323,16 +23612,28 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
         e->m->uses_memcpy = true;
         putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(to), align, S(from.text),
              static_cast<unsigned long long>(size));
-    } else if (canonical_type(s, element).kind == TypeKind::Record && ac.b <= 64) {
-        u64 each = size / ac.b;
+        return true;
+    }
+    QualType given_element = canonical_type(s, from.type).a;
+    while (canonical_type(s, element).kind == TypeKind::Array) {
+        const Type inner = canonical_type(s, element);
+        count *= inner.b;
+        element = inner.a & ~kQualMask;
+        given_element = canonical_type(s, given_element).a;
+    }
+    if (canonical_type(s, element).kind == TypeKind::Record && count != 0 && count <= 64) {
+        u64 each = size / count;
         // (Each by the constructor its own initialization chooses, [dcl.struct.bind]/1: of "= a" none that is explicit.)
         Expr given = {};
-        given.type = canonical(s, canonical_type(s, from.type).a) | qt_quals(canonical(s, from.type));
+        given.type = canonical(s, given_element) | qt_quals(canonical(s, from.type));
         given.category = body_expr(&e->typer, init).category == kLvalue ? kLvalue : kXvalue;
         const OverloadResult made = resolve_constructor(s, element, &given, 1, !direct, false);
         const bool chosen = made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone;
         const bool moved = made.kind == Overload::Chosen && made.implicit == kImplicitMove;
-        for (u64 i = 0; i < ac.b && e->why == nullptr; ++i) {
+        const u32 parts = e->temp_count;
+        for (u64 i = 0; i < count && e->why == nullptr; ++i) {
+            // (A copy that throws destroys the elements copied before it.)
+            if (i != 0) made_part(e, to, each * (i - 1), element, Str{}, kPartObject);
             Str into = offset_address(e, to, each * i);
             Str out_of = offset_address(e, from.text, each * i);
             if (moved) {
@@ -23350,6 +23651,7 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
                 copy_object(e, into, out_of, element, false, 0);
             }
         }
+        parts_done(e, parts);
     } else {
         fail(e, "a structured binding's copy of an array of this kind");
         return false;
@@ -24933,7 +25235,7 @@ void statement_inner(Emit* e, u32 node) {
                     return;
                 }
                 leave(e);
-                if (e->is_destructor) {
+                if (e->is_destructor && e->epilogue != 0) {
                     branch(e, e->epilogue);
                     return;
                 }
@@ -26448,7 +26750,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             return;
         }
         u32 value_node = init;
-        if (sc.kind == kVector && in.first != in.last && (in.kind == NodeKind::InitList || in.kind == NodeKind::MemInit)) {
+        if (sc.kind == kVector && (in.kind == NodeKind::InitList ? lists_elements(e, init) : in.kind == NodeKind::MemInit && in.first != in.last)) {
             // A vector from its elements, "m{a, b, c, d}".
             store(e, vector_from_list(e, field_type, init), address);
             continue;
@@ -29264,7 +29566,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             e->epilogue = e->labels++;
             if (plain_layout(s, e->this_class) == nullptr) fail(e, "a destructor of a class that is not plain");
         }
-        if (function_try && (e->is_destructor || block == 0)) fail(e, "a function-try-block of a destructor");
+        if (function_try && block == 0) fail(e, "a function-try-block with no block");
         // (A consteval constructor whose body leaves the object as its member initializers made
         // it: that body is not generated.)
         if (is_constructor && block != 0 && has_specifier(s, fn, Kw::consteval_) && consteval_body_inert(e, block, 0)) block = 0;
@@ -29329,39 +29631,19 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         if (u32 special = defaulted_special(s, fn); special != 0 && e->why == nullptr) {
             defaulted_body(e, special, params, count);
         } else if (function_try && e->why == nullptr) {
-            // "void f() try { ... } catch (...) { ... }": the body, and a constructor's member
-            // initializers, in a try.
-            try_block(e, block, is_constructor ? fn : 0, is_constructor);
+            // "void f() try { ... } catch (...) { ... }": the body, a constructor's member
+            // initializers and the end of a destructor's members and bases, in a try.
+            try_block(e, block, is_constructor ? fn : 0, is_constructor || e->is_destructor);
         } else if (block != 0) {
+            // (A destructor that may throw destroys its members and bases as the exception passes.)
+            if (e->is_destructor && ending_throws(s, e->this_class) == 1) destructor_parts(e);
             statement(e, block);
         }
         labels_placed(e);
         if (e->coroutine) co_end(e, block, co_returned, result);
         if (e->why == nullptr && !e->terminated) leave(e);
-        if (e->is_destructor && e->why == nullptr) {
-            // After the body: the members, then the bases, last made first.
-            begin_block(e, e->epilogue);
-            Str self = this_pointer(e);
-            const RecordLayout layout = *plain_layout(s, e->this_class);
-            // (A union's members are not: which of them is there, if any, is its own business,
-            // UE's "union TNoDestroy { ...; constexpr ~TNoDestroy() {} T Value; }".)
-            u32 fields = (layout.flags & kLayoutUnion) ? 0 : layout.field_count;
-            for (u32 i = fields; i-- > 0 && e->why == nullptr;) {
-                u32 field = s->field_decls.data[layout.first_field + i];
-                if (p->decls.data[field].kind != DeclKind::Field) continue;
-                QualType field_type = decl_type(s, field, layout.inst);
-                if (!needs_destruction(s, field_type, 0)) continue;
-                destroy_object(e, offset_address(e, self, s->field_offsets.data[layout.first_field + i] / 8), field_type & ~kQualMask, 0);
-            }
-            // (Not the virtual bases: whoever ends the whole object ends those.)
-            for (u32 i = layout.base_count - layout.vbase_count; i-- > 0 && e->why == nullptr;) {
-                const BasePlace base = s->bases.data[layout.first_base + i];
-                Why base_why = Why::None;
-                const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
-                if (bl == nullptr) continue;
-                e->part = true;
-                destroy_object(e, offset_address(e, self, base.offset), layout_type(s, bl), 0);
-            }
+        if (e->is_destructor && !function_try && e->why == nullptr) {
+            destructor_end(e);
             if (e->why == nullptr) {
                 ensure_block(e);
                 put(e->out, str_lit("  ret void\n"));
@@ -29848,6 +30130,7 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
     m->global_init_names.push(init_name);
     m->global_init_keys.push(Str{});
     m->global_init_priorities.push(65535);
+    m->global_init_orders.push(~0u);
 }
 
 void emit_variable(Module* m, u32 var) {
@@ -31607,6 +31890,8 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
                 continue;
             }
             if (!scalar_node(s, value_node, e->typer.env, &value, &why) || value.object != 0) return false;
+            // (As the member's type first: -1 given a "long long x : 40" is all forty bits.)
+            value = value_convert(s, value, field_type);
             u64 v = width == 64 ? value.bits : value.bits & ((u64{1} << width) - 1);
             u64 at = offset * 8 + bits;
             for (u32 k = 0; k < width; ++k) {
@@ -32253,7 +32538,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         bool down = false;
         // (A cast that makes a temporary is bound as a value is: to a variable of the module.)
         bool binds = typed.type != 0 && typed.category != kPrvalue && !(in.kind != NodeKind::InitList && casts_to_temporary(e, single)) &&
-                     (from == referred || in_virtual_base(s, from, referred) || (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
+                     (from == referred || (canonical_type(s, from).kind == TypeKind::Array && similar_types(s, from, referred)) || in_virtual_base(s, from, referred) || (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
                                            class_offset(s, from, referred, &offset, &down) && !down));
         Str bound = {};
         // (A function, or a template's name for one of its instances: its address.)
@@ -32480,6 +32765,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         m->global_init_keys.push(is_inline || comdat ? name : Str{});
         u32 priority_tok = gnu_attribute_at(s, var, str_lit("init_priority"));
         m->global_init_priorities.push(priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535);
+        m->global_init_orders.push(inst == 0 && !specialized ? var : ~0u);
     }
     if (temporary.len != 0) {
         // (Its own comdat, for an inline reference's.)
@@ -32633,6 +32919,7 @@ static void emit_deleter(Module* m, QualType type) {
     u32 delete_inst = 0;
     u32 frees = 0;       // the operator delete called, 0 for the global one
     bool frees_sized = false;
+    bool frees_aligned = false;
     // A destroying one, if there is any, is the one called: of those the form told the alignment
     // where the type needs it, and then the one not told the size.
     u32 destroying = 0;
@@ -32644,7 +32931,6 @@ static void emit_deleter(Module* m, QualType type) {
         const Parser* p = s->p;
         u32 scope = p->decls.data[own_delete].scope;
         const u32* latest = p->names.find((u64{scope} << 32) | kNameOperatorDelete);
-        u32 sized = 0;
         for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
             const Decl& d = p->decls.data[x];
             if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
@@ -32663,15 +32949,19 @@ static void emit_deleter(Module* m, QualType type) {
                 }
                 continue;
             }
-            if (ft.c == 1) frees = x;
-            Scalar second = ft.c == 2 ? scalar_of(s, s->type_lists.data[ft.b + 1]) : Scalar{};
-            if (ft.c == 2 && second.kind == kInt && second.bits == 64 && !second.is_signed) sized = x;
         }
-        if (frees == 0 && sized != 0) {
-            frees = sized;
-            frees_sized = true;
+        // (Else the form "delete" calls: the one told the alignment where the type needs it.)
+        Entity by = {};
+        if (destroying != 0) {
+            frees = destroying;
+        } else if (matching_delete(s, type, false, false, align > 16, 0, 0, &by) == 1) {
+            frees = by.decl;
+            const QualType bt = decl_type(s, by.decl, by.inst);
+            const Type ft = canonical_type(s, bt);
+            const bool aligned = ft.c > 1 && canonical_type(s, s->type_lists.data[ft.b + ft.c - 1]).kind == TypeKind::Enum;
+            frees_sized = ft.c - (aligned ? 1 : 0) == 2;
+            frees_aligned = aligned;
         }
-        if (destroying != 0) frees = destroying;
     }
     if (has_own != Found::No && frees == 0) {
         // (The table still names it: declared, so that the module is whole.)
@@ -32707,7 +32997,35 @@ static void emit_deleter(Module* m, QualType type) {
     // (A destroying operator delete is given the object as it is, and ends it itself: the
     // destructor is run here only where the object is not to be freed.)
     if (destroying != 0) put(m->out, str_lit("  %keep = icmp eq i32 %flags, 0\n  br i1 %keep, label %L2, label %L1\nL2:\n"));
+    // (A destructor that may throw: the memory is freed as the exception passes, where it was to be.)
+    const bool may_throw = m->unwind && destroying == 0 && ending_throws(s, type) == 1;
+    if (may_throw) {
+        e->fn_start = start;
+        eh_begin(e);
+        const Str whole = str_from_cstr(self);
+        Str call = {};
+        u32 which = kCallDelete;
+        if (frees != 0) {
+            which = kCallFirstDelete + m->given_back_by.push(Entity{frees, delete_inst});
+            call = kept_text(e, "(ptr %.*s", S(whole));
+            if (frees_sized) call = kept_text(e, "%.*s, i64 %u", S(call), size);
+            if (frees_aligned) call = kept_text(e, "%.*s, i64 %u", S(call), align);
+            call = kept_text(e, "%.*s)", S(call));
+        } else if (align > 16) {
+            call = kept_text(e, "@\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u, i64 %u)", S(whole), size, align);
+            m->uses_delete_aligned = true;
+        } else {
+            call = kept_text(e, "@\"??3@YAXPEAX_K@Z\"(ptr %.*s, i64 %u)", S(whole), size);
+            m->uses_delete = true;
+        }
+        // (Only where the caller asked for the memory to be freed.)
+        const Str asked = temp_slot(e, 1, 1);
+        put(m->out, str_lit("  %asked = trunc i32 %flags to i8\n"));
+        putf(m->out, "  store i8 %%asked, ptr %.*s, align 1\n", S(asked));
+        call_if_thrown(e, which, call, asked);
+    }
     destroy_object(e, str_from_cstr(self), type, 0);
+    if (may_throw && e->why == nullptr) parts_done(e, 0);
     if (destroying != 0 && e->why == nullptr) {
         ensure_block(e);
         putf(m->out, "  ret ptr %s\nL1:\n", self);
@@ -32752,11 +33070,10 @@ static void emit_deleter(Module* m, QualType type) {
             if (destroying_aligned) putf(m->out, ", i64 %u", align);
             putf(m->out, ")\n  ret ptr %s\n}\n\n", self);
         } else {
-            if (frees_sized) {
-                putf(m->out, "  call void @\"%.*s\"(ptr %s, i64 %u)\n", S(free_name), self, size);
-            } else {
-                putf(m->out, "  call void @\"%.*s\"(ptr %s)\n", S(free_name), self);
-            }
+            putf(m->out, "  call void @\"%.*s\"(ptr %s", S(free_name), self);
+            if (frees_sized) putf(m->out, ", i64 %u", size);
+            if (frees_aligned) putf(m->out, ", i64 %u", align);
+            put(m->out, str_lit(")\n"));
             putf(m->out, "  br label %%L2\nL2:\n  ret ptr %s\n}\n\n", self);
         }
     } else if (align > 16) {
@@ -32765,6 +33082,13 @@ static void emit_deleter(Module* m, QualType type) {
     } else {
         m->uses_delete = true;
         putf(m->out, "  call void @\"??3@YAXPEAX_K@Z\"(ptr %s, i64 %u)\n  br label %%L2\nL2:\n  ret ptr %s\n}\n\n", self, size, self);
+    }
+    if (may_throw) {
+        // (The pads go before the function's "}".)
+        arena_reset_to(m->out, arena_pos(m->out) - 3);
+        eh_end(e);
+        if (e->eh_begun) m->eh_pool_used = e->eh_first;
+        put(m->out, str_lit("}\n\n"));
     }
     putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
 }
@@ -32812,9 +33136,11 @@ static void put_ms_number(Arena* out, u64 n) {
 static bool put_thunk_adjustment(Arena* out, char access, i64 adjust, i32 vtordisp) {
     if (vtordisp == 0) {
         const char* adjustor = access == 'U' ? "W" : access == 'M' ? "O" : access == 'E' ? "G" : nullptr;
-        if (adjustor == nullptr || adjust <= 0) return false;
+        if (adjustor == nullptr || adjust == 0) return false;
         put(out, str_from_cstr(adjustor));
-        put_ms_number(out, static_cast<u64>(adjust));
+        // (Forward, "this" given at a virtual base that comes before the overrider's class: the
+        // number as 32 bits hold it.)
+        put_ms_number(out, static_cast<u32>(adjust));
         return true;
     }
     const char* adjustor = access == 'U' ? "$4" : access == 'M' ? "$2" : access == 'E' ? "$0" : nullptr;
@@ -33167,11 +33493,11 @@ static void emit_table(Module* m, QualType type) {
                 const RecordLayout* ol = owner != 0 ? layout_of(s, tag_key(s, owner), slot.inst, &owner_why) : nullptr;
                 // (The class's layout as Sema keeps it: the places compare layouts by address.)
                 const RecordLayout* self = ol != nullptr ? sema_type_layout(s, type, &owner_why) : nullptr;
-                if (self != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) && place <= offset &&
-                    !base_layout_at(s, self, ol, offset - place, 0)) {
+                if (self != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) &&
+                    !(place <= offset && part_layout_at(s, self, ol, offset - place))) {
                     u64 owner_at = 0;
-                    if (base_layout_place(s, self, ol, &owner_at, 0) && owner_at + place < offset) {
-                        entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, static_cast<i64>(offset - owner_at - place), 0, sig, sig_inst));
+                    if (part_layout_place(s, self, ol, &owner_at) && owner_at + place != offset) {
+                        entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, static_cast<i64>(offset) - static_cast<i64>(owner_at + place), 0, sig, sig_inst));
                         continue;
                     }
                 }
@@ -33277,7 +33603,9 @@ static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && p->decls.data[d.target].name == kNameConstructor) {
             out.any_constructor = true;
-            if (needed_params(p, d.target) == 0) out.callable_empty = true;  // (one that must be given an argument cannot)
+            if (needed_params(p, d.target) == 0) {  // (one that must be given an argument cannot)
+                out.callable_empty = out.defaults_given = true;
+            }
             continue;
         }
         if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
@@ -33291,7 +33619,11 @@ static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout) {
             if (!constructor && has_explicit_object(p, child)) continue;
             if (constructor) {
                 out.any_constructor = true;
-                if (needed_params(p, child) == 0 && !(has_trailing_requires(s, child) && trailing_clause_holds(s, child, layout->inst) == 0)) out.callable_empty = true;
+                if (needed_params(p, child) == 0 && !(has_trailing_requires(s, child) && trailing_clause_holds(s, child, layout->inst) == 0)) {
+                    out.callable_empty = true;
+                    const QualType ct = decl_type(s, child, layout->inst);
+                    if (ct != 0 && !is_unresolved(s, ct) && canonical_type(s, ct).c != 0) out.defaults_given = true;
+                }
             }
             QualType type = decl_type(s, child, layout->inst);
             const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
@@ -33394,6 +33726,8 @@ static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 d
     if ((copy.flags & kLayoutPolymorphic) || copy.vbase_count != 0) return false;
     DeclaredSpecials d = declared_specials(s, &copy);
     if (d.decl[kind] != 0 && !d.defaulted[kind]) return false;
+    // (A constructor whose parameters all have defaults is the default constructor.)
+    if (kind == kSpecialDefault && d.decl[kind] == 0 && d.defaults_given) return false;
     // (A move that is the copy: the copy's.)
     if (d.decl[kind] == 0 && !implicitly_declared(d, kind) && (kind == kSpecialMove || kind == kSpecialMoveAssign)) {
         return special_trivial(s, &copy, kind == kSpecialMove ? kSpecialCopy : kSpecialCopyAssign, depth + 1);
@@ -33428,7 +33762,7 @@ static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth) {
     const RecordLayout copy = *layout;
     if ((copy.flags & kLayoutPolymorphic) || copy.vbase_count != 0) return false;
     DeclaredSpecials d = declared_specials(s, &copy);
-    if (d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) return false;
+    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && d.defaults_given)) return false;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         Why why = Why::None;
@@ -33477,7 +33811,7 @@ static bool default_leaves_indeterminate(Sema* s, const RecordLayout* layout, u3
     const RecordLayout copy = *layout;
     if (copy.flags & kLayoutUnion) return false;
     DeclaredSpecials d = declared_specials(s, &copy);
-    if (d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) return false;
+    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && d.defaults_given)) return false;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         Why why = Why::None;
@@ -33755,7 +34089,8 @@ static Str rtti_type_descriptor(Module* m, QualType type) {
     Arena* a = m->scratch;
     // (A lambda's closure is a class too: ".?AV<lambda_1>@...".)
     TypeKind kind = canonical_type(s, type).kind;
-    bool record = kind == TypeKind::Record || kind == TypeKind::Closure;
+    // (An enum is named as a class is: ".?AW4En@@".)
+    bool record = kind == TypeKind::Record || kind == TypeKind::Closure || kind == TypeKind::Enum;
     u64 code_at = arena_pos(a);
     if (!sema_mangle_type(s, canonical(s, type) & ~kQualMask, a)) return Str{};
     Str code = Str{reinterpret_cast<const char*>(a->base) + code_at, arena_pos(a) - code_at};
@@ -33874,6 +34209,42 @@ static bool rtti_classes(Sema* s, const RecordLayout* layout, const RttiClass* p
     return true;
 }
 
+// A class met more than once, other than as the same virtual base, is ambiguous wherever it
+// is met.
+static void rtti_mark_ambiguous(RttiClass* list, u32 count) {
+    const RecordLayout* seen_virtual[kRttiMaxClasses] = {};
+    const RecordLayout* seen[kRttiMaxClasses] = {};
+    const RecordLayout* ambiguous[kRttiMaxClasses] = {};
+    u32 virtual_count = 0;
+    u32 seen_count = 0;
+    u32 ambiguous_count = 0;
+    for (u32 i = 0; i < count;) {
+        const RecordLayout* l = list[i].layout;
+        if (list[i].flags & kRttiVirtual) {
+            bool again = false;
+            for (u32 k = 0; k < virtual_count && !again; ++k) again = seen_virtual[k] == l;
+            if (again) {
+                i += list[i].bases + 1;
+                continue;
+            }
+            seen_virtual[virtual_count++] = l;
+        }
+        bool again = false;
+        for (u32 k = 0; k < seen_count && !again; ++k) again = seen[k] == l;
+        if (again) {
+            ambiguous[ambiguous_count++] = l;
+        } else {
+            seen[seen_count++] = l;
+        }
+        ++i;
+    }
+    for (u32 i = 0; i < count; ++i) {
+        for (u32 k = 0; k < ambiguous_count; ++k) {
+            if (ambiguous[k] == list[i].layout) list[i].flags |= kRttiAmbiguous;
+        }
+    }
+}
+
 // The class's name as a descriptor's name has it: its type's code without the U, V or T.
 static Str rtti_class_name(Module* m, const RecordLayout* layout) {
     u64 at = arena_pos(m->scratch);
@@ -33906,39 +34277,9 @@ static Str rtti_hierarchy(Module* m, const RecordLayout* layout, u32 depth) {
     RttiClass* list = static_cast<RttiClass*>(arena_push(a, sizeof(RttiClass) * kRttiMaxClasses, alignof(RttiClass)));
     u32 count = 0;
     if (!rtti_classes(s, layout, nullptr, nullptr, list, &count, 0)) return Str{};
-    // A class met more than once, other than as the same virtual base, is ambiguous wherever it
-    // is met.
-    const RecordLayout* seen_virtual[kRttiMaxClasses] = {};
-    const RecordLayout* seen[kRttiMaxClasses] = {};
-    const RecordLayout* ambiguous[kRttiMaxClasses] = {};
-    u32 virtual_count = 0;
-    u32 seen_count = 0;
-    u32 ambiguous_count = 0;
-    for (u32 i = 0; i < count;) {
-        const RecordLayout* l = list[i].layout;
-        if (list[i].flags & kRttiVirtual) {
-            bool again = false;
-            for (u32 k = 0; k < virtual_count && !again; ++k) again = seen_virtual[k] == l;
-            if (again) {
-                i += list[i].bases + 1;
-                continue;
-            }
-            seen_virtual[virtual_count++] = l;
-        }
-        bool again = false;
-        for (u32 k = 0; k < seen_count && !again; ++k) again = seen[k] == l;
-        if (again) {
-            ambiguous[ambiguous_count++] = l;
-        } else {
-            seen[seen_count++] = l;
-        }
-        ++i;
-    }
+    rtti_mark_ambiguous(list, count);
     u32 attributes = 0;
     for (u32 i = 0; i < count; ++i) {
-        for (u32 k = 0; k < ambiguous_count; ++k) {
-            if (ambiguous[k] == list[i].layout) list[i].flags |= kRttiAmbiguous;
-        }
         if (list[i].direct > 1) attributes |= 1;
         if (list[i].flags & kRttiAmbiguous) attributes |= 4;
     }
@@ -34064,15 +34405,24 @@ static Str eh_catchable(Emit* e, QualType type, EhPlace at, u32 flags, Str copy,
 
 // One base of a thrown object as a catchable type: the class itself, or for a thrown pointer, a
 // pointer to it. Not one already listed (a virtual base reached twice).
-static bool eh_base(Emit* e, QualType base_type, const RecordLayout* bl, EhPlace at, bool pointer, Str* list, u32* count) {
+static bool eh_base(Emit* e, QualType base_type, const RecordLayout* bl, EhPlace at, bool pointer, const RttiClass* classes, u32 class_count, Str* list, u32* count) {
+    // (A base that is ambiguous, or that no path of public bases leads to, catches nothing, [except.handle]/3.)
+    bool open = false;
+    for (u32 i = 1; i < class_count; ++i) {
+        if (classes[i].layout != bl) continue;
+        if (classes[i].flags & kRttiAmbiguous) return true;
+        open = open || !(classes[i].flags & kRttiPrivateOnPath & ~1u);
+    }
+    if (!open) return true;
     if (*count == 32) return false;
     Str ct = {};
     if (pointer) {
-        ct = eh_catchable(e, type_pointer(e->s, base_type), at, 1, Str{}, 8);
+        ct = eh_catchable(e, type_pointer(e->s, base_type), at, bl->vbase_count != 0 ? 5 : 1, Str{}, 8);
     } else {
         Str copy = eh_special(e, base_type, kSpecialCopy);
         if (e->why != nullptr) return false;
-        ct = eh_catchable(e, base_type, at, 0, copy, bl->size);
+        // (4: the copy constructor is told to make the virtual bases.)
+        ct = eh_catchable(e, base_type, at, bl->vbase_count != 0 ? 4 : 0, copy, bl->size);
     }
     if (e->why != nullptr) return false;
     for (u32 i = 0; i < *count; ++i) {
@@ -34082,10 +34432,21 @@ static bool eh_base(Emit* e, QualType base_type, const RecordLayout* bl, EhPlace
     return true;
 }
 
+// The classes a thrown object of class `type` is made of, for which of its bases catch it. Null if they cannot be told.
+static const RttiClass* eh_hierarchy(Emit* e, QualType type, u32* count) {
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(e->s, type, &why);
+    RttiClass* list = static_cast<RttiClass*>(arena_push(e->scratch, sizeof(RttiClass) * kRttiMaxClasses, alignof(RttiClass)));
+    *count = 0;
+    if (layout == nullptr || !rtti_classes(e->s, layout, nullptr, nullptr, list, count, 0)) return nullptr;
+    rtti_mark_ambiguous(list, *count);
+    return list;
+}
+
 // The bases of class `type` as catchable types, at `at` in the thrown object (or, for a thrown
 // pointer, pointers to them), appended to `list`. At the top, also the virtual bases of the
 // thrown class, which are found through its vbptr, and their own bases.
-static bool eh_bases(Emit* e, QualType type, EhPlace at, bool pointer, Str* list, u32* count, u32 depth) {
+static bool eh_bases(Emit* e, QualType type, EhPlace at, bool pointer, const RttiClass* classes, u32 class_count, Str* list, u32* count, u32 depth) {
     Sema* s = e->s;
     Why why = Why::None;
     const RecordLayout* found = depth < 16 ? sema_type_layout(s, type, &why) : nullptr;
@@ -34100,7 +34461,7 @@ static bool eh_bases(Emit* e, QualType type, EhPlace at, bool pointer, Str* list
         QualType base_type = layout_type(s, bl);
         EhPlace inner = at;
         inner.offset += base.offset;
-        if (!eh_base(e, base_type, bl, inner, pointer, list, count) || !eh_bases(e, base_type, inner, pointer, list, count, depth + 1)) return false;
+        if (!eh_base(e, base_type, bl, inner, pointer, classes, class_count, list, count) || !eh_bases(e, base_type, inner, pointer, classes, class_count, list, count, depth + 1)) return false;
     }
     if (depth != 0) return true;
     for (u32 i = 0; i < layout.vbase_count; ++i) {
@@ -34111,7 +34472,7 @@ static bool eh_bases(Emit* e, QualType type, EhPlace at, bool pointer, Str* list
         if (bl == nullptr || !(layout.flags & kLayoutVbptr) || !vbtable_index(s, &layout, bl, &index, 0)) return false;
         QualType base_type = layout_type(s, bl);
         EhPlace inner = {0, static_cast<i64>(layout.vbptr_offset), index * 4};
-        if (!eh_base(e, base_type, bl, inner, pointer, list, count) || !eh_bases(e, base_type, inner, pointer, list, count, depth + 1)) return false;
+        if (!eh_base(e, base_type, bl, inner, pointer, classes, class_count, list, count) || !eh_bases(e, base_type, inner, pointer, classes, class_count, list, count, depth + 1)) return false;
     }
     return true;
 }
@@ -34157,7 +34518,9 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
         if (e->why != nullptr) return false;
         EhPlace whole = {0, -1, 0};
         list[count++] = eh_catchable(e, type, whole, layout.vbase_count != 0 ? 4 : 0, copy, layout.size);
-        if (e->why == nullptr && !eh_bases(e, type, whole, false, list, &count, 0)) {
+        u32 class_count = 0;
+        const RttiClass* classes = eh_hierarchy(e, type, &class_count);
+        if (e->why == nullptr && (classes == nullptr || !eh_bases(e, type, whole, false, classes, class_count, list, &count, 0))) {
             fail(e, "a thrown object of a class whose bases are not followed");
             return false;
         }
@@ -34188,18 +34551,20 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
             }
         }
         list[count++] = eh_catchable(e, type, whole, pointee_layout != nullptr && pointee_layout->vbase_count != 0 ? 5 : 1, Str{}, size);
-        if (e->why == nullptr && to_class && !eh_bases(e, pointee & ~kQualMask, whole, true, list, &count, 0)) {
+        u32 class_count = 0;
+        const RttiClass* classes = to_class ? eh_hierarchy(e, pointee & ~kQualMask, &class_count) : nullptr;
+        if (e->why == nullptr && to_class && (classes == nullptr || !eh_bases(e, pointee & ~kQualMask, whole, true, classes, class_count, list, &count, 0))) {
             fail(e, "a thrown pointer to a class whose bases are not followed");
             return false;
         }
-        // (A pointer may be caught as void* too.)
-        if (e->why == nullptr && tc.kind == TypeKind::Pointer) list[count++] = eh_catchable(e, type_pointer(s, type_builtin(s, Builtin::Void)), whole, 1, Str{}, size);
+        // (A pointer, or nullptr, may be caught as void* too.)
+        if (e->why == nullptr && (tc.kind == TypeKind::Pointer || type == type_builtin(s, Builtin::NullPtr))) list[count++] = eh_catchable(e, type_pointer(s, type_builtin(s, Builtin::Void)), whole, 1, Str{}, size);
         if (e->why != nullptr) return false;
     }
     // The CatchableTypeArray and the ThrowInfo.
     Arena* a = m->scratch;
     u64 code_at = arena_pos(a);
-    if (tc.kind == TypeKind::Record) put(a, str_lit("?A"));
+    if (tc.kind == TypeKind::Record || tc.kind == TypeKind::Enum) put(a, str_lit("?A"));
     if (!sema_mangle_type(s, type, a)) {
         fail(e, "a thrown object of a type with no mangled name yet");
         return false;
@@ -34662,7 +35027,13 @@ static bool eh_may_throw(const Emit* e, const char* line, u64 len, u64 call_at) 
     if (name >= open || *name != '@') return true;  // (through a pointer)
     ++name;
     if (name < open && *name == '"') ++name;
-    if (open - name >= 3 && name[0] == '?' && name[1] == '?' && (name[2] == '1' || (name[2] == '_' && open - name >= 4 && name[3] == 'D'))) return false;
+    if (open - name >= 3 && name[0] == '?' && name[1] == '?' && (name[2] == '1' || (name[2] == '_' && open - name >= 4 && name[3] == 'D'))) {
+        // (Only one that is "noexcept(false)", as destroy_object notes.)
+        u64 n = static_cast<u64>(open - name);
+        if (name[n - 1] == '"') --n;
+        const Used* used = find_used(e->m, Str{name, n});
+        return used != nullptr && used->throws == 2;
+    }
     // (setjmp, as clang-cl calls it: so that the place it returns to is inside the objects alive
     // there, which longjmp's unwinding then leaves alone in this function.)
     if (open - name >= 8 && std::memcmp(name, "_setjmp\"", 8) == 0) return true;
@@ -34822,11 +35193,11 @@ static void eh_end(Emit* e) {
         u64 from = arena_pos(e->out) - e->fn_start;
         e->block = n.label;
         e->terminated = false;
-        if (n.part == kPartCall) {
+        if (n.part == kPartCall && n.flag.len == 0) {
             call_undoing(e, n.type, n.at);
         } else if (n.part == kPartFinally) {
             run_finally(e, n.at, true);
-        } else if (n.type == 0) {
+        } else if (n.type == 0 && n.part != kPartCall) {
             use_intrinsic(e, "void @__std_terminate()");
             putf(e->out, "  call void @__std_terminate() [ \"funclet\"(token %%cl%u) ]\n  unreachable\n", n.label);
             e->terminated = true;
@@ -34873,7 +35244,10 @@ static void eh_end(Emit* e) {
         if (n.part == kPartBase) e->part = true;
         if (n.part == kPartElements) {
             destroy_counted(e, at, n.type, n.flag, 0);
-        } else if (n.part != kPartCall && n.part != kPartFinally) {
+        } else if (n.part == kPartCall) {
+            // (One with a flag, made only where it says.)
+            if (n.flag.len != 0) call_undoing(e, n.type, n.at);
+        } else if (n.part != kPartFinally) {
             destroy_object(e, at, n.type, 0);
         }
         if (e->why != nullptr) return;
@@ -34913,6 +35287,75 @@ static void eh_end(Emit* e) {
     (void)used;
 }
 
+// In a destructor, before its body: an exception that leaves it from here on destroys the bases
+// and members that destructor_end destroys.
+void destructor_parts(Emit* e) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (!e->m->unwind || e->why != nullptr) return;
+    Str self = {};  // (loaded once there is something to list)
+    const RecordLayout layout = *plain_layout(s, e->this_class);
+    for (u32 i = 0; i < layout.base_count - layout.vbase_count && e->why == nullptr; ++i) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr) continue;
+        const QualType type = layout_type(s, bl);
+        if (!needs_destruction(s, type, 0)) continue;
+        if (self.len == 0) self = this_pointer(e);
+        eh_part(e, offset_address(e, self, base.offset), type, bl->vbase_count != 0 ? kPartBase : kPartNone, 0);
+    }
+    const u32 fields = (layout.flags & kLayoutUnion) ? 0 : layout.field_count;
+    for (u32 i = 0; i < fields && e->why == nullptr; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) continue;
+        const QualType type = decl_type(s, field, layout.inst);
+        if (!needs_destruction(s, type, 0)) continue;
+        if (self.len == 0) self = this_pointer(e);
+        eh_part(e, offset_address(e, self, s->field_offsets.data[layout.first_field + i] / 8), type & ~kQualMask, kPartNone, 0);
+    }
+}
+
+// The end of a destructor, after its body (and where its "return;"s go): the members, then the
+// bases, last made first. (Each is no longer listed by destructor_parts while it is destroyed.)
+void destructor_end(Emit* e) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    begin_block(e, e->epilogue);
+    const Str self = this_pointer(e);
+    const RecordLayout layout = *plain_layout(s, e->this_class);
+    // (A union's members are not: which of them is there, if any, is its own business,
+    // UE's "union TNoDestroy { ...; constexpr ~TNoDestroy() {} T Value; }".)
+    const u32 fields = (layout.flags & kLayoutUnion) ? 0 : layout.field_count;
+    for (u32 i = fields; i-- > 0 && e->why == nullptr;) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) continue;
+        const QualType field_type = decl_type(s, field, layout.inst);
+        if (!needs_destruction(s, field_type, 0)) continue;
+        const Str at = offset_address(e, self, s->field_offsets.data[layout.first_field + i] / 8);
+        if (e->part_count != 0) {
+            --e->part_count;
+            eh_mark(e);
+        }
+        destroy_object(e, at, field_type & ~kQualMask, 0);
+    }
+    // (Not the virtual bases: whoever ends the whole object ends those.)
+    for (u32 i = layout.base_count - layout.vbase_count; i-- > 0 && e->why == nullptr;) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr) continue;
+        const Str at = offset_address(e, self, base.offset);
+        const QualType type = layout_type(s, bl);
+        if (e->part_count != 0 && needs_destruction(s, type, 0)) {
+            --e->part_count;
+            eh_mark(e);
+        }
+        e->part = true;
+        destroy_object(e, at, type, 0);
+    }
+}
+
 void try_statement(Emit* e, u32 node) {
     try_block(e, e->s->p->nodes.data[node].first, 0, false);
 }
@@ -34946,8 +35389,15 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
     e->eh_dispatch = dispatch + 1;
     if (!eh_push(e, outer_pad, kEhDispatch | dispatch)) return;
     if (ctor != 0) member_initializers(e, ctor);
+    const bool ends_object = rethrow && e->is_destructor;
+    if (ends_object) destructor_parts(e);
     statement(e, block);
+    if (ends_object && e->why == nullptr) destructor_end(e);
     eh_pop(e);
+    // (A "return;" in a handler of a destructor's function-try-block leaves: its members and
+    // bases are destroyed before the handler runs.)
+    const u32 epilogue = e->epilogue;
+    if (ends_object) e->epilogue = 0;
     e->eh_dispatch = outer_dispatch;
     --e->try_depth;
     if (e->why != nullptr) return;
@@ -35049,6 +35499,7 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
         debug_block_go(e, around);
         eh_funclet(e, from, pad);
     }
+    e->epilogue = epilogue;
     if (e->why != nullptr) return;
     e->terminated = true;
     begin_block(e, after);
@@ -36173,6 +36624,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->making_globals.init(scratch, 8);
     m->global_init_names.init(scratch, 16);
     m->global_init_priorities.init(scratch, 16);
+    m->global_init_orders.init(scratch, 16);
     m->attribute_ctors.init(scratch, 4);
     m->attribute_ctor_priorities.init(scratch, 4);
     m->attribute_dtors.init(scratch, 4);
@@ -36532,9 +36984,19 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         for (u32 i = 0; i < m->attribute_ctors.count; ++i) {
             putf(out, "%s{ i32, ptr, ptr } { i32 %u, ptr @\"%.*s\", ptr null }", written++ != 0 ? ", " : "", m->attribute_ctor_priorities.data[i], S(m->attribute_ctors.data[i]));
         }
+        // (The inline variables in the order they are declared, [basic.start.dynamic]: a class's member, made
+        // here once a use of it is seen, goes before an inline variable declared after it.)
+        u32* by_order = push_array<u32>(m->scratch, keyed + 1);
+        u32 sorted = 0;
         for (u32 i = 0; i < m->global_inits; ++i) {
+            if (m->global_init_keys.data[i].len == 0) continue;
+            u32 at = sorted++;
+            for (; at != 0 && m->global_init_orders.data[by_order[at - 1]] > m->global_init_orders.data[i]; --at) by_order[at] = by_order[at - 1];
+            by_order[at] = i;
+        }
+        for (u32 k = 0; k < sorted; ++k) {
+            const u32 i = by_order[k];
             Str key = m->global_init_keys.data[i];
-            if (key.len == 0) continue;
             putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ptr @\"%.*s\" }", written++ != 0 ? ", " : "", S(m->global_init_names.data[i]), S(key));
         }
         for (u32 i = 0; i < m->global_inits; ++i) {

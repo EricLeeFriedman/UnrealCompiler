@@ -1,0 +1,14 @@
+enum feature { SSE2 = 1, SSSE3 = 2, AVX = 1 << 5 };
+static enum feature known;
+int run(void) {
+    enum feature features = 0;
+    features |= SSE2;
+    features |= 8;
+    features += 3;
+    features <<= 2;
+    features ^= AVX;
+    known = features;
+    known -= SSSE3;
+    known &= ~SSE2;
+    return known * 100 + features;
+}

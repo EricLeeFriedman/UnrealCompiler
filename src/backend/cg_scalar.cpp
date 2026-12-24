@@ -74,6 +74,12 @@ void gen_shift(FnCg* c, u32 i, const Inst& inst) {
         consume(c, inst.a);
         Reg to = def_reg(c, i, x);
         const u8 count = static_cast<u8>(by & (ti.size * 8 - 1));
+        if (op == SH_SHL && to != x && count && count <= 3) {
+            // (Without a copy first.)
+            x_rm(a, ti.size == 8 ? X_LEA : 0x8D, to, count == 1 ? mem_index(x, x, 0, 0) : mem_index(NO_REG, x, count, 0));
+            def_done(c, i, ti.bits == 32 ? VF_ZX : u8{0});
+            return;
+        }
         if (to != x || (!count && ti.bits == 32)) mov_rr(a, ti.size, to, x);  // (for the zeroes above 32 bits, when nothing else makes them)
         if (count) shift_ri(a, op, ti.size, to, count);
         def_done(c, i, inst.op == OP_LSHR || ti.bits == 32 ? VF_ZX : u8{0});
@@ -776,6 +782,10 @@ Flags gen_condition(FnCg* c, Operand o) {
             return made.op == OP_EXTRACTVALUE ? one(CC_E) : gen_compare(c, made);  // (what the cmpxchg before it left in the flags)
         }
     }
+    if (is_value(o) && c->asked == op_payload(o) && c->asked_at == asm_at(&c->a) && c->block_of[c->asked - 1] == c->block) {
+        consume(c, o);
+        return one(c->asked_if);
+    }
     Reg r = use_reg(c, o, T_I1);
     test_ri(&c->a, 1, r, 1);
     consume(c, o);
@@ -819,6 +829,10 @@ void gen_cmp(FnCg* c, u32 i, const Inst& inst) {
     Reg to = def_reg(c, i);
     flags_to_reg(c, fl, to);
     def_done(c, i, VF_ZX);
+    // (Neither that nor a store to the frame changes the flags.)
+    c->asked = fl.mode == FL_ONE ? i + 1 : 0;
+    c->asked_at = asm_at(&c->a);
+    c->asked_if = fl.a;
 }
 
 // ---- casts ----------------------------------------------------------------------------------------

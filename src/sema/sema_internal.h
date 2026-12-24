@@ -298,10 +298,16 @@ u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualT
 // Whether an object of class `derived` certainly has more than one subobject of class `base` (a virtual base is one
 // however often it is named): no conversion to it is unambiguous, [conv.ptr]/3.
 bool base_is_repeated(Sema* s, Entity derived, Entity base);
+// Whether class `def` takes a base's constructors with a using-declaration.
+bool class_inherits_constructors(Sema* s, u32 def);
 // Whether `base` is among the bases class `derived` itself names.
 bool is_direct_base(Sema* s, Entity derived, Entity base);
+// Whether a class is certainly not converted to its base `base` from outside the classes.
+bool base_conversion_barred(Sema* s, Entity derived, Entity base);
 // Whether `base` is `derived` or one of its bases. False with *why set if it cannot be told.
 bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
+// Whether `base` is a virtual base of `derived`. False where the bases are not known, with `why` said.
+bool is_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
 
 // ---- constants (sema_const.cpp) -------------------------------------------------------------
 
@@ -1065,9 +1071,9 @@ struct BindingOf {
 UC_ASSERT_PLAIN_DATA(BindingOf);
 // False if the binding is not one that is followed.
 bool binding_of(Typer* t, u32 binding, BindingOf* out);
-// The operator-> of an object of class type `cls` ("p->m" calls it for the pointer), with its
-// instance in *inst; 0 if the class has none or which one is not certain.
-u32 body_arrow_function(Sema* s, QualType cls, u32* inst);
+// The operator-> of an object of class type `object` ("p->m" calls it for the pointer), or an rvalue
+// reference to one for an rvalue, with its instance in *inst; 0 if the class has none or which one is not certain.
+u32 body_arrow_function(Sema* s, QualType object, u32* inst);
 // Lambdas. How the lambda at Node `lambda` captures the variable named `name`, by its capture
 // list: 0 not at all, 1 by copy, 2 by reference. What calling it returns, worked out with `t`
 // the typer where it is written; 0 if that is not known. Whether `decl` is a variable a

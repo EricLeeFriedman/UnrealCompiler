@@ -219,7 +219,6 @@ u32 align_of(Module* m, const Inst& inst);  // of a load or store, as in its fla
 bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality);
 bool opt_unroll(Opt* o, const View& in, Body* out);
 bool opt_unroll_turned(Opt* o, const View& in, Body* out);  // (of what opt_clean or opt_thread wrote)
-bool opt_turn(Opt* o, const View& in, Body* out);
 // The last one: a branch on two tests joined by "and" or "or" becomes two, and what a way out of a loop gives the phis it
 // goes to is given in a block of its own.
 bool opt_split(Opt* o, const View& in, Body* out);
@@ -249,8 +248,14 @@ void opt_tail(Opt* o, const Function& f, const View& v);
 bool int_value(const Module* m, Operand o, TypeId t, i64* out);
 // Among the flags of a phi of integers: none of its values is below zero, as of what counts up from nothing.
 constexpr u16 PHI_NOT_NEGATIVE = 1 << 14;
-// And of one that chooses between small numbers, the largest, plus one, in these six bits. (0: not known.)
-constexpr u32 PHI_MOST_SHIFT = 8, PHI_MOST_MASK = 63;
+// And of one that chooses between small numbers, the largest, plus one, in these six bits. (0: not known. The last two: it is a byte,
+// or two of them, with zeros above.)
+constexpr u32 PHI_MOST_SHIFT = 8, PHI_MOST_MASK = 63, PHI_BYTE = 62, PHI_TWO_BYTES = 63;
+// The largest that those flags allow, or all ones.
+inline u64 phi_most(u32 flags) {
+    const u32 known = flags >> PHI_MOST_SHIFT & PHI_MOST_MASK;
+    return known == PHI_BYTE ? 0xFF : known == PHI_TWO_BYTES ? 0xFFFF : u64{known} - 1;
+}
 // The largest an integer may be, as an unsigned number, by how it was made.
 u64 most_of(Opt* o, Body* b, Operand value, TypeId t);
 bool is_not_negative(Opt* o, Body* b, Operand value, TypeId t);
@@ -302,5 +307,10 @@ struct SignChoice {
 bool find_sign_choice(Module* m, const Body* b, const Inst& inst, SignChoice* out);
 // An address as a base and a constant distance from it.
 void address_of(const Module* m, const Inst* insts, Operand address, Operand* base, i64* offset);
+// How many bytes before the address the program says to be in the same object as it.
+i64 bytes_before(const Module* m, const Inst* insts, Operand address);
+// Whether what is `ahead` bytes or more after the start of its object is none of the bytes at `base` and up to `end` after it, because
+// `base` is where an object starts. (As a member of what a pointer points to is not one of the variable the pointer is in.)
+bool is_further_on(const Module* m, const Inst* insts, const u32* extra, Operand base, i64 offset, u64 size, i64 ahead);
 
 }  // namespace uc::be

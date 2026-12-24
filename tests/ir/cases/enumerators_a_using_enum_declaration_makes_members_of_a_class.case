@@ -1,0 +1,18 @@
+// "using enum E;" in a class makes the enumerators its members, for a derived class and an object too.
+namespace n0 {
+enum class M { a, b, c }; enum { Z = 6 }; enum Plain { P = 7 };
+struct R { using enum M; int m() { return (int)b; } }; struct R1 : R {}; struct R3 { using enum Plain; };
+int u1() { return (int)R::b; }
+int u2() { R1 s; return (int)s.c; }
+int u3(R1* r) { return (int)R1::b + (r->a == M::a); }
+int u6() { return R3::P; }
+template<class T> struct Tm { using enum M; T t; int g() { return (int)Tm::c + (int)c; } };
+int u7() { Tm<int> x{}; return x.g() + (int)Tm<char>::b + (int)x.b; }
+template<class T> struct Td { enum class I { p = 3, q }; using enum I; int g() { return (int)p; } };
+int u8() { Td<int> x; return x.g(); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    return static_cast<int>(h & 0x7fffffffu);
+}

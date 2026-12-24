@@ -1,0 +1,23 @@
+typedef decltype(sizeof 0) size_t;
+namespace std { enum class align_val_t : size_t {}; }
+extern "C" void* malloc(size_t); extern "C" void free(void*);
+int seen = 0;
+struct Arena { int n; };
+void* operator new(size_t n, void* p) noexcept { return p; }
+void* operator new(size_t n, Arena* a) { seen = seen * 5 + a->n; return malloc(n); }
+void* operator new[](size_t n, Arena* a) { seen = seen * 5 + a->n + 1; return malloc(n); }
+template<class A> void* operator new(size_t n, A* a, int = 0) { seen = seen * 5 + static_cast<int>(*a); return malloc(n); }
+struct T { int k; T() : k(5) {} };
+struct alignas(64) Only { int k = 2; static void* operator new(size_t n, std::align_val_t a) { seen = seen * 5 + static_cast<int>(a); return malloc(n); } };
+int run() {
+    Arena a{3};
+    T* p = new (&a) T;
+    T* q = new (&a) T[2];
+    int i = 4;
+    T* r = new (&i) T;
+    char buf[64] = {};
+    T* s = new (buf) T;
+    Only* o = new Only;
+    seen = seen * 5 + p->k + q[1].k + r->k + o->k + (static_cast<void*>(s) == static_cast<void*>(buf));
+    return seen;
+}

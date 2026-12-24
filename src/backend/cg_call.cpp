@@ -275,10 +275,18 @@ bool is_extended(FnCg* c, Operand o, TypeId t, u32 extend, bool from_register) {
 
 }  // namespace
 
-Mem incoming_mem(FnCg* c, u32 slot) {
-    Mem m = mem_base(frame_base(c), static_cast<i32>(8 * slot));
-    m.kind = MEM_INCOMING;
-    return m;
+Mem incoming_mem(FnCg* c, u32 slot) { return frame_mem(c, INCOMING_SLOT + static_cast<i32>(8 * slot)); }
+
+// Whether a call at the function's end puts its own arguments where the function's are.
+bool reuses_arguments(const FnCg* c) {
+    for (u32 b = 0; b < c->f->block_count; b++) {
+        const Block& block = c->blocks[b];
+        for (u32 i = block.first_inst + block.inst_count; i-- > block.first_inst;) {
+            const Inst& inst = c->insts[i];
+            if (inst.op == OP_CALL && (inst.sub == TAIL_MUSTTAIL || inst.sub == TAIL_LAST)) return true;
+        }
+    }
+    return false;
 }
 
 bool returns_in_memory(FnCg* c, TypeId t) {
@@ -310,7 +318,7 @@ u32 outgoing_size(FnCg* c) {
                     break;
                 }
                 if (u32 which = called_intrinsic(c, call)) {
-                    calls |= intrinsic_calls(which);
+                    calls |= intrinsic_calls(which) && !copies_here(c, which, args);
                     break;
                 }
                 calls = true;
@@ -741,6 +749,7 @@ void gen_arguments(FnCg* c) {
     }
     // First what is in registers and stays there or goes to a home of its own: that needs no other register.
     u32 pending = 0, in_xscratch = ~0u;
+    const bool stay = parts.count > 4 && !reuses_arguments(c);  // those on the stack are read from there, where that is all
     for (u32 n = 0; n < parts.count; n++) {
         const Part& p = parts[n];
         if (p.reg == NO_REG || p.arg == IN_MEMORY || c->values[p.arg].uses == 0) continue;
@@ -797,6 +806,9 @@ void gen_arguments(FnCg* c) {
                 copy_mem(c, mem_plus(def_mem(c, p.arg), static_cast<i32>(p.offset)), mem_base(from, 0), p.size);
             }
             pending &= ~reg_bit(from);
+        } else if (p.whole && stay && home_reg(c, v) == NO_REG) {
+            v->slot = INCOMING_SLOT + static_cast<i32>(8 * p.slot);
+            v->flags |= VF_IN_MEM;
         } else if (p.whole) {
             Reg to = def_reg(c, p.arg);
             x_load(a, v->size, to, incoming_mem(c, p.slot));

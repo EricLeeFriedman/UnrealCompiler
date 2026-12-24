@@ -5,7 +5,8 @@
 
 Every tests/backend/codegen/*.ll is a program that returns 0 when all is well. It is run by the
 interpreter first, which must agree that it is right, then compiled and run. (A module whose first
-line is "; not interpreted: <why>" has something the interpreter does not do.)
+line is "; not interpreted: <why>" has something the interpreter does not do. "; bytes 2: 0faef0" says that
+these are twice in the object, which is for instructions that make no difference to what is computed.)
 
 What the generator does not do must be an error, so that LLVM compiles the file, and never wrong code:
 REFUSED has some of it.
@@ -19,6 +20,7 @@ what is not generated yet is an error, but nothing may stop the program.
 import glob
 import os
 import platform
+import re
 import subprocess
 import sys
 
@@ -57,6 +59,13 @@ def main():
                 print(f"{name}: {what}: exit status {r.returncode}\n{r.stdout}{r.stderr}")
                 failed += 1
                 break
+        else:
+            with open(module, encoding="utf-8") as f, open(obj, "rb") as made:
+                wanted, code = re.findall(r"^; bytes (\d+): ([0-9a-f]+)$", f.read(), re.M), made.read()
+            wrong = [(n, b, code.count(bytes.fromhex(b))) for n, b in wanted if code.count(bytes.fromhex(b)) != int(n)]
+            for n, b, found in wrong:
+                print(f"{name}: {b} is {found} times in the object, not {n}")
+            failed += bool(wrong)
     print(f"{len(modules) - failed} of {len(modules)} programs work")
     refused = os.path.join(work, "refused.ll")
     for given, made, operation in REFUSED:

@@ -92,6 +92,36 @@ def many_variables(frontend, backend, work):
     return None if alone == 500 else f"{alone} variables are described with their COMDAT, not 500"
 
 
+CONSTANTS = """\
+enum class Color : unsigned char { red, green = 200 };
+namespace n {
+constexpr int small = 12;
+inline constexpr int below = -3;
+inline constexpr unsigned long long large = 1ull << 40;
+inline constexpr unsigned short middle = 50000;
+constexpr Color color = Color::green;
+constexpr int list[2] = {1, 2};
+constexpr double real = 1.5;
+inline const int asked = 9;
+}
+int f() { return n::small + n::below + n::list[0]; }
+const int* g() { return &n::asked; }
+"""
+
+
+def constants(frontend, backend, work):
+    """What is wrong with the numbers the optimizer leaves no variable for, or None: they still have a name and a value."""
+    modules.module_of(frontend, work, "constants", CONSTANTS)
+    subprocess.run([backend, "compile", "--opt", str(work / "constants.ll"), "-o", str(work / "constants.obj")], timeout=60, check=True)
+    info = compare_debug_info.DebugInfo((work / "constants.obj").read_bytes(), True)
+    found = {name: value for name, _, value in info.constants}
+    placed = [variable[0] for variable in info.globals]
+    # (The frontend writes no variable for the constants of this file alone, `small` and `color`.)
+    if found != {"n::below": (1 << 32) - 3, "n::large": 1 << 40, "n::middle": 50000} or placed != ["n::asked"]:
+        return f"{found} and {placed}"
+    return None
+
+
 # In the function, then, in a list, in each block of it that has code; a handler and what is in it are code of a funclet's.
 BLOCKS_TREE = ["n", "total", "array", ["i", ["square"]], ["i", ["k", ["inner"], ["never"]]], ["after", ["deep"]], ["tried"],
                ["q", ["one"]], ["x"], ["value"], ["p", ["seen"]]]
@@ -250,7 +280,7 @@ def main():
                     print(f"case {name}{', optimized' if optimize else ''}: {wrong}")
     for what, wrong in (("many variables", many_variables(frontend, backend, work)), ("blocks", blocks(frontend, backend, work)),
                         ("coroutine", coroutine(backend, next(base for name, base in tried if name == "a_generator_coroutine_yields_by_its_promise"))),
-                        ("loops", loops(frontend, backend, work)),
+                        ("constants", constants(frontend, backend, work)), ("loops", loops(frontend, backend, work)),
                         ("inlined calls", inlined(frontend, backend, work))):
         if wrong:
             failures += 1

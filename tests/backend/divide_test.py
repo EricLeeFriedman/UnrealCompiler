@@ -16,7 +16,7 @@ import sys
 def divisors(bits, sign):
     top = 1 << (bits - 1 if sign else bits)
     found = {3, 5, 6, 7, 9, 10, 11, 12, 13, 14, 25, 60, 100, 125, 127, 255, 625, 641, 1000, 3600, 10000, 1000000, 6700417, 1000000007, 10**10, top - 1, top - 2,
-             top // 2, top // 2 + 1, top // 2 - 1, top // 3, top // 3 + 1, 1, 2, 4, 8, 64}
+             1 << 31, 1 << 32, 1 << 40, top // 2, top // 2 + 1, top // 2 - 1, top // 3, top // 3 + 1, 1, 2, 4, 8, 64}
     rng = random.Random(bits * 2 + sign)
     found |= {rng.getrandbits(rng.randrange(2, bits)) for _ in range(20)}
     found = {d for d in found if 0 < d < top}

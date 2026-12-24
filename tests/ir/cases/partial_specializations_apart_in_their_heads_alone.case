@@ -1,0 +1,35 @@
+// Partial specializations written with the same arguments, apart in their heads alone: a member defined outside is of the one
+// whose head, "template <class T> requires (sizeof(T) == 4)" or "template <Small T>", its definition has.
+template <class T> concept Big = sizeof(T) > 4;
+template <class T> concept Small = !Big<T>;
+int gone;
+template <class T, class U> struct R { int f(); };
+template <class T, class U> int R<T, U>::f() { return 1; }
+template <class T, class U> requires (Big<T>) struct R<T, U*> { int f(); };
+template <class T, class U> requires (!Big<T>) struct R<T, U*> { int f(); static int s; template <class V> int g(V); };
+template <class T, class U> requires (Big<T>) int R<T, U*>::f() { return 2; }
+template <class T, class U> requires (!Big<T>) int R<T, U*>::f() { return 3; }
+template <class T, class U> requires (!Big<T>) int R<T, U*>::s = 7;
+template <class T, class U> requires (!Big<T>) template <class V> int R<T, U*>::g(V) { return sizeof(V); }
+// The template itself never defined: the first specialization is where the name leads.
+template <class T> struct H;
+template <Big T> struct H<T*> { H(); ~H(); int f(); int h; operator int(); struct In; };
+template <Small T> struct H<T*> { H(); ~H(); int f(); int h; operator int(); struct In; template <class V> struct Q; int g(); };
+template <Small T> H<T*>::H() : h(1) {}
+template <Big T> H<T*>::H() : h(2) {}
+template <Small T> H<T*>::~H() { gone += 1; }
+template <Big T> H<T*>::~H() { gone += 10; }
+template <Small T> int H<T*>::f() { return h * 3; }
+template <Big T> int H<T*>::f() { return h * 5; }
+template <Small T> H<T*>::operator int() { return 6; }
+template <Big T> H<T*>::operator int() { return 7; }
+template <Small T> struct H<T*>::In { int a = 4; };
+template <Big T> struct H<T*>::In { int b = 5, c = 6; };
+template <Small T> template <class V> struct H<T*>::Q { V v; };
+template <Small T> int H<T*>::g() { In i; Q<int> q{6}; return i.a * 10 + q.v; }
+int run() {
+  R<int, int> a; R<long long, int*> b; R<int, int*> c;
+  int r = a.f() * 100 + b.f() * 10 + c.f() + c.s * 1000 + c.g(1.0) * 10000;
+  { H<int*> d; H<double*> e; r += d.f() + e.f() * 3 + d * 5 + e * 7 + d.g() * 11 + H<double*>::In().c; }
+  return r + gone * 1000000;
+}

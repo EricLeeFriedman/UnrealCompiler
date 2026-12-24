@@ -226,6 +226,20 @@ static bool same_arguments(Parser* p, u32 a, u32 a_end, u32 a_scope, u32 b, u32 
     }
 }
 
+// Whether partial specialization `spec` is declared with the head, "template <class T> requires (C<T>)", that the last of the
+// `template_qualifiers` qualifiers of the definition being parsed has: specializations may be written alike but for that.
+static bool declared_with_this_head(Parser* p, const Decl& spec, u32 template_qualifiers) {
+    if (p->head_count == 0 || template_qualifiers == 0) return false;
+    const TemplateHead& head = p->heads.data[p->head_first + min_of(p->head_count, template_qualifiers) - 1];
+    const u32 length = head.end_tok - head.first_tok;
+    u32 key = spec.tok;  // (its "struct", which attributes may follow)
+    for (u32 steps = 0; key > length && steps < 64; ++steps) {
+        const Kw kw = kw_of(p->toks.data[--key]);
+        if (kw == Kw::struct_ || kw == Kw::class_ || kw == Kw::union_) return key > length && same_tokens(p, key - length, key, head.first_tok, head.end_tok);
+    }
+    return false;
+}
+
 // "template <class A> class E<Twice<A>, X>::It { ... }", where "E<...>::" leads to the scope of
 // one partial specialization of E, which links to the others: the class It declared in the
 // specialization whose arguments are written with these tokens, and the scope it is in. 0 if
@@ -246,6 +260,7 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
     u32 count = 0;
     candidates[count++] = n.scope;
     for (u32 l = p->scopes.data[n.scope].first_link; l != 0 && count < 65; l = p->links.data[l].next) candidates[count++] = p->links.data[l].scope;
+    u32 first = 0;
     for (u32 i = 0; i < count; ++i) {
         const Scope& sc = p->scopes.data[candidates[i]];
         if (sc.kind != ScopeKind::Class || sc.owner == 0) continue;
@@ -262,12 +277,16 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
             }
         }
         if (end >= p->toks.count || !same_written(p, spec.tok + 2, end, open + 1, close)) continue;
-        u32 found = find_tag(p, lookup_local(p, candidates[i], n.name), false);
-        if (found == 0) return 0;
-        *scope = candidates[i];
-        return found;
+        const bool sure = declared_with_this_head(p, spec, n.template_qualifiers);
+        if (first != 0 && !sure) continue;
+        const u32 found = find_tag(p, lookup_local(p, candidates[i], n.name), false);
+        if (found != 0) {
+            first = found;
+            *scope = candidates[i];
+        }
+        if (sure) break;
     }
-    return 0;
+    return first;
 }
 
 // "UScriptStruct* TBaseStructure<FColor>::Get() { ... }", with no template head: a member of
@@ -328,7 +347,7 @@ static u32 written_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_s
 // scope. That specialization's scope, where the rest of the definition is looked up: the
 // template's own members of the same names, "Result", are not the specialization's. 0 if none is
 // written so.
-static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_scope) {
+static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_scope, u32 template_qualifiers) {
     u32 t = name_tok;
     if (t != 0 && p->toks.data[t - 1].kind == Tok::Tilde) --t;  // a destructor's, "D<R, V>::~D()"
     if (t < 3 || qualifier_scope == 0 || p->toks.data[t - 1].kind != Tok::ColonColon || p->toks.data[t - 2].kind != Tok::Greater) return 0;
@@ -341,9 +360,14 @@ static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qua
         if (kind == Tok::Less && --depth == 0) break;
         if (open == 0) return 0;
     }
-    for (u32 l = p->scopes.data[qualifier_scope].first_link; l != 0; l = p->links.data[l].next) {
-        u32 candidate = p->links.data[l].scope;
-        const Scope& sc = p->scopes.data[candidate];
+    // (Where only specializations define the template, the qualifier leads to the first of them, which links to the others.)
+    u32 first = 0;
+    u32 link = p->scopes.data[qualifier_scope].first_link;
+    for (u32 candidate = qualifier_scope; candidate != 0;) {
+        const u32 tried = candidate;
+        candidate = link != 0 ? p->links.data[link].scope : 0;
+        if (link != 0) link = p->links.data[link].next;
+        const Scope& sc = p->scopes.data[tried];
         if (sc.kind != ScopeKind::Class || sc.owner == 0) continue;
         const Decl& spec = p->decls.data[sc.owner];
         if (!(spec.flags & kDeclSpecialization) || spec.tok + 1 >= p->toks.count ||
@@ -359,9 +383,11 @@ static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qua
                 if (level == 0) break;
             }
         }
-        if (end < p->toks.count && same_written(p, spec.tok + 2, end, open + 1, close)) return candidate;
+        if (end >= p->toks.count || !same_written(p, spec.tok + 2, end, open + 1, close)) continue;
+        if (declared_with_this_head(p, spec, template_qualifiers)) return tried;
+        if (first == 0) first = tried;
     }
-    return 0;
+    return first;
 }
 
 // ---- template heads -------------------------------------------------------------------------
@@ -1256,7 +1282,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                     u32 specialization = written_specialization_scope(p, n.name_tok, n.scope);
                     if (specialization != 0) p->scopes.data[redirect].parent = specialization;
                 } else if (p->head_count != 0 && n.template_qualifiers != 0 && !d->has_template_args) {
-                    u32 specialization = written_partial_specialization_scope(p, n.name_tok, n.scope);
+                    u32 specialization = written_partial_specialization_scope(p, n.name_tok, n.scope, n.template_qualifiers);
                     if (specialization != 0) p->scopes.data[redirect].parent = specialization;
                 }
             }
@@ -1490,7 +1516,7 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         } else if (p->head_count != 0 && d->template_qualifiers != 0 && !d->has_template_args) {
             // (A member of the partial specialization written so is declared in it, beside
             // its declaration in the class.)
-            u32 spec_scope = written_partial_specialization_scope(p, d->name_tok, scope);
+            u32 spec_scope = written_partial_specialization_scope(p, d->name_tok, scope, d->template_qualifiers);
             if (spec_scope != 0) scope = spec_scope;
         } else if (p->head_count != 0 && d->template_qualifiers != 0 && d->fixed_qualifiers == d->template_qualifiers && d->has_template_args &&
                    (d->flags & kNameIsConstructor) == 0) {
@@ -1908,7 +1934,9 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     u32 saved_first = p->head_first;
     u32 saved_count = p->head_count;
     TemplateHead head = {};
+    head.first_tok = p->pos;
     if (!parse_template_parameter_list(p, &head)) return false;
+    head.end_tok = p->pos;
     if (head.scope != 0) p->scope = head.scope;
     u32 index = p->head_first + p->head_count;
     p->heads.truncate(min_of(p->heads.count, index));
@@ -1927,6 +1955,7 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
         ChildList* saved_orphans = p->orphans;
         if (p->tentative == 0) p->orphans = &p->heads.data[index].params;
         ok = parse_requires_clause(p);
+        p->heads.data[index].end_tok = p->pos;
         p->orphans = saved_orphans;
     }
     if (ok && at_kw(p, Kw::concept_)) {

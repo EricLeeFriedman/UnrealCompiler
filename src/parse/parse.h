@@ -346,6 +346,8 @@ struct TemplateHead {
     ChildList params;
     u32 scope;
     u32 empty;  // template <>
+    u32 first_tok;  // its tokens from the "<" to the end of its requires-clause: [first_tok, end_tok)
+    u32 end_tok;
 };
 UC_ASSERT_PLAIN_DATA(TemplateHead);
 

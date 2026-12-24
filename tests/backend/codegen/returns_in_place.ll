@@ -1,5 +1,6 @@
 ; Functions with several returns, whose jumps to a short epilogue become the epilogue: with registers saved, a frame,
-; both, or neither, and with nothing on the way from a branch to where the ways meet.
+; both, or neither, and with nothing on the way from a branch to where the ways meet. A value of a loop that is needed on such a
+; way is not written over first.
 target triple = "x86_64-pc-windows-msvc"
 
 @t = global [8 x i32] [i32 5, i32 9, i32 2, i32 7, i32 11, i32 3, i32 8, i32 1]
@@ -48,7 +49,29 @@ b:
   %u = sub i32 %y, %x
   ret i32 %u
 }
+define i32 @before(i32 %n, i32 %other) noinline {
+entry:
+  %none = icmp eq i32 %n, 0
+  br i1 %none, label %out, label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i1, %loop ]
+  %x = phi i32 [ 3, %entry ], [ %y, %loop ]
+  %y = mul i32 %x, 5
+  %i1 = add i32 %i, 1
+  %end = icmp eq i32 %i1, %n
+  br i1 %end, label %done, label %loop
+done:
+  br label %out
+out:
+  %r = phi i32 [ %other, %entry ], [ %x, %done ]
+  ret i32 %r
+}
 define i32 @main() {
+  %b1 = call i32 @before(i32 3, i32 8)
+  %b2 = call i32 @before(i32 0, i32 8)
+  %m1 = icmp eq i32 %b1, 75
+  %m2 = icmp eq i32 %b2, 8
+  %m3 = and i1 %m1, %m2
   %f1 = call i32 @find(ptr @t, i32 8, i32 11)
   %f2 = call i32 @find(ptr @t, i32 8, i32 12)
   %f3 = call i32 @find(ptr @t, i32 0, i32 5)
@@ -66,6 +89,7 @@ define i32 @main() {
   %a3 = and i1 %n5, %n6
   %a4 = and i1 %a1, %a2
   %a5 = and i1 %a3, %a4
-  %r = select i1 %a5, i32 0, i32 1
+  %a6 = and i1 %a5, %m3
+  %r = select i1 %a6, i32 0, i32 1
   ret i32 %r
 }

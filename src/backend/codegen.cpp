@@ -923,17 +923,19 @@ void gen_condbr(FnCg* c, const Inst& inst) {
         jump_to_block(c, to);
         return;
     }
+    const u32 ways[2] = {no, yes};
     // (One of the two at most: they may go on to the same block with different values.)
     if (const u32 passed = pass_block(c, yes); passed != yes && passed != no) yes = passed;
     else if (passed != yes) c->block_flags[yes] &= static_cast<u8>(~BF_PASSED);
     else if (const u32 other = pass_block(c, no); other != no && other != yes) no = other;
     else if (other != no) c->block_flags[no] &= static_cast<u8>(~BF_PASSED);
-    bool yes_moves = edge_has_moves(c, yes), no_moves = edge_has_moves(c, no);
+    // (Nothing is to be done on the way past a block, but what is written before the jump may be needed there.)
+    const bool yes_moves = yes == ways[1] && edge_has_moves(c, yes), no_moves = no == ways[0] && edge_has_moves(c, no);
     // Back to the start of a loop: one jump, with the moves before it, and before the compare when that
     // does not mind (a processor takes a compare and the jump after it as one).
     for (bool when : {true, false}) {
         u32 to = when ? yes : no, other = when ? no : yes;
-        if (!(when ? yes_moves : no_moves) || c->position[to] > c->at || !moves_before_jump(c, to, other)) continue;
+        if (!(when ? yes_moves : no_moves) || c->position[to] > c->at || !moves_before_jump(c, to, ways[!when])) continue;
         bool first = reads_no_phi(c, inst.a, to);
         if (first) gen_edge(c, to);
         Flags fl = gen_condition(c, inst.a);

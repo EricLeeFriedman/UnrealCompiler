@@ -99,13 +99,14 @@ constexpr u32 NO_PART = 0xFFFFFFFF, SEVERAL_PARTS = 0xFFFFFFFE;
 // A constant of the pool that is in a register while an innermost loop runs. The block that goes to
 // the loop loads it.
 struct LoopConst {
-    u32 pool;
+    u32 pool;          // or POOL_ZERO
     Reg reg;           // callee-saved
     u32 before;        // positions: of the block that loads it,
     u32 first, last;   // and of the loop's blocks
     u32 uses;
 };
 UC_ASSERT_PLAIN_DATA(LoopConst);
+constexpr u32 POOL_ZERO = 0xFFFFFFFF;
 constexpr u32 MOST_LOOP_CONSTS = 256;  // in a function
 
 // Positions of blocks: from where a back edge goes to where it leaves.
@@ -535,6 +536,7 @@ void x_ro(FnCg* c, Enc op, Reg to, const XmmOrMem& y);
 // Result `i` = x op y, of numbers or of vectors in registers. `imm`: the instruction's constant byte, if it has one.
 void gen_two(FnCg* c, u32 i, Enc op, Operand x, Operand y, TypeId t, bool commutes, i32 imm = -1);
 XmmOrMem pool_value(FnCg* c, u32 entry);  // a constant of the pool, in the register the loop keeps it in when it does
+Reg kept_zero(const FnCg* c);              // the register the loop keeps zero in, or NO_REG
 XmmOrMem splat(FnCg* c, u64 bits);        // 16 bytes of the pool: these eight, twice
 void move_x(FnCg* c, Reg to, Reg from);
 void ones(FnCg* c, Reg r);

@@ -21,7 +21,7 @@ struct Entry {
 };
 constexpr u32 NO_LOOP = 0xFFFFFFFF, NOT_ONE = 0xFFFFFFFF;
 
-// Constants that cost nothing to make are not worth a register: zero, and for integers all ones.
+// Constants that cost next to nothing to make are worth no register that another could have: zero, and for integers all ones.
 bool worth_keeping(FnCg* c, Operand o, TypeId t) {
     const TyInfo ti = type_info(c, t);
     if (op_kind(o) != OPK_CONST || ti.cls != C_XMM || ti.kind == TY_HALF) return false;
@@ -39,6 +39,24 @@ bool worth_keeping(FnCg* c, Operand o, TypeId t) {
     return false;
 }
 
+bool is_zero_xmm(FnCg* c, Operand o, TypeId t) {
+    const TyInfo ti = type_info(c, t);
+    return ti.kind == TY_VECTOR && ti.cls == C_XMM && !is_mask(ti) && op_kind(o) == OPK_CONST && c->m->consts[op_payload(o)].kind == CK_ZERO;
+}
+
+// Whether a shuffle widens the upper half of a vector with zeroes, for which there is an instruction that wants them in
+// a register. (Without them it takes one more; the lower half has one of its own.)
+bool widens_upper(FnCg* c, const Inst& inst) {
+    const u32* x = c->extra + inst.a;
+    if (!is_zero_xmm(c, x[1], x[2]) || !has_feature(c, FA_SSE41) || type_info(c, inst.type).cls != C_XMM) return false;
+    const u32 n = static_cast<u32>(c->m->types[inst.type].count);
+    if (n != c->m->types[x[2]].count || n < 4) return false;
+    for (u32 k = 0; k < n; k++) {
+        if (x[3 + k] != ~0u && (k % 2 ? x[3 + k] < n : x[3 + k] != n / 2 + k / 2)) return false;
+    }
+    return true;
+}
+
 // Calls want(entry of the pool) for each constant `inst` will read.
 template <class Want>
 void visit_constants(FnCg* c, const Inst& inst, Want want) {
@@ -51,6 +69,10 @@ void visit_constants(FnCg* c, const Inst& inst, Want want) {
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_AND: case OP_OR: case OP_XOR:
             operand(inst.a, inst.type);
             operand(inst.b, inst.type);
+            if ((inst.op == OP_FCMP || (inst.op == OP_ICMP && (inst.sub == P_EQ || inst.sub == P_SGT))) && is_zero_xmm(c, inst.b, inst.type)) want(POOL_ZERO);
+            return;
+        case OP_SHUFFLEVECTOR:
+            if (widens_upper(c, inst)) want(POOL_ZERO);
             return;
         case OP_SELECT:
             operand(x[inst.b], inst.type);
@@ -69,6 +91,7 @@ void visit_constants(FnCg* c, const Inst& inst, Want want) {
             const u32 which = called_intrinsic(c, call);
             if (!which || intrinsic_calls(c, call, which) || intrinsic_ignores_arguments(which)) return;
             for (u32 k = 0; k < call->arg_count; k++) operand(args[k].value, args[k].type);
+            if (call->arg_count > 1 && is_zero_xmm(c, args[1].value, args[1].type)) want(POOL_ZERO);
             if (intrinsic_lane_kind(which) != LN_FABS) return;
             const TypeId t = args[0].type;
             const TyInfo elem = type_info(c, is_vector(c, t) ? c->m->types[t].elem : t);
@@ -126,7 +149,10 @@ void choose_loop_consts(FnCg* c, Slice<const Loop> loops, Stretches* taken) {
                 });
             }
         }
-        std::stable_sort(found, found + found_count, [](const LoopConst& x, const LoopConst& y) { return x.uses > y.uses; });
+        std::stable_sort(found, found + found_count, [](const LoopConst& x, const LoopConst& y) {
+            const bool zero = x.pool == POOL_ZERO;
+            return zero || y.pool == POOL_ZERO ? !zero : x.uses > y.uses;
+        });
         for (u32 f = 0, r = 0; f < found_count && c->loop_consts.count < MOST_LOOP_CONSTS; f++) {
             while (r < count && !take_stretch(taken, registers[r], entries[n].from, loop.last)) r++;
             if (r == count) break;
@@ -147,7 +173,9 @@ void enter_loop_consts(FnCg* c) {
 
 void load_loop_consts(FnCg* c) {
     for (const LoopConst& k : c->loop_consts) {
-        if (k.before == c->at) x_load(&c->a, c->cg->pool[k.pool].size, k.reg, pool_mem(k.pool));
+        if (k.before != c->at) continue;
+        if (k.pool == POOL_ZERO) x_rr(&c->a, X_XORPS, k.reg, k.reg);
+        else x_load(&c->a, c->cg->pool[k.pool].size, k.reg, pool_mem(k.pool));
     }
 }
 

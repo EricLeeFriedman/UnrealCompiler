@@ -33,6 +33,7 @@ XmmOrMem use_xmm_or_mem(FnCg* c, Operand o, TypeId t) {
     if (!is_value(o)) {
         // (Zero is made faster than it is read.)
         const u8 kind = op_kind(o) == OPK_CONST ? c->m->consts[op_payload(o)].kind : u8{CK_ZERO};
+        if (const Reg zero = kind == CK_ZERO ? kept_zero(c) : NO_REG; zero != NO_REG) return XmmOrMem{{}, zero};
         if (kind == CK_ZERO || kind == CK_UNDEF || kind == CK_POISON) return XmmOrMem{{}, use_reg(c, o, t)};
         const Mem m = const_mem(c, o, t);
         return m.kind == MEM_REF && ref_kind(m.ref) == REF_POOL ? pool_value(c, ref_payload(m.ref)) : XmmOrMem{m, NO_REG};
@@ -53,6 +54,13 @@ XmmOrMem pool_value(FnCg* c, u32 entry) {
         if (c->loop_consts[k].pool == entry) return XmmOrMem{{}, c->loop_consts[k].reg};
     }
     return XmmOrMem{pool_mem(entry), NO_REG};
+}
+
+Reg kept_zero(const FnCg* c) {
+    for (u32 k = c->loop_const; k < c->loop_const_end; k++) {
+        if (c->loop_consts[k].pool == POOL_ZERO) return c->loop_consts[k].reg;
+    }
+    return NO_REG;
 }
 
 XmmOrMem splat(FnCg* c, u64 bits) { return pool_value(c, pool_splat(c, bits)); }

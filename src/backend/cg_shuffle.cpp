@@ -163,6 +163,10 @@ bool shuffle_with_zero(FnCg* c, Reg to, Reg x, const u8* bytes) {
                 for (u32 k = 0; k < 16 && fits; k++) fits = bytes[k] == ANY || (k % wide < size ? bytes[k] == first + k / wide * size + k % wide : bytes[k] >= 16);
                 if (!fits) continue;
                 if (to == NO_REG) return true;
+                if (const Reg zero = first && more == 1 ? kept_zero(c) : NO_REG; zero != NO_REG) {
+                    sse_three(c, from == 0 ? X_PUNPCKHBW : from == 1 ? X_PUNPCKHWD : X_PUNPCKHDQ, to, x, zero);
+                    return true;
+                }
                 if (first) x_rri(&c->a, X_PSHUFD, to, x, 0xEE);
                 x_rr(&c->a, widen[from][more - 1], to, first ? to : x);
                 return true;
@@ -289,9 +293,13 @@ bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* wanted, bool y_is_ze
         the = b;
     }
     if (same && the == 0 && has_feature(c, FA_SSSE3)) {
-        x_rr(a, X_PXOR, XSCRATCH, XSCRATCH);
+        Reg zero = kept_zero(c);
+        if (zero == NO_REG) {
+            zero = XSCRATCH;
+            x_rr(a, X_PXOR, zero, zero);
+        }
         move_x(c, to, x);
-        x_rr(a, X_PSHUFB, to, XSCRATCH);
+        x_rr(a, X_PSHUFB, to, zero);
         return true;
     }
     if (same) {

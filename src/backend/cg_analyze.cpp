@@ -233,6 +233,58 @@ Operand part_taken(FnCg* c, Operand o, TypeId type, u32 lanes) {
     return o;
 }
 
+// A store of the first element of a vector of integers stores it from the vector's register.
+void store_element(FnCg* c, Inst* store) {
+    if (!is_value(store->a) || (store->type != T_I32 && store->type != T_I64) || (store->flags & (MEM_VOLATILE | MEM_ORDER))) return;
+    const Inst& made = inst_at(c, op_payload(store->a) - 1);
+    if (made.op != OP_EXTRACTELEMENT || (is_value(store->b) && inst_at(c, op_payload(store->b) - 1).op == OP_ALLOCA)) return;
+    const u32* x = c->extra + made.b;
+    i64 at = 0;
+    // (Of a vector in memory only the one element is read.)
+    if (!is_value(made.a) || type_info(c, x[0]).cls != C_XMM || !const_int(c, x[1], x[2], &at) || at != 0 || inst_at(c, op_payload(made.a) - 1).op == OP_LOAD) return;
+    store->a = made.a;
+    store->type = store->type == T_I32 ? T_FLOAT : T_DOUBLE;
+}
+
+// The shuffle that `o` is when its second operand is zero, both are vectors in registers, and its result has as many lanes.
+const Inst* shuffle_with_zeroes(FnCg* c, Operand o) {
+    if (!is_value(o)) return nullptr;
+    const Inst& inst = inst_at(c, op_payload(o) - 1);
+    if (inst.op != OP_SHUFFLEVECTOR) return nullptr;
+    const u32* x = c->extra + inst.a;
+    const TyInfo from = type_info(c, x[2]), to = type_info(c, inst.type);
+    if (from.cls != C_XMM || to.cls != C_XMM || from.size != 16 || to.size != 16 || is_mask(from) || !is_value(x[0])) return nullptr;
+    if (op_kind(x[1]) != OPK_CONST || c->m->consts[op_payload(x[1])].kind != CK_ZERO) return nullptr;
+    return c->m->types.data[inst.type].count == c->m->types.data[x[2]].count ? &inst : nullptr;
+}
+
+// Bytes made 16 bits wide with zeroes, and those 32 bits, are bytes made 32 bits wide, and so on: one instruction. `uses`
+// is, by instruction, how many things use it. The words of the first shuffle become those of the second.
+void widen_at_once(FnCg* c, u32 i, const u8* uses) {
+    const Inst* second = shuffle_with_zeroes(c, op_value(i + 1));
+    const Inst* first = second ? shuffle_with_zeroes(c, c->extra[second->a]) : nullptr;
+    if (!first || uses[first - c->insts] != 1) return;
+    u32* x = c->extra + first->a;
+    const u32* y = c->extra + second->a;
+    const u32 n = static_cast<u32>(c->m->types.data[first->type].count), m = static_cast<u32>(c->m->types.data[second->type].count);
+    if (n > 16 || n < m || n % m) return;
+    u32 lanes[16] = {};
+    for (u32 k = 0; k < n; k++) {
+        const u32 from = y[3 + k / (n / m)];
+        lanes[k] = from == ~0u ? ~0u : from >= m ? n : x[3 + from * (n / m) + k % (n / m)];
+    }
+    for (u32 wide = 4; wide <= n / 2; wide *= 2) {
+        bool fits = true;
+        for (u32 k = 0; k < n && fits; k++) fits = lanes[k] == ~0u || (k % wide ? lanes[k] >= n : lanes[k] == k / wide);
+        if (!fits) continue;
+        memcpy(x + 3, lanes, n * sizeof(u32));
+        Inst* to = const_cast<Inst*>(second);
+        to->a = first->a;
+        to->type = first->type;
+        return;
+    }
+}
+
 // What uses another name for a vector uses the vector.
 void drop_names(FnCg* c) {
     if (c->f->personality) return;
@@ -271,6 +323,25 @@ void drop_names(FnCg* c) {
         for (Operand* slot : slots) {
             while (is_value(*slot) && names[op_payload(*slot) - 1]) *slot = names[op_payload(*slot) - 1];
         }
+    }
+    u8* uses = nullptr;  // by instruction: how many things use it, up to 2
+    for (u32 i = c->f->arg_count; i < n; i++) {
+        if (c->insts[i].op == OP_STORE) store_element(c, const_cast<Inst*>(&c->insts[i]));
+        if (c->insts[i].op != OP_SHUFFLEVECTOR || !has_feature(c, FA_SSE41)) continue;
+        const Inst* second = shuffle_with_zeroes(c, op_value(i + 1));
+        if (!second || !shuffle_with_zeroes(c, c->extra[second->a])) continue;
+        if (!uses) {
+            uses = push_array_zero<u8>(c->scratch, n);
+            for (u32 k = c->f->arg_count; k < n; k++) {
+                if (names && names[k]) continue;
+                slots.clear();
+                inst_operand_slots(c->m, c->extra, const_cast<Inst*>(&c->insts[k]), &slots);
+                for (const Operand* slot : slots) {
+                    if (is_value(*slot)) uses[op_payload(*slot) - 1] = static_cast<u8>(min_of(uses[op_payload(*slot) - 1] + 1, 2));
+                }
+            }
+        }
+        widen_at_once(c, i, uses);
     }
     temp_end(temp);
 }
@@ -811,7 +882,9 @@ void find_live_ranges(Analysis* an) {
         const u32 from = op_payload(first) - 1;
         const Value& operand = c->values[from];
         const u8 op = inst_at(c, from).op;
-        if (operand.uses != 1 || operand.cls != v.cls || (operand.flags & (VF_CROSS | VF_DEFERRED)) || op == OP_PHI || op == OP_ARG || op == OP_CALL) continue;
+        if (operand.uses != 1 || operand.cls != v.cls || (operand.flags & (VF_CROSS | VF_DEFERRED)) || op == OP_PHI || op == OP_ARG) continue;
+        // (What a function returns is where it returns it.)
+        if (op == OP_CALL && !called_intrinsic(c, reinterpret_cast<const CallWords*>(c->extra + inst_at(c, from).a))) continue;
         add(from, c->position[c->block_of[from]], true);
     }
     // By instruction: where a temporary, which is a value without a variable, is used last.
@@ -831,7 +904,10 @@ void find_live_ranges(Analysis* an) {
         else if (last_use && (v.cls == C_GPR || v.cls == C_XMM) && !(v.flags & VF_DEFERRED)) last_use[op_payload(o) - 1] = max_of(last_use[op_payload(o) - 1], at);
         // (What drops or adds the bits above a value may be another name for its register.)
         const Inst& made = inst_at(c, op_payload(o) - 1);
-        if ((made.op == OP_TRUNC || made.op == OP_ZEXT) && !(v.flags & VF_CROSS) && an->exact) self(self, made.a, position, at, 0);
+        // (Not where the wide one has a register only if the narrow one has the same, and one of its own.)
+        const bool only_for_it = (made.op == OP_TRUNC || made.op == OP_ZEXT) && is_value(made.a) && value_of(c, made.a)->var && c->vars[value_of(c, made.a)->var].only_wanted &&
+                                 value_of(c, made.a)->uses == 1;
+        if ((made.op == OP_TRUNC || made.op == OP_ZEXT) && !only_for_it && !(v.flags & VF_CROSS) && an->exact) self(self, made.a, position, at, 0);
     };
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
@@ -945,6 +1021,7 @@ void find_clean_flags(FnCg* c) {
 Operand first_operand(FnCg* c, const Inst& inst) {
     // (Lanes are chosen over those of the second.)
     if (inst.op == OP_SELECT) return c->extra[inst.b + is_vector(c, inst.type)];
+    if (inst.op == OP_SHUFFLEVECTOR) return c->extra[inst.a];
     if (inst.op == OP_CALL) {
         const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
         const u32 which = called_intrinsic(c, call);
@@ -964,6 +1041,9 @@ Operand first_operand(FnCg* c, const Inst& inst) {
 
 bool made_in_place(FnCg* c, const Inst& inst) {
     if (is_vector(c, inst.type) && type_info(c, inst.type).cls != C_XMM) return false;
+    // (Of two vectors either may be written over.)
+    if (inst.op == OP_SHUFFLEVECTOR) return !is_value(c->extra[inst.a + 1]) && type_info(c, c->extra[inst.a + 2]).cls == C_XMM;
+    if (inst.op == OP_TRUNC) return type_info(c, inst.type).cls == C_GPR && type_info(c, inst.b).cls == C_GPR;
     if (inst.op < OP_ADD || inst.op > OP_FDIV) return is_vector(c, inst.type) && (inst.op == OP_SELECT || inst.op == OP_ICMP || inst.op == OP_FCMP || inst.op == OP_SEXT || inst.op == OP_CALL);
     return inst.op < OP_UDIV || inst.op > OP_SREM;
 }

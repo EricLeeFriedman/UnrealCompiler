@@ -282,6 +282,20 @@ class Maker:
                 lanes = [[rng.randrange(2 * n) for _ in range(n)], [k // 2 + n * (k & 1) for k in range(n)], [n // 2 + k // 2 + n * (k & 1) for k in range(n)],
                          [k % (n // 2) + (n if k >= n // 2 else 0) for k in range(n)], [rng.randrange(n)] * n][shape]
                 new(elem, n, f"shufflevector {t} {pick(elem, n)}, {t} {pick(elem, n, 0.2)}, <{n} x i32> <{', '.join(f'i32 {k}' for k in lanes)}>")
+                if elem in INTS[:3] and rng.random() < 0.5:
+                    # Made wider with zeroes, one step after the other, as SSE2 does it.
+                    elem, n = rng.choice(kinds[:2])
+                    value = pick(elem, n)
+                    while n > 2 and rng.random() < 0.8:
+                        t, first = self.vector(elem, n), rng.choice((0, 0, 0, n // 2))
+                        new(elem, n, f"shufflevector {t} {value}, {t} zeroinitializer, <{n} x i32> <{', '.join(f'i32 {first + k // 2 if k % 2 == 0 else n + first + k // 2}' for k in range(n))}>")
+                        value, elem, n = made[-1], INTS[INTS.index(elem) + 1], n // 2
+                        value = as_type(value, elem, n)
+                    if rng.random() < 0.5:
+                        lines.append(f"%d{len(lines)} = extractelement <4 x i32> {pick('i32', 4)}, i64 0")
+                        name = lines[-1].split()[0]
+                        lines.append(f"%s{len(lines)}.at = getelementptr i8, ptr %out, i64 {4 * rng.randrange(16, 32)}")
+                        lines.append(f"store i32 {name}, ptr {lines[-1].split()[0]}, align 1")
             elif what <= 5:
                 elem, n = rng.choice(kinds[:4])
                 t = self.vector(elem, n)

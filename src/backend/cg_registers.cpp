@@ -467,12 +467,12 @@ u32 arriving_registers(const Registers* r, u32 n, u32 set) {
     return found;
 }
 
-// Those of arguments that have not chosen yet, and would like to stay where they are.
-u32 waiting_registers(const Registers* r) {
+// Those of arguments that have not chosen yet, would like to stay where they are, and are needed after variable `var` is made.
+u32 waiting_registers(const Registers* r, u32 var) {
     u32 waiting = 0;
     for (u32 k = 0; k < r->argument_count; k++) {
         const u32 n = r->arguments[k];
-        if (n && r->c->vars[n].reg == NO_REG) waiting |= reg_bit(arrives_in(r, n));
+        if (n && n != var && r->c->vars[n].reg == NO_REG && r->c->vars[n].last >= r->c->vars[var].first) waiting |= reg_bit(arrives_in(r, n));
     }
     return waiting;
 }
@@ -589,8 +589,11 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
             if (pieces) set = shared_registers(r, var, set, lendable);
             if (const u32 back = pieces ? returned_registers(r, var) & set : 0) set = back;
             if (const u32 there = pieces ? arriving_registers(r, var, set) : 0) set = there;
-            if (set & ~set_to_save) set &= ~set_to_save;
-            if (const u32 others = set & ~waiting_registers(r)) set = others;
+            // (To save another register is a push and a pop, and an argument that has to go needs those and a move.)
+            const u32 waiting = waiting_registers(r, var);
+            if (const u32 others = set & ~waiting & ~set_to_save) set = others;
+            else if (const u32 saved_too = set & ~waiting) set = saved_too;
+            else if (set & ~set_to_save) set &= ~set_to_save;
         }
         for (Reg reg : order) {
             if (!(set & reg_bit(reg))) continue;

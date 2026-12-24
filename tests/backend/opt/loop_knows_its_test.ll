@@ -1,5 +1,5 @@
-; A loop over an array whose access checks the index against the same count the loop's own test has just read. The check may call
-; something that changes the count, so the count is read in each round, but once, and the check is never made.
+; A loop over an array whose access checks the index against the same count the loop's own test has just read. The loop calls
+; something that may change the count, so the count is read in each round, but once, and the check is never made.
 ; gone: call void @failed
 ; count 3: icmp
 ; count 2: load i32, ptr
@@ -34,6 +34,11 @@ good:
   ret ptr %p
 }
 
+define void @look() noinline {
+  store i32 4, ptr getelementptr inbounds (%array, ptr @some, i32 0, i32 1)
+  ret void
+}
+
 define i32 @find(ptr %a, i32 %what) noinline {
 entry:
   %i = alloca i32, align 4
@@ -52,6 +57,7 @@ body:
   %is = icmp eq i32 %v, %what
   br i1 %is, label %found, label %next
 next:
+  call void @look()
   %k3 = load i32, ptr %i, align 4
   %more = add nsw i32 %k3, 1
   store i32 %more, ptr %i, align 4

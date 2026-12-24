@@ -608,6 +608,20 @@ def not_generated_reasons(folder):
     return "\n".join(re.findall(r"^; not generated: [^:]*: (.*)$", text, re.M))
 
 
+def asks_to_wrap(path):
+    """Whether a program's dg-options have -fwrapv: its sums overflow, and an optimizer must not take them for sums that do not."""
+    with open(path, encoding="utf-8", errors="replace") as source:
+        return bool(re.search(r"dg-(?:additional-)?options[^\n]*-fwrapv", source.read()))
+
+
+def let_integers_wrap(module):
+    """Makes of a module what -fwrapv does (our frontend does not know the flag): no sum in it says that it does not overflow."""
+    with open(module, encoding="utf-8", errors="surrogateescape") as f:
+        text = f.read()
+    with open(module, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+        f.write(re.sub(r"^(\s+\S+ = (?:add|sub|mul|shl)(?: nuw)?) nsw ", r"\1 ", text, flags=re.M))
+
+
 def run_torture_test(args, path):
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
@@ -629,6 +643,8 @@ def run_torture_test(args, path):
         counts = re.search(r"functions (\d+) generated (\d+)", out)
         if counts and counts.group(1) != counts.group(2):
             return "not-generated", not_generated_reasons(folder)
+        if asks_to_wrap(path):
+            let_integers_wrap(os.path.join(folder, "ucc.ll"))
         module, why = our_module(args, folder)
         if not module:
             return "llvm", why

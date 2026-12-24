@@ -122,7 +122,7 @@ TypeId type_with_members(Module* m, u8 kind, u8 flags, const TypeId* members, u3
     t.elem = m->type_members.count;
     t.count = count;
     m->type_members.append(members, count);
-    memset(m->member_offsets.push_n(count), 0, u64{count} * sizeof(u64));
+    if (count) memset(m->member_offsets.push_n(count), 0, u64{count} * sizeof(u64));
     TypeId id = type_push(m, t);
     m->type_index.add(h, id);
     return id;
@@ -207,7 +207,7 @@ void type_set_body(Module* m, TypeId named, const TypeId* members, u32 count, bo
     t.elem = m->type_members.count;
     t.count = count;
     m->type_members.append(members, count);
-    memset(m->member_offsets.push_n(count), 0, u64{count} * sizeof(u64));
+    if (count) memset(m->member_offsets.push_n(count), 0, u64{count} * sizeof(u64));
 }
 
 void type_lay_out(Module* m, TypeId id) {

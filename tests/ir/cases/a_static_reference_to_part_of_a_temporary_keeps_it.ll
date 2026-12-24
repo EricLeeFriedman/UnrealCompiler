@@ -73,6 +73,31 @@ L0:
 
 @"?cast@@3$$QEAUT@@EA" = dso_local global [8 x i8] zeroinitializer, align 8
 
+@"?$RT1@unbounded@@3AEAY02$$CBHEA" = internal global [12 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00", align 4
+
+@"?unbounded@@3AEAY02$$CBHEA" = dso_local constant ptr @"?$RT1@unbounded@@3AEAY02$$CBHEA", align 8
+
+define internal void @"global.init.5"() {
+L0:
+  %m0 = alloca [4 x i8], align 4
+  %t0 = call ptr @"??0T@@QEAA@H@Z"(ptr %m0, i32 1)
+  call void @llvm.memset.p0.i64(ptr align 4 @"?$RT1@under_comma@@3AEBUT@@EB", i8 0, i64 16, i1 false)
+  %t1 = call ptr @"??0T@@QEAA@H@Z"(ptr @"?$RT1@under_comma@@3AEBUT@@EB", i32 2)
+  %t2 = getelementptr inbounds i8, ptr @"?$RT1@under_comma@@3AEBUT@@EB", i64 4
+  call void @llvm.memset.p0.i64(ptr align 4 %t2, i8 0, i64 12, i1 false)
+  store i32 0, ptr %t2, align 4
+  %t3 = getelementptr inbounds i8, ptr %t2, i64 4
+  store i32 0, ptr %t3, align 4
+  %t4 = getelementptr inbounds i8, ptr %t2, i64 8
+  store i32 0, ptr %t4, align 4
+  call void @"??1T@@QEAA@XZ"(ptr %m0)
+  %t5 = call i32 @atexit(ptr @"static.end.5")
+  store ptr @"?$RT1@under_comma@@3AEBUT@@EB", ptr @"?under_comma@@3AEBUT@@EB", align 8
+  ret void
+}
+
+@"?under_comma@@3AEBUT@@EB" = dso_local global [8 x i8] zeroinitializer, align 8
+
 define dso_local void @"?make@@YA?AUW@@H@Z"(ptr sret([16 x i8]) align 4 %ret, i32 %a0) {
 L0:
   %v23 = alloca i32, align 4
@@ -168,46 +193,74 @@ L4:
   ret i32 %t12
 }
 
+define dso_local i32 @"?comma_value@@YAHXZ"() {
+L0:
+  %m0 = alloca [4 x i8], align 4
+  %v42 = alloca i32, align 4
+  %v43 = alloca [4 x i8], align 4
+  %t0 = load i32, ptr @"?made@@3HA", align 4
+  store i32 %t0, ptr %v42, align 4
+  %t1 = call ptr @"??0T@@QEAA@H@Z"(ptr %m0, i32 3)
+  %t2 = call ptr @"??0T@@QEAA@H@Z"(ptr %v43, i32 4)
+  call void @"??1T@@QEAA@XZ"(ptr %m0)
+  call void @"??1T@@QEAA@XZ"(ptr %v43)
+  %t3 = load i32, ptr @"?made@@3HA", align 4
+  %t4 = load i32, ptr %v42, align 4
+  %t5 = sub nsw i32 %t3, %t4
+  ret i32 %t5
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v40 = alloca i32, align 4
-  %t0 = call i32 @"?local_element@@YAHH@Z"(i32 20)
-  store i32 %t0, ptr %v40, align 4
-  %t1 = call i32 @"?overwrite@@YAHH@Z"(i32 77)
-  %t2 = load i32, ptr %v40, align 4
-  %t3 = call i32 @"?local_element@@YAHH@Z"(i32 30)
-  %t4 = add nsw i32 %t2, %t3
-  %t5 = load ptr, ptr @"?member_element@@3AEBHEB", align 8
-  %t6 = load i32, ptr %t5, align 4
-  %t7 = mul nsw i32 %t6, 100
-  %t8 = add nsw i32 %t4, %t7
-  %t9 = load ptr, ptr @"?element@@3AEBUT@@EB", align 8
-  %t10 = load i32, ptr %t9, align 4
-  %t11 = mul nsw i32 %t10, 1000
-  %t12 = add nsw i32 %t8, %t11
-  %t13 = load ptr, ptr @"?after_comma@@3AEBHEB", align 8
-  %t14 = load i32, ptr %t13, align 4
-  %t15 = mul nsw i32 %t14, 10000
-  %t16 = add nsw i32 %t12, %t15
-  %t17 = load ptr, ptr @"?objects@@3AEAY01$$CBUT@@EA", align 8
-  %t18 = sext i32 1 to i64
-  %t19 = mul i64 %t18, 4
-  %t20 = getelementptr inbounds i8, ptr %t17, i64 %t19
-  %t21 = load i32, ptr %t20, align 4
-  %t22 = mul nsw i32 %t21, 100000
-  %t23 = add nsw i32 %t16, %t22
-  %t24 = add nsw i32 %t23, 1000000
-  %t25 = load ptr, ptr @"?cast@@3$$QEAUT@@EA", align 8
-  %t26 = load i32, ptr %t25, align 4
-  %t27 = mul nsw i32 %t26, 10000000
-  %t28 = add nsw i32 %t24, %t27
-  %t29 = load i32, ptr @"?made@@3HA", align 4
-  %t30 = srem i32 %t29, 1000
-  %t31 = add nsw i32 %t28, %t30
-  %t32 = load i32, ptr @"?ended@@3HA", align 4
-  %t33 = mul nsw i32 %t32, 7
-  %t34 = add nsw i32 %t31, %t33
-  ret i32 %t34
+  %v45 = alloca i32, align 4
+  %v46 = alloca i32, align 4
+  %t0 = trunc i64 12 to i32
+  %t1 = load ptr, ptr @"?under_comma@@3AEBUT@@EB", align 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = add nsw i32 %t0, %t2
+  %t4 = call i32 @"?comma_value@@YAHXZ"()
+  %t5 = srem i32 %t4, 100
+  %t6 = add nsw i32 %t3, %t5
+  store i32 %t6, ptr %v45, align 4
+  %t7 = call i32 @"?local_element@@YAHH@Z"(i32 20)
+  store i32 %t7, ptr %v46, align 4
+  %t8 = call i32 @"?overwrite@@YAHH@Z"(i32 77)
+  %t9 = load i32, ptr %v45, align 4
+  %t10 = load i32, ptr %v46, align 4
+  %t11 = add nsw i32 %t9, %t10
+  %t12 = call i32 @"?local_element@@YAHH@Z"(i32 30)
+  %t13 = add nsw i32 %t11, %t12
+  %t14 = load ptr, ptr @"?member_element@@3AEBHEB", align 8
+  %t15 = load i32, ptr %t14, align 4
+  %t16 = mul nsw i32 %t15, 100
+  %t17 = add nsw i32 %t13, %t16
+  %t18 = load ptr, ptr @"?element@@3AEBUT@@EB", align 8
+  %t19 = load i32, ptr %t18, align 4
+  %t20 = mul nsw i32 %t19, 1000
+  %t21 = add nsw i32 %t17, %t20
+  %t22 = load ptr, ptr @"?after_comma@@3AEBHEB", align 8
+  %t23 = load i32, ptr %t22, align 4
+  %t24 = mul nsw i32 %t23, 10000
+  %t25 = add nsw i32 %t21, %t24
+  %t26 = load ptr, ptr @"?objects@@3AEAY01$$CBUT@@EA", align 8
+  %t27 = sext i32 1 to i64
+  %t28 = mul i64 %t27, 4
+  %t29 = getelementptr inbounds i8, ptr %t26, i64 %t28
+  %t30 = load i32, ptr %t29, align 4
+  %t31 = mul nsw i32 %t30, 100000
+  %t32 = add nsw i32 %t25, %t31
+  %t33 = add nsw i32 %t32, 1000000
+  %t34 = load ptr, ptr @"?cast@@3$$QEAUT@@EA", align 8
+  %t35 = load i32, ptr %t34, align 4
+  %t36 = mul nsw i32 %t35, 10000000
+  %t37 = add nsw i32 %t33, %t36
+  %t38 = load i32, ptr @"?made@@3HA", align 4
+  %t39 = srem i32 %t38, 1000
+  %t40 = add nsw i32 %t37, %t39
+  %t41 = load i32, ptr @"?ended@@3HA", align 4
+  %t42 = mul nsw i32 %t41, 7
+  %t43 = add nsw i32 %t40, %t42
+  ret i32 %t43
 }
 
 define internal void @"static.end.0"() {
@@ -241,6 +294,12 @@ L0:
 define internal void @"static.end.4"() {
 L0:
   call void @"??1T@@QEAA@XZ"(ptr @"?$RT1@cast@@3$$QEAUT@@EA")
+  ret void
+}
+
+define internal void @"static.end.5"() {
+L0:
+  call void @"??1T@@QEAA@XZ"(ptr @"?$RT1@under_comma@@3AEBUT@@EB")
   ret void
 }
 
@@ -296,6 +355,7 @@ L0:
   call void @"global.init.2"()
   call void @"global.init.3"()
   call void @"global.init.4"()
+  call void @"global.init.5"()
   ret void
 }
 
@@ -312,6 +372,8 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 @"?$RT1@after_comma@@3AEBHEB" = internal global [16 x i8] zeroinitializer, align 4
 
 @"?$RT1@cast@@3$$QEAUT@@EA" = internal global [4 x i8] zeroinitializer, align 4
+
+@"?$RT1@under_comma@@3AEBUT@@EB" = internal global [16 x i8] zeroinitializer, align 4
 
 @"static.34.0" = internal global ptr null, align 8
 

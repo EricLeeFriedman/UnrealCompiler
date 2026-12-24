@@ -2120,7 +2120,18 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
 }
 
 static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualType type) {
-    return array_from_list(s, s->p->decls.data[decl].init, Env{inst, decl}, type);
+    const Decl& d = s->p->decls.data[decl];
+    // ("const int (&r)[] = {1, 2};": the reference is of an array of as many as are written, as
+    // the temporary it is bound to. A parameter's default argument leaves its type as written.)
+    if (d.kind == DeclKind::Var && d.init != 0 && type != 0 && !is_unresolved(s, type) && s->p->nodes.data[d.init].kind == NodeKind::InitList) {
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) {
+            const QualType referred = canonical(s, c.a);
+            const QualType bounded = array_from_list(s, d.init, Env{inst, decl}, referred);
+            return bounded == referred ? type : type_reference(s, bounded, c.kind == TypeKind::RValueRef);
+        }
+    }
+    return array_from_list(s, d.init, Env{inst, decl}, type);
 }
 
 namespace {

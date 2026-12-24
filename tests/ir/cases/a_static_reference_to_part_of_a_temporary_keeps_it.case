@@ -26,9 +26,19 @@ int overwrite(int k) {
   for (int i = 0; i < 24; ++i) z[i] = k;
   return z[5];
 }
+const int (&unbounded)[] = {1, 2, 3};
+// (The temporaries of a comma's left operand last to the end of the full expression, and its right
+// operand is made where it is wanted, not copied.)
+const T& under_comma = (T(1), W{T(2), {0, 0, 0}}).a;
+int comma_value() {
+  int before = made;
+  { T x = (T(3), T(4)); }
+  return made - before;
+}
 int run() {
+  int sizes = static_cast<int>(sizeof(unbounded)) + under_comma.v + comma_value() % 100;
   int first = local_element(20);
   overwrite(77);
-  return first + local_element(30) + member_element * 100 + element.v * 1000 + after_comma * 10000 + objects[1].v * 100000 +
+  return sizes + first + local_element(30) + member_element * 100 + element.v * 1000 + after_comma * 10000 + objects[1].v * 100000 +
          1000000 + cast.v * 10000000 + made % 1000 + ended * 7;
 }

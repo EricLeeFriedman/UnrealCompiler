@@ -18944,6 +18944,25 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     while (init != 0 && p->nodes.data[init].kind == NodeKind::Paren && p->nodes.data[init].first != 0 && p->nodes.data[p->nodes.data[init].first].next == 0) {
         init = p->nodes.data[init].first;
     }
+    // ("T x = (a, T(b));": the value of the right operand is the object, made here and not copied;
+    // the left one is evaluated first.)
+    // (Also "T x((a, T(b)))" and a member's "t((a, T(b)))".)
+    u32 comma = init;
+    if (comma != 0 && (p->nodes.data[comma].kind == NodeKind::ParenInit || p->nodes.data[comma].kind == NodeKind::MemInit) && p->nodes.data[comma].first != 0 &&
+        p->nodes.data[comma].first == p->nodes.data[comma].last) {
+        comma = p->nodes.data[comma].first;
+    }
+    while (comma != 0 && p->nodes.data[comma].kind == NodeKind::Paren && p->nodes.data[comma].first != 0) comma = p->nodes.data[comma].first;
+    if (comma != 0 && p->nodes.data[comma].kind == NodeKind::Comma && !is_overloaded(e, comma) && !declares_comma_operator(s)) {
+        const Expr whole = body_expr(&e->typer, comma);
+        if (whole.type != 0 && whole.category == kPrvalue && canonical(s, whole.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
+            expr(e, p->nodes.data[comma].first);
+            e->part = part;
+            e->delegate = delegate;
+            construct_into(e, type, p->nodes.data[comma].last, false, to);
+            return;
+        }
+    }
     QualType list_element = 0;
     if (init != 0 && p->nodes.data[init].kind == NodeKind::Construct && is_initializer_list(s, type, &list_element)) {
         // ("std::initializer_list<E>{a, b}": the list written after the type is what it is made from.)
@@ -24157,7 +24176,8 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type) {
     Sema* s = e->s;
     const Parser* p = s->p;
     QualType referred = canonical(s, referred_type) & ~kQualMask;
-    // (The commas around it: their left operands are evaluated first, before the object is made.)
+    // (The commas around it: their left operands are evaluated first, before the object is made,
+    // and their temporaries last to the end of the full expression.)
     u32 left[8] = {};
     u32 lefts = 0;
     u32 top = init;
@@ -24173,11 +24193,16 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type) {
         }
     }
     u32 base = top;
+    bool nested = false;  // (a comma under them: the part of what follows it is made as this is, and taken from there)
     for (u32 steps = 0; base != 0 && steps < 64; ++steps) {
         const Node& n = p->nodes.data[base];
         if (n.kind == NodeKind::Paren && n.first != 0) {
             base = n.first;
             continue;
+        }
+        if (n.kind == NodeKind::Comma && !is_overloaded(e, base) && !declares_comma_operator(s)) {
+            nested = true;
+            break;
         }
         const Expr typed = body_expr(&e->typer, base);
         if (typed.type == 0) return Str{};
@@ -24200,6 +24225,26 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type) {
         }
     }
     if (base == 0 || (base == top && lefts == 0)) return Str{};  // (the whole object: made by the caller)
+    if (nested) {
+        const Expr inner = body_expr(&e->typer, base);
+        if (inner.type == 0 || is_unresolved(s, inner.type)) return Str{};
+        for (u32 i = 0; i < lefts && e->why == nullptr; ++i) expr(e, left[i]);
+        Val part = {};
+        part.text = static_member_of_temporary(e, base, inner.type);
+        if (e->why != nullptr || part.text.len == 0) return Str{};
+        part.type = canonical(s, inner.type) & ~kQualMask;
+        part.is_lvalue = true;
+        e->held_node = base;
+        e->held_val = part;
+        const Val object = expr(e, top);
+        e->held_node = 0;
+        if (e->why != nullptr) return Str{};
+        if (!object.is_lvalue) {
+            fail(e, "a reference bound to a part of a temporary");
+            return Str{};
+        }
+        return reference_to(e, object, referred_type);
+    }
     Expr whole = body_expr(&e->typer, base);
     QualType whole_type = whole.type != 0 && !is_unresolved(s, whole.type) ? canonical(s, whole.type) & ~kQualMask : 0;
     u64 size = 0;
@@ -24227,7 +24272,6 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type) {
         return Str{};
     }
     for (u32 i = 0; i < lefts && e->why == nullptr; ++i) expr(e, left[i]);
-    flush_temps(e);
     Str held_at = static_member_temporary(e, size, align);
     if (elements != 0) {
         array_into(e, elements, held_at, whole_type);
@@ -33418,17 +33462,6 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         QualType referred = canonical(s, canonical_type(s, held).a) & ~kQualMask;
         const Node& in = p->nodes.data[init];
         u32 single = (in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) && in.first != 0 && in.first == in.last ? in.first : init;
-        // ("const int (&r)[] = {1, 2};": the temporary is an array of as many as are written.)
-        const Type unbounded = canonical_type(s, referred);
-        if (unbounded.kind == TypeKind::Array && (unbounded.flags & kTypeIncomplete) && canonical_type(s, unbounded.a).kind != TypeKind::Array &&
-            in.kind == NodeKind::InitList && in.first != 0 && !(single != init && p->nodes.data[single].kind == NodeKind::String)) {
-            u64 count = 0;
-            bool plain = true;
-            for (u32 item = in.first; item != 0; item = p->nodes.data[item].next, ++count) {
-                plain = plain && p->nodes.data[item].kind != NodeKind::Designator && p->nodes.data[item].kind != NodeKind::Pack;
-            }
-            if (plain) referred = type_array(s, unbounded.a, count, false) & ~kQualMask;
-        }
         Expr typed = in.kind == NodeKind::InitList && single == init ? Expr{} : body_expr(&e->typer, single);
         QualType from = canonical(s, typed.type) & ~kQualMask;
         u64 offset = 0;

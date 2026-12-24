@@ -20838,6 +20838,18 @@ static bool names_something(const Parser* p, u32 node, u32 depth) {
     return false;
 }
 
+// Whether `scope` is in the body of a generic lambda, "[](auto x) {...}" or "[]<class T>": a template, judged only where instantiated.
+static bool in_generic_lambda(Sema* s, u32 scope) {
+    const Parser* p = s->p;
+    for (u32 steps = 0; scope != 0 && steps < 64; ++steps) {
+        const Scope& sc = p->scopes.data[scope];
+        const u32* lambda = sc.reserved == kScopeOfLambda ? p->lambda_scopes.find(scope) : nullptr;
+        if (lambda != nullptr && lambda_generic(s, *lambda, 0) != 0) return true;
+        scope = sc.lexical != 0 ? sc.lexical : sc.parent;
+    }
+    return false;
+}
+
 static void check_static_assert(Sema* s, const StaticAssertNote& note) {
     const Parser* p = s->p;
     u32 scope = note.scope;
@@ -20853,7 +20865,7 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note) {
             break;
         }
     }
-    if (owner == 0 || decl_is_dependent(s, owner)) return;
+    if (owner == 0 || decl_is_dependent(s, owner) || in_generic_lambda(s, note.scope)) return;
     Typer t = {};
     typer_begin(s, &t, owner);
     if (t.in_template) return;
@@ -20873,7 +20885,7 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note) {
 static void check_constant_operands(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (p->lang_c || (d.flags & kDeclTemplated) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    if (p->lang_c || (d.flags & kDeclTemplated) || (p->scopes.data[d.scope].flags & kScopeTemplated) || in_generic_lambda(s, d.scope)) return;
     if (d.kind == DeclKind::Enumerator) {
         if (d.init == 0 || decl_is_dependent(s, decl)) return;
         u8 found = never_constant_node(s, d.init, Env{0, decl});

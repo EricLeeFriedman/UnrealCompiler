@@ -38,3 +38,8 @@ struct Template {
     static_assert(sizeof(T) == 0, "asked only of an instance");
     int m[sizeof(T)];
 };
+void generic() {
+    auto l = [](auto x) { static_assert(false); auto m = [] { static_assert(sizeof(int) == 5); }; };
+    auto t = []<class T> { static_assert(sizeof(int) == 5); };
+    auto v = [](auto... x) { static int a[sizeof...(x) - 1]; enum { k = sizeof...(x) - 9 }; static_assert(false); };
+}

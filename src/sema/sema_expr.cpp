@@ -14192,6 +14192,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     // with the variable, counted through its whole initializer.)
                     const u64* outer = s->lambda_functions.find(inside);
                     if (outer != nullptr && p->decls.data[static_cast<u32>(*outer & 0xFFFFFFFFu)].kind == DeclKind::Var) function = static_cast<u32>(*outer & 0xFFFFFFFFu);
+                    // (The outer one is noted once its result is deduced, which types this one: the variable.)
+                    if (outer == nullptr && site_sx != nullptr && !(site.flags & kDeclLocal)) function = t->function;
                 }
                 if (function != 0) s->lambda_functions.put(node, function | (inside << 32));
             }

@@ -500,7 +500,6 @@ static bool own_field(const Sema* s, const RecordLayout* layout, u32 field) {
     return false;
 }
 
-// The object expression `node` names: a variable of static storage, or an element or member of one, "arr[1]", "om.y".
 // Steps `at`, a class, into the base of its that declares `field`: each base on the way is a step.
 static bool add_base_steps(Sema* s, Subobject* at, u32 field, u32 depth) {
     Why why = Why::None;
@@ -527,6 +526,7 @@ static bool add_base_steps(Sema* s, Subobject* at, u32 field, u32 depth) {
     return false;
 }
 
+// The object expression `node` names: a variable of static storage, or an element or member of one, "arr[1]", "om.y".
 static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth, bool past_end = false) {
     const Parser* p = s->p;
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;

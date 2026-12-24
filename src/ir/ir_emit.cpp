@@ -11651,13 +11651,11 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 // (A name of the type referred to: the object it names, a constant's too, "f(M)" of
                 // "const int M = 5;" for "const int&", where "&M" is the same object.)
                 u32 outer_place = e->place_of;
-                u32 named_arg = arg;
-                while (p->nodes.data[named_arg].kind == NodeKind::Paren && p->nodes.data[named_arg].first != 0) named_arg = p->nodes.data[named_arg].first;
                 // (A variable of a namespace, or a static member given its value in its class: a member of another kind is one
                 // whose value this does not always make at the program's start.)
                 u32 named_decl = 0;
                 u32 named_inst = 0;
-                named_arg = place_root(p, arg);
+                const u32 named_arg = place_root(p, arg);
                 bool placed = named_arg != 0 && p->nodes.data[named_arg].kind != NodeKind::Name;
                 if (named_arg != 0 && !placed && body_name(&e->typer, named_arg, &named_decl, &named_inst) && named_decl != 0 && p->decls.data[named_decl].kind == DeclKind::Var) {
                     const Decl& held = p->decls.data[named_decl];
@@ -13593,9 +13591,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     if (str_eq(name, str_lit("__builtin_addressof")) && argc == 1) {
         // (A name of a constant, "&M": its object.)
         u32 outer_place = e->place_of;
-        u32 named_arg = args[0];
-        while (p->nodes.data[named_arg].kind == NodeKind::Paren && p->nodes.data[named_arg].first != 0) named_arg = p->nodes.data[named_arg].first;
-        e->place_of = place_root(p, named_arg);
+        e->place_of = place_root(p, args[0]);
         Val object = expr(e, args[0]);
         e->place_of = outer_place;
         if (e->why != nullptr) return Val{};
@@ -17477,10 +17473,9 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     }
     // (A name is wanted as its object, "Index(InvalidIndex)" of a constant static member, when
     // it is of the type the reference refers to.)
-    u32 named = init;
-    while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+    const u32 named = place_root(p, init);
     u32 outer_place = e->place_of;
-    e->place_of = place_root(p, named) != 0 && names_referred_type(e, named, canonical_type(s, field_type).a) ? named : 0;
+    e->place_of = named != 0 && names_referred_type(e, named, canonical_type(s, field_type).a) ? named : 0;
     u32 temps_before = e->temp_count;
     const u32 outer_node = e->extend_node;
     const Str outer_at = e->extended_at;
@@ -22735,9 +22730,8 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         // (A name of the type referred to: the object it names, a constant's too,
         // "const double& Scale = Limits::Scale;".)
         u32 outer_place = e->place_of;
-        u32 named_place = init;
-        while (p->nodes.data[named_place].kind == NodeKind::Paren && p->nodes.data[named_place].first != 0) named_place = p->nodes.data[named_place].first;
-        e->place_of = place_root(p, named_place) != 0 && names_referred_type(e, named_place, canonical_type(s, type).a) ? named_place : 0;
+        const u32 named_place = place_root(p, init);
+        e->place_of = named_place != 0 && names_referred_type(e, named_place, canonical_type(s, type).a) ? named_place : 0;
         const u32 operand = extended_operand(e, init);
         e->extend_node = operand;
         e->extended_at = Str{};
@@ -24527,9 +24521,8 @@ void statement_inner(Emit* e, u32 node) {
                 u32 listed = bound_element(e, n.first, canonical_type(s, e->result).a);
                 u32 returned = listed != 0 ? listed : n.first;
                 u32 outer_place = e->place_of;
-                u32 named_place = returned;
-                while (p->nodes.data[named_place].kind == NodeKind::Paren && p->nodes.data[named_place].first != 0) named_place = p->nodes.data[named_place].first;
-                e->place_of = place_root(p, named_place) != 0 && names_referred_type(e, named_place, canonical_type(s, e->result).a) ? named_place : 0;
+                const u32 named_place = place_root(p, returned);
+                e->place_of = named_place != 0 && names_referred_type(e, named_place, canonical_type(s, e->result).a) ? named_place : 0;
                 // (A list made a number or a pointer of another type: that value.)
                 const bool made_of_list = p->nodes.data[returned].kind == NodeKind::InitList && scalar_of(s, canonical_type(s, e->result).a).kind != kNone;
                 Val object = made_of_list ? rvalue_for(e, returned, canonical_type(s, e->result).a & ~kQualMask) : with_address(e, expr(e, returned));

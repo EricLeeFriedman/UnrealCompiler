@@ -9578,7 +9578,9 @@ static void report_class_not_made(Typer* t, QualType to, u32 value_node, const E
     }
     if (expr_converts(s, value, canonical(s, to) & ~kQualMask) != 0) return;
     // ("return x;" of a local or a parameter is first taken as an rvalue, [class.copy.elision].)
-    if (returned && value.category == kLvalue && s->p->nodes.data[value_node].kind == NodeKind::Name) {
+    const u32 named = s->p->nodes.data[value_node].kind == NodeKind::Name ? s->p->nodes.data[value_node].ref : 0;
+    const QualType held = returned && named != 0 ? decl_type(s, named, 0) : 0;
+    if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind != TypeKind::LValueRef && value.category == kLvalue) {
         Expr moved = value;
         moved.category = kXvalue;
         if (expr_converts(s, moved, canonical(s, to) & ~kQualMask) != 0) return;
@@ -9590,6 +9592,12 @@ static void report_class_not_made(Typer* t, QualType to, u32 value_node, const E
         if (expr_converts(s, null, canonical(s, to) & ~kQualMask) != 0) return;
     }
     sema_report(s, s->p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::ClassNotMade);
+}
+
+// A pointer or a floating number is no value of a "switch".
+static bool switch_refuses(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    return c.kind == TypeKind::Pointer || (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble));
 }
 
 // The condition of an "if", a loop or "?:": an object of a class must have a conversion function to
@@ -9607,10 +9615,16 @@ static void report_condition(Typer* t, u32 node, bool integral) {
     const Type c = canonical_type(s, value.type);
     if (c.kind == TypeKind::Record) {
         Expr converted = {};
-        if (!plain_class(s, value.type) || class_scalar_conversion(s, value, true, &converted) != 0) return;
-    } else {
-        const bool floating = c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble);
-        if (!integral || !(c.kind == TypeKind::Pointer || floating)) return;
+        if (!never_defined_class(s, value.type)) {
+            if (!plain_class(s, value.type)) return;
+            // (A "switch" takes an implicit conversion to an integer or an enumeration.)
+            const int found = class_scalar_conversion(s, value, !integral, &converted);
+            if (found < 0 || (found > 0 && !(integral && switch_refuses(s, converted.type)))) return;
+        }
+    } else if (integral) {
+        if (!switch_refuses(s, value.type)) return;
+    } else if (!(c.kind == TypeKind::Enum && expr_is_scoped_enum(s, c))) {
+        return;
     }
     sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NotACondition);
 }
@@ -13593,6 +13607,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (checked_here(t) && index.type != 0 && !is_unresolved(s, object.type) && !is_unresolved(s, index.type)) {
                 const TypeKind ik = canonical_type(s, index.type).kind;
                 if ((oc.kind == TypeKind::Enum || (oc.kind == TypeKind::Builtin && oc.builtin != Builtin::Void)) && (ik == TypeKind::Builtin || ik == TypeKind::Enum)) {
+                    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+                }
+                // (A scoped enumeration is no index of a pointer or an array.)
+                const Type ic = canonical_type(s, index.type);
+                if ((oc.kind == TypeKind::Pointer || oc.kind == TypeKind::Array) && ic.kind == TypeKind::Enum && expr_is_scoped_enum(s, ic)) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
                 }
             }
@@ -21673,9 +21692,15 @@ static void check_conditions(Sema* s, Typer* t, u32 node, u32 depth) {
                 report_condition(t, (n.reserved & 1) && n.first != 0 ? p->nodes.data[n.first].next : n.first, false);
                 break;
             case NodeKind::While: report_condition(t, n.first, false); break;
+            case NodeKind::For: {
+                // (Its children: the first statement, the condition, the increment and the body.)
+                const u32 condition = n.first != 0 ? p->nodes.data[n.first].next : 0;
+                if (condition != 0 && p->nodes.data[condition].kind != NodeKind::None) report_condition(t, condition, false);
+                break;
+            }
             case NodeKind::Do: if (n.first != 0) report_condition(t, p->nodes.data[n.first].next, false); break;
             case NodeKind::Switch: report_condition(t, (n.reserved & 1) && n.first != 0 ? p->nodes.data[n.first].next : n.first, true); break;
-            case NodeKind::Body: case NodeKind::Compound: case NodeKind::For: case NodeKind::RangeFor: case NodeKind::Label: case NodeKind::Case:
+            case NodeKind::Body: case NodeKind::Compound: case NodeKind::RangeFor: case NodeKind::Label: case NodeKind::Case:
             case NodeKind::Default: case NodeKind::Try: case NodeKind::Handler: case NodeKind::SehTry: case NodeKind::SehExcept: case NodeKind::SehFinally: break;
             default: continue;
         }

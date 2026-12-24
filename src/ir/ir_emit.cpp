@@ -10088,6 +10088,11 @@ bool is_overloaded(Emit* e, u32 node) {
     return body_callee(&e->typer, node, &decl, &inst);
 }
 
+// Whether the comma at `node` is certainly the language's own, not an operator function's call.
+bool is_builtin_comma(Emit* e, u32 node) {
+    return !is_overloaded(e, node) && (!declares_comma_operator(e->s) || body_builtin_comma(&e->typer, node));
+}
+
 // Whether the expression `node` is an object of a class.
 static bool is_object(Emit* e, u32 node) {
     const Expr of = body_expr(&e->typer, node);
@@ -18337,7 +18342,7 @@ static Val closure_made(Emit* e, u32 node, Str to) {
         const Node& n = p->nodes.data[node];
         if (n.kind == NodeKind::Paren && n.first != 0) {
             node = n.first;
-        } else if (n.kind == NodeKind::Comma && !is_overloaded(e, node) && (!declares_comma_operator(e->s) || body_builtin_comma(&e->typer, node))) {
+        } else if (n.kind == NodeKind::Comma && is_builtin_comma(e, node)) {
             expr(e, n.first);  // ("(n++, [t] { ... })": the closure is the last operand's)
             if (e->why != nullptr) return Val{};
             node = n.last;
@@ -19048,7 +19053,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         comma = p->nodes.data[comma].first;
     }
     while (comma != 0 && p->nodes.data[comma].kind == NodeKind::Paren && p->nodes.data[comma].first != 0) comma = p->nodes.data[comma].first;
-    if (comma != 0 && p->nodes.data[comma].kind == NodeKind::Comma && !is_overloaded(e, comma) && !declares_comma_operator(s)) {
+    if (comma != 0 && p->nodes.data[comma].kind == NodeKind::Comma && is_builtin_comma(e, comma)) {
         const Expr whole = body_expr(&e->typer, comma);
         if (whole.type != 0 && whole.category == kPrvalue && canonical(s, whole.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
             expr(e, p->nodes.data[comma].first);
@@ -24285,7 +24290,7 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type) {
         const Node& n = p->nodes.data[top];
         if (n.kind == NodeKind::Paren && n.first != 0) {
             top = n.first;
-        } else if (n.kind == NodeKind::Comma && !is_overloaded(e, top) && !declares_comma_operator(s) && lefts < 8) {
+        } else if (n.kind == NodeKind::Comma && is_builtin_comma(e, top) && lefts < 8) {
             left[lefts++] = n.first;
             top = n.last;
         } else {
@@ -24300,7 +24305,7 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type) {
             base = n.first;
             continue;
         }
-        if (n.kind == NodeKind::Comma && !is_overloaded(e, base) && !declares_comma_operator(s)) {
+        if (n.kind == NodeKind::Comma && is_builtin_comma(e, base)) {
             nested = true;
             break;
         }

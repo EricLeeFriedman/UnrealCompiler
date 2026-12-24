@@ -720,6 +720,35 @@ static u32 lambda_in_body_around(Sema* s, u32 body, u32 lambda) {
     return *known;
 }
 
+bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length, u32* at, bool with_type, u32 depth);
+
+// A union's value: "7", the union, the member that holds it, its value and "@" ("7TV@@i@0A@@"). Its
+// slot is the first member's, which is the only one a constant gives a value here: not written where
+// another member could be named in its place (one of the same type, or a pointer beside a pointer).
+static bool put_union_value(Mangler* m, QualType type, const RecordLayout& layout, const Value* slots, u32 length, u32* at, u32 depth) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (layout.field_count == 0 || layout.base_count != 0) return false;
+    const u32 first = s->field_decls.data[layout.first_field];
+    const Decl& d = p->decls.data[first];
+    if (d.kind != DeclKind::Field || d.name == 0) return false;
+    const QualType held = canonical(s, decl_type(s, first, layout.inst)) & ~kQualMask;
+    const TypeKind kind = canonical_type(s, held).kind;
+    if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return false;
+    for (u32 i = 1; i < layout.field_count; ++i) {
+        const u32 other = s->field_decls.data[layout.first_field + i];
+        if (p->decls.data[other].kind != DeclKind::Field) return false;
+        const QualType t = canonical(s, decl_type(s, other, layout.inst)) & ~kQualMask;
+        if (t == held || (kind == TypeKind::Pointer && canonical_type(s, t).kind == TypeKind::Pointer)) return false;
+    }
+    put(m, '7');
+    if (!put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
+    put_name(m, ident_text(s, d.name));
+    if (!put_object_value(m, held, slots, length, at, false, depth + 1)) return false;
+    put(m, '@');
+    return true;
+}
+
 // One template argument: a type as it is, with "$$C" and its qualifiers before one that has
 // them; a value as "$0" and the number. A pack's arguments one after another, "$$V" if it has
 // none (an empty pack of values, "$S", is written by the caller, which knows the parameter).
@@ -757,6 +786,15 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
             }
             return true;
         }
+        case TypeKind::Pointer: {
+            // A null one, "PEBD0A@". (An address is not written here.)
+            if (*at >= length) return false;
+            const Value v = slots[(*at)++];
+            if (v.object != 0 || v.bits != 0) return false;
+            if (with_type && !put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
+            put(m, str_lit("0A@"));
+            return true;
+        }
         case TypeKind::Array: {
             if (c.flags & kTypeIncomplete) return false;
             put(m, '3');
@@ -771,7 +809,8 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
         case TypeKind::Record: {
             Why why = Why::None;
             const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
-            if (layout == nullptr || layout->vbase_count != 0 || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr | kLayoutUnion))) return false;
+            if (layout == nullptr || layout->vbase_count != 0 || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr))) return false;
+            if (layout->flags & kLayoutUnion) return put_union_value(m, type, *layout, slots, length, at, depth);
             put(m, '2');
             if (!put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
             for (u32 i = 0; i < layout->base_count; ++i) {

@@ -1,0 +1,18 @@
+namespace std { template<class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; }; template<class P = void> struct coroutine_handle; template<> struct coroutine_handle<void> { void* p; static coroutine_handle from_address(void* a) { return {a}; } void* address() const { return p; } void resume() const { __builtin_coro_resume(p); } void destroy() const { __builtin_coro_destroy(p); } bool done() const { return __builtin_coro_done(p); } }; template<class P> struct coroutine_handle { void* p; static coroutine_handle from_address(void* a) { return {a}; } static coroutine_handle from_promise(P& r) { return {__builtin_coro_promise((char*)&r, alignof(P), true)}; } P& promise() const { return *(P*)__builtin_coro_promise(p, alignof(P), false); } void* address() const { return p; } void resume() const { __builtin_coro_resume(p); } void destroy() const { __builtin_coro_destroy(p); } bool done() const { return __builtin_coro_done(p); } operator coroutine_handle<>() const { return {p}; } }; struct suspend_always { bool await_ready() const noexcept { return false; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} }; struct suspend_never { bool await_ready() const noexcept { return true; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} }; }
+extern "C" int printf(const char*, ...);
+typedef decltype(sizeof 0) sz;
+extern "C" void* malloc(sz); extern "C" void free(void*);
+int bad;
+void boom(int k) { if (bad == k) throw 10 + k; }
+struct G { int v; G(int v) : v(v) {} G(const G& o) : v(o.v) { boom(4); } ~G() { printf("~G%d ", v); } };
+struct T { struct promise_type {
+  void* operator new(sz n) { printf("new "); return malloc(n); }
+  void operator delete(void* p, sz) { printf("delete "); free(p); }
+  promise_type() { boom(1); } ~promise_type() { printf("~P "); }
+  T get_return_object() { boom(2); return {}; }
+  std::suspend_never initial_suspend() { boom(3); return {}; }
+  std::suspend_never final_suspend() noexcept { return {}; }
+  void return_void() {} void unhandled_exception() { throw; }
+}; };
+T f(G a, G b) { printf("body "); co_return; }
+int run() { for (bad = 0; bad <= 4; ++bad) { try { f(G(1), G(2)); printf("ok "); } catch (int e) { printf("caught%d ", e); } printf("\n"); } return 0; }

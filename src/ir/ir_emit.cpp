@@ -391,8 +391,9 @@ enum : u32 { kMaxTemps = 2048 };
 // In a constructor of a class with virtual bases: a base that has virtual bases of its own, which is ended without them;
 // a virtual base, `held` bytes into the object (as text), which is there if the constructor makes the whole object; and the object as
 // another of its constructors made it, with its virtual bases or not.
-enum : u8 { kPartNone = 0, kPartObject = 1, kPartElements = 2, kPartCall = 3, kPartBase = 4, kPartVirtual = 5, kPartDelegated = 6, kPartFinally = 7 };
+enum : u8 { kPartNone = 0, kPartObject = 1, kPartElements = 2, kPartCall = 3, kPartBase = 4, kPartVirtual = 5, kPartDelegated = 6, kPartFinally = 7, kPartFrame = 8 };
 // (kPartFinally: the "__finally" block whose function `at` names, which runs as an exception passes.)
+// (kPartFrame: a coroutine's frame, freed as an exception leaves the call that began it.)
 // In Emit::seh_escaped and seh_named: "this", and the frame of the function a "__finally" block's is in.
 inline constexpr u32 kSehThis = 0xFFFFFFFFu;
 inline constexpr u32 kSehFrame = 0xFFFFFFFEu;
@@ -550,6 +551,7 @@ struct Emit {
     u32 co_ramp_count;
     u32 co_dispatch;       // with exceptions: the catchswitch of the try the body is in (its label + 1)
     bool co_framed;        // past llvm.coro.begin
+    u32 co_node;           // the coroutine's body, for what a pad of its frame says
     u32 scope_ids[256];   // the statements being generated that end what is declared in them, outermost
     u32 scope_clean[256];  //   first: a number each, counted up through the function, and how many
                            //   objects were alive where each began
@@ -20228,6 +20230,24 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
     // may not be used where the frame may or may not have been made.)
     e->co_framed = true;
     for (u32 k = 0; k < e->clean_count; ++k) e->clean_eh_in[k] = ~0u;
+    // (What leaves the call before the body begins, from a copy, the promise, get_return_object
+    // or initial_suspend, destroys the promise and the copies made, frees the frame, and then
+    // destroys what the call was given: that stays in clean_at meanwhile, the frame after it.)
+    const u32 given_alive = e->clean_count;
+    const u32 parts = e->part_count;
+    e->co_node = node;
+    if (e->m->unwind && e->eh_region_count != 0 && parts < kMaxParts) {
+        e->part_at[parts] = Str{};
+        e->part_type[parts] = 0;
+        e->part_kind[parts] = kPartFrame;
+        e->part_held[parts] = Str{};
+        e->part_clean[parts] = given_alive;
+        e->part_eh_out[parts] = 0;
+        e->part_region[e->part_count++] = e->eh_region_count - 1;
+        eh_mark(e);
+    }
+    u32 slots[16] = {};
+    Str copies[16] = {};
     for (u32 i = 0; i < count && e->why == nullptr; ++i) {
         if (passed[i].how != kPassAddress) continue;
         QualType type = s->type_lists.data[types + i] & ~kQualMask;
@@ -20239,20 +20259,19 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store ptr %.*s, ptr %%v%u, align 8\n", S(copy), params[i]);
-        for (u32 k = 0; k < e->clean_count; ++k) {
+        for (u32 k = 0; k < given_alive; ++k) {
             if (!str_eq(e->clean_at[k], from)) continue;
             if (e->co_ramp_count == 16) {
                 fail(e, "a coroutine with this many parameters to destroy");
                 return;
             }
+            slots[e->co_ramp_count] = k;
+            copies[e->co_ramp_count] = copy;
             e->co_ramp_at[e->co_ramp_count] = from;
             e->co_ramp_type[e->co_ramp_count++] = e->clean_type[k];
-            e->clean_at[k] = copy;
+            push_clean(e, copy, e->clean_type[k]);
         }
     }
-    // (The call destroys the ones it was given first to last, as any function does, and the
-    // coroutine's copies of them are ended last to first, as they were made, [class.dtor].)
-    params_destroyed_first_to_last(e, 0);
     Val made_from[2 + kMaxCallArgs] = {};
     u32 made_count = 0;
     CoCall constructor = {};
@@ -20273,6 +20292,7 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
         construct_into(e, e->co.promise, 0, false, e->co_promise);
     }
     if (e->why != nullptr) return;
+    push_clean(e, e->co_promise, e->co.promise);
     Val promise = co_promise(e);
     if ((canonical(s, e->co.returned.type) & ~kQualMask) != (canonical(s, e->result) & ~kQualMask)) {
         fail(e, "a coroutine whose get_return_object gives another type");
@@ -20284,10 +20304,60 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
     CoAwait a = {};
     if (e->why == nullptr && !coroutine_await(&e->typer, e->co, e->co.initial, 2, &a)) fail(e, "a coroutine whose initial_suspend is not followed");
     if (e->why != nullptr) return;
+    // (From here the coroutine's copies stand where what they copy stood. The call destroys the
+    // ones it was given first to last, as any function does, and the coroutine's copies of them
+    // are ended last to first, as they were made, [class.dtor].)
+    e->clean_count = given_alive;
+    e->part_count = parts;
+    for (u32 i = 0; i < e->co_ramp_count; ++i) {
+        e->clean_at[slots[i]] = copies[i];
+        e->clean_made_as[slots[i]] = ++e->clean_made;
+    }
+    params_destroyed_first_to_last(e, 0);
+    eh_mark(e);
     e->co_body_clean = e->clean_count;
     co_await_value(e, node, a, initial, false);
     flush_temps(e);
     co_try_begin(e);
+}
+
+// Frees a coroutine's frame, where one was allocated: by the promise's operator delete where it
+// has one.
+static void co_free_frame(Emit* e, u32 node) {
+    Sema* s = e->s;
+    ensure_block(e);
+    u32 free_label = e->labels++;
+    u32 freed = e->labels++;
+    Str memory = temp_name(e);
+    Str allocated = temp_name(e);
+    putf(e->out, "  %.*s = call ptr @llvm.coro.free(token %%coro.id, ptr %%coro.frame)\n", S(memory));
+    putf(e->out, "  %.*s = icmp ne ptr %.*s, null\n", S(allocated), S(memory));
+    branch_if(e, allocated, free_label, freed);
+    begin_block(e, free_label);
+    Str size = temp_name(e);
+    putf(e->out, "  %.*s = call i64 @llvm.coro.size.i64()\n", S(size));
+    CoCall releaser = {};
+    bool sized = true;
+    if (!coroutine_deallocation(&e->typer, e->co, &releaser, &sized)) {
+        fail(e, "a coroutine whose promise's operator delete is not followed");
+        return;
+    }
+    if (releaser.fn == 0) {
+        putf(e->out, "  call void @\"??3@YAXPEAX_K@Z\"(ptr %.*s, i64 %.*s)\n", S(memory), S(size));
+    } else {
+        Val released[2] = {};
+        released[0].text = memory;
+        released[0].type = type_pointer(s, type_builtin(s, Builtin::Void));
+        released[0].scalar = scalar_of(s, released[0].type);
+        released[1].text = size;
+        released[1].type = type_builtin(s, Builtin::ULongLong);
+        released[1].scalar = scalar_of(s, released[1].type);
+        call_given(e, node, releaser.fn, releaser.inst, type_builtin(s, Builtin::Void), released, sized ? 2 : 1, Str{});
+        if (e->why != nullptr) return;
+        ensure_block(e);
+    }
+    branch(e, freed);
+    begin_block(e, freed);
 }
 
 // The coroutine's end: the body's end, final_suspend awaited, the promise destroyed and the
@@ -20318,36 +20388,8 @@ static void co_end(Emit* e, u32 node, Str returned, const Passing& result) {
     begin_block(e, e->co_cleanup);
     if (needs_destruction(s, e->co.promise, 0)) destroy_object(e, e->co_promise, e->co.promise, 0);
     destroy_down_to(e, 0);  // (the parameters' copies)
-    ensure_block(e);
-    u32 free_label = e->labels++;
-    u32 freed = e->labels++;
-    put(e->out, str_lit("  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)\n"));
-    put(e->out, str_lit("  %coro.allocated = icmp ne ptr %coro.free, null\n"));
-    branch_if(e, str_lit("%coro.allocated"), free_label, freed);
-    begin_block(e, free_label);
-    put(e->out, str_lit("  %coro.freed.size = call i64 @llvm.coro.size.i64()\n"));
-    CoCall releaser = {};
-    bool sized = true;
-    if (!coroutine_deallocation(&e->typer, e->co, &releaser, &sized)) {
-        fail(e, "a coroutine whose promise's operator delete is not followed");
-        return;
-    }
-    if (releaser.fn == 0) {
-        put(e->out, str_lit("  call void @\"??3@YAXPEAX_K@Z\"(ptr %coro.free, i64 %coro.freed.size)\n"));
-    } else {
-        Val released[2] = {};
-        released[0].text = str_lit("%coro.free");
-        released[0].type = type_pointer(s, type_builtin(s, Builtin::Void));
-        released[0].scalar = scalar_of(s, released[0].type);
-        released[1].text = str_lit("%coro.freed.size");
-        released[1].type = type_builtin(s, Builtin::ULongLong);
-        released[1].scalar = scalar_of(s, released[1].type);
-        call_given(e, node, releaser.fn, releaser.inst, type_builtin(s, Builtin::Void), released, sized ? 2 : 1, Str{});
-        if (e->why != nullptr) return;
-        ensure_block(e);
-    }
-    branch(e, freed);
-    begin_block(e, freed);
+    co_free_frame(e, node);
+    if (e->why != nullptr) return;
     branch(e, e->co_ret);
     begin_block(e, e->co_ret);
     put(e->out, str_lit("  %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)\n"));
@@ -35089,7 +35131,7 @@ static void eh_end(Emit* e) {
             call_undoing(e, n.type, n.at);
         } else if (n.part == kPartFinally) {
             run_finally(e, n.at, true);
-        } else if (n.type == 0 && n.part != kPartCall) {
+        } else if (n.type == 0 && n.part != kPartCall && n.part != kPartFrame) {
             use_intrinsic(e, "void @__std_terminate()");
             putf(e->out, "  call void @__std_terminate() [ \"funclet\"(token %%cl%u) ]\n  unreachable\n", n.label);
             e->terminated = true;
@@ -35139,6 +35181,8 @@ static void eh_end(Emit* e) {
         } else if (n.part == kPartCall) {
             // (One with a flag, made only where it says.)
             if (n.flag.len != 0) call_undoing(e, n.type, n.at);
+        } else if (n.part == kPartFrame) {
+            co_free_frame(e, e->co_node);
         } else if (n.part != kPartFinally) {
             destroy_object(e, at, n.type, 0);
         }

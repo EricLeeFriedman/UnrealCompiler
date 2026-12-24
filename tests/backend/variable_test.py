@@ -50,6 +50,7 @@ extern "C" void stop(int n);
 struct Pair { int a; double b; long long c; };
 struct Small { short x, y; };
 static long long bits(int v) { return v; }
+static long long bits(bool v) { return v; }
 static long long bits(short v) { return v; }
 static long long bits(unsigned char v) { return v; }
 static long long bits(long long v) { return v; }
@@ -66,7 +67,7 @@ extern "C" void print_stop(long long* state, long long* stack) {
     printf("\\n");
 }
 """ % STACK
-TYPES = {"int": "<i", "short": "<h", "unsigned char": "<B", "long long": "<q", "double": "<d", "float": "<f"}
+TYPES = {"int": "<i", "bool": "<B", "short": "<h", "unsigned char": "<B", "long long": "<q", "double": "<d", "float": "<f"}
 MEMBERS = {"Pair": (("a", "int", 0), ("b", "double", 8), ("c", "long long", 16)), "Small": (("x", "short", 0), ("y", "short", 2))}
 
 
@@ -97,6 +98,9 @@ class Maker:
         shown += "".join(f' printf(" {name}=%llx", bits({name}));' for name, kind in scope if kind not in MEMBERS)
         self.out.append(f'{indent}STOP({self.stops},{shown})')
 
+    def made(self, kind, scope):
+        return f"{self.value(scope)} > {self.value(scope)}" if kind == "bool" else f"({kind})({self.value(scope)} & 1023)"
+
     def block(self, scope, indent, depth, in_loop):
         rng, scope = self.rng, list(scope)
         for _ in range(rng.randrange(2, 7)):
@@ -108,14 +112,14 @@ class Maker:
                 if kind in MEMBERS:
                     self.out.append(f"{indent}{kind} {name} = {{{', '.join(f'({m[1]})({self.value(scope)} & 1023)' for m in MEMBERS[kind])}}};")
                 else:
-                    self.out.append(f"{indent}{kind} {name} = ({kind})({self.value(scope)} & 1023);")
+                    self.out.append(f"{indent}{kind} {name} = {self.made(kind, scope)};")
                 scope.append((name, kind))
             elif what < 0.55:
                 name, kind = rng.choice(changeable)
                 if kind in MEMBERS:
                     member = rng.choice(MEMBERS[kind])
                     name, kind = f"{name}.{member[0]}", member[1]
-                self.out.append(f"{indent}{name} = ({kind})({self.value(scope)} & 1023);")
+                self.out.append(f"{indent}{name} = {self.made(kind, scope)};")
             elif what < 0.7:
                 self.stop(scope, indent)
             elif what < 0.8 and depth < 3:
@@ -141,7 +145,7 @@ class Maker:
     def program(self):
         inlined = self.rng.randrange(1, 4)
         for f in range(inlined + 3):
-            kinds = [self.rng.choice(["int", "int", "double", "long long", "short"]) for _ in range(self.rng.randrange(1, 9))]
+            kinds = [self.rng.choice(["int", "int", "double", "long long", "short", "bool"]) for _ in range(self.rng.randrange(1, 9))]
             scope = [(self.name(kind), kind) for kind in kinds]
             name = f"f{f}"
             how = "__forceinline" if f < inlined else "__declspec(noinline)"

@@ -5,7 +5,8 @@
 // way back from a use stops at a block that was reached before, so a variable costs as many steps as
 // there are blocks it is live in. What the program changes itself (an alloca) has its register for
 // whole blocks, from the first that uses it to the last: what a debugger is told, and what a load
-// that is still to be used may read.
+// that is still to be used may read. In code that nobody optimized it keeps it to the function's end, where a debugger may
+// still ask for it.
 //
 // Two values may share a register although one is made where the other ends: at an instruction that
 // reads everything before it writes its result, and where a phi is given that very value. Each value
@@ -531,6 +532,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
     for (u32 k = 0; k < count; k++) {
         const u32 var = ranked[k].var;
         Var* v = &c->vars[var];
+        if (v->is_alloca && c->cg->keep_variables) v->last = max_of(v->last, (c->parts.count ? c->parts[0].last : c->order_count) - 1);
         // (Those that are only wanted come last. Without its phi's register such a value is no variable.)
         if (v->only_wanted) c->values[v->inst].var = 0;
         if (k >= MOST_VARS && !v->only_wanted) continue;

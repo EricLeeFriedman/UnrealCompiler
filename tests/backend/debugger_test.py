@@ -318,7 +318,7 @@ STOPS = (
     ("coroutine", "sums-yield", {"limit": "7", "i": "1", "running.total": "0"}),
     ("resumed", "sums-add", {"limit": "7", "i": "1", "running.total": "0"}),
     ("resumed-again", "sums-add", {"limit": "7", "i": "2", "running.total": "1"}),
-    ("in-blocks", "nested-inner", {"i": "10", "sum": "20"}),
+    ("in-blocks", "nested-inner", {"n": "3", "i": "10", "sum": "20"}),
 )
 
 

@@ -4,9 +4,9 @@
     variable_test.py <ucc-frontend> <ucc-backend> <ucc-objrun> <work folder> [--seed N] [--programs N]
 
 Makes C++ programs that change variables in blocks, loops and inlined functions, with a call of `stop(n)` in many places.
-Each is built twice. In one build, not optimized, a stop also prints what the variables are. In the other one, optimized,
+In one build, not optimized, a stop also prints what the variables are. In two others, one of them optimized,
 it prints the registers and the top of the stack, and here each variable that the debug information has a place for is read
-from there, as a debugger does. A variable may have no place. One that is shown with another value is an error.
+from there, as a debugger does. In the optimized one a variable may have no place. One that is shown with another value is an error.
 """
 import argparse
 import concurrent.futures
@@ -148,11 +148,10 @@ class Maker:
             self.block(scope, "    ", 0, False)
             self.out.append(f"    return {self.value(scope)};\n}}")
             self.functions.append((name, len(kinds)))
-        self.functions = self.functions[inlined:]
         self.out.append("int main() {\n    int sum = 0;")
         for name, _ in self.functions:
             self.out.append(f'    printf("F ?{name}@ %llx\\n", (long long)&{name});')
-        for name, count in self.functions:
+        for name, count in self.functions[inlined:]:
             self.out.append(f"    sum += {name}({', '.join(str(self.rng.randrange(-5, 300)) for _ in range(count))});")
         self.out.append('    printf("end %d %d\\n", sum, calls);\n    return 0;\n}')
         return "\n".join(self.out) + "\n"
@@ -193,21 +192,29 @@ def read(kind, header, state, stack):
         if base != RSP:
             return "other", at, None
     # (The stack as `stop` sees it starts with where it returns to.)
-    return "frame", at, stack[8 + offset:][:16]
+    return "frame", at, stack[8 + offset:][:64]
 
 
 def check(job):
-    """(what is wrong, how many values were looked at, how many of them had a place)"""
+    """(what is wrong, how many values were looked at, how many of them had a place in the optimized program)"""
     tools, work, seed = job
     maker = Maker(seed)
     source = maker.program()
     try:
         truth, _ = build(tools, work, f"t{seed}", HEAD + PRINT_STOP + "#define STOP(n, ...) { printf(\"T %d\", n); __VA_ARGS__ printf(\"\\n\"); }\n" + source, [])
-        lines, made = build(tools, work, f"o{seed}", HEAD + PRINT_STOP + "#define STOP(n, ...) stop(n);\n" + source, ["--opt"])
+        stopping = HEAD + PRINT_STOP + "#define STOP(n, ...) stop(n);\n" + source
+        wrong, looked, placed = compare(seed, maker, truth, *build(tools, work, f"d{seed}", stopping, []))
+        if wrong or looked != placed:
+            return f"not optimized, {wrong or f'program {seed}: {looked - placed} values have no place'}", 0, 0
+        return compare(seed, maker, truth, *build(tools, work, f"o{seed}", stopping, ["--opt"]))
     except (RuntimeError, subprocess.SubprocessError) as error:
         return f"program {seed}: {error}", 0, 0
+
+
+def compare(seed, maker, truth, lines, made):
+    """As check's, of one of the two builds that stop."""
     if truth[-1] != lines[-1]:
-        return f"program {seed}: optimized it prints {lines[-1]}, else {truth[-1]}", 0, 0
+        return f"program {seed}: it prints {lines[-1]}, else {truth[-1]}", 0, 0
     info = compare_debug_info.DebugInfo(made.read_bytes(), True)
     functions = sorted((int(line.split()[2], 16), next(f for s, f in info.functions.items() if s.startswith(line.split()[1]))) for line in lines if line.startswith("F "))
     stops = [line.split()[1:] for line in lines if line.startswith("S ")]
@@ -225,6 +232,8 @@ def check(job):
         at = address - start - 1   # (in the call)
         values = {k: int(v, 16) for k, v in (value.split("=") for value in values)}
         looked += len(values)
+
+        missing = set(values)
 
         def scopes(inside):
             yield inside
@@ -251,7 +260,8 @@ def check(job):
                         # (How many bytes of a part are in the frame, or in an xmm register, is not said: those of one member at least.)
                         if (part and len(found) > 8 and first != offset) or not first <= offset or offset + size > first + len(found):
                             continue
-                        placed += 1
+                        placed += key in missing
+                        missing.discard(key)
                         is_now = found[offset - first:][:size]
                         should = struct.pack("<Q", value)[:size]
                         if is_now != should:

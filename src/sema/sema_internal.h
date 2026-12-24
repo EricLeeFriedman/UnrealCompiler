@@ -1477,7 +1477,8 @@ enum class Bound : u8 {
     LRef,   // a "const T&"
     RRef,   // a "T&&"
 };
-// class_conversion_to for an object of an unrelated class `to`, but 0 where a constructor of `to` is better than each conversion function.
+// class_conversion_to for an object of an unrelated class `to` (`from`: a reference to it, or its class where it is an lvalue),
+// but 0 where a constructor of `to` is better than each conversion function.
 u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound);
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // Whether an object of a class is certainly converted to `to`, a number, an enumeration, a pointer or an lvalue reference to

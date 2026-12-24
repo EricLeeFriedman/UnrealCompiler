@@ -6820,7 +6820,7 @@ u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explici
     const Type ft = canonical_type(s, from);
     Expr value = {};
     value.type = ft.kind == TypeKind::LValueRef || ft.kind == TypeKind::RValueRef ? canonical(s, ft.a) : canonical(s, from);
-    value.category = ft.kind == TypeKind::LValueRef ? kLvalue : ft.kind == TypeKind::RValueRef ? kXvalue : kPrvalue;
+    value.category = ft.kind == TypeKind::RValueRef ? kXvalue : kLvalue;
     if (canonical_type(s, value.type).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record) {
         OverloadResult r = {};
         if (bound == Bound::Value) {

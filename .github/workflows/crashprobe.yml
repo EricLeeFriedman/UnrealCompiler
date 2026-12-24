@@ -33,49 +33,13 @@ jobs:
         shell: pwsh
         run: |
           python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
-          python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config relwithdebinfo --out dev
       - name: Fetch the MSVC STL's tests
         run: python tests/conformance/conformance.py fetch-stl --cache stl-cache
       - name: Probe
         shell: pwsh
         run: |
-          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
-          $root = $PWD
-          $env:UCC_REAL_COMPILER = "$root\llvm\bin\clang-cl.exe"
-          $env:UCC_CLANG = "$root\llvm\bin\clang.exe"
-          $env:UCC_DISABLE = "1"
-          $env:UCC_KEEP_IR = "1"
-          foreach ($d in "build", "dev") { "real_compiler = $root\llvm\bin\clang-cl.exe`nfrontend = 1`n" | Set-Content -Encoding ascii "$d\bin\ucc.cfg" }
-          $env:PYTHONPATH = "$root\tests\conformance"
-          foreach ($n in "VSO_0000000_nullptr_stream_out", "GH_001059_hyperbolic_truncation") {
-            mkdir C:\p\$n | Out-Null
-            $t = "$root\stl-cache\msvc-stl\tests\std\tests\$n"
-            $own = (python -c "import sys, conformance as c; print(' '.join(c.stl_config(sys.argv[1])[0]))" "$t\env.lst").Split(" ")
-            Write-Output "=== $n $own"
-            Push-Location C:\p\$n
-            $env:UCC_CACHE_DIR = "C:\p\$n\cache"
-            $env:UCC_FRONTEND_LOG = "C:\p\$n\log.txt"
-            $flags = $own + @("/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "/I", "$root\stl-cache\msvc-stl\tests\std\include", "/I", $t, "/c", "$t\test.cpp", "/Fotest.obj")
-            $env:UCC_VERBOSE = "1"
-            foreach ($b in "ours", "ours-only") {
-              $env:UCC_BACKEND = $b
-              & "$root\build\bin\ucc-shim.exe" @flags | Select-Object -Last 10
-              Write-Output "exit $LASTEXITCODE with $b"
-              Get-Content log.txt -ErrorAction Ignore
-            }
-            & $cdb -o -g -G -c ".lastevent;r;kb 40;q" "$root\dev\bin\ucc-shim.exe" @flags | Select-String -NotMatch "NatVis|ModLoad|Repositor|Extension" | Select-Object -Last 75
-            Remove-Item *.ll, test.obj -ErrorAction Ignore
-            $env:UCC_BACKEND = "llvm"
-            & "$root\build\bin\ucc-shim.exe" @flags | Select-Object -Last 10
-            Get-ChildItem | Format-Table Name, Length
-            $ll = (Get-ChildItem *.ll -ErrorAction Ignore | Select-Object -First 1).FullName
-            if ($ll) {
-              & "$root\build\bin\ucc-backend.exe" compile $ll -o out.obj
-              Write-Output "backend exit $LASTEXITCODE"
-              if ($n -ne "VSO_0000000_nullptr_stream_out") {
-                python -c "import lzma,base64,sys; d=base64.b64encode(lzma.compress(open(sys.argv[1],'rb').read(),preset=9)).decode(); print(len(d)); [print('B64 '+d[i:i+4000]) for i in range(0,len(d),4000)]" $ll
-              }
-            }
-            Pop-Location
+          foreach ($n in "Dev09_186118", "Dev11_0133625", "Dev11_0845312", "GH_001059", "GH_003867", "LWG2381", "LWG4084", "set_intersection", "P0414R2", "instantiate_iterators_misc", "nullptr_stream_out", "VSO_0000000_vector_algorithms", "VSO_0474901", "Dev09_098637", "Dev10_909646", "Dev11_0496153", "Dev11_0653897", "GH_000442", "GH_001277", "GH_005780", "LWG3561", "set_difference", "P0156R2", "P0218R1_filesystem", "P0220R1_searchers", "VSO_0000000_instantiate_containers", "path_stream_parameter") {
+            python tests/conformance/conformance.py run msvc-stl --backend ours --only $n --cache stl-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out o.json
+            python tests/conformance/conformance.py show o.json
           }
           exit 0

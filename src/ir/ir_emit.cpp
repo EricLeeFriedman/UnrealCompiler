@@ -33280,6 +33280,42 @@ static bool rtti_classes(Sema* s, const RecordLayout* layout, const RttiClass* p
     return true;
 }
 
+// A class met more than once, other than as the same virtual base, is ambiguous wherever it
+// is met.
+static void rtti_mark_ambiguous(RttiClass* list, u32 count) {
+    const RecordLayout* seen_virtual[kRttiMaxClasses] = {};
+    const RecordLayout* seen[kRttiMaxClasses] = {};
+    const RecordLayout* ambiguous[kRttiMaxClasses] = {};
+    u32 virtual_count = 0;
+    u32 seen_count = 0;
+    u32 ambiguous_count = 0;
+    for (u32 i = 0; i < count;) {
+        const RecordLayout* l = list[i].layout;
+        if (list[i].flags & kRttiVirtual) {
+            bool again = false;
+            for (u32 k = 0; k < virtual_count && !again; ++k) again = seen_virtual[k] == l;
+            if (again) {
+                i += list[i].bases + 1;
+                continue;
+            }
+            seen_virtual[virtual_count++] = l;
+        }
+        bool again = false;
+        for (u32 k = 0; k < seen_count && !again; ++k) again = seen[k] == l;
+        if (again) {
+            ambiguous[ambiguous_count++] = l;
+        } else {
+            seen[seen_count++] = l;
+        }
+        ++i;
+    }
+    for (u32 i = 0; i < count; ++i) {
+        for (u32 k = 0; k < ambiguous_count; ++k) {
+            if (ambiguous[k] == list[i].layout) list[i].flags |= kRttiAmbiguous;
+        }
+    }
+}
+
 // The class's name as a descriptor's name has it: its type's code without the U, V or T.
 static Str rtti_class_name(Module* m, const RecordLayout* layout) {
     u64 at = arena_pos(m->scratch);
@@ -33312,39 +33348,9 @@ static Str rtti_hierarchy(Module* m, const RecordLayout* layout, u32 depth) {
     RttiClass* list = static_cast<RttiClass*>(arena_push(a, sizeof(RttiClass) * kRttiMaxClasses, alignof(RttiClass)));
     u32 count = 0;
     if (!rtti_classes(s, layout, nullptr, nullptr, list, &count, 0)) return Str{};
-    // A class met more than once, other than as the same virtual base, is ambiguous wherever it
-    // is met.
-    const RecordLayout* seen_virtual[kRttiMaxClasses] = {};
-    const RecordLayout* seen[kRttiMaxClasses] = {};
-    const RecordLayout* ambiguous[kRttiMaxClasses] = {};
-    u32 virtual_count = 0;
-    u32 seen_count = 0;
-    u32 ambiguous_count = 0;
-    for (u32 i = 0; i < count;) {
-        const RecordLayout* l = list[i].layout;
-        if (list[i].flags & kRttiVirtual) {
-            bool again = false;
-            for (u32 k = 0; k < virtual_count && !again; ++k) again = seen_virtual[k] == l;
-            if (again) {
-                i += list[i].bases + 1;
-                continue;
-            }
-            seen_virtual[virtual_count++] = l;
-        }
-        bool again = false;
-        for (u32 k = 0; k < seen_count && !again; ++k) again = seen[k] == l;
-        if (again) {
-            ambiguous[ambiguous_count++] = l;
-        } else {
-            seen[seen_count++] = l;
-        }
-        ++i;
-    }
+    rtti_mark_ambiguous(list, count);
     u32 attributes = 0;
     for (u32 i = 0; i < count; ++i) {
-        for (u32 k = 0; k < ambiguous_count; ++k) {
-            if (ambiguous[k] == list[i].layout) list[i].flags |= kRttiAmbiguous;
-        }
         if (list[i].direct > 1) attributes |= 1;
         if (list[i].flags & kRttiAmbiguous) attributes |= 4;
     }
@@ -33470,7 +33476,15 @@ static Str eh_catchable(Emit* e, QualType type, EhPlace at, u32 flags, Str copy,
 
 // One base of a thrown object as a catchable type: the class itself, or for a thrown pointer, a
 // pointer to it. Not one already listed (a virtual base reached twice).
-static bool eh_base(Emit* e, QualType base_type, const RecordLayout* bl, EhPlace at, bool pointer, Str* list, u32* count) {
+static bool eh_base(Emit* e, QualType base_type, const RecordLayout* bl, EhPlace at, bool pointer, const RttiClass* classes, u32 class_count, Str* list, u32* count) {
+    // (A base that is ambiguous, or that no path of public bases leads to, catches nothing, [except.handle]/3.)
+    bool open = false;
+    for (u32 i = 1; i < class_count; ++i) {
+        if (classes[i].layout != bl) continue;
+        if (classes[i].flags & kRttiAmbiguous) return true;
+        open = open || !(classes[i].flags & kRttiPrivateOnPath & ~1u);
+    }
+    if (!open) return true;
     if (*count == 32) return false;
     Str ct = {};
     if (pointer) {
@@ -33488,10 +33502,21 @@ static bool eh_base(Emit* e, QualType base_type, const RecordLayout* bl, EhPlace
     return true;
 }
 
+// The classes a thrown object of class `type` is made of, for which of its bases catch it. Null if they cannot be told.
+static const RttiClass* eh_hierarchy(Emit* e, QualType type, u32* count) {
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(e->s, type, &why);
+    RttiClass* list = static_cast<RttiClass*>(arena_push(e->scratch, sizeof(RttiClass) * kRttiMaxClasses, alignof(RttiClass)));
+    *count = 0;
+    if (layout == nullptr || !rtti_classes(e->s, layout, nullptr, nullptr, list, count, 0)) return nullptr;
+    rtti_mark_ambiguous(list, *count);
+    return list;
+}
+
 // The bases of class `type` as catchable types, at `at` in the thrown object (or, for a thrown
 // pointer, pointers to them), appended to `list`. At the top, also the virtual bases of the
 // thrown class, which are found through its vbptr, and their own bases.
-static bool eh_bases(Emit* e, QualType type, EhPlace at, bool pointer, Str* list, u32* count, u32 depth) {
+static bool eh_bases(Emit* e, QualType type, EhPlace at, bool pointer, const RttiClass* classes, u32 class_count, Str* list, u32* count, u32 depth) {
     Sema* s = e->s;
     Why why = Why::None;
     const RecordLayout* found = depth < 16 ? sema_type_layout(s, type, &why) : nullptr;
@@ -33506,7 +33531,7 @@ static bool eh_bases(Emit* e, QualType type, EhPlace at, bool pointer, Str* list
         QualType base_type = layout_type(s, bl);
         EhPlace inner = at;
         inner.offset += base.offset;
-        if (!eh_base(e, base_type, bl, inner, pointer, list, count) || !eh_bases(e, base_type, inner, pointer, list, count, depth + 1)) return false;
+        if (!eh_base(e, base_type, bl, inner, pointer, classes, class_count, list, count) || !eh_bases(e, base_type, inner, pointer, classes, class_count, list, count, depth + 1)) return false;
     }
     if (depth != 0) return true;
     for (u32 i = 0; i < layout.vbase_count; ++i) {
@@ -33517,7 +33542,7 @@ static bool eh_bases(Emit* e, QualType type, EhPlace at, bool pointer, Str* list
         if (bl == nullptr || !(layout.flags & kLayoutVbptr) || !vbtable_index(s, &layout, bl, &index, 0)) return false;
         QualType base_type = layout_type(s, bl);
         EhPlace inner = {0, static_cast<i64>(layout.vbptr_offset), index * 4};
-        if (!eh_base(e, base_type, bl, inner, pointer, list, count) || !eh_bases(e, base_type, inner, pointer, list, count, depth + 1)) return false;
+        if (!eh_base(e, base_type, bl, inner, pointer, classes, class_count, list, count) || !eh_bases(e, base_type, inner, pointer, classes, class_count, list, count, depth + 1)) return false;
     }
     return true;
 }
@@ -33563,7 +33588,9 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
         if (e->why != nullptr) return false;
         EhPlace whole = {0, -1, 0};
         list[count++] = eh_catchable(e, type, whole, layout.vbase_count != 0 ? 4 : 0, copy, layout.size);
-        if (e->why == nullptr && !eh_bases(e, type, whole, false, list, &count, 0)) {
+        u32 class_count = 0;
+        const RttiClass* classes = eh_hierarchy(e, type, &class_count);
+        if (e->why == nullptr && (classes == nullptr || !eh_bases(e, type, whole, false, classes, class_count, list, &count, 0))) {
             fail(e, "a thrown object of a class whose bases are not followed");
             return false;
         }
@@ -33594,7 +33621,9 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
             }
         }
         list[count++] = eh_catchable(e, type, whole, pointee_layout != nullptr && pointee_layout->vbase_count != 0 ? 5 : 1, Str{}, size);
-        if (e->why == nullptr && to_class && !eh_bases(e, pointee & ~kQualMask, whole, true, list, &count, 0)) {
+        u32 class_count = 0;
+        const RttiClass* classes = to_class ? eh_hierarchy(e, pointee & ~kQualMask, &class_count) : nullptr;
+        if (e->why == nullptr && to_class && (classes == nullptr || !eh_bases(e, pointee & ~kQualMask, whole, true, classes, class_count, list, &count, 0))) {
             fail(e, "a thrown pointer to a class whose bases are not followed");
             return false;
         }

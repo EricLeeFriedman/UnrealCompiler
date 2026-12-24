@@ -1,0 +1,8 @@
+struct A { int a = 1; }; struct B { int b = 2; }; struct Priv : private A, public B {}; struct Prot : protected B { int p = 3; };
+struct L : A {}; struct R : A {}; struct D : L, R {};
+struct V { int v = 5; }; struct P1 : private virtual V {}; struct P2 : public virtual V {}; struct Both : P1, P2 {}; struct OnlyPriv : private virtual V {};
+struct M : Priv {};
+int seen = 0;
+template<class C, class T> void t(const char* n) { try { throw T(); } catch (C&) { seen = seen * 2 + 1; } catch (...) { seen = seen * 2; } }
+template<class C, class T> void tp(const char* n) { static T x; try { throw &x; } catch (C*) { seen = seen * 2 + 1; } catch (...) { seen = seen * 2; } }
+int run() { t<A, Priv>("a"); t<B, Priv>("b"); t<B, Prot>("c"); t<A, D>("d"); t<L, D>("e"); t<V, Both>("f"); t<V, OnlyPriv>("g"); t<A, M>("h"); t<Priv, M>("i"); tp<A, Priv>("j"); tp<B, Priv>("k"); tp<A, D>("l"); tp<V, Both>("m"); tp<void, D>("n"); return seen; }

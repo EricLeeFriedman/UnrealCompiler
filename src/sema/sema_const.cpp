@@ -8018,16 +8018,21 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (callee.first != 0 && !arrow && operator_name_at(s, callee.tok) == kNameOperatorCall) {
             // "f.operator()(args)", "f.template operator()<T>(args)" of a lambda's closure.
             Value closure = {};
-            if (eval(e, callee.first, &closure, depth + 1) && is_closure_value(s, closure)) {
+            Eval probe = *e;
+            if (eval(&probe, callee.first, &closure, depth + 1) && is_closure_value(s, closure)) {
+                *e = probe;
                 if (!unevaluated_explicit_args(s, callee_node, e->env)) return fail(e, Why::Call);
                 e->returned_place = wanted;
                 return call_closure_value(e, closure, first_arg, out, depth);
             }
-            return fail(e, Why::Call);
+            // (Or a class's own "operator()", as any member function.)
         }
-        if (callee.first == 0 || name.kind != Tok::Identifier || name.reserved != 0 || (callee.tok > 0 && tok_is(s, callee.tok - 1, Tok::ColonColon))) {
-            return fail(e, Why::Call);
-        }
+        // (An operator function called by its name too, "a.operator+(b)".)
+        const u32 member_name = name.kind == Tok::Identifier && name.reserved == 0 ? name.ident : operator_name_at(s, callee.tok);
+        // (Not one given template arguments, "f.template operator()<T>(x)": they are not read here.)
+        const u32 symbols = member_name == kNameOperatorCall || member_name == kNameOperatorSubscript ? 2 : 1;
+        if (member_name >= kNameSpecial && !tok_is(s, callee.tok + 1 + symbols, Tok::LParen)) return fail(e, Why::Call);
+        if (callee.first == 0 || member_name == 0 || (callee.tok > 0 && tok_is(s, callee.tok - 1, Tok::ColonColon))) return fail(e, Why::Call);
         // An object that is no variable, "S{p, n}.f()" or "g().f()": made here, then its
         // function run on it.
         Value made = {};
@@ -8066,7 +8071,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         }
         if (oc.kind != TypeKind::Record && object.kind == NodeKind::Name && !arrow) oc = held_class(e, callee.first, depth);
         Why why = Why::None;
-        if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name.ident, &found, &inst, &why, 0) != Found::Yes) return fail(e, Why::Call);
+        if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, member_name, &found, &inst, &why, 0) != Found::Yes) return fail(e, Why::Call);
         // The object, where it is one held here (a constant's, or a local's): what the
         // function's body reads of "this".
         Eval probe = *e;

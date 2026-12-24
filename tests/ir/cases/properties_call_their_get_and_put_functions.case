@@ -33,6 +33,21 @@ struct Over { int k; int Get() { return k; } void Put(int v) { k = v; } void Put
 struct Sub { short s; unsigned char uc; char GetC() { return (char)uc; } void PutC(char c) { uc = (unsigned char)c; } __declspec(property(get=GetC,put=PutC)) char c; };
 template <class T> struct Box { T val; T Get() const { return val; } void Put(T v) { val = v; } __declspec(property(get=Get,put=Put)) T item; };
 template <class B> int use_dependent(B& b) { b.item = 3; b.item += 4; return b.item; }
+struct Nest { struct { int q; __declspec(property(get=G)) int x; int G() { return q * 2; } } f; int y; };
+struct Str { int n; Str(int k) : n(k) {} Str(const Str& o) : n(o.n + 1) {} ~Str() { n = -1; } int len() const { return n; } };
+struct Holds { int k; Str G() const { return Str(k); } void S(const Str& s) { k = s.n * 2; } __declspec(property(get=G,put=S)) Str s; };
+int taken(const Str& s) { return s.n; }
+template <class T> struct Ref { T t; T gt() const { return t; } void pt(const T& v) { t = v; } __declspec(property(get=gt,put=pt)) T v; };
+struct Base { int k; virtual int G() const { return k; } virtual void S(int v) { k = v; } __declspec(property(get=G,put=S)) int p; };
+struct Over2 : Base { int G() const override { return k * 10; } void S(int v) override { k = v + 1; } int in() { p = 3; this->p += 2; return p + Base::p; } };
+int review_points() {
+    Nest n = {}; n.f.q = 4; n.y = 2; int out = n.f.x + n.y;
+    Holds h = {4}; h.s = Str(6); h.s = 7; out += h.s.len() + taken(h.s) * 100; Str c = h.s; out += c.n * 1000;
+    Ref<long> w = {2}; w.v = 5; w.v++; --w.v; w.v *= 3; out += (int)w.v * 10000;
+    Over2 d; d.k = 1; Base* b = &d; b->p = 6; out += b->p * 100000 + d.in();
+    decltype(d.p) e = 1; out += (int)sizeof(e);
+    return out;
+}
 P& pick(P& p) { note(7); return p; }
 int idx(int v) { note(v); return v; }
 int val() { note(8); return 5; }
@@ -63,5 +78,6 @@ int run() {
     Box<int> bi = {}; out += use_dependent(bi); Box<short> bs = {}; out += use_dependent(bs);
     out += (int)sizeof(P) + (int)sizeof(p.x) + (int)__builtin_offsetof(P, v_);
     int chain; chain = p.at[1][1] = 4; out += chain;
+    out += review_points();
     return out;
 }

@@ -4061,9 +4061,19 @@ static bool property_named(Typer* t, const Node& n, PropertyUse* out) {
     return true;
 }
 
+// "p->Base::prop": the accessors are the ones Base's members are found by, so the object is taken
+// as the class that declares the property.
+static void property_of_qualifier(Sema* s, u32 name_tok, PropertyUse* out) {
+    if (name_tok == 0 || !tok_is(s, name_tok - 1, Tok::ColonColon)) return;
+    const u32 owner = s->p->scopes.data[s->p->decls.data[out->decl].scope].owner;
+    if (owner == 0) return;
+    const u32 quals = out->object.type & kQualMask;
+    out->object = lvalue(type_record(s, tag_key(s, owner), out->inst) | quals);
+}
+
 static bool find_property(Typer* t, u32 node, PropertyUse* out) {
     const Parser* p = t->s->p;
-    if (p->property_clause == 0) return false;  // (the program declares none)
+    if (p->has_properties == 0) return false;  // (the program declares none)
     *out = {};
     u32 at = node;
     u32 indexes[kMaxPropertyIndexes] = {};
@@ -4078,6 +4088,7 @@ static bool find_property(Typer* t, u32 node, PropertyUse* out) {
         at = base;
     }
     if (at == 0 || !property_named(t, p->nodes.data[at], out)) return false;
+    property_of_qualifier(t->s, p->nodes.data[at].tok, out);
     out->named = at;
     out->index_count = count;
     for (u32 i = 0; i < count; ++i) out->indexes[i] = indexes[count - 1 - i];  // (the first written first)
@@ -14317,17 +14328,23 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
             if (n.kind == NodeKind::Name && resolve_name(&t, n, &named, &named_inst)) {
                 // ("-> decltype(Member)": the member's declared type.)
                 DeclKind kind = p->decls.data[named].kind;
-                QualType declared = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field || kind == DeclKind::Property ? expr_decl_type(s, named, named_inst) : 0;
+                QualType declared = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field ? expr_decl_type(s, named, named_inst) : 0;
                 if (declared != 0 && !is_unresolved(s, declared)) out = declared;
                 // ("-> decltype(T::NumPrealloc)" of an enumerator: its enumeration, the value's type.)
                 if (kind == DeclKind::Enumerator) out = e.type;
+                // (A property: the call of its get.)
+                if (kind == DeclKind::Property) out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
             } else if (n.kind == NodeKind::Member) {
                 // ("-> decltype(f->x)": the data member's declared type.)
                 u32 quals = 0;
                 u8 category = kLvalue;
-                if (member_decl(&t, n, &named, &named_inst, &quals, &category, 0) && (p->decls.data[named].kind == DeclKind::Field || p->decls.data[named].kind == DeclKind::Property)) {
-                    QualType declared = expr_decl_type(s, named, named_inst);
-                    if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+                if (member_decl(&t, n, &named, &named_inst, &quals, &category, 0)) {
+                    if (p->decls.data[named].kind == DeclKind::Field) {
+                        QualType declared = expr_decl_type(s, named, named_inst);
+                        if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+                    } else if (p->decls.data[named].kind == DeclKind::Property) {
+                        out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
+                    }
                 }
             }
         }
@@ -15734,9 +15751,14 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         u32 inst = 0;
         u32 quals = 0;
         u8 category = kLvalue;
-        if (member_decl(&t, n, &decl, &inst, &quals, &category, 0) && (p->decls.data[decl].kind == DeclKind::Field || p->decls.data[decl].kind == DeclKind::Property)) {
-            QualType declared = expr_decl_type(s, decl, inst);
-            if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+        if (member_decl(&t, n, &decl, &inst, &quals, &category, 0)) {
+            if (p->decls.data[decl].kind == DeclKind::Field) {
+                QualType declared = expr_decl_type(s, decl, inst);
+                if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+            } else if (p->decls.data[decl].kind == DeclKind::Property) {
+                Expr e = type_expr(&t, *kept, 0);
+                if (e.type != 0 && !is_unresolved(s, e.type)) out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
+            }
         }
     } else {
         // Any other expression: its type, as a reference if it is an lvalue or an xvalue.

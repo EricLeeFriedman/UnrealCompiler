@@ -579,6 +579,7 @@ struct Emit {
     QualType call_type;          // set for one call that no expression stands for: what the call gives,
     const Val* call_given;       //   and its operands, worked out already: the object first if the function
     u32 call_given_count;        //   is a member that takes one, then the arguments
+    bool object_given_alone;     // set for one call with call_given: it is the object, and the arguments are written
     Str leading;                 // set for one call: its first argument, a size, before those written (operator new)
     u32 try_depth;               // how many try blocks and handlers deep what is generated is
     u32 eh_pad;                  // in a handler: 1 + the label of its catchpad, which a try in it is within
@@ -4743,6 +4744,7 @@ void leave(Emit* e) {
 // ---- expressions -----------------------------------------------------------------------------
 
 Val expr(Emit* e, u32 node);
+Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, bool arrow, const u32* arg_nodes, u32 arg_count, bool extra_zero, Str constructed);
 Val rvalue(Emit* e, u32 node);
 Val lambda_expr(Emit* e, u32 node);
 Val closure_call(Emit* e, u32 node, u32 object_node = 0, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
@@ -4930,37 +4932,49 @@ static Val property_object(Emit* e, const PropertyUse& use) {
     return object;
 }
 
-// An argument of an accessor's parameter of type `param`: a number or pointer converted to it,
-// an object or what a reference binds as it is.
-static Val property_argument(Emit* e, u32 node, QualType param) {
-    if (param != 0 && !is_reference(e->s, param) && canonical_type(e->s, param).kind != TypeKind::Record) return rvalue_for(e, node, param);
-    return expr(e, node);
-}
-
 static QualType accessor_param(Sema* s, const PropertyCall& call, u32 i) {
     const QualType type = decl_type(s, call.fn, call.inst);
     const Type ft = type != 0 ? canonical_type(s, type) : Type{};
     return ft.kind == TypeKind::Function && i < ft.c ? s->type_lists.data[ft.b + i] : 0;
 }
 
-static Val accessor_call(Emit* e, const PropertyCall& call, const Val& object, const Val* args, u32 count) {
+// "p->Base::prop": that class's accessor itself, not the object's override.
+static bool property_qualified(Emit* e, const PropertyUse& use) {
+    const u32 tok = e->s->p->nodes.data[use.named].tok;
+    return tok > 0 && tok_is(e->s, tok - 1, Tok::ColonColon);
+}
+
+static Val accessor_call(Emit* e, const PropertyUse& use, const PropertyCall& call, const Val& object, const Val* args, u32 count) {
     Sema* s = e->s;
     Val given[kMaxPropertyIndexes + 2] = {};
     u32 n = 0;
     if (!has_specifier(s, member_declaration(s, call.fn, call.inst), Kw::static_)) given[n++] = object;
     for (u32 i = 0; i < count; ++i) given[n++] = args[i];
+    e->direct = property_qualified(e, use);
     return call_given(e, 0, call.fn, call.inst, call.result.type, given, n, Str{});
+}
+
+// A call of an accessor whose arguments are all written, "o.p[i] = v"'s indexes and value: each
+// is passed as an ordinary call passes it, converted and with its temporaries.
+static Val accessor_written(Emit* e, const PropertyUse& use, const PropertyCall& call, const Val& object, const u32* nodes, u32 count) {
+    const bool takes_object = !has_specifier(e->s, member_declaration(e->s, call.fn, call.inst), Kw::static_);
+    e->call_type = call.result.type;
+    e->call_given = takes_object ? &object : nullptr;
+    e->call_given_count = takes_object ? 1 : 0;
+    e->object_given_alone = takes_object;
+    e->direct = property_qualified(e, use);
+    return emit_call(e, 0, call.fn, call.inst, 0, false, nodes, count, false, Str{});
 }
 
 // The value of "o.p" or "o.p[i]": what get returns.
 static Val property_get(Emit* e, const PropertyUse& use) {
     PropertyCall get = {};
     if (!property_accessor(&e->typer, use, nullptr, &get)) return fail(e, "a read of a property with no get function that fits");
+    const Str into = e->into;  // (the value's place, which get's result is made in)
+    e->into = Str{};
     const Val object = property_object(e, use);
-    Val args[kMaxPropertyIndexes] = {};
-    // (Last to first, as any call's arguments.)
-    for (u32 i = use.index_count; i-- > 0 && e->why == nullptr;) args[i] = property_argument(e, use.indexes[i], accessor_param(e->s, get, i));
-    return e->why == nullptr ? accessor_call(e, get, object, args, use.index_count) : Val{};
+    e->into = into;
+    return e->why == nullptr ? accessor_written(e, use, get, object, use.indexes, use.index_count) : Val{};
 }
 
 // "o.p = v" (`op` Equal), "o.p += v" (`op` Plus), and "++o.p", "o.p++" (`rhs` 0: one).
@@ -4988,11 +5002,16 @@ static Val property_put(Emit* e, const PropertyUse& use, Tok op, u32 rhs, bool p
     const Val object = property_object(e, use);
     Val old = {};
     if (!compound) {
-        // (The arguments last to first: the value, then the indexes.)
-        args[use.index_count] = property_argument(e, rhs, put.value_type);
-        for (u32 i = use.index_count; i-- > 0 && e->why == nullptr;) args[i] = property_argument(e, use.indexes[i], accessor_param(s, put, i));
+        u32 written[kMaxPropertyIndexes + 1] = {};
+        for (u32 i = 0; i < use.index_count; ++i) written[i] = use.indexes[i];
+        written[use.index_count] = rhs;
+        return e->why == nullptr ? accessor_written(e, use, put, object, written, use.index_count + 1) : Val{};
     } else {
-        for (u32 i = 0; i < use.index_count && e->why == nullptr; ++i) args[i] = property_argument(e, use.indexes[i], accessor_param(s, get, i));
+        // (The indexes are evaluated once, for the get and the put alike.)
+        for (u32 i = 0; i < use.index_count && e->why == nullptr; ++i) {
+            const QualType param = accessor_param(s, get, i);
+            args[i] = param != 0 && !is_reference(s, param) && canonical_type(s, param).kind != TypeKind::Record ? rvalue_for(e, use.indexes[i], param) : expr(e, use.indexes[i]);
+        }
         Val right = {};
         if (rhs != 0) {
             right = rvalue(e, rhs);
@@ -5002,7 +5021,7 @@ static Val property_put(Emit* e, const PropertyUse& use, Tok op, u32 rhs, bool p
             right.type = type_builtin(s, Builtin::Int);
         }
         if (e->why != nullptr) return Val{};
-        old = accessor_call(e, get, object, args, use.index_count);
+        old = accessor_call(e, use, get, object, args, use.index_count);
         if (e->why == nullptr && old.is_lvalue) old = load(e, old);
         if (e->why != nullptr) return Val{};
         Scalar made = {};
@@ -5011,10 +5030,12 @@ static Val property_put(Emit* e, const PropertyUse& use, Tok op, u32 rhs, bool p
         computed.scalar = made;
         computed.type = old.type;
         if (e->why != nullptr) return Val{};
-        args[use.index_count] = convert(e, computed, canonical(s, put.value_type) & ~kQualMask, false);
+        // (For a parameter that is a reference, a number: put is given a temporary holding it.)
+        const QualType taken = is_reference(s, put.value_type) ? canonical_type(s, put.value_type).a : put.value_type;
+        args[use.index_count] = convert(e, computed, canonical(s, taken) & ~kQualMask, false);
     }
     if (e->why != nullptr) return Val{};
-    const Val result = accessor_call(e, put, object, args, use.index_count + 1);
+    const Val result = accessor_call(e, use, put, object, args, use.index_count + 1);
     return postfix ? old : result;
 }
 
@@ -10954,6 +10975,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     e->delegate_call = false;
     bool object_last = e->object_last;
     e->object_last = false;
+    const bool object_alone = e->object_given_alone;
+    e->object_given_alone = false;
     bool in_order = e->args_in_order;
     e->args_in_order = false;
     // (A constructor is called for an object at `constructed`, not for an expression.)
@@ -11204,7 +11227,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             ++all_count;
         }
     }
-    if (given != nullptr && given != &object_given) all_count = given_count < kMaxCallArgs ? given_count : u32{kMaxCallArgs};  // (no nodes: the values are at hand)
+    if (given != nullptr && given != &object_given && !object_alone) all_count = given_count < kMaxCallArgs ? given_count : u32{kMaxCallArgs};  // (no nodes: the values are at hand)
     const bool takes_this = closure != nullptr ? closure->with_this : has_object;
     u32 written_count = all_count;
     u32 default_owner = 0;  // the declaration the defaults are written in: they are typed there
@@ -11276,7 +11299,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     e->static_members = Str{};
     if (all_count + ahead > kMaxCallArgs) return fail(e, "a call with this many arguments");
     // (Values given are at hand already: only what is converted for the call is made here.)
-    if (given != nullptr && given != &object_given) in_order = true;
+    if (given != nullptr && given != &object_given && !object_alone) in_order = true;
     const u32 closure_defaults_at = closure != nullptr && closure->default_count != 0 ? all_count - closure->default_count : all_count;
     bool in_defaults = false;  // e->typer is where the defaults are written
     const u32 first_argument = e->temp_count;
@@ -18175,6 +18198,8 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
     }
     bool calls = n.kind == NodeKind::Call || ((n.kind == NodeKind::Binary || n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix) &&
                                              is_overloaded(e, node));
+    PropertyUse use = {};
+    if (!calls && typed.category == kPrvalue) calls = body_property(&e->typer, node, &use);  // (get's result, made here)
     if (calls && typed.category == kPrvalue) {
         e->into = to;
         Val made = expr(e, node);

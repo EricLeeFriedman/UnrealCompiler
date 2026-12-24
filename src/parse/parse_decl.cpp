@@ -2364,8 +2364,11 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     }
                     {
                         u32 key_tok = p->pos;
+                        // (A property clause of a member of the class is that member's, not this declaration's.)
+                        const u32 clause = p->property_clause;
                         ok = parse_class_specifier(p, ds, outer, ctx == DeclCtx::Namespace || ctx == DeclCtx::Class || ctx == DeclCtx::Block,
                                                    ctx == DeclCtx::Block || ds->is_alias_target);
+                        p->property_clause = clause;
                         if (!ok) break;
                         p->tok_ref.data[key_tok] = ds->type_decl;
                         p->closers.put(key_tok, p->pos);

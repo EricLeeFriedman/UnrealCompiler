@@ -19933,8 +19933,36 @@ static void co_destroyed(Emit* e) {
 
 // "co_await x" of what is given, `operand`: what await_resume gives. At final_suspend (`final`)
 // the coroutine is not resumed.
-// What await_resume gives is made at `into`, where that is given and it is an object.
-static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool final, Str into = Str{}) {
+// The cleanup of the call that began a coroutine, in force until its initial await_resume.
+struct CoRamp {
+    u32 given_alive;  // the entries of clean_at that are what the call was given
+    u32 parts;        // part_count without the frame
+    u32 slots[16];    // for each of co_ramp_at: its place in clean_at
+    Str copies[16];   //   and the coroutine's copy of it
+};
+
+static void co_try_begin(Emit* e);
+
+// The coroutine is made: its copies stand in clean_at where what they copy stood, and the
+// promise and the frame are no longer destroyed on the way out. (The call destroys what it was
+// given first to last, as any function does, and the coroutine's copies of them are ended last
+// to first, as they were made, [class.dtor].)
+static void co_ramp_over(Emit* e, const CoRamp* ramp) {
+    e->clean_count = ramp->given_alive;
+    e->part_count = ramp->parts;
+    for (u32 i = 0; i < e->co_ramp_count; ++i) {
+        e->clean_at[ramp->slots[i]] = ramp->copies[i];
+        e->clean_made_as[ramp->slots[i]] = ++e->clean_made;
+    }
+    params_destroyed_first_to_last(e, 0);
+    eh_mark(e);
+    e->co_body_clean = e->clean_count;
+}
+
+// What await_resume gives is made at `into`, where that is given and it is an object. With
+// `ramp`, this is the initial await: what leaves it before await_resume leaves the call, and
+// await_resume is in the coroutine's try ([dcl.fct.def.coroutine]/5).
+static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool final, Str into = Str{}, const CoRamp* ramp = nullptr) {
     Sema* s = e->s;
     Val awaiter = operand;
     if (a.transform.fn != 0) {
@@ -19981,6 +20009,7 @@ static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool
         putf(e->out, "  call void @llvm.coro.resume(ptr %.*s)\n", S(address.text));
     }
     ensure_block(e);
+    if (ramp != nullptr) co_ramp_over(e, ramp);
     Str state = temp_name(e);
     putf(e->out, "  %.*s = call i8 @llvm.coro.suspend(token %.*s, i1 %s)\n", S(state), S(save), final ? "true" : "false");
     putf(e->out, "  switch i8 %.*s, label %%L%u [\n    i8 0, label %%L%u\n    i8 1, label %%L%u\n  ]\n", S(state), e->co_ret, resume_label, destroy_label);
@@ -19989,6 +20018,7 @@ static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool
     co_destroyed(e);
     begin_block(e, resume_label);
     if (e->why != nullptr) return Val{};
+    if (ramp != nullptr) co_try_begin(e);
     if (into.len != 0 && a.result.category == kPrvalue && canonical_type(s, a.result.type).kind == TypeKind::Record) {
         Val made = {};
         made.text = into;
@@ -20286,8 +20316,9 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
         e->part_region[e->part_count++] = e->eh_region_count - 1;
         eh_mark(e);
     }
-    u32 slots[16] = {};
-    Str copies[16] = {};
+    CoRamp ramp = {};
+    ramp.given_alive = given_alive;
+    ramp.parts = parts;
     for (u32 i = 0; i < count && e->why == nullptr; ++i) {
         if (passed[i].how != kPassAddress) continue;
         QualType type = s->type_lists.data[types + i] & ~kQualMask;
@@ -20305,8 +20336,8 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
                 fail(e, "a coroutine with this many parameters to destroy");
                 return;
             }
-            slots[e->co_ramp_count] = k;
-            copies[e->co_ramp_count] = copy;
+            ramp.slots[e->co_ramp_count] = k;
+            ramp.copies[e->co_ramp_count] = copy;
             e->co_ramp_at[e->co_ramp_count] = from;
             e->co_ramp_type[e->co_ramp_count++] = e->clean_type[k];
             push_clean(e, copy, e->clean_type[k]);
@@ -20344,21 +20375,8 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
     CoAwait a = {};
     if (e->why == nullptr && !coroutine_await(&e->typer, e->co, e->co.initial, 2, &a)) fail(e, "a coroutine whose initial_suspend is not followed");
     if (e->why != nullptr) return;
-    // (From here the coroutine's copies stand where what they copy stood. The call destroys the
-    // ones it was given first to last, as any function does, and the coroutine's copies of them
-    // are ended last to first, as they were made, [class.dtor].)
-    e->clean_count = given_alive;
-    e->part_count = parts;
-    for (u32 i = 0; i < e->co_ramp_count; ++i) {
-        e->clean_at[slots[i]] = copies[i];
-        e->clean_made_as[slots[i]] = ++e->clean_made;
-    }
-    params_destroyed_first_to_last(e, 0);
-    eh_mark(e);
-    e->co_body_clean = e->clean_count;
-    co_await_value(e, node, a, initial, false);
+    co_await_value(e, node, a, initial, false, Str{}, &ramp);
     flush_temps(e);
-    co_try_begin(e);
 }
 
 // Frees a coroutine's frame, where one was allocated: by the promise's operator delete where it

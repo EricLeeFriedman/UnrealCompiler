@@ -15,4 +15,14 @@ struct T { struct promise_type {
   void return_void() {} void unhandled_exception() { throw; }
 }; };
 T f(G a, G b) { printf("body "); co_return; }
-int run() { for (bad = 0; bad <= 4; ++bad) { try { f(G(1), G(2)); printf("ok "); } catch (int e) { printf("caught%d ", e); } printf("\n"); } return 0; }
+struct U { struct promise_type {
+  struct S { bool await_ready() { boom(6); return false; } bool await_suspend(std::coroutine_handle<>) { boom(7); return false; } void await_resume() { boom(8); } };
+  ~promise_type() { printf("~P "); }
+  U get_return_object() { return {}; }
+  S initial_suspend() { return {}; }
+  std::suspend_never final_suspend() noexcept { return {}; }
+  void return_void() {} void unhandled_exception() { printf("unh "); }
+}; };
+U g(G a, G b) { G c(3); printf("body "); co_return; }
+int run() { for (bad = 0; bad <= 4; ++bad) { try { f(G(1), G(2)); printf("ok "); } catch (int e) { printf("caught%d ", e); } printf("\n"); }
+  for (bad = 6; bad <= 8; ++bad) { try { g(G(1), G(2)); printf("ok "); } catch (int e) { printf("caught%d ", e); } printf("\n"); } return 0; }

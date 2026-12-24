@@ -277,6 +277,16 @@ struct EhNode {
 };
 UC_ASSERT_PLAIN_DATA(EhNode);
 
+// The case labels of the switches being generated, one in another.
+const u32 kMaxCases = 16384;
+
+// A Case or Default statement of a switch being generated, and its label.
+struct CaseLabel {
+    u32 node;
+    u32 label;
+};
+UC_ASSERT_PLAIN_DATA(CaseLabel);
+
 struct Module {
     Sema* s;
     Arena* out;
@@ -379,6 +389,8 @@ struct Module {
     Array<Str> attribute_dtors;    // C functions declared "__attribute__((destructor))", which run when it ends
     Array<u32> attribute_dtor_priorities;
     u32 compound_literals;         // C's compound literals of a namespace whose addresses are constants, ".compoundliteral.<n>"
+    Array<CaseLabel> cases;        // of the switches being generated, a lambda's body's after those it is in, innermost last. (Never grown
+                                   //   past the kMaxCases it is made with: `scratch` is given back in parts meanwhile.)
     Array<Entity> given_back_by;   // the program's "operator delete"s that a constructor that throws may need (kCallFirstDelete)
     bool uses_guards;              // _Init_thread_header and its kind
     bool uses_guard_abort;         // _Init_thread_abort
@@ -421,14 +433,9 @@ enum : u32 {
 // The labels a function may have (C's, a goto to each, as SQLite's interpreter loop has them).
 const u32 kMaxGotoLabels = 128;
 
-// The case labels of the switches being generated, one in another.
-const u32 kMaxCases = 16384;
-
 // The stacks of a function being generated whose entries are read only below their counts (in
 // Emit) and written in full when pushed: most of Emit's size, which emit_clear leaves as it is.
 struct EmitStacks {
-    u32 case_nodes[kMaxCases];   // the Case and Default nodes of the switches being generated, innermost last
-    u32 case_labels[kMaxCases];  //   (Emit::case_count)
     u32 goto_chain[kMaxGotoLabels][16];        // for a label reached: the statements it is in, outermost first,
     u32 goto_chain_clean[kMaxGotoLabels][16];  //   with the objects alive where each began (Emit::goto_depth)
     Str temp_at[kMaxTemps];  // (Emit::temp_count) the temporaries of the expression being generated that have destructors to run
@@ -542,7 +549,6 @@ struct Emit {
     u32 loop_depth;
     bool by_constructor;   // the object that construct_into is about to make is one a constructor was chosen for, not a conversion function
     u32 conversion_depth;  // temporaries being made for references, one inside another's making
-    u32 case_count;
     u32 indirect[kMaxCallArgs];  // the parameters whose slot holds the address of the object, not the object
     u32 indirect_count;
     u32 at_tok;            // the token of the expression or statement last come to (Module::fail_tok)
@@ -21194,12 +21200,17 @@ Val expr(Emit* e, u32 node) {
         e->held_node = 0;
         return e->held_val;
     }
-    Val v = expr_here(e, node);
+    // (A conditional has no need of expr_here's frame, a large one, on the stack: a table is written as hundreds, each in the last's
+    // third operand.)
+    const Node& n = e->s->p->nodes.data[node];
+    const bool conditional = n.kind == NodeKind::Conditional && e->why == nullptr;
+    if (conditional && n.tok != 0) e->at_tok = n.tok;
+    Val v = conditional ? conditional_expr(e, node) : expr_here(e, node);
     if (node == e->extend_node && node != 0) {
         e->extend_node = 0;
         if (v.is_lvalue) e->extended_at = v.text;
     }
-    if (v.is_lvalue && v.scalar.kind == kNone && node != 0 && e->s->p->nodes.data[node].kind != NodeKind::Name && canonical_type(e->s, v.type).kind == TypeKind::Record) {
+    if (v.is_lvalue && v.scalar.kind == kNone && node != 0 && n.kind != NodeKind::Name && canonical_type(e->s, v.type).kind == TypeKind::Record) {
         const Expr typed = body_expr(&e->typer, node);
         v.rvalue = typed.type != 0 && typed.category != kLvalue;
     }
@@ -21399,7 +21410,6 @@ static Val expr_here(Emit* e, u32 node) {
         }
         case NodeKind::Binary: return binary_expr(e, node);
         case NodeKind::Assign: return assign_expr(e, node);
-        case NodeKind::Conditional: return conditional_expr(e, node);
         case NodeKind::Fold: return fold_expr(e, node);
         case NodeKind::Comma: {
             if (is_overloaded(e, node)) return operator_call(e, node);
@@ -26359,9 +26369,9 @@ void statement_inner(Emit* e, u32 node) {
             // Its label was given when the switch began.
             u32 label = kNoLabel;
             u32 place = 0;
-            for (u32 i = e->case_count; i-- > 0 && label == kNoLabel;) {
-                if (e->stacks.case_nodes[i] != node) continue;
-                label = e->stacks.case_labels[i];
+            for (u32 i = e->m->cases.count; i-- > 0 && label == kNoLabel;) {
+                if (e->m->cases[i].node != node) continue;
+                label = e->m->cases[i].label;
                 place = i;
             }
             if (label == kNoLabel) {
@@ -26374,7 +26384,7 @@ void statement_inner(Emit* e, u32 node) {
             for (; inner != 0 && (p->nodes.data[inner].kind == NodeKind::Case || p->nodes.data[inner].kind == NodeKind::Default); inner = p->nodes.data[inner].last) {
                 if (p->nodes.data[inner].tok != 0) e->at_tok = p->nodes.data[inner].tok;
                 debug_at(e, p->nodes.data[inner].tok);
-                begin_block(e, e->stacks.case_labels[++place]);
+                begin_block(e, e->m->cases[++place].label);
             }
             statement(e, inner);
             return;
@@ -26607,13 +26617,12 @@ UC_ASSERT_PLAIN_DATA(CaseRanges);
 static void collect_label(Emit* e, u32 node, Scalar sc, u32* default_label, CaseRanges* ranges) {
     const Parser* p = e->s->p;
     const Node& n = p->nodes.data[node];
-    if (e->case_count == kMaxCases) {
+    if (e->m->cases.count == kMaxCases) {
         fail(e, "a switch with this many cases");
         return;
     }
     u32 label = e->labels++;
-    e->stacks.case_nodes[e->case_count] = node;
-    e->stacks.case_labels[e->case_count++] = label;
+    e->m->cases.push(CaseLabel{node, label});
     if (n.kind == NodeKind::Default) {
         *default_label = label;
     } else {
@@ -26756,11 +26765,14 @@ void switch_statement(Emit* e, const Node& n) {
     // cases are, so the list is written first and the line that begins it put before.
     u32 end = e->labels++;
     u32 default_label = end;
-    u32 first_case = e->case_count;
+    const u32 first_case = e->m->cases.count;
     u64 list_at = arena_pos(e->out);
     CaseRanges ranges = {};
     collect_cases(e, n.last, sc, &default_label, &ranges, 0);
-    if (e->why != nullptr) return;
+    if (e->why != nullptr) {
+        e->m->cases.count = first_case;
+        return;
+    }
     u64 list_len = arena_pos(e->out) - list_at;
     char* list = static_cast<char*>(arena_push(e->scratch, list_len + 1, 1));
     std::memcpy(list, e->out->base + list_at, list_len);
@@ -26787,7 +26799,7 @@ void switch_statement(Emit* e, const Node& n) {
     ++e->loop_depth;
     statement(e, n.last);
     --e->loop_depth;
-    e->case_count = first_case;
+    e->m->cases.count = first_case;
     begin_block(e, end);
 }
 
@@ -38256,6 +38268,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->string_of_node.init(scratch, 64);
     m->under_aligned.init(scratch, 16);
     m->wanted.init(scratch, 64);
+    m->cases.init(scratch, kMaxCases);
     m->given_back_by.init(scratch, 8);
     m->is_wanted.init(scratch, 64);
     m->exported_names.init(scratch, 64);

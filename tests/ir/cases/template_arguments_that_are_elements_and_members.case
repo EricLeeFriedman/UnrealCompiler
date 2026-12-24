@@ -1,0 +1,30 @@
+// Template arguments that are an element or a member of a variable, or a constexpr pointer.
+const int k = 7; constexpr int carr[3] = {10,20,30}; int g_v = 3; int arr[3] = {1,2,3}; struct M { int x; int y; int z[4]; }; M om = {4,5,{6,7,8,9}}; M oms[2] = {{1,2,{3}},{4,5,{6,7}}}; int m2[3][4] = {{1},{2,3},{4,5,6}};
+struct S { static int s[3]; }; int S::s[3] = {9,8,7};
+template<int& R> struct U { void set(int v) { R = v; } int get() { return R; } int* at() { return &R; } };
+template<const int& R> struct C { int get() { return R; } static constexpr int v = R; };
+template<int* P> int deref() { return *P; }
+template<int* P> struct Q { int operator()() { P[0] += 100; return P[0]; } };
+template<int N> struct V { static constexpr int value = N; };
+template<auto& R> int rd() { return R; }
+template<auto P> int rp() { return *P; }
+template<int (&A)[4]> int sum() { int s = 0; for (int x : A) s += x; return s + (int)(sizeof(A)); }
+constexpr int* cp = &g_v;
+template<int* P> struct Fw { int f() { return deref<P>(); } };
+template<int& R> struct Fr { int f() { return U<R>().get(); } };
+template<int I> int at() { return deref<&arr[I]>() + U<m2[I][I]>().get(); }
+int run() {
+  int h = 0;
+  U<arr[1]> u; u.set(u.get() + 40); h = h * 31 + (arr[1]); h = h * 31 + (u.get()); h = h * 31 + ((int)(u.at() - arr));
+  U<om.y> w; w.set(50); h = h * 31 + (om.y); h = h * 31 + (w.get());
+  h = h * 31 + (deref<&arr[2]>()); h = h * 31 + (deref<&om.x>()); h = h * 31 + (deref<&arr[0]>());
+  h = h * 31 + (C<carr[1]>().get()); h = h * 31 + (C<carr[2]>::v); h = h * 31 + (V<carr[1]>::value);
+  h = h * 31 + (deref<om.z>()); h = h * 31 + (deref<&om.z[2]>()); h = h * 31 + (deref<&oms[1].z[1]>());
+  h = h * 31 + (Q<m2[2]>()()); h = h * 31 + (Q<&m2[1][1]>()()); h = h * 31 + (Q<arr + 2>()());
+  h = h * 31 + (rd<arr[1]>()); h = h * 31 + (rd<om.y>()); h = h * 31 + (rp<&om.z[3]>());
+  h = h * 31 + (sum<om.z>()); h = h * 31 + (sum<oms[1].z>());
+  h = h * 31 + (deref<cp>()); h = h * 31 + (Fw<&arr[1]>().f()); h = h * 31 + (Fr<oms[1].y>().f());
+  h = h * 31 + (at<1>()); h = h * 31 + (at<2>());
+  h = h * 31 + (deref<&S::s[1]>()); h = h * 31 + (U<S::s[2]>().get());
+  return h;
+}

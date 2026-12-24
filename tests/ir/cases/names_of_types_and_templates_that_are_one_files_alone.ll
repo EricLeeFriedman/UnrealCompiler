@@ -106,7 +106,7 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %m12, i8 0, i64 4, i1 false)
   %t43 = load i32, ptr @"?number@@3HA", align 4
   store i32 %t43, ptr %m12, align 4
-  %t44 = call i32 @"?read@?$At@$1?number@?A0x74C3D617@@3HA@@QEAAHXZ"(ptr %m12)
+  %t44 = call i32 @"?read@?$At@$1?number@@3HA@@QEAAHXZ"(ptr %m12)
   %t45 = add nsw i32 %t42, %t44
   %t46 = load i32, ptr %v121, align 4
   %t47 = add nsw i32 %t46, %t45
@@ -373,7 +373,7 @@ L0:
   ret i32 90
 }
 
-define internal i32 @"?read@?$At@$1?number@?A0x74C3D617@@3HA@@QEAAHXZ"(ptr %this) {
+define internal i32 @"?read@?$At@$1?number@@3HA@@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8

@@ -630,6 +630,8 @@ Str unnamed_enum_variable_name(Sema* s, u32 cls);
 
 // Whether `decl` is the "auto" pack of a lambda `t` is in: where its elements' types are in
 // Sema::type_lists, and how many.
+// Whether the lambda at `node` names a pack that an expansion around it would step.
+bool lambda_names_unexpanded_pack(Sema* s, u32 node);
 bool lambda_pack(const Typer* t, u32 decl, u32* types, u32* count);
 
 enum class LiteralForm : u8;

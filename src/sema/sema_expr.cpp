@@ -27,6 +27,64 @@ QualType std_ordering(Sema* s, Str name);
 
 static QualType declared_type_of_name(Typer* t, const Node& n);
 
+// Whether the tokens from `tok` on are inside an expansion or a fold written under `node`, which
+// steps the packs named there itself.
+static bool sizeof_pack_operand(Sema* s, u32 tok);
+
+static bool stepped_within(Sema* s, u32 node, u32 tok, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 64) return false;
+    for (u32 c = p->nodes.data[node].first; c != 0; c = p->nodes.data[c].next) {
+        const Node& child = p->nodes.data[c];
+        if (child.kind == NodeKind::Pack && tok >= first_token(p, child.first, 0) && tok < child.tok) return true;
+        if (child.kind == NodeKind::Fold && tok > child.tok && tok < skip_group(s, child.tok, p->toks.count)) return true;
+        if (stepped_within(s, c, tok, depth + 1)) return true;
+    }
+    return false;
+}
+
+// Whether a "..." expands the name at `tok` before `end`: after it, or after a group it is in,
+// "a..." and "(a + b)...", not one after a later item of a list, "f(a, b...)".
+static bool ellipsis_follows(Sema* s, u32 tok, u32 end) {
+    u32 depth = 0;
+    bool own = true;
+    for (u32 x = tok + 1; x < end; ++x) {
+        const Tok kind = tok_at(s, x).kind;
+        if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) {
+            ++depth;
+        } else if (kind == Tok::RParen || kind == Tok::RSquare || kind == Tok::RBrace) {
+            if (depth != 0) --depth;
+            else own = true;
+        } else if (depth == 0 && kind == Tok::Semi) {
+            return false;
+        } else if (depth == 0 && kind == Tok::Comma) {
+            own = false;
+        } else if (depth == 0 && own && kind == Tok::Ellipsis) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether the lambda at `node` names a pack that an expansion around it steps: not only in
+// expansions of its own, "[](auto b) { int x[] = {(a + b)...}; }" of an outer "a".
+bool lambda_names_unexpanded_pack(Sema* s, u32 node) {
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.last == 0) return false;
+    u32 open = p->nodes.data[n.last].tok;
+    u32 end = open != 0 && tok_is(s, open, Tok::LBrace) ? skip_group(s, open, p->toks.count) : 0;
+    for (u32 tok = n.tok; tok < end; ++tok) {
+        u32 ref = p->tok_ref.data[tok];
+        if (ref == 0 || !(p->decls.data[ref].flags & kDeclPack) || stepped_within(s, n.last, tok, 0)) continue;
+        // (A local's initializer is not under the body's Node, "int x[] = {(a + b)...};".)
+        if (sizeof_pack_operand(s, tok) || ellipsis_follows(s, tok, end)) continue;
+        DeclKind kind = p->decls.data[ref].kind;
+        if (kind == DeclKind::Param || kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) return true;
+    }
+    return false;
+}
+
 namespace {
 
 Expr unknown() { return Expr{}; }
@@ -2107,7 +2165,7 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                     bool known = false;
                     for (u32 tok = first; tok < p->nodes.data[child].tok && !known; ++tok) {
                         u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
-                        if (named == 0 || p->decls.data[named].kind != DeclKind::Param || !(p->decls.data[named].flags & kDeclPack)) continue;
+                        if (named == 0 || p->decls.data[named].kind != DeclKind::Param || !(p->decls.data[named].flags & kDeclPack) || sizeof_pack_operand(s, tok)) continue;
                         const DeclSyntax* px = syntax_or_null(s, named);
                         known = px != nullptr && px->spec_first != 0 && find_packs(s, px->spec_first, px->spec_end, env, packs, 8, &found, &count);
                     }
@@ -4279,6 +4337,7 @@ static void push_pack_sub(Sema* s, u32 param, u32 types, u32 count) {
 
 bool lambda_pack(const Typer* t, u32 decl, u32* types, u32* count) {
     if (decl == 0) return false;
+    decl = init_capture_source(t->s->p, decl);  // ("[...x = a]" of such a pack is as it)
     if (decl == t->auto_pack) {
         *types = t->auto_pack_types;
         *count = t->auto_pack_count;
@@ -4343,13 +4402,13 @@ u32 bind_auto_subs(Typer* t) {
         s->pack_subs.push(sub);
         ++pushed;
     }
-    if (t->auto_pack != 0 && !element_bound(t->auto_pack)) {
+    if (t->auto_pack != 0 && (t->pack_at == 0 || !element_bound(t->auto_pack))) {
         push_pack_sub(s, t->auto_pack, t->auto_pack_types, t->auto_pack_count);
         ++pushed;
     }
     for (u32 i = t->outer_packs; i != 0; i = s->outer_packs.data[i - 1].next) {
         const OuterPack outer = s->outer_packs.data[i - 1];
-        if (element_bound(outer.param)) continue;
+        if (t->pack_at != 0 && element_bound(outer.param)) continue;
         push_pack_sub(s, outer.param, outer.types, outer.count);
         ++pushed;
     }
@@ -20348,7 +20407,7 @@ static bool closure_site(Sema* s, Typer* there, QualType closure) {
             there->auto_variants[i] = bind.variants[i];
         }
         there->variant = bind.variant;
-        there->pack_at = bind.pack_at;
+        there->pack_at = bind.pack_at != 0 && lambda_names_unexpanded_pack(s, bind.lambda) ? bind.pack_at : 0;
         there->auto_pack = bind.pack_param;
         there->auto_pack_types = bind.pack_types;
         there->auto_pack_count = bind.pack_count;

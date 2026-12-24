@@ -17358,7 +17358,9 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
         for (u32 item = first_item; item != 0 && numbers; item = p->nodes.data[item].next) {
             const NodeKind kind = p->nodes.data[item].kind;
             packs = packs || kind == NodeKind::Pack;
-            numbers = kind != NodeKind::InitList && kind != NodeKind::Designator && literal_for_array(e, item, c.a) == 0;
+            // (Not "{a, a}...", a row each.)
+            numbers = kind != NodeKind::InitList && kind != NodeKind::Designator && literal_for_array(e, item, c.a) == 0 &&
+                      (kind != NodeKind::Pack || p->nodes.data[p->nodes.data[item].first].kind != NodeKind::InitList);
         }
         u64 total = 0;
         const QualType innermost = packs && numbers ? innermost_element(s, type, &total) : 0;
@@ -27327,7 +27329,10 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             if (in.kind != NodeKind::Name && e->pack_param != 0 && e->pack_count == 0) return;
             u32 elements = 0;
             if (param_pack_count(s, init_capture_source(p, decl), e->typer.env.inst, &elements) && elements == 0) return;
-            if (named == 0 || named != e->pack_param) {
+            u32 source_types = e->pack_type_at;
+            u32 source_count = e->pack_count;
+            const bool of_lambda = named != 0 && named != e->pack_param && !made && lambda_pack(&e->typer, named, &source_types, &source_count);
+            if (named == 0 || (named != e->pack_param && !of_lambda)) {
                 fail(e, "a lambda's capture pack initialized from anything but the function's parameter pack");
                 return;
             }
@@ -27335,8 +27340,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
                 if (e->m->captures.data[i].decl == decl) return;
             }
             bool by_ref = init_capture_by_reference(s, decl);
-            for (u32 k = 0; k < e->pack_count; ++k) {
-                QualType type = s->type_lists.data[e->pack_type_at + k];
+            for (u32 k = 0; k < source_count; ++k) {
+                QualType type = s->type_lists.data[source_types + k];
                 if (type == 0 || is_unresolved(s, type)) {
                     fail(e, "a lambda that captures a variable with no type");
                     return;
@@ -27377,7 +27382,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             // (Or, laid out away from that function, the pack as the call bound it.)
             // (A lambda inside one whose capture pack is empty, "[&xs...]": nothing.)
             u32 elements = 0;
-            if (d.kind == DeclKind::Var && param_pack_count(s, init_capture_source(p, decl), e->typer.env.inst, &elements) && elements == 0) return;
+            // (Or a function's own pack with no elements, captured through a lambda around this one.)
+            if (param_pack_count(s, init_capture_source(p, decl), e->typer.env.inst, &elements) && elements == 0) return;
             u32 bound_types = 0;
             u32 bound_count = 0;
             bool bound = decl != e->pack_param && lambda_pack(&e->typer, decl, &bound_types, &bound_count);
@@ -28665,6 +28671,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     e->inst = outer->inst;
     e->fn_start = from;
     e->typer = outer->typer;
+    // (Generated inside "pattern..." that steps nothing it names: "[](auto b) { f((a + b)...); }(x)...".)
+    if (e->typer.pack_at != 0 && !lambda_names_unexpanded_pack(s, info.node)) e->typer.pack_at = 0;
     e->initializers = outer->initializers;
     const Type ft = canonical_type(s, info.fn_type);
     // (One generated where it is called: typed where it is written, for that call's types.)

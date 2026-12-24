@@ -1,0 +1,24 @@
+// A template parameter M of a member template, one of whose partial specializations has a member type M.
+inline void* operator new(unsigned long long, void* p) noexcept { return p; }
+inline void operator delete(void*, void*) noexcept {}
+template <class U> struct MI { int v; };
+template <class T> class Base {
+ public:
+  union Buffer { void* p; double d; };
+  template <typename M> static constexpr bool IsInlined() { return sizeof(M) <= sizeof(Buffer); }
+  template <typename M, bool = Base::IsInlined<M>()> struct Policy {
+    static const M& Get(const Base& m) { const M* ptr = static_cast<const M*>(static_cast<const void*>(&m.buffer)); return *ptr; }
+    static void Init(Base& m, M impl) { ::new (static_cast<void*>(&m.buffer)) M(impl); }
+    static constexpr auto destroy = nullptr;
+  };
+  template <typename M> struct Policy<M, false> { static const M& Get(const Base& m) { return *static_cast<M*>(m.buffer.p); } static void Init(Base& m, M impl) { m.buffer.p = new M(impl); } };
+  template <typename U, bool B> struct Policy<const MI<U>*, B> { using M = const MI<U>; static const M& Get(const Base& m) { return *static_cast<M*>(m.buffer.p); } static void Init(Base& m, M* impl) { m.buffer.p = const_cast<MI<U>*>(impl); } };
+  template <class M> void init(M m) { using P = Policy<M>; P::Init(*this, m); }
+  template <class M> int get() { return Policy<M>::Get(*this).v; }
+  Buffer buffer;
+};
+struct E { int v; }; struct L { int v; int k[9]; };
+template <class R> struct Eq { R v; explicit Eq(const R& r) : v(r) {} };
+int run() { Base<int> b; b.init(E{4}); int r = b.get<E>(); L l = {5}; Base<int> c; c.init(l); MI<int> m = {7}; Base<int> d; d.init((const MI<int>*)&m);
+ Base<int> e; e.init(Eq<int>(3));
+ return r * 1000 + c.get<L>() * 100 + d.get<const MI<int>*>() * 10 + e.get<Eq<int>>(); }

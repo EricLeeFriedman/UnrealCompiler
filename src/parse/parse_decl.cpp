@@ -406,12 +406,12 @@ static void link_earlier_specializations(Parser* p, u32 tmpl, u32 scope) {
         const u32 first = p->decls.data[d.target].own_scope;
         const u32 owner = first != 0 ? p->scopes.data[first].owner : 0;
         if (owner == 0 || !(p->decls.data[owner].flags & kDeclSpecialization)) continue;
-        if (!is_partial_specialization(p, owner)) scope_link(p, scope, first);
+        if (!is_partial_specialization(p, owner)) scope_link(p, scope, first, true);
         for (u32 l = p->scopes.data[first].first_link; l != 0; l = p->links.data[l].next) {
             const u32 other = p->links.data[l].scope;
             const u32 of = p->scopes.data[other].kind == ScopeKind::Class ? p->scopes.data[other].owner : 0;
             if (of == 0 || !(p->decls.data[of].flags & kDeclSpecialization) || is_partial_specialization(p, of)) continue;
-            if (p->decls.data[of].target == p->decls.data[owner].target) scope_link(p, scope, other);
+            if (p->decls.data[of].target == p->decls.data[owner].target) scope_link(p, scope, other, true);
         }
     }
 }
@@ -481,6 +481,61 @@ static u32 specialization_scope_written(Parser* p, u32 close, u32 qualifier_scop
     return by_defaults != ~0u ? by_defaults : 0;
 }
 
+// Template arguments as they are written: the tokens between their "<" and the ">" `close`, and the scope they are looked up in.
+struct WrittenArgs {
+    u32 first;
+    u32 close;
+    u32 scope;
+};
+UC_ASSERT_PLAIN_DATA(WrittenArgs);
+
+// The arguments of a qualifier whose last token is `last`, "R<int>" or an alias of one, "using RI = R<int>;", written in `scope`. False if it
+// has none.
+static bool written_args_of(Parser* p, u32 last, u32 scope, WrittenArgs* out) {
+    while (scope != 0 && p->scopes.data[scope].kind != ScopeKind::Namespace) scope = p->scopes.data[scope].parent;
+    if (p->toks.data[last].kind == Tok::Identifier) {
+        const u32 saved = p->scope;
+        p->scope = scope;
+        const u32 named = last == 0 || p->toks.data[last - 1].kind != Tok::ColonColon ? lookup_unqualified(p, p->toks.data[last].ident) : 0;
+        p->scope = saved;
+        if (named == 0 || p->decls.data[named].kind != DeclKind::Typedef) return false;
+        const u32 end = syntax_of(p, named)->spec_end;
+        if (end < 2 || end > p->toks.count) return false;
+        last = end - 1;
+        scope = p->decls.data[named].scope;
+    }
+    if (p->toks.data[last].kind != Tok::Greater) return false;
+    u32 depth = 0;
+    for (u32 open = last; open != 0; --open) {
+        depth += angles_closed(p->toks.data[open]);
+        if (p->toks.data[open].kind != Tok::Less || --depth != 0) continue;
+        *out = WrittenArgs{open + 1, last, scope};
+        return true;
+    }
+    return false;
+}
+
+// "template <> class R<int>::In { ... }; int R<int>::In::f() { ... }": the scope of the In of that instance alone, where `qualifier_scope`
+// is the template's In's and `outer_last` the last token of what is written before "::In::". 0 if there is none.
+static u32 instance_class_scope(Parser* p, u32 outer_last, u32 qualifier_scope) {
+    WrittenArgs mine = {};
+    for (u32 l = p->scopes.data[qualifier_scope].first_link; l != 0; l = p->links.data[l].next) {
+        const u32 scope = p->links.data[l].scope;
+        const u32 cls = p->scopes.data[scope].kind == ScopeKind::Class ? p->scopes.data[scope].owner : 0;
+        if (cls == 0 || !(p->decls.data[cls].reserved & kClassForInstance)) continue;
+        const u32 tok = p->decls.data[cls].tok;
+        WrittenArgs theirs = {};
+        if (tok < 2 || p->toks.data[tok - 1].kind != Tok::ColonColon || !written_args_of(p, tok - 2, p->decls.data[cls].scope, &theirs)) continue;
+        if (mine.close == 0 && !written_args_of(p, outer_last, p->scope, &mine)) return 0;
+        const u32 saved = p->scope;
+        p->scope = mine.scope;  // (where an argument that is an alias's name is looked up)
+        const bool same = same_arguments(p, theirs.first, theirs.close, theirs.scope, mine.first, mine.close, mine.scope, false);
+        p->scope = saved;
+        if (same) return scope;
+    }
+    return 0;
+}
+
 // "UScriptStruct* TBaseStructure<FColor>::Get() { ... }", with no template head: a member of
 // the explicit specialization "template <> struct TBaseStructure<FColor>", whose scope the
 // template's links to. That scope, where its arguments are written with the same tokens as the
@@ -496,6 +551,10 @@ static u32 written_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_s
             const u32 end = syntax_of(p, named)->spec_end;
             if (end < 2 || end > p->toks.count || p->toks.data[end - 1].kind != Tok::Greater) return 0;
             return specialization_scope_written(p, end - 1, qualifier_scope, p->decls.data[named].scope);
+        }
+        if (p->toks.data[t - 3].kind == Tok::ColonColon && t >= 4) {
+            const u32 in = instance_class_scope(p, t - 4, qualifier_scope);
+            if (in != 0) return in;
         }
         // "R<int>::In::f": the In of the specialization written so.
         const u32 outer = scope_around_nested(p, qualifier_scope);
@@ -1016,7 +1075,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         bool dependent = false;
         u32 primary = qualifier_scope(p, found, &dependent);
         if (primary != 0) {
-            scope_link(p, primary, class_scope);
+            scope_link(p, primary, class_scope, true);
         } else if (!dependent) {
             // A template that is only ever declared, and defined by its specializations:
             // "A<T>::" then looks in the first of those, which is better than nowhere.
@@ -1499,6 +1558,10 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 } else if (p->head_count != 0 && n.template_qualifiers != 0 && !d->has_template_args) {
                     u32 specialization = written_partial_specialization_scope(p, n.name_tok, n.scope, n.template_qualifiers);
                     if (specialization != 0) p->scopes.data[redirect].parent = specialization;
+                } else if (p->head_count == 1 && n.template_qualifiers == 0 && !d->has_template_args) {
+                    // ("using RI = R<int>; template <class T> int RI::f(T)": a member template of a specialization, its head its own.)
+                    u32 specialization = written_specialization_scope(p, n.name_tok, n.scope);
+                    if (specialization != 0) p->scopes.data[redirect].parent = specialization;
                 }
             }
             skip_attributes(p);
@@ -1741,6 +1804,9 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
             // (A member of the partial specialization written so is declared in it, beside
             // its declaration in the class.)
             u32 spec_scope = written_partial_specialization_scope(p, d->name_tok, scope, d->template_qualifiers);
+            if (spec_scope != 0) scope = spec_scope;
+        } else if (p->head_count == 1 && d->template_qualifiers == 0 && !d->has_template_args) {
+            u32 spec_scope = written_specialization_scope(p, d->name_tok, scope);
             if (spec_scope != 0) scope = spec_scope;
         } else if (p->head_count != 0 && d->template_qualifiers != 0 && d->fixed_qualifiers == d->template_qualifiers && d->has_template_args &&
                    (d->flags & kNameIsConstructor) == 0) {

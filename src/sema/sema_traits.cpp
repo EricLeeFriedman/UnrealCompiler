@@ -1959,7 +1959,14 @@ static Answer members_assignable_walk(Sema* s, u32 def, u32 env, bool rvalue, bo
     const Parser* p = s->p;
     Why why = Why::None;
     Answer no = others ? Answer::Unknown : Answer::No;
-    if (p->decls.data[def].flags & kDeclUnion) return Answer::Unknown;
+    if (p->decls.data[def].flags & kDeclUnion) {
+        // A union is assigned bit for bit, where all it holds is.
+        u32 facts = 0;
+        if (!class_facts(s, def, env, &facts, &why, 0)) return Answer::Unknown;
+        const u32 against = kClassUnknown | kClassNonTrivialCopyAssign | kClassDeletedCopy | (rvalue ? kClassNonTrivialMoveAssign : 0u);
+        if (facts & against) return Answer::Unknown;
+        return facts & kClassReferenceOrConst ? no : Answer::Yes;
+    }
     Answer result = Answer::Yes;
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
@@ -2706,15 +2713,24 @@ static Answer own_assignment(Sema* s, Trait trait, QualType cls, bool rvalue) {
 
 static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, bool copy = false);
 
-// The same of an abstract base, which is made as a part of the class though no object of its own is: by the constructor it declares for
-// `from`, or by the one it is given.
-static Answer abstract_base_nothrow(Sema* s, const Type& base, QualType whole, QualType from, u32 depth, bool copy) {
+// The same of a base, which is made as a part of the class though no object of its own may be, abstract or with its constructors
+// protected: by the constructor it declares for `from`, or by the one it is given.
+static Answer base_nothrow(Sema* s, const Type& base, QualType whole, QualType from, u32 depth, bool copy) {
     MoveDeclared declared = {};
     if (!move_declared(s, base.a, base.d, &declared)) return Answer::Unknown;
     if (!declared.copy_or_move_ctor) return implicit_move_nothrow(s, base.a, base.d, depth + 1, copy || declared.anything);
     const Expr given = expr_of_declared(s, from, false);
     const OverloadResult r = given.type != 0 ? constructors_for(s, whole, &given, 1, false, false, true) : OverloadResult{};
-    return r.kind == Overload::Chosen && r.decl != 0 && function_never_throws(s, r.decl, r.inst) ? Answer::Yes : Answer::Unknown;
+    if (r.kind != Overload::Chosen || r.decl == 0) return Answer::Unknown;
+    if (function_never_throws(s, r.decl, r.inst)) return Answer::Yes;
+    // ("= default" on its first declaration throws nothing where the one it would be given does not.)
+    const DeclSyntax* sx = syntax_or_null(s, r.decl);
+    if (sx == nullptr || !(sx->extra & kSyntaxDefaulted) || (sx->extra & kSyntaxDeleted)) return Answer::Unknown;
+    const QualType type = decl_type(s, r.decl, r.inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c == 0) return Answer::Unknown;
+    const Type taken = canonical_type(s, s->type_lists.data[ft.b]);
+    return implicit_move_nothrow(s, base.a, base.d, depth + 1, taken.kind != TypeKind::RValueRef);
 }
 
 // Whether the move constructor a class is given (it declares none) throws nothing: where each
@@ -2750,14 +2766,20 @@ static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, bool
             QualType whole = type_record(s, t.a, t.d);
             QualType operands[2] = {whole, copy ? type_reference(s, whole | kQualConst, false) : type_reference(s, whole, true)};
             if (i < base_count && class_is_abstract(s, whole)) {
-                const Answer part = abstract_base_nothrow(s, t, whole, operands[1], depth, copy);
+                const Answer part = base_nothrow(s, t, whole, operands[1], depth, copy);
                 if (part == Answer::No) return part;
                 if (part == Answer::Unknown) result = part;
                 break;
             }
             Value v = {};
             Why inner = Why::None;
-            if (!trait_value(s, Trait::IsNothrowConstructible, operands, 2, &v, &inner)) {
+            const bool known = trait_value(s, Trait::IsNothrowConstructible, operands, 2, &v, &inner);
+            if (i < base_count && !(known && v.bits != 0)) {
+                // (No, or not told: its constructor may be one that only a class derived from it may call.)
+                const Answer part = base_nothrow(s, t, whole, operands[1], depth, copy);
+                if (part == Answer::Yes) break;
+            }
+            if (!known) {
                 result = Answer::Unknown;
             } else if (v.bits == 0) {
                 return Answer::No;

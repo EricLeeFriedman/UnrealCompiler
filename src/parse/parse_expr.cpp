@@ -313,7 +313,7 @@ bool parse_template_args(Parser* p) {
 
 static bool names_value(DeclKind kind) {
     return kind == DeclKind::Function || kind == DeclKind::FunctionTemplate || kind == DeclKind::Var || kind == DeclKind::Field || kind == DeclKind::Param ||
-           kind == DeclKind::Enumerator || kind == DeclKind::TemplateValueParam;
+           kind == DeclKind::Enumerator || kind == DeclKind::TemplateValueParam || kind == DeclKind::VarTemplate || kind == DeclKind::Binding;
 }
 
 // The class or enum that `decl`, a function or variable found before "::", hides in its own scope, [basic.scope.hiding]/2: "int v; struct v

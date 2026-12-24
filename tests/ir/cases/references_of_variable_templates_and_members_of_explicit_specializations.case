@@ -1,0 +1,33 @@
+int arr[3] = {1, 2, 3};
+int twice(int x) { return x * 2; }
+struct Foo { static constexpr int value = 5; };
+template<class T> int (&elements)[3] = arr;
+template<class T> int (&called)(int) = twice;
+template<class T> constexpr const int& member = Foo::value;
+template<class T> const T& made = T(2);
+template<class T> int sp = 1;
+template<> int sp<char> = 3;
+const int& plain_member = Foo::value;
+int (&plain_function)(int) = twice;
+int from_member = member<int>;
+int from_made = made<int>;
+template<class T> struct ms;
+template<> struct ms<char> {
+    int x;
+    int f(int a, int b = 5) { return a + b; }
+};
+struct Q : ms<char> {
+    int g() {
+        int (ms<char>::*mp)(int, int) = &Q::f;
+        int ms<char>::*field = &Q::x;
+        this->*field = 4;
+        return (this->*mp)(1, 2) * 10 + x;
+    }
+};
+
+int run() {
+    Q q;
+    int r = elements<int>[2] * 1000 + called<int>(4) * 100 + plain_function(1) * 10 + plain_member;
+    r = r * 100 + from_member * 10 + from_made + sp<char> + sp<int>;
+    return r * 100 + q.g();
+}

@@ -151,7 +151,7 @@ enum class Trait : u32 {
     IsSame, IsBaseOf, IsEmpty, IsPolymorphic, IsFinal, IsAbstract, IsTriviallyDestructible, HasTrivialDestructor, IsTriviallyCopyable,
     IsTrivial, IsPod, IsStandardLayout, HasTrivialConstructor, HasTrivialCopy, HasTrivialAssign, IsTriviallyConstructible,
     IsConstructible, IsNothrowConstructible, IsConvertibleTo, IsDestructible, IsNothrowDestructible, HasVirtualDestructor,
-    IsTriviallyAssignable, IsAssignable, IsNothrowAssignable, IsCompleteType, IsLiteral, IsAggregate, HasUniqueObjectRepresentations,
+    IsTriviallyAssignable, IsAssignable, IsNothrowAssignable, IsCompleteType, IsBitwiseCloneable, IsLiteral, IsAggregate, HasUniqueObjectRepresentations,
     IsTriviallyEqualityComparable, ReferenceConstructsFromTemporary, ReferenceConvertsFromTemporary, IsLayoutCompatible,
     IsPointerInterconvertibleBaseOf, IsVirtualBaseOf, IsImplicitLifetime, IsReferenceable, IsInterfaceClass, HasTrivialMoveConstructor,
     HasTrivialMoveAssign, HasNothrowConstructor, HasNothrowCopy, HasNothrowAssign,
@@ -224,6 +224,7 @@ const TraitName kTraits[] = {
     {"__is_assignable", Trait::IsAssignable},
     {"__is_nothrow_assignable", Trait::IsNothrowAssignable},
     {"__is_complete_type", Trait::IsCompleteType},
+    {"__is_bitwise_cloneable", Trait::IsBitwiseCloneable},
     {"__is_referenceable", Trait::IsReferenceable},
     {"__is_interface_class", Trait::IsInterfaceClass},
     {"__has_trivial_move_constructor", Trait::HasTrivialMoveConstructor},
@@ -4165,9 +4166,15 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             }
             break;
         }
-        case Trait::IsCompleteType: {
+        // (__is_bitwise_cloneable, as clang has it: any object memcpy can copy, one with a vptr too,
+        // so whether its type is complete. A reference is, and an array of unknown bound of what is.)
+        case Trait::IsCompleteType:
+        case Trait::IsBitwiseCloneable: {
             const Type element = element_type(s, t0, &q0);
-            if (is_void || (c0.kind == TypeKind::Array && (c0.flags & kTypeIncomplete))) {
+            const bool cloned = trait == Trait::IsBitwiseCloneable;
+            if (cloned && is_ref) {
+                result = Answer::Yes;
+            } else if (is_void || (!cloned && c0.kind == TypeKind::Array && (c0.flags & kTypeIncomplete))) {
                 result = Answer::No;
             } else if (element.kind != TypeKind::Record) {
                 result = Answer::Yes;

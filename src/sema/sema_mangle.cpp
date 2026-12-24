@@ -2961,7 +2961,11 @@ bool sema_mangle_parameter_object(Sema* s, const TArg& arg, Arena* out) {
 bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out, u32 lambda) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
-    if (d.name == 0 || d.name >= kNameSpecial) return false;
+    // (A structured binding's object has no name: "$S1", "$S2"... in the order the function
+    // declares them.)
+    const bool binding_object = d.kind == DeclKind::Decomposition;
+    if (!binding_object && (d.name == 0 || d.name >= kNameSpecial)) return false;
+    char number[16] = {};
     u32 opened = 0;
     u32 scope = 0;
     // (In a lambda's body, its scopes are counted in that body, which is its call operator's.)
@@ -2976,7 +2980,14 @@ bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type,
     // function's whole name, then "4" and the variable's type as a variable of a namespace
     // has it.
     put(&m, '?');
-    put_name(&m, ident_text(s, d.name));
+    if (binding_object) {
+        u32 ordinal = 0;
+        for (u32 x = fn; x <= var; ++x) ordinal += p->decls.data[x].kind == DeclKind::Decomposition ? 1u : 0u;
+        int len = std::snprintf(number, sizeof(number), "$S%u", ordinal);
+        put_name(&m, Str{number, static_cast<u64>(len)});
+    } else {
+        put_name(&m, ident_text(s, d.name));
+    }
     put(&m, '?');
     put_number(&m, static_cast<i64>(scope) + 1);
     put(&m, '?');

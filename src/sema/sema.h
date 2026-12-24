@@ -488,6 +488,17 @@ UC_ASSERT_PLAIN_DATA(BlockUsing);
 // typed: what its body is typed with wherever its class is called (Sema::closure_binds).
 constexpr u32 kMaxAutoBound = 16;  // the "auto" parameters of the lambdas around one that are bound at once
 
+// The "auto" pack of a lambda around the one whose pack Typer::auto_pack is, "a" of
+// "[](auto... a) { return [](auto... b) { ... }; }" in b's: the parameter, where its elements'
+// types are in Sema::type_lists and how many, and 1 + the next one out in Sema::outer_packs, or 0.
+struct OuterPack {
+    u32 param;
+    u32 types;
+    u32 count;
+    u32 next;
+};
+UC_ASSERT_PLAIN_DATA(OuterPack);
+
 struct ClosureBind {
     u32 lambda;
     u32 inst;
@@ -500,6 +511,7 @@ struct ClosureBind {
     u32 pack_param;  // the "auto... xs" of a lambda around it that it names, 0 for none:
     u32 pack_types;  //   where its elements' types are in Sema::type_lists, and how many
     u32 pack_count;
+    u32 outer_packs;  // Typer::outer_packs there
 };
 UC_ASSERT_PLAIN_DATA(ClosureBind);
 
@@ -898,6 +910,7 @@ struct Sema {
                                          //   instance it is typed in and the types they had (hashed), to 1 + its
                                          //   ClosureBind in closure_bind_list
     Array<ClosureBind> closure_bind_list;
+    Array<OuterPack> outer_packs;
     Array<Value> const_cells;     // objects of classes and arrays that constants hold, past the call that
                                   //   made them: each a cell holding its length and type, then its slots
     HashMap<u64, u32> const_blocks;  // a hash of a block's type and slots to the latest of

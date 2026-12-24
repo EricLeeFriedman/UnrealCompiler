@@ -11039,7 +11039,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 // (A lambda's "auto&&... Values", bound for one call: how many it is given.)
                 for (u32 i = s->pack_subs.count; i-- > 0;) {
                     if (s->pack_subs.data[i].param != decl) continue;
-                    if (s->pack_subs.data[i].arg.kind != ArgKind::Pack) break;
+                    if (s->pack_subs.data[i].arg.kind != ArgKind::Pack) continue;  // (an element, inside its expansion)
                     *out = make_value(pack_count(s->pack_subs.data[i].arg), 64, true);
                     return true;
                 }

@@ -494,6 +494,15 @@ struct StaticMaking {
 };
 UC_ASSERT_PLAIN_DATA(StaticMaking);
 
+// A parameter pack of a lambda around the one being generated, whose elements it captures.
+struct HeldPack {
+    u32 param;
+    u32 first_slot;  // of its elements' slots, as Emit::pack_first_slot
+    u32 count;
+    u32 type_at;     // their types in Sema::type_lists
+};
+UC_ASSERT_PLAIN_DATA(HeldPack);
+
 struct Emit {
     Module* m;
     Sema* s;
@@ -641,6 +650,8 @@ struct Emit {
     u32 pack2_first_slot;        //   TRead<C>... Components": as the first's (its slots after
     u32 pack2_count;             //   the first's), named alone, not captured
     u32 pack2_type_at;
+    HeldPack held[3];            // a lambda's function: further packs it captures, besides pack_param's,
+    u32 held_packs;              //   "return (a + ... + 0) * (b + ... + 0);" two lambdas in
     bool lambdas_prepared;       // the closures of the lambdas written in the body are laid out
     bool pack_captured;          // a lambda's function: the pack is the enclosing function's, whose elements
                                  //   it captures; each slot holds the address of the element or its copy
@@ -6935,6 +6946,17 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
             variant |= 1;
         }
     }
+    // (Or of a lambda around that one.)
+    for (u32 at = e->typer.outer_packs; at != 0; at = s->outer_packs.data[at - 1].next) {
+        const OuterPack outer = s->outer_packs.data[at - 1];
+        const u32 lambda_scope = p->decls.data[outer.param].scope;
+        bool inside = false;
+        for (u32 scope = d.scope, steps = 0; scope > 1 && steps < 64 && !inside; scope = p->scopes.data[scope].parent, ++steps) inside = scope == lambda_scope;
+        if (!inside) continue;
+        variant = hash_u64(variant ^ (u64{outer.count} + 1));
+        for (u32 i = 0; i < outer.count; ++i) variant = hash_u64(variant ^ canonical(s, s->type_lists.data[outer.types + i]));
+        variant |= 1;
+    }
     if (variant != 0) key = hash_u64(key ^ variant) | (u64{1} << 63);
     // (A thread_local one is one object for each thread, whose first value is a constant.)
     bool per_thread = has_specifier(s, decl, Kw::thread_local_);
@@ -8522,6 +8544,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // A parameter pack, or an init-capture pack, named inside "pattern...": the parameter the element being
         // generated is.
         u32 at = e->typer.pack_at;
+        for (u32 i = 0; decl != 0 && i < e->held_packs; ++i) {
+            const HeldPack& held = e->held[i];
+            if (held.param != decl) continue;
+            if (at == 0 || at > held.count) return fail(e, "a parameter pack named where its elements are not gone through");
+            return local_value(e, held.first_slot + at - 1, s->type_lists.data[held.type_at + at - 1]);
+        }
         if (decl != 0 && decl == e->pack2_param) {
             if (at == 0 || at > e->pack2_count) return fail(e, "a parameter pack named where its elements are not gone through");
             QualType element = s->type_lists.data[e->pack2_type_at + at - 1];
@@ -21140,6 +21168,9 @@ static Val expr_here(Emit* e, u32 node) {
                 u32 named = p->tok_ref.data[tok];
                 if (named == e->pack_param) return constant(e, counted.type, e->pack_count);
                 if (named != 0 && named == e->pack2_param) return constant(e, counted.type, e->pack2_count);
+                for (u32 i = 0; named != 0 && i < e->held_packs; ++i) {
+                    if (e->held[i].param == named) return constant(e, counted.type, e->held[i].count);
+                }
                 // (Or of its own template parameter pack that pack's type expands, "sizeof...(TArgs)"
                 // of "TArgs&&... Args".)
                 if (named != 0 && p->decls.data[named].kind == DeclKind::TemplateTypeParam && (p->decls.data[named].flags & kDeclPack)) {
@@ -27860,7 +27891,9 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             // (A lambda inside one whose capture pack is empty, "[&xs...]": nothing.)
             u32 elements = 0;
             if (d.kind == DeclKind::Var && param_pack_count(s, init_capture_source(p, decl), e->typer.env.inst, &elements) && elements == 0) return;
-            bool bound = decl != e->pack_param && decl == e->typer.auto_pack;
+            u32 bound_types = 0;
+            u32 bound_count = 0;
+            bool bound = decl != e->pack_param && lambda_pack(&e->typer, decl, &bound_types, &bound_count);
             if (decl != e->pack_param && !bound) {
                 fail(e, "a lambda that captures a parameter pack whose elements are not known");
                 return;
@@ -27869,8 +27902,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
                 if (e->m->captures.data[i].decl == decl) return;
             }
             bool by_ref = body_capture_mode(s, lambda, d.name) == 2;
-            for (u32 k = 0; k < (bound ? e->typer.auto_pack_count : e->pack_count); ++k) {
-                QualType type = s->type_lists.data[(bound ? e->typer.auto_pack_types : e->pack_type_at) + k];
+            for (u32 k = 0; k < (bound ? bound_count : e->pack_count); ++k) {
+                QualType type = s->type_lists.data[(bound ? bound_types : e->pack_type_at) + k];
                 if (type == 0 || is_unresolved(s, type)) {
                     fail(e, "a lambda that captures a variable with no type");
                     return;
@@ -28280,10 +28313,12 @@ i32 lambda_info(Emit* e, u32 lambda) {
         info.pack_param = p->decls.data[held].kind == DeclKind::Var ? held : e->pack_param;
         info.pack_count = e->pack_count;
         info.pack_type_at = e->pack_type_at;
-        if (held == e->typer.auto_pack && held != e->pack_param) {
+        u32 held_types = 0;
+        u32 held_count = 0;
+        if (held != e->pack_param && lambda_pack(&e->typer, held, &held_types, &held_count)) {
             info.pack_param = held;
-            info.pack_count = e->typer.auto_pack_count;
-            info.pack_type_at = e->typer.auto_pack_types;
+            info.pack_count = held_count;
+            info.pack_type_at = held_types;
         }
     }
     // What it is called as.
@@ -28700,9 +28735,21 @@ Val lambda_expr(Emit* e, u32 node) {
             if (c.element != 0) body_pack_end(&e->typer, use, pack_before);
             continue;
         }
-        QualType element_type = c.element != 0 ? s->type_lists.data[e->pack_type_at + c.element - 1] : 0;
-        if (element_type != 0 && e->pack_captured && is_reference(s, element_type)) element_type = canonical_type(s, element_type).a;
-        Str address = c.element != 0 ? local_value(e, e->pack_first_slot + c.element - 1, element_type).text : local_address(e, c.decl);
+        u32 first_slot = e->pack_first_slot;
+        u32 type_at = e->pack_type_at;
+        // (The lambda's own, beside one it captures.)
+        if (e->pack2_param != 0 && e->pack2_param == c.decl) {
+            first_slot = e->pack2_first_slot;
+            type_at = e->pack2_type_at;
+        }
+        for (u32 h = 0; h < e->held_packs; ++h) {
+            if (e->held[h].param != c.decl) continue;
+            first_slot = e->held[h].first_slot;
+            type_at = e->held[h].type_at;
+        }
+        QualType element_type = c.element != 0 ? s->type_lists.data[type_at + c.element - 1] : 0;
+        if (element_type != 0 && e->pack_captured && c.decl != e->pack2_param && is_reference(s, element_type)) element_type = canonical_type(s, element_type).a;
+        Str address = c.element != 0 ? local_value(e, first_slot + c.element - 1, element_type).text : local_address(e, c.decl);
         if (e->why != nullptr) return Val{};
         ensure_block(e);
         if (c.by_ref) {
@@ -29305,6 +29352,27 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             debug_var(e, 0, type_pointer(s, e->this_class), 1, false);
         }
         const u32 own_pack = e->pack_param;
+        // (The other packs it captures, their slots after the first's.)
+        for (u32 i = 0, slots = info.pack_count; i < info.capture_count && e->why == nullptr; ++i) {
+            const Capture& c = m->captures.data[info.first_capture + i];
+            if (c.element != 1 || c.decl == info.pack_param || info.pack_param == 0) continue;
+            if (e->held_packs == 3) {
+                fail(e, "a lambda that captures this many parameter packs");
+                break;
+            }
+            HeldPack held = {};
+            held.param = c.decl;
+            held.first_slot = p->decls.count + 1 + slots;
+            held.type_at = s->type_lists.count;
+            for (u32 k = i; k < info.capture_count; ++k) {
+                const Capture& other = m->captures.data[info.first_capture + k];
+                if (other.element == 0 || other.decl != c.decl) continue;
+                s->type_lists.push(other.type);
+                ++held.count;
+            }
+            slots += held.count;
+            e->held[e->held_packs++] = held;
+        }
         for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
             if (e->captured_count == 64) {
                 fail(e, "a lambda that captures this many variables");
@@ -29319,9 +29387,15 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                     break;
                 }
                 u32 slot = p->decls.count + c.element;
+                u32 of = info.pack_param;
+                for (u32 h = 0; h < e->held_packs; ++h) {
+                    if (e->held[h].param != c.decl) continue;
+                    slot = e->held[h].first_slot + c.element - 1;
+                    of = c.decl;
+                }
                 e->indirect[e->indirect_count++] = slot;
                 putf(e->out, "  %%v%u = alloca ptr, align 8\n", slot);
-                e->pack_param = info.pack_param;
+                e->pack_param = of;
                 debug_capture(e, slot, c.type);
                 e->pack_param = own_pack;
                 continue;
@@ -29388,6 +29462,9 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
             const Capture c = m->captures.data[info.first_capture + i];
             u32 slot = c.element != 0 ? p->decls.count + c.element : c.decl;
+            for (u32 h = 0; c.element != 0 && h < e->held_packs; ++h) {
+                if (e->held[h].param == c.decl) slot = e->held[h].first_slot + c.element - 1;
+            }
             putf(e->out, "  %%c%u = getelementptr inbounds i8, ptr %%closure, i64 %u\n", i, c.offset);
             if (c.by_ref || (!c.is_init && canonical_type(s, c.type).kind == TypeKind::Function)) {  // (a copy of a reference to a function holds its address)
                 putf(e->out, "  %%r%u = load ptr, ptr %%c%u, align 8\n  store ptr %%r%u, ptr %%v%u, align 8\n", i, i, i, slot);

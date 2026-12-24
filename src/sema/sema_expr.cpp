@@ -78,6 +78,7 @@ static u32 closure_bind(Typer* t, u32 node) {
         bind.pack_param = t->auto_pack;
         bind.pack_types = t->auto_pack_types;
         bind.pack_count = t->auto_pack_count;
+        bind.outer_packs = t->outer_packs;
     }
     u64 key = hash_u64((u64{t->body_inst} << 32) | node) ^ bind.variant ^ (u64{pack_at} * 0xD6E8FEB86659FD93ull);
     for (u32 i = 0; i < count; ++i) {
@@ -87,6 +88,11 @@ static u32 closure_bind(Typer* t, u32 node) {
         key = hash_u64(key ^ bind.params[i]) ^ bind.types[i];
     }
     for (u32 i = 0; i < bind.pack_count; ++i) key = hash_u64(key ^ bind.pack_param) ^ canonical(s, s->type_lists.data[bind.pack_types + i]);
+    for (u32 at = bind.outer_packs; at != 0; at = s->outer_packs.data[at - 1].next) {
+        const OuterPack outer = s->outer_packs.data[at - 1];
+        key = hash_u64(key ^ outer.param ^ (u64{outer.count} << 32));
+        for (u32 i = 0; i < outer.count; ++i) key = hash_u64(key) ^ canonical(s, s->type_lists.data[outer.types + i]);
+    }
     const u32* known = s->closure_binds.find(key);
     if (known != nullptr) return *known;
     s->closure_bind_list.push(bind);
@@ -1807,6 +1813,7 @@ static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualTy
 static bool sizeof_pack_operand(Sema* s, u32 tok);
 static void keep_outer_pack(Typer* t, u32 param);
 static void push_pack_sub(Sema* s, u32 param, u32 types, u32 count);
+static u32 push_lambda_packs(Typer* t, u32 stepped);
 static QualType array_from_list(Sema* s, u32 init, Env env, QualType type);
 
 // (Asked where a pack is expanded, one element at a time: the initializer is not in that
@@ -3219,9 +3226,13 @@ void bind_call_inst(Typer* t, u32 inst) {
 // Before `param` becomes the "auto" pack of `t`: the one bound so far is a lambda's around it.
 static void keep_outer_pack(Typer* t, u32 param) {
     if (t->auto_pack == 0 || t->auto_pack == param) return;
-    t->outer_pack = t->auto_pack;
-    t->outer_pack_types = t->auto_pack_types;
-    t->outer_pack_count = t->auto_pack_count;
+    OuterPack outer = {};
+    outer.param = t->auto_pack;
+    outer.types = t->auto_pack_types;
+    outer.count = t->auto_pack_count;
+    outer.next = t->outer_packs;
+    t->s->outer_packs.push(outer);
+    t->outer_packs = t->s->outer_packs.count;
 }
 
 namespace {
@@ -4122,6 +4133,10 @@ static bool others_as_long(Typer* t, const u32* params, u32 count, u32 length) {
         u32 at = 0;
         u32 elements = 0;
         u32 types = 0;
+        if (lambda_pack(t, params[i], &types, &elements)) {
+            if (elements != length) return false;
+            continue;
+        }
         if (!param_pack_range(t->s, params[i], t->body_inst, &at, &elements, &types) || elements != length) return false;
     }
     return true;
@@ -4237,10 +4252,12 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
         }
     }
     if (!named && out->found != 0) return false;  // a pack with no argument here
-    if (out->param != 0 && out->param == t->auto_pack) {
+    u32 lambda_types = 0;
+    u32 lambda_count = 0;
+    if (out->param != 0 && lambda_pack(t, out->param, &lambda_types, &lambda_count)) {
         // (A lambda's "auto&&... Values", bound for this call.)
-        if (out->found != 0 && t->auto_pack_count != out->count) return false;
-        out->count = t->auto_pack_count;
+        if (out->found != 0 && lambda_count != out->count) return false;
+        out->count = lambda_count;
         return others_as_long(t, others, other_count, out->count);
     }
     if (out->param != 0) {
@@ -4293,15 +4310,17 @@ bool body_initializer_packs(Typer* t, u32 initializer, PackUse* out) {
 u32 body_pack_begin(Typer* t, const PackUse& use, u32 index) {
     u32 before = t->pack_at;
     pack_begin(t->s, use.packs, use.found, t->env, index);
-    // (A lambda's pack around this one is not stepped here: whole, for "sizeof...(a)".)
-    if (t->outer_pack != 0 && t->outer_pack != use.param) push_pack_sub(t->s, t->outer_pack, t->outer_pack_types, t->outer_pack_count);
-    if (use.param != 0 && use.param == t->auto_pack) {
+    // (The lambdas' other packs, whole, for "sizeof...(a)".)
+    push_lambda_packs(t, use.param);
+    u32 types_at = 0;
+    u32 elements = 0;
+    if (use.param != 0 && lambda_pack(t, use.param, &types_at, &elements)) {
         // (A lambda's "auto&&... Values": the element's type, for what names it in the pattern,
         // "decltype(Values)".)
         PackSub sub = {};
-        sub.param = t->auto_pack;
+        sub.param = use.param;
         sub.arg.kind = ArgKind::Type;
-        sub.arg.type = index < t->auto_pack_count ? t->s->type_lists.data[t->auto_pack_types + index] : 0;
+        sub.arg.type = index < elements ? t->s->type_lists.data[types_at + index] : 0;
         t->s->pack_subs.push(sub);
     } else if (use.param != 0 && use.lambda) {
         // (A function parameter pack named in a lambda written in the pattern: the element's
@@ -4322,7 +4341,12 @@ u32 body_pack_begin(Typer* t, const PackUse& use, u32 index) {
 }
 
 void body_pack_end(Typer* t, const PackUse& use, u32 before) {
-    pack_end(t->s, use.found + (use.param != 0 && (use.param == t->auto_pack || use.lambda) ? 1u : 0u) + (t->outer_pack != 0 && t->outer_pack != use.param ? 1u : 0u));
+    u32 types_at = 0;
+    u32 elements = 0;
+    const bool stepped = use.param != 0 && (lambda_pack(t, use.param, &types_at, &elements) || use.lambda);
+    u32 whole = t->auto_pack != 0 && t->auto_pack != use.param ? 1u : 0u;
+    for (u32 i = t->outer_packs; i != 0; i = t->s->outer_packs.data[i - 1].next) whole += t->s->outer_packs.data[i - 1].param != use.param ? 1u : 0u;
+    pack_end(t->s, use.found + (stepped ? 1u : 0u) + whole);
     t->pack_at = before;
 }
 
@@ -4340,6 +4364,40 @@ static void push_pack_sub(Sema* s, u32 param, u32 types, u32 count) {
     sub.arg.kind = ArgKind::Pack;
     sub.arg.value = (u64{first} << 32) | count;
     s->pack_subs.push(sub);
+}
+
+bool lambda_pack(const Typer* t, u32 decl, u32* types, u32* count) {
+    if (decl == 0) return false;
+    if (decl == t->auto_pack) {
+        *types = t->auto_pack_types;
+        *count = t->auto_pack_count;
+        return true;
+    }
+    for (u32 i = t->outer_packs; i != 0; i = t->s->outer_packs.data[i - 1].next) {
+        const OuterPack& outer = t->s->outer_packs.data[i - 1];
+        if (outer.param != decl) continue;
+        *types = outer.types;
+        *count = outer.count;
+        return true;
+    }
+    return false;
+}
+
+// Binds the lambdas' own packs, whole, but for `stepped`; how many.
+static u32 push_lambda_packs(Typer* t, u32 stepped) {
+    Sema* s = t->s;
+    u32 pushed = 0;
+    for (u32 i = t->outer_packs; i != 0; i = s->outer_packs.data[i - 1].next) {
+        const OuterPack outer = s->outer_packs.data[i - 1];
+        if (outer.param == stepped) continue;
+        push_pack_sub(s, outer.param, outer.types, outer.count);
+        ++pushed;
+    }
+    if (t->auto_pack != 0 && t->auto_pack != stepped) {
+        push_pack_sub(s, t->auto_pack, t->auto_pack_types, t->auto_pack_count);
+        ++pushed;
+    }
+    return pushed;
 }
 
 // For a lambda with "auto" parameters bound to one call's types: they are pushed on
@@ -4378,8 +4436,10 @@ u32 bind_auto_subs(Typer* t) {
         push_pack_sub(s, t->auto_pack, t->auto_pack_types, t->auto_pack_count);
         ++pushed;
     }
-    if (t->outer_pack != 0 && !element_bound(t->outer_pack)) {
-        push_pack_sub(s, t->outer_pack, t->outer_pack_types, t->outer_pack_count);
+    for (u32 i = t->outer_packs; i != 0; i = s->outer_packs.data[i - 1].next) {
+        const OuterPack outer = s->outer_packs.data[i - 1];
+        if (element_bound(outer.param)) continue;
+        push_pack_sub(s, outer.param, outer.types, outer.count);
         ++pushed;
     }
     return pushed;
@@ -4575,10 +4635,12 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 for (u32 i = 0; i < t->auto_count; ++i) {
                     if (t->auto_params[i] == decl) return captured(t, decl, of_declared(s, t->auto_types[i], true), 0);
                 }
-                if ((d.flags & kDeclPack) && decl == t->auto_pack) {
+                u32 pack_types = 0;
+                u32 pack_elements = 0;
+                if ((d.flags & kDeclPack) && lambda_pack(t, decl, &pack_types, &pack_elements)) {
                     // A lambda's "auto&&... Values" inside "pattern...": the element's type.
-                    if (t->pack_at == 0 || t->pack_at > t->auto_pack_count) return unknown();
-                    return captured(t, decl, of_declared(s, s->type_lists.data[t->auto_pack_types + t->pack_at - 1], true), 0);
+                    if (t->pack_at == 0 || t->pack_at > pack_elements) return unknown();
+                    return captured(t, decl, of_declared(s, s->type_lists.data[pack_types + t->pack_at - 1], true), 0);
                 }
                 if (d.flags & kDeclPack) {
                     // A function parameter pack, named inside "pattern...": the parameter that
@@ -17063,7 +17125,10 @@ static void bind_call_types(Typer* typer, u32 fn) {
             if (sub.arg.kind == ArgKind::Pack) {
                 // (Its pack, "const TArrayView<T>&... Views": each element's type, for what
                 // expands it, "decltype(Callback(Views[0]..., 0))".)
-                if (t.auto_pack != 0) continue;
+                u32 known_types = 0;
+                u32 known_count = 0;
+                if (lambda_pack(&t, sub.param, &known_types, &known_count)) continue;
+                keep_outer_pack(&t, sub.param);
                 u32 first = s->type_lists.count;
                 for (u32 k = 0; k < pack_count(sub.arg); ++k) {
                     const TArg& element = s->targs.data[pack_first(sub.arg) + k];
@@ -20896,6 +20961,7 @@ static bool closure_site(Sema* s, Typer* there, QualType closure) {
         there->auto_pack = bind.pack_param;
         there->auto_pack_types = bind.pack_types;
         there->auto_pack_count = bind.pack_count;
+        there->outer_packs = bind.outer_packs;
     }
     return true;
 }
@@ -20966,7 +21032,9 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
         const Node& outer = p->nodes.data[there.lambdas[i]];
         for (u32 param = outer.ref, k = 0; param != 0 && k < outer.op; param = p->decls.data[param].next, ++k) {
             QualType type = expr_decl_type(s, param, there.body_inst != 0 ? there.env.inst : 0);
-            bool bound = param == there.auto_pack;
+            u32 pack_types = 0;
+            u32 pack_elements = 0;
+            bool bound = lambda_pack(&there, param, &pack_types, &pack_elements);
             for (u32 b = 0; b < there.auto_count; ++b) bound = bound || there.auto_params[b] == param;
             if ((type == 0 || is_unresolved(s, type)) && !bound && names_generic(s, c.a, there.lambdas[i])) return 0;
         }

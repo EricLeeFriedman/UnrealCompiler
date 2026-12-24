@@ -334,6 +334,29 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
     return true;
 }
 
+// Whether integer `in`, written for a template value parameter of type `param_type`, is certainly not a converted constant expression of
+// it, [temp.arg.nontype]: a value the type does not hold, "f<-1>" of an unsigned N or "f<5>" of a bool, or a number for an enumeration.
+static bool value_does_not_fit(Sema* s, QualType param_type, const TArg& in) {
+    if (param_type == 0 || is_unresolved(s, param_type) || (s->options.warnings & kWarnNarrowingOff)) return false;
+    const Type to = canonical_type(s, param_type);
+    Type from = in.type != 0 && !is_unresolved(s, in.type) ? canonical_type(s, in.type) : Type{};
+    if (in.type == 0 && in.reserved2 >= 1 && in.reserved2 <= 4) {
+        const Builtin plain[4] = {Builtin::Int, Builtin::UInt, Builtin::LongLong, Builtin::ULongLong};
+        from.kind = TypeKind::Builtin;
+        from.builtin = plain[in.reserved2 - 1];
+    }
+    if (from.kind != TypeKind::Builtin || !builtin_is_integer(from.builtin)) return false;
+    if (to.kind == TypeKind::Enum) return true;
+    if (to.kind != TypeKind::Builtin || !builtin_is_integer(to.builtin)) return false;
+    if (to.builtin == Builtin::BitInt || to.builtin == Builtin::UBitInt || from.builtin == Builtin::BitInt || from.builtin == Builtin::UBitInt) return false;
+    const u32 bits = to.builtin == Builtin::Bool ? 1 : builtin_size(to.builtin) * 8;
+    if (bits > 64) return false;
+    const bool negative = builtin_is_signed(from.builtin) && static_cast<i64>(in.value) < 0;
+    if (negative) return !builtin_is_signed(to.builtin) || (bits < 64 && static_cast<i64>(in.value) < -(i64{1} << (bits - 1)));
+    const u32 value_bits = builtin_is_signed(to.builtin) ? bits - 1 : bits;
+    return value_bits < 64 && (in.value >> value_bits) != 0;
+}
+
 // The declared type of template value parameter `param`, read with the arguments before it.
 QualType value_param_type(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count) {
     const DeclSyntax* sx = syntax_or_null(s, param);
@@ -4213,6 +4236,17 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
             if (canonical_type(s, s->type_lists.data[ft.b + i]).kind == TypeKind::Unresolved) return false;
         }
     }
+    // (Nor where value parameters of two types are deduced, "template <int N> int f(I<N>)" and "template <long N> int f(I<N>)": the value
+    // has one type, and the other is not deduced from it, [temp.deduct.type]/17.)
+    for (u32 i = 0; argc != 0 && i < da.count && i < db.count; ++i) {
+        const DeclSyntax* x = syntax_or_null(s, da.params[i]);
+        const DeclSyntax* y = syntax_or_null(s, db.params[i]);
+        if (p->decls.data[da.params[i]].kind != DeclKind::TemplateValueParam || p->decls.data[db.params[i]].kind != DeclKind::TemplateValueParam) continue;
+        if (x == nullptr || y == nullptr || x->spec_end - x->spec_first != y->spec_end - y->spec_first) return false;
+        for (u32 k = 0; k < x->spec_end - x->spec_first; ++k) {
+            if (tok_at(s, x->spec_first + k).kind != Tok::Identifier || tok_at(s, x->spec_first + k).ident != tok_at(s, y->spec_first + k).ident) return false;
+        }
+    }
     if (value_type_may_order(s, &da, a_fn, argc) || value_type_may_order(s, &db, b_fn, argc)) return false;
     if (trailing_requires(s, a_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
     // Neither constrained, or each by a requires-clause with a part of its own, which the
@@ -4678,6 +4712,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if (!variable_arg(s, tmpl, parent, d.params[i], d.slots, i, value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i], &d.slots[i], &why)) return 0;
             if (d.slots[i].kind == ArgKind::Dependent) return -1;
             continue;
+        }
+        if (written[i].kind == ArgKind::Value && written[i].reserved == 0 && param_kind == DeclKind::TemplateValueParam &&
+            value_does_not_fit(s, value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i])) {
+            return 0;
         }
         if (written[i].kind == ArgKind::Value && written[i].reserved == 0 && written[i].type != 0 && param_kind == DeclKind::TemplateValueParam) {
             // "f<nullptr>()": the null pointer of the parameter's type. "f<5L>()" of an int N: an int, which "decltype(N)" says.

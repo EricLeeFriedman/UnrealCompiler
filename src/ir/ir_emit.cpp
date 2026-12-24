@@ -9163,6 +9163,9 @@ Val binary_expr(Emit* e, u32 node) {
         bool b_member = canonical_type(s, b.type).kind == TypeKind::MemberPointer && (b.scalar.kind == kInt || b.scalar.kind == kMember);
         if (a_member && !b_member) b = convert(e, b, a.type & ~kQualMask, false);
         if (b_member && !a_member) a = convert(e, a, b.type & ~kQualMask, false);
+        // (A pointer compared with a null pointer constant that is not the literal 0, "p == false".)
+        if (!s->p->lang_c && a.scalar.kind == kPointer && b.scalar.kind == kBool && canonical_type(s, a.type).kind == TypeKind::Pointer) b = convert(e, b, a.type & ~kQualMask, false);
+        if (!s->p->lang_c && b.scalar.kind == kPointer && a.scalar.kind == kBool && canonical_type(s, b.type).kind == TypeKind::Pointer) a = convert(e, a, b.type & ~kQualMask, false);
         if (e->why != nullptr) return Val{};
         if (a.scalar.kind == kMember || b.scalar.kind == kMember) {
             // Two pointers to members of the virtual or the unspecified inheritance model: every field the

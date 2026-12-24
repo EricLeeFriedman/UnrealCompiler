@@ -37,3 +37,16 @@ struct D : A { operator int(); operator C(); };
 int b6(C); int b6(int*); int b6(char);
 void t10(D d) { b6(d); }  // error
 }
+// A value that does not fit the parameter leaves one function.
+namespace one_fits {
+template <int N> int f1(); template <unsigned N> int f1();
+template <bool N> int f2(); template <int N> int f2();
+template <int N> struct I {}; template <int N> int f3(I<N>); template <long N> int f3(I<N>);
+void fine() { f1<-1>(); f2<5>(); f3(I<1>()); }
+void both() { f1<1>(); }  // error
+template <unsigned char N> int f4();
+int wide = f4<300>();  // error
+enum E { a }; template <E e> int f5();
+int number = f5<0>();  // error
+int fits = f4<255>() + f5<a>();
+}

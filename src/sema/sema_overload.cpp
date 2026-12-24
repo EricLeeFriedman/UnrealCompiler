@@ -2655,7 +2655,9 @@ bool template_param_rejects(Sema* s, QualType param, const Expr& arg) {
         // "T*" takes a pointer or an array, or a null pointer constant if T is given.
         if (at.kind == TypeKind::Pointer || at.kind == TypeKind::Array || at.kind == TypeKind::Function || arg.is_null) return false;
         if (at.kind == TypeKind::Builtin && at.builtin == Builtin::NullPtr) return false;
-        return at.kind != TypeKind::Record;  // a class may convert to a pointer where T is not deduced
+        // A class may convert to a pointer where T is not deduced; a lambda to a pointer to a function, "int (*)(const typename I<T>::type*)".
+        if (at.kind == TypeKind::Closure) return type_names_deducible(s, param, 0);
+        return at.kind != TypeKind::Record;
     }
     if (pt.kind == TypeKind::MemberPointer) {
         // "ReturnType (ObjectType::*)(Args...)" takes only a pointer to a member, where it
@@ -5561,6 +5563,8 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     if (rvalue || lvalue) object = canonical_type(s, object).a;
     const Type c = canonical_type(s, object);
     if (c.kind != TypeKind::Record) return -1;
+    // (A class that is only declared, "raw_ostream& dbgs();", converts to nothing: "dbgs() << x" by the one operator<< there is.)
+    if (never_defined_class(s, object)) return 0;
     bool is_const = (qt_quals(canonical(s, object)) & kQualConst) != 0;
     const bool is_volatile = (qt_quals(canonical(s, object)) & kQualVolatile) != 0;
     Entity stack[32] = {};
@@ -5824,6 +5828,8 @@ constexpr u32 kMostConversions = 64;
 // the templates that are not explicit are left out, and *templates says so. False where they are not told.
 static bool gather_conversions(Sema* s, const Type& fc, QualType to, bool direct, ConversionChoice* list, u32* count_out, bool* templates = nullptr) {
     const Parser* p = s->p;
+    *count_out = 0;
+    if (fc.d == 0 && never_defined_class(s, type_record(s, tag_key(s, fc.a), 0))) return true;  // (only declared: it has none)
     const u32 kMostClasses = 64;
     Entity classes[kMostClasses] = {};
     u32 count = 0;

@@ -7549,6 +7549,7 @@ static bool static_member_named(Emit* e, u32 node, u32* decl, u32* inst) {
     return (object == NodeKind::Name || object == NodeKind::This) && body_member(&e->typer, node, decl, inst);
 }
 
+static bool member_of_explicit_specialization(Sema* s, u32 decl);
 // Whether the program specializes static member `member` for instance `inst` of its class
 // template, "template<> int A<short>::v;", with a definition or only declared.
 static bool static_member_specialized(Sema* s, u32 member, u32 inst) {
@@ -7557,6 +7558,9 @@ static bool static_member_specialized(Sema* s, u32 member, u32 inst) {
     const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
     for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
         const u32 x = s->outside_list.data[at - 1].decl;
+        // (Not one a specialization of the class gives its value in the class and declares again, "constexpr const char* Data<float>::spec;":
+        // nothing outside says more, so it is made where it is used.)
+        if (d.init != 0 && s->p->decls.data[x].init == 0 && s->p->decls.data[x].scope == d.scope && member_of_explicit_specialization(s, x)) continue;
         if (s->p->decls.data[x].kind == DeclKind::Var && specialized_member_inst(s, x) == inst) return true;
     }
     return false;

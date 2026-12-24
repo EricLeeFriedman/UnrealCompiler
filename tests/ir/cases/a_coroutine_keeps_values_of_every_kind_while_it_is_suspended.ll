@@ -38,7 +38,7 @@ L0:
   %v113 = alloca ptr, align 8
   %v114 = alloca i8, align 1
   %v116 = alloca i128, align 16
-  %v117 = alloca <4 x float>, align 1
+  %v117 = alloca <4 x float>, align 16
   %v118 = alloca [128 x i8], align 64
   %v119 = alloca i32, align 4
   %v120 = alloca i8, align 1

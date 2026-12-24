@@ -3,8 +3,8 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local <4 x i32> @"?Rounds@@YA?AT?$__vector@H$03@__clang@@T12@0@Z"(<4 x i32> %a0, <4 x i32> %a1) "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+sha" {
 L0:
-  %v13 = alloca <4 x i32>, align 1
-  %v14 = alloca <4 x i32>, align 1
+  %v13 = alloca <4 x i32>, align 16
+  %v14 = alloca <4 x i32>, align 16
   store <4 x i32> %a0, ptr %v13, align 1
   store <4 x i32> %a1, ptr %v14, align 1
   %t0 = load <4 x i32>, ptr %v13, align 1
@@ -15,7 +15,7 @@ L0:
 
 define dso_local <2 x i64> @"?KeyAssist@@YA?AT__m128i@@T1@@Z"(<2 x i64> %a0) "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+aes" {
 L0:
-  %v16 = alloca <2 x i64>, align 1
+  %v16 = alloca <2 x i64>, align 16
   store <2 x i64> %a0, ptr %v16, align 1
   %t0 = load <2 x i64>, ptr %v16, align 1
   %t1 = call <2 x i64> @llvm.x86.aesni.aeskeygenassist(<2 x i64> %t0, i8 1)

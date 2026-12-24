@@ -53,8 +53,8 @@ L0:
 
 define internal <8 x float> @"?add@@YA?AT__m256@@T1@0@Z"(<8 x float> %a0, <8 x float> %a1) "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+avx" {
 L0:
-  %v17 = alloca <8 x float>, align 1
-  %v18 = alloca <8 x float>, align 1
+  %v17 = alloca <8 x float>, align 32
+  %v18 = alloca <8 x float>, align 32
   %v20 = alloca i32, align 4
   store <8 x float> %a0, ptr %v17, align 1
   store <8 x float> %a1, ptr %v18, align 1
@@ -130,8 +130,8 @@ $"?get@S@@QEAA?AT__m256@@H@Z" = comdat any
 
 define internal x86_vectorcallcc <8 x float> @"?swapped@@YQ?AT__m256@@T1@0@Z"(<8 x float> %a0, <8 x float> %a1) "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+avx" {
 L0:
-  %v21 = alloca <8 x float>, align 1
-  %v22 = alloca <8 x float>, align 1
+  %v21 = alloca <8 x float>, align 32
+  %v22 = alloca <8 x float>, align 32
   store <8 x float> %a0, ptr %v21, align 1
   store <8 x float> %a1, ptr %v22, align 1
   %t0 = load <8 x float>, ptr %v21, align 1

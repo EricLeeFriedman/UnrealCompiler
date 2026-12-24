@@ -162,7 +162,7 @@ L0:
 
 define internal i32 @"?lanes@@YAHT__m128@@@Z"(<4 x float> %a0) {
 L0:
-  %v15 = alloca <4 x float>, align 1
+  %v15 = alloca <4 x float>, align 16
   %v17 = alloca <4 x i32>, align 16
   store <4 x float> %a0, ptr %v15, align 1
   %t0 = load <4 x float>, ptr %v15, align 1
@@ -211,7 +211,7 @@ L9:
 
 define internal i32 @"?lanes2@@YAHU__m128d@@@Z"(<2 x double> %a0) {
 L0:
-  %v18 = alloca <2 x double>, align 1
+  %v18 = alloca <2 x double>, align 16
   %v20 = alloca <2 x i64>, align 16
   store <2 x double> %a0, ptr %v18, align 1
   %t0 = load <2 x double>, ptr %v18, align 1

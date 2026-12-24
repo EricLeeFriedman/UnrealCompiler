@@ -104,7 +104,7 @@ L0:
 
 define internal float @"?fn@@YAMT__m128@@@Z"(<4 x float> %a0) {
 L0:
-  %v13 = alloca <4 x float>, align 1
+  %v13 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v13, align 1
   %t0 = sext i32 0 to i64
   %t1 = mul i64 %t0, 4

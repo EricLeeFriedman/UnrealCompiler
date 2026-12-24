@@ -6857,6 +6857,17 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     // (In C a static local is its function's own in each object file, as clang has it, inline
     // or not.)
     bool shared = (function_linkage[0] == 'l' || function_linkage[0] == 'w') && (e->typer.lambda_count == 0 || lambda != 0) && !p->lang_c;
+    // (A lambda in a variable's initializer is in no function, though one that calls it may be
+    // the one it is generated beside: "inline auto make = [] { static int n; ... };" is shared as
+    // the variable is.)
+    if (lambda != 0 && !p->lang_c) {
+        const u64* home = s->lambda_functions.find(canonical_type(s, type_closure(s, lambda, lambda_inst, 0)).a);
+        const u32 variable = home != nullptr ? static_cast<u32>(*home) : 0;
+        if (variable != 0 && p->decls.data[variable].kind == DeclKind::Var) {
+            shared = lambda_inst != 0 || (p->decls.data[variable].flags & kDeclTemplated) || has_specifier(s, variable, Kw::inline_) ||
+                     (p->scopes.data[p->decls.data[variable].scope].kind == ScopeKind::Class && has_specifier(s, variable, Kw::constexpr_));
+        }
+    }
     // (This module's own is numbered by the order the module makes them in, not by its instance:
     // how many instances there are is sema's business, and the module's text stays the same.)
     u32 own_number = m->static_keys.count;

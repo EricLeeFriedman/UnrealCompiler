@@ -223,8 +223,18 @@ struct DebugVar {
     u32 arg;       // a parameter's number, from 1; 0 for a local variable
     u32 line;      // where it is declared, in its function's file; 0 for its function's line
     bool deref;    // the slot holds the address of the object (an object passed by address)
+    u32 block;     // the block it is declared in: its DebugBlock + 1; 0: the function's own
 };
 UC_ASSERT_PLAIN_DATA(DebugVar);
+
+// A statement of a function given debug information that has a scope of its own: a DILexicalBlock when
+// it declares a variable, else nothing.
+struct DebugBlock {
+    u32 parent;    // the one around it + 1; 0: the function's own
+    u32 tok;       // where it starts
+    bool declares;
+};
+UC_ASSERT_PLAIN_DATA(DebugBlock);
 
 // A static local variable given debug information, a DIGlobalVariable in its function; or a constant
 // of a namespace whose address is taken (Module::const_object_of_decl), in no function.
@@ -233,6 +243,7 @@ struct DebugStatic {
     u32 decl;
     QualType type; // as declared (a reference type for a reference)
     u32 fn;        // the function it is in: its DebugFn + 1; 0: none
+    u32 block;     // the block of the function: its DebugBlock + 1; 0: the function's own
 };
 UC_ASSERT_PLAIN_DATA(DebugStatic);
 
@@ -272,6 +283,8 @@ struct Module {
     Array<Str> debug_files;        // the files the functions with debug information are in
     Array<DebugFn> debug_fns;      // those functions, by the ";dbgfn <index>" line before each one's definition
     Array<DebugVar> debug_vars;    // their parameters and local variables, by a line "  ;var <index>" after each one's slot
+    Array<DebugBlock> debug_blocks;  // their blocks; from a line "  ;blk <index + 1>" on the code is in that one
+    HashMap<u64, u32> debug_block_of;  // a function's DebugFn + 1 and a statement (<< 32 |) to its DebugBlock + 1
     Array<DebugStatic> debug_statics;  // their static ones, each found by its name where the module defines it
     Array<Used> used;
     HashMap<u64, u32> used_index;  // a name's hash to its place in `used`, + 1
@@ -445,6 +458,7 @@ struct Emit {
     u32 debug_fn;          // the function's DebugFn + 1, or 0 where it has no debug information
     Str debug_file;        //   its file, and the line of what is being generated: a line "  ;loc <line>"
     u32 debug_line;        //   comes before what generates the next line's code
+    u32 debug_block;       // the block being generated, or whose variables are being given slots: its DebugBlock + 1
     Typer typer;
     u32 fn;
     u32 inst;              // the instance the function is generated in, or 0
@@ -6567,6 +6581,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         variable.decl = decl;
         variable.type = declared_type(e, decl);
         variable.fn = e->debug_fn;
+        variable.block = e->debug_block;
         m->debug_statics.push(variable);
     }
     if (guard != nullptr) *guard = guard_name;
@@ -18452,6 +18467,8 @@ namespace {
 // the last if that is an expression (stmt_expr_value), as a temporary where it is an
 // object. Of type void otherwise.
 void statement(Emit* e, u32 node);
+static u32 debug_block_enter(Emit* e, u32 node);
+static void debug_block_go(Emit* e, u32 block);
 static Val statement_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -18468,6 +18485,7 @@ static Val statement_expr(Emit* e, u32 node) {
     e->scope_clean[e->scope_depth] = e->clean_count;
     e->scope_nodes[e->scope_depth] = block;
     e->scope_ids[e->scope_depth++] = ++e->scope_next;
+    u32 around = debug_block_enter(e, block);
     for (u32 child = p->nodes.data[block].first; child != 0 && child != last; child = p->nodes.data[child].next) statement(e, child);
     Val result = {};
     result.type = type_builtin(s, Builtin::Void);
@@ -18524,6 +18542,7 @@ static Val statement_expr(Emit* e, u32 node) {
     if (e->why != nullptr) return Val{};
     if (!e->terminated) destroy_down_to(e, alive);
     e->clean_count = alive;
+    debug_block_go(e, around);
     eh_mark(e);
     if (kept) push_temp(e, result.text, typed.type & ~kQualMask);
     return result;
@@ -19730,6 +19749,39 @@ static void debug_at(Emit* e, u32 tok) {
     putf(e->out, "  ;loc %u\n", line);
 }
 
+// The block `block` (a DebugBlock + 1), or the nearest around it that declares something: 0, the function's own.
+static u32 debug_block_shown(const Module* m, u32 block) {
+    while (block != 0 && !m->debug_blocks.data[block - 1].declares) block = m->debug_blocks.data[block - 1].parent;
+    return block;
+}
+
+// Variables get their slots before the function's code is generated: the statement `node`, which may declare
+// some, is a block. Returns the block around it, for e->debug_block after it.
+static u32 debug_block_open(Emit* e, u32 node) {
+    u32 outer = e->debug_block;
+    if (e->debug_fn == 0) return outer;
+    Module* m = e->m;
+    m->debug_blocks.push(DebugBlock{outer, e->s->p->nodes.data[node].tok, false});
+    e->debug_block = m->debug_blocks.count;
+    m->debug_block_of.put(u64{e->debug_fn} << 32 | node, e->debug_block);
+    return outer;
+}
+
+// What is generated next is in the block `block`.
+static void debug_block_go(Emit* e, u32 block) {
+    if (debug_block_shown(e->m, block) != debug_block_shown(e->m, e->debug_block)) putf(e->out, "  ;blk %u\n", block);
+    e->debug_block = block;
+}
+
+// What is generated next is in the statement `node`. Returns the block around it, for debug_block_go after it.
+static u32 debug_block_enter(Emit* e, u32 node) {
+    u32 outer = e->debug_block;
+    if (e->debug_fn == 0) return outer;
+    const u32* block = e->m->debug_block_of.find(u64{e->debug_fn} << 32 | node);
+    if (block != nullptr) debug_block_go(e, *block);
+    return outer;
+}
+
 // After the slot of a parameter or local variable `decl` (0 for "this"): its debug information.
 static void debug_var(Emit* e, u32 decl, QualType type, u32 arg, bool deref) {
     if (e->debug_fn == 0 || e->why != nullptr || type == 0 || is_unresolved(e->s, type)) return;
@@ -19746,6 +19798,8 @@ static void debug_var(Emit* e, u32 decl, QualType type, u32 arg, bool deref) {
         parse_token_use(e->s->p, p->decls.data[decl].tok, &file, &line);
         if (str_eq(file, e->debug_file)) v.line = line;
     }
+    v.block = e->debug_block;
+    if (v.block != 0) e->m->debug_blocks.data[v.block - 1].declares = true;
     e->m->debug_vars.push(v);
     putf(e->out, "  ;var %u\n", e->m->debug_vars.count - 1);
 }
@@ -20462,6 +20516,7 @@ struct DebugGlobal {
     u32 inst;        // the instance it is of, for one of a namespace or class
     QualType type;   // of a static local; 0: the declaration's
     u32 fn;          // the function a static local is in: its DebugFn + 1; else 0
+    u32 block;       // and the block of it: its DebugBlock + 1; 0: the function's own
     u32 node;        // its DIGlobalVariableExpression; the DIGlobalVariable is the next
     bool is_local;   // no other object file sees it
     Str linkage;
@@ -20498,6 +20553,7 @@ static bool debug_global_of(const Module* m, const HashMap<u64, u32>* statics, S
         made->decl = variable.decl;
         made->type = variable.type;
         made->fn = variable.fn;
+        made->block = variable.block;
     } else {
         const Used* used = find_used(m, name);
         if (used == nullptr || used->is_function || used->decl == 0) return false;
@@ -20512,7 +20568,7 @@ static bool debug_global_of(const Module* m, const HashMap<u64, u32>* statics, S
 }
 
 // The description of a variable the module defines.
-static void debug_global(DebugTypes* t, const DebugGlobal& g, const u32* fn_ids) {
+static void debug_global(DebugTypes* t, const DebugGlobal& g, const u32* fn_ids, const u32* block_ids) {
     Sema* s = t->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[g.decl];
@@ -20520,7 +20576,9 @@ static void debug_global(DebugTypes* t, const DebugGlobal& g, const u32* fn_ids)
     u32 file = debug_place(t, d.tok, &line);
     u32 scope = 0;
     if (g.fn != 0) {
-        scope = fn_ids[g.fn];
+        // (In a block that has no code there is no node for it.)
+        u32 block = debug_block_shown(t->m, g.block);
+        scope = block != 0 && block_ids[block] != 0 ? block_ids[block] : fn_ids[g.fn];
     } else {
         // A static member of a class template's instance is in that instance; a variable template's
         // instance, in the one around it.
@@ -20563,11 +20621,32 @@ static void debug_finish(Module* m, u64 start) {
     Str directory = s->p->pp != nullptr ? s->p->pp->options.cwd : Str{};
     u32 next = 4;
     u32* fn_ids = push_array_zero<u32>(scratch, m->debug_fns.count + 1);
+    u32* block_ids = push_array_zero<u32>(scratch, m->debug_blocks.count + 1);
+    Array<u32> listed_blocks = {};  // (DebugBlock + 1, the node of what is around it, the function's file) of each used
+    listed_blocks.init(scratch, 64);
     HashMap<u64, u32> locations = {};
     locations.init(scratch, 256);
     u32 fn = 0;          // the function being written: its DebugFn + 1
     u32 fn_id = 0;
+    u32 scope_id = 0;    // the block being written, or the function
     u32 line = 0;
+    // The node of a block of the function being written.
+    auto block_id = [&](u32 block) {
+        u32 inner = 0;  // the place in listed_blocks of the one before, whose surrounding one is not known yet
+        u32 result = 0;
+        for (block = debug_block_shown(m, block);; block = debug_block_shown(m, m->debug_blocks.data[block - 1].parent)) {
+            u32 id = block != 0 ? block_ids[block] : fn_id;
+            bool known = id != 0;
+            if (!known) id = block_ids[block] = next++;
+            if (inner != 0) listed_blocks.data[inner] = id;
+            if (result == 0) result = id;
+            if (known) return result;
+            inner = listed_blocks.count + 1;
+            listed_blocks.push(block);
+            listed_blocks.push(0);
+            listed_blocks.push(m->debug_fns.data[fn - 1].file);
+        }
+    };
     bool in_switch = false;
     bool invoke_end = false;  // the line is an invoke's second, "to label ... unwind ..."
     u32 pending = 0;
@@ -20599,17 +20678,18 @@ static void debug_finish(Module* m, u64 start) {
                 const DebugVar v = m->debug_vars.data[index];
                 u32 var_id = next++;
                 u32 at_line = v.line != 0 ? v.line : m->debug_fns.data[fn - 1].line;
-                u64 key = (u64{fn} << 32) | at_line;
+                u32 at_scope = block_id(v.block);
+                u64 key = (u64{at_scope} << 32) | at_line;
                 u32* loc = locations.find_or_add(key, 0);
                 if (*loc == 0) {
                     *loc = next++;
                     listed.push(*loc);
                     listed.push(at_line);
-                    listed.push(fn_id);
+                    listed.push(at_scope);
                 }
                 declared_vars.push(index);
                 declared_vars.push(var_id);
-                declared_vars.push(fn_id);
+                declared_vars.push(at_scope);
                 if (v.decl == 0) {
                     put(out, str_lit("  call void @llvm.dbg.declare(metadata ptr %this.addr"));
                 } else {
@@ -20623,6 +20703,11 @@ static void debug_finish(Module* m, u64 start) {
         }
         if (l.len > 7 && std::memcmp(l.data, "  ;loc ", 7) == 0) {
             line = static_cast<u32>(std::strtoul(l.data + 7, nullptr, 10));
+            at = next_at;
+            continue;
+        }
+        if (l.len > 7 && std::memcmp(l.data, "  ;blk ", 7) == 0) {
+            if (fn != 0) scope_id = block_id(static_cast<u32>(std::strtoul(l.data + 7, nullptr, 10)));
             at = next_at;
             continue;
         }
@@ -20642,6 +20727,7 @@ static void debug_finish(Module* m, u64 start) {
                 fn = pending;
                 fn_id = next++;
                 fn_ids[fn] = fn_id;
+                scope_id = fn_id;
                 line = m->debug_fns.data[fn - 1].line;
                 put(out, Str{l.data, l.len - 1});
                 putf(out, "!dbg !%u {\n", fn_id);
@@ -20673,13 +20759,13 @@ static void debug_finish(Module* m, u64 start) {
                 in_switch = true;
             } else if (!in_switch || switch_end) {
                 in_switch = false;
-                u64 key = (u64{fn} << 32) | line;
+                u64 key = (u64{scope_id} << 32) | line;
                 u32* id = locations.find_or_add(key, 0);
                 if (*id == 0) {
                     *id = next++;
                     listed.push(*id);
                     listed.push(line);
-                    listed.push(fn_id);
+                    listed.push(scope_id);
                 }
                 put(out, l);
                 putf(out, ", !dbg !%u\n", *id);
@@ -20811,7 +20897,7 @@ static void debug_finish(Module* m, u64 start) {
         }
         put(out, v.decl == 0 ? str_lit(", flags: DIFlagArtificial | DIFlagObjectPointer)\n") : str_lit(")\n"));
     }
-    for (u32 i = 0; i < globals.count; ++i) debug_global(&t, globals.data[i], fn_ids);
+    for (u32 i = 0; i < globals.count; ++i) debug_global(&t, globals.data[i], fn_ids, block_ids);
     if (global_list != 0) {
         putf(out, "!%u = !{", global_list);
         for (u32 i = 0; i < globals.count; ++i) putf(out, "%s!%u", i != 0 ? ", " : "", globals.data[i].node);
@@ -20832,6 +20918,14 @@ static void debug_finish(Module* m, u64 start) {
         put(out, str_lit("}\n"));
     }
     if (uses_declare) put(out, str_lit("declare void @llvm.dbg.declare(metadata, metadata, metadata)\n"));
+    for (u32 i = 0; i + 2 < listed_blocks.count; i += 3) {
+        Str file = {};
+        u32 at_line = 0;
+        parse_token_use(s->p, m->debug_blocks.data[listed_blocks.data[i] - 1].tok, &file, &at_line);
+        u32 in_file = listed_blocks.data[i + 2];
+        putf(out, "!%u = distinct !DILexicalBlock(scope: !%u, file: !%u, line: %u)\n", block_ids[listed_blocks.data[i]], listed_blocks.data[i + 1],
+             debug_file_id(&t, m->debug_files.data[in_file]), str_eq(file, m->debug_files.data[in_file]) ? at_line : 0);
+    }
     for (u32 i = 0; i + 2 < listed.count; i += 3) putf(out, "!%u = !DILocation(line: %u, scope: !%u)\n", listed.data[i], listed.data[i + 1], listed.data[i + 2]);
     for (u32 i = 0; i + 1 < t.file_list.count; i += 2) {
         putf(out, "!%u = !DIFile(", t.file_list.data[i + 1]);
@@ -22140,6 +22234,12 @@ bool has_label(const Parser* p, u32 node, u32 name, u32 depth) {
 // The statement, with the typer of the function being generated held for the constants it evaluates.
 void statement_in_typer(Emit* e, u32 node);
 
+// Whether what a statement of this kind declares is known only in it.
+static bool has_own_scope(NodeKind kind) {
+    return kind == NodeKind::Compound || kind == NodeKind::If || kind == NodeKind::Switch || kind == NodeKind::While || kind == NodeKind::Do ||
+           kind == NodeKind::For || kind == NodeKind::RangeFor || kind == NodeKind::Handler;
+}
+
 void statement(Emit* e, u32 node) {
     Sema* s = e->s;
     const Typer* outer = s->emit_typer;
@@ -22153,8 +22253,7 @@ void statement_in_typer(Emit* e, u32 node) {
     if (e->s->p->nodes.data[node].tok != 0) e->at_tok = e->s->p->nodes.data[node].tok;
     NodeKind kind = e->s->p->nodes.data[node].kind;
     u32 alive = e->clean_count;
-    bool scoped = kind == NodeKind::Compound || kind == NodeKind::If || kind == NodeKind::Switch || kind == NodeKind::While || kind == NodeKind::Do ||
-                  kind == NodeKind::For || kind == NodeKind::RangeFor;
+    bool scoped = has_own_scope(kind) && kind != NodeKind::Handler;
     if (scoped) {
         if (e->scope_depth == 256) {
             fail(e, "statements nested this deep");
@@ -22164,6 +22263,7 @@ void statement_in_typer(Emit* e, u32 node) {
         e->scope_nodes[e->scope_depth] = node;
         e->scope_ids[e->scope_depth++] = ++e->scope_next;
     }
+    u32 block = scoped ? debug_block_enter(e, node) : e->debug_block;
     if (kind != NodeKind::Compound) debug_at(e, e->s->p->nodes.data[node].tok);
     statement_inner(e, node);
     if (scoped) --e->scope_depth;
@@ -22180,6 +22280,7 @@ void statement_in_typer(Emit* e, u32 node) {
             break;
         default: flush_temps(e); break;
     }
+    debug_block_go(e, block);
 }
 
 // An expression that decides a statement: its temporaries end with it.
@@ -24123,7 +24224,12 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
     Sema* s = e->s;
     const Typer* outer = s->emit_typer;
     s->emit_typer = &e->typer;
+    // (The function's body, at no depth, is no block of its own.)
+    NodeKind kind = s->p->nodes.data[node].kind;
+    bool is_block = depth != 0 ? has_own_scope(kind) : kind == NodeKind::Handler;
+    u32 block = is_block ? debug_block_open(e, node) : e->debug_block;
     put_local_slots_in_typer(e, node, depth);
+    e->debug_block = block;
     s->emit_typer = outer;
 }
 
@@ -24154,7 +24260,11 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
                 continue;
             }
             if ((d.kind != DeclKind::Var && d.kind != DeclKind::Decomposition && d.kind != DeclKind::Binding) || d.parent != n.last) continue;
-            if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_)) continue;  // not in the frame
+            if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_)) {
+                // (Not in the frame. DebugStatic has the block.)
+                if (e->debug_block != 0) e->m->debug_blocks.data[e->debug_block - 1].declares = true;
+                continue;
+            }
             e->at_tok = d.tok;  // (where a failure here is said to be)
             QualType type = declared_type(e, decl);
             if (type == 0 || is_unresolved(s, type)) {
@@ -33058,6 +33168,7 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
         putf(e->out, "L%u:\n", pad);
         e->block = pad;
         e->terminated = false;
+        u32 around = debug_block_enter(e, handlers[i]);
         if (decl == 0) {
             putf(e->out, "  %%cp%u = catchpad within %%cs%u [ptr null, i32 64, ptr null]\n", pad, dispatch);
         } else {
@@ -33122,6 +33233,7 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
         --e->try_depth;
         if (e->why != nullptr) return;
         if (!e->terminated) branch(e, after);
+        debug_block_go(e, around);
         eh_funclet(e, from, pad);
     }
     if (e->why != nullptr) return;
@@ -34133,6 +34245,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->debug_files.init(scratch, 16);
     m->debug_fns.init(scratch, 256);
     m->debug_vars.init(scratch, 256);
+    m->debug_blocks.init(scratch, 256);
+    m->debug_block_of.init(scratch, 256);
     m->debug_statics.init(scratch, 64);
     *stats = IrStats{};
     put(out, str_lit("target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"));

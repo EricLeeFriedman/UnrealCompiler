@@ -95,7 +95,7 @@ u32 count_rounds(const Unroll* u, u32 head, u32 latch, u32 before, Operand* coun
     const Module* m = u->o->m;
     const View& in = u->in;
     const Inst* test = made_by(in, block_end(in, head).a);
-    if (!test || test->op != OP_ICMP || m->types.data[test->type].kind != TY_INT || m->types.data[test->type].count > 64) return 0;
+    if (!test || test->op != OP_ICMP || m->types.data[test->type].kind != TY_INT || m->types.data[test->type].count > 64 || test->type == T_I1) return 0;
     const TypeId type = test->type;
     const Inst* load = made_by(in, test->a);
     i64 limit = 0, value = 0, step = 0;

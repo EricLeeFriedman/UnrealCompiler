@@ -31,6 +31,7 @@ target triple = "x86_64-pc-windows-msvc19.33.0"
 declare i32 @printf(ptr, ...)
 """ % "".join(chr(ord("a") + i % 26) for i in range(128))
 
+PASSES = "ipfrlbudtjhwsacm"  # (docs/backend/optimizer.md)
 WIDTHS = [1, 1, 2, 3, 5, 7, 8, 8, 9, 13, 16, 16, 17, 24, 25, 31, 32, 32, 32, 32, 33, 40, 45, 48, 57, 63, 64, 64, 64, 64, 65, 100, 128]
 VECTORS = {"<16 x i8>": (16, "i8"), "<8 x i16>": (8, "i16"), "<4 x i32>": (4, "i32"), "<2 x i64>": (2, "i64"), "<4 x float>": (4, "float"), "<2 x double>": (2, "double")}
 MASKS = {f"<{n} x i1>": n for n in (2, 4, 8, 16)}
@@ -502,8 +503,15 @@ def check(args, seed):
         expected = by_llvm("-O0")
         if expected[0] != 0:
             return "not made", expected[2][:400]
-        for options in ([], ["--opt", "--opt-check"]):
-            status, out, errors = run(args.backend, "compile", *options, module, "-o", obj)
+        # (Without one of the passes the others see code that it hides from them.)
+        without = f"--no-pass={random.Random(seed).choice(PASSES)}"
+        for options in ([], ["--opt", "--opt-check"], ["--opt", "--opt-check", without], ["on LLVM -O2's"]):
+            source = module
+            if options and options[0][0] != "-":
+                source = obj + ".ll"
+                if run(args.clang, TARGET, "-S", "-emit-llvm", "-O2", "-msse4.2", "-w", "-x", "ir", module, "-o", source)[0]:
+                    continue
+            status, out, errors = run(args.backend, "compile", *(o for o in options if o[0] == "-"), source, "-o", obj)
             if status:
                 return "refused", " ".join(options + [(out + errors)[:400]])
             got = run(args.objrun, obj)
@@ -512,8 +520,9 @@ def check(args, seed):
         return "same", ""
 
     result = verdict()
-    if os.path.exists(obj):
-        os.remove(obj)
+    for made in (obj, obj + ".ll"):
+        if os.path.exists(made):
+            os.remove(made)
     if result[0] == "same" and not args.keep:
         os.remove(module)
     return result

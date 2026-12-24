@@ -54,6 +54,20 @@ loop:
 end:
   ret i32 %next
 }
+; (Its first phi is the same number in every round, and is used after it.)
+define internal i32 @same(i32 %x) noinline {
+entry:
+  br label %loop
+loop:
+  %y = phi i32 [ %x, %entry ], [ %y, %loop ]
+  %i = phi i32 [ 0, %entry ], [ %next, %loop ]
+  %next = add i32 %i, 1
+  %more = icmp ult i32 %next, 40
+  br i1 %more, label %loop, label %end
+end:
+  %r = mul i32 %y, 3
+  ret i32 %r
+}
 define i32 @main() {
   call void @down(ptr @number, i32 9)
   %a = call i32 @up(ptr @number, i64 1)
@@ -61,6 +75,10 @@ define i32 @main() {
   %c = call i32 @last(i32 50)
   %d = add i32 %a, %b
   %e = add i32 %d, %c
-  %r = sub i32 %e, 16
+  %f = call i32 @same(i32 %a)
+  %g = mul i32 %a, 3
+  %h = sub i32 %f, %g
+  %k = add i32 %e, %h
+  %r = sub i32 %k, 16
   ret i32 %r
 }

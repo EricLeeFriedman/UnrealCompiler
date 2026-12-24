@@ -79,3 +79,11 @@ struct Named {
 };
 struct Ref { int& at; const Ref& operator=(int v) const; Ref& operator=(const Ref& o); const Ref& operator=(const Ref& o) const; };
 void w1(const Ref& a, Ref& b) { a = b; b = a; a = 1; }
+
+// (Valid: an object about to be made is the object itself, whatever its class's copy takes; "volatile F&" takes one that is not const.)
+struct LvalueCopy { LvalueCopy(LvalueCopy&); LvalueCopy(int); };
+LvalueCopy made();
+void x1() { (void)static_cast<LvalueCopy>(made()); (void)(LvalueCopy)made(); }
+struct FromVolatile { FromVolatile& operator=(volatile FromVolatile&); };
+struct HasVolatile : FromVolatile { FromVolatile m; };
+void x2(HasVolatile& a, HasVolatile& b) { a = b; }

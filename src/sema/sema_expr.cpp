@@ -14622,9 +14622,10 @@ Expr cast_expr(Typer* t, const Node& n) {
     if (word == Kw::static_cast_ && n.kind != NodeKind::Construct && !s->p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 && c.kind == TypeKind::Record &&
         value_node != 0 && s->p->nodes.data[value_node].next == 0 && s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack &&
         !is_unresolved(s, type)) {
-        // ("static_cast<S>(x)" and "(S)x" make an S as "S(x)" does.)
+        // ("static_cast<S>(x)" and "(S)x" make an S as "S(x)" does. An S that is about to be made is the object itself, by no constructor.)
         const Expr given = type_expr(t, value_node, 1);
-        if (given.type != 0 && !is_unresolved(s, given.type)) report_no_constructor(s, t, n.tok, resolve_constructor(s, canonical(s, type) & ~kQualMask, &given, 1, false, false));
+        const bool same = given.type != 0 && given.category == kPrvalue && ((canonical(s, given.type) ^ canonical(s, type)) & ~kQualMask) == 0;
+        if (given.type != 0 && !is_unresolved(s, given.type) && !same) report_no_constructor(s, t, n.tok, resolve_constructor(s, canonical(s, type) & ~kQualMask, &given, 1, false, false));
     }
     if (c.kind == TypeKind::LValueRef) return lvalue(canonical(s, c.a));
     if (c.kind == TypeKind::RValueRef) {

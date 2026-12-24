@@ -1882,7 +1882,7 @@ static bool takes_non_const_alone(Sema* s, Entity cls, u32 name, bool of_const) 
         }
         const QualType taken = first.kind == TypeKind::LValueRef || (of_const && first.kind == TypeKind::RValueRef) ? canonical(s, first.a) : 0;
         const Type tc = taken != 0 ? type_of(s, taken) : Type{};
-        if (tc.kind != TypeKind::Record || tc.a != tag_key(s, cls.decl) || tc.d != cls.inst || (qt_quals(taken) & kQualMask) != 0) return false;
+        if (tc.kind != TypeKind::Record || tc.a != tag_key(s, cls.decl) || tc.d != cls.inst || (qt_quals(taken) & kQualConst) != 0) return false;
         any = true;
     }
     return any;

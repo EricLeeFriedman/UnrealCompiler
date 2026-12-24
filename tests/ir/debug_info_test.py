@@ -76,7 +76,8 @@ def globals_described(frontend, work):
     return None if found == DESCRIBED else f"described: {sorted(found ^ DESCRIBED, key=str)} differ"
 
 
-# A call of g with a line's number is on that line, and each destructor is run on the line of the brace that ends its block.
+# A call of g with a line's number is on that line, and each destructor is run on the line of the brace that ends its block. (And a
+# template argument that is a function goes by its name.)
 LINES_H = """\
 #define TWICE(x) g(x); \\
     g(x)
@@ -108,6 +109,9 @@ int f(R& r) {
 enum Colour : unsigned char { Red, Green } colour;
 enum class Wide : long long { One } wide;
 enum Plain { Zero } plain;
+namespace Made { template <class T> void make(void*) {} }
+template <void (*F)(void*), int (*G)(int)> struct Calls { int x; };
+Calls<Made::make<int>, &g> calls;
 """
 ENDS = [13, 18]
 STEPS = [14]
@@ -136,6 +140,8 @@ def lines_described(frontend, work):
         kind = re.search(r"baseType: (!\d+)", described)
         if not kind or f'name: "{underlying}"' not in nodes[kind.group(1)]:
             return f"enum {name} is not described as one of {underlying}: {described}"
+    if not any('name: "Calls<&Made::make, &g>"' in n for n in nodes.values()):
+        return "a class with functions for template arguments is not named as clang names it"
     return None
 
 

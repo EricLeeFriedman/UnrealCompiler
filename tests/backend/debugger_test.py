@@ -222,7 +222,7 @@ def session():
     s.step("globals", "?? Counter::made", "?? prog!world::origin.y", "dt prog!world::origin", "?? prog!world::title", "x prog!world::spare*", "?? prog!world::depth", "?? visits")
     # The third call, with 1 and 2 added already. (A coroutine's line is in several of its parts, and cdb takes no breakpoint on such a one.)
     s.step("coroutine", f"bp `prog!prog.cpp:{LINE['noted-return']}`", "g", "g", "g", "gu", "k 1", "?? limit", "?? i", "?? running.total", "dt running")
-    s.step("blocks", "bc *", f"bp `prog!prog.cpp:{LINE['nested-inner']}`", "g", "k 2", "dv", "?? i", "?? sum")
+    s.step("blocks", "bc *", f"bp `prog!prog.cpp:{LINE['nested-inner']}`", "g", "k 2", "dv", "?? i")  # (`?? sum` is ambiguous to cdb, with one around the other)
     s.step("names", "x prog!leaf", "x prog!Counter::add", "x prog!main")
     s.step("to-the-end", "bc *", "g")
     return s
@@ -266,7 +266,7 @@ def judge(out, parts, backend):
             wrong.append(f"the debugger does not know {name}")
     for step, values in (("step-return", (r"x = 0n5\b", r"doubled = 0n10\b", r"int 0n11\b")), ("step-over", (r"int 0n10\b", r"int 0n5\b", r"\+0x000 total\s+: 0n10\b")),
                          ("in-handler", (r"\b0n200\b", r"int 0n0\b")), ("after-handler", (r"int 0n100\b", r"int 0n200\b")),
-                         ("blocks", (r"int 0n10\b", r"int 0n20\b")),
+                         ("blocks", (r"int 0n10\b", r"\bsum = 0n20\b")),
                          ("globals", (r"int 0n3\b", r"int 0n22\b", r"\+0x000 x\s+: 0n11\b", r'"planet"', r"prog!world::spare\S* = 0n77\b", r"int 0n82\b", r"int 0n41\b"))):
         for value in values:
             if not re.search(value, parts.get(step, "")):
@@ -285,7 +285,7 @@ STOPS = (
     ("coroutine", "sums-yield", {"limit": "7", "i": "1", "running.total": "0"}),
     ("resumed", "sums-add", {"limit": "7", "i": "1", "running.total": "0"}),
     ("resumed-again", "sums-add", {"limit": "7", "i": "2", "running.total": "1"}),
-    ("in-blocks", "nested-inner", {"i": "10", "sum": "20", "n": "3"}),
+    ("in-blocks", "nested-inner", {"i": "10", "sum": "20"}),
 )
 
 

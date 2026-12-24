@@ -7512,20 +7512,19 @@ static bool wants_place(const Emit* e, u32 node) {
             from = n.first;
         } else if (n.kind == NodeKind::Conditional && n.first != 0) {
             from = p->nodes.data[n.first].next;
-        } else if (n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::Comma && n.first != 0) {
-            from = p->nodes.data[n.first].next;
+        } else if (n.kind == NodeKind::Comma) {
+            from = n.last;  // (the last node of a chain: no sibling follows it)
         }
         for (; from != 0 && count < 16; from = p->nodes.data[from].next) stack[count++] = from;
     }
     return false;
 }
 
-// `node` as a reference is bound to it, for Emit::place_of: a name, or a choice between such; 0 else.
+// `node` as a reference is bound to it, for Emit::place_of: a name, a member, or a choice between such; 0 else.
 static u32 place_root(const Parser* p, u32 node) {
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
     const Node& n = p->nodes.data[node];
-    const bool comma = n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::Comma;
-    return n.kind == NodeKind::Name || n.kind == NodeKind::Conditional || comma ? node : 0;
+    return n.kind == NodeKind::Name || n.kind == NodeKind::Member || n.kind == NodeKind::Conditional || n.kind == NodeKind::Comma ? node : 0;
 }
 
 // Whether an initializer is a lambda (in parentheses, or after "+"), whose closure converts to
@@ -10111,10 +10110,8 @@ Val unary_expr(Emit* e, u32 node) {
                     return member;
                 }
             }
-            u32 place_of = n.first;
-            while (s->p->nodes.data[place_of].kind == NodeKind::Paren && s->p->nodes.data[place_of].first != 0) place_of = s->p->nodes.data[place_of].first;
             u32 outer_place = e->place_of;
-            e->place_of = s->p->nodes.data[place_of].kind == NodeKind::Name ? place_of : 0;
+            e->place_of = place_root(s->p, n.first);
             Val object = expr(e, n.first);
             e->place_of = outer_place;
             if (e->why != nullptr) return Val{};

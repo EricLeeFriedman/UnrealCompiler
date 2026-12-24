@@ -14398,7 +14398,9 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     // (__builtin_verbose_trap's two strings say why, for a debugger: the trap is what is generated.)
     bool verbose_trap = str_eq(name, str_lit("__builtin_verbose_trap")) && argc == 2;
     if (verbose_trap) name = str_lit("__builtin_trap");
-    if ((str_eq(name, str_lit("__builtin_unreachable")) || str_eq(name, str_lit("__builtin_trap")) || str_eq(name, str_lit("__debugbreak"))) && (argc == 0 || verbose_trap)) {
+    if ((str_eq(name, str_lit("__builtin_unreachable")) || str_eq(name, str_lit("__builtin_trap")) || str_eq(name, str_lit("__debugbreak")) ||
+         str_eq(name, str_lit("__builtin_debugtrap"))) &&
+        (argc == 0 || verbose_trap)) {
         ensure_block(e);
         if (str_eq(name, str_lit("__builtin_unreachable"))) {
             put(e->out, str_lit("  unreachable\n"));
@@ -14448,6 +14450,12 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         // Memory is not to be reordered across it by the compiler: a fence for this thread.
         ensure_block(e);
         put(e->out, str_lit("  fence syncscope(\"singlethread\") seq_cst\n"));
+        return v;
+    }
+    if (str_eq(name, str_lit("__faststorefence")) && argc == 0) {
+        // Stores before it are seen before any load after it: a full fence, as clang-cl has it.
+        ensure_block(e);
+        put(e->out, str_lit("  fence seq_cst\n"));
         return v;
     }
     {
@@ -16559,7 +16567,7 @@ Val call_expr(Emit* e, u32 node) {
         if (cd.kind == DeclKind::Function && cd.name != 0 && cd.name < kNameSpecial && home_scope(p, callee).kind != ScopeKind::Class) {
             Str text = ident_text(s, cd.name);
             static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
-                                                   "_mm_mfence", "_mm_pause", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
+                                                   "_mm_mfence", "_mm_pause", "__faststorefence", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
                                                    "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh", "_setjmp", "_setjmpex",
                                                    "_exception_info", "_exception_code", "__exception_info", "__exception_code", "_abnormal_termination", "__abnormal_termination", "__rdtsc", "__cpuid", "__cpuidex",
                                                    "_xgetbv", "__readgsqword", "__readgsdword", "__readgsword", "__readgsbyte",

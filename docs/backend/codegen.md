@@ -40,6 +40,7 @@ parts are, what is not generated yet, and how it is tested.
   the first when something in the loop jumps to it. Each time around then takes one jump instead of two, and a processor
   gets past one taken jump in a cycle at most. What is done only on a way out of the loop, and is jumped over otherwise, goes to the end of the function. Only innermost
   loops of up to 1024 bytes, in functions without exceptions.
+  A block that returns from the middle of a loop comes last in the function (`returns_from` in `order_blocks`), so the loop goes on into what follows it.
 - **Two loops that start with the same block**, one in the other, are told apart by a phi that stays as it is on the inner one's
   way back (`inner_end` in `cg_analyze.cpp`), so what the inner one uses counts for more and it is the one that is turned.
 - **Names for registers**: the low bits of a value are its own register under another name. A value made only for such a name
@@ -84,7 +85,8 @@ of one, and a number put into the first element of a vector that has nothing els
 `cg_analyze.cpp`), and what uses them uses the vector. A shuffle that only brings elements to where a widening conversion
 reads them is part of the conversion (`casts_part`).
 
-**A select** is one `blendvps`, `blendvpd` or `pblendvb` with SSE4.1, which reads its mask in `xmm0`. An instruction that
+**A select** is one `blendvps`, `blendvpd` or `pblendvb` with SSE4.1, which reads its mask in `xmm0`. When every
+register is taken, a value that is in `xmm0` changes places with the mask, which is not needed again, rather than go to memory (`changes_places`). An instruction that
 writes over one of its operands makes its result there, also when what follows in another block wants it (`made_in_place`).
 So a loop's running minimum, whose old value ends there, takes one register (`intrinsic_in_place`).
 

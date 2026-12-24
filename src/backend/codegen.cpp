@@ -472,6 +472,14 @@ void load_to(FnCg* c, Reg to, Operand o, TypeId t) {
     peek_to(c, to, o, t);
 }
 
+// Whether `v`, used here for the last time, is in a register that what is in `to` can have instead of going to memory.
+static bool changes_places(const FnCg* c, Reg to, const Value& v) {
+    if (v.reg == NO_REG || v.uses != 1 || !(c->temps & reg_bit(v.reg)) || c->owner[v.reg] == 0 || &c->values[c->owner[v.reg] - 1] != &v) return false;
+    if (c->owner[to] == 0 || ((c->locked | c->taken) & (reg_bit(to) | reg_bit(v.reg)))) return false;
+    if (c->values[c->owner[to] - 1].flags & VF_IN_MEM) return false;
+    return !has_free_xmm(c);
+}
+
 void load_fixed(FnCg* c, Reg to, Operand o, TypeId t) {
     Value* v = is_value(o) ? value_of(c, o) : nullptr;
     if (v && v->reg == to) {
@@ -482,6 +490,19 @@ void load_fixed(FnCg* c, Reg to, Operand o, TypeId t) {
         } else {
             claim(c, to);
         }
+        return;
+    }
+    if (v && v->cls == C_XMM && changes_places(c, to, *v)) {
+        const Reg from = v->reg;
+        x_rr(&c->a, X_MOVAPS, XSCRATCH, to);
+        x_rr(&c->a, X_MOVAPS, to, from);
+        x_rr(&c->a, X_MOVAPS, from, XSCRATCH);
+        c->owner[from] = c->owner[to];
+        c->values[c->owner[from] - 1].reg = from;
+        c->owner[to] = op_payload(o);
+        v->reg = to;
+        c->taken |= reg_bit(to);
+        c->locked |= reg_bit(to);
         return;
     }
     claim(c, to);

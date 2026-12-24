@@ -1,0 +1,35 @@
+// References and pointers to elements and members of variables are constants: nothing writes them when the program starts, so
+// an initializer that reads one first finds it. (The variables that read them are defined before them.)
+struct S {
+    int a;
+    int b;
+};
+int ga[4] = {1, 2, 3, 4};
+S s = {5, 6};
+extern int& r;
+extern int& m;
+extern int* const k;
+int early = r * 100 + m;
+int& r = ga[2];
+int& m = s.b;
+struct A {
+    const int* p;
+    constexpr A(const int* a) : p(a) {}
+};
+extern A a1;
+extern A a2;
+int early2 = *a1.p * 10 + *a2.p;
+A a1(&ga[1]);
+A a2(ga + 3);
+constexpr const int* at() { return &ga[3]; }
+extern const int* const late;
+int early3 = *late;
+extern const int* const late = at();
+struct Q {
+    int& q;
+};
+extern Q q;
+int early4 = q.q;
+Q q{ga[1]};
+
+int run() { return early * 100000 + early2 * 1000 + early3 * 10 + early4; }

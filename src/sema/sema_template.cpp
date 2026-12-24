@@ -2086,6 +2086,7 @@ QualType builtin_template(Sema* s, u32 tmpl, const TArg* args, u32 count, u32 to
 
 }  // namespace
 
+
 // ---- deducing a function template's arguments from a call ------------------------------------
 
 namespace {

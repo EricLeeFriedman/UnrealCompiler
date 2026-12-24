@@ -47,21 +47,6 @@ L6:
   ret i32 %t23
 }
 
-define linkonce_odr dso_local ptr @"??0KI@@QEAA@XZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  store ptr @"?InvalidKey@KI@@2UK@@B", ptr %t1, align 8
-  %t2 = getelementptr inbounds i8, ptr %t1, i64 8
-  store ptr @"?InvalidIndex@KI@@2HB", ptr %t2, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  ret ptr %t3
-}
-
-$"??0KI@@QEAA@XZ" = comdat any
-
 define linkonce_odr dso_local ptr @"??0K@@QEAA@HH@Z"(ptr %this, i32 %a0, i32 %a1) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -82,6 +67,21 @@ L0:
 }
 
 $"??0K@@QEAA@HH@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??0KI@@QEAA@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  store ptr @"?InvalidKey@KI@@2UK@@B", ptr %t1, align 8
+  %t2 = getelementptr inbounds i8, ptr %t1, i64 8
+  store ptr @"?InvalidIndex@KI@@2HB", ptr %t2, align 8
+  %t3 = load ptr, ptr %this.addr, align 8
+  ret ptr %t3
+}
+
+$"??0KI@@QEAA@XZ" = comdat any
 
 define linkonce_odr dso_local ptr @"??0KI@@QEAA@AEBUK@@AEBH@Z"(ptr %this, ptr %a0, ptr %a1) comdat {
 L0:
@@ -106,10 +106,6 @@ $"??0KI@@QEAA@AEBUK@@AEBH@Z" = comdat any
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?InvalidKey@KI@@2UK@@B@@YAXXZ", ptr @"?InvalidKey@KI@@2UK@@B" }]
 
-$"?InvalidIndex@KI@@2HB" = comdat any
-
-@"?InvalidIndex@KI@@2HB" = linkonce_odr dso_local constant i32 4294967295, comdat, align 4
-
 define linkonce_odr dso_local void @"??__E?InvalidKey@KI@@2UK@@B@@YAXXZ"() comdat {
 L0:
   %t0 = call ptr @"??0K@@QEAA@HH@Z"(ptr @"?InvalidKey@KI@@2UK@@B", i32 7, i32 2)
@@ -121,4 +117,8 @@ $"??__E?InvalidKey@KI@@2UK@@B@@YAXXZ" = comdat any
 $"?InvalidKey@KI@@2UK@@B" = comdat any
 
 @"?InvalidKey@KI@@2UK@@B" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 4
+
+$"?InvalidIndex@KI@@2HB" = comdat any
+
+@"?InvalidIndex@KI@@2HB" = linkonce_odr dso_local constant i32 4294967295, comdat, align 4
 

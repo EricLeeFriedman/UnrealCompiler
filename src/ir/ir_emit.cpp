@@ -144,6 +144,7 @@ struct Used {
     bool is_function;
     bool defined;
     bool by_address;  // a table of virtual functions holds its address
+    bool unwanted;    // noted only by a definition that was taken back: neither defined nor declared unless used again
     u8 throws;        // 1: declared not to throw, 2: it may, 0: not asked yet
 };
 UC_ASSERT_PLAIN_DATA(Used);
@@ -360,6 +361,7 @@ struct Module {
     Array<Str> static_end_names;   // the static locals to end when the program does: each one's name,
     Array<QualType> static_end_types;  //   and its type
     Array<u32> making_globals;     // the variables being made by made_at_start now (their index in `used`): one that names itself
+    u32 only_if_computed;  // a static member being made though unused: not where its value is a constant
     Array<u32> anonymous_unions;   // the unnamed unions of namespaces whose object this module has defined
     Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
                                    //   starts and could not be: what names them is not generated
@@ -6254,11 +6256,16 @@ Val uuid_object(Emit* e, const u8* g) {
 // Notes that the module uses `name`, and returns its place in Module::used.
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function) {
     u32* at = m->used_index.find_or_add(hash_str(name), 0);
-    if (*at != 0 && str_eq(m->used.data[*at - 1].name, name)) return *at - 1;
+    if (*at != 0 && str_eq(m->used.data[*at - 1].name, name)) {
+        m->used.data[*at - 1].unwanted = false;
+        return *at - 1;
+    }
     if (*at != 0) {
         // Another name with the same hash has the place: this one is looked for in the list.
         for (u32 i = 0; i < m->used.count; ++i) {
-            if (str_eq(m->used.data[i].name, name)) return i;
+            if (!str_eq(m->used.data[i].name, name)) continue;
+            m->used.data[i].unwanted = false;
+            return i;
         }
         Used other = {};
         other.name = push_str(m->scratch, name);
@@ -7246,6 +7253,14 @@ Val constant_of(Emit* e, QualType type, const Value& value) {
 void emit_global_made(Module* m, u32 var, QualType type, u32 inst = 0, bool specialized = false);
 Str address_constant(Module* m, u32 node, QualType pointer);
 
+// Whether the definitions `text` hold a function: a comdat variable's initializer, "??__E", or a lambda's that its value names.
+static bool has_function(const char* text, u64 len) {
+    for (u64 i = 0; i + 7 <= len; ++i) {
+        if (std::memcmp(text + i, "define ", 7) == 0) return true;
+    }
+    return false;
+}
+
 // A variable template's specialization that is an object made when the program starts, by a
 // function its comdat keeps ("??__E" and its name): defined now, its text kept with the static
 // definitions, as the function that names it is being generated. False if it cannot be made.
@@ -7258,6 +7273,7 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
     if (!sema_mangle(s, pattern, var_inst, m->scratch)) return false;
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
     if (name.len == 0) return false;
+    const u32 used_before = m->used.count;
     u32 index = note_used(m, name, pattern, var_inst, false);
     if (m->used.data[index].defined) return true;
     // (Being made further out: a variable whose initializer names itself, through another
@@ -7284,6 +7300,13 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
         return false;
     }
     u64 len = arena_pos(m->out) - at;
+    if (m->only_if_computed == pattern && !has_function(reinterpret_cast<const char*>(m->out->base) + at, len)) {
+        // (Constants: made with the first that names it.)
+        arena_reset_to(m->out, at);
+        m->used.data[index].defined = false;
+        m->used.data[index].unwanted = index >= used_before;
+        return true;
+    }
     char* text = static_cast<char*>(arena_push(m->scratch, len, 1));
     std::memcpy(text, m->out->base + at, len);
     arena_reset_to(m->out, at);
@@ -26748,7 +26771,9 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
             quals = qt_quals(canonical(s, at));
         }
         // (So is a constexpr one of a namespace, "constexpr FLazyName HLSLSourceID = ...;": const.)
-        bool namespace_constexpr = has_specifier(s, decl, Kw::constexpr_) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+        // (A reference is no const object: "constexpr int& r = x;" is seen by other object files.)
+        bool namespace_constexpr = has_specifier(s, decl, Kw::constexpr_) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
+                                   !(type != 0 && !is_unresolved(s, type) && is_reference(s, type));
         // (Not in C, where a const variable has external linkage like any other.)
         if ((((quals & kQualConst) && !(quals & kQualVolatile)) || namespace_constexpr) && !variable_is_extern(s, decl) && !sema_declspec(s, decl, str_lit("dllexport")) &&
             !s->p->lang_c) {
@@ -30542,6 +30567,24 @@ void emit_variable(Module* m, u32 var) {
     definition_per_thread(m, from, name);
 }
 
+// A static member declared inline in its class (of no template) whose initializer, or destructor, is run when the program
+// starts and ends: every object file that defines the class makes it, named or not, as clang-cl does.
+static bool made_though_unused(Sema* s, u32 decl, u32 owner) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (owner == 0 || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || (d.flags & kDeclTemplated) || decl_is_dependent(s, owner) ||
+        !(has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::constexpr_)) || has_specifier(s, decl, Kw::thread_local_) || is_imported(s, decl)) {
+        return false;
+    }
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return false;
+    if (needs_destruction(s, type, 0)) return true;
+    if (has_specifier(s, decl, Kw::constexpr_)) return false;
+    QualType element = type;
+    while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+    return d.init != 0 || canonical_type(s, element).kind == TypeKind::Record;
+}
+
 static void emit_variable_here(Module* m, u32 var) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -30940,7 +30983,12 @@ static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth
                 if (!body_variable_instance(&e->typer, node, &pattern, &var_inst) || pattern == 0 || is_imported(s, pattern)) return false;
                 QualType var_type = decl_type(s, pattern, var_inst);
                 if (var_type == 0 || is_unresolved(s, var_type) || is_reference(s, var_type)) return false;
-                if (p->decls.data[pattern].init != 0 && !made_at_start(e, pattern, var_inst, var_type)) return false;
+                // (One of a class with no initializer, "template <class T> inline D vt;", is constructed all the same.)
+                QualType element = var_type;
+                while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+                const bool constructed = canonical_type(s, element).kind == TypeKind::Record && !has_specifier(s, pattern, Kw::extern_) &&
+                                         (!default_does_nothing(e, var_type, 0) || needs_destruction(s, var_type, 0));
+                if ((p->decls.data[pattern].init != 0 || constructed) && !made_at_start(e, pattern, var_inst, var_type)) return false;
                 Str name = mangled(e, pattern, var_inst);
                 if (name.len == 0) return false;
                 note_used(e->m, name, pattern, var_inst, false);
@@ -32417,11 +32465,37 @@ static u64 size_with_flexible_member(Emit* e, QualType held, u32 init, u64 size)
     return end > size ? end : size;
 }
 
+// A reference member of an object with static storage bound to one, or to a part of one, "Q q{ga[2]};": that address, a
+// constant. False where what `node` names is not at a constant place.
+static bool image_reference(Emit* e, ConstImage* image, QualType referred, u32 node, u64 offset) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0 || is_unresolved(s, typed.type) || typed.category == kPrvalue) return false;
+    Str base = {};
+    u64 into = 0;
+    if (!constant_lvalue(e, node, &base, &into, 0)) return false;
+    // (A base's part of the object, where it is a fixed way in.)
+    const QualType from = canonical(s, typed.type) & ~kQualMask;
+    const QualType to = canonical(s, referred) & ~kQualMask;
+    if (from != to) {
+        u64 base_at = 0;
+        bool down = false;
+        if (canonical_type(s, from).kind != TypeKind::Record || canonical_type(s, to).kind != TypeKind::Record || !class_offset(s, from, to, &base_at, &down) || down) return false;
+        into += base_at;
+    }
+    image->address_at.push(offset);
+    image->address_of.push(constant_address(e, base, into));
+    return true;
+}
+
 static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (depth > 16 || node == 0) return false;
     const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return image_reference(e, image, c.a, node, offset);
     if (c.kind == TypeKind::Record) return image_record(e, image, type, node, offset, depth);
     if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete) && p->lang_c) {
         // (C's flexible array member given elements, size_with_flexible_member: as an array of
@@ -32730,6 +32804,19 @@ static bool has_template_parameters(const Parser* p, u32 var) {
     return false;
 }
 
+// Whether the expression at `node` names a bit-field, "u.j".
+static bool names_bit_field(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    u32 field = 0;
+    u32 inst = 0;
+    if (p->nodes.data[node].kind != NodeKind::Member || !body_member(&e->typer, node, &field, &inst) || field == 0 || p->decls.data[field].kind != DeclKind::Field) return false;
+    bool is_bit_field = false;
+    (void)field_bit_width(s, field, inst, &is_bit_field);
+    return is_bit_field;
+}
+
 static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, bool specialized) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -32916,8 +33003,12 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         m->used.data[index].defined = true;
         return;
     }
+    const u64 header_at = arena_pos(m->out);
     putf(m->out, "define %s void @\"%.*s\"() %s{\nL0:\n", is_inline ? "linkonce_odr dso_local" : "internal", S(init_name), is_inline ? "comdat " : "");
     e->slots_at = arena_pos(m->out);
+    const u64 header_len = e->slots_at - header_at;
+    char* header = static_cast<char*>(arena_push(m->scratch, header_len, 1));
+    std::memcpy(header, m->out->base + header_at, header_len);
     char* text = static_cast<char*>(arena_push(m->scratch, name.len + 3, 1));
     text[0] = '@';
     text[1] = '"';
@@ -32943,7 +33034,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         u64 offset = 0;
         bool down = false;
         // (A cast that makes a temporary is bound as a value is: to a variable of the module.)
-        bool binds = typed.type != 0 && typed.category != kPrvalue && !(in.kind != NodeKind::InitList && casts_to_temporary(e, single)) &&
+        // (Not a bit-field, which a const reference takes a copy of.)
+        bool binds = typed.type != 0 && typed.category != kPrvalue && !(in.kind != NodeKind::InitList && casts_to_temporary(e, single)) && !names_bit_field(e, single) &&
                      (from == referred || (canonical_type(s, from).kind == TypeKind::Array && similar_types(s, from, referred)) || in_virtual_base(s, from, referred) || (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
                                            class_offset(s, from, referred, &offset, &down) && !down));
         Str bound = {};
@@ -33007,6 +33099,22 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                 }
                 held = from;
             }
+        } else if (canonical_type(s, referred).kind == TypeKind::Closure && single == canonical_type(s, referred).a && tok_is(s, p->nodes.data[single].tok + 1, Tok::RSquare) && !per_thread) {
+            // ("const auto& l = [](int x) { ... };": the closure holds nothing, a byte of the module's, and the reference
+            // its address.)
+            arena_reset_to(m->out, start);
+            bool comdat = is_inline;
+            const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
+            const u64 byte_at = arena_pos(m->scratch);
+            putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(name.len - 1), name.data + 1);
+            const Str byte = Str{reinterpret_cast<const char*>(m->scratch->base) + byte_at, arena_pos(m->scratch) - byte_at};
+            if (is_inline) putf(m->out, "$%.*s = comdat any\n\n", static_cast<int>(byte.len - 1), byte.data + 1);
+            putf(m->out, "%.*s = %sglobal [1 x i8] zeroinitializer%s, align 1\n\n", S(byte), is_inline ? "linkonce_odr dso_local " : "internal ", is_inline ? ", comdat" : "");
+            if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+            putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s%s, align 8\n\n", S(name), linkage, S(byte), comdat ? ", comdat" : "");
+            index = note_used(m, name, var, inst, false);
+            m->used.data[index].defined = true;
+            return;
         } else if (!sema_size_align(s, referred, &temporary_size, &temporary_align, &why) || temporary_size == 0 ||
                    (canonical_type(s, referred).kind == TypeKind::Record && plain_layout(s, referred) == nullptr)) {
             fail(e, "a reference of a namespace bound to a temporary of this type");
@@ -33014,12 +33122,36 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             u64 temporary_at = arena_pos(m->scratch);
             putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(name.len - 1), name.data + 1);
             temporary = Str{reinterpret_cast<const char*>(m->scratch->base) + temporary_at, arena_pos(m->scratch) - temporary_at};
+            // (One whose value is constant, "const int& r = 5;": the temporary is those bytes and
+            // the reference its address, nothing made when the program starts, as clang has them.)
+            Str value_text = {};
+            if (!per_thread && !own_copy && !needs_destruction(s, referred, 0) && constant_value_text(e, false, referred, var, inst, temporary_size, false, &value_text)) {
+                // (The function begun for it is not wanted. What the value needed, a lambda's function, was written before it:
+                // kept, ahead of the two variables.)
+                u64 cut = start;
+                while (cut + header_len <= arena_pos(m->out) && std::memcmp(m->out->base + cut, header, header_len) != 0) ++cut;
+                if (cut + header_len > arena_pos(m->out)) cut = start;
+                arena_reset_to(m->out, cut);
+                bool comdat = is_inline;
+                const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
+                if (specialized_template && !has_specifier(s, var, Kw::static_) && !in_unnamed_namespace(s, var) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";
+                if (is_inline) putf(m->out, "$%.*s = comdat any\n\n", static_cast<int>(temporary.len - 1), temporary.data + 1);
+                putf(m->out, "%.*s = %sglobal %.*s%s, align %u\n\n", S(temporary), is_inline ? "linkonce_odr dso_local " : "internal ", S(value_text), is_inline ? ", comdat" : "", temporary_align);
+                if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+                putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s%s, align 8\n\n", S(name), linkage, S(temporary), comdat ? ", comdat" : "");
+                index = note_used(m, name, var, inst, false);
+                m->used.data[index].defined = true;
+                return;
+            }
+            e->why = nullptr;
             if (canonical_type(s, referred).kind == TypeKind::Record) {
                 // (What its own members keep lasts as long: "?$RT2@" and on.)
                 e->static_members = place;
         e->static_thread = per_thread;
                 e->static_member_count = 1;
-                construct_into(e, referred, single == init ? init : single, single == init && in.kind == NodeKind::InitList, temporary);
+                // ("const Q& q = {5};": the braces are the object's list; "{other}" of its class copies.)
+                const bool list = in.kind == NodeKind::InitList && (single == init || from != referred);
+                construct_into(e, referred, list ? init : single, list, temporary);
                 e->static_members = Str{};
             } else {
                 Val value = convert(e, rvalue(e, single), referred, false);
@@ -37132,6 +37264,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             !(d.flags & kDeclTemplated) && !decl_is_dependent(s, data_owner) && (class_is_exported(s, data_owner) || sema_declspec_own(s, decl, str_lit("dllexport"))) &&
             !class_has_declspec(s, data_owner, str_lit("dllimport")) && !in_unnamed_namespace(s, decl)) {
             emit_variable(m, decl);
+        } else if (made_though_unused(s, decl, data_owner)) {
+            // (Only where it is computed: constants are made with the file that names them.)
+            m->only_if_computed = decl;
+            made_at_start(m, decl, 0, decl_type(s, decl, 0));
+            m->only_if_computed = 0;
         }
     }
     if (m->look_over != nullptr && variables.count != 0) look_note(m, stats, walk_decl(variables, variables.count - 1), &mark, &m->look_over->look_variables);
@@ -37532,7 +37669,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     // What is used and not defined here is declared.
     for (u32 i = 0; i < m->used.count; ++i) {
         const Used used = m->used.data[i];
-        if (used.defined) continue;
+        if (used.defined || used.unwanted) continue;
         if (used.is_function) {
             // (A function declared "= default" has no body to generate: where one is called
             // by its name all the same, the call is of nothing this module or any other

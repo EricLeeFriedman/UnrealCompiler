@@ -127,7 +127,7 @@ L0:
   ret void
 }
 
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?$made@H@@3AEBHEB@@YAXXZ", ptr @"??$made@H@@3AEBHEB" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 $"?value@Foo@@2HB" = comdat any
 
@@ -135,22 +135,13 @@ $"?value@Foo@@2HB" = comdat any
 
 @"??$member@H@@3AEBHEB" = internal constant ptr @"?value@Foo@@2HB", align 8
 
-define linkonce_odr dso_local void @"??__E?$made@H@@3AEBHEB@@YAXXZ"() comdat {
-L0:
-  store i32 2, ptr @"?$RT1@?$made@H@@3AEBHEB", align 4
-  store ptr @"?$RT1@?$made@H@@3AEBHEB", ptr @"??$made@H@@3AEBHEB", align 8
-  ret void
-}
-
 $"?$RT1@?$made@H@@3AEBHEB" = comdat any
 
-@"?$RT1@?$made@H@@3AEBHEB" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
-
-$"??__E?$made@H@@3AEBHEB@@YAXXZ" = comdat any
+@"?$RT1@?$made@H@@3AEBHEB" = linkonce_odr dso_local global [4 x i8] c"\02\00\00\00", comdat, align 4
 
 $"??$made@H@@3AEBHEB" = comdat any
 
-@"??$made@H@@3AEBHEB" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 8
+@"??$made@H@@3AEBHEB" = linkonce_odr dso_local constant ptr @"?$RT1@?$made@H@@3AEBHEB", comdat, align 8
 
 $"??$elements@H@@3AEAY02HEA" = comdat any
 

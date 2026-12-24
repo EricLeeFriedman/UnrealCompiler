@@ -33,5 +33,5 @@ jobs:
       - name: Probe
         shell: pwsh
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\vsprobe\probe.ps1 -Folders "C:\dbg\ours,C:\dbg\fast,C:\dbg\llvm,C:\dbg\msvc" -Out C:\dbg\out.txt
-          Get-Content C:\dbg\out.txt
+          $env:PYTHONPATH = "tests\backend"
+          python -c "import pathlib, debugger_test as t; t.LINE['stop-here'] = 3; w = t.visual_studio([pathlib.Path('C:/dbg/ours'), pathlib.Path('C:/dbg/msvc')], t.INLINED_STOPS, pathlib.Path('C:/dbg/out.txt'), t.INLINED_STACK); print('process WRONG', w)"

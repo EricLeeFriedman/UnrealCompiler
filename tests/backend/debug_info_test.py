@@ -117,7 +117,7 @@ def constants(frontend, backend, work):
     found = {name: value for name, _, value in info.constants}
     placed = [variable[0] for variable in info.globals]
     # (The frontend writes no variable for the constants of this file alone, `small` and `color`.)
-    if found != {"n::below": (1 << 32) - 3, "n::large": 1 << 40, "n::middle": 50000} or placed != ["n::asked"]:
+    if found != {"n::below": -3, "n::large": 1 << 40, "n::middle": 50000} or placed != ["n::asked"]:
         return f"{found} and {placed}"
     return None
 
@@ -137,6 +137,20 @@ def blocks(frontend, backend, work):
     nested = str(inner)
     found = [name for name in names if f"'{name}'" not in nested] + inner
     return None if found == BLOCKS_TREE else f"{found}, not {BLOCKS_TREE}"
+
+
+LAST_CALL = "int leaf(int);\nint go(int n) {\n    int k = n + 1;\n    int m = k * 2;\n    return leaf(m);\n}\n"
+
+
+def last_call(frontend, backend, work):
+    """What is wrong with the variables of a function that ends in a call, not optimized, or None. While that call runs, a debugger looks for them
+    where it returns to, which is the epilogue."""
+    modules.module_of(frontend, work, "last_call", LAST_CALL)
+    subprocess.run([backend, "compile", str(work / "last_call.ll"), "-o", str(work / "last_call.obj")], timeout=60, check=True)
+    f, = compare_debug_info.DebugInfo((work / "last_call.obj").read_bytes(), True).functions.values()
+    returns_to = f.code.data[f.start:f.start + f.size].rindex(b"\xe8") + 5
+    ends = {name: places[-1][3] for (name, *_), places in zip(f.locals, f.places)}
+    return None if set(ends) == {"n", "k", "m"} and min(ends.values()) > returns_to else f"the call returns to {returns_to}, the variables end at {ends}"
 
 
 def coroutine(backend, base):
@@ -178,8 +192,10 @@ def loops(frontend, backend, work):
     subprocess.run([backend, "compile", "--opt", str(work / "loops.ll"), "-o", str(work / "loops.obj")], timeout=60, check=True)
     f, = compare_debug_info.DebugInfo((work / "loops.obj").read_bytes(), True).functions.values()
     found = [(line, at) for at, _, line in f.lines if line in (7, 8, 9, 10, 11, 13, 16)]
-    aligned = all(at % 16 == 0 for line, at in found if line in (7, 16))
-    return None if [line for line, _ in found] == [7, 8, 9, 10, 11, 13, 16] and aligned else f"their lines are at {found}"
+    # (The last block of the first loop may have been moved to its start: turn_loops in cg_layout.cpp.)
+    first = min((at for line, at in found if line != 16), default=1)
+    aligned = first % 16 == 0 and all(at % 16 == 0 for line, at in found if line == 16)
+    return None if sorted(line for line, _ in found) == [7, 8, 9, 10, 11, 13, 16] and aligned else f"their lines are at {found}"
 
 
 INLINED = """\
@@ -281,6 +297,7 @@ def main():
     for what, wrong in (("many variables", many_variables(frontend, backend, work)), ("blocks", blocks(frontend, backend, work)),
                         ("coroutine", coroutine(backend, next(base for name, base in tried if name == "a_generator_coroutine_yields_by_its_promise"))),
                         ("constants", constants(frontend, backend, work)), ("loops", loops(frontend, backend, work)),
+                        ("a call at the end", last_call(frontend, backend, work)),
                         ("inlined calls", inlined(frontend, backend, work))):
         if wrong:
             failures += 1

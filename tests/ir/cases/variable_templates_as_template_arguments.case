@@ -1,0 +1,13 @@
+// A variable template's instance given to a template parameter that is a reference or a pointer, and members and elements of one.
+namespace c0 { template<class T> int vt = sizeof(T); template<int& R> int r(){return ++R;} int run(){ int a=r<vt<int>>(); return a*10+vt<int>; } }
+namespace c1 { template<class T> int vt = sizeof(T); template<int* R> int r(){return ++*R;} int run(){ int a=r<&vt<int>>(); return a*10+vt<int>; } }
+namespace c2 { template<int N> constexpr int sq = N*N; template<const int& R> int r(){return R;} int run(){ return r<sq<3>>(); } }
+namespace c3 { namespace N { template<class T> int vt = 7; } template<int& R> int r(){return R;} int run(){ return r<N::vt<char>>(); } }
+namespace c4 { template<class T> int vt = 1; template<> int vt<char> = 5; template<int& R> int r(){return R;} int run(){ return r<vt<char>>()*10+r<vt<int>>(); } }
+namespace c5 { template<class T> int vt = 1; template<class T> int vt<T*> = 9; template<const int* P> int r(){return *P;} int run(){ return r<&vt<int*>>(); } }
+namespace c6 { struct S{int a;int b;}; template<class T> S vs{3,4}; template<S& R> int r(){return R.b;} template<const S* P> int q(){return P->a;} int run(){ return r<vs<int>>()*10+q<&vs<int>>(); } }
+namespace c7 { struct S{int a;int b;}; template<class T> S vs{3,4}; template<int& R> int r(){return ++R;} template<int* P> int q(){return *P;} int run(){ int x=r<vs<int>.b>(); return x*100+q<&vs<int>.a>()*10+vs<int>.b; } }
+namespace c8 { template<class T> int va[3]={1,2,3}; template<int& R> int r(){return R;} int run(){ return r<va<int>[1]>(); } }
+namespace c9 { template<class T> int vt = 1; template<int& R> int& r(){return R;} int run(){ r<vt<int>>()=5; r<vt<char>>()=7; return vt<int>*10+vt<char>+(int)(&r<vt<int>>()==&vt<int>)*1000; } }
+template<class T> int tv = 1; template int tv<double>;
+int run(){ int h=0; h=h*31+c0::run(); h=h*31+c1::run(); h=h*31+c2::run(); h=h*31+c3::run(); h=h*31+c4::run(); h=h*31+c5::run(); h=h*31+c6::run(); h=h*31+c7::run(); h=h*31+c8::run(); h=h*31+c9::run(); return h; }

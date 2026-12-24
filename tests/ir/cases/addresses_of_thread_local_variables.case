@@ -1,0 +1,2 @@
+thread_local int t = 3; int* pt = &t; int& rt = t; int* prt = &rt; struct S { static thread_local int v; int k; }; thread_local int S::v = 4; int& rv = S::v; S o; int* pv = &o.v;
+int run() { return *pt != 3 || rt != 3 || prt != &t || rv != 4 || pv != &S::v; }

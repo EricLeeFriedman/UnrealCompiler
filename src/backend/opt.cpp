@@ -1,5 +1,6 @@
 // The optimizer's driver: which functions, in which order, and what is left of the module after.
 #include "backend/opt_body.h"
+#include <bit>
 
 #include <algorithm>
 #include <cstdio>
@@ -72,7 +73,13 @@ void put_note(CarryNotes* k, u32 note, u32 at, u32 block_start) {
         if (n.flags & NOTE_JOIN) return;
         n.value = 0;
     }
-    n.value = value_here(k, n.value, block_start);
+    const Operand value = n.value;
+    n.value = value_here(k, value, block_start);
+    // (A bool is an i1 made a byte to be stored. When only the i1 is still wanted, that is the variable.)
+    if (!n.value && is_value(value)) {
+        const Inst& made = k->in.insts[op_payload(value) - 1];
+        if (made.op == OP_ZEXT && made.b == T_I1 && made.type == T_I8) n.value = value_here(k, made.a, block_start);
+    }
     n.at = at;
     k->out->notes.push(n);
 }
@@ -369,7 +376,7 @@ namespace {
 bool starts(Str s, const char* text) { u64 n = strlen(text); return s.len >= n && memcmp(s.data, text, n) == 0; }
 
 // What an intrinsic does, by its name after "llvm.". What is not listed may do anything.
-u8 intrinsic_flags(Str name) {
+u16 intrinsic_flags(Str name) {
     static constexpr const char* pure[] = {
         "abs.", "smax.", "smin.", "umax.", "umin.", "bswap.", "bitreverse.", "fshl.", "fshr.", "sadd.", "uadd.",
         "ssub.", "usub.", "smul.", "umul.", "sqrt.", "fabs.", "copysign.", "fma.", "fmuladd.", "floor.", "ceil.", "trunc.", "round.",
@@ -489,7 +496,7 @@ u8 copying_intrinsic(Str name) {
 }
 
 // Which function of the C library a symbol without a body is, of those the optimizer knows.
-u8 library_flags(const Module* m, u32 s) {
+u16 library_flags(const Module* m, u32 s) {
     const Symbol& symbol = m->symbols.data[s];
     if (symbol.body || (symbol.attrs && (m->fn_attrs.data[symbol.attrs].flags & FA_NOBUILTIN))) return 0;
     const Str name = symbol_name(m, s);
@@ -522,7 +529,7 @@ void find_symbols(Driver* d) {
     Module* m = d->opt.m;
     u32 n = m->symbols.count;
     d->opt.sym_count = n;
-    d->opt.sym = push_array_zero<u8>(d->keep, u64{n} + MOST_MADE_SYMBOLS);
+    d->opt.sym = push_array_zero<u16>(d->keep, u64{n} + MOST_MADE_SYMBOLS);
     d->block_taken = push_array_zero<u8>(d->keep, n);
     d->uses = push_array_zero<u32>(d->keep, n);
     d->called_only = push_array<u8>(d->keep, n);
@@ -559,7 +566,7 @@ void look_at(Driver* d, u32 index, Array<u32>* callees) {
     FnInfo* info = &o->info[index];
     u32 attrs = s.attrs ? m->fn_attrs.data[s.attrs].flags : 0;
     bool skip = (attrs & (FA_OPTNONE | FA_NAKED)) != 0 || d->block_taken[f.symbol];
-    bool inlinable = !(attrs & (FA_NOINLINE | FA_OPTNONE | FA_NAKED | FA_RETURNS_TWICE)) && body_is_known(s) && !(m->types.data[s.type].flags & TYF_VARARG) &&
+    bool inlinable = !(attrs & (FA_NOINLINE | FA_OPTNONE | FA_NAKED | FA_RETURNS_TWICE)) && body_is_known(s) &&
                      !f.coro_frame && f.cconv == 0;
     if (f.personality) {
         // (A structured handler may be entered from any instruction that can fault, which no edge shows.)
@@ -673,6 +680,82 @@ void order_functions(Driver* d) {
     }
 }
 
+// Whether an address is of a variable of the function itself.
+bool is_own(const Module* m, const Function& f, Operand address) {
+    const u32* extra = function_extra(m, &f);
+    for (u32 steps = 0; steps < 16 && is_value(address); steps++) {
+        const Inst& inst = m->insts.data[f.first_inst + op_payload(address) - 1];
+        if (inst.op == OP_ALLOCA) return true;
+        if (inst.op == OP_PTRADD) address = inst.a;
+        else if (inst.op == OP_GEP) address = extra[inst.a];
+        else return false;
+    }
+    return false;
+}
+
+// Whether a function only reads what its callers can see, and comes back to them: from each of its blocks there is a way
+// to where it returns. (That one of these ways is taken in the end is what C++ lets a compiler count on in a loop that does nothing else.)
+bool only_reads(Opt* o, const Function& f) {
+    const Module* m = o->m;
+    const u32* extra = function_extra(m, &f);
+    constexpr u32 MOST_BLOCKS = 64;
+    if (f.block_count > MOST_BLOCKS) return false;
+    for (u32 i = f.arg_count; i < f.inst_count; i++) {
+        const Inst& inst = m->insts.data[f.first_inst + i];
+        switch (inst.op) {
+            case OP_LOAD:
+                if (inst.flags & (MEM_VOLATILE | MEM_ORDER)) return false;
+                break;
+            case OP_STORE:
+                if ((inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS)) || !is_own(m, f, inst.b)) return false;
+                break;
+            case OP_CALL: {
+                const CallWords* call = call_words(extra, inst);
+                const u16 flags = callee_flags(o, call);
+                if (flags & (SYM_NOMEM | SYM_READS)) break;
+                const u8 intrinsic = flags & SYM_INTRINSIC ? m->symbols.data[op_payload(call->callee)].intrinsic : u8{I_NOT};
+                if (intrinsic == I_LIFETIME) break;
+                if ((intrinsic != I_MEMCPY && intrinsic != I_MEMMOVE && intrinsic != I_MEMSET) || !is_own(m, f, call_args(extra, inst)[0].value)) return false;
+                break;
+            }
+            case OP_INVOKE: case OP_ATOMICRMW: case OP_CMPXCHG: case OP_FENCE: case OP_VA_ARG: case OP_CATCHSWITCH: case OP_CATCHPAD: case OP_CLEANUPPAD: case OP_CLEANUPRET:
+                return false;
+            default: break;
+        }
+    }
+    u64 returns = 0;  // a bit for each block
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (u32 b = f.block_count; b-- > 0;) {
+            if (returns >> b & 1) continue;
+            const Block& block = m->blocks.data[f.first_block + b];
+            Inst* end = &const_cast<Module*>(m)->insts.data[f.first_inst + block.first_inst + block.inst_count - 1];
+            bool found = end->op == OP_RET || end->op == OP_UNREACHABLE;
+            o->block_slots.clear();
+            inst_successor_slots(const_cast<u32*>(extra), end, &o->block_slots);
+            for (const u32* slot : o->block_slots) found |= (returns >> *slot & 1) != 0;
+            if (!found) continue;
+            returns |= u64{1} << b;
+            changed = true;
+        }
+    }
+    return static_cast<u32>(std::popcount(returns)) == f.block_count;
+}
+
+// Whether each of a function's pads is a clean-up that calls `terminate` and nothing else: the function is `noexcept`.
+bool only_ends(const Module* m, const Function& f) {
+    const u32* extra = function_extra(m, &f);
+    for (u32 b = 0; b < f.block_count; b++) {
+        const Block& block = m->blocks.data[f.first_block + b];
+        const Inst* inst = &m->insts.data[f.first_inst + block.first_inst];
+        if (!op_is_pad(inst->op)) continue;
+        if (inst->op != OP_CLEANUPPAD || block.inst_count != 3 || inst[1].op != OP_CALL || inst[2].op != OP_UNREACHABLE) return false;
+        const Operand callee = call_words(extra, inst[1])->callee;
+        if (op_kind(callee) != OPK_GLOBAL || !str_eq(symbol_name(m, op_payload(callee)), str_lit("__std_terminate"))) return false;
+    }
+    return true;
+}
+
 // After a function's last pass: what its callers may know of it.
 constexpr u32 MOST_PURE_BLOCKS = 32;  // of a function that is looked at for whether all it does is to make its result
 void learn(Driver* d, u32 index) {
@@ -696,7 +779,7 @@ void learn(Driver* d, u32 index) {
             }
             case OP_CALL: case OP_INVOKE: {
                 const CallWords* call = call_words(extra, inst);
-                u8 known = callee_flags(o, call);
+                u16 known = callee_flags(o, call);
                 memory |= !(known & SYM_NOMEM) || inst.op == OP_INVOKE;
                 traps |= !(known & SYM_PURE);
                 if (!call_unwinds(o, call)) break;
@@ -724,11 +807,13 @@ void learn(Driver* d, u32 index) {
         }
         if (inst.op == OP_UNREACHABLE || inst.op == OP_ALLOCA || inst.op == OP_CATCHSWITCH || inst.op == OP_CLEANUPPAD) memory = true;
     }
+    info->only_ends = info->has_pads && !info->inner_unwind && !edge_out && only_ends(m, f);
     info->size = size;
     info->straight = f.block_count == 1;
     info->slots = slots < 0xFFFFFFFF ? static_cast<u32>(slots) : 0xFFFFFFFF;
     const Symbol& s = m->symbols.data[f.symbol];
     if (!unwinds && !edge_out && opt_on(o, OPT_UNWIND) && body_is_known(s)) o->sym[f.symbol] |= SYM_NOUNWIND;
+    if (opt_on(o, OPT_FORWARD) && body_is_known(s) && only_reads(o, f)) o->sym[f.symbol] |= SYM_READS;
     // (Its blocks are in an order in which only a loop goes back, and one may never end.)
     for (u32 b = 0; b < f.block_count && !memory; b++) {
         const Block& block = m->blocks.data[f.first_block + b];
@@ -759,6 +844,37 @@ void store_body(Opt* o, Function* f, const Body* b) {
     m->debug_notes.append(b->notes.data, b->notes.count);
 }
 
+// What is known of a function outside its code, which follows it from here on; and back, when its code is stored.
+void follow(Opt* o, const Function& f) {
+    const Module* m = o->m;
+    o->followed.init(o->scratch, f.debug_var_count + 1);
+    o->followed.push(f.coro_frame);
+    o->vars.init(o->scratch, f.debug_var_count);
+    o->vars.append(m->debug_vars.data + f.first_debug_var, f.debug_var_count);
+    for (const DebugVar& var : o->vars) o->followed.push(var.slot & DEBUG_VAR_IN_CORO ? 0 : op_value(var.slot + 1));
+}
+void store_followed(Opt* o, Function* f) {
+    Module* m = o->m;
+    f->coro_frame = o->followed.data[0];
+    u32 first_var = m->debug_vars.count;
+    for (u32 i = 0; i < o->vars.count; i++) {
+        DebugVar var = o->vars.data[i];
+        Operand slot = o->followed.data[i + 1];
+        if (!(var.slot & DEBUG_VAR_IN_CORO)) {
+            bool there = is_value(slot) && m->insts.data[f->first_inst + op_payload(slot) - 1].op == OP_ALLOCA;
+            var.slot = there ? op_payload(slot) - 1 : DEBUG_VAR_NO_SLOT;
+        }
+        m->debug_vars.push(var);
+    }
+    // (A slot that is left, but what was stored there is not, has nothing to show.)
+    for (u32 n = 0; n < f->debug_note_count; n++) {
+        const DebugNote& note = m->debug_notes.data[f->first_debug_note + n];
+        if (!(note.flags & NOTE_JOIN)) m->debug_vars.data[first_var + note.var].slot = DEBUG_VAR_NO_SLOT;
+    }
+    f->first_debug_var = first_var;
+    f->debug_var_count = o->vars.count;
+}
+
 constexpr u32 MOST_THREADED = 3;  // times that ways through a function are sought, as one found may show another
 
 void optimize_function(Driver* d, u32 index) {
@@ -770,11 +886,7 @@ void optimize_function(Driver* d, u32 index) {
         o->function = index;
         o->slots.init(o->scratch, 64);
         o->block_slots.init(o->scratch, 64);
-        o->followed.init(o->scratch, f->debug_var_count + 1);
-        o->followed.push(f->coro_frame);
-        o->vars.init(o->scratch, f->debug_var_count);
-        o->vars.append(m->debug_vars.data + f->first_debug_var, f->debug_var_count);
-        for (const DebugVar& var : o->vars) o->followed.push(var.slot & DEBUG_VAR_IN_CORO ? 0 : op_value(var.slot + 1));
+        follow(o, *f);
         View v = function_view(m, *f);
         Body bodies[6] = {}, unrolled[3] = {};
         if (opt_inline(o, v, &bodies[0], &f->personality)) v = body_view(&bodies[0], o);
@@ -789,10 +901,11 @@ void optimize_function(Driver* d, u32 index) {
         opt_jumps(o, &bodies[1]);
         bool chose = opt_clean(o, body_view(&bodies[1], o), &bodies[2]);
         for (u32 round = 0; round < MOST_THREADED; round++) {
-            Body threaded = {}, cleaned = {}, rebuilt = {};
-            const bool found = opt_thread(o, body_view(&bodies[2], o), &threaded);
-            if (!found && !chose) break;
-            if (opt_rebuild(o, body_view(found ? &threaded : &bodies[2], o), &rebuilt)) {
+            Body threaded = {}, written_out = {}, cleaned = {}, rebuilt = {};
+            Body* last = opt_thread(o, body_view(&bodies[2], o), &threaded) ? &threaded : &bodies[2];
+            if (opt_unroll_turned(o, body_view(last, o), &written_out)) last = &written_out;
+            if (last == &bodies[2] && !chose) break;
+            if (opt_rebuild(o, body_view(last, o), &rebuilt)) {
                 opt_clean(o, body_view(&rebuilt, o), &cleaned);
                 rebuilt = {};
                 opt_rebuild(o, body_view(&cleaned, o), &rebuilt);
@@ -800,36 +913,41 @@ void optimize_function(Driver* d, u32 index) {
             opt_jumps(o, &rebuilt);
             chose = opt_clean(o, body_view(&rebuilt, o), &bodies[2]);
         }
-        Body wide = {}, addressed = {}, split = {};
+        Body wide = {}, addressed = {}, sunk = {}, split = {}, compared = {}, halved = {};
         Body* last = opt_widen(o, &bodies[2], &wide) ? &wide : &bodies[2];
         if (opt_hoist(o, body_view(last, o), &bodies[4])) last = &bodies[4];
+        if (opt_sink(o, last, &sunk)) last = &sunk;
         if (opt_address(o, last, &addressed)) last = &addressed;
         if (opt_split(o, body_view(last, o), &split)) last = &split;
+        if (opt_compare(o, last, &compared)) last = &compared;
+        if (opt_lanes(o, last, &halved)) last = &halved;
         store_body(o, f, last);
-        f->coro_frame = o->followed.data[0];
-        u32 first_var = m->debug_vars.count;
-        for (u32 i = 0; i < o->vars.count; i++) {
-            DebugVar var = o->vars.data[i];
-            Operand slot = o->followed.data[i + 1];
-            if (!(var.slot & DEBUG_VAR_IN_CORO)) {
-                bool there = is_value(slot) && m->insts.data[f->first_inst + op_payload(slot) - 1].op == OP_ALLOCA;
-                var.slot = there ? op_payload(slot) - 1 : DEBUG_VAR_NO_SLOT;
-            }
-            m->debug_vars.push(var);
-        }
-        // (A slot that is left, but what was stored there is not, has nothing to show.)
-        for (u32 n = 0; n < f->debug_note_count; n++) {
-            const DebugNote& note = m->debug_notes.data[f->first_debug_note + n];
-            if (!(note.flags & NOTE_JOIN)) m->debug_vars.data[first_var + note.var].slot = DEBUG_VAR_NO_SLOT;
-        }
-        f->first_debug_var = first_var;
-        f->debug_var_count = o->vars.count;
+        store_followed(o, f);
         temp_end(temp);
         // (These were in what was just given back.)
         o->slots.init(o->scratch);
         o->block_slots.init(o->scratch);
     }
     learn(d, index);
+}
+
+void pack_function(Opt* o, u32 index) {
+    Function* f = &o->m->functions.data[index];
+    Temp temp = temp_begin(o->scratch);
+    // (What these grow into is given back with the rest, so they are as before when it is.)
+    const Array<Operand*> slots = o->slots;
+    const Array<u32*> block_slots = o->block_slots;
+    o->block_slots.init(o->scratch, 64);
+    o->function = index;
+    follow(o, *f);
+    Body packed = {};
+    if (opt_pack(o, function_view(o->m, *f), &packed)) {
+        store_body(o, f, &packed);
+        store_followed(o, f);
+    }
+    o->slots = slots;
+    o->block_slots = block_slots;
+    temp_end(temp);
 }
 
 bool may_drop(const Symbol& s) {
@@ -927,6 +1045,7 @@ void drop_unused(Driver* d) {
 u32 inst_size(const Opt* o, const u32* extra, const Inst& inst) {
     switch (inst.op) {
         case OP_ALLOCA: case OP_BR: case OP_RET: case OP_UNREACHABLE: case OP_BITCAST: case OP_PTRTOINT: case OP_INTTOPTR: case OP_PHI: case OP_CLEANUPRET: return 0;
+        case OP_STORE: return !inst.sub;
         case OP_PTRADD: return op_kind(inst.b) != OPK_IMM;
         case OP_TRUNC: return inst.type == T_I1;              // (the same register)
         case OP_ZEXT: return inst.b != T_I32 && inst.b != T_I1;  // (32 bits have zeroes above them, and so has a flag)
@@ -985,7 +1104,7 @@ u32 math_symbol(Opt* o, TypeId type, bool root) {
 }
 
 bool opt_passes(const char* letters, u32* off) {
-    static constexpr char names[] = "ipfrlbudtjhwsacm";
+    static constexpr char names[] = "ipfrlbudtjhwsacmkvqn";
     for (; *letters; letters++) {
         const char* at = strchr(names, *letters);
         if (!at) return false;
@@ -1009,12 +1128,14 @@ void opt_module(Module* m, const OptOptions& options, Arena* scratch, OptStats* 
     for (u32 i = 1; i < m->functions.count; i++) stats->insts_before += m->functions.data[i].inst_count;
     find_symbols(d);
     d->opt.slots.init(scratch, 256);
+    d->opt.block_slots.init(scratch, 64);
     order_functions(d);
     for (u32 index : d->order) optimize_function(d, index);
     for (u32 i = 1; i < m->functions.count; i++) stats->insts_after += m->functions.data[i].inst_count;
     d->opt.slots.init(scratch, 256);
     for (u32 i = 1; i < m->functions.count; i++) {
         if (d->opt.info[i].skip) continue;
+        pack_function(&d->opt, i);
         opt_join(&d->opt, m->functions.data[i], function_view(m, m->functions.data[i]));
         if (!d->opt.info[i].has_pads) opt_tail(&d->opt, m->functions.data[i], function_view(m, m->functions.data[i]));
     }

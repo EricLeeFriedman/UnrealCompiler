@@ -1135,8 +1135,13 @@ names, since what a module exports is not read.
 parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in the `errors` figure
 of its job line. The clang `-verify` conformance run uses it.
 
-Warnings are off by default, so an engine build prints none. clang-cl style flags turn them on,
-in a compile through `ucc.exe` and in `ucc-frontend` alike: `-W<name>`, `-Wno-<name>`, and the
+**A compile through `ucc.exe` does not report any of them, nor sema's errors.** It generates code without
+running these checks and prints no sema diagnostic, so `-W` flags print nothing there, and a program that
+only sema rejects (a `static_assert` that is false, an assignment to a `const` object, a private member used
+from outside) compiles. It stops only where our frontend cannot make the module and clang-cl compiles the
+file instead. The checks run in `ucc-frontend --check`.
+
+Warnings are off by default. In `ucc-frontend --check`, clang-cl style flags turn them on: `-W<name>`, `-Wno-<name>`, and the
 groups `-Wall` (unused variables (set ones too), labels and results, printf formats, self-comparisons), `-Wextra` (those,
 unused parameters and signed/unsigned comparisons), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `/W0` to `/W4`
 change nothing yet. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
@@ -1147,6 +1152,10 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   to what is named) that is never used
   (lambdas, member functions and local classes included; not in templates). Not the variable of an `if`,
   `while`, `for` or `switch` condition; a range-for's is warned of.
+- **`-Wdelete-non-virtual-dtor`** (also under `-Wall`): `delete` of a pointer to a class that has
+  virtual functions, is not `final` and has no virtual destructor. The abstract-class part
+  (`-Wdelete-abstract-non-virtual-dtor`) is on by default in clang, and the clang-verify harness
+  passes it. Not in templates or lambdas, nor `delete[]`.
 - **`-Wshadow`** (also under `-Weverything`): a local variable or parameter with the name of one of an
   enclosing block or function, of a member of the class its function is a member of, or of a variable of
   the namespace around it. Not a constructor's parameter, not a handler's variable, not what a lambda's
@@ -2184,14 +2193,32 @@ PhysScene_Chaos.cpp, compiled as the harness compiles our modules (-O2), the mod
 of text (166 MB before those), LLVM takes 4.8 s on it (7.5 s), and the sections come to
 .debug$T 18.6 MB, .debug$H 2.6 MB and .debug$S 1.9 MB, against clang-cl's 24.7 MB, 3.3 MB
 and 3.6 MB (clang-cl describes more classes: those its globals and inlined functions' locals
-name). Writing all 72 modules takes 51 s with debug information and 32 s without. Not
-yet: lexical blocks, lines for the expressions within a statement, and constants that have no
-storage ("constexpr int Limit = 100;" whose address nobody takes).
+name). Writing all 72 modules takes 51 s with debug information and 32 s without.
+
+A class's name is written as clang-cl writes it (`sema_print_debug_name`), because a debugger's
+natvis file finds the view of a type by that name: every argument of a template, the default
+ones too, "," with no space between them, a constant as a number (`TSharedPtr<Foo,1>`, not
+`ESPMode::ThreadSafe`). The views also use what is in a class, so its typedefs, classes and
+enums are among its elements (`(ElementType*)Data`), and a constant static member has its value
+(`extraData`), which our backend writes as an S_CONSTANT record. Not yet: lines for the
+expressions within a statement, and constants of a namespace that have no storage ("constexpr
+int Limit = 100;" whose address nobody takes).
 
 Each variable the module defines is described too (a DIGlobalVariable attached to it, in the
 compile unit's list): those of namespaces, static members, static locals in their function's
 scope, and constants whose address is taken. `debug_global_of` finds the declaration of each
 definition by its mangled name, in the table of names the module uses.
+
+A lambda's class and function are described as clang-cl's are named: "Actor::heal::<lambda_1>",
+numbered within the function around it, and "Actor::heal::<lambda_1>::operator()". The class has
+the captures as members, `this` as `__this`. In its function each capture is a variable that is reached through
+the address in its slot, and with a captured `this` the function is described as a member of the class
+around it, so that a debugger finds that class's members by their own names.
+
+"#pragma clang optimize off" and `#pragma optimize("", off)`, which are Unreal's
+UE_DISABLE_OPTIMIZATION, put `noinline optnone` on the functions defined after them (`parse_optimize_off_at`), those of
+templates and lambdas too, until they are turned on again. A `__forceinline` function stays that, as with clang, and
+other letters than "" are passed over. `[[clang::optnone]]` does it for one function.
 
 While a function is generated its text holds a line ";dbgfn <index>" before its
 definition, "  ;loc <line>" lines where the line changes and "  ;var <index>" after each
@@ -2865,10 +2892,14 @@ which UBT gives every module of an editor build) an exception also destroys what
 call made while locals, temporaries, finished parts of an object or array being made, or a
 constructor's finished bases and members have destructors to run is an invoke whose cleanup pad destroys them, newest first, and goes on to
 the try's `catchswitch` or the caller (`eh_mark`, `eh_end`). Calls of destructors, of functions
-declared `noexcept` and, as `/EHsc` allows, of C functions are plain calls. `__try`/`__except`/`__leave` use `__C_specific_handler`.
+declared `noexcept` and, as `/EHsc` allows, of C functions are plain calls. `__try`/`__except`/`__finally`/`__leave` use `__C_specific_handler`,
+and any call in a `__try` is an invoke. A `__finally` block is a function of its own, as in clang (`emit_seh_helper`): called at the block's
+end, on each other way out of the `__try` (as the destructors are, `destroy_down_to`), and in a cleanup pad. It and a filter's function
+find the variables of the function they are in through `llvm.localescape` and `llvm.localrecover`. Not yet: a `return` in a `__finally`
+block, and one that names a parameter pack or the variable the function's result is made in.
 When the constructor in a `new` throws, the memory goes back through the matching `operator delete`,
 and a static local variable whose initializer throws is made again by the next call.
-Not yet: cleanups for a class's virtual bases when something made after them throws, and for a function with both objects to destroy and a `__try` (which clang-cl refuses too); a destructor's
+Not yet: cleanups for a class's virtual bases when something made after them throws; a destructor's
 function-try-block.
 
 A virtual destructor has one slot in the class's table, and what is there is not the

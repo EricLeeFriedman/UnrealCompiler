@@ -60,6 +60,7 @@ struct Clean {
     u32* chooses;     // by block that ends with the branch of a choice: its entry in `choices`, plus one
     u32* chosen_end;  // and by the last side of one
     Array<Operand> given;  // what each choice gives the phis of the block it goes on to
+    u32* half;         // by instruction: a phi of 64 bits that is always this phi of 32, plus one, with zeros above; or null
     bool again;        // another round may find something: see opt_clean
 };
 enum : u8 { AT_CAN = 1, AT_ELSEWHERE = 2 };
@@ -75,7 +76,7 @@ void find_overwritten(Clean* c, const Block& block) {
     Opt* o = c->o;
     const View& v = c->in;
     // What is stored over from here on, whatever comes before.
-    struct Later { Operand base; i64 from, to; };
+    struct Later { Operand base, object; i64 from, to; };
     constexpr u32 MOST_LATER = 8;
     Later later[MOST_LATER] = {};
     u32 count = 0, next = 0;
@@ -90,7 +91,7 @@ void find_overwritten(Clean* c, const Block& block) {
             count = 0;
             continue;
         }
-        Later at = {resolve(c, inst.op == OP_LOAD ? inst.a : inst.b), 0, 0};
+        Later at = {resolve(c, inst.op == OP_LOAD ? inst.a : inst.b), 0, 0, 0};
         for (Operand before = 0; before != at.base;) {
             i64 by = 0;
             before = at.base;
@@ -98,22 +99,31 @@ void find_overwritten(Clean* c, const Block& block) {
             at.base = resolve(c, at.base);
             at.from = static_cast<i64>(static_cast<u64>(at.from) + static_cast<u64>(by));
         }
+        at.object = at.base;
+        while (is_value(at.object) && v.insts[op_payload(at.object) - 1].op == OP_PTRADD) at.object = resolve(c, v.insts[op_payload(at.object) - 1].a);
         const u64 size = type_store_size(o->m, inst.type);
         at.to = static_cast<i64>(static_cast<u64>(at.from) + size);
         if (inst.op == OP_LOAD) {
             u32 kept = 0;
             for (u32 k = 0; k < count; k++) {
-                if (later[k].base == at.base && (later[k].to <= at.from || at.to <= later[k].from)) later[kept++] = later[k];
+                const bool other = later[k].base == at.base ? later[k].to <= at.from || at.to <= later[k].from : are_apart(o->m, v.insts, later[k].object, at.object);
+                if (other) later[kept++] = later[k];
             }
             count = kept;
             continue;
         }
-        bool over = false;
-        for (u32 k = 0; k < count; k++) over |= later[k].base == at.base && later[k].from <= at.from && at.to <= later[k].to;
+        // (By one of them, or by several next to each other.)
+        i64 left = at.from;
+        for (u32 k = 0; k < count && left < at.to; k++) {
+            if (later[k].base != at.base || later[k].from > left || left >= later[k].to) continue;
+            left = later[k].to;
+            k = ~0u;
+        }
+        const bool over = left >= at.to;
         const u8 kind = o->m->types.data[inst.type].kind;
-        if (over && opt_may(o, OPT_FORWARD)) {
+        if (over && !inst.sub && opt_may(o, OPT_FORWARD)) {
             c->overwritten[i] = 1;
-        } else if (kind != TY_STRUCT && kind != TY_ARRAY) {  // (which may leave some bytes as they are)
+        } else if (inst.sub || (kind != TY_STRUCT && kind != TY_ARRAY)) {  // (which may leave some bytes as they are)
             if (count < MOST_LATER) later[count++] = at;
             else later[next++ % MOST_LATER] = at;
         }
@@ -152,6 +162,10 @@ void mark(Clean* c) {
     }
     while (work.count) {
         const Inst& inst = v.insts[work.pop()];
+        if (inst.op == OP_PHI && c->half && c->half[&inst - v.insts]) {
+            use(op_value(c->half[&inst - v.insts]));
+            continue;
+        }
         if (inst.op == OP_PHI) {
             for (u32 k = 0; k < inst.b; k++) {
                 if (c->reached[v.extra[inst.a + 2 * k + 1]]) use(v.extra[inst.a + 2 * k]);
@@ -166,7 +180,8 @@ void mark(Clean* c) {
 
 // An address that a load or a store can add up itself is written in the block that uses it, as often as there
 // are such blocks. Kept from one block to another it would take a register, or a place in the frame to be loaded
-// from, beside what it is added up from.
+// from, beside what it is added up from. So is one that a call in a handler or a clean-up is given, which could only be found
+// in the frame there: the clean-ups of an object's members would have each member's address stored when it is made.
 bool adds_up(Module* m, const Inst& inst) {
     i64 by = 0;
     if (inst.op == OP_PTRADD) return int_value(m, inst.b, inst.type, &by) && by >= INT32_MIN && by <= INT32_MAX;
@@ -189,6 +204,7 @@ void find_addresses(Clean* c) {
                 const Operand used = resolve(c, *slot);
                 if (!is_value(used)) continue;
                 if (*slot == address && !as_address++) continue;
+                if (is_call(inst) && call_words(v.extra, inst)->funclet && adds_up(o->m, v.insts[op_payload(used) - 1])) continue;
                 c->is_address[op_payload(used) - 1] |= AT_ELSEWHERE;
             }
         }
@@ -318,6 +334,10 @@ Operand put_merged(Clean* c, const Merged& t, u32 loc) {
         test.sub = P_ULT;
         test.b = number(t.count);
     }
+    if (const Operand known = opt_on(c->o, OPT_FOLD) ? fold_inst(c->o, c->out, &test) : 0) {
+        c->again |= !is_value(known);  // (the branch goes one way)
+        return known;
+    }
     return op_value(body_put(c->out, test, loc) + 1);
 }
 
@@ -417,6 +437,49 @@ Operand put_opposite(Clean* c, Operand condition, u32 loc) {
     return op_value(body_put(c->out, made, loc) + 1);
 }
 
+// Whether `wide`, of 64 bits, is `narrow`, of 32, with zeros above.
+bool is_widened(const Clean* c, Operand wide, Operand narrow) {
+    const View& v = c->in;
+    const Module* m = c->o->m;
+    i64 all = 0, low = 0;
+    if (int_value(m, wide, T_I64, &all)) return int_value(m, narrow, T_I32, &low) && static_cast<u64>(all) == static_cast<u32>(low);
+    if (!is_value(wide) || !is_value(narrow)) return false;
+    const u32 at = op_payload(wide) - 1, from = op_payload(narrow) - 1;
+    if (at < v.arg_count) return false;
+    const Inst& inst = v.insts[at];
+    if (inst.op == OP_ZEXT) return resolve(c, inst.a) == narrow;
+    if (inst.op == OP_PHI) return c->half && c->half[at] == from + 1;
+    if (from < v.arg_count || v.insts[from].op != OP_TRUNC || v.insts[from].b != T_I64) return false;
+    const Operand whole = resolve(c, v.insts[from].a);
+    if (inst.op == OP_LSHR) return whole == wide && int_value(m, inst.b, T_I64, &all) && all >= 32 && all < 64;
+    return inst.op == OP_AND && whole == resolve(c, inst.a) && int_value(m, inst.b, T_I64, &all) && all == 0xFFFFFFFF;
+}
+
+// A number of 32 bits that a loop indexes with is often kept twice, once with the zeros an address wants above it. The
+// second costs nothing to make of the first, and a register to keep.
+void find_halves(Clean* c, u32 b) {
+    Opt* o = c->o;
+    const View& v = c->in;
+    const u32 first = v.blocks[b].first_inst;
+    constexpr u32 MOST_PHIS = 32;
+    if (c->edges[b] <= 1) return;
+    for (u32 i = first; i < first + MOST_PHIS && v.insts[i].op == OP_PHI; i++) {
+        if (v.insts[i].type != T_I64 || (o->replaced && o->replaced[i])) continue;
+        for (u32 k = first; k < first + MOST_PHIS && v.insts[k].op == OP_PHI; k++) {
+            if (v.insts[k].type != T_I32 || (o->replaced && o->replaced[k])) continue;
+            if (!c->half) c->half = push_array_zero<u32>(o->scratch, v.inst_count);
+            c->half[i] = k + 1;  // (what a round leaves as it is, is itself)
+            bool same = true;
+            for (u32 e = 0; e < v.insts[i].b && same; e++) {
+                const u32 from = v.extra[v.insts[i].a + 2 * e + 1];
+                same = !c->reached[from] || is_widened(c, resolve(c, v.extra[v.insts[i].a + 2 * e]), given_by(c, v.insts[k], from));
+            }
+            if (same && opt_may(o, OPT_REUSE)) break;
+            c->half[i] = 0;
+        }
+    }
+}
+
 // Writes what chooses the numbers of a choice: both sides are written.
 void put_chosen(Clean* c, Choice* choice, u32 loc) {
     const View& v = c->in;
@@ -425,7 +488,7 @@ void put_chosen(Clean* c, Choice* choice, u32 loc) {
     choice->first = c->given.count;
     for (u32 i = join.first_inst; v.insts[i].op == OP_PHI; i++) c->given.push(0);
     for (u32 i = join.first_inst; v.insts[i].op == OP_PHI; i++) {
-        if (!c->live[i] || (c->o->replaced && c->o->replaced[i])) continue;
+        if (!c->live[i] || (c->o->replaced && c->o->replaced[i]) || (c->half && c->half[i])) continue;
         const Operand x = get(c, given_by(c, v.insts[i], choice->yes)), y = get(c, given_by(c, v.insts[i], choice->no));
         Operand* given = &c->given.data[choice->first + i - join.first_inst];
         *given = x;
@@ -447,6 +510,11 @@ void put_chosen(Clean* c, Choice* choice, u32 loc) {
             out->extra.push(y);
             out->extra.push(T_I1);
             made = make_inst(OP_SELECT, type, choice->condition, words);
+            if (const Operand known = opt_on(c->o, OPT_FOLD) ? fold_inst(c->o, out, &made) : 0) {
+                out->extra.truncate(words);
+                *given = known;
+                continue;
+            }
             c->again |= type == T_PTR && is_value(x) && is_value(y);
         }
         *given = op_value(body_put(out, made, loc) + 1);
@@ -494,6 +562,7 @@ void load_early(Clean* c, u32 b, u32 loc) {
         const u32 last = block.first_inst + min_of(block.inst_count - 1, MOST_BEFORE_EARLY);
         for (u32 i = block.first_inst; i < last && count[way] < 4; i++) {
             const Inst& inst = v.insts[i];
+            if (is_slot_mark(inst)) continue;
             if (inst.op == OP_STORE || inst.op == OP_CALL || inst.op == OP_ATOMICRMW || inst.op == OP_CMPXCHG || inst.op == OP_FENCE || inst.op == OP_VA_ARG) break;
             if (inst.op != OP_LOAD || !c->live[i] || (c->o->replaced && c->o->replaced[i])) continue;
             if (inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS)) break;
@@ -610,6 +679,9 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
         c->joined[b] = end.a + 1;
         c->is_joined[end.a] = 1;
     }
+    if (opt_on(o, OPT_REUSE)) {
+        for (u32 b : c->order) find_halves(c, b);
+    }
     mark(c);
     c->is_address = push_array_zero<u8>(o->scratch, in.inst_count);
     c->local = push_array_zero<Operand>(o->scratch, in.inst_count);
@@ -629,10 +701,19 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
             u32 count = block.inst_count - (c->joined[b] || c->merged_end[b] || c->chosen_end[b] ? 1 : 0);
             const bool goes_on = !c->joined[b] && !c->merged_end[b] && !c->chosen_end[b] && !c->chooses[b] && !c->first_test[b];
             const bool is_side = c->chosen_end[b] || (c->first_test[b] && !c->chooses[b] && block_end(in, b).op == OP_BR);
-            for (u32 i = block.first_inst; i < block.first_inst + count; i++) {
-                if (goes_on && i + 1 == block.first_inst + count) load_early(c, b, in.locs ? in.locs[i] : 0);
-                if (!c->live[i] || (o->replaced && o->replaced[i])) continue;
+            u32 halves = c->half ? block.first_inst : OPT_NONE;  // where the phis start that may be others with zeros above
+            for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
                 const Inst& inst = in.insts[i];
+                if (inst.op != OP_PHI && halves != OPT_NONE) {
+                    for (; halves < i; halves++) {
+                        if (!c->live[halves] || !c->half[halves]) continue;
+                        c->map[halves] = op_value(body_put_for(out, make_inst(OP_ZEXT, T_I64, c->map[c->half[halves] - 1], T_I32), in.locs ? in.locs[halves] : 0, halves) + 1);
+                    }
+                    halves = OPT_NONE;
+                }
+                if (i >= block.first_inst + count) break;
+                if (goes_on && i + 1 == block.first_inst + count) load_early(c, b, in.locs ? in.locs[i] : 0);
+                if (!c->live[i] || (o->replaced && o->replaced[i]) || (c->half && c->half[i])) continue;
                 u32 loc = in.locs ? in.locs[i] : 0;
                 if (inst.op == OP_PHI) {
                     if (c->edges[b] == 1) {
@@ -642,6 +723,7 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                         continue;
                     }
                     u32 at = body_put_for(out, make_inst(OP_PHI, inst.type, 0, 0), loc, i);
+                    out->insts.data[at].flags = inst.flags & (PHI_NOT_NEGATIVE | PHI_MOST_MASK << PHI_MOST_SHIFT);
                     phis.push(PhiPatch{at, i, b});
                     c->map[i] = op_value(at + 1);
                     continue;
@@ -658,12 +740,18 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                     c->map[i] = op_value(at + 1);
                     continue;
                 }
+                const bool in_handler = is_call(inst) && call_words(in.extra, inst)->funclet;
+                if (in_handler) {
+                    const CallArg* args = call_args(in.extra, inst);
+                    get_address(c, call_words(in.extra, inst)->callee, loc);
+                    for (u32 k = 0; k < call_words(in.extra, inst)->arg_count; k++) get_address(c, args[k].value, loc);
+                }
                 u32 at = body_copy(o, out, in, i, loc);
                 o->slots.clear();
                 inst_operand_slots(o->m, out->extra.data, &out->insts.data[at], &o->slots);
                 for (Operand* slot : o->slots) {
                     const bool was_value = is_value(*slot);
-                    *slot = get(c, *slot);
+                    *slot = in_handler ? get_address(c, *slot, loc) : get(c, *slot);
                     // (A phi that turned out to be a constant: it folds.)
                     c->again |= was_value && !is_value(*slot) && inst.op <= OP_BITCAST;
                 }

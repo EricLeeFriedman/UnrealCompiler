@@ -81,11 +81,14 @@ void gen_shift(FnCg* c, u32 i, const Inst& inst) {
     }
     load_fixed(c, RCX, inst.b, inst.type);
     if (ti.bits < 8) extend_reg(c, RCX, RCX, ti.bits, false, 4);
-    Reg x = operand();
+    i64 moved = 0;
+    const bool constant = const_int(c, inst.a, inst.type, &moved) && ti.bits >= 32;
+    Reg x = constant ? RCX : operand();
     consume(c, inst.a);
     consume(c, inst.b);
     Reg to = def_reg(c, i, x == RCX ? NO_REG : x);
-    if (to != x) mov_rr(a, ti.size, to, x);
+    if (constant) mov_ri(a, to, ti.size == 4 ? static_cast<u32>(moved) : static_cast<u64>(moved));
+    else if (to != x) mov_rr(a, ti.size, to, x);
     shift_rcl(a, op, ti.size, to);
     def_done(c, i, inst.op == OP_LSHR || ti.bits == 32 ? VF_ZX : u8{0});
 }
@@ -175,7 +178,7 @@ bool gen_divide_constant(FnCg* c, u32 i, const Inst& inst, i64 value, bool sign,
     if (!sign && ti.bits < 64) by &= (u64{1} << ti.bits) - 1;
     if (sign && value < 0) by = 0 - by;
     if (by == 1 || (!sign && is_pow2(by)) || by >> 63) return false;
-    if (is_pow2(by) && (ti.bits == 32 || ti.bits == 64) && by <= u64{1} << 31) {
+    if (divides_in_place(inst.op, ti.bits, value)) {
         gen_divide_power(c, i, inst, by, value < 0, rest);
         return true;
     }
@@ -289,6 +292,11 @@ bool in_frame(FnCg* c, Operand o) {
 
 }  // namespace
 
+bool divides_in_place(u8 op, u32 bits, i64 by) {
+    const u64 size = by < 0 ? 0 - static_cast<u64>(by) : static_cast<u64>(by);
+    return (op == OP_SDIV || op == OP_SREM) && (bits == 32 || bits == 64) && size > 1 && size <= u64{1} << 31 && is_pow2(size);
+}
+
 // Whether an operand has zeroes above its width, in the register it is in or will be put in.
 bool has_zeroes_above(FnCg* c, Operand o, TypeId t) {
     i32 imm = 0;
@@ -320,6 +328,14 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
         def_done(c, i, clean);
         return;
     }
+    if (inst.op == OP_XOR && i > 0 && inst.a == op_value(i) && turned_back(c, i - 1)) {
+        const Reg x = use_reg(c, p, inst.type);
+        consume(c, p);
+        const Reg to = def_reg(c, i, x);
+        if (to != x) mov_rr(a, 4, to, x);
+        def_done(c, i, VF_ZX);
+        return;
+    }
     if (const_i32(c, q, inst.type, &imm)) {
         if (inst.type == T_I1) imm &= 1;
         Reg x = use_reg(c, p, inst.type);
@@ -346,11 +362,14 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
                 x_rr(a, imm == 0xFF ? X_MOVZX8 : X_MOVZX16, to, x);
                 clean = VF_ZX;
             } else {
-                if (to != x) mov_rr(a, ti.size, to, x);
+                // (What a mask of fewer than 32 bits leaves is made in 32 bits, which takes a byte less.)
+                const u32 size = op == ALU_AND && imm >= 0 ? 4 : ti.size;
+                if (op == ALU_AND && imm >= 0) clean = VF_ZX;
+                if (to != x) mov_rr(a, size, to, x);
                 if (op == ALU_XOR && imm == -1) {
                     unary_r(a, UN_NOT, ti.size, to);  // (which leaves the flags as they are)
                 } else {
-                    alu_short_ri(a, op, ti.size, to, imm);
+                    alu_short_ri(a, op, size, to, imm);
                     sets_zero_flag(c, ti.size, to);
                 }
             }
@@ -363,6 +382,30 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
         consume(c, p);
         mov_rr(a, 4, def_reg(c, i, x), x);
         def_done(c, i, VF_ZX);
+        return;
+    }
+    if (inst.op != OP_SUB && !is_value(p)) std::swap(p, q);
+    if (i64 wide = 0; inst.op != OP_SUB && ti.bits == 64 && is_value(p) && const_int(c, q, inst.type, &wide)) {
+        // (Made where the result goes: a register of its own is one that something else may need.)
+        const bool loads = is_memory(c, p);
+        const Mem m = loads ? use_loaded(c, p) : Mem{};
+        const Reg x = loads ? NO_REG : use_reg(c, p, inst.type);
+        consume(c, p);
+        const Reg to = def_reg(c, i, x);
+        const Reg from = to == x || (loads && (to == m.base || to == m.index)) ? SCRATCH : to;
+        mov_ri(a, from, static_cast<u64>(wide));
+        const Alu op = inst.op == OP_ADD ? ALU_ADD : inst.op == OP_AND ? ALU_AND : inst.op == OP_OR ? ALU_OR : ALU_XOR;
+        if (loads) {
+            if (inst.op == OP_MUL) x_rm(a, x_size(X_IMUL, 8), from, m);
+            else alu_rm(a, op, 8, from, m);
+            if (from != to) mov_rr(a, 8, to, from);
+        } else {
+            const Reg other = from == to ? x : from;
+            if (inst.op == OP_MUL) x_rr(a, x_size(X_IMUL, 8), to, other);
+            else alu_rr(a, op, 8, to, other);
+        }
+        if (inst.op != OP_MUL) sets_zero_flag(c, 8, from);
+        def_done(c, i, clean);
         return;
     }
     if (inst.op != OP_SUB && (is_memory(c, p) || (in_frame(c, p) && !is_memory(c, q)))) std::swap(p, q);
@@ -645,6 +688,20 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
     if (is_deferred(c, p, OP_AND)) {
         const Inst& mask = c->insts[op_payload(p) - 1];
         Operand k = mask.a, l = mask.b;
+        if (is_deferred(c, k, OP_SHL) || is_deferred(c, k, OP_LSHR)) std::swap(k, l);
+        if (is_deferred(c, l, OP_SHL) || is_deferred(c, l, OP_LSHR)) {
+            // (`l` is 1 << n, or x >> n and `k` is 1. In memory the processor would look for the bit beyond the number, and take long.)
+            const Inst shift = c->insts[op_payload(l) - 1];
+            const Operand number = shift.op == OP_SHL ? k : shift.a;
+            const Reg n = use_reg(c, shift.b, cmp.type);
+            Reg x = SCRATCH;
+            if (is_memory(c, number)) x_load(a, size, x, use_loaded(c, number));
+            else x = use_reg(c, number, cmp.type);
+            x_rr(a, x_size(E_0F | 0xA3, size), n, x);
+            consume(c, p);
+            consume(c, q);
+            return one(predicate == P_EQ ? CC_AE : CC_B);
+        }
         if (const_i32(c, k, cmp.type, &imm) || is_memory(c, l)) std::swap(k, l);
         if (const_i32(c, l, cmp.type, &imm)) {
             if (is_memory(c, k) && imm >= 0 && imm <= 255) test_mi8(a, use_loaded(c, k), static_cast<u8>(imm));
@@ -713,7 +770,8 @@ Flags gen_condition(FnCg* c, Operand o) {
         Value* v = value_of(c, o);
         if (v->flags & VF_DEFERRED) {
             v->uses = 0;
-            return gen_compare(c, c->insts[op_payload(o) - 1]);
+            const Inst& made = c->insts[op_payload(o) - 1];
+            return made.op == OP_EXTRACTVALUE ? one(CC_E) : gen_compare(c, made);  // (what the cmpxchg before it left in the flags)
         }
     }
     Reg r = use_reg(c, o, T_I1);
@@ -799,6 +857,15 @@ void u64_to_fp(FnCg* c, Reg to, Reg from, u32 size, Reg more) {
     asm_bind(a, done);
 }
 
+// Whether a value in a register, which has zeroes above its own width, has them above the lowest `bits` as well.
+static bool fits(FnCg* c, Operand o, u32 bits) {
+    if (!is_value(o) || !(value_of(c, o)->flags & VF_ZX)) return false;
+    const Inst& made = c->insts[op_payload(o) - 1];
+    i64 by = 0;
+    if ((made.op != OP_AND && made.op != OP_LSHR) || !const_int(c, made.b, made.type, &by) || by < 0) return false;
+    return made.op == OP_AND ? by >> bits == 0 : type_info(c, made.type).bits <= bits + static_cast<u64>(by);
+}
+
 void gen_cast(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     const TyInfo to_type = type_info(c, inst.type), from_type = type_info(c, inst.b);
@@ -819,10 +886,11 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
             // The same bits as a value that stays in its register: another name for it. (A phi's changes
             // at the end of a block, where this may still be wanted.)
             const bool cut = inst.op == OP_TRUNC && c->values[i].size > to_type.size;  // (wanted with zeroes above it)
-            if (is_value(inst.a) && !cut && !(c->values[i].flags & VF_CROSS) && (inst.op == OP_TRUNC || inst.op == OP_ZEXT)) {
+            const bool address = (inst.op == OP_PTRTOINT || inst.op == OP_INTTOPTR) && to_type.size == 8 && from_type.size == 8;
+            if (is_value(inst.a) && !cut && !(c->values[i].flags & VF_CROSS) && (inst.op == OP_TRUNC || inst.op == OP_ZEXT || address)) {
                 const Value from = *value_of(c, inst.a);
                 if (from.reg == NO_REG && home_reg(c, &from) != NO_REG && !(from.flags & VF_ALIAS) && !c->vars[from.var].is_alloca && !c->vars[from.var].doubled &&
-                    c->insts[op_payload(inst.a) - 1].op != OP_PHI && (inst.op == OP_TRUNC || (from.flags & VF_ZX))) {
+                    c->insts[op_payload(inst.a) - 1].op != OP_PHI && (inst.op == OP_TRUNC || address || (from.flags & VF_ZX))) {
                     c->values[i].flags |= VF_ALIAS | (inst.op == OP_ZEXT ? VF_ZX : 0);
                     c->values[i].var = from.var;
                     consume(c, inst.a);
@@ -834,7 +902,7 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
                 consume(c, inst.a);
                 Reg to = def_reg(c, i, x);
                 if (to != x || cut) mov_rr(a, to_type.size, to, x);
-                if (cut) clean = VF_ZX;
+                if (cut || (inst.op == OP_TRUNC && fits(c, inst.a, to_type.bits))) clean = VF_ZX;
             } else {
                 bool sign = inst.op == OP_SEXT;
                 bool zx = is_value(inst.a) && (value_of(c, inst.a)->flags & VF_ZX);
@@ -1042,8 +1110,13 @@ void gen_select(FnCg* c, u32 i, const Inst& inst) {
     }
     // Where both flags must say yes, start with yes and let either take it back; else the other way round.
     bool start_yes = fl.mode == FL_AND;
+    const bool either = fl.mode == FL_ONE;
+    // (One flag can be asked both ways: so the one whose register nothing else needs is what it starts with, if there is one.)
+    const auto is_left = [&](Reg r) { return r != SCRATCH && (c->temps & reg_bit(r)) && !c->owner[r]; };
+    if (either && !is_left(no) && is_left(yes)) start_yes = true;
+    Reg to = def_reg(c, i, start_yes ? yes : no);
+    if (either && to != (start_yes ? yes : no) && to == (start_yes ? no : yes)) start_yes = !start_yes;
     Reg start = start_yes ? yes : no, other = start_yes ? no : yes;
-    Reg to = def_reg(c, i, start);
     if (to == other && to != start) {
         mov_rr(a, v->size, SCRATCH, other);
         other = SCRATCH;

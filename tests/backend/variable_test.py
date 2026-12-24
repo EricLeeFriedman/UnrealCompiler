@@ -4,9 +4,10 @@
     variable_test.py <ucc-frontend> <ucc-backend> <ucc-objrun> <work folder> [--seed N] [--programs N]
 
 Makes C++ programs that change variables in blocks, loops and inlined functions, with a call of `stop(n)` in many places.
-In one build, not optimized, a stop also prints what the variables are. In two others, one of them optimized,
+In one build, not optimized, a stop also prints what the variables are. In three others, one of them optimized and one told not to be,
 it prints the registers and the top of the stack, and here each variable that the debug information has a place for is read
-from there, as a debugger does. In the optimized one a variable may have no place. One that is shown with another value is an error.
+from there, as a debugger does. In the optimized one a variable may have no place,
+or be said to be a constant. One that is shown with another value is an error.
 """
 import argparse
 import concurrent.futures
@@ -49,6 +50,7 @@ extern "C" void stop(int n);
 struct Pair { int a; double b; long long c; };
 struct Small { short x, y; };
 static long long bits(int v) { return v; }
+static long long bits(bool v) { return v; }
 static long long bits(short v) { return v; }
 static long long bits(unsigned char v) { return v; }
 static long long bits(long long v) { return v; }
@@ -65,7 +67,7 @@ extern "C" void print_stop(long long* state, long long* stack) {
     printf("\\n");
 }
 """ % STACK
-TYPES = {"int": "<i", "short": "<h", "unsigned char": "<B", "long long": "<q", "double": "<d", "float": "<f"}
+TYPES = {"int": "<i", "bool": "<B", "short": "<h", "unsigned char": "<B", "long long": "<q", "double": "<d", "float": "<f"}
 MEMBERS = {"Pair": (("a", "int", 0), ("b", "double", 8), ("c", "long long", 16)), "Small": (("x", "short", 0), ("y", "short", 2))}
 
 
@@ -96,6 +98,9 @@ class Maker:
         shown += "".join(f' printf(" {name}=%llx", bits({name}));' for name, kind in scope if kind not in MEMBERS)
         self.out.append(f'{indent}STOP({self.stops},{shown})')
 
+    def made(self, kind, scope):
+        return f"{self.value(scope)} > {self.value(scope)}" if kind == "bool" else f"({kind})({self.value(scope)} & 1023)"
+
     def block(self, scope, indent, depth, in_loop):
         rng, scope = self.rng, list(scope)
         for _ in range(rng.randrange(2, 7)):
@@ -107,14 +112,14 @@ class Maker:
                 if kind in MEMBERS:
                     self.out.append(f"{indent}{kind} {name} = {{{', '.join(f'({m[1]})({self.value(scope)} & 1023)' for m in MEMBERS[kind])}}};")
                 else:
-                    self.out.append(f"{indent}{kind} {name} = ({kind})({self.value(scope)} & 1023);")
+                    self.out.append(f"{indent}{kind} {name} = {self.made(kind, scope)};")
                 scope.append((name, kind))
             elif what < 0.55:
                 name, kind = rng.choice(changeable)
                 if kind in MEMBERS:
                     member = rng.choice(MEMBERS[kind])
                     name, kind = f"{name}.{member[0]}", member[1]
-                self.out.append(f"{indent}{name} = ({kind})({self.value(scope)} & 1023);")
+                self.out.append(f"{indent}{name} = {self.made(kind, scope)};")
             elif what < 0.7:
                 self.stop(scope, indent)
             elif what < 0.8 and depth < 3:
@@ -140,7 +145,7 @@ class Maker:
     def program(self):
         inlined = self.rng.randrange(1, 4)
         for f in range(inlined + 3):
-            kinds = [self.rng.choice(["int", "int", "double", "long long", "short"]) for _ in range(self.rng.randrange(1, 9))]
+            kinds = [self.rng.choice(["int", "int", "double", "long long", "short", "bool"]) for _ in range(self.rng.randrange(1, 9))]
             scope = [(self.name(kind), kind) for kind in kinds]
             name = f"f{f}"
             how = "__forceinline" if f < inlined else "__declspec(noinline)"
@@ -176,6 +181,10 @@ def build(tools, work, name, source, flags):
 
 def read(kind, header, state, stack):
     """The bytes a debugger reads by the record of a place, and which of the variable's they are; None if a stop does not have them."""
+    if kind == compare_debug_info.S_CONSTANT:
+        form, = struct.unpack_from("<H", header)
+        value = form if form < 0x8000 else int.from_bytes(header[2:], "little", signed=form in (0x8000, 0x8001, 0x8003, 0x8009))
+        return "constant", 0, struct.pack("<Q", value & 0xFFFFFFFFFFFFFFFF)
     if kind in (0x1141, 0x1143):
         register, = struct.unpack_from("<H", header)
         at = struct.unpack_from("<I", header, 4)[0] & 0xFFF if kind == 0x1143 else 0
@@ -203,16 +212,19 @@ def check(job):
     try:
         truth, _ = build(tools, work, f"t{seed}", HEAD + PRINT_STOP + "#define STOP(n, ...) { printf(\"T %d\", n); __VA_ARGS__ printf(\"\\n\"); }\n" + source, [])
         stopping = HEAD + PRINT_STOP + "#define STOP(n, ...) stop(n);\n" + source
-        wrong, looked, placed = compare(seed, maker, truth, *build(tools, work, f"d{seed}", stopping, []))
-        if wrong or looked != placed:
-            return f"not optimized, {wrong or f'program {seed}: {looked - placed} values have no place'}", 0, 0
+        # (Told not to be, code is not optimized in an optimized module either: UE_DISABLE_OPTIMIZATION. A __forceinline function still is.)
+        plain = "#pragma clang optimize off\n" + stopping.replace("__forceinline", "__declspec(noinline)")
+        for how, name, program, flags in (("not optimized", "d", stopping, []), ("told not to be optimized", "n", plain, ["--opt"])):
+            wrong, looked, placed = compare(seed, maker, truth, *build(tools, work, f"{name}{seed}", program, flags))
+            if wrong or looked != placed:
+                return f"{how}, {wrong or f'program {seed}: {looked - placed} values have no place'}", 0, 0
         return compare(seed, maker, truth, *build(tools, work, f"o{seed}", stopping, ["--opt"]))
     except (RuntimeError, subprocess.SubprocessError) as error:
         return f"program {seed}: {error}", 0, 0
 
 
 def compare(seed, maker, truth, lines, made):
-    """As check's, of one of the two builds that stop."""
+    """As check's, of one of the builds that stop."""
     if truth[-1] != lines[-1]:
         return f"program {seed}: it prints {lines[-1]}, else {truth[-1]}", 0, 0
     info = compare_debug_info.DebugInfo(made.read_bytes(), True)
@@ -235,15 +247,22 @@ def compare(seed, maker, truth, lines, made):
 
         missing = set(values)
 
+        def is_in(site):
+            return any(start <= at < start + (size or 0) for start, size, *_ in site.code) or any(map(is_in, site.sites))
+
         def scopes(inside):
+            # (Of the calls that were inlined a debugger shows the variables of those whose code this is.)
             yield inside
-            for site in inside.sites:
+            for site in filter(is_in, inside.sites):
                 yield from scopes(site)
+
+        def runs(site):   # (what it is made of is running: a constant is only said of all of it)
+            return site is function or any(start <= at < start + size for start, size, *_ in site.code) or any(map(runs, site.sites))
 
         for scope in scopes(function):
             for (name, *_), places in zip(scope.locals, scope.places):
                 for kind, header, low, high in places:
-                    if not low <= at < high:
+                    if not low <= at < high or (kind == compare_debug_info.S_CONSTANT and not runs(scope)):
                         continue
                     where, first, found = read(kind, header, state, stack)
                     part = kind == 0x1143 or (kind == 0x1145 and header[2] & 1)
@@ -277,7 +296,7 @@ def main():
     parser.add_argument("objrun")
     parser.add_argument("work")
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--programs", type=int, default=60)
+    parser.add_argument("--programs", type=int, default=100)
     args = parser.parse_args()
     if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
         print("SKIPPED: ucc-objrun runs on Linux x86-64 only")

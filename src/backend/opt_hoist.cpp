@@ -32,6 +32,7 @@ struct Loop {
     u32 parent;        // the loop around it, or OPT_NONE
     u32 first, last;   // instructions: the range its blocks are in
     u32 ends;          // on every way to the end of a round
+    u32 turns;         // and to the next round
     u32 inner;         // the first block of a cycle inside it: what comes after may never be reached
     u32 outside;       // edges that enter it
     u32 before;        // the block of the function that ends with a jump to it and goes nowhere else, or OPT_NONE
@@ -48,6 +49,7 @@ struct Hoist {
     u32* out_of;        // by instruction: the loop it is written before, or OPT_NONE
     u32* found;         // by instruction: the last loop, plus one, in which it did not change
     u8* wanted;
+    u8* indexed;        // by instruction: an address adds an index to it
     Place writes[MOST_WRITES];
     u32 write_of[MOST_WRITES];  // the instruction that does each
     u32 write_count;
@@ -87,6 +89,7 @@ void find_loops(Hoist* h) {
             runs(g.preds[k]);
             enter(g.preds[k]);
         }
+        loop.turns = loop.ends;
         if (loop.ends == OPT_NONE) continue;
         enter(header);
         for (u32 k = 0; k < work.count; k++) {
@@ -169,7 +172,7 @@ bool may_overlap(const Hoist* h, const Place& a, const Place& b) {
     // (The same base is the same address in every round only if it does not change, which that of a load that moves does not.)
     if (a.base == b.base) return b.size > u64{1} << 40 || (a.offset < b.offset + static_cast<i64>(b.size) && b.offset < a.offset + static_cast<i64>(a.size));
     if (!a.object || !b.object || a.object == b.object) return true;
-    return !(is_distinct(h, a.object) && is_distinct(h, b.object));
+    return !are_apart(h->o->m, h->in.insts, a.object, b.object);
 }
 
 void find_writes(Hoist* h, u32 loop) {
@@ -198,8 +201,8 @@ void find_writes(Hoist* h, u32 loop) {
                     break;
                 case OP_CALL: case OP_INVOKE: {
                     const CallWords* call = call_words(h->in.extra, inst);
-                    const u8 flags = callee_flags(h->o, call);
-                    if (flags & SYM_NOMEM) break;
+                    const u16 flags = callee_flags(h->o, call);
+                    if (flags & (SYM_NOMEM | SYM_READS)) break;
                     const u8 intrinsic = flags & SYM_INTRINSIC ? m->symbols.data[op_payload(call->callee)].intrinsic : u8{I_NOT};
                     if (intrinsic != I_MEMCPY && intrinsic != I_MEMMOVE && intrinsic != I_MEMSET) {
                         h->writes_all = true;
@@ -294,8 +297,10 @@ bool is_worth_it(const Hoist* h, const Loop& l, u32 i) {
     Module* m = h->o->m;
     const Inst& inst = h->in.insts[i];
     switch (inst.op) {
-        case OP_TRUNC: case OP_PTRTOINT: case OP_INTTOPTR: case OP_BITCAST: case OP_FREEZE: case OP_EXTRACTVALUE: case OP_INSERTVALUE: case OP_PTRADD:
+        case OP_TRUNC: case OP_PTRTOINT: case OP_INTTOPTR: case OP_BITCAST: case OP_FREEZE: case OP_EXTRACTVALUE: case OP_INSERTVALUE:
             return false;
+        // (With an index of its own an address cannot take another one.)
+        case OP_PTRADD: return is_value(inst.b) && h->indexed[i] && dominates(&h->g, h->at[i], l.turns);
         case OP_GEP: {
             const u64 size = type_size(m, inst.type);
             return inst.b != 1 || size > 8 || !is_pow2(size);
@@ -305,9 +310,9 @@ bool is_worth_it(const Hoist* h, const Loop& l, u32 i) {
     if (m->types.data[inst.type].kind == TY_VECTOR) return true;
     switch (inst.op) {
         case OP_ICMP: case OP_FCMP: return false;
-        case OP_CALL: return (callee_flags(h->o, call_words(h->in.extra, inst)) & SYM_INTRINSIC) || dominates(&h->g, h->at[i], l.ends);  // (one of the C library's takes long)
+        case OP_CALL: return (callee_flags(h->o, call_words(h->in.extra, inst)) & SYM_INTRINSIC) || dominates(&h->g, h->at[i], l.turns);  // (one of the C library's takes long)
         case OP_ADD: case OP_SUB: case OP_SHL: case OP_LSHR: case OP_ASHR: case OP_AND: case OP_OR: case OP_XOR: case OP_ZEXT: case OP_SEXT:
-        case OP_SELECT: return dominates(&h->g, h->at[i], l.ends);
+        case OP_SELECT: return dominates(&h->g, h->at[i], l.turns);
         default: return true;
     }
 }
@@ -612,6 +617,12 @@ bool opt_hoist(Opt* o, const View& in, Body* out) {
     }
     h->found = push_array_zero<u32>(o->scratch, in.inst_count);
     h->wanted = push_array_zero<u8>(o->scratch, in.inst_count);
+    h->indexed = push_array_zero<u8>(o->scratch, in.inst_count);
+    for (u32 i = in.arg_count; i < in.inst_count; i++) {
+        const Inst& inst = in.insts[i];
+        if (inst.op == OP_GEP && is_value(in.extra[inst.a])) h->indexed[op_payload(in.extra[inst.a]) - 1] = 1;
+        else if (inst.op == OP_PTRADD && is_value(inst.a) && is_value(inst.b)) h->indexed[op_payload(inst.a) - 1] = 1;
+    }
     h->carried.init(o->scratch, 8);
     any = false;
     for (u32 k = 0; k < h->loops.count; k++) {

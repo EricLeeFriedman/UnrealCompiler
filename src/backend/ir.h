@@ -218,6 +218,7 @@ enum : u16 {
     MEM_ORDER_SHIFT = 8, MEM_ORDER = 7 << 8,   // AtomicOrder; a cmpxchg's on success
     MEM_FAIL_SHIFT = 11, MEM_FAIL = 7 << 11,   // a cmpxchg's on failure
     MEM_THREAD = 128,                          // (on a fence) for this thread alone: the compiler moves nothing across it, the processor may
+    LOAD_SIGNED = 128,                         // (on a load, set by the code generator) with its sign in all of the register
     MEM_INALLOCA = 64,                         // (on an alloca)
     MEM_GS = 0x4000, MEM_FS = 0x8000,          // a load or store through `ptr addrspace(256)` or `(257)`: relative to gs or fs
     // getelementptr.
@@ -225,6 +226,10 @@ enum : u16 {
     // A call (beside its fast-math flags): a musttail call that passes on its caller's variable arguments (...).
     CALL_FORWARDS_VARARGS = 0x8000,
 };
+// Inst::sub of an alloca whose uses are between marks, and of the stores that are these marks: nobody has used the slot before
+// SLOT_STARTS, or on the way from a SLOT_ENDS to the next one. What such a store stores is the undefined value of the slot's
+// type, so to anyone who does not know of marks it is what it says. (The inliner makes them; the text has nothing of them.)
+enum SlotMark : u8 { SLOT_HAS_MARKS = 1, SLOT_STARTS = 1, SLOT_ENDS = 2 };
 enum AtomicOrder : u8 { AO_NONE, AO_UNORDERED, AO_MONOTONIC, AO_ACQUIRE, AO_RELEASE, AO_ACQ_REL, AO_SEQ_CST };
 
 struct Inst {
@@ -237,6 +242,7 @@ struct Inst {
 };
 UC_ASSERT_PLAIN_DATA(Inst);
 static_assert(sizeof(Inst) == 16);
+inline bool is_slot_mark(const Inst& inst) { return inst.op == OP_STORE && inst.sub != 0; }
 
 // The header of a call's extra words; `arg_count` CallArg follow it.
 struct CallWords {
@@ -287,6 +293,10 @@ enum : u32 {
     FA_F16C = 512, FA_AVX = 1024,  // the target features have +f16c, +avx or any later one
     FA_INLINEHINT = 2048, FA_SSP = 4096 /* ssp, sspstrong or sspreq */,
     FA_SSSE3 = 8192, FA_SSE41 = 16384, FA_SSE42 = 32768, FA_POPCNT = 65536,  // the same: +ssse3 or any later one, ...
+    FA_FEATURES = 131072,  // it has "target-features"
+    // What every build has (-msse4.2, which is what LLVM is given with our frontend's modules too). It holds for a function that
+    // says nothing of its features: our frontend writes them only where one has more than that.
+    FA_BUILD_FEATURES = FA_SSSE3 | FA_SSE41 | FA_SSE42 | FA_POPCNT,
 };
 struct FnAttr {
     StrId text;  // the keywords and "#n" as written (a group's text is Module::attr_groups[n])
@@ -479,6 +489,7 @@ struct Module {
 
     Array<ParamAttr> param_attrs;   // by StrId: found through attr_of_text
     Array<FnAttr> fn_attrs;
+    u32 more_features;  // FA_*: what this build has besides FA_BUILD_FEATURES (/arch:AVX2), set after module_reset and before reading
     Array<u32> attr_of_text;        // by StrId value: (the ParamAttr or FnAttr) or 0
     Array<Str> attr_groups;         // by group number: the text between the braces (data null: no such group)
     Array<Str> passthrough;         // module-level lines kept as they were and printed back: metadata, module asm

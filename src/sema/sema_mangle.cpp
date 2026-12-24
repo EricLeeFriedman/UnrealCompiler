@@ -65,6 +65,8 @@ void put_name(Mangler* m, Str name) {
 
 bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function);
 
+}  // namespace
+
 // The name clang gives a class with no name that a declaration after it is declared with,
 // "struct { ... } ParallelSetup;" in a class: "<unnamed-type-ParallelSetup>". Empty if there
 // is none.
@@ -154,6 +156,8 @@ Str unnamed_enum_variable_name(Sema* s, u32 cls) {
     }
     return Str{};
 }
+
+namespace {
 
 // The names of scope `sc` and those around it, innermost first, and the "@" that ends them.
 // `inst` is the instance they are read in: a class template among the scopes is then the
@@ -332,21 +336,6 @@ bool declared_with(Sema* s, u32 decl, Kw word) {
         if (has_specifier(s, all[i], word)) return true;
     }
     return false;
-}
-
-// Whether variable `var` is one of a namespace that has internal linkage: declared static, or const
-// and neither extern nor inline.
-bool own_namespace_variable(Sema* s, u32 var) {
-    const Parser* p = s->p;
-    if (p->decls.data[var].kind != DeclKind::Var || !shared_namespace(p, p->decls.data[var].scope)) return false;
-    if (declared_with(s, var, Kw::static_)) return true;
-    if (variable_is_extern(s, var) || declared_with(s, var, Kw::inline_)) return false;
-    if (has_specifier(s, var, Kw::constexpr_)) return true;
-    QualType type = decl_type(s, var, 0);
-    if (type == 0 || is_unresolved(s, type)) return false;
-    while (canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
-    u32 quals = qt_quals(canonical(s, type));
-    return (quals & kQualConst) && !(quals & kQualVolatile);
 }
 
 bool put_scopes(Mangler* m, u32 sc, u32 inst) {
@@ -802,6 +791,32 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
     }
 }
 
+bool mangle_in_names(Mangler* m, u32 decl, u32 inst);
+
+// A variable's whole name, as a template's argument that refers to it has it.
+static bool put_variable_name(Mangler* m, u32 var, u32 var_inst) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (p->decls.data[var].flags & kDeclLocal) {
+        // A function's static local: named as the function names it.
+        u32 fn = 0;
+        for (u32 at = p->decls.data[var].scope, steps = 0; at > 1 && steps < 64; at = p->scopes.data[at].parent, ++steps) {
+            if (p->scopes.data[at].kind == ScopeKind::Function && p->scopes.data[at].owner != 0) {
+                fn = p->scopes.data[at].owner;
+                break;
+            }
+        }
+        return fn != 0 && sema_mangle_static_local(s, var, fn, var_inst, 0, m->out);
+    }
+    // (Its names are among those of the whole name, "?d@N@@3UD@2@A" after "N" was written, and no
+    // mark says it is this file's alone, as clang has it.)
+    const bool before = s->names_constants;
+    s->names_constants = true;
+    const bool ok = mangle_in_names(m, var, var_inst);
+    s->names_constants = before;
+    return ok;
+}
+
 bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
     Sema* s = m->s;
     if (depth > 8) return false;
@@ -909,36 +924,45 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 } else {
                     put(m, str_lit("$1"));
                 }
-                u32 var = static_cast<u32>(arg.value);
-                const Parser* p = s->p;
-                if (p->decls.data[var].flags & kDeclLocal) {
-                    // A function's static local: named as the function names it.
-                    u32 fn = 0;
-                    for (u32 at = p->decls.data[var].scope, steps = 0; at > 1 && steps < 64; at = p->scopes.data[at].parent, ++steps) {
-                        if (p->scopes.data[at].kind == ScopeKind::Function && p->scopes.data[at].owner != 0) {
-                            fn = p->scopes.data[at].owner;
-                            break;
-                        }
-                    }
-                    return fn != 0 && sema_mangle_static_local(s, var, fn, static_cast<u32>(arg.value >> 32), 0, m->out);
+                return put_variable_name(m, static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32));
+            }
+            if (arg.reserved == kArgSubobject) {
+                // An element or a member of a variable, "$C1?arr@@3PAHA00@" and "$61?om@@3UM@@Ay@@": "C" or "6" for each step, the
+                // last first, "1" and the variable's name, then "0" and the index, or the member's name, of each.
+                const u32 head = static_cast<u32>(arg.value);
+                const u32 count = s->targs.data[head].reserved2;
+                const TArg* steps = s->targs.data + head + 3;
+                // (Past an object, "&om.x + 1": "5E" and the variable's name alone, as clang writes it.)
+                const bool past = count != 0 && steps[count - 1].reserved2 == 3;
+                if (m->auto_value) {
+                    put(m, str_lit("$M"));
+                    // (A parameter declared "auto&": the reference's type.)
+                    const QualType written = vt.kind == TypeKind::Pointer ? canonical(s, arg.type) : type_reference(s, canonical(s, arg.type), false);
+                    if (!put_type(m, written, false)) return false;
+                } else {
+                    put(m, str_lit("$"));
                 }
-                u32 var_inst = static_cast<u32>(arg.value >> 32);
-                u64 at = m->out->pos;
-                if (!(var_inst == 0 ? sema_mangle_constant(s, var, m->out) : sema_mangle(s, var, var_inst, m->out))) return false;
-                if (var_inst == 0 && own_namespace_variable(s, var)) {
-                    // (One that is this object file's alone, "static int Count;": marked so after its name.)
-                    char* text = reinterpret_cast<char*>(m->out->base);
-                    u64 end = m->out->pos;
-                    u64 after = at;
-                    while (after < end && text[after] != '@') ++after;
-                    if (after == end) return true;  // (a name of C's)
-                    ++after;
-                    put_own_mark(m);
-                    char mark[16] = {};
-                    u64 length = m->out->pos - end;
-                    std::memcpy(mark, text + end, length);
-                    std::memmove(text + after + length, text + after, end - after);
-                    std::memcpy(text + after, mark, length);
+                const u64 var = s->targs.data[head].value;
+                if (past) {
+                    put(m, str_lit("5E"));
+                    if (!put_variable_name(m, static_cast<u32>(var), static_cast<u32>(var >> 32))) return false;
+                    put(m, '@');
+                    return true;
+                }
+                for (u32 i = count; i-- > 0;) put(m, steps[i].reserved2 == 0 ? 'C' : '6');
+                put(m, '1');
+                if (!put_variable_name(m, static_cast<u32>(var), static_cast<u32>(var >> 32))) return false;
+                for (u32 i = 0; i < count; ++i) {
+                    if (steps[i].reserved2 == 0) {
+                        put(m, '0');
+                        put_number(m, static_cast<i64>(steps[i].value));
+                        put(m, '@');
+                    } else {
+                        // (A member, or a base, of no template: its name.)
+                        const Decl& field = s->p->decls.data[static_cast<u32>(steps[i].value)];
+                        put_name(m, strtab_get(&s->p->pp->session->idents, StrId{field.name}));
+                        put(m, '@');
+                    }
                 }
                 return true;
             }
@@ -975,7 +999,14 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                         return true;
                     }
                 }
-                return mangle_function_part(m, fn, fn_inst);
+                const u32 outer_inst = m->inst;
+                const u32 outer_part = m->part_home;
+                m->inst = fn_inst;
+                m->part_home = 0;
+                const bool named = mangle_function(m, fn);
+                m->inst = outer_inst;
+                m->part_home = outer_part;
+                return named;
             }
             if (m->auto_value && (vt.kind == TypeKind::Builtin || vt.kind == TypeKind::Enum || arg.type == 0) && arg.reserved != kArgFloating) {
                 // A number, or nullptr, for a parameter declared "auto": "$M", its type, "0" and the number.
@@ -2286,6 +2317,7 @@ const char* operator_code(u32 name) {
     if (name == kNameOperatorDelete) return "3";
     if (name == kNameOperatorNewArray) return "_U";
     if (name == kNameOperatorDeleteArray) return "_V";
+    if (name == kNameOperatorCoAwait) return "__L";
     if (name == kNameOperatorCall) return "R";
     if (name == kNameOperatorSubscript) return "A";
     if (name == kNameConversion) return "B";  // the type it converts to is its return type
@@ -2871,6 +2903,9 @@ bool variable_is_extern(Sema* s, u32 var) {
             if (kw_at(s, tok) == Kw::extern_) return true;
         }
     }
+    // ("__declspec(dllimport) int n;" declares, as cl has it: the variable is the DLL's.)
+    const Decl& named = p->decls.data[var];
+    if (named.init == 0 && p->scopes.data[named.scope].kind == ScopeKind::Namespace && sema_declspec(s, var, str_lit("dllimport"))) return true;
     return false;
 }
 
@@ -3035,7 +3070,8 @@ bool mangle_variable(Mangler* m, u32 var) {
         return true;
     }
     // After the type: for a pointer or a reference, that it is a 64-bit one and the qualifiers
-    // of what it points to; for anything else, the variable's own.
+    // of what it points to; for anything else, the variable's own. (Those of an array's elements are not
+    // its own: "extern const char (&r)[4];" is "...EA" as cl names it, though clang says "...EB".)
     bool pointer = c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;
     if (pointer) put(m, 'E');
     put(m, qualifier_code(pointer ? qt_quals(canonical(s, c.a)) : qt_quals(q)));
@@ -3404,7 +3440,7 @@ static u32 specialization_member(Sema* s, u32 decl, u32 inst) {
 
 u32 sema_specialization_member(Sema* s, u32 decl, u32 inst) { return specialization_member(s, decl, inst); }
 
-static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
+static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out, Mangler* within) {
     const Parser* p = s->p;
     // (Named as the explicit specialization's member it defines.)
     if (u32 own = specialization_member(s, decl, inst); own != 0) return sema_mangle(s, own, inst, out) || sema_mangle(s, own, 0, out);
@@ -3461,6 +3497,13 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
     m.s = s;
     m.out = out;
     m.inst = inst;
+    if (within != nullptr) {
+        for (u32 i = 0; i < within->name_count; ++i) {
+            m.names[i] = within->names[i];
+            m.name_insts[i] = within->name_insts[i];
+        }
+        m.name_count = within->name_count;
+    }
     u64 start = out->pos;
     bool ok = false;
     // A function declared static is the translation unit's own, and is mangled whatever
@@ -3501,8 +3544,21 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
         ok = mangle_variable(&m, decl);
     }
     if (!ok) out->pos = start;
+    if (ok && within != nullptr) {
+        for (u32 i = 0; i < m.name_count; ++i) {
+            within->names[i] = m.names[i];
+            within->name_insts[i] = m.name_insts[i];
+        }
+        within->name_count = m.name_count;
+    }
     return ok;
 }
+
+namespace {
+
+bool mangle_in_names(Mangler* m, u32 decl, u32 inst) { return mangle_uncached(m->s, decl, inst, m->out, m); }
+
+}  // namespace
 
 // A name, once found, is kept: the generator asks for a function's again at every call of it.
 // (One not found is not: it may be once more of the program is known.)
@@ -3514,7 +3570,7 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
         return true;
     }
     u64 start = out->pos;
-    if (!mangle_uncached(s, decl, inst, out)) return false;
+    if (!mangle_uncached(s, decl, inst, out, nullptr)) return false;
     u32 len = static_cast<u32>(out->pos - start);
     u64 at = s->mangled_text.count;
     s->mangled_text.append(reinterpret_cast<const char*>(out->base) + start, len);

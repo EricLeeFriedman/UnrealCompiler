@@ -20,7 +20,7 @@ it wrote, and a different checksum fails the comparison before any time is looke
 
 ## Decision: the benchmarks are checked at `-O0` against `-O2`
 
-Decided 2026-12-18. The backend plan's stage 1 asked for a workload that separates LLVM `-O1`
+Decided 2026-12-18. The first plan asked for a workload that separates LLVM `-O1`
 from `-O2` by more than its noise. That check is dropped. The check that replaces it: every
 counted kernel separates LLVM `-O0` from the reference build by more than its noise. No further
 workload is written to split `-O1` from `-O2`.
@@ -45,13 +45,14 @@ The measurements are in the sections below.
 
 ## The programs
 
-Two standalone programs, with no map, project, GPU or editor session. The checks the editor
+Three standalone programs, with no map, project, GPU or editor session. The checks the editor
 already passes cannot set this target: start-up and the automation tests take the same time at
 `-O1` and `-O2`, and an empty level ticks 10% slower at `-O1`.
 
 | Program | What it is | State |
 |---|---|---|
 | `data` | Plain C++ with no Unreal and no C++ library, written the data-oriented way: flat arrays, structure-of-arrays, 32-bit indices, functions that take a batch | `tests/bench/data_bench.cpp` |
+| `vector` | The vector math of a game engine, in the style engines write it: SSE intrinsics inside small functions that are always inlined, on four floats and on four doubles in two registers. No Unreal in it | `tests/bench/vector_bench.cpp` |
 | `ue-core` | An Unreal program target that links the engine's Core module, built monolithic so the compiler under test compiles Core too: containers, strings, vector math, virtual calls and delegates, the allocator, in-memory serialization, the task system | `tests/bench/ue_core`, built and run on Windows with MSVC and clang-cl |
 
 ### `data`
@@ -91,6 +92,26 @@ How the program keeps its numbers honest:
 `python build.py test bench.data` checks the answers at 1% of the size: built by the host
 compiler, as a Windows `-O2` object under `ucc-objrun`, and as LLVM IR under the interpreter. The
 expected checksums are in `tests/bench/data_bench.scale1.txt`.
+
+### `vector`
+
+| Kernel | What it does |
+|---|---|
+| `quats` | rotations multiplied, four doubles each |
+| `rotate` | points turned by a rotation, and the box around them (doubles) |
+| `compose` | transforms (rotation, translation, scale) multiplied, as a skeleton's are (doubles) |
+| `inverse` | 4x4 matrices of floats inverted by their 2x2 blocks |
+| `skin` | vertices moved by the blend of four matrices each (floats) |
+| `boxes` | rays against boxes, by the slabs between their sides (floats) |
+| `angles` | rotations from angles, by polynomials for the sine and cosine |
+| `colors` | linear colors to bytes and back, through the curve's square root |
+| `text` | bytes widened to 16 bits while they are ASCII, letters made small |
+| `groups` | lookups in a hash table with a byte of control for each cell, 16 compared at once |
+| `halves` | floats of 32 bits to 16 bits and back, with integer operations |
+| `narrow` | matrices of doubles made relative to a point and given as floats |
+
+It shares its options, its clock and its rules for honest numbers with `data` (`tests/bench/bench.h`), and
+`python build.py test bench.vector` checks its answers the same way. `data_bench_linux.py --program vector` times it.
 
 ### `ue-core`
 
@@ -243,8 +264,8 @@ What this says:
 - **MSVC is 1.05 times clang-cl on the counted kernels**, and its slowest counted kernel is
   `bits.simd` at 1.23 times. Like `ue-core` (1.03 times), the two production compilers sit well
   inside the 1.25 bar.
-- **Every kernel separates `-O0` from `-O2` by more than its noise**, the check that stage 1
-  asks for. `-O0` is 4.5 times slower overall and 7 to 17 times on the kernels written with
+- **Every kernel separates `-O0` from `-O2` by more than its noise**, the check
+  [decided on](#decision-the-benchmarks-are-checked-at--o0-against--o2). `-O0` is 4.5 times slower overall and 7 to 17 times on the kernels written with
   intrinsics.
 - **`-O1` is the same speed as `-O2` on the counted kernels**, as on Linux. The plain
   `transform` loop is 3.75 times slower at `-O1`, where it is not vectorized; MSVC vectorizes it
@@ -309,8 +330,19 @@ What this says:
 ## Our backend, first look on Linux
 
 `tools/backend/data_bench_linux.py` runs `data` as each backend makes it under the object runner, on any
-Linux machine, in under a minute. On 2026-12-23 our unoptimized code took 5.9 times as long as LLVM `-O2`'s
+Linux machine, in under a minute, and with `--program vector` the other. On 2026-12-23 our unoptimized code took 5.9 times as long as LLVM `-O2`'s
 on the counted kernels. [optimizer.md](optimizer.md#where-the-time-goes) has the table and what it says.
+With `--ucc-frontend` our backend gets the module that our own frontend writes. Use it before a change is called measured: the two
+modules differ, and what a build runs is ours.
+
+On `vector` our optimized code took 1.25 times as long as LLVM `-O2`'s on 2026-12-23, and 1.03 on 2026-12-24 once
+shuffles, blends, casts and the registers of vectors were gone over (a 4-core cloud machine; geometric mean).
+
+The tool compiles with `-fno-strict-aliasing`, as clang-cl does unless it is told not to, so neither side may think that a
+`float` and an `int` are never in the same place. (Until 2026-12-24 it did not, and LLVM kept a few loads out of loops for it.)
+
+A loop's time can change by a fifth with where in a cache line it happens to be, for LLVM's code and for ours. So the
+tool moves the code by 16 bytes from round to round and takes the mean of the places: compare with `--rounds 4`, or a multiple.
 
 ## Not measured yet
 

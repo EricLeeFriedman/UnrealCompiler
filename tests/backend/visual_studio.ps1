@@ -2,7 +2,7 @@
 # debugger shows there: "folder<TAB>stop<TAB>expression<TAB>type<TAB>value", with "stack" for the functions of the
 # call stack. debugger_test.py says where to stop, and judges.
 #
-#     visual_studio.ps1 -Folders A,B -Stops "name:line:expression|expression;name:line:..." -Out FILE
+#     visual_studio.ps1 -Folders A,B -Stops "name:line:expression|expression;name:line?condition:expression;..." -Out FILE
 #
 # The first line written is the id of the Visual Studio that was started, for whoever has to end it.
 param([string]$Folders, [string]$Stops, [string]$Out)
@@ -57,14 +57,16 @@ try {
         [void]$dte.Solution.AddFromFile("$folder\prog.exe")
         foreach ($stop in $Stops.Split(";")) {
             $stopName, $line, $rest = $stop.Split(":", 3)
-            [void]$debugger.Breakpoints.Add("", "$folder\prog.cpp", [int]$line)
+            $line, $condition = $line.Split("?", 2)
+            [void]$debugger.Breakpoints.Add("", "$folder\prog.cpp", [int]$line, 1, "$condition")
             $debugger.Go($true)
             $mode = Wait-For "its state" { $debugger.CurrentMode }
             if ($mode -ne 2) { Say @($name, $stopName, "stopped", "", "no: $mode"); break }
             $stack = Wait-For "the call stack" { @($debugger.CurrentThread.StackFrames | ForEach-Object { $_.FunctionName }) -join " < " }
             Say @($name, $stopName, "stack", "", $stack)
             foreach ($expression in $rest.Split("|")) {
-                $seen = $debugger.GetExpression($expression, $false, 10000)
+                # ($true is for the value as a natvis view shows it.)
+                $seen = $debugger.GetExpression($expression, $true, 10000)
                 Say @($name, $stopName, $expression, "$($seen.Type)", "$($seen.Value)")
             }
             while ($debugger.Breakpoints.Count) { $debugger.Breakpoints.Item(1).Delete() }

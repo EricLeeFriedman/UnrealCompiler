@@ -864,8 +864,13 @@ class Program:
             p, t = r.choice(have)
             return [f"*{p} = {self.value(t[1:], 2)};", f"h({self.read(t[1:])});"]
         if kind < .62 and have:
+            # Only what is older than the pointer: a pointer that a lambda captures would outlive the lambda's own variables.
             p, t = r.choice(have)
-            return [f"{p} = {self.pointer(t[1:])};"]
+            scope = self.scope
+            self.scope = scope[:scope.index((p, t))]
+            target = self.pointer(t[1:])
+            self.scope = scope
+            return [f"{p} = {target};"]
         plain = [g for g in self.globals if g[1] in INTS]
         g, t, c = r.choice(plain)
         size = INTS[t][0] // 8 * c

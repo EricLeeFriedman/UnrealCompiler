@@ -585,7 +585,7 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
     if (microsoft == 32 || microsoft == 64) {
         // Exactly that type, signed however large.
         if (microsoft == 32 && value > 0xFFFFFFFFull) return false;
-        *out = make_value(microsoft == 32 && !is_unsigned ? static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>(value)))) : value, microsoft, is_unsigned);
+        *out = make_value(microsoft == 32 && !is_unsigned ? static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>(value)))) : value, static_cast<u8>(microsoft), is_unsigned);
         return true;
     }
     if (microsoft != 0) {
@@ -984,7 +984,8 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 if (arg.reserved == kArgObject || (arg.reserved == kArgParamObject && arg.reserved2 == 0)) return arg.type;
                 // (One declared "auto": the value's own type, which an element of a pack of them has apart from the others.)
                 if (arg.reserved == kArgFloating || (arg.reserved == 0 && arg.reserved2 == kArgAutoType)) return arg.type;
-                if (arg.reserved != kArgVariable) return 0;
+                if (arg.reserved != kArgVariable && arg.reserved != kArgSubobject) return 0;
+                if (canonical_type(s, arg.type).kind == TypeKind::LValueRef) return canonical_type(s, arg.type).a;
                 return canonical_type(s, arg.type).kind == TypeKind::Pointer ? 0 : arg.type;
             }
             if (kind != DeclKind::Var && kind != DeclKind::Field) return 0;
@@ -1622,6 +1623,16 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                 if (arg.kind == ArgKind::Dependent && static_cast<Why>(arg.value) != Why::None) return fail(e, static_cast<Why>(arg.value));
                 if (arg.kind != ArgKind::Value) return fail(e, Why::Dependent);
                 if (arg.reserved == kArgUuid) return fail(e, Why::Constant);  // (an address: not held)
+                if (arg.reserved == kArgSubobject) {
+                    // An element or a member it refers to: as it was written. (Its address: not held.)
+                    if (canonical_type(s, arg.type).kind == TypeKind::Pointer) return fail(e, Why::Constant);
+                    const u64 written = s->targs.data[static_cast<u32>(arg.value) + 2].value;
+                    const Env outer = e->env;
+                    e->env = Env{static_cast<u32>(written >> 32), 0};
+                    const bool read = eval(e, static_cast<u32>(written), out, depth + 1);
+                    e->env = outer;
+                    return read;
+                }
                 if (arg.reserved == kArgVariable) {
                     // A variable it refers to: that variable. (Its address: not held.)
                     if (canonical_type(s, arg.type).kind == TypeKind::Pointer) return fail(e, Why::Constant);
@@ -7640,7 +7651,7 @@ static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out
         if (width == 32) n = static_cast<i32>(n);
         // (The least of its type has no positive one: not a constant.)
         if (static_cast<u64>(n) == (width == 32 ? 0xffffffff80000000ull : 0x8000000000000000ull)) return -1;
-        *out = make_value(static_cast<u64>(n < 0 ? -n : n), width, false);
+        *out = make_value(static_cast<u64>(n < 0 ? -n : n), static_cast<u8>(width), false);
         return 1;
     }
     const Value& v = given[named.test == Classify ? 5 : 0];
@@ -8178,16 +8189,21 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (callee.first != 0 && !arrow && operator_name_at(s, callee.tok) == kNameOperatorCall) {
             // "f.operator()(args)", "f.template operator()<T>(args)" of a lambda's closure.
             Value closure = {};
-            if (eval(e, callee.first, &closure, depth + 1) && is_closure_value(s, closure)) {
+            Eval probe = *e;
+            if (eval(&probe, callee.first, &closure, depth + 1) && is_closure_value(s, closure)) {
+                *e = probe;
                 if (!unevaluated_explicit_args(s, callee_node, e->env)) return fail(e, Why::Call);
                 e->returned_place = wanted;
                 return call_closure_value(e, closure, first_arg, out, depth);
             }
-            return fail(e, Why::Call);
+            // (Or a class's own "operator()", as any member function.)
         }
-        if (callee.first == 0 || name.kind != Tok::Identifier || name.reserved != 0 || (callee.tok > 0 && tok_is(s, callee.tok - 1, Tok::ColonColon))) {
-            return fail(e, Why::Call);
-        }
+        // (An operator function called by its name too, "a.operator+(b)".)
+        const u32 member_name = name.kind == Tok::Identifier && name.reserved == 0 ? name.ident : operator_name_at(s, callee.tok);
+        // (Not one given template arguments, "f.template operator()<T>(x)": they are not read here.)
+        const u32 symbols = member_name == kNameOperatorCall || member_name == kNameOperatorSubscript ? 2 : 1;
+        if (member_name >= kNameSpecial && !tok_is(s, callee.tok + 1 + symbols, Tok::LParen)) return fail(e, Why::Call);
+        if (callee.first == 0 || member_name == 0 || (callee.tok > 0 && tok_is(s, callee.tok - 1, Tok::ColonColon))) return fail(e, Why::Call);
         // An object that is no variable, "S{p, n}.f()" or "g().f()": made here, then its
         // function run on it.
         Value made = {};
@@ -8226,7 +8242,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         }
         if (oc.kind != TypeKind::Record && object.kind == NodeKind::Name && !arrow) oc = held_class(e, callee.first, depth);
         Why why = Why::None;
-        if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name.ident, &found, &inst, &why, 0) != Found::Yes) return fail(e, Why::Call);
+        if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, member_name, &found, &inst, &why, 0) != Found::Yes) return fail(e, Why::Call);
         // The object, where it is one held here (a constant's, or a local's): what the
         // function's body reads of "this".
         Eval probe = *e;
@@ -9418,7 +9434,7 @@ static bool eval_operand(Eval* e, u32 node, Tok op, Value* out, u32 depth) {
 // "a op b" of a binary operator (Eval's own case, with or without cells for objects).
 // Whether the expression at `node` is a call or a constructor, or what is read of what one
 // makes ("A1{v}.w[0]", "f().x"): evaluated, it makes an object, which needs cells.
-static bool makes_object(Sema* s, u32 node) {
+static bool makes_object(Sema* s, u32 node, Env env) {
     for (u32 steps = 0; node != 0 && steps < 16; ++steps) {
         const Node& n = s->p->nodes.data[node];
         if (n.kind == NodeKind::Call || n.kind == NodeKind::Construct) return true;
@@ -9430,12 +9446,18 @@ static bool makes_object(Sema* s, u32 node) {
             QualType type = decl_type(s, n.ref, 0);
             return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record;
         }
+        // (A template parameter of a class type, "v == w": the object it is, read into cells.)
+        TArg arg = {};
+        if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::TemplateValueParam && find_binding(s, env.inst, n.ref, &arg) &&
+            arg.kind == ArgKind::Value && arg.reserved == kArgObject) {
+            return true;
+        }
         // ("a <=> b", whose result is an object of a comparison category, even of numbers.)
         if (n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::Spaceship) return true;
         if (n.kind == NodeKind::Binary && n.first != 0) {
             // (An operator of objects, "(a & b) == 0" of a class's operator&.)
             u32 right = s->p->nodes.data[n.first].next;
-            return makes_object(s, n.first) || (right != 0 && makes_object(s, right));
+            return makes_object(s, n.first, env) || (right != 0 && makes_object(s, right, env));
         }
         if (n.kind != NodeKind::Member && n.kind != NodeKind::Subscript && n.kind != NodeKind::Paren) return false;
         node = n.first;
@@ -9926,7 +9948,12 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         }
         if (ok) ok = ft.c == 1 ? run_operator_at(e, fn, fn_inst, fn_type, args + 1, nodes + 1, 1, args[0], out, depth, named + 1, named_types + 1) : run_operator_at(e, fn, fn_inst, fn_type, args, nodes, 2, Value{}, out, depth, named, named_types);
         if (ok && negated) *out = bool_value(s, !is_true(s, *out));
-        if (ok && three_way) {
+        if (ok && three_way && !is_record_value(s, *out)) {
+            // (An "operator<=>" of the program's that gives a number: that number compared with 0.)
+            const i64 given = out->is_unsigned ? static_cast<i64>(out->bits) : as_signed(*out);
+            const i64 order = reversed ? -given : given;
+            *out = bool_value(s, op == Tok::Less ? order < 0 : op == Tok::Greater ? order > 0 : op == Tok::LessEqual ? order <= 0 : order >= 0);
+        } else if (ok && three_way) {
             // Which of the category's constants it is: less, equivalent, greater or unordered.
             QualType category = canonical(s, out->type) & ~kQualMask;
             int order = 2;
@@ -10648,7 +10675,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (e->cells == nullptr && op != Tok::AmpAmp && op != Tok::PipePipe && right != 0) {
                 // Outside any call, of objects calls or constructors make ("A::value() ==
                 // B::value()" of classes, by their operator==): cells for them, gone after.
-                bool makes = makes_object(s, n.first) || makes_object(s, right);
+                bool makes = makes_object(s, n.first, e->env) || makes_object(s, right, e->env);
                 if (makes) {
                     Eval probe = *e;
                     if (eval_binary_plain(&probe, node, n, out, depth)) {
@@ -10808,6 +10835,8 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             // sizeof...(Ts): the parameter is the token inside the parentheses.
             u32 name_tok = n.tok + 3;
             u32 decl = name_tok < s->p->toks.count && tok_is(s, n.tok + 1, Tok::Ellipsis) ? s->p->tok_ref.data[name_tok] : 0;
+            // (Of a lambda's capture pack: as long as the pack it is made from.)
+            decl = init_capture_source(s->p, decl);
             if (decl != 0 && s->p->decls.data[decl].kind == DeclKind::Param && (s->p->decls.data[decl].flags & kDeclPack)) {
                 // (A lambda's "auto&&... Values", bound for one call: how many it is given.)
                 for (u32 i = s->pack_subs.count; i-- > 0;) {
@@ -10964,7 +10993,8 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                     return true;
                 }
                 const TypeKind target_kind = canonical_type(s, target).kind;
-                if ((target_kind == TypeKind::Builtin || target_kind == TypeKind::Enum) && n.kind != NodeKind::Construct) return cast_by_conversion(e, v, operand, target, true, out, depth);
+                // ("bool(v)" and "int{v}" as "static_cast<bool>(v)".)
+                if (target_kind == TypeKind::Builtin || target_kind == TypeKind::Enum) return cast_by_conversion(e, v, operand, target, true, out, depth);
                 if (e->cells == nullptr || canonical_type(s, target).kind != TypeKind::Record || n.kind == NodeKind::CStyleCast ||
                     kw_at(s, n.tok) != Kw::static_cast_) {
                     return fail(e, Why::Constant);
@@ -12138,6 +12168,14 @@ bool eval_floating_node(Sema* s, u32 node, Env env, double* out) {
     Eval e = {s, env, Why::None, nullptr, 0};
     Value v = {};
     if (!eval(&e, node, &v, 0) || v.object != 0 || v.width == 0) return false;
+    *out = number_double(s, v);
+    return true;
+}
+
+bool decl_floating(Sema* s, u32 decl, u32 inst, double* out) {
+    Value v = {};
+    Why why = Why::None;
+    if (!decl_value_any(s, decl, inst, &v, &why) || v.object != 0 || v.width == 0) return false;
     *out = number_double(s, v);
     return true;
 }

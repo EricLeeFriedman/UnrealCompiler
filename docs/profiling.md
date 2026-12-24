@@ -117,7 +117,7 @@ Each line is one JSON object with `"v":1` and a `stage`:
     - `write_us`: the module, the share index, the dependency file, and freeing the frontend's memory.
     - `share_apply_us`: the share step's decisions, in the second half.
     - `llvm_us`: the clang process that makes the object.
-  - Only with `UCC_BACKEND=ours` ([self-host.md](self-host.md#the-switch)):
+  - Only when our own backend is asked for the object, as the package's `backend = auto` does ([self-host.md](self-host.md#the-switch)):
     - `backend`: who made the object, `ours` or `llvm`.
     - `backend_us`: a phase like those above: our own backend, also when it gave up and LLVM made the
       object. Its parts are `backend_read_us`, `backend_codegen_us` and `backend_object_us` (laying out

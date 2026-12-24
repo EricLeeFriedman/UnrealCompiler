@@ -541,15 +541,19 @@ Mem data_address(FnCg* c, Operand o, u16 flags) {
     return m;
 }
 
-// A vector of i1 that is a byte for each in the frame.
-bool is_bool_vector(FnCg* c, TypeId t) { return is_vector(c, t) && type_info(c, t).cls == C_MEM && vec_info(c, t).bits == 1; }
-
 }  // namespace
+
+bool is_packed_vector(FnCg* c, TypeId t) {
+    if (!is_vector(c, t) || type_info(c, t).cls != C_MEM) return false;
+    const VecInfo v = vec_info(c, t);
+    return v.kind == TY_INT && v.bits % 8;
+}
 
 void check_whole_bytes(FnCg* c, TypeId t) {
     if (!is_vector(c, t)) return;
     const VecInfo v = vec_info(c, t);
-    if (v.kind == TY_INT && v.bits % 8 && v.bits != 1) cg_fail(c, "a vector of i%u read as its bits, or in memory", v.bits);
+    const bool fits = v.bits == 1 || (v.count * v.bits <= 64 && std::has_single_bit(v.stride) && v.stride <= 8);
+    if (v.kind == TY_INT && v.bits % 8 && !fits) cg_fail(c, "a vector of i%u read as its bits, or in memory", v.bits);
 }
 
 void gen_load(FnCg* c, u32 i, const Inst& inst) {
@@ -574,8 +578,8 @@ void gen_load(FnCg* c, u32 i, const Inst& inst) {
         return;
     }
     check_whole_bytes(c, inst.type);
-    if (is_bool_vector(c, inst.type)) {
-        gen_bool_vector_load(c, i, inst);
+    if (is_packed_vector(c, inst.type)) {
+        gen_packed_vector_load(c, i, inst);
         return;
     }
     Mem m = data_address(c, inst.a, inst.flags);
@@ -587,6 +591,11 @@ void gen_load(FnCg* c, u32 i, const Inst& inst) {
     consume_address(c, inst.a);
     // (The address's own register will do for what is read through it, once nothing else needs it.)
     Reg to = def_reg(c, i, m.kind == MEM_BASE && m.index == NO_REG ? m.base : NO_REG);
+    if (inst.flags & LOAD_SIGNED) {
+        x_rm(&c->a, inst.type == T_I32 ? X_MOVSXD : x_size(inst.type == T_I8 ? X_MOVSX8 : X_MOVSX16, 8), to, m);
+        def_done(c, i);
+        return;
+    }
     load_scalar(c, to, m, inst.type);
     def_done(c, i, v->cls == C_GPR ? VF_ZX : u8{0});
 }
@@ -620,8 +629,28 @@ void gen_update(FnCg* c, const Inst& store, const Inst& made) {
 
 }  // namespace
 
+void store_part(FnCg* c, const Inst& store) {
+    VectorPart part = {};
+    part_of_vector(c, c->insts[op_payload(store.a) - 1], &part);
+    const u32 size = type_info(c, store.type).store;
+    const Mem m = data_address(c, store.b, store.flags);
+    Reg from = use_reg(c, part.vector, part.type);
+    bool high = size == 8;
+    for (u32 k = 0; k < 8; k++) high &= part.bytes[k] == 0xFF || part.bytes[k] == k + 8;
+    if (!part.low && !high) {
+        const Reg own = take_x(c);
+        shuffle_bytes(c, own, from, from, part.bytes, false, false);
+        from = own;
+    }
+    if (!part.low && high) x_rm(&c->a, X_MOVHPS_ST, from, m);
+    else x_store(&c->a, size, m, from);
+    consume(c, store.a);
+    consume_address(c, store.b);
+}
+
 void gen_store(FnCg* c, u32 i, const Inst& inst) {
     (void)i;
+    if (inst.sub) return;
     Asm* a = &c->a;
     const TyInfo ti = type_info(c, inst.type);
     if (u32 n = promoted(c, inst.b)) {
@@ -647,10 +676,11 @@ void gen_store(FnCg* c, u32 i, const Inst& inst) {
         consume_address(c, inst.b);
         return;
     }
+    if (is_deferred(c, inst.a, OP_SHUFFLEVECTOR)) return store_part(c, inst);
     if (is_value(inst.a) && (value_of(c, inst.a)->flags & VF_DEFERRED)) return gen_update(c, inst, c->insts[op_payload(inst.a) - 1]);
     check_whole_bytes(c, inst.type);
-    if (is_bool_vector(c, inst.type)) {
-        gen_bool_vector_store(c, inst);
+    if (is_packed_vector(c, inst.type)) {
+        gen_packed_vector_store(c, inst);
         return;
     }
     Mem m = data_address(c, inst.b, inst.flags);
@@ -1057,6 +1087,23 @@ u32 takers_of(const FnCg* c, u32 i) {
     return uses == v.uses ? count : 0;
 }
 
+// Which of the `after` instructions that take apart what cmpxchg `i` gives is whether it was done, if only the jump asks that
+// which comes next, with nothing between them that would change the flags; or 0.
+u32 asked_by_jump(const FnCg* c, u32 i, u32 after) {
+    const Block& b = c->blocks[c->block];
+    const u32 end = b.first_inst + b.inst_count - 1;
+    const Inst& jump = c->insts[end];
+    if (jump.op != OP_CONDBR || jump.b == jump.type || !is_value(jump.a)) return 0;
+    const u32 asked = op_payload(jump.a) - 1;
+    if (asked <= i || asked > i + after || c->extra[c->insts[asked].b + 2] != 1 || c->values[asked].uses != 1 || (c->values[asked].flags & VF_CROSS)) return 0;
+    for (u32 j = i + 1; j < end; j++) {
+        const bool takes = j <= i + after;
+        if (takes && j != asked && !(c->values[j].flags & VF_DEAD) && c->extra[c->insts[j].b + 2] == 1) return 0;
+        if (!takes && !(c->values[j].flags & (VF_DEAD | VF_LAZY | VF_FOLDED))) return 0;
+    }
+    return asked;
+}
+
 }  // namespace
 
 void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
@@ -1095,7 +1142,8 @@ void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
     Reg next = use_reg(c, x[2], inst.type);
     lock_cmpxchg(a, ti.store, m, next);
     if (const u32 after = takers_of(c, i)) {
-        setcc(a, CC_E, SCRATCH);
+        const u32 asked = asked_by_jump(c, i, after);
+        if (!asked) setcc(a, CC_E, SCRATCH);
         consume_address(c, x[0]);
         consume(c, x[1]);
         consume(c, x[2]);
@@ -1103,6 +1151,10 @@ void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
             if (c->values[j].flags & VF_DEAD) continue;
             if (c->extra[c->insts[j].b + 2] == 0) {
                 def_from(c, j, RAX);
+                continue;
+            }
+            if (j == asked) {
+                c->values[j].flags |= VF_DEFERRED;
                 continue;
             }
             const Reg to = def_reg(c, j);

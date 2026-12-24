@@ -4,7 +4,8 @@
 // from block to block, and while the code is generated each value is looked up before every instruction: in the
 // register it has for itself, in the one it is in for now, or in the frame. Nothing here has any influence on the code.
 //
-// A value is gone once nothing uses it any more, and then its variable has no place until it is given another one.
+// A value is gone once nothing uses it any more, and then its variable has no place until it is given another one. A
+// variable that only ever has one value, a constant, is said to be that (write_var_constants).
 #include "backend/cg.h"
 
 #include <algorithm>
@@ -45,13 +46,23 @@ u32 home_until(const FnCg* c, const NotedValues* n, u32 var_index, u32 position,
 struct Place { u32 until; i32 offset; u8 reg, is_float, base; };
 bool same(const Place& x, const ActiveValue& y) { return x.reg == y.reg && x.offset == y.offset && x.is_float == y.is_float && x.base == y.base; }
 
+// Whether a value fills the byte a debugger reads: an i1, which a bool may be, can have anything above it.
+bool fills_byte(const FnCg* c, u32 at) {
+    const Inst& inst = c->insts[at];
+    if (inst.type != T_I1 || (c->values[at].flags & VF_ZX)) return true;
+    u32 attrs = 0;
+    if (at < c->f->arg_count) attrs = inst.a;
+    else if (inst.op == OP_CALL || inst.op == OP_INVOKE) attrs = reinterpret_cast<const CallWords*>(c->extra + inst.a)->ret_attrs;
+    return attrs && (c->m->param_attrs[attrs].flags & PA_ZEROEXT);
+}
+
 Place find_place(const FnCg* c, Operand value, u32 i) {
     Place place = {};
     place.reg = VAR_NOWHERE;
     if (!is_value(value)) return place;
     const u32 at = op_payload(value) - 1;
     const Value& v = c->values[at];
-    if (v.flags & (VF_LAZY | VF_FOLDED | VF_DEFERRED | VF_DEAD)) return place;
+    if ((v.flags & (VF_LAZY | VF_FOLDED | VF_DEFERRED | VF_DEAD)) || !fills_byte(c, at)) return place;
     const Reg home = home_reg(c, &v);
     if (home != NO_REG) place.until = home_until(c, c->places, v.var, c->at, i);
     if (place.until) place.reg = home;
@@ -385,6 +396,7 @@ void begin_value(FnCg* c, NotedValues* n, u32 fragment, Operand value, u32 i, u3
 void begin_argument(FnCg* c, NotedValues* n, const NotedValue& note, u32 at) {
     if (!is_value(note.value) || op_payload(note.value) > min_of(c->f->arg_count, 4u) || !arguments_are_simple(c)) return;
     const u32 k = op_payload(note.value) - 1;
+    if (!fills_byte(c, k)) return;
     const bool is_float = c->values[k].cls == C_XMM;
     const Reg reg = is_float ? ARG_XMM[k] : ARG_GPR[k];
     const Place place = find_place(c, note.value, note.at);
@@ -503,6 +515,40 @@ void write_var_ranges(FnCg* c, u32 shift, u32 first_var) {
         place->reg = VAR_IN_RANGES;
         place->first_range = start;
         place->range_count = k - start;
+    }
+}
+
+namespace {
+
+bool noted_integer(const FnCg* c, Operand value, i64* out) {
+    if (op_kind(value) == OPK_IMM) {
+        *out = op_imm_value(value);
+        return true;
+    }
+    if (op_kind(value) != OPK_CONST) return false;
+    const Const& k = c->m->consts[op_payload(value)];
+    if (k.kind != CK_INT && k.kind != CK_ZERO) return false;
+    *out = k.kind == CK_INT ? static_cast<i64>(k.bits) : 0;
+    return true;
+}
+
+}  // namespace
+
+void write_var_constants(FnCg* c, u32 first_var) {
+    const Slice<const DebugNote> notes = {c->m->debug_notes.data + c->f->first_debug_note, c->f->debug_note_count};
+    // (One that is a constant only for a while has no place then: CodeView has a constant's value for a whole scope.)
+    u8* differs = push_array_zero<u8>(c->scratch, u64{c->f->debug_var_count} + 1);
+    for (const DebugNote& note : notes) {
+        VarPlace* place = &c->cg->vars[first_var + note.var];
+        if ((place->reg != VAR_NOWHERE && place->reg != VAR_CONSTANT) || differs[note.var]) continue;
+        i64 value = 0;
+        const u32 unused = 64 - min_of(note.size, 8u) * 8;
+        differs[note.var] = (note.flags & NOTE_PART) || (place->node & DEBUG_VAR_POINTER) || !note.size || note.size > 8 || !noted_integer(c, note.value, &value);
+        value = static_cast<i64>(static_cast<u64>(value) << unused) >> unused;
+        if (place->reg == VAR_CONSTANT && place->value != value) differs[note.var] = 1;
+        place->reg = differs[note.var] ? VAR_NOWHERE : VAR_CONSTANT;
+        place->value = value;
+        place->size = static_cast<u8>(note.size);
     }
 }
 

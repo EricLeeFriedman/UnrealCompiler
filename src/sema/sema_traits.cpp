@@ -2311,6 +2311,15 @@ bool is_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result, Why*
     return true;
 }
 
+// Whether the class has virtual functions and a destructor that is not virtual, and is not final: deleting a pointer to
+// it does not destroy what a derived class adds. Not where that cannot be told.
+bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst) {
+    u32 facts = 0;
+    Why why = Why::None;
+    if (!class_facts(s, decl, inst, &facts, &why, 0) || (facts & (kClassUnknown | kClassVirtualDtor | kClassFinal))) return false;
+    return (facts & kClassPolymorphic) != 0;
+}
+
 bool is_direct_base(Sema* s, Entity derived, Entity base) {
     u32 def = 0;
     u32 env = 0;

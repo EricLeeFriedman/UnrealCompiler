@@ -108,6 +108,9 @@ void consume_args(FnCg* c, const CallWords* call, const CallArg* args) {
 
 constexpr i64 INLINE_COPY = 128;  // bytes: a longer copy is a call
 
+// Whether so many bytes are read by one instruction, before any is written.
+bool moves_at_once(i64 size) { return size == 0 || size == 1 || size == 2 || size == 4 || size == 8 || size == 16; }
+
 void gen_memcpy(FnCg* c, const CallArg* args) {
     i64 size = 0;
     if (const_int(c, args[2].value, args[2].type, &size) && size >= 0 && size <= INLINE_COPY) {
@@ -115,7 +118,7 @@ void gen_memcpy(FnCg* c, const CallArg* args) {
             Mem to = use_address(c, args[0].value), from = use_address(c, args[1].value);
             copy_mem(c, to, from, static_cast<u32>(size));
         }
-        for (u32 k = 0; k < 3; k++) consume(c, args[k].value);
+        for (u32 k = 0; k < 2; k++) consume_address(c, args[k].value);
         return;
     }
     call_library(c, "memcpy", args, 3);
@@ -130,7 +133,7 @@ void gen_memmove(FnCg* c, const CallArg* args) {
         call_library(c, "memmove", args, 3);
         return;
     }
-    if (size == 0 || size == 16 || (size <= 8 && !(size & (size - 1)))) {
+    if (moves_at_once(size)) {
         gen_memcpy(c, args);
         return;
     }
@@ -151,7 +154,7 @@ void gen_memmove(FnCg* c, const CallArg* args) {
         mov_mr(a, part, to, SCRATCH);
         mov_mr(a, part, mem_plus(to, second), r);
     }
-    for (u32 k = 0; k < 3; k++) consume(c, args[k].value);
+    for (u32 k = 0; k < 2; k++) consume_address(c, args[k].value);
 }
 
 void gen_memset(FnCg* c, const CallArg* args) {
@@ -173,7 +176,7 @@ void gen_memset(FnCg* c, const CallArg* args) {
             }
         }
     }
-    for (u32 k = 0; k < 3; k++) consume(c, args[k].value);
+    consume_address(c, args[0].value);
 }
 
 // A float or double, for which there are the instructions of a vector: it is the first lane of one.
@@ -280,9 +283,11 @@ void gen_lane_call(FnCg* c, u32 i, const Inst& inst, u32 op, const CallWords* ca
         Reg x = use_reg(c, args[0].value, args[0].type);
         consume_args(c, call, args);
         Reg to = def_reg(c, i, x);
-        if (to != x) alu_rr(a, ALU_XOR, 4, to, to);  // (some processors wait for what was there)
+        // (Some processors wait for what was there, which costs most where one number after the other is counted. For tzcnt
+        // those are from before 2015.)
+        if (to != x && op != LN_CTTZ) alu_rr(a, ALU_XOR, 4, to, to);
         x_rr(a, x_size(population ? X_POPCNT : op == LN_CTTZ ? X_TZCNT : X_BSR, ti.size), to, x);
-        if (op == LN_CTLZ) alu_ri(a, ALU_XOR, 4, to, static_cast<i32>(ti.bits) - 1);
+        if (op == LN_CTLZ && !turned_back(c, i)) alu_ri(a, ALU_XOR, 4, to, static_cast<i32>(ti.bits) - 1);
         def_done(c, i, VF_ZX);
         return;
     }
@@ -528,22 +533,57 @@ u8 intrinsic_lane_kind(u32 which) {
     return e.special == IN_LANE ? e.op : u8{LN_NONE};
 }
 
-bool intrinsic_calls(u32 which) {
+u32 intrinsic_x86_registers(u32 which) { return which >= X86_FIRST && which != NOT_KNOWN ? x86_registers(which - X86_FIRST) : ~0u; }
+
+u32 copied_in_place(FnCg* c, const CallWords* call, u32 which) {
+    const u32 special = entry_of(which).special;
+    if (special != IN_MEMCPY && special != IN_MEMMOVE && special != IN_MEMSET) return 0;
+    const CallArg* args = reinterpret_cast<const CallArg*>(reinterpret_cast<const u32*>(call) + CALL_WORDS);
+    i64 size = 0, value = 0;
+    if (!const_int(c, args[2].value, args[2].type, &size) || size < 0 || size > (special == IN_MEMMOVE ? INLINE_MOVE : INLINE_COPY)) return 0;
+    if (special != IN_MEMSET) return 2;
+    return const_int(c, args[1].value, T_I8, &value);
+}
+
+// Whether the zeroes above the highest bit set, which `bsr` numbers from below, are counted for nothing but its number: "63 - zeroes",
+// which is "zeroes ^ 63" and comes next. It is there already.
+bool turned_back(FnCg* c, u32 i) {
+    if (i + 1 >= c->f->inst_count || c->insts[i].op != OP_CALL || c->values[i].uses != 1 || (c->values[i].flags & VF_CROSS)) return false;
+    const Inst& next = c->insts[i + 1];
+    const TyInfo ti = type_info(c, next.type);
+    i32 with = 0;
+    if (next.op != OP_XOR || next.a != op_value(i + 1) || (ti.bits != 32 && ti.bits != 64) || !const_i32(c, next.b, next.type, &with) || with != static_cast<i32>(ti.bits) - 1) return false;
+    const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + c->insts[i].a);
+    const u32 which = called_intrinsic(c, call);
+    i64 poison = 0;
+    if (!which || call->arg_count != 2 || intrinsic_lane_kind(which) != LN_CTLZ) return false;
+    const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + c->insts[i].a + CALL_WORDS);
+    return const_int(c, args[1].value, args[1].type, &poison) && poison;
+}
+
+bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which) {
+    if (which >= X86_FIRST) return which != NOT_KNOWN && x86_gives_number(which - X86_FIRST);
+    const u32 lane = intrinsic_lane_kind(which);
+    if (lane == LN_CTPOP) return has_feature(c, FA_POPCNT);
+    if (lane != LN_CTTZ && lane != LN_CTLZ) return false;
+    const CallArg* args = reinterpret_cast<const CallArg*>(reinterpret_cast<const u32*>(call) + CALL_WORDS);
+    i64 poison = 0;
+    return const_int(c, args[1].value, args[1].type, &poison) && poison;
+}
+
+bool intrinsic_in_place(u32 which) { return which >= X86_FIRST && which != NOT_KNOWN && x86_in_place(which - X86_FIRST); }
+
+bool intrinsic_takes_signs(u32 which) { return which >= X86_FIRST && which != NOT_KNOWN && x86_takes_signs(which - X86_FIRST); }
+
+bool intrinsic_calls(FnCg* c, const CallWords* call, u32 which) {
     const Entry e = entry_of(which);
     switch (e.special) {
         case IN_LANE: return e.op > LN_FABS;
         case IN_REDUCE: return e.op >= LN_FP || (e.op >= OP_FADD && e.op <= OP_FREM);
-        case IN_FREXP: case IN_MEMCPY: case IN_MEMMOVE: case IN_MEMSET: case IN_LROUND: case IN_LLROUND: case IN_LRINT: return true;
+        case IN_MEMCPY: case IN_MEMMOVE: case IN_MEMSET: return !copied_in_place(c, call, which);
+        case IN_FREXP: case IN_LROUND: case IN_LLROUND: case IN_LRINT: return true;
         default: return false;
     }
-}
-
-bool copies_here(FnCg* c, u32 which, const CallArg* args) {
-    const u8 special = entry_of(which).special;
-    i64 size = 0, value = 0;
-    if (special != IN_MEMCPY && special != IN_MEMMOVE && special != IN_MEMSET) return false;
-    if (!const_int(c, args[2].value, args[2].type, &size) || size < 0 || size > (special == IN_MEMMOVE ? INLINE_MOVE : INLINE_COPY)) return false;
-    return special != IN_MEMSET || const_int(c, args[1].value, T_I8, &value);
 }
 
 void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 which) {

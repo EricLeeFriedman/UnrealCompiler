@@ -167,11 +167,43 @@ u64 bits_of(const Folder* f, Operand o, TypeId t, u32 depth) {
         case OP_OR: case OP_XOR: return bits_of(f, x->a, t, depth + 1) | bits_of(f, x->b, t, depth + 1);
         case OP_SHL: return by_known() ? (bits_of(f, x->a, t, depth + 1) << v) & all : all;
         case OP_LSHR: return by_known() ? bits_of(f, x->a, t, depth + 1) >> v : all;
-        case OP_CALL: return callee_flags(f->o, call_words(f->b->extra.data, *x)) & SYM_COUNTS ? mask_of(static_cast<u32>(std::bit_width(bits))) : all;
-        case OP_PHI: return x->flags & PHI_NOT_NEGATIVE ? all >> 1 : all;
+        case OP_ADD: case OP_MUL: {
+            // As many as the largest result has, when no result is cut off.
+            const u64 a = bits_of(f, x->a, t, depth + 1), b = a == all ? all : bits_of(f, x->b, t, depth + 1);
+            if (x->op == OP_ADD) return b > all - a ? all : mask_of(static_cast<u32>(std::bit_width(a + b)));
+            return a && b > all / a ? all : mask_of(static_cast<u32>(std::bit_width(a * b)));
+        }
+        case OP_CALL: {
+            const CallWords* call = call_words(f->b->extra.data, *x);
+            if (!(callee_flags(f->o, call) & SYM_COUNTS)) return all;
+            // (All of them, if there may be no bit that is set, or not to count.)
+            const CallArg* args = reinterpret_cast<const CallArg*>(call + 1);
+            const bool never_all = call->arg_count == 2 && int_value(f->m, args[1].value, T_I1, &v) && v != 0;
+            return mask_of(static_cast<u32>(std::bit_width(never_all ? bits - 1 : bits)));
+        }
+        case OP_PHI:
+            if (const u32 known = x->flags >> PHI_MOST_SHIFT & PHI_MOST_MASK) return mask_of(static_cast<u32>(std::bit_width(known - 1)));
+            return x->flags & PHI_NOT_NEGATIVE ? all >> 1 : all;
         default: return all;
     }
 }
+
+// The largest that integer `o` may be, as an unsigned number.
+u64 most_of(const Folder* f, Operand o, TypeId t, u32 depth) {
+    const u64 most = bits_of(f, o, t, 0);
+    const Inst* x = made_by(f, o);
+    if (!x || depth == 3 || f->m->types.data[t].kind != TY_INT) return most;
+    i64 by = 0;
+    if (x->op == OP_SELECT) {
+        const u32* sides = f->b->extra.data + x->b;
+        return min_of(most, max_of(most_of(f, sides[0], t, depth + 1), most_of(f, sides[1], t, depth + 1)));
+    }
+    if (x->op == OP_UREM && int_value(f->m, x->b, t, &by) && by > 0) return min_of(most, static_cast<u64>(by) - 1);
+    if (x->op == OP_ZEXT && f->m->types.data[x->b].kind == TY_INT && int_bits(f->m, x->b) <= 64) return min_of(most, most_of(f, x->a, x->b, depth + 1));
+    if (const u32 known = x->op == OP_PHI ? x->flags >> PHI_MOST_SHIFT & PHI_MOST_MASK : 0) return min_of(most, u64{known} - 1);
+    return most;
+}
+
 u32 low_bits(const Folder* f, Operand o, TypeId t) {
     const u32 bits = int_bits(f->m, t);
     return bits > 64 ? bits : static_cast<u32>(std::bit_width(bits_of(f, o, t, 0)));
@@ -351,6 +383,7 @@ Operand fold_int(Folder* f) {
     Module* m = f->m;
     Inst* inst = f->inst;
     TypeId t = inst->type;
+    if (m->types.data[t].kind == TY_VECTOR) return fold_vector_int(m, f->b, inst);
     if (m->types.data[t].kind != TY_INT) return 0;
     u32 bits = int_bits(m, t);
     if (bits > 64) return 0;
@@ -376,13 +409,33 @@ Operand fold_int(Folder* f) {
             default: return 0;
         }
     }
+    // Nothing moved or divided is nothing.
+    if (has_a && a == 0 && inst->op >= OP_UDIV && inst->op <= OP_ASHR) return op_imm(0);
+    if (has_a && inst->op == OP_SUB && a > 0 && is_pow2(static_cast<u64>(a) + 1) && (bits_of(f, inst->b, t, 0) & ~static_cast<u64>(a)) == 0) {
+        // "63 - n" of an n that is no more than that: nothing is borrowed.
+        *inst = make_inst(OP_XOR, t, inst->b, inst->a);
+        return fold_int(f);
+    }
     if (!has_b) {
+        // "all & ~some" is "all ^ some" when `all` has every bit that `some` has.
+        for (u32 swap = 0; swap < 2 && inst->op == OP_AND; swap++) {
+            const Operand all = swap ? inst->b : inst->a;
+            const Inst* opposite = made_by(f, swap ? inst->a : inst->b);
+            if (!opposite || opposite->op != OP_XOR || !int_value(m, opposite->b, t, &b) || b != (bits == 1 ? 1 : -1)) continue;
+            const Inst *wide = made_by(f, all), *some = made_by(f, opposite->a);
+            const auto has = [&](Operand o) { return is_value(o) && (o == all || (wide && wide->op == OP_OR && (wide->a == o || wide->b == o))); };
+            if (!has(opposite->a) && (!some || some->op != OP_AND || (!has(some->a) && !has(some->b)))) continue;
+            *inst = make_inst(OP_XOR, t, all, opposite->a);
+            return 0;
+        }
         // Two parts of one number put together again.
         const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
         if (inst->op == OP_SUB) {
             if (x && y && x->op == OP_PTRTOINT && y->op == OP_PTRTOINT && t == T_I64) return fold_distance(f, x, y);
             if (x && x->op == OP_ADD && (x->a == inst->b || x->b == inst->b)) return x->a == inst->b ? x->b : x->a;
             if (y && y->op == OP_SUB && y->a == inst->a) return y->b;
+            // (Without some of its bits.)
+            if (y && y->op == OP_AND && y->a == inst->a && int_value(m, y->b, t, &b)) *inst = make_inst(OP_AND, t, inst->a, int_operand(m, t, extend(~static_cast<u64>(b), bits)));
             return 0;
         }
         if (inst->op == OP_ADD) {
@@ -654,6 +707,30 @@ bool ask_exchange(Folder* f) {
     return false;
 }
 
+// Whether two addresses are in two objects of which one at least is a stack slot, the other that or a variable.
+bool is_apart(const Folder* f, Operand a, Operand b) {
+    const Operand addresses[2] = {a, b};
+    Operand objects[2] = {};
+    u32 slots = 0;
+    for (u32 k = 0; k < 2; k++) {
+        i64 offset = 0;
+        address_of(f->m, f->b->insts.data, addresses[k], &objects[k], &offset);
+        const Inst* made = made_by(f, objects[k]);
+        u64 size = 0;
+        if (made && made->op == OP_ALLOCA && fixed_alloca(f->o, *made, &size)) {
+            slots++;
+        } else if (op_kind(objects[k]) == OPK_GLOBAL && f->m->symbols.data[op_payload(objects[k])].kind == SYM_VARIABLE &&
+                   (f->m->symbols.data[op_payload(objects[k])].flags & SF_DEFINED)) {
+            size = f->m->variables.data[f->m->symbols.data[op_payload(objects[k])].body].size;
+        } else {
+            return false;
+        }
+        // (One behind the end may be where the other starts.)
+        if (offset < 0 || static_cast<u64>(offset) >= size) return false;
+    }
+    return slots && objects[0] != objects[1];
+}
+
 Operand fold_icmp(Folder* f) {
     Module* m = f->m;
     Inst* inst = f->inst;
@@ -682,7 +759,16 @@ Operand fold_icmp(Folder* f) {
     if (!has_b && t == T_PTR && (inst->sub == P_EQ || inst->sub == P_NE)) {
         // Two addresses made from one are the same when what was added is.
         Place p = {}, q = {};
-        if (!places_of(f, inst->a, inst->b, &p, &q)) return 0;
+        if (!places_of(f, inst->a, inst->b, &p, &q)) {
+            if (is_apart(f, inst->a, inst->b)) return op_imm(inst->sub == P_NE);
+            // Two that are as far from two others are the same when those are, as the members of two objects.
+            const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
+            i64 far = 0, too = 0;
+            if (!x || !y || x->op != OP_PTRADD || y->op != OP_PTRADD || !int_value(m, x->b, x->type, &far) || !int_value(m, y->b, y->type, &too) || far != too) return 0;
+            inst->a = x->a;
+            inst->b = y->a;
+            return fold_icmp(f);
+        }
         if (p.index == q.index && p.scale == q.scale) return op_imm((p.distance == q.distance) == (inst->sub == P_EQ));
         if (p.distance != q.distance) return 0;
         const Place& more = p.index ? p : q;
@@ -713,9 +799,35 @@ Operand fold_icmp(Folder* f) {
         if (equality && t == T_PTR && never_null(f, inst->a)) return op_imm(inst->sub == P_NE);
     }
     if (inst->sub == P_ULT && b == 1) inst->sub = P_EQ, inst->b = op_imm(0), b = 0, equality = true;
+    if (!equality && bits > 1) {
+        // Nothing is beyond the least and the most, which leaves only the number itself.
+        const bool is_signed = inst->sub >= P_SGT;
+        const u64 with = static_cast<u64>(b) & mask_of(bits), most = is_signed ? mask_of(bits) >> 1 : mask_of(bits), least = is_signed ? most + 1 : 0;
+        const u8 p = is_signed ? static_cast<u8>(inst->sub - P_SGT + P_UGT) : inst->sub;
+        if (with == most && (p == P_UGT || p == P_ULE)) return op_imm(p == P_ULE);
+        if (with == least && (p == P_ULT || p == P_UGE)) return op_imm(p == P_UGE);
+        if (with == most) inst->sub = p == P_ULT ? P_NE : P_EQ, equality = true;
+        else if (with == least) inst->sub = p == P_UGT ? P_NE : P_EQ, equality = true;
+    }
     const Inst* x = made_by(f, inst->a);
     if (!x) return 0;
-    if (const u64 most = bits_of(f, inst->a, t, 0), all = mask_of(bits); !equality && t != T_I1 && most != all) {
+    if (const u32 from = x->op == OP_SEXT && inst->sub >= P_SGT ? int_bits(m, x->b) : 0; from > 1) {
+        // One that was widened is compared as it was, or is on one side of what it never was.
+        if (extend(static_cast<u64>(b), from) != b) return op_imm((b > 0) == (inst->sub == P_SLT || inst->sub == P_SLE));
+        inst->a = x->a;
+        inst->type = x->b;
+        inst->b = int_operand(m, x->b, b);
+        return fold_icmp(f);
+    }
+    if (equality && t != T_I1 && (static_cast<u64>(b) & mask_of(bits) & ~bits_of(f, inst->a, t, 0))) return op_imm(inst->sub == P_NE);
+    if (i64 far = 0; x->op == OP_ADD && (inst->sub == P_ULT || inst->sub == P_UGE) && int_value(m, x->b, t, &far) && far == b) {
+        // The numbers from one up to the last there is.
+        inst->sub = opposite(inst->sub);
+        inst->a = x->a;
+        inst->b = int_operand(m, t, extend(0 - static_cast<u64>(b), bits));
+        return fold_icmp(f);
+    }
+    if (const u64 most = most_of(f, inst->a, t, 0), all = mask_of(bits); !equality && t != T_I1 && most != all) {
         // All the numbers it can be are on one side of this one.
         const u64 with = static_cast<u64>(b) & all;
         const bool is_signed = inst->sub >= P_SGT, same_sign = most <= all >> 1;
@@ -754,7 +866,7 @@ Operand fold_icmp(Folder* f) {
     if (x->op == OP_ADD && int_value(m, x->b, t, &inner)) {
         inst->a = x->a;
         inst->b = int_operand(m, t, extend(static_cast<u64>(b) - static_cast<u64>(inner), bits));
-        return 0;
+        return fold_icmp(f);
     }
     if (x->op == OP_LSHR && int_value(m, x->b, t, &inner) && inner > 0 && inner < static_cast<i64>(bits)) {
         if (inner == static_cast<i64>(bits) - 1 && (b == 0 || b == 1)) {
@@ -786,6 +898,8 @@ Operand fold_icmp(Folder* f) {
     return 0;
 }
 
+}  // namespace
+
 // The bytes of a constant number, or of a vector of numbers, of up to 16. False when they are not known here.
 bool number_bytes(Module* m, Operand o, TypeId t, u8* bytes) {
     const Type type = m->types.data[t];
@@ -805,7 +919,20 @@ bool number_bytes(Module* m, Operand o, TypeId t, u8* bytes) {
     else return false;
     return true;
 }
+
+namespace {
+
 Operand constant_vector(Module* m, TypeId t, const Operand* elems) {
+    // (Zero has one form, which passes and the code generator look for.)
+    const u32 count = static_cast<u32>(m->types.data[t].count);
+    bool zero = true;
+    for (u32 k = 0; k < count && zero; k++) {
+        const TypeId elem = m->types.data[t].elem;
+        i64 v = 0;
+        u64 bits = 0;
+        zero = int_value(m, elems[k], elem, &v) ? v == 0 : float_value(m, elems[k], elem, &bits) && bits == 0;
+    }
+    if (zero && count) return op_const(C_ZERO);
     Const c = {};
     c.kind = CK_AGG;
     c.type = t;
@@ -813,6 +940,8 @@ Operand constant_vector(Module* m, TypeId t, const Operand* elems) {
     m->const_elems.append(elems, static_cast<u32>(m->types.data[t].count));
     return op_const(m->consts.push(c));
 }
+
+}  // namespace
 
 // And the number, or the vector, of bytes. 0 when it is of another kind.
 Operand number_of_bytes(Module* m, TypeId t, const u8* bytes) {
@@ -836,6 +965,8 @@ Operand number_of_bytes(Module* m, TypeId t, const u8* bytes) {
     memcpy(&bits, bytes, t == T_FLOAT ? 4 : 8);
     return float_operand(m, t, bits);
 }
+
+namespace {
 
 Operand fold_cast(Folder* f);
 
@@ -965,6 +1096,9 @@ Operand fold_cast(Folder* f) {
             } else if (x->op == OP_TRUNC && x->b == to && to_bits && to_bits <= 64) {
                 *inst = make_inst(OP_AND, to, x->a, int_operand(m, to, static_cast<i64>(mask_of(from_bits))));
                 return fold_int(f);
+            } else if (x->op == OP_TRUNC && to_bits && to_bits <= 64 && int_bits(m, x->b) <= 64 && (bits_of(f, x->a, x->b, 0) & ~mask_of(from_bits)) == 0) {
+                // (Nothing but zeroes was cut off.)
+                *inst = make_inst(int_bits(m, x->b) > to_bits ? OP_TRUNC : OP_ZEXT, to, x->a, x->b);
             }
             return 0;
         case OP_SEXT:
@@ -1080,6 +1214,9 @@ Operand fold_select(Folder* f) {
         *inst = make_inst(OP_XOR, T_I1, inst->a, op_imm(1));
         return fold_int(f);
     }
+    if (const u32 bits = int_bits(m, inst->type); m->types.data[inst->type].kind == TY_INT && bits >= 8 && bits <= 64 && int_value(m, x[0], inst->type, &yes) && yes == 1 && int_value(m, x[1], inst->type, &no) && no == 0) {
+        *inst = make_inst(OP_ZEXT, inst->type, inst->a, T_I1);
+    }
     return 0;
 }
 
@@ -1140,14 +1277,41 @@ Operand fold_insertelement(Folder* f) {
     const Type type = m->types.data[f->inst->type];
     i64 at = 0;
     if (is_value(x[1]) && spread(f)) return 0;
+    if (u64 zero = 0; float_value(m, x[1], type.elem, &zero) && zero == 0 && int_value(m, x[2], x[3], &at) && at >= 0 && static_cast<u64>(at) < type.count) {
+        // Zero where there is zero already.
+        Operand vector = x[0];
+        for (u32 steps = 0; steps < 8 && is_value(vector); steps++) {
+            const Inst* made = made_by(f, vector);
+            const u32* y = f->b->extra.data + made->a;
+            i64 put = 0;
+            if (made->op != OP_INSERTELEMENT || !int_value(m, y[2], y[3], &put) || put == at) break;
+            vector = y[0];
+        }
+        u64 there = 0;
+        if (float_value(m, constant_element(m, vector, static_cast<u32>(at)), type.elem, &there) && there == 0) return x[0];
+    }
+    if (is_value(x[0]) && (op_kind(x[1]) == OPK_CONST || op_kind(x[1]) == OPK_IMM) && type.count <= 16 && int_value(m, x[2], x[3], &at) && at >= 0 && static_cast<u64>(at) < type.count) {
+        // A constant beside a number put into constants is one of those: { number, 0, 0, 0 } is made at once.
+        const Inst* made = made_by(f, x[0]);
+        const u32* y = made && made->op == OP_INSERTELEMENT ? f->b->extra.data + made->a : nullptr;
+        i64 other = 0;
+        if (y && op_kind(y[0]) == OPK_CONST && is_value(y[1]) && constant_element(m, y[0], 0) && int_value(m, y[2], y[3], &other) && other != at) {
+            Operand elems[16] = {};
+            for (u32 k = 0; k < type.count; k++) elems[k] = k == static_cast<u32>(at) ? x[1] : constant_element(m, y[0], k);
+            // (The place of the number itself is as good as any constant there: zero, if the others are.)
+            if (other >= 0 && static_cast<u64>(other) < type.count) elems[other] = elems[other == 0 ? 1 : 0];
+            const u32 words[4] = {constant_vector(m, f->inst->type, elems), y[1], y[2], y[3]};
+            const u32 first = f->b->extra.count;
+            f->b->extra.append(words, 4);
+            f->inst->a = first;
+            return 0;
+        }
+    }
     if (op_kind(x[0]) != OPK_CONST || is_value(x[1]) || x[1] == 0 || !int_value(m, x[2], x[3], &at) || at < 0 || static_cast<u64>(at) >= type.count) return 0;
     if (type.count > 16 || !constant_element(m, x[0], 0)) return 0;
-    Const c = {};
-    c.kind = CK_AGG;
-    c.type = f->inst->type;
-    c.bits = m->const_elems.count;
-    for (u32 k = 0; k < type.count; k++) m->const_elems.push(k == static_cast<u32>(at) ? x[1] : constant_element(m, x[0], k));
-    return op_const(m->consts.push(c));
+    Operand elems[16] = {};
+    for (u32 k = 0; k < type.count; k++) elems[k] = k == static_cast<u32>(at) ? x[1] : constant_element(m, x[0], k);
+    return constant_vector(m, f->inst->type, elems);
 }
 
 // A shuffle whose lanes all come from one vector has that first and nothing second, and is of what that one is a
@@ -1194,8 +1358,69 @@ void shuffle_one(Folder* f) {
 }
 
 // A shuffle that leaves a vector as it is, or one of constants.
+// Whether a shuffle of two vectors of four lanes of 32 bits is one instruction.
+bool is_one_step(const u32* lanes) {
+    const auto of = [&](u32 k) { return lanes[k] == ~0u ? ~0u : lanes[k] / 4; };
+    const auto both = [&](u32 a, u32 b) { return of(a) == ~0u || of(b) == ~0u || of(a) == of(b); };
+    if (both(0, 1) && both(2, 3)) return true;
+    bool in_place = true;
+    for (u32 k = 0; k < 4; k++) in_place &= lanes[k] == ~0u || lanes[k] % 4 == k;
+    if (in_place) return true;
+    // Two neighbours of each, one from the one and one from the other in turn.
+    for (u32 high = 0; high < 2; high++) {
+        bool fits = both(0, 2) && both(1, 3);
+        for (u32 k = 0; k < 4; k++) fits &= lanes[k] == ~0u || lanes[k] % 4 == 2 * high + k / 2;
+        if (fits) return true;
+    }
+    return false;
+}
+
+// A shuffle of shuffles that takes its lanes from two vectors in all is one of those two, if that is one instruction.
+void shuffle_two(Folder* f) {
+    Module* m = f->m;
+    Array<u32>* extra = &f->b->extra;
+    const TypeId type = f->inst->type;
+    const u32* x = extra->data + f->inst->a;
+    if (m->types.data[type].count != 4 || x[2] != type || type_size(m, type) != 16) return;
+    // (Through both; or one, when the other's are of too many.)
+    for (u32 through = 3; through; through--) {
+        const u32* y[2] = {};
+        for (u32 s = 0; s < 2; s++) {
+            const Inst* made = (through >> s & 1) && is_value(x[s]) ? made_by(f, x[s]) : nullptr;
+            if (made && made->op == OP_SHUFFLEVECTOR && extra->data[made->a + 2] == type) y[s] = extra->data + made->a;
+        }
+        if (!y[0] && !y[1]) continue;
+        Operand sources[2] = {};
+        u32 count = 0, lanes[4] = {};
+        bool fits = true;
+        for (u32 k = 0; k < 4 && fits; k++) {
+            lanes[k] = ~0u;
+            u32 lane = x[3 + k];
+            if (lane == ~0u) continue;
+            Operand source = x[lane / 4];
+            if (const u32* inner = y[lane / 4]) {
+                lane = inner[3 + lane % 4];
+                if (lane == ~0u) continue;
+                source = inner[lane / 4];
+            }
+            u32 s = 0;
+            while (s < count && sources[s] != source) s++;
+            fits = s < 2;
+            if (fits && s == count) sources[count++] = source;
+            lanes[k] = 4 * s + lane % 4;
+        }
+        if (!fits || count == 0 || !is_one_step(lanes)) continue;
+        const u32 words[7] = {sources[0], count == 2 ? sources[1] : op_const(C_UNDEF), type, lanes[0], lanes[1], lanes[2], lanes[3]};
+        const u32 first = extra->count;
+        extra->append(words, 7);
+        f->inst->a = first;
+        return;
+    }
+}
+
 Operand fold_shuffle(Folder* f) {
     Module* m = f->m;
+    shuffle_two(f);
     shuffle_one(f);
     const u32* x = f->b->extra.data + f->inst->a;
     const TypeId type = f->inst->type;
@@ -1238,6 +1463,12 @@ bool is_not_negative(Opt* o, Body* b, Operand value, TypeId t) {
     const Folder f = {o, o->m, b, nullptr};
     const u32 bits = int_bits(o->m, t);
     return bits && bits <= 64 && bits_of(&f, value, t, 0) <= mask_of(bits) >> 1;
+}
+
+u64 most_of(Opt* o, Body* b, Operand value, TypeId t) {
+    const Folder f = {o, o->m, b, nullptr};
+    const u32 bits = int_bits(o->m, t);
+    return bits && bits <= 64 ? most_of(&f, value, t, 0) : ~u64{0};
 }
 
 Operand fold_inst(Opt* o, Body* b, Inst* inst) {

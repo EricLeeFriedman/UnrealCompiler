@@ -1,7 +1,8 @@
 # The baseline code generator
 
 `ucc-backend compile module.ll -o module.obj` turns a module of [our IR](ir.md) into a Windows x64
-object, with no LLVM in it. It is the fast, unoptimised half of our own backend: one pass over
+object, with no LLVM in it. It is the second half of our own backend, after [the optimizer](optimizer.md),
+and all of it when nothing is optimized (`/Od`): one pass over
 each function that chooses instructions, assigns registers and writes bytes together. The design
 is described where it is written, at the top of `src/backend/codegen.cpp`; this page says what the
 parts are, what is not generated yet, and how it is tested.
@@ -14,6 +15,7 @@ parts are, what is not generated yet, and how it is tested.
 | `cg_scalar.cpp`, `cg_memory.cpp`, `cg_call.cpp` | Integers and floats; loads, stores, atomics and block copies; calls, returns and variable arguments |
 | `cg_vector.cpp`, `cg_vector_cast.cpp`, `cg_shuffle.cpp` | [Vectors](#vectors): arithmetic, compares and selects; conversions and masks; shuffles, inserts and extracts |
 | `cg_loop_const.cpp` | Which constants an innermost loop keeps in registers |
+| `cg_layout.cpp` | After the pass: where the parts of a loop go |
 | `cg_wide.cpp`, `cg_lane.cpp` | Integers over 64 bits and aggregates; everything else, a lane at a time |
 | `cg_intrinsic.cpp`, `cg_x86.cpp` | `llvm.*` and `llvm.x86.*` |
 | `cg_eh.cpp` | Exceptions: funclets, the states of calls, and the tables Windows unwinds by ([below](#exceptions)) |
@@ -22,7 +24,7 @@ parts are, what is not generated yet, and how it is tested.
 | `coff.h`, `coff.cpp` | The object writer: sections, COMDATs, symbols, relocations, `.pdata` and `.xdata` |
 | `cg_debug.cpp`, `codeview.h`, `codeview.cpp`, `codeview_types.h`, `codeview_types.cpp`, `blake3.h`, `blake3.cpp`, `metadata.h`, `metadata.cpp` | [Debug information](#debug-information): the symbols, the types, the hash of a type, and reading the metadata nodes they come from |
 | `coro.h`, `coro.cpp` | Before all of it: coroutines made into ordinary functions ([coroutines.md](coroutines.md)) |
-| `compile.h`, `compile.cpp` | The steps in a row, as `ucc.exe` calls them with `UCC_BACKEND=ours` ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
+| `compile.h`, `compile.cpp` | The steps in a row, as `ucc.exe` calls them when our backend makes the object ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
 
 ## Smaller and faster forms
 
@@ -32,26 +34,51 @@ parts are, what is not generated yet, and how it is tested.
   of a function is, those that go less than 128 bytes are made two bytes long and the rest moves up
   (`shorten_jumps` in `codegen.cpp`). One to what comes next is left out. The no-ops that put a loop at a multiple of 16 are counted anew there, from the
   start of the prologue, so none are run on the way in. A function with inline assembly keeps the long ones.
+  A jump to an epilogue of at most 10 bytes becomes that epilogue. A branch to a block with nothing in it goes to the block after (`pass_block`).
+  When the phis on one way out of a branch get no more than two constants, addresses or copies, they are written before the jump, unless the other way
+  still reads what is in their registers (`sets_before_jump`): that saves a jump around them.
+- **Going on to a virtual function** (`gen_steps` in `codegen.cpp`): what a pointer to a virtual member function points to loads the
+  function through its first argument and jumps there with everything as it came. That is three instructions with rax alone, and nothing is
+  stored; any other function that passes `...` on keeps its argument registers in memory meanwhile.
+- **Loops with a branch in them** (`turn_loops` in `cg_layout.cpp`): the last block, which goes back to the start, is moved before
+  the first when something in the loop jumps to it. Each time around then takes one jump instead of two, and a processor
+  gets past one taken jump in a cycle at most. What is done only on a way out of the loop, and is jumped over otherwise, goes to the end of the function. Only innermost
+  loops of up to 1024 bytes, in functions without exceptions.
+  A block that returns from the middle of a loop comes last in the function (`returns_from` in `order_blocks`), so the loop goes on into what follows it.
+- **Two loops that start with the same block**, one in the other, are told apart by a phi that stays as it is on the inner one's
+  way back (`inner_end` in `cg_analyze.cpp`), so what the inner one uses counts for more and it is the one that is turned.
+- **Names for registers**: the low bits of a value are its own register under another name. A value made only for such a name
+  gets a register of its own only when the name has one too (`loses_its_name`), or it would be given away too early.
+- **What a later block passes to a call** is made in the call's register too (`passed_registers`), as in `if (p) Free(p)`: also in one that
+  an argument of the function is in, from where that ends (`left_by_arguments`, `FnCg::leaving`).
+- **Where arguments of a call are made** (`find_passed`): a value that is passed in a register is made in that register if it is
+  free, and so is what it is made from in place.
 - **Loads and bit tests.** A load with one use is part of the instruction that uses it (`add`, `cmp`, `mulsd` and the like
   can read memory, and so can a widening with the sign), when nothing between the two writes memory (`used_from_memory` in `cg_analyze.cpp`). An `and` that is only
   compared with zero is a `test` (`only_tested`). A vector is read by the instruction too when its load says that the
   address is a multiple of 16. If all that use a loaded vector want single lanes or shuffles of it, each reads what it wants from
-  memory (`lanes_from_memory`): a lane twice is one `movddup`.
+  memory (`lanes_from_memory`): a lane twice is one `movddup`. So is a vector of 8 bytes that is wanted twice (`takes_half`).
+- **Numbers changed in memory.** `x += y`, `-=`, `&=`, `|=` and `^=` of an integer in memory are one instruction, which the store makes:
+  when what is stored is only for it, one operand was loaded from the same address, only for this, and nothing in between
+  writes memory (`only_changes_memory` in `cg_analyze.cpp`, `change_in_memory` in `cg_memory.cpp`).
 - **Division of 64 bits** by a number that is not a constant looks first whether both fit in 32, which takes many
   processors a fraction of the time.
 - **Compare-and-swap.** When all that is used of a `cmpxchg` is taken from it by the `extractvalue`s right after it, they
-  are made with it (`takers_of` in `cg_memory.cpp`), and its result is never in memory. An `atomicrmw` whose old value
+  are made with it (`takers_of` in `cg_memory.cpp`), and its result is never in memory. When only the jump after it asks whether it was done, the processor's flag answers that (`asked_by_jump`). An `atomicrmw` whose old value
   nobody uses is one instruction with `lock`.
 - **The smaller and the larger of two floats**, a select by a compare of the same two, is `minss` or `maxss` where the
   answer for zeros and for what is not a number is the same (`gen_min_max` in `cg_scalar.cpp`).
 - **Multiplication by 3, 5 or 9** times a power of two is a `lea` and a shift.
+- **A constant that needs 64 bits** is made in the register of the result, or in the reserved one, and takes none from a variable.
 - **`getelementptr`** is one `lea` into the register the address is wanted in, when it has one index that changes.
 
 ## Vectors
 
 A vector of 128 bits is in a register, and a longer or shorter one in the frame, where it is worked on
 16 bytes at a time. Which instructions may be used follows from the function's target features
-(SSSE3, SSE4.1, SSE4.2, POPCNT); with SSE2 alone the same results take a few instructions more.
+(SSSE3, SSE4.1, SSE4.2, POPCNT); with SSE2 alone the same results take a few instructions more. A function that
+does not state its features has all four (`FA_BUILD_FEATURES`): they are what every build is made for, and our frontend states a function's
+features only when it has more. What `/arch` allows beyond that comes from the command line (`Backend::more_features`).
 
 **Masks.** What a vector compare gives, `<N x i1>`, is in a register when N is 2, 4, 8 or 16: each
 i1 is all ones or all zeros in its share of the 16 bytes, which is what SSE compares make. So a
@@ -59,9 +86,35 @@ compare and a select on it are the compare, `pand`, `pandn` and `por` (or less, 
 the like). A mask becomes bits only where a program sees it as an integer or stores it: `movmskps`,
 `pmovmskb`. An i1 vector of another length has a byte for each element in the frame.
 
+**Names.** The same register read as another type is the same value: a `bitcast` between vectors, the first element
+of one, and a number put into the first element of a vector that has nothing else in it make no code (`drop_names` in
+`cg_analyze.cpp`), and what uses them uses the vector. A number put beside one that has only zeroes above it takes that
+number alone, and one `insertps` writes both the number and the zeroes (`insert_second`). A shuffle that only brings elements to where a widening conversion
+reads them is part of the conversion (`casts_part`).
+
+**Lanes in another order.** Those of floating-point numbers are moved with instructions for such numbers (`shufps`, `movshdup`,
+`movddup`), and only others with `pshufd` (`order_four`). `and`, `or` and `xor` of vectors that come from such
+instructions are `andps`, `orps` and `xorps` (`has_floats`): on many processors it takes a cycle more until the one kind can use what
+the other made.
+
+**A select** is one `blendvps`, `blendvpd` or `pblendvb` with SSE4.1, which reads its mask in `xmm0`. When every
+register is taken, a value that is in `xmm0` changes places with the mask, which is not needed again, rather than go to memory (`changes_places`). An instruction that
+writes over one of its operands makes its result there, also when what follows in another block wants it (`made_in_place`).
+So a loop's running minimum, whose old value ends there, takes one register (`intrinsic_in_place`).
+
 **Shuffles** are matched to one instruction, then to two or three on each half or source, and with
 SSSE3 to `pshufb`. What nothing matches is made a lane at a time (`cg_lane.cpp`), as are operations
 SSE has no instruction for: division of integers, shifts by amounts that differ, `ctlz` and such.
+
+**Zeroes.** Bytes widened with a vector of zeroes by two unpacks are one `pmovzx` (`widen_at_once`). Where a register of zeroes is
+needed, for the upper half or for `pshufb`'s unused lanes, an innermost loop keeps one if there is a register left (`kept_zero`).
+
+**Out of vectors.** The first element of an integer vector is stored from the vector's register (`store_element`). The signs of
+`x | (y & 0x20)`, which is how text is tested for ASCII, are those of `x`, and taken from it (`take_signs_early`).
+
+**Halves.** 8 bytes loaded into the lower half of a vector are one `movsd`, which reads memory itself and leaves zeroes above,
+so a shuffle that puts zeroes there is dropped (`widens_half`, `zeroes_above`). Half of a vector is stored from its register, by `movsd`
+or `movhps` (`store_part`). A vector of 8 bytes in the frame is read as 8: 16 would wait for the store that put it there (`is_half`).
 
 ## What is not generated yet
 
@@ -80,7 +133,8 @@ written.
 - **Calling conventions that are not Windows ones** (`swiftcall`, `preserve_none`, `sysv_abi`, `__regcall`).
 - **Rare forms:** `inalloca`, `preallocated` and `nest` arguments, `getelementptr` with a vector of
   pointers or indices, assembly at the top of a module, the difference of two blocks' addresses
-  outside a variable, more than 4 GB of initialized data. No module of our frontend or of clang's
+  outside a variable, more than 4 GB of initialized data, vectors of more than 64 bits made of `i2` or the like in memory
+  or as an integer (smaller ones are packed and unpacked: `pack_lanes`). No module of our frontend or of clang's
   tests for x64 Windows has the `getelementptr`.
 
 **Wider vectors.** The census of Unreal's modules ([ir-census.md](ir-census.md)) has no vector over
@@ -114,15 +168,18 @@ in four steps, and a function in which nothing is caught or cleaned up skips the
 
 **Registers of variables.** A value used in several blocks has its register only where it is live, to the instruction,
 so a phi, its next value and what it started from are usually one register. Two may meet at an instruction that reads
-all its operands before it writes its result (`reads_first`), and where a phi is given that value. The first
+all its operands before it writes its result (`reads_first`), and where a phi is given that value. Those
+that are used most choose first: a use counts for as often as its block is thought to run (`guess_runs`), eight times as often
+in a loop, half as often on each of two ways, and hardly ever on one that unwinds or ends the program. The first
 of them to choose takes a register that is free for the others too, when there is one (`shared_registers`). Variables may also
 have the registers calls change, `rax`, `rcx`, `rdx`, `r8` to `r10` and `xmm0` to `xmm4`, in blocks where no instruction
-names them (`registers_named`: a division names `rax` and `rdx`, a shift by a variable `rcx`; a
+names them (`registers_named`: a division names `rax` and `rdx`, a shift by a variable `rcx`, a compare-and-swap `rax`, a select of lanes `xmm0`, a copy of a few bytes nothing; a
 call changes all, but takes what it passes from wherever that is, so a value may be in one of them up to the last call that
 uses it, and from the call that returns it) and the temporaries leave them free: `count_temporaries` finds how many each block has at once. Where an
-instruction has too few after all, the function is generated again with none lent in that block. A phi that is written
+instruction has too few after all, the function is generated again with one fewer lent in that block, and if that fails with none. A phi that is written
 after a branch has chosen its way (`written_on_the_way`) may have the register of what only the other way needs, so what
-follows a loop costs the loop no register. An argument stays where it arrives when it can (`arrives_in`), and what is
+follows a loop costs the loop no register. An argument stays where it arrives when it can (`arrives_in`); one that comes on the
+stack is used from where the caller put it (`INCOMING_SLOT`), unless a call at the function's end puts its own there (`reuses_arguments`). What is
 returned is made in `rax` or `xmm0` (`returned_registers`), so a small function that calls nothing saves no register. An operand that is used once, by an instruction that makes its result in
 that operand's register, asks for the register the result will have. Of two operands that may change places it is
 the one that is not kept: `mask & (n + 1)`. A value that is only on the stack is used from there by arithmetic and compares. A number of 32 bits that is
@@ -140,11 +197,32 @@ what is live on either way out of it, or given to a phi after it, is in a regist
 (`find_update`), and so is an atomic addition of which the program asks no more than whether it leaves a zero
 (`only_zero_asked`), as every release of a shared object does.
 
-**Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. When none is,
+**Calls through a pointer.** The callee is called from the register it is in, unless an argument is put there first (`called`,
+`cg_call.cpp`), and a table of virtual functions is loaded into a register that no argument needs. A copy without a call
+(`llvm.memcpy` of a known size) adds up its addresses itself, as loads and stores do (`copied_in_place`).
+
+**The address of a result.** A function that makes its result where its caller says returns that address in `rax`. The IR does not show it, so
+each `ret` is given the address before anything else is asked (`return_address_of_result`), and it is a value like another.
+
+**One bit.** Whether a bit is set whose number is known only at run time (`x & 1 << n`, `x >> n & 1`) is a `bt` (`only_picks_bit`). What
+cuts a shift's distance to 0 to 31, or to 63, is left out: the processor does that itself (`drop_shift_masks`).
+
+**Addresses with two indexes.** `a + i + k + 8` has one index more than an instruction takes, so `a + i` is worked out in a register. Where
+several loads or stores want it, that happens once (`under_index`).
+
+**Loaded with their sign.** A number that is loaded and used with its sign in more bits as well, as a count is that is compared and
+then indexes something, is loaded with `movsx` or `movsxd` and kept once (`widen_loads`).
+
+**Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. What the next call is passed is made in that argument's
+register, also where a variable has it in this block, if none has before the call (`is_free_to_call`). When none is,
 the value goes to memory that is not used for the longest time (`used_last`, up to 48 instructions ahead). For vectors
 and floating point there are only five such registers, so a block that puts values in memory again and again, or one
 in a loop, gets a callee-saved one more each time (`more_xmms`); and a value that is in memory is read from there by
 the instruction that uses it when no register is free.
+
+**Generated twice.** A function in which registers that were lent to values turn out to be missing is generated again, with fewer
+lent, from instructions the first time has changed already. So what the analysis changes has to give the same code when it is run on
+its own result. `ucc-backend compile --twice` generates every function twice, and the tests compare the two objects.
 
 **What may be in a register.** A value or variable that only the function itself uses keeps its
 callee-saved register: the unwinder brings those back to what they were at the call before it goes on.
@@ -183,6 +261,9 @@ everything else in the object are the same with and without them.
   register between the first and the last block that use it (`write_var_places`). A funclet finds
   those in the frame through `rbp`. A coroutine's are at an offset from its own frame, whose
   address is in a callee-saved register.
+  In code that nobody optimized (a module compiled so, or an `optnone` function) a variable keeps its place to the function's end.
+  There a number of 32 bits or less is never in `rbx`, `r12` or `r13`, nor a floating-point one in a register: Visual Studio reads
+  another register for a breakpoint's condition on it ([debugger-checks.md](debugger-checks.md)).
 - **Variables of optimized code.** The optimizer makes most variables into values and notes which one a variable, or a
   member of it, is from which instruction on (`Module::debug_notes`, [optimizer.md](optimizer.md#variables-for-the-debugger)). `cg_debug.cpp`
   carries that from block to block: where a block starts, a variable is what it is by every way there, or the phi of
@@ -210,13 +291,17 @@ everything else in the object are the same with and without them.
   one aligned to more than 16 bytes.
 - In a coroutine, a handler does not find the variables that outlive a suspension, nor does a part so short that it
   keeps the address of the frame in no register (`.destroy`): only a record that LLVM's linker drops could say where they are.
-- Constants that have no storage, which our frontend does not describe either.
+- Constants of a namespace that have no storage, which our frontend does not describe. (Those of a class it does, and
+  an S_CONSTANT record has their value, as it has that of a constant variable the optimizer dropped.)
 - Columns, the command line in the build record, the blocks inside an inlined function (its variables are all the function's,
   as LLVM has it), annotations, heap allocation sites and
   jump table records.
 
 **What differs from LLVM's on purpose.** LLVM gives the variables of a block whose code is in several places to the block
-around it; ours stay in their block, which then spans what is between the places. A variable read from its register has no code, so a line
+around it; ours stay in their block, which then spans what is between the places. A variable
+that the optimizer made a constant has an S_CONSTANT record when it is that same number wherever it has a value. One that
+changes says that it is optimized out, since the record holds for all of its scope: LLVM writes one anyway, and a loop's
+index then shows 0 in every round. A variable read from its register has no code, so a line
 that does only that has no entry: a breakpoint there stops at the next line that has one. The table
 of a class's virtual functions says what kind of pointers it has, where LLVM writes 0. And a
 reference to a variable of 64 bytes or more has the size of a pointer, where LLVM's has the
@@ -252,13 +337,14 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
   that were inlined already, which those are, their lines and their variables. `debug_info_test.py`, one of the repository's tests, checks on every recorded module that it is well formed and
   changes nothing else in the object, optimized or not; given a folder, on the C and C++ files in it too. `variable_test.py` makes C++ programs that stop in many places, reads each variable
   of the optimized program from the registers and the stack by its records, and compares it with what the program without
-  optimization says it is: a variable may be missing, never wrong. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too.
+  optimization says it is: a variable may be missing, never wrong. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too,
+  and containers like Unreal's through a natvis file. What is checked by hand in an Unreal editor is in [debugger-checks.md](debugger-checks.md).
 - **`__vectorcall`.** `vectorcall_test.py` makes C functions with random parameters and results, and
   has our objects call LLVM's and LLVM's call ours. It does the same with vectors of odd sizes, such as
   `<3 x double>`, which LLVM passes an element at a time.
-- **Vectors.** `vector_test.py` makes functions of one random vector operation each, and loops with more
-  vectors alive than there are registers, for a processor with SSE2, SSSE3 and SSE4.2. The
-  interpreter, our code and LLVM's must give the same.
+- **Vectors.** `vector_test.py` makes functions of one random vector operation each, loops with more
+  vectors alive than there are registers, and functions of many operations on one another's results in branches and loops, for a processor with SSE2, SSSE3 and SSE4.2. The
+  interpreter, our code, our optimizer's and LLVM's must give the same.
 - **Division.** `divide_test.py` divides numbers near every edge by some hundred constants, and by the same numbers
   from memory with the processor's own instruction.
 - **Tests of one number.** `range_test.py` asks 900 functions that test a number twice about the numbers near every edge.

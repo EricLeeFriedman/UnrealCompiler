@@ -431,6 +431,357 @@ static bool declared_reference(Sema* s, u32 param, QualType type) {
 bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, const TArg& in, TArg* out, Why* why);
 
 bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type = false);
+static bool subobject_arg(Sema* s, u32 node, Env env, bool references, TArg* out);
+static bool constexpr_pointer_arg(Sema* s, u32 decl, TArg* out);
+
+// The place (its header in Sema::targs) of the element or member `steps` lead to in variable `var`: one for each such, so that two
+// arguments that name it are equal.
+static u32 subobject_place(Sema* s, u64 var, QualType type, u64 offset, u64 written, const TArg* steps, u32 count) {
+    for (u32 at = 0; at < s->subobject_places.count; ++at) {
+        const u32 i = s->subobject_places.data[at];
+        const TArg& head = s->targs.data[i];
+        if (head.reserved2 != count || head.value != var) continue;
+        u32 k = 0;
+        while (k < count && s->targs.data[i + 3 + k].value == steps[k].value && s->targs.data[i + 3 + k].reserved2 == steps[k].reserved2) ++k;
+        if (k == count) return i;
+    }
+    TArg head = {};
+    head.kind = ArgKind::Value;
+    head.reserved = kArgPlace;
+    head.reserved2 = static_cast<u16>(count);
+    head.type = type;
+    head.value = var;
+    const u32 at = s->targs.push(head);
+    head.reserved2 = 0;
+    head.value = offset;
+    s->targs.push(head);
+    head.value = written;
+    s->targs.push(head);
+    s->targs.append(steps, count);
+    s->subobject_places.push(at);
+    return at;
+}
+
+constexpr u32 kMaxPlaceSteps = 8;
+
+struct Subobject {
+    u64 var;  // the variable | its instance << 32
+    QualType type;
+    u64 offset;
+    TArg steps[kMaxPlaceSteps];
+    u32 count;
+};
+UC_ASSERT_PLAIN_DATA(Subobject);
+
+static bool add_element_step(Sema* s, Subobject* at, i64 index, bool past_end) {
+    const Type array = canonical_type(s, at->type);
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (array.kind != TypeKind::Array || (array.flags & kTypeIncomplete) != 0 || at->count == kMaxPlaceSteps || index < 0 ||
+        index > static_cast<i64>(array.b) - (past_end ? 0 : 1) || !sema_size_align(s, array.a, &size, &align, &why)) {
+        return false;
+    }
+    TArg& step = at->steps[at->count++];
+    step = {};
+    step.kind = ArgKind::Value;
+    step.reserved = kArgPlacePart;
+    step.value = static_cast<u64>(index);
+    at->type = canonical(s, array.a) | qt_quals(at->type);  // (an element of a const array is const)
+    at->offset += size * static_cast<u64>(index);
+    return true;
+}
+
+// Whether `field` is declared in the class of `layout` itself.
+static bool own_field(const Sema* s, const RecordLayout* layout, u32 field) {
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        if (s->field_decls.data[layout->first_field + i] == field) return true;
+    }
+    return false;
+}
+
+// The pointer's operand and the number's of the "+" at `node`: "1 + arr" is "arr + 1".
+static void sum_operands(Sema* s, u32 node, Env env, u32* pointer, u32* number) {
+    const Parser* p = s->p;
+    *pointer = p->nodes.data[node].first;
+    *number = p->nodes.data[*pointer].next;
+    Value value = {};
+    Why why = Why::None;
+    if (eval_number_node(s, *pointer, env, &value, &why) && value.object == 0) {
+        *number = *pointer;
+        *pointer = p->nodes.data[*number].next;
+    }
+}
+
+// Steps `at`, an object that is no array, past its end, "&n + 1". Its offset is all that is kept of how it got there.
+static bool add_past_step(Sema* s, Subobject* at, i64 count) {
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (count != 1 || at->count == kMaxPlaceSteps || canonical_type(s, at->type).kind == TypeKind::Array || !sema_size_align(s, at->type, &size, &align, &why)) return false;
+    TArg& step = at->steps[at->count++];
+    step = {};
+    step.kind = ArgKind::Value;
+    step.reserved = kArgPlacePart;
+    step.reserved2 = 3;
+    at->offset += size;
+    return true;
+}
+
+// Steps `at`, a class, into the base of its that declares `field`: each base on the way is a step.
+static bool add_base_steps(Sema* s, Subobject* at, u32 field, u32 depth) {
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, at->type, &why);
+    if (layout == nullptr || depth > kMaxPlaceSteps) return false;
+    if (own_field(s, layout, field)) return true;
+    for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        if (base.inst != 0 || at->count == kMaxPlaceSteps) continue;
+        Subobject in = *at;
+        TArg& step = in.steps[in.count++];
+        step = {};
+        step.kind = ArgKind::Value;
+        step.reserved = kArgPlacePart;
+        step.reserved2 = 2;
+        step.value = base.decl;
+        in.type = type_record(s, tag_key(s, base.decl), 0) | qt_quals(at->type);
+        in.offset += base.offset;
+        if (add_base_steps(s, &in, field, depth + 1)) {
+            *at = in;
+            return true;
+        }
+    }
+    return false;
+}
+
+// The object expression `node` names: a variable of static storage, or an element or member of one, "arr[1]", "om.y".
+static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth, bool past_end = false) {
+    const Parser* p = s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    if (node == 0 || depth > kMaxPlaceSteps) return false;
+    if (n.kind == NodeKind::Name) {
+        TArg root = {};
+        if (!static_variable_arg(s, node, env, &root, true) || root.reserved != kArgVariable) return false;
+        *at = {};
+        at->var = root.value;
+        at->type = root.type;
+        if (has_specifier(s, static_cast<u32>(root.value), Kw::constexpr_)) at->type |= kQualConst;
+        return true;
+    }
+    if (n.kind == NodeKind::Subscript) {
+        if (n.first == 0 || p->nodes.data[n.first].next == 0 || p->nodes.data[p->nodes.data[n.first].next].next != 0) return false;
+        Value index = {};
+        Why why = Why::None;
+        u32 array = n.first;
+        u32 subscript = p->nodes.data[n.first].next;
+        if (p->nodes.data[array].kind == NodeKind::Number) {  // ("1[arr]" is "arr[1]")
+            array = subscript;
+            subscript = n.first;
+        }
+        return subobject_of(s, array, env, at, depth + 1) && eval_number_node(s, subscript, env, &index, &why) && index.object == 0 &&
+               add_element_step(s, at, static_cast<i64>(arg_of_value(s, index).value), past_end);
+    }
+    if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star && n.first != 0) {
+        // ("*arr" is "arr[0]", "*(arr + 2)" is "arr[2]".)
+        u32 operand = n.first;
+        while (p->nodes.data[operand].kind == NodeKind::Paren && p->nodes.data[operand].first != 0) operand = p->nodes.data[operand].first;
+        const Node& sum = p->nodes.data[operand];
+        Value index = {};
+        Why why = Why::None;
+        if (sum.kind != NodeKind::Binary || static_cast<Tok>(sum.op) != Tok::Plus || sum.first == 0) {
+            return subobject_of(s, operand, env, at, depth + 1) && add_element_step(s, at, 0, past_end);
+        }
+        u32 pointer = 0;
+        u32 number = 0;
+        sum_operands(s, operand, env, &pointer, &number);
+        return subobject_of(s, pointer, env, at, depth + 1) && eval_number_node(s, number, env, &index, &why) && index.object == 0 &&
+               add_element_step(s, at, static_cast<i64>(arg_of_value(s, index).value), past_end);
+    }
+    if (n.kind != NodeKind::Member || static_cast<Tok>(n.op) != Tok::Period || n.first == 0 || !subobject_of(s, n.first, env, at, depth + 1)) return false;
+    const PpToken& word = tok_at(s, n.tok);
+    u32 field = 0;
+    u32 inst = 0;
+    u64 offset = 0;
+    Why why = Why::None;
+    if (word.kind != Tok::Identifier || at->count == kMaxPlaceSteps || canonical_type(s, at->type).kind != TypeKind::Record ||
+        !class_member(s, at->type, ident_text(s, word.ident), &field, &inst) || p->decls.data[field].kind != DeclKind::Field) {
+        return false;
+    }
+    bool bit_field = false;
+    field_bit_width(s, field, inst, &bit_field);
+    const QualType type = decl_type(s, field, inst);
+    const RecordLayout* layout = sema_type_layout(s, at->type, &why);
+    if (bit_field || type == 0 || is_unresolved(s, type) || layout == nullptr) return false;
+    // (A base's member has the base as a step of its own.)
+    if (layout->base_count != 0 && !own_field(s, layout, field)) {
+        if (!add_base_steps(s, at, field, 0) || at->count == kMaxPlaceSteps) return false;
+        layout = sema_type_layout(s, at->type, &why);
+        if (layout == nullptr) return false;
+    }
+    if (!field_place(s, layout, field, &offset, 0)) return false;
+    const TypeKind kind = canonical_type(s, type).kind;
+    if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return false;
+    TArg& step = at->steps[at->count++];
+    step = {};
+    step.kind = ArgKind::Value;
+    step.reserved = kArgPlacePart;
+    step.reserved2 = 1;
+    step.value = field;
+    // (A member of a const object is const, but not a mutable one.)
+    at->type = canonical(s, type) | (has_specifier(s, field, Kw::mutable_) ? 0u : qt_quals(at->type));
+    at->offset += offset;
+    return true;
+}
+
+// An element or a member given as a template's argument: "arr[1]", "om.y", "&arr[2]", "&om.x", "arr + 3". `references`: whether
+// the program has a parameter that is a reference, which alone takes one with no "&" and no array.
+static bool subobject_arg(Sema* s, u32 node, Env env, bool references, TArg* out) {
+    const Parser* p = s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    const bool address = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp && n.first != 0;
+    const bool sum = n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::Plus && n.first != 0 && p->nodes.data[n.first].next != 0;
+    u32 operand = address ? n.first : node;
+    u32 number = 0;
+    if (sum) sum_operands(s, node, env, &operand, &number);
+    // ("&om.x + 1": the address of the object, and past it.)
+    bool object = false;
+    if (sum) {
+        while (p->nodes.data[operand].kind == NodeKind::Paren && p->nodes.data[operand].first != 0) operand = p->nodes.data[operand].first;
+        const Node& taken = p->nodes.data[operand];
+        object = taken.kind == NodeKind::Unary && static_cast<Tok>(taken.op) == Tok::Amp && taken.first != 0;
+        if (object) operand = taken.first;
+    }
+    // ("&arr[1] + 2" goes on in the array the element is of.)
+    i64 more = 0;
+    if (object && p->nodes.data[operand].kind == NodeKind::Subscript) {
+        u32 array = p->nodes.data[operand].first;
+        if (array == 0 || p->nodes.data[array].next == 0 || p->nodes.data[p->nodes.data[array].next].next != 0) return false;
+        u32 subscript = p->nodes.data[array].next;
+        if (p->nodes.data[array].kind == NodeKind::Number) {
+            array = subscript;
+            subscript = p->nodes.data[operand].first;
+        }
+        Value index = {};
+        Why why = Why::None;
+        if (!eval_number_node(s, subscript, env, &index, &why) || index.object != 0) return false;
+        more = static_cast<i64>(arg_of_value(s, index).value);
+        operand = array;
+        object = false;
+    }
+    const NodeKind kind = p->nodes.data[operand].kind;
+    const bool star = kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[operand].op) == Tok::Star;
+    if (!sum && !star && kind != NodeKind::Subscript && kind != NodeKind::Member && kind != NodeKind::Paren) return false;
+    Subobject at = {};
+    // ("&arr[N]", one past the end, is an address as any.)
+    if (!subobject_of(s, operand, env, &at, 0, address)) return false;
+    if (sum) {
+        Value index = {};
+        Why why = Why::None;
+        if (!eval_number_node(s, number, env, &index, &why) || index.object != 0) return false;
+        const i64 by = more + static_cast<i64>(arg_of_value(s, index).value);
+        if (object && by == 0 && at.count == 0) {
+            *out = {};
+            out->kind = ArgKind::Value;
+            out->reserved = kArgVariable;
+            out->type = type_pointer(s, at.type);
+            out->value = at.var;
+            return true;
+        }
+        if (object ? !add_past_step(s, &at, by) : !add_element_step(s, &at, by, true)) return false;
+    }
+    if (at.count == 0 || (!address && !sum && !references && canonical_type(s, at.type).kind != TypeKind::Array)) return false;
+    // ("&arr[0]" and "arr + 0" are what "arr" is to a pointer: one argument.)
+    if ((address || sum) && at.count == 1 && at.steps[0].reserved2 == 0 && at.steps[0].value == 0) {
+        *out = {};
+        out->kind = ArgKind::Value;
+        out->reserved = kArgVariable;
+        out->type = type_pointer(s, at.type);
+        out->value = at.var;
+        return true;
+    }
+    // ("arr + 3" is the address of an element.)
+    const QualType given = address || sum ? type_pointer(s, at.type) : at.type;
+    const u64 written = (sum ? node : operand) | (u64{env.inst} << 32);
+    *out = {};
+    out->kind = ArgKind::Value;
+    out->reserved = kArgSubobject;
+    out->type = given;
+    out->value = subobject_place(s, at.var, at.type, at.offset, written, at.steps, at.count);
+    return true;
+}
+
+// A constexpr pointer, "constexpr int* cp = &g;" and "r<cp>": the address it was made of, "&g", "&arr[1]", "arr + 1" or
+// an array.
+static bool constexpr_pointer_arg(Sema* s, u32 decl, TArg* out) {
+    const Parser* p = s->p;
+    u32 init = p->decls.data[decl].init;
+    if (init == 0 || !has_specifier(s, decl, Kw::constexpr_)) return false;
+    while (p->nodes.data[init].kind == NodeKind::Paren && p->nodes.data[init].first != 0) init = p->nodes.data[init].first;
+    const Env env = Env{0, decl};
+    // (The type is the pointer's own, "const int*" of one made from an "int" array's element.)
+    const QualType own = decl_type(s, decl, 0);
+    if (own == 0 || is_unresolved(s, own) || canonical_type(s, own).kind != TypeKind::Pointer) return false;
+    if (static_variable_arg(s, init, env, out, true)) {
+        const Type made = canonical_type(s, out->type);
+        if (out->reserved != kArgVariable || (made.kind != TypeKind::Pointer && !(made.kind == TypeKind::Array && p->nodes.data[init].kind == NodeKind::Name))) return false;
+    } else if (!subobject_arg(s, init, env, false, out) || canonical_type(s, out->type).kind != TypeKind::Pointer) {
+        return false;
+    }
+    out->type = canonical(s, own) & ~kQualMask;
+    return true;
+}
+
+// A kArgSubobject given to template value parameter `param` of type `type`, as variable_arg takes a variable.
+static bool subobject_variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, QualType type, const TArg& in, TArg* out, Why* why) {
+    *out = in;
+    const u32 head = static_cast<u32>(in.value);
+    const QualType held = s->targs.data[head].type;
+    const bool pointer = canonical_type(s, in.type).kind == TypeKind::Pointer;
+    if (declared_reference(s, param, type)) {
+        if (pointer) *out = dependent_arg(Why::Constant);
+        return true;
+    }
+    const bool known = type != 0 && !is_unresolved(s, type);
+    const bool array = !pointer && canonical_type(s, held).kind == TypeKind::Array;
+    if (known && canonical_type(s, type).kind == TypeKind::Pointer) {
+        if (!pointer && !array) {
+            *why = Why::Substitution;
+            return false;
+        }
+        // (An array, to a pointer to its first element.)
+        if (array) {
+            Subobject at = {};
+            at.var = s->targs.data[head].value;
+            at.type = held;
+            at.offset = s->targs.data[head + 1].value;
+            at.count = s->targs.data[head].reserved2;
+            for (u32 i = 0; i < at.count; ++i) at.steps[i] = s->targs.data[head + 3 + i];
+            const u64 written = s->targs.data[head + 2].value;
+            if (!add_element_step(s, &at, 0, false)) return false;
+            out->value = subobject_place(s, at.var, at.type, at.offset, written, at.steps, at.count);
+        }
+        out->type = canonical(s, type) & ~kQualMask;
+        return true;
+    }
+    if (pointer) {
+        if (known) {
+            *why = Why::Substitution;
+            return false;
+        }
+        return true;  // ("template <auto P>" given "&om.x")
+    }
+    // Its value.
+    const u64 written = s->targs.data[head + 2].value;
+    Value v = {};
+    Why w = Why::None;
+    if (!eval_arg_node(s, static_cast<u32>(written), Env{static_cast<u32>(written >> 32), 0}, &v, &w) || v.object != 0) {
+        *out = dependent_arg(w == Why::None ? Why::Constant : w);
+        return true;
+    }
+    return convert_arg(s, tmpl, parent, param, bound, count, arg_of_value(s, v), out, why);
+}
 
 // A variable given to template value parameter `param` of type `type` (a kArgVariable): itself
 // for a reference or a pointer ("template <int* P>" given an array, "&a[0]"); for anything else
@@ -441,6 +792,22 @@ static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* b
     if (declared_reference(s, param, type)) {
         if (pointer) *out = dependent_arg(Why::Constant);  // (a reference to a pointer: not held)
         return true;
+    }
+    if (canonical_type(s, in.type).kind == TypeKind::LValueRef) {
+        // (A pointer variable for a parameter that is no reference: the pointer it holds.)
+        TArg made = {};
+        const u32 var = static_cast<u32>(in.value);
+        if ((in.value >> 32) == 0 && constexpr_pointer_arg(s, var, &made)) {
+            if (made.reserved == kArgSubobject) return subobject_variable_arg(s, tmpl, parent, param, bound, count, type, made, out, why);
+            return variable_arg(s, tmpl, parent, param, bound, count, type, made, out, why);
+        }
+        Value held = {};
+        Why unknown = Why::None;
+        if (!decl_value(s, static_cast<u32>(in.value), static_cast<u32>(in.value >> 32), &held, &unknown) || held.object != 0) {
+            *out = dependent_arg(unknown == Why::None ? Why::Constant : unknown);
+            return true;
+        }
+        return convert_arg(s, tmpl, parent, param, bound, count, arg_of_value(s, held), out, why);
     }
     bool known = type != 0 && !is_unresolved(s, type);
     if (known && canonical_type(s, type).kind == TypeKind::Pointer) {
@@ -458,6 +825,10 @@ static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* b
             return false;
         }
         return true;  // ("template <auto P>" given "&x")
+    }
+    if (!known && canonical_type(s, in.type).kind == TypeKind::Array) {
+        out->type = type_pointer(s, canonical(s, canonical_type(s, in.type).a));  // ("template <auto P>" given an array)
+        return true;
     }
     Value v = {};
     Why w = Why::None;
@@ -561,6 +932,7 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 return false;
             }
             QualType type = value_param_type(s, tmpl, parent, param, bound, count);
+            if (in.reserved == kArgSubobject) return subobject_variable_arg(s, tmpl, parent, param, bound, count, type, in, out, why);
             if (in.reserved == kArgVariable || in.reserved == kArgUuid) return variable_arg(s, tmpl, parent, param, bound, count, type, in, out, why);
             if (in.reserved == kArgBraced) {
                 // A list in braces for a parameter of class type: the object its constructor makes of the elements.
@@ -1123,7 +1495,9 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                     temp_end(temp);
                     return ok;
                 }
-                if (i >= at.c || !deduce_type(d, pp, s->type_lists.data[at.b + i], depth + 1)) return false;
+                // (One parameter is not deduced from a pack of them, [temp.deduct.type]/10: "R(A)" is more specialized than "R(A...)".)
+                if (i >= at.c || type_of(s, canonical(s, s->type_lists.data[at.b + i])).kind == TypeKind::PackExpansion) return false;
+                if (!deduce_type(d, pp, s->type_lists.data[at.b + i], depth + 1)) return false;
             }
             return pt.c == at.c;
         }
@@ -1311,6 +1685,22 @@ static bool skip_braces_back(const Sema* s, u32* tok) {
     return false;
 }
 
+// A walk back over the tokens of a requires-clause: at the token `*tok`, with `*parens` the
+// parentheses it is inside, true if a braced initializer within them, "requires (v == V{0, 0})",
+// or within a template's arguments ended there, which is passed over (false also where its "{"
+// is not found, with *tok 0).
+static bool passed_braced_initializer(const Sema* s, u32* tok, u32* parens) {
+    Tok kind = tok_at(s, *tok).kind;
+    if (kind == Tok::RParen) ++*parens;
+    if (kind == Tok::LParen && *parens != 0) --*parens;
+    if (kind != Tok::RBrace) return false;
+    // (Or in a template's arguments, "requires less<v, V{3}>": no declaration ends before a ">" or a ",".)
+    const Tok next = tok_at(s, *tok + 1).kind;
+    if (*parens == 0 && next != Tok::Greater && next != Tok::GreaterGreater && next != Tok::Comma) return false;
+    if (!skip_braces_back(s, tok)) *tok = 0;
+    return true;
+}
+
 // Whether the "}" at `tok` ends a requires-expression's braces: its "{" follows "requires" or
 // the parameters of one, "requires(T x)".
 static bool within_requires(const Sema* s, u32 tok) {
@@ -1332,6 +1722,7 @@ static bool within_requires(const Sema* s, u32 tok) {
 
 bool has_requires(const Sema* s, u32 decl) {
     u32 tok = s->p->decls.data[decl].tok;
+    u32 parens = 0;  // how deep in parentheses the walk back is
     for (u32 steps = 0; tok > 0 && steps < 512; ++steps) {
         if (s->p->requires_ends.count != 0 && s->p->requires_ends.find(tok) != nullptr) return true;
         --tok;
@@ -1339,6 +1730,7 @@ bool has_requires(const Sema* s, u32 decl) {
             if (!skip_braces_back(s, &tok)) return false;
             continue;
         }
+        if (passed_braced_initializer(s, &tok, &parens)) continue;
         const PpToken& t = tok_at(s, tok);
         if (t.kind == Tok::Semi || t.kind == Tok::LBrace || t.kind == Tok::RBrace) return false;
         Kw k = kw_of(t);
@@ -1824,6 +2216,14 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         if (member != 0 && deduce_type(d, pattern, type_member_pointer(s, member, fpt.b) | qt_quals(from), 0)) return true;
         std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
     }
+    // "void (T::*)()" from "&C::f" of a noexcept function: the function pointer conversion, to members too, [temp.deduct.call]/4.
+    if (ppt.kind == TypeKind::MemberPointer && fpt.kind == TypeKind::MemberPointer) {
+        const Type wanted = canonical_type(s, ppt.a);
+        const Type given = canonical_type(s, fpt.a);
+        if (wanted.kind == TypeKind::Function && given.kind == TypeKind::Function && !(wanted.flags & (kTypeNoexcept | kTypeNoexceptParam)) && (given.flags & kTypeNoexcept)) {
+            return deduce_type(d, pattern, type_member_pointer(s, type_without_noexcept(s, canonical(s, fpt.a)), fpt.b) | qt_quals(from), 0);
+        }
+    }
     // (Through a pointer too: "const TArray<T, A>*" from a pointer to a class derived from a TArray.)
     bool pointers = ppt.kind == TypeKind::Pointer && fpt.kind == TypeKind::Pointer;
     const Type pct = pointers ? type_of(s, canonical(s, ppt.a)) : ppt;
@@ -1885,6 +2285,21 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         }
     }
     return false;
+}
+
+// E of "std::initializer_list<E>", 0 for any other type.
+static QualType initializer_list_element(Sema* s, QualType type) {
+    const Type t = type_of(s, type);
+    if (t.kind != TypeKind::Record || t.d == 0) return 0;
+    const Parser* p = s->p;
+    const Inst& li = s->insts.data[t.d];
+    if (li.tmpl == 0 || li.arg_count != 1 || s->targs.data[li.first_arg].kind != ArgKind::Type) return 0;
+    const Decl& ld = p->decls.data[li.tmpl];
+    if (ld.name == 0 || ld.name >= kNameSpecial || !str_eq(ident_text(s, ld.name), str_lit("initializer_list"))) return 0;
+    const Scope& lscope = p->scopes.data[ld.scope];
+    const Decl& lns = p->decls.data[lscope.owner];
+    if (lscope.kind != ScopeKind::Namespace || lscope.owner == 0 || lns.name == 0 || lns.name >= kNameSpecial || !str_eq(ident_text(s, lns.name), str_lit("std"))) return 0;
+    return s->targs.data[li.first_arg].type;
 }
 
 // "std::initializer_list<E>" given a list of initializers that are not all of one type, as
@@ -2023,6 +2438,7 @@ u32 leading_requires(const Sema* s, u32 decl) {
     }
     u32 tok = s->p->decls.data[decl].tok;
     u32 first_seen = 0;
+    u32 parens = 0;  // how deep in parentheses the walk back is
     for (u32 steps = 0; tok > 0 && steps < 512; ++steps) {
         if (const u32* clause = s->p->requires_ends.count != 0 ? s->p->requires_ends.find(tok) : nullptr; clause != nullptr) return *clause;
         --tok;
@@ -2030,6 +2446,7 @@ u32 leading_requires(const Sema* s, u32 decl) {
             if (!skip_braces_back(s, &tok)) return first_seen;
             continue;
         }
+        if (passed_braced_initializer(s, &tok, &parens)) continue;
         const PpToken& t = tok_at(s, tok);
         // (An empty braced initializer in the clause, "requires (T{} + T{})": passed over.)
         if (t.kind == Tok::RBrace && tok >= 2 && tok_at(s, tok - 1).kind == Tok::LBrace && (tok_at(s, tok - 2).kind == Tok::Identifier || tok_at(s, tok - 2).kind == Tok::Greater)) {
@@ -2337,25 +2754,16 @@ static int guide_order(Sema* s, Type a, Type b, u32 argc) {
     return a_better ? 1 : -1;
 }
 
-// Of two guides with their parameters deduced, which binds the arguments better: one whose
-// parameter is a reference to the same type less cv-qualified, [over.ics.rank]/3.2.6
-// ("span(array<T, N>&)" before "span(const array<T, N>&)" for an array that is not const).
-// 1 if `a` does, -1 if `b` does, else 0.
-static int binding_order(Sema* s, Type a, Type b, u32 argc) {
+// Of two guides with their parameters deduced, which takes the arguments by better conversions, [over.match.best]/2.1: 1 if `a` does
+// ("span(array<T, N>&)" before "span(const array<T, N>&)" for an array that is not const; "G(T)" before "G(char)" for a double), -1 if
+// `b` does, else 0.
+static int binding_order(Sema* s, const Type& a, const Type& b, const Expr* args, u32 argc) {
     bool a_better = false;
     bool b_better = false;
     for (u32 i = 0; i < argc && i < a.c && i < b.c; ++i) {
-        const Type pa = canonical_type(s, s->type_lists.data[a.b + i]);
-        const Type pb = canonical_type(s, s->type_lists.data[b.b + i]);
-        bool refs = (pa.kind == TypeKind::LValueRef || pa.kind == TypeKind::RValueRef) && (pb.kind == TypeKind::LValueRef || pb.kind == TypeKind::RValueRef);
-        if (!refs) continue;
-        QualType ra = canonical(s, pa.a);
-        QualType rb = canonical(s, pb.a);
-        if ((ra & ~kQualMask) != (rb & ~kQualMask) || ra == rb) continue;
-        u32 qa = qt_quals(ra);
-        u32 qb = qt_quals(rb);
-        if ((qa & qb) == qa) a_better = true;
-        if ((qa & qb) == qb) b_better = true;
+        const int order = expr_conversion_order(s, args[i], s->type_lists.data[a.b + i], s->type_lists.data[b.b + i]);
+        a_better = a_better || order > 0;
+        b_better = b_better || order < 0;
     }
     if (a_better == b_better) return 0;
     return a_better ? 1 : -1;
@@ -2405,7 +2813,7 @@ static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Exp
 // (`constructors_only`: the guides its constructors make, not those written for it; then
 // `chosen` is set to the function type, as written, of the constructor whose guide is chosen.)
 static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, const TArg* preset, u32 preset_count,
-                                  u32 guides_before, bool constructors_only = false, Type* chosen = nullptr) {
+                                  u32 guides_before, bool constructors_only = false, Type* chosen = nullptr, const u32* names = nullptr) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
     if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return 0;
@@ -2417,12 +2825,13 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     // The deduction guides written for it, in its scope ("TStringView(R&&) -> TStringView<...>"):
     // each a function template whose result is the class it makes. (Two that take the
     // arguments: which is better is not followed, unless they make the same class.)
-    if (parent == 0 && !constructors_only) {
+    if (parent == 0 && !constructors_only && names == nullptr) {
         const Decl& td = p->decls.data[tmpl];
         QualType guided = 0;
         Type guided_written = {};  // the guide's function type as written, where it is a template's
         Type guided_deduced = {};  // and with its parameters deduced
         u32 guided_guide = 0;      // that guide, where it is a template
+        Type guided_tied = {};     // another that is no template, of which it is not better: only a guide better than both is chosen
         const u32* latest = p->names.find((u64{td.scope} << 32) | kNameDeductionGuide);
         // (The guides of every class template in the namespace are in one list: only this one's
         // count, std::forward_list's beyond the queue's and the rest a later header declares.)
@@ -2444,10 +2853,22 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 }
                 if (!converts) continue;
                 QualType made = canonical(s, ft.a) & ~kQualMask;
-                if (guided != 0 && made != guided) return 0;
+                if (guided != 0 && made != guided) {
+                    // (The one that binds the arguments better; of two alike, the one that is no
+                    // template, [over.match.best]/2.4.)
+                    int order = guided_deduced.kind == TypeKind::Function ? binding_order(s, ft, guided_deduced, args, argc) : 0;
+                    if (order < 0) continue;
+                    if (order == 0 && guided_guide == 0) {
+                        if (guided_tied.kind == TypeKind::Function) return 0;
+                        guided_tied = ft;
+                        continue;
+                    }
+                    if (guided_tied.kind == TypeKind::Function && binding_order(s, ft, guided_tied, args, argc) <= 0) return 0;
+                    guided_tied = Type{};
+                }
                 guided = made;
                 guided_written = Type{};
-                guided_deduced = Type{};
+                guided_deduced = ft;
                 guided_guide = 0;
                 continue;
             }
@@ -2475,13 +2896,16 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             QualType written = decl_type_written(s, fn);
             const Type wt = written != 0 ? canonical_type(s, written) : Type{};
             if (guided != 0 && made != guided) {
-                int order = guided_deduced.kind == TypeKind::Function ? binding_order(s, ft, guided_deduced, argc) : 0;
+                int order = guided_deduced.kind == TypeKind::Function ? binding_order(s, ft, guided_deduced, args, argc) : 0;
+                if (order == 0 && guided_guide == 0 && guided_written.kind != TypeKind::Function) continue;  // (the one that is no template)
                 if (order == 0 && wt.kind == TypeKind::Function && guided_written.kind == TypeKind::Function) order = guide_order(s, wt, guided_written, argc);
                 // (Or by deducing each from the other, as function templates are ordered:
                 // "priority_queue(_Iter, _Iter)" over "priority_queue(_Pr, _Container)".)
                 if (order == 0 && guided_guide != 0) order = -function_template_order(s, g, guided_guide, argc);
                 if (order == 0) return 0;
                 if (order < 0) continue;
+                if (guided_tied.kind == TypeKind::Function && binding_order(s, ft, guided_tied, args, argc) <= 0) return 0;
+                guided_tied = Type{};
             }
             guided = made;
             guided_written = wt;
@@ -2502,6 +2926,22 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 return implicit;
             }
         }
+        if (guided != 0 && guided_guide == 0 && guided_written.kind != TypeKind::Function && guided_deduced.kind == TypeKind::Function) {
+            // (A guide that is no template loses to a constructor's that binds the arguments
+            // better, "G(char, int) -> G<int>" to "G(T, int)" given a double.)
+            Type ctor_written = {};
+            QualType implicit = deduce_class_with(s, tmpl, parent, args, argc, tok, preset, preset_count, guides_before, true, &ctor_written);
+            if (implicit != 0 && (canonical(s, implicit) & ~kQualMask) != guided) {
+                OverloadResult r = resolve_constructor(s, implicit, args, argc, false, false);
+                QualType type = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
+                const Type ct = type != 0 && !is_unresolved(s, type) ? type_of(s, type_of(s, type).canonical) : Type{};
+                if (ct.kind == TypeKind::Function && binding_order(s, ct, guided_deduced, args, argc) > 0 &&
+                    (guided_tied.kind != TypeKind::Function || binding_order(s, ct, guided_tied, args, argc) > 0)) {
+                    return implicit;
+                }
+            }
+        }
+        if (guided_tied.kind == TypeKind::Function) return 0;
         if (guided != 0) return guided;
     }
     // (The template's definition, if this declaration of it is not the one. Its parameters are
@@ -2517,6 +2957,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     QualType result = 0;
     Type result_type = {};
     u32 steps = 0;
+    if (names != nullptr && constructors != nullptr && *constructors != 0) return 0;
     for (u32 x = constructors != nullptr ? *constructors : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
@@ -2736,7 +3177,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         u32 i = 0;
         bool fits = true;
         bool packed = false;
-        if (const DeclSyntax* sx = syntax_or_null(s, aggregate); sx != nullptr && sx->spec_end != 0) {
+        if (const DeclSyntax* sx = syntax_or_null(s, aggregate); names == nullptr && sx != nullptr && sx->spec_end != 0) {
             // (The bases as written: up to the ":" that begins them, then each separated by ",".)
             u32 end = sx->spec_end;
             u32 t = sx->spec_first + 1;
@@ -2795,6 +3236,8 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             const Decl& fd = p->decls.data[c];
             if (fd.kind == DeclKind::Class && (fd.reserved & kClassAnonymousMember)) return 0;
             if (fd.kind != DeclKind::Field) continue;
+            // (A designated list names its fields, in their order; one not named deduces nothing.)
+            if (names != nullptr && fd.name != names[i]) continue;
             if ((fd.flags & kDeclPack) || args[i].type == 0 || args[i].is_list) return 0;
             QualType param = decl_type_written(s, c);
             if (param == 0) return 0;
@@ -2849,6 +3292,11 @@ bool class_arguments_not_deducible_from_nothing(Sema* s, u32 tmpl) {
         if (pd.kind != DeclKind::TemplateTypeParam && pd.kind != DeclKind::TemplateValueParam) return false;
     }
     return false;
+}
+
+QualType deduce_designated_class(Sema* s, u32 tmpl, u32 parent, const Expr* args, const u32* names, u32 argc, u32 tok) {
+    if (s->p->decls.data[tmpl].kind != DeclKind::ClassTemplate || argc == 0) return 0;
+    return deduce_class_with(s, tmpl, parent, args, argc, tok, nullptr, 0, 0, false, nullptr, names);
 }
 
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, u32 guides_before) {
@@ -3300,6 +3748,7 @@ struct Normalized {
     u32 tok_cap;
     u32 starts[64];
     u32 counts[64];
+    u32 scopes[64];    // where the names of the atom are looked up
     bool written[64];  // the atom stands in the clause itself, not in a concept that it names
     u32 count;
     u32 in_concept;  // how many concepts are being followed
@@ -3342,7 +3791,7 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
             return;
         }
     }
-    // A conjunction: each operand in turn. (A disjunction is taken whole, as one atom.)
+    // A conjunction: each operand in turn. (A disjunction is taken whole, as one atom, which `subsumes` takes apart.)
     int level = 0;
     u32 cuts[32] = {};
     u32 cut_count = 0;
@@ -3483,6 +3932,7 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
     }
     out->starts[out->count] = out->tok_count;
     out->counts[out->count] = n;
+    out->scopes[out->count] = scope;
     out->written[out->count] = out->in_concept == 0;
     ++out->count;
     for (u32 i = 0; i < n; ++i) out->toks[out->tok_count++] = seq[i];
@@ -3519,14 +3969,109 @@ static bool same_atom(Sema* s, const Normalized* a, u32 j, const Normalized* b, 
     return shared;
 }
 
-// Whether every atom of `b` is one of `a`'s, written alike.
-static bool atoms_include(Sema* s, const Normalized* a, const Normalized* b) {
-    for (u32 i = 0; i < b->count; ++i) {
-        bool found = false;
-        for (u32 j = 0; j < a->count && !found; ++j) found = same_atom(s, a, j, b, i);
-        if (!found) return false;
+// The operands of the atom at `at` of `from`, if it is a disjunction: where each begins in its tokens and ends. 0 if it is none, or a
+// fold, "(C<T> || ...)", which is one constraint.
+static u32 disjunction_operands(Sema* s, const Normalized* from, u32 at, u32* begins, u32* ends, u32 max) {
+    const u32* toks = from->toks + from->starts[at];
+    const u32 n = from->counts[at];
+    int level = 0;
+    u32 count = 0;
+    u32 begin = 0;
+    for (u32 i = 0; i <= n; ++i) {
+        if (i < n) {
+            const PpToken& t = tok_at(s, toks[i]);
+            if (t.kind == Tok::LParen || t.kind == Tok::LSquare || t.kind == Tok::LBrace || t.kind == Tok::Less) ++level;
+            if (t.kind == Tok::RParen || t.kind == Tok::RSquare || t.kind == Tok::RBrace) --level;
+            level -= static_cast<int>(angles_closed(t));
+            if (level != 0 || t.kind != Tok::PipePipe) continue;
+        }
+        if (count == max || i == begin || (i == begin + 1 && tok_is(s, toks[begin], Tok::Ellipsis))) return 0;
+        begins[count] = begin;
+        ends[count++] = i;
+        begin = i + 1;
     }
-    return true;
+    return count > 1 ? count : 0;
+}
+
+// Atom `at` of `from`, or of that its tokens from `begin` to `end`, normalized onto the end of `out`.
+static void append_normalized(Sema* s, const Normalized* from, u32 at, u32 begin, u32 end, Normalized* out) {
+    out->in_concept = from->written[at] ? 0 : 1;
+    normalize_into(s, from->scopes[at], from->toks + from->starts[at] + begin, end - begin, out, 0);
+}
+
+static Normalized normalized_begin(Sema* s) {
+    Normalized out = {};
+    out.tok_cap = 8192;
+    out.toks = push_array<u32>(&s->scratch, out.tok_cap);
+    return out;
+}
+
+// Whether the constraint `a` subsumes `b`, [temp.constr.order]: whichever operand holds of each disjunction in `a`, every atom of `b` is
+// one of `a`'s, or is a disjunction with an operand of which that is so. -1 if that takes more than `*steps`, or a part is not read.
+static int subsumes(Sema* s, const Normalized* a, const Normalized* b, u32* steps) {
+    if (*steps == 0) return -1;
+    --*steps;
+    constexpr u32 kMostOperands = 16;
+    u32 begins[kMostOperands] = {};
+    u32 ends[kMostOperands] = {};
+    for (u32 j = 0; j < a->count; ++j) {
+        const u32 operands = disjunction_operands(s, a, j, begins, ends, kMostOperands);
+        if (operands == 0) continue;
+        int all = 1;
+        for (u32 o = 0; o < operands && all == 1; ++o) {
+            Temp temp = temp_begin(&s->scratch);
+            Normalized with = normalized_begin(s);
+            for (u32 k = 0; k < a->count; ++k) append_normalized(s, a, k, k == j ? begins[o] : 0, k == j ? ends[o] : a->counts[k], &with);
+            all = with.failed ? -1 : subsumes(s, &with, b, steps);
+            temp_end(temp);
+        }
+        return all;
+    }
+    for (u32 i = 0; i < b->count; ++i) {
+        const u32 operands = disjunction_operands(s, b, i, begins, ends, kMostOperands);
+        int found = 0;
+        for (u32 j = 0; j < a->count && operands == 0 && found == 0; ++j) found = same_atom(s, a, j, b, i) ? 1 : 0;
+        for (u32 o = 0; o < operands && found != 1; ++o) {
+            Temp temp = temp_begin(&s->scratch);
+            Normalized operand = normalized_begin(s);
+            append_normalized(s, b, i, begins[o], ends[o], &operand);
+            const int one = operand.failed ? -1 : subsumes(s, a, &operand, steps);
+            if (one != 0) found = one;
+            temp_end(temp);
+        }
+        if (found != 1) return found;
+    }
+    return 1;
+}
+
+// Whether each atom of `c`, and of the operands of a disjunction in it, is one that may_hold_more is not said of.
+static bool atoms_are_told(Sema* s, const Normalized* c, u32 depth) {
+    constexpr u32 kMostOperands = 16;
+    u32 begins[kMostOperands] = {};
+    u32 ends[kMostOperands] = {};
+    bool told = !c->failed && depth < 8;
+    for (u32 i = 0; i < c->count && told; ++i) {
+        const u32 operands = disjunction_operands(s, c, i, begins, ends, kMostOperands);
+        if (operands == 0) told = !may_hold_more(s, c->toks + c->starts[i], c->counts[i]);
+        for (u32 o = 0; o < operands && told; ++o) {
+            Temp temp = temp_begin(&s->scratch);
+            Normalized operand = normalized_begin(s);
+            append_normalized(s, c, i, begins[o], ends[o], &operand);
+            told = atoms_are_told(s, &operand, depth + 1);
+            temp_end(temp);
+        }
+    }
+    return told;
+}
+
+// Which of two normalized constraints subsumes the other: -1 if `a`, 1 if `b`, 0 if neither, both or not told.
+static int subsumption_order(Sema* s, const Normalized* a, const Normalized* b) {
+    if (a->failed || b->failed) return 0;
+    u32 steps = 256;
+    const int a_over_b = subsumes(s, a, b, &steps);
+    const int b_over_a = a_over_b >= 0 ? subsumes(s, b, a, &steps) : -1;
+    if (b_over_a < 0 || a_over_b == b_over_a) return 0;
+    return a_over_b == 1 ? -1 : 1;
 }
 
 // Function `fn`'s trailing requires-clause normalized, into `out`.
@@ -3557,20 +4102,11 @@ static void normalize_trailing(Sema* s, u32 fn, Normalized* out) {
 // "requires copy_constructible<T>", copyable being copy_constructible and more).
 static int normalized_order(Sema* s, u32 a_fn, u32 b_fn) {
     Temp temp = temp_begin(&s->scratch);
-    Normalized a = {};
-    Normalized b = {};
-    a.tok_cap = 8192;
-    b.tok_cap = 8192;
-    a.toks = push_array<u32>(&s->scratch, a.tok_cap);
-    b.toks = push_array<u32>(&s->scratch, b.tok_cap);
+    Normalized a = normalized_begin(s);
+    Normalized b = normalized_begin(s);
     normalize_trailing(s, a_fn, &a);
     normalize_trailing(s, b_fn, &b);
-    int order = 0;
-    if (!a.failed && !b.failed) {
-        bool a_over_b = atoms_include(s, &a, &b);
-        bool b_over_a = atoms_include(s, &b, &a);
-        if (a_over_b != b_over_a) order = a_over_b ? -1 : 1;
-    }
+    const int order = subsumption_order(s, &a, &b);
     temp_end(temp);
     return order;
 }
@@ -3761,12 +4297,8 @@ static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own
 // ([temp.constr.order]): -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither, both or not told.
 static int function_constraints_order(Sema* s, u32 a_fn, const Deduction* a_own, u32 b_fn, const Deduction* b_own) {
     Temp temp = temp_begin(&s->scratch);
-    Normalized a = {};
-    Normalized b = {};
-    a.tok_cap = 8192;
-    b.tok_cap = 8192;
-    a.toks = push_array<u32>(&s->scratch, a.tok_cap);
-    b.toks = push_array<u32>(&s->scratch, b.tok_cap);
+    Normalized a = normalized_begin(s);
+    Normalized b = normalized_begin(s);
     // (The parameters of both are `a`'s, place by place.)
     u32* stand = push_array<u32>(&s->scratch, a_own->count + 1);
     for (u32 i = 0; i < a_own->count; ++i) {
@@ -3775,12 +4307,7 @@ static int function_constraints_order(Sema* s, u32 a_fn, const Deduction* a_own,
     }
     normalize_function_constraints(s, a_fn, a_own, stand, &a);
     if (!a.failed) normalize_function_constraints(s, b_fn, b_own, stand, &b);
-    int order = 0;
-    if (!a.failed && !b.failed) {
-        const bool a_over_b = atoms_include(s, &a, &b);
-        const bool b_over_a = atoms_include(s, &b, &a);
-        if (a_over_b != b_over_a) order = a_over_b ? -1 : 1;
-    }
+    const int order = subsumption_order(s, &a, &b);
     temp_end(temp);
     return order;
 }
@@ -3831,12 +4358,8 @@ static bool function_constraints_apart(Sema* s, u32 a_fn, const Deduction* a_own
         if (x.kind != y.kind || (x.flags & kDeclPack) != (y.flags & kDeclPack)) return false;
     }
     Temp temp = temp_begin(&s->scratch);
-    Normalized a = {};
-    Normalized b = {};
-    a.tok_cap = 8192;
-    b.tok_cap = 8192;
-    a.toks = push_array<u32>(&s->scratch, a.tok_cap);
-    b.toks = push_array<u32>(&s->scratch, b.tok_cap);
+    Normalized a = normalized_begin(s);
+    Normalized b = normalized_begin(s);
     u32* stand = push_array<u32>(&s->scratch, a_own->count + 1);
     for (u32 i = 0; i < a_own->count; ++i) {
         stand[i] = param_token(s, a_own->params[i]);
@@ -3844,7 +4367,11 @@ static bool function_constraints_apart(Sema* s, u32 a_fn, const Deduction* a_own
     }
     normalize_function_constraints(s, a_fn, a_own, stand, &a);
     if (!a.failed) normalize_function_constraints(s, b_fn, b_own, stand, &b);
-    const bool apart = !a.failed && !b.failed && has_own_atom(s, &a, &b, stand, a_own->count) && has_own_atom(s, &b, &a, stand, a_own->count);
+    bool apart = !a.failed && !b.failed && has_own_atom(s, &a, &b, stand, a_own->count) && has_own_atom(s, &b, &a, stand, a_own->count);
+    if (!apart && atoms_are_told(s, &a, 0) && atoms_are_told(s, &b, 0)) {
+        u32 steps = 256;
+        apart = subsumes(s, &a, &b, &steps) == 0 && subsumes(s, &b, &a, &steps) == 0;
+    }
     temp_end(temp);
     return apart;
 }
@@ -3853,20 +4380,11 @@ static bool function_constraints_apart(Sema* s, u32 a_fn, const Deduction* a_own
 // the concepts of their type parameters: -1 if `a_spec`, 1 if `b_spec`, 0 if neither or not told.
 int spec_constraint_order(Sema* s, u32 a_spec, u32 b_spec) {
     Temp temp = temp_begin(&s->scratch);
-    Normalized a = {};
-    Normalized b = {};
-    a.tok_cap = 8192;
-    b.tok_cap = 8192;
-    a.toks = push_array<u32>(&s->scratch, a.tok_cap);
-    b.toks = push_array<u32>(&s->scratch, b.tok_cap);
+    Normalized a = normalized_begin(s);
+    Normalized b = normalized_begin(s);
     normalize_param_constraints(s, a_spec, &a);
     normalize_param_constraints(s, b_spec, &b);
-    int order = 0;
-    if (!a.failed && !b.failed) {
-        bool a_over_b = atoms_include(s, &a, &b);
-        bool b_over_a = atoms_include(s, &b, &a);
-        if (a_over_b != b_over_a) order = a_over_b ? -1 : 1;
-    }
+    const int order = subsumption_order(s, &a, &b);
     temp_end(temp);
     return order;
 }
@@ -4495,6 +5013,8 @@ int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc) {
     deduction_begin(s, &da, a);
     deduction_begin(s, &db, b);
     if (da.count != db.count) return 0;
+    // (Nor are two compared by their constraints of which one has more parameters, "f(T)" and "f(T, int = 0)", [temp.func.order]/6.)
+    if (canonical_type(s, decl_type_written(s, a_fn)).c != canonical_type(s, decl_type_written(s, b_fn)).c) return 0;
     bool a_constrained = leading_requires(s, a_fn) != 0 || trailing_requires(s, a_fn) != 0;
     bool b_constrained = leading_requires(s, b_fn) != 0 || trailing_requires(s, b_fn) != 0;
     for (u32 i = 0; i < da.count; ++i) {
@@ -4599,6 +5119,8 @@ bool names_undeduced(Deduction* d, QualType t, u32 depth) {
         }
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
             return names_undeduced(d, c.a, depth + 1);
+        case TypeKind::MemberPointer:
+            return names_undeduced(d, c.a, depth + 1) || names_undeduced(d, c.b, depth + 1);
         case TypeKind::Function: {
             // ("TFunction<void(T&)>": its result and each parameter.)
             if (names_undeduced(d, c.a, depth + 1)) return true;
@@ -4655,6 +5177,8 @@ bool names_beyond_written(Deduction* d, QualType t, u32 written, u32 depth) {
             int slot = c.b != 0 ? slot_of(d, c.b) : -1;
             return slot < 0 || static_cast<u32>(slot) >= written || names_beyond_written(d, c.a, written, depth + 1);
         }
+        case TypeKind::MemberPointer:
+            return names_beyond_written(d, c.a, written, depth + 1) || names_beyond_written(d, c.b, written, depth + 1);
         case TypeKind::Function: {
             // ("f<T>(lambda)" for "TFunction<void(T&)>&&": its result and each parameter.)
             if (names_beyond_written(d, c.a, written, depth + 1)) return true;
@@ -4834,6 +5358,26 @@ static bool empty_array_made(Sema* s, QualType written, QualType made, u32 depth
     return empty_array_made(s, w.a, m.a, depth + 1);
 }
 
+// "f<\"text\">()", "f<v>()" or "f<5>()": what is written for a value parameter, where the parameter
+// takes an object of a class made from it, in *out (else *out is left as it is). 1, or 0 where it
+// does not fit, -1 where that cannot be told.
+static int explicit_class_arg(Sema* s, u32 tmpl, u32 parent, u32 param, TArg* bound, u32 count, const TArg& in, TArg* out) {
+    if (in.kind != ArgKind::Value || (in.reserved != kArgObject && in.reserved != 0)) return 1;
+    QualType type = value_param_type(s, tmpl, parent, param, bound, count);
+    if (in.reserved == 0) {
+        // A number: the object the class's constructor makes of it.
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return 1;
+        Why why = Why::None;
+        if (!convert_arg(s, tmpl, parent, param, bound, count, in, out, &why)) return 0;
+        return out->kind == ArgKind::Dependent ? -1 : 1;
+    }
+    if (parameter_object_arg(s, in, type, out) || object_arg_converted(s, in, type, out)) return 1;
+    // An object for a parameter of class type: the class's object made from it.
+    QualType record = class_param_type(s, param, type, in, parent);
+    if (record != 0 && object_arg(s, record, in, out)) return 1;
+    return record != 0 && string_does_not_fit(s, record, in) ? 0 : -1;
+}
+
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
     // (kDeduceAddress: the function's address is taken, "&f<A>": nothing is deduced from a call,
@@ -4864,10 +5408,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // written from its place on, "shuffle<1, 0>(v)" for "template <int... Ix, int N,
             // typename T>". Where what is written is not all of the pack's kind, that is not
             // followed.)
+            const DeclKind pack_kind = p->decls.data[d.params[i]].kind;
             bool others = false;
             for (u32 k = i + 1; k < d.count; ++k) others |= !(p->decls.data[d.params[k]].flags & kDeclPack);
             if (others) {
-                DeclKind pack_kind = p->decls.data[d.params[i]].kind;
                 for (u32 k = i; k < written_count; ++k) {
                     bool fits = (pack_kind == DeclKind::TemplateTypeParam && written[k].kind == ArgKind::Type) ||
                                 (pack_kind == DeclKind::TemplateValueParam && written[k].kind == ArgKind::Value && (written[k].reserved == 0 || written[k].reserved == kArgFloating));
@@ -4878,17 +5422,25 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 d.slots[i] = written[i];
                 break;
             }
-            TArg pack = {};
-            pack.kind = ArgKind::Pack;
-            pack.value = (u64{s->targs.count} << 32) | (written_count - i);
             for (u32 k = i; k < written_count; ++k) {
                 if (written[k].kind != ArgKind::Type && written[k].kind != ArgKind::Value && written[k].kind != ArgKind::Template) return -1;
             }
-            for (u32 k = i; k < written_count; ++k) {
-                TArg element = written[k];
+            // (The elements first: making a class's object, "total<\"a\", \"bb\">()", adds to targs too.)
+            Temp temp = temp_begin(&s->scratch);
+            TArg* elements = push_array<TArg>(&s->scratch, written_count - i);
+            int fits = 1;
+            for (u32 k = i; k < written_count && fits == 1; ++k) {
+                TArg& element = elements[k - i];
+                element = written[k];
+                if (pack_kind == DeclKind::TemplateValueParam) fits = explicit_class_arg(s, tmpl, parent, d.params[i], d.slots, i, written[k], &element);
                 keep_auto_type(s, d.params[i], &element);
-                s->targs.push(element);
             }
+            TArg pack = {};
+            pack.kind = ArgKind::Pack;
+            pack.value = (u64{s->targs.count} << 32) | (written_count - i);
+            for (u32 k = i; k < written_count && fits == 1; ++k) s->targs.push(elements[k - i]);
+            temp_end(temp);
+            if (fits != 1) return fits;
             d.slots[i] = pack;
             if (i < 64) d.written_packs |= u64{1} << i;
             break;
@@ -4938,7 +5490,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             d.slots[i] = made;
             continue;
         }
-        if ((written[i].reserved == kArgVariable || written[i].reserved == kArgUuid) && param_kind == DeclKind::TemplateValueParam) {
+        if ((written[i].reserved == kArgVariable || written[i].reserved == kArgSubobject || written[i].reserved == kArgUuid) && param_kind == DeclKind::TemplateValueParam) {
             // A variable: itself for a reference or a pointer, else its value.
             Why why = Why::None;
             const QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);
@@ -4949,7 +5501,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 value_does_not_fit(s, type, arg_of_value(s, number))) {
                 return 0;
             }
-            if (!variable_arg(s, tmpl, parent, d.params[i], d.slots, i, type, written[i], &d.slots[i], &why)) return 0;
+            const bool subobject = written[i].reserved == kArgSubobject;
+            if (!(subobject ? subobject_variable_arg(s, tmpl, parent, d.params[i], d.slots, i, type, written[i], &d.slots[i], &why)
+                            : variable_arg(s, tmpl, parent, d.params[i], d.slots, i, type, written[i], &d.slots[i], &why))) {
+                return 0;
+            }
             if (d.slots[i].kind == ArgKind::Dependent) return -1;
             continue;
         }
@@ -4981,15 +5537,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if (d.slots[i].kind == ArgKind::Dependent) return -1;
             continue;
         }
-        if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam &&
-            parameter_object_arg(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
-            continue;
-        }
-        if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam &&
-            !object_arg_converted(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
-            // An object for a parameter of class type: the class's object made from it.
-            QualType record = class_param_type(s, d.params[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i], parent);
-            if (record == 0 || !object_arg(s, record, written[i], &d.slots[i])) return record != 0 && string_does_not_fit(s, record, written[i]) ? 0 : -1;
+        if (param_kind == DeclKind::TemplateValueParam) {
+            int fits = explicit_class_arg(s, tmpl, parent, d.params[i], d.slots, i, written[i], &d.slots[i]);
+            if (fits != 1) return fits;
         }
     }
     // The function's type with the template's own parameters still in it. For a member of a
@@ -5126,6 +5676,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // they are what is written, and each argument is converted to its parameter.)
         const Type named = type_of(s, pattern);
         int pack_slot = named.kind == TypeKind::Param ? slot_of(&d, named.a) : -1;
+        // (Or a type made of them, "f<int, char>(nullptr, nullptr)" of "f(Ts*...)", where it names nothing that is not written.)
+        for (u32 w = 0; w < written_count && w < d.count && pack_slot < 0; ++w) {
+            if (d.slots[w].kind == ArgKind::Pack && !names_beyond_written(&d, pattern, written_count, 0)) pack_slot = static_cast<int>(w);
+        }
         bool pack_written = written_count != 0 && pack_slot >= 0 && static_cast<u32>(pack_slot) < written_count && d.slots[pack_slot].kind == ArgKind::Pack;
         // (The address taken with no target type, "nc<int, int>" of "template <class R, class... Ts> R nc(void*, Ts&&...)": the elements written are all the pack has.)
         bool as_written = pack_written && (address || pack_count(d.slots[pack_slot]) == rest);
@@ -5236,19 +5790,18 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             const Type ht = type_of(s, held);
             if (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst)) held = canonical(s, ht.a);
             const Type lt = type_of(s, held);
-            if (actual.list_uniform && actual.type != 0 && !is_unresolved(s, actual.type) && lt.kind == TypeKind::Record && lt.d != 0 &&
-                ht.kind != TypeKind::RValueRef) {
-                const Inst& li = s->insts.data[lt.d];
-                const Decl& ld = p->decls.data[li.tmpl];
-                Str lname = li.tmpl != 0 && ld.name != 0 && ld.name < kNameSpecial ? ident_text(s, ld.name) : Str{};
-                const Scope& lscope = p->scopes.data[ld.scope];
-                const Decl& lns = p->decls.data[lscope.owner];
-                bool in_std = lscope.kind == ScopeKind::Namespace && lscope.owner != 0 && lns.name != 0 && lns.name < kNameSpecial &&
-                              str_eq(ident_text(s, lns.name), str_lit("std"));
-                if (str_eq(lname, str_lit("initializer_list")) && in_std && li.arg_count == 1 && s->targs.data[li.first_arg].kind == ArgKind::Type) {
+            if (const QualType of = ht.kind != TypeKind::RValueRef ? initializer_list_element(s, held) : 0; of != 0) {
+                if (actual.list_uniform && actual.type != 0 && !is_unresolved(s, actual.type)) {
                     Expr element = expr_of_declared(s, actual.type, false);
                     element.category = kLvalue;
-                    if (deduce_from_argument(&d, s->targs.data[li.first_arg].type, element)) continue;
+                    if (deduce_from_argument(&d, of, element)) continue;
+                }
+                // (Lists in a list, "{{1, 2}, {3}}" for "initializer_list<initializer_list<T>>": T from
+                // the innermost initializers, where they are all of one type.)
+                if (const QualType inner = initializer_list_element(s, of); inner != 0 && actual.list_lists != 0 && actual.list_rows != 0 && !is_unresolved(s, actual.list_rows)) {
+                    Expr element = expr_of_declared(s, actual.list_rows, false);
+                    element.category = kLvalue;
+                    if (deduce_from_argument(&d, inner, element)) continue;
                 }
             }
             if (const int made = deduce_array_from_list(&d, param, actual); made != 0) {
@@ -6306,6 +6859,48 @@ static u32 instantiated_member(Sema* s, u32 decl, u32* inst) {
     return 0;
 }
 
+u32 sema_instantiated_static(Sema* s, u32 decl, u32* inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    *inst = 0;
+    if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || declared_extern(s, decl)) return 0;
+    const u32 cls_inst = specialized_member_inst(s, decl);
+    const u32 owner = p->scopes.data[d.scope].owner;
+    if (cls_inst == 0 || owner == 0) return 0;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.kind != DeclKind::Var || o.scope != d.scope || o.parent != owner || (o.flags & (kDeclTemplated | kDeclSpecialization))) continue;
+        *inst = cls_inst;
+        return x;
+    }
+    return 0;
+}
+
+u32 sema_instantiated_variable(Sema* s, u32 decl, u32* inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    *inst = 0;
+    if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || !tok_is(s, d.tok + 1, Tok::Less) || declared_extern(s, decl)) return 0;
+    u32 tmpl = 0;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256 && tmpl == 0; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].kind == DeclKind::VarTemplate) tmpl = x;
+    }
+    if (tmpl == 0) return 0;
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> written = {};
+    written.init(&s->scratch, 8);
+    Why why = Why::None;
+    u32 pattern = 0;
+    const bool made = read_template_args(s, d.tok + 1, Env{0, decl}, &written, &why) &&
+                      variable_template_instance(s, template_key(s, tmpl), 0, written.data, written.count, &pattern, inst, &why);
+    temp_end(temp);
+    // (One the program specializes, "template <> int vt<int>;", is defined by that.)
+    if (!made || ((p->decls.data[pattern].flags & kDeclSpecialization) && !(p->decls.data[pattern].flags & kDeclTemplated))) return 0;
+    return pattern;
+}
+
 u32 sema_instantiated_member(Sema* s, u32 decl, u32* inst) {
     *inst = 0;
     return declared_extern(s, decl) ? 0 : instantiated_member(s, decl, inst);
@@ -6726,7 +7321,18 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
     const Decl& d = p->decls.data[n.ref];
     u32 decl = n.ref;
     u32 inst = 0;
-    if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+    if (d.kind == DeclKind::VarTemplate) {
+        // A variable template's instance, "vt<int>": the declaration that defines it.
+        if (!tok_is(s, n.tok + 1, Tok::Less)) return false;
+        Temp temp = temp_begin(&s->scratch);
+        Array<TArg> written = {};
+        written.init(&s->scratch, 8);
+        Why why = Why::None;
+        const bool made = read_template_args(s, n.tok + 1, env, &written, &why) &&
+                          variable_template_instance(s, template_key(s, n.ref), 0, written.data, written.count, &decl, &inst, &why);
+        temp_end(temp);
+        if (!made) return false;
+    } else if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && p->scopes.data[d.scope].kind == ScopeKind::Class) {
         // A static data member, "S::c" or "D<int>::c": in the instance of its class the name says.
         if (!resolve_name_node(s, node, env, &decl, &inst)) return false;
     } else if (d.kind == DeclKind::Var && (d.flags & kDeclLocal) && !(d.flags & (kDeclTemplated | kDeclSpecialization)) && has_specifier(s, decl, Kw::static_) &&
@@ -6740,8 +7346,11 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
     QualType type = decl_type(s, decl, inst);
     if (type == 0 || is_unresolved(s, type)) return false;
     TypeKind kind = canonical_type(s, type).kind;
+    if (!address && kind == TypeKind::Pointer && !any_type) return inst == 0 && constexpr_pointer_arg(s, decl, out);
     if (!address && !any_type && kind != TypeKind::Array && kind != TypeKind::Record) return false;
-    if (!address && kind == TypeKind::Pointer) return false;  // (which would say the variable's address)
+    // (The pointer variable itself, for a parameter that is a reference: its type written as a reference to it, which a pointer
+    // given as an address is not. variable_arg makes it the pointer's value for any other parameter.)
+    if (!address && kind == TypeKind::Pointer) type = type_reference(s, canonical(s, type), false);
     *out = {};
     out->kind = ArgKind::Value;
     out->reserved = kArgVariable;
@@ -6793,7 +7402,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             const Node& passed = p->nodes.data[*node];
             TArg given = {};
             if (passed.kind == NodeKind::Name && passed.ref != 0 && p->decls.data[passed.ref].kind == DeclKind::TemplateValueParam && passed.extra == passed.tok &&
-                find_binding(s, env.inst, passed.ref, &given) && given.kind == ArgKind::Value && (given.reserved == kArgFunction || given.reserved == kArgMember || given.reserved == kArgVariable || given.reserved == kArgUuid)) {
+                find_binding(s, env.inst, passed.ref, &given) && given.kind == ArgKind::Value && (given.reserved == kArgFunction || given.reserved == kArgMember || given.reserved == kArgVariable || given.reserved == kArgSubobject || given.reserved == kArgUuid)) {
                 *out = given;
                 return true;
             }
@@ -6834,6 +7443,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
         // value for one that is not).
         // (One of a number is its value but for a reference, which few programs have as a parameter.)
         if (static_variable_arg(s, *node, env, out, p->has_reference_parameters != 0)) return true;
+        if (subobject_arg(s, *node, env, p->has_reference_parameters != 0, out)) return true;
         if (uuid_arg(s, *node, env, out)) return true;
         Value v = {};
         Why w = Why::None;
@@ -7502,6 +8112,9 @@ static bool differs_in(Sema* s, QualType pattern, QualType given, u32 depth, boo
             // (A member function's type, "R (C::*)() const" given an "int (C::*)(int) const":
             // as many parameters, each and the result not certainly another type.)
             if (gc.kind != TypeKind::Function) return true;
+            // (Its cv- and ref-qualifiers are part of it, and one that does not throw is not made of one that may.)
+            if ((pc.flags ^ gc.flags) & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) return true;
+            if ((pc.flags & kTypeNoexcept) && !(gc.flags & (kTypeNoexcept | kTypeNoexceptParam))) return true;
             if ((pc.flags & kTypeVariadic) != (gc.flags & kTypeVariadic)) return false;
             for (u32 i = 0; i < pc.c; ++i) {
                 if (type_of(s, canonical(s, s->type_lists.data[pc.b + i])).kind == TypeKind::PackExpansion) return false;

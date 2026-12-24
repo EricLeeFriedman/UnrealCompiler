@@ -454,6 +454,7 @@ void skip_empty(Jumps* j) {
         }
         edges[k] = 0;
         if (edges[to] == 1) from[to] = before;
+        forget_notes(o, b, k, to);
     }
 }
 

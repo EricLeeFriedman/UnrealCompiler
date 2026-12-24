@@ -747,8 +747,7 @@ bool compare_in_place(Rebuild* r, u32 at) {
     // (Both have to fit the instruction.)
     if (mask <= 0 || by <= 0 || by > 31 || mask > (i64{INT32_MAX} >> by) || (wanted & ~mask)) return false;
     if (!opt_may(r->o, OPT_FOLD)) return false;
-    out->insts.truncate(at);
-    if (out->locs.arena) out->locs.truncate(at);
+    body_truncate(out, at);
     r->sides.truncate(at);
     const Operand in_place = make(r, OP_AND, cmp.type, shifted.a, int_operand(m, cmp.type, mask << by));
     Inst again = cmp;
@@ -768,8 +767,7 @@ bool mask_first(Rebuild* r, u32 at) {
     if (masked.op != OP_AND || !is_value(masked.a) || m->types.data[masked.type].kind != TY_INT || !int_value(m, masked.b, masked.type, &others)) return false;
     const Inst joined = out->insts.data[op_payload(masked.a) - 1];
     if (joined.op != OP_OR || !int_value(m, joined.b, masked.type, &some) || !opt_may(r->o, OPT_FOLD)) return false;
-    out->insts.truncate(at);
-    if (out->locs.arena) out->locs.truncate(at);
+    body_truncate(out, at);
     r->sides.truncate(at);
     const Operand kept = make(r, OP_AND, masked.type, joined.a, masked.b);
     put(r, make_inst(OP_OR, masked.type, kept, int_operand(m, masked.type, some & others)));

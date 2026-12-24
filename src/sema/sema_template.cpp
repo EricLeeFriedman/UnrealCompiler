@@ -5395,6 +5395,8 @@ static bool class_certainly_unrelated(Sema* s, QualType wanted, QualType given_t
         Why why = Why::None;
         const BaseSpec* bases = nullptr;
         u32 base_count = 0;
+        // (A class only ever declared has no base that is known: "f(Redeclarable<T>*)" is not deduced from a pointer to it.)
+        if (stack[next].inst == 0 && never_defined_class(s, type_record(s, stack[next].decl, 0))) continue;
         if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return false;
         for (u32 b = 0; b < base_count; ++b) {
             if (count == 32) return false;
@@ -6217,35 +6219,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
             if (type_of(s, wanted_class).kind == TypeKind::Record && given.kind == TypeKind::Record && type_of(s, wanted_class).d != 0 &&
                 s->insts.data[type_of(s, wanted_class).d].tmpl != 0) {
-                u32 tmpl_wanted = s->insts.data[type_of(s, wanted_class).d].tmpl;
-                Entity stack[32] = {};
-                u32 count = 0;
-                stack[count++] = Entity{given.a, given.d};
-                bool certain = true;
-                bool related = false;
-                for (u32 next = 0; next < count && certain && !related; ++next) {
-                    // (A specialization of that template whose arguments certainly differ from the
-                    // parameter's, "Arr<Comp*, A>" for a base Arr<Scene*, Inline<8>>, is no match.)
-                    if (stack[next].inst != 0 && s->insts.data[stack[next].inst].tmpl == tmpl_wanted &&
-                        !certainly_differs(s, wanted_class & ~kQualMask, canonical(s, type_record(s, stack[next].decl, stack[next].inst)) & ~kQualMask, 0)) {
-                        related = true;
-                    }
-                    u32 def = 0;
-                    u32 env = 0;
-                    Why why = Why::None;
-                    const BaseSpec* bases = nullptr;
-                    u32 base_count = 0;
-                    certain = class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why) && class_bases(s, def, env, &bases, &base_count, &why);
-                    for (u32 b = 0; b < base_count && certain; ++b) {
-                        if (count == 32) {
-                            certain = false;
-                            break;
-                        }
-                        if (bases[b].decl == 0) continue;  // (a lambda's closure: no template's instance)
-                        stack[count++] = Entity{bases[b].decl, bases[b].inst};
-                    }
-                }
-                if (certain && !related) return 0;
+                if (class_certainly_unrelated(s, wanted_class & ~kQualMask, type_record(s, given.a, given.d))) return 0;
             }
             // (Nor, for an object of that very template, where an argument of the specialization
             // is written as what the object's certainly is not: "TArray<T*, A>&" given a

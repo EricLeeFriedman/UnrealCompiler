@@ -8830,7 +8830,7 @@ static OverloadResult equal_beats_unequal(Sema* s, u32 function, const OverloadR
 }
 
 static bool report_ambiguous_operand(Typer* t, u32 tok, Tok op, const Expr* operands, u32 count) {
-    if (t->s->p->lang_c || tok == 0 || t->in_template || t->judging || t->body_inst != 0 || t->s->unevaluated != 0 || !built_in_tied(t->s, op, operands, count)) return false;
+    if (t->s->p->lang_c || tok == 0 || t->in_template || t->judging || t->body_inst != 0 || t->s->unevaluated != 0 || !built_in_choice(t->s, op, operands, count).tied) return false;
     sema_report(t->s, tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
     return true;
 }
@@ -8951,7 +8951,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             continue;
         }
         if (op == Tok::Comma || (op == Tok::Amp && count == 1)) continue;  // take a class as it is
-        int k = class_operand_conversion(s, operands[i], to_bool, &plain[i], operand_wanted(s, op, count == 2 ? operands[1 - i] : Expr{}, i == 0));
+        int k = class_operand_conversion(s, operands[i], to_bool, &plain[i], operand_wanted(s, op, operands[i], count == 2 && !postfix ? operands[1 - i] : Expr{}, i == 0));
         if (k == 0) possible = 0;
         if (k < 0 && possible != 0) possible = -1;
     }
@@ -11473,8 +11473,51 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
         t->invalid = true;
         const Expr operands[2] = {a, b};
         report_ambiguous_operand(t, n.tok, Tok::Question, operands, 2);
+    } else if (e.type == 0 && a.type != 0 && b.type != 0 && !is_unresolved(s, a.type) && !is_unresolved(s, b.type) &&
+               (canonical_type(s, a.type).kind == TypeKind::Record) != (canonical_type(s, b.type).kind == TypeKind::Record)) {
+        // (The class made what the other is by two of its functions, or taken with it by two built-in operators.)
+        const bool first = canonical_type(s, a.type).kind == TypeKind::Record;
+        const Expr& object = first ? a : b;
+        const Expr& other = first ? b : a;
+        const QualType wanted = decayed(s, other);
+        const Expr operands[2] = {a, b};
+        if (other.category != kLvalue || class_gives_no(s, object, wanted)) report_ambiguous_conversion(t, n.tok, object, wanted, false);
+        if (canonical_type(s, other.type).kind == TypeKind::Enum && class_gives_no(s, object, wanted)) report_ambiguous_operand(t, n.tok, Tok::Question, operands, 2);
     }
     return e;
+}
+
+Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid);
+
+// "c ? a : b" of an object of a class and what neither converts to the other ([expr.cond]/6): what the built-in operator makes of the
+// types that each class converts to; of type 0 where there is none, or which is not told.
+static Expr conditional_through(Sema* s, const Expr& a, const Expr& b) {
+    const Expr operands[2] = {a, b};
+    const BuiltInChoice chosen = built_in_choice(s, Tok::Question, operands, 2);
+    if (chosen.tied) return unknown();
+    Expr values[2] = {a, b};
+    for (u32 i = 0; i < 2; ++i) {
+        if (canonical_type(s, operands[i].type).kind == TypeKind::Record) {
+            OperandWanted wanted = {};
+            wanted.by = chosen.by[i];
+            if (class_operand_conversion(s, operands[i], false, &values[i], wanted) != 1 || values[i].type == 0 || is_unresolved(s, values[i].type)) return unknown();
+        }
+        const bool null = values[i].is_null;
+        values[i] = prvalue(decayed(s, values[i]));
+        values[i].is_null = null;
+    }
+    const auto number = [&](const Expr& e) {
+        const Type c = canonical_type(s, e.type);
+        return is_arithmetic(c) || (c.kind == TypeKind::Enum && !is_scoped_enum(s, c));
+    };
+    if (number(values[0]) && number(values[1])) {
+        // (Of two of one type too, a bool or a short: the promoted ones are what it takes.)
+        const Builtin common = common_type(promoted(s, values[0]), promoted(s, values[1]));
+        return common != Builtin::None ? prvalue(type_builtin(s, common)) : unknown();
+    }
+    bool invalid = false;
+    const Expr made = conditional_of(s, values[0], values[1], &invalid);
+    return invalid ? unknown() : made;
 }
 
 // "c ? a : b" for an `a` and a `b` of these types and categories. *invalid is set where
@@ -11637,6 +11680,18 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                     if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);
                 }
             }
+            if (simple && co.kind != TypeKind::Vector) {
+                // (Neither is made the other: the built-in operator of the types the class converts to, "c ? x : 2.5" of a class with
+                // "operator int*()" is none, and "c ? x : 'a'" of one that converts to an enumeration is an int.)
+                u32 fn = 0;
+                u32 fn_inst = 0;
+                QualType holder = 0;
+                const QualType wanted = canonical(s, decayed(s, other)) & ~kQualMask;
+                if (value_conversion(s, type_reference(s, object.type, object.category != kLvalue), wanted, false, &fn, &fn_inst, &holder) == 0) {
+                    const OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
+                    if (r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate)) return conditional_through(s, a, b);
+                }
+            }
         } else if ((ta & ~kQualMask) != (tb & ~kQualMask)) {
             // Two classes, neither a base of the other: a value of the one that is made from
             // the other, if only one of them is.
@@ -11700,18 +11755,8 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             if (not_a && not_b) {
                 // Neither converts to the other, [expr.cond]/6: the built-in operator of the types each
                 // converts to is what is chosen, "c ? c1 : c2" of two classes whose one conversion is to int.
-                // (Not of two that take them equally well: ill-formed.)
-                const Expr both[2] = {a, b};
-                Expr from_a = {};
-                Expr from_b = {};
-                if (!built_in_tied(s, Tok::Question, both, 2) && class_operand_conversion(s, a, false, &from_a, OperandWanted{}) == 1 && class_operand_conversion(s, b, false, &from_b, OperandWanted{}) == 1 && from_a.type != 0 && from_b.type != 0 &&
-                    !is_unresolved(s, from_a.type) && !is_unresolved(s, from_b.type)) {
-                    const Type fa = canonical_type(s, from_a.type);
-                    const Type fb = canonical_type(s, from_b.type);
-                    if ((is_arithmetic(fa) || fa.kind == TypeKind::Enum) && (is_arithmetic(fb) || fb.kind == TypeKind::Enum)) {
-                        return conditional_of(s, prvalue(canonical(s, from_a.type) & ~kQualMask), prvalue(canonical(s, from_b.type) & ~kQualMask), invalid);
-                    }
-                }
+                const Expr common = conditional_through(s, a, b);
+                if (common.type != 0) return common;
                 // (Neither made from the other, and no common scalar they convert to: ill-formed,
                 // "std::common_type_t<A, B>" of two unrelated classes is no type.)
                 *invalid = true;
@@ -12745,13 +12790,19 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 Expr converted = {};
                 if (t->in_template) return unknown();
                 const Expr pair[2] = {object, index};
-                if (report_ambiguous_operand(t, n.tok, Tok::LSquare, pair, 2) || class_operand_conversion(s, object, false, &converted, OperandWanted{0, true, false}) != 1) return unknown();
+                OperandWanted wanted = operand_wanted(s, Tok::LSquare, object, index, true);
+                if (wanted.by.decl == 0) wanted = OperandWanted{0, true, false};
+                if (report_ambiguous_operand(t, n.tok, Tok::LSquare, pair, 2) || class_operand_conversion(s, object, false, &converted, wanted) != 1) return unknown();
                 if (canonical_type(s, converted.type).kind == TypeKind::Pointer) {
                     object = converted;
                 } else {
                     // ("t[u]" of a number's class and a pointer's: "u[t]", the index the object.)
                     Expr other = index;
-                    if (index.type != 0 && canonical_type(s, index.type).kind == TypeKind::Record && class_operand_conversion(s, index, false, &other, OperandWanted{0, true, false}) != 1) return unknown();
+                    if (index.type != 0 && canonical_type(s, index.type).kind == TypeKind::Record) {
+                        OperandWanted beside = operand_wanted(s, Tok::LSquare, index, pair[0], false);
+                        if (beside.by.decl == 0) beside = OperandWanted{0, true, false};
+                        if (class_operand_conversion(s, index, false, &other, beside) != 1) return unknown();
+                    }
                     if (other.type == 0 || canonical_type(s, decayed(s, other)).kind != TypeKind::Pointer) return unknown();
                     object = other;
                     index = converted;
@@ -12764,7 +12815,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 Expr converted = {};
                 const Expr pair[2] = {object, index};
                 const bool tied = canonical_type(s, object.type).kind != TypeKind::Vector && report_ambiguous_operand(t, n.tok, Tok::LSquare, pair, 2);
-                if (tied || class_operand_conversion(s, index, false, &converted, OperandWanted{}) != 1) return unknown();
+                if (tied || class_operand_conversion(s, index, false, &converted, operand_wanted(s, Tok::LSquare, index, object, false)) != 1) return unknown();
                 index = converted;
             }
             if (index.type == 0) return unknown();

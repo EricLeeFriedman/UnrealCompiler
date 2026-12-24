@@ -1283,10 +1283,21 @@ struct OperandWanted {
     bool any_pointer;  // one to void too
     bool member;       // a pointer to a member: the right operand of "p->*m"
     bool place;        // what can be changed, by a function that gives a reference to it: "++x", "x += 1"
+    Entity by;         // this conversion function, whatever the others say; 0 where it is not chosen yet
 };
 UC_ASSERT_PLAIN_DATA(OperandWanted);
-// (`other` of type 0: none. `first`: the operand is the left one.)
-OperandWanted operand_wanted(Sema* s, Tok op, const Expr& other, bool first);
+// Which of the built-in operators `op` ([over.built]) takes `operands`, one of them an object of a class that has several conversion
+// functions: the function for each such operand, or none (`by` 0) where that is not certain or there is no choice. `tied`: two take
+// them equally well, "a - a" of a class that converts to int and to char*. (Tok::LSquare: "a[i]". Tok::Question: the last two
+// operands of "c ? a : b".)
+struct BuiltInChoice {
+    Entity by[2];
+    bool tied;
+};
+UC_ASSERT_PLAIN_DATA(BuiltInChoice);
+BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count);
+// (`object`: the operand. `other` of type 0: none. `first`: `object` is the left one.)
+OperandWanted operand_wanted(Sema* s, Tok op, const Expr& object, const Expr& other, bool first);
 // class_scalar_conversion for an operand of a built-in operator: of several implicit ones, the one the operator takes.
 int class_operand_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out, OperandWanted wanted);
 u32 class_operand_function(Sema* s, QualType cls, bool explicit_too, u32* inst, OperandWanted wanted);
@@ -1330,10 +1341,6 @@ bool class_conversion_several(Sema* s, const Expr& object);
 bool class_conversion_several_integers(Sema* s, const Expr& object);
 // Whether the class of `object` has certainly no conversion function to the enumeration `to`.
 bool class_gives_no(Sema* s, const Expr& object, QualType to);
-// Whether two of the built-in operators `op` ([over.built]) take `operands`, one of them an object of a class, equally well: the class has
-// several conversion functions, "a - a" of one to int and one to char*. False where that is not certain. (Tok::LSquare: "a[i]".
-// Tok::Question: the last two operands of "c ? a : b".)
-bool built_in_tied(Sema* s, Tok op, const Expr* operands, u32 count);
 // Whether "T x = object;" of a class T is ambiguous: a constructor of T and a conversion function of the object's class make it, and
 // neither is better.
 bool class_made_two_ways(Sema* s, const Expr& object, QualType to);

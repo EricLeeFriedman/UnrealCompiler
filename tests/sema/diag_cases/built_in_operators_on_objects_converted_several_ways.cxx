@@ -98,3 +98,12 @@ void null_members() {
     function = zero;
     data = one;  // error
 }
+
+void one_operand_an_object(Numbers n, Number i, Both b, ToScoped s, bool c) {
+    auto x1 = c ? n : 1;
+    auto x2 = c ? 1LL : n;  // error
+    auto x3 = c ? i : first;
+    auto x4 = c ? b : first;
+    auto x5 = c ? s : 2;
+    auto x6 = c ? 2.5 : i;
+}

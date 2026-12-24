@@ -5925,8 +5925,19 @@ static bool changes_left(Tok op) {
     }
 }
 
-OperandWanted operand_wanted(Sema* s, Tok op, const Expr& other, bool first) {
+OperandWanted operand_wanted(Sema* s, Tok op, const Expr& object, const Expr& other, bool first) {
     OperandWanted wanted = {};
+    if (object.type != 0 && !is_unresolved(s, object.type) && canonical_type(s, object.type).kind == TypeKind::Record) {
+        // (Of several conversions, the one the best of the built-in operators takes.)
+        Expr operands[2] = {object, other};
+        if (!first) {
+            operands[0] = other;
+            operands[1] = object;
+        }
+        const BuiltInChoice chosen = built_in_choice(s, op, operands, other.type != 0 ? 2 : 1);
+        wanted.by = chosen.by[first ? 0 : 1];
+        if (wanted.by.decl != 0) return wanted;
+    }
     if (other.type == 0) {
         wanted.pointer = op == Tok::Star;
         wanted.place = op == Tok::PlusPlus || op == Tok::MinusMinus;
@@ -5962,6 +5973,11 @@ OperandWanted operand_wanted(Sema* s, Tok op, const Expr& other, bool first) {
 // scalar_conversion for an operand of a built-in operator, which wants a number before a pointer, or for `wanted.pointer` the other
 // way round: where that is not what it gives, of several, what operand_conversion does.
 static int operand_function(Sema* s, QualType cls, bool explicit_too, OperandWanted wanted, u32* fn, u32* inst) {
+    if (wanted.by.decl != 0) {
+        *fn = wanted.by.decl;
+        *inst = wanted.by.inst;
+        return 1;
+    }
     if (wanted.member) return operand_conversion(s, cls, wanted, fn, inst);
     if (wanted.place && place_conversion(s, cls, fn, inst) == 1) return 1;
     const int found = scalar_conversion(s, cls, explicit_too, kConvertAny, fn, inst);
@@ -6360,7 +6376,7 @@ bool class_gives_no(Sema* s, const Expr& object, QualType to) {
     return true;
 }
 
-// The conversion of an operand to a parameter of a built-in operator, for built_in_tied.
+// The conversion of an operand to a parameter of a built-in operator, for built_in_choice.
 struct BuiltInConv {
     bool viable;
     bool by_function;  // of a class, by its conversion function `function`; ~0: by several that are equally good
@@ -6454,7 +6470,8 @@ static int compare_built_in(const BuiltInConv& a, const BuiltInConv& b) {
     return compare_conv(a.conv, b.conv);
 }
 
-bool built_in_tied(Sema* s, Tok op, const Expr* operands, u32 count) {
+BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count) {
+    BuiltInChoice none = {};
     bool changes = false;   // "x += y" and "++x": the left operand is a reference
     bool numbers = true;    // takes numbers
     bool integers = false;  // those that are integers alone
@@ -6474,9 +6491,9 @@ bool built_in_tied(Sema* s, Tok op, const Expr* operands, u32 count) {
         case Tok::PlusPlus: case Tok::MinusMinus: changes = true; count = 1; break;
         case Tok::LSquare: numbers = false; counts = either = true; break;
         case Tok::Question: alike = true; break;
-        default: return false;
+        default: return none;
     }
-    if (op == Tok::Amp && count == 1) return false;
+    if (op == Tok::Amp && count == 1) return none;
     ConversionFound found[2][kConversionsKept] = {};
     u32 found_count[2] = {};
     BuiltInTypes held = {};
@@ -6485,36 +6502,44 @@ bool built_in_tied(Sema* s, Tok op, const Expr* operands, u32 count) {
     for (Builtin number : promoted_numbers) held.types[held.count++] = type_builtin(s, number);
     // The pointers and enumerations that the operands are or are converted to.
     for (u32 i = 0; i < count; ++i) {
-        if (operands[i].type == 0 || operands[i].is_list || is_unresolved(s, operands[i].type)) return false;
+        if (operands[i].type == 0 || operands[i].is_list || is_unresolved(s, operands[i].type)) return none;
         const QualType own = canonical(s, operands[i].type);
-        if (qt_quals(own) & kQualVolatile) return false;
+        if (qt_quals(own) & kQualVolatile) return none;
         const Type c = type_of(s, own);
         const bool is_class = c.kind == TypeKind::Record;
-        if (is_class && !all_conversion_functions(s, Entity{c.a, c.d}, false, found[i], &found_count[i], nullptr, 0, 0)) return false;
+        if (is_class && !all_conversion_functions(s, Entity{c.a, c.d}, false, found[i], &found_count[i], nullptr, 0, 0)) return none;
         for (u32 k = 0; k < (is_class ? found_count[i] : 1); ++k) {
             if (is_class && found[i][k].is_explicit) continue;
             const Expr given = is_class ? expr_of_declared(s, found[i][k].target, false) : operands[i];
-            if (given.type == 0) return false;
+            if (given.type == 0) return none;
             const QualType type = canonical(s, given.type);
             const Type gc = type_of(s, type);
             if (gc.kind == TypeKind::Record) continue;
-            if (qt_quals(type) & kQualVolatile) return false;
+            if (qt_quals(type) & kQualVolatile) return none;
             const bool number = is_number(gc) || gc.kind == TypeKind::Enum;
-            if (!number && gc.kind != TypeKind::Pointer && gc.kind != TypeKind::Array && gc.kind != TypeKind::Function && !(gc.kind == TypeKind::Builtin && gc.builtin == Builtin::NullPtr && !is_class)) return false;
+            if (!number && gc.kind != TypeKind::Pointer && gc.kind != TypeKind::Array && gc.kind != TypeKind::Function && !(gc.kind == TypeKind::Builtin && gc.builtin == Builtin::NullPtr && !is_class)) return none;
             if (changes && i == 0) {
                 if (given.category != kLvalue || (qt_quals(type) & kQualConst) || gc.kind == TypeKind::Enum) continue;
                 if (gc.kind == TypeKind::Builtin && ((count == 1 && gc.builtin == Builtin::Bool) || (integers && !builtin_is_integer(gc.builtin)))) continue;
                 if (gc.kind == TypeKind::Pointer && count == 2 && !counts) continue;
-                if ((is_number(gc) || gc.kind == TypeKind::Pointer) && !built_in_type(held.places, &held.place_count, kBuiltInPlaces, type)) return false;
+                if ((is_number(gc) || gc.kind == TypeKind::Pointer) && !built_in_type(held.places, &held.place_count, kBuiltInPlaces, type)) return none;
             } else if (!is_number(gc) && !(gc.kind == TypeKind::Builtin && gc.builtin == Builtin::NullPtr)) {
                 const QualType value = gc.kind == TypeKind::Array ? type_pointer(s, canonical(s, gc.a) | (type & kQualMask)) : gc.kind == TypeKind::Function ? type_pointer(s, type) : type;
-                if (!built_in_type(held.types, &held.count, kBuiltInTypes, canonical(s, value))) return false;
+                if (!built_in_type(held.types, &held.count, kBuiltInTypes, canonical(s, value))) return none;
                 for (u32 at = kBuiltInNumbers; at < held.count; ++at) {
                     if (held.types[at] == (canonical(s, value) & ~kQualMask)) held.of[at] |= static_cast<u8>(1u << i);
                 }
             }
         }
     }
+    // (Of one conversion each, nothing is chosen here.)
+    u32 several = 0;
+    for (u32 i = 0; i < count; ++i) {
+        u32 implicit = 0;
+        for (u32 k = 0; k < found_count[i]; ++k) implicit += found[i][k].is_explicit ? 0 : 1;
+        several = implicit > several ? implicit : several;
+    }
+    if (several < 2) return none;
     // Each candidate by the numbers of the types it takes the operands as.
     u8 first[kBuiltInChoices] = {};
     u8 second[kBuiltInChoices] = {};
@@ -6522,11 +6547,11 @@ bool built_in_tied(Sema* s, Tok op, const Expr* operands, u32 count) {
     BuiltInConv to[2][kBuiltInTypes] = {};
     for (u32 i = changes ? 1 : 0; i < count; ++i) {
         for (u32 k = 0; k < held.count; ++k) {
-            if (!built_in_conversion(s, operands[i], found[i], found_count[i], held.types[k], false, &to[i][k])) return false;
+            if (!built_in_conversion(s, operands[i], found[i], found_count[i], held.types[k], false, &to[i][k])) return none;
         }
     }
     for (u32 k = 0; changes && k < held.place_count; ++k) {
-        if (!built_in_conversion(s, operands[0], found[0], found_count[0], held.places[k], true, &to[0][k])) return false;
+        if (!built_in_conversion(s, operands[0], found[0], found_count[0], held.places[k], true, &to[0][k])) return none;
     }
     const u32 most = integers ? 6 : kBuiltInNumbers;
     auto add = [&](u32 a, u32 b) {
@@ -6542,18 +6567,18 @@ bool built_in_tied(Sema* s, Tok op, const Expr* operands, u32 count) {
         const bool object = c.kind == TypeKind::Pointer && pointee.kind != TypeKind::Function && !(pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void);
         if (count == 1) {
             const bool takes = changes ? c.kind != TypeKind::Pointer || object : op == Tok::Star ? c.kind == TypeKind::Pointer && (object || pointee.kind == TypeKind::Function) : a < most || (op == Tok::Plus && c.kind == TypeKind::Pointer);
-            if (takes && !add(a, 0)) return false;
+            if (takes && !add(a, 0)) return none;
             continue;
         }
         if (numbers && (changes ? c.kind != TypeKind::Pointer : a < most)) {
             for (u32 b = 0; b < most; ++b) {
-                if (!add(a, b)) return false;
+                if (!add(a, b)) return none;
             }
         }
         // (A pointer that the other operand is or is made: "k[0]" of an object that converts to one is not the 0 made a pointer.)
-        if (counts && object && (changes || (held.of[a] & 1)) && !add(a, counted)) return false;
-        if (either && object && (held.of[a] & 2) && !add(counted, a)) return false;
-        if (alike && a >= kBuiltInNumbers && (c.kind == TypeKind::Pointer ? object || op != Tok::Minus : compares || (op == Tok::Question && expr_is_scoped_enum(s, c))) && !add(a, a)) return false;
+        if (counts && object && (changes || (held.of[a] & 1)) && !add(a, counted)) return none;
+        if (either && object && (held.of[a] & 2) && !add(counted, a)) return none;
+        if (alike && a >= kBuiltInNumbers && (c.kind == TypeKind::Pointer ? object || op != Tok::Minus : compares || (op == Tok::Question && expr_is_scoped_enum(s, c))) && !add(a, a)) return none;
     }
     // The best takes each operand no worse than each other one does, and one of them better.
     auto beats = [&](u32 a, u32 b) {
@@ -6566,9 +6591,23 @@ bool built_in_tied(Sema* s, Tok op, const Expr* operands, u32 count) {
         if (beats(i, best)) best = i;
     }
     for (u32 i = 0; i < choices; ++i) {
-        if (i != best && !beats(best, i)) return true;
+        if (i != best && !beats(best, i)) {
+            none.tied = true;
+            return none;
+        }
     }
-    return choices != 0 && ((to[0][first[best]].by_function && to[0][first[best]].function == ~0u) || (count == 2 && to[1][second[best]].by_function && to[1][second[best]].function == ~0u));
+    if (choices == 0) return none;
+    BuiltInChoice made = {};
+    for (u32 i = 0; i < count; ++i) {
+        const BuiltInConv& one = to[i][i == 0 ? first[best] : second[best]];
+        if (!one.by_function) continue;
+        if (one.function == ~0u) {
+            none.tied = true;
+            return none;
+        }
+        made.by[i] = Entity{found[i][one.function].decl, found[i][one.function].inst};
+    }
+    return made;
 }
 
 bool class_made_two_ways(Sema* s, const Expr& object, QualType to) {

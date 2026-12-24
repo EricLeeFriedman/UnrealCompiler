@@ -5111,7 +5111,8 @@ Val pointer_operand(Emit* e, Tok op, u32 node, u32 other, bool first) {
     if (v.is_lvalue && v.scalar.kind == kNone && canonical_type(s, v.type).kind == TypeKind::Record) {
         Expr beside = body_expr(&e->typer, other);
         const Type bt = beside.type != 0 && !is_unresolved(s, beside.type) ? canonical_type(s, beside.type) : Type{};
-        const OperandWanted wanted = bt.kind != TypeKind::None ? operand_wanted(s, op, beside, first) : OperandWanted{};
+        const OperandWanted wanted = bt.kind != TypeKind::None ? operand_wanted(s, op, body_expr(&e->typer, node), beside, first) : OperandWanted{};
+        if (wanted.by.decl != 0) return member_result(e, v, wanted.by.decl, wanted.by.inst, conversion_target(s, wanted.by.decl, wanted.by.inst));
         const bool pointer = wanted.pointer;
         u32 inst = 0;
         const QualType as = object_as(e, node, v);
@@ -9131,6 +9132,12 @@ bool is_overloaded(Emit* e, u32 node) {
     return body_callee(&e->typer, node, &decl, &inst);
 }
 
+// Whether the expression `node` is an object of a class.
+static bool is_object(Emit* e, u32 node) {
+    const Expr of = body_expr(&e->typer, node);
+    return of.type != 0 && !is_unresolved(e->s, of.type) && canonical_type(e->s, of.type).kind == TypeKind::Record;
+}
+
 Val binary_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -9170,7 +9177,7 @@ Val binary_expr(Emit* e, u32 node) {
     bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
     // (What a comparison gives here is one bit, a bool: C's int is made from it where it is used.)
     const QualType truth = s->p->lang_c && compares && scalar_of(s, typed.type).kind == kInt ? type_builtin(s, Builtin::Bool) : typed.type;
-    const bool beside = compares || op == Tok::Minus;
+    const bool beside = compares || op == Tok::Minus || (!s->p->lang_c && (is_object(e, n.first) || is_object(e, n.last)));
     Val a = beside ? pointer_operand(e, op, n.first, n.last, true) : rvalue(e, n.first);
     Val b = beside ? pointer_operand(e, op, n.last, n.first, false) : rvalue(e, n.last);
     if (e->why != nullptr) return Val{};
@@ -18671,10 +18678,16 @@ Val subscript_expr(Emit* e, u32 node) {
     Expr converted = {};
     if (whole.type != 0 && canonical_type(s, whole.type).kind == TypeKind::Record) {
         // Of an object whose class converts to a pointer, "operator T*()": what that gives.
-        if (class_operand_conversion(s, whole, false, &converted, OperandWanted{0, true, false}) != 1) return fail(e, "a subscript of an object of a class with no conversion to a pointer");
-        a = expr(e, n.first);
-        if (e->why == nullptr) a = through_conversion(e, a, false, false, object_as(e, n.first, a), OperandWanted{0, true, false});
-        if (e->why == nullptr && a.scalar.kind != kPointer) a = convert(e, a, converted.type, false);
+        const Expr index = !comma_list ? body_expr(&e->typer, n.last) : Expr{};
+        if (index.type != 0 && operand_wanted(s, Tok::LSquare, whole, index, true).by.decl != 0) {
+            a = pointer_operand(e, Tok::LSquare, n.first, n.last, true);
+        } else if (class_operand_conversion(s, whole, false, &converted, OperandWanted{0, true, false}) != 1) {
+            return fail(e, "a subscript of an object of a class with no conversion to a pointer");
+        } else {
+            a = expr(e, n.first);
+            if (e->why == nullptr) a = through_conversion(e, a, false, false, object_as(e, n.first, a), OperandWanted{0, true, false});
+            if (e->why == nullptr && a.scalar.kind != kPointer) a = convert(e, a, converted.type, false);
+        }
     } else {
         a = rvalue(e, n.first);
     }
@@ -18694,7 +18707,7 @@ Val subscript_expr(Emit* e, u32 node) {
             b = rvalue(e, n.last);
         }
     } else {
-        b = rvalue(e, n.last);
+        b = is_object(e, n.last) ? pointer_operand(e, Tok::LSquare, n.last, n.first, false) : rvalue(e, n.last);
     }
     if (e->why != nullptr) return Val{};
     // "p[i]" and "i[p]" are both *(p + i).

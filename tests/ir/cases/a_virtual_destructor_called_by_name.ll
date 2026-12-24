@@ -36,12 +36,13 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v34, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v34, align 4
-  %t2 = call ptr @"??0Raw@@QEAA@H@Z"(ptr %t0, i32 %t1)
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = getelementptr inbounds i8, ptr %t3, i64 32
-  %t5 = zext i1 true to i8
-  store i8 %t5, ptr %t4, align 1
+  %t1 = call ptr @"??2@YAPEAX_KPEAE@Z"(i64 16, ptr %t0)
+  %t2 = load i32, ptr %v34, align 4
+  %t3 = call ptr @"??0Raw@@QEAA@H@Z"(ptr %t1, i32 %t2)
+  %t4 = load ptr, ptr %this.addr, align 8
+  %t5 = getelementptr inbounds i8, ptr %t4, i64 32
+  %t6 = zext i1 true to i8
+  store i8 %t6, ptr %t5, align 1
   ret void
 }
 
@@ -161,6 +162,18 @@ L1:
 }
 
 $"??1Raw@@UEAA@XZ" = comdat any
+
+define linkonce_odr dso_local ptr @"??2@YAPEAX_KPEAE@Z"(i64 %a0, ptr %a1) comdat {
+L0:
+  %v11 = alloca i64, align 8
+  %v12 = alloca ptr, align 8
+  store i64 %a0, ptr %v11, align 8
+  store ptr %a1, ptr %v12, align 8
+  %t0 = load ptr, ptr %v12, align 8
+  ret ptr %t0
+}
+
+$"??2@YAPEAX_KPEAE@Z" = comdat any
 
 @"??_7Inst@@6B@" = linkonce_odr dso_local unnamed_addr constant [2 x ptr] [ptr @"??_GInst@@UEAAPEAXI@Z", ptr @"_purecall"], comdat, align 8
 

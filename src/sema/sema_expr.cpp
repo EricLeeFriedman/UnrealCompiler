@@ -14041,9 +14041,19 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         if (in_class == Found::Yes) {
             OverloadResult r = resolve_call(s, t->function, own, allocation, own_inst, nullptr, args, argc, false, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
-        } else if (typed && in_class == Found::No && only != TypeKind::Pointer && only != TypeKind::Array) {
+        } else if (typed && in_class == Found::No) {
             OverloadResult r = resolve_call(s, t->function, 0, allocation, 0, nullptr, args, argc, true, nullptr, 0);
-            if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
+            // (Of one pointer alone, "operator new(size_t, void*)" is <new>'s, which gives the memory it is given: not noted.
+            // Another that takes the pointer better is the one called, "operator new(size_t, FArena*)".)
+            bool noted = r.kind == Overload::Chosen;
+            if (noted && (only == TypeKind::Pointer || only == TypeKind::Array)) {
+                const QualType ft_type = decl_type(s, r.decl, r.inst);
+                const Type ft = ft_type != 0 && !is_unresolved(s, ft_type) ? canonical_type(s, ft_type) : Type{};
+                const Type second = ft.kind == TypeKind::Function && ft.c >= 2 ? canonical_type(s, s->type_lists.data[ft.b + 1]) : Type{};
+                const Type to = second.kind == TypeKind::Pointer ? canonical_type(s, second.a) : Type{};
+                noted = second.kind != TypeKind::None && !(to.kind == TypeKind::Builtin && to.builtin == Builtin::Void);
+            }
+            if (noted) note_callee(s, node_key(t, node), r.decl, r.inst);
         }
     } else if (placement == 0) {
         // "new T" of a class with an operator new of its own (or a base's): that one, given

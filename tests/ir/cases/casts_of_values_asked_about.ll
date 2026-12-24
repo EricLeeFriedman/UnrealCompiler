@@ -43,6 +43,15 @@ L0:
   %t37 = zext i1 false to i32
   %t38 = mul nsw i32 %t37, 8192
   %t39 = add nsw i32 %t36, %t38
-  ret i32 %t39
+  %t40 = zext i1 true to i32
+  %t41 = mul nsw i32 %t40, 16384
+  %t42 = add nsw i32 %t39, %t41
+  %t43 = zext i1 false to i32
+  %t44 = mul nsw i32 %t43, 32768
+  %t45 = add nsw i32 %t42, %t44
+  %t46 = zext i1 false to i32
+  %t47 = mul nsw i32 %t46, 65536
+  %t48 = add nsw i32 %t45, %t47
+  ret i32 %t48
 }
 

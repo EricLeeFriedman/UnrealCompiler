@@ -13752,7 +13752,8 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         if (!base_subobjects(s, wanted, given, &up, &is_virtual) || !base_subobjects(s, given, wanted, &down, &is_virtual)) return -1;
         if (up == 0 && down == 0) return -1;
         if (drops || !taken) return 0;
-        if (up == 0 && tc.kind == TypeKind::LValueRef && from.category != kLvalue) return 0;
+        // (Down from what is no lvalue: only as a temporary made from it is, "struct Derived : Base { Derived(const Base&); }".)
+        if (up == 0 && tc.kind == TypeKind::LValueRef && from.category != kLvalue) return expr_converts(s, from, to);
         if (up != 0) return base_conversion_barred(s, given, wanted) ? -1 : 1;
         if (down > 1 || is_virtual) return 0;
         return base_conversion_barred(s, wanted, given) ? -1 : 1;

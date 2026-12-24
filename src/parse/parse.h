@@ -468,6 +468,15 @@ struct NameScopes {
 };
 UC_ASSERT_PLAIN_DATA(NameScopes);
 
+// A lambda's node, the token it is at, and the "{" of its body and the token after its "}" (0, 0 where it has none).
+struct LambdaSpan {
+    u32 node;
+    u32 tok;
+    u32 open;
+    u32 close;
+};
+UC_ASSERT_PLAIN_DATA(LambdaSpan);
+
 struct Parser {
     Pp* pp;
     const KeywordTable* keywords;
@@ -546,6 +555,11 @@ struct Parser {
     Array<u32> look_functions;
     Array<u32> look_classes;
     Array<u32> look_noted;          // and those the passes of sema that gather something go over (noted_decls)
+    Array<u32> look_directives;     // and the using-directives (block_directives)
+    u32 looked_nodes;               // The same of the nodes before `looked_nodes`: the lambdas among them, and the
+    Array<LambdaSpan> look_lambdas;  //  tokens before `looked_tokens`: which of the words Sema::gnu_words is of are
+    u32 looked_tokens;              //   in an "__attribute__" among them
+    u32 look_gnu_words;
 
     u32 pos;            // the current token
     u32 scope;          // the current scope

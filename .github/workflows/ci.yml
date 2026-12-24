@@ -215,8 +215,6 @@ jobs:
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
-      - name: Build
-        run: python build.py --compiler cl --config release --out build/package
       - uses: actions/cache@v4
         id: llvm
         with:
@@ -231,6 +229,10 @@ jobs:
           7z x llvm-setup.exe -ollvm -y | Out-Null
           Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
           Get-ChildItem llvm/bin/clang-cl.exe, llvm/bin/lld-link.exe, llvm/lib/clang
+      # clang-cl with link-time optimization: our frontend takes about 10% less time than when cl
+      # builds it. No other job builds it so, so its tests run here.
+      - name: Build and test
+        run: python build.py all --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --lto --out build/package
       - name: Make the package
         id: make
         shell: pwsh

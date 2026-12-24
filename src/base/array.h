@@ -37,6 +37,14 @@ struct Array {
         if (initial_capacity != 0) reserve(initial_capacity);
     }
 
+    // The same with `n` elements in it, all zero.
+    void init_zero(Arena* backing, u32 n) {
+        data = push_array_zero<T>(backing, n);
+        count = n;
+        capacity = n;
+        arena = backing;
+    }
+
     T& operator[](u32 i) const {
         UC_ASSERT(i < count);
         return data[i];

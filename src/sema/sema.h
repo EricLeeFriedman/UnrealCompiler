@@ -720,6 +720,7 @@ struct Sema {
     Array<Inst> insts;            // [0] unused
     HashMap<u64, u32> inst_hash;  // an instance's hash to the latest instance with it
     Array<TArg> targs;            // [0] unused
+    Array<u32> subobject_places;  // where in `targs` each kArgPlace header is
     Array<TemplateInfo> templates;      // [0] unused
     HashMap<u32, u32> template_index;   // a template's key declaration to its TemplateInfo
     Array<u32> key_of;            // by declaration: a template's key declaration, once asked for

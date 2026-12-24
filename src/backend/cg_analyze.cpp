@@ -645,6 +645,23 @@ bool lanes_from_memory(const Analysis* an, u32 i, u32 written) {
            (is_value(load.a) ? inst_at(c, op_payload(load.a) - 1).op != OP_ALLOCA : op_kind(load.a) == OPK_GLOBAL && symbol_is_plain(c, op_payload(load.a)));
 }
 
+// Whether `i` can be one instruction with the store of what it makes, which loads one of its operands as well.
+bool only_changes_memory(const Analysis* an, u32 i) {
+    FnCg* c = an->c;
+    const Value& v = c->values[i];
+    if (v.uses != 1 || (v.flags & VF_CROSS) || v.cls != C_GPR) return false;
+    const u32 store = an->only_user[i];
+    if (inst_at(c, store).op != OP_STORE || inst_at(c, store).a != op_value(i + 1)) return false;
+    const Operand loaded = changed_in_memory(c, inst_at(c, i), inst_at(c, store));
+    if (!loaded) return false;
+    const u32 load = op_payload(loaded) - 1;
+    if (c->values[load].uses != 1 || (c->values[load].flags & VF_CROSS) || store - load > FAR) return false;
+    for (u32 k = load + 1; k < store; k++) {
+        if (may_write(inst_at(c, k))) return false;
+    }
+    return true;
+}
+
 // Whether load `i` can be part of the instruction that uses its value: one with a form that reads memory,
 // not far, with nothing before it that writes any.
 bool used_from_memory(const Analysis* an, u32 i, u32 written) {
@@ -654,6 +671,7 @@ bool used_from_memory(const Analysis* an, u32 i, u32 written) {
     if (at > written || at - i > FAR || (load.flags & (MEM_VOLATILE | MEM_ORDER)) || (is_value(load.a) && inst_at(c, op_payload(load.a) - 1).op == OP_ALLOCA)) return false;
     const Inst& user = inst_at(c, by);
     const TyInfo& ti = type_info(c, load.type);
+    if ((c->values[by].flags & VF_DEFERRED) && at != by && changed_in_memory(c, user, inst_at(c, at)) == op_value(i + 1)) return true;
     if ((ti.cls != C_GPR && ti.cls != C_XMM) || is_mask(ti)) return false;
     if (c->values[i].size != ti.size) return false;  // (wanted wider than it is in memory)
     if (ti.kind == TY_VECTOR) return is_aligned_16(c, load) && reads_vector(c, user, op_value(i + 1));
@@ -700,7 +718,7 @@ void fold_addresses(Analysis* an) {
                 });
                 continue;
             }
-            if (only_tested(an, i)) {
+            if (only_tested(an, i) || only_changes_memory(an, i)) {
                 v->flags |= VF_DEFERRED;
                 continue;
             }

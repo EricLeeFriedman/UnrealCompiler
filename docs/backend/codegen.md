@@ -47,6 +47,9 @@ parts are, what is not generated yet, and how it is tested.
   compared with zero is a `test` (`only_tested`). A vector is read by the instruction too when its load says that the
   address is a multiple of 16. If all that use a loaded vector want single lanes or shuffles of it, each reads what it wants from
   memory (`lanes_from_memory`): a lane twice is one `movddup`.
+- **Numbers changed in memory.** `x += y`, `-=`, `&=`, `|=` and `^=` of an integer in memory are one instruction, which the store makes:
+  when what is stored is only for it, one operand was loaded from the same address, only for this, and nothing in between
+  writes memory (`only_changes_memory` in `cg_analyze.cpp`, `change_in_memory` in `cg_memory.cpp`).
 - **Division of 64 bits** by a number that is not a constant looks first whether both fit in 32, which takes many
   processors a fraction of the time.
 - **Compare-and-swap.** When all that is used of a `cmpxchg` is taken from it by the `extractvalue`s right after it, they

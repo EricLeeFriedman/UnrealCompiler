@@ -38,6 +38,7 @@ struct Hoist {
     u32* out_of;        // by instruction: the loop it is written before, or OPT_NONE
     u32* found;         // by instruction: the last loop, plus one, in which it did not change
     u8* wanted;
+    u8* indexed;        // by instruction: an address adds an index to it
     Place writes[MOST_WRITES];
     u32 write_count;
     bool writes_all;    // the loop calls something, or writes more than is told apart
@@ -256,8 +257,10 @@ bool is_worth_it(const Hoist* h, const Loop& l, u32 i) {
     Module* m = h->o->m;
     const Inst& inst = h->in.insts[i];
     switch (inst.op) {
-        case OP_TRUNC: case OP_PTRTOINT: case OP_INTTOPTR: case OP_BITCAST: case OP_FREEZE: case OP_EXTRACTVALUE: case OP_INSERTVALUE: case OP_PTRADD:
+        case OP_TRUNC: case OP_PTRTOINT: case OP_INTTOPTR: case OP_BITCAST: case OP_FREEZE: case OP_EXTRACTVALUE: case OP_INSERTVALUE:
             return false;
+        // (With an index of its own an address cannot take another one.)
+        case OP_PTRADD: return is_value(inst.b) && h->indexed[i] && dominates(&h->g, h->at[i], l.ends);
         case OP_GEP: {
             const u64 size = type_size(m, inst.type);
             return inst.b != 1 || size > 8 || !is_pow2(size);
@@ -516,6 +519,12 @@ bool opt_hoist(Opt* o, const View& in, Body* out) {
     }
     h->found = push_array_zero<u32>(o->scratch, in.inst_count);
     h->wanted = push_array_zero<u8>(o->scratch, in.inst_count);
+    h->indexed = push_array_zero<u8>(o->scratch, in.inst_count);
+    for (u32 i = in.arg_count; i < in.inst_count; i++) {
+        const Inst& inst = in.insts[i];
+        if (inst.op == OP_GEP && is_value(in.extra[inst.a])) h->indexed[op_payload(in.extra[inst.a]) - 1] = 1;
+        else if (inst.op == OP_PTRADD && is_value(inst.a) && is_value(inst.b)) h->indexed[op_payload(inst.a) - 1] = 1;
+    }
     any = false;
     for (u32 k = 0; k < h->loops.count; k++) {
         if (!h->loops.data[k].closed) any |= leave_loop(h, k);

@@ -189,8 +189,11 @@ where another phi is given it: a counter stays as it is when that would cost as 
 **What a loop need not repeat** (`opt_hoist.cpp`). Last, on the cleaned code, what gives the same in every round is
 computed before the loop, from the innermost loop out. A load moves only when a round cannot end without it (or its
 memory is known to be there) and nothing in the loop may write what it reads; a division, only by a constant. A value
-kept through a loop takes a register, so an address that a load adds up itself stays, and so does one cheap step that
+kept through a loop takes a register, so an address that a load adds up itself stays (not one of two parts that an index is added to), and so does one cheap step that
 not every round takes. It took `hash` from 1.29 to 1.14 times `-O2`'s time and `bits.simd` from 1.41 to 1.28.
+
+**Compared again** (`opt_compare.cpp`). A branch whose condition was computed in another block has a comparison of its own again: the
+processor's flags do not last that long, and a number kept for it takes a register and a test.
 
 **Addresses worked out once** (`opt_address.cpp`). An instruction can name a variable and a constant distance from it, but
 not with an index as well: that address takes an instruction of its own, and one kind of port. Such an address becomes a value, made
@@ -218,6 +221,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `w` | short loops with a known number of rounds are not written out |
 | `s` | a counter that is widened with its sign keeps its 32 bits |
 | `a` | the address of a variable is worked out at each use with an index, and that of a `thread_local` one at each use |
+| `c` | what a comparison gave is kept for the branches of other blocks that need it |
 | `h` | what does not change in a loop is computed in every round |
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays |
 
@@ -228,7 +232,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## The code generator

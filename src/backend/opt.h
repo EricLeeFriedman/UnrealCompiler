@@ -26,7 +26,8 @@ enum : u32 {
     OPT_UNROLL = 2048,  // w: short loops are written out
     OPT_WIDEN = 4096,   // s: a loop's counter of 32 bits that is widened with its sign has 64
     OPT_ADDRESS = 8192, // a: the address of a variable that is indexed is worked out once
-    OPT_ALL = 16383,
+    OPT_COMPARE = 16384, // c: a branch in another block compares again
+    OPT_ALL = 32767,
 };
 struct OptOptions {
     u32 off;     // OPT_* not to do

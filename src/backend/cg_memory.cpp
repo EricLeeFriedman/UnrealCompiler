@@ -592,6 +592,43 @@ Mem use_loaded(FnCg* c, Operand o) {
     return data_address(c, load.a, load.flags);
 }
 
+Operand changed_in_memory(FnCg* c, const Inst& inst, const Inst& store) {
+    constexpr u32 NOT_PLAIN = MEM_VOLATILE | MEM_ORDER;
+    if ((inst.op != OP_ADD && inst.op != OP_SUB && inst.op != OP_AND && inst.op != OP_OR && inst.op != OP_XOR) || store.op != OP_STORE || (store.flags & NOT_PLAIN)) return 0;
+    const TyInfo& ti = type_info(c, inst.type);
+    if (ti.kind != TY_INT || (ti.bits != 8 && ti.bits != 16 && ti.bits != 32 && ti.bits != 64)) return 0;
+    if (is_value(store.b) && c->insts[op_payload(store.b) - 1].op == OP_ALLOCA) return 0;  // (it may have a register)
+    const Operand operands[] = {inst.a, inst.b};
+    for (const Operand o : operands) {
+        if (is_value(o)) {
+            const Inst& load = c->insts[op_payload(o) - 1];
+            if (load.op == OP_LOAD && load.a == store.b && load.type == inst.type && !(load.flags & NOT_PLAIN)) return o;
+        }
+        if (inst.op == OP_SUB) break;
+    }
+    return 0;
+}
+
+namespace {
+
+// Stores what instruction `made` makes of a number that is where it goes: one instruction does it all.
+void change_in_memory(FnCg* c, u32 made, const Inst& store) {
+    Asm* a = &c->a;
+    const Inst& inst = c->insts[made];
+    const Operand loaded = changed_in_memory(c, inst, store), other = inst.a == loaded ? inst.b : inst.a;
+    const Alu op = inst.op == OP_ADD ? ALU_ADD : inst.op == OP_SUB ? ALU_SUB : inst.op == OP_AND ? ALU_AND : inst.op == OP_OR ? ALU_OR : ALU_XOR;
+    const u32 size = type_info(c, inst.type).store;
+    const Mem m = data_address(c, store.b, store.flags);
+    if (i32 imm = 0; const_i32(c, other, inst.type, &imm)) alu_mi(a, op, size, m, imm);
+    else alu_mr(a, op, size, m, use_reg(c, other, inst.type));
+    c->values[made].uses = 0;
+    consume(c, loaded);
+    consume(c, other);
+    consume_address(c, store.b);
+}
+
+}  // namespace
+
 void gen_store(FnCg* c, u32 i, const Inst& inst) {
     (void)i;
     Asm* a = &c->a;
@@ -621,6 +658,10 @@ void gen_store(FnCg* c, u32 i, const Inst& inst) {
     }
     if (is_bool_vector(c, inst.type)) {
         gen_bool_vector_store(c, inst);
+        return;
+    }
+    if (is_value(inst.a) && (value_of(c, inst.a)->flags & VF_DEFERRED) && changed_in_memory(c, c->insts[op_payload(inst.a) - 1], inst)) {
+        change_in_memory(c, op_payload(inst.a) - 1, inst);
         return;
     }
     Mem m = data_address(c, inst.b, inst.flags);

@@ -163,7 +163,8 @@ bool opt_clean(Opt* o, const View& in, Body* out);
 bool opt_thread(Opt* o, const View& in, Body* out);  // of what opt_clean wrote; opt_rebuild has to follow
 bool opt_widen(Opt* o, Body* b, Body* out);  // of what opt_clean wrote, which it changes when it returns true
 bool opt_hoist(Opt* o, const View& in, Body* out);  // of what opt_clean wrote
-bool opt_address(Opt* o, Body* b, Body* out);  // of what the others wrote, as the last
+bool opt_address(Opt* o, Body* b, Body* out);  // of what the others wrote, as the last but one
+bool opt_compare(Opt* o, Body* b, Body* out);  // of that, as the last
 
 // ---- constants (opt_fold.cpp) ---------------------------------------------------------------------
 

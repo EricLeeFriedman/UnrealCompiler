@@ -7710,10 +7710,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 if (literal_args[i].type == 0) return unknown();
             }
             Temp temp = temp_begin(&s->scratch);
-            Str spelling = pp_spelling(p->pp, &s->scratch, tok_at(s, target->tok + 1));
-            Str suffix = spelling.len > 2 ? Str{spelling.data + 2, spelling.len - 2} : Str{};
-            if (spelling.len == 2 && tok_at(s, target->tok + 2).kind == Tok::Identifier) suffix = ident_text(s, tok_at(s, target->tok + 2).ident);
-            OverloadResult r = resolve_literal_operator(s, t->function, target->tok, suffix, literal_args, argc);
+            OverloadResult r = resolve_literal_operator(s, t->function, target->tok, named_suffix(s, target->tok), literal_args, argc);
             temp_end(temp);
             if (r.kind == Overload::None) t->invalid = true;
             if (r.kind == Overload::Chosen) judge_result(t, r);

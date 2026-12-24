@@ -50,3 +50,24 @@ enum E { a }; template <E e> int f5();
 int number = f5<0>();  // error
 int fits = f4<255>() + f5<a>();
 }
+
+// Not these: with some arguments written, a parameter deduced from two different arguments leaves a template out.
+template <class A, class C> void sized(unsigned, C);
+template <class A, class T> void sized(T, T);
+void sizes() { sized<int>(0, 'a'); }
+template <class A, class T> void both(T, T);
+void both_kinds() { both<int>(0, 'a'); }  // error
+// A literal operator named with its namespace: the ones with that suffix only.
+namespace literals {
+inline namespace strings { int operator""_s(const char*, decltype(sizeof(0))); }
+inline namespace views { int operator""_sv(const char*, decltype(sizeof(0))); int operator"" _w(const wchar_t*, decltype(sizeof(0))); }
+}  // namespace literals
+int named = literals::operator""_s("a", 1) + literals::operator""_sv("a", 1);
+int wide = literals::operator""_w(L"a", 1);
+int not_wide = literals::operator""_w("a", 1);  // error
+// A value that an enumeration's own operator makes is of the enumeration.
+enum Flag : unsigned { kOne = 1, kTwo = 2 };
+constexpr Flag operator|(Flag a, Flag b) { return static_cast<Flag>(static_cast<unsigned>(a) | static_cast<unsigned>(b)); }
+template <Flag F> void flagged();
+void flags() { flagged<kOne | kTwo>(); }
+void no_flag() { flagged<kOne + kTwo>(); }  // error

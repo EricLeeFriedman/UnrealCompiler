@@ -1215,6 +1215,9 @@ LiteralCall character_literal_call(Sema* s, u32 function, u32 tok, QualType type
 LiteralCall string_literal_call(Sema* s, u32 function, const Node& n, u32 suffixed, QualType element);
 // The suffix a string's or a character's token ends in, on the scratch arena.
 Str literal_suffix(Sema* s, u32 tok);
+// The suffix of a literal operator named "operator\"\"_x" or "operator\"\" _x", whose "operator" is at `tok`, on the
+// scratch arena; empty for another name.
+Str named_suffix(Sema* s, u32 tok);
 // Whether type `t`, written with a template's parameters, names one where an argument's type
 // would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
 // "TIdentity<T>::Type", where the parameter is only used.

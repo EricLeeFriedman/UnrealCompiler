@@ -7555,6 +7555,11 @@ static bool class_unary(Eval* e, u32 node, const Value& object, Value* out, u32 
     return run_function(e, fn, fn_inst, fn_type, &arg, 1, Value{}, out, depth);
 }
 
+// Whether `v` is a value of an enumeration, which an operator function may take.
+static bool is_enum_value(const Sema* s, const Value& v) {
+    return v.object == 0 && v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Enum;
+}
+
 static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     Tok op = static_cast<Tok>(n.op);
@@ -7616,13 +7621,15 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         *out = bool_value(s, truth);
         return true;
     }
-    if (is_record_value(s, a) || is_record_value(s, b)) {
+    u32 fn = 0;
+    u32 fn_inst = 0;
+    bool reversed = false;
+    const bool objects = is_record_value(s, a) || is_record_value(s, b);
+    // (Or of an enumeration, "A | B" by the program's "constexpr E operator|(E, E)", where there is one.)
+    if (objects || ((is_enum_value(s, a) || is_enum_value(s, b)) && operator_function(s, node, e->env, &fn, &fn_inst, &reversed))) {
         // Of an object of a class: the operator function typing chooses, "a == b" by a
         // constexpr "friend bool operator==(const T&, const T&)" or a member taking b.
-        u32 fn = 0;
-        u32 fn_inst = 0;
-        bool reversed = false;
-        if (!operator_function(s, node, e->env, &fn, &fn_inst, &reversed)) return fail(e, Why::Constant);
+        if (objects && !operator_function(s, node, e->env, &fn, &fn_inst, &reversed)) return fail(e, Why::Constant);
         u32 defined = definition_of(s, fn, fn_inst);
         if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
         QualType fn_type = decl_type(s, fn, fn_inst);
@@ -8353,6 +8360,12 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 return true;
             }
             if (v.object != 0) return fail(e, Why::Constant);
+            if (is_enum_value(s, v)) {
+                // (By an operator function of the program's, "~A" by "constexpr E operator~(E)".)
+                u32 own_fn = 0;
+                u32 own_inst = 0;
+                if (operator_function(s, node, e->env, &own_fn, &own_inst, nullptr)) return class_unary(e, node, v, out, depth);
+            }
             // (A lambda's closure: "+[] {...}" is a pointer to its function, which is not a number
             // here, and "!" of it is of that pointer.)
             if (is_closure_value(s, v)) return fail(e, Why::Constant);

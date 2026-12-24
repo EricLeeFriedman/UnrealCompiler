@@ -4376,6 +4376,8 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         // A member, or a qualified name: the declarations where lookup found it. A friend
         // declared in a namespace is not found by a qualified name.
         bool is_member = first != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Class;
+        // (A literal operator, "std::operator\"\"s(p, n)": of those there, the ones with that suffix.)
+        if (name == kNameLiteralOperator && s->lookup_name_tok != 0) set.suffix = named_suffix(s, s->lookup_name_tok);
         add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
         u32 qualifier = s->lookup_name_tok != 0 ? qualifier_scope(s, s->lookup_name_tok) : 0;
         s->lookup_name_tok = 0;
@@ -4441,6 +4443,13 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffi
     out.template_seen = set.template_seen;
     temp_end(temp);
     return out;
+}
+
+Str named_suffix(Sema* s, u32 tok) {
+    if (kw_at(s, tok) != Kw::operator_ || tok_at(s, tok + 1).kind != Tok::StringLiteral) return Str{};
+    const Str spelling = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok + 1));
+    if (spelling.len > 2) return Str{spelling.data + 2, spelling.len - 2};
+    return tok_at(s, tok + 2).kind == Tok::Identifier ? ident_text(s, tok_at(s, tok + 2).ident) : Str{};
 }
 
 Str literal_suffix(Sema* s, u32 tok) {

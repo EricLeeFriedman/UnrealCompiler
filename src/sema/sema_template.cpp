@@ -5072,7 +5072,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // (Every parameter it names deduced already, from the arguments before it, as types:
         // "operator*(T, const TVector<T, 3>&)" given a float and a TVector<double, 3>. The
         // argument does not match what they make, by a rule that is followed: no call.)
-        if (written_count == 0 && !names_undeduced(&d, param, 0)) {
+        if (!names_undeduced(&d, param, 0)) {
             QualType wanted = canonical(s, param);
             const Type wt = type_of(s, wanted);
             if (wt.kind == TypeKind::LValueRef || wt.kind == TypeKind::RValueRef) wanted = canonical(s, wt.a);

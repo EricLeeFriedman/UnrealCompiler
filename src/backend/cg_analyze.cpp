@@ -141,6 +141,8 @@ void drop_widening(FnCg* c) {
     u32* phi_list = push_array<u32>(c->scratch, n);
     for (u32 i = c->f->arg_count; i < n; i++) {
         const Inst& inst = c->insts[i];
+        // (When the function is generated again, a phi may have a loaded byte already, for what widened it: widen_loads.)
+        if (inst.op == OP_LOAD && !(inst.flags & LOAD_SIGNED) && type_info(c, inst.type).cls == C_GPR && type_info(c, inst.type).bits < 32) clean[i] = CLEAN;
         if (inst.type != T_I32) continue;
         if (inst.op == OP_PHI) phi_list[phis++] = i;
         if (inst.op == OP_PHI || leaves_zeroes(c, inst)) clean[i] = CLEAN;
@@ -334,7 +336,8 @@ bool has_no_signs(FnCg* c, Operand o, u32 bits) {
 }
 
 // A number that is loaded and wanted with its sign in more bits as well, as an array's count is that is compared and then used as an
-// index, is loaded that way, and what widened it is not needed: whoever uses the narrow one looks at its lower part.
+// index, is loaded that way, and what widened it is not needed: whoever uses the narrow one looks at its lower part. A byte, or two,
+// is loaded with zeroes above it as it is.
 void widen_loads(FnCg* c) {
     const u32 n = c->f->inst_count;
     auto loaded = [&](const Inst& inst) -> u32 {
@@ -354,12 +357,18 @@ void widen_loads(FnCg* c) {
         const_cast<Inst&>(c->insts[at]).flags |= LOAD_SIGNED;
         widened++;
     }
-    if (!widened) return;
+    const auto is_byte = [](const Inst& inst) { return inst.op == OP_ZEXT && inst.b != T_I32 && (inst.type == T_I32 || inst.type == T_I64); };
     for (u32 i = c->f->arg_count; i < n; i++) {
         const Inst& inst = c->insts[i];
         if (inst.op != OP_ZEXT) continue;
-        if (const u32 at = loaded(inst)) const_cast<Inst&>(c->insts[at]).flags &= static_cast<u16>(~LOAD_SIGNED);
+        const u32 at = loaded(inst);
+        if (!at) continue;
+        const_cast<Inst&>(c->insts[at]).flags &= static_cast<u16>(~LOAD_SIGNED);
+        if (!is_byte(inst) || !in_one_part(c, at, i)) continue;
+        c->values[at].size = 8;
+        widened++;
     }
+    if (!widened) return;
     // (Of what a function looks like that is generated again, too, where they are replaced already.)
     for (u32 i = c->f->arg_count; i < n; i++) {
         if (c->insts[i].op == OP_LOAD && (c->insts[i].flags & LOAD_SIGNED)) c->values[i].size = 8;
@@ -374,8 +383,13 @@ void widen_loads(FnCg* c) {
             if (!is_value(*slot)) continue;
             const u32 made = op_payload(*slot) - 1;
             const Inst& inst = c->insts[made];
-            if (inst.op != OP_SEXT || (inst.type != T_I32 && inst.type != T_I64)) continue;
+            const bool zeroes = is_byte(inst);
+            if (!zeroes && (inst.op != OP_SEXT || (inst.type != T_I32 && inst.type != T_I64))) continue;
             const u32 at = loaded(inst);
+            if (zeroes) {
+                if (at && in_one_part(c, at, made)) *slot = inst.a;
+                continue;
+            }
             // (One of 32 bits that is kept in 64 has zeroes above it, not its sign.)
             if (!at || !(c->insts[at].flags & LOAD_SIGNED) || !in_one_part(c, at, made) || (inst.type == T_I32 && c->values[made].size == 8)) continue;
             *slot = inst.a;
@@ -804,20 +818,45 @@ void separate_parts(Analysis* an) {
     temp_end(temp);
 }
 
+// The blocks for a check that failed, by block: one with a breakpoint in it, and one that only calls what reports the failure and
+// says whether to stop there.
+u8* find_failed_checks(FnCg* c) {
+    constexpr u32 MOST = 8;  // instructions: there is not much in one, and the others are not looked through
+    u8* failed = push_array_zero<u8>(c->scratch, c->f->block_count);
+    u32 count = 0;
+    for (u32 k = 0; k < c->order_count; k++) {
+        const Block& b = c->blocks[c->order[k]];
+        for (u32 i = b.first_inst; b.inst_count <= MOST && i < b.first_inst + b.inst_count; i++) {
+            if (c->insts[i].op != OP_CALL) continue;
+            const u32 which = called_intrinsic(c, reinterpret_cast<const CallWords*>(c->extra + c->insts[i].a));
+            if (which && is_breakpoint(which)) count += !failed[c->order[k]], failed[c->order[k]] = 1;
+        }
+    }
+    for (u32 k = 0; k < c->order_count && count; k++) {
+        const u32 b = c->order[k];
+        const Inst& t = terminator(c, b);
+        if (t.op != OP_CONDBR || !is_value(t.a) || !(failed[t.b] || failed[t.type])) continue;
+        const u32 asked = op_payload(t.a) - 1;
+        if (c->insts[asked].op == OP_CALL && c->block_of[asked] == b && c->blocks[b].inst_count <= MOST) failed[b] = 2;
+    }
+    return count ? failed : nullptr;
+}
+
 // How often each block runs: a loop's eight times as often as what is around it, and of two ways to go on each half as
-// often, but for one that ends the program or unwinds, or that leaves a loop. What is asked before a loop, whether there is
+// often, but for one that ends the program or unwinds, that is for a check that failed, or that leaves a loop. What is asked before a loop, whether there is
 // anything for it to do, is mostly so.
 void guess_runs(FnCg* c) {
     c->block_runs = push_array_zero<u32>(c->scratch, c->order_count);
     u32* runs = c->block_runs;  // (first without the loops, of WHOLE)
     constexpr u32 WHOLE = 1024;
     runs[0] = WHOLE;
+    const u8* failed = find_failed_checks(c);
     for (u32 k = 0; k < c->order_count; k++) {
         const Inst& t = terminator(c, c->order[k]);
         const u32 depth = c->loop_depth[k], share = min_of(runs[k], WHOLE);
         auto is_rare = [&](u32 to) {
             const CallWords* call = t.op == OP_INVOKE ? reinterpret_cast<const CallWords*>(c->extra + t.a) : nullptr;
-            return terminator(c, to).op == OP_UNREACHABLE || (call && to == call->unwind);
+            return terminator(c, to).op == OP_UNREACHABLE || (failed && failed[to]) || (call && to == call->unwind);
         };
         auto starts_loop = [&](u32 to) {
             const Inst& next = terminator(c, to);

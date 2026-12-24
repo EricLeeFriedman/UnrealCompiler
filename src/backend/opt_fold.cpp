@@ -152,6 +152,30 @@ void address_of(const Module* m, const Inst* insts, Operand address, Operand* ba
     *offset = at;
 }
 
+i64 bytes_before(const Module* m, const Inst* insts, Operand address) {
+    i64 at = 0, most = 0;
+    while (is_value(address)) {
+        const Inst& inst = insts[op_payload(address) - 1];
+        i64 by = 0;
+        if (inst.op != OP_PTRADD || !(inst.flags & GEP_INBOUNDS) || !int_value(m, inst.b, inst.type, &by) || by > INT32_MAX || by < INT32_MIN) break;
+        at += by;
+        most = max_of(most, at);
+        address = inst.a;
+    }
+    return most;
+}
+
+bool is_further_on(const Module* m, const Inst* insts, const u32* extra, Operand base, i64 offset, u64 size, i64 ahead) {
+    if (size > INT32_MAX || offset + static_cast<i64>(size) > ahead) return false;
+    if (is_value(base)) {
+        const Inst& inst = insts[op_payload(base) - 1];
+        if (inst.op != OP_CALL) return inst.op == OP_ALLOCA;
+        const Operand callee = reinterpret_cast<const CallWords*>(extra + inst.a)->callee;
+        return op_kind(callee) == OPK_GLOBAL && m->symbols.data[op_payload(callee)].intrinsic == I_THREAD_VARIABLE;
+    }
+    return op_kind(base) == OPK_GLOBAL && m->symbols.data[op_payload(base)].kind == SYM_VARIABLE;
+}
+
 bool compare_ints(u8 predicate, i64 a, i64 b) {
     u64 ua = static_cast<u64>(a), ub = static_cast<u64>(b);
     switch (predicate) {
@@ -242,7 +266,7 @@ u64 bits_of(const Folder* f, Operand o, TypeId t, u32 depth) {
             return mask_of(static_cast<u32>(std::bit_width(never_all ? bits - 1 : bits)));
         }
         case OP_PHI:
-            if (const u32 known = x->flags >> PHI_MOST_SHIFT & PHI_MOST_MASK) return mask_of(static_cast<u32>(std::bit_width(known - 1)));
+            if (const u64 most = phi_most(x->flags); most != ~u64{0}) return mask_of(static_cast<u32>(std::bit_width(most)));
             return x->flags & PHI_NOT_NEGATIVE ? all >> 1 : all;
         default: return all;
     }
@@ -260,7 +284,7 @@ u64 most_of(const Folder* f, Operand o, TypeId t, u32 depth) {
     }
     if (x->op == OP_UREM && int_value(f->m, x->b, t, &by) && by > 0) return min_of(most, static_cast<u64>(by) - 1);
     if (x->op == OP_ZEXT && f->m->types.data[x->b].kind == TY_INT && int_bits(f->m, x->b) <= 64) return min_of(most, most_of(f, x->a, x->b, depth + 1));
-    if (const u32 known = x->op == OP_PHI ? x->flags >> PHI_MOST_SHIFT & PHI_MOST_MASK : 0) return min_of(most, u64{known} - 1);
+    if (x->op == OP_PHI) return min_of(most, phi_most(x->flags));
     return most;
 }
 
@@ -474,6 +498,14 @@ Operand fold_int(Folder* f) {
     if (has_a && inst->op == OP_SUB && a > 0 && is_pow2(static_cast<u64>(a) + 1) && (bits_of(f, inst->b, t, 0) & ~static_cast<u64>(a)) == 0) {
         // "63 - n" of an n that is no more than that: nothing is borrowed.
         *inst = make_inst(OP_XOR, t, inst->b, inst->a);
+        return fold_int(f);
+    }
+    if (has_a && inst->op == OP_SUB && a == (bits == 1 ? 1 : -1)) {
+        *inst = make_inst(OP_XOR, t, inst->b, inst->a);  // "-1 - n"
+        return fold_int(f);
+    }
+    if (const Inst* y = has_a && a == 0 && inst->op == OP_SUB ? made_by(f, inst->b) : nullptr; y && y->op == OP_XOR && bits > 1 && int_value(m, y->b, t, &b) && b == -1) {
+        *inst = make_inst(OP_ADD, t, y->a, int_operand(m, t, 1));  // "-~n"
         return fold_int(f);
     }
     if (!has_b) {
@@ -845,6 +877,14 @@ Operand fold_icmp(Folder* f) {
     if (!has_b) {
         // Two numbers that were widened alike compare as they did before.
         const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
+        // A number and the same with a constant added, or two of these, compare as the constants do when nothing went over the end.
+        auto with_added = [&](const Inst* made, Operand of, i64* added) {
+            if (!made || made->op != OP_ADD || !(made->flags & F_NSW) || !int_value(m, made->b, t, added)) return of;
+            return made->a;
+        };
+        i64 more = 0, less = 0;
+        const Operand of = with_added(x, inst->a, &more), other = with_added(y, inst->b, &less);
+        if (is_value(of) && of == other && bits > 1 && (inst->sub >= P_SGT || inst->sub == P_EQ || inst->sub == P_NE)) return op_imm(compare_ints(inst->sub, more, less));
         if (!x || !y || x->op != y->op || x->b != y->b || (x->op != OP_ZEXT && x->op != OP_SEXT) || int_bits(m, x->b) < 8) return 0;
         if (x->op == OP_ZEXT && inst->sub >= P_SGT) inst->sub = static_cast<u8>(inst->sub - P_SGT + P_UGT);
         inst->a = x->a;
@@ -861,6 +901,16 @@ Operand fold_icmp(Folder* f) {
         if (equality && t == T_PTR && never_null(f, inst->a)) return op_imm(inst->sub == P_NE);
     }
     if (inst->sub == P_ULT && b == 1) inst->sub = P_EQ, inst->b = op_imm(0), b = 0, equality = true;
+    if (equality && b != 0) {
+        // One bit of a number that is the same as the bit itself is not zero.
+        const Inst* x = made_by(f, inst->a);
+        i64 only = 0;
+        if (x && x->op == OP_AND && int_value(m, x->b, t, &only) && ((only ^ b) & static_cast<i64>(mask_of(bits))) == 0 && is_pow2(static_cast<u64>(b) & mask_of(bits))) {
+            inst->sub = inst->sub == P_EQ ? P_NE : P_EQ;
+            inst->b = op_imm(0);
+            b = 0;
+        }
+    }
     if (!equality && bits > 1) {
         // Nothing is beyond the least and the most, which leaves only the number itself.
         const bool is_signed = inst->sub >= P_SGT;

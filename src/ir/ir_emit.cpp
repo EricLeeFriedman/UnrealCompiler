@@ -5319,14 +5319,18 @@ Val rvalue(Emit* e, u32 node) {
 Val arrow_object(Emit* e, u32 node) {
     Sema* s = e->s;
     Val v = expr(e, node);
+    bool passing = false;  // the object is what an operator-> returned by value
     for (u32 steps = 0; e->why == nullptr && v.scalar.kind == kNone && canonical_type(s, v.type).kind == TypeKind::Record; ++steps) {
         if (!v.is_lvalue || steps == 8) return fail(e, "-> on a temporary object");
         u32 inst = 0;
-        u32 fn = body_arrow_function(s, v.type, &inst);
+        const QualType object = steps == 0 ? object_as(e, node, v) : passing ? type_reference(s, v.type, true) : v.type;
+        u32 fn = body_arrow_function(s, object, &inst);
         if (fn == 0) return fail(e, "-> on an object whose operator-> is not decided");
         QualType type = expr_decl_type(s, fn, inst);
         if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return fail(e, "-> on an object whose operator-> is not decided");
-        v = member_result(e, v, fn, inst, canonical_type(s, type).a);
+        const QualType result = canonical_type(s, type).a;
+        passing = canonical_type(s, result).kind != TypeKind::LValueRef;
+        v = member_result(e, v, fn, inst, result);
     }
     if (e->why != nullptr) return Val{};
     return v.is_lvalue ? load(e, v) : v;

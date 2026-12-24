@@ -1066,9 +1066,9 @@ struct BindingOf {
 UC_ASSERT_PLAIN_DATA(BindingOf);
 // False if the binding is not one that is followed.
 bool binding_of(Typer* t, u32 binding, BindingOf* out);
-// The operator-> of an object of class type `cls` ("p->m" calls it for the pointer), with its
-// instance in *inst; 0 if the class has none or which one is not certain.
-u32 body_arrow_function(Sema* s, QualType cls, u32* inst);
+// The operator-> of an object of class type `object` ("p->m" calls it for the pointer), or an rvalue
+// reference to one for an rvalue, with its instance in *inst; 0 if the class has none or which one is not certain.
+u32 body_arrow_function(Sema* s, QualType object, u32* inst);
 // Lambdas. How the lambda at Node `lambda` captures the variable named `name`, by its capture
 // list: 0 not at all, 1 by copy, 2 by reference. What calling it returns, worked out with `t`
 // the typer where it is written; 0 if that is not known. Whether `decl` is a variable a

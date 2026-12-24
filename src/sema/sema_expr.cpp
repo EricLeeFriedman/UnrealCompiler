@@ -5283,8 +5283,9 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
 // functions, the one for an object with `object_quals`. If several can take that many and all
 // return the same type, any of them: the answer wanted is that type. 0 if a template or a
 // using-declaration is among them, or more is needed: that is overload resolution's to decide.
+// `category` is the object's: what is no lvalue takes the "const &" one of "T& f() &" and "const T& f() const &".
 // *certain is cleared where the function returned is only one of several that return the same.
-u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, bool* certain) {
+u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, u8 category, bool* certain) {
     *certain = true;
     const Parser* p = s->p;
     u32 scope = p->decls.data[first].scope;
@@ -5378,7 +5379,7 @@ u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, bool
         bool same_params = x.c == y.c && ((x.flags ^ y.flags) & ~kTypeNoexcept) == kTypeConst;
         for (u32 i = 0; same_params && i < x.c; ++i) same_params = s->type_lists.data[x.b + i] == s->type_lists.data[y.b + i];
         if (same_params) {
-            bool want_const = (object_quals & kQualConst) != 0;
+            bool want_const = (object_quals & kQualConst) != 0 || (category != kLvalue && (x.flags & kTypeRefLValue) != 0);
             return decls[fits[((x.flags & kTypeConst) != 0) == want_const ? 0 : 1]];
         }
     }
@@ -5432,8 +5433,8 @@ namespace {
 // pick_function picks it, or the only one, a template whose arguments are all defaults
 // ("template <class T2 = T, enable_if_t<...> = 0> T2* operator->() const", std::shared_ptr's).
 // *inst becomes the template's instance.
-static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, bool* certain) {
-    u32 fn = pick_function(s, found, *inst, 0, quals, certain);
+static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, u8 category, bool* certain) {
+    u32 fn = pick_function(s, found, *inst, 0, quals, category, certain);
     if (fn != 0) return fn;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[found];
@@ -5456,14 +5457,14 @@ static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, bool* certain) {
 // The result of calling the member operator `name` (operator[], operator(), operator->) of a
 // class object with `argc` arguments. Those are always members, so the class's own say.
 // `call`, if not 0, is the Call node this is the meaning of: the function is noted for it.
-Expr member_operator(Sema* s, Entity cls, u32 quals, u32 name, u32 argc, u64 call = 0) {
+Expr member_operator(Sema* s, Entity cls, u32 quals, u8 category, u32 name, u32 argc, u64 call = 0) {
     u32 found = 0;
     u32 inst = 0;
     Why why = Why::None;
     if (lookup_in_class(s, cls.decl, cls.inst, name, &found, &inst, &why, 0) != Found::Yes) return unknown();
     base_members_of_using(s, &found, &inst);
     bool certain = false;
-    u32 fn = argc == 0 && name == kNameOperatorTok + static_cast<u32>(Tok::Arrow) ? pick_arrow(s, found, &inst, quals, &certain) : pick_function(s, found, inst, argc, quals, &certain);
+    u32 fn = argc == 0 && name == kNameOperatorTok + static_cast<u32>(Tok::Arrow) ? pick_arrow(s, found, &inst, quals, category, &certain) : pick_function(s, found, inst, argc, quals, category, &certain);
     if (fn == 0) return unknown();
     if (call != 0 && certain) note_callee(s, call, fn, inst);
     if (call == 0 && certain) want_body(s, fn, inst);
@@ -5482,8 +5483,9 @@ bool object_class(Typer* t, u32 node, bool arrow, Entity* cls, u32* quals, u8* c
         for (u32 steps = 0; canonical_type(s, type).kind == TypeKind::Record; ++steps) {
             const Type c = canonical_type(s, type);
             if (steps == 8) return false;
-            Expr next = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, type)), kNameOperatorTok + static_cast<u32>(Tok::Arrow), 0);
+            Expr next = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, type)), *category, kNameOperatorTok + static_cast<u32>(Tok::Arrow), 0);
             if (next.type == 0) return false;
+            *category = next.category;
             type = next.type;
         }
         const Type c = canonical_type(s, type);
@@ -6769,7 +6771,7 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
             for (u32 i = 0; i < closure_base_count; ++i) any_closure = any_closure || closure_bases[i].decl == 0;
         }
         if (any_closure) return call_closure_bases(t, call, callee, argc, depth, closure_bases, closure_base_count, closures_def, closures_env, object);
-        Expr quick = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, object.type)), kNameOperatorCall, argc, call);
+        Expr quick = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, object.type)), object.category, kNameOperatorCall, argc, call);
         // (Which function it is may not be told by that, though what it returns is: two that
         // differ in what they take. Then it is chosen below, for whoever generates the call.)
         bool chosen = call == 0 || s->callees.find(call) != nullptr;
@@ -9040,7 +9042,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 counted = 0;  // in an instance: the one function there is, whose parameters are looked at only to report an error
     if (by_count_ok) {
         bool certain = false;
-        u32 fn = pick_function(s, found, inst, argc, object_quals, &certain);
+        u32 fn = pick_function(s, found, inst, argc, object_quals, object_category, &certain);
         // (A function the count alone picks is still resolved when an argument is a number, an enum or a
         // pointer, so that one it cannot convert to is found: "void f(int*); f(1.5);".)
         if (fn != 0 && certain && argc != 0 && !t->in_template && !p->lang_c && listed == argc) {
@@ -14373,7 +14375,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (oc.kind == TypeKind::Record) {
                 if (t->in_template && index.type == 0) return unknown();
                 // (The function chosen is kept by the node, for whoever generates the call.)
-                Expr quick = member_operator(s, Entity{oc.a, oc.d}, qt_quals(canonical(s, object.type)), kNameOperatorSubscript, 1, node_key(t, node));
+                Expr quick = member_operator(s, Entity{oc.a, oc.d}, qt_quals(canonical(s, object.type)), object.category, kNameOperatorSubscript, 1, node_key(t, node));
                 // (Which function it is may not be told by that, though what it returns is: two
                 // that differ in what they take. Then it is chosen below, for the generator.)
                 const u64* chosen_fn = s->callees.find(node_key(t, node));
@@ -19346,7 +19348,7 @@ static bool range_member(Sema* s, u32 function, const Expr& over, Str word, u32*
     Why why = Why::None;
     if (lookup_in_class(s, c.a, c.d, id.value, &found, inst, &why, 0) != Found::Yes) return false;
     bool certain = false;
-    *fn = pick_function(s, found, *inst, 0, qt_quals(canonical(s, over.type)), &certain);
+    *fn = pick_function(s, found, *inst, 0, qt_quals(canonical(s, over.type)), kLvalue, &certain);
     if (*fn == 0 || !certain) {
         // (Not one plain function: "using FCbFieldView::begin;", or several, as a call
         // "r.begin()" decides.)
@@ -20248,7 +20250,9 @@ QualType body_auto_type(Typer* t, u32 decl) {
     return e.type;
 }
 
-u32 body_arrow_function(Sema* s, QualType cls, u32* inst) {
+u32 body_arrow_function(Sema* s, QualType object, u32* inst) {
+    const Type whole = canonical_type(s, object);
+    const QualType cls = whole.kind == TypeKind::LValueRef || whole.kind == TypeKind::RValueRef ? whole.a : object;
     const Type c = canonical_type(s, cls);
     if (c.kind != TypeKind::Record) return 0;
     u32 found = 0;
@@ -20256,7 +20260,7 @@ u32 body_arrow_function(Sema* s, QualType cls, u32* inst) {
     if (lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &found, inst, &why, 0) != Found::Yes) return 0;
     base_members_of_using(s, &found, inst);
     bool certain = false;
-    u32 fn = pick_arrow(s, found, inst, qt_quals(canonical(s, cls)), &certain);
+    u32 fn = pick_arrow(s, found, inst, qt_quals(canonical(s, cls)), whole.kind == TypeKind::RValueRef ? kXvalue : kLvalue, &certain);
     if (fn == 0 || !certain) return 0;
     want_body(s, fn, *inst);
     return fn;

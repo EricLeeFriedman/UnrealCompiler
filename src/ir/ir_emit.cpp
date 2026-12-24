@@ -3651,6 +3651,7 @@ static u32 parts_done(Emit* e, u32 first, u32 end = ~0u);
 void copy_closure(Emit* e, Str to, Str from, QualType type);
 bool closure_size(Emit* e, QualType type, u32* size, u32* align);
 void closure_packs(Emit* e, u32 fn, u32 inst);
+void closure_laid_out_at_site(Emit* e, QualType type, bool generated);
 bool closures_in_args(Emit* e, QualType type, u32 depth);
 const LambdaInfo* closure_with_objects(const Module* m, Sema* s, QualType type);
 
@@ -28447,6 +28448,15 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
             e->lambdas_prepared = true;
             prepare_lambdas(e, e->body, 0, true);
         }
+        // (In a variable's initializer, "int q = mk(3)(4);": laid out from where it is written.)
+        if (e->why == nullptr && c.kind == TypeKind::Closure && e->typer.function != 0 && e->s->p->decls.data[e->typer.function].kind == DeclKind::Var) {
+            closure_laid_out_at_site(e, type, true);
+            if (const u64* known = e->s->closure_sizes.find(closure_key(c.a, c.d, c.b)); e->why == nullptr && known != nullptr) {
+                *size = static_cast<u32>(*known);
+                *align = static_cast<u32>((*known >> 32) & kClosureAlignMask);
+                return true;
+            }
+        }
         if (e->why == nullptr) fail(e, "a closure of a lambda written elsewhere");
         return false;
     }
@@ -29040,6 +29050,16 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         i32 index = namespace_lambda(e, c);
         if (e->why != nullptr) return Val{};
         if (index >= 0) info = &e->m->lambdas.data[index];
+    }
+    // (Or one written in a function, called in a variable's initializer, "auto n = mk(mk(1)());":
+    // generated from there now.)
+    if ((info == nullptr || (!info->emitted && !info->generic)) && e->typer.function != 0 && p->decls.data[e->typer.function].kind == DeclKind::Var) {
+        closure_laid_out_at_site(e, object.type, true);
+        if (e->why != nullptr) return Val{};
+        info = nullptr;
+        for (u32 i = 0; i < e->m->lambdas.count && info == nullptr; ++i) {
+            if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == c.d && e->m->lambdas.data[i].bind == c.b) info = &e->m->lambdas.data[i];
+        }
     }
     if (info != nullptr && info->generic) {
         // One with "auto" parameters: the function its body is for arguments of these types,
@@ -33081,12 +33101,13 @@ void closure_packs(Emit* e, u32 fn, u32 inst) {
 // The closure a variable's initializer calls for, "auto F = make(3);", of a lambda written in a
 // function that is generated later: laid out now, as from there. (A function that needs one waits
 // for that function; a variable does not.)
-static void closure_laid_out_at_site(Emit* e, QualType type) {
+void closure_laid_out_at_site(Emit* e, QualType type, bool generated) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Type c = canonical_type(s, type);
     const u64* site = s->lambda_functions.find(c.a);
-    if (site == nullptr || s->closure_sizes.find(closure_key(c.a, c.d, c.b)) != nullptr) return;
+    // (`generated`: its function is wanted too, not only its size.)
+    if (site == nullptr || (!generated && s->closure_sizes.find(closure_key(c.a, c.d, c.b)) != nullptr)) return;
     const u32 function = static_cast<u32>(*site & 0xFFFFFFFFu);
     if (function == e->typer.function || p->decls.data[function].kind != DeclKind::Function) return;
     const Typer around = e->typer;
@@ -33096,7 +33117,12 @@ static void closure_laid_out_at_site(Emit* e, QualType type) {
     if (body_closure_site(s, &e->typer, type)) {
         // ("auto l = List(1, 2);", "return [=] { f(xs...); };": the pack it captures.)
         if (c.d != 0) closure_packs(e, function, c.d);
-        lambda_info(e, c.a);
+        const i32 index = lambda_info(e, c.a);
+        if (generated && index >= 0 && !e->m->lambdas.data[index].emitted && !e->m->lambdas.data[index].generic) {
+            e->m->lambdas.data[index].emitted = true;
+            const char* why = nullptr;
+            if (!emit_lambda(e, static_cast<u32>(index), &why)) fail(e, why != nullptr ? why : "a lambda");
+        }
         e->pack_param = 0;
         e->pack_count = 0;
     }
@@ -33249,7 +33275,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     if (closure_object) {
         u32 closure_bytes = 0;
         u32 closure_align = 0;
-        closure_laid_out_at_site(e, held);
+        closure_laid_out_at_site(e, held, false);
         if (!closure_size(e, held, &closure_bytes, &closure_align) || closure_bytes == 0) {
             arena_reset_to(m->out, start);
             m->failed_globals.push(var);

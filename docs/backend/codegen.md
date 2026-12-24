@@ -254,7 +254,8 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
   of the optimized program from the registers and the stack by its records, and compares it with what the program without
   optimization says it is: a variable may be missing, never wrong. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too.
 - **`__vectorcall`.** `vectorcall_test.py` makes C functions with random parameters and results, and
-  has our objects call LLVM's and LLVM's call ours.
+  has our objects call LLVM's and LLVM's call ours. It does the same with vectors of odd sizes, such as
+  `<3 x double>`, which LLVM passes an element at a time.
 - **Vectors.** `vector_test.py` makes functions of one random vector operation each, and loops with more
   vectors alive than there are registers, for a processor with SSE2, SSSE3 and SSE4.2. The
   interpreter, our code and LLVM's must give the same.

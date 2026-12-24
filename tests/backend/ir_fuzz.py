@@ -29,6 +29,7 @@ target triple = "x86_64-pc-windows-msvc19.33.0"
 @places = global [4 x ptr] [ptr @memory, ptr getelementptr (i8, ptr @memory, i64 40), ptr getelementptr (i8, ptr @memory, i64 8), ptr getelementptr (i8, ptr @memory, i64 64)], align 16
 @format = private constant [9 x i8] c"%%016llx\\0A\\00"
 declare i32 @printf(ptr, ...)
+declare void @exit(i32)
 """ % "".join(chr(ord("a") + i % 26) for i in range(128))
 
 PASSES = "ipfrlbudtjhwsacm"  # (docs/backend/optimizer.md)
@@ -383,6 +384,31 @@ class Module:
         self.lines.append(f"{name}:")
         self.block = name
 
+    def condition(self):
+        """Mostly one that is found as the program runs."""
+        return self.r.choice(("true", "false")) if self.r.random() < .1 else self.value("i1", 0)
+
+    def stop(self):
+        """A way that ends the program, seldom taken."""
+        self.count += 1
+        at, r = f"s{self.count}", self.r
+        if r.random() < .5:
+            condition = r.choice(("false", "false", "false", "true"))
+        else:
+            condition = self.add(f"icmp eq i64 {self.value('i64', 0)}, {r.getrandbits(40)}", "i1")
+        ways = [f"label %{at}.stop", f"label %{at}.on"]
+        if condition in ("false", "true") and r.random() < .5:
+            ways.reverse()
+            condition = "true" if condition == "false" else "false"
+        self.lines.append(f"  br i1 {condition}, {', '.join(ways)}")
+        kept = len(self.values)
+        self.label(f"{at}.stop")
+        for _ in range(r.randint(0, 3)):
+            self.instruction()
+        self.lines += [f"  call i32 (ptr, ...) @printf(ptr @format, i64 {self.value('i64', 0)})", "  call void @exit(i32 0)", "  unreachable"]
+        del self.values[kept:]
+        self.label(f"{at}.on")
+
     def branches(self, depth):
         """Two ways, or more, that meet again."""
         r = self.r
@@ -390,7 +416,7 @@ class Module:
         at, types, kept, ends = f"b{self.count}", [self.type() for _ in range(r.randint(1, 3))], len(self.values), []
         ways = 2 if r.random() < .75 else r.randint(3, 6)
         if ways == 2:
-            self.lines.append(f"  br i1 {self.value('i1', 0)}, label %{at}.0, label %{at}.1")
+            self.lines.append(f"  br i1 {self.condition()}, label %{at}.0, label %{at}.1")
         else:
             type = r.choice([t for t in self.types if width(t) > 3])  # (all the numbers of ways fit)
             on = self.value(type, 0)
@@ -439,6 +465,8 @@ class Module:
             self.instruction()
         while depth and r.random() < .6:
             (self.branches if r.random() < .6 else self.loop)(depth - 1)
+            if r.random() < .15:
+                self.stop()
             for _ in range(r.randint(0, 5)):
                 self.instruction()
 
@@ -513,8 +541,8 @@ def check(args, seed):
                 if run(args.clang, TARGET, "-S", "-emit-llvm", "-O2", "-msse4.2", "-w", "-x", "ir", module, "-o", source)[0]:
                     continue
             status, out, errors = run(args.backend, "compile", *(o for o in options if o[0] == "-"), source, "-o", obj)
-            if status and options[0:1] == ["on LLVM -O2's"] and "read as its bits" in out + errors:
-                continue  # (LLVM reads a number as a vector of i2, which no program of ours has)
+            if status and options[0:1] == ["on LLVM -O2's"] and any(w in out + errors for w in ("read as its bits", "vector of elements of")):
+                continue  # (LLVM reads a number as a vector of i2, or shifts a vector of i128, which no program of ours has)
             if status:
                 return "refused", " ".join(options + [(out + errors)[:400]])
             got = run(args.objrun, obj)

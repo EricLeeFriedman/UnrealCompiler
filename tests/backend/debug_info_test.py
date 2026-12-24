@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Debug information in our backend's objects: every case of tests/ir/cases, written by the frontend with
+and without it, and compiled with our optimizer and without it. The object of the first must be the object of the second plus .debug$S, .debug$T and .debug$H
+sections, and what is in those must hold together and describe every function (docs/backend/codegen.md, "Debug information").
+
+    debug_info_test.py <ucc-frontend> <ucc-backend> <work dir> [<folder of C or C++ files>]
+
+With a folder, those of its files that the frontend compiles with no flags and no headers are tried as well.
+
+Whether it says the right thing is for tools/backend/compare_debug_info.py, which has LLVM to compare with.
+"""
+import concurrent.futures
+import os
+import pathlib
+import re
+import subprocess
+import sys
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(REPO / "tests/ir"), str(REPO / "tools/backend")]
+import compare_debug_info  # noqa: E402
+import compare_objects  # noqa: E402
+import debug_info_test as modules  # noqa: E402
+
+DEBUG_SECTIONS = (".debug$S", ".debug$T", ".debug$H")
+DESCRIBED = re.compile(r"^define .* !dbg !\d+", re.M)
+MARKED = re.compile(r"^!llvm\.dbg\.cu = ", re.M)
+
+
+def without_debug_info(obj):
+    """Everything in the object but its debug information, with section numbers and symbol indexes made names."""
+    left = [s for s in obj.sections[1:] if s.name not in DEBUG_SECTIONS]
+    number = {s.number: i for i, s in enumerate(left)}
+    place = lambda section: number.get(section, "gone") if section > 0 else section
+    symbols = [y for y in obj.symbols.values() if y.section <= 0 or y.section in number]
+    index = {y.index: i for i, y in enumerate(symbols)}
+
+    def aux(y):
+        if y.cls == 105:   # (weak: the symbol that stands in for it)
+            return index[int.from_bytes(y.aux[:4], "little")], y.aux[4:]
+        return b"" if y.is_section else y.aux
+
+    return ([(s.name, s.flags, s.align, s.size, s.data, s.selection, place(s.partner) if s.selection == 5 else 0,
+              [(at, index[symbol], kind) for at, symbol, kind in s.relocs]) for s in left],
+            [(y.name, y.value, place(y.section), y.type, y.cls, aux(y)) for y in symbols])
+
+
+def check(backend, base, optimize=False):
+    """(whether it compiled, functions described, what is wrong or None) of one case"""
+    flags = ["--opt"] if optimize else []
+    objects = []
+    for kind in ("debug", "plain"):
+        obj = pathlib.Path(f"{base}.{kind}.obj")
+        ran = subprocess.run([backend, "compile", *flags, f"{base}.{kind}.ll", "-o", str(obj)], capture_output=True, text=True, timeout=60)
+        objects.append((ran.returncode, obj.read_bytes() if ran.returncode == 0 else b"", ran.stderr.strip()))
+    debug, plain = objects
+    if debug[0] or plain[0]:
+        return False, 0, None if debug[0] == plain[0] else "with debug information: " + (debug[2] or "compiles, and without it: " + plain[2])
+    text = pathlib.Path(f"{base}.debug.ll").read_text(encoding="utf-8")
+    try:
+        info, bare = compare_debug_info.DebugInfo(debug[1], True), compare_objects.Object(plain[1])
+    except compare_objects.BadObject as error:
+        return True, 0, str(error)
+    if any(s.name.startswith(".debug") for s in bare.sections[1:]):
+        return True, 0, "debug information nobody asked for"
+    if without_debug_info(info.object) != without_debug_info(bare):
+        return True, 0, "debug information changes the rest of the object"
+    wanted = len(DESCRIBED.findall(text))
+    # (A coroutine is one function of the module, and more of the object.)
+    # (The optimizer drops functions that nothing calls any more.)
+    if (len(info.functions) < wanted and not optimize) or (MARKED.search(text) and info.compiler is None):
+        return True, 0, f"{len(info.functions)} functions are described, of {wanted}"
+    for f in info.functions.values():
+        if f.lines and f.lines[0][0] != 0:
+            return True, 0, f"{f.symbol} starts before its first line"
+    return True, len(info.functions), None
+
+
+def many_variables(frontend, backend, work):
+    """What is wrong with a module that is little but variables, each in a COMDAT and with a section of debug information, or None."""
+    (work / "many.cpp").write_text("".join(f"inline int number{i} = {i};\n" for i in range(500)) + "int* first() { return &number0; }\n"
+                                   + "int* all[] = {" + ", ".join(f"&number{i}" for i in range(500)) + "};\n", encoding="utf-8", newline="\n")
+    (work / "many.job").write_text(f"cwd {work}\nmain many.cpp\npredefines {work / 'predefines.h'}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n",
+                                   encoding="utf-8", newline="\n")
+    for kind, flags in (("debug", []), ("plain", ["--no-debug-info"])):
+        (work / "many.list").write_text(f"{work / 'many.job'}\t{work / f'many.{kind}'}\n", encoding="utf-8", newline="\n")
+        subprocess.run([frontend, "--jobs", str(work / "many.list"), "--ir", *flags], stdout=subprocess.DEVNULL, timeout=60, check=True)
+    ok, _, wrong = check(backend, work / "many")
+    if wrong or not ok:
+        return wrong or "it does not compile"
+    alone = sum(variable[5] for variable in compare_debug_info.DebugInfo((work / "many.debug.obj").read_bytes(), True).globals)
+    return None if alone == 500 else f"{alone} variables are described with their COMDAT, not 500"
+
+
+CONSTANTS = """\
+enum class Color : unsigned char { red, green = 200 };
+namespace n {
+constexpr int small = 12;
+inline constexpr int below = -3;
+inline constexpr unsigned long long large = 1ull << 40;
+inline constexpr unsigned short middle = 50000;
+constexpr Color color = Color::green;
+constexpr int list[2] = {1, 2};
+constexpr double real = 1.5;
+inline const int asked = 9;
+}
+int f() { return n::small + n::below + n::list[0]; }
+const int* g() { return &n::asked; }
+"""
+
+
+def constants(frontend, backend, work):
+    """What is wrong with the numbers the optimizer leaves no variable for, or None: they still have a name and a value."""
+    modules.module_of(frontend, work, "constants", CONSTANTS)
+    subprocess.run([backend, "compile", "--opt", str(work / "constants.ll"), "-o", str(work / "constants.obj")], timeout=60, check=True)
+    info = compare_debug_info.DebugInfo((work / "constants.obj").read_bytes(), True)
+    found = {name: value for name, _, value in info.constants}
+    placed = [variable[0] for variable in info.globals]
+    # (The frontend writes no variable for the constants of this file alone, `small` and `color`.)
+    if found != {"n::below": (1 << 32) - 3, "n::large": 1 << 40, "n::middle": 50000} or placed != ["n::asked"]:
+        return f"{found} and {placed}"
+    return None
+
+
+# In the function, then, in a list, in each block of it that has code; a handler and what is in it are code of a funclet's.
+BLOCKS_TREE = ["n", "total", "array", ["i", ["square"]], ["i", ["k", ["inner"], ["never"]]], ["after", ["deep"]], ["tried"],
+               ["q", ["one"]], ["x"], ["value"], ["p", ["seen"]]]
+
+
+def blocks(frontend, backend, work):
+    """What is wrong with the blocks of a function that has many (tests/ir/debug_info_test.py), or None."""
+    modules.module_of(frontend, work, "blocks", modules.BLOCKS)
+    subprocess.run([backend, "compile", str(work / "blocks.ll"), "-o", str(work / "blocks.obj")], timeout=60, check=True)
+    f, = compare_debug_info.DebugInfo((work / "blocks.obj").read_bytes(), True).functions.values()
+    inner = f.blocks
+    names = [name for name, _, _ in f.locals]
+    nested = str(inner)
+    found = [name for name in names if f"'{name}'" not in nested] + inner
+    return None if found == BLOCKS_TREE else f"{found}, not {BLOCKS_TREE}"
+
+
+def coroutine(backend, base):
+    """What is wrong with the variables of the coroutine of a case, not optimized, or None. The code that goes on after a suspension has a handler,
+    which wants the address of the coroutine's frame too, and still that has to be in a register, as the variables are found by it."""
+    obj = pathlib.Path(f"{base}.coroutine.obj")
+    subprocess.run([backend, "compile", f"{base}.debug.ll", "-o", str(obj)], timeout=60, check=True)
+    f, = (f for symbol, f in compare_debug_info.DebugInfo(obj.read_bytes(), True).functions.items() if symbol.endswith(".resume"))
+    found = {name: bool(places) for (name, *_), places in zip(f.locals, f.places)}
+    return None if found == {"n": True, "i": True} else f"which have a place: {found}"
+
+
+LOOPS = """\
+int g(int);
+void h();
+int work(int* p, int n) {
+    int total = 0;
+    int i = 0;
+    while (i < n) {
+        int v = p[i];       // 7
+        total += g(v);
+        if (total > 100) {
+            h();
+            total -= 5;
+        }
+        i++;                // 13
+    }
+    for (int k = 0; k < n; k++)
+        total ^= p[k];      // 16
+    return total;
+}
+"""
+
+
+def loops(frontend, backend, work):
+    """What is wrong with the lines of optimized loops, or None: a breakpoint goes to a line's first code, and one inside a loop is to stop in
+    every round, so what the optimizer puts before the loop, and what aligns it, must be of another line."""
+    modules.module_of(frontend, work, "loops", LOOPS)
+    subprocess.run([backend, "compile", "--opt", str(work / "loops.ll"), "-o", str(work / "loops.obj")], timeout=60, check=True)
+    f, = compare_debug_info.DebugInfo((work / "loops.obj").read_bytes(), True).functions.values()
+    found = [(line, at) for at, _, line in f.lines if line in (7, 8, 9, 10, 11, 13, 16)]
+    aligned = all(at % 16 == 0 for line, at in found if line in (7, 16))
+    return None if [line for line, _ in found] == [7, 8, 9, 10, 11, 13, 16] and aligned else f"their lines are at {found}"
+
+
+INLINED = """\
+int g(int);
+struct Pair {
+    int a, b;
+    __forceinline Pair(int x) : a(x), b(g(x)) {}
+    __forceinline int sum() const {
+        return a + g(b);
+    }
+};
+__forceinline int leaf(int x) {
+    int doubled = g(x);
+    if (doubled > 100)
+        doubled = g(100);
+    return doubled;
+}
+__forceinline int middle(int a) {
+    Pair pair(a);
+    return leaf(pair.a) + pair.sum();
+}
+int top(int n) {
+    int r = middle(n);
+    for (int i = 0; i < n; i++)
+        r += leaf(i);
+    return r;
+}
+"""
+# What each call of g is in, with the line, the innermost first.
+INLINED_CALLS = [[("Pair", 4), ("middle", 16), ("top", 20)], [("leaf", 10), ("middle", 17), ("top", 20)], [("leaf", 12), ("middle", 17), ("top", 20)],
+                 [("sum", 6), ("middle", 17), ("top", 20)], [("leaf", 10), ("top", 22)], [("leaf", 12), ("top", 22)]]
+INLINED_VARIABLES = {"Pair": {"this", "x"}, "sum": {"this"}, "leaf": {"x", "doubled"}, "middle": {"a", "pair"}}
+
+
+def inlined(frontend, backend, work):
+    """What is wrong with what is said of functions the optimizer inlined, or None."""
+    modules.module_of(frontend, work, "inlined", INLINED)
+    subprocess.run([backend, "compile", "--opt", str(work / "inlined.ll"), "-o", str(work / "inlined.obj")], timeout=60, check=True)
+    info = compare_debug_info.DebugInfo((work / "inlined.obj").read_bytes(), True)
+    top = info.functions["?top@@YAHH@Z"]
+    name = lambda number: info.types[number - compare_debug_info.FIRST_TYPE][1][8:].split(b"\0")[0].decode()   # (two types, then the name)
+
+    def around(at, sites):
+        for site in sites:
+            for start, size, _, line in site.code:
+                if start <= at < start + size:
+                    return around(at, site.sites) + [(name(site.function), line)]
+        return []
+
+    def variables(sites):
+        for site in sites:
+            yield name(site.function), {v[0] for v in site.locals}
+            yield from variables(site.sites)
+
+    calls = []
+    for at, symbol, kind in sorted(top.code.relocs):
+        at -= top.start
+        if kind == compare_debug_info.REL32 and 0 < at < top.size and info.object.symbols[symbol].name == "?g@@YAHH@Z":
+            line = [line for start, _, line in top.lines if start < at][-1]
+            calls.append(around(at, top.sites) + [(top.name, line)])
+    if sorted(calls) != sorted(INLINED_CALLS):
+        return f"the calls of g are in {calls}, not {INLINED_CALLS}"
+    wrong = [(function, found) for function, found in variables(top.sites) if found != INLINED_VARIABLES[function]]
+    return f"variables of inlined functions: {wrong}" if wrong else None
+
+
+def modules_of(frontend, work, folder):
+    """The modules of a folder's files, each written with and without debug information."""
+    work.mkdir(exist_ok=True)
+    (work / "predefines.h").write_text("")
+    files = sorted(p for p in folder.rglob("*") if p.suffix in (".c", ".cpp"))
+    for index, path in enumerate(files):
+        (work / f"{index}.job").write_text(f"cwd {path.parent}\nmain {path.name}\npredefines {work / 'predefines.h'}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n",
+                                           encoding="utf-8", newline="\n")
+    for kind, flags in (("debug", []), ("plain", ["--no-debug-info"])):
+        (work / kind).write_text("".join(f"{work / f'{i}.job'}\t{work / f'{i}.{kind}'}\n" for i in range(len(files))), encoding="utf-8", newline="\n")
+        subprocess.run([frontend, "--jobs", str(work / kind), "--ir", *flags], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
+    return [(path.name, str(work / str(i))) for i, path in enumerate(files) if all((work / f"{i}.{kind}.ll").exists() for kind in ("debug", "plain"))]
+
+
+def main():
+    frontend, backend, work = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve()
+    cases, failed = modules.write_modules(frontend, work, [])
+    failures, compiled, described = int(failed), 0, 0
+    tried = [(case["name"], str(work / str(i))) for i, case in enumerate(cases)]
+    if len(sys.argv) > 4:
+        more = modules_of(frontend, work / "more", pathlib.Path(sys.argv[4]).resolve())
+        failures += not more
+        tried += more
+    with concurrent.futures.ProcessPoolExecutor(min(os.cpu_count() or 1, 60)) as pool:
+        for optimize in (False, True):
+            results = pool.map(check, [backend] * len(tried), [base for _, base in tried], [optimize] * len(tried), chunksize=16)
+            for (name, _), (ok, functions, wrong) in zip(tried, results):
+                compiled += ok and not optimize
+                described += functions if not optimize else 0
+                if wrong:
+                    failures += 1
+                    print(f"case {name}{', optimized' if optimize else ''}: {wrong}")
+    for what, wrong in (("many variables", many_variables(frontend, backend, work)), ("blocks", blocks(frontend, backend, work)),
+                        ("coroutine", coroutine(backend, next(base for name, base in tried if name == "a_generator_coroutine_yields_by_its_promise"))),
+                        ("constants", constants(frontend, backend, work)), ("loops", loops(frontend, backend, work)),
+                        ("inlined calls", inlined(frontend, backend, work))):
+        if wrong:
+            failures += 1
+            print(f"{what}: {wrong}")
+    print(f"{len(tried)} modules, {compiled} compiled, {described} functions described, {failures} failures")
+    return 1 if failures or not compiled or not described else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

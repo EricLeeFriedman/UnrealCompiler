@@ -16,7 +16,7 @@ L0:
 define dso_local i32 @"?a3@@YAHXZ"() {
 L0:
   %t0 = sext i32 0 to i64
-  %t1 = getelementptr inbounds i8, ptr @.str.0, i64 %t0
+  %t1 = getelementptr inbounds i8, ptr @"??$Trimmed@$2U?$TCharArray@$06@@3D0CG@@0EB@@0DK@@0DK@@0EC@@0GD@@0A@@@@@@3U?$TCharArray@$02@@B", i64 %t0
   %t2 = load i8, ptr %t1, align 1
   %t3 = sext i8 %t2 to i32
   ret i32 %t3
@@ -24,13 +24,13 @@ L0:
 
 define dso_local ptr @"?a4@@YAPEBDXZ"() {
 L0:
-  ret ptr @.str.1
+  ret ptr @"??$Trimmed@$2U?$TCharArray@$06@@3D0CG@@0EB@@0DK@@0DK@@0EC@@0GD@@0A@@@@@@3U?$TCharArray@$02@@B"
 }
 
 define dso_local i32 @"?a6@@YAHXZ"() {
 L0:
   %v41 = alloca [3 x i8], align 1
-  %t0 = call ptr @"??0?$TCharArray@$02@@QEAA@AEAY02$$CBD@Z"(ptr %v41, ptr @.str.2)
+  %t0 = call ptr @"??0?$TCharArray@$02@@QEAA@AEAY02$$CBD@Z"(ptr %v41, ptr @.str.0)
   %t1 = sext i32 1 to i64
   %t2 = getelementptr inbounds i8, ptr %v41, i64 %t1
   %t3 = load i8, ptr %t2, align 1
@@ -41,7 +41,7 @@ L0:
 define dso_local i32 @"?a7@@YAHXZ"() {
 L0:
   %v48 = alloca [4 x i8], align 4
-  %t0 = call ptr @"??0FName@@QEAA@PEBD@Z"(ptr %v48, ptr @.str.3)
+  %t0 = call ptr @"??0FName@@QEAA@PEBD@Z"(ptr %v48, ptr @"??$Trimmed@$2U?$TCharArray@$0BK@@@3D0CG@@0EB@@0FA@@0GM@@0GB@@0HJ@@0GF@@0HC@@0FD@@0HE@@0GB@@0HE@@0GF@@0DK@@0DK@@0EP@@0GO@@0FA@@0GB@@0HH@@0GO@@0EE@@0GJ@@0GF@@0GE@@0A@@@@@@3U?$TCharArray@$0L@@@B")
   %t1 = load i32, ptr %v48, align 4
   ret i32 %t1
 }
@@ -140,11 +140,13 @@ L3:
 
 $"??0FName@@QEAA@PEBD@Z" = comdat any
 
-@.str.0 = private unnamed_addr constant [3 x i8] c"Bc\00", align 1
+@.str.0 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
 
-@.str.1 = private unnamed_addr constant [3 x i8] c"Bc\00", align 1
+$"??$Trimmed@$2U?$TCharArray@$06@@3D0CG@@0EB@@0DK@@0DK@@0EC@@0GD@@0A@@@@@@3U?$TCharArray@$02@@B" = comdat any
 
-@.str.2 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
+@"??$Trimmed@$2U?$TCharArray@$06@@3D0CG@@0EB@@0DK@@0DK@@0EC@@0GD@@0A@@@@@@3U?$TCharArray@$02@@B" = linkonce_odr dso_local constant [3 x i8] c"Bc\00", comdat, align 1
 
-@.str.3 = private unnamed_addr constant [11 x i8] c"OnPawnDied\00", align 1
+$"??$Trimmed@$2U?$TCharArray@$0BK@@@3D0CG@@0EB@@0FA@@0GM@@0GB@@0HJ@@0GF@@0HC@@0FD@@0HE@@0GB@@0HE@@0GF@@0DK@@0DK@@0EP@@0GO@@0FA@@0GB@@0HH@@0GO@@0EE@@0GJ@@0GF@@0GE@@0A@@@@@@3U?$TCharArray@$0L@@@B" = comdat any
+
+@"??$Trimmed@$2U?$TCharArray@$0BK@@@3D0CG@@0EB@@0FA@@0GM@@0GB@@0HJ@@0GF@@0HC@@0FD@@0HE@@0GB@@0HE@@0GF@@0DK@@0DK@@0EP@@0GO@@0FA@@0GB@@0HH@@0GO@@0EE@@0GJ@@0GF@@0GE@@0A@@@@@@3U?$TCharArray@$0L@@@B" = linkonce_odr dso_local constant [11 x i8] c"OnPawnDied\00", comdat, align 1
 

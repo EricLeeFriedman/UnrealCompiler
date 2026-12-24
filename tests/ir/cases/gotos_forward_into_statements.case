@@ -12,8 +12,9 @@ int into_loop(int* p, bool c) {
 }
 int with_object(int x) {
     Counter held;
+    int i = 0;
     if (x) goto Next;
-    for (int i = 0; i < 2; ++i) {
+    for (; i < 2; ++i) {
         x += 10;
         Next:
         x += 1;

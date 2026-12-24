@@ -28,6 +28,10 @@
 - `conformance/`: public compiler test suites (GCC's torture tests, clang's `-verify` tests) run
   against our frontend, and the baseline of the tests that pass. See
   [docs/conformance.md](../docs/conformance.md).
+- `objrun/`: `ucc-objrun`, which loads Windows x64 objects on Linux x86-64 and runs them against
+  a stand-in C runtime, and its tests. The backend suites of `conformance/` use it to compare the
+  object one backend writes with the object another writes. See
+  [docs/backend-testing.md](../docs/backend-testing.md).
 
 Still to come: correctness checks against clang-cl. Every milestone gate is an
 automated differential check: the same TU compiled by clang-cl and by our compiler must agree
@@ -36,3 +40,6 @@ the `compile_commands.json` that `tools\bench\bench.bat compile-db` captures fro
 
 Build and run everything with `python build.py all` (or `python build.py test` after a build;
 add test name patterns to run only those).
+- `backend/`: the module splitter and the bisector that narrows a backend's failure to one
+  function, tested on a program with a wrong instruction planted in it. See
+  [docs/backend-bisect.md](../docs/backend-bisect.md).

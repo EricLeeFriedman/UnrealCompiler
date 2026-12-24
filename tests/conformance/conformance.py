@@ -49,13 +49,27 @@ Suites:
                  ucc.exe (--ucc, the shim with our frontend on) compiles ours with the same command
                  line. A program our frontend did not compile itself is a "fallback".
 
+  With --backend ours, on Windows, torture, singlesource, singlesource-cxx and msvc-stl have their
+  objects made by our own backend (UCC_BACKEND=ours for the shim, ucc-backend for the C suites),
+  and the results and the baseline are those of <suite>.backend-ours. A program that passes, but
+  with an object LLVM made because our backend does not compile the module, is "llvm": not a pass.
+
+  backend-torture, backend-singlesource, backend-singlesource-cxx, backend-cases
+                 The backend's suites (docs/backend-testing.md): the same C programs, and the
+                 modules recorded in tests/ir/cases, each compiled to a Windows object by a
+                 reference backend (--reference, LLVM at -O2) and by a candidate (--candidate), both
+                 run by ucc-objrun (--objrun) and compared: exit status and output. The module is
+                 clang's (--ir clang) or our frontend's (--ir ucc), so a backend's fault is not
+                 taken for the frontend's. Linux x86-64.
+
 The suites are not copied into this repository: `fetch` clones them at the commits pinned below.
 The programs are compiled for x86_64-pc-windows-msvc, as everything we compile is, with the small
 C library headers in sysroot/include, and off Windows the module is retargeted to the host to run
 (as tools/ir/gen_ir_cases.py does).
 
 `check` compares a run with baseline/<suite>.txt, the tests that passed when it was last updated:
-it fails if any of those no longer passes, and lists the ones that pass now and did not. With
+it fails if any of those no longer passes, and lists the ones that pass now and did not. A suite with
+no baseline yet does not fail: every test that passes is listed as new. With
 --update it rewrites the baseline (do that in the change that makes them pass).
 """
 import argparse
@@ -75,6 +89,9 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 SYSROOT = os.path.join(HERE, "sysroot")
 sys.path.insert(0, os.path.join(REPO, "tools", "ir"))
 import gen_ir_cases  # noqa: E402  (retargeting and the host runtime)
+sys.path.insert(0, os.path.join(REPO, "tools", "backend"))
+import backends  # noqa: E402  (a module to an object, objects to a result)
+import split_module  # noqa: E402  (a module as two that link in its place)
 
 PINS = {
     "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test", "clang/lib/Headers", "libcxx/include", "libcxx/test/std", "libcxx/test/support", "libcxx/test/libcxx", "libcxx/utils", "lldb/test/API", "compiler-rt/test", "compiler-rt/include", "compiler-rt/lib/sanitizer_common", "compiler-rt/lib/xray", "compiler-rt/lib/gwp_asan", "libcxxabi/test", "libcxxabi/include"]),
@@ -228,11 +245,13 @@ def std_defines(run, cxx):
     return f"#undef {name}\n" + (f"#define {name} {value}\n" if value else "")
 
 
-def write_job(folder, main, language, predefines_extra="", includes=(), embeds=()):
+def write_job(folder, main, language, predefines_extra="", includes=(), embeds=(), library=False):
     predefines = open(os.path.join(SYSROOT, "predefines_cxx.h" if language == "c++" else "predefines_c.h")).read()
     with open(os.path.join(folder, "predefines.h"), "w") as f:
         f.write(predefines + predefines_extra)
     lines = [f"cwd {os.path.dirname(main)}", f"main {main}"] + [f"I {i}" for i in includes] + [f"E {e}" for e in embeds]
+    if library:  # (the small C++ library, for programs that are run)
+        lines += [f"S {os.path.join(SYSROOT, 'include_cxx')}"]
     lines += [f"S {os.path.join(SYSROOT, 'include')}", f"predefines {os.path.join(folder, 'predefines.h')}", f"lang {language}"]
     with open(os.path.join(folder, "t.job"), "w") as f:
         f.write("\n".join(lines) + "\n")
@@ -267,16 +286,46 @@ def retarget(source, target):
         f.write(text)
 
 
+# (The sysroot declares printf and the rest as functions, which the Windows C library has in a library of
+# its own; its mathematics are in the C library itself.)
+# The stack is Linux's 8 MB, not Windows' 1 MB: with 1 MB a deeply recursive program dies in both builds
+# (and "passes"), or only in the one whose frames are larger.
+WINDOWS_LINK = ["-llegacy_stdio_definitions", "-Wl,/STACK:8388608"]
+
+
+# How long a program may run, in seconds. Generous: a busy CI machine runs a few at once, and our backend
+# does not optimize yet, so a benchmark can take as long as LLVM's -O0 makes it (stepanov_v1p2 13 times what
+# it takes at -O2).
+PROGRAM_TIMEOUT = 400
+
+
+def our_module(args, folder):
+    """What to link as our program: the module our frontend wrote, or with --backend ours the object
+    our backend makes of it. (name, "") or (None, why our backend does not compile it)."""
+    if args.backend != "ours":
+        return "ucc.ll", ""
+    # (UCC_BACKEND_OPT turns the optimizer on here as it does in the shim: 1, or the optimizer's flags.)
+    optimize = os.environ.get("UCC_BACKEND_OPT", "")
+    flags = [] if optimize in ("", "0") else ["--opt"] + ([] if optimize == "1" else optimize.split())
+    rc, out = sh([args.ucc_backend, "compile", *flags, "ucc.ll", "-o", "ucc.obj"], folder, 120)
+    if rc == 0:
+        return "ucc.obj", ""
+    if rc != 1:
+        return None, f"our backend crashed or ran out of time (exit {rc})\n{out[-600:]}"
+    # (ucc.ll: not generated: <function>: <why>, with the function last, as the shim's log has it)
+    m = re.match(r"ucc\.ll: not generated: (.*?): (.*)$", out.strip().splitlines()[-1] if out.strip() else "")
+    return None, f"not generated: {m.group(2)}\nin {m.group(1)}" if m else out[-600:]
+
+
 def link_and_run(clang, folder, module, exe):
     if os.name == "nt":
-        rc, out = sh([clang, "-w", "-O0", module, "-o", exe + ".exe"], folder)
+        rc, out = sh([clang, "-w", "-O0", module, "-o", exe + ".exe", *WINDOWS_LINK], folder)
     else:
         retarget(os.path.join(folder, module), os.path.join(folder, exe + ".host.ll"))
         rc, out = sh([clang, "-w", "-no-pie", "-O0", exe + ".host.ll", "-o", exe, "-lm"], folder)
     if rc != 0:
         return "link", out[-1500:]
-    # (A busy CI machine runs a few programs at once: the time is generous.)
-    rc, out = sh([os.path.join(folder, exe)], folder, 90)
+    rc, out = sh([os.path.join(folder, exe)], folder, PROGRAM_TIMEOUT)
     if rc != 0:
         return "run", f"exit {rc}\n{out[-800:]}"
     return "pass", ""
@@ -285,14 +334,13 @@ def link_and_run(clang, folder, module, exe):
 def compile_and_run(clang, folder, module, exe, level="-O0"):
     """(status, exit status and output): status "pass" when the program ran (whatever it exited with)."""
     if os.name == "nt":
-        rc, out = sh([clang, "-w", level, module, "-o", exe + ".exe", "-lm"], folder)
+        rc, out = sh([clang, "-w", level, module, "-o", exe + ".exe", *WINDOWS_LINK], folder)
     else:
         retarget(os.path.join(folder, module), os.path.join(folder, exe + ".host.ll"))
         rc, out = sh([clang, "-w", "-no-pie", level, exe + ".host.ll", "-o", exe, "-lm"], folder)
     if rc != 0:
         return "link", out[-1500:]
-    # (A busy CI machine runs a few programs at once: the time is generous.)
-    rc, out = sh([os.path.join(folder, exe)], folder, 90)
+    rc, out = sh([os.path.join(folder, exe)], folder, PROGRAM_TIMEOUT)
     if rc is None:
         return "run", "timed out"
     return "pass", f"exit {rc}\n{out}"
@@ -321,7 +369,10 @@ def run_single_source_test(args, path):
         counts = re.search(r"functions (\d+) generated (\d+)", out)
         if counts and counts.group(1) != counts.group(2):
             return "not-generated", not_generated_reasons(folder)
-        status, got = compile_and_run(args.clang, folder, "ucc.ll", "ucc", level)
+        module, why = our_module(args, folder)
+        if not module:
+            return "llvm", why
+        status, got = compile_and_run(args.clang, folder, module, "ucc", level)
         if status != "pass":
             return status, got
         if got != expected:
@@ -578,7 +629,10 @@ def run_torture_test(args, path):
         counts = re.search(r"functions (\d+) generated (\d+)", out)
         if counts and counts.group(1) != counts.group(2):
             return "not-generated", not_generated_reasons(folder)
-        status, detail = link_and_run(args.clang, folder, "ucc.ll", "ucc")
+        module, why = our_module(args, folder)
+        if not module:
+            return "llvm", why
+        status, detail = link_and_run(args.clang, folder, module, "ucc")
         return ("pass", "") if status == "pass" else (status, detail)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -1140,6 +1194,35 @@ def run_gxx_test(args, relative, run):
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def ucc_environment(args, folder):
+    """The shim's settings for one test's compiles; its log goes to <folder>/frontend.log."""
+    env = {"UCC_REAL_COMPILER": args.clang_cl, "UCC_CLANG": os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
+           "UCC_FRONTEND_LOG": os.path.join(folder, "frontend.log"), "UCC_CACHE_DIR": os.path.join(folder, "cache"), "UCC_DISABLE": "1", "UCC_VERBOSE": "1"}
+    # (Always set, so that a run is what its name says whatever the caller's environment has.)
+    env["UCC_BACKEND"] = args.backend
+    return env
+
+
+def frontend_log(folder):
+    log = os.path.join(folder, "frontend.log")
+    return open(log, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(log) else []
+
+
+def made_by_llvm(args, lines):
+    """With --backend ours: why LLVM made some of the objects of the compiles these log lines are of
+    (each reason once, with the source and the function), or "" when our backend made them all."""
+    if args.backend != "ours":
+        return ""
+    why = {}
+    for line in lines:
+        fields = line.split("\t")
+        said = fields[3] if len(fields) > 3 else ""
+        if line.startswith("ours") and not said.startswith("backend: ours"):
+            reason = said.removeprefix("backend: LLVM: ") or "the log does not say who made the object"
+            why.setdefault(reason, "in " + " ".join([os.path.basename(fields[2]), *fields[4:]]))
+    return "\n".join(f"{reason}\n{where}" for reason, where in why.items())
+
+
 def cxx_compile_and_run(args, folder, compiler, name, path, level, env=None):
     """(status, detail): status "pass" with the exit status and output, or what went wrong."""
     rc, out = sh([compiler, *CXX_FLAGS, level, "/I", os.path.dirname(path), "/c", path, f"/Fo{name}.obj"], folder, 300, env)
@@ -1150,7 +1233,7 @@ def cxx_compile_and_run(args, folder, compiler, name, path, level, env=None):
     rc, out = sh([args.clang_cl, "/nologo", f"{name}.obj", f"/Fe{name}.exe"], folder, 120)
     if rc != 0:
         return "link", out[-1500:]
-    rc, out = sh([os.path.join(folder, name + ".exe")], folder, 90)
+    rc, out = sh([os.path.join(folder, name + ".exe")], folder, PROGRAM_TIMEOUT)
     if rc is None:
         return "run", "timed out"
     return "pass", f"exit {rc}\n{out}"
@@ -1163,11 +1246,9 @@ def run_single_source_cxx_test(args, path):
         status, expected = cxx_compile_and_run(args, folder, args.clang_cl, "ref", path, level)
         if status != "pass":
             return "not-counted", f"clang-cl's program: {status} {expected[-800:]}"
-        log = os.path.join(folder, "frontend.log")
-        env = {"UCC_REAL_COMPILER": args.clang_cl, "UCC_CLANG": os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
-               "UCC_FRONTEND_LOG": log, "UCC_CACHE_DIR": os.path.join(folder, "cache"), "UCC_DISABLE": "1", "UCC_VERBOSE": "1"}
+        env = ucc_environment(args, folder)
         status, got = cxx_compile_and_run(args, folder, args.ucc, "ucc", path, level, env)
-        lines = open(log, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(log) else []
+        lines = frontend_log(folder)
         # (Compiled by clang-cl, not by us: why our frontend did not make the object.)
         if not any(line.startswith("ours") for line in lines):
             # (With the functions our module left out, and why: what UCC_VERBOSE prints.)
@@ -1181,7 +1262,8 @@ def run_single_source_cxx_test(args, path):
             first = next((i for i, (a, b) in enumerate(zip(got.splitlines(), expected.splitlines())) if a != b), None)
             where = f"line {first + 1}: got {got.splitlines()[first]!r}, expected {expected.splitlines()[first]!r}" if first is not None else "output lengths differ"
             return "output", where[:800]
-        return "pass", ""
+        why = made_by_llvm(args, lines)
+        return ("llvm", why[:1200]) if why else ("pass", "")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -1263,7 +1345,8 @@ def stl_build_and_run(args, folder, compiler, name, sources, flags, link, compil
     rc, out = sh([args.clang_cl, "/nologo", *md, *objects, f"/Fe{name}.exe", "/link", *link], folder, 300)
     if rc != 0:
         return "link", (out or "")[-1500:]
-    rc, out = sh([os.path.join(folder, name + ".exe")], folder, 300)
+    # (Our backend does not optimize yet, and GH_001017 draws numbers for more than 300 s.)
+    rc, out = sh([os.path.join(folder, name + ".exe")], folder, 1200 if args.backend == "ours" else 300)
     if rc is None:
         return "run", "timed out"
     if rc != 0:
@@ -1277,11 +1360,9 @@ STL_NO_CLANG_CL = "clang-cl cannot build it: "
 
 def stl_ours(args, folder, sources, flags, link, compile_only):
     """(status, detail) of the test built with our frontend, through ucc.exe."""
-    log = os.path.join(folder, "frontend.log")
-    env = {"UCC_REAL_COMPILER": args.clang_cl, "UCC_CLANG": os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
-           "UCC_FRONTEND_LOG": log, "UCC_CACHE_DIR": os.path.join(folder, "cache"), "UCC_DISABLE": "1", "UCC_VERBOSE": "1"}
+    env = ucc_environment(args, folder)
     status, detail = stl_build_and_run(args, folder, args.ucc, "ucc", sources, flags, link, compile_only, env)
-    lines = open(log, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(log) else []
+    lines = frontend_log(folder)
     ours = sum(1 for line in lines if line.startswith("ours"))
     if status == "error" and ours >= len(sources):
         return "error", detail
@@ -1292,7 +1373,8 @@ def stl_ours(args, folder, sources, flags, link, compile_only):
         missing = [line.strip() for line in compiled.splitlines() if "not generated" in line or ": error" in line]
         why = [line.split("\t")[-1] for line in lines if not line.startswith("ours")] + missing[:6]
         return ("error" if status == "error" else "fallback"), "\n".join(why)[:1200] or detail or "no frontend log"
-    return status, detail
+    why = made_by_llvm(args, lines) if status == "pass" else ""
+    return ("llvm", why[:1200]) if why else (status, detail)
 
 
 def run_stl_test(args, test):
@@ -1332,6 +1414,231 @@ def run_stl_test(args, test):
 def stl_tests(args):
     listing = open(os.path.join(args.cache, "msvc-stl", "tests", "std", "test.lst"), encoding="utf-8").read().splitlines()
     return sorted(line.strip().replace("\\", "/").split("/", 1)[1] for line in listing if line.strip().startswith("tests\\"))
+
+
+# ---- the backend's suites ------------------------------------------------------------------------
+#
+# One module, two backends, one runner. The reference's object is run twice: a program that does
+# not load, is ended by a signal, runs out of time or does not print the same thing twice says
+# nothing about the candidate and is not counted. The candidate's object must then exit with the
+# same status and write the same output.
+
+REFERENCE_TIMEOUT, CANDIDATE_TIMEOUT = 180, 360
+# The interpreter runs a program some twenty times slower than the machine does.
+INTERP_TIMEOUT = 1800
+
+
+def first_difference(got, expected):
+    a, b = got.splitlines(), expected.splitlines()
+    first = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), None)
+    if first is None:
+        return f"{len(a)} lines, expected {len(b)}"
+    return f"line {first + 1}: got {a[first]!r}, expected {b[first]!r}"
+
+
+MIXED_SEED = 1
+
+
+def functions_with_assembly(module):
+    """The functions of a split_module.Module that hold inline assembly with text, which the
+    interpreter does not read, and that can move to another module."""
+    movable = set(module.movable())
+    return [f.plain for f in module.functions() if f.plain in movable and
+            any(m.group(1) not in ASSEMBLY_INTERPRETED for line in module.lines[f.first:f.last] for m in ASSEMBLY.finditer(line))]
+
+
+def mixed_pieces(args, folder, modules):
+    """([(module path, backend)], None, None): every module as two (tools/backend/split_module.py), a
+    random half of its functions for the candidate and everything else for the reference. Or
+    ([], "not-counted", why) when no function of the program can go to the candidate."""
+    pieces, moved = [], 0
+    for i, path in enumerate(modules):
+        text = open(path, encoding="utf-8", errors="surrogateescape", newline="").read()
+        try:
+            module = split_module.Module(text)
+            chosen = split_module.half(module, MIXED_SEED)
+            if args.candidate == backends.INTERP_BACKEND and " asm " in text:
+                held = set(functions_with_assembly(module))
+                chosen = [name for name in chosen if name not in held]
+            rest_text, chosen_text = module.split(chosen) if chosen else (text, "")
+        except Exception as e:  # (text the splitter does not follow: the program is not mixed)
+            return [], "not-counted", f"the module was not split: {e}"
+        if not chosen:
+            pieces.append((path, args.reference))
+            continue
+        moved += len(chosen)
+        for name, piece, backend in (("rest", rest_text, args.reference), ("chosen", chosen_text, args.candidate)):
+            piece_path = os.path.join(folder, f"mixed{i}.{name}.ll")
+            with open(piece_path, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+                f.write(piece)
+            pieces.append((piece_path, backend))
+    if not moved:
+        return [], "not-counted", "no function of the program can move to another module"
+    return pieces, None, None
+
+
+# The backends that are ours. The interpreter has no reader of assembly text.
+OUR_OWN = (backends.INTERP_BACKEND, *backends.OURS, *backends.OPTIMIZED_BACKENDS)
+# `asm "text", "constraints"` in a call, with the words that may stand before the text.
+ASSEMBLY = re.compile(r'\basm\s+(?:(?:sideeffect|alignstack|inteldialect|unwind)\s+)*"([^"]*)"')
+# The assembly the interpreter does itself: none (clang's way to hide a value from the optimiser) and `nop`.
+ASSEMBLY_INTERPRETED = ("", "nop")
+
+
+def assembly_pieces(args, folder, modules):
+    """[(module path, backend)] for the interpreter: it works on IR, and the text of inline
+    assembly is the machine's own, which no reading of the IR gives a meaning to. So a function that
+    holds assembly with text is compiled by the reference backend, in a module of its own
+    (tools/backend/split_module.py), and the interpreter does everything else of the program and calls
+    it. A module with no such function, or whose function cannot move, stays whole."""
+    pieces = []
+    for i, path in enumerate(modules):
+        text = open(path, encoding="utf-8", errors="surrogateescape", newline="").read()
+        chosen = []
+        if " asm " in text:
+            try:
+                module = split_module.Module(text)
+                chosen = functions_with_assembly(module)
+                rest_text, chosen_text = module.split(chosen) if chosen else (text, "")
+            except Exception:  # (text the splitter does not follow: the interpreter is given all of it)
+                chosen = []
+        if not chosen:
+            pieces.append((path, args.candidate))
+            continue
+        for name, piece, backend in (("rest", rest_text, args.candidate), ("assembly", chosen_text, args.reference)):
+            piece_path = os.path.join(folder, f"interp{i}.{name}.ll")
+            with open(piece_path, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+                f.write(piece)
+            pieces.append((piece_path, backend))
+    return pieces
+
+
+def differential(args, folder, modules, entry=None, extra_objects=()):
+    """(status, detail) for the modules (paths in `folder`) built by both backends and run."""
+    status, detail = compare_backends(args, folder, modules, entry, extra_objects)
+    other = {"llvm-O2": "llvm-O0", "llvm-O0": "llvm-O2"}.get(args.reference)
+    if status in ("pass", "not-counted") or args.candidate not in OUR_OWN or not other:
+        return status, detail
+    # Our backend did something else than the reference. Before that counts against it, LLVM is
+    # asked again at its other level: a program LLVM's own two levels run differently (it relies
+    # on undefined behaviour, or on what an optimizer removes) has no one right answer to miss.
+    second = argparse.Namespace(**vars(args))
+    second.candidate, second.mixed = other, False
+    second_status, second_detail = compare_backends(second, folder, modules, entry, extra_objects, tag="level.")
+    if second_status not in ("pass", "not-counted"):
+        return "not-counted", (f"LLVM's own levels disagree on this program: {other} against {args.reference} gives {second_status} ({second_detail.strip()[:200]}). "
+                               f"The interpreter gives {status} ({detail.strip()[:300]})")
+    return status, detail
+
+
+def compare_backends(args, folder, modules, entry=None, extra_objects=(), tag=""):
+    built = {}
+    for side, backend in (("ref", args.reference), ("cand", args.candidate)):
+        objects = []
+        # (module, backend) for this side: with --mixed, the candidate side is each module in two
+        # halves, the candidate's half beside the reference's.
+        pieces = [(module, backend) for module in modules]
+        if side == "cand" and args.mixed:
+            pieces, status, detail = mixed_pieces(args, folder, modules)
+            if status:
+                return status, detail
+        elif side == "cand" and args.candidate == backends.INTERP_BACKEND:
+            pieces = assembly_pieces(args, folder, modules)
+        for i, (module, piece_backend) in enumerate(pieces):
+            obj = os.path.join(folder, f"{tag}{side}{i}.obj")
+            ok, log = backends.compile_module(piece_backend, module, obj, args.clang)
+            if not ok:
+                if side == "ref" or piece_backend != args.candidate:
+                    return "not-counted", f"{piece_backend} did not compile the module: {log[-800:]}"
+                return "compile", log[-1500:]
+            objects.append(obj)
+        built[side] = objects + list(extra_objects)
+    run = lambda side, timeout: backends.run_objects(built[side], timeout, entry=entry, objrun=args.objrun, cwd=folder)
+    status, out, err = run("ref", REFERENCE_TIMEOUT)
+    program_err, runner_err = backends.runner_lines(err)
+    if status is None:
+        return "not-counted", "the reference ran out of time"
+    if status in (backends.REFUSED, backends.UNSUPPORTED):
+        return "not-counted", runner_err.strip()[:800] or f"the reference exited with {status}"
+    if status < 0:
+        return "not-counted", f"the reference was ended by signal {-status}: {runner_err.strip()[:600]}"
+    again = run("ref", REFERENCE_TIMEOUT)
+    if (again[0], again[1], backends.runner_lines(again[2])[0]) != (status, out, program_err):
+        return "not-counted", "the reference does not do the same thing twice"
+    candidate_timeout = args.candidate_timeout or (INTERP_TIMEOUT if args.candidate == backends.INTERP_BACKEND else CANDIDATE_TIMEOUT)
+    got_status, got_out, got_err = run("cand", candidate_timeout)
+    got_program_err, got_runner_err = backends.runner_lines(got_err)
+    if got_status is None:
+        return "timeout", f"after {candidate_timeout} s; the reference exits with {status}"
+    if got_status == backends.REFUSED:
+        return "load", got_runner_err.strip()[:800]
+    if got_status == backends.UNSUPPORTED:
+        return "unsupported", got_runner_err.strip()[:800]
+    if got_status < 0:
+        return "crash", f"signal {-got_status}; the reference exits with {status}\n{got_runner_err.strip()[:600]}"
+    if got_status != status:
+        return "exit", f"exit status {got_status}, expected {status}\n{got_out[-400:]}"
+    if got_out != out:
+        return "output", first_difference(got_out, out)[:800]
+    if got_program_err != program_err:
+        return "output", "stderr: " + first_difference(got_program_err, program_err)[:800]
+    return "pass", ""
+
+
+def backend_module(args, folder, path, flags):
+    """(None, the module's path) for the C or C++ program `path`, or (status, detail) when there is none."""
+    cxx = path.endswith(".cpp")
+    if args.ir == "clang":
+        language = ["-x", "c", "-std=gnu17"]
+        if cxx:
+            language = ["-x", "c++", "-std=gnu++14", "-fexceptions", "-fcxx-exceptions"]
+            flags = ["-isystem", os.path.join(SYSROOT, "include_cxx"), *flags]
+        # (Not marked optnone: the module is the same for every backend, and one that optimises may.)
+        command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"), "-I", os.path.dirname(path),
+                   *flags, "-O0", "-Xclang", "-disable-O0-optnone", "-S", "-emit-llvm", "-fno-builtin", "-o", "clang.ll", *language, path]
+        rc, out = sh(command, folder)
+        if rc != 0:
+            return "not-counted", "clang: " + out[-800:]
+        return None, os.path.join(folder, "clang.ll")
+    write_job(folder, path, "c++" if cxx else "c", includes=[os.path.dirname(path)], library=cxx, predefines_extra=std_defines("-std=c++14", True) if cxx else "")
+    rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+    errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+    counts = re.search(r"functions (\d+) generated (\d+)", out)
+    if rc is None or errors or (counts and counts.group(1) != counts.group(2)):
+        return "not-counted", "our frontend did not write the whole module (the frontend's suites count that)"
+    return None, os.path.join(folder, "ucc.ll")
+
+
+def run_backend_program(args, path, flags):
+    folder = tempfile.mkdtemp(prefix="uc-backend-")
+    try:
+        status, module = backend_module(args, folder, path, flags)
+        if status:
+            return status, module
+        return differential(args, folder, [module])
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def run_backend_case(args, name):
+    """A module recorded in tests/ir/cases: its run() is called and what it returns is printed."""
+    folder = tempfile.mkdtemp(prefix="uc-backend-")
+    try:
+        cases = os.path.join(REPO, "tests", "ir", "cases")
+        extra = []
+        exports = os.path.join(cases, name + ".exports")
+        if os.path.exists(exports):
+            # (What another DLL would define: clang compiles it, and it is loaded beside the module.)
+            shutil.copy(exports, os.path.join(folder, "exports.cpp"))
+            rc, out = sh([args.clang, "--target=x86_64-pc-windows-msvc", "-std=c++20", "-w", "-O0", "-c", "-ffreestanding", "exports.cpp", "-o", "exports.obj"], folder)
+            if rc != 0:
+                return "not-counted", "clang did not compile the case's .exports: " + out[-600:]
+            extra.append(os.path.join(folder, "exports.obj"))
+        module = os.path.join(folder, "case.ll")
+        shutil.copy(os.path.join(cases, name + ".ll"), module)
+        return differential(args, folder, [module], entry="run" if name.endswith("_in_c") else "?run@@YAHXZ", extra_objects=extra)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 # ---- libc++'s own tests ------------------------------------------------------------------------
@@ -1553,9 +1860,30 @@ def run_program_test(args, relative):
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def backend_candidate_name(args):
+    mixed = "mixed." if args.mixed else ""
+    if args.candidate in backends.LLVM_BACKENDS or args.candidate in backends.PRINTED_BACKENDS or args.candidate in OUR_OWN:
+        return mixed + args.candidate
+    if not args.candidate_name:
+        sys.exit("conformance.py: a --candidate that is a command needs --candidate-name (its baseline's name)")
+    return mixed + args.candidate_name
+
+
+# The suites that --backend ours is for.
+OUR_BACKEND_SUITES = ("torture", "singlesource", "singlesource-cxx", "msvc-stl")
+
+
 def run(args):
     args.ucc_frontend = os.path.abspath(args.ucc_frontend) if args.ucc_frontend else None
     args.cache = os.path.abspath(args.cache)
+    if args.backend == "ours":
+        if args.suite not in OUR_BACKEND_SUITES:
+            sys.exit(f"conformance.py: --backend ours is for {', '.join(OUR_BACKEND_SUITES)}")
+        if args.suite in ("torture", "singlesource"):
+            if os.name != "nt" or not args.ucc_frontend:
+                sys.exit("conformance.py: --backend ours runs on Windows, with --ucc-frontend for the C suites (on Linux: the backend-* suites with --candidate ours)")
+            args.ucc_backend = os.path.join(os.path.dirname(args.ucc_frontend), "ucc-backend.exe")
+    suite_name = args.suite + (".backend-ours" if args.backend == "ours" else "")
     if args.suite == "singlesource-cxx":
         if os.name != "nt" or not args.ucc or not args.clang_cl:
             sys.exit("conformance.py: singlesource-cxx runs on Windows, in a developer prompt, with --ucc and --clang-cl")
@@ -1585,6 +1913,30 @@ def run(args):
             k, n = (int(x) for x in args.shard.split("/"))
             tests = tests[k::n]
         one = lambda t: run_stl_test(args, t)
+    elif args.suite.startswith("backend-"):
+        if not (sys.platform.startswith("linux") and os.uname().machine == "x86_64"):
+            sys.exit("conformance.py: the backend suites run on Linux x86-64 (ucc-objrun loads the objects)")
+        args.objrun = os.path.abspath(args.objrun) if args.objrun else backends.default_objrun()
+        if args.ir == "ucc" and not args.ucc_frontend and args.suite != "backend-cases":
+            sys.exit("conformance.py: --ir ucc needs --ucc-frontend")
+        if args.suite == "backend-cases":
+            tests = sorted(n[:-3] for n in os.listdir(os.path.join(REPO, "tests", "ir", "cases")) if n.endswith(".ll"))
+            one = lambda t: run_backend_case(args, t)
+            suite_name = f"backend-cases.{backend_candidate_name(args)}"
+        elif args.suite == "backend-torture":
+            root = os.path.join(args.cache, TORTURE)
+            tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
+                           for f, _, names in os.walk(root) for n in names if n.endswith(".c"))
+            one = lambda t: run_backend_program(args, os.path.join(root, t), TORTURE_FLAGS)
+            suite_name = f"backend-torture.{args.ir}-ir.{backend_candidate_name(args)}"
+        else:
+            root = os.path.join(args.cache, SINGLE_SOURCE)
+            tops, ending = (SINGLE_SOURCE_CXX_DIRS, ".cpp") if args.suite.endswith("-cxx") else (SINGLE_SOURCE_DIRS, ".c")
+            tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
+                           for top in tops for f, _, names in os.walk(os.path.join(root, top))
+                           for n in names if n.endswith(ending) and not SINGLE_SOURCE_SKIP.search("/" + os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")))
+            one = lambda t: run_backend_program(args, os.path.join(root, t), ["-w"])
+            suite_name = f"{args.suite}.{args.ir}-ir.{backend_candidate_name(args)}"
     elif args.suite == "torture":
         root = os.path.join(args.cache, TORTURE)
         tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
@@ -1625,9 +1977,11 @@ def run(args):
         one = lambda t: run_verify_test(args, t)
     if args.only:
         tests = [t for t in tests if args.only in t]
+    if args.skip:
+        tests = [t for t in tests if not any(text in t for text in args.skip)]
     with ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(one, tests))
-    out = {"suite": args.suite, "tests": {t: {"status": s, "detail": d} for t, (s, d) in zip(tests, results)}}
+    out = {"suite": suite_name, "tests": {t: {"status": s, "detail": d} for t, (s, d) in zip(tests, results)}}
     if getattr(args, "shard", None):
         out["shard"] = args.shard
     with open(args.out, "w", encoding="utf-8") as f:
@@ -1640,6 +1994,11 @@ def summarize(results):
     counted = sum(n for s, n in counts.items() if s != "not-counted")
     print(f"{results['suite']}: {counts['pass']} of {counted} pass ({100 * counts['pass'] / max(counted, 1):.1f}%), "
           f"{counts['not-counted']} not counted; " + ", ".join(f"{s} {n}" for s, n in counts.most_common() if s not in ("pass", "not-counted")))
+    # (Why LLVM made objects our backend was asked for: each reason, and how many programs have it.)
+    llvm = [r["detail"] for r in results["tests"].values() if r["status"] == "llvm"]
+    reasons = collections.Counter(line for detail in llvm for line in set(detail.splitlines()) if not line.startswith("in "))
+    for reason, n in reasons.most_common(30):
+        print(f"  LLVM made an object of {n} programs: {reason}")
     beyond = [r["status"] for r in results["tests"].values() if r["detail"].startswith(STL_NO_CLANG_CL)]
     if beyond:
         print(f"  of those, clang-cl cannot build {len(beyond)}: {beyond.count('pass')} of them pass")
@@ -1659,15 +2018,21 @@ def check(args):
     baseline_path = os.path.join(HERE, "baseline", results["suite"] + ".txt")
     passing = sorted(t for t, r in results["tests"].items() if r["status"] == "pass")
     if args.update:
+        if results.get("shard") and os.path.exists(baseline_path):
+            # (A shard says nothing about the tests it did not run: they stay as they are.)
+            passing = sorted(set(passing) | set(open(baseline_path, encoding="utf-8").read().split()) - set(results["tests"]))
         with open(baseline_path, "w", encoding="utf-8", newline="\n") as f:
             f.write("".join(t + "\n" for t in passing))
         summarize(results)
         print(f"wrote {baseline_path}")
         return 0
+    if not os.path.exists(baseline_path):
+        print(f"no baseline {os.path.relpath(baseline_path, REPO)} yet, so nothing can be lost: check --update writes it")
     before = set(open(baseline_path, encoding="utf-8").read().split()) if os.path.exists(baseline_path) else set()
     now = set(passing)
     # (A run of part of a suite, a shard, answers for the tests it ran.)
-    lost = sorted(t for t in before - now if (args.only is None or args.only in t) and (not results.get("shard") or t in results["tests"]))
+    lost = sorted(t for t in before - now if (args.only is None or args.only in t) and not any(text in t for text in args.skip or ()) and
+                  (not results.get("shard") or t in results["tests"]))
     # (One whose reference failed this time, clang's own program timing out on a busy machine:
     # ours was not run, so it is not known to be lost. Said, but not counted against the change.)
     unchecked = [t for t in lost if results["tests"].get(t, {}).get("status") == "not-counted" and results["tests"][t].get("detail", "").startswith(("clang's program:", "clang-cl's program:", "clang:"))]
@@ -1693,7 +2058,17 @@ def main():
     p = sub.add_parser("fetch-stl", help="the MSVC STL's tests, for the STL on INCLUDE (Windows)")
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "programs", "libcxx", "gxx-run", "gxx-accept"])
+    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "programs", "libcxx", "gxx-run", "gxx-accept",
+                                    "backend-torture", "backend-singlesource", "backend-singlesource-cxx", "backend-cases"])
+    p.add_argument("--objrun", help="backend suites: ucc-objrun (default: the one in build/)")
+    p.add_argument("--reference", default="llvm-O2", help="backend suites: the backend whose object is right (tools/backend/backends.py)")
+    p.add_argument("--candidate", default="llvm-O0", help="backend suites: the backend under test: llvm-O0, llvm-O1, llvm-O2, printed-O0, printed-O2, interp (our interpreter), or a command with {in} and {out}")
+    p.add_argument("--candidate-timeout", type=int, help="backend suites: seconds the candidate's program may run (default 360; 1800 for interp)")
+    p.add_argument("--candidate-name", help="backend suites: what a --candidate command is called in the suite's name and baseline")
+    p.add_argument("--mixed", action="store_true",
+                   help="backend suites: the candidate compiles a random half of each module's functions and the reference the rest, in one program")
+    p.add_argument("--ir", choices=["clang", "ucc"], default="clang", help="backend suites: whose module of each C program the backends compile")
+    p.add_argument("--backend", choices=["llvm", "ours"], default="llvm", help="torture, singlesource, singlesource-cxx, msvc-stl, on Windows: who makes our objects")
     p.add_argument("--shard", help="msvc-stl: k/n, every n-th test from the k-th")
     p.add_argument("--cache", required=True)
     p.add_argument("--ucc-frontend", help="ucc-frontend (every suite but singlesource-cxx)")
@@ -1703,6 +2078,7 @@ def main():
     p.add_argument("--cl", default="cl", help="msvc-stl: MSVC's compiler, for a test clang-cl cannot build")
     p.add_argument("--out", required=True)
     p.add_argument("--only")
+    p.add_argument("--skip", action="append", help="leave out the tests with this text in their name (may be given more than once)")
     p.add_argument("--jobs", type=int, default=os.cpu_count())
     p = sub.add_parser("show")
     p.add_argument("results")
@@ -1710,6 +2086,7 @@ def main():
     p.add_argument("results")
     p.add_argument("--update", action="store_true")
     p.add_argument("--only", help=argparse.SUPPRESS)
+    p.add_argument("--skip", action="append", help="the run's --skip: the baseline's tests with this text were not run")
     args = parser.parse_args()
     if args.command == "fetch":
         return fetch(args)

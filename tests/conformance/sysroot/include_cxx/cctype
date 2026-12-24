@@ -1,0 +1,14 @@
+#pragma once
+#include <ctype.h>
+namespace std {
+using ::isalpha;
+using ::isdigit;
+using ::isalnum;
+using ::isspace;
+using ::isupper;
+using ::islower;
+using ::isprint;
+using ::ispunct;
+using ::toupper;
+using ::tolower;
+}

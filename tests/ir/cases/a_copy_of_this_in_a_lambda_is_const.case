@@ -1,0 +1,8 @@
+namespace n0 {
+struct S { int n = 4; constexpr int k() const { return 1; } constexpr int k() { return 2; } constexpr int a() const { return [&] { return k(); }(); } constexpr int b() { return [&] { return k(); }(); } constexpr int c() { auto l = [*this] { return k(); }; return l(); } constexpr int d() { auto l = [*this]() mutable { n = 9; return k() * 10 + n; }; int r = l(); return r * 10 + n; } }; int run() { S s; constexpr int x = S{}.a() * 10 + S{}.b(); constexpr int z = S{}.d(); return x * 1000 + z + s.c(); }
+}
+int run() {
+    int r = 0;
+    r = r * 31 + n0::run();
+    return r;
+}

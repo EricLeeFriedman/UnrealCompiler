@@ -1,0 +1,14 @@
+#pragma once
+#include <iostream>
+namespace std {
+struct uc_setting { int what, value; };
+inline uc_setting setw(int n) { return {0, n}; }
+inline uc_setting setprecision(int n) { return {1, n}; }
+inline uc_setting setfill(char c) { return {2, c}; }
+inline ostream& operator<<(ostream& s, uc_setting v) {
+    if (v.what == 0) s.width(v.value);
+    if (v.what == 1) s.precision(v.value);
+    if (v.what == 2) s.fill(static_cast<char>(v.value));
+    return s;
+}
+}

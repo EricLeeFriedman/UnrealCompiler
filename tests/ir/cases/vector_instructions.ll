@@ -151,7 +151,7 @@ L0:
   %v49 = alloca <4 x i32>, align 1
   store <4 x i32> %a0, ptr %v49, align 1
   %t0 = load <4 x i32>, ptr %v49, align 1
-  %t1 = shufflevector <4 x i32> %t0, <4 x i32> %t0, <4 x i32> <i32 3, i32 2, i32 1, i32 0>
+  %t1 = shufflevector <4 x i32> %t0, <4 x i32> poison, <4 x i32> <i32 3, i32 2, i32 1, i32 0>
   ret <4 x i32> %t1
 }
 

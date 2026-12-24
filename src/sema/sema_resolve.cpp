@@ -127,6 +127,25 @@ bool is_name_token(const PpToken& t) { return t.kind == Tok::Identifier && t.res
 
 static bool attribute_arithmetic(Sema* s, u32* at, u32 end, Env env, u64* out, u32 depth);
 
+// What "alignas(...)" gives whose operand, a type or a value, is `node`. False with *why if that is not known.
+static bool read_alignas(Sema* s, u32 node, Env env, u32* align, Why* why) {
+    const Node& n = s->p->nodes.data[node];
+    if (n.kind != NodeKind::Type) {
+        Value v = {};
+        if (!eval_node(s, node, env, &v, why)) return false;
+        *align = static_cast<u32>(v.bits);
+        return true;
+    }
+    const QualType type = read_type_id(s, n.tok, n.extra, env);
+    if (type == 0) return false;
+    if (is_unresolved(s, type)) {
+        *why = unresolved_why(s, type);
+        return false;
+    }
+    u64 size = 0;
+    return sema_size_align(s, type, &size, align, why);
+}
+
 u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_address, Why* why) {
     u32 align = 0;
     for (u32 t = first; t < end;) {
@@ -146,25 +165,19 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
             u32 after = skip_group(s, t + 1, end);
             const u32* node = s->p->bounds.find(t);
             if (node != nullptr) {
-                const Node& n = s->p->nodes.data[*node];
+                // ("alignas(T...)": of each element, and nothing where there is none.)
+                u32 packs[8] = {};
+                u32 found = 0;
+                u32 count = 0;
+                const bool each = after - 2 > t + 2 && tok_is(s, after - 2, Tok::Ellipsis) && find_packs(s, t + 2, after - 2, env, packs, 8, &found, &count);
                 Why reason = Why::None;
-                bool known = false;
-                if (n.kind == NodeKind::Type) {
-                    QualType type = read_type_id(s, n.tok, n.extra, env);
-                    u64 size = 0;
-                    u32 type_align = 0;
-                    if (type != 0 && is_unresolved(s, type)) {
-                        reason = unresolved_why(s, type);
-                    } else if (type != 0 && sema_size_align(s, type, &size, &type_align, &reason)) {
-                        align = max_of(align, type_align);
-                        known = true;
-                    }
-                } else {
-                    Value v = {};
-                    if (eval_number_node(s, *node, env, &v, &reason)) {
-                        align = max_of<u32>(align, static_cast<u32>(v.bits));
-                        known = true;
-                    }
+                bool known = true;
+                for (u32 i = 0; i < (each ? count : 1u) && known; ++i) {
+                    if (each) pack_begin(s, packs, found, env, i);
+                    u32 one = 0;
+                    known = read_alignas(s, *node, env, &one, &reason);
+                    align = max_of(align, one);
+                    if (each) pack_end(s, found);
                 }
                 // An alignment that is not known must not be taken for none.
                 if (!known && *why == Why::None) *why = reason == Why::None ? Why::Constant : reason;
@@ -344,32 +357,39 @@ static u32 gnu_attribute_in(Sema* s, u32 first, u32 end, Str word) {
     return end;
 }
 
-bool sema_writes_gnu_attribute(Sema* s, Str word) {
-    static const char* const kWords[] = {"weak", "internal_linkage", "section", "sysv_abi", "naked", "mode"};
-    constexpr u32 kCount = sizeof(kWords) / sizeof(kWords[0]);
-    u32 at = 0;
-    while (at < kCount && !str_eq(word, str_from_cstr(kWords[at]))) ++at;
-    if (at == kCount) return true;
-    if (!s->gnu_words_built) {
-        s->gnu_words_built = true;
-        u32 count = s->p->toks.count;
-        for (u32 tok = 0; tok < count; ++tok) {
-            if (kw_at(s, tok) != Kw::attribute) continue;
-            u32 depth = 0;
-            for (u32 i = tok + 1; i < count; ++i) {
-                const PpToken& t = tok_at(s, i);
-                if (t.kind == Tok::LParen) ++depth;
-                else if (depth == 0 || (t.kind == Tok::RParen && --depth == 0)) break;
-                else if (depth == 2 && t.kind == Tok::Identifier) {
-                    Str name = ident_text(s, t.ident);
-                    for (u32 k = 0; k < kCount; ++k) {
-                        if (attribute_spells(name, str_from_cstr(kWords[k]))) s->gnu_words |= 1u << k;
-                    }
+// The words sema_writes_gnu_attribute answers for by looking, a bit each in Sema::gnu_words.
+static const char* const kGnuWords[] = {"weak", "internal_linkage", "section", "sysv_abi", "naked", "mode", "noinline", "always_inline"};
+constexpr u32 kGnuWordCount = sizeof(kGnuWords) / sizeof(kGnuWords[0]);
+
+u32 gnu_words_written(Sema* s) {
+    if (s->gnu_words_built) return s->gnu_words;
+    s->gnu_words_built = true;
+    // (The prefix was looked through when its image was made.)
+    s->gnu_words = s->p->look_gnu_words;
+    const u32 count = s->p->toks.count;
+    for (u32 tok = s->p->looked_tokens; tok < count; ++tok) {
+        if (kw_at(s, tok) != Kw::attribute) continue;
+        u32 depth = 0;
+        for (u32 i = tok + 1; i < count; ++i) {
+            const PpToken& t = tok_at(s, i);
+            if (t.kind == Tok::LParen) ++depth;
+            else if (depth == 0 || (t.kind == Tok::RParen && --depth == 0)) break;
+            else if (depth == 2 && t.kind == Tok::Identifier) {
+                Str name = ident_text(s, t.ident);
+                for (u32 k = 0; k < kGnuWordCount; ++k) {
+                    if (attribute_spells(name, str_from_cstr(kGnuWords[k]))) s->gnu_words |= 1u << k;
                 }
             }
         }
     }
-    return (s->gnu_words & (1u << at)) != 0;
+    return s->gnu_words;
+}
+
+bool sema_writes_gnu_attribute(Sema* s, Str word) {
+    u32 at = 0;
+    while (at < kGnuWordCount && !str_eq(word, str_from_cstr(kGnuWords[at]))) ++at;
+    if (at == kGnuWordCount) return true;
+    return (gnu_words_written(s) & (1u << at)) != 0;
 }
 
 // GNU's "__attribute__((mode(DI)))" between `first` and `end`, on the integer type `type`: the
@@ -545,6 +565,18 @@ static u32 find_tag_definition(Sema* s, u32 decl) {
 }
 
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written);
+
+// Whether the expression is made of numbers and operators alone, no name: what does not depend on
+// anything, and so is told the same wherever it is.
+bool number_expression(Sema* s, u32 node) {
+    const Node& n = s->p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number: return true;
+        case NodeKind::Paren: case NodeKind::Unary: return n.first != 0 && number_expression(s, n.first);
+        case NodeKind::Binary: return n.first != 0 && s->p->nodes.data[n.first].next != 0 && number_expression(s, n.first) && number_expression(s, s->p->nodes.data[n.first].next);
+        default: return false;
+    }
+}
 
 namespace {
 
@@ -2070,18 +2102,6 @@ struct Suffix {
     QualType trailing;
     u32 noexcept_tok;  // "noexcept" written with a condition, whose value says if the type is
 };
-
-// Whether the expression is made of numbers and operators alone, no name: what does not depend on
-// anything, and so is told the same wherever it is.
-bool number_expression(Sema* s, u32 node) {
-    const Node& n = s->p->nodes.data[node];
-    switch (n.kind) {
-        case NodeKind::Number: return true;
-        case NodeKind::Paren: case NodeKind::Unary: return n.first != 0 && number_expression(s, n.first);
-        case NodeKind::Binary: return n.first != 0 && s->p->nodes.data[n.first].next != 0 && number_expression(s, n.first) && number_expression(s, s->p->nodes.data[n.first].next);
-        default: return false;
-    }
-}
 
 // Whether "__vectorcall" is written for the function whose parameters open at `open`: before it
 // back to where the declaration starts, "float __vectorcall f(", or in the parentheses of the

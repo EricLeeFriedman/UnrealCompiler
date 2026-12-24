@@ -73,6 +73,7 @@ HOST_DIFFERENCES = {
     "a_try_in_a_handler_and_a_try_in_a_try_block": "catching needs the Windows runtime",
     "thrown_class_pointers_virtual_bases_and_function_try_blocks": "catching needs the Windows runtime",
     "destructors_run_as_an_exception_passes": "catching needs the Windows runtime",
+    "a_static_variable_made_beside_a_structured_try": "structured exceptions are Windows'",
     "what_leaves_a_function_declared_not_to_throw_calls_terminate": "catching needs the Windows runtime",
     "an_exception_out_of_a_coroutines_body_goes_to_its_promise": "catching needs the Windows runtime",
     "an_exception_while_a_constructor_is_inherited_destroys_what_is_made": "catching needs the Windows runtime",

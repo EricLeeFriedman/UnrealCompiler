@@ -307,9 +307,12 @@ bool is_number(const Type& c) { return c.kind == TypeKind::Builtin && (builtin_i
 
 Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextual, u32 depth);
 
-// The parameters a function declaration must be given: those before its last one without a
-// default argument. *count is how many it declares, *pack whether one is a parameter pack.
-u32 required_params(Sema* s, u32 fn, u32* count, bool* pack) {
+// `Sema::param_needs`: required_params' answer, the parameters needed in the low 14 bits and those declared in the 14 above.
+constexpr u32 kParamNeedsPack = 1u << 28;
+constexpr u32 kParamNeedsKnown = 1u << 29;
+
+// required_params, worked out; `*sure` is cleared where it may be found to be less once more types are known.
+static u32 find_required_params(Sema* s, u32 fn, u32* count, bool* pack, bool* sure) {
     const Parser* p = s->p;
     u32 params = 0;
     u32 needed = 0;
@@ -332,9 +335,16 @@ u32 required_params(Sema* s, u32 fn, u32* count, bool* pack) {
     const Decl& fd = p->decls.data[fn];
     if (needed == 0 || needed > 64 || fd.kind != DeclKind::Function || p->scopes.data[fd.scope].kind != ScopeKind::Class || fd.parent != p->scopes.data[fd.scope].owner) return needed;
     // (A default argument its definition outside the class adds, "inline T* C::Create(P&&
-    // Particle, UObject* InOwner = nullptr)": the parameters before it are all that is needed.)
+    // Particle, UObject* InOwner = nullptr)": the parameters before it are all that is needed. One
+    // with its body in the class has no other definition.)
+    if (fd.init != 0 && p->nodes.data[fd.init].kind == NodeKind::Body) return needed;
     u32 def = definition_of(s, fn, 0);
-    if (def == fn || def == 0) return needed;
+    if (def == fn || def == 0) {
+        // (One of its name is defined outside the class, but not found to be this one: its type may not be known yet.)
+        outside_definitions(s);
+        *sure = s->outside_defs.find((u64{fd.scope} << 32) | fd.name) == nullptr;
+        return needed;
+    }
     u64 defaulted = 0;
     u32 index = 0;
     for (u32 c = p->decls.data[def].first_child; c != 0 && index < 64; c = p->decls.data[c].next) {
@@ -345,6 +355,22 @@ u32 required_params(Sema* s, u32 fn, u32* count, bool* pack) {
         ++index;
     }
     while (needed != 0 && (defaulted >> (needed - 1) & 1)) --needed;
+    return needed;
+}
+
+// The parameters a function declaration must be given: those before its last one without a
+// default argument. *count is how many it declares, *pack whether one is a parameter pack.
+u32 required_params(Sema* s, u32 fn, u32* count, bool* pack) {
+    // (Asked of every constructor and overload considered, each time: kept by declaration.)
+    const u32 known = s->param_needs.data[fn];
+    if (known != 0) {
+        *count = (known >> 14) & 0x3FFF;
+        *pack = (known & kParamNeedsPack) != 0;
+        return known & 0x3FFF;
+    }
+    bool sure = true;
+    const u32 needed = find_required_params(s, fn, count, pack, &sure);
+    if (sure && *count < 0x4000) s->param_needs.data[fn] = kParamNeedsKnown | (*pack ? kParamNeedsPack : 0) | *count << 14 | needed;
     return needed;
 }
 
@@ -3614,10 +3640,13 @@ static u32 block_directives(Sema* s, u32 from, u32 before, u32* out, u32 cap) {
     const Parser* p = s->p;
     if (s->local_directives == 0) {
         s->local_directives = 1;
-        for (u32 x = 1; x < p->decls.count; ++x) {
-            if (p->decls.data[x].kind != DeclKind::UsingDirective) continue;
-            s->using_directives.push(BlockUsing{x, 0, 0, 0});
-            if (p->decls.data[x].flags & kDeclLocal) s->local_directives = 2;
+        // (The prefix's are listed in its image.)
+        for (u32 x : p->look_directives) s->using_directives.push(BlockUsing{x, 0, 0, 0});
+        for (u32 x = max_of(p->looked_over, 1u); x < p->decls.count; ++x) {
+            if (p->decls.data[x].kind == DeclKind::UsingDirective) s->using_directives.push(BlockUsing{x, 0, 0, 0});
+        }
+        for (const BlockUsing& u : s->using_directives) {
+            if (p->decls.data[u.decl].flags & kDeclLocal) s->local_directives = 2;
         }
     }
     if (s->local_directives != 2 || from == 0 || before == 0) return 0;
@@ -5410,7 +5439,32 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
 }
 
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure) {
-    return constructors_in(s, cls, args, argc, copy_init, braces, sure, false);
+    // Remembered, as an operator's answer is (resolve_operator): the same classes are made of the
+    // same types over and over. Only a constructor that was chosen, with no argument that is a list
+    // or a set of templates, which the key does not tell from another of its type.
+    bool remembered = cls != 0;
+    u64 key = hash_u64((u64{cls} << 32) | (u64{argc} << 3) | (u64{copy_init} << 2) | (u64{braces} << 1) | u64{sure});
+    for (u32 i = 0; i < argc && remembered; ++i) {
+        const Expr& a = args[i];
+        remembered = !a.is_list && a.address_set == 0;
+        key = hash_u64(key ^ ((u64{a.type} << 32) | (u64{a.bit_width} << 8) | (u64{a.category} << 2) | (u64{a.is_string} << 1) | u64{a.is_null}));
+    }
+    if (!remembered) return constructors_in(s, cls, args, argc, copy_init, braces, sure, false);
+    if (const u32* known = s->constructor_results.find(key)) {
+        OverloadResult out = {};
+        std::memcpy(static_cast<void*>(&out), s->operator_result_words.data + *known, sizeof(OverloadResult));
+        return out;
+    }
+    const u32 cut_before = s->models_cut;
+    const OverloadResult out = constructors_in(s, cls, args, argc, copy_init, braces, sure, false);
+    if (out.kind == Overload::Chosen && s->models_cut == cut_before) {
+        const u32 words = (sizeof(OverloadResult) + 7) / 8;
+        const u32 at = s->operator_result_words.count;
+        for (u32 i = 0; i < words; ++i) s->operator_result_words.push(0);
+        std::memcpy(static_cast<void*>(s->operator_result_words.data + at), &out, sizeof(OverloadResult));
+        s->constructor_results.put(key, at);
+    }
+    return out;
 }
 
 OverloadResult constructors_by_standard(Sema* s, QualType cls, const Expr& arg) { return constructors_in(s, cls, &arg, 1, true, false, false, true); }
@@ -6544,6 +6598,15 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
         if (best) return found[i].repeated;
     }
     return true;
+}
+
+// "__declspec(property(get=f, put=g)) int x;": a field that is none, whose uses are calls.
+bool field_is_property(Sema* s, u32 decl) {
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    for (u32 t = x != nullptr ? x->spec_first : 0; x != nullptr && t + 2 < x->decl_end; ++t) {
+        if (kw_at(s, t) == Kw::declspec && tok_at(s, t + 2).kind == Tok::Identifier && str_eq(ident_text(s, tok_at(s, t + 2).ident), str_lit("property"))) return true;
+    }
+    return false;
 }
 
 bool class_gives_no(Sema* s, const Expr& object, QualType to) {

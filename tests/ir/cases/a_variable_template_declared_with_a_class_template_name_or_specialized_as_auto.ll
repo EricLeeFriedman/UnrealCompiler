@@ -4,7 +4,7 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v46 = alloca [4 x i8], align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v46, ptr align 4 @.str.0, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v46, ptr align 4 @"??$sized@F@@3UV@@B", i64 4, i1 false)
   %t0 = call i32 @"??$from_input@H@@YAHXZ"()
   %t1 = mul nsw i32 %t0, 1000
   %t2 = call i32 @"??$from_input@F@@YAHXZ"()
@@ -21,7 +21,7 @@ L0:
 define linkonce_odr dso_local i32 @"??$from_input@H@@YAHXZ"() comdat {
 L0:
   %v40 = alloca [12 x i8], align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v40, ptr align 4 @.str.1, i64 12, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v40, ptr align 4 @"??$input@H@@3U?$Arr@H@@B", i64 12, i1 false)
   %t0 = call i32 @"?get@?$Arr@H@@QEBAHH@Z"(ptr %v40, i32 1)
   ret i32 %t0
 }
@@ -31,7 +31,7 @@ $"??$from_input@H@@YAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"??$from_input@F@@YAHXZ"() comdat {
 L0:
   %v40 = alloca [6 x i8], align 2
-  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %v40, ptr align 2 @.str.2, i64 6, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %v40, ptr align 2 @"??$input@F@@3U?$Arr@F@@B", i64 6, i1 false)
   %t0 = call i16 @"?get@?$Arr@F@@QEBAFH@Z"(ptr %v40, i32 1)
   %t1 = sext i16 %t0 to i32
   ret i32 %t1
@@ -42,7 +42,7 @@ $"??$from_input@F@@YAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"??$from_sized@H@@YAHXZ"() comdat {
 L0:
   %v44 = alloca [4 x i8], align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v44, ptr align 4 @.str.3, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v44, ptr align 4 @"??$sized@H@@3UV@@B", i64 4, i1 false)
   %t0 = call i32 @"?get@V@@QEBAHH@Z"(ptr %v44, i32 0)
   ret i32 %t0
 }
@@ -96,13 +96,21 @@ L0:
 
 $"?get@?$Arr@F@@QEBAFH@Z" = comdat any
 
-@.str.0 = private unnamed_addr constant [4 x i8] c"\07\00\00\00", align 4
+$"??$sized@F@@3UV@@B" = comdat any
 
-@.str.1 = private unnamed_addr constant [12 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00", align 4
+@"??$sized@F@@3UV@@B" = linkonce_odr dso_local constant [4 x i8] c"\07\00\00\00", comdat, align 4
 
-@.str.2 = private unnamed_addr constant [6 x i8] c"\04\00\05\00\06\00", align 2
+$"??$input@H@@3U?$Arr@H@@B" = comdat any
 
-@.str.3 = private unnamed_addr constant [4 x i8] c"\04\00\00\00", align 4
+@"??$input@H@@3U?$Arr@H@@B" = linkonce_odr dso_local constant [12 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00", comdat, align 4
+
+$"??$input@F@@3U?$Arr@F@@B" = comdat any
+
+@"??$input@F@@3U?$Arr@F@@B" = linkonce_odr dso_local constant [6 x i8] c"\04\00\05\00\06\00", comdat, align 2
+
+$"??$sized@H@@3UV@@B" = comdat any
+
+@"??$sized@H@@3UV@@B" = linkonce_odr dso_local constant [4 x i8] c"\04\00\00\00", comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

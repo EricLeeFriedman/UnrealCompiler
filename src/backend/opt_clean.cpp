@@ -71,7 +71,7 @@ Operand resolve(const Clean* c, Operand o) {
     return o;
 }
 
-// The stores of a block that another store in it writes over, when nothing between them can have read what they wrote.
+// The stores and fills of a block that others in it write over, when nothing between them can have read what they wrote.
 void find_overwritten(Clean* c, const Block& block) {
     Opt* o = c->o;
     const View& v = c->in;
@@ -80,18 +80,8 @@ void find_overwritten(Clean* c, const Block& block) {
     constexpr u32 MOST_LATER = 8;
     Later later[MOST_LATER] = {};
     u32 count = 0, next = 0;
-    for (u32 i = block.first_inst + block.inst_count; i-- > block.first_inst;) {
-        const Inst& inst = v.insts[i];
-        if (o->replaced && o->replaced[i]) continue;
-        if (inst.op != OP_LOAD && inst.op != OP_STORE) {
-            if (is_call(inst) ? !(callee_flags(o, call_words(v.extra, inst)) & SYM_NOMEM) : !is_removable(o, v, inst)) count = 0;
-            continue;
-        }
-        if (inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS)) {
-            count = 0;
-            continue;
-        }
-        Later at = {resolve(c, inst.op == OP_LOAD ? inst.a : inst.b), 0, 0, 0};
+    auto place = [&](Operand address, u64 size) {
+        Later at = {resolve(c, address), 0, 0, 0};
         for (Operand before = 0; before != at.base;) {
             i64 by = 0;
             before = at.base;
@@ -101,17 +91,18 @@ void find_overwritten(Clean* c, const Block& block) {
         }
         at.object = at.base;
         while (is_value(at.object) && v.insts[op_payload(at.object) - 1].op == OP_PTRADD) at.object = resolve(c, v.insts[op_payload(at.object) - 1].a);
-        const u64 size = type_store_size(o->m, inst.type);
         at.to = static_cast<i64>(static_cast<u64>(at.from) + size);
-        if (inst.op == OP_LOAD) {
-            u32 kept = 0;
-            for (u32 k = 0; k < count; k++) {
-                const bool other = later[k].base == at.base ? later[k].to <= at.from || at.to <= later[k].from : are_apart(o->m, v.insts, later[k].object, at.object);
-                if (other) later[kept++] = later[k];
-            }
-            count = kept;
-            continue;
+        return at;
+    };
+    auto read = [&](const Later& at) {
+        u32 kept = 0;
+        for (u32 k = 0; k < count; k++) {
+            const bool other = later[k].base == at.base ? later[k].to <= at.from || at.to <= later[k].from : are_apart(o->m, v.insts, later[k].object, at.object);
+            if (other) later[kept++] = later[k];
         }
+        count = kept;
+    };
+    auto is_over = [&](const Later& at) {
         // (By one of them, or by several next to each other.)
         i64 left = at.from;
         for (u32 k = 0; k < count && left < at.to; k++) {
@@ -119,14 +110,48 @@ void find_overwritten(Clean* c, const Block& block) {
             left = later[k].to;
             k = ~0u;
         }
-        const bool over = left >= at.to;
-        const u8 kind = o->m->types.data[inst.type].kind;
-        if (over && !inst.sub && opt_may(o, OPT_FORWARD)) {
-            c->overwritten[i] = 1;
-        } else if (inst.sub || (kind != TY_STRUCT && kind != TY_ARRAY)) {  // (which may leave some bytes as they are)
-            if (count < MOST_LATER) later[count++] = at;
-            else later[next++ % MOST_LATER] = at;
+        return left >= at.to;
+    };
+    auto written = [&](const Later& at) {
+        if (count < MOST_LATER) later[count++] = at;
+        else later[next++ % MOST_LATER] = at;
+    };
+    for (u32 i = block.first_inst + block.inst_count; i-- > block.first_inst;) {
+        const Inst& inst = v.insts[i];
+        if (o->replaced && o->replaced[i]) continue;
+        if (inst.op == OP_CALL) {
+            const CallWords* call = call_words(v.extra, inst);
+            const CallArg* args = call_args(v.extra, inst);
+            const u16 which = op_kind(call->callee) == OPK_GLOBAL ? o->m->symbols.data[op_payload(call->callee)].intrinsic : u16{I_NOT};
+            i64 size = 0, is_volatile = 0;
+            if ((which == I_MEMSET || which == I_MEMCPY || which == I_MEMMOVE) && call->arg_count == 4 && int_value(o->m, args[2].value, args[2].type, &size) && size > 0 &&
+                size < i64{1} << 40 && int_value(o->m, args[3].value, T_I1, &is_volatile) && !is_volatile) {
+                const Later at = place(args[0].value, static_cast<u64>(size));
+                if (is_over(at) && opt_may(o, OPT_FORWARD)) {
+                    c->overwritten[i] = 1;
+                    continue;
+                }
+                written(at);
+                if (which != I_MEMSET) read(place(args[1].value, static_cast<u64>(size)));
+                continue;
+            }
         }
+        if (inst.op != OP_LOAD && inst.op != OP_STORE) {
+            if (is_call(inst) ? !(callee_flags(o, call_words(v.extra, inst)) & SYM_NOMEM) : !is_removable(o, v, inst)) count = 0;
+            continue;
+        }
+        if (inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS)) {
+            count = 0;
+            continue;
+        }
+        const Later at = place(inst.op == OP_LOAD ? inst.a : inst.b, type_store_size(o->m, inst.type));
+        if (inst.op == OP_LOAD) {
+            read(at);
+            continue;
+        }
+        const u8 kind = o->m->types.data[inst.type].kind;
+        if (is_over(at) && !inst.sub && opt_may(o, OPT_FORWARD)) c->overwritten[i] = 1;
+        else if (inst.sub || (kind != TY_STRUCT && kind != TY_ARRAY)) written(at);  // (which may leave some bytes as they are)
     }
 }
 
@@ -368,7 +393,8 @@ bool only_makes_numbers(const Clean* c, u32 side, u32* count) {
         const bool is_cast = inst.op == OP_TRUNC || inst.op == OP_ZEXT || inst.op == OP_SEXT;
         const bool cheap = inst.op == OP_ADD || inst.op == OP_SUB || (inst.op >= OP_SHL && inst.op <= OP_XOR) || inst.op == OP_ICMP || is_cast || inst.op == OP_PTRADD ||
                            (inst.op == OP_SELECT && v.extra[inst.b + 2] == T_I1);
-        if (!cheap || (type.kind != TY_PTR && (type.kind != TY_INT || type.count > 64))) return false;
+        const bool compared = inst.op == OP_FCMP && (inst.type == T_FLOAT || inst.type == T_DOUBLE);
+        if (!compared && (!cheap || (type.kind != TY_PTR && (type.kind != TY_INT || type.count > 64)))) return false;
         if (is_cast && (c->o->m->types.data[inst.b].kind != TY_INT || c->o->m->types.data[inst.b].count > 64)) return false;
         if (!(used >> (i - block.first_inst) & 1)) continue;
         if (++*count > MOST_EITHER_WAY) return false;
@@ -386,7 +412,8 @@ bool is_min_max(const Clean* c, Operand condition, Operand x, Operand y) {
     const Inst& test = c->in.insts[op_payload(condition) - 1];
     if (test.op != OP_FCMP || (test.type != T_FLOAT && test.type != T_DOUBLE)) return false;
     const Operand a = resolve(c, test.a), b = resolve(c, test.b);
-    return ((x == a && y == b) || (x == b && y == a)) && (test.sub == P_OLT || test.sub == P_OGT || test.sub == P_FUGE || test.sub == P_FULE);
+    const Module* m = c->o->m;
+    return ((same_number(m, x, a) && same_number(m, y, b)) || (same_number(m, x, b) && same_number(m, y, a))) && (test.sub == P_OLT || test.sub == P_OGT || test.sub == P_FUGE || test.sub == P_FULE);
 }
 
 // Whether what the branch at the end of block `b` decides can be a choice of numbers.

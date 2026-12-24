@@ -474,14 +474,6 @@ const char* builtin_code(Builtin b) {
 // "A" for no qualifiers, "B" const, "C" volatile, "D" both.
 char qualifier_code(u32 quals) { return static_cast<char>('A' + ((quals & kQualConst) ? 1 : 0) + ((quals & kQualVolatile) ? 2 : 0)); }
 
-// The qualifiers of what a pointer or a reference to `pointee` points to: an array's are its
-// elements' ("const char (&)[4]").
-static u32 pointed_quals(Sema* s, QualType pointee) {
-    u32 quals = qt_quals(canonical(s, pointee));
-    for (Type c = canonical_type(s, pointee); c.kind == TypeKind::Array; c = canonical_type(s, c.a)) quals |= qt_quals(canonical(s, c.a));
-    return quals;
-}
-
 bool put_type(Mangler* m, QualType type, bool is_parameter);
 bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0, bool templated = false, bool in_type = false);
 bool mangle_function(Mangler* m, u32 fn);
@@ -2325,6 +2317,7 @@ const char* operator_code(u32 name) {
     if (name == kNameOperatorDelete) return "3";
     if (name == kNameOperatorNewArray) return "_U";
     if (name == kNameOperatorDeleteArray) return "_V";
+    if (name == kNameOperatorCoAwait) return "__L";
     if (name == kNameOperatorCall) return "R";
     if (name == kNameOperatorSubscript) return "A";
     if (name == kNameConversion) return "B";  // the type it converts to is its return type
@@ -3077,10 +3070,11 @@ bool mangle_variable(Mangler* m, u32 var) {
         return true;
     }
     // After the type: for a pointer or a reference, that it is a 64-bit one and the qualifiers
-    // of what it points to; for anything else, the variable's own.
+    // of what it points to; for anything else, the variable's own. (Those of an array's elements are not
+    // its own: "extern const char (&r)[4];" is "...EA" as cl names it, though clang says "...EB".)
     bool pointer = c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;
     if (pointer) put(m, 'E');
-    put(m, qualifier_code(pointer ? pointed_quals(s, c.a) : qt_quals(q)));
+    put(m, qualifier_code(pointer ? qt_quals(canonical(s, c.a)) : qt_quals(q)));
     return true;
 }
 
@@ -3256,7 +3250,7 @@ bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type,
             ok = c.kind != TypeKind::Function && put_type(&m, q, false);
             bool pointer = c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;
             if (ok && pointer) put(&m, 'E');
-            if (ok) put(&m, qualifier_code(pointer ? pointed_quals(s, c.a) : qt_quals(q)));
+            if (ok) put(&m, qualifier_code(pointer ? qt_quals(canonical(s, c.a)) : qt_quals(q)));
         }
     }
     if (!ok) out->pos = start;

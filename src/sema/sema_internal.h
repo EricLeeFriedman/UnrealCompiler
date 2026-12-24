@@ -843,6 +843,9 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
 // template it names, see deduce_alias_arguments.
 // (`guides_before`: only the deduction guides written before this token are there; 0 for all.)
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, u32 guides_before = 0);
+// "P p{.a = 1, .b = 'c'};": an aggregate's arguments deduced from the values given its fields, each named by `names`,
+// [over.match.class.deduct]. 0 for a class template with a constructor, which takes no designated list.
+QualType deduce_designated_class(Sema* s, u32 tmpl, u32 parent, const Expr* args, const u32* names, u32 argc, u32 tok);
 QualType copied_specialization(Sema* s, u32 tmpl, QualType type);
 // Whether class template `tmpl` has a parameter that is neither a pack nor given a default, and no deduction guide
 // written for it: "X x;" gives it no argument to deduce that parameter from.
@@ -884,6 +887,7 @@ int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
 int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn);
 // Whether class `type` has a pure virtual function that is not overridden.
 bool class_is_abstract(Sema* s, QualType type);
+bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;
@@ -972,6 +976,7 @@ struct Coroutine {
     Expr final;
     CoCall return_void;       // 0 if the promise has none
     CoCall unhandled_exception;
+    CoCall allocation_failure; // "get_return_object_on_allocation_failure", or 0 if it has none
 };
 UC_ASSERT_PLAIN_DATA(Coroutine);
 
@@ -1010,6 +1015,10 @@ bool body_coroutine(Typer* t, Coroutine* out);
 // parameters as lvalues; `count` of them), or given the size alone. `used` is how many it takes,
 // or 0 (out zero) where the promise has none: the global one. False where it has one that takes
 // neither.
+// The promise's constructor taking the coroutine's parameters (the object first, for a member), as
+// lvalues, `args`; false if none takes them, and the promise is made with no arguments
+// ([dcl.fct.def.coroutine]/5).
+bool coroutine_promise_constructor(Typer* t, const Coroutine& co, const Expr* args, u32 count, CoCall* out);
 bool coroutine_allocation(Typer* t, const Coroutine& co, const Expr* args, u32 count, CoCall* out, u32* used);
 // And the one it is freed by: the promise's operator delete, given the address and the size where
 // it takes that (`sized`); 0 where the promise has none: the global one, with the size.
@@ -1341,6 +1350,8 @@ bool similar_types(Sema* s, QualType a, QualType b);
 bool param_expands_pack(Sema* s, QualType t);  // type_expands_pack
 // Whether `value` converts implicitly to type `to`: 1, 0, or -1 if that is not judged.
 int expr_converts(Sema* s, const Expr& value, QualType to);
+// Which conversion of `value` is the better one, [over.ics.rank]: 1 to type `a`, -1 to type `b`, 0 neither or not judged.
+int expr_conversion_order(Sema* s, const Expr& value, QualType a, QualType b);
 bool expr_copy_deleted(Sema* s, const Expr& value, QualType to);
 // Whether an object of class `cls` can be made into `to` by one of its conversion functions,
 // its bases' included: 1 if so, 0 if not, -1 if that is not known.

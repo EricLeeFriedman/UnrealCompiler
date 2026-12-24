@@ -244,7 +244,7 @@ Operand other_name_of(FnCg* c, const Inst& inst) {
     if (inst.op == OP_INSERTELEMENT) {
         const u32* x = c->extra + inst.a;
         i64 at = 0;
-        return is_undef(c, x[0]) && type_info(c, inst.type).cls == C_XMM && const_int(c, x[2], x[3], &at) && at == 0 && is_whole_register(c, x[1]) ? x[1] : 0;
+        return !(inst.flags & INSERT_BOTH) && is_undef(c, x[0]) && type_info(c, inst.type).cls == C_XMM && const_int(c, x[2], x[3], &at) && at == 0 && is_whole_register(c, x[1]) ? x[1] : 0;
     }
     if (inst.op == OP_SHUFFLEVECTOR) return zeroes_above(c, inst) ? c->extra[inst.a] : 0;
     if (!is_value(inst.a)) return 0;
@@ -259,11 +259,25 @@ Operand other_name_of(FnCg* c, const Inst& inst) {
     return type_info(c, x[0]).cls == C_XMM && const_int(c, x[1], x[2], &at) && at == 0 && inst_at(c, op_payload(inst.a) - 1).op != OP_LOAD ? inst.a : 0;
 }
 
+// Whether a shuffle is a number in both lanes, which the instruction that makes the vector it is in can do.
+bool doubled_number(FnCg* c, const Inst& shuffle) {
+    const u32* x = c->extra + shuffle.a;
+    const Type& t = c->m->types.data[shuffle.type];
+    if (!is_value(x[0]) || !has_feature(c, FA_SSSE3) || t.kind != TY_VECTOR || t.elem != T_DOUBLE || t.count != 2 || x[2] != shuffle.type || x[3] != 0 || x[4] != 0) return false;
+    Inst* made = const_cast<Inst*>(&inst_at(c, op_payload(x[0]) - 1));
+    if (made->op != OP_INSERTELEMENT) return false;
+    const u32* y = c->extra + made->a;
+    i64 at = 0;
+    if (!is_undef(c, y[0]) || !const_int(c, y[2], y[3], &at) || at != 0 || !is_value(y[1]) || other_name_of(c, *made)) return false;
+    made->flags |= INSERT_BOTH;
+    return true;
+}
+
 // What a shuffle takes from an insertelement: the vector without the number, or the number alone.
 Operand part_taken(FnCg* c, Operand o, TypeId type, u32 lanes) {
     for (u32 steps = 0; steps < 16 && is_value(o); steps++) {
         const Inst& inst = inst_at(c, op_payload(o) - 1);
-        if (inst.op != OP_INSERTELEMENT || inst.type != type || (inst.flags & INSERT_ALONE)) break;
+        if (inst.op != OP_INSERTELEMENT || inst.type != type || (inst.flags & (INSERT_ALONE | INSERT_BOTH))) break;
         const u32* x = c->extra + inst.a;
         i64 at = 0;
         if (!const_int(c, x[2], x[3], &at) || at < 0 || at > 31) break;
@@ -553,7 +567,8 @@ void drop_names(FnCg* c) {
             for (u32 s = 0; s < 2; s++) {
                 if (is_zero_or_any(c, x[s], from)) x[s] = op_const(C_ZERO);
             }
-            if (const Operand of = other_name_of(c, inst)) {
+            const Operand of = doubled_number(c, inst) ? x[0] : other_name_of(c, inst);
+            if (of) {
                 if (!names) names = push_array_zero<u32>(c->scratch, n);
                 names[i] = of;
                 continue;
@@ -1343,7 +1358,7 @@ void find_live_ranges(Analysis* an) {
         }
         last_seen[op_payload(o) - 1] = max_of(last_seen[op_payload(o) - 1], at);
         const Inst& made = inst_at(c, op_payload(o) - 1);
-        if ((made.op == OP_TRUNC || made.op == OP_ZEXT) && !(v.flags & VF_CROSS)) self(self, made.a, at);
+        if (may_be_name(made) && !(v.flags & VF_CROSS)) self(self, made.a, at);
     };
     // A value of one block that is needed after a call would be stored before it and loaded again.
     auto add_past_calls = [&](u32 position) {
@@ -1421,12 +1436,13 @@ void find_live_ranges(Analysis* an) {
         }
         if (v.var) touch(v.var, position, at, other);
         else if (last_use && (v.cls == C_GPR || v.cls == C_XMM) && !(v.flags & VF_DEFERRED)) last_use[op_payload(o) - 1] = max_of(last_use[op_payload(o) - 1], at);
-        // (What drops or adds the bits above a value may be another name for its register.)
+        // (What drops or adds the bits above a value, or takes an address for a number, may be another name for its register.)
         const Inst& made = inst_at(c, op_payload(o) - 1);
         // (Not where the wide one has a register only if the narrow one has the same, and one of its own.)
-        const bool only_for_it = (made.op == OP_TRUNC || made.op == OP_ZEXT) && is_value(made.a) && value_of(c, made.a)->var && c->vars[value_of(c, made.a)->var].only_wanted &&
-                                 value_of(c, made.a)->uses == 1;
-        if ((made.op == OP_TRUNC || made.op == OP_ZEXT) && !only_for_it && !(v.flags & VF_CROSS) && an->exact) self(self, made.a, position, at, 0);
+        // (`var` of a folded address is no variable.)
+        const Value* of = may_be_name(made) && is_value(made.a) ? value_of(c, made.a) : nullptr;
+        const bool only_for_it = of && !(of->flags & (VF_FOLDED | VF_LAZY)) && of->var && c->vars[of->var].only_wanted && of->uses == 1;
+        if (may_be_name(made) && !only_for_it && !(v.flags & VF_CROSS) && an->exact) self(self, made.a, position, at, 0);
     };
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];

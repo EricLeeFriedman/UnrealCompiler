@@ -565,6 +565,7 @@ enum class DiagCode : u16 {
     MemberNotAccessible,
     BaseNotAccessible,
     ValueReturnedFromVoid,
+    NonConstOnConst,
     NoValueReturned,
     FieldWithoutObject,
     CaseRepeated,
@@ -601,6 +602,8 @@ enum class DiagCode : u16 {
     UnusedButSetVariable,
     UnusedButSetParameter,
     UnusedComparison,
+    DeleteNonVirtualDtor,
+    DeleteAbstractNonVirtualDtor,
     ShadowedLocal,
     ShadowedMember,
     ShadowedGlobal,
@@ -827,6 +830,7 @@ struct Sema {
                                         //   after it are not found by unqualified lookup. 0: no limit
     IncompleteClass incomplete[kMaxIncomplete];  // while type aliases written in classes are read: those
     u32 incomplete_count;                       //   classes, still incomplete there
+    bool through_virtual;                       // the member lookup_in_class found was reached through a virtual base
     u32 operator_tok;                   // for the next resolve_operator: the operator's token, for the
                                         //   using-directives of the blocks open there. 0: none counted
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in

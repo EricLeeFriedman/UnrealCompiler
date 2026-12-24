@@ -3,6 +3,7 @@
 // Only what holds for every value: floating point is computed as the program would, to the last bit, and a
 // result that is not defined (a shift by too much, a division by zero) is left to the program.
 #include "backend/opt_body.h"
+#include "base/hash.h"
 
 #include <bit>
 #include <cmath>
@@ -77,6 +78,65 @@ Operand float_operand(Module* m, TypeId t, u64 bits) {
         if (old.kind == CK_FP && old.type == t && old.bits == bits) return op_const(k);
     }
     return op_const(m->consts.push(c));
+}
+
+namespace {
+
+// The bytes that say what constant `k` is, besides its kind and type. False: it is not looked at further. (Of the numbers of a vector
+// each is the first of its kind already.)
+bool constant_bytes(Opt* o, const Const& k, const void** bytes, u64* size) {
+    Module* m = o->m;
+    const Type& type = m->types.data[k.type];
+    switch (k.kind) {
+        case CK_INT: case CK_FP: *bytes = &k.bits, *size = sizeof(k.bits); return true;
+        case CK_ADDR: *bytes = &m->addrs.data[k.bits], *size = sizeof(ConstAddr); return true;
+        case CK_BYTES: *bytes = m->data.data + k.bits, *size = type.count * type_store_size(m, type.elem); return type.kind == TY_VECTOR;
+        case CK_AGG: *bytes = m->const_elems.data + k.bits, *size = type.count * sizeof(Operand); return type.kind == TY_VECTOR;
+        default: return false;
+    }
+}
+
+}  // namespace
+
+Operand one_constant(Opt* o, Operand c) {
+    Module* m = o->m;
+    const u32 at = op_payload(c);
+    if (at < C_FIXED_COUNT) return c;
+    if (!o->same_const.arena) {
+        o->same_const.init(&m->misc, m->consts.count + 64);
+        o->const_index.init(&m->misc, 256);
+    }
+    if (at >= o->same_const.count) {
+        const u32 more = m->consts.count - o->same_const.count;
+        memset(o->same_const.push_n(more), 0, u64{more} * sizeof(u32));
+    }
+    if (const u32 known = o->same_const.data[at]) return op_const(known - 1);
+    const Const k = m->consts.data[at];
+    if (k.kind == CK_AGG && m->types.data[k.type].kind == TY_VECTOR) {
+        // (In place: it is the same constant with these.)
+        for (u64 n = 0; n < m->types.data[k.type].count; n++) {
+            Operand* elem = &m->const_elems.data[k.bits + n];
+            if (op_kind(*elem) == OPK_CONST) *elem = one_constant(o, *elem);
+        }
+    }
+    const void* bytes = nullptr;
+    u64 size = 0;
+    u32 found = at;
+    if (constant_bytes(o, k, &bytes, &size)) {
+        const u64 hash = hash_bytes(bytes, size, (u64{k.type} << 8) | k.kind);
+        found = o->const_index.find(hash, [&](u32 other) {
+            const Const& there = m->consts.data[other];
+            const void* its = nullptr;
+            u64 its_size = 0;
+            return there.kind == k.kind && there.type == k.type && constant_bytes(o, there, &its, &its_size) && its_size == size && memcmp(its, bytes, size) == 0;
+        });
+        if (found == HashIndex::kNone) {
+            found = at;
+            o->const_index.add(hash, at);
+        }
+    }
+    o->same_const.data[at] = found + 1;
+    return op_const(found);
 }
 
 void address_of(const Module* m, const Inst* insts, Operand address, Operand* base, i64* offset) {
@@ -524,6 +584,8 @@ Operand fold_int(Folder* f) {
             if (!x || b < 0 || b >= static_cast<i64>(bits)) return 0;
             // (What was multiplied and lost nothing is divided again.)
             if (inst->op == OP_ASHR && x->op == OP_SHL && x->b == inst->b && ((x->flags & F_NSW) || sign_bits(f, x->a, t) > static_cast<u32>(b))) return x->a;
+            // (No sign to move in.)
+            if (inst->op == OP_ASHR && !(bits_of(f, inst->a, t, 0) & ~(mask_of(bits) >> 1))) inst->op = OP_LSHR;
             if (inst->op != OP_ASHR && narrow(inst->op == OP_SHL ? mask_of(bits) >> b : (mask_of(bits) << b) & mask_of(bits))) return 0;
             // Out and back again: the low or the high bits alone.
             if (inst->op == OP_LSHR && x->op == OP_SHL && x->b == inst->b) {

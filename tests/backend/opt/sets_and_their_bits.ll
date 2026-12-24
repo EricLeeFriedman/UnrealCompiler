@@ -12,7 +12,7 @@ target triple = "x86_64-pc-windows-msvc"
 declare i64 @llvm.ctlz.i64(i64, i1)
 @words = internal global [3 x i32] [i32 0, i32 6, i32 0], align 4
 @next = internal global [4 x i32] [i32 2, i32 -1, i32 3, i32 1], align 4
-define internal void @set_bit(i32 %i, i1 %to) noinline {
+define void @set_bit(i32 %i, i1 %to) noinline {
   %w = sdiv i32 %i, 32
   %b = srem i32 %i, 32
   %x = sext i32 %w to i64
@@ -26,7 +26,7 @@ define internal void @set_bit(i32 %i, i1 %to) noinline {
   store i32 %r, ptr %p
   ret void
 }
-define internal i32 @find(i32 %first, i32 %key) noinline {
+define i32 @find(i32 %first, i32 %key) noinline {
   %none = icmp eq i32 %first, -1
   br i1 %none, label %missing, label %loop
 loop:
@@ -48,7 +48,7 @@ yes:
 missing:
   ret i32 7
 }
-define internal i32 @buckets(i64 %n) noinline {
+define i32 @buckets(i64 %n) noinline {
   %odd = or i64 %n, 1
   %zeroes = call i64 @llvm.ctlz.i64(i64 %odd, i1 true)
   %log = sub i64 63, %zeroes
@@ -56,7 +56,7 @@ define internal i32 @buckets(i64 %n) noinline {
   %r = shl i32 1, %by
   ret i32 %r
 }
-define internal i32 @both(i32 %i) noinline {
+define i32 @both(i32 %i) noinline {
   %b = srem i32 %i, 32
   %left = srem i32 %i, 32
   %up = mul i32 %b, 3

@@ -1586,6 +1586,12 @@ void do_line(Pp* pp, PpContext* c, const Directive& d) {
         }
     }
     Str name = string_content(pp, file, 0);
+    // ('# 12 "file" 3', as a preprocessor writes it.)
+    bool system = false;
+    for (PpToken flag = file; !ends_line(flag.kind) && !system && number.kind == Tok::Number && file.kind == Tok::StringLiteral;) {
+        pp_lex(pp, &flag, false);
+        system = flag.kind == Tok::Number && flag.length == 1 && pp_loc_text(pp, flag.loc)[0] == '3';
+    }
     end_directive_line(pp, c, d);
     if (!ok) {
         pp_error(pp, c->loc_base + c->file->tokens[d.hash_tok].loc, "#line directive requires a positive integer argument");
@@ -1597,6 +1603,7 @@ void do_line(Pp* pp, PpContext* c, const Directive& d) {
     u32 real_next = pp_file_line(pp->session, file_tables, hash_offset) + 1;
     f->line_from = c->loc_base + hash_offset;
     f->line_delta = static_cast<i32>(static_cast<i64>(line) - real_next);
+    f->line_system = system;
     if (name.len != 0) f->line_name = push_str(&pp->misc, name);
 }
 
@@ -2117,7 +2124,8 @@ bool pp_in_macro_definition(Pp* pp, u32 loc) {
 
 bool pp_in_system_header(Pp* pp, u32 loc) {
     if (loc >= kPpScratchBase) return false;
-    return pp->tu_files.data[tu_file_at(pp, loc)].system != 0;
+    const PpTuFile& f = pp->tu_files.data[tu_file_at(pp, loc)];
+    return f.system != 0 || (f.line_system != 0 && loc >= f.line_from);
 }
 
 bool pp_column(Pp* pp, u32 loc, u32* column) {

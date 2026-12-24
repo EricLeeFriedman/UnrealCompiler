@@ -1143,9 +1143,14 @@ change nothing yet. A header found in a system directory (`-isystem`, `/imsvc`, 
 compiler's own include directory, and so the MSVC STL), or included by a relative name from such a
 header, gets no warnings, as in clang; errors there are still reported. The warnings so far:
 
-- **`-Wunused-variable`**: a local variable of scalar, enum or pointer type that is never used
+- **`-Wunused-variable`**: a local variable of scalar, enum, pointer or member-pointer type (or an array of one, or a reference
+  to what is named) that is never used
   (lambdas, member functions and local classes included; not in templates). Not the variable of an `if`,
   `while`, `for` or `switch` condition; a range-for's is warned of.
+- **`-Wshadow`** (also under `-Weverything`): a local variable or parameter with the name of one of an
+  enclosing block or function, of a member of the class its function is a member of, or of a variable of
+  the namespace around it. Not a constructor's parameter, not a handler's variable, not what a lambda's
+  body hides outside the lambda, and not in templates.
 - **`-Wunused-parameter`**: a named parameter of a defined function (templates included) that is
   never used; not a pack, or a parameter with attributes. `#pragma unused(a, b)` marks parameters
   as used.

@@ -230,6 +230,7 @@ struct PpTuFile {
     u32 line_from;   // #line: locations at or after this one use the two fields below
     i32 line_delta;
     Str line_name;   // empty: `name`
+    u32 line_system;  // that line was a marker with flag 3: what follows it is from a system header
 };
 UC_ASSERT_PLAIN_DATA(PpTuFile);
 

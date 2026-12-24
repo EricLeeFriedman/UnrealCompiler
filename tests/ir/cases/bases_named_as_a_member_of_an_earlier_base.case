@@ -1,0 +1,19 @@
+// struct C : A, B names the B outside C, not a member B of A.
+namespace n0 {
+struct A { struct B { char x[7]; }; };
+struct B { int y[10]; B() { y[3] = 5; } };
+struct C : A, B { C() : A(), ::n0::B() {} };
+template <class T> struct TA { struct B { char x[3]; }; };
+template <class T> struct D : TA<T>, B { int z = 2; };
+static int t0() { C c; return (int)sizeof(C) * 100 + c.y[3]; }
+static int t1() { D<int> d; return (int)sizeof(D<int>) * 100 + d.y[3] + d.z; }
+static int t2() { return __is_base_of(::n0::B, C) * 2 + __is_base_of(A::B, C); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t0());
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    return static_cast<int>(h & 0x7fffffffu);
+}

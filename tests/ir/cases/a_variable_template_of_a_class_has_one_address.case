@@ -1,0 +1,18 @@
+struct Table { int a; int b; };
+struct Derived : Table { int c; };
+template <class T> constexpr Table plain = {3, sizeof(T)};
+template <class T> constexpr const Derived derived = {{4, sizeof(T)}, 5};
+template <class T> struct Holder { template <class U> static constexpr Table member = {1, sizeof(U)}; };
+template <class T> constexpr const Table* get() { return &plain<T>; }
+template <class T> constexpr const Table* base() { return &derived<T>; }
+constexpr const Table* first = &plain<int>;
+const Table* volatile second = &plain<int>;
+
+int run() {
+    const Table* third = get<int>();
+    const Table& fourth = plain<int>;
+    const Table* other = get<char>();
+    int r = (first == second) + (second == third) * 2 + (third == &fourth) * 4 + (other != third) * 8;
+    r += (base<int>() == &derived<int>) * 16 + (&Holder<int>::member<int> == &Holder<int>::member<int>) * 32;
+    return r * 1000 + first->a * 100 + base<char>()->b * 10 + derived<int>.c + Holder<char>::member<short>.b;
+}

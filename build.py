@@ -68,7 +68,8 @@ COMPONENTS = {
     "parse": (["src/parse/" + f for f in ("parse_core.cpp", "parse_decl.cpp", "parse_print.cpp", "parse_expr.cpp",
                                           "parse_stmt.cpp", "pch.cpp")], ["pp"]),
     "sema": (["src/sema/" + f for f in ("sema_c_init.cpp", "sema_const.cpp", "sema_print.cpp", "sema_layout.cpp",
-                                        "sema_mangle.cpp", "sema_members.cpp", "sema_resolve.cpp", "sema_template.cpp", "sema_expr.cpp",
+                                        "sema_mangle.cpp", "sema_members.cpp", "sema_statements.cpp",
+                                        "sema_resolve.cpp", "sema_template.cpp", "sema_expr.cpp", "x86_builtins.cpp",
                                         "sema_overload.cpp", "sema_traits.cpp", "sema_types.cpp")], ["parse"]),
     "ir": (["src/ir/ir_emit.cpp"], ["sema"]),
     "server_core": (["src/server/" + f for f in ("args.cpp", "cc_args.cpp", "client.cpp", "config.cpp", "os_posix.cpp",
@@ -536,7 +537,7 @@ def tests(bin_dir, info, out):
     t["package.layout"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/package"), "-v"], {})
     t["backend.unit"] = ([b("uc_backend_tests")], {})
     t["backend.roundtrip"] = ([py, str(REPO / "tests/backend/roundtrip_test.py"), b("ucc-backend"), str(out / "tests" / "backend_roundtrip")], {})
-    t["backend.debug_info"] = ([py, str(REPO / "tests/backend/debug_info_test.py"), b("ucc-frontend"), b("ucc-backend"), str(out / "tests" / "backend_debug_info")], {})
+    t["backend.debug_info"] = ([py, str(REPO / "tests/backend/debug_info_test.py"), b("ucc-frontend"), b("ucc-backend"), str(out / "tests" / "backend_debug_info")], {"timeout": 300})
     t["backend.tools"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/backend"), "-p", "test_*.py", "-v"], {"env": {"UCC_BACKEND_EXE": b("ucc-backend")}})
     t["engine.install"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/engine"), "-p", "test_*.py", "-v"], {})
     t["backend.bisect"] = ([py, str(REPO / "tests/backend/bisect_test.py"), str(out / "tests" / "backend_bisect")],

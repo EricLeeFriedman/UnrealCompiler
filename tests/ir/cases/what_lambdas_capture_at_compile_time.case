@@ -1,0 +1,76 @@
+namespace n0 {
+constexpr int f() { int n = 3; auto a = [=] { return n; }; n = 5; auto b = [&] { return n; }; n = 7; auto c = [=, &n] { return n; }; auto d = [&, n] { return n; }; n = 9; return a() * 1000 + b() * 100 + c() * 10 + d(); } static_assert(f() == 3997); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n1 {
+struct P { int a, b; }; constexpr int f() { P p{1, 2}; auto g = [=]() mutable { return ++p.a; }; int x = g(); int y = g(); auto h = g; int z = h(); int w = g(); return p.a * 10000 + x * 1000 + y * 100 + z * 10 + w; } static_assert(f() == 12344); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n2 {
+constexpr int f() { int a[3] = {1, 2, 3}; auto g = [a] { return a[0] + a[1] * 10; }; auto h = [&a] { return a[0] + a[1] * 10; }; a[0] = 5; a[1] = 6; return g() * 100 + h(); } static_assert(f() == 2165); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n3 {
+struct S { int n = 4; constexpr int get() { auto g = [this] { return n; }; auto h = [&] { return ++n; }; auto k = [=] { return this->n; }; n = 6; int x = h(); return g() * 100 + k() * 10 + x; } }; constexpr int f() { S s; return s.get(); } static_assert(f() == 777); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n4 {
+constexpr int f() { int n = 1; auto g = [q = n + 1, &r = n] { r += q; return q; }; int a = g(); int b = g(); return n * 100 + a * 10 + b; } static_assert(f() == 522); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n5 {
+constexpr int f() { int n = 1; auto g = [&] { auto h = [&] { n *= 3; return n; }; return h() + h(); }; int r = g(); return r * 10 + n; } static_assert(f() == 129); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n6 {
+constexpr int f() { int n = 1; auto g = [n]() mutable { auto h = [&] { return n += 2; }; h(); return h(); }; int a = g(); int b = g(); return a * 100 + b * 10 + n; } static_assert(f() == 591); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n7 {
+template<class... T> constexpr int f(T... t) { auto g = [=] { return (t + ... + 0); }; auto h = [&] { ((t += 1), ...); return (t * ... * 1); }; int a = h(); return a * 10 + g(); } static_assert(f(1, 2, 3) == 246); int a[f(1, 2, 3)]; int run() { return sizeof(a); }
+}
+namespace n8 {
+template<class... T> constexpr int f(T... t) { int s = 0; ([&] { s = s * 10 + t; t = 0; }(), ...); return s + (t + ... + 0); } static_assert(f(1, 2, 3) == 123); int a[f(1, 2, 3)]; int run() { return sizeof(a); }
+}
+namespace n9 {
+template<class F> constexpr int call(F f) { f(); f(); return f(); } constexpr int f() { int i = 0; auto l = [i]() mutable { return ++i; }; int a = call(l); int b = l(); return a * 10 + b; } static_assert(f() == 31); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n10 {
+template<class F> constexpr int call(F&& f) { f(); f(); return f(); } constexpr int f() { int i = 0; auto l = [i]() mutable { return ++i; }; int a = call(l); int b = l(); return a * 10 + b; } static_assert(f() == 34); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n11 {
+constexpr int f() { int s = 0; for (int i = 0; i < 4; ++i) { int& r = s; int k = i; auto g = [&r, &k](int m) { r += m * k; }; k++; g(2); } return s; } static_assert(f() == 20); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n12 {
+constexpr int f() { int n = 1; auto g = [&](auto&& self, int d) -> int { if (d == 0) return n; ++n; return self(self, d - 1) + 1; }; int r = g(g, 5); return r * 10 + n; } static_assert(f() == 116); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n13 {
+constexpr int f(int k) { int n = 1; auto g = [&](int v) { if (v > 2) return; n += v; }; g(k); g(5); return n; } static_assert(f(2) == 3); int a[f(2)]; int run() { return sizeof(a); }
+}
+namespace n14 {
+constexpr int f() { int n = 0; auto add = [&](int k) -> int& { n += k; return n; }; add(3) += 4; int& r = add(1); r *= 2; return n; } static_assert(f() == 16); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n15 {
+template<class F> constexpr int twice(F&& f) { return f() + f(); } constexpr int f() { int n = 0; int r = twice([&n] { return ++n; }); int m = twice([n]() mutable { return ++n; }); return r * 100 + m * 10 + n; } static_assert(f() == 372); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n16 {
+constexpr int f() { int n = 1; auto c = [&n](int x) { n += x; }; auto d = [&n, &c] { c(1); c(2); return n; }; return d() * 10 + n; } static_assert(f() == 44); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n17 {
+template<class F> constexpr void each(F f) { for (int i = 0; i < 4; ++i) f(i); } constexpr int f() { int n = 0; each([&](auto x) { n += x; }); return n; } static_assert(f() == 6); int a[f()]; int run() { return sizeof(a); }
+}
+int run() {
+    int r = 0;
+    r = (r * 31 + n0::run()) % 1000003;
+    r = (r * 31 + n1::run()) % 1000003;
+    r = (r * 31 + n2::run()) % 1000003;
+    r = (r * 31 + n3::run()) % 1000003;
+    r = (r * 31 + n4::run()) % 1000003;
+    r = (r * 31 + n5::run()) % 1000003;
+    r = (r * 31 + n6::run()) % 1000003;
+    r = (r * 31 + n7::run()) % 1000003;
+    r = (r * 31 + n8::run()) % 1000003;
+    r = (r * 31 + n9::run()) % 1000003;
+    r = (r * 31 + n10::run()) % 1000003;
+    r = (r * 31 + n11::run()) % 1000003;
+    r = (r * 31 + n12::run()) % 1000003;
+    r = (r * 31 + n13::run()) % 1000003;
+    r = (r * 31 + n14::run()) % 1000003;
+    r = (r * 31 + n15::run()) % 1000003;
+    r = (r * 31 + n16::run()) % 1000003;
+    r = (r * 31 + n17::run()) % 1000003;
+    return r;
+}

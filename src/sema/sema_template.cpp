@@ -334,6 +334,29 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
     return true;
 }
 
+// Whether integer `in`, written for a template value parameter of type `param_type`, is certainly not a converted constant expression of
+// it, [temp.arg.nontype]: a value the type does not hold, "f<-1>" of an unsigned N or "f<5>" of a bool, or a number for an enumeration.
+static bool value_does_not_fit(Sema* s, QualType param_type, const TArg& in) {
+    if (param_type == 0 || is_unresolved(s, param_type) || (s->options.warnings & kWarnNarrowingOff)) return false;
+    const Type to = canonical_type(s, param_type);
+    Type from = in.type != 0 && !is_unresolved(s, in.type) ? canonical_type(s, in.type) : Type{};
+    if (in.type == 0 && in.reserved2 >= 1 && in.reserved2 <= 4) {
+        const Builtin plain[4] = {Builtin::Int, Builtin::UInt, Builtin::LongLong, Builtin::ULongLong};
+        from.kind = TypeKind::Builtin;
+        from.builtin = plain[in.reserved2 - 1];
+    }
+    if (from.kind != TypeKind::Builtin || !builtin_is_integer(from.builtin)) return false;
+    if (to.kind == TypeKind::Enum) return true;
+    if (to.kind != TypeKind::Builtin || !builtin_is_integer(to.builtin)) return false;
+    if (to.builtin == Builtin::BitInt || to.builtin == Builtin::UBitInt || from.builtin == Builtin::BitInt || from.builtin == Builtin::UBitInt) return false;
+    const u32 bits = to.builtin == Builtin::Bool ? 1 : builtin_size(to.builtin) * 8;
+    if (bits > 64) return false;
+    const bool negative = builtin_is_signed(from.builtin) && static_cast<i64>(in.value) < 0;
+    if (negative) return !builtin_is_signed(to.builtin) || (bits < 64 && static_cast<i64>(in.value) < -(i64{1} << (bits - 1)));
+    const u32 value_bits = builtin_is_signed(to.builtin) ? bits - 1 : bits;
+    return value_bits < 64 && (in.value >> value_bits) != 0;
+}
+
 // The declared type of template value parameter `param`, read with the arguments before it.
 QualType value_param_type(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count) {
     const DeclSyntax* sx = syntax_or_null(s, param);
@@ -1308,6 +1331,7 @@ static bool within_requires(const Sema* s, u32 tok) {
 bool has_requires(const Sema* s, u32 decl) {
     u32 tok = s->p->decls.data[decl].tok;
     for (u32 steps = 0; tok > 0 && steps < 512; ++steps) {
+        if (s->p->requires_ends.count != 0 && s->p->requires_ends.find(tok) != nullptr) return true;
         --tok;
         if (tok_at(s, tok).kind == Tok::RBrace && within_requires(s, tok)) {
             if (!skip_braces_back(s, &tok)) return false;
@@ -1963,6 +1987,7 @@ u32 leading_requires(const Sema* s, u32 decl) {
     u32 tok = s->p->decls.data[decl].tok;
     u32 first_seen = 0;
     for (u32 steps = 0; tok > 0 && steps < 512; ++steps) {
+        if (const u32* clause = s->p->requires_ends.count != 0 ? s->p->requires_ends.find(tok) : nullptr; clause != nullptr) return *clause;
         --tok;
         if (tok_at(s, tok).kind == Tok::RBrace && within_requires(s, tok)) {
             if (!skip_braces_back(s, &tok)) return first_seen;
@@ -2731,7 +2756,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         }
         for (u32 c = p->decls.data[aggregate].first_child; c != 0 && i < argc && fits; c = p->decls.data[c].next) {
             const Decl& fd = p->decls.data[c];
-            if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember) return 0;
+            if (fd.kind == DeclKind::Class && (fd.reserved & kClassAnonymousMember)) return 0;
             if (fd.kind != DeclKind::Field) continue;
             if ((fd.flags & kDeclPack) || args[i].type == 0 || args[i].is_list) return 0;
             QualType param = decl_type_written(s, c);
@@ -3963,15 +3988,15 @@ static u32 template_home_scope(const Parser* p, u32 tmpl) {
 // Whether the parameters of functions `a_fn` and `b_fn`, of two templates, are written alike, token
 // for token but for the parameters' own names: "idt<T&>" beside "idt<T&&>" (a parameter named
 // through a template says too little in its type) is not. Of lists that are not as long, which
-// a declaration and its definition may be, true: not told.
-static bool params_written_alike(Sema* s, u32 a_fn, u32 b_fn, const Deduction& da, const Deduction& db) {
+// a declaration and its definition may be, `untold`.
+static bool params_written_alike(Sema* s, u32 a_fn, u32 b_fn, const Deduction& da, const Deduction& db, bool untold = true) {
     const Parser* p = s->p;
     u32 a_open = p->decls.data[a_fn].tok + 1;
     u32 b_open = p->decls.data[b_fn].tok + 1;
-    if (!tok_is(s, a_open, Tok::LParen) || !tok_is(s, b_open, Tok::LParen)) return true;
+    if (!tok_is(s, a_open, Tok::LParen) || !tok_is(s, b_open, Tok::LParen)) return untold;
     u32 a_close = skip_group(s, a_open, a_open + 1024);
     u32 b_close = skip_group(s, b_open, b_open + 1024);
-    if (a_close <= a_open || b_close <= b_open || a_close - a_open != b_close - b_open) return true;
+    if (a_close <= a_open || b_close <= b_open || a_close - a_open != b_close - b_open) return untold;
     u32 a_names[32] = {};
     u32 b_names[32] = {};
     u32 names = 0;
@@ -3988,6 +4013,20 @@ static bool params_written_alike(Sema* s, u32 a_fn, u32 b_fn, const Deduction& d
         }
     }
     return clauses_alike(s, a_open, a_close, da, b_open, b_close, db, a_names, b_names, names);
+}
+
+static bool same_by_position(Sema* s, QualType x, QualType y, const Deduction& da, const Deduction& db, u32 depth);
+
+// Whether results `x` and `y` of two function templates are certainly different types: each a builtin type or a parameter of the
+// template, or made of pointers and references to one, and not alike by position.
+static bool certainly_other(Sema* s, QualType x, QualType y, const Deduction& da, const Deduction& db) {
+    const QualType sides[2] = {x, y};
+    for (const QualType side : sides) {
+        Type c = side != 0 ? canonical_type(s, side) : Type{};
+        for (u32 steps = 0; steps < 16 && (c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef); ++steps) c = canonical_type(s, c.a);
+        if (c.kind != TypeKind::Builtin && c.kind != TypeKind::Param) return false;
+    }
+    return !same_by_position(s, canonical(s, x), canonical(s, y), da, db, 0);
 }
 
 bool function_template_again(Sema* s, u32 a, u32 b) {
@@ -4027,7 +4066,7 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     }
     if (a_clause != 0 && !clauses_alike(s, a_clause, p->decls.data[a_fn].tok, da, b_clause, p->decls.data[b_fn].tok, db)) return false;
     if (a_trailing != 0 && !clauses_alike(s, a_trailing, trailing_clause_end(s, a_trailing), da, b_trailing, trailing_clause_end(s, b_trailing), db)) return false;
-    if (at.c == 0) return true;
+    if (at.c == 0) return !certainly_other(s, at.a, bt.a, da, db);
     // (A parameter "T&" in one and "T&&" in the other: overloads, "Forward(RemoveRef<T>&)" and
     // "Forward(RemoveRef<T>&&)", each deducible from the other.)
     for (u32 i = 0; i < at.c; ++i) {
@@ -4036,6 +4075,8 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
         if ((ak == TypeKind::LValueRef || ak == TypeKind::RValueRef || bk == TypeKind::LValueRef || bk == TypeKind::RValueRef) && ak != bk) return false;
         if ((ak == TypeKind::Unresolved || bk == TypeKind::Unresolved) && !params_written_alike(s, a_fn, b_fn, da, db)) return false;
     }
+    // (Results that certainly differ, "template <int N> int f(int)" and "template <int N> long f(int)": overloads.)
+    if (certainly_other(s, at.a, bt.a, da, db)) return false;
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
 }
 
@@ -4065,11 +4106,69 @@ static bool same_by_position(Sema* s, QualType x, QualType y, const Deduction& d
     }
 }
 
+// Whether functions `a` and `b`, of two templates or two members of one class template, with the template's parameters in `da`
+// and `db`, are certainly one function: written alike from the specifiers to the end of the declarator, each template parameter
+// standing for the one at its place in the other.
+static bool certainly_written_alike(Sema* s, u32 a, u32 b, const Deduction& da, const Deduction& db) {
+    const Parser* p = s->p;
+    const DeclSyntax* found_a = syntax_or_null(s, a);
+    const DeclSyntax* found_b = syntax_or_null(s, b);
+    if (found_a == nullptr || found_b == nullptr || da.count != db.count || trailing_requires(s, a) != 0 || trailing_requires(s, b) != 0) return false;
+    const DeclSyntax x = *found_a;
+    const DeclSyntax y = *found_b;
+    for (u32 i = 0; i < da.count; ++i) {
+        // (One name for parameters at two places: which is meant is not looked at below.)
+        for (u32 k = 0; k < db.count; ++k) {
+            if (k != i && p->decls.data[da.params[i]].name != 0 && p->decls.data[da.params[i]].name == p->decls.data[db.params[k]].name) return false;
+        }
+    }
+    for (u32 which = 0; which < 2; ++which) {
+        const DeclSyntax& of = which == 0 ? x : y;
+        for (u32 tok = of.spec_first; tok < of.decl_end; ++tok) {
+            const Kw k = kw_at(s, tok);
+            // (Each lambda is a type of its own; attributes may tell two functions apart; "auto" may be a parameter of the template.)
+            const bool lambda = tok_is(s, tok, Tok::LSquare) && tok > 0 && tok_at(s, tok - 1).kind != Tok::Identifier && !tok_is(s, tok - 1, Tok::RSquare) && !tok_is(s, tok - 1, Tok::RParen);
+            if (lambda || k == Kw::attribute || k == Kw::declspec || k == Kw::auto_) return false;
+        }
+    }
+    const auto alike = [&](u32 a_from, u32 a_to, u32 b_from, u32 b_to) {
+        if (a_from >= a_to || b_from >= b_to) return a_from >= a_to && b_from >= b_to;
+        return clauses_alike(s, a_from, a_to, da, b_from, b_to, db);
+    };
+    const u32 a_open = p->decls.data[a].tok + 1;
+    const u32 b_open = p->decls.data[b].tok + 1;
+    if (!params_written_alike(s, a, b, da, db, false)) return false;
+    return alike(x.spec_first, x.spec_end, y.spec_first, y.spec_end) && alike(x.decl_first, a_open, y.decl_first, b_open) &&
+           alike(skip_group(s, a_open, x.decl_end), x.decl_end, skip_group(s, b_open, y.decl_end), y.decl_end);
+}
+
+bool class_template_member_redefined(Sema* s, u32 a, u32 b) {
+    const Parser* p = s->p;
+    Deduction of[2] = {};
+    for (u32 which = 0; which < 2; ++which) {
+        const u32 member = which == 0 ? a : b;
+        u32 first = 0;
+        u32 end = 0;
+        if (!qualifier_args(s, member, &first, &end) || !qualifier_is_primary(s, member) || leading_requires(s, member) != 0) return false;
+        for (u32 tok = first; tok < end; ++tok) {
+            if (tok_at(s, tok).kind != Tok::Identifier) continue;
+            if (of[which].count == kMaxParams) return false;
+            of[which].params[of[which].count++] = p->tok_ref.data[tok];
+        }
+    }
+    if (p->decls.data[a].kind == DeclKind::Var) {
+        const DeclSyntax* x = syntax_or_null(s, a);
+        const DeclSyntax* y = syntax_or_null(s, b);
+        return x != nullptr && y != nullptr && of[0].count == of[1].count && clauses_alike(s, x->decl_first, p->decls.data[a].tok, of[0], y->decl_first, p->decls.data[b].tok, of[1]);
+    }
+    return certainly_written_alike(s, a, b, of[0], of[1]);
+}
+
 // Whether two function templates are the same one declared twice, so that defining both is a
 // redefinition: function_template_again, and the parameter and return types are the same with
 // the template parameters in the same places (not "f(T, U)" and "f(U, T)"). Only the plain
 // forms of types are known to be the same.
-bool function_template_redefined(Sema* s, u32 a, u32 b) {
+static bool function_template_same_types(Sema* s, u32 a, u32 b) {
     if (!function_template_again(s, a, b)) return false;
     const Parser* p = s->p;
     QualType a_type = decl_type_written(s, p->decls.data[a].target);
@@ -4104,6 +4203,23 @@ bool function_template_redefined(Sema* s, u32 a, u32 b) {
         if (!same_by_position(s, s->type_lists.data[at.b + i], s->type_lists.data[bt.b + i], da, db, 0)) return false;
     }
     return true;
+}
+
+bool function_template_redefined(Sema* s, u32 a, u32 b) {
+    if (function_template_same_types(s, a, b)) return true;
+    const Parser* p = s->p;
+    const u32 a_fn = p->decls.data[a].target;
+    const u32 b_fn = p->decls.data[b].target;
+    if (a_fn == 0 || b_fn == 0 || template_home_scope(p, a) != template_home_scope(p, b) || leading_requires(s, a_fn) != 0 || leading_requires(s, b_fn) != 0) return false;
+    if (!same_template_params(s, a, b)) return false;
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, a);
+    deduction_begin(s, &db, b);
+    for (u32 i = 0; i < da.count && i < db.count; ++i) {
+        if (param_constraint_word(s, da.params[i]) != 0 || param_constraint_word(s, db.params[i]) != 0) return false;
+    }
+    return certainly_written_alike(s, a_fn, b_fn, da, db);
 }
 
 // Whether the constraint at `node` has, among the parts it is a conjunction of, an atomic one
@@ -4152,6 +4268,13 @@ static bool value_type_may_order(Sema* s, Deduction* d, u32 fn, u32 argc) {
     for (u32 i = 0; i < d->count; ++i) {
         const u32 param = d->params[i];
         if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam) continue;
+        // (Written in keywords, "int N": of no parameter's type.)
+        const DeclSyntax* sx = syntax_or_null(s, param);
+        bool builtin = sx != nullptr && sx->spec_first < sx->spec_end;
+        for (u32 k = builtin ? sx->spec_first : 0; builtin && k < sx->spec_end; ++k) {
+            builtin = tok_at(s, k).kind == Tok::Identifier && tok_at(s, k).reserved != 0 && kw_at(s, k) != Kw::auto_ && kw_at(s, k) != Kw::decltype_;
+        }
+        if (builtin) continue;
         const QualType type = decl_type(s, param, 0);
         if (type != 0 && !is_unresolved(s, type)) continue;
         if (s->p->decls.data[param].init == 0) return true;
@@ -4171,6 +4294,7 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     u32 a_fn = p->decls.data[a].target;
     u32 b_fn = p->decls.data[b].target;
     if (a == b || a_fn == 0 || b_fn == 0 || function_template_again(s, a, b)) return false;
+    const u32 fns[2] = {a_fn, b_fn};
     const bool from_b = deducible_from(s, a, b, argc);
     const bool from_a = deducible_from(s, b, a, argc);
     // (Each deducible from the other, or neither: "f(T*, U)" and "f(T, U*)". Neither is only told where every
@@ -4187,6 +4311,25 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     }
     for (u32 i = 0; i < db.count; ++i) {
         if (is_constrained_param(s, db.params[i])) return false;
+    }
+    // (Not where a parameter the call gives nothing for is of a type an expression says, "decltype(T{.x = 1}) = {}": whether that is
+    // well-formed for these arguments is not always told.)
+    for (const u32 fn : fns) {
+        const Type ft = canonical_type(s, decl_type_written(s, fn));
+        for (u32 i = argc; i < ft.c; ++i) {
+            if (canonical_type(s, s->type_lists.data[ft.b + i]).kind == TypeKind::Unresolved) return false;
+        }
+    }
+    // (Nor where value parameters of two types are deduced, "template <int N> int f(I<N>)" and "template <long N> int f(I<N>)": the value
+    // has one type, and the other is not deduced from it, [temp.deduct.type]/17.)
+    for (u32 i = 0; argc != 0 && i < da.count && i < db.count; ++i) {
+        const DeclSyntax* x = syntax_or_null(s, da.params[i]);
+        const DeclSyntax* y = syntax_or_null(s, db.params[i]);
+        if (p->decls.data[da.params[i]].kind != DeclKind::TemplateValueParam || p->decls.data[db.params[i]].kind != DeclKind::TemplateValueParam) continue;
+        if (x == nullptr || y == nullptr || x->spec_end - x->spec_first != y->spec_end - y->spec_first) return false;
+        for (u32 k = 0; k < x->spec_end - x->spec_first; ++k) {
+            if (tok_at(s, x->spec_first + k).kind != Tok::Identifier || tok_at(s, x->spec_first + k).ident != tok_at(s, y->spec_first + k).ident) return false;
+        }
     }
     if (value_type_may_order(s, &da, a_fn, argc) || value_type_may_order(s, &db, b_fn, argc)) return false;
     if (trailing_requires(s, a_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
@@ -4654,10 +4797,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if (d.slots[i].kind == ArgKind::Dependent) return -1;
             continue;
         }
+        if (written[i].kind == ArgKind::Value && written[i].reserved == 0 && param_kind == DeclKind::TemplateValueParam &&
+            value_does_not_fit(s, value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i])) {
+            return 0;
+        }
         if (written[i].kind == ArgKind::Value && written[i].reserved == 0 && written[i].type != 0 && param_kind == DeclKind::TemplateValueParam) {
-            // "f<nullptr>()": the null pointer of the parameter's type.
-            const Type& given = canonical_type(s, written[i].type);
-            if (given.kind == TypeKind::Builtin && given.builtin == Builtin::NullPtr) {
+            // "f<nullptr>()": the null pointer of the parameter's type. "f<5L>()" of an int N: an int, which "decltype(N)" says.
+            const Type given = canonical_type(s, written[i].type);
+            if (given.kind == TypeKind::Builtin && (given.builtin == Builtin::NullPtr || builtin_is_integer(given.builtin))) {
                 QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);
                 TArg converted = {};
                 if (type != 0 && !is_unresolved(s, type) && convert_value(s, type, written[i], &converted)) d.slots[i] = converted;
@@ -5002,7 +5149,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // (Every parameter it names deduced already, from the arguments before it, as types:
         // "operator*(T, const TVector<T, 3>&)" given a float and a TVector<double, 3>. The
         // argument does not match what they make, by a rule that is followed: no call.)
-        if (written_count == 0 && !names_undeduced(&d, param, 0)) {
+        if (!names_undeduced(&d, param, 0)) {
             QualType wanted = canonical(s, param);
             const Type wt = type_of(s, wanted);
             if (wt.kind == TypeKind::LValueRef || wt.kind == TypeKind::RValueRef) wanted = canonical(s, wt.a);
@@ -5631,6 +5778,50 @@ u32 specialization_inst(Sema* s, u32 class_decl) {
     }
     s->spec_insts.put(class_decl, result);
     return result;
+}
+
+// Whether two template parameters are values of one type, said in keywords alone: "int N", "bool... B", "const char* P".
+static bool one_plain_type(const Sema* s, u32 a, u32 b) {
+    const DeclSyntax* x = syntax_or_null(s, a);
+    const DeclSyntax* y = syntax_or_null(s, b);
+    if (x == nullptr || y == nullptr) return false;
+    for (u32 i = x->spec_first, j = y->spec_first;; ++i, ++j) {
+        if (i < x->decl_end && i == s->p->decls.data[a].tok && s->p->decls.data[a].name != 0) ++i;
+        if (j < y->decl_end && j == s->p->decls.data[b].tok && s->p->decls.data[b].name != 0) ++j;
+        if (i >= x->decl_end || j >= y->decl_end) return i >= x->decl_end && j >= y->decl_end;
+        const PpToken& m = tok_at(s, i);
+        const PpToken& n = tok_at(s, j);
+        if (m.kind != n.kind || (m.kind == Tok::Identifier && (m.ident != n.ident || m.reserved == 0)) || kw_at(s, i) == Kw::auto_ || kw_at(s, i) == Kw::decltype_) return false;
+        if (m.kind == Tok::Number) return false;
+    }
+}
+
+bool specializes_nothing(Sema* s, u32 class_decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[class_decl];
+    if (d.kind != DeclKind::Class || !(d.flags & kDeclSpecialization) || d.target == 0 || p->decls.data[d.target].kind != DeclKind::ClassTemplate || is_explicit_specialization(s, class_decl)) return false;
+    const u32 less = d.tok + 1;
+    const u32 end = tok_is(s, less, Tok::Less) ? skip_template_args(s, less) : 0;
+    if (end == 0 || leading_requires(s, class_decl) != 0) return false;
+    Deduction primary = {};
+    deduction_begin(s, &primary, d.target);
+    u32 count = 0;
+    u32 last = d.target;  // (A parameter declared before the template is one of a template around it.)
+    for (u32 tok = less + 1; tok + 1 < end; ++count) {
+        const u32 param = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+        const DeclKind kind = param != 0 ? p->decls.data[param].kind : DeclKind::None;
+        if ((kind != DeclKind::TemplateTypeParam && kind != DeclKind::TemplateValueParam && kind != DeclKind::TemplateTemplateParam) || param <= last || count == primary.count) return false;
+        // (A constraint of its own makes it more specialized.)
+        if (param_constraint_word(s, param) != 0 || ((p->decls.data[param].flags ^ p->decls.data[primary.params[count]].flags) & kDeclPack)) return false;
+        // ("template <auto V> struct A; template <int* V> struct A<V>" takes fewer values.)
+        if (kind == DeclKind::TemplateValueParam && !one_plain_type(s, param, primary.params[count])) return false;
+        last = param;
+        ++tok;
+        if (tok_is(s, tok, Tok::Ellipsis) != ((p->decls.data[param].flags & kDeclPack) != 0)) return false;
+        if (tok_is(s, tok, Tok::Ellipsis)) ++tok;
+        if (tok + 1 < end && !tok_is(s, tok++, Tok::Comma)) return false;
+    }
+    return count != 0 && count == primary.count;
 }
 
 bool is_explicit_specialization(const Sema* s, u32 class_decl) {
@@ -7150,7 +7341,7 @@ static u32 lookup_anonymous(const Parser* p, u32 def, u32 name, u32 depth) {
     if (depth > 8) return 0;
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
-        if (d.kind != DeclKind::Class || d.reserved != kClassAnonymousMember || d.own_scope == 0) continue;
+        if (d.kind != DeclKind::Class || !(d.reserved & kClassAnonymousMember) || d.own_scope == 0) continue;
         const u32* found = p->names.find((u64{d.own_scope} << 32) | name);
         if (found != nullptr && *found != 0) return *found;
         if (u32 inner = lookup_anonymous(p, child, name, depth + 1)) return inner;

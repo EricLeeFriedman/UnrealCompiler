@@ -1972,6 +1972,7 @@ bool parse_unary_expression(Parser* p) {
 // The clause's expression is kept in Parser::requires_clauses, by the "requires" token.
 bool parse_requires_clause(Parser* p) {
     u32 requires_tok = p->pos;
+    const u32 first_node = p->nodes.count;
     bump(p);  // requires
     // constraint-logical-or-expression: primaries joined by && and ||, && binding tighter.
     u32 any = 0;       // the alternatives before the last "||"
@@ -1995,7 +1996,12 @@ bool parse_requires_clause(Parser* p) {
             bump(p);
             continue;
         }
-        if (p->tentative == 0 && any != 0) p->requires_clauses.put(requires_tok, any);
+        if (p->tentative == 0 && any != 0) {
+            p->requires_clauses.put(requires_tok, any);
+            bool has_lambda = false;
+            for (u32 n = first_node; n < p->nodes.count && !has_lambda; ++n) has_lambda = p->nodes.data[n].kind == NodeKind::Lambda;
+            if (has_lambda) p->requires_ends.put(p->pos, requires_tok);
+        }
         p->node = 0;
         return true;
     }

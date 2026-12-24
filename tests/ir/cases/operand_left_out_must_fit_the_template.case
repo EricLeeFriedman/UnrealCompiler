@@ -1,0 +1,20 @@
+// The operand "||" and "&&" leave out is still substituted: a call in it that is no call makes the whole substitution
+// fail, so the other overload is called (llvm::function_ref and unique_function).
+template <class T> T&& made();
+template <class A, class B> struct same { static constexpr bool value = false; };
+template <class A> struct same<A, A> { static constexpr bool value = true; };
+template <bool B> struct enable {};
+template <> struct enable<true> { using type = int; };
+struct Call { int operator()(int) { return 1; } };
+template <class R, class F, typename enable<same<R, void>::value || same<decltype(made<F>()(made<int>())), R>::value>::type = 0>
+int either(F, int) { return 1; }
+template <class R, class F> int either(F, long) { return 2; }
+template <class R, class F, typename enable<!(same<R, int>::value && same<decltype(made<F>()(made<int>())), R>::value)>::type = 0>
+int both(F, int) { return 3; }
+template <class R, class F> int both(F, long) { return 4; }
+
+int run() {
+    Call c;
+    return either<void>(c, 0) * 100000 + either<void>(5, 0) * 10000 + either<char>(c, 0) * 1000 + either<int>(c, 0) * 100 +
+           both<char>(c, 0) * 10 + both<char>(5, 0);
+}

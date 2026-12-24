@@ -546,6 +546,18 @@ static u32 find_tag_definition(Sema* s, u32 decl) {
 
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written);
 
+// Whether the expression is made of numbers and operators alone, no name: what does not depend on
+// anything, and so is told the same wherever it is.
+bool number_expression(Sema* s, u32 node) {
+    const Node& n = s->p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number: return true;
+        case NodeKind::Paren: case NodeKind::Unary: return n.first != 0 && number_expression(s, n.first);
+        case NodeKind::Binary: return n.first != 0 && s->p->nodes.data[n.first].next != 0 && number_expression(s, n.first) && number_expression(s, s->p->nodes.data[n.first].next);
+        default: return false;
+    }
+}
+
 namespace {
 
 struct Reader {
@@ -2065,18 +2077,6 @@ struct Suffix {
     QualType trailing;
     u32 noexcept_tok;  // "noexcept" written with a condition, whose value says if the type is
 };
-
-// Whether the expression is made of numbers and operators alone, no name: what does not depend on
-// anything, and so is told the same wherever it is.
-bool number_expression(Sema* s, u32 node) {
-    const Node& n = s->p->nodes.data[node];
-    switch (n.kind) {
-        case NodeKind::Number: return true;
-        case NodeKind::Paren: case NodeKind::Unary: return n.first != 0 && number_expression(s, n.first);
-        case NodeKind::Binary: return n.first != 0 && s->p->nodes.data[n.first].next != 0 && number_expression(s, n.first) && number_expression(s, s->p->nodes.data[n.first].next);
-        default: return false;
-    }
-}
 
 // Whether "__vectorcall" is written for the function whose parameters open at `open`: before it
 // back to where the declaration starts, "float __vectorcall f(", or in the parentheses of the

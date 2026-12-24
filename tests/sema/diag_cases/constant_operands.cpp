@@ -1,0 +1,38 @@
+// An array bound, an enumerator, a bit-field width or a static_assert that is wrong outside templates.
+int plain = 3;
+int not_constexpr() { return 1; }
+const int three = 3;
+
+int a[plain];                       // error
+int b[not_constexpr()];             // error
+int c[1 / 0];                       // error
+typedef int vla[plain];             // error
+int (*pointer_to_vla)[plain];       // error
+constexpr int below = -1;
+int d[below];                       // error
+struct InClass { int m[plain]; };   // error
+struct Bits { int m : plain; };     // error
+enum Read { kRead = plain };        // error
+enum Zero { kZero = 1 / 0 };        // error
+enum class Over { k = 2147483647 + 1 };  // error
+static_assert(false);               // error
+static_assert(three == 4, "no");    // error
+void function() { static_assert(sizeof(int) == 3); }  // error
+struct Has { static_assert(sizeof(char) == 2); };     // error
+
+enum Folded { kFolded = 1 << 40 };  // (Microsoft's mode folds it)
+int e[three];
+int f[sizeof(int) * three][2];
+extern int g[];
+int h[] = {1, 2};
+struct Fine { int m : three; int n[three]; };
+static_assert(sizeof(h) == 2 * sizeof(int));
+void local(int n) {
+    int block[n];                   // (a block's own may have a variable length)
+    block[0] = 0;
+}
+template <class T>
+struct Template {
+    static_assert(sizeof(T) == 0, "asked only of an instance");
+    int m[sizeof(T)];
+};

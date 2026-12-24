@@ -19931,7 +19931,61 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note) {
     typer_begin(s, &t, owner);
     if (t.in_template) return;
     type_expr(&t, note.node, 0);
-    if (!t.invalid && !p->lang_c && never_constant_node(s, note.node, t.env)) sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+    if (t.invalid) return;
+    if (!p->lang_c && never_constant_node(s, note.node, t.env)) {
+        sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+        return;
+    }
+    Value v = {};
+    Why why = Why::None;
+    if (eval_number_node(s, note.node, t.env, &v, &why) && v.object == 0 && v.bits == 0) sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
+}
+
+// The bound of an array that may not have a variable length (at namespace or class scope, or of static storage) and an enumerator's
+// value and a bit-field's width, outside templates: an error where one is certainly no constant.
+static void check_constant_operands(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.flags & kDeclTemplated) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    if (d.kind == DeclKind::Enumerator) {
+        if (d.init == 0 || decl_is_dependent(s, decl)) return;
+        u8 found = never_constant_node(s, d.init, Env{0, decl});
+        bool scoped = d.parent != 0 && (p->decls.data[d.parent].flags & kDeclScoped);
+        if (found == kNeverConstant || (found != 0 && scoped)) sema_report(s, first_token(p, d.init, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+        return;
+    }
+    if (d.kind == DeclKind::Field) {
+        const DeclSyntax* sx = syntax_or_null(s, decl);
+        if (sx != nullptr && sx->extra != 0 && !decl_is_dependent(s, decl) && never_constant_node(s, sx->extra, Env{0, decl})) {
+            sema_report(s, first_token(p, sx->extra, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+        }
+    }
+    if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Typedef) return;
+    // (A block's own array may have a variable length, as an extension, unless it is static or extern.)
+    ScopeKind in = p->scopes.data[d.scope].kind;
+    if (in != ScopeKind::Namespace && in != ScopeKind::Class && !(d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_)))) return;
+    if (decl_is_dependent(s, decl)) return;
+    QualType type = decl_type(s, decl, 0);
+    for (u32 steps = 0; type != 0 && steps < 16; ++steps) {
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::Array || c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) {
+            type = c.a;
+            continue;
+        }
+        // (A bound that could not be read, or that is negative, at its "[".)
+        const u32* node = c.kind == TypeKind::Unresolved && c.b != 0 && tok_is(s, c.b, Tok::LSquare) ? p->bounds.find(c.b) : nullptr;
+        if (node == nullptr) return;
+        if (never_constant_node(s, *node, Env{0, decl})) {
+            sema_report(s, c.b, DiagSeverity::Error, DiagCode::NotConstantExpression);
+            return;
+        }
+        Value v = {};
+        Why why = Why::None;
+        if (!number_expression(s, *node) && eval_number_node(s, *node, Env{0, decl}, &v, &why) && !v.is_unsigned && value_signed(v) < 0) {
+            sema_report(s, c.b, DiagSeverity::Error, DiagCode::NegativeArraySize);
+        }
+        return;
+    }
 }
 
 static void check_member_initializers(Sema* s, u32 decl) {
@@ -20085,6 +20139,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);
     for (u32 i = 0; i < p->rivals.count; ++i) check_name_rival(s, p->rivals.data[i]);
     for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_constant_operands(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_initializers(s, decl);
     for (u32 decl = 1; decl < p->decls.count && (s->options.warnings & kWarnInaccessibleBase); ++decl) check_bases_accessible(s, decl);

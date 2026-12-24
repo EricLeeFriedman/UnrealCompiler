@@ -339,9 +339,15 @@ bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// What never_constant_node found: a variable read, a call or a division by zero; or only signed
+// overflow or a shift too far, which Microsoft's mode folds in an unscoped enumeration.
+constexpr u8 kNeverConstant = 1;
+constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
-bool never_constant_node(Sema* s, u32 node, Env env);
+u8 never_constant_node(Sema* s, u32 node, Env env);
+// Whether the expression at `node` is written with numbers alone.
+bool number_expression(Sema* s, u32 node);
 // The same where a number is wanted, an array's bound or a bit-field's width: of an object of a class, what its conversion
 // function that is not explicit gives.
 bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why);

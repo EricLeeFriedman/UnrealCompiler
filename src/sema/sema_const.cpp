@@ -60,7 +60,7 @@ struct Eval {
     // Something was evaluated that no constant expression may do ([expr.const]): a variable that
     // is not constant read, a function that is not constexpr called, a division by zero, a
     // signed overflow. A failure without it is only one this has no answer to.
-    bool never;
+    u8 never;
 };
 
 // A parameter declared inside a function's body, not one of the function's own: a
@@ -77,8 +77,8 @@ bool fail(Eval* e, Why why) {
 }
 
 // A failure that is an answer: the expression is certainly not a constant one.
-static bool not_constant(Eval* e) {
-    if (e->why == Why::None) e->never = true;
+static bool not_constant(Eval* e, u8 kind = kNeverConstant) {
+    if (e->why == Why::None && e->never != kNeverConstant) e->never = kind;
     return fail(e, Why::Constant);
 }
 
@@ -856,7 +856,7 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             u32 found = 0;
             u32 inst = 0;
             Why saved = e->why;
-            bool never = e->never;
+            u8 never = e->never;
             bool named = resolve_name(e, callee, &found, &inst);
             e->why = saved;
             e->never = never;
@@ -2588,7 +2588,7 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
     // The value first, then the place, once: "out[n++] = a[i]" steps n once ([expr.ass]/1:
     // the right operand is sequenced before the left).
     Value value = {};
-    bool never = e->never;
+    u8 never = e->never;
     if (!stepped && !eval(e, s->p->nodes.data[n.first].next, &value, depth + 1)) {
         // "p = &f<A>" to a pointer to a function: what it points to is not held here.
         QualType target = op == Tok::Equal ? expression_type(e, n.first, depth + 1) : 0;
@@ -4841,7 +4841,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
     if (init != 0 && in.kind != NodeKind::ParenInit && in.kind != NodeKind::InitList) {
         Value v = {};
         QualType whole = 0;
-        bool never = e->never;
+        u8 never = e->never;
         if (!eval(e, init, &v, depth + 1)) {
             // ("TConstArrayView<FTestPair> Paths = StaticPaths;" of an array whose elements are
             // not known: its address, to a converting constructor.)
@@ -4907,7 +4907,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
             continue;
         }
         if (argc >= kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList) return fail(e, Why::Call);
-        bool never = e->never;
+        u8 never = e->never;
         if (!eval(e, arg, &args[argc], depth + 1)) {
             // (Or an array variable whose elements are not known, given whole to a reference to an
             // array, "TConstArrayView<FTestPair> Paths = StaticPaths;": its address.)
@@ -4924,7 +4924,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         typed[argc] = constructor_arg(e, arg, args[argc], depth);
         ++argc;
     }
-    bool never = e->never;
+    u8 never = e->never;
     if (construct(e, type, args, typed, argc, out, depth)) return true;
     // (Braces of numbers taken as an array above that no constructor takes so: each a list the
     // chosen constructor's parameter is made of, "TcFieldData{13, 0, 0, 8}".)
@@ -5153,7 +5153,7 @@ bool eval_member_of(Eval* e, u32 node, Value* out, u32 depth) {
     if (e->cells != nullptr) return eval_member(e, node, out, depth);
     // (Of an object a call returns, that call keeps it: read as it is.)
     Why before = e->why;
-    bool never = e->never;
+    u8 never = e->never;
     if (eval_member(e, node, out, depth)) return true;
     e->why = before;
     e->never = never;
@@ -5573,7 +5573,7 @@ static int constant_p_call(Eval* e, const Node& callee, u32 first_arg, Value* ou
     bool known = inner != 0 && p->nodes.data[inner].kind == NodeKind::String;
     if (!known && !names_changing(s, first_arg, 0)) {
         Why before = e->why;
-        bool never = e->never;
+        u8 never = e->never;
         Value value = {};
         known = eval(e, first_arg, &value, depth + 1) && value.object == 0;
         e->why = before;
@@ -5983,7 +5983,7 @@ static int base_assign_call(Eval* e, const Node& callee, u32 first_arg, Value* o
         return -1;
     }
     Why saved_why = e->why;
-    bool never = e->never;
+    u8 never = e->never;
     u32 named = 0;
     u32 named_inst = 0;
     bool user = resolve_name(e, callee, &named, &named_inst) && named != 0 && p->decls.data[named].kind == DeclKind::Function && p->decls.data[named].init != 0;
@@ -6346,7 +6346,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     } else {
         if (int done = base_assign_call(e, callee, first_arg, out, depth); done >= 0) return done == 1;
         Why saved = e->why;
-        bool never = e->never;
+        u8 never = e->never;
         u32 found_by_arguments = 0;
         u32 found_inst = 0;
         if (!resolve_name(e, callee, &found, &inst)) {
@@ -6429,7 +6429,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             ++argc;
             continue;
         }
-        bool never = e->never;
+        u8 never = e->never;
         if (!eval(e, arg, &args[argc], depth + 1)) {
             // A pointer to member ("&S::m", "P{}"): its type alone, for a function that does
             // not read it (Unreal's TIsMemberPointerToFunction). Reading it fails.
@@ -7635,7 +7635,7 @@ static void note_read(Eval* e, u32 node) {
     probe.why = Why::None;
     u32 decl = 0;
     u32 inst = 0;
-    if (resolve_name(&probe, p->nodes.data[node], &decl, &inst) && never_readable(s, value_decl(s, decl), inst, e->frame == nullptr && e->calls == 0)) e->never = true;
+    if (resolve_name(&probe, p->nodes.data[node], &decl, &inst) && never_readable(s, value_decl(s, decl), inst, e->frame == nullptr && e->calls == 0)) e->never = kNeverConstant;
 }
 
 static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 depth) {
@@ -7844,10 +7844,10 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
     if (!apply_binary(s, op, a, b, out)) {
         const bool divides = op == Tok::Slash || op == Tok::Percent;
         const bool shifts = op == Tok::LessLess || op == Tok::GreaterGreater;
-        if (!is_floating(s, a) && !is_floating(s, b) && ((divides && b.bits == 0) || (shifts && b.bits >= a.width))) return not_constant(e);
+        if (!is_floating(s, a) && !is_floating(s, b) && ((divides && b.bits == 0) || (shifts && b.bits >= a.width))) return not_constant(e, shifts ? kNeverArithmetic : kNeverConstant);
         return fail(e, Why::Constant);
     }
-    if (!out->is_unsigned && !is_floating(s, a) && !is_floating(s, b) && !a.is_unsigned && !b.is_unsigned && overflows(op, value_signed(a), value_signed(b), out->width)) e->never = true;
+    if (!out->is_unsigned && !is_floating(s, a) && !is_floating(s, b) && !a.is_unsigned && !b.is_unsigned && overflows(op, value_signed(a), value_signed(b), out->width) && e->never == 0) e->never = kNeverArithmetic;
     if ((op == Tok::Pipe || op == Tok::Amp || op == Tok::Caret) && a.type != 0 && b.type != 0 &&
         (canonical(s, a.type) & ~kQualMask) == (canonical(s, b.type) & ~kQualMask)) {
         // "A | B" of an enum class's values, which no built-in operator takes: the one
@@ -9385,7 +9385,7 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     return false;
 }
 
-bool never_constant_node(Sema* s, u32 node, Env env) {
+u8 never_constant_node(Sema* s, u32 node, Env env) {
     Eval e = {s, env, Why::None, nullptr, 0};
     Value out = {};
     if (!eval(&e, node, &out, 0)) note_read(&e, node);

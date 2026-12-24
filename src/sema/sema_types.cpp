@@ -841,6 +841,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ImplicitFallthrough: return "a case label is reached by falling through from the statement before it";
         case DiagCode::UnusedLabel: return "unused label";
         case DiagCode::UnusedParameter: return "unused parameter";
+        case DiagCode::UnusedButSetVariable: return "a local variable is given values that are never read";
+        case DiagCode::UnusedComparison: return "the result of this comparison is thrown away";
+        case DiagCode::UnusedButSetParameter: return "a parameter is given values that are never read";
         case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
         case DiagCode::UnusedVariable: return "a local variable is never used";
         case DiagCode::UnusedResult: return "the result is thrown away, and the function or its type says it must be used";

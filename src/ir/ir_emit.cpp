@@ -32673,6 +32673,12 @@ static void eh_funclet(Emit* e, u64 from, u32 pad) {
             if (label < limit_label) inside[label] = 1;
         }
     }
+    // By a label out of the handler: the block here that goes there, 0 for none yet. And those still to be written.
+    u32* way_out = static_cast<u32*>(arena_push(e->scratch, u64{limit_label} * 2 * sizeof(u32), alignof(u32)));
+    std::memset(way_out, 0, u64{limit_label} * sizeof(u32));
+    u32* to_write = way_out + limit_label;
+    u32 to_write_count = 0;
+    bool in_switch = false;
     Str result_slot = {};
     for (u64 at = 0; at < text.len && e->why == nullptr;) {
         const char* line = text.data + at;
@@ -32719,24 +32725,43 @@ static void eh_funclet(Emit* e, u64 from, u32 pad) {
                 putf(e->out, "  catchret from %%cp%u to label %%L%u\n", pad, target);
                 continue;
             }
-        } else if (!eh_starts(line, len, "  %cs")) {
-            // A jump on a condition out of the handler is not followed. (A catchswitch of a try in
-            // the handler unwinds to where the handler does.)
+            put(e->out, Str{line, nl != nullptr ? len + 1 : len});
+        } else if (!eh_starts(line, len, "  %cs") && eh_find(line, len, "label %L") != nullptr) {
+            // A jump on a condition, a switch, or the end of a handler in this one: for each label out of
+            // the handler, a block that ends the handler and goes there. (A catchswitch of a try in the
+            // handler unwinds to where the handler does.)
             const char* c = line;
             const char* limit = line + len;
             while (c < limit) {
                 const char* found = eh_find(c, static_cast<u64>(limit - c), "label %L");
                 if (found == nullptr) break;
                 const char* end = nullptr;
-                u32 target = eh_label_at(found + 8, limit, &end);
-                if (target != kNoLabel && (target >= limit_label || !inside[target])) {
-                    fail(e, "a jump on a condition out of a handler");
+                const u32 target = eh_label_at(found + 8, limit, &end);
+                put(e->out, Str{c, static_cast<u64>(found + 8 - c)});
+                c = end;
+                if (target == kNoLabel || (target < limit_label && inside[target])) {
+                    put(e->out, Str{found + 8, static_cast<u64>(end - (found + 8))});
+                    continue;
+                }
+                if (target >= limit_label || eh_starts(line, len, "  indirectbr ")) {
+                    fail(e, "a computed jump out of a handler");
                     return;
                 }
-                c = end;
+                if (way_out[target] == 0) {
+                    way_out[target] = e->labels++;
+                    to_write[to_write_count++] = target;
+                }
+                putf(e->out, "%u", way_out[target]);
             }
+            put(e->out, Str{c, static_cast<u64>(limit - c)});
+            put(e->out, str_lit("\n"));
+            in_switch = in_switch || eh_starts(line, len, "  switch ");
+        } else {
+            put(e->out, Str{line, nl != nullptr ? len + 1 : len});
+            if (in_switch && len == 3 && eh_starts(line, len, "  ]")) in_switch = false;
         }
-        put(e->out, Str{line, nl != nullptr ? len + 1 : len});
+        for (u32 i = 0; i < to_write_count && !in_switch; ++i) putf(e->out, "L%u:\n  catchret from %%cp%u to label %%L%u\n", way_out[to_write[i]], pad, to_write[i]);
+        if (!in_switch) to_write_count = 0;
     }
 }
 

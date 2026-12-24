@@ -1,0 +1,11 @@
+namespace std{ using size_t=decltype(sizeof(0)); template<class E> class initializer_list{ const E*b; const E*e; public: constexpr size_t size()const{return e-b;} constexpr const E*begin()const{return b;} constexpr const E*end()const{return e;} }; }
+template <class T> struct Ref { unsigned n = 0; Ref(const T &) : n(1) {} Ref(std::initializer_list<T> l) : n(100 + (unsigned)l.size()) {} };
+template <class T> int kind(const Ref<T> &) { return 1; }
+template <class T> int kind(const Ref<Ref<T>> &) { return 2; }
+// "Ref({r})" is given a list: a Ref<Ref<int>>. "Ref{r}" is a copy of r.
+int run() { Ref<int> r(5); auto a = Ref({r});
+    auto b=Ref{r};
+    Ref c({r});
+    Ref d(r);
+    Ref e({r,r});
+    return kind(a)*1000+a.n+kind(b)*10000+kind(c)*100000+kind(d)*1000000+kind(e)*10000000; }

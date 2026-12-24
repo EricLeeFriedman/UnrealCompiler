@@ -1,0 +1,23 @@
+// A lambda converted to a function pointer that a reference is bound to: the pointer is an object of its own.
+template <class T> using Fn = bool (*)(const T&);
+bool call(int v, bool (*&&p)(const int&) = [](const int& x) { return x == 3; }) { return p(v); }
+template <class T> bool call_const(T v, bool (*const& p)(const T&)) { return p(v); }
+template <class T, class F = bool (*)(const T&)> bool call_forward(T v, F&& p = [](const T& x) { return x > 4; }) { return p(v); }
+struct Holder { Fn<int> const& f; };
+int run() {
+    int n = 0;
+    n += call(3) ? 1 : 0;
+    n += call(4) ? 100 : 0;
+    n += call(5, [](const int& x) { return x == 5; }) ? 2 : 0;
+    n += call_const<int>(7, [](const int& x) { return x == 7; }) ? 4 : 0;
+    n += call_forward(9) ? 8 : 0;
+    Fn<int> const& local = [](const int& x) { return x == 1; };
+    n += local(1) ? 16 : 0;
+    Fn<int>&& moved = [](const int& x) { return x == 2; };
+    n += moved(2) ? 32 : 0;
+    n += moved(3) ? 1000 : 0;
+    Holder h{[](const int& x) { return x == 6; }};
+    n += h.f(6) ? 64 : 0;
+    n += static_cast<Fn<int> const&>([](const int& x) { return x == 6; })(6) ? 128 : 0;
+    return n;
+}

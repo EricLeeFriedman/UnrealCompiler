@@ -1,0 +1,9 @@
+// A reference to Tup<int*, long long> given a Tup<int*, int>, and to Id<3> given an Id<1>: converted by their constructors.
+template <class... T> struct Tup;
+template <> struct Tup<> {};
+template <class A, class B> struct Tup<A, B> { B b; A a; Tup(A x, B y) : b(y), a(x) {} template <class... O> Tup(Tup<O...>&& o) : b(o.b * 2), a(o.a) {} };
+template <int N> struct Id { int pad[N]; int v; Id(int x) : pad{}, v(x) {} template <int M> Id(const Id<M>& o) : pad{}, v(o.v + 100) {} };
+int moved(Tup<int*, long long>&& t) { return *t.a * 100 + (int)t.b; }
+int number(const Id<3>& i) { return i.v; }
+int same(const Id<1>& i) { return i.v; }
+int run() { int d = 5; Id<1> one(7); return moved(Tup<int*, int>(&d, 2)) * 1000 + number(one) + same(one); }

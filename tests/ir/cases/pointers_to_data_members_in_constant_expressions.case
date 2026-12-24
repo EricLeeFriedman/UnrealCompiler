@@ -1,0 +1,30 @@
+struct A {
+  int a;
+  int b;
+};
+struct D : A {
+  int c;
+};
+constexpr int A::*z = &A::a;
+constexpr int A::*y = nullptr;
+constexpr int A::*x{};
+constexpr bool truth(int A::*m) { return m ? true : false; }
+constexpr int which(int A::*m) { return m == nullptr ? 1 : m == &A::a ? 2 : 3; }
+constexpr int chosen(bool) { return 1; }
+constexpr int chosen(int A::*) { return 2; }
+constexpr int chosen(int D::*) { return 3; }
+template <class C, class T>
+constexpr int deduced(T C::*m) { return !m ? 1 : 2; }
+template <int... I>
+int digits() {
+  int r = 0;
+  return ((r = r * 10 + I), ...);
+}
+int run() {
+  int r = digits<which(z), which(y), which(x), which(&A::b), which(nullptr), which(0)>();
+  int s = digits<chosen(z), chosen(&D::c), chosen(true), deduced(z), deduced(y), deduced(&A::a)>();
+  int t = digits<truth(z), truth(y), !z, !y, z == &A::a, z == &A::b, z != nullptr, y == 0>();
+  if constexpr (z != nullptr) r += 1000000;
+  if constexpr (z == nullptr) r += 2000000;
+  return r + s % 1000 + s / 1000 + t % 9973;
+}

@@ -1,0 +1,8 @@
+extern "C" int printf(const char*, ...);
+typedef int (*F)(int);
+F s = static_cast<F>([](int a) { return a + 1; }); F t = (F)[](int a) { return a + 2; }; F u = F{[](int a) { return a + 3; }}; F v{[](int a) { return a + 4; }}; F w = reinterpret_cast<F>(s); const F x = static_cast<F>([](int a) { return a + 5; }); F arr[] = {static_cast<F>([](int a) { return a + 6; })};
+int run_a() { F l = static_cast<F>([](int a) { return a; }); return s(1) + t(1) * 10 + u(1) * 100 + v(1) * 1000 + w(1) * 10000 + x(1) + arr[0](1) + l(2); }
+constexpr F cs = static_cast<F>([](int a) { return a + 1; }); constexpr F ct = +[](int a) { return a + 2; }; struct CS { static constexpr F m = static_cast<F>([](int a) { return a * 3; }); }; template <F f> int call(int k) { return f(k); }
+struct T { F f; }; constexpr T tt{+[](int a) { return a + 7; }};
+int run_c() { constexpr F l = static_cast<F>([](int a) { return a + 9; }); return cs(1) + ct(1) * 10 + CS::m(1) * 100 + tt.f(1) * 1000 + l(1); }
+int run() { return run_a() + run_c(); }

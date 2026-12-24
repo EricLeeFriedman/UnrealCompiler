@@ -13,7 +13,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?gp@@3UMP@@A" = internal global <{ [8 x i8], ptr }> <{ [8 x i8] c"\0C\00\00\00\00\00\00\00", ptr @"?get@M@@QEBAHXZ" }>, align 8
 
-@"?tp@@3QBUMP@@B" = internal constant <{ [8 x i8], ptr, [24 x i8], ptr }> <{ [8 x i8] c"\08\00\00\00\00\00\00\00", ptr @"?get@M@@QEBAHXZ", [24 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\0C\00\00\00\00\00\00\00", ptr @"??_9M@@$BA@AA" }>, align 8
+@"?tp@@3QBUMP@@B" = internal constant <{ [8 x i8], ptr, [24 x i8], ptr }> <{ [8 x i8] c"\08\00\00\00\00\00\00\00", ptr @"?get@M@@QEBAHXZ", [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0C\00\00\00\00\00\00\00", ptr @"??_9M@@$BA@AA" }>, align 8
 
 define internal void @"global.init.0"() {
 L0:
@@ -82,7 +82,7 @@ L2:
   %t25 = mul i64 %t24, 16
   %t26 = getelementptr inbounds i8, ptr @"?tp@@3QBUMP@@B", i64 %t25
   %t27 = load i32, ptr %t26, align 4
-  %t28 = icmp ne i32 %t27, -1
+  %t28 = icmp ne i32 %t27, 0
   br i1 %t28, label %L5, label %L6
 L5:
   %t29 = load i32, ptr %v50, align 4

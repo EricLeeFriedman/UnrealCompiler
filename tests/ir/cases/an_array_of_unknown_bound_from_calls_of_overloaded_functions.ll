@@ -93,7 +93,7 @@ L0:
 
 define linkonce_odr dso_local i32 @"??$Count@MT__m128@@@@YAHXZ"() comdat {
 L0:
-  %v36 = alloca [2 x <4 x float>], align 1
+  %v36 = alloca [2 x <4 x float>], align 16
   call void @llvm.memset.p0.i64(ptr align 16 %v36, i8 0, i64 32, i1 false)
   %t0 = call <4 x float> @"?Make@@YA?AT__m128@@MMMM@Z"(float 0x3FF0000000000000, float 0x3FF0000000000000, float 0x3FF0000000000000, float 0x3FF0000000000000)
   store <4 x float> %t0, ptr %v36, align 1

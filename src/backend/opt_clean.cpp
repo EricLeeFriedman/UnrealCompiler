@@ -60,7 +60,8 @@ struct Clean {
     u32* chooses;     // by block that ends with the branch of a choice: its entry in `choices`, plus one
     u32* chosen_end;  // and by the last side of one
     Array<Operand> given;  // what each choice gives the phis of the block it goes on to
-    u32* half;         // by instruction: a phi of 64 bits that is always this phi of 32, plus one, with zeros above; or null
+    u32* half;         // by instruction: a phi that is always this phi, plus one: of 64 bits, and of 32 with zeros above, or of one or two bytes, and
+                       // the low ones of an i32; or null
     bool again;        // another round may find something: see opt_clean
 };
 enum : u8 { AT_CAN = 1, AT_ELSEWHERE = 2 };
@@ -464,6 +465,15 @@ Operand put_opposite(Clean* c, Operand condition, u32 loc) {
     return op_value(body_put(c->out, made, loc) + 1);
 }
 
+// Whether `wide`, of 32 bits, is `narrow`, of the smaller type `t`, with zeros above.
+bool is_byte_widened(const Clean* c, Operand wide, Operand narrow, TypeId t) {
+    i64 all = 0, low = 0;
+    if (int_value(c->o->m, wide, T_I32, &all)) return int_value(c->o->m, narrow, t, &low) && static_cast<u32>(all) == (static_cast<u32>(low) & ((1u << int_bits(c->o->m, t)) - 1));
+    if (!is_value(wide) || op_payload(wide) - 1 < c->in.arg_count) return false;
+    const Inst& inst = c->in.insts[op_payload(wide) - 1];
+    return inst.op == OP_ZEXT && inst.b == t && resolve(c, inst.a) == narrow;
+}
+
 // Whether `wide`, of 64 bits, is `narrow`, of 32, with zeros above.
 bool is_widened(const Clean* c, Operand wide, Operand narrow) {
     const View& v = c->in;
@@ -483,7 +493,8 @@ bool is_widened(const Clean* c, Operand wide, Operand narrow) {
 }
 
 // A number of 32 bits that a loop indexes with is often kept twice, once with the zeros an address wants above it. The
-// second costs nothing to make of the first, and a register to keep.
+// second costs nothing to make of the first, and a register to keep. Of a byte and the same with zeros above, the byte is the one
+// that costs nothing: it is the low one of the same register.
 void find_halves(Clean* c, u32 b) {
     Opt* o = c->o;
     const View& v = c->in;
@@ -491,7 +502,8 @@ void find_halves(Clean* c, u32 b) {
     constexpr u32 MOST_PHIS = 32;
     if (c->edges[b] <= 1) return;
     for (u32 i = first; i < first + MOST_PHIS && v.insts[i].op == OP_PHI; i++) {
-        if (v.insts[i].type != T_I64 || (o->replaced && o->replaced[i])) continue;
+        const TypeId type = v.insts[i].type;
+        if ((type != T_I64 && type != T_I8 && type != T_I16) || (o->replaced && o->replaced[i])) continue;
         for (u32 k = first; k < first + MOST_PHIS && v.insts[k].op == OP_PHI; k++) {
             if (v.insts[k].type != T_I32 || (o->replaced && o->replaced[k])) continue;
             if (!c->half) c->half = push_array_zero<u32>(o->scratch, v.inst_count);
@@ -499,9 +511,13 @@ void find_halves(Clean* c, u32 b) {
             bool same = true;
             for (u32 e = 0; e < v.insts[i].b && same; e++) {
                 const u32 from = v.extra[v.insts[i].a + 2 * e + 1];
-                same = !c->reached[from] || is_widened(c, resolve(c, v.extra[v.insts[i].a + 2 * e]), given_by(c, v.insts[k], from));
+                const Operand mine = resolve(c, v.extra[v.insts[i].a + 2 * e]), other = given_by(c, v.insts[k], from);
+                same = !c->reached[from] || (type == T_I64 ? is_widened(c, mine, other) : is_byte_widened(c, other, mine, type));
             }
-            if (same && opt_may(o, OPT_REUSE)) break;
+            if (same && opt_may(o, OPT_REUSE)) {
+                c->again |= type != T_I64;  // (what is made of it folds)
+                break;
+            }
             c->half[i] = 0;
         }
     }
@@ -734,7 +750,8 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                 if (inst.op != OP_PHI && halves != OPT_NONE) {
                     for (; halves < i; halves++) {
                         if (!c->live[halves] || !c->half[halves]) continue;
-                        c->map[halves] = op_value(body_put_for(out, make_inst(OP_ZEXT, T_I64, c->map[c->half[halves] - 1], T_I32), in.locs ? in.locs[halves] : 0, halves) + 1);
+                        const TypeId type = in.insts[halves].type;
+                        c->map[halves] = op_value(body_put_for(out, make_inst(type == T_I64 ? OP_ZEXT : OP_TRUNC, type, c->map[c->half[halves] - 1], T_I32), in.locs ? in.locs[halves] : 0, halves) + 1);
                     }
                     halves = OPT_NONE;
                 }

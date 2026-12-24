@@ -50,11 +50,13 @@ L5:
   store i32 0, ptr %m1, align 4
   %t0 = getelementptr inbounds i8, ptr %m1, i64 4
   store i32 0, ptr %t0, align 4
-  call void @"?get_return_object@promise_type@Gen@@QEAA?AU2@XZ"(ptr %m1, ptr sret([8 x i8]) align 8 %m0)
+  invoke void @"?get_return_object@promise_type@Gen@@QEAA?AU2@XZ"(ptr %m1, ptr sret([8 x i8]) align 8 %m0)
+          to label %L25 unwind label %L6
+L25:
   call void @"?initial_suspend@promise_type@Gen@@QEAA?AUsuspend_always@std@@XZ"(ptr %m1, ptr sret([1 x i8]) align 1 %m2)
   %t1 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m2)
-  br i1 %t1, label %L7, label %L6
-L6:
+  br i1 %t1, label %L8, label %L7
+L7:
   %t2 = call token @llvm.coro.save(ptr null)
   %t3 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
   store i64 %t3, ptr %m3, align 8
@@ -63,30 +65,30 @@ L6:
   call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m2, i64 %t4)
   %t5 = call i8 @llvm.coro.suspend(token %t2, i1 false)
   switch i8 %t5, label %L3 [
-    i8 0, label %L7
-    i8 1, label %L8
+    i8 0, label %L8
+    i8 1, label %L9
   ]
-L8:
+L9:
   br label %L2
-L7:
+L8:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m2)
   store i32 0, ptr %v82, align 4
-  br label %L11
-L11:
+  br label %L12
+L12:
   %t6 = load i32, ptr %v82, align 4
   %t7 = load i32, ptr %v79, align 4
   %t8 = icmp slt i32 %t6, %t7
-  br i1 %t8, label %L12, label %L14
-L12:
+  br i1 %t8, label %L13, label %L15
+L13:
   %t9 = load i32, ptr %v82, align 4
   invoke void @"?fail_at@@YAXH@Z"(i32 %t9)
-          to label %L24 unwind label %L10
-L24:
+          to label %L26 unwind label %L11
+L26:
   %t10 = load i32, ptr %v82, align 4
   call void @"?yield_value@promise_type@Gen@@QEAA?AUsuspend_always@std@@H@Z"(ptr %m1, ptr sret([1 x i8]) align 1 %m5, i32 %t10)
   %t11 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m5)
-  br i1 %t11, label %L16, label %L15
-L15:
+  br i1 %t11, label %L17, label %L16
+L16:
   %t12 = call token @llvm.coro.save(ptr null)
   %t13 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
   store i64 %t13, ptr %m6, align 8
@@ -95,35 +97,35 @@ L15:
   call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m5, i64 %t14)
   %t15 = call i8 @llvm.coro.suspend(token %t12, i1 false)
   switch i8 %t15, label %L3 [
-    i8 0, label %L16
-    i8 1, label %L17
+    i8 0, label %L17
+    i8 1, label %L18
   ]
-L17:
+L18:
   call void @"??1D@@QEAA@XZ"(ptr %v81)
   br label %L2
-L16:
+L17:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m5)
-  br label %L13
-L13:
+  br label %L14
+L14:
   %t16 = load i32, ptr %v82, align 4
   %t17 = add nsw i32 %t16, 1
   store i32 %t17, ptr %v82, align 4
-  br label %L11
-L14:
+  br label %L12
+L15:
   call void @"??1D@@QEAA@XZ"(ptr %v81)
   call void @"?return_void@promise_type@Gen@@QEAAXXZ"(ptr %m1)
   br label %L1
-L9:
-  %cs9 = catchswitch within none [label %L18] unwind to caller
-L18:
-  %cp18 = catchpad within %cs9 [ptr null, i32 64, ptr null]
-  call void @"?unhandled_exception@promise_type@Gen@@QEAAXXZ"(ptr %m1) [ "funclet"(token %cp18) ]
-  catchret from %cp18 to label %L1
+L10:
+  %cs10 = catchswitch within none [label %L19] unwind to caller
+L19:
+  %cp19 = catchpad within %cs10 [ptr null, i32 64, ptr null]
+  call void @"?unhandled_exception@promise_type@Gen@@QEAAXXZ"(ptr %m1) [ "funclet"(token %cp19) ]
+  catchret from %cp19 to label %L1
 L1:
   call void @"?final_suspend@promise_type@Gen@@QEAA?AUsuspend_always@std@@XZ"(ptr %m1, ptr sret([1 x i8]) align 1 %m8)
   %t18 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m8)
-  br i1 %t18, label %L20, label %L19
-L19:
+  br i1 %t18, label %L21, label %L20
+L20:
   %t19 = call token @llvm.coro.save(ptr null)
   %t20 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
   store i64 %t20, ptr %m9, align 8
@@ -132,32 +134,43 @@ L19:
   call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m8, i64 %t21)
   %t22 = call i8 @llvm.coro.suspend(token %t19, i1 true)
   switch i8 %t22, label %L3 [
-    i8 0, label %L20
-    i8 1, label %L21
+    i8 0, label %L21
+    i8 1, label %L22
   ]
-L21:
+L22:
   br label %L2
-L20:
+L21:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m8)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L22, label %L23
-L22:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
-  br label %L23
+  %t23 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t24 = icmp ne ptr %t23, null
+  br i1 %t24, label %L23, label %L24
 L23:
+  %t25 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t23, i64 %t25)
+  br label %L24
+L24:
   br label %L3
 L3:
   %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)
-  %t23 = load i64, ptr %m0, align 8
-  ret i64 %t23
-L10:
-  %cl10 = cleanuppad within none []
-  call void @"??1D@@QEAA@XZ"(ptr %v81) [ "funclet"(token %cl10) ]
-  cleanupret from %cl10 unwind label %L9
+  %t26 = load i64, ptr %m0, align 8
+  ret i64 %t26
+L6:
+  %cl6 = cleanuppad within none []
+  %t27 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t28 = icmp ne ptr %t27, null
+  br i1 %t28, label %L27, label %L28
+L27:
+  %t29 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t27, i64 %t29) [ "funclet"(token %cl6) ]
+  br label %L28
+L28:
+  cleanupret from %cl6 unwind to caller
+L11:
+  %cl11 = cleanuppad within none []
+  call void @"??1D@@QEAA@XZ"(ptr %v81) [ "funclet"(token %cl11) ]
+  cleanupret from %cl11 unwind label %L10
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {

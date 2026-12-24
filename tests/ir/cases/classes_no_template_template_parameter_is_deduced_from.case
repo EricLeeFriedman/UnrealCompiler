@@ -1,0 +1,18 @@
+// Of two functions, the template is left out for a class that neither is nor derives from an instance of a template.
+int f(...) { return 1; }
+template <template <class> class F, class T> int f(F<T>) { return 2; }
+template <template <class> class F, class T> int g(const F<T>*) { return 3; }
+int g(...) { return 4; }
+template <class> struct Foo { struct Bar {}; };
+struct D : Foo<int> {};
+struct E : Foo<int>::Bar {};
+template <template <int> class F, int N> int n(F<N>) { return N; }
+int n(...) { return 99; }
+template <class T> struct X {};
+template <int N> struct Y {};
+int run() {
+    Foo<int>::Bar bar;
+    D d;
+    E e;
+    return f(bar) + f(d) * 10 + f(e) * 100 + g(&bar) * 1000 + g(&d) * 10000 + (n(X<int>{}) + n(Y<3>{}) * 100) * 100000;
+}

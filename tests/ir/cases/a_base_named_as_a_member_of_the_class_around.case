@@ -1,0 +1,7 @@
+// A member initializer names the base, though the class around has a member of that name.
+struct Info{}; struct Rec { struct DefinitionData { unsigned A:1; unsigned B:2; Rec* D; DefinitionData(Rec*D); }*DefinitionData;
+ struct LDD : public DefinitionData { unsigned N:4; Info*I; LDD(Rec*D,Info*i,unsigned k):DefinitionData(D),N(k),I(i){ A=0; } }; 
+ int go(); };
+Rec::DefinitionData::DefinitionData(Rec*D):A(1),B(2),D(D){}
+int Rec::go(){ LDD l(this,nullptr,7); return l.A+l.B*10+l.N*100; }
+int run(){ Rec r; return r.go(); }

@@ -61,7 +61,7 @@ struct Copy {
 // home: the place it is in; slot: of an alloca, plus one; truth: 1 false, 2 true, here; half: the last instruction that takes
 // the lower 32 of its 64 bits, plus one.
 struct Side { u32 home, slot; u8 truth; u32 half; };
-struct Known { Operand base, object, value; TypeId type; i64 offset; u64 size; };  // what is in memory. Of type T_VOID: zeroes, any number of them
+struct Known { Operand base, object, value; TypeId type; i64 offset, ahead; u64 size; };  // what is in memory. Of type T_VOID: zeroes, any number of them
 struct Snapshot { const Known* known; u32 count; };
 struct Undo { u32 what; u32 old; };
 struct HeaderPhi { u32 inst, place, index; };
@@ -1422,17 +1422,21 @@ void find_loop_ends(Rebuild* r) {
         if (end) b = end - 1;
     }
 }
-struct Where { Operand base, object; i64 offset; u64 size; };
+struct Where { Operand base, object; i64 offset, ahead; u64 size; };
 Where where_is(const Rebuild* r, Operand address, u64 size) {
     Where w = {};
     address_of(r->m, r->out->insts.data, address, &w.base, &w.offset);
     w.object = object_of(r, w.base);
+    w.ahead = bytes_before(r->m, r->out->insts.data, address);
     w.size = size;
     return w;
 }
 
 bool may_overlap(const Rebuild* r, const Known& k, const Where& w) {
     if (k.base == w.base) return w.size > u64{1} << 40 || (k.offset < w.offset + static_cast<i64>(w.size) && w.offset < k.offset + static_cast<i64>(k.size));
+    const Inst* insts = r->out->insts.data;
+    const u32* extra = r->out->extra.data;
+    if (is_further_on(r->m, insts, extra, k.base, k.offset, k.size, w.ahead) || is_further_on(r->m, insts, extra, w.base, w.offset, w.size, k.ahead)) return false;
     if (!k.object || !w.object || k.object == w.object) return true;
     if (is_local(r, k.object) || is_local(r, w.object)) return false;
     return !are_apart(r->m, r->out->insts.data, k.object, w.object);
@@ -1447,7 +1451,7 @@ void forget(Rebuild* r, const Where& w) {
         } else if (known.type == T_VOID && known.base == w.base && w.size <= u64{1} << 40) {
             // The zeroes before what is written, and those after it.
             const i64 end = known.offset + static_cast<i64>(known.size), from = w.offset + static_cast<i64>(w.size);
-            if (from < end) after = Known{known.base, known.object, 0, T_VOID, from, static_cast<u64>(end - from)};
+            if (from < end) after = Known{known.base, known.object, 0, T_VOID, from, 0, static_cast<u64>(end - from)};
             if (known.offset < w.offset) {
                 r->known[kept] = known;
                 r->known[kept++].size = static_cast<u64>(w.offset - known.offset);
@@ -1469,7 +1473,7 @@ void forget_shared(Rebuild* r) {
     r->known_count = kept;
 }
 void remember(Rebuild* r, const Where& w, TypeId type, Operand value) {
-    Known k = {w.base, w.object, value, type, w.offset, w.size};
+    Known k = {w.base, w.object, value, type, w.offset, w.ahead, w.size};
     if (r->known_count < MAX_KNOWN) r->known[r->known_count++] = k;
     else r->known[r->known_next++ % MAX_KNOWN] = k;
 }
@@ -1912,11 +1916,15 @@ u64 most_on_way(const Rebuild* r, Operand next, u64 at_first, i64 step, TypeId t
     return p == P_NE && step == 1 && at_first < end_of_it ? end_of_it - 1 : ~u64{0};
 }
 
-// What the flags of a phi say of the largest it is given.
-u16 most_flags(u64 most) { return most < PHI_MOST_MASK ? static_cast<u16>((most + 1) << PHI_MOST_SHIFT | PHI_NOT_NEGATIVE) : u16{0}; }
+// What the flags of a phi of so many bits say of the largest it is given.
+u16 most_flags(u64 most, u32 bits) {
+    const u32 known = most < PHI_BYTE - 1 ? static_cast<u32>(most) + 1 : most <= 0xFF && bits > 8 ? PHI_BYTE : most <= 0xFFFF && bits > 16 ? PHI_TWO_BYTES : 0;
+    return known ? static_cast<u16>(known << PHI_MOST_SHIFT | PHI_NOT_NEGATIVE) : u16{0};
+}
 
 // What is known of phi `i` of `in`, at the head of a loop, as flags of it: it has no sign when it starts at no less than zero on
-// each way in and is only added to on each way round.
+// each way in and is only added to on each way round, or is a smaller
+// number with zeros above there.
 u16 counts_up(Rebuild* r, u32 b, u32 i) {
     const Inst& phi = r->in.insts[i];
     const u32 bits = int_bits(r->m, phi.type);
@@ -1938,10 +1946,14 @@ u16 counts_up(Rebuild* r, u32 b, u32 i) {
         i64 more = 0;
         if (!is_value(v)) return 0;
         const Inst& sum = r->in.insts[op_payload(v) - 1];
+        if (sum.op == OP_ZEXT && r->m->types.data[sum.b].kind == TY_INT) {
+            most = max_of(most, (u64{1} << int_bits(r->m, sum.b)) - 1);
+            continue;
+        }
         if (sum.op != OP_ADD || !(sum.flags & F_NSW) || sum.a != op_value(i + 1) || !int_value(r->m, sum.b, phi.type, &more) || more < 0) return 0;
         most = max_of(most, most_on_way(r, v, at_first, more, phi.type, pairs[2 * k + 1], r->g.order.data[b]));
     }
-    return static_cast<u16>(PHI_NOT_NEGATIVE | most_flags(most));
+    return static_cast<u16>(PHI_NOT_NEGATIVE | most_flags(most, bits));
 }
 
 // Whether phi `k` of a block all of whose edges are written is given the same computation on each, of what is there before:
@@ -1973,8 +1985,8 @@ u16 most_given(const Rebuild* r, const u32* words, u32 pairs, TypeId type) {
     const u32 bits = int_bits(r->m, type);
     if (bits < 8 || bits > 64 || type == T_PTR) return 0;
     u64 most = 0;
-    for (u32 e = 0; e < pairs && most < PHI_MOST_MASK; e++) most = max_of(most, most_of(r->o, r->out, words[2 * e], type));
-    return most_flags(most);
+    for (u32 e = 0; e < pairs && most <= 0xFFFF; e++) most = max_of(most, most_of(r->o, r->out, words[2 * e], type));
+    return most_flags(most, bits);
 }
 
 void write_phis(Rebuild* r, u32 b, bool header) {
@@ -2097,6 +2109,9 @@ void arrive(Rebuild* r, u32 s) {
     Operand* edge = r->incoming + r->first_incoming[s] + u64{e} * width;
     edge[0] = r->here;
     u32 first = r->in.blocks[r->g.order.data[s]].first_inst, block = r->g.order.data[r->here], hint = 0;
+    // (What the branch asks is known on each of its two ways.)
+    const Inst& end = r->out->insts.last();
+    const Operand tested = end.op == OP_CONDBR && end.b != end.type && is_value(end.a) ? end.a : 0;
     for (u32 k = 0; k < r->in_phis[s]; k++) {
         const Inst& phi = r->in.insts[first + k];
         const u32* x = r->in.extra + phi.a;
@@ -2106,6 +2121,7 @@ void arrive(Rebuild* r, u32 s) {
         }
         UC_CHECK(hint < phi.b);
         edge[1 + k] = get(r, x[2 * hint]);
+        if (tested && edge[1 + k] == tested) edge[1 + k] = op_imm(end.b == r->g.order.data[s] ? 1 : 0);
     }
     for (u32 k = r->in_phis[s]; k < r->phi_count[s]; k++) edge[1 + k] = known_now(r, r->current[r->part_phis[r->first_part_phi[s] + k - r->in_phis[s]]]);
 }
@@ -2436,6 +2452,11 @@ void write_call(Rebuild* r, u32 i) {
 
 void write_br(Rebuild* r, u32 block) { put(r, make_inst(OP_BR, T_VOID, block, 0)); }
 
+// Whether the program says that it never comes to the block.
+bool is_never(const Rebuild* r, u32 block) {
+    return r->in.insts[r->in.blocks[block].first_inst].op == OP_UNREACHABLE;
+}
+
 void write_condbr(Rebuild* r, Operand condition, u32 yes, u32 no, u16 flags) {
     if (opt_on(r->o, OPT_BRANCH)) {
         for (u32 steps = 0; steps < 8 && is_value(condition); steps++) {
@@ -2451,6 +2472,13 @@ void write_condbr(Rebuild* r, Operand condition, u32 yes, u32 no, u16 flags) {
         if (known || yes == no || is_undef(r->m, condition)) {
             r->o->stats->changes++;
             write_br(r, known && when ? yes : no);
+            return;
+        }
+        if (is_never(r, yes) || is_never(r, no)) {
+            const u32 to = is_never(r, no) ? yes : no;
+            r->o->stats->changes++;
+            write_br(r, to);
+            if (u32 s = r->g.place[to]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, condition, to == yes ? u8{2} : u8{1}};
             return;
         }
     }
@@ -2478,6 +2506,22 @@ void write_condbr(Rebuild* r, Operand condition, u32 yes, u32 no, u16 flags) {
     if (u32 s = r->g.place[no]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, tested, 1};
 }
 
+// Where a switch never comes to its default, and the numbers go to one or two places, one of these is the default: a jump, or fewer
+// compares. (With more of them a table that need not ask whether the number is in it may be the better.)
+void drop_never(Rebuild* r, u32 at) {
+    u32* y = r->out->extra.data + r->out->insts.data[at].b;
+    if (!y[1] || !is_never(r, y[0])) return;
+    const u32 one = y[3];
+    u32 other = one, ones = 0;
+    for (u32 k = 0; k < y[1]; k++) {
+        const u32 to = y[3 + 2 * k];
+        if (to == one) ones++;
+        else if (other != one && to != other) return;
+        else other = to;
+    }
+    y[0] = 2 * ones >= y[1] ? one : other;
+}
+
 void write_switch(Rebuild* r, u32 i) {
     const Inst& inst = r->in.insts[i];
     const u32* x = r->in.extra + inst.b;
@@ -2497,6 +2541,7 @@ void write_switch(Rebuild* r, u32 i) {
     }
     const u32 at = copy(r, i);
     if (!opt_on(r->o, OPT_BRANCH)) return;
+    drop_never(r, at);
     // (A number that goes where all others do needs no mention, and with one left it is a compare.)
     u32* y = r->out->extra.data + r->out->insts.data[at].b;
     u32 left = 0;
@@ -2567,7 +2612,13 @@ bool write_index(Rebuild* r, u32 i) {
         if (size != 1) index = make(r, OP_MUL, T_I64, index, int_operand(m, T_I64, static_cast<i64>(size)));
         address = make(r, OP_PTRADD, T_I64, address, index);
     });
-    r->map[i] = distance ? make(r, OP_PTRADD, T_I64, address, int_operand(m, T_I64, distance)) : address;
+    if (distance) {
+        Inst last = make_inst(OP_PTRADD, T_I64, address, int_operand(m, T_I64, distance));
+        last.flags = inst.flags;
+        const u32 before = r->out->extra.count;
+        address = settle(r, put(r, last), before);
+    }
+    r->map[i] = address;
     return true;
 }
 
@@ -2752,6 +2803,17 @@ void write_inst(Rebuild* r, u32 i) {
     }
 }
 
+// What a slot of one part, an alloca of `in`, has where block `b` starts, which has just been opened; 0 when that is not known, as
+// where ways meet that leave different values there and nothing reads it after: it has no phi then.
+Operand in_slot_at(const Rebuild* r, u32 b, Operand slot) {
+    const u32 root = r->root[op_payload(slot) - 1];
+    if (!root || r->slots.data[root - 1].parts.count != 1) return 0;
+    const u32 part = r->slots.data[root - 1].first_part;
+    bool known = pred_count(r, b) < 2;
+    for (u32 k = r->first_part_phi[b]; k < r->first_part_phi[b + 1] && !known; k++) known = r->part_phis[k] == part;
+    return known && !is_undef(r->m, r->current[part]) ? r->current[part] : 0;
+}
+
 void write_block(Rebuild* r, u32 b, bool header) {
     r->here = b;
     if (b != 0) body_open(r->out);
@@ -2770,7 +2832,8 @@ void write_block(Rebuild* r, u32 b, bool header) {
         for (; note != notes.end() && note->at == i; note++) {
             DebugNote here = *note;
             here.at = r->out->insts.count;
-            if (is_value(here.value)) here.value = r->map[op_payload(here.value) - 1];
+            if (here.flags & NOTE_IN_SLOT) here.value = in_slot_at(r, b, here.value), here.flags &= ~u32{NOTE_IN_SLOT};
+            else if (is_value(here.value)) here.value = r->map[op_payload(here.value) - 1];
             r->out->notes.push(here);
         }
         r->now = i;

@@ -1,0 +1,10 @@
+// "operator->" for an lvalue, for a const one and for an rvalue.
+struct Q { int a, b, c; };
+struct W {
+    Q q, r, s;
+    Q* operator->() & { return &q; }
+    const Q* operator->() const& { return &s; }
+    Q* operator->() && { return &r; }
+};
+W make() { return W{{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}; }
+int run() { W w = make(); const W& c = w; return w->a + c->b * 10 + make()->c * 100 + static_cast<W&&>(w)->a * 1000; }

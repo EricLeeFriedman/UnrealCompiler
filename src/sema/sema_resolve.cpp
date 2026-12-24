@@ -1143,7 +1143,12 @@ Named read_name(Reader* r, bool* single_param) {
                 if (named.kind == DeclKind::Class && (named.flags & kDeclHidden) && named.target != 0 && (s->p->decls.data[named.target].flags & kDeclTemplated)) {
                     tmpl = template_of_class(s, named.target);
                 }
-                if (named.kind == DeclKind::ClassTemplate && tok_is(s, t, Tok::ColonColon)) tmpl = template_key(s, decl);
+                // (Or alone, "void add(State& s)". What may be an argument for a template
+                // template parameter, "Of<State>", stays the template.)
+                if (named.kind == DeclKind::ClassTemplate && t < s->p->toks.count) {
+                    const Tok after = tok_at(s, t).kind;
+                    if (after == Tok::ColonColon || after == Tok::Amp || after == Tok::AmpAmp || after == Tok::Star || after == Tok::Identifier || after == Tok::RParen) tmpl = template_key(s, decl);
+                }
                 QualType base = tmpl != 0 ? inherited_specialization(s, r->env, tmpl) : 0;
                 if (base != 0) cur = named_type(s, base, name_tok);
             }
@@ -2975,6 +2980,11 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     s->pack_subs.truncate(s->pack_subs.count - call_subs);
     if (as_written || bound) return result;
     if (aside_packs) packs_aside_end(s, aside);
+    // (A handler of an array or a function is one of a pointer, [except.handle]/2.)
+    if (s->p->decls.data[decl].kind == DeclKind::Var && result != 0 && !is_unresolved(s, result)) {
+        const DeclSyntax* handler = syntax_or_null(s, decl);
+        if (handler != nullptr && (handler->extra & kSyntaxHandler)) result = adjust_parameter(s, result);
+    }
     info = info_of(s, decl, inst);
     info->type = result;
     info->align = max_of(info->align, align);

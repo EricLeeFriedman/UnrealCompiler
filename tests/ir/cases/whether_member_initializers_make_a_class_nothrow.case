@@ -1,0 +1,17 @@
+// __is_nothrow_constructible(T) of a T with default member initializers: each member's initializer says
+// whether it may throw, and "= {}" as much as no initializer.
+struct May { May() {} May(const May&) {} ~May() {} };
+struct Not { Not() noexcept {} ~Not() {} };
+struct A { May b = {}; void* s = nullptr; static constexpr int k = 1; };
+struct B { Not b = {}; int c = 1; };
+struct C { Not b; int c; };
+struct D { Not b; C c = {}; int d = sizeof(int); };
+int may() { return 1; }
+int does_not() noexcept { return 1; }
+struct E { int a = may(); };
+struct F { int a = does_not(); };
+struct G { May b = May(); };
+int run() {
+    return __is_nothrow_constructible(A) + 2 * __is_nothrow_constructible(B) + 4 * __is_nothrow_constructible(C) + 8 * __is_nothrow_constructible(D) + 16 * __is_nothrow_constructible(E) +
+           32 * __is_nothrow_constructible(F) + 64 * __is_nothrow_constructible(G) + 128 * noexcept(A()) + 256 * noexcept(B());
+}

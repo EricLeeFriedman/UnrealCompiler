@@ -1,0 +1,54 @@
+namespace std {
+template<class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template<class P = void> struct coroutine_handle;
+template<> struct coroutine_handle<void> {
+  void* p;
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  void* address() const noexcept { return p; }
+  void resume() const { __builtin_coro_resume(p); }
+  void destroy() const { __builtin_coro_destroy(p); }
+  bool done() const { return __builtin_coro_done(p); }
+};
+template<class P> struct coroutine_handle : coroutine_handle<> {
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  static coroutine_handle from_promise(P& x) { coroutine_handle h; h.p = __builtin_coro_promise((char*)&x, alignof(P), true); return h; }
+  P& promise() const { return *(P*)__builtin_coro_promise(this->p, alignof(P), false); }
+};
+struct suspend_always { bool await_ready() const noexcept { return false; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+struct suspend_never { bool await_ready() const noexcept { return true; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+}
+struct Gen {
+  struct promise_type {
+    int v;
+    Gen get_return_object() { return Gen{std::coroutine_handle<promise_type>::from_promise(*this)}; }
+    std::suspend_always initial_suspend() noexcept { return {}; }
+    std::suspend_always final_suspend() noexcept { return {}; }
+    std::suspend_always yield_value(int x) { v = x; return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+  std::coroutine_handle<promise_type> h;
+  int next() { h.resume(); return h.done() ? -1 : h.promise().v; }
+};
+int ev[64]; int ne = 0; void L(int k) { ev[ne++] = k; }
+struct G { int k; G(int k_) : k(k_) { L(k); } ~G() { L(k * 7); } };
+struct Task {
+  struct promise_type {
+    int v = 0;
+    Task get_return_object() { return Task{std::coroutine_handle<promise_type>::from_promise(*this)}; }
+    std::suspend_never initial_suspend() noexcept { return {}; }
+    std::suspend_always final_suspend() noexcept { return {}; }
+    void return_value(int x) { v = x; }
+    void unhandled_exception() {}
+  };
+  std::coroutine_handle<promise_type> h;
+};
+Task f(G g, int n) { co_return g.k * 100 + n; }
+int run() {
+  { Task t = f(G(2), 3); L(t.h.promise().v); t.h.destroy(); }
+  auto lam = [](G g) -> Task { co_return g.k; };
+  { Task t = lam(G(5)); L(t.h.promise().v); t.h.destroy(); }
+  int s = 0;
+  for (int i = 0; i < ne; i++) s = s * 7 + ev[i];
+  return s;
+}

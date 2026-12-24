@@ -1,0 +1,7 @@
+// Whether a class is made without throwing, where its members have initializers in braces.
+template<class T> struct Vec { T*p; Vec() noexcept:p(0){} Vec(const Vec&){} ~Vec(){} }; struct AP { long v; AP(unsigned b,unsigned long long x,bool s=false):v(x){} };
+struct CR { AP lo,up; CR(unsigned w,bool full); CR(const CR&)=default; }; CR::CR(unsigned w,bool f):lo(w,1),up(w,2){}
+struct PA { static constexpr unsigned W=64; struct Call { unsigned long long P=0; CR off{W,true}; Call()=default; }; unsigned long long No=0; CR Use{W,true}; Vec<Call> Calls; PA()=default; PA(int n,const CR&u):No(n),Use(u){} };
+template<class T,class...A> constexpr bool nt = __is_nothrow_constructible(T,A...);
+template<class T,class...A> int f(){ if constexpr (nt<T,A...>) return 1; else return 2; }
+int run(){ return f<PA>()+10*f<PA::Call>()+100*f<Vec<int>>(); }

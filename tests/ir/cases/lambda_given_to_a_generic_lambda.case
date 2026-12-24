@@ -1,0 +1,30 @@
+// Closures given to generic lambdas, made by other generic lambdas and by functions, and called there.
+struct Out { int n = 1; };
+template <class F> auto wrapped(F f) { return [f](unsigned char c) { f(static_cast<char>(c)); return 1; }; }
+template <class F> int called(F f) { return f('a'); }
+int first(Out& o) {
+    auto l = [&](auto p) { return p('b'); };
+    auto q = wrapped([&o](char c) { o.n += c; });
+    return l(q) + l([&o](char c) { o.n += c; return 2; }) + called(wrapped([&o](char c) { o.n -= c; }));
+}
+int second(Out& o) {
+    const auto plain = [&o](unsigned char c) { o.n += c; };
+    const auto one = [plain](auto p) {
+        return [plain, p](unsigned char c) {
+            if (c > 3) {
+                p(static_cast<char>(c));
+                return;
+            }
+            plain(c);
+        };
+    };
+    const auto list = [&o](const auto& f) { f(1); f(9); o.n++; };
+    list(plain);
+    list(one([&o](char c) { o.n *= c; }));
+    return o.n;
+}
+int run() {
+    Out a, b;
+    int f = first(a);
+    return f + 10 * a.n + 100000 * second(b);
+}

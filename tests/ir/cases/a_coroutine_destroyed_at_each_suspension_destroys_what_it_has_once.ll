@@ -253,12 +253,12 @@ L33:
   br label %L2
 L2:
   call void @"??1Noisy@@QEAA@XZ"(ptr %m1)
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L35, label %L36
+  %t55 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t56 = icmp ne ptr %t55, null
+  br i1 %t56, label %L35, label %L36
 L35:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t57 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t55, i64 %t57)
   br label %L36
 L36:
   br label %L3

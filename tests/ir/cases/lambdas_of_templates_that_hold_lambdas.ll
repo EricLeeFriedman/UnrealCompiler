@@ -1,6 +1,15 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
+define internal i32 @"lambda.2"(ptr %closure, i32 %a0) {
+L0:
+  %v77 = alloca i32, align 4
+  store i32 %a0, ptr %v77, align 4
+  %t0 = load i32, ptr %v77, align 4
+  %t1 = mul nsw i32 %t0, 3
+  ret i32 %t1
+}
+
 define internal void @"lambda.4"(ptr %closure) {
 L0:
   %v82 = alloca ptr, align 8
@@ -30,12 +39,74 @@ L0:
   ret i32 %t1
 }
 
+define internal i32 @"lambda.5"(ptr %closure) {
+L0:
+  %v85 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %r0 = load ptr, ptr %c0, align 8
+  store ptr %r0, ptr %v85, align 8
+  %t0 = load ptr, ptr %v85, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = add nsw i32 %t1, 1
+  store i32 %t2, ptr %t0, align 4
+  %t3 = load i32, ptr %t0, align 4
+  ret i32 %t3
+}
+
+define internal i32 @"lambda.9"(ptr %closure, i32 %a0) {
+L0:
+  %v97 = alloca ptr, align 8
+  %v99 = alloca i32, align 4
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v97, align 8
+  store i32 %a0, ptr %v99, align 4
+  %t0 = load ptr, ptr %v97, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = load i32, ptr %v99, align 4
+  %t4 = add nsw i32 %t2, %t3
+  ret i32 %t4
+}
+
+define internal i32 @"lambda.10"(ptr %closure, i32 %a0, i32 %a1) {
+L0:
+  %v102 = alloca i32, align 4
+  %v103 = alloca i32, align 4
+  store i32 %a0, ptr %v102, align 4
+  store i32 %a1, ptr %v103, align 4
+  %t0 = load i32, ptr %v102, align 4
+  %t1 = mul nsw i32 %t0, 10
+  %t2 = load i32, ptr %v103, align 4
+  %t3 = add nsw i32 %t1, %t2
+  ret i32 %t3
+}
+
 define internal i32 @"lambda.11"(ptr %closure) {
 L0:
   %v106 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v106, align 8
   %t0 = load ptr, ptr %v106, align 8
+  %t1 = load i32, ptr %t0, align 4
+  ret i32 %t1
+}
+
+define internal i32 @"lambda.13"(ptr %closure) {
+L0:
+  %v111 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v111, align 8
+  %t0 = load ptr, ptr %v111, align 8
+  %t1 = load i32, ptr %t0, align 4
+  ret i32 %t1
+}
+
+define internal i32 @"lambda.14"(ptr %closure) {
+L0:
+  %v115 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v115, align 8
+  %t0 = load ptr, ptr %v115, align 8
   %t1 = load i32, ptr %t0, align 4
   ret i32 %t1
 }
@@ -71,6 +142,21 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v155, align 8
   %t0 = load ptr, ptr %v155, align 8
+  %t1 = load i32, ptr %t0, align 4
+  ret i32 %t1
+}
+
+define internal i32 @"lambda.25"(ptr %closure) {
+L0:
+  ret i32 1
+}
+
+define internal i32 @"lambda.26"(ptr %closure) {
+L0:
+  %v163 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v163, align 8
+  %t0 = load ptr, ptr %v163, align 8
   %t1 = load i32, ptr %t0, align 4
   ret i32 %t1
 }
@@ -252,6 +338,33 @@ L0:
 
 $"??$compose@V<lambda_1>@?1??t0@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@YA?A_PV<lambda_1>@?1??t0@@YAHXZ@V<lambda_2>@?1??1@YAHXZ@@Z" = comdat any
 
+define internal i32 @"lambda.28"(ptr %closure, i32 %a0) {
+L0:
+  %v30 = alloca ptr, align 8
+  %v33 = alloca i32, align 4
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v30, align 8
+  store i32 %a0, ptr %v33, align 4
+  %t0 = load ptr, ptr %v30, align 8
+  %t1 = load ptr, ptr %v30, align 8
+  %t2 = load i32, ptr %v33, align 4
+  %t3 = call i32 @"lambda.2"(ptr %t1, i32 %t2)
+  %t4 = call i32 @"lambda.2"(ptr %t0, i32 %t3)
+  ret i32 %t4
+}
+
+define linkonce_odr dso_local void @"??$twice@V<lambda_1>@?1??t1@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t1@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+L0:
+  %m0 = alloca [1 x i8], align 1
+  %v30 = alloca [1 x i8], align 1
+  store i8 %a0, ptr %v30, align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v30, i64 1, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
+  ret void
+}
+
+$"??$twice@V<lambda_1>@?1??t1@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t1@@YAHXZ@@Z" = comdat any
+
 define linkonce_odr dso_local void @"??$fin@V<lambda_1>@?2??t3@@YAHXZ@@@YA?A_PV<lambda_1>@?2??t3@@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %ret, i64 %a0) comdat {
 L0:
   %v47 = alloca [8 x i8], align 8
@@ -277,6 +390,105 @@ L1:
 
 $"??1?$Fin@V<lambda_1>@?2??t3@@YAHXZ@@@QEAA@XZ" = comdat any
 
+define internal i32 @"lambda.31"(ptr %closure) {
+L0:
+  %v51 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %r0 = load ptr, ptr %c0, align 8
+  store ptr %r0, ptr %v51, align 8
+  %t0 = load ptr, ptr %v51, align 8
+  %t1 = call i32 @"lambda.5"(ptr %t0)
+  %t2 = add nsw i32 %t1, 1
+  ret i32 %t2
+}
+
+define linkonce_odr dso_local void @"??$byref@V<lambda_1>@?1??t4@@YAHXZ@@@YA?A_PAEAV<lambda_1>@?1??t4@@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %ret, ptr %a0) comdat {
+L0:
+  %m0 = alloca [8 x i8], align 8
+  %v51 = alloca ptr, align 8
+  store ptr %a0, ptr %v51, align 8
+  %t0 = load ptr, ptr %v51, align 8
+  store ptr %t0, ptr %m0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %m0, i64 8, i1 false)
+  ret void
+}
+
+$"??$byref@V<lambda_1>@?1??t4@@YAHXZ@@@YA?A_PAEAV<lambda_1>@?1??t4@@YAHXZ@@Z" = comdat any
+
+define internal i32 @"lambda.33"(ptr %closure, i32 %a0) {
+L0:
+  %v30 = alloca ptr, align 8
+  %v33 = alloca i32, align 4
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v30, align 8
+  store i32 %a0, ptr %v33, align 4
+  %t0 = load ptr, ptr %v30, align 8
+  %t1 = load ptr, ptr %v30, align 8
+  %t2 = load i32, ptr %v33, align 4
+  %t3 = call i32 @"lambda.9"(ptr %t1, i32 %t2)
+  %t4 = call i32 @"lambda.9"(ptr %t0, i32 %t3)
+  ret i32 %t4
+}
+
+define linkonce_odr dso_local void @"??$twice@V<lambda_1>@?2??t9@@YAHXZ@@@YA?A_PV<lambda_1>@?2??t9@@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0) comdat {
+L0:
+  %v30 = alloca ptr, align 8
+  store ptr %a0, ptr %v30, align 8
+  %t0 = load ptr, ptr %v30, align 8
+  %t1 = call ptr @"??0R@@QEAA@AEBU0@@Z"(ptr %ret, ptr %t0)
+  call void @"??1R@@QEAA@XZ"(ptr %a0)
+  ret void
+}
+
+$"??$twice@V<lambda_1>@?2??t9@@YAHXZ@@@YA?A_PV<lambda_1>@?2??t9@@YAHXZ@@Z" = comdat any
+
+define internal i32 @"lambda.35"(ptr %closure, i32 %a0) {
+L0:
+  %v35 = alloca ptr, align 8
+  %v38 = alloca ptr, align 8
+  %v39 = alloca i32, align 4
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v35, align 8
+  %c1 = getelementptr inbounds i8, ptr %closure, i64 4
+  store ptr %c1, ptr %v38, align 8
+  store i32 %a0, ptr %v39, align 4
+  %t0 = load ptr, ptr %v35, align 8
+  %t1 = load i32, ptr %v39, align 4
+  %t2 = load ptr, ptr %v38, align 8
+  %t3 = load i32, ptr %t2, align 4
+  %t4 = call i32 @"lambda.10"(ptr %t0, i32 %t3, i32 %t1)
+  ret i32 %t4
+}
+
+define internal void @"lambda.34"(ptr %closure, ptr sret([8 x i8]) align 4 %ret, i32 %a0) {
+L0:
+  %m0 = alloca [8 x i8], align 4
+  %v35 = alloca ptr, align 8
+  %v38 = alloca i32, align 4
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v35, align 8
+  store i32 %a0, ptr %v38, align 4
+  %t0 = load ptr, ptr %v35, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %t0, i64 1, i1 false)
+  %t1 = getelementptr inbounds i8, ptr %m0, i64 4
+  %t2 = load i32, ptr %v38, align 4
+  store i32 %t2, ptr %t1, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 8, i1 false)
+  ret void
+}
+
+define linkonce_odr dso_local void @"??$curry@V<lambda_1>@?1??t10@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t10@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+L0:
+  %m0 = alloca [1 x i8], align 1
+  %v35 = alloca [1 x i8], align 1
+  store i8 %a0, ptr %v35, align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v35, i64 1, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
+  ret void
+}
+
+$"??$curry@V<lambda_1>@?1??t10@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t10@@YAHXZ@@Z" = comdat any
+
 define internal i32 @"lambda.36"(ptr %closure) {
 L0:
   %v69 = alloca ptr, align 8
@@ -299,6 +511,52 @@ L0:
 }
 
 $"??$wrap@V<lambda_1>@?1??t20@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t20@@YAHXZ@@Z" = comdat any
+
+define internal i32 @"lambda.38"(ptr %closure) {
+L0:
+  %v69 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v69, align 8
+  %t0 = load ptr, ptr %v69, align 8
+  %t1 = call i32 @"lambda.13"(ptr %t0)
+  %t2 = add nsw i32 %t1, 1000
+  ret i32 %t2
+}
+
+define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??t22@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t22@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+L0:
+  %m0 = alloca [4 x i8], align 4
+  %v69 = alloca [4 x i8], align 4
+  store i32 %a0, ptr %v69, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
+  ret void
+}
+
+$"??$wrap@V<lambda_1>@?1??t22@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t22@@YAHXZ@@Z" = comdat any
+
+define internal i32 @"lambda.39"(ptr %closure) {
+L0:
+  %v69 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v69, align 8
+  %t0 = load ptr, ptr %v69, align 8
+  %t1 = call i32 @"lambda.14"(ptr %t0)
+  %t2 = add nsw i32 %t1, 1000
+  ret i32 %t2
+}
+
+define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t23@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+L0:
+  %m0 = alloca [4 x i8], align 4
+  %v69 = alloca [4 x i8], align 4
+  store i32 %a0, ptr %v69, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
+  ret void
+}
+
+$"??$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t23@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.41"(ptr %closure) {
 L0:
@@ -370,6 +628,29 @@ L0:
 
 $"??$wrap@V<lambda_2>@?1??t47@@YAHXZ@@@YA?A_PV<lambda_2>@?1??t47@@YAHXZ@@Z" = comdat any
 
+define internal i32 @"lambda.45"(ptr %closure) {
+L0:
+  %v69 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v69, align 8
+  %t0 = load ptr, ptr %v69, align 8
+  %t1 = call i32 @"lambda.26"(ptr %t0)
+  %t2 = add nsw i32 %t1, 1000
+  ret i32 %t2
+}
+
+define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?3??t50@@YAHXZ@@@YA?A_PV<lambda_1>@?3??t50@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+L0:
+  %m0 = alloca [4 x i8], align 4
+  %v69 = alloca [4 x i8], align 4
+  store i32 %a0, ptr %v69, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
+  ret void
+}
+
+$"??$wrap@V<lambda_1>@?3??t50@@YAHXZ@@@YA?A_PV<lambda_1>@?3??t50@@YAHXZ@@Z" = comdat any
+
 define internal i32 @"lambda.46"(ptr %closure, i32 %a0) {
 L0:
   %v55 = alloca ptr, align 8
@@ -425,6 +706,23 @@ L0:
 
 $"??0R@@QEAA@AEBU0@@Z" = comdat any
 
+define linkonce_odr dso_local void @"??1R@@QEAA@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %t0, align 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = add nsw i32 %t2, -1
+  store i32 %t3, ptr %t1, align 4
+  br label %L1
+L1:
+  %t4 = load ptr, ptr %this.addr, align 8
+  ret void
+}
+
+$"??1R@@QEAA@XZ" = comdat any
+
 define internal i32 @"lambda.47"(ptr %closure) {
 L0:
   %v69 = alloca ptr, align 8
@@ -447,6 +745,50 @@ L0:
 }
 
 $"??$wrap@V<lambda_1>@?1??t24@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t24@@YAHXZ@@Z" = comdat any
+
+define internal i32 @"lambda.48"(ptr %closure) {
+L0:
+  ret i32 4
+}
+
+define internal i32 @"lambda.49"(ptr %closure) {
+L0:
+  %v69 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v69, align 8
+  %t0 = load ptr, ptr %v69, align 8
+  %t1 = call i32 @"lambda.25"(ptr %t0)
+  %t2 = add nsw i32 %t1, 1000
+  ret i32 %t2
+}
+
+define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t48@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+L0:
+  %m0 = alloca [1 x i8], align 1
+  %v69 = alloca [1 x i8], align 1
+  store i8 %a0, ptr %v69, align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 1, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
+  ret void
+}
+
+$"??$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t48@@YAHXZ@@Z" = comdat any
+
+define internal i32 @"lambda.50"(ptr %closure) {
+L0:
+  ret i32 5
+}
+
+define internal i32 @"lambda.51"(ptr %closure) {
+L0:
+  %this.addr = alloca ptr, align 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
+  %this = load ptr, ptr %this.at, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load i32, ptr %t0, align 4
+  ret i32 %t1
+}
 
 define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
 L0:
@@ -500,12 +842,17 @@ L0:
   ret i32 %t2
 }
 
-define internal i32 @"lambda.2"(ptr %closure, i32 %a0) {
+define dso_local i32 @"?t1@@YAHXZ"() {
 L0:
-  %v77 = alloca i32, align 4
-  store i32 %a0, ptr %v77, align 4
-  %t0 = load i32, ptr %v77, align 4
-  %t1 = mul nsw i32 %t0, 3
+  %m0 = alloca [1 x i8], align 1
+  %m1 = alloca [1 x i8], align 1
+  %m2 = alloca [1 x i8], align 1
+  %v76 = alloca [1 x i8], align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
+  %t0 = load i8, ptr %m0, align 1
+  call void @"??$twice@V<lambda_1>@?1??t1@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t1@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %m2, i8 %t0)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v76, ptr align 1 %m2, i64 1, i1 false)
+  %t1 = call i32 @"lambda.28"(ptr %v76, i32 2)
   ret i32 %t1
 }
 
@@ -522,17 +869,22 @@ L0:
   ret i32 %t3
 }
 
-define internal i32 @"lambda.5"(ptr %closure) {
+define dso_local i32 @"?t4@@YAHXZ"() {
 L0:
-  %v85 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  %r0 = load ptr, ptr %c0, align 8
-  store ptr %r0, ptr %v85, align 8
-  %t0 = load ptr, ptr %v85, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = add nsw i32 %t1, 1
-  store i32 %t2, ptr %t0, align 4
-  %t3 = load i32, ptr %t0, align 4
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
+  %v85 = alloca i32, align 4
+  %v86 = alloca [8 x i8], align 8
+  %v87 = alloca [8 x i8], align 8
+  store i32 5, ptr %v85, align 4
+  store ptr %v85, ptr %m0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v86, ptr align 8 %m0, i64 8, i1 false)
+  call void @"??$byref@V<lambda_1>@?1??t4@@YAHXZ@@@YA?A_PAEAV<lambda_1>@?1??t4@@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %m1, ptr %v86)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v87, ptr align 8 %m1, i64 8, i1 false)
+  %t0 = call i32 @"lambda.31"(ptr %v87)
+  %t1 = mul nsw i32 %t0, 10
+  %t2 = call i32 @"lambda.31"(ptr %v87)
+  %t3 = add nsw i32 %t1, %t2
   ret i32 %t3
 }
 
@@ -563,30 +915,44 @@ L0:
   ret i32 7
 }
 
-define internal i32 @"lambda.9"(ptr %closure, i32 %a0) {
+define dso_local i32 @"?t9@@YAHXZ"() {
 L0:
-  %v97 = alloca ptr, align 8
-  %v99 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v97, align 8
-  store i32 %a0, ptr %v99, align 4
-  %t0 = load ptr, ptr %v97, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = load i32, ptr %v99, align 4
-  %t4 = add nsw i32 %t2, %t3
-  ret i32 %t4
+  %m0 = alloca [16 x i8], align 8
+  %v95 = alloca i32, align 4
+  %v96 = alloca i32, align 4
+  %v97 = alloca [16 x i8], align 8
+  %v98 = alloca [16 x i8], align 8
+  store i32 0, ptr %v95, align 4
+  %t0 = call ptr @"??0R@@QEAA@PEAH@Z"(ptr %v97, ptr %v95)
+  %t1 = call ptr @"??0R@@QEAA@AEBU0@@Z"(ptr %m0, ptr %v97)
+  call void @"??$twice@V<lambda_1>@?2??t9@@YAHXZ@@@YA?A_PV<lambda_1>@?2??t9@@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %v98, ptr %m0)
+  %t2 = call i32 @"lambda.33"(ptr %v98, i32 1)
+  store i32 %t2, ptr %v96, align 4
+  call void @"??1R@@QEAA@XZ"(ptr %v98)
+  call void @"??1R@@QEAA@XZ"(ptr %v97)
+  %t3 = load i32, ptr %v96, align 4
+  %t4 = mul nsw i32 %t3, 10
+  %t5 = load i32, ptr %v95, align 4
+  %t6 = add nsw i32 %t4, %t5
+  ret i32 %t6
 }
 
-define internal i32 @"lambda.10"(ptr %closure, i32 %a0, i32 %a1) {
+define dso_local i32 @"?t10@@YAHXZ"() {
 L0:
-  %v102 = alloca i32, align 4
-  %v103 = alloca i32, align 4
-  store i32 %a0, ptr %v102, align 4
-  store i32 %a1, ptr %v103, align 4
-  %t0 = load i32, ptr %v102, align 4
-  %t1 = mul nsw i32 %t0, 10
-  %t2 = load i32, ptr %v103, align 4
+  %m0 = alloca [1 x i8], align 1
+  %m1 = alloca [1 x i8], align 1
+  %m2 = alloca [1 x i8], align 1
+  %m3 = alloca [8 x i8], align 4
+  %v101 = alloca [1 x i8], align 1
+  %v104 = alloca [8 x i8], align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
+  %t0 = load i8, ptr %m0, align 1
+  call void @"??$curry@V<lambda_1>@?1??t10@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t10@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %m2, i8 %t0)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v101, ptr align 1 %m2, i64 1, i1 false)
+  call void @"lambda.34"(ptr %v101, ptr sret([8 x i8]) align 4 %m3, i32 1)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v104, ptr align 4 %m3, i64 8, i1 false)
+  %t1 = call i32 @"lambda.35"(ptr %v104, i32 2)
+  %t2 = call i32 @"lambda.35"(ptr %v104, i32 3)
   %t3 = add nsw i32 %t1, %t2
   ret i32 %t3
 }
@@ -619,14 +985,24 @@ L0:
   ret i32 %t1
 }
 
-define internal i32 @"lambda.13"(ptr %closure) {
+define dso_local i32 @"?t22@@YAHXZ"() {
 L0:
-  %v111 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v111, align 8
-  %t0 = load ptr, ptr %v111, align 8
-  %t1 = load i32, ptr %t0, align 4
-  ret i32 %t1
+  %m0 = alloca [4 x i8], align 4
+  %m1 = alloca [4 x i8], align 4
+  %m2 = alloca [4 x i8], align 4
+  %v111 = alloca i32, align 4
+  %v112 = alloca [4 x i8], align 4
+  %v113 = alloca [4 x i8], align 4
+  store i32 4, ptr %v111, align 4
+  %t0 = load i32, ptr %v111, align 4
+  store i32 %t0, ptr %m0, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v112, ptr align 4 %m0, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v112, i64 4, i1 false)
+  %t1 = load i32, ptr %m1, align 4
+  call void @"??$wrap@V<lambda_1>@?1??t22@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t22@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %m2, i32 %t1)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v113, ptr align 4 %m2, i64 4, i1 false)
+  %t2 = call i32 @"lambda.38"(ptr %v113)
+  ret i32 %t2
 }
 
 define internal i32 @"lambda.16"(ptr %closure) {
@@ -690,42 +1066,42 @@ L0:
   ret i32 1
 }
 
-define internal i32 @"lambda.26"(ptr %closure) {
+define dso_local i32 @"?t50@@YAHXZ"() {
 L0:
-  %v163 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v163, align 8
-  %t0 = load ptr, ptr %v163, align 8
-  %t1 = load i32, ptr %t0, align 4
-  ret i32 %t1
+  %m0 = alloca [4 x i8], align 4
+  %m1 = alloca [4 x i8], align 4
+  %m2 = alloca [4 x i8], align 4
+  %v162 = alloca i32, align 4
+  %v163 = alloca i32, align 4
+  %v164 = alloca [4 x i8], align 4
+  store i32 0, ptr %v162, align 4
+  store i32 0, ptr %v163, align 4
+  br label %L1
+L1:
+  %t0 = load i32, ptr %v163, align 4
+  %t1 = icmp slt i32 %t0, 3
+  br i1 %t1, label %L2, label %L4
+L2:
+  %t2 = load i32, ptr %v163, align 4
+  store i32 %t2, ptr %m1, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 4, i1 false)
+  %t3 = load i32, ptr %m0, align 4
+  call void @"??$wrap@V<lambda_1>@?3??t50@@YAHXZ@@@YA?A_PV<lambda_1>@?3??t50@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %m2, i32 %t3)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v164, ptr align 4 %m2, i64 4, i1 false)
+  %t4 = call i32 @"lambda.45"(ptr %v164)
+  %t5 = load i32, ptr %v162, align 4
+  %t6 = add nsw i32 %t5, %t4
+  store i32 %t6, ptr %v162, align 4
+  br label %L3
+L3:
+  %t7 = load i32, ptr %v163, align 4
+  %t8 = add nsw i32 %t7, 1
+  store i32 %t8, ptr %v163, align 4
+  br label %L1
+L4:
+  %t9 = load i32, ptr %v162, align 4
+  ret i32 %t9
 }
-
-define internal i32 @"lambda.28"(ptr %closure, i32 %a0) {
-L0:
-  %v30 = alloca ptr, align 8
-  %v33 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v30, align 8
-  store i32 %a0, ptr %v33, align 4
-  %t0 = load ptr, ptr %v30, align 8
-  %t1 = load ptr, ptr %v30, align 8
-  %t2 = load i32, ptr %v33, align 4
-  %t3 = call i32 @"lambda.2"(ptr %t1, i32 %t2)
-  %t4 = call i32 @"lambda.2"(ptr %t0, i32 %t3)
-  ret i32 %t4
-}
-
-define linkonce_odr dso_local void @"??$twice@V<lambda_1>@?1??t1@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t1@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  %v30 = alloca [1 x i8], align 1
-  store i8 %a0, ptr %v30, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v30, i64 1, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
-  ret void
-}
-
-$"??$twice@V<lambda_1>@?1??t1@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t1@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.30"(ptr %closure, i32 %a0) {
 L0:
@@ -773,31 +1149,6 @@ L0:
 }
 
 $"??$curry@V<lambda_1>@?1??t2@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t2@@YAHXZ@@Z" = comdat any
-
-define internal i32 @"lambda.31"(ptr %closure) {
-L0:
-  %v51 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  %r0 = load ptr, ptr %c0, align 8
-  store ptr %r0, ptr %v51, align 8
-  %t0 = load ptr, ptr %v51, align 8
-  %t1 = call i32 @"lambda.5"(ptr %t0)
-  %t2 = add nsw i32 %t1, 1
-  ret i32 %t2
-}
-
-define linkonce_odr dso_local void @"??$byref@V<lambda_1>@?1??t4@@YAHXZ@@@YA?A_PAEAV<lambda_1>@?1??t4@@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %ret, ptr %a0) comdat {
-L0:
-  %m0 = alloca [8 x i8], align 8
-  %v51 = alloca ptr, align 8
-  store ptr %a0, ptr %v51, align 8
-  %t0 = load ptr, ptr %v51, align 8
-  store ptr %t0, ptr %m0, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %m0, i64 8, i1 false)
-  ret void
-}
-
-$"??$byref@V<lambda_1>@?1??t4@@YAHXZ@@@YA?A_PAEAV<lambda_1>@?1??t4@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.55"(ptr %closure, i32 %a0) {
 L0:
@@ -911,80 +1262,6 @@ L0:
 
 $"??$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_PV<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V0?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_P0@Z@@Z" = comdat any
 
-define internal i32 @"lambda.33"(ptr %closure, i32 %a0) {
-L0:
-  %v30 = alloca ptr, align 8
-  %v33 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v30, align 8
-  store i32 %a0, ptr %v33, align 4
-  %t0 = load ptr, ptr %v30, align 8
-  %t1 = load ptr, ptr %v30, align 8
-  %t2 = load i32, ptr %v33, align 4
-  %t3 = call i32 @"lambda.9"(ptr %t1, i32 %t2)
-  %t4 = call i32 @"lambda.9"(ptr %t0, i32 %t3)
-  ret i32 %t4
-}
-
-define linkonce_odr dso_local void @"??$twice@V<lambda_1>@?2??t9@@YAHXZ@@@YA?A_PV<lambda_1>@?2??t9@@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0) comdat {
-L0:
-  %v30 = alloca ptr, align 8
-  store ptr %a0, ptr %v30, align 8
-  %t0 = load ptr, ptr %v30, align 8
-  %t1 = call ptr @"??0R@@QEAA@AEBU0@@Z"(ptr %ret, ptr %t0)
-  call void @"??1R@@QEAA@XZ"(ptr %a0)
-  ret void
-}
-
-$"??$twice@V<lambda_1>@?2??t9@@YAHXZ@@@YA?A_PV<lambda_1>@?2??t9@@YAHXZ@@Z" = comdat any
-
-define internal i32 @"lambda.35"(ptr %closure, i32 %a0) {
-L0:
-  %v35 = alloca ptr, align 8
-  %v38 = alloca ptr, align 8
-  %v39 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v35, align 8
-  %c1 = getelementptr inbounds i8, ptr %closure, i64 4
-  store ptr %c1, ptr %v38, align 8
-  store i32 %a0, ptr %v39, align 4
-  %t0 = load ptr, ptr %v35, align 8
-  %t1 = load i32, ptr %v39, align 4
-  %t2 = load ptr, ptr %v38, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = call i32 @"lambda.10"(ptr %t0, i32 %t3, i32 %t1)
-  ret i32 %t4
-}
-
-define internal void @"lambda.34"(ptr %closure, ptr sret([8 x i8]) align 4 %ret, i32 %a0) {
-L0:
-  %m0 = alloca [8 x i8], align 4
-  %v35 = alloca ptr, align 8
-  %v38 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v35, align 8
-  store i32 %a0, ptr %v38, align 4
-  %t0 = load ptr, ptr %v35, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %t0, i64 1, i1 false)
-  %t1 = getelementptr inbounds i8, ptr %m0, i64 4
-  %t2 = load i32, ptr %v38, align 4
-  store i32 %t2, ptr %t1, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 8, i1 false)
-  ret void
-}
-
-define linkonce_odr dso_local void @"??$curry@V<lambda_1>@?1??t10@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t10@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  %v35 = alloca [1 x i8], align 1
-  store i8 %a0, ptr %v35, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v35, i64 1, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
-  ret void
-}
-
-$"??$curry@V<lambda_1>@?1??t10@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t10@@YAHXZ@@Z" = comdat any
-
 define internal i32 @"lambda.37"(ptr %closure) {
 L0:
   %v69 = alloca ptr, align 8
@@ -1007,29 +1284,6 @@ L0:
 }
 
 $"??$wrap@V<lambda_1>@?1??t21@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t21@@YAHXZ@@Z" = comdat any
-
-define internal i32 @"lambda.38"(ptr %closure) {
-L0:
-  %v69 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v69, align 8
-  %t0 = load ptr, ptr %v69, align 8
-  %t1 = call i32 @"lambda.13"(ptr %t0)
-  %t2 = add nsw i32 %t1, 1000
-  ret i32 %t2
-}
-
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??t22@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t22@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
-L0:
-  %m0 = alloca [4 x i8], align 4
-  %v69 = alloca [4 x i8], align 4
-  store i32 %a0, ptr %v69, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 4, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
-  ret void
-}
-
-$"??$wrap@V<lambda_1>@?1??t22@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t22@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.58"(ptr %closure) {
 L0:
@@ -1077,6 +1331,29 @@ L0:
 
 $"??$wrap@V<lambda_1>@?1??t25@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t25@@YAHXZ@@Z" = comdat any
 
+define internal i32 @"lambda.59"(ptr %closure) {
+L0:
+  %v69 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v69, align 8
+  %t0 = load ptr, ptr %v69, align 8
+  %t1 = call i32 @"lambda.48"(ptr %t0)
+  %t2 = add nsw i32 %t1, 1000
+  ret i32 %t2
+}
+
+define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??ig@@YA@XZ@@@YA?A_PV<lambda_1>@?1??ig@@YA@XZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+L0:
+  %m0 = alloca [1 x i8], align 1
+  %v69 = alloca [1 x i8], align 1
+  store i8 %a0, ptr %v69, align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 1, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
+  ret void
+}
+
+$"??$wrap@V<lambda_1>@?1??ig@@YA@XZ@@@YA?A_PV<lambda_1>@?1??ig@@YA@XZ@@Z" = comdat any
+
 define internal i32 @"lambda.42"(ptr %closure) {
 L0:
   %v69 = alloca ptr, align 8
@@ -1100,33 +1377,74 @@ L0:
 
 $"??$wrap@V<lambda_1>@?1???R1?1??t45@@YAHXZ@QEBA@H@Z@@@YA?A_PV<lambda_1>@?1???R0?1??t45@@YAHXZ@QEBA@H@Z@@Z" = comdat any
 
-define internal i32 @"lambda.45"(ptr %closure) {
+define internal i32 @"lambda.60"(ptr %closure) {
 L0:
   %v69 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v69, align 8
   %t0 = load ptr, ptr %v69, align 8
-  %t1 = call i32 @"lambda.26"(ptr %t0)
+  %t1 = call i32 @"lambda.49"(ptr %t0)
   %t2 = add nsw i32 %t1, 1000
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?3??t50@@YAHXZ@@@YA?A_PV<lambda_1>@?3??t50@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV0?1??t48@@YAHXZ@@Z@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
 L0:
-  %m0 = alloca [4 x i8], align 4
-  %v69 = alloca [4 x i8], align 4
-  store i32 %a0, ptr %v69, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 4, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
+  %m0 = alloca [1 x i8], align 1
+  %v69 = alloca [1 x i8], align 1
+  store i8 %a0, ptr %v69, align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 1, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
   ret void
 }
 
-$"??$wrap@V<lambda_1>@?3??t50@@YAHXZ@@@YA?A_PV<lambda_1>@?3??t50@@YAHXZ@@Z" = comdat any
+$"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV0?1??t48@@YAHXZ@@Z@@Z" = comdat any
 
-define internal i32 @"lambda.48"(ptr %closure) {
+define internal i32 @"lambda.61"(ptr %closure) {
 L0:
-  ret i32 4
+  %v69 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v69, align 8
+  %t0 = load ptr, ptr %v69, align 8
+  %t1 = call i32 @"lambda.50"(ptr %t0)
+  %t2 = add nsw i32 %t1, 1000
+  ret i32 %t2
 }
+
+define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1???RL@?1??t49@@YAHXZ@QEBA@XZ@@@YA?A_PV<lambda_1>@?1???RL@?1??t49@@YAHXZ@QEBA@XZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+L0:
+  %m0 = alloca [1 x i8], align 1
+  %v69 = alloca [1 x i8], align 1
+  store i8 %a0, ptr %v69, align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 1, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
+  ret void
+}
+
+$"??$wrap@V<lambda_1>@?1???RL@?1??t49@@YAHXZ@QEBA@XZ@@@YA?A_PV<lambda_1>@?1???RL@?1??t49@@YAHXZ@QEBA@XZ@@Z" = comdat any
+
+define internal i32 @"lambda.62"(ptr %closure) {
+L0:
+  %v69 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v69, align 8
+  %t0 = load ptr, ptr %v69, align 8
+  %t1 = call i32 @"lambda.51"(ptr %t0)
+  %t2 = add nsw i32 %t1, 1000
+  ret i32 %t2
+}
+
+define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??g@M@@QEAA@XZ@@@YA?A_PV<lambda_1>@?1??g@M@@QEAA@XZ@@Z"(ptr sret([8 x i8]) align 8 %ret, i64 %a0) comdat {
+L0:
+  %m0 = alloca [8 x i8], align 8
+  %v69 = alloca [8 x i8], align 8
+  store i64 %a0, ptr %v69, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %m0, i64 8, i1 false)
+  ret void
+}
+
+$"??$wrap@V<lambda_1>@?1??g@M@@QEAA@XZ@@@YA?A_PV<lambda_1>@?1??g@M@@QEAA@XZ@@Z" = comdat any
 
 define linkonce_odr dso_local void @"?ig@@YA@XZ"(ptr sret([1 x i8]) align 1 %ret) comdat {
 L0:
@@ -1141,11 +1459,6 @@ L0:
 }
 
 $"?ig@@YA@XZ" = comdat any
-
-define internal i32 @"lambda.50"(ptr %closure) {
-L0:
-  ret i32 5
-}
 
 define linkonce_odr dso_local void @"??RL@?1??t49@@YAHXZ@QEBA@XZ"(ptr %this, ptr sret([1 x i8]) align 1 %ret) comdat {
 L0:
@@ -1162,17 +1475,6 @@ L0:
 }
 
 $"??RL@?1??t49@@YAHXZ@QEBA@XZ" = comdat any
-
-define internal i32 @"lambda.51"(ptr %closure) {
-L0:
-  %this.addr = alloca ptr, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
-  %this = load ptr, ptr %this.at, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %t0, align 4
-  ret i32 %t1
-}
 
 define linkonce_odr dso_local void @"?g@M@@QEAA@XZ"(ptr %this, ptr sret([8 x i8]) align 8 %ret) comdat {
 L0:
@@ -1215,6 +1517,29 @@ L0:
 
 $"??0R@@QEAA@PEAH@Z" = comdat any
 
+define internal i32 @"lambda.63"(ptr %closure) {
+L0:
+  %v69 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v69, align 8
+  %t0 = load ptr, ptr %v69, align 8
+  %t1 = call i32 @"lambda.39"(ptr %t0)
+  %t2 = add nsw i32 %t1, 1000
+  ret i32 %t2
+}
+
+define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV1?1??t23@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV0?1??t23@@YAHXZ@@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+L0:
+  %m0 = alloca [4 x i8], align 4
+  %v69 = alloca [4 x i8], align 4
+  store i32 %a0, ptr %v69, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
+  ret void
+}
+
+$"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV1?1??t23@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV0?1??t23@@YAHXZ@@Z@@Z" = comdat any
+
 define internal i32 @"lambda.64"(ptr %closure) {
 L0:
   %v69 = alloca ptr, align 8
@@ -1238,35 +1563,15 @@ L0:
 
 $"??$wrap@V<lambda_3>@?1??t47@@YAHXZ@@@YA?A_PV<lambda_3>@?1??t47@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??1R@@QEAA@XZ"(ptr %this) comdat {
+define internal i32 @"lambda.65"(ptr %closure) {
 L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %t0, align 8
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = add nsw i32 %t2, -1
-  store i32 %t3, ptr %t1, align 4
-  br label %L1
-L1:
-  %t4 = load ptr, ptr %this.addr, align 8
-  ret void
-}
-
-$"??1R@@QEAA@XZ" = comdat any
-
-define dso_local i32 @"?t1@@YAHXZ"() {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [1 x i8], align 1
-  %m2 = alloca [1 x i8], align 1
-  %v76 = alloca [1 x i8], align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
-  %t0 = load i8, ptr %m0, align 1
-  call void @"??$twice@V<lambda_1>@?1??t1@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t1@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %m2, i8 %t0)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v76, ptr align 1 %m2, i64 1, i1 false)
-  %t1 = call i32 @"lambda.28"(ptr %v76, i32 2)
-  ret i32 %t1
+  %v134 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v134, align 8
+  %t0 = load ptr, ptr %v134, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 2
+  ret i32 %t2
 }
 
 define dso_local i32 @"?t2@@YAHXZ"() {
@@ -1281,25 +1586,6 @@ L0:
   call void @"lambda.29"(ptr %m2, ptr sret([8 x i8]) align 4 %m3, i32 3)
   %t1 = call i32 @"lambda.30"(ptr %m3, i32 4)
   ret i32 %t1
-}
-
-define dso_local i32 @"?t4@@YAHXZ"() {
-L0:
-  %m0 = alloca [8 x i8], align 8
-  %m1 = alloca [8 x i8], align 8
-  %v85 = alloca i32, align 4
-  %v86 = alloca [8 x i8], align 8
-  %v87 = alloca [8 x i8], align 8
-  store i32 5, ptr %v85, align 4
-  store ptr %v85, ptr %m0, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v86, ptr align 8 %m0, i64 8, i1 false)
-  call void @"??$byref@V<lambda_1>@?1??t4@@YAHXZ@@@YA?A_PAEAV<lambda_1>@?1??t4@@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %m1, ptr %v86)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v87, ptr align 8 %m1, i64 8, i1 false)
-  %t0 = call i32 @"lambda.31"(ptr %v87)
-  %t1 = mul nsw i32 %t0, 10
-  %t2 = call i32 @"lambda.31"(ptr %v87)
-  %t3 = add nsw i32 %t1, %t2
-  ret i32 %t3
 }
 
 define dso_local i32 @"?t5@@YAHXZ"() {
@@ -1376,48 +1662,6 @@ L0:
   ret i32 %t4
 }
 
-define dso_local i32 @"?t9@@YAHXZ"() {
-L0:
-  %m0 = alloca [16 x i8], align 8
-  %v95 = alloca i32, align 4
-  %v96 = alloca i32, align 4
-  %v97 = alloca [16 x i8], align 8
-  %v98 = alloca [16 x i8], align 8
-  store i32 0, ptr %v95, align 4
-  %t0 = call ptr @"??0R@@QEAA@PEAH@Z"(ptr %v97, ptr %v95)
-  %t1 = call ptr @"??0R@@QEAA@AEBU0@@Z"(ptr %m0, ptr %v97)
-  call void @"??$twice@V<lambda_1>@?2??t9@@YAHXZ@@@YA?A_PV<lambda_1>@?2??t9@@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %v98, ptr %m0)
-  %t2 = call i32 @"lambda.33"(ptr %v98, i32 1)
-  store i32 %t2, ptr %v96, align 4
-  call void @"??1R@@QEAA@XZ"(ptr %v98)
-  call void @"??1R@@QEAA@XZ"(ptr %v97)
-  %t3 = load i32, ptr %v96, align 4
-  %t4 = mul nsw i32 %t3, 10
-  %t5 = load i32, ptr %v95, align 4
-  %t6 = add nsw i32 %t4, %t5
-  ret i32 %t6
-}
-
-define dso_local i32 @"?t10@@YAHXZ"() {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [1 x i8], align 1
-  %m2 = alloca [1 x i8], align 1
-  %m3 = alloca [8 x i8], align 4
-  %v101 = alloca [1 x i8], align 1
-  %v104 = alloca [8 x i8], align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
-  %t0 = load i8, ptr %m0, align 1
-  call void @"??$curry@V<lambda_1>@?1??t10@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t10@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %m2, i8 %t0)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v101, ptr align 1 %m2, i64 1, i1 false)
-  call void @"lambda.34"(ptr %v101, ptr sret([8 x i8]) align 4 %m3, i32 1)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v104, ptr align 4 %m3, i64 8, i1 false)
-  %t1 = call i32 @"lambda.35"(ptr %v104, i32 2)
-  %t2 = call i32 @"lambda.35"(ptr %v104, i32 3)
-  %t3 = add nsw i32 %t1, %t2
-  ret i32 %t3
-}
-
 define dso_local i32 @"?t21@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
@@ -1434,34 +1678,31 @@ L0:
   ret i32 %t2
 }
 
-define dso_local i32 @"?t22@@YAHXZ"() {
+define dso_local i32 @"?t23@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
   %m2 = alloca [4 x i8], align 4
-  %v111 = alloca i32, align 4
-  %v112 = alloca [4 x i8], align 4
-  %v113 = alloca [4 x i8], align 4
-  store i32 4, ptr %v111, align 4
-  %t0 = load i32, ptr %v111, align 4
+  %m3 = alloca [4 x i8], align 4
+  %m4 = alloca [4 x i8], align 4
+  %v115 = alloca i32, align 4
+  %v116 = alloca [4 x i8], align 4
+  %v117 = alloca [4 x i8], align 4
+  %v118 = alloca [4 x i8], align 4
+  store i32 4, ptr %v115, align 4
+  %t0 = load i32, ptr %v115, align 4
   store i32 %t0, ptr %m0, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v112, ptr align 4 %m0, i64 4, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v112, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v116, ptr align 4 %m0, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v116, i64 4, i1 false)
   %t1 = load i32, ptr %m1, align 4
-  call void @"??$wrap@V<lambda_1>@?1??t22@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t22@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %m2, i32 %t1)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v113, ptr align 4 %m2, i64 4, i1 false)
-  %t2 = call i32 @"lambda.38"(ptr %v113)
-  ret i32 %t2
-}
-
-define internal i32 @"lambda.14"(ptr %closure) {
-L0:
-  %v115 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v115, align 8
-  %t0 = load ptr, ptr %v115, align 8
-  %t1 = load i32, ptr %t0, align 4
-  ret i32 %t1
+  call void @"??$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t23@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %m2, i32 %t1)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v117, ptr align 4 %m2, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m3, ptr align 4 %v117, i64 4, i1 false)
+  %t2 = load i32, ptr %m3, align 4
+  call void @"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV1?1??t23@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV0?1??t23@@YAHXZ@@Z@@Z"(ptr sret([4 x i8]) align 4 %m4, i32 %t2)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v118, ptr align 4 %m4, i64 4, i1 false)
+  %t3 = call i32 @"lambda.63"(ptr %v118)
+  ret i32 %t3
 }
 
 define dso_local i32 @"?t24@@YAHXZ"() {
@@ -1497,6 +1738,14 @@ L0:
   call void @"??$wrap@V<lambda_1>@?1??t25@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t25@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %m2, i8 %t0)
   %t1 = call i32 @"lambda.40"(ptr %m2)
   ret i32 %t1
+}
+
+define dso_local i32 @"?t41@@YAHXZ"() {
+L0:
+  %m0 = alloca [1 x i8], align 1
+  call void @"?ig@@YA@XZ"(ptr sret([1 x i8]) align 1 %m0)
+  %t0 = call i32 @"lambda.59"(ptr %m0)
+  ret i32 %t0
 }
 
 define internal i32 @"lambda.17"(ptr %closure, i32 %a0) {
@@ -1560,11 +1809,6 @@ L0:
   ret i32 %t4
 }
 
-define internal i32 @"lambda.25"(ptr %closure) {
-L0:
-  ret i32 1
-}
-
 define dso_local i32 @"?t48@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
@@ -1585,170 +1829,40 @@ L0:
   ret i32 %t3
 }
 
-define dso_local i32 @"?t50@@YAHXZ"() {
-L0:
-  %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
-  %m2 = alloca [4 x i8], align 4
-  %v162 = alloca i32, align 4
-  %v163 = alloca i32, align 4
-  %v164 = alloca [4 x i8], align 4
-  store i32 0, ptr %v162, align 4
-  store i32 0, ptr %v163, align 4
-  br label %L1
-L1:
-  %t0 = load i32, ptr %v163, align 4
-  %t1 = icmp slt i32 %t0, 3
-  br i1 %t1, label %L2, label %L4
-L2:
-  %t2 = load i32, ptr %v163, align 4
-  store i32 %t2, ptr %m1, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 4, i1 false)
-  %t3 = load i32, ptr %m0, align 4
-  call void @"??$wrap@V<lambda_1>@?3??t50@@YAHXZ@@@YA?A_PV<lambda_1>@?3??t50@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %m2, i32 %t3)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v164, ptr align 4 %m2, i64 4, i1 false)
-  %t4 = call i32 @"lambda.45"(ptr %v164)
-  %t5 = load i32, ptr %v162, align 4
-  %t6 = add nsw i32 %t5, %t4
-  store i32 %t6, ptr %v162, align 4
-  br label %L3
-L3:
-  %t7 = load i32, ptr %v163, align 4
-  %t8 = add nsw i32 %t7, 1
-  store i32 %t8, ptr %v163, align 4
-  br label %L1
-L4:
-  %t9 = load i32, ptr %v162, align 4
-  ret i32 %t9
-}
-
-define internal i32 @"lambda.39"(ptr %closure) {
-L0:
-  %v69 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v69, align 8
-  %t0 = load ptr, ptr %v69, align 8
-  %t1 = call i32 @"lambda.14"(ptr %t0)
-  %t2 = add nsw i32 %t1, 1000
-  ret i32 %t2
-}
-
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t23@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
-L0:
-  %m0 = alloca [4 x i8], align 4
-  %v69 = alloca [4 x i8], align 4
-  store i32 %a0, ptr %v69, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 4, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
-  ret void
-}
-
-$"??$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t23@@YAHXZ@@Z" = comdat any
-
-define internal i32 @"lambda.59"(ptr %closure) {
-L0:
-  %v69 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v69, align 8
-  %t0 = load ptr, ptr %v69, align 8
-  %t1 = call i32 @"lambda.48"(ptr %t0)
-  %t2 = add nsw i32 %t1, 1000
-  ret i32 %t2
-}
-
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??ig@@YA@XZ@@@YA?A_PV<lambda_1>@?1??ig@@YA@XZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+define dso_local i32 @"?t49@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %v69 = alloca [1 x i8], align 1
-  store i8 %a0, ptr %v69, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 1, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
-  ret void
+  %m1 = alloca [1 x i8], align 1
+  call void @"??RL@?1??t49@@YAHXZ@QEBA@XZ"(ptr %m0, ptr sret([1 x i8]) align 1 %m1)
+  %t0 = call i32 @"lambda.61"(ptr %m1)
+  ret i32 %t0
 }
 
-$"??$wrap@V<lambda_1>@?1??ig@@YA@XZ@@@YA?A_PV<lambda_1>@?1??ig@@YA@XZ@@Z" = comdat any
-
-define internal i32 @"lambda.61"(ptr %closure) {
-L0:
-  %v69 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v69, align 8
-  %t0 = load ptr, ptr %v69, align 8
-  %t1 = call i32 @"lambda.50"(ptr %t0)
-  %t2 = add nsw i32 %t1, 1000
-  ret i32 %t2
-}
-
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1???RL@?1??t49@@YAHXZ@QEBA@XZ@@@YA?A_PV<lambda_1>@?1???RL@?1??t49@@YAHXZ@QEBA@XZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  %v69 = alloca [1 x i8], align 1
-  store i8 %a0, ptr %v69, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 1, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
-  ret void
-}
-
-$"??$wrap@V<lambda_1>@?1???RL@?1??t49@@YAHXZ@QEBA@XZ@@@YA?A_PV<lambda_1>@?1???RL@?1??t49@@YAHXZ@QEBA@XZ@@Z" = comdat any
-
-define internal i32 @"lambda.62"(ptr %closure) {
-L0:
-  %v69 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v69, align 8
-  %t0 = load ptr, ptr %v69, align 8
-  %t1 = call i32 @"lambda.51"(ptr %t0)
-  %t2 = add nsw i32 %t1, 1000
-  ret i32 %t2
-}
-
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??g@M@@QEAA@XZ@@@YA?A_PV<lambda_1>@?1??g@M@@QEAA@XZ@@Z"(ptr sret([8 x i8]) align 8 %ret, i64 %a0) comdat {
+define linkonce_odr dso_local i32 @"?h@M@@QEAAHXZ"(ptr %this) comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
-  %v69 = alloca [8 x i8], align 8
-  store i64 %a0, ptr %v69, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 8, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %m0, i64 8, i1 false)
-  ret void
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  call void @"?g@M@@QEAA@XZ"(ptr %t0, ptr sret([8 x i8]) align 8 %m0)
+  %t1 = call i32 @"lambda.62"(ptr %m0)
+  ret i32 %t1
 }
 
-$"??$wrap@V<lambda_1>@?1??g@M@@QEAA@XZ@@@YA?A_PV<lambda_1>@?1??g@M@@QEAA@XZ@@Z" = comdat any
+$"?h@M@@QEAAHXZ" = comdat any
 
-define internal i32 @"lambda.49"(ptr %closure) {
+define internal i32 @"lambda.67"(ptr %closure) {
 L0:
   %v69 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v69, align 8
   %t0 = load ptr, ptr %v69, align 8
-  %t1 = call i32 @"lambda.25"(ptr %t0)
+  %t1 = call i32 @"lambda.65"(ptr %t0)
   %t2 = add nsw i32 %t1, 1000
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t48@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  %v69 = alloca [1 x i8], align 1
-  store i8 %a0, ptr %v69, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 1, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
-  ret void
-}
-
-$"??$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t48@@YAHXZ@@Z" = comdat any
-
-define internal i32 @"lambda.63"(ptr %closure) {
-L0:
-  %v69 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v69, align 8
-  %t0 = load ptr, ptr %v69, align 8
-  %t1 = call i32 @"lambda.39"(ptr %t0)
-  %t2 = add nsw i32 %t1, 1000
-  ret i32 %t2
-}
-
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV1?1??t23@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV0?1??t23@@YAHXZ@@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??w@?$Q@H@@QEAA@XZ@@@YA?A_PV<lambda_1>@?1??w@?$Q@H@@QEAA@XZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v69 = alloca [4 x i8], align 4
@@ -1758,18 +1872,7 @@ L0:
   ret void
 }
 
-$"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV1?1??t23@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV0?1??t23@@YAHXZ@@Z@@Z" = comdat any
-
-define internal i32 @"lambda.65"(ptr %closure) {
-L0:
-  %v134 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v134, align 8
-  %t0 = load ptr, ptr %v134, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = mul nsw i32 %t1, 2
-  ret i32 %t2
-}
+$"??$wrap@V<lambda_1>@?1??w@?$Q@H@@QEAA@XZ@@@YA?A_PV<lambda_1>@?1??w@?$Q@H@@QEAA@XZ@@Z" = comdat any
 
 define linkonce_odr dso_local void @"?w@?$Q@H@@QEAA@XZ"(ptr %this, ptr sret([4 x i8]) align 4 %ret) comdat {
 L0:
@@ -1805,6 +1908,16 @@ L0:
 }
 
 $"??$compose@V<lambda_1>@?1???$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_P0@Z@@Z@V1?1???$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_P01@Z@@@YA?A_PV<lambda_1>@?1???$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_PV0?1???$adder@H@@YA?A_PH@Z@V0?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_P0@Z@@Z@2@Z" = comdat any
+
+define linkonce_odr dso_local i32 @"??$run2@V<lambda_1>@?1???$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV1?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@Z@@@YAHV<lambda_1>@?1???$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV0?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV0?1??t48@@YAHXZ@@Z@@Z@@Z"(i8 %a0) comdat {
+L0:
+  %v124 = alloca [1 x i8], align 1
+  store i8 %a0, ptr %v124, align 1
+  %t0 = call i32 @"lambda.60"(ptr %v124)
+  ret i32 %t0
+}
+
+$"??$run2@V<lambda_1>@?1???$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV1?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@Z@@@YAHV<lambda_1>@?1???$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV0?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV0?1??t48@@YAHXZ@@Z@@Z@@Z" = comdat any
 
 define internal i32 @"lambda.69"(ptr %closure, i32 %a0) {
 L0:
@@ -1858,119 +1971,6 @@ L0:
   %t7 = add nsw i32 %t3, %t6
   ret i32 %t7
 }
-
-define dso_local i32 @"?t23@@YAHXZ"() {
-L0:
-  %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
-  %m2 = alloca [4 x i8], align 4
-  %m3 = alloca [4 x i8], align 4
-  %m4 = alloca [4 x i8], align 4
-  %v115 = alloca i32, align 4
-  %v116 = alloca [4 x i8], align 4
-  %v117 = alloca [4 x i8], align 4
-  %v118 = alloca [4 x i8], align 4
-  store i32 4, ptr %v115, align 4
-  %t0 = load i32, ptr %v115, align 4
-  store i32 %t0, ptr %m0, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v116, ptr align 4 %m0, i64 4, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v116, i64 4, i1 false)
-  %t1 = load i32, ptr %m1, align 4
-  call void @"??$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t23@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %m2, i32 %t1)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v117, ptr align 4 %m2, i64 4, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m3, ptr align 4 %v117, i64 4, i1 false)
-  %t2 = load i32, ptr %m3, align 4
-  call void @"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV1?1??t23@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV0?1??t23@@YAHXZ@@Z@@Z"(ptr sret([4 x i8]) align 4 %m4, i32 %t2)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v118, ptr align 4 %m4, i64 4, i1 false)
-  %t3 = call i32 @"lambda.63"(ptr %v118)
-  ret i32 %t3
-}
-
-define dso_local i32 @"?t41@@YAHXZ"() {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  call void @"?ig@@YA@XZ"(ptr sret([1 x i8]) align 1 %m0)
-  %t0 = call i32 @"lambda.59"(ptr %m0)
-  ret i32 %t0
-}
-
-define dso_local i32 @"?t49@@YAHXZ"() {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [1 x i8], align 1
-  call void @"??RL@?1??t49@@YAHXZ@QEBA@XZ"(ptr %m0, ptr sret([1 x i8]) align 1 %m1)
-  %t0 = call i32 @"lambda.61"(ptr %m1)
-  ret i32 %t0
-}
-
-define linkonce_odr dso_local i32 @"?h@M@@QEAAHXZ"(ptr %this) comdat {
-L0:
-  %m0 = alloca [8 x i8], align 8
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  call void @"?g@M@@QEAA@XZ"(ptr %t0, ptr sret([8 x i8]) align 8 %m0)
-  %t1 = call i32 @"lambda.62"(ptr %m0)
-  ret i32 %t1
-}
-
-$"?h@M@@QEAAHXZ" = comdat any
-
-define internal i32 @"lambda.60"(ptr %closure) {
-L0:
-  %v69 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v69, align 8
-  %t0 = load ptr, ptr %v69, align 8
-  %t1 = call i32 @"lambda.49"(ptr %t0)
-  %t2 = add nsw i32 %t1, 1000
-  ret i32 %t2
-}
-
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV0?1??t48@@YAHXZ@@Z@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  %v69 = alloca [1 x i8], align 1
-  store i8 %a0, ptr %v69, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 1, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
-  ret void
-}
-
-$"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV0?1??t48@@YAHXZ@@Z@@Z" = comdat any
-
-define internal i32 @"lambda.67"(ptr %closure) {
-L0:
-  %v69 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v69, align 8
-  %t0 = load ptr, ptr %v69, align 8
-  %t1 = call i32 @"lambda.65"(ptr %t0)
-  %t2 = add nsw i32 %t1, 1000
-  ret i32 %t2
-}
-
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??w@?$Q@H@@QEAA@XZ@@@YA?A_PV<lambda_1>@?1??w@?$Q@H@@QEAA@XZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
-L0:
-  %m0 = alloca [4 x i8], align 4
-  %v69 = alloca [4 x i8], align 4
-  store i32 %a0, ptr %v69, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v69, i64 4, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
-  ret void
-}
-
-$"??$wrap@V<lambda_1>@?1??w@?$Q@H@@QEAA@XZ@@@YA?A_PV<lambda_1>@?1??w@?$Q@H@@QEAA@XZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$run2@V<lambda_1>@?1???$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV1?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@Z@@@YAHV<lambda_1>@?1???$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV0?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV0?1??t48@@YAHXZ@@Z@@Z@@Z"(i8 %a0) comdat {
-L0:
-  %v124 = alloca [1 x i8], align 1
-  store i8 %a0, ptr %v124, align 1
-  %t0 = call i32 @"lambda.60"(ptr %v124)
-  ret i32 %t0
-}
-
-$"??$run2@V<lambda_1>@?1???$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV1?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@Z@@@YAHV<lambda_1>@?1???$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV0?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV0?1??t48@@YAHXZ@@Z@@Z@@Z" = comdat any
 
 define dso_local i32 @"?t43@@YAHXZ"() {
 L0:

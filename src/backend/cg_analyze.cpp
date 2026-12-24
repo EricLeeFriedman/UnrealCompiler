@@ -1424,8 +1424,9 @@ void find_live_ranges(Analysis* an) {
         // (What drops or adds the bits above a value, or takes an address for a number, may be another name for its register.)
         const Inst& made = inst_at(c, op_payload(o) - 1);
         // (Not where the wide one has a register only if the narrow one has the same, and one of its own.)
-        const bool only_for_it = may_be_name(made) && is_value(made.a) && value_of(c, made.a)->var && c->vars[value_of(c, made.a)->var].only_wanted &&
-                                 value_of(c, made.a)->uses == 1;
+        // (`var` of a folded address is no variable.)
+        const Value* of = may_be_name(made) && is_value(made.a) ? value_of(c, made.a) : nullptr;
+        const bool only_for_it = of && !(of->flags & (VF_FOLDED | VF_LAZY)) && of->var && c->vars[of->var].only_wanted && of->uses == 1;
         if (may_be_name(made) && !only_for_it && !(v.flags & VF_CROSS) && an->exact) self(self, made.a, position, at, 0);
     };
     for (u32 k = 0; k < c->order_count; k++) {

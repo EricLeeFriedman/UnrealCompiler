@@ -682,7 +682,15 @@ Operand fold_icmp(Folder* f) {
     if (!has_b && t == T_PTR && (inst->sub == P_EQ || inst->sub == P_NE)) {
         // Two addresses made from one are the same when what was added is.
         Place p = {}, q = {};
-        if (!places_of(f, inst->a, inst->b, &p, &q)) return 0;
+        if (!places_of(f, inst->a, inst->b, &p, &q)) {
+            // Two that are as far from two others are the same when those are, as the members of two objects.
+            const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
+            i64 far = 0, too = 0;
+            if (!x || !y || x->op != OP_PTRADD || y->op != OP_PTRADD || !int_value(m, x->b, x->type, &far) || !int_value(m, y->b, y->type, &too) || far != too) return 0;
+            inst->a = x->a;
+            inst->b = y->a;
+            return fold_icmp(f);
+        }
         if (p.index == q.index && p.scale == q.scale) return op_imm((p.distance == q.distance) == (inst->sub == P_EQ));
         if (p.distance != q.distance) return 0;
         const Place& more = p.index ? p : q;

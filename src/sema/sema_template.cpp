@@ -2745,7 +2745,7 @@ static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Exp
 // (`constructors_only`: the guides its constructors make, not those written for it; then
 // `chosen` is set to the function type, as written, of the constructor whose guide is chosen.)
 static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, const TArg* preset, u32 preset_count,
-                                  u32 guides_before, bool constructors_only = false, Type* chosen = nullptr) {
+                                  u32 guides_before, bool constructors_only = false, Type* chosen = nullptr, const u32* names = nullptr) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
     if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return 0;
@@ -2757,7 +2757,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     // The deduction guides written for it, in its scope ("TStringView(R&&) -> TStringView<...>"):
     // each a function template whose result is the class it makes. (Two that take the
     // arguments: which is better is not followed, unless they make the same class.)
-    if (parent == 0 && !constructors_only) {
+    if (parent == 0 && !constructors_only && names == nullptr) {
         const Decl& td = p->decls.data[tmpl];
         QualType guided = 0;
         Type guided_written = {};  // the guide's function type as written, where it is a template's
@@ -2889,6 +2889,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     QualType result = 0;
     Type result_type = {};
     u32 steps = 0;
+    if (names != nullptr && constructors != nullptr && *constructors != 0) return 0;
     for (u32 x = constructors != nullptr ? *constructors : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
@@ -3108,7 +3109,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         u32 i = 0;
         bool fits = true;
         bool packed = false;
-        if (const DeclSyntax* sx = syntax_or_null(s, aggregate); sx != nullptr && sx->spec_end != 0) {
+        if (const DeclSyntax* sx = syntax_or_null(s, aggregate); names == nullptr && sx != nullptr && sx->spec_end != 0) {
             // (The bases as written: up to the ":" that begins them, then each separated by ",".)
             u32 end = sx->spec_end;
             u32 t = sx->spec_first + 1;
@@ -3167,6 +3168,8 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             const Decl& fd = p->decls.data[c];
             if (fd.kind == DeclKind::Class && (fd.reserved & kClassAnonymousMember)) return 0;
             if (fd.kind != DeclKind::Field) continue;
+            // (A designated list names its fields, in their order; one not named deduces nothing.)
+            if (names != nullptr && fd.name != names[i]) continue;
             if ((fd.flags & kDeclPack) || args[i].type == 0 || args[i].is_list) return 0;
             QualType param = decl_type_written(s, c);
             if (param == 0) return 0;
@@ -3221,6 +3224,11 @@ bool class_arguments_not_deducible_from_nothing(Sema* s, u32 tmpl) {
         if (pd.kind != DeclKind::TemplateTypeParam && pd.kind != DeclKind::TemplateValueParam) return false;
     }
     return false;
+}
+
+QualType deduce_designated_class(Sema* s, u32 tmpl, u32 parent, const Expr* args, const u32* names, u32 argc, u32 tok) {
+    if (s->p->decls.data[tmpl].kind != DeclKind::ClassTemplate || argc == 0) return 0;
+    return deduce_class_with(s, tmpl, parent, args, argc, tok, nullptr, 0, 0, false, nullptr, names);
 }
 
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, u32 guides_before) {

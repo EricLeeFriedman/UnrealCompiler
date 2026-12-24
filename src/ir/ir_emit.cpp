@@ -19917,6 +19917,21 @@ static Val expr_here(Emit* e, u32 node) {
                 s->pack_subs.truncate(s->pack_subs.count - pushed);
                 if (evaluated) return constant_of(e, typed.type, value);
             }
+            if (!p->lang_c && n.first != 0) {
+                // (Of a closure another function writes, "sizeof(make(2.0))": laid out from there.)
+                const Node& of = p->nodes.data[n.first];
+                QualType sized = of.kind == NodeKind::Type ? read_type_id(s, of.tok, of.extra, e->typer.env) : body_expr(&e->typer, n.first).type;
+                if (sized != 0 && !is_unresolved(s, sized)) {
+                    if (is_reference(s, sized)) sized = canonical_type(s, sized).a;
+                    u64 bytes = 0;
+                    u32 bytes_align = 0;
+                    if (!sema_size_align(s, sized, &bytes, &bytes_align, &why) && why == Why::Closure && closures_in_args(e, sized, 0) &&
+                        sema_size_align(s, sized, &bytes, &bytes_align, &why)) {
+                        return constant(e, typed.type, bytes);
+                    }
+                    if (e->why != nullptr) return Val{};
+                }
+            }
             // Of an expression the evaluator does not follow (a string literal): its type's size.
             Expr operand = n.first != 0 && p->nodes.data[n.first].kind != NodeKind::Type ? body_expr(&e->typer, n.first) : Expr{};
             if (p->lang_c && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Type) {
@@ -26390,6 +26405,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             if (made) named = use.param;
             // (Of an empty pack there is nothing to capture.)
             if (in.kind != NodeKind::Name && e->pack_param != 0 && e->pack_count == 0) return;
+            u32 elements = 0;
+            if (param_pack_count(s, init_capture_source(p, decl), e->typer.env.inst, &elements) && elements == 0) return;
             if (named == 0 || named != e->pack_param) {
                 fail(e, "a lambda's capture pack initialized from anything but the function's parameter pack");
                 return;

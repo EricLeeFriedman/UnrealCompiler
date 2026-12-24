@@ -245,8 +245,8 @@ known from there on. So do the notes of code that is gone, in what comes after i
   place, so that it is another number, makes it a new one or forgets its notes (`forget_notes`).
 - When in doubt a variable is not known. `variable_test.py` finds what is shown and wrong.
 
-Of the variables in 50 of our own source files 77% have a place somewhere; of LLVM's at `-O2`, 69%. It costs a quarter to
-a third of the time that optimizing and writing the code takes, and a third more in object size.
+Of the variables in 50 of our own source files 77% have a place somewhere; of LLVM's at `-O2`, 69%. It takes 40%
+more time to optimize and generate the code, 28% more for all of the backend, and makes objects a third larger.
 
 ## The code generator
 

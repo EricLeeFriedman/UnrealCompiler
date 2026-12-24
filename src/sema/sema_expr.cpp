@@ -6932,7 +6932,8 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
             if (by_conversion != 0 && target.kind != TypeKind::Pointer && target.kind != TypeKind::Function) {
                 // (Of several, "operator int()" beside it: the one to a pointer.)
                 u32 pointer_inst = 0;
-                const u32 pointer = class_pointer_function(s, type_reference(s, canonical(s, object.type), object.category != kLvalue), &pointer_inst);
+                u32 pointer = class_pointer_function(s, type_reference(s, canonical(s, object.type), object.category != kLvalue), &pointer_inst);
+                if (pointer == 0 && !any_list) pointer = surrogate_function(s, object.type, args, at, &pointer_inst);
                 const QualType gives = pointer != 0 ? conversion_target(s, pointer, pointer_inst) : 0;
                 if (gives != 0 && !is_unresolved(s, gives)) target = canonical_type(s, gives);
                 if (target.kind == TypeKind::LValueRef || target.kind == TypeKind::RValueRef) target = canonical_type(s, target.a);
@@ -17853,6 +17854,10 @@ static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, 
         newest_plain = p->decls.data[newest_plain].prev_named;
         templates_over = true;
     }
+    // (And templates declared before it, "g(T)" then "g(double)".)
+    for (u32 x = tok_is(s, nn.tok + 1, Tok::Less) ? 0 : newest_plain, steps = 0; x != 0 && steps < 64 && !templates_over; x = p->decls.data[x].prev_named, ++steps) {
+        templates_over = p->decls.data[x].kind == DeclKind::FunctionTemplate;
+    }
     if (function_overloads(s, newest_plain, plain, &plain_count, templates_over)) {
         for (u32 i = 0; i < plain_count && i < 4; ++i) {
             fns[i] = plain[i];
@@ -18329,8 +18334,10 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 u32 tmpl = 0;
                 u32 tmpl_inst = 0;
                 const Node& named = p->nodes.data[sets[0].name];
-                if (named.kind == NodeKind::Name && !tok_is(s, named.tok + 1, Tok::Less) && resolve_name(t, named, &tmpl, &tmpl_inst) &&
-                    p->decls.data[tmpl].kind == DeclKind::FunctionTemplate) {
+                bool found = named.kind == NodeKind::Name && !tok_is(s, named.tok + 1, Tok::Less) && resolve_name(t, named, &tmpl, &tmpl_inst);
+                // (The latest declaration of the name may be a plain function.)
+                for (u32 steps = 0; found && tmpl != 0 && p->decls.data[tmpl].kind != DeclKind::FunctionTemplate && steps < 256; ++steps) tmpl = p->decls.data[tmpl].prev_named;
+                if (found && tmpl != 0) {
                     template_at = sets[0].at;
                     template_name = sets[0].name;
                     args[template_at] = prvalue(type_builtin(s, Builtin::NullPtr));
@@ -21599,6 +21606,61 @@ u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
     return found;
 }
 Expr expr_operator_builtin(Sema* s, Tok op, const Expr* operands) { return builtin_binary(s, op, operands[0], operands[1]); }
+// Of several surrogate call functions of one class ([over.call.object]), the conversion function to a pointer or
+// reference to the function that takes `args`: one whose parameters are all at least as exactly the arguments' types as
+// every other viable one's, and better than each. 0 where that is not told (the class's own conversion functions alone).
+u32 surrogate_function(Sema* s, QualType object, const Expr* args, u32 argc, u32* inst) {
+    const Parser* p = s->p;
+    Type c = canonical_type(s, object);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) {
+        object = c.a;
+        c = canonical_type(s, object);
+    }
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || argc > kMaxCallArgs || !class_pattern(s, c.a, c.d, &def, &env, &why)) return 0;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+    const bool is_const = (qt_quals(canonical(s, object)) & kQualConst) != 0;
+    u32 best = 0;
+    u64 best_inexact = 0;  // (bit i: argument i needs a conversion)
+    bool tied = false;
+    for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 32; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) return 0;
+        const QualType gives = conversion_target(s, x, env);
+        if (gives == 0 || is_unresolved(s, gives)) return 0;
+        Type g = canonical_type(s, gives);
+        if (g.kind == TypeKind::Pointer || g.kind == TypeKind::LValueRef || g.kind == TypeKind::RValueRef) g = canonical_type(s, g.a);
+        if (g.kind != TypeKind::Function || g.c != argc || (g.flags & (kTypeVariadic | kTypeNoProto))) continue;
+        const QualType own = decl_type(s, x, env);
+        if (is_const && (own == 0 || is_unresolved(s, own) || !(canonical_type(s, own).flags & kTypeConst))) continue;
+        u64 inexact = 0;
+        bool viable = true;
+        for (u32 i = 0; i < argc && viable; ++i) {
+            const QualType param = canonical(s, s->type_lists.data[g.b + i]);
+            if (args[i].type == 0 || is_unresolved(s, args[i].type) || is_unresolved(s, param)) return 0;
+            Type pt = canonical_type(s, param);
+            const QualType bare = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef ? canonical(s, pt.a) : param;
+            if ((canonical(s, args[i].type) & ~kQualMask) == (bare & ~kQualMask)) continue;
+            inexact |= u64{1} << i;
+            viable = expr_converts(s, args[i], param) != 0;
+        }
+        if (!viable) continue;
+        if (best == 0 || (inexact != best_inexact && (inexact & best_inexact) == inexact)) {
+            best = x;
+            best_inexact = inexact;
+            tied = false;
+        } else if (inexact == best_inexact || (inexact & best_inexact) != best_inexact) {
+            tied = true;
+        }
+    }
+    *inst = env;
+    return tied ? 0 : best;
+}
+
 u32 specialized_member_inst(Sema* s, u32 fn) { return member_specialization_inst(s, fn); }
 u32 member_template_specialization_inst(Sema* s, u32 function) { return own_member_template_inst(s, function); }
 

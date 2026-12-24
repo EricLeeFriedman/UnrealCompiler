@@ -1459,6 +1459,9 @@ u32 conversion_named(Sema* s, u32 found, u32 inst, u32 quals, bool rvalue);
 // The one conversion function of class `cls` to a pointer that is not explicit, with the instance
 // it is a member in ("Ref == nullptr" beside its operator bool); 0 if none or several.
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst);
+// Of several conversion functions to a pointer or reference to function, the one for these arguments, a surrogate
+// call function ([over.call.object]). 0 where there is none or it is not told.
+u32 surrogate_function(Sema* s, QualType object, const Expr* args, u32 argc, u32* inst);
 // The same of those to what converts to a number (a scoped enumeration does not): for a cast to
 // a number.
 u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);

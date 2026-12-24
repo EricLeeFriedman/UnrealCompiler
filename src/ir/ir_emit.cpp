@@ -16369,6 +16369,15 @@ Val call_expr(Emit* e, u32 node) {
                 convert = lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No
                               ? class_pointer_function(s, type_reference(s, canonical(s, pointed.type), pointed.category != kLvalue), &convert_inst)
                               : 0;
+                if (convert == 0) {
+                    // (Several: by the arguments.)
+                    Expr given[kMaxCallArgs] = {};
+                    u32 count = 0;
+                    for (u32 arg = p->nodes.data[n.first].next; arg != 0 && count < kMaxCallArgs; arg = p->nodes.data[arg].next) given[count++] = body_expr(&e->typer, arg);
+                    if (lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No) {
+                        convert = surrogate_function(s, pointed.type, given, count, &convert_inst);
+                    }
+                }
                 QualType gives = convert != 0 ? conversion_target(s, convert, convert_inst) : 0;
                 const Type gc = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives) : Type{};
                 const bool to_reference = (gc.kind == TypeKind::LValueRef || gc.kind == TypeKind::RValueRef) && canonical_type(s, gc.a).kind == TypeKind::Function;

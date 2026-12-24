@@ -100,6 +100,13 @@ struct Rebuild {
 
 bool dominates(const Rebuild* r, u32 a, u32 b) { return dominates(&r->g, a, b); }
 u32 pred_count(const Rebuild* r, u32 b) { return r->g.first_pred[b + 1] - r->g.first_pred[b]; }
+// Whether one edge alone enters a block, but for those that go around the loop that starts at it: what is known on that
+// edge is then known in all the block dominates, as values made before it stay the same.
+bool has_one_way_in(const Rebuild* r, u32 b) {
+    u32 ways = 0;
+    for (u32 k = r->g.first_pred[b]; k < r->g.first_pred[b + 1]; k++) ways += r->g.preds[k] < b || !dominates(&r->g, b, r->g.preds[k]);
+    return ways == 1;
+}
 
 // ---- stack slots ----------------------------------------------------------------------------------
 
@@ -1528,8 +1535,8 @@ void write_condbr(Rebuild* r, const Inst& inst) {
     u32 at = put(r, make_inst(OP_CONDBR, no, tested, yes));
     r->out->insts.data[at].flags = inst.flags;
     if (yes == no) return;
-    if (u32 s = r->g.place[yes]; pred_count(r, s) == 1) r->facts[s] = Fact{condition, 2};
-    if (u32 s = r->g.place[no]; pred_count(r, s) == 1) r->facts[s] = Fact{condition, 1};
+    if (u32 s = r->g.place[yes]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, 2};
+    if (u32 s = r->g.place[no]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, 1};
 }
 
 void write_switch(Rebuild* r, u32 i) {

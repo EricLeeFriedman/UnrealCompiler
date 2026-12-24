@@ -7,6 +7,9 @@
 //
 // What moves is what costs something (is_worth_it): an address a load adds up itself, a compare for a branch or a cast
 // that makes no code is done where it is used, and moves only when something that depends on it does.
+//
+// What a round loads from where the round before stored it, as in "*sum += x[i]", stays in a register (Carried): it is
+// loaded once before the loop, and the store stays where it is.
 #include "backend/opt_body.h"
 
 namespace uc::be {
@@ -14,8 +17,15 @@ namespace uc::be {
 namespace {
 
 constexpr u32 MOST_WRITES = 32;  // stores of a loop that are told apart
+constexpr u32 MOST_CARRIED = 4;  // values that a loop keeps from one round to the next instead of loading them back
 
 struct Place { Operand base, object; i64 offset; u64 size; };  // somewhere in memory
+struct Carried {
+    u32 loop;
+    u32 load, store;  // instructions
+    Operand before;   // once the function is written: what is loaded before the loop
+    u32 phi;          // and what is used in it
+};
 struct Loop {
     u32 header;        // a place, as all blocks here
     u32 end;           // past its last block
@@ -39,7 +49,9 @@ struct Hoist {
     u32* found;         // by instruction: the last loop, plus one, in which it did not change
     u8* wanted;
     Place writes[MOST_WRITES];
+    u32 write_of[MOST_WRITES];  // the instruction that does each
     u32 write_count;
+    Array<Carried> carried;     // by loop, as they are gone over
     bool writes_all;    // the loop calls something, or writes more than is told apart
 };
 
@@ -165,9 +177,13 @@ void find_writes(Hoist* h, u32 loop) {
     const Loop& l = h->loops.data[loop];
     h->write_count = 0;
     h->writes_all = false;
-    auto write = [&](Operand address, u64 size) {
-        if (h->write_count == MOST_WRITES) h->writes_all = true;
-        else h->writes[h->write_count++] = place_of(h, address, size);
+    auto write = [&](Operand address, u64 size, u32 by) {
+        if (h->write_count == MOST_WRITES) {
+            h->writes_all = true;
+            return;
+        }
+        h->write_of[h->write_count] = by;
+        h->writes[h->write_count++] = place_of(h, address, size);
     };
     for (u32 b = l.header; b < l.end && !h->writes_all; b++) {
         if (!is_inside(h, h->loop_of[b], loop)) continue;
@@ -178,7 +194,7 @@ void find_writes(Hoist* h, u32 loop) {
                 case OP_LOAD: h->writes_all = (inst.flags & MEM_ORDER) != 0; break;
                 case OP_STORE:
                     if (inst.flags & (MEM_ORDER | MEM_GS | MEM_FS)) h->writes_all = true;
-                    else write(inst.b, type_size(m, inst.type));
+                    else write(inst.b, type_size(m, inst.type), i);
                     break;
                 case OP_CALL: case OP_INVOKE: {
                     const CallWords* call = call_words(h->in.extra, inst);
@@ -192,7 +208,7 @@ void find_writes(Hoist* h, u32 loop) {
                     const CallArg* args = call_args(h->in.extra, inst);
                     i64 size = 0;
                     const bool known = int_value(m, args[2].value, args[2].type, &size) && size >= 0;
-                    write(args[0].value, known ? static_cast<u64>(size) : ~u64{0});
+                    write(args[0].value, known ? static_cast<u64>(size) : ~u64{0}, i);
                     break;
                 }
                 case OP_ATOMICRMW: case OP_CMPXCHG: case OP_FENCE: case OP_VA_ARG: case OP_CATCHPAD: case OP_CLEANUPPAD: h->writes_all = true; break;
@@ -234,6 +250,28 @@ bool may_move_load(const Hoist* h, const Loop& l, u32 i) {
     return true;
 }
 
+// The store of the loop that load `i`, which every round starts with, gets its value from in the round before, or OPT_NONE.
+u32 loads_back(const Hoist* h, const Loop& l, u32 i) {
+    Module* m = h->o->m;
+    const Inst& load = h->in.insts[i];
+    if (h->writes_all || h->at[i] != l.header || l.inner != OPT_NONE || (load.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS))) return OPT_NONE;
+    const u8 kind = m->types.data[load.type].kind;
+    if (kind != TY_INT && kind != TY_PTR && kind != TY_FLOAT && kind != TY_DOUBLE && kind != TY_VECTOR) return OPT_NONE;
+    const Place p = place_of(h, load.a, type_size(m, load.type));
+    u32 store = OPT_NONE;
+    for (u32 k = 0; k < h->write_count; k++) {
+        const Place& w = h->writes[k];
+        if (!may_overlap(h, p, w)) continue;
+        const u32 by = h->write_of[k];
+        const Inst& inst = h->in.insts[by];
+        const bool same = inst.op == OP_STORE && !(inst.flags & MEM_VOLATILE) && inst.type == load.type && w.base == p.base && w.offset == p.offset;
+        // (On every way to the end of a round, and after the load.)
+        if (!same || store != OPT_NONE || !dominates(&h->g, h->at[by], l.ends) || (h->at[by] == l.header && by < i)) return OPT_NONE;
+        store = by;
+    }
+    return store;
+}
+
 // ---- what moves -----------------------------------------------------------------------------------
 
 // Whether an instruction only makes a value, and does so whatever its operands are.
@@ -245,7 +283,7 @@ bool may_move(const Hoist* h, const Loop& l, u32 i) {
             i64 by = 0;
             return int_value(h->o->m, inst.b, inst.type, &by) && by != 0 && by != -1;
         }
-        case OP_CALL: return (callee_flags(h->o, call_words(h->in.extra, inst)) & SYM_PURE) != 0 && !call_words(h->in.extra, inst)->funclet;
+        case OP_CALL: return (callee_flags(h->o, call_words(h->in.extra, inst)) & SYM_PURE) != 0 && inst.sub != TAIL_MUSTTAIL && !call_words(h->in.extra, inst)->funclet;
         case OP_PTRADD: case OP_GEP: case OP_SELECT: return true;
         default: return (inst.op >= OP_ADD && inst.op <= OP_BITCAST) || (inst.op >= OP_EXTRACTVALUE && inst.op <= OP_SHUFFLEVECTOR);
     }
@@ -282,6 +320,7 @@ bool leave_loop(Hoist* h, u32 loop) {
         return Slice<Operand* const>{o->slots.data, o->slots.count};
     };
     find_writes(h, loop);
+    const u32 carried = h->carried.count;
     bool any = false;
     for (u32 i = l.first; i < l.last; i++) {
         if (h->now_in[i] != loop) continue;
@@ -293,11 +332,22 @@ bool leave_loop(Hoist* h, u32 loop) {
             const u32 v = op_payload(*slot) - 1;
             same = same && (h->found[v] == loop + 1 || !is_inside(h, h->now_in[v], loop));
         }
-        if (!same || !may_move(h, l, i)) continue;
+        if (!same) continue;
+        if (!may_move(h, l, i)) {
+            const u32 store = op == OP_LOAD && h->carried.count - carried < MOST_CARRIED ? loads_back(h, l, i) : OPT_NONE;
+            if (store != OPT_NONE && opt_may(o, OPT_HOIST)) h->carried.push(Carried{loop, i, store, 0, 0});
+            continue;
+        }
         h->found[i] = loop + 1;
         any = true;
     }
-    if (!any) return false;
+    for (u32 k = carried; k < h->carried.count; k++) {
+        const u32 load = h->carried.data[k].load;
+        const Operand address = h->in.insts[load].a;
+        if (is_value(address) && h->found[op_payload(address) - 1] == loop + 1) h->wanted[op_payload(address) - 1] = 1;
+        h->out_of[load] = loop;
+    }
+    if (!any) return h->carried.count != carried;
     any = false;
     for (u32 i = l.last; i-- > l.first;) {
         if (h->found[i] != loop + 1) continue;
@@ -312,7 +362,7 @@ bool leave_loop(Hoist* h, u32 loop) {
             if (is_value(*slot) && h->found[op_payload(*slot) - 1] == loop + 1) h->wanted[op_payload(*slot) - 1] = 1;
         }
     }
-    return any;
+    return any || h->carried.count != carried;
 }
 
 // ---- the function written again -------------------------------------------------------------------
@@ -389,11 +439,25 @@ void rewrite(Hoist* h, Body* out) {
         else new_before[h->g.order.data[l.header]] = k + 1;
     }
 
+    Carried** first_carried = push_array_zero<Carried*>(o->scratch, loops);  // by loop, or null; they follow each other
+    for (u32 k = h->carried.count; k-- > 0;) first_carried[h->carried.data[k].loop] = &h->carried.data[k];
+    auto carried_by = [&](u32 loop) {
+        Carried* first = first_carried[loop];
+        u32 n = 0;
+        while (first && first + n < h->carried.data + h->carried.count && first[n].loop == loop) n++;
+        return Slice<Carried>{first, n};
+    };
+    // By block: the loop that starts there, plus one, when it carries something.
+    u32* carries = push_array_zero<u32>(o->scratch, in.block_count);
+    for (const Carried& c : h->carried) carries[h->g.order.data[h->loops.data[c.loop].header]] = c.loop + 1;
+
     // First every number, then the code.
     u32 next = in.arg_count, blocks = 0;
     for (u32 i = 0; i < in.arg_count; i++) w->map[i] = op_value(i + 1);
     auto number = [&](u32 loop) {
         for (u32 k = w->first_moved[loop]; k < w->first_moved[loop + 1]; k++) w->map[w->moved[k]] = op_value(++next);
+        // (In the loop, what is loaded back is a phi.)
+        for (Carried& c : carried_by(loop)) c.before = w->map[c.load];
     };
     for (u32 b = 0; b < in.block_count; b++) {
         if (u32 loop = new_before[b]) {
@@ -404,12 +468,19 @@ void rewrite(Hoist* h, Body* out) {
         }
         w->block[b] = blocks++;
         const Block& block = in.blocks[b];
-        for (u32 i = block.first_inst; i < block.first_inst + block.inst_count - 1; i++) {
+        u32 i = block.first_inst;
+        if (carries[b]) {
+            while (in.insts[i].op == OP_PHI) w->map[i++] = op_value(++next);
+            for (Carried& c : carried_by(carries[b] - 1)) c.phi = next++;
+        }
+        for (; i < block.first_inst + block.inst_count - 1; i++) {
             if (h->out_of[i] == OPT_NONE) w->map[i] = op_value(++next);
         }
         if (at_end[b]) number(at_end[b] - 1);
         w->map[block.first_inst + block.inst_count - 1] = op_value(++next);
     }
+
+    for (const Carried& c : h->carried) w->map[c.load] = op_value(c.phi + 1);
 
     // Operands and blocks are still the old ones here.
     body_init(out, o->scratch, in);
@@ -421,6 +492,9 @@ void rewrite(Hoist* h, Body* out) {
         const Block& block = in.blocks[b];
         for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
             const u32 loc = in.locs ? in.locs[i] : 0;
+            if (carries[b] && in.insts[i].op != OP_PHI && (i == block.first_inst || in.insts[i - 1].op == OP_PHI)) {
+                for (const Carried& c : carried_by(carries[b] - 1)) body_put(out, make_inst(OP_PHI, in.insts[c.load].type, 0, 0), in.locs ? in.locs[c.load] : 0);
+            }
             if (i == block.first_inst + block.inst_count - 1 && at_end[b]) write_moved(w, at_end[b] - 1, loc);
             if (h->out_of[i] == OPT_NONE) body_copy(o, out, in, i, loc);
         }
@@ -474,6 +548,20 @@ void rewrite(Hoist* h, Body* out) {
         if (loop) renumber(w->block[b] - 1, true);
         renumber(w->block[b], false);
     }
+    for (const Carried& c : h->carried) {
+        const Loop& l = h->loops.data[c.loop];
+        const u32 header = h->g.order.data[l.header], first = out->extra.count;
+        const Operand stored = in.insts[c.store].a;
+        out->extra.push(c.before);
+        out->extra.push(l.before != OPT_NONE ? w->block[l.before] : w->block[header] - 1);
+        for (u32 k = h->g.first_pred[l.header]; k < h->g.first_pred[l.header + 1]; k++) {
+            if (!is_inside(h, h->loop_of[h->g.preds[k]], c.loop)) continue;
+            out->extra.push(is_value(stored) ? w->map[op_payload(stored) - 1] : stored);
+            out->extra.push(w->block[h->g.order.data[h->g.preds[k]]]);
+        }
+        out->insts.data[c.phi].a = first;
+        out->insts.data[c.phi].b = (out->extra.count - first) / 2;
+    }
     for (Operand& followed : o->followed) {
         if (is_value(followed)) followed = w->map[op_payload(followed) - 1];
     }
@@ -516,6 +604,7 @@ bool opt_hoist(Opt* o, const View& in, Body* out) {
     }
     h->found = push_array_zero<u32>(o->scratch, in.inst_count);
     h->wanted = push_array_zero<u8>(o->scratch, in.inst_count);
+    h->carried.init(o->scratch, 8);
     any = false;
     for (u32 k = 0; k < h->loops.count; k++) {
         if (!h->loops.data[k].closed) any |= leave_loop(h, k);

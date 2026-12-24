@@ -32,7 +32,7 @@ UC_ASSERT_PLAIN_DATA(Body);
 // What is known of a symbol that is called.
 enum : u8 {
     SYM_NOUNWIND = 1,   // never unwinds
-    SYM_NOMEM = 2,      // an intrinsic that neither reads nor writes memory the program sees
+    SYM_NOMEM = 2,      // it neither reads nor writes memory the program sees, and comes back
     SYM_PURE = 4,       // and whose result depends on its arguments alone
     SYM_INTRINSIC = 8,
     SYM_COUNTS = 16,    // an intrinsic that counts bits: its result is no more than there are

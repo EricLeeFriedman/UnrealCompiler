@@ -613,7 +613,12 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                 u32 at = body_copy(o, out, in, i, loc);
                 o->slots.clear();
                 inst_operand_slots(o->m, out->extra.data, &out->insts.data[at], &o->slots);
-                for (Operand* slot : o->slots) *slot = get(c, *slot);
+                for (Operand* slot : o->slots) {
+                    const bool was_value = is_value(*slot);
+                    *slot = get(c, *slot);
+                    // (A phi that turned out to be a constant: it folds.)
+                    c->again |= was_value && !is_value(*slot) && inst.op <= OP_BITCAST;
+                }
                 // (Made whether it is wanted or not, it promises nothing.)
                 if (is_side) out->insts.data[at].flags = 0;
                 c->map[i] = op_value(at + 1);

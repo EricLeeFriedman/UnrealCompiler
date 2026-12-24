@@ -431,6 +431,7 @@ void order_functions(Driver* d) {
 }
 
 // After a function's last pass: what its callers may know of it.
+constexpr u32 MOST_PURE_BLOCKS = 32;  // of a function that is looked at for whether all it does is to make its result
 void learn(Driver* d, u32 index) {
     Opt* o = &d->opt;
     Module* m = o->m;
@@ -438,6 +439,7 @@ void learn(Driver* d, u32 index) {
     const u32* extra = function_extra(m, &f);
     FnInfo* info = &o->info[index];
     bool unwinds = false, edge_out = false;
+    bool memory = f.block_count > MOST_PURE_BLOCKS, traps = false;  // it may do something with memory; it may divide
     u32 size = 0;
     u64 slots = 0;
     for (u32 i = f.arg_count; i < f.inst_count; i++) {
@@ -450,9 +452,13 @@ void learn(Driver* d, u32 index) {
             }
             case OP_BR: case OP_RET: case OP_UNREACHABLE: case OP_BITCAST: case OP_PTRTOINT: case OP_INTTOPTR: case OP_PHI: break;
             case OP_PTRADD: size += op_kind(inst.b) != OPK_IMM; break;
+            case OP_TRUNC: size += inst.type == T_I1; break;           // (the same register)
+            case OP_ZEXT: size += inst.b != T_I32 && inst.b != T_I1; break;  // (32 bits have zeroes above them, and so has a flag)
             case OP_CALL: case OP_INVOKE: {
                 const CallWords* call = call_words(extra, inst);
                 u8 known = callee_flags(o, call);
+                memory |= !(known & SYM_NOMEM) || inst.op == OP_INVOKE;
+                traps |= !(known & SYM_PURE);
                 size += known & SYM_INTRINSIC ? 1 : 3 + call->arg_count;
                 if (!call_unwinds(o, call)) break;
                 if (inst.op == OP_CALL) unwinds = true;
@@ -470,14 +476,32 @@ void learn(Driver* d, u32 index) {
                 if (inst.b == NO_BLOCK) edge_out = true;
                 else info->inner_unwind = 1;
                 break;
+            case OP_LOAD: case OP_STORE: case OP_ATOMICRMW: case OP_CMPXCHG: case OP_FENCE: case OP_VA_ARG: case OP_INDIRECTBR:
+                memory = true;
+                size++;
+                break;
+            case OP_UDIV: case OP_SDIV: case OP_UREM: case OP_SREM:
+                traps = true;
+                size++;
+                break;
             default: size++; break;
         }
+        if (inst.op == OP_UNREACHABLE || inst.op == OP_ALLOCA || inst.op == OP_CATCHSWITCH || inst.op == OP_CLEANUPPAD) memory = true;
     }
     info->size = size;
     info->straight = f.block_count == 1;
     info->slots = slots < 0xFFFFFFFF ? static_cast<u32>(slots) : 0xFFFFFFFF;
     const Symbol& s = m->symbols.data[f.symbol];
     if (!unwinds && !edge_out && opt_on(o, OPT_UNWIND) && body_is_known(s)) o->sym[f.symbol] |= SYM_NOUNWIND;
+    // (Its blocks are in an order in which only a loop goes back, and one may never end.)
+    for (u32 b = 0; b < f.block_count && !memory; b++) {
+        const Block& block = m->blocks.data[f.first_block + b];
+        Inst end = m->insts.data[f.first_inst + block.first_inst + block.inst_count - 1];
+        o->block_slots.clear();
+        inst_successor_slots(const_cast<u32*>(extra), &end, &o->block_slots);
+        for (const u32* slot : o->block_slots) memory |= *slot <= b;
+    }
+    if (!memory && !unwinds && !edge_out && !f.coro_frame && opt_on(o, OPT_REUSE) && body_is_known(s)) o->sym[f.symbol] |= traps ? SYM_NOMEM : SYM_NOMEM | SYM_PURE;
     if (d->uses[f.symbol] == 1 && d->called_only[f.symbol] && (s.linkage == L_INTERNAL || s.linkage == L_PRIVATE)) info->only_once = 1;
 }
 

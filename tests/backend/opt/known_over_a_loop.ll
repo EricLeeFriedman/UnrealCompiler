@@ -28,6 +28,7 @@ found:
   %again = load ptr, ptr @chain
   %there = getelementptr i32, ptr %again, i32 %at
   %y = load i32, ptr %there
+  store i32 %at, ptr %there                         ; (On the way out: no round comes after it.)
   ret i32 %y
 out:
   ret i32 -1

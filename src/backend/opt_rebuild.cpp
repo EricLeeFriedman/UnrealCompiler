@@ -90,6 +90,8 @@ struct Rebuild {
     Array<u32> writes;    // the instructions that write where their operands say, in the order of the places
     u32* first_write;     // by place, and one more: where its own start in `writes`; null when there are no loops
     u32* first_unknown;   // and how many before it write anything that others know the address of
+    u32* in_loop;         // by place: the last loop, by its start plus one, that it was found to be in
+    u32* loop_blocks;     // room for the places of a loop
     u32* loop_end;      // by place that something later in the order may come back to: the last place of all such, plus one
     // The walk.
     u32 here;           // the block being written, and the instruction of `in`
@@ -2162,6 +2164,8 @@ void find_writes(Rebuild* r) {
     r->writes.init(r->scratch, 64);
     r->first_write = push_array<u32>(r->scratch, u64{n} + 1);
     r->first_unknown = push_array<u32>(r->scratch, u64{n} + 1);
+    r->in_loop = push_array_zero<u32>(r->scratch, n);
+    r->loop_blocks = push_array<u32>(r->scratch, n);
     u32 unknown = 0;
     for (u32 b = 0; b < n; b++) {
         r->first_write[b] = r->writes.count;
@@ -2237,21 +2241,34 @@ Where will_write(const Rebuild* r, const Inst& inst) {
 // What is known before a loop is so at the start of each round, unless something in the loop may write there.
 void keep_over_loop(Rebuild* r, u32 b) {
     constexpr u32 MOST_WRITES = 64;
-    u32 end = b;  // (the last place that a round may get to: no way leads back from after it)
-    for (u32 k = b; k <= end; k++) {
-        for (u32 e = r->g.first_pred[k]; e < r->g.first_pred[k + 1]; e++) end = max_of(end, r->g.preds[e]);
+    // Its blocks are those from which there is a way back to its start. (Others may be between them in the order.)
+    u32 count = 0, writes = 0;
+    bool unknown = false;
+    r->in_loop[b] = b + 1;
+    for (u32 n = 0; n <= count; n++) {
+        const u32 k = n ? r->loop_blocks[n - 1] : b;
+        unknown |= r->first_unknown[k] != r->first_unknown[k + 1];
+        writes += r->first_write[k + 1] - r->first_write[k];
+        for (u32 e = r->g.first_pred[k]; e < r->g.first_pred[k + 1]; e++) {
+            const u32 from = r->g.preds[e];
+            if (from < b || r->in_loop[from] == b + 1) continue;
+            r->in_loop[from] = b + 1;
+            r->loop_blocks[count++] = from;
+        }
     }
-    const u32 first = r->first_write[b], last = r->first_write[end + 1];
-    if (last - first > MOST_WRITES) {
+    if (writes > MOST_WRITES) {
         r->known_count = 0;
         return;
     }
-    if (r->first_unknown[end + 1] != r->first_unknown[b]) forget_shared(r);
-    for (u32 k = first; k < last && r->known_count; k++) {
-        const Inst& inst = r->in.insts[r->writes.data[k]];
-        const Where w = inst.op == OP_VA_ARG ? Where{} : will_write(r, inst);
-        if (inst.op == OP_VA_ARG) r->known_count = 0;
-        else if (w.size) forget(r, w);
+    if (unknown) forget_shared(r);
+    for (u32 n = 0; n <= count && writes; n++) {
+        const u32 k = n ? r->loop_blocks[n - 1] : b;
+        for (u32 w = r->first_write[k]; w < r->first_write[k + 1]; w++) {
+            const Inst& inst = r->in.insts[r->writes.data[w]];
+            const Where to = inst.op == OP_VA_ARG ? Where{} : will_write(r, inst);
+            if (inst.op == OP_VA_ARG) r->known_count = 0;
+            else if (to.size) forget(r, to);
+        }
     }
 }
 

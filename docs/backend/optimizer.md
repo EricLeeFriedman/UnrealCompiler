@@ -248,8 +248,8 @@ past an atomic instruction on another object. A block all of whose ways leave th
 (`find_leaving`, `opt_rebuild.cpp`), may give the slot's address out without its being known to the rest of the function.
 
 **Known over a loop** (`keep_over_loop`, `opt_rebuild.cpp`). What is known of memory before a loop is so in each round, but for what something in the
-loop may write. The rounds are not written yet then, so `find_writes` lists what writes beforehand, by place: a loop is a range of places, and
-whether it has a call is a difference of two counts. An address that is only computed in the loop is known by the object it is in, if that was there before,
+loop may write. The rounds are not written yet then, so `find_writes` lists what writes beforehand, by block, and the loop's blocks are those with a
+way back to its start. An address that is only computed in the loop is known by the object it is in, if that was there before,
 and else may be anywhere. A block from which no way comes back, as one with a check that fails and ends the program, is not asked. More than 64 writes, and nothing is known.
 The table of a hash map is found once for a lookup and what is done with the element.
 

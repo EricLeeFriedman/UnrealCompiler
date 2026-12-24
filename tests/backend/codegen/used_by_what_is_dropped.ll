@@ -1,4 +1,4 @@
-; A comparison and a load used by something that nothing uses, and by a phi or by something else: what is left of their
+; A comparison, a load, a sum or an atomic used by something that nothing uses, and by a phi, a store or a branch: what is left of their
 ; uses is not what was seen last. The exit status is the check that failed.
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc19.33.0"
@@ -51,6 +51,25 @@ done:
   ret i32 %before
 }
 
+define internal i32 @updated(ptr %p, i32 %n) noinline {
+  %v = load i32, ptr %p, align 4
+  %sum = add i32 %v, %n
+  store i32 %sum, ptr %p, align 4
+  %unused = add i32 %sum, 1
+  ret i32 %n
+}
+
+define internal i32 @counted(ptr %p) noinline {
+  %was = atomicrmw sub ptr %p, i32 1 seq_cst, align 4
+  %last = icmp eq i32 %was, 1
+  %unused = add i32 %was, 1
+  br i1 %last, label %yes, label %no
+yes:
+  ret i32 1
+no:
+  ret i32 0
+}
+
 define i32 @main() {
   %a = call i64 @compared(i32 3, i32 2)
   %a.ok = icmp eq i64 %a, 1
@@ -66,7 +85,16 @@ third:
 fourth:
   %d = call i32 @masked(i32 2, i32 13)
   %d.ok = icmp eq i32 %d, 4
-  br i1 %d.ok, label %good, label %bad4
+  br i1 %d.ok, label %fifth, label %bad4
+fifth:
+  %e = call i32 @updated(ptr @number, i32 -4)
+  %e.now = load volatile i32, ptr @number, align 4
+  %e.ok = icmp eq i32 %e.now, 1
+  br i1 %e.ok, label %sixth, label %bad5
+sixth:
+  %f = call i32 @counted(ptr @number)
+  %f.ok = icmp eq i32 %f, 1
+  br i1 %f.ok, label %good, label %bad6
 good:
   ret i32 0
 bad1:
@@ -77,4 +105,8 @@ bad3:
   ret i32 3
 bad4:
   ret i32 4
+bad5:
+  ret i32 5
+bad6:
+  ret i32 6
 }

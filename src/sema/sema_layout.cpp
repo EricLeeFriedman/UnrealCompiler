@@ -267,6 +267,10 @@ void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, 
             u32 m = s->member_fn_list.data[at - 1].decl;
             if (p->decls.data[m].flags & kDeclFriend) continue;
             Entity method = {m, base_inst};
+            // (A function that is not virtual is not overridden, so its signature is not asked:
+            // that of a defaulted "auto operator<=>" needs this class laid out.)
+            bool unsure = false;
+            if (name != kNameDestructor && !(method_facts(s, m, base_inst, &unsure) & kFactVirtual) && !unsure) continue;
             if (name == kNameDestructor || same_signature(s, fn, method, unknown)) {
                 if (method_facts(s, m, base_inst, unknown) & kFactVirtual) {
                     out->push(method);

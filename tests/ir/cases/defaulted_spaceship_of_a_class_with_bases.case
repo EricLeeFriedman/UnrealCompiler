@@ -1,0 +1,5 @@
+namespace std { struct strong_ordering { signed char v; static const strong_ordering less, equal, greater, equivalent; }; inline constexpr strong_ordering strong_ordering::less{-1}; inline constexpr strong_ordering strong_ordering::equal{0}; inline constexpr strong_ordering strong_ordering::equivalent{0}; inline constexpr strong_ordering strong_ordering::greater{1}; inline bool operator<(strong_ordering a, int) { return a.v < 0; } inline bool operator>(strong_ordering a, int) { return a.v > 0; } inline bool operator!=(strong_ordering a, int) { return a.v != 0; } }
+struct B { int x; auto operator<=>(const B&) const = default; };
+struct C { char c[2]; auto operator<=>(const C&) const = default; };
+struct D : B, C { int y; auto operator<=>(const D&) const = default; };
+int run() { D a{{1}, {{'a','b'}}, 2}, b{{1}, {{'a','c'}}, 0}, c{{0}, {{'z','z'}}, 9}; return (a < b) * 1000 + (a > c) * 100 + ((a <=> a).v + 1) * 10 + (b > a); }

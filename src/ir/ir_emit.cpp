@@ -17068,6 +17068,11 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 array_into(e, from, address, field_type);
                 return true;
             }
+            if (!own && literal_for_array(e, from, field_type) != 0) {
+                // (A designated member given a string, ".name = \"abc\"".)
+                array_items_into(e, from, address, field_type, false);
+                return true;
+            }
             if (canonical_type(s, field_type).kind == TypeKind::Array && own) {
                 // An array member with its braces left out: its elements are the items from here
                 // on ("std::array<int, 2> a{1, 2}"). (Not a string, which an array of characters
@@ -19513,13 +19518,24 @@ static void move_construct(Emit* e, u32 node, QualType type, Str from, Str to) {
     }
 }
 
+// The return of the object made at `returned`, as `result` passes it.
+static void co_return_object(Emit* e, Str returned, const Passing& result) {
+    if (result.how == kPassCoerced) {
+        Str value = temp_name(e);
+        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n  ret %s %.*s\n", S(value), reg_type(result.scalar), S(returned), result.align, reg_type(result.scalar), S(value));
+    } else {
+        put(e->out, str_lit("  ret void\n"));
+    }
+    e->terminated = true;
+}
+
 // The coroutine's start, after its parameters are stored: the frame, the promise, the object
 // returned, made at `returned`, and initial_suspend awaited. The parameters (`count` of them, at
 // the slots `params`, of the types listed from `types`, passed as `passed`) passed by address
 // are copied first, as they are the caller's ([dcl.fct.def.coroutine]/13): the copies are
 // destroyed with the frame, and the objects passed when the call that began it returns. The frame
 // is the promise's operator new's, where it has one, given the object too for a `member`.
-static void co_begin(Emit* e, u32 node, Str returned, const u32* params, const Passing* passed, u32 count, u32 types, bool member) {
+static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, const u32* params, const Passing* passed, u32 count, u32 types, bool member) {
     Sema* s = e->s;
     if (!body_coroutine(&e->typer, &e->co)) {
         fail(e, "a coroutine whose promise is not followed");
@@ -19593,6 +19609,26 @@ static void co_begin(Emit* e, u32 node, Str returned, const u32* params, const P
         memory = made.is_lvalue ? load(e, made).text : made.text;
         ensure_block(e);
     }
+    if (e->co.allocation_failure.fn != 0) {
+        // (An operator new that gives no memory: the function returns what the promise says
+        // then, and its body is never begun.)
+        if (used == 0) {
+            fail(e, "a coroutine that says what it returns without memory, but has no operator new of its own");
+            return;
+        }
+        u32 none = e->labels++;
+        u32 some = e->labels++;
+        Str null = temp_name(e);
+        putf(e->out, "  %.*s = icmp eq ptr %.*s, null\n", S(null), S(memory));
+        branch_if(e, null, none, some);
+        begin_block(e, none);
+        call_given(e, node, e->co.allocation_failure.fn, e->co.allocation_failure.inst, e->co.returned.type, nullptr, 0, returned);
+        if (e->why != nullptr) return;
+        destroy_down_to(e, 0);  // (the parameters passed by value)
+        ensure_block(e);
+        co_return_object(e, returned, result);
+        begin_block(e, some);
+    }
     u32 allocated_in = e->block;
     branch(e, begun);
     begin_block(e, begun);
@@ -19620,7 +19656,25 @@ static void co_begin(Emit* e, u32 node, Str returned, const u32* params, const P
             e->clean_at[k] = copy;
         }
     }
-    construct_into(e, e->co.promise, 0, false, e->co_promise);
+    Val made_from[2 + kMaxCallArgs] = {};
+    u32 made_count = 0;
+    CoCall constructor = {};
+    if (coroutine_promise_constructor(&e->typer, e->co, given + 1, given_count - 1, &constructor)) {
+        if (member) {
+            made_from[made_count].text = this_pointer(e);
+            made_from[made_count].type = e->this_class;
+            made_from[made_count++].is_lvalue = true;
+        }
+        for (u32 i = 0; made_count < given_count - 1; ++i, ++made_count) {
+            made_from[made_count] = local_value(e, params[i], s->type_lists.data[types + i]);
+            made_from[made_count].type = given[(member ? 2 : 1) + i].type;
+        }
+        e->call_given = made_from;
+        e->call_given_count = made_count;
+        emit_call(e, node, constructor.fn, constructor.inst, 0, false, nullptr, 0, false, e->co_promise);
+    } else {
+        construct_into(e, e->co.promise, 0, false, e->co_promise);
+    }
     if (e->why != nullptr) return;
     Val promise = co_promise(e);
     if ((canonical(s, e->co.returned.type) & ~kQualMask) != (canonical(s, e->result) & ~kQualMask)) {
@@ -19710,13 +19764,7 @@ static void co_end(Emit* e, u32 node, Str returned, const Passing& result) {
         branch(e, done);
         begin_block(e, done);
     }
-    if (result.how == kPassCoerced) {
-        Str value = temp_name(e);
-        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n  ret %s %.*s\n", S(value), reg_type(result.scalar), S(returned), result.align, reg_type(result.scalar), S(value));
-    } else {
-        put(e->out, str_lit("  ret void\n"));
-    }
-    e->terminated = true;
+    co_return_object(e, returned, result);
 }
 
 // The value of the expression at `node`.
@@ -27819,7 +27867,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             } else {
                 co_returned = result.how == kPassAddress ? str_lit("%ret") : temp_slot(e, result.size, result.align);
                 // (A lambda's promise's operator new is not given the closure, as clang has it.)
-                co_begin(e, ln.last, co_returned, params, passed, count, ft.b, false);
+                co_begin(e, ln.last, co_returned, result, params, passed, count, ft.b, false);
             }
         }
         statement(e, ln.last);
@@ -28003,8 +28051,8 @@ static void compare_members(Emit* e, const RecordLayout& layout, Str self, Str o
     }
 }
 
-// The body of a defaulted operator<=> of a class whose members are numbers, enums, pointers,
-// classes and arrays of those (as semantic analysis gives it a comparison category, one signed
+// The body of a defaulted operator<=> of a class with no virtual base whose members are
+// numbers, enums, pointers, classes and arrays of those (as semantic analysis gives it a comparison category, one signed
 // byte): the members compared in order, the first two that differ deciding: -1 less, 1 greater,
 // and for floating numbers neither -128, unordered as Microsoft's library has it; 0 if all are
 // equal. Members of a class by its operator<=>, whose result's byte, where not 0, is the answer.
@@ -28015,7 +28063,7 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
     u64 size = 0;
     u32 align = 0;
     Why size_why = Why::None;
-    if (layout.base_count != 0 || canonical_type(s, e->result).kind != TypeKind::Record || !sema_size_align(s, e->result, &size, &align, &size_why) || size != 1 ||
+    if (layout.vbase_count != 0 || canonical_type(s, e->result).kind != TypeKind::Record || !sema_size_align(s, e->result, &size, &align, &size_why) || size != 1 ||
         (pass.how != kPassAddress && pass.how != kPassCoerced)) {
         fail(e, "a defaulted operator<=> of a class of this kind");
         return;
@@ -28027,16 +28075,31 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
     u32 decided = 0;
     Str decided_value = {};
     bool any_decided = false;
-    for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
-        u32 field = s->field_decls.data[layout.first_field + i];
+    for (u32 i = 0; i < layout.base_count + layout.field_count && e->why == nullptr; ++i) {
+        // (The bases in order, then the members.)
         bool bit_field = false;
-        if (p->decls.data[field].kind != DeclKind::Field) {
-            fail(e, "a defaulted operator<=> of a class with an unnamed member");
-            return;
+        u64 bits = 0;
+        QualType field_type = 0;
+        if (i < layout.base_count) {
+            const BasePlace base = s->bases.data[layout.first_base + i];
+            Why why = Why::None;
+            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+            if (bl == nullptr) {
+                fail(e, "a defaulted operator<=> of a class whose base is not known");
+                return;
+            }
+            bits = static_cast<u64>(base.offset) * 8;
+            field_type = layout_type(s, bl);
+        } else {
+            u32 field = s->field_decls.data[layout.first_field + i - layout.base_count];
+            if (p->decls.data[field].kind != DeclKind::Field) {
+                fail(e, "a defaulted operator<=> of a class with an unnamed member");
+                return;
+            }
+            field_bit_width(s, field, layout.inst, &bit_field);
+            bits = s->field_offsets.data[layout.first_field + i - layout.base_count];
+            field_type = decl_type(s, field, layout.inst);
         }
-        field_bit_width(s, field, layout.inst, &bit_field);
-        u64 bits = s->field_offsets.data[layout.first_field + i];
-        QualType field_type = decl_type(s, field, layout.inst);
         // (An array: element by element.)
         u64 elements = 1;
         Type ft = field_type != 0 && !is_unresolved(s, field_type) ? canonical_type(s, field_type) : Type{};
@@ -28762,7 +28825,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 fail(e, "a coroutine of this kind");
             } else {
                 co_returned = result.how == kPassAddress ? str_lit("%ret") : temp_slot(e, result.size, result.align);
-                co_begin(e, block, co_returned, params, passed, count, ft.b, has_this);
+                co_begin(e, block, co_returned, result, params, passed, count, ft.b, has_this);
             }
         }
         if (e->is_destructor && e->why == nullptr) {

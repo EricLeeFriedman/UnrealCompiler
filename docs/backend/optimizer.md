@@ -246,6 +246,12 @@ of the two has an answer, and members at one place of two objects are the same w
 past an atomic instruction on another object. A block all of whose ways leave the function by an exception, or end the program
 (`find_leaving`, `opt_rebuild.cpp`), may give the slot's address out without its being known to the rest of the function.
 
+**Known over a loop** (`keep_over_loop`, `opt_rebuild.cpp`). What is known of memory before a loop is so in each round, but for what something in the
+loop may write. The rounds are not written yet then, so `find_writes` lists what writes beforehand, by place: a loop is a range of places, and
+whether it has a call is a difference of two counts. An address that is only computed in the loop is known by the object it is in, if that was there before,
+and else may be anywhere. A block from which no way comes back, as one with a check that fails and ends the program, is not asked. More than 64 writes, and nothing is known.
+The table of a hash map is found once for a lookup and what is done with the element.
+
 **The same on both ways** (`one_computation`, `opt_rebuild.cpp`). What each way into a block computes from the same operands is computed
 once, where they meet, and needs no phi. When it was the address of a member of a slot, the slot may become values then, so the
 function is rebuilt once more. A block that starts with the pad of a handler or a clean-up keeps its phi: nothing else may come before the pad.

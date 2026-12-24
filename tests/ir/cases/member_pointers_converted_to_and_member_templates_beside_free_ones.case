@@ -1,0 +1,122 @@
+// Pointers to members that a class converts to, a member operator template beside a free one, and a class template's
+// arguments deduced through a dependent name.
+
+namespace conversions {
+struct A { int Ai; void fa() { Ai = 5; } }; struct B : public A { void fb() { Ai = 6; } }; struct C : public B {}; struct D : public C {};
+int f(int C::*) { return 2; } int f(int B::*) { return 1; }
+int g(int B::*) { return 3; } int g(int D::*) { return 1; }
+typedef void (A::*pmfa)(); typedef void (B::*pmfb)(); typedef void (C::*pmfc)();
+struct X { operator pmfa() { return &A::fa; } operator pmfb() { return &B::fb; } };
+int h(pmfc p) { C c; c.Ai = 0; (c.*p)(); return c.Ai; }
+struct E1 { operator A*() { static B b; b.Ai = 9; return &b; } }; struct E2 : E1 {};
+struct D1 { int v; operator const D1*() { return this; } }; struct DPtr { operator volatile int D1::*() { return &D1::v; } };
+struct G { template<class T> int g(T**, int = 0) { return 1; } template<class T> static int g(T*) { return 2; } };
+template<class T> struct Q { T v; template<class R> int& operator*(R&) && { static int a = 3; return a; } };
+template<class T, class R> float& operator*(T&&, R&) { static float b = 4; return b; }
+struct R0 {};
+
+int t0() { return f(&A::Ai); }
+int t1() { return g(&A::Ai); }
+int t2() { X x; return h(x); }
+int t3() { E2 c; return c->*&A::Ai; }
+int t4() { E1 c; int A::* p = &A::Ai; return c->*p; }
+int t5() { D1 d; d.v = 7; DPtr p; return d->*p; }
+int t6() { G a; int** p = 0; return a.g(p); }
+int t7() { R0 a; Q<R0> b; float& r = b * a; return (int)r; }
+int t8() { R0 a; int& r = Q<R0>() * a; return r; }
+int t9() { E1 c; int A::* p = &A::Ai; (c->*p) = 4; return 1; }
+int t10() { D1 d; d.v = 7; int D1::* p = &D1::v; return d->*p; }
+int t11() { D1 d; d.v = 7; D1* q = &d; DPtr p; return q->*p; }
+}
+
+namespace written_out {
+struct D1 { int v; }; struct DPtr { operator volatile int D1::*() { return &D1::v; } }; struct EPtr { operator int D1::*() { return &D1::v; } };
+struct FPtr { int D1::*p; operator int D1::*() const { return p; } };
+
+int t0() { D1 d; d.v = 7; D1* q = &d; EPtr p; return q->*p; }
+int t1() { D1 d; d.v = 7; D1* q = &d; DPtr p; return q->*p; }
+int t2() { D1 d; d.v = 7; D1* q = &d; FPtr p = {&D1::v}; q->*p = 9; return d.v; }
+int t3() { EPtr p; int D1::*m = p; D1 d; d.v = 5; return d.*m; }
+}
+
+namespace named {
+struct D1 { int v; }; typedef int D1::*M; struct EPtr { operator M() { return &D1::v; } };
+struct F { operator int D1::*(); }; F::operator int D1::*() { return &D1::v; }
+
+int t0() { D1 d; d.v = 7; D1* q = &d; EPtr p; return q->*p; }
+int t1() { EPtr p; int D1::*m = p; D1 d; d.v = 5; return d.*m; }
+}
+
+namespace ordered {
+struct A { template<class T> int operator<<(T) { return 1; } template<class T> int operator%(T*) const & { return 1; } };
+template<class U> int operator<<(A&, U*) { return 2; }
+template<class T> struct Q { template<class U> int operator+(U) const { return 1; } template<class U> int operator|(U) { return 1; } };
+template<class T, class U> int operator+(const Q<T>&, U*) { return 2; }
+template<class T, class U> int operator|(T&, U) { return 2; }
+template<class T, class U> int operator&(T&, U) { return 2; }
+struct V { template<class U> int operator&(U) volatile { return 1; } template<class U, class W = int> int operator&(U*) { return 3; } };
+
+int t0() { A a; int i; return a << &i; }
+int t2() { Q<int> q; return q + 1; }
+int t3() { Q<int> q; return q | 1; }
+int t4() { V v; int i; return v & &i; }
+}
+
+namespace deduced {
+template<typename T = int> struct X { int v; X(T t) : v(2) {} };
+struct A { template<typename T> struct X { int v; X(T t) : v(t + 1) {} }; };
+struct E { typedef int X; };
+struct P { template<typename T> struct X { T a; }; template<class T> X(T) -> X<T>; };
+template<typename T> int g(T t) { typename T::X x = 5; return x.v; }
+template<typename T> int k() { typename T::X x(5L); return (int)sizeof(x.v) + x.v; }
+template<typename T> int m() { typename T::X x{5}; return x.v; }
+template<typename T> int n() { return typename T::X(7).v; }
+template<typename T> int o() { typename T::X x{'a'}; return sizeof(x.a); }
+
+int t0() { return g(A()); }
+int t1() { return k<A>(); }
+int t2() { return m<A>(); }
+int t3() { return n<A>(); }
+int t4() { return o<P>(); }
+template<class U> struct Z { template<typename T> struct X { T a; U b; X(T t) : a(t) {} }; };
+template<typename T> int q() { const typename T::X x = 'a'; return sizeof(x.a) * 10 + sizeof(x.b); }
+template<typename T> int r(T t) { static typename T::X x(t.a); return x.v; }
+struct W : A { int a = 3; };
+
+int t5() { return q<Z<short>>(); }
+int t6() { return r(W()); }
+}
+
+int run() {
+    int sum = 0;
+    sum = sum * 3 + conversions::t0();
+    sum = sum * 3 + conversions::t1();
+    sum = sum * 3 + conversions::t2();
+    sum = sum * 3 + conversions::t3();
+    sum = sum * 3 + conversions::t4();
+    sum = sum * 3 + conversions::t5();
+    sum = sum * 3 + conversions::t6();
+    sum = sum * 3 + conversions::t7();
+    sum = sum * 3 + conversions::t8();
+    sum = sum * 3 + conversions::t9();
+    sum = sum * 3 + conversions::t10();
+    sum = sum * 3 + conversions::t11();
+    sum += 2 * written_out::t0();
+    sum += 3 * written_out::t1();
+    sum += 4 * written_out::t2();
+    sum += 5 * written_out::t3();
+    sum += 6 * named::t0();
+    sum += 7 * named::t1();
+    sum += 8 * ordered::t0();
+    sum += 9 * ordered::t2();
+    sum += 10 * ordered::t3();
+    sum += 11 * ordered::t4();
+    sum += 12 * deduced::t0();
+    sum += 13 * deduced::t1();
+    sum += 14 * deduced::t2();
+    sum += 15 * deduced::t3();
+    sum += 16 * deduced::t4();
+    sum += 17 * deduced::t5();
+    sum += 18 * deduced::t6();
+    return sum & 0x7FFFFFFF;
+}

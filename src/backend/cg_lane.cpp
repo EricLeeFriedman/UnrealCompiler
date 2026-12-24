@@ -389,6 +389,14 @@ void lane_cast(FnCg* c, u32 op, TypeId from_type, TypeId to_type) {
 void gen_lanes(FnCg* c, u32 i, u32 op, u32 sub, const Operand* operands, const TypeId* types, u32 count) {
     const TypeId result = inst_result_type(c->m, c->f, &c->insts[i]);
     static constexpr Reg general[] = {RAX, RCX, RDX}, vector[] = {XMM0, XMM1, XMM2};
+    // (A lane is worked on in a register. One that does not fit, such as an i128, is only loaded, stored and moved.)
+    for (u32 k = 0; k <= count; k++) {
+        const TypeId t = k < count ? types[k] : result;
+        const TyInfo lane = type_info(c, is_vector(c, t) ? c->m->types[t].elem : t);
+        if (lane.cls == C_XMM || lane.cls == C_GPR) continue;
+        cg_fail(c, "an operation on a vector of elements of %u bits", lane.bits);
+        return;
+    }
     Mem in[3] = {};
     for (u32 k = 0; k < count; k++) in[k] = use_any_mem(c, operands[k], types[k]);
     for (u32 k = 0; k < count; k++) consume(c, operands[k]);

@@ -7,6 +7,9 @@ Every tests/backend/codegen/*.ll is a program that returns 0 when all is well. I
 interpreter first, which must agree that it is right, then compiled and run. (A module whose first
 line is "; not interpreted: <why>" has something the interpreter does not do.)
 
+What the generator does not do must be an error, so that LLVM compiles the file, and never wrong code:
+REFUSED has some of it.
+
 Every module there and in tests/ir/cases that has a coroutine is also printed with its coroutines made into
 ordinary functions, which must be a module with nothing of them left in it.
 
@@ -20,6 +23,17 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+# Vectors of elements that no register holds, and of ones that are not whole bytes. (The type of %a, the
+# result's, and what it is.)
+REFUSED = (
+    ("<2 x i128>", "<2 x i128>", "add <2 x i128> %a, %a"),
+    ("<2 x i128>", "<2 x i128>", "lshr <2 x i128> %a, <i128 48, i128 80>"),
+    ("<2 x i128>", "<2 x i32>", "trunc <2 x i128> %a to <2 x i32>"),
+    ("<2 x i64>", "<2 x i128>", "zext <2 x i64> %a to <2 x i128>"),
+    ("<2 x i128>", "<2 x i1>", "icmp ult <2 x i128> %a, zeroinitializer"),
+    ("i32", "<16 x i2>", "bitcast i32 %a to <16 x i2>"),
+)
 
 
 def main():
@@ -44,6 +58,14 @@ def main():
                 failed += 1
                 break
     print(f"{len(modules) - failed} of {len(modules)} programs work")
+    refused = os.path.join(work, "refused.ll")
+    for given, made, operation in REFUSED:
+        with open(refused, "w", encoding="utf-8") as f:
+            f.write(f"define void @f({given} %a, ptr %to) {{\n  %r = {operation}\n  store {made} %r, ptr %to\n  ret void\n}}\n")
+        r = subprocess.run([backend, "compile", refused, "-o", refused + ".obj"], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+        if r.returncode != 1 or "not generated: f: " not in r.stderr:
+            print(f"{operation}: exit status {r.returncode} and not refused\n{r.stderr}")
+            failed += 1
     cases = sorted(glob.glob(os.path.join(HERE, "..", "ir", "cases", "*.ll")))
     obj = os.path.join(work, "case.obj")
     split = os.path.join(work, "split.ll")

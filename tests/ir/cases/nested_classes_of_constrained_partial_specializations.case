@@ -19,6 +19,28 @@ template <class T> requires (!Small<T>) int R<T*>::In::s = 6;
 template <class T> requires Small<T> int R<T*>::In::Deep::d() { return 7; }
 template <class T> requires (!Small<T>) int R<T*>::In::Deep::d() { return 8; }
 
+// With the primary template defined too, and with a definition that names its parameters otherwise.
+template <class T> struct P { };
+template <class T> struct P<T*> { struct In { int f(); }; };
+template <class T> struct P<T&> { struct In { int f(); }; };
+template <class T> int P<T*>::In::f() { return 1; }
+template <class T> int P<T&>::In::f() { return 2; }
+template <class T> struct N;
+template <class T> struct N<T*> { struct In { int f(); }; };
+template <class T> struct N<T&> { struct In { int f(); }; };
+template <class U> int N<U*>::In::f() { return 3; }
+template <class U> int N<U&>::In::f() { return 4; }
+template <class T> concept Big = sizeof(T) > 2;
+template <class T> struct C { };
+template <class T> requires Big<T> struct C<T*> { struct In { int f(); }; };
+template <class T> requires Small<T> && (!Big<T>) struct C<T*> { struct In { int f(); }; };
+template <class U> requires Big<U> int C<U*>::In::f() { return 5; }
+template <class V> requires Small<V> && (!Big<V>) int C<V*>::In::f() { return 6; }
+int others() {
+    int out = P<int*>::In().f() * 100000 + P<int&>::In().f() * 10000;
+    out += N<int*>::In().f() * 1000 + N<int&>::In().f() * 100;
+    return out + C<int*>::In().f() * 10 + C<char*>::In().f();
+}
 int run() {
     int out = 0;
     {
@@ -28,5 +50,5 @@ int run() {
     }
     R<int*>::In::Deep x;
     R<double*>::In::Deep y;
-    return out * 10000 + x.d() * 100 + y.d() * 10 + g;
+    return out * 10000 + x.d() * 100 + y.d() * 10 + g + others();
 }

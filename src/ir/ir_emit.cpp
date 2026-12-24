@@ -400,6 +400,7 @@ enum : u32 {
     kCallDeleteArrayAligned = 4,
     kCallGuardAbort = 5,
     kCallClearBit = 6,      // none: this thread's bit for a thread_local variable is cleared, `temp_at` the instruction
+    kCallWritten = 7,       // the callee and its arguments, which the caller has had declared
     kCallFirstDelete = 16,  // and on: Module::given_back_by's, `temp_at` its arguments in their parentheses
 };
 
@@ -515,6 +516,7 @@ struct Emit {
     u32 static_member_count; //   member is bound to is a variable of the module that lives as long as it
     bool static_thread;      //   (each thread's own: that variable is thread_local)
     bool move_value;       // the object value_into is asked to make next is moved from what it is given
+    bool flushing_over_parts;  // flush_temps has parts listed above the temporary being destroyed
     bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
                            //   object, whose virtual bases are not this one's to make or end
     bool copy_nonconst;    // set while the parts of a class whose implicit copy takes "C&" are copied: their source is not const
@@ -3962,6 +3964,7 @@ void call_special(Emit* e, QualType type, u32 kind, Str to, Str from, bool part)
 void destroy_object(Emit* e, Str address, QualType type, u32 depth);
 // Notes that a call of the destructor `fn` may throw: it is "noexcept(false)".
 static void note_destructor_throws(Emit* e, u32 fn, u32 inst);
+static void list_parts_before(Emit* e, Str address, const RecordLayout* layout, u32 bases, u32 fields);
 
 // The first so many of the elements at `array`, objects of type `element`, are destroyed, last first: as many as the slot `index` says,
 // which counts down.
@@ -4086,42 +4089,80 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
     }
     const RecordLayout layout = *found;
     u32 own = own_special(s, &layout, kNameDestructor);
+    // (Where a destructor in it may throw, what is not yet ended is still destroyed.)
+    const bool may_throw = ending_throws(s, type) == 1;
+    const u32 whole = e->temp_count;
+    const RecordLayout* order[32] = {};
+    u32 vbases = 0;
+    u32 vbase_listed[32] = {};  // where each is among the temporaries
+    if (!part && layout.vbase_count != 0 && !collect_vbases(s, &layout, order, &vbases, 32, 0)) {
+        fail(e, "an object with more virtual bases than are followed");
+        return;
+    }
+    for (u32 i = 0; may_throw && !e->flushing_over_parts && i < vbases; ++i) {
+        u64 offset = 0;
+        vbase_listed[i] = e->temp_count;
+        if (vbase_offset(s, &layout, order[i], &offset)) made_part(e, address, offset, layout_type(s, order[i]), Str{}, kPartBase);
+    }
     if (own != 0) {
         special_call(e, own, layout.inst, address, Str{});
         if (e->why == nullptr && ending_throws(s, type) == 1) note_destructor_throws(e, own, layout.inst);
     } else {
+        // (Before each, the bases and members that are ended after it.)
+        const bool listing = may_throw && !e->flushing_over_parts;
+        const u32 direct = layout.base_count - layout.vbase_count;
         for (u32 i = layout.field_count; i-- > 0 && e->why == nullptr;) {
             u32 field = s->field_decls.data[layout.first_field + i];
             if (p->decls.data[field].kind != DeclKind::Field) continue;
             QualType field_type = decl_type(s, field, layout.inst);
             if (!needs_destruction(s, field_type, 0)) continue;
+            const u32 before = e->temp_count;
+            if (listing) list_parts_before(e, address, &layout, direct, i);
             destroy_object(e, offset_address(e, address, s->field_offsets.data[layout.first_field + i] / 8), field_type & ~kQualMask, depth + 1);
+            if (listing) parts_done(e, before);
         }
-        for (u32 i = layout.base_count - layout.vbase_count; i-- > 0 && e->why == nullptr;) {
+        for (u32 i = direct; i-- > 0 && e->why == nullptr;) {
             const BasePlace base = s->bases.data[layout.first_base + i];
             const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
             if (bl == nullptr) continue;
+            const u32 before = e->temp_count;
+            if (listing) list_parts_before(e, address, &layout, i, 0);
             e->part = true;
             destroy_object(e, offset_address(e, address, base.offset), layout_type(s, bl), depth + 1);
+            if (listing) parts_done(e, before);
         }
     }
     // The whole object's virtual bases, last made first, after the rest (as "??_D" ends them):
     // a part's are not its own to end.
     if (part || layout.vbase_count == 0) return;
-    const RecordLayout* order[32] = {};
-    u32 vbases = 0;
-    if (!collect_vbases(s, &layout, order, &vbases, 32, 0)) {
-        fail(e, "an object with more virtual bases than are followed");
-        return;
-    }
     for (u32 i = vbases; i-- > 0 && e->why == nullptr;) {
         u64 offset = 0;
         if (!vbase_offset(s, &layout, order[i], &offset)) {
             fail(e, "a virtual base whose place is not known");
             return;
         }
+        if (may_throw && !e->flushing_over_parts) parts_done(e, vbase_listed[i] > whole ? vbase_listed[i] : whole);
         e->part = true;
         destroy_object(e, offset_address(e, address, offset), layout_type(s, order[i]), depth + 1);
+    }
+}
+
+// Lists the first `bases` non-virtual bases of the object of `layout`'s class at `address`, and
+// its first `fields` members, as what an exception from here on destroys.
+static void list_parts_before(Emit* e, Str address, const RecordLayout* layout, u32 bases, u32 fields) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    for (u32 i = 0; i < bases && e->why == nullptr; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl != nullptr) made_base(e, address, base.offset, layout_type(s, bl), bl->vbase_count != 0);
+    }
+    for (u32 i = 0; i < fields && e->why == nullptr; ++i) {
+        const u32 field = s->field_decls.data[layout->first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) continue;
+        const QualType type = decl_type(s, field, layout->inst);
+        if (needs_destruction(s, type, 0)) made_part(e, address, s->field_offsets.data[layout->first_field + i] / 8, type & ~kQualMask);
     }
 }
 
@@ -4727,13 +4768,13 @@ static void made_base(Emit* e, Str to, u64 offset, QualType type, bool has_virtu
 }
 
 // An exception from here on makes the call `call` of the function `which` says (kCall...), until parts_done.
-static void call_if_thrown(Emit* e, u32 which, Str call) {
+static void call_if_thrown(Emit* e, u32 which, Str call, Str flag = Str{}) {
     if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr) return;
     if (e->temp_count == kMaxTemps) return (void)fail(e, "this many things to undo as an exception passes");
     const u32 i = e->temp_count++;
     e->stacks.temp_at[i] = call;
     e->stacks.temp_type[i] = which;
-    e->stacks.temp_flag[i] = Str{};
+    e->stacks.temp_flag[i] = flag;
     e->stacks.temp_held[i] = Str{};
     e->stacks.temp_part[i] = kPartCall;
     e->stacks.temp_eh_key[i] = nullptr;
@@ -4808,6 +4849,8 @@ void flush_temps(Emit* e) {
         if (e->terminated) continue;
         // (A "noexcept(false)" destructor: what it throws destroys those made before its temporary.)
         if (e->m->unwind && ending_throws(e->s, e->stacks.temp_type[i]) == 1) eh_mark(e);
+        // (Parts kept above the temporaries: nothing more can be listed over them.)
+        e->flushing_over_parts = kept != all;
         const Str flag = e->stacks.temp_flag[i];
         if (flag.len == 0) {
             destroy_object(e, e->stacks.temp_at[i], e->stacks.temp_type[i], 0);
@@ -4815,6 +4858,7 @@ void flush_temps(Emit* e) {
             destroy_if_made(e, e->stacks.temp_at[i], e->stacks.temp_held[i], flag, e->stacks.temp_type[i]);
         }
     }
+    e->flushing_over_parts = false;
     e->temp_count = e->temp_floor;
     for (; kept < all && e->why == nullptr; ++kept) {
         if (kept != e->temp_count) temp_moved(e, kept, e->temp_count);
@@ -15122,7 +15166,10 @@ static void give_back_if_thrown(Emit* e, QualType made, bool is_array, bool glob
             call_if_thrown(e, is_array ? kCallDeleteArrayAligned : kCallDeleteAligned,
                            kept_text(e, "@\"%s@YAXPEAXW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u)", is_array ? "??_V" : "??3", S(memory), align));
         } else {
-            call_if_thrown(e, is_array ? kCallDeleteArray : kCallDelete, kept_text(e, "@\"%s@YAXPEAX@Z\"(ptr %.*s)", is_array ? "??_V" : "??3", S(memory)));
+            // (The sized form, as clang calls it: told the bytes that were asked for.)
+            call_if_thrown(e, kCallWritten, kept_text(e, "@\"%s@YAXPEAX_K@Z\"(ptr %.*s, i64 %.*s)", is_array ? "??_V" : "??3", S(memory), S(bytes)));
+            e->m->uses_delete = e->m->uses_delete || !is_array;
+            e->m->uses_delete_array_sized = e->m->uses_delete_array_sized || is_array;
         }
         return;
     }
@@ -32704,9 +32751,7 @@ static void emit_deleter(Module* m, QualType type) {
         const Str asked = temp_slot(e, 1, 1);
         put(m->out, str_lit("  %asked = trunc i32 %flags to i8\n"));
         putf(m->out, "  store i8 %%asked, ptr %.*s, align 1\n", S(asked));
-        const u32 listed = e->temp_count;
-        call_if_thrown(e, which, call);
-        if (e->temp_count != listed) e->stacks.temp_flag[listed] = asked;
+        call_if_thrown(e, which, call, asked);
     }
     destroy_object(e, str_from_cstr(self), type, 0);
     if (may_throw && e->why == nullptr) parts_done(e, 0);

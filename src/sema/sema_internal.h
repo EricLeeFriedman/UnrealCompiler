@@ -397,6 +397,14 @@ int ending_throws(Sema* s, QualType type);
 // Whether an object of type `type` is copied and moved by the plain copy (no constructor that
 // could throw), and ended trivially. False where not told.
 bool copies_trivially(Sema* s, QualType type);
+// Whether copying or moving an object of class `type` runs a constructor the program wrote, the class's own, a
+// base's or a member's. False where not told, and for what is no class.
+bool copies_by_constructor(Sema* s, QualType type);
+bool assigns_by_operator(Sema* s, QualType type);  // the same of assigning one, by an operator=
+// Whether a const object of class `type` is copied, not only one that is not: false of "T(T&)".
+bool copies_from_const(Sema* s, QualType type);
+// Whether class `type` is an aggregate, as __is_aggregate says. False where not told.
+bool class_is_aggregate(Sema* s, QualType type);
 // A template argument that is the address of a function template's instance, "&f<A>", of a
 // member function, "&C::f", or a constant holding one: *out a Value with kArgFunction. False if the node is neither.
 bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth);

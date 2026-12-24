@@ -621,7 +621,7 @@ void body_typer_begin(Sema* s, Typer* t, u32 function);
 
 // The name an unnamed class or enum gets from what is declared with it, "<unnamed-type-Table>", on Sema::arena; empty if
 // nothing is. (An unnamed class's members in a class are numbered, "<unnamed-type-$S1>".)
-Str unnamed_type_name(Sema* s, u32 cls);
+Str unnamed_type_name(Sema* s, u32 cls, u32 inst);
 Str unnamed_enum_variable_name(Sema* s, u32 cls);
 
 enum class LiteralForm : u8;

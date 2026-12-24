@@ -1,0 +1,8 @@
+// c ? derived : base as a reference to the base: the derived object's part, wherever in it that is.
+struct Pad { long long a = 1; };
+struct Str { int n; };
+struct Opt : Pad, Str { };
+int pick(bool c, Opt& o, Str& p) { const Str& r = c ? o : p; return r.n; }
+int other(bool c, Opt& o, Str& p) { const Str& r = c ? p : o; return r.n; }
+int value(bool c, const Opt& o, const Str& p) { return (c ? o : p).n; }
+int run() { Opt o; o.n = 5; Str p{7}; return pick(true, o, p) * 1000 + pick(false, o, p) * 100 + other(false, o, p) * 10 + value(true, o, p); }

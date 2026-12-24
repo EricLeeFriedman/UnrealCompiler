@@ -252,7 +252,7 @@ $"?Set@Impl@@UEAAHH@Z" = comdat any
 define linkonce_odr dso_local void @"?AddRef@Impl@@UEAAXXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -48
+  %this.start = getelementptr i8, ptr %this, i64 -48
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 8

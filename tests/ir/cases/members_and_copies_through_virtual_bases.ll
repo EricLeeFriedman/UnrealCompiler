@@ -2950,7 +2950,7 @@ $"?g@A0@n0@@UEAAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"?own@D@n0@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -16
+  %this.start = getelementptr i8, ptr %this, i64 -16
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 40
@@ -2964,7 +2964,7 @@ $"?own@D@n0@@UEAAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"?f@D@n0@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -48
+  %this.start = getelementptr i8, ptr %this, i64 -48
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 40
@@ -2991,7 +2991,7 @@ $"?q@V9@n0@@UEAAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"?q@E@n0@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -72
+  %this.start = getelementptr i8, ptr %this, i64 -72
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 48
@@ -3018,7 +3018,7 @@ $"?own@M@n0@@UEAAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"?f@M@n0@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -24
+  %this.start = getelementptr i8, ptr %this, i64 -24
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 16
@@ -3055,7 +3055,7 @@ $"?k@W0@n0@@UEAAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"?f@Q@n0@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -48
+  %this.start = getelementptr i8, ptr %this, i64 -48
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 40
@@ -3069,7 +3069,7 @@ $"?f@Q@n0@@UEAAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"?k@N@n0@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -16
+  %this.start = getelementptr i8, ptr %this, i64 -16
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 8
@@ -3096,7 +3096,7 @@ $"?f@C0@n1@@UEAAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"?f@C2@n1@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -24
+  %this.start = getelementptr i8, ptr %this, i64 -24
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 16
@@ -3110,7 +3110,7 @@ $"?f@C2@n1@@UEAAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"?f@C1@n1@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -16
+  %this.start = getelementptr i8, ptr %this, i64 -16
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 8
@@ -3142,7 +3142,7 @@ $"?g@C2@n2@@UEAAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"?f@C1@n2@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -16
+  %this.start = getelementptr i8, ptr %this, i64 -16
   store ptr %this.start, ptr %this.addr, align 8
   ret i32 200
 }

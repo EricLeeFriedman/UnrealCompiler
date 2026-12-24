@@ -1758,6 +1758,7 @@ bool slot_this(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& slo
     if (in_vb && vl == nullptr) return false;
     u64 at = 0;
     const RecordLayout* in = nullptr;  // the virtual base that part is in, if in one
+    u64 in_at = 0;                     // where that begins
     if (in_vb && part_around(s, vl, ol, offset - vb.offset, &at, 0)) {
         at += vb.offset;
         in = vl;
@@ -1770,6 +1771,7 @@ bool slot_this(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& slo
                 if (inner == nullptr || !base_layout_place(s, inner, ol, &at, 0)) continue;
                 at += base.offset;
                 in = inner;
+                in_at = base.offset;
             }
             if (in == nullptr) return false;
         }
@@ -1783,7 +1785,8 @@ bool slot_this(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& slo
     if (!vbtable_index(s, layout, in, &entry, 0)) return false;
     move->vbptr = static_cast<i32>(static_cast<i64>(offset) - static_cast<i64>(layout->vbptr_offset));
     move->entry = static_cast<i32>(entry * 4);
-    move->adjust = -static_cast<i64>(place);
+    // (clang 18 leaves out how far into that virtual base the part is, and so calls the function with a wrong "this".)
+    move->adjust = static_cast<i64>(in_at) - static_cast<i64>(at + place);
     return true;
 }
 
@@ -3531,6 +3534,26 @@ u64 this_shift(Sema* s, u32 fn, u32 inst) {
     return offset;
 }
 
+// Whether where "this" of `fn` points is in the object of its class, whatever object that is in. Not in a virtual base: that is
+// where an object of the class alone has it, which can be past the end of one of a class derived from it.
+static bool shift_in_object(Sema* s, u32 fn, u32 inst) {
+    const u32 declared = member_declaration(s, fn, inst);
+    const u32 owner = s->p->decls.data[declared].parent;
+    Why why = Why::None;
+    const RecordLayout* layout = owner != 0 ? layout_of(s, tag_key(s, owner), class_instance(s, owner, inst), &why) : nullptr;
+    return layout != nullptr && layout->vbase_count == 0;
+}
+
+// `address`, of an object of the class of `fn`, where the function takes "this".
+static Str shifted_this(Emit* e, Str address, u32 fn, u32 inst) {
+    const u64 shift = this_shift(e->s, fn, inst);
+    if (shift == 0 || shift_in_object(e->s, fn, inst)) return offset_address(e, address, shift);
+    ensure_block(e);
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = getelementptr i8, ptr %.*s, i64 %llu\n", S(made), S(address), static_cast<unsigned long long>(shift));
+    return made;
+}
+
 // Copies an object of a plain class, or fills one with zeros (`from` empty). `assign` for an
 // assignment, which leaves the object's table as it is: the object may be of a derived class.
 // A copy that makes an object gives it its class's own table.
@@ -3915,7 +3938,7 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
     ensure_block(e);
     bool is_destructor = p->decls.data[fn].name == kNameDestructor;
     if (is_destructor) {
-        Str at = offset_address(e, object, this_shift(s, fn, inst));
+        Str at = shifted_this(e, object, fn, inst);
         ensure_block(e);
         putf(e->out, "  call void @\"%.*s\"(ptr %.*s)\n", S(name), S(at));
     } else {
@@ -11759,7 +11782,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         }
         if (!found) { fail(e, "a call of a virtual function whose table's place is not known"); return false; }
     } else {
-        object = offset_address(e, object, is_virtual ? table_at : this_shift(s, callee, callee_inst));
+        object = is_virtual ? offset_address(e, object, table_at) : shifted_this(e, object, callee, callee_inst);
     }
         return true;
     };
@@ -29543,8 +29566,8 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             // "this" where that base's table is: moved back to the object's start.)
             u64 shift = this_shift(s, fn, inst);
             if (shift != 0) {
-                putf(e->out, "  %%this.start = getelementptr inbounds i8, ptr %%this, i64 -%llu\n  store ptr %%this.start, ptr %%this.addr, align 8\n",
-                     static_cast<unsigned long long>(shift));
+                putf(e->out, "  %%this.start = getelementptr %si8, ptr %%this, i64 -%llu\n  store ptr %%this.start, ptr %%this.addr, align 8\n",
+                     shift_in_object(s, fn, inst) ? "inbounds " : "", static_cast<unsigned long long>(shift));
             } else {
                 put(e->out, str_lit("  store ptr %this, ptr %this.addr, align 8\n"));
             }
@@ -32953,7 +32976,7 @@ static void emit_deleter(Module* m, QualType type) {
     }
     // ("this" is where the destructor's slot is: moved back to the object's start.)
     u64 shift = deleter_shift(s, found);
-    if (shift != 0) putf(m->out, "  %%start = getelementptr inbounds i8, ptr %%this, i64 -%llu\n", static_cast<unsigned long long>(shift));
+    if (shift != 0) putf(m->out, "  %%start = getelementptr i8, ptr %%this, i64 -%llu\n", static_cast<unsigned long long>(shift));
     const char* self = shift != 0 ? "%start" : "%this";
     // (A destroying operator delete is given the object as it is, and ends it itself: the
     // destructor is run here only where the object is not to be freed.)
@@ -33875,7 +33898,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     if (strong && decl != 0 && sema_declspec(s, decl, str_lit("dllexport"))) exported = true;
     putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) %s{\nL0:\n", strong ? (exported ? "dso_local dllexport" : "dso_local") : exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
          destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "", strong ? "" : "comdat ");
-    if (shift != 0) putf(m->out, "  %%this = getelementptr inbounds i8, ptr %%this.in, i64 -%llu\n", static_cast<unsigned long long>(shift));
+    if (shift != 0) putf(m->out, "  %%this = getelementptr i8, ptr %%this.in, i64 -%llu\n", static_cast<unsigned long long>(shift));
     e->slots_at = arena_pos(e->out);
     if (!destructor) {
         // (An exception from a member or base being made or copied destroys those already made.)

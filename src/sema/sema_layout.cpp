@@ -1991,6 +1991,22 @@ static bool has_virtual_base(Sema* s, const RecordLayout* layout, const RecordLa
     return false;
 }
 
+// Whether `base` is a virtual base of `derived` or a base of one. False where a class is not laid out.
+static bool in_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result) {
+    Why why = Why::None;
+    const RecordLayout* target = layout_of(s, base.decl, base.inst, &why);
+    const RecordLayout* layout = target != nullptr ? layout_of(s, derived.decl, derived.inst, &why) : nullptr;
+    *result = false;
+    if (layout == nullptr) return false;
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count && !*result; ++i) {
+        const BasePlace place = s->bases.data[layout->first_base + i];
+        const RecordLayout* inner = layout_of(s, place.decl, place.inst, &why);
+        u64 at = 0;
+        *result = inner != nullptr && nv_part_place(s, inner, target, &at, 0);
+    }
+    return true;
+}
+
 // The class's own overriders in place of what they override in `out`, and its destructor in
 // place of the destructor.
 static bool apply_overriders(Sema* s, u32 def, u32 env, Array<VSlot>* out, u32 start) {
@@ -2066,7 +2082,7 @@ static bool vbase_vtable(Sema* s, const RecordLayout* layout, const RecordLayout
             bool overridden = false;
             const Entity by = slot_class(s, had);
             const Entity of = slot_class(s, a);
-            if (had.decl != b.decl && had.decl != a.decl && by.decl != 0 && of.decl != 0 && !is_virtual_base_of(s, of, by, &overridden, &why, 0)) ok = false;
+            if (had.decl != b.decl && had.decl != a.decl && by.decl != 0 && of.decl != 0 && !in_virtual_base_of(s, of, by, &overridden)) ok = false;
             if (!overridden) out->data[start + k] = a;
         }
         // (The slots a base on the way adds, for results it moves, after the base's: the

@@ -37,6 +37,20 @@ struct M : virtual L { int m; M() { m = 600; } virtual int id() { return m; } };
 struct N : M, virtual L { int n; N() { n = 6000; } N* self() override { return this; } };
 static int t7() { M o; K* p = &o; L* q = &o; return p->self()->k + q->self()->l + p->pure(); }
 static int t8() { N o; K* p = &o; L* q = &o; return p->self()->k + q->self()->l * 2 + o.self()->n + p->self()->pure(); }
+
+// An override by a class that is a second base of the virtual base it is in, and one of what a base of a virtual base overrides.
+struct O { int o; O() { o = 8; } virtual int f() { return o; } virtual int g() { return 1; } };
+struct P : virtual O { int p; P() { p = 80; } int g() override { return p; } virtual ~P() {} };
+struct R : virtual O, P { int r; R() { r = 800; } };
+struct S : virtual R { int s; S() { s = 8000; } int g() override { return s + o; } };
+struct T : virtual R { int t; T() { t = 3; } };
+struct U : virtual S, virtual T { int u; U() { u = 4; } int f() override { return u; } };
+struct Z { int z; Z() { z = 11; } virtual int h() { return z; } };
+struct Q : Z, P { int q; Q() { q = 12; } int h() override { return q; } };
+struct AA : virtual Q { int aa; AA() { aa = 13; } virtual ~AA() {} };
+static int t9() { U x; O* p = &x; P* q = &x; return p->f() * 10000 + p->g() + q->g(); }
+// (Not run: 8820, but clang 18 calls P::g with a "this" that leaves out where P is in Q.)
+int t10() { AA x; O* p = &x; P* q = &x; Z* r = &x; return p->g() * 100 + q->g() * 10 + r->h() + p->f(); }
 }
 static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
 int run() {
@@ -50,5 +64,6 @@ int run() {
     h = add(h, n0::t6());
     h = add(h, n0::t7());
     h = add(h, n0::t8());
+    h = add(h, n0::t9());
     return static_cast<int>(h & 0x7fffffffu);
 }

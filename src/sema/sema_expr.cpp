@@ -8547,29 +8547,32 @@ static void report_ambiguous_argument(Typer* t, u32 tok, u32 fn, u32 at, const E
     }
 }
 
+// Whether an object of these qualifiers and this category is one `function`, a member that is no template, may not be called on.
+static bool object_refused(Sema* s, u32 function, u32 quals, u8 category) {
+    const Parser* p = s->p;
+    if (function == 0 || function >= p->decls.count) return false;
+    const Decl& d = p->decls.data[function];
+    if (d.kind != DeclKind::Function || d.name == kNameConstructor || d.name == kNameDestructor || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend)) ||
+        p->scopes.data[d.scope].kind != ScopeKind::Class || is_static_member(s, function)) return false;
+    // ("void m(this const S& self)" says itself what it takes.)
+    const DeclSyntax* first = d.first_child != 0 ? syntax_or_null(s, d.first_child) : nullptr;
+    if (first != nullptr && kw_at(s, first->spec_first) == Kw::this_) return false;
+    const QualType type = decl_type(s, function, 0);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type f = canonical_type(s, type);
+    if (f.kind != TypeKind::Function || (f.flags & kTypeUnresolvedPart)) return false;
+    const bool lvalue_object = category == kLvalue;
+    return ((quals & kQualConst) && !(f.flags & kTypeConst)) || ((quals & kQualVolatile) && !(f.flags & kTypeVolatile)) || ((f.flags & kTypeRefRValue) && lvalue_object) ||
+           ((f.flags & kTypeRefLValue) && (!(f.flags & kTypeConst) || (f.flags & kTypeVolatile)) && !lvalue_object);
+}
+
 // "s.m()" where the object is not one "m" may be called on: const or volatile for a member
 // function that is not, an lvalue for "&&", an rvalue for "&". Only where the call is typed
 // as written. (The function chosen is the one for such an object where there is one.)
 static void report_object_call(Typer* t, u32 tok, u32 function, u32 quals, u8 category) {
     Sema* s = t->s;
-    const Parser* p = s->p;
-    if (p->lang_c || t->judging || t->in_template || t->body_inst != 0 || s->unevaluated != 0 || function == 0 || function >= p->decls.count) return;
-    const Decl& d = p->decls.data[function];
-    if (d.kind != DeclKind::Function || d.name == kNameConstructor || d.name == kNameDestructor || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend)) ||
-        p->scopes.data[d.scope].kind != ScopeKind::Class || is_static_member(s, function)) return;
-    // ("void m(this const S& self)" says itself what it takes.)
-    const DeclSyntax* first = d.first_child != 0 ? syntax_or_null(s, d.first_child) : nullptr;
-    if (first != nullptr && kw_at(s, first->spec_first) == Kw::this_) return;
-    const QualType type = decl_type(s, function, 0);
-    if (type == 0 || is_unresolved(s, type)) return;
-    const Type f = canonical_type(s, type);
-    if (f.kind != TypeKind::Function || (f.flags & kTypeUnresolvedPart)) return;
-    const bool lvalue_object = category == kLvalue;
-    if (((quals & kQualConst) && !(f.flags & kTypeConst)) || ((quals & kQualVolatile) && !(f.flags & kTypeVolatile)) ||
-        ((f.flags & kTypeRefRValue) && lvalue_object) ||
-        ((f.flags & kTypeRefLValue) && (!(f.flags & kTypeConst) || (f.flags & kTypeVolatile)) && !lvalue_object)) {
-        sema_report(s, tok, DiagSeverity::Error, DiagCode::ObjectNotAllowed);
-    }
+    if (s->p->lang_c || t->judging || t->in_template || t->body_inst != 0 || s->unevaluated != 0 || !object_refused(s, function, quals, category)) return;
+    sema_report(s, tok, DiagSeverity::Error, DiagCode::ObjectNotAllowed);
 }
 
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
@@ -14524,15 +14527,27 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // that differ in what they take. Then it is chosen below, for the generator.)
                 const u64* chosen_fn = s->callees.find(node_key(t, node));
                 bool chosen = chosen_fn != nullptr;
+                const u32 chosen_decl = chosen ? static_cast<u32>(*chosen_fn) : 0;
+                // (An object that function may not be called on, a const one, is what its conversion function to a pointer gives.)
+                Expr pointed = {};
+                if (quick.type != 0 && chosen && index.type != 0 && qt_quals(canonical(s, object.type)) != 0 &&
+                    object_refused(s, chosen_decl, qt_quals(canonical(s, object.type)), object.category) &&
+                    class_operand_conversion(s, object, false, &pointed, OperandWanted{0, true, false}) == 1) {
+                    s->callees.remove(node_key(t, node));
+                    quick = Expr{};
+                    chosen = false;
+                } else {
+                    pointed = Expr{};
+                }
                 if (quick.type != 0 && chosen) {
-                    judge_chosen(t, static_cast<u32>(*chosen_fn));
-                    report_object_call(t, n.tok, static_cast<u32>(*chosen_fn), qt_quals(canonical(s, object.type)), object.category);
+                    judge_chosen(t, chosen_decl);
+                    report_object_call(t, n.tok, chosen_decl, qt_quals(canonical(s, object.type)), object.category);
                 }
                 if ((quick.type != 0 && chosen) || index.type == 0) return quick;
                 u32 own = 0;
                 u32 own_inst = 0;
                 Why why = Why::None;
-                Found has_own = lookup_in_class(s, oc.a, oc.d, kNameOperatorSubscript, &own, &own_inst, &why, 0);
+                Found has_own = pointed.type != 0 ? Found::No : lookup_in_class(s, oc.a, oc.d, kNameOperatorSubscript, &own, &own_inst, &why, 0);
                 if (has_own != Found::No) {
                     Expr operands[2] = {object, index};
                     OverloadResult r = resolve_operator(s, t->function, kNameOperatorSubscript, operands, 2, false);

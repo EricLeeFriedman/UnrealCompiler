@@ -42,7 +42,7 @@ L0:
   %t17 = mul nsw i32 %t16, 100
   %t18 = add nsw i32 %t15, %t17
   store i32 %t18, ptr %v27, align 4
-  %t19 = getelementptr inbounds i8, ptr %m0, i64 32
+  %t19 = getelementptr i8, ptr %m0, i64 32
   call void @"??1D@@UEAA@XZ"(ptr %t19)
   %t20 = getelementptr inbounds i8, ptr %m0, i64 32
   call void @"??1B@@UEAA@XZ"(ptr %t20)
@@ -70,7 +70,7 @@ L0:
   %t40 = mul nsw i32 %t39, 100
   %t41 = add nsw i32 %t38, %t40
   store i32 %t41, ptr %v27, align 4
-  %t42 = getelementptr inbounds i8, ptr %m1, i64 32
+  %t42 = getelementptr i8, ptr %m1, i64 32
   call void @"??1D@@UEAA@XZ"(ptr %t42)
   %t43 = getelementptr inbounds i8, ptr %m1, i64 32
   call void @"??1B@@UEAA@XZ"(ptr %t43)
@@ -90,7 +90,7 @@ L0:
   %t55 = load i32, ptr %t54, align 4
   %t56 = add nsw i32 %t52, %t55
   store i32 %t56, ptr %v27, align 4
-  %t57 = getelementptr inbounds i8, ptr %m2, i64 32
+  %t57 = getelementptr i8, ptr %m2, i64 32
   call void @"??1D@@UEAA@XZ"(ptr %t57)
   %t58 = getelementptr inbounds i8, ptr %m2, i64 32
   call void @"??1B@@UEAA@XZ"(ptr %t58)
@@ -145,7 +145,7 @@ $"??0D@@QEAA@XZ" = comdat any
 define linkonce_odr dso_local void @"??1D@@UEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -32
+  %this.start = getelementptr i8, ptr %this, i64 -32
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 8
@@ -244,8 +244,8 @@ $"??_GB@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GD@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -32
-  %t0 = getelementptr inbounds i8, ptr %start, i64 32
+  %start = getelementptr i8, ptr %this, i64 -32
+  %t0 = getelementptr i8, ptr %start, i64 32
   call void @"??1D@@UEAA@XZ"(ptr %t0)
   %t1 = getelementptr inbounds i8, ptr %start, i64 32
   call void @"??1B@@UEAA@XZ"(ptr %t1)
@@ -272,7 +272,7 @@ $"?who@B@@UEBAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"?who@D@@UEBAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -32
+  %this.start = getelementptr i8, ptr %this, i64 -32
   store ptr %this.start, ptr %this.addr, align 8
   ret i32 20
 }

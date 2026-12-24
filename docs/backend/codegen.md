@@ -43,7 +43,8 @@ parts are, what is not generated yet, and how it is tested.
   A jump to an epilogue of at most 10 bytes becomes that epilogue. A branch to a block with nothing in it goes to the block after (`pass_block`).
   A jump to another jump goes to where that one does (`follow_jumps`), but not in code nobody optimized, where a breakpoint on a `break;` is on such a jump.
   When the phis on one way out of a branch get no more than two constants, addresses or copies, they are written before the jump, unless the other way
-  still reads what is in their registers (`sets_before_jump`): that saves a jump around them.
+  still reads what is in their registers (`sets_before_jump`): that saves a jump around them. A register that the other way's first instruction
+  writes is not one that it still reads, so `x = n ? *p : ""` is the constant, one jump and the load.
 - **Going on to a virtual function** (`gen_steps` in `codegen.cpp`): what a pointer to a virtual member function points to loads the
   function through its first argument and jumps there with everything as it came. That is three instructions with rax alone, and nothing is
   stored; any other function that passes `...` on keeps its argument registers in memory meanwhile.

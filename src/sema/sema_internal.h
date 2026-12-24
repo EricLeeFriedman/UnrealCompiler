@@ -1112,7 +1112,7 @@ struct OverloadResult {
     bool far;       // Chosen: no argument fits exactly or by a promotion
     bool deleted_arg;  // Chosen: some argument is a class taken by value that its deleted copy constructor cannot make
     bool all_far;   // not Chosen, by resolve_operator: of every candidate, viable or maybe, the same
-    bool template_seen;  // by resolve_literal_operator: a template of the suffix was looked at
+    bool template_seen;  // by resolve_call and resolve_literal_operator: a template of the name was looked at
     bool each_user; // not Chosen, by resolve_operator: every candidate, viable or maybe, takes some operand
                     //   only by a user-defined conversion
     bool surely_ambiguous;  // kWhyAmbiguous between functions that are not templates, nothing maybe,
@@ -1228,6 +1228,9 @@ LiteralCall character_literal_call(Sema* s, u32 function, u32 tok, QualType type
 LiteralCall string_literal_call(Sema* s, u32 function, const Node& n, u32 suffixed, QualType element);
 // The suffix a string's or a character's token ends in, on the scratch arena.
 Str literal_suffix(Sema* s, u32 tok);
+// The suffix of a literal operator named "operator\"\"_x" or "operator\"\" _x", whose "operator" is at `tok`, on the
+// scratch arena; empty for another name.
+Str named_suffix(Sema* s, u32 tok);
 // Whether type `t`, written with a template's parameters, names one where an argument's type
 // would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
 // "TIdentity<T>::Type", where the parameter is only used.

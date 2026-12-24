@@ -100,10 +100,8 @@ define linkonce_odr dso_local void @"??$get@$0A@@U@@QEBA?AUD@@XZ"(ptr %this, ptr
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = sext i32 3 to i64
-  %t1 = add i64 0, %t0
-  %t2 = trunc i64 %t1 to i32
-  %t3 = call ptr @"??0D@@QEAA@H@Z"(ptr %ret, i32 %t2)
+  %t0 = add nsw i32 0, 3
+  %t1 = call ptr @"??0D@@QEAA@H@Z"(ptr %ret, i32 %t0)
   ret void
 }
 
@@ -113,10 +111,8 @@ define linkonce_odr dso_local void @"??$get@$00@U@@QEBA?AUD@@XZ"(ptr %this, ptr 
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = sext i32 3 to i64
-  %t1 = add i64 1, %t0
-  %t2 = trunc i64 %t1 to i32
-  %t3 = call ptr @"??0D@@QEAA@H@Z"(ptr %ret, i32 %t2)
+  %t0 = add nsw i32 1, 3
+  %t1 = call ptr @"??0D@@QEAA@H@Z"(ptr %ret, i32 %t0)
   ret void
 }
 
@@ -126,10 +122,9 @@ define linkonce_odr dso_local i16 @"??$get@$0A@@T@@QEBAFXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = sext i32 1 to i64
-  %t1 = add i64 0, %t0
-  %t2 = trunc i64 %t1 to i16
-  ret i16 %t2
+  %t0 = add nsw i32 0, 1
+  %t1 = trunc i32 %t0 to i16
+  ret i16 %t1
 }
 
 $"??$get@$0A@@T@@QEBAFXZ" = comdat any
@@ -138,10 +133,9 @@ define linkonce_odr dso_local i16 @"??$get@$00@T@@QEBAFXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = sext i32 1 to i64
-  %t1 = add i64 1, %t0
-  %t2 = trunc i64 %t1 to i16
-  ret i16 %t2
+  %t0 = add nsw i32 1, 1
+  %t1 = trunc i32 %t0 to i16
+  ret i16 %t1
 }
 
 $"??$get@$00@T@@QEBAFXZ" = comdat any

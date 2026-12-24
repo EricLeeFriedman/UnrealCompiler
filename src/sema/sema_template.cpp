@@ -334,6 +334,29 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
     return true;
 }
 
+// Whether integer `in`, written for a template value parameter of type `param_type`, is certainly not a converted constant expression of
+// it, [temp.arg.nontype]: a value the type does not hold, "f<-1>" of an unsigned N or "f<5>" of a bool, or a number for an enumeration.
+static bool value_does_not_fit(Sema* s, QualType param_type, const TArg& in) {
+    if (param_type == 0 || is_unresolved(s, param_type) || (s->options.warnings & kWarnNarrowingOff)) return false;
+    const Type to = canonical_type(s, param_type);
+    Type from = in.type != 0 && !is_unresolved(s, in.type) ? canonical_type(s, in.type) : Type{};
+    if (in.type == 0 && in.reserved2 >= 1 && in.reserved2 <= 4) {
+        const Builtin plain[4] = {Builtin::Int, Builtin::UInt, Builtin::LongLong, Builtin::ULongLong};
+        from.kind = TypeKind::Builtin;
+        from.builtin = plain[in.reserved2 - 1];
+    }
+    if (from.kind != TypeKind::Builtin || !builtin_is_integer(from.builtin)) return false;
+    if (to.kind == TypeKind::Enum) return true;
+    if (to.kind != TypeKind::Builtin || !builtin_is_integer(to.builtin)) return false;
+    if (to.builtin == Builtin::BitInt || to.builtin == Builtin::UBitInt || from.builtin == Builtin::BitInt || from.builtin == Builtin::UBitInt) return false;
+    const u32 bits = to.builtin == Builtin::Bool ? 1 : builtin_size(to.builtin) * 8;
+    if (bits > 64) return false;
+    const bool negative = builtin_is_signed(from.builtin) && static_cast<i64>(in.value) < 0;
+    if (negative) return !builtin_is_signed(to.builtin) || (bits < 64 && static_cast<i64>(in.value) < -(i64{1} << (bits - 1)));
+    const u32 value_bits = builtin_is_signed(to.builtin) ? bits - 1 : bits;
+    return value_bits < 64 && (in.value >> value_bits) != 0;
+}
+
 // The declared type of template value parameter `param`, read with the arguments before it.
 QualType value_param_type(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count) {
     const DeclSyntax* sx = syntax_or_null(s, param);
@@ -3990,6 +4013,20 @@ static bool params_written_alike(Sema* s, u32 a_fn, u32 b_fn, const Deduction& d
     return clauses_alike(s, a_open, a_close, da, b_open, b_close, db, a_names, b_names, names);
 }
 
+static bool same_by_position(Sema* s, QualType x, QualType y, const Deduction& da, const Deduction& db, u32 depth);
+
+// Whether results `x` and `y` of two function templates are certainly different types: each a builtin type or a parameter of the
+// template, or made of pointers and references to one, and not alike by position.
+static bool certainly_other(Sema* s, QualType x, QualType y, const Deduction& da, const Deduction& db) {
+    const QualType sides[2] = {x, y};
+    for (const QualType side : sides) {
+        Type c = side != 0 ? canonical_type(s, side) : Type{};
+        for (u32 steps = 0; steps < 16 && (c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef); ++steps) c = canonical_type(s, c.a);
+        if (c.kind != TypeKind::Builtin && c.kind != TypeKind::Param) return false;
+    }
+    return !same_by_position(s, canonical(s, x), canonical(s, y), da, db, 0);
+}
+
 bool function_template_again(Sema* s, u32 a, u32 b) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;
@@ -4027,7 +4064,7 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     }
     if (a_clause != 0 && !clauses_alike(s, a_clause, p->decls.data[a_fn].tok, da, b_clause, p->decls.data[b_fn].tok, db)) return false;
     if (a_trailing != 0 && !clauses_alike(s, a_trailing, trailing_clause_end(s, a_trailing), da, b_trailing, trailing_clause_end(s, b_trailing), db)) return false;
-    if (at.c == 0) return true;
+    if (at.c == 0) return !certainly_other(s, at.a, bt.a, da, db);
     // (A parameter "T&" in one and "T&&" in the other: overloads, "Forward(RemoveRef<T>&)" and
     // "Forward(RemoveRef<T>&&)", each deducible from the other.)
     for (u32 i = 0; i < at.c; ++i) {
@@ -4036,6 +4073,8 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
         if ((ak == TypeKind::LValueRef || ak == TypeKind::RValueRef || bk == TypeKind::LValueRef || bk == TypeKind::RValueRef) && ak != bk) return false;
         if ((ak == TypeKind::Unresolved || bk == TypeKind::Unresolved) && !params_written_alike(s, a_fn, b_fn, da, db)) return false;
     }
+    // (Results that certainly differ, "template <int N> int f(int)" and "template <int N> long f(int)": overloads.)
+    if (certainly_other(s, at.a, bt.a, da, db)) return false;
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
 }
 
@@ -4227,6 +4266,13 @@ static bool value_type_may_order(Sema* s, Deduction* d, u32 fn, u32 argc) {
     for (u32 i = 0; i < d->count; ++i) {
         const u32 param = d->params[i];
         if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam) continue;
+        // (Written in keywords, "int N": of no parameter's type.)
+        const DeclSyntax* sx = syntax_or_null(s, param);
+        bool builtin = sx != nullptr && sx->spec_first < sx->spec_end;
+        for (u32 k = builtin ? sx->spec_first : 0; builtin && k < sx->spec_end; ++k) {
+            builtin = tok_at(s, k).kind == Tok::Identifier && tok_at(s, k).reserved != 0 && kw_at(s, k) != Kw::auto_ && kw_at(s, k) != Kw::decltype_;
+        }
+        if (builtin) continue;
         const QualType type = decl_type(s, param, 0);
         if (type != 0 && !is_unresolved(s, type)) continue;
         if (s->p->decls.data[param].init == 0) return true;
@@ -4246,6 +4292,7 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     u32 a_fn = p->decls.data[a].target;
     u32 b_fn = p->decls.data[b].target;
     if (a == b || a_fn == 0 || b_fn == 0 || function_template_again(s, a, b)) return false;
+    const u32 fns[2] = {a_fn, b_fn};
     const bool from_b = deducible_from(s, a, b, argc);
     const bool from_a = deducible_from(s, b, a, argc);
     // (Each deducible from the other, or neither: "f(T*, U)" and "f(T, U*)". Neither is only told where every
@@ -4262,6 +4309,25 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     }
     for (u32 i = 0; i < db.count; ++i) {
         if (is_constrained_param(s, db.params[i])) return false;
+    }
+    // (Not where a parameter the call gives nothing for is of a type an expression says, "decltype(T{.x = 1}) = {}": whether that is
+    // well-formed for these arguments is not always told.)
+    for (const u32 fn : fns) {
+        const Type ft = canonical_type(s, decl_type_written(s, fn));
+        for (u32 i = argc; i < ft.c; ++i) {
+            if (canonical_type(s, s->type_lists.data[ft.b + i]).kind == TypeKind::Unresolved) return false;
+        }
+    }
+    // (Nor where value parameters of two types are deduced, "template <int N> int f(I<N>)" and "template <long N> int f(I<N>)": the value
+    // has one type, and the other is not deduced from it, [temp.deduct.type]/17.)
+    for (u32 i = 0; argc != 0 && i < da.count && i < db.count; ++i) {
+        const DeclSyntax* x = syntax_or_null(s, da.params[i]);
+        const DeclSyntax* y = syntax_or_null(s, db.params[i]);
+        if (p->decls.data[da.params[i]].kind != DeclKind::TemplateValueParam || p->decls.data[db.params[i]].kind != DeclKind::TemplateValueParam) continue;
+        if (x == nullptr || y == nullptr || x->spec_end - x->spec_first != y->spec_end - y->spec_first) return false;
+        for (u32 k = 0; k < x->spec_end - x->spec_first; ++k) {
+            if (tok_at(s, x->spec_first + k).kind != Tok::Identifier || tok_at(s, x->spec_first + k).ident != tok_at(s, y->spec_first + k).ident) return false;
+        }
     }
     if (value_type_may_order(s, &da, a_fn, argc) || value_type_may_order(s, &db, b_fn, argc)) return false;
     if (trailing_requires(s, a_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
@@ -4729,10 +4795,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if (d.slots[i].kind == ArgKind::Dependent) return -1;
             continue;
         }
+        if (written[i].kind == ArgKind::Value && written[i].reserved == 0 && param_kind == DeclKind::TemplateValueParam &&
+            value_does_not_fit(s, value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i])) {
+            return 0;
+        }
         if (written[i].kind == ArgKind::Value && written[i].reserved == 0 && written[i].type != 0 && param_kind == DeclKind::TemplateValueParam) {
-            // "f<nullptr>()": the null pointer of the parameter's type.
-            const Type& given = canonical_type(s, written[i].type);
-            if (given.kind == TypeKind::Builtin && given.builtin == Builtin::NullPtr) {
+            // "f<nullptr>()": the null pointer of the parameter's type. "f<5L>()" of an int N: an int, which "decltype(N)" says.
+            const Type given = canonical_type(s, written[i].type);
+            if (given.kind == TypeKind::Builtin && (given.builtin == Builtin::NullPtr || builtin_is_integer(given.builtin))) {
                 QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);
                 TArg converted = {};
                 if (type != 0 && !is_unresolved(s, type) && convert_value(s, type, written[i], &converted)) d.slots[i] = converted;
@@ -5077,7 +5147,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // (Every parameter it names deduced already, from the arguments before it, as types:
         // "operator*(T, const TVector<T, 3>&)" given a float and a TVector<double, 3>. The
         // argument does not match what they make, by a rule that is followed: no call.)
-        if (written_count == 0 && !names_undeduced(&d, param, 0)) {
+        if (!names_undeduced(&d, param, 0)) {
             QualType wanted = canonical(s, param);
             const Type wt = type_of(s, wanted);
             if (wt.kind == TypeKind::LValueRef || wt.kind == TypeKind::RValueRef) wanted = canonical(s, wt.a);

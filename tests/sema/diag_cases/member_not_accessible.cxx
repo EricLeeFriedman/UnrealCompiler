@@ -111,3 +111,14 @@ class Attributed {
 bool operator==(Attributed a, Attributed b) { return a.hidden == b.hidden; }
 int peek(Attributed a) { return a.hidden; }
 int look(Attributed a) { return a.hidden; }
+
+// Friends whose declarator has a parenthesis before the name's parameters, or names several.
+class Pointed {
+    int x;
+    friend int (*pick(Pointed&))(int);
+    friend int first(Pointed), second(Pointed);
+    friend int (third)(Pointed&);
+};
+int (*pick(Pointed& a))(int) { a.x = 1; return 0; }
+int second(Pointed a) { return a.x; }
+int third(Pointed& a) { return a.x; }

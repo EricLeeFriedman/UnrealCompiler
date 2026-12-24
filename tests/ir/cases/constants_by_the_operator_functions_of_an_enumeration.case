@@ -1,0 +1,78 @@
+// A constant that an operator of an enumeration makes calls the program's own operator function.
+namespace n0 {
+enum VC{ N=0, L=1<<0, C=1<<2, Z=127};
+constexpr VC operator|(VC a, VC b){ return VC(77); }
+template<VC v> int f(){ return v; }
+template<int v> int g(){ return v; }
+template<int v> struct S{ static int h(){return v;} };
+static int t1(){ return S<L|C>::h(); }
+static int t2(){ return g<L|C>(); }
+static int t3(){ constexpr VC k = L|C; return k; }
+template<VC a> int q(){ return S<a|C>::h(); }
+static int t4(){ return q<L>(); }
+enum class W{A=1,B=2}; constexpr int operator+(W a, W b){return 9;}
+constexpr int operator~(W){return 33;} constexpr bool operator!(W){return true;} constexpr bool operator==(W,int){return true;}
+static int t10(){ return S<!W::A>::h()+S<(W::A==9)>::h()+S<(W::A!=9)>::h()*10; }
+static int t5(){ return S<W::A+W::B>::h(); }
+static int t6(){ int a[L|C]; return sizeof(a)/4; }
+
+static int t7(){ switch(77){ case L|C: return 1; default: return 0;} }
+enum X{ x0 = L|C };
+static int t8(){ return x0; }
+static int t9(){ return S<~W::A>::h(); }
+typedef S<W::A+W::B> TT;
+static int t11(){ return TT::h(); }
+struct Mem { S<W::A+W::B> m; static const int k = W::A+W::B; enum { e = W::A+W::B }; int arr[W::A+W::B]; int bf : W::A+W::B; };
+static int t12(){ return decltype(Mem::m)::h()*100 + Mem::k*10 + Mem::e; }
+static int t13(){ Mem m; m.bf=300; return sizeof(m.arr)*10 + (m.bf==300); }
+template<W w> struct Tw { using X = S<w+W::B>; static int g(){ return X::h(); } };
+static int t14(){ return Tw<W::A>::g(); }
+constexpr int gg = W::A+W::B;
+static int t15(){ return gg; }
+struct Dv : S<~W::A> {};
+static int t16(){ return Dv::h(); }
+namespace other { enum class Q{A=1,B=2}; constexpr bool operator<(Q,Q){return false;} }
+static int t17(){ return S<(other::Q::A<other::Q::B)>::h()+2; }
+}
+namespace n1 {
+enum E : int { V=0, U=5 };
+template <class T> struct W { T value; constexpr operator T() const { return value; } };
+constexpr W<E> operator~(E a) { return {E(~int(a))}; }
+constexpr W<E> operator+(E a, E b) { return {E(int(a)*10+int(b))}; }
+template<E X> struct R { static int f(){ return X; } };
+template<E X> struct S : R<~X> {};
+template<E X> struct Q : R<X+U> {};
+template<int N> struct I { static int f(){ return N; } };
+static int t1(){ return S<V>::f(); }
+static int t2(){ return Q<U>::f(); }
+static int t3(){ return I<~U>::f(); }
+static int t4(){ constexpr W<E> w = U+U; return w; }
+static int t5(){ int a[U+U]; return sizeof(a); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t10());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    h = add(h, n0::t11());
+    h = add(h, n0::t12());
+    h = add(h, n0::t13());
+    h = add(h, n0::t14());
+    h = add(h, n0::t15());
+    h = add(h, n0::t16());
+    h = add(h, n0::t17());
+    h = add(h, n1::t1());
+    h = add(h, n1::t2());
+    h = add(h, n1::t3());
+    h = add(h, n1::t4());
+    h = add(h, n1::t5());
+    return static_cast<int>(h & 0x7fffffffu);
+}

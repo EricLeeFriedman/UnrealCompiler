@@ -473,7 +473,9 @@ UC_ASSERT_PLAIN_DATA(PackChange);
 // The scopes a name is declared in, the first three of them, and how many there are: most names
 // are declared in one or two scopes, and an unqualified lookup asks every scope around it.
 struct NameScopes {
-    u32 count;
+    u32 count : 30;
+    u32 type_member : 1;   // some class has a type of the name
+    u32 value_member : 1;  // some class has a function, variable or template of the name
     u32 scopes[3];
 };
 UC_ASSERT_PLAIN_DATA(NameScopes);

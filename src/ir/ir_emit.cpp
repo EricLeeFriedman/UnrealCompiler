@@ -31562,6 +31562,9 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
     u32 index = note_used(m, name, var, inst, false);
     if (m->used.data[index].defined) return;
+    if (const u32* explicitly = inst != 0 ? m->instantiated_names.find(hash_str(name)) : nullptr) {
+        shared_linkage = *explicitly == 2 ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
+    }
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
@@ -34857,6 +34860,27 @@ static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth
     }
 }
 
+// A static data member an explicit instantiation names alone, "template int X<int>::m;": defined here, "weak_odr".
+static void instantiate_static(Module* m, u32 decl) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    u32 inst = 0;
+    const u32 member = sema_instantiated_static(s, decl, &inst);
+    if (member == 0 || class_has_declspec(s, decl, str_lit("dllimport")) || is_imported(s, member)) return;
+    const Decl& d = p->decls.data[member];
+    const u32 outside = d.init == 0 ? sema_template_member_definition(s, member) : 0;
+    if (d.init == 0 && outside == 0) return;
+    const u32 made = outside != 0 && p->decls.data[outside].init != 0 ? outside : member;
+    const QualType type = decl_type(s, made, inst);
+    if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return;
+    const u64 at = arena_pos(m->scratch);
+    if (!sema_mangle(s, made, inst, m->scratch)) return;
+    const Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+    const bool exported = sema_declspec(s, decl, str_lit("dllexport")) || member_declared_exported(s, member, inst);
+    m->instantiated_names.put(hash_str(name), exported ? 2 : 1);
+    made_at_start(m, made, inst, type);
+}
+
 // The explicit instantiation definitions of class templates' instances, "template struct
 // X<int>;": every member of each (see instantiate_members), and, of one exported, the special
 // members an exported class exports. And of function templates' instances, "template void
@@ -34941,6 +34965,7 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
         if (x == 0 || d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation)) continue;
         u32 inst = 0;
         u32 member = sema_instantiated_member(s, x, &inst);
+        if (member == 0) instantiate_static(m, x);
         u32 definition = member != 0 ? definition_of(s, member, inst) : 0;
         if (definition == 0 || !has_body(s, definition)) continue;
         u64 name_at = arena_pos(m->scratch);

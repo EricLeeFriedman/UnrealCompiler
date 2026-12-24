@@ -6578,6 +6578,24 @@ static u32 instantiated_member(Sema* s, u32 decl, u32* inst) {
     return 0;
 }
 
+u32 sema_instantiated_static(Sema* s, u32 decl, u32* inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    *inst = 0;
+    if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || declared_extern(s, decl)) return 0;
+    const u32 cls_inst = specialized_member_inst(s, decl);
+    const u32 owner = p->scopes.data[d.scope].owner;
+    if (cls_inst == 0 || owner == 0) return 0;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.kind != DeclKind::Var || o.scope != d.scope || o.parent != owner || (o.flags & (kDeclTemplated | kDeclSpecialization))) continue;
+        *inst = cls_inst;
+        return x;
+    }
+    return 0;
+}
+
 u32 sema_instantiated_member(Sema* s, u32 decl, u32* inst) {
     *inst = 0;
     return declared_extern(s, decl) ? 0 : instantiated_member(s, decl, inst);

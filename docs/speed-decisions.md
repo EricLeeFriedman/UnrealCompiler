@@ -155,6 +155,19 @@ same bytes with and without them; run that check before suspecting them.
   UBT's order happened to hide it. Behaviour and binary size: none.
 - **Measured:** [build-scheduler.md](build-scheduler.md).
 
+### ISPC files compiled once (`ucc-build`)
+- **What it does:** UBT compiles each `.ispc` file twice, for its header and for its objects. One run
+  writes both; the action for the objects only gives them a new time. Where the two runs stay apart,
+  the header's gets `-O0`.
+- **When it is on:** builds run through `ucc-build`: one run in builds of 500 actions or more without
+  agents, `-O0` in the others.
+- **Turn it off:** `ucc-build --no-ispc-once`, or `UCC_BUILD_DISABLE=1` for UBT's own executor.
+- **Effect on the output:** output-neutral: the objects come from UBT's own arguments, and ISPC's
+  headers do not depend on the optimisation level (45 of 45 the same).
+- **Risks:** correctness: a header that did depend on it would be the one the objects were made with.
+  Behaviour: a module's C++ files start after its ISPC objects. Binary size: none.
+- **Measured:** [build-scheduler.md](build-scheduler.md#ispc-files-compiled-once).
+
 ### Adaptive job count (`ucc-build`)
 - **What it does:** starts more actions than one per physical core while the machine's CPU is less
   than 100% busy and memory is 10 points or more short of the memory brake, up to two per logical
@@ -215,10 +228,41 @@ same bytes with and without them; run that check before suspecting them.
 - **Measured:** about 358 of 10,254 CPU seconds on one clean editor build
   ([full-build.md](full-build.md)).
 
-## Our own backend (branch `backend`)
+## Our own backend
 
-Entries are added on the `backend` branch as each choice lands, and arrive here with the cutover.
-Expected ones, none built yet: each unique function compiled once per build, machine code stored
+Expected entries, none built yet: each unique function compiled once per build, machine code stored
 with the shared PCH image, cold code compiled without optimization, a fast path for UHT-generated
 files, per-module optimization tiers from UBT's settings, and functions of one module compiled on
 several threads.
+
+### One compiler process for many compiles (workers, `ucc-build`)
+- **What it does:** `ucc-build` keeps one process of our compiler per job and gives it one compile after another, in place of two
+  processes for each file.
+- **When it is on:** builds with our own backend (`backend` in `ucc.cfg`, or `UCC_BACKEND`) through `ucc-build`, with at least 100 compiles of ours and no agents.
+- **Turn it off:** `ucc-build --no-workers`.
+- **Effect on the output:** output-neutral: `exec.workers` compares objects, dependency files and log with and without.
+- **Risks:** correctness: something one compile leaves in the process could change the next one's object; every arena of a compile is
+  given back, and a process whose compile did not succeed ends. Behaviour: a file with an error is tried once more. Binary size: none.
+- **Measured:** [build-scheduler.md](build-scheduler.md#workers).
+
+### Our own backend in place of LLVM
+- **What it does:** our backend ([backend/codegen.md](backend/codegen.md)) makes the object from our
+  frontend's module, in the same process and without writing the module to disk. LLVM makes the
+  whole object when our backend does not compile the module.
+- **When it is on:** with `backend = auto`, which the package's `ucc.cfg` has, for every configuration but Shipping and Test; or
+  with `UCC_BACKEND=ours` or `ours-only` in the environment, for all.
+- **Turn it off:** `backend = llvm` in `ucc.cfg`, or `UCC_BACKEND=llvm` for one build. Unreal Build Tool rebuilds by itself.
+- **Effect on the output:** changes the objects (other code; with `auto` or `UCC_BACKEND_OPT=1` optimized by our own optimizer,
+  otherwise unoptimised whatever `/O` says).
+- **Risks:** correctness: any miscompile of ours; one link holds objects of both backends, which
+  must agree on calls, unwinding and COMDATs. Behaviour: the program runs a little slower than LLVM `-O2`'s, and much slower
+  without the optimizer. The fallback hides what our backend does not compile
+  unless `frontend.log` is read (`ours-only` makes it an error). Binary size: without the optimizer the code is about twice LLVM
+  `-O2`'s.
+- **Measured:** `tools/backend/compare_cost.py` on the ten largest recorded modules that compile (0.5 MB of
+  text): 4 ms, against 152 ms for clang `-O0` and 391 ms for `-O2`, or 47 and 273 ms without clang's start. On
+  all 23,336 modules of the editor's non-unity build, module files to objects with 24 processes at once on a 24-thread
+  desktop, two runs each: 116 and 130 s, against 1,019 and 1,024 s for LLVM `-O2`; 1,058 and 1,041 CPU seconds against
+  21,319 and 21,078. LLVM optimises and ours does not.
+  A clean unity build of the editor takes 281 s with it, 2,261 s with clang-cl and 2,265 s with MSVC
+  ([benchmark-headline.md](benchmark-headline.md#results)).

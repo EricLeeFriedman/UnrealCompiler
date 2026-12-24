@@ -389,6 +389,9 @@ bool pp_enter_main(Pp* pp, const PpOptions& options);
 // scratch text when it can; otherwise the cleaned copy is pushed on `arena`.
 Str pp_spelling(const Pp* pp, Arena* arena, const PpToken& token);
 
+// Whether `name` is defined now, as one number that is not 0 ("#define UE_BUILD_SHIPPING 1").
+bool pp_macro_is_on(const Pp* pp, const char* name);
+
 // Where `loc` is: the file as __FILE__ would name it and the 1-based line, both after #line.
 // Returns false for scratch locations.
 bool pp_presumed(Pp* pp, u32 loc, Str* file, u32* line);

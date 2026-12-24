@@ -1437,7 +1437,18 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             target_quals |= qt_quals(target_element);
             from_quals |= qt_quals(from_element);
         }
-        if ((target_element & ~kQualMask) == (from_element & ~kQualMask)) {
+        // (Or elements that are pointers and gain qualifiers further in, "const int* const (&)[2]"
+        // of an array of "int*", which the elements' own const allows, [conv.qual].)
+        bool qualified_further = false;
+        if ((target_element & ~kQualMask) != (from_element & ~kQualMask) && (target_quals & kQualConst) && type_of(s, target_element).kind == TypeKind::Pointer &&
+            type_of(s, from_element).kind == TypeKind::Pointer && similar_types(s, from_element, target_element)) {
+            Expr element = arg;
+            element.type = from_element & ~kQualMask;
+            element.category = kPrvalue;
+            const Conv c = convert_value(s, element, target_element & ~kQualMask, false, false, depth);
+            qualified_further = c.rank == Rank::Exact;
+        }
+        if ((target_element & ~kQualMask) == (from_element & ~kQualMask) || qualified_further) {
             same_array = true;
             tq |= target_quals;
             fq |= from_quals;
@@ -4391,17 +4402,23 @@ static Found used_base_member(Sema* s, u32 decl, u32 inst, u32* found, u32* foun
 // (add_scope_candidates). Unchanged if the bases do not have the name.
 void through_using(Sema* s, u32* decl, u32* inst) {
     const Parser* p = s->p;
+    u32 at = *decl;
+    u32 at_inst = *inst;
     for (u32 steps = 0; steps < 8; ++steps) {
-        const Decl& d = p->decls.data[*decl];
-        if (d.kind != DeclKind::UsingDecl || p->scopes.data[d.scope].kind != ScopeKind::Class || p->scopes.data[d.scope].owner == 0) return;
+        const Decl& d = p->decls.data[at];
+        if (d.kind != DeclKind::UsingDecl || p->scopes.data[d.scope].kind != ScopeKind::Class || p->scopes.data[d.scope].owner == 0) break;
         u32 found = 0;
         u32 found_inst = 0;
-        if (used_base_member(s, *decl, *inst, &found, &found_inst) != Found::Yes) return;
+        if (used_base_member(s, at, at_inst, &found, &found_inst) != Found::Yes) break;
         DeclKind kind = p->decls.data[found].kind;
+        // (Functions, at the end of however many using-declarations: the name stays this class's,
+        // whose own functions hide what it brings in.)
         if (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate) return;
-        *decl = found;
-        *inst = found_inst;
+        at = found;
+        at_inst = found_inst;
     }
+    *decl = at;
+    *inst = at_inst;
 }
 
 bool using_base_function(Sema* s, u32* decl, u32* inst) {

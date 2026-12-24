@@ -3583,7 +3583,23 @@ u32 address_align(Emit* e, Str address, u32 align) {
     return known != nullptr && *known < align ? *known : align;
 }
 
-void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assign = false) {
+// Whether a member of the class of `layout`, or of a member of its, is volatile.
+static bool has_volatile_member(Sema* s, const RecordLayout* layout, u32 depth) {
+    for (u32 i = 0; i < layout->field_count && depth < 64; ++i) {
+        QualType type = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        QualType held = canonical(s, type);
+        while (canonical_type(s, held).kind == TypeKind::Array) held = canonical(s, canonical_type(s, held).a | (held & kQualMask));
+        if (qt_quals(held) & kQualVolatile) return true;
+        Why why = Why::None;
+        const Type t = canonical_type(s, held);
+        const RecordLayout* inner = t.kind == TypeKind::Record ? layout_of(s, t.a, t.d, &why) : nullptr;
+        if (inner != nullptr && has_volatile_member(s, inner, depth + 1)) return true;
+    }
+    return false;
+}
+
+void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assign = false, bool of_volatile = false) {
     if (e->why != nullptr || layout->size == 0) return;
     if (from.len != 0 && !bytes_class(e->s, layout, 0)) {
         // A class with a copy of its own, or members that have: not its bytes.
@@ -3602,8 +3618,11 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
             kept = temp_name(e);
             putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(kept), S(to));
         }
-        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", address_align(e, to, layout->align), S(to),
-             address_align(e, from, layout->align), S(from), layout->size);
+        // (In C, a copy from or to a volatile object, or of a structure with a volatile member,
+        // is a volatile access, as clang has it.)
+        const bool access = e->s->p->lang_c && (of_volatile || has_volatile_member(e->s, layout, 0));
+        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 %s)\n", address_align(e, to, layout->align), S(to),
+             address_align(e, from, layout->align), S(from), layout->size, access ? "true" : "false");
         if (kept.len != 0) {
             putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(kept), S(to));
         } else {
@@ -10292,7 +10311,7 @@ Val assign_expr(Emit* e, u32 node) {
             // (What is not an lvalue is moved, where the class is given an operator= that
             // moves: each member by its own function that moves, if it has one.)
             e->moving = body_assignment_moves(&e->typer, node);
-            copy_bytes(e, left.text, from.text, layout, true);
+            copy_bytes(e, left.text, from.text, layout, true, is_volatile(e, left) || is_volatile(e, from));
             e->moving = false;
             return left;
         }
@@ -18573,6 +18592,14 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             }
         }
     }
+    if (r.kind != Overload::Chosen && p->lang_c && init != 0) {
+        // (C copies a structure from a volatile one too, which no constructor of C++'s takes.)
+        const Expr given = body_expr(&e->typer, init);
+        if (given.type != 0 && canonical(s, given.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
+            value_into(e, init, to, type);
+            return;
+        }
+    }
     if (r.kind != Overload::Chosen && p->lang_c && init != 0 && union_from_member(e, type, init, to)) return;
     if (r.kind != Overload::Chosen) {
         switch (r.why) {
@@ -19244,7 +19271,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         return;
     }
     e->moving = moving;
-    copy_bytes(e, to, from.text, layout);
+    copy_bytes(e, to, from.text, layout, false, is_volatile(e, from));
     e->moving = false;
 }
 
@@ -32435,7 +32462,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         bool down = false;
         // (A cast that makes a temporary is bound as a value is: to a variable of the module.)
         bool binds = typed.type != 0 && typed.category != kPrvalue && !(in.kind != NodeKind::InitList && casts_to_temporary(e, single)) &&
-                     (from == referred || in_virtual_base(s, from, referred) || (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
+                     (from == referred || (canonical_type(s, from).kind == TypeKind::Array && similar_types(s, from, referred)) || in_virtual_base(s, from, referred) || (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
                                            class_offset(s, from, referred, &offset, &down) && !down));
         Str bound = {};
         // (A function, or a template's name for one of its instances: its address.)

@@ -119,6 +119,17 @@ namespace UnrealBuildTool
 			return $"{clangVersion} ucc {version}{backend}";
 		}
 
+		/// <summary>
+		/// What decides the version above, for the text a target's makefile keeps (GetExternalBuildMetadata):
+		/// UBT makes the makefile again when the text differs, and only then does it look at the versions of
+		/// the compiles. Nothing without a package, so the makefiles of other compilers stay as they are.
+		/// </summary>
+		public static string BuildMetadata(FileReference? projectFile)
+		{
+			DirectoryReference? package = Find(projectFile?.Directory, out string _);
+			return package == null ? "" : "UCC:" + CompileVersion("", CompilerFile(ToolChainDirectory(package))) + "\n";
+		}
+
 		static readonly ConcurrentDictionary<DirectoryReference, string> Backends = new ConcurrentDictionary<DirectoryReference, string>();
 
 		/// <summary>

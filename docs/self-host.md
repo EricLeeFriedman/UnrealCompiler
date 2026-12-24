@@ -63,6 +63,8 @@ wins. It works wherever `ucc.exe` runs our frontend (`frontend = 1` in `ucc.cfg`
 
 Any other value is an error. What to know when it is on:
 
+- **The next build sees a change.** Unreal Build Tool keeps the backend with each target's makefile and each compile, so
+  after a change of `ucc.cfg` or `UCC_BACKEND` it recompiles what the other backend made.
 - **The frontend log says who made each object.** The line of a compile of ours ends in
   `backend: ours`, or in `backend: LLVM: <reason>` and, after a tab, the function the reason is
   about. A compile that `ours-only` refused has a line that starts with `error`. A file our

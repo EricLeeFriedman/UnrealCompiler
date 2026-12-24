@@ -9491,6 +9491,13 @@ static bool static_cast_makes_temporary(Emit* e, u32 node, QualType from, const 
     QualType to = canonical(s, typed.type) & ~kQualMask;
     u32 quals = qt_quals(canonical(s, typed.type));
     bool takes = typed.category == kXvalue || (typed.category == kLvalue && (quals & kQualConst) != 0 && (quals & kQualVolatile) == 0);
+    // (A C cast is a static_cast only where one can be written: a scoped enumeration converts to
+    // no number by itself, nor a number to an enumeration, so "(const uint8&)Kind" reads the
+    // object, as reinterpret_cast does.)
+    if (n.kind == NodeKind::CStyleCast) {
+        const Type source = canonical_type(s, from);
+        if (canonical_type(s, to).kind == TypeKind::Enum || (source.kind == TypeKind::Enum && expr_is_scoped_enum(s, source))) return false;
+    }
     return takes && from != to && is_arithmetic_scalar(scalar_of(s, from)) && is_arithmetic_scalar(scalar_of(s, to));
 }
 

@@ -20640,7 +20640,7 @@ static bool closure_copies_under(ClosureCopies* found, u32 node, u32 depth) {
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 decl = n.ref; decl < n.extra; ++decl) {
             const Decl& d = p->decls.data[decl];
-            if (d.kind == DeclKind::Var && d.init != 0 && !closure_copies_under(found, d.init, depth + 1)) return false;
+            if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.init != 0 && !closure_copies_under(found, d.init, depth + 1)) return false;
         }
     }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {

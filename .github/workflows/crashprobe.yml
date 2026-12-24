@@ -31,7 +31,9 @@ jobs:
           7z x llvm-setup.exe -ollvm -y | Out-Null
       - name: Build ucc.exe
         shell: pwsh
-        run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
+        run: |
+          python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
+          python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config relwithdebinfo --out dev
       - name: Fetch the MSVC STL's tests
         run: python tests/conformance/conformance.py fetch-stl --cache stl-cache
       - name: Probe
@@ -43,6 +45,7 @@ jobs:
           $env:UCC_CLANG = "$root\llvm\bin\clang.exe"
           $env:UCC_DISABLE = "1"
           $env:UCC_KEEP_IR = "1"
+          foreach ($d in "build", "dev") { "real_compiler = $root\llvm\bin\clang-cl.exe`nfrontend = 1`n" | Set-Content -Encoding ascii "$d\bin\ucc.cfg" }
           foreach ($n in "VSO_0000000_nullptr_stream_out", "VSO_0000000_vector_algorithms", "GH_001059_hyperbolic_truncation") {
             mkdir C:\p\$n | Out-Null
             Push-Location C:\p\$n
@@ -54,7 +57,7 @@ jobs:
             & "$root\build\bin\ucc-shim.exe" @flags
             Write-Output "exit $LASTEXITCODE"
             Get-Content log.txt
-            & $cdb -o -g -G -c "sxd *;g;.lastevent;r;kb 40;q" "$root\build\bin\ucc-shim.exe" @flags | Select-Object -Last 90
+            & $cdb -o -g -G -c ".lastevent;r;kb 40;q" "$root\dev\bin\ucc-shim.exe" @flags | Select-Object -Last 90
             Remove-Item *.ll, test.obj -ErrorAction Ignore
             $env:UCC_BACKEND = "llvm"
             & "$root\build\bin\ucc-shim.exe" @flags

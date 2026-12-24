@@ -11088,6 +11088,12 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
             if (bound.kind == TypeKind::Function || bound.kind == TypeKind::Array || (from.kind == TypeKind::Record && bound.kind != TypeKind::Record)) return;
         }
         if (to_enum ? (canonical(s, value.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask) : expr_converts(s, value, canonical(s, type)) != 0) return;
+        if (to_reference && direct && from.kind == TypeKind::Record) {
+            // ("const T& t(s);": an explicit conversion function too, [over.match.ref].)
+            u32 inst = 0;
+            const QualType given = type_reference(s, canonical(s, value.type), value.category != kLvalue);
+            if (class_converter(s, given, canonical(s, to.a) & ~kQualMask, &inst, true, to.kind == TypeKind::RValueRef ? Bound::RRef : Bound::LRef) != 0) return;
+        }
         if (returned && to_reference && value.category == kLvalue && to.kind == TypeKind::RValueRef) return;  // (it may be taken as an rvalue)
         return sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
     }
@@ -17607,6 +17613,10 @@ bool typed_arguments(Typer* t, u32 arg, Expr* args, u32* argc, u32 depth) {
 // object, and no constructor is called. That shows as the copy or move constructor chosen
 // through a conversion: `r` then becomes Overload::None.
 OverloadResult through_conversion(Sema* s, QualType type, OverloadResult r) {
+    if (r.weighed) {
+        if (r.converter != 0) r.kind = Overload::None;
+        return r;
+    }
     if (r.kind != Overload::Chosen || r.worst != 3) return r;
     QualType self = canonical(s, type) & ~kQualMask;
     bool copies = r.implicit == kImplicitCopy || r.implicit == kImplicitMove;
@@ -17938,11 +17948,18 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             if (value.type == 0) return unknown_result;
             // A value of the class itself: the object is that value, no constructor between.
             if (value.category == kPrvalue && (canonical(s, value.type) & ~kQualMask) == self) return none;
+            const u8 named_as = value.category;
             if (t->returned == init && moved_when_returned(t, init, value, depth)) value.category = kXvalue;
             args[argc++] = value;
             copy_init = !direct;
             if (copy_init) {
                 OverloadResult r = resolve_constructor(s, type, args, argc, true, false);
+                if (args[0].category != named_as && (r.tied || !r.weighed)) {
+                    // (Taken as an rvalue it is not told that anything makes the object: as it is, then, [class.copy.elision]/3.)
+                    args[0].category = named_as;
+                    const OverloadResult as_named = resolve_constructor(s, type, args, argc, true, false);
+                    if (r.tied || as_named.weighed) r = as_named;
+                }
                 if (r.kind == Overload::Unknown && converts_itself(s, type, args[0])) return none;
                 return through_conversion(s, type, r);
             }

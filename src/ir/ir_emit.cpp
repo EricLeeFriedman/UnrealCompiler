@@ -30400,6 +30400,7 @@ struct ConstImage {
 UC_ASSERT_PLAIN_DATA(ConstImage);
 
 static bool image_default(Emit* e, ConstImage* image, QualType type, u64 offset, u32 depth);
+static bool casts_to_a_virtual_base(Emit* e, u32 node, u32 depth);
 static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth);
 
 // The name of variable `target` of a namespace, or static member, whose address is a constant
@@ -30666,41 +30667,102 @@ static Str image_text(Emit* e, ConstImage* image);
 static Str image_address(Emit* e, u32 node, QualType pointer);
 static Str written_address(Emit* e, u32 node, QualType pointer);
 
-// Whether a pointer to `from` taken as one to `to` may be another address: two classes.
-static bool moves_to_a_base(Sema* s, QualType from, QualType to) {
-    const QualType a = canonical(s, from) & ~kQualMask;
-    const QualType b = canonical(s, to) & ~kQualMask;
-    return a != b && canonical_type(s, a).kind == TypeKind::Record && canonical_type(s, b).kind == TypeKind::Record;
+// The type of expression `node` as a pointer, an array's being one to its first element; 0 for any other.
+static QualType pointer_of(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0 || is_unresolved(s, typed.type)) return 0;
+    const Type t = canonical_type(s, typed.type);
+    if (t.kind == TypeKind::Array) return type_pointer(s, t.a);
+    return t.kind == TypeKind::Pointer ? canonical(s, typed.type) & ~kQualMask : 0;
 }
 
-// A constant address moved: "(char*)ints + 5", "&ints[4] - 1", a cast of one that leaves it
-// where it is. Empty for any other expression.
-static Str moved_address(Emit* e, u32 node, QualType pointer) {
+// Constant address `base` of type `from` as one of type `to`, both pointers: moved to the base class, or from it, where they
+// point to two related classes. Empty for a virtual base, which only the object says the place of.
+static Str converted_address(Emit* e, Str base, QualType from, QualType to) {
+    Sema* s = e->s;
+    const QualType a = canonical(s, canonical_type(s, from).a) & ~kQualMask;
+    const QualType b = canonical(s, canonical_type(s, to).a) & ~kQualMask;
+    if (base.len == 0 || a == b || canonical_type(s, a).kind != TypeKind::Record || canonical_type(s, b).kind != TypeKind::Record) return base;
+    if (in_virtual_base(s, a, b) || in_virtual_base(s, b, a)) return Str{};
+    u64 offset = 0;
+    bool down = false;
+    if (!class_offset(s, a, b, &offset, &down)) return base;  // (two classes apart: only a reinterpreting cast says so)
+    return constant_address(e, base, down ? 0 - offset : offset);
+}
+
+// The cast at `node` of a pointer or an array: its operand, and the two types as pointers. 0 for any other expression.
+static u32 pointer_cast(Emit* e, u32 node, QualType* from, QualType* to) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    if (node == 0 || canonical_type(s, pointer).kind != TypeKind::Pointer) return Str{};
     const Node& n = p->nodes.data[node];
-    // (The type of `of` as a pointer, an array's being one to its first element; 0 for any other.)
-    const auto pointer_of = [&](u32 of) -> QualType {
-        const Expr typed = body_expr(&e->typer, of);
-        if (typed.type == 0 || is_unresolved(s, typed.type)) return 0;
-        const Type t = canonical_type(s, typed.type);
-        if (t.kind == TypeKind::Array) return type_pointer(s, t.a);
-        return t.kind == TypeKind::Pointer ? canonical(s, typed.type) & ~kQualMask : 0;
-    };
-    if (n.kind == NodeKind::CStyleCast || (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) != Kw::dynamic_cast_)) {
-        if (n.last == 0 || casts_to_temporary(e, node)) return Str{};
-        const QualType from = pointer_of(n.last);
-        if (from == 0) return Str{};
-        // (Between two classes the address may move, to a base: not followed here.)
-        if (moves_to_a_base(s, canonical_type(s, from).a, canonical_type(s, pointer).a)) return Str{};
-        return image_address(e, n.last, from);
+    if (n.kind != NodeKind::CStyleCast && (n.kind != NodeKind::NamedCast || kw_at(s, n.tok) == Kw::dynamic_cast_)) return 0;
+    if (n.last == 0 || casts_to_temporary(e, node)) return 0;
+    *to = pointer_of(e, node);
+    *from = *to != 0 ? pointer_of(e, n.last) : 0;
+    return *from != 0 ? n.last : 0;
+}
+
+// Whether a cast written in the address `node` moves it: to a base class or from one at another place, or virtual.
+static bool casts_move(Emit* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    QualType from = 0;
+    QualType to = 0;
+    if (const u32 operand = pointer_cast(e, node, &from, &to); operand != 0) {
+        const QualType a = canonical(s, canonical_type(s, from).a) & ~kQualMask;
+        const QualType b = canonical(s, canonical_type(s, to).a) & ~kQualMask;
+        const bool reinterpreted = n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::reinterpret_cast_;
+        if (!reinterpreted && a != b && canonical_type(s, a).kind == TypeKind::Record && canonical_type(s, b).kind == TypeKind::Record) {
+            u64 offset = 0;
+            bool down = false;
+            if (in_virtual_base(s, a, b) || in_virtual_base(s, b, a) || (class_offset(s, a, b, &offset, &down) && offset != 0)) return true;
+        }
+        return casts_move(e, operand, depth + 1);
+    }
+    if (n.kind == NodeKind::Paren || n.kind == NodeKind::Unary) return casts_move(e, n.first, depth + 1);
+    if (n.kind == NodeKind::Binary) return casts_move(e, n.first, depth + 1) || casts_move(e, n.last, depth + 1);
+    return false;
+}
+
+// Whether a cast anywhere in initializer `node` steps to or from a virtual base, which the evaluator does not follow.
+static bool casts_to_a_virtual_base(Emit* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32 || p->nodes.data[node].kind == NodeKind::Lambda) return false;
+    QualType from = 0;
+    QualType to = 0;
+    if (pointer_cast(e, node, &from, &to) != 0) {
+        const QualType a = canonical(s, canonical_type(s, from).a) & ~kQualMask;
+        const QualType b = canonical(s, canonical_type(s, to).a) & ~kQualMask;
+        if (a != b && canonical_type(s, a).kind == TypeKind::Record && canonical_type(s, b).kind == TypeKind::Record && (in_virtual_base(s, a, b) || in_virtual_base(s, b, a))) return true;
+    }
+    for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) {
+        if (casts_to_a_virtual_base(e, child, depth + 1)) return true;
+    }
+    return false;
+}
+
+// The constant address of an expression that casts another or moves it by a number, "(char*)ints + 5", "&ints[4] - 1",
+// "*(grid + 1)", in that expression's own type, *own. Empty for any other expression.
+static Str moved_address(Emit* e, u32 node, QualType* own) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    QualType from = 0;
+    if (const u32 operand = pointer_cast(e, node, &from, own); operand != 0) {
+        const Str base = image_address(e, operand, from);
+        const bool reinterpreted = n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::reinterpret_cast_;
+        return reinterpreted || base.len == 0 ? base : converted_address(e, base, from, *own);
     }
     // ("*(grid + 1)", a row of an array of arrays: where the pointer points.)
     if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star && n.first != 0 && !is_overloaded(e, node)) {
         const Expr typed = body_expr(&e->typer, node);
-        const QualType from = pointer_of(n.first);
+        from = pointer_of(e, n.first);
         if (from == 0 || typed.type == 0 || canonical_type(s, typed.type).kind != TypeKind::Array) return Str{};
+        *own = pointer_of(e, node);
         return image_address(e, n.first, from);
     }
     if (n.kind != NodeKind::Binary || n.first == 0 || is_overloaded(e, node)) return Str{};
@@ -30708,14 +30770,14 @@ static Str moved_address(Emit* e, u32 node, QualType pointer) {
     if (op != Tok::Plus && op != Tok::Minus) return Str{};
     u32 left = n.first;
     u32 right = p->nodes.data[left].next;
-    QualType from = right != 0 ? pointer_of(left) : 0;
+    from = right != 0 ? pointer_of(e, left) : 0;
     if (from == 0 && right != 0 && op == Tok::Plus) {
-        from = pointer_of(right);
+        from = pointer_of(e, right);
         const u32 other = left;
         left = right;
         right = other;
     }
-    if (from == 0 || moves_to_a_base(s, canonical_type(s, from).a, canonical_type(s, pointer).a)) return Str{};
+    if (from == 0) return Str{};
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
@@ -30725,15 +30787,22 @@ static Str moved_address(Emit* e, u32 node, QualType pointer) {
     if (base.len == 0) return Str{};
     u64 steps = count.is_unsigned || count.width == 64 ? count.bits : static_cast<u64>(value_signed(count));
     if (op == Tok::Minus) steps = 0 - steps;
+    *own = from;
     return constant_address(e, base, steps * size);
 }
 
 static Str image_address(Emit* e, u32 node, QualType pointer) {
-    const Str written = written_address(e, node, pointer);
-    if (written.len != 0 || e->why != nullptr) return written;
     const Parser* p = e->s->p;
-    for (u32 steps = 0; steps < 8 && node != 0 && p->nodes.data[node].kind == NodeKind::Paren; ++steps) node = p->nodes.data[node].first;
-    return moved_address(e, node, pointer);
+    u32 inner = node;
+    for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+    const bool data = inner != 0 && canonical_type(e->s, pointer).kind == TypeKind::Pointer;
+    // (What written_address makes is the address as if no cast were written: not where one moves it.)
+    const bool cast_moves = data && casts_move(e, inner, 0);
+    const Str written = cast_moves ? Str{} : written_address(e, node, pointer);
+    if (written.len != 0 || e->why != nullptr || !data) return written;
+    QualType own = 0;
+    const Str moved = moved_address(e, inner, &own);
+    return moved.len != 0 && own != 0 ? converted_address(e, moved, own, pointer) : Str{};
 }
 
 static Str written_address(Emit* e, u32 node, QualType pointer) {
@@ -32375,6 +32444,8 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
     const Parser* p = s->p;
     u32 init = p->decls.data[var].init;
     if (size == 0 || size > (1u << 22)) return false;
+    // (Where a virtual base is, the object says: made when the program starts. The evaluator would write the whole object's address.)
+    if (casts_to_a_virtual_base(e, init, 0)) return false;
     ConstImage image = {};
     image.size = size;
     image.bytes = push_array_zero<u8>(e->scratch, size);

@@ -1732,10 +1732,14 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
     bool unknown = false;
     bool templates = false;
     bool foreign = false;  // an operator= that takes something that is not an object of the class
+    bool taken_by_one = false;
+    bool any_deleted = false;  // (then only what overload resolution chooses tells: "operator=(double) = delete; operator=(int);")
     const u32* assigns = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
     for (u32 x = assigns != nullptr ? *assigns : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
+        // (The copy or the move deleted alone is told below, by what the class is.)
+        if (d.kind == DeclKind::FunctionTemplate ? chosen_deleted(s, d.target) || chosen_deleted(s, x) : chosen_deleted(s, x)) any_deleted = true;
         if (d.kind == DeclKind::FunctionTemplate || rvalue || quals != 0) {
             templates = true;
             continue;
@@ -1764,9 +1768,11 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
         }
         foreign = true;
         Answer fits = converts(s, source, taken & ~kQualMask, why);
-        if (fits == Answer::Yes) return Answer::Yes;
+        if (fits == Answer::Yes) taken_by_one = true;
         if (fits == Answer::Unknown) unknown = true;
     }
+    if (taken_by_one && !any_deleted) return Answer::Yes;
+    if (any_deleted && foreign) templates = true;
     if (templates) {
         // (An operator= template, "template <class T> requires C<T> void operator=(T&&) const",
         // or any operator= of an xvalue, whose "&" may rule it out: whether overload resolution
@@ -1774,6 +1780,7 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
         Expr operands[2] = {expr_of_declared(s, type_reference(s, cls | quals, rvalue), false), expr_of_declared(s, source, false)};
         OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
         if (r.kind == Overload::Chosen) return r.decl != 0 && chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
+        if (r.why == kWhyAmbiguous && r.surely_ambiguous) return Answer::No;
         if (r.kind != Overload::None) unknown = true;
         // (None of the templates takes it, "optional<int> = int" where the scalar one is left out: where the class declares
         // no copy or move assignment, the ones it is given take an object made from the value, by a constructor that is not
@@ -3873,6 +3880,9 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 }
                 Answer implicit = converts(s, types[1], types[0], why);
                 if (implicit == Answer::Yes) {
+                    result = Answer::Yes;
+                } else if (!is_ref && c0.kind == TypeKind::Builtin && c0.builtin == Builtin::Bool && plain.kind == TypeKind::Builtin && plain.builtin == Builtin::NullPtr) {
+                    // ("bool b(nullptr)" is false, which "bool b = nullptr" is not, [dcl.init.general]/17.8.)
                     result = Answer::Yes;
                 } else if (implicit == Answer::No && !is_ref && !(c0.kind == TypeKind::Enum || plain.kind == TypeKind::Enum || c0.kind == TypeKind::Pointer)) {
                     result = Answer::No;

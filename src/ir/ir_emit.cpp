@@ -30135,7 +30135,7 @@ static Str variable_address_text(Emit* e, u32 target) {
 static Str constant_address(Emit* e, Str base, u64 offset) {
     if (offset == 0) return base;
     const u64 at = arena_pos(e->scratch);
-    putf(e->scratch, "getelementptr (i8, ptr %.*s, i64 %llu)", S(base), static_cast<unsigned long long>(offset));
+    putf(e->scratch, "getelementptr (i8, ptr %.*s, i64 %lld)", S(base), static_cast<long long>(offset));
     return Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
 }
 
@@ -30363,7 +30363,73 @@ static bool pointed_base(Sema* s, QualType own, QualType pointer, u64* offset) {
 // it is not one of those.
 static Str image_text(Emit* e, ConstImage* image);
 
+static Str image_address(Emit* e, u32 node, QualType pointer);
+static Str written_address(Emit* e, u32 node, QualType pointer);
+
+// Whether a pointer to `from` taken as one to `to` may be another address: two classes.
+static bool moves_to_a_base(Sema* s, QualType from, QualType to) {
+    const QualType a = canonical(s, from) & ~kQualMask;
+    const QualType b = canonical(s, to) & ~kQualMask;
+    return a != b && canonical_type(s, a).kind == TypeKind::Record && canonical_type(s, b).kind == TypeKind::Record;
+}
+
+// A constant address moved: "(char*)ints + 5", "&ints[4] - 1", a cast of one that leaves it
+// where it is. Empty for any other expression.
+static Str moved_address(Emit* e, u32 node, QualType pointer) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || canonical_type(s, pointer).kind != TypeKind::Pointer) return Str{};
+    const Node& n = p->nodes.data[node];
+    // (The type of `of` as a pointer, an array's being one to its first element; 0 for any other.)
+    const auto pointer_of = [&](u32 of) -> QualType {
+        const Expr typed = body_expr(&e->typer, of);
+        if (typed.type == 0 || is_unresolved(s, typed.type)) return 0;
+        const Type t = canonical_type(s, typed.type);
+        if (t.kind == TypeKind::Array) return type_pointer(s, t.a);
+        return t.kind == TypeKind::Pointer ? canonical(s, typed.type) & ~kQualMask : 0;
+    };
+    if (n.kind == NodeKind::CStyleCast || (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) != Kw::dynamic_cast_)) {
+        if (n.last == 0 || casts_to_temporary(e, node)) return Str{};
+        const QualType from = pointer_of(n.last);
+        if (from == 0) return Str{};
+        // (Between two classes the address may move, to a base: not followed here.)
+        if (moves_to_a_base(s, canonical_type(s, from).a, canonical_type(s, pointer).a)) return Str{};
+        return image_address(e, n.last, from);
+    }
+    if (n.kind != NodeKind::Binary || n.first == 0 || is_overloaded(e, node)) return Str{};
+    const Tok op = static_cast<Tok>(n.op);
+    if (op != Tok::Plus && op != Tok::Minus) return Str{};
+    u32 left = n.first;
+    u32 right = p->nodes.data[left].next;
+    QualType from = right != 0 ? pointer_of(left) : 0;
+    if (from == 0 && right != 0 && op == Tok::Plus) {
+        from = pointer_of(right);
+        const u32 other = left;
+        left = right;
+        right = other;
+    }
+    if (from == 0 || moves_to_a_base(s, canonical_type(s, from).a, canonical_type(s, pointer).a)) return Str{};
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    Value count = {};
+    if (!sema_size_align(s, canonical_type(s, from).a, &size, &align, &why) || !scalar_node(s, right, e->typer.env, &count, &why) || count.object != 0) return Str{};
+    const Str base = image_address(e, left, from);
+    if (base.len == 0) return Str{};
+    u64 steps = count.is_unsigned || count.width == 64 ? count.bits : static_cast<u64>(value_signed(count));
+    if (op == Tok::Minus) steps = 0 - steps;
+    return constant_address(e, base, steps * size);
+}
+
 static Str image_address(Emit* e, u32 node, QualType pointer) {
+    const Str written = written_address(e, node, pointer);
+    if (written.len != 0 || e->why != nullptr) return written;
+    const Parser* p = e->s->p;
+    for (u32 steps = 0; steps < 8 && node != 0 && p->nodes.data[node].kind == NodeKind::Paren; ++steps) node = p->nodes.data[node].first;
+    return moved_address(e, node, pointer);
+}
+
+static Str written_address(Emit* e, u32 node, QualType pointer) {
     Sema* s = e->s;
     const Parser* p = s->p;
     u32 inner = node;

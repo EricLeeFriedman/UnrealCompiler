@@ -9840,6 +9840,9 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         if (own_operator(a)) return fail(e, Why::Constant);
         if (!condition_value(e, a, n.first, &truth, depth)) return false;
         if (truth == (op == Tok::PipePipe)) {
+            // (Not evaluated, but the template's arguments are put into it all the same, and must fit: "is_void<R>::value ||
+            // is_convertible<decltype(declval<F>()(declval<P>()...)), R>::value" is no answer for an F that cannot be called.)
+            if (right != 0 && e->env.inst != 0 && e->frame == nullptr && e->calls == 0 && unevaluated_invalid(s, right, e->env)) return fail(e, Why::Substitution);
             *out = bool_value(s, truth);
             return true;
         }

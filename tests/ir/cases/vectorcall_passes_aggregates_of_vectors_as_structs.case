@@ -1,0 +1,15 @@
+struct HF { float x, y, z, w; };
+struct HD { double a, b; };
+HF __vectorcall turn(int a, float b, HF c, double d, HF e, HD f) {
+    HF r = {e.w + a, c.x + b, c.y + static_cast<float>(d), c.z + static_cast<float>(f.b)};
+    return r;
+}
+int run() {
+    HF c = {1, 2, 3, 4};
+    HF e = {5, 6, 7, 8};
+    HD f = {9, 10};
+    HF r = turn(1, 2, c, 3, e, f);
+    HF(__vectorcall * p)(int, float, HF, double, HF, HD) = &turn;
+    HF s = p(2, 3, r, 4, c, f);
+    return static_cast<int>(r.x + r.y * 10 + r.z * 100 + r.w * 1000 + s.x * 3 + s.w * 7);
+}

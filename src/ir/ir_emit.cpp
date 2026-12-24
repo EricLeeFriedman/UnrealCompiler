@@ -107,7 +107,7 @@ bool scalar_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
 // parts side by side, { T, T }. kMember: a pointer to a member of the Microsoft ABI's virtual or
 // unspecified inheritance model, `bits` fields (2 to 4) of { ptr, i32, ... } for a function (lane_float)
 // and { i32, i32, ... } for data; null is the last field -1 (a function: its pointer null).
-// kHva: a homogeneous aggregate __vectorcall passes in vector registers, as an array of them: `bits` is
+// kHva: a homogeneous aggregate __vectorcall passes in vector registers, as a struct of them: `bits` is
 // its element's number (hva_element) times 8, plus how many there are.
 enum : u8 { kNone, kVoid, kBool, kInt, kFloat, kPointer, kVector, kPair, kComplex, kMember, kHva };
 enum : u32 { kNoLabel = 0xFFFFFFFFu };
@@ -365,6 +365,7 @@ struct Module {
     Array<Str> global_init_names;  //   each one's name ("global.init.<n>", or for an inline variable "??__E" and its name),
     Array<Str> global_init_keys;   //   and for an inline variable that variable's name, the comdat that keeps it; else empty
     Array<u32> global_init_priorities;  //   and the priority its variable's "__attribute__((init_priority(n)))" gives, 65535 if none
+    Array<u32> global_init_orders;      //   and its variable's declaration, ~0u for a template's instance and the like
     Array<Str> attribute_ctors;    // C functions declared "__attribute__((constructor))", which run when the program starts too
     Array<u32> attribute_ctor_priorities;  // ... and the priority each gives, 65535 if none
     Array<Str> attribute_dtors;    // C functions declared "__attribute__((destructor))", which run when it ends
@@ -964,7 +965,8 @@ const char* reg_type(Scalar sc) {
         case kPointer: return "ptr";
         case kPair: return "{ ptr, i32 }";
         case kHva: {
-#define UC_HVA(T) {"[1 x " T "]", "[2 x " T "]", "[3 x " T "]", "[4 x " T "]"}
+// (A struct, not an array: only of a struct does LLVM, and our backend, take "inreg" to mean a homogeneous aggregate.)
+#define UC_HVA(T) {"{ " T " }", "{ " T ", " T " }", "{ " T ", " T ", " T " }", "{ " T ", " T ", " T ", " T " }"}
             static const char* const arrays[kHvaElements][4] = {UC_HVA("float"), UC_HVA("double"), UC_HVA("<4 x float>"), UC_HVA("<2 x double>"), UC_HVA("<16 x i8>"), UC_HVA("<8 x i16>"),
                                                                 UC_HVA("<4 x i32>"), UC_HVA("<2 x i64>"), UC_HVA("<8 x float>"), UC_HVA("<4 x double>"), UC_HVA("<32 x i8>"), UC_HVA("<16 x i16>"),
                                                                 UC_HVA("<8 x i32>"), UC_HVA("<4 x i64>")};
@@ -5546,6 +5548,18 @@ bool variable_array_size(Emit* e, QualType type, Val* size);
 Str variable_bytes(Emit* e, QualType type, u32 depth);
 
 // A vector from a list of its elements, "{a, b, c, d}": those, and zeros after them.
+// Whether the braces at `list`, for a vector, hold its elements: "{1}" does, as "{1, 2}" does, and "{v}" of a
+// vector is v.
+static bool lists_elements(Emit* e, u32 list) {
+    const Parser* p = e->s->p;
+    const Node& n = p->nodes.data[list];
+    if (n.first == 0) return false;
+    if (n.first != n.last) return true;
+    if (p->nodes.data[n.first].kind == NodeKind::InitList) return false;
+    const Expr item = body_expr(&e->typer, n.first);
+    return item.type != 0 && !is_unresolved(e->s, item.type) && canonical_type(e->s, item.type).kind != TypeKind::Vector;
+}
+
 Val vector_from_list(Emit* e, QualType type, u32 list) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -16547,6 +16561,7 @@ Val call_expr(Emit* e, u32 node) {
                         args[argc++] = arg;
                     }
                     e->closure = &call;
+                    e->into = into;  // (a class it returns is made there)
                     return emit_call(e, node, 0, 0, 0, false, args, argc, false);
                 }
             }
@@ -16598,6 +16613,7 @@ Val call_expr(Emit* e, u32 node) {
                 // ("__builtin_memset(p, 0, n)" where nothing declares memset: the function the call itself declares.)
                 const Node& named = p->nodes.data[through];
                 e->args_in_order = argc > 1 && named.kind == NodeKind::Name && named.ref != 0 && expanded_library_call(s, named.ref);
+                e->into = into;  // (a class it returns is made there)
                 return emit_call(e, node, 0, 0, 0, false, args, argc, false);
             }
         }
@@ -17306,7 +17322,9 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             // "{}" is a number's zero, "{x}" is x.
             const Node& list = p->nodes.data[item];
             QualType element = c.a & ~kQualMask;
-            if (list.first == 0) {
+            if (canonical_type(s, element).kind == TypeKind::Vector && lists_elements(e, item)) {
+                vector_list_into(e, item, address, element);
+            } else if (list.first == 0) {
                 Val zero = {};
                 zero.type = element;
                 zero.scalar = scalar_of(s, element);
@@ -18229,7 +18247,7 @@ void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualTyp
         const Node& in = p->nodes.data[init];
         Val value = {};
         Scalar sc = scalar_of(s, field_type);
-        if (sc.kind == kVector && in.kind == NodeKind::InitList && in.first != in.last) {
+        if (sc.kind == kVector && in.kind == NodeKind::InitList && lists_elements(e, init)) {
             // A vector from its elements.
             store(e, vector_from_list(e, field_type, init), address);
             return;
@@ -20649,7 +20667,7 @@ static Val expr_here(Emit* e, u32 node) {
                 if (packed) operand = one_pack.count == 0 ? 0 : p->nodes.data[first_operand].first;
                 if (operand != 0 && !packed && p->nodes.data[operand].kind == NodeKind::InitList) {
                     const Node& list = p->nodes.data[operand];
-                    if (scalar.kind == kVector && list.first != list.last && p->nodes.data[operand].next == 0) return vector_from_list(e, typed.type, operand);
+                    if (scalar.kind == kVector && p->nodes.data[operand].next == 0 && lists_elements(e, operand)) return vector_from_list(e, typed.type, operand);
                     if (list.first != list.last || p->nodes.data[operand].next != 0) return fail(e, "a number made from a list of several");
                     operand = list.first;
                 } else if (operand != 0 && !packed && p->nodes.data[operand].next != 0) {
@@ -23539,6 +23557,8 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
     Why why = Why::None;
     const Type ac = canonical_type(s, type);
     QualType element = ac.a & ~kQualMask;
+    // (An array of arrays of objects: the objects one after another, whichever row each is in.)
+    u64 count = ac.b;
     if (!sema_size_align(s, type, &size, &align, &why) || ac.b == 0) {
         fail(e, "a structured binding's copy of an array whose size is not known");
         return false;
@@ -23548,17 +23568,26 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
         e->m->uses_memcpy = true;
         putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(to), align, S(from.text),
              static_cast<unsigned long long>(size));
-    } else if (canonical_type(s, element).kind == TypeKind::Record && ac.b <= 64) {
-        u64 each = size / ac.b;
+        return true;
+    }
+    QualType given_element = canonical_type(s, from.type).a;
+    while (canonical_type(s, element).kind == TypeKind::Array) {
+        const Type inner = canonical_type(s, element);
+        count *= inner.b;
+        element = inner.a & ~kQualMask;
+        given_element = canonical_type(s, given_element).a;
+    }
+    if (canonical_type(s, element).kind == TypeKind::Record && count != 0 && count <= 64) {
+        u64 each = size / count;
         // (Each by the constructor its own initialization chooses, [dcl.struct.bind]/1: of "= a" none that is explicit.)
         Expr given = {};
-        given.type = canonical(s, canonical_type(s, from.type).a) | qt_quals(canonical(s, from.type));
+        given.type = canonical(s, given_element) | qt_quals(canonical(s, from.type));
         given.category = body_expr(&e->typer, init).category == kLvalue ? kLvalue : kXvalue;
         const OverloadResult made = resolve_constructor(s, element, &given, 1, !direct, false);
         const bool chosen = made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone;
         const bool moved = made.kind == Overload::Chosen && made.implicit == kImplicitMove;
         const u32 parts = e->temp_count;
-        for (u64 i = 0; i < ac.b && e->why == nullptr; ++i) {
+        for (u64 i = 0; i < count && e->why == nullptr; ++i) {
             // (A copy that throws destroys the elements copied before it.)
             if (i != 0) made_part(e, to, each * (i - 1), element, Str{}, kPartObject);
             Str into = offset_address(e, to, each * i);
@@ -26677,7 +26706,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             return;
         }
         u32 value_node = init;
-        if (sc.kind == kVector && in.first != in.last && (in.kind == NodeKind::InitList || in.kind == NodeKind::MemInit)) {
+        if (sc.kind == kVector && (in.kind == NodeKind::InitList ? lists_elements(e, init) : in.kind == NodeKind::MemInit && in.first != in.last)) {
             // A vector from its elements, "m{a, b, c, d}".
             store(e, vector_from_list(e, field_type, init), address);
             continue;
@@ -30057,6 +30086,7 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
     m->global_init_names.push(init_name);
     m->global_init_keys.push(Str{});
     m->global_init_priorities.push(65535);
+    m->global_init_orders.push(~0u);
 }
 
 void emit_variable(Module* m, u32 var) {
@@ -31816,6 +31846,8 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
                 continue;
             }
             if (!scalar_node(s, value_node, e->typer.env, &value, &why) || value.object != 0) return false;
+            // (As the member's type first: -1 given a "long long x : 40" is all forty bits.)
+            value = value_convert(s, value, field_type);
             u64 v = width == 64 ? value.bits : value.bits & ((u64{1} << width) - 1);
             u64 at = offset * 8 + bits;
             for (u32 k = 0; k < width; ++k) {
@@ -32689,6 +32721,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         m->global_init_keys.push(is_inline || comdat ? name : Str{});
         u32 priority_tok = gnu_attribute_at(s, var, str_lit("init_priority"));
         m->global_init_priorities.push(priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535);
+        m->global_init_orders.push(inst == 0 && !specialized ? var : ~0u);
     }
     if (temporary.len != 0) {
         // (Its own comdat, for an inline reference's.)
@@ -34012,7 +34045,8 @@ static Str rtti_type_descriptor(Module* m, QualType type) {
     Arena* a = m->scratch;
     // (A lambda's closure is a class too: ".?AV<lambda_1>@...".)
     TypeKind kind = canonical_type(s, type).kind;
-    bool record = kind == TypeKind::Record || kind == TypeKind::Closure;
+    // (An enum is named as a class is: ".?AW4En@@".)
+    bool record = kind == TypeKind::Record || kind == TypeKind::Closure || kind == TypeKind::Enum;
     u64 code_at = arena_pos(a);
     if (!sema_mangle_type(s, canonical(s, type) & ~kQualMask, a)) return Str{};
     Str code = Str{reinterpret_cast<const char*>(a->base) + code_at, arena_pos(a) - code_at};
@@ -34486,7 +34520,7 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
     // The CatchableTypeArray and the ThrowInfo.
     Arena* a = m->scratch;
     u64 code_at = arena_pos(a);
-    if (tc.kind == TypeKind::Record) put(a, str_lit("?A"));
+    if (tc.kind == TypeKind::Record || tc.kind == TypeKind::Enum) put(a, str_lit("?A"));
     if (!sema_mangle_type(s, type, a)) {
         fail(e, "a thrown object of a type with no mangled name yet");
         return false;
@@ -36546,6 +36580,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->making_globals.init(scratch, 8);
     m->global_init_names.init(scratch, 16);
     m->global_init_priorities.init(scratch, 16);
+    m->global_init_orders.init(scratch, 16);
     m->attribute_ctors.init(scratch, 4);
     m->attribute_ctor_priorities.init(scratch, 4);
     m->attribute_dtors.init(scratch, 4);
@@ -36905,9 +36940,19 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         for (u32 i = 0; i < m->attribute_ctors.count; ++i) {
             putf(out, "%s{ i32, ptr, ptr } { i32 %u, ptr @\"%.*s\", ptr null }", written++ != 0 ? ", " : "", m->attribute_ctor_priorities.data[i], S(m->attribute_ctors.data[i]));
         }
+        // (The inline variables in the order they are declared, [basic.start.dynamic]: a class's member, made
+        // here once a use of it is seen, goes before an inline variable declared after it.)
+        u32* by_order = push_array<u32>(m->scratch, keyed + 1);
+        u32 sorted = 0;
         for (u32 i = 0; i < m->global_inits; ++i) {
+            if (m->global_init_keys.data[i].len == 0) continue;
+            u32 at = sorted++;
+            for (; at != 0 && m->global_init_orders.data[by_order[at - 1]] > m->global_init_orders.data[i]; --at) by_order[at] = by_order[at - 1];
+            by_order[at] = i;
+        }
+        for (u32 k = 0; k < sorted; ++k) {
+            const u32 i = by_order[k];
             Str key = m->global_init_keys.data[i];
-            if (key.len == 0) continue;
             putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ptr @\"%.*s\" }", written++ != 0 ? ", " : "", S(m->global_init_names.data[i]), S(key));
         }
         for (u32 i = 0; i < m->global_inits; ++i) {

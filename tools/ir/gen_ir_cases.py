@@ -73,6 +73,7 @@ HOST_DIFFERENCES = {
     "a_try_in_a_handler_and_a_try_in_a_try_block": "catching needs the Windows runtime",
     "thrown_class_pointers_virtual_bases_and_function_try_blocks": "catching needs the Windows runtime",
     "a_binding_copies_an_array_of_objects_with_destructors": "catching needs the Windows runtime",
+    "a_thrown_enum_is_named_as_msvc_names_it": "catching needs the Windows runtime",
     "a_destructor_that_may_throw_destroys_the_rest": "catching needs the Windows runtime",
     "a_function_try_block_of_a_destructor": "catching needs the Windows runtime",
     "a_constructor_that_throws_frees_with_the_size": "catching needs the Windows runtime",
@@ -196,7 +197,7 @@ DEFINE = re.compile(r'^define\s+(.*?)@"?([^"(]+)"?\((.*)\)[^)]*\{\s*$')
 MACHINE_TYPE = re.compile(r"(?:hva$)|^(ptr|void|float|double|i\d+)$")
 
 
-HVA = re.compile(r"%(?:struct|class|union)\.[\w.:]+(?= inreg| @|\s*$)|\[\d+ x (?:float|double|<[^>]+>)\](?= inreg| @|\s*$)")
+HVA = re.compile(r"%(?:struct|class|union)\.[\w.:]+(?= inreg| @|\s*$)|\{ (?:float|double|<[^>]+>)(?:, (?:float|double|<[^>]+>))* \}(?= inreg| @|\s*$)")
 
 
 def symbol(name):
@@ -215,7 +216,7 @@ def signatures(text):
             continue
         before, name, params = m.groups()
         if "x86_vectorcallcc" in before:
-            # (A homogeneous aggregate is clang's struct and our array of its members, one and the same to the backend.)
+            # (A homogeneous aggregate is a struct, clang's named and ours not. An array is no such thing to the backend.)
             before = HVA.sub("hva", before)
             params = HVA.sub("hva", params)
         result = [word for word in before.split() if MACHINE_TYPE.match(word)]

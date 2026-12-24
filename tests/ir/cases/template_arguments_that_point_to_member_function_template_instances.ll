@@ -99,7 +99,6 @@ $"??$Call@$1??$Twice@D@Q@@SAHH@Z@@YAHH@Z" = comdat any
 define linkonce_odr dso_local zeroext i1 @"??$Use@$1??$Pop@UFMany@@@Q@@QEAA?AUV@@XZ$0BJAA@@S@@SA_NPEAVQ@@HAEAI@Z"(ptr %a0, i32 %a1, ptr %a2) comdat {
 L0:
   %m0 = alloca [16 x i8], align 8
-  %m1 = alloca [16 x i8], align 8
   %v50 = alloca ptr, align 8
   %v51 = alloca i32, align 4
   %v52 = alloca ptr, align 8
@@ -121,8 +120,7 @@ L2:
   %t5 = sext i32 %t4 to i64
   %t6 = mul i64 %t5, 4
   %t7 = getelementptr inbounds i8, ptr %t3, i64 %t6
-  call void @"??$Pop@UFMany@@@Q@@QEAA?AUV@@XZ"(ptr %t7, ptr sret([16 x i8]) align 8 %m0)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v62, ptr align 8 %m0, i64 16, i1 false)
+  call void @"??$Pop@UFMany@@@Q@@QEAA?AUV@@XZ"(ptr %t7, ptr sret([16 x i8]) align 8 %v62)
   br label %L5
 L5:
   %t8 = call i32 @"?Num@V@@QEBAHXZ"(ptr %v62)
@@ -148,8 +146,8 @@ L7:
   %t19 = sext i32 %t18 to i64
   %t20 = mul i64 %t19, 4
   %t21 = getelementptr inbounds i8, ptr %t17, i64 %t20
-  call void @"??$Pop@UFMany@@@Q@@QEAA?AUV@@XZ"(ptr %t21, ptr sret([16 x i8]) align 8 %m1)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v62, ptr align 8 %m1, i64 16, i1 false)
+  call void @"??$Pop@UFMany@@@Q@@QEAA?AUV@@XZ"(ptr %t21, ptr sret([16 x i8]) align 8 %m0)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v62, ptr align 8 %m0, i64 16, i1 false)
   br label %L5
 L8:
   br label %L3
@@ -167,7 +165,6 @@ $"??$Use@$1??$Pop@UFMany@@@Q@@QEAA?AUV@@XZ$0BJAA@@S@@SA_NPEAVQ@@HAEAI@Z" = comda
 define linkonce_odr dso_local zeroext i1 @"??$Use@$1??$Steal@UFMany@@@Q@@QEAA?AUV@@XZ$0BJAA@@S@@SA_NPEAVQ@@HAEAI@Z"(ptr %a0, i32 %a1, ptr %a2) comdat {
 L0:
   %m0 = alloca [16 x i8], align 8
-  %m1 = alloca [16 x i8], align 8
   %v50 = alloca ptr, align 8
   %v51 = alloca i32, align 4
   %v52 = alloca ptr, align 8
@@ -189,8 +186,7 @@ L2:
   %t5 = sext i32 %t4 to i64
   %t6 = mul i64 %t5, 4
   %t7 = getelementptr inbounds i8, ptr %t3, i64 %t6
-  call void @"??$Steal@UFMany@@@Q@@QEAA?AUV@@XZ"(ptr %t7, ptr sret([16 x i8]) align 8 %m0)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v62, ptr align 8 %m0, i64 16, i1 false)
+  call void @"??$Steal@UFMany@@@Q@@QEAA?AUV@@XZ"(ptr %t7, ptr sret([16 x i8]) align 8 %v62)
   br label %L5
 L5:
   %t8 = call i32 @"?Num@V@@QEBAHXZ"(ptr %v62)
@@ -216,8 +212,8 @@ L7:
   %t19 = sext i32 %t18 to i64
   %t20 = mul i64 %t19, 4
   %t21 = getelementptr inbounds i8, ptr %t17, i64 %t20
-  call void @"??$Steal@UFMany@@@Q@@QEAA?AUV@@XZ"(ptr %t21, ptr sret([16 x i8]) align 8 %m1)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v62, ptr align 8 %m1, i64 16, i1 false)
+  call void @"??$Steal@UFMany@@@Q@@QEAA?AUV@@XZ"(ptr %t21, ptr sret([16 x i8]) align 8 %m0)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v62, ptr align 8 %m0, i64 16, i1 false)
   br label %L5
 L8:
   br label %L3
@@ -235,7 +231,6 @@ $"??$Use@$1??$Steal@UFMany@@@Q@@QEAA?AUV@@XZ$0BJAA@@S@@SA_NPEAVQ@@HAEAI@Z" = com
 define linkonce_odr dso_local zeroext i1 @"??$Use@$1??$Pop@UFFew@@@Q@@QEAA?AUV@@XZ$0BJA@@S@@SA_NPEAVQ@@HAEAI@Z"(ptr %a0, i32 %a1, ptr %a2) comdat {
 L0:
   %m0 = alloca [16 x i8], align 8
-  %m1 = alloca [16 x i8], align 8
   %v50 = alloca ptr, align 8
   %v51 = alloca i32, align 4
   %v52 = alloca ptr, align 8
@@ -257,8 +252,7 @@ L2:
   %t5 = sext i32 %t4 to i64
   %t6 = mul i64 %t5, 4
   %t7 = getelementptr inbounds i8, ptr %t3, i64 %t6
-  call void @"??$Pop@UFFew@@@Q@@QEAA?AUV@@XZ"(ptr %t7, ptr sret([16 x i8]) align 8 %m0)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v62, ptr align 8 %m0, i64 16, i1 false)
+  call void @"??$Pop@UFFew@@@Q@@QEAA?AUV@@XZ"(ptr %t7, ptr sret([16 x i8]) align 8 %v62)
   br label %L5
 L5:
   %t8 = call i32 @"?Num@V@@QEBAHXZ"(ptr %v62)
@@ -284,8 +278,8 @@ L7:
   %t19 = sext i32 %t18 to i64
   %t20 = mul i64 %t19, 4
   %t21 = getelementptr inbounds i8, ptr %t17, i64 %t20
-  call void @"??$Pop@UFFew@@@Q@@QEAA?AUV@@XZ"(ptr %t21, ptr sret([16 x i8]) align 8 %m1)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v62, ptr align 8 %m1, i64 16, i1 false)
+  call void @"??$Pop@UFFew@@@Q@@QEAA?AUV@@XZ"(ptr %t21, ptr sret([16 x i8]) align 8 %m0)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v62, ptr align 8 %m0, i64 16, i1 false)
   br label %L5
 L8:
   br label %L3
@@ -303,7 +297,6 @@ $"??$Use@$1??$Pop@UFFew@@@Q@@QEAA?AUV@@XZ$0BJA@@S@@SA_NPEAVQ@@HAEAI@Z" = comdat 
 define linkonce_odr dso_local zeroext i1 @"??$Use@$1??$Steal@UFFew@@@Q@@QEAA?AUV@@XZ$0BJA@@S@@SA_NPEAVQ@@HAEAI@Z"(ptr %a0, i32 %a1, ptr %a2) comdat {
 L0:
   %m0 = alloca [16 x i8], align 8
-  %m1 = alloca [16 x i8], align 8
   %v50 = alloca ptr, align 8
   %v51 = alloca i32, align 4
   %v52 = alloca ptr, align 8
@@ -325,8 +318,7 @@ L2:
   %t5 = sext i32 %t4 to i64
   %t6 = mul i64 %t5, 4
   %t7 = getelementptr inbounds i8, ptr %t3, i64 %t6
-  call void @"??$Steal@UFFew@@@Q@@QEAA?AUV@@XZ"(ptr %t7, ptr sret([16 x i8]) align 8 %m0)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v62, ptr align 8 %m0, i64 16, i1 false)
+  call void @"??$Steal@UFFew@@@Q@@QEAA?AUV@@XZ"(ptr %t7, ptr sret([16 x i8]) align 8 %v62)
   br label %L5
 L5:
   %t8 = call i32 @"?Num@V@@QEBAHXZ"(ptr %v62)
@@ -352,8 +344,8 @@ L7:
   %t19 = sext i32 %t18 to i64
   %t20 = mul i64 %t19, 4
   %t21 = getelementptr inbounds i8, ptr %t17, i64 %t20
-  call void @"??$Steal@UFFew@@@Q@@QEAA?AUV@@XZ"(ptr %t21, ptr sret([16 x i8]) align 8 %m1)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v62, ptr align 8 %m1, i64 16, i1 false)
+  call void @"??$Steal@UFFew@@@Q@@QEAA?AUV@@XZ"(ptr %t21, ptr sret([16 x i8]) align 8 %m0)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v62, ptr align 8 %m0, i64 16, i1 false)
   br label %L5
 L8:
   br label %L3

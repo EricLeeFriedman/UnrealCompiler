@@ -109,6 +109,16 @@ def blocks(frontend, backend, work):
     return None if found == BLOCKS_TREE else f"{found}, not {BLOCKS_TREE}"
 
 
+def coroutine(backend, base):
+    """What is wrong with the variables of the coroutine of a case, not optimized, or None. The code that goes on after a suspension has a handler,
+    which wants the address of the coroutine's frame too, and still that has to be in a register, as the variables are found by it."""
+    obj = pathlib.Path(f"{base}.coroutine.obj")
+    subprocess.run([backend, "compile", f"{base}.debug.ll", "-o", str(obj)], timeout=60, check=True)
+    f, = (f for symbol, f in compare_debug_info.DebugInfo(obj.read_bytes(), True).functions.items() if symbol.endswith(".resume"))
+    found = {name: bool(places) for (name, *_), places in zip(f.locals, f.places)}
+    return None if found == {"n": True, "i": True} else f"which have a place: {found}"
+
+
 LOOPS = """\
 int g(int);
 void h();
@@ -239,6 +249,7 @@ def main():
                     failures += 1
                     print(f"case {name}{', optimized' if optimize else ''}: {wrong}")
     for what, wrong in (("many variables", many_variables(frontend, backend, work)), ("blocks", blocks(frontend, backend, work)),
+                        ("coroutine", coroutine(backend, next(base for name, base in tried if name == "a_generator_coroutine_yields_by_its_promise"))),
                         ("loops", loops(frontend, backend, work)),
                         ("inlined calls", inlined(frontend, backend, work))):
         if wrong:

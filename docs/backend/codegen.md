@@ -221,6 +221,8 @@ that does only that has no entry: a breakpoint there stops at the next line that
 of a class's virtual functions says what kind of pointers it has, where LLVM writes 0. And a
 reference to a variable of 64 bytes or more has the size of a pointer, where LLVM's has the
 variable's, which does not fit.
+A class that is in one register is described as its part at offset 0 (`S_DEFRANGE_SUBFIELD_REGISTER`): LLVM says that all of it is in the
+register, and then `cdb` shows none of its members.
 
 ## How it is tested
 

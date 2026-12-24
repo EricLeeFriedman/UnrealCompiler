@@ -1557,9 +1557,13 @@ static bool pack_step_begin(Eval* e, Opened& o, u32 index) {
 }
 
 static void pack_step_end(Eval* e, const Opened& o) {
+    const u32 index = e->s->const_pack_at - 1;
     e->s->const_pack_at = o.outer;
     if (o.tmpl_count != 0) pack_end(e->s, o.tmpl_count);
-    if (o.param_count != 0) e->frame->count -= o.param_count;
+    if (o.param_count == 0) return;
+    // (What the pattern made of the element, "((x += 7), ...)", is the element's.)
+    e->frame->count -= o.param_count;
+    for (u32 k = 0; k < o.param_count; ++k) e->frame->values[o.param_at[k] + index] = e->frame->values[e->frame->count + k];
 }
 
 // (pack op ...) and (... op pack): the operand once for each element of its packs.

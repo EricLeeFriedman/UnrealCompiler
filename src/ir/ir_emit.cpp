@@ -4991,7 +4991,7 @@ void leave(Emit* e) {
 
 Val expr(Emit* e, u32 node);
 Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, bool arrow, const u32* arg_nodes, u32 arg_count, bool extra_zero, Str constructed);
-Val rvalue(Emit* e, u32 node);
+Val rvalue(Emit* e, u32 node, OperandWanted wanted = {});
 Val lambda_expr(Emit* e, u32 node);
 Val closure_call(Emit* e, u32 node, u32 object_node = 0, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
 Str condition(Emit* e, u32 node);
@@ -5399,10 +5399,10 @@ Val pointer_operand(Emit* e, Tok op, u32 node, u32 other, bool first) {
     return v.is_lvalue ? load(e, v) : v;
 }
 
-Val rvalue(Emit* e, u32 node) {
+Val rvalue(Emit* e, u32 node, OperandWanted wanted) {
     Val v = expr(e, node);
     // An object where a number or a pointer is wanted: what its conversion function gives.
-    if (e->why == nullptr && v.is_lvalue && v.scalar.kind == kNone && canonical_type(e->s, v.type).kind == TypeKind::Record) return through_conversion(e, v, false, false, object_as(e, node, v));
+    if (e->why == nullptr && v.is_lvalue && v.scalar.kind == kNone && canonical_type(e->s, v.type).kind == TypeKind::Record) return through_conversion(e, v, false, false, object_as(e, node, v), wanted);
     return v.is_lvalue ? load(e, v) : v;
 }
 
@@ -5542,7 +5542,6 @@ Val constant_expr(Emit* e, u32 node, QualType type) {
     return constant_of(e, type, value);
 }
 
-Val rvalue(Emit* e, u32 node);
 Val convert(Emit* e, Val v, QualType to, bool is_explicit);
 bool variable_array_size(Emit* e, QualType type, Val* size);
 Str variable_bytes(Emit* e, QualType type, u32 depth);
@@ -25753,6 +25752,8 @@ void switch_statement(Emit* e, const Node& n) {
         return;
     }
     Val value = {};
+    OperandWanted integer = {};
+    integer.integer = true;
     if (p->nodes.data[subject].kind == NodeKind::DeclStmt) {
         // "switch (T x = init)": x, a number or an enumerator, made first.
         const Node& declared = p->nodes.data[subject];
@@ -25775,7 +25776,7 @@ void switch_statement(Emit* e, const Node& n) {
         value = local_value(e, variable, declared_type(e, variable));
         if (value.scalar.kind == kNone && value.is_lvalue && canonical_type(s, value.type).kind == TypeKind::Record) {
             // (An object, "switch (Alt a = Alt())": what its conversion function gives.)
-            value = through_conversion(e, value, false);
+            value = through_conversion(e, value, false, false, 0, integer);
             if (e->why != nullptr) return;
         } else if (value.scalar.kind == kNone) {
             fail(e, "a switch on a variable of this type");
@@ -25784,7 +25785,7 @@ void switch_statement(Emit* e, const Node& n) {
             value = load(e, value);
         }
     } else {
-        value = rvalue(e, subject);
+        value = rvalue(e, subject, integer);
     }
     if (e->why != nullptr) return;
     Scalar sc = promoted(value.scalar);

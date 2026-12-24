@@ -21,6 +21,7 @@ namespace uc {
 constexpr u8 kConvertAny = 0;
 constexpr u8 kConvertPointers = 1;
 constexpr u8 kConvertNumbers = 2;
+constexpr u8 kConvertIntegers = 3;
 static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst, bool* by_closure = nullptr);
 namespace {
 struct Conv;
@@ -5578,7 +5579,12 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     }
     out = choose(&set);
     if (out.kind == Overload::AllReturn) out.kind = Overload::Unknown;  // they all return nothing: which one is the question
-    if (out.kind == Overload::None && !any_declared && !inherits && !braces && !copy_init && argc != 0) {
+    // ("T(o)" by an explicit conversion function of o's class to T, which the copy and the move take in direct-initialization,
+    // [over.match.copy]: whoever asks makes the object with it, where no constructor takes the arguments.)
+    u32 explicit_inst = 0;
+    const bool explicitly = out.kind == Overload::None && argc == 1 && !args[0].is_list && args[0].type != 0 && canonical_type(s, args[0].type).kind == TypeKind::Record &&
+                            class_conversion_to(s, args[0].type, self, &explicit_inst, true) != 0;
+    if (out.kind == Overload::None && !explicitly && !any_declared && !inherits && !braces && !copy_init && argc != 0) {
         // "T(a, b)" of a class with no constructor of its own that none of the ones it is given
         // takes: an aggregate's members made from the arguments.
         out.kind = Overload::Chosen;
@@ -5654,7 +5660,7 @@ bool converts_itself(Sema* s, QualType cls, const Expr& arg) {
 // known here, and nothing is chosen. A function that is not const is none of a const
 // object's; one of a derived class hides a base's to the same type. `only`: kConvertAny, or
 // kConvertPointers for those to pointers alone, or kConvertNumbers for those to what converts to
-// a number (not a scoped enumeration). `object` an rvalue reference to the class: the object is
+// a number (not a scoped enumeration), or kConvertIntegers for those to an integer or an enumeration. `object` an rvalue reference to the class: the object is
 // an rvalue, "static_cast<int>(std::move(Index))", which "operator int() &&" converts before
 // "operator int() const&", and "operator int() &" not at all; an lvalue reference to it: the
 // object is an lvalue, which "operator int() &&" does not convert. (The class itself: which it
@@ -5873,7 +5879,10 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             const Type vc = canonical_type(s, value.type);
             // (A nullptr_t from a conversion function is made no bool.)
             if (explicit_too && only == kConvertAny && vc.kind == TypeKind::Builtin && vc.builtin == Builtin::NullPtr) continue;
+            // (Nor is a scoped enumeration.)
+            if (explicit_too && only == kConvertAny && vc.kind == TypeKind::Enum && expr_is_scoped_enum(s, vc)) continue;
             if (only == kConvertPointers && vc.kind != TypeKind::Pointer) continue;
+            if (only == kConvertIntegers && vc.kind != TypeKind::Enum && !(vc.kind == TypeKind::Builtin && builtin_is_integer(vc.builtin))) continue;
             // (A static_cast to int32 of PCG's FPCGDataTypeIdentifier, by its "operator uint32()"
             // beside "operator EPCGDataType()", a scoped enumeration.)
             if (only == kConvertNumbers && (vc.kind != TypeKind::Builtin && (vc.kind != TypeKind::Enum || expr_is_scoped_enum(s, vc)))) continue;
@@ -6438,6 +6447,7 @@ static int operand_function(Sema* s, QualType cls, bool explicit_too, OperandWan
         return 1;
     }
     if (wanted.member) return operand_conversion(s, cls, wanted, fn, inst);
+    if (wanted.integer) return scalar_conversion(s, cls, false, kConvertIntegers, fn, inst);
     if (wanted.place && place_conversion(s, cls, fn, inst) == 1) return 1;
     const int found = scalar_conversion(s, cls, explicit_too, kConvertAny, fn, inst);
     if (explicit_too || found == 0) return found;

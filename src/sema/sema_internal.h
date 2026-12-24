@@ -1424,6 +1424,7 @@ struct OperandWanted {
     bool member;       // a pointer to a member: the right operand of "p->*m"
     bool place;        // what can be changed, by a function that gives a reference to it: "++x", "x += 1"
     Entity by;         // this conversion function, whatever the others say; 0 where it is not chosen yet
+    bool integer;      // an integer or an enumeration alone: the condition of a "switch"
 };
 UC_ASSERT_PLAIN_DATA(OperandWanted);
 // Which of the built-in operators `op` ([over.built]) takes `operands`, one of them an object of a class that has several conversion

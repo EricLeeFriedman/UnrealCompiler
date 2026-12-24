@@ -10136,8 +10136,9 @@ static void report_condition(Typer* t, u32 node, bool integral) {
         if (!never_defined_class(s, value.type)) {
             if (!plain_class(s, value.type)) return;
             // (A "switch" takes an implicit conversion to an integer or an enumeration.)
-            const int found = class_scalar_conversion(s, value, !integral, &converted);
-            if (found < 0 || (found > 0 && !(integral && switch_refuses(s, converted.type)))) return;
+            OperandWanted wanted = {};
+            wanted.integer = integral;
+            if (class_operand_conversion(s, value, !integral, &converted, wanted) != 0) return;
         }
     } else if (integral) {
         if (!switch_refuses(s, value.type)) return;

@@ -359,6 +359,8 @@ u32 registers_named(FnCg* c, const Inst& inst) {
         case OP_BR: case OP_CONDBR: case OP_SWITCH: case OP_UNREACHABLE: case OP_PHI: case OP_ARG: case OP_GEP: case OP_PTRADD:
         case OP_LOAD: case OP_STORE: case OP_EXTRACTVALUE: case OP_INSERTVALUE:
             return 0;
+        case OP_CLEANUPPAD: case OP_CLEANUPRET: return 0;  // (Nothing is in a register when the unwinder calls a clean-up.)
+        case OP_CATCHPAD: case OP_CATCHRET: return reg_bit(RAX);
         case OP_RET: return is_simple_return(c, inst) ? 0 : reg_bit(RAX) | reg_bit(XMM0);
         case OP_ALLOCA: return c->dynamic_stack ? LENT : 0;
         case OP_FENCE: return 0;
@@ -595,6 +597,15 @@ void want_arguments(FnCg* c, const Inst& inst) {
         if (!c->passed_in) c->passed_in = push_array_zero<Reg>(c->scratch, c->f->inst_count);
         c->passed_in[op_payload(o) - 1] = static_cast<Reg>((v.cls == C_XMM ? ARG_XMM[k + hidden] : ARG_GPR[k + hidden]) + 1);
     }
+    // And the table a virtual function is found in wants to be where nothing is passed.
+    Operand table = call->callee;
+    if (is_value(table) && c->insts[op_payload(table) - 1].op == OP_LOAD && (value_of(c, table)->flags & VF_DEFERRED)) table = c->insts[op_payload(table) - 1].a;
+    if (is_value(table) && (value_of(c, table)->flags & VF_FOLDED)) table = c->folds[value_of(c, table)->var].base;
+    if (!is_value(table)) return;
+    const Value& v = *value_of(c, table);
+    if (v.cls != C_GPR || v.var || (v.flags & (VF_CROSS | VF_FOLDED | VF_LAZY | VF_DEFERRED)) || c->block_of[op_payload(table) - 1] != c->block_of[&inst - c->insts]) return;
+    if (!c->passed_in) c->passed_in = push_array_zero<Reg>(c->scratch, c->f->inst_count);
+    if (Reg* wanted = &c->passed_in[op_payload(table) - 1]; !*wanted) *wanted = static_cast<Reg>(RAX + 1);
 }
 
 }  // namespace

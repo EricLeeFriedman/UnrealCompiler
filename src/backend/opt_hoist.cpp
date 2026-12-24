@@ -32,6 +32,7 @@ struct Loop {
     u32 parent;        // the loop around it, or OPT_NONE
     u32 first, last;   // instructions: the range its blocks are in
     u32 ends;          // on every way to the end of a round
+    u32 turns;         // and to the next round
     u32 inner;         // the first block of a cycle inside it: what comes after may never be reached
     u32 outside;       // edges that enter it
     u32 before;        // the block of the function that ends with a jump to it and goes nowhere else, or OPT_NONE
@@ -88,6 +89,7 @@ void find_loops(Hoist* h) {
             runs(g.preds[k]);
             enter(g.preds[k]);
         }
+        loop.turns = loop.ends;
         if (loop.ends == OPT_NONE) continue;
         enter(header);
         for (u32 k = 0; k < work.count; k++) {
@@ -298,7 +300,7 @@ bool is_worth_it(const Hoist* h, const Loop& l, u32 i) {
         case OP_TRUNC: case OP_PTRTOINT: case OP_INTTOPTR: case OP_BITCAST: case OP_FREEZE: case OP_EXTRACTVALUE: case OP_INSERTVALUE:
             return false;
         // (With an index of its own an address cannot take another one.)
-        case OP_PTRADD: return is_value(inst.b) && h->indexed[i] && dominates(&h->g, h->at[i], l.ends);
+        case OP_PTRADD: return is_value(inst.b) && h->indexed[i] && dominates(&h->g, h->at[i], l.turns);
         case OP_GEP: {
             const u64 size = type_size(m, inst.type);
             return inst.b != 1 || size > 8 || !is_pow2(size);
@@ -308,9 +310,9 @@ bool is_worth_it(const Hoist* h, const Loop& l, u32 i) {
     if (m->types.data[inst.type].kind == TY_VECTOR) return true;
     switch (inst.op) {
         case OP_ICMP: case OP_FCMP: return false;
-        case OP_CALL: return (callee_flags(h->o, call_words(h->in.extra, inst)) & SYM_INTRINSIC) || dominates(&h->g, h->at[i], l.ends);  // (one of the C library's takes long)
+        case OP_CALL: return (callee_flags(h->o, call_words(h->in.extra, inst)) & SYM_INTRINSIC) || dominates(&h->g, h->at[i], l.turns);  // (one of the C library's takes long)
         case OP_ADD: case OP_SUB: case OP_SHL: case OP_LSHR: case OP_ASHR: case OP_AND: case OP_OR: case OP_XOR: case OP_ZEXT: case OP_SEXT:
-        case OP_SELECT: return dominates(&h->g, h->at[i], l.ends);
+        case OP_SELECT: return dominates(&h->g, h->at[i], l.turns);
         default: return true;
     }
 }

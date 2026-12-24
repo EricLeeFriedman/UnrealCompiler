@@ -112,9 +112,9 @@ void find_overwritten(Clean* c, const Block& block) {
         bool over = false;
         for (u32 k = 0; k < count; k++) over |= later[k].base == at.base && later[k].from <= at.from && at.to <= later[k].to;
         const u8 kind = o->m->types.data[inst.type].kind;
-        if (over && opt_may(o, OPT_FORWARD)) {
+        if (over && !inst.sub && opt_may(o, OPT_FORWARD)) {
             c->overwritten[i] = 1;
-        } else if (kind != TY_STRUCT && kind != TY_ARRAY) {  // (which may leave some bytes as they are)
+        } else if (inst.sub || (kind != TY_STRUCT && kind != TY_ARRAY)) {  // (which may leave some bytes as they are)
             if (count < MOST_LATER) later[count++] = at;
             else later[next++ % MOST_LATER] = at;
         }
@@ -171,7 +171,8 @@ void mark(Clean* c) {
 
 // An address that a load or a store can add up itself is written in the block that uses it, as often as there
 // are such blocks. Kept from one block to another it would take a register, or a place in the frame to be loaded
-// from, beside what it is added up from.
+// from, beside what it is added up from. So is one that a call in a handler or a clean-up is given, which could only be found
+// in the frame there: the clean-ups of an object's members would have each member's address stored when it is made.
 bool adds_up(Module* m, const Inst& inst) {
     i64 by = 0;
     if (inst.op == OP_PTRADD) return int_value(m, inst.b, inst.type, &by) && by >= INT32_MIN && by <= INT32_MAX;
@@ -194,6 +195,7 @@ void find_addresses(Clean* c) {
                 const Operand used = resolve(c, *slot);
                 if (!is_value(used)) continue;
                 if (*slot == address && !as_address++) continue;
+                if (is_call(inst) && call_words(v.extra, inst)->funclet && adds_up(o->m, v.insts[op_payload(used) - 1])) continue;
                 c->is_address[op_payload(used) - 1] |= AT_ELSEWHERE;
             }
         }
@@ -322,6 +324,10 @@ Operand put_merged(Clean* c, const Merged& t, u32 loc) {
         if (t.first) test.a = op_value(body_put(c->out, make_inst(OP_ADD, t.type, test.a, number(0 - t.first)), loc) + 1);
         test.sub = P_ULT;
         test.b = number(t.count);
+    }
+    if (const Operand known = opt_on(c->o, OPT_FOLD) ? fold_inst(c->o, c->out, &test) : 0) {
+        c->again |= !is_value(known);  // (the branch goes one way)
+        return known;
     }
     return op_value(body_put(c->out, test, loc) + 1);
 }
@@ -547,6 +553,7 @@ void load_early(Clean* c, u32 b, u32 loc) {
         const u32 last = block.first_inst + min_of(block.inst_count - 1, MOST_BEFORE_EARLY);
         for (u32 i = block.first_inst; i < last && count[way] < 4; i++) {
             const Inst& inst = v.insts[i];
+            if (is_slot_mark(inst)) continue;
             if (inst.op == OP_STORE || inst.op == OP_CALL || inst.op == OP_ATOMICRMW || inst.op == OP_CMPXCHG || inst.op == OP_FENCE || inst.op == OP_VA_ARG) break;
             if (inst.op != OP_LOAD || !c->live[i] || (c->o->replaced && c->o->replaced[i])) continue;
             if (inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS)) break;
@@ -707,6 +714,7 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                         continue;
                     }
                     u32 at = body_put_for(out, make_inst(OP_PHI, inst.type, 0, 0), loc, i);
+                    out->insts.data[at].flags = inst.flags & (PHI_NOT_NEGATIVE | PHI_MOST_MASK << PHI_MOST_SHIFT);
                     phis.push(PhiPatch{at, i, b});
                     c->map[i] = op_value(at + 1);
                     continue;
@@ -723,12 +731,18 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                     c->map[i] = op_value(at + 1);
                     continue;
                 }
+                const bool in_handler = is_call(inst) && call_words(in.extra, inst)->funclet;
+                if (in_handler) {
+                    const CallArg* args = call_args(in.extra, inst);
+                    get_address(c, call_words(in.extra, inst)->callee, loc);
+                    for (u32 k = 0; k < call_words(in.extra, inst)->arg_count; k++) get_address(c, args[k].value, loc);
+                }
                 u32 at = body_copy(o, out, in, i, loc);
                 o->slots.clear();
                 inst_operand_slots(o->m, out->extra.data, &out->insts.data[at], &o->slots);
                 for (Operand* slot : o->slots) {
                     const bool was_value = is_value(*slot);
-                    *slot = get(c, *slot);
+                    *slot = in_handler ? get_address(c, *slot, loc) : get(c, *slot);
                     // (A phi that turned out to be a constant: it folds.)
                     c->again |= was_value && !is_value(*slot) && inst.op <= OP_BITCAST;
                 }

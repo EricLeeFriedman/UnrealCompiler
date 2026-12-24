@@ -51,7 +51,10 @@ static void settle_thread() {
 }
 #elif defined(DATA_PLAIN_CLOCK) || defined(_WIN32)
 #include <time.h>
-#if defined(DATA_TSC_CLOCK)
+#if defined(DATA_TSC_CLOCK) && defined(DATA_OUR_FRONTEND)
+extern "C" unsigned long long __rdtsc(void);  // (which our frontend knows by the name MSVC has for it)
+static u64 now_ns() { return (u64)((double)__rdtsc() / DATA_TSC_CLOCK); }
+#elif defined(DATA_TSC_CLOCK)
 static u64 now_ns() { return (u64)((double)__builtin_ia32_rdtsc() / DATA_TSC_CLOCK); }
 #else
 static u64 now_ns() { return (u64)clock() * (1000000000ull / CLOCKS_PER_SEC); }

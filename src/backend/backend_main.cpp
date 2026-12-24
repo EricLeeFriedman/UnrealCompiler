@@ -12,7 +12,8 @@
 //   ucc-backend compile [--opt] [--no-pass=<letters>] [--opt-limit=<n>] [--opt-check] <module.ll> -o <out.obj> ...
 //                                                generate code for a module and write its object
 //                                                (--opt: optimized, opt.h; --no-pass: without some of the passes;
-//                                                --opt-limit: only the first n changes; --opt-check: verified after)
+//                                                --opt-limit: only the first n changes; --opt-check: verified after;
+//                                                --twice: every function generated twice, for tests)
 //   ucc-backend opt [--no-pass=<letters>] [--opt-limit=<n>] <module.ll> -o <out.ll>
 //                                                write the optimized module as LLVM IR
 //   ucc-backend times [--repeat N] -o <out.obj> <module.ll> ...

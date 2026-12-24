@@ -1,0 +1,16 @@
+// Static constants of a class given their values there, bound to references: the member's own address.
+struct C { static const int N = 3; static constexpr int M = 4; static constexpr float F = 1.5f; static inline const int I = 5; static const int D = 6; };
+const int C::D;
+template<class T> struct W { static constexpr int K = sizeof(T); static const int L = 2; };
+int take(const int& r) { return r; }
+const int* addr(const int& r) { return &r; }
+const int n = 3; constexpr int m = 4;
+struct S { const int& r; };
+int run() {
+  int h = 0; bool b = true;
+  h = h * 31 + (addr(C::N) == &C::N); h = h * 31 + (addr(C::M) == &C::M); h = h * 31 + take(C::N) + take(C::I);
+  h = h * 31 + (addr(b ? C::N : C::M) == &C::N); h = h * 31 + (addr(C::D) == &C::D); h = h * 31 + (addr(b ? n : m) == &n);
+  h = h * 31 + (addr(C::I) == &C::I); S s{C::M}; h = h * 31 + (&s.r == &C::M); const int& r = b ? C::N : C::M; h = h * 31 + (&r == &C::N);
+  h = h * 31 + (addr(W<int>::K) == &W<int>::K); h = h * 31 + (addr(W<int>::L) == &W<int>::L); h = h * 31 + take(W<char>::K) + take(W<char>::L);
+  return h;
+}

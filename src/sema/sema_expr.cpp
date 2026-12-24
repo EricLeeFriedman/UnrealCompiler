@@ -2556,6 +2556,8 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     if (!is_auto) return unknown();
     bool member_pointer = false;
     bool function_pointer = false;  // "auto (*q)(int) = g;": the initializer's own type, a pointer to a function
+    bool function_reference = false;  // "auto (&q)(int) = g;": the function
+    bool said_noexcept = false;
     Tok paren_op = Tok::None;
     if (!simple_declarator(s, decl, &op) && paren_array_declarator(s, decl, &paren_op)) {
         // "auto (*p)[3] = &a;", "auto (&r)[3] = a;": the initializer's own type, if it is the pointer
@@ -2584,11 +2586,17 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
                 if (k != Kw::const_ && k != Kw::volatile_) break;
                 own |= k == Kw::const_ ? kQualConst : kQualVolatile;
             }
-            function_pointer = !member_pointer && at == name && name + 2 < sx->decl_end && tok_is(s, sx->decl_first, Tok::LParen) &&
-                               tok_is(s, sx->decl_first + 1, Tok::Star) && tok_is(s, name + 1, Tok::RParen) && tok_is(s, name + 2, Tok::LParen) &&
-                               skip_group(s, name + 2, sx->decl_end) == sx->decl_end;
+            const bool shaped = !member_pointer && at == name && name + 2 < sx->decl_end && tok_is(s, sx->decl_first, Tok::LParen) &&
+                                tok_is(s, name + 1, Tok::RParen) && tok_is(s, name + 2, Tok::LParen);
+            u32 after = shaped ? skip_group(s, name + 2, sx->decl_end) : 0;
+            if (shaped && after < sx->decl_end && kw_at(s, after) == Kw::noexcept_ && after + 1 == sx->decl_end) {
+                said_noexcept = true;
+                ++after;
+            }
+            function_pointer = shaped && after == sx->decl_end && tok_is(s, sx->decl_first + 1, Tok::Star);
+            function_reference = shaped && after == sx->decl_end && own == 0 && tok_is(s, sx->decl_first + 1, Tok::Amp);
             if (function_pointer) quals |= own;
-            if (!member_pointer && !function_pointer) return unknown();
+            if (!member_pointer && !function_pointer && !function_reference) return unknown();
         }
         op = Tok::Star;
     }
@@ -2599,13 +2607,19 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
         if (c.kind != TypeKind::MemberPointer) return unknown();
         return lvalue((canonical(s, e.type) & ~kQualMask) | quals);
     }
+    if (function_reference) {
+        if (c.kind != TypeKind::Function || (said_noexcept && !(c.flags & kTypeNoexcept))) return unknown();
+        if (!said_noexcept && (c.flags & kTypeNoexcept)) return lvalue(type_function(s, c.a, s->type_lists.data + c.b, c.c, static_cast<u16>(c.flags & ~kTypeNoexcept)));
+        return lvalue(canonical(s, e.type) & ~kQualMask);
+    }
     if (function_pointer) {
         const QualType pointer = c.kind == TypeKind::Function ? type_pointer(s, canonical(s, e.type) & ~kQualMask) : canonical(s, e.type) & ~kQualMask;
         const Type pc = type_of(s, pointer);
         const Type f = pc.kind == TypeKind::Pointer ? canonical_type(s, pc.a) : Type{};
         if (f.kind != TypeKind::Function) return unknown();
         // (Of a function that is noexcept, which is not written: a pointer to one that may throw.)
-        if (f.flags & kTypeNoexcept) return lvalue(type_pointer(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~kTypeNoexcept))) | quals);
+        if (said_noexcept && !(f.flags & kTypeNoexcept)) return unknown();
+        if (!said_noexcept && (f.flags & kTypeNoexcept)) return lvalue(type_pointer(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~kTypeNoexcept))) | quals);
         return lvalue(pointer | quals);
     }
     if (stars != 0) {
@@ -20056,6 +20070,7 @@ QualType body_auto_type(Typer* t, u32 decl) {
             // A pointer to member, or "auto (*q)(int)": auto_variable gave the pointer's own type.
             const Type c = canonical_type(s, e.type);
             if (c.kind == TypeKind::MemberPointer) return e.type;
+            if (c.kind == TypeKind::Function) return type_reference(s, e.type, false);  // "auto (&q)(int)"
             return c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Function ? e.type : 0;
         }
         return ref == Tok::None ? e.type : type_reference(s, e.type, ref == Tok::AmpAmp);

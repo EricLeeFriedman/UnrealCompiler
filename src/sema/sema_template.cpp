@@ -5496,7 +5496,15 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // (The address given to a pointer to a function of args[0]'s type: the arguments not
         // written are deduced from that, "InvokeFn P = &Apply<E, Is...>;", its packs too.)
         d.collapse = true;
-        bool deduced = deduce_type(&d, type, canonical(s, args[0].type) & ~kQualMask, 0);
+        const QualType given = canonical(s, args[0].type) & ~kQualMask;
+        // (A function that does not throw converts to a pointer to one that may.)
+        const Type made = canonical_type(s, type);
+        QualType pattern = type;
+        if (made.kind == TypeKind::Function && (made.flags & kTypeNoexcept) && !(canonical_type(s, given).flags & (kTypeNoexcept | kTypeNoexceptParam))) {
+            // (Not type_without_noexcept, which leaves a type that names parameters as it is.)
+            pattern = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags & ~(kTypeNoexcept | kTypeUnresolvedPart)), made.d);
+        }
+        bool deduced = deduce_type(&d, pattern, given, 0);
         d.collapse = false;
         if (!deduced) return 0;
     }

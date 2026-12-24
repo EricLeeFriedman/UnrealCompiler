@@ -379,7 +379,7 @@ constexpr u8 kNeverConstant = 1;
 constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
-u8 never_constant_node(Sema* s, u32 node, Env env);
+u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0);
 // Whether the expression at `node` is written with numbers alone.
 bool number_expression(Sema* s, u32 node);
 // The same where a number is wanted, an array's bound or a bit-field's width: of an object of a class, what its conversion

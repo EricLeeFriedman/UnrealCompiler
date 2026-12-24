@@ -4,6 +4,9 @@
 // `i` may not overflow (`nsw`), a counter of 64 bits has the same value all along, and nothing is left to widen. What
 // still wants 32 bits of it takes the lower half, which is no instruction: the register has another name.
 //
+// Where a loop counts in more than one place, as "while (a[i] < p) i++;" does inside another loop on `i`, there is a phi for each
+// place where ways meet. They are all widened together, or a value would be widened on each way from one to the next.
+//
 // opt_widen runs on clean code, before opt_hoist, which moves what is widened here once for the whole loop out of it.
 #include "backend/opt_body.h"
 
@@ -15,6 +18,7 @@ namespace {
 
 constexpr u32 MOST_COUNTERS = 64;  // of one function
 constexpr u32 MOST_STEPS = 6;      // from what is widened back to the counter
+constexpr u32 MOST_ROUNDS = 4;     // that look for what comes from it
 
 // An instruction to come before another. Its value is that of the one numbered past the last there is, and so on.
 // (An op of 0: nothing comes, and the value is `a`.)
@@ -24,9 +28,10 @@ struct Widen {
     Body* b;
     Graph g;
     u32* block_of;       // by instruction
-    u32* counter_of;     // by instruction: the counter it is a constant distance from, plus one
+    u32* counter_of;     // by instruction: the counter it comes from by steps and phis, plus one
     u8* needed;          // by instruction: it is to have 64 bits
     Array<u32> counters;  // phis
+    Array<u32> left;      // needed, and what they are made of has yet to be
     Array<Added> added;
 };
 
@@ -70,12 +75,20 @@ u32 find_counter(const Widen* w, Operand v) {
 bool is_member(const Widen* w, Operand v, u32 counter) { return is_value(v) && !is_added(w, v) && w->counter_of[op_payload(v) - 1] == counter + 1; }
 
 void need(Widen* w, Operand v, u32 counter) {
-    while (is_member(w, v, counter) && !w->needed[op_payload(v) - 1]) {
-        const u32 at = op_payload(v) - 1;
-        const Inst& inst = w->b->insts.data[at];
-        w->needed[at] = 1;
-        if (inst.op == OP_PHI) return;
-        v = is_member(w, inst.a, counter) ? inst.a : inst.b;
+    auto add = [&](Operand x) {
+        if (!is_member(w, x, counter) || w->needed[op_payload(x) - 1]) return;
+        w->needed[op_payload(x) - 1] = 1;
+        w->left.push(op_payload(x) - 1);
+    };
+    w->left.clear();
+    add(v);
+    while (w->left.count) {
+        const Inst& inst = w->b->insts.data[w->left.data[--w->left.count]];
+        if (inst.op == OP_PHI) {
+            for (u32 e = 0; e < inst.b; e++) add(w->b->extra.data[inst.a + 2 * e]);
+        } else {
+            add(is_member(w, inst.a, counter) ? inst.a : inst.b);
+        }
     }
 }
 
@@ -106,16 +119,49 @@ bool widen_counter(Widen* w, u32 phi) {
     }
     if (end < header || (end == 0 && header == 0)) return false;
     auto in_loop = [&](u32 place) { return place != OPT_NONE && place >= header && place <= end && dominates(&w->g, header, place); };
-    w->counter_of[phi] = phi + 1;
-    for (u32 i = b->arg_count; i < n; i++) {
-        const Inst& inst = insts[i];
-        if (!is_step(inst)) continue;
-        const bool first = is_member(w, inst.a, phi), second = is_member(w, inst.b, phi);
-        if (first != second && is_outside(w, first ? inst.b : inst.a, header)) w->counter_of[i] = phi + 1;
-    }
     auto from_outside = [&](u32 e) { return !dominates(&w->g, header, w->g.place[b->extra.data[insts[phi].a + 2 * e + 1]]); };
     // (Nothing can be made at the end of a block that chooses a handler.)
     auto has_room = [&](u32 block) { return insts[b->blocks.data[block].first_inst + b->blocks.data[block].inst_count - 1].op != OP_CATCHSWITCH; };
+    // Everything that may come from the counter, and then without what has something else in it too, until nothing more goes.
+    w->counter_of[phi] = phi + 1;
+    bool changed = true;
+    for (u32 round = 0; round < MOST_ROUNDS && changed; round++) {
+        changed = false;
+        for (u32 i = b->arg_count; i < n; i++) {
+            const Inst& inst = insts[i];
+            if (w->counter_of[i] || o->replaced[i]) continue;
+            bool joins = false;
+            if (inst.op == OP_PHI && inst.type == T_I32 && in_loop(place_of(w, i))) {
+                for (u32 e = 0; e < inst.b; e++) joins |= is_member(w, b->extra.data[inst.a + 2 * e], phi);
+            } else if (is_step(inst)) {
+                const bool first = is_member(w, inst.a, phi), second = is_member(w, inst.b, phi);
+                joins = first != second && is_outside(w, first ? inst.b : inst.a, header);
+            }
+            if (!joins) continue;
+            w->counter_of[i] = phi + 1;
+            changed = true;
+        }
+    }
+    for (changed = true; changed;) {
+        changed = false;
+        for (u32 i = b->arg_count; i < n; i++) {
+            const Inst& inst = insts[i];
+            if (w->counter_of[i] != phi + 1 || i == phi) continue;
+            bool stays = true;
+            if (inst.op == OP_PHI) {
+                for (u32 e = 0; e < inst.b && stays; e++) {
+                    const Operand v = b->extra.data[inst.a + 2 * e];
+                    const u32 from = b->extra.data[inst.a + 2 * e + 1];
+                    stays = is_member(w, v, phi) || (w->g.place[from] != OPT_NONE && has_room(from) && is_outside(w, v, header));
+                }
+            } else {
+                stays = is_member(w, inst.a, phi) != is_member(w, inst.b, phi);
+            }
+            if (stays) continue;
+            w->counter_of[i] = 0;
+            changed = true;
+        }
+    }
     bool fits = true;
     for (u32 e = 0; e < insts[phi].b; e++) {
         const Operand v = b->extra.data[insts[phi].a + 2 * e];
@@ -125,7 +171,8 @@ bool widen_counter(Widen* w, u32 phi) {
         else if (is_member(w, v, phi) && op_payload(v) - 1 != phi) need(w, v, phi);
         else fits = false;
     }
-    // What is saved each round, and what it costs: the lower half has to be made where another phi is given it.
+    // What is saved each round, and what it costs: the lower half has to be made where another phi of the loop is given it, and what
+    // one of these is given from elsewhere has to be widened.
     u32 saved = 0, cost = 0;
     for (u32 i = b->arg_count; i < n && fits; i++) {
         const Inst& inst = insts[i];
@@ -133,11 +180,18 @@ bool widen_counter(Widen* w, u32 phi) {
             need(w, inst.a, phi);
             saved += in_loop(place_of(w, i));
         }
+    }
+    for (u32 i = b->arg_count; i < n && fits; i++) {
+        const Inst& inst = insts[i];
         if (inst.op != OP_PHI || i == phi) continue;
         for (u32 e = 0; e < inst.b; e++) {
-            if (!is_member(w, b->extra.data[inst.a + 2 * e], phi)) continue;
-            cost += in_loop(w->g.place[b->extra.data[inst.a + 2 * e + 1]]);
-            fits &= has_room(b->extra.data[inst.a + 2 * e + 1]);
+            const Operand v = b->extra.data[inst.a + 2 * e];
+            if (w->needed[i] && w->counter_of[i] == phi + 1) {
+                cost += !is_member(w, v, phi) && is_value(v);
+            } else if (is_member(w, v, phi)) {
+                cost += in_loop(place_of(w, i));
+                fits &= has_room(b->extra.data[inst.a + 2 * e + 1]);
+            }
         }
     }
     // (An inner counter may start at this one, and have been widened.)
@@ -148,7 +202,7 @@ bool widen_counter(Widen* w, u32 phi) {
         saved += in_loop(place_of(w, a.before));
     }
     if (!fits || saved <= cost || !opt_may(o, OPT_WIDEN)) {
-        for (u32 i = phi; i < n; i++) {
+        for (u32 i = b->arg_count; i < n; i++) {
             if (w->counter_of[i] == phi + 1) w->counter_of[i] = w->needed[i] = 0;
         }
         return false;
@@ -201,15 +255,22 @@ bool widen_counter(Widen* w, u32 phi) {
         if (a.inst.op == OP_SEXT && is_wide(a.inst.a)) a.inst.op = 0;
     }
     // Then the counter and what is counted from it.
-    insts[phi].type = T_I64;
-    for (u32 e = 0; e < insts[phi].b; e++) {
-        const Block& from = b->blocks.data[b->extra.data[insts[phi].a + 2 * e + 1]];
-        Operand* v = &b->extra.data[insts[phi].a + 2 * e];
-        if (!is_wide(*v)) *v = widened(w, *v, from.first_inst + from.inst_count - 1);
-    }
     for (u32 i = b->arg_count; i < n; i++) {
         Inst* inst = &insts[i];
-        if (i == phi || w->counter_of[i] != phi + 1 || !w->needed[i]) continue;
+        if (w->counter_of[i] != phi + 1) continue;
+        if (!w->needed[i]) {
+            w->counter_of[i] = 0;  // (it may be another one's)
+            continue;
+        }
+        if (inst->op == OP_PHI) {
+            inst->type = T_I64;
+            for (u32 e = 0; e < inst->b; e++) {
+                const Block& from = b->blocks.data[b->extra.data[inst->a + 2 * e + 1]];
+                Operand* v = &b->extra.data[inst->a + 2 * e];
+                if (!is_wide(*v)) *v = widened(w, *v, from.first_inst + from.inst_count - 1);
+            }
+            continue;
+        }
         const Operand x = is_wide(inst->a) ? inst->a : widened(w, inst->a, i), y = is_wide(inst->b) ? inst->b : widened(w, inst->b, i);
         inst->type = T_I64;
         inst->a = x;
@@ -299,9 +360,13 @@ bool opt_widen(Opt* o, Body* b, Body* out) {
     w->counter_of = push_array_zero<u32>(o->scratch, n);
     w->needed = push_array_zero<u8>(o->scratch, n);
     w->added.init(o->scratch, 16);
+    w->left.init(o->scratch, 64);
     o->replaced = push_array_zero<Operand>(o->scratch, n);
     any = false;
-    for (u32 k = w->counters.count; k-- > 0;) any |= widen_counter(w, w->counters.data[k]);  // (mostly the inner ones first)
+    // (Mostly the outer ones first, as the inner ones may come from those.)
+    for (u32 phi : w->counters) {
+        if (!w->counter_of[phi]) any |= widen_counter(w, phi);
+    }
     if (any) write_widened(w, out);
     return any;
 }

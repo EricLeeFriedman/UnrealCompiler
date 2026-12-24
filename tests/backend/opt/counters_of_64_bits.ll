@@ -1,6 +1,6 @@
 ; Counters of 32 bits that index arrays, forward, backward, from a number that is given, past zero, with the counter
 ; wanted by itself as well; one that may overflow, and one that is only 32 bits where it leaves the loop.
-; count 8: = sext i32 %v\d+ to i64$
+; count 7: = sext i32 %v\d+ to i64$
 target triple = "x86_64-pc-windows-msvc"
 
 @numbers = global [17 x i32] [i32 3, i32 1, i32 4, i32 1, i32 5, i32 9, i32 2, i32 6, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0]

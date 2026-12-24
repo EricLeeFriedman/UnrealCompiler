@@ -254,6 +254,8 @@ are phis, so each copy gets those, given what the copy before leaves.
 address has 64 bits. A counter that may not overflow (`nsw`) is counted in 64 bits instead, with what is a constant or unchanging
 distance from it and the compare that ends the loop. What still wants 32 bits takes the lower half, which costs nothing but
 where another phi is given it: a counter stays as it is when that would cost as much as it saves.
+Where loops inside each other count on one number, as the two in a quicksort do, there is a phi for each place where ways meet.
+All of them are widened together, unless one is also given a number from elsewhere, such as from memory.
 
 **What a loop need not repeat** (`opt_hoist.cpp`). Last, on the cleaned code, what gives the same in every round is
 computed before the loop, from the innermost loop out. A load moves only when a round cannot end without it (or its

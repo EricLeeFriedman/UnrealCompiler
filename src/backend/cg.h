@@ -407,6 +407,8 @@ constexpr u32 END_OF_BLOCK = 0xFFFFFFFF;
 void follow_values(FnCg* c, u32 i);
 // The ranges as they are in the function's code: `shift` is the size of the prologue.
 void write_var_ranges(FnCg* c, u32 shift, u32 first_var);
+// The variables that have no place because each value they are given is the same integer.
+void write_var_constants(FnCg* c, u32 first_var);
 
 // ---- frame ----------------------------------------------------------------------------------------
 

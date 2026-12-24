@@ -71,6 +71,8 @@ void types_begin_function(TypeTable* t, u32 subprogram);
 Str types_qualified_name(TypeTable* t, Str name, u32 scope);
 // The constant that TypeTable::constants names at `index`.
 NamedConstant types_constant(TypeTable* t, u32 index);
+// Whether it is an integer, or a bool, a character, an enum or a pointer.
+bool types_is_integer(TypeTable* t, u32 type);
 // Whether numbers of the type can be negative.
 bool types_is_signed(TypeTable* t, u32 type);
 // The number of a function, as its record among the symbols gives it.

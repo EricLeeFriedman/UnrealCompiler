@@ -6,7 +6,8 @@
 Makes C++ programs that change variables in blocks, loops and inlined functions, with a call of `stop(n)` in many places.
 In one build, not optimized, a stop also prints what the variables are. In two others, one of them optimized,
 it prints the registers and the top of the stack, and here each variable that the debug information has a place for is read
-from there, as a debugger does. In the optimized one a variable may have no place. One that is shown with another value is an error.
+from there, as a debugger does. In the optimized one a variable may have no place,
+or be said to be a constant. One that is shown with another value is an error.
 """
 import argparse
 import concurrent.futures
@@ -176,6 +177,10 @@ def build(tools, work, name, source, flags):
 
 def read(kind, header, state, stack):
     """The bytes a debugger reads by the record of a place, and which of the variable's they are; None if a stop does not have them."""
+    if kind == compare_debug_info.S_CONSTANT:
+        form, = struct.unpack_from("<H", header)
+        value = form if form < 0x8000 else int.from_bytes(header[2:], "little", signed=form in (0x8000, 0x8001, 0x8003, 0x8009))
+        return "constant", 0, struct.pack("<Q", value & 0xFFFFFFFFFFFFFFFF)
     if kind in (0x1141, 0x1143):
         register, = struct.unpack_from("<H", header)
         at = struct.unpack_from("<I", header, 4)[0] & 0xFFF if kind == 0x1143 else 0
@@ -240,10 +245,13 @@ def compare(seed, maker, truth, lines, made):
             for site in inside.sites:
                 yield from scopes(site)
 
+        def runs(site):   # (what it is made of is running: a constant is only said of all of it)
+            return site is function or any(start <= at < start + size for start, size, *_ in site.code) or any(map(runs, site.sites))
+
         for scope in scopes(function):
             for (name, *_), places in zip(scope.locals, scope.places):
                 for kind, header, low, high in places:
-                    if not low <= at < high:
+                    if not low <= at < high or (kind == compare_debug_info.S_CONSTANT and not runs(scope)):
                         continue
                     where, first, found = read(kind, header, state, stack)
                     part = kind == 0x1143 or (kind == 0x1145 and header[2] & 1)

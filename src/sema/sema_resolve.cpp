@@ -345,7 +345,7 @@ static u32 gnu_attribute_in(Sema* s, u32 first, u32 end, Str word) {
 }
 
 // The words sema_writes_gnu_attribute answers for by looking, a bit each in Sema::gnu_words.
-static const char* const kGnuWords[] = {"weak", "internal_linkage", "section", "sysv_abi", "naked", "mode", "noinline", "always_inline"};
+static const char* const kGnuWords[] = {"weak", "internal_linkage", "section", "sysv_abi", "naked", "mode", "noinline", "always_inline", "optnone"};
 constexpr u32 kGnuWordCount = sizeof(kGnuWords) / sizeof(kGnuWords[0]);
 
 u32 gnu_words_written(Sema* s) {

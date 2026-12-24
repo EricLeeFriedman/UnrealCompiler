@@ -134,18 +134,20 @@ MAIN_RESULT = "result 121"
 INLINED = """\
 #include <stdio.h>
 __declspec(noinline) int stop(int x) {
+    const int always = 7;
+    x += always - 7;
     return x + printf("at %d\\n", x);  // stop-here
 }
 struct Holder {
     int kept;
-    __forceinline int inner(int a) {
-        int twice = a * 2 + kept;
+    __forceinline int inner(int a, int step) {
+        int twice = a * 2 + kept + step - 4;
         return stop(twice) + 1;  // inner-call
     }
 };
 __forceinline int outer(int a) {
     Holder holder = {a};
-    int made = holder.inner(a + 1);  // outer-call
+    int made = holder.inner(a + 1, 4);  // outer-call
     return made + a + 2;     // outer-return
 }
 int main(int argc, char**) {
@@ -380,7 +382,7 @@ STOPS = (
 # the caller (with LLVM's object as well), or never stops at it (cl.exe's). And what it is asked for a value in an inlined
 # function's frame it looks up in the caller, cl.exe's object or ours: those values are for cdb to read.
 INLINED_STOPS = (
-    ("in-stop", "stop-here", {"x": "5"}),
+    ("in-stop", "stop-here", {"x": "5", "always": "7"}),
 )
 # (A view's text is the value; one of its elements is asked for by the expression the view has for them.)
 VIEWED_STOPS = (
@@ -455,6 +457,7 @@ def main():
             continue
         s = Session()
         s.step("inlined", f"bp `prog!prog.cpp:{LINE['stop-here']}`", "g", "k", "g", "k")
+        s.step("in-inner", ".frame 1", "dv")
         s.step("in-outer", ".frame 2", "dv", "dt holder")
         s.step("in-main", ".frame 3", "dv")
         s.step("to-the-end", "bc *", "g")
@@ -462,7 +465,7 @@ def main():
         got = [(function.split("::")[-1], line) for function, line in frames(parts.get("inlined", ""))]
         wanted = [("stop", LINE["stop-here"]), ("inner", LINE["inner-call"]), ("outer", LINE["outer-call"]), ("main", LINE["main-outer"])] * 2
         wrong = [] if got == wanted else [f"{got}, not {wanted}"]
-        for step, value in (("in-outer", r"\ba = 0n2\b"), ("in-outer", r"\+0x000 kept\s+: 0n2\b"), ("in-main", r"\bi = 0n1\b"), ("in-main", r"\bresult = 0n14\b")) if backend != "llvm" else ():
+        for step, value in (("in-inner", r"\bstep = 0n4\b"), ("in-outer", r"\ba = 0n2\b"), ("in-outer", r"\+0x000 kept\s+: 0n2\b"), ("in-main", r"\bi = 0n1\b"), ("in-main", r"\bresult = 0n14\b")) if backend != "llvm" else ():
             if not re.search(value, parts.get(step, "")):
                 wrong.append(f"{step}: a variable is not {value}")
         if INLINED_RESULT not in out:

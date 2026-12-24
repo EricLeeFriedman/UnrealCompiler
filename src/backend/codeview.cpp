@@ -364,6 +364,25 @@ void put_var_ranges(Writer* w, u32 symbol, Slice<const VarRange> ranges, const S
     }
 }
 
+void put_constant(Writer* w, const NamedConstant& c) {
+    const u32 record = begin_record(w, S_CONSTANT);
+    put32(w, c.type);
+    const i64 v = static_cast<i64>(c.value);
+    if (c.value < 0x8000) {
+        put16(w, static_cast<u16>(c.value));
+    } else if (c.is_signed) {
+        const u32 size = v == static_cast<i8>(v) ? 1 : v == static_cast<i16>(v) ? 2 : v == static_cast<i32>(v) ? 4 : 8;
+        put16(w, size == 1 ? 0x8000 : size == 2 ? 0x8001 : size == 4 ? 0x8003 : 0x8009);
+        put(w, &c.value, size);
+    } else {
+        const u32 size = c.value <= 0xFFFF ? 2 : c.value <= 0xFFFFFFFF ? 4 : 8;
+        put16(w, size == 2 ? 0x8002 : size == 4 ? 0x8004 : 0x800A);
+        put(w, &c.value, size);
+    }
+    put_name(w, c.name);
+    end_record(w, record);
+}
+
 // A variable of the function, or, with `in`, of a block that has that code in part `part`. With `site` it is of a call that
 // was inlined, whose code is there.
 void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlace& place, const Local& local, u32 part, const Stretch* in, const Stretch* site) {
@@ -377,7 +396,7 @@ void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlac
         last_funclet = part ? part + 1 : 1;
     }
     const Slice<const VarRange> ranges = {w->cg->var_ranges.data + place.first_range, place.reg == VAR_IN_RANGES ? place.range_count : 0};
-    bool nowhere = place.reg == VAR_NOWHERE || start >= end;
+    bool nowhere = place.reg == VAR_NOWHERE || place.reg == VAR_CONSTANT || start >= end;
     if (place.reg == VAR_IN_RANGES) {
         nowhere = true;
         if (site) in = site;
@@ -390,6 +409,15 @@ void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlac
             clip(in, &from, &to);
             nowhere = from >= to;
         }
+    }
+    if (place.reg == VAR_CONSTANT && types_is_integer(&w->types, local.type)) {
+        NamedConstant c = {};
+        c.name = local.name;
+        c.type = type;
+        c.is_signed = types_is_signed(&w->types, local.type);
+        c.value = c.is_signed || place.size == 8 ? static_cast<u64>(place.value) : static_cast<u64>(place.value) & ((u64{1} << place.size * 8) - 1);
+        put_constant(w, c);
+        return;
     }
     enum : u16 { IS_PARAMETER = 1, IS_OPTIMIZED_OUT = 0x100 };
     u32 record = begin_record(w, S_LOCAL);
@@ -503,25 +531,6 @@ void read_globals(Writer* w) {
     }
     std::sort(keys, keys + w->globals.count);
     for (u32 i = 0; i < w->globals.count; i++) w->globals.data[i] = unsorted[static_cast<u32>(keys[i])];
-}
-
-void put_constant(Writer* w, const NamedConstant& c) {
-    const u32 record = begin_record(w, S_CONSTANT);
-    put32(w, c.type);
-    const i64 v = static_cast<i64>(c.value);
-    if (c.value < 0x8000) {
-        put16(w, static_cast<u16>(c.value));
-    } else if (c.is_signed) {
-        const u32 size = v == static_cast<i8>(v) ? 1 : v == static_cast<i16>(v) ? 2 : v == static_cast<i32>(v) ? 4 : 8;
-        put16(w, size == 1 ? 0x8000 : size == 2 ? 0x8001 : size == 4 ? 0x8003 : 0x8009);
-        put(w, &c.value, size);
-    } else {
-        const u32 size = c.value <= 0xFFFF ? 2 : c.value <= 0xFFFFFFFF ? 4 : 8;
-        put16(w, size == 2 ? 0x8002 : size == 4 ? 0x8004 : 0x800A);
-        put(w, &c.value, size);
-    }
-    put_name(w, c.name);
-    end_record(w, record);
 }
 
 void put_global(Writer* w, const Global& g) {

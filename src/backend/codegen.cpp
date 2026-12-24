@@ -1516,7 +1516,10 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     out.first_var = cg->vars.count;
     if (c->lines.count) {
         write_var_places(c, shift);
-        if (c->places) write_var_ranges(c, shift, out.first_var);
+        if (c->places) {
+            write_var_ranges(c, shift, out.first_var);
+            write_var_constants(c, out.first_var);
+        }
     }
     out.var_count = cg->vars.count - out.first_var;
     out.frame_size = c->stack_bytes;

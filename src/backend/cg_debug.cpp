@@ -4,7 +4,8 @@
 // from block to block, and while the code is generated each value is looked up before every instruction: in the
 // register it has for itself, in the one it is in for now, or in the frame. Nothing here has any influence on the code.
 //
-// A value is gone once nothing uses it any more, and then its variable has no place until it is given another one.
+// A value is gone once nothing uses it any more, and then its variable has no place until it is given another one. A
+// variable that only ever has one value, a constant, is said to be that (write_var_constants).
 #include "backend/cg.h"
 
 #include <algorithm>
@@ -503,6 +504,40 @@ void write_var_ranges(FnCg* c, u32 shift, u32 first_var) {
         place->reg = VAR_IN_RANGES;
         place->first_range = start;
         place->range_count = k - start;
+    }
+}
+
+namespace {
+
+bool noted_integer(const FnCg* c, Operand value, i64* out) {
+    if (op_kind(value) == OPK_IMM) {
+        *out = op_imm_value(value);
+        return true;
+    }
+    if (op_kind(value) != OPK_CONST) return false;
+    const Const& k = c->m->consts[op_payload(value)];
+    if (k.kind != CK_INT && k.kind != CK_ZERO) return false;
+    *out = k.kind == CK_INT ? static_cast<i64>(k.bits) : 0;
+    return true;
+}
+
+}  // namespace
+
+void write_var_constants(FnCg* c, u32 first_var) {
+    const Slice<const DebugNote> notes = {c->m->debug_notes.data + c->f->first_debug_note, c->f->debug_note_count};
+    // (One that is a constant only for a while has no place then: CodeView has a constant's value for a whole scope.)
+    u8* differs = push_array_zero<u8>(c->scratch, u64{c->f->debug_var_count} + 1);
+    for (const DebugNote& note : notes) {
+        VarPlace* place = &c->cg->vars[first_var + note.var];
+        if ((place->reg != VAR_NOWHERE && place->reg != VAR_CONSTANT) || differs[note.var]) continue;
+        i64 value = 0;
+        const u32 unused = 64 - min_of(note.size, 8u) * 8;
+        differs[note.var] = (note.flags & NOTE_PART) || (place->node & DEBUG_VAR_POINTER) || !note.size || note.size > 8 || !noted_integer(c, note.value, &value);
+        value = static_cast<i64>(static_cast<u64>(value) << unused) >> unused;
+        if (place->reg == VAR_CONSTANT && place->value != value) differs[note.var] = 1;
+        place->reg = differs[note.var] ? VAR_NOWHERE : VAR_CONSTANT;
+        place->value = value;
+        place->size = static_cast<u8>(note.size);
     }
 }
 

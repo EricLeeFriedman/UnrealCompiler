@@ -1118,6 +1118,11 @@ static const TypeNode* number_type(TypeTable* t, u32 type) {
     return n;
 }
 
+bool types_is_integer(TypeTable* t, u32 type) {
+    const TypeNode* n = number_type(t, type);
+    return n->kind == N_POINTER || n->kind == N_ENUM || (n->kind == N_BASIC && !is(n->encoding, "DW_ATE_float") && !is(n->encoding, "DW_ATE_complex_float"));
+}
+
 bool types_is_signed(TypeTable* t, u32 type) {
     const TypeNode* n = number_type(t, type);
     return n->kind == N_ENUM || is(n->encoding, "DW_ATE_signed") || is(n->encoding, "DW_ATE_signed_char");

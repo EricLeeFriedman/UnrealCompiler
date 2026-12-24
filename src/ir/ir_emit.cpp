@@ -26958,7 +26958,9 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         if (e->why == nullptr && count != ft.c) fail(e, "a function whose parameters are not all declared");
         if (ft.flags & kTypeVariadic) put(e->out, str_lit(", ..."));
         e->coroutine = has_coroutine_operator(p, ln.last, 0);
-        put(e->out, e->coroutine ? str_lit(") presplitcoroutine {\nL0:\n") : str_lit(") {\nL0:\n"));
+        put(e->out, str_lit(")"));
+        if (parse_optimize_off_at(p, ln.tok)) put(e->out, str_lit(" noinline optnone"));
+        put(e->out, e->coroutine ? str_lit(" presplitcoroutine {\nL0:\n") : str_lit(" {\nL0:\n"));
         e->labels = 1;
         e->slots_at = arena_pos(e->out);
         e->eh_nothrow = false;
@@ -27507,13 +27509,18 @@ constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popc
 // says "__forceinline" (Unreal's FORCEINLINE), "noinline" where one says
 // "__declspec(noinline)" or "__attribute__((noinline))" (FORCENOINLINE), and "alwaysinline" for
 // "__attribute__((always_inline))" too. Any declaration may
-// say so: "FORCENOINLINE void F();" in a class, defined after it without.
+// say so: "FORCENOINLINE void F();" in a class, defined after it without. One that is not to be
+// optimized (parse_optimize_off_at, or "__attribute__((optnone))") is "noinline optnone", unless it is forced inline.
 static void put_inlining(Emit* e, u32 fn) {
     Sema* s = e->s;
     u32 all[16] = {};
     u32 count = sema_redeclarations(s, fn, all, 16);
     bool forced = false;
     bool never = false;
+    const u32 body = s->p->decls.data[fn].init;
+    const DeclSyntax* defined = syntax_or_null(s, fn);
+    bool plain = gnu_attribute(s, fn, str_lit("optnone"));
+    if (body != 0 || defined != nullptr) plain = plain || parse_optimize_off_at(s->p, body != 0 ? s->p->nodes.data[body].tok : defined->spec_first);
     for (u32 i = 0; i < count; ++i) {
         if (has_specifier(s, all[i], Kw::forceinline)) forced = true;
         const DeclSyntax* sx = syntax_or_null(s, all[i]);
@@ -27524,12 +27531,15 @@ static void put_inlining(Emit* e, u32 fn) {
             never = str_eq(named, str_lit("noinline")) || str_eq(named, str_lit("__noinline__"));
             // ("__attribute__((always_inline))", as "__forceinline".)
             if (str_eq(named, str_lit("always_inline")) || str_eq(named, str_lit("__always_inline__"))) forced = true;
+            if (str_eq(named, str_lit("optnone")) || str_eq(named, str_lit("__optnone__"))) plain = true;
         }
     }
     // (After the declarator: "int f(int) __attribute__((noinline));".)
     never = never || gnu_attribute(s, fn, str_lit("noinline"));
     forced = forced || gnu_attribute(s, fn, str_lit("always_inline"));
-    if (never) {
+    if (plain && !forced) {
+        put(e->out, str_lit(" noinline optnone"));
+    } else if (never) {
         put(e->out, str_lit(" noinline"));
     } else if (forced) {
         put(e->out, str_lit(" alwaysinline"));

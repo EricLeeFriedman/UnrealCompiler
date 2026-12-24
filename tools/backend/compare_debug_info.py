@@ -370,7 +370,14 @@ class DebugInfo:
             elif kind == S_CONSTANT:
                 number, form = struct.unpack_from("<IH", data, p)
                 value_end = p + 6 + (0 if form < 0x8000 else NUMBER_SIZES[form])
-                self.constants.append((text(value_end), self.type_number(number), bytes(data[p + 4:value_end])))
+                if inside:   # (a variable that is always that)
+                    low, high = around[-1][:2] if around else (0, inside.size)
+                    if around:
+                        around[-1][2].append(text(value_end))
+                    (sites[-1] if sites else inside).places.append([(kind, bytes(data[p + 4:value_end]), low, high)])
+                    (sites[-1] if sites else inside).locals.append((text(value_end), self.type_number(number), 0))
+                else:
+                    self.constants.append((text(value_end), self.type_number(number), bytes(data[p + 4:value_end])))
             elif kind == S_UDT:
                 (inside.named if inside else self.named).add((text(p + 4), self.type_number(struct.unpack_from("<I", data, p)[0])))
             elif kind == S_BUILDINFO:

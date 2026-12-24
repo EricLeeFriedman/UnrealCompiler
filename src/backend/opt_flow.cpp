@@ -453,6 +453,23 @@ bool comes_to_an_end(const Jumps* j, u32 k, const Inst& test, bool around) {
     return (predicate != P_SLE && predicate != P_SGE) || ((step.flags & F_NSW) && (counter == from || counter == next));
 }
 
+// What uses instruction `i`, which `value` was found to be, uses that itself: something else is written there now.
+void use_instead(Jumps* j, u32 i, Operand value) {
+    Opt* o = j->o;
+    Body* b = j->b;
+    const auto change = [&](Operand* slot) {
+        if (*slot == op_value(i + 1)) *slot = value;
+    };
+    for (u32 k = 0; k < b->insts.count; k++) {
+        change(&o->replaced[k]);
+        o->slots.clear();
+        inst_operand_slots(o->m, b->extra.data, &b->insts.data[k], &o->slots);
+        for (Operand* slot : o->slots) change(slot);
+    }
+    for (Operand& followed : o->followed) change(&followed);
+    for (DebugNote& note : b->notes) change(&note.value);
+}
+
 // A loop of one block that only makes numbers, of which nothing else uses any, is not gone through, as where the destructors
 // of an array's elements do nothing. The block is empty then.
 void drop_loops(Jumps* j) {
@@ -483,6 +500,7 @@ void drop_loops(Jumps* j) {
         }
         for (Operand v : o->followed) used |= is_inside(v);
         if (used || !opt_may(o, OPT_JUMP)) continue;
+        if (o->replaced[first]) use_instead(j, first, resolved(o, op_value(first + 1)));
         b->insts.data[first] = make_inst(OP_BR, T_VOID, end.b == k ? end.type : end.b, 0);
         o->replaced[first] = 0;
         block->inst_count = 1;

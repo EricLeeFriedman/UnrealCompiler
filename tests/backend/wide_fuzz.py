@@ -18,6 +18,8 @@ made of:
     object    classes with virtual functions, constructors and destructors, lambdas, function pointers, varargs
     throw     exceptions through all of that
     atomic    interlocked operations and volatile variables
+    loop      arrays on the stack, summed, filled, copied and searched, with counters of every width, up and down,
+              with pointers that walk, a loop in a loop, and loops made of goto
 
 `--only int,float` leaves the other kinds out. Every program is defined behaviour in LLVM IR: a signed operation that
 could overflow (the generator keeps the range of every expression) is done on unsigned numbers, indices are masked,
@@ -44,7 +46,7 @@ CONFORMANCE = os.path.join(REPO, "tests", "conformance")
 SYSROOT = os.path.join(CONFORMANCE, "sysroot", "include")
 TARGET = "--target=x86_64-pc-windows-msvc"
 FEATURES = ["-msse4.2"]
-KINDS = ("int", "float", "vector", "struct", "pointer", "switch", "object", "throw", "atomic")
+KINDS = ("int", "float", "vector", "struct", "pointer", "switch", "object", "throw", "atomic", "loop")
 
 INTS = {"i8": (8, True), "u8": (8, False), "i16": (16, True), "u16": (16, False), "i32": (32, True), "u32": (32, False), "i64": (64, True), "u64": (64, False)}
 FLOATS = ("f32", "f64")
@@ -256,6 +258,8 @@ class Program:
                 found += [f"(({type}){n}.{p})" if u[-1] == ":" and not write else f"{n}.{p}" for p, u in t.fields if u.rstrip(":") == type][:6]
             elif t == "*" + type:
                 found.append("*" + n)
+            elif t[0] == "[" and t[1] == type and not (write and n in self.fixed):
+                found.append((n, t[2]))
         for n, t, count in self.globals:
             if t == type:
                 found.append((n, count))
@@ -593,8 +597,12 @@ class Program:
         for n, t in self.scope:
             if isinstance(t, Struct):
                 found += [f"&{n}.{p}" for p, u in t.fields if u == type][:3]
-        found += [f"&{n}[{self.index(c)}]" for n, t, c in self.globals if t == type]
+        found += [f"&{n}[{self.index(c)}]" for n, t, c in self.arrays() if t == type]
         return r.choice(found)
+
+    def arrays(self):
+        """(name, type, count) of the arrays that may be written."""
+        return self.globals + [(n, t[1], t[2]) for n, t in self.scope if isinstance(t, tuple) and n not in self.fixed]
 
     # ---- statements ----------------------------------------------------------------------------------
 
@@ -655,6 +663,8 @@ class Program:
             choices += ["objects"] * 4
         if "atomic" in kinds:
             choices += ["atomics"] * 3
+        if "loop" in kinds:
+            choices += ["array"] * 2 + (["loops"] * 5 if level < 4 else [])
         if "vector" in kinds:
             choices += ["store"] * 4
         if "throw" in kinds:
@@ -860,7 +870,7 @@ class Program:
         if how == "=":
             self.fixed |= {m for m, _ in kept}
             # (Fields of a copied struct can't be written either: only what is read is taken from them.)
-            self.scope = [(m, t) for m, t in kept if not isinstance(t, Struct)] + [(x, type)]
+            self.scope = [(m, t) for m, t in kept if not isinstance(t, (Struct, tuple))] + [(x, type)]
         self.result = result
         body = self.block(level + 1, False) + [f"  return {self.value(result, 2)};"]
         self.scope, self.result, self.fixed = kept, kept_result, fixed
@@ -905,6 +915,91 @@ class Program:
             return out + [f"{type} {e} = {expected};", f"h(__atomic_compare_exchange_n({at}, &{e}, {self.value(type, 2)}, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));", f"h({e}); h(({type})*({at}));"]
         return out + [f"__atomic_{op}_fetch({at}, {self.value(type, 1)}, __ATOMIC_SEQ_CST);", f"h(({type})*({at}));"]
 
+    def s_array(self, level, loop, inner):
+        r, n = self.r, self.name("b")
+        type, count = r.choice(self.types), r.choice((2, 4, 4, 8, 8, 16, 32))
+        some = ", ".join(self.value(type, 1) if r.random() < .3 else self.constant(type) for _ in range(r.randint(0, count)))
+        self.scope.append((n, ("[", type, count)))
+        return [f"{r.choice(('', '', 'alignas(16) '))}{type} {n}[{count}] = {{{some}}};"]
+
+    def s_loops(self, level, loop, inner):
+        r = self.r
+        a, t, count = r.choice([x for x in self.arrays() if x[2] > 1] or [("", "", 0)])
+        if not a:
+            return self.s_array(level, loop, inner)
+        i, x, kind = self.name("j"), self.name("x"), r.random()
+        ct = r.choice(("i32", "i32", "u32", "u32", "i64", "u64", "u8", "i16", "u16"))
+        n = count if r.random() < .6 else r.randint(1, count)
+        before = []
+        if r.random() < .4:  # a number of rounds that is not known
+            m = self.name("n")
+            before, n = [f"{ct} {m} = ({ct})({self.integer(1).text} & {count - 1});"], m
+        head = r.choice((f"for ({ct} {i} = 0; {i} < {n}; {i}++)", f"for ({ct} {i} = 0; {i} != {n}; ++{i})", f"for ({ct} {i} = {n}; {i}-- > 0;)",
+                         f"for ({ct} {i} = {n}; {i}-- > 0;)", f"for ({ct} {i} = 0; {i} < {n}; {i} += {r.randint(2, 5)})"))
+        kept = list(self.scope), set(self.fixed)
+
+        def body(make):
+            """What `make` gives where the counter can be read."""
+            self.scope.append((i, ct))
+            self.fixed.add(i)
+            made = make()
+            self.scope, self.fixed = list(kept[0]), set(kept[1])
+            return made
+
+        if kind < .3:  # a sum of some kind
+            what = f"{a}[{i}]"
+            if t in INTS:
+                w = r.choice(("u8", "u16", "u32", "u32", "u64", "u64", t))
+                start = self.constant(w)
+                step = r.choice((f"{x} = ({w})((u64){x} {r.choice('+-*^&|')} (u64){what})", f"{x} = {x} < ({w}){what} ? ({w}){what} : {x}", f"{x} = ({w}){what} < {x} ? ({w}){what} : {x}"))
+            elif t in FLOATS:
+                w = r.choice(FLOATS)
+                start = self.constant(w)
+                step = r.choice((f"{x} = {x} {r.choice('+-*')} {what}", f"{x} = {x} < {what} ? {what} : {x}", f"{x} += ({w}){what} * ({w}){what}"))
+            else:
+                w, start = t, self.constant(t)
+                step = f"{x} = " + (f"clean({r.choice(('_mm_add', '_mm_mul', '_mm_sub'))}_{'ps' if t == 'v4f' else 'pd'}({x}, {what}))" if t != "vi" else f"{r.choice(('_mm_add_epi32', '_mm_xor_si128', '_mm_max_epi16', '_mm_sub_epi8', '_mm_add_epi64'))}({x}, {what})")
+            if r.random() < .3:
+                step = f"if ({body(lambda: self.condition(2))}) {step}"
+            self.scope.append((x, w))
+            return before + [f"{w} {x} = {start};", f"{head} {step};", f"h({x});"]
+        if kind < .55:  # one array from others
+            to = i if r.random() < .6 else f"({i} + {r.randint(1, 5)}) & {count - 1}"
+            others = [y for y in self.arrays() if y[1] == t and y[2] == count]
+            b = r.choice(others)[0]
+            shift = i if r.random() < .5 else f"({i} + {r.randint(1, 5)}) & {count - 1}"
+            simple = f"{b}[{shift}]"
+            line = body(lambda: r.choice((simple, simple, self.value(t, 2), f"{self.condition(1)} ? {simple} : {self.value(t, 1)}")))
+            return before + [f"{head} {a}[{to}] = {line};"]
+        if kind < .68:  # a pointer that walks
+            back = r.random() < .3
+            walk = f"for ({t}* {x} = {a} + {n}; {x} != {a};)" if back else f"for ({t}* {x} = {a}; {x} != {a} + {n}; {x}++)"
+            at = f"*--{x}" if back else f"*{x}"
+            return before + [f"{walk} {{ {at} = {self.value(t, 2)}; }}" if r.random() < .5 else f"{walk} h({at});"]
+        if kind < .76 and t in INTS:  # a search
+            return before + [f"{ct} {i} = 0;", f"while ({i} < {n} && {a}[{i}] {r.choice(('!=', '<', '>=', '=='))} {self.constant(t)}) {i}++;", f"h({i});"]
+        if kind < .84:
+            same = [y for y in self.arrays() if y[1] == t and y[0] != a]
+            if same:
+                b, _, size = r.choice(same)
+                size = min(size, count)
+                if t in INTS and r.random() < .4:
+                    return [f"h(memcmp({a}, {b}, {size} * sizeof({t})) {r.choice(('== 0', '< 0', '> 0'))});"]
+                return [r.choice((f"memcpy({a}, {b}, {size} * sizeof({t}));", f"for (i32 {i} = 0; {i} < {size}; {i}++) {a}[{i}] = {b}[{i}];"))]
+        if kind < .92 and count >= 4:  # rows and columns
+            j, rows = self.name("j"), count // 4 if count < 16 else 4
+            columns = count // rows
+            self.scope += [(i, ct), (j, "i32")]
+            self.fixed |= {i, j}
+            at = r.choice((f"{i} * {columns} + {j}", f"{j} * {rows} + {i}" if rows * columns == count else f"{i} * {columns} + {j}"))
+            line = f"{a}[{at}] = {self.value(t, 2)};" if r.random() < .6 else f"h({a}[{at}]);"
+            self.scope, self.fixed = list(kept[0]), set(kept[1])
+            return [f"for ({ct} {i} = 0; {i} < {rows}; {i}++) for (i32 {j} = 0; {j} < {columns}; {j}++) {line}"]
+        if kind < .96:  # one made of goto
+            again, m = self.name("again"), self.name("n")
+            return [f"i32 {m} = {r.randint(1, 9)};", f"{again}: {{"] + inner(False) + ["}", f"if (--{m} > 0 && {self.condition(2)}) goto {again};"]
+        return before + [f"{head} {{"] + body(lambda: inner(True)) + ["}"]
+
     # ---- functions -----------------------------------------------------------------------------------
 
     def function(self, number):
@@ -932,7 +1027,8 @@ class Program:
         self.room = r.choice((10, 20, 40, 60))  # statements
         for _ in range(r.randint(3, 9)):
             out += ["  " + l for l in self.statement(0, False)]
-        out += [f"  h({n});" for n, t in self.scope if isinstance(t, Struct) or t[0] != "*"][:12]
+        out += [f"  h({n});" for n, t in self.scope if isinstance(t, Struct) or t[0] not in "*["][:12]
+        out += [f"  for (int i = 0; i < {t[2]}; i++) h({n}[i]);" for n, t in self.scope if isinstance(t, tuple)]
         out += [f"  return {self.value(self.result, 2)};", "}"]
         self.functions.append((name, self.result, parameters))
         return "\n".join(out)

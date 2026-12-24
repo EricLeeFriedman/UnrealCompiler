@@ -910,6 +910,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NegativeArraySize: return "an array is declared with a negative size";
         case DiagCode::AbstractClassObject: return "an object of an abstract class is made";
         case DiagCode::DeletedFunction: return "the function called is deleted";
+        case DiagCode::NotCallable: return "a value that is not a function is called";
+        case DiagCode::ArrowOnObject: return "\"->\" needs a pointer or an object with operator->";
+        case DiagCode::NotACondition: return "the value cannot be a condition";
+        case DiagCode::ClassNotMade: return "nothing converts the value to the class";
         case DiagCode::InvalidOperands: return "invalid operands to the operator";
         case DiagCode::InvalidConversion: return "the value cannot be converted to the type of the variable";
         case DiagCode::None:

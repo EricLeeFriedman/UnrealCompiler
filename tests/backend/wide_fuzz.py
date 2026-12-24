@@ -1361,6 +1361,9 @@ def result(args, objects):
     return r.returncode, r.stdout, r.stderr
 
 
+ALLOCA = re.compile(r"(\w+)\* (\w+) = \(\w+\*\)__builtin_alloca\((.*)\);")  # (what s_frame writes)
+
+
 def compare(args, folder, text, backends, frontends):
     """(verdict, why, frontend, backend) of the first backend whose program does something else, or ("same", ...)."""
     os.makedirs(folder, exist_ok=True)
@@ -1369,16 +1372,21 @@ def compare(args, folder, text, backends, frontends):
         f.write(text)
     for frontend in frontends:
         module = os.path.join(folder, f"{frontend}.ll")
-        why = (clang_module if frontend == "clang" else frontend_module)(args, source, module) or build(args, "llvm-O0", module, reference)
+        to_ir = clang_module if frontend == "clang" else frontend_module
+        why = to_ir(args, source, module)
+        plain = module
+        if not why and "__builtin_alloca" in text:
+            # (LLVM's handlers don't find their way back when something is thrown in one and the function has an alloca of
+            # an unknown size: what it takes from the stack for a call there is not in the unwind information. It gets the
+            # same program with arrays that are large enough.)
+            plain, arrays = os.path.join(folder, f"{frontend}-arrays.ll"), os.path.join(folder, "arrays.cpp")
+            with open(arrays, "w", encoding="utf-8") as f:
+                f.write(ALLOCA.sub(r"\1 array\2[80]; \1* \2 = ((void)(\3), array\2);", text))
+            why = to_ir(args, arrays, plain)
+        why = why or build(args, "llvm-O0", plain, reference)
         if why:
             return "not made", why, frontend, ""
         expected = result(args, [reference])
-        # (LLVM's handlers don't find their way back when something is thrown in one and the function has an alloca of an
-        # unknown size: what it takes from the stack for a call there is not in the unwind information. Then our own code
-        # without the optimizer is what the others are compared with.)
-        by_llvm = expected[0] == 0 or "__builtin_alloca" not in text or build(args, "ours", module, reference) != ""
-        if not by_llvm:
-            expected = result(args, [reference])
         if expected[0] != 0:
             return "not made", f"the reference ends with {expected[0]}: {expected[2][:300]}", frontend, ""
         for backend in backends:
@@ -1394,8 +1402,8 @@ def compare(args, folder, text, backends, frontends):
             got = result(args, [obj, obj + ".rest.obj"] if mixed else [obj])
             if got[:2] == expected[:2]:
                 continue
-            build(args, "llvm-O2", module, os.path.join(folder, "llvm-O2.obj"))
-            if by_llvm and result(args, [os.path.join(folder, "llvm-O2.obj")])[:2] != expected[:2]:
+            build(args, "llvm-O2", plain, os.path.join(folder, "llvm-O2.obj"))
+            if result(args, [os.path.join(folder, "llvm-O2.obj")])[:2] != expected[:2]:
                 same = result(args, [os.path.join(folder, "llvm-O2.obj")])[:2] == got[:2]
                 return "disputed", "LLVM -O2 differs from -O0 too" + (" and agrees with us" if same else ""), frontend, backend
             lines = [(a, b) for a, b in zip(expected[1].splitlines(), got[1].splitlines()) if a != b]

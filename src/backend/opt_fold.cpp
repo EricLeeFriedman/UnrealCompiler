@@ -955,6 +955,14 @@ Operand fold_icmp(Folder* f) {
             return op_imm(inst->sub == P_SGT || inst->sub == P_SGE);
         }
     }
+    if (const u32 from = !equality && x->op == OP_ZEXT && b >= 0 ? int_bits(m, x->b) : 0; from == 8 || (from == 16 && b <= INT8_MAX)) {
+        // One of 8 or 16 bits is compared as it was. (A constant of 16 bits would make the processor stop to find the instruction's end.)
+        if (inst->sub >= P_SGT) inst->sub = static_cast<u8>(inst->sub - P_SGT + P_UGT);
+        inst->a = x->a;
+        inst->type = x->b;
+        inst->b = int_operand(m, x->b, extend(static_cast<u64>(b), from));
+        return fold_icmp(f);
+    }
     if (!equality) return 0;
     i64 inner = 0;
     if (t == T_I1) {

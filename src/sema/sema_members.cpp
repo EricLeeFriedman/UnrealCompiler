@@ -596,7 +596,7 @@ void check_type_of(Sema* s, u32 decl, const Specifiers& spec) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberOfItsOwnClass);
         return;
     }
-    if (c.kind != TypeKind::Array || !(c.flags & kTypeIncomplete) || (p->decls.data[d.parent].flags & kDeclUnion)) return;
+    if (c.kind != TypeKind::Array || !(c.flags & kTypeIncomplete) || (p->decls.data[d.parent].flags & kDeclUnion) || field_is_property(s, decl)) return;
     for (u32 after = d.next; after != 0; after = p->decls.data[after].next) {
         if (p->decls.data[after].kind != DeclKind::Field) continue;
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ArrayWithoutBound);

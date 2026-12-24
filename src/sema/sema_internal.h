@@ -1386,6 +1386,8 @@ bool class_conversion_several(Sema* s, const Expr& object);
 bool class_conversion_several_integers(Sema* s, const Expr& object);
 // Whether the class of `object` has certainly no conversion function to the enumeration `to`.
 bool class_gives_no(Sema* s, const Expr& object, QualType to);
+// Whether the field `decl` is a "__declspec(property(...))".
+bool field_is_property(Sema* s, u32 decl);
 // Whether "T x = object;" of a class T is ambiguous: a constructor of T and a conversion function of the object's class make it, and
 // neither is better.
 bool class_made_two_ways(Sema* s, const Expr& object, QualType to);

@@ -3461,6 +3461,16 @@ static u32 partial_member_declaration(Sema* s, u32 fn, u32 inst) {
 
 u32 member_declaration(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
+    // (A member template's instance that the program specializes itself, "template <> template <> int
+    // S<char *>::t<int>()": declared, "static" and all, as the template's own function is.)
+    if (inst != 0 && (p->decls.data[fn].flags & kDeclSpecialization) && specialized_member_inst(s, fn) != 0) {
+        const u32 tmpl = s->insts.data[inst].tmpl;
+        const Decl& td = p->decls.data[tmpl];
+        if (tmpl != 0 && td.kind == DeclKind::FunctionTemplate && td.name == p->decls.data[fn].name && td.target != 0 &&
+            p->scopes.data[td.scope].kind == ScopeKind::Class) {
+            return member_declaration(s, td.target, inst);
+        }
+    }
     const Scope& scope = p->scopes.data[p->decls.data[fn].scope];
     if (scope.kind != ScopeKind::Class || scope.owner == 0) return fn;
     // (A member of a partial specialization defined outside it, "template <class T> int

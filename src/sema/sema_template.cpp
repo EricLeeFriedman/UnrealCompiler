@@ -6687,6 +6687,18 @@ u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside) {
     for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
         if (s->insts.data[i].pattern == cls) return i;
     }
+    // (In a member class defined for one instance of a partial specialization, "template <> struct C<int *>::N", which
+    // is placed among the template's own: that instance.)
+    for (u32 sc = p->decls.data[decl].scope; sc > 1; sc = p->scopes.data[sc].parent) {
+        const Scope& scope = p->scopes.data[sc];
+        if (scope.kind != ScopeKind::Class || scope.owner == 0 || scope.owner == cls) continue;
+        const Decl& od = p->decls.data[scope.owner];
+        if (p->scopes.data[od.scope].kind != ScopeKind::Class || od.parent == p->scopes.data[od.scope].owner) continue;
+        for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
+            const Inst& in = s->insts.data[i];
+            if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate && tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, cls)) return i;
+        }
+    }
     if (is_explicit_specialization(s, cls)) {
         if (u32 found = specialization_inst(s, cls)) return found;
     }
@@ -8049,6 +8061,38 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
     return true;
 }
 
+// For member class `cls` of a class template's instance `inst`: the definition the program writes for that instance
+// alone, "template <> struct A<int>::N { ... };". 0 if there is none.
+static u32 member_class_specialization(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[cls];
+    if (d.name == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || d.parent != p->scopes.data[d.scope].owner) return 0;
+    for (u32 x : noted_decls(s)) {
+        const Decl& xd = p->decls.data[x];
+        if (x == cls || xd.name != d.name || xd.kind != DeclKind::Class || !(xd.flags & kDeclDefinition) || p->scopes.data[xd.scope].kind != ScopeKind::Class ||
+            xd.parent == p->scopes.data[xd.scope].owner || (xd.flags & (kDeclHidden | kDeclFriend))) {
+            continue;
+        }
+        // The qualifier is written between the "struct" and the name: "A<int>::".
+        u32 name = xd.tok;
+        if (name < 3 || !tok_is(s, name - 1, Tok::ColonColon)) continue;
+        u32 head = name - 1;
+        for (u32 back = 0; head > 0 && back < 64; ++back) {
+            const Kw k = kw_at(s, head - 1);
+            if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) break;
+            --head;
+        }
+        if (head == 0 || head >= name - 1) continue;
+        QualType type = 0;
+        bool is_namespace = false;
+        Why why = Why::None;
+        if (!read_qualifier(s, head, name - 1, Env{0, x}, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) continue;
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::Record && c.d == inst) return x;
+    }
+    return 0;
+}
+
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why) {
     const Parser* p = s->p;
     if (decl == 0) {
@@ -8070,6 +8114,9 @@ bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why*
         }
     }
     u32 found = tag_definition(s, decl);
+    if (inst != 0 && !(s->insts.data[inst].flags & (kInstDependent | kInstRaw))) {
+        if (const u32 own = member_class_specialization(s, decl, inst); own != 0) found = own;
+    }
     if (found == 0) {
         *why = Why::Incomplete;
         return false;
@@ -8298,13 +8345,41 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
         Found found = s->depth > 1000 ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &ambiguous, &reason);
         --s->depth;
         if (found != Found::Yes) return fail_inst(s, inst, reason == Why::None ? Why::Template : reason, why);
+        // (The member template's definition written for the class instance `parent` alone, if there is one, is that
+        // instance's; no other instance's.)
+        u32 own = 0;
+        u32 general = 0;
+        // (For a member of a partial specialization it is filed with the template's own member of that name.)
+        const TemplateInfo* filed = nullptr;
+        const u32 around = parent != 0 ? s->insts.data[parent].pattern : 0;
+        if (around != 0 && (p->decls.data[around].flags & kDeclSpecialization) && p->decls.data[around].target != 0 && !is_explicit_specialization(s, around)) {
+            const u32 primary = p->decls.data[p->decls.data[around].target].target;
+            const u32 scope = primary != 0 ? p->decls.data[primary].own_scope : 0;
+            const u32* named = scope != 0 ? p->names.find((u64{scope} << 32) | p->decls.data[tmpl].name) : nullptr;
+            if (named != nullptr && p->decls.data[*named].kind == DeclKind::VarTemplate) filed = info_or_null(s, template_key(s, *named));
+        }
+        for (u32 x = parent != 0 ? ti->first_decl : 0, rest = filed != nullptr ? filed->first_decl : 0; x != 0 || rest != 0; x = x != 0 ? s->link.data[x] : 0) {
+            if (x == 0) {
+                x = rest;
+                rest = 0;
+            }
+            const u32 target = p->decls.data[x].kind == DeclKind::VarTemplate ? p->decls.data[x].target : 0;
+            if (target == 0 || p->decls.data[target].init == 0) continue;
+            const u32 alone = member_template_specialization_inst(s, target);
+            if (alone == parent) own = target;
+            if (alone == 0 && general == 0) general = target;
+        }
         Inst* in = &s->insts.data[inst];
-        if (chosen.spec != 0) {
+        if (own != 0 && chosen.spec == 0) {
+            in->pattern = own;
+            in->first_bind = in->first_arg;
+            in->bind_count = in->arg_count;
+        } else if (chosen.spec != 0) {
             in->pattern = chosen.spec;
             in->first_bind = chosen.first_bind;
             in->bind_count = chosen.bind_count;
         } else if (ti->definition != 0) {
-            in->pattern = p->decls.data[ti->definition].target;
+            in->pattern = general != 0 && member_template_specialization_inst(s, p->decls.data[ti->definition].target) != 0 ? general : p->decls.data[ti->definition].target;
             in->first_bind = in->first_arg;
             in->bind_count = in->arg_count;
         } else if (p->decls.data[tmpl].kind == DeclKind::VarTemplate && p->decls.data[tmpl].target != 0) {

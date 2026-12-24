@@ -676,7 +676,7 @@ static bool is_noted(Sema* s, u32 decl) {
         case DeclKind::ClassTemplate:
         case DeclKind::Var: return outside;
         case DeclKind::Class:
-            if ((d.flags & kDeclSpecialization) || (d.reserved & kClassInstantiation)) return true;
+            if ((d.flags & kDeclSpecialization) || (d.reserved & kClassInstantiation) || (outside && scope.kind == ScopeKind::Class)) return true;
             return class_has_declspec(s, decl, str_lit("dllexport")) || (!(d.flags & (kDeclTemplated | kDeclLocal)) && sema_declspec(s, decl, str_lit("dllexport")));
         default: return false;
     }

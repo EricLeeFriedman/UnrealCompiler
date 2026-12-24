@@ -1136,6 +1136,9 @@ u32 member_declaration(Sema* s, u32 fn, u32 inst);
 // class the definition is written for, if it is for one ("template <> void C<int>::f() {}",
 // or the class named by a typedef of one); 0 for a definition of the template's own member.
 u32 specialized_member_inst(Sema* s, u32 fn);
+// For the function or variable of a member template of a class template's instance that is defined for that instance
+// alone, "template <> template <class U> U S<char *>::v = 9;": the instance of the class. 0 for any other.
+u32 member_template_specialization_inst(Sema* s, u32 function);
 // The declaration of function `fn` that has its body, if `fn` itself has none: the one of that
 // name in the same scope whose type, read in `inst`, is `fn`'s. `fn` if there is none here.
 u32 definition_of(Sema* s, u32 fn, u32 inst);

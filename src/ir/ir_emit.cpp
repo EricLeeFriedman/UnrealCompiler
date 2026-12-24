@@ -7539,8 +7539,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // keeps; a std::string made when the program starts, and ended when it ends).
             Why layout_why = Why::None;
             const RecordLayout* var_layout = sema_type_layout(s, var_type, &layout_why);
-            if (var_layout == nullptr || (var_layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || var_layout->vbase_count != 0 ||
-                (needs_destruction(s, var_type, 0) && p->decls.data[pattern].init == 0)) {
+            if (var_layout == nullptr || (var_layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || var_layout->vbase_count != 0) {
                 return fail(e, "a variable template's specialization of this type");
             }
         } else if (!array && var_c.kind != TypeKind::Closure && (var_scalar.kind == kNone || var_scalar.kind == kVoid)) {
@@ -7548,6 +7547,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             return fail(e, "a variable template's specialization of this type");
         }
         u32 init = p->decls.data[pattern].init;
+        if (init == 0 && (object || array) && (!default_does_nothing(e, var_type, 0) || needs_destruction(s, var_type, 0))) {
+            // ("template <class T> N n;" of a class with a constructor or a destructor.)
+            if (!made_at_start(e, pattern, var_inst, var_type)) return fail(e, "a variable template's specialization that is not made when the program starts");
+        }
         if (init != 0) {
             Value value = {};
             Why why = Why::None;
@@ -30616,6 +30619,16 @@ static void insert_slots(Emit* e) {
     std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
 }
 
+// Whether `var` has template parameters of its own: a variable template's partial
+// specialization, "template <class T> int v<T*>", whose specializations are each object file's.
+static bool has_template_parameters(const Parser* p, u32 var) {
+    for (u32 c = p->decls.data[var].first_child; c != 0; c = p->decls.data[c].next) {
+        const DeclKind kind = p->decls.data[c].kind;
+        if (kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) return true;
+    }
+    return false;
+}
+
 static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, bool specialized) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -30628,7 +30641,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     bool explicit_member = inst != 0 && member_of_explicit_specialization(s, var);
     // (So is a variable template's, "template <> int sp<char> = 2;": defined where the program
     // defines it, and strong.)
-    const bool specialized_template = inst != 0 && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+    const bool specialized_template = inst != 0 && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
+                                      !has_template_parameters(p, var);
     if (specialized_template) explicit_member = true;
     // (Not a static member of an instance that says "__declspec(dllimport)", "_CRTIMP2_PURE_IMPORT
     // static locale::id id;" of numpunct<char>, even where it is explicitly instantiated: the

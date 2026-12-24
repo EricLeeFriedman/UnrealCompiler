@@ -1322,6 +1322,66 @@ u64 parse_c_string(Reader* r, u64* size) {
     return start;
 }
 
+void parse_init(Reader* r, TypeId type, u64 base, u64 offset);
+
+// `bytes` as a constant of `type`: a number, or a vector of numbers.
+Operand constant_of_bytes(Reader* r, TypeId type, const u8* bytes) {
+    Module* m = r->m;
+    const Type t = m->types.data[type];
+    Const c = {};
+    c.type = type;
+    if (t.kind == TY_VECTOR) {
+        // (Its elements are numbers, which add nothing to const_elems themselves.)
+        c.kind = CK_AGG;
+        c.bits = m->const_elems.count;
+        const u64 each = type_size(m, static_cast<TypeId>(t.elem));
+        for (u64 i = 0; i < t.count && !r->failed; i++) {
+            m->const_elems.push(constant_of_bytes(r, static_cast<TypeId>(t.elem), bytes + i * each));
+        }
+        return op_const(m->consts.push(c));
+    }
+    const bool fp = t.kind == TY_FLOAT || t.kind == TY_DOUBLE || t.kind == TY_HALF;
+    if (!fp && (t.kind != TY_INT || t.count > 64 || t.count % 8)) {
+        fail(r, "a constant bitcast to a type that is not whole numbers of up to 64 bits");
+        return 0;
+    }
+    u64 bits = 0;
+    memcpy(&bits, bytes, fp ? t.size : t.count / 8);
+    if (!fp) return int_operand(r, type, bits, static_cast<u32>(t.count));
+    c.kind = CK_FP;
+    c.bits = bits;
+    return op_const(m->consts.push(c));
+}
+
+// At the `(` of a bitcast of numbers or a vector of them to `type`: the constant it makes.
+Operand parse_constant_bitcast(Reader* r, TypeId type) {
+    Module* m = r->m;
+    expect(r, '(');
+    const TypeId from = parse_type(r);
+    const u64 size = type_size(m, from);
+    if (r->failed || size > 64 || size != type_size(m, type)) {
+        fail(r, "a constant bitcast we do not read");
+        return 0;
+    }
+    // Written where the bytes of variables go, and taken away again.
+    const u32 start = m->data.count, relocs = m->relocs.count;
+    memset(m->data.push_n(static_cast<u32>(size)), 0, size);
+    parse_init(r, from, start, 0);
+    u8 bytes[64] = {};
+    memcpy(bytes, m->data.data + start, size);
+    m->data.truncate(start);
+    if (m->relocs.count != relocs) fail(r, "a constant bitcast of an address");
+    skip(r);
+    if (!AT_WORD(r, "to")) {
+        fail(r, "expected 'to'");
+        return 0;
+    }
+    r->p += 2;
+    parse_type(r);
+    expect(r, ')');
+    return r->failed ? 0 : constant_of_bytes(r, type, bytes);
+}
+
 // A value of `type` used at slot `loc` (CHAIN_END: where no value of the function may be).
 Operand parse_operand(Reader* r, TypeId type, u32 loc) {
     skip_inline(r);
@@ -1383,6 +1443,10 @@ Operand parse_operand(Reader* r, TypeId type, u32 loc) {
     if (!kw) {
         fail(r, "expected a value", Str{r->p, min_of<u64>(static_cast<u64>(r->end - r->p), 24)});
         return 0;
+    }
+    if (kw->id == KK_BITCAST && t.kind != TY_PTR) {
+        r->p += len;
+        return parse_constant_bitcast(r, type);
     }
     switch (kw->id) {
         case KK_TRUE:
@@ -1591,6 +1655,24 @@ void parse_init(Reader* r, TypeId type, u64 base, u64 offset) {
         parse_init(r, elem_type, base, offset);
         expect(r, ')');
         for (u64 i = 1; i < t.count; i++) memcpy(m->data.data + base + offset + i * elem_size, m->data.data + base + offset, elem_size);
+        return;
+    }
+    if (AT_WORD(r, "bitcast")) {
+        // The bytes are the same whatever the type.
+        r->p += 7;
+        expect(r, '(');
+        const TypeId from = parse_type(r);
+        if (!r->failed && type_size(m, from) != type_size(m, type)) fail(r, "a bitcast between types of two sizes");
+        if (r->failed) return;
+        parse_init(r, from, base, offset);
+        skip(r);
+        if (!AT_WORD(r, "to")) {
+            fail(r, "expected 'to'");
+            return;
+        }
+        r->p += 2;
+        parse_type(r);
+        expect(r, ')');
         return;
     }
     Rel rel = {};

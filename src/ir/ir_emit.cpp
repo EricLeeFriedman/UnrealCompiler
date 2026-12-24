@@ -18480,15 +18480,16 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         // one element is made from {a, b}.)
         // (Or "T{{a, b}}" whose inner list makes no element: then it is the list, r.list_inner.)
         if (argc == 1 && p->nodes.data[args[0]].kind == NodeKind::InitList && (init == 0 || p->nodes.data[init].kind != NodeKind::InitList || r.list_inner)) {
-            u32 list = args[0];
-            argc = 0;
-            for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
-                if (argc == kMaxCallArgs) {
-                    fail(e, "a list of initializers of this length for a constructor");
-                    return;
-                }
-                args[argc++] = item;
-            }
+            const u32 list = args[0];
+            u32 count = 0;
+            for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) ++count;
+            u32* items = count <= kMaxCallArgs ? args : static_cast<u32*>(arena_push(e->scratch, u64{count} * sizeof(u32), alignof(u32)));
+            u32 at = 0;
+            for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) items[at++] = item;
+            e->part_call = part;
+            e->delegate_call = delegate;
+            list_constructed(e, r, items, count, to);
+            return;
         }
         e->part_call = part;
         e->delegate_call = delegate;

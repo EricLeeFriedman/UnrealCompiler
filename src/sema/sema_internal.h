@@ -1021,6 +1021,8 @@ u32 definition_of(Sema* s, u32 fn, u32 inst);
 // "template <> UEnum* StaticEnum<EColor>() { ... }": the instance of the template it is, in
 // *inst, and the template's function; 0 if that is not known.
 u32 specialized_template(Sema* s, u32 spec, u32* inst);
+// The instance of its variable template that "template <> int v<char> = 2;" (`spec`) is, or 0.
+u32 specialized_variable(Sema* s, u32 spec);
 // The same for a member template's specialization in instance `owner` of its class template,
 // "template <> template <> int C<int>::f<int>(int)".
 u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst);

@@ -2794,8 +2794,10 @@ bool mangle_variable(Mangler* m, u32 var) {
         // template's is; its scopes are read in the instance around it.
         u32 around = in->parent;
         if (!put_template_name(m, d.name, m->inst, true)) return false;
-        // (One declared static is this object file's, though the generator makes it as any other.)
-        if (shared_namespace(p, p->decls.data[in->tmpl].scope) && sema_static_template(s, var, m->inst)) put_own_mark(m);
+        // (One declared static is this object file's, though the generator makes it as any other. An
+        // explicit specialization has linkage of its own: "static" on the template is not on it.)
+        const bool specialized = (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated);
+        if (!specialized && shared_namespace(p, p->decls.data[in->tmpl].scope) && sema_static_template(s, var, m->inst)) put_own_mark(m);
         if (!put_scope(m, var, around)) return false;
     } else {
         if (binding_object) {

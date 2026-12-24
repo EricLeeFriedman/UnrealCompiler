@@ -30484,7 +30484,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     bool per_thread = has_specifier(s, var, Kw::thread_local_);
     // (So is a static member declared constexpr in its class: inline.)
     if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner && has_specifier(s, var, Kw::constexpr_)) is_inline = true;
-    if (d.init == 0 && zero_object(s, type, 0) && !is_inline) return;  // (defined above, as zero)
+    if (d.init == 0 && zero_object(s, type, 0) && !is_inline && !specialized_template) return;  // (defined above, as zero)
     u64 at = arena_pos(m->scratch);
     if (!sema_mangle(s, var, inst, m->scratch)) {
         m->failed_globals.push(var);
@@ -30613,6 +30613,14 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     bool own_copy = !constant_made && is_inline && p->scopes.data[d.scope].kind == ScopeKind::Namespace && (has_specifier(s, var, Kw::constexpr_) || (d.init != 0 && (qt_quals(canonical(s, type)) & kQualConst) != 0)) &&
                     !needs_destruction(s, held, 0);
     if (own_copy) is_inline = false;
+    if (specialized_template && d.init == 0 && zero_object(s, type, 0)) {
+        // ("template <> int v<short>;": a definition, of zero.)
+        putf(m->out, "@\"%.*s\" = %s global [%llu x i8] zeroinitializer, align %u\n\n", S(name), has_specifier(s, var, Kw::static_) ? "internal" : "dso_local",
+             static_cast<unsigned long long>(size), align);
+        index = note_used(m, name, var, inst, false);
+        m->used.data[index].defined = true;
+        return;
+    }
     bool zero_inline = is_inline && d.init == 0 && zero_object(s, type, 0);
     if (zero_inline) {
         putf(m->out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer, comdat, align %u\n\n", S(name), S(name), shared_linkage,
@@ -34427,6 +34435,15 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             continue;
         }
         if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
+        // An explicit specialization of a variable template is a variable like any other, used here
+        // or not (an inline one only where used).
+        if (where == ScopeKind::Namespace && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !declared_inline(s, decl) && !has_specifier(s, decl, Kw::extern_) &&
+            !(m->pch_object) && decl >= m->prefix_decls) {
+            const u32 inst = specialized_variable(s, decl);
+            const QualType type = inst != 0 ? decl_type(s, decl, inst) : 0;
+            if (type != 0 && !is_unresolved(s, type)) emit_global_made(m, decl, type, inst, true);
+            if (inst != 0) continue;
+        }
         // A variable of a namespace, or a static member's definition outside its class.
         // (Or an explicit specialization of a class template's static member, "template <>
         // const FVector3d FVector3d::ZeroVector(0, 0, 0);": defined here, for that instance.)

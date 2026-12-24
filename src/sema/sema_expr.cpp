@@ -19163,6 +19163,22 @@ void special_definitions(Sema* s) {
 
 u32 specialized_template(Sema* s, u32 spec, u32* inst) { return specialized_member_template(s, spec, 0, inst); }
 
+u32 specialized_variable(Sema* s, u32 spec) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[spec];
+    if (d.kind != DeclKind::Var || !(d.flags & kDeclSpecialization) || d.target == 0 || p->decls.data[d.target].kind != DeclKind::VarTemplate || !tok_is(s, d.tok + 1, Tok::Less)) return 0;
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> written = {};
+    written.init(&s->scratch, 8);
+    Why why = Why::None;
+    u32 pattern = 0;
+    u32 inst = 0;
+    const bool made = read_template_args(s, d.tok + 1, Env{0, spec}, &written, &why) &&
+                      variable_template_instance(s, template_key(s, d.target), 0, written.data, written.count, &pattern, &inst, &why);
+    temp_end(temp);
+    return made && pattern == spec ? inst : 0;
+}
+
 u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[spec];

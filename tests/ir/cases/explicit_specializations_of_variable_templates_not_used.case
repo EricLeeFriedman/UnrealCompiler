@@ -1,0 +1,16 @@
+// An explicit specialization of a variable template is a variable like any other: defined here,
+// and its initializer run when the program starts, though nothing here names it. "static" on the
+// template is not on it.
+int made = 0;
+struct C { int v; C(int x) : v(x) { made += x; } };
+template <class T> int vt = 1;
+template <> int vt<char> = 2;
+template <> C vt<long> = C(5);
+template <> int vt<short>;
+template <class T> static int st = 3;
+template <> int st<char> = 4;
+template <class T> constexpr int ct = 5;
+template <> constexpr int ct<char> = 6;
+template <class T> C ot = C(100);
+template <> C ot<int> = C(7);
+int run() { return made; }

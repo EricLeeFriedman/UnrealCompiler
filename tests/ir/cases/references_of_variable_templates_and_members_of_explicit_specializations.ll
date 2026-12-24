@@ -3,6 +3,8 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?arr@@3PAHA" = dso_local global [3 x i32] [i32 1, i32 2, i32 3], align 4
 
+@"??$sp@D@@3HA" = dso_local global [4 x i8] c"\03\00\00\00", align 4
+
 @"?plain_member@@3AEBHEB" = dso_local constant ptr @"?value@Foo@@2HB", align 8
 
 @"?plain_function@@3A6AHH@ZEA" = dso_local constant ptr @"?twice@@YAHH@Z", align 8
@@ -157,8 +159,6 @@ $"??$elements@H@@3AEAY02HEA" = comdat any
 $"??$called@H@@3A6AHH@ZEA" = comdat any
 
 @"??$called@H@@3A6AHH@ZEA" = linkonce_odr dso_local constant ptr @"?twice@@YAHH@Z", comdat, align 8
-
-@"??$sp@D@@3HA" = dso_local global [4 x i8] c"\03\00\00\00", align 4
 
 $"??$sp@H@@3HA" = comdat any
 

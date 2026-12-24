@@ -223,6 +223,8 @@ Operand int_operand(Module* m, TypeId t, i64 value);
 // The answer of an integer compare (P_*) of constants as int_value gives them.
 bool compare_ints(u8 predicate, i64 a, i64 b);
 u8 opposite(u8 predicate);  // of an integer or a float compare
+u8 swapped(u8 predicate);   // of an integer compare: the one that says the same with its operands the other way around
+u32 int_bits(const Module* m, TypeId t);  // of an integer or an address; 0 for any other type
 inline u32 width_of(const Module* m, TypeId t) { return static_cast<u32>(m->types.data[t].count); }
 // The numbers of `bits` bits for which "x predicate k" is `wanted`: `count` of them from `first` on, going around.
 // (Of 64 bits, all of them are a count of 0.)

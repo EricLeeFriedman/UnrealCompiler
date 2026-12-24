@@ -122,7 +122,8 @@ For each function:
      loaded from beside each other are one load (`load_whole`). What is written to a slot nothing reads is not written;
    - *bits moved around*: shifts and masks that turn a number around, or its bytes, are one instruction
      (`move_bits`): each byte of an `or` is followed to where it came from, so it does not matter in what order it was written;
-   - *branches*: a branch on a known condition goes one way, and blocks no longer reached are never
+   - *branches*: what a branch found out answers the compares after it (`answer`): the opposite one, one with its operands
+     the other way around, one of the same number with another constant. A branch on a known condition goes one way, and blocks no longer reached are never
      visited, so their code costs nothing.
 3. **Clean.** Backward: what nothing uses is dropped, blocks with one way in are joined to the block
    before, empty blocks disappear, and a small `if` that only chooses a value becomes a `select`.

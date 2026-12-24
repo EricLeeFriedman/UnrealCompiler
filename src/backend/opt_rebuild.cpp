@@ -995,6 +995,64 @@ bool move_bits(Rebuild* r, u32 at) {
     return true;
 }
 
+// What a compare says of its two numbers: less, the same and more, a bit each.
+u32 ways_of(u8 predicate) {
+    constexpr u32 LESS = 1, SAME = 2, MORE = 4;
+    switch (predicate) {
+        case P_EQ: return SAME;
+        case P_NE: return LESS | MORE;
+        case P_UGT: case P_SGT: return MORE;
+        case P_UGE: case P_SGE: return MORE | SAME;
+        case P_ULT: case P_SLT: return LESS;
+        default: return LESS | SAME;
+    }
+}
+
+// Whether a compare is true (2) or false (1) wherever another one is `truth`; 0 when that does not say.
+u32 follows(const Rebuild* r, const Inst& test, const Inst& known, bool truth) {
+    if (known.op != OP_ICMP || known.type != test.type) return 0;
+    u8 predicate = truth ? known.sub : opposite(known.sub);
+    const bool turned = known.a != test.a && known.a == test.b && known.b == test.a;
+    if (turned) predicate = swapped(predicate);
+    if (turned || (known.a == test.a && known.b == test.b)) {
+        const auto either = [](u8 p) { return p == P_EQ || p == P_NE; };
+        if (either(predicate) || either(test.sub) || (predicate >= P_SGT) == (test.sub >= P_SGT)) {
+            const u32 is = ways_of(predicate), asked = ways_of(test.sub);
+            return (is & ~asked) == 0 ? 2 : (is & asked) == 0 ? 1 : 0;
+        }
+    }
+    // Of one number with two constants: the numbers of the one among those of the other.
+    i64 k = 0, l = 0;
+    const u32 bits = int_bits(r->m, test.type);
+    if (known.a != test.a || bits < 2 || bits > 64 || !int_value(r->m, known.b, test.type, &k) || !int_value(r->m, test.b, test.type, &l)) return 0;
+    const u64 mask = mask_of(bits);
+    u64 first = 0, count = 0;
+    numbers_of(predicate, static_cast<u64>(k) & mask, bits, true, &first, &count);
+    if (count == 0 || count > mask) return 0;
+    for (u32 yes = 0; yes < 2; yes++) {
+        u64 start = 0, among = 0;
+        numbers_of(test.sub, static_cast<u64>(l) & mask, bits, yes != 0, &start, &among);
+        if (among == 0 || among > mask) return 0;
+        const u64 after = (first - start) & mask;
+        if (after < among && count <= among - after) return 1 + yes;
+    }
+    return 0;
+}
+
+// A compare whose answer follows from the branches that led here.
+Operand answer(const Rebuild* r, const Inst& test) {
+    if (test.op != OP_ICMP || !is_value(test.a) || !int_bits(r->m, test.type)) return 0;
+    constexpr u32 MOST = 24;
+    const u32 count = r->undo_truths.count;
+    for (u32 k = count; k > 0 && count - k < MOST; k--) {
+        const u32 at = r->undo_truths.data[k - 1].what;
+        const u8 truth = r->sides.data[at].truth;
+        if (truth == 0) continue;
+        if (const u32 is = follows(r, test, r->out->insts.data[at], truth == 2)) return op_imm(is - 1);
+    }
+    return 0;
+}
+
 // The value of the instruction just written: folded, or one there is, or itself.
 Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Body* out = r->out;
@@ -1012,6 +1070,10 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     if (!value && opt_on(r->o, OPT_FORWARD) && out->insts.data[at].op == OP_OR) {
         // (What was written is not used, and goes.)
         if (Operand whole = load_whole(r, out->insts.data[at])) return whole;
+    }
+    if (!value && op == OP_ICMP && opt_on(r->o, OPT_BRANCH)) {
+        value = answer(r, out->insts.data[at]);
+        if (value && !opt_may(r->o, OPT_BRANCH)) value = 0;
     }
     if (!value && opt_on(r->o, OPT_REUSE) && can_reuse(r, out->insts.data[at])) value = reuse(r, at);
     if (!value) return op_value(at + 1);

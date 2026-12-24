@@ -11,12 +11,13 @@ namespace uc::be {
 
 // ---- constants ------------------------------------------------------------------------------------
 
-namespace {
-
 u32 int_bits(const Module* m, TypeId t) {
     const Type& type = m->types.data[t];
     return type.kind == TY_INT ? static_cast<u32>(type.count) : type.kind == TY_PTR ? 64 : 0;
 }
+
+namespace {
+
 i64 extend(u64 v, u32 bits) {
     if (bits == 1) return static_cast<i64>(v & 1);
     return bits >= 64 ? static_cast<i64>(v) : static_cast<i64>(v << (64 - bits)) >> (64 - bits);
@@ -225,12 +226,12 @@ u8 opposite(u8 predicate) {
     return of[predicate];
 }
 
-namespace {
-
 u8 swapped(u8 predicate) {
     static constexpr u8 of[] = {P_EQ, P_NE, P_ULT, P_ULE, P_UGT, P_UGE, P_SLT, P_SLE, P_SGT, P_SGE};
     return of[predicate];
 }
+
+namespace {
 
 double as_double(TypeId t, u64 bits) { return t == T_FLOAT ? static_cast<double>(std::bit_cast<float>(static_cast<u32>(bits))) : std::bit_cast<double>(bits); }
 u64 float_bits(TypeId t, double v) { return t == T_FLOAT ? std::bit_cast<u32>(static_cast<float>(v)) : std::bit_cast<u64>(v); }

@@ -149,6 +149,10 @@ struct P{int a;};constexpr P mk(int&i){return P{++i};} constexpr int g(P a,P b,c
 namespace n33 {
 template<class F> constexpr int tw(F f,int k){return f()*10+k;} constexpr int f(){int n=0;auto l=[n]()mutable{return ++n;};int a=tw(l,l());auto g=[](auto f,int k){return f()*10+k;};return a*10000+g(l,l())*100+l();} constinit int v=f();
 }
+namespace n34 {
+template<class T> constexpr const T& least(const T&a,const T&b){return b<a?b:a;} constexpr int size(int x){return x;}
+constexpr int f(){return least(least(size(8),size(5)),size(7));} constinit int v=f();
+}
 int run() {
     unsigned r = 0;
     r = r * 31 + (int)n0::v;
@@ -194,5 +198,6 @@ int run() {
     r = r * 31 + (int)n31::v;
     r = r * 31 + (int)n32::v;
     r = r * 31 + (int)n33::v;
+    r = r * 31 + (int)n34::v;
     return (int)(r % 1000003);
 }

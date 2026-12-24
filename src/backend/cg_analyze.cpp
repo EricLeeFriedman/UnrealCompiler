@@ -501,7 +501,8 @@ void drop_names(FnCg* c) {
 }
 
 // Reverse postorder: every block after what leads to it, but for the edges that close loops. Of two ways to go on, the one
-// that stays in a loop comes next, so that a loop is one piece of code, and one that ends the program comes last.
+// that stays in a loop comes next, so that a loop is one piece of code, and one that ends the program comes last. So does
+// one that returns from inside a loop: what follows the loop would jump over it.
 void order_blocks(FnCg* c) {
     u32 n = c->f->block_count;
     c->order = push_array<u32>(c->scratch, n);
@@ -525,6 +526,8 @@ void order_blocks(FnCg* c) {
         while (around != NO_BLOCK && around != loops.head[block]) around = loops.outer[around];
         return around == NO_BLOCK;
     };
+    Array<u32> returns = {};  // the blocks that come last
+    returns.init(c->scratch);
     u32 depth = 0, done = n;
     bool again = false;
     auto enter = [&](u32 block) {
@@ -543,8 +546,22 @@ void order_blocks(FnCg* c) {
         if (t.op == OP_CONDBR && successors.count == first + 2 && leaves(block, successors[first]) && !leaves(block, successors[first + 1])) std::swap(successors[first], successors[first + 1]);
         stack[depth++] = Visit{block, successors.count - first, first, successors.count - first};
     };
+    // The block that returns if a condition in the middle of a loop holds, or NO_BLOCK. (At its end, what returns comes next.)
+    auto returns_from = [&](u32 block) {
+        const Inst& t = terminator(c, block);
+        if (t.op != OP_CONDBR || loops.head[block] == NO_BLOCK) return NO_BLOCK;
+        for (const u32 to : {t.b, t.type}) {
+            const u32 other = to == t.b ? t.type : t.b;
+            if (terminator(c, to).op == OP_RET && c->pred_count[to] == 1 && other != loops.head[block] && !leaves(block, other)) return to;
+        }
+        return NO_BLOCK;
+    };
     auto walk = [&]() {
         done = n;
+        for (const u32 block : returns) {
+            seen[block] = 1;
+            c->order[--done] = block;
+        }
         enter(0);
         while (depth) {
             Visit* v = &stack[depth - 1];
@@ -565,6 +582,9 @@ void order_blocks(FnCg* c) {
     if (find_heads(c, &loops)) {
         again = true;
         memset(seen, 0, n);
+        for (u32 k = c->order_count; k-- > 0;) {
+            if (const u32 to = returns_from(c->order[k]); to != NO_BLOCK) returns.push(to);
+        }
         walk();
     }
     temp_end(temp);

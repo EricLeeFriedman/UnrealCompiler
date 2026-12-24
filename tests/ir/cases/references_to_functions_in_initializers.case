@@ -1,0 +1,2 @@
+int g(int x) { return x + 1; } int (&rg)(int) = g; int (*pg)(int) = rg; int (*pg2)(int) = &rg; int (*const &rpg)(int) = pg; int (*tab[])(int) = { rg, &rg, g }; struct S { static int h(int x) { return x; } }; S s; int (*ph)(int) = s.h; int (&rh)(int) = S::h;
+int run() { return pg(1) + pg2(1) + rpg(1) + tab[0](1) + tab[1](1) + tab[2](1) + ph(1) + rh(1) - 14; }

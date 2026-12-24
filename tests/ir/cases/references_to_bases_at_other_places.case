@@ -1,0 +1,4 @@
+struct B1 { int q; }; struct B2 { int w; int f() { return w; } }; struct D : B1, B2 { int own; } dd = {{1},{2},3}; B2& b2 = dd; const B2& cb = dd; B2* pb2 = &b2; int* pw = &b2.w; int& rw = b2.w; int& ro = dd.own;
+struct V { int v; }; struct M : virtual V { int m; }; M vm; V& vr = vm; V* vp = &vr;
+struct Poly { virtual ~Poly() {} int a = 5; }; struct Mix : B1, Poly { int z = 6; } mix; Poly& mp = mix; int& mz = mix.z;
+int run() { if (b2.w != 2 || b2.f() != 2 || cb.w != 2) return 1; if (pb2 != static_cast<B2*>(&dd) || pw != &dd.w || &rw != pw || &ro != &dd.own) return 2; if (vp != static_cast<V*>(&vm)) return 3; if (mp.a != 5 || mz != 6 || &mp != static_cast<Poly*>(&mix)) return 4; b2.w = 9; return dd.w - 9; }

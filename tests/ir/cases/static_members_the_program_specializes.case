@@ -1,0 +1,6 @@
+template<class T> struct A { static int v; static int arr[2]; static const char* n; struct In { int k; }; static In in; };
+template<class T> int A<T>::v = 4; template<class T> int A<T>::arr[2] = {1,2}; template<class T> const char* A<T>::n = "gen"; template<class T> typename A<T>::In A<T>::in = {1};
+template<> int A<short>::v; template<> int A<short>::arr[2]; template<> const char* A<short>::n; template<> A<short>::In A<short>::in;
+int f() { return A<short>::v * 100 + A<short>::arr[1] * 10 + A<short>::in.k + A<short>::n[0]; } int* pv = &A<short>::v;
+template<> int A<short>::v = 7; template<> int A<short>::arr[2] = {3,4}; template<> const char* A<short>::n = "spec"; template<> A<short>::In A<short>::in = {9};
+int run() { if (f() != 749 + 's') return 1; if (*pv != 7) return 2; return A<int>::v + A<int>::arr[1] != 6 || A<int>::n[0] != 'g' || A<int>::in.k != 1; }

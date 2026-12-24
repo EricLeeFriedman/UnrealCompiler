@@ -5814,6 +5814,13 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // pattern's template, "const vec<C, Us>&... vs" given a mat: not this template.)
         bool unrelated = false;
         for (u32 k = 0; k < rest - skip && !as_written && typed && !unrelated; ++k) unrelated = class_certainly_unrelated(s, pattern & ~kQualMask, list[k].type);
+        // (Nor does a pointer's pattern take what is none, "Cs*... cs" given an object of a class: no conversion is considered, [temp.deduct.call]/4.)
+        const bool points = (named.kind == TypeKind::Pointer || named.kind == TypeKind::MemberPointer) && !pack_written && names_undeduced(&d, pattern, 0);
+        for (u32 k = 0; k < rest - skip && !as_written && typed && !unrelated && points; ++k) {
+            const Type given = canonical_type(s, list[k].type);
+            const TypeKind kind = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical_type(s, given.a).kind : given.kind;
+            unrelated = kind == TypeKind::Record || kind == TypeKind::Closure || kind == TypeKind::Enum || kind == TypeKind::Builtin;
+        }
         if (unrelated) {
             temp_end(temp);
             return 0;

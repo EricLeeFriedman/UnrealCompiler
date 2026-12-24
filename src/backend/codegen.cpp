@@ -274,11 +274,7 @@ bool has_free_xmm(const FnCg* c) {
     return false;
 }
 
-void claim(FnCg* c, Reg r) {
-    if (c->lent && (c->lent[c->at] & LENT & reg_bit(r))) {
-        cg_fail(c, "an instruction that needs a register a variable has");
-        c->out_of_registers = true;
-    }
+void vacate(FnCg* c, Reg r) {
     if (c->owner[r]) {
         Value* v = &c->values[c->owner[r] - 1];
         u32 free = class_mask(c, v->cls) & ~c->locked & ~c->taken & ~reg_bit(r);
@@ -303,6 +299,14 @@ void claim(FnCg* c, Reg r) {
     }
     c->taken |= reg_bit(r);
     c->locked |= reg_bit(r);
+}
+
+void claim(FnCg* c, Reg r) {
+    if (c->lent && (c->lent[c->at] & LENT & reg_bit(r))) {
+        cg_fail(c, "an instruction that needs a register a variable has");
+        c->out_of_registers = true;
+    }
+    vacate(c, r);
 }
 
 bool const_int(FnCg* c, Operand o, TypeId t, i64* out) {
@@ -637,12 +641,30 @@ bool is_free_to_call(FnCg* c, Reg r) {
     return true;
 }
 
+// Whether variables have `r`, which calls change, in this block, but none from where instruction `i` makes its value to where that is
+// used last: it may be in `r` as long.
+bool is_free_until_used(FnCg* c, Reg r, u32 i) {
+    const u32 lent = c->values[i].cls == C_XMM ? TEMP_XMMS : TEMP_GPRS;
+    if (!c->lent || !c->last_use || !(c->lent[c->at] & lent & reg_bit(r)) || (c->values[i].flags & VF_CROSS)) return false;
+    const u32 last = c->last_use[i];
+    if (last <= i || i != c->inst) return false;
+    for (u32 k = c->piece_heads[c->at]; k; k = c->pieces[k].next) {
+        const VarPiece& piece = c->pieces[k];
+        if (c->vars[piece.var].reg != r) continue;
+        const bool ended = piece.last < i || (piece.last == i && reads_first(c, i));
+        if (piece.first > last) continue;
+        const bool starts_later = piece.first == last && c->vars[piece.var].inst == last && reads_first(c, last);
+        if (piece.way || !(ended || starts_later)) return false;
+    }
+    return true;
+}
+
 Reg def_reg(FnCg* c, u32 i, Reg prefer) {
     Value* v = &c->values[i];
     Reg home = home_reg(c, v);
     if (home != NO_REG) return home;
     Reg r = prefer;
-    bool ours = r != NO_REG && r != SCRATCH && r != XSCRATCH && (class_mask(c, v->cls) & reg_bit(r)) && !c->owner[r];
+    bool ours = r != NO_REG && r != SCRATCH && r != XSCRATCH && ((class_mask(c, v->cls) & reg_bit(r)) || is_free_until_used(c, r, i)) && !c->owner[r];
     Reg wanted = c->passed_in && c->passed_in[i] ? static_cast<Reg>(c->passed_in[i] - 1) : NO_REG;
     // (Wanted where nothing is passed: r10 is as good.)
     if (wanted == RAX && ((c->locked | c->taken) & reg_bit(RAX) || c->owner[RAX])) wanted = R10;
@@ -1624,15 +1646,33 @@ struct Edit {
     i32 moved;         // how far what follows moves
 };
 
+// What the jump at `offset` of the body goes to, as in Fixup::target: 0 when there is another instruction (or a jump to block 0).
+u32 jump_there(const FnCg* c, u32 offset) {
+    const Asm& a = c->a;
+    if (offset + 5 > asm_at(&a) || a.start[offset] != 0xE9) return 0;
+    const Fixup *begin = a.fixups.data, *end = begin + a.fixups.count;
+    const Fixup* next = std::lower_bound(begin, end, offset + 1, [](const Fixup& fix, u32 at) { return fix.offset < at; });
+    return next != end && next->offset == offset + 1 && (next->target & JUMP_BIT) ? next->target & ~JUMP_BIT : 0;
+}
+
+// A jump to a jump goes to where that one does. (Not in a module nobody optimized: a breakpoint on a `break;` is on such a jump.)
+void follow_jumps(FnCg* c) {
+    constexpr u32 LONGEST_WAY = 8;  // (an endless loop of nothing but jumps has no end)
+    for (Fixup& fix : c->a.fixups) {
+        if (!(fix.target & JUMP_BIT)) continue;
+        for (u32 n = 0; n < LONGEST_WAY; n++) {
+            const u32 next = jump_there(c, fixup_place(c, fix.target));
+            if (!next) break;
+            fix.target = next | JUMP_BIT;
+        }
+    }
+}
+
 // Whether a jump to `target` ends at `label`, there and then or after one more jump.
 bool goes_to(const FnCg* c, u32 target, u32 label) {
-    const Asm& a = c->a;
     if ((target & ~JUMP_BIT) == label) return true;
-    const u32 at = fixup_place(c, target);
-    if (at + 5 > asm_at(&a) || a.start[at] != 0xE9) return false;
-    const Fixup *begin = a.fixups.data, *end = begin + a.fixups.count;
-    const Fixup* next = std::lower_bound(begin, end, at + 1, [](const Fixup& fix, u32 offset) { return fix.offset < offset; });
-    return next != end && next->offset == at + 1 && next->target == (label | JUMP_BIT);
+    const u32 next = jump_there(c, fixup_place(c, target));
+    return next && next == label;
 }
 
 // Whether a call that a handler may be for returns to `offset`.
@@ -1790,18 +1830,23 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     Asm prologue = {};
     asm_begin(&prologue, &cg->prologue_code, c->scratch);
     Unwind unwind = {};
-    write_prologue(c, &prologue, Prologue{0, c->saved, c->stack_bytes, c->xmm_saves, c->saves_arguments, c->dynamic_stack}, &unwind);
-    u32 prologue_size = asm_at(&prologue);
+    // (No more than this many bytes can be between the tests and the returns, whatever the jumps and the paddings come to.)
+    write_early_tests(c, &prologue, asm_at(a) + 5 * a->fixups.count + 3 * LOOP_ALIGN * c->pads.count + pushed_bytes(c->saved) / 4 + 7 + 16 * c->early_count <= 127 && !(c->saved >> XMM0));
+    const u32 tests_size = asm_at(&prologue);
+    write_prologue(c, &prologue, Prologue{tests_size, c->saved, c->stack_bytes, c->xmm_saves, c->saves_arguments, c->dynamic_stack}, &unwind);
+    u32 prologue_size = asm_at(&prologue) - tests_size;
     // (Inline assembly may count on where its bytes are: jumps stay as they are. Loops are at a multiple of LOOP_ALIGN in the body then.)
-    if (c->keeps_places && c->aligned) pad_nops(&prologue, (0u - prologue_size) & (LOOP_ALIGN - 1));
+    if (c->keeps_places && c->aligned) pad_nops(&prologue, (0u - asm_at(&prologue)) & (LOOP_ALIGN - 1));
     u32 shift = asm_at(&prologue);
     if (!c->keeps_places) {
         turn_loops(c);
+        if (!keeps_variables(c)) follow_jumps(c);
         shorten_jumps(c, shift);
     }
     // Tables go after the code, four bytes for each value: how far its block is from the table.
     u32 body_size = asm_at(a);
     u32 own_size = c->parts.count ? c->parts[0].end : body_size;
+    write_early_ways(c, a, prologue.start, shift);
     if (tables.count) {
         while (asm_at(a) & 3) int3(a);
         for (const Table& table : tables) {
@@ -1854,6 +1899,7 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     out.first_part = cg->parts.count;
     if (unwind.count || c->eh) {
         CodePart part = {};
+        part.start = tests_size;
         part.end = shift + own_size;
         part.first_unwind = store_unwind(cg, unwind);
         part.unwind_count = static_cast<u8>(unwind.count);
@@ -1865,8 +1911,17 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     if (c->eh) write_eh_tables(c, shift, &out);
     out.part_count = cg->parts.count - out.first_part;
     out.first_line = cg->lines.count;
-    out.line_count = c->lines.count;
+    // (The function starts on its first line. The jumps are on the lines of what asks.)
+    auto add_early = [&](u32 offset, u32 inst) {
+        const u32 loc = c->locs[inst];
+        // (Two that return the same are one, on the line of the first.)
+        if (cg->lines.count > out.first_line && cg->lines.last().offset >= offset) return;
+        if (loc && c->m->debug_locs.data[loc].line) cg->lines.push(LineEntry{offset, loc});
+    };
+    for (u32 k = 0; k < c->early_count && c->lines.count; k++) add_early(c->early[k].jump, c->early[k].at);
     for (const LineEntry& line : c->lines) cg->lines.push(LineEntry{shift + line.offset, line.loc});
+    for (u32 k = 0; k < c->early_count && c->lines.count; k++) add_early(shift + c->early[k].start, c->early[k].ret);
+    out.line_count = cg->lines.count - out.first_line;
     out.first_var = cg->vars.count;
     if (c->lines.count) {
         write_var_places(c, shift);
@@ -2051,9 +2106,10 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
 
     scan_calls(&c);
     c.outgoing = c.frame_size = outgoing_size(&c);
-    analyze(&c);
     // A naked function is its assembly and nothing else, which has a stack frame if it wants one.
     bool naked = m->fn_attrs[m->symbols[c.f->symbol].attrs].flags & FA_NAKED;
+    if (!naked && !keeps_variables(&c)) find_early_ways(&c);
+    analyze(&c);
     const u32 steps = c.forwards_arguments ? count_steps(&c) : 0;
     naked |= steps != 0;
     if (naked) {
@@ -2164,6 +2220,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             end_function_part(&c);
         }
         if (!c.failed && cg->twice && !lend->made_once) {
+            restore_early_ways(&c);
             keep->types = c.types;
             keep->type_capacity = c.type_capacity;
             lend->made_once = 1;
@@ -2174,6 +2231,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     }
     keep->types = c.types;
     keep->type_capacity = c.type_capacity;
+    restore_early_ways(&c);
     if (c.failed) error->function = index;
     *again = c.out_of_registers && lend->registers != 0;
     if (*again && lend->full_count < MOST_FULL) lend->full[lend->full_count++] = c.at ? c.at - 1 : 0;  // (the loop had gone on by one)

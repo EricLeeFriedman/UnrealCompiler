@@ -221,6 +221,17 @@ bool one_row(const u64* first, const u64* count, u64 mask, u64* start, u64* toge
     return false;
 }
 
+bool row_question(u64 start, u64 together, u64 mask, u8* predicate, u64* with) {
+    const u64 lowest = (mask >> 1) + 1, end = (start + together) & mask;  // (the lowest signed one, and the first after them)
+    if (together == 1) return *predicate = P_EQ, *with = start, true;
+    if (together == mask) return *predicate = P_NE, *with = (start - 1) & mask, true;
+    if (start == 0) return *predicate = P_ULT, *with = together, true;
+    if (end == 0) return *predicate = P_UGE, *with = start, true;
+    if (start == lowest) return *predicate = P_SLT, *with = end, true;
+    if (end == lowest) return *predicate = P_SGE, *with = start, true;
+    return false;
+}
+
 // ---- folding --------------------------------------------------------------------------------------
 
 namespace {
@@ -526,6 +537,17 @@ Operand fold_int(Folder* f) {
             if (x && y && x->op == OP_PTRTOINT && y->op == OP_PTRTOINT && t == T_I64) return fold_distance(f, x, y);
             if (x && x->op == OP_ADD && (x->a == inst->b || x->b == inst->b)) return x->a == inst->b ? x->b : x->a;
             if (y && y->op == OP_SUB && y->a == inst->a) return y->b;
+            // The distance of a number from itself with a constant added, as `Num - (Num - 1)` when the last element of an array goes.
+            const bool wider = x && y && x->op == OP_SEXT && y->op == OP_SEXT && x->b == y->b;
+            const auto without_added = [&](Operand o, i64* added) {
+                const Inst* sum = made_by(f, o);
+                if (!sum || sum->op != OP_ADD || (wider && !(sum->flags & F_NSW)) || !int_value(m, sum->b, sum->type, added)) return o;
+                return sum->a;
+            };
+            i64 more = 0, less = 0;
+            if (without_added(wider ? x->a : inst->a, &more) == without_added(wider ? y->a : inst->b, &less)) {
+                return int_operand(m, t, extend(static_cast<u64>(more) - static_cast<u64>(less), bits));
+            }
             // (Without some of its bits.)
             if (y && y->op == OP_AND && y->a == inst->a && int_value(m, y->b, t, &b)) *inst = make_inst(OP_AND, t, inst->a, int_operand(m, t, extend(~static_cast<u64>(b), bits)));
             return 0;
@@ -555,16 +577,20 @@ Operand fold_int(Folder* f) {
             if (b == 0) return inst->a;
             if (inst->op == OP_SUB) {
                 inst->op = OP_ADD;
-                inst->flags = 0;
-                b = extend(u64{0} - static_cast<u64>(b), bits);
+                const i64 added = extend(u64{0} - static_cast<u64>(b), bits);
+                inst->flags = added != b ? static_cast<u16>(inst->flags & F_NSW) : u16{0};  // (the least number is its own negative)
+                b = added;
                 inst->b = int_operand(m, t, b);
             }
             if (x && x->op == OP_ADD && int_value(m, x->b, t, &inner)) {
-                b = extend(static_cast<u64>(b) + static_cast<u64>(inner), bits);
-                if (b == 0) return x->a;
+                const i64 both = extend(static_cast<u64>(b) + static_cast<u64>(inner), bits);
+                if (both == 0) return x->a;
+                // (Two steps the same way that stay inside are one that does.)
+                const bool inside = (inst->flags & x->flags & F_NSW) && (b < 0) == (inner < 0) && (b < 0) == (both < 0);
+                b = both;
                 inst->a = x->a;
                 inst->b = int_operand(m, t, b);
-                inst->flags = 0;
+                inst->flags = inside ? F_NSW : 0;
             }
             return 0;
         case OP_MUL:
@@ -770,10 +796,13 @@ Operand fold_float(Folder* f) {
     }
 }
 
-// An address that cannot be null: of a variable, a function, or a stack slot.
+// An address that cannot be null: of a variable, a function, or a stack slot, or of what lies further on in an object: adding to its
+// address does not go over the end of the memory, also when a null pointer is one that may be used.
 bool never_null(const Folder* f, Operand o) {
     Operand base = 0;
     i64 offset = 0;
+    if (const Inst* made = made_by(f, o); made && made->op == OP_PTRADD && (made->flags & (GEP_INBOUNDS | GEP_NUSW | GEP_NUW)) && int_value(f->m, made->b, made->type, &offset) && offset > 0)
+        return true;
     address_of(f->m, f->b->insts.data, o, &base, &offset);
     if (const Inst* made = made_by(f, base)) return made->op == OP_ALLOCA;
     if (op_kind(base) != OPK_GLOBAL || offset != 0) return false;
@@ -901,6 +930,9 @@ Operand fold_icmp(Folder* f) {
         if (equality && t == T_PTR && never_null(f, inst->a)) return op_imm(inst->sub == P_NE);
     }
     if (inst->sub == P_ULT && b == 1) inst->sub = P_EQ, inst->b = op_imm(0), b = 0, equality = true;
+    // (Against zero a comparison is the shortest there is.)
+    if (b == 1 && bits > 1 && (inst->sub == P_SLT || inst->sub == P_SGE)) inst->sub = inst->sub == P_SLT ? P_SLE : P_SGT, inst->b = op_imm(0), b = 0;
+    if (b == -1 && bits > 1 && (inst->sub == P_SGT || inst->sub == P_SLE)) inst->sub = inst->sub == P_SGT ? P_SGE : P_SLT, inst->b = op_imm(0), b = 0;
     if (equality && b != 0) {
         // One bit of a number that is the same as the bit itself is not zero.
         const Inst* x = made_by(f, inst->a);
@@ -939,6 +971,17 @@ Operand fold_icmp(Folder* f) {
         inst->b = int_operand(m, t, extend(0 - static_cast<u64>(b), bits));
         return fold_icmp(f);
     }
+    if (i64 more = 0; x->op == OP_ADD && inst->sub >= P_SGT && (x->flags & F_NSW) && int_value(m, x->b, t, &more) && bits < 64) {
+        // A number with a constant added, as the last index of an array has, compares as the number does when nothing went over the end. (Not a loop's
+        // counter: that would be needed as it was and as it is next.)
+        const i64 before = b - more;
+        if (extend(static_cast<u64>(before), bits) != before) return op_imm((before > 0) == (inst->sub == P_SLT || inst->sub == P_SLE));
+        if (const Inst* counter = made_by(f, x->a); !counter || counter->op != OP_PHI) {
+            inst->a = x->a;
+            inst->b = int_operand(m, t, before);
+            return fold_icmp(f);
+        }
+    }
     if (const u64 most = most_of(f, inst->a, t, 0), all = mask_of(bits); !equality && t != T_I1 && most != all) {
         // All the numbers it can be are on one side of this one.
         const u64 with = static_cast<u64>(b) & all;
@@ -951,6 +994,14 @@ Operand fold_icmp(Folder* f) {
         } else if (same_sign) {
             return op_imm(inst->sub == P_SGT || inst->sub == P_SGE);
         }
+    }
+    if (const u32 from = !equality && x->op == OP_ZEXT && b >= 0 ? int_bits(m, x->b) : 0; from == 8 || (from == 16 && b <= INT8_MAX)) {
+        // One of 8 or 16 bits is compared as it was. (A constant of 16 bits would make the processor stop to find the instruction's end.)
+        if (inst->sub >= P_SGT) inst->sub = static_cast<u8>(inst->sub - P_SGT + P_UGT);
+        inst->a = x->a;
+        inst->type = x->b;
+        inst->b = int_operand(m, x->b, extend(static_cast<u64>(b), from));
+        return fold_icmp(f);
     }
     if (!equality) return 0;
     i64 inner = 0;
@@ -992,6 +1043,16 @@ Operand fold_icmp(Folder* f) {
             inst->b = int_operand(m, t, i64{1} << inner);
         }
         return 0;
+    }
+    if (x->op == OP_OR && b == 0) {
+        // A number and what is nothing when the number is: `m | m << 2`, as the sign bits of a vector's two halves are joined.
+        const Operand sides[2] = {x->a, x->b};
+        for (u32 k = 0; k < 2; k++) {
+            const Inst* other = made_by(f, sides[1 - k]);
+            if (!other || !is_value(sides[k]) || other->a != sides[k] || (other->op != OP_SHL && other->op != OP_LSHR && other->op != OP_ASHR && other->op != OP_AND && other->op != OP_MUL)) continue;
+            inst->a = sides[k];
+            return fold_icmp(f);
+        }
     }
     if (x->op == OP_SUB && b == 0) {
         inst->b = x->b;
@@ -1383,8 +1444,48 @@ bool spread(Folder* f) {
     return true;
 }
 
+// The last of the inserts that put a vector together from its own lanes, one after another: that vector.
+Operand put_together(Folder* f) {
+    Module* m = f->m;
+    const u64 count = m->types.data[f->inst->type].count;
+    if (count > 32) return 0;
+    Operand whole = 0;
+    u32 lanes = 0;
+    const Inst* inst = f->inst;
+    for (u32 steps = 0; steps < 32; steps++) {
+        if (!inst || inst->op != OP_INSERTELEMENT) return 0;
+        const u32* x = f->b->extra.data + inst->a;
+        const Inst* lane = made_by(f, x[1]);
+        const u32* y = lane && lane->op == OP_EXTRACTELEMENT ? f->b->extra.data + lane->b : nullptr;
+        i64 to = 0, from = 0;
+        if (!y || y[0] != f->inst->type || !int_value(m, x[2], x[3], &to) || !int_value(m, y[1], y[2], &from) || to != from || to < 0 || static_cast<u64>(to) >= count) return 0;
+        if (whole && whole != lane->a) return 0;
+        whole = lane->a;
+        lanes |= 1u << to;
+        if (lanes == static_cast<u32>((u64{1} << count) - 1)) return whole;
+        inst = made_by(f, x[0]);
+    }
+    return 0;
+}
+
+// The constant in one lane of a vector, also of one that numbers were put into, or 0.
+Operand constant_lane(const Folder* f, Operand vector, u32 at) {
+    for (u32 steps = 0; steps < 8; steps++) {
+        if (const Operand k = constant_element(f->m, vector, at)) return k;
+        const Inst* made = made_by(f, vector);
+        if (!made || made->op != OP_INSERTELEMENT) return 0;
+        const u32* x = f->b->extra.data + made->a;
+        i64 put = 0;
+        if (!int_value(f->m, x[2], x[3], &put)) return 0;
+        if (put == at) return is_value(x[1]) ? 0 : x[1];
+        vector = x[0];
+    }
+    return 0;
+}
+
 Operand fold_insertelement(Folder* f) {
     Module* m = f->m;
+    if (const Operand whole = put_together(f)) return whole;
     const u32* x = f->b->extra.data + f->inst->a;
     const Type type = m->types.data[f->inst->type];
     i64 at = 0;
@@ -1487,44 +1588,54 @@ bool is_one_step(const u32* lanes) {
     return false;
 }
 
-// A shuffle of shuffles that takes its lanes from two vectors in all is one of those two, if that is one instruction.
+// A shuffle of shuffles that takes its lanes from two vectors in all is one of those two, if that is one instruction. (Of two lanes it always is.)
 void shuffle_two(Folder* f) {
     Module* m = f->m;
     Array<u32>* extra = &f->b->extra;
     const TypeId type = f->inst->type;
     const u32* x = extra->data + f->inst->a;
-    if (m->types.data[type].count != 4 || x[2] != type || type_size(m, type) != 16) return;
+    const u32 n = static_cast<u32>(m->types.data[type].count);
+    if ((n != 2 && n != 4) || x[2] != type || type_size(m, type) != 16) return;
     // (Through both; or one, when the other's are of too many.)
     for (u32 through = 3; through; through--) {
         const u32* y[2] = {};
+        Operand constant[2] = {};  // instead of one that has a number put into it, which is not asked for
         for (u32 s = 0; s < 2; s++) {
             const Inst* made = (through >> s & 1) && is_value(x[s]) ? made_by(f, x[s]) : nullptr;
-            if (made && made->op == OP_SHUFFLEVECTOR && extra->data[made->a + 2] == type) y[s] = extra->data + made->a;
+            if (!made) continue;
+            if (made->op == OP_SHUFFLEVECTOR && extra->data[made->a + 2] == type) y[s] = extra->data + made->a;
+            i64 at = 0;
+            if (made->op != OP_INSERTELEMENT) continue;
+            const u32* put = extra->data + made->a;
+            if (op_kind(put[0]) != OPK_CONST || is_undef(m, put[0]) || !int_value(m, put[2], put[3], &at)) continue;
+            constant[s] = put[0];
+            for (u32 k = 0; k < n; k++) if (x[3 + k] == n * s + static_cast<u64>(at)) constant[s] = 0;
         }
-        if (!y[0] && !y[1]) continue;
+        if (!y[0] && !y[1] && !constant[0] && !constant[1]) continue;
         Operand sources[2] = {};
         u32 count = 0, lanes[4] = {};
         bool fits = true;
-        for (u32 k = 0; k < 4 && fits; k++) {
+        for (u32 k = 0; k < n && fits; k++) {
             lanes[k] = ~0u;
             u32 lane = x[3 + k];
             if (lane == ~0u) continue;
-            Operand source = x[lane / 4];
-            if (const u32* inner = y[lane / 4]) {
-                lane = inner[3 + lane % 4];
+            const u32 of = lane / n;
+            Operand source = constant[of] ? constant[of] : x[of];
+            if (const u32* inner = y[of]) {
+                lane = inner[3 + lane % n];
                 if (lane == ~0u) continue;
-                source = inner[lane / 4];
+                source = inner[lane / n];
             }
             u32 s = 0;
             while (s < count && sources[s] != source) s++;
             fits = s < 2;
             if (fits && s == count) sources[count++] = source;
-            lanes[k] = 4 * s + lane % 4;
+            lanes[k] = n * s + lane % n;
         }
-        if (!fits || count == 0 || !is_one_step(lanes)) continue;
+        if (!fits || count == 0 || (n == 4 && !is_one_step(lanes))) continue;
         const u32 words[7] = {sources[0], count == 2 ? sources[1] : op_const(C_UNDEF), type, lanes[0], lanes[1], lanes[2], lanes[3]};
         const u32 first = extra->count;
-        extra->append(words, 7);
+        extra->append(words, 3 + n);
         f->inst->a = first;
         return;
     }
@@ -1542,11 +1653,11 @@ Operand fold_shuffle(Folder* f) {
         for (u64 k = 0; k < count && same; k++) same = x[3 + k] == k;
         if (same) return x[0];
     }
-    if (count > 16 || is_value(x[0]) || is_value(x[1])) return 0;
+    if (count > 16) return 0;
     Operand elems[16] = {};
     for (u64 k = 0; k < count; k++) {
         const u32 lane = x[3 + k];
-        elems[k] = lane == 0xFFFFFFFF ? op_const(C_UNDEF) : constant_element(m, x[lane >= from], static_cast<u32>(lane >= from ? lane - from : lane));
+        elems[k] = lane == 0xFFFFFFFF ? op_const(C_UNDEF) : constant_lane(f, x[lane >= from], static_cast<u32>(lane >= from ? lane - from : lane));
         if (!elems[k]) return 0;
     }
     return constant_vector(m, type, elems);

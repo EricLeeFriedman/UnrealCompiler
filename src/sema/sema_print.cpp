@@ -374,7 +374,7 @@ bool put_debug_value(Sema* s, Buf* out, const TArg& arg, const Type& type) {
     Builtin b = type.kind == TypeKind::Builtin ? type.builtin : Builtin::Int;
     if (type.kind == TypeKind::Enum) {
         // The number, whether or not an enumerator has it.
-        const u32 def = tag_definition(s, type.a);
+        const u32 def = enum_definition_in(s, type.a, type.d);
         const QualType under = decl_type(s, def != 0 ? def : type.a, type.d);
         const Type ut = under != 0 && !is_unresolved(s, under) ? canonical_type(s, under) : Type{};
         b = ut.kind == TypeKind::Builtin ? ut.builtin : Builtin::Int;
@@ -705,7 +705,7 @@ void put_written(Sema* s, Buf* out, u32 first, u32 end, u32 inst, u32 depth) {
                         // clang prints the expression it put in the parameter's place: a cast
                         // of the value, written as a character if the enum is one byte.
                         const Type et = canonical_type(s, arg.type);
-                        u32 def = tag_definition(s, et.a);
+                        u32 def = enum_definition_in(s, et.a, et.d);
                         QualType under = decl_type(s, def != 0 ? def : et.a, et.d);
                         put(out, "(");
                         put_type(s, out, arg.type, Str{}, true);
@@ -923,7 +923,7 @@ void put_type_inner(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
             break;
         case TypeKind::Record: put_record_name(s, out, ty.a, ty.d, true, brief); break;
         case TypeKind::Enum: {
-            u32 def = tag_definition(s, ty.a);
+            u32 def = enum_definition_in(s, ty.a, ty.d);
             if (brief == 0) put(out, "enum ");
             put_qualified(s, out, def != 0 ? def : ty.a, ty.d, false, brief);
             break;
@@ -1138,7 +1138,7 @@ bool cl_type(Sema* s, Buf* out, QualType t, Str declarator, bool in_args, u32 de
         bool is_spec = ty.d != 0 && s->insts.data[ty.d].tmpl != 0 && s->p->decls.data[s->insts.data[ty.d].tmpl].target == ty.a;
         if (!cl_scoped_name(s, out, is_spec ? ty.a : named, ty.d, depth + 1)) return false;
     } else if (ty.kind == TypeKind::Enum) {
-        u32 def = tag_definition(s, ty.a);
+        u32 def = enum_definition_in(s, ty.a, ty.d);
         put(out, "enum ");
         if (!cl_scoped_name(s, out, def != 0 ? def : ty.a, ty.d, depth + 1)) return false;
     } else {

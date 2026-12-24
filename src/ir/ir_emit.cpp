@@ -914,7 +914,7 @@ Scalar scalar_of(Sema* s, QualType type) {
             return v;
         }
         case TypeKind::Enum: {
-            u32 def = tag_definition(s, c.a);
+            u32 def = enum_definition_in(s, c.a, c.d);
             QualType under = decl_type(s, def != 0 ? def : c.a, c.d);
             if (under == 0 || is_unresolved(s, under) || canonical_type(s, under).kind != TypeKind::Builtin) return none;
             return scalar_of(s, under);

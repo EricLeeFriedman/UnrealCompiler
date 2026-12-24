@@ -1118,7 +1118,7 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             if (f.kind == TypeKind::Builtin && f.builtin == Builtin::Float && t.builtin == Builtin::Double) promotes = true;
             if (from_unscoped && !promotes) {
                 // An enum with a fixed underlying type also promotes to that type.
-                u32 def = tag_definition(s, f.a);
+                u32 def = enum_definition_in(s, f.a, f.d);
                 QualType under = decl_type(s, def != 0 ? def : f.a, f.d);
                 if (under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to) promotes = to_underlying = true;
             }
@@ -4536,13 +4536,9 @@ static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr*
         c.inst = env;
         c.has_object = true;
         c.result = g.a;
-        Conv oc = conv_of(base_depth != 0 ? Rank::Conversion : Rank::Exact);
-        oc.is_ref = true;
-        oc.implicit_object = true;
-        oc.ref_quals = static_cast<u8>(fq);
-        oc.depth = static_cast<u8>(base_depth);
-        oc.perfect = base_depth == 0 && oq == fq;
-        c.conv[c.conv_count++] = oc;
+        // (The object is converted to the pointer by a different function for each: none is better by it,
+        // [over.ics.rank]. It only says which can be called.)
+        c.conv[c.conv_count++] = conv_of(Rank::Exact);
         bool viable = true;
         bool maybe = false;
         for (u32 i = 0; i < argc && viable; ++i) {

@@ -1607,7 +1607,7 @@ QualType read_specifiers(Reader* r) {
                     } else {
                         const Type& ct = canonical_type(s, operand);
                         if (ct.kind == TypeKind::Enum) {
-                            u32 def = tag_definition(s, ct.a);
+                            u32 def = enum_definition_in(s, ct.a, ct.d);
                             QualType under = decl_type(s, def != 0 ? def : ct.a, ct.d);
                             // Printed as it is written, with the operand's type in it.
                             named = under != 0 ? type_written(s, canonical(s, under), t, close, r->env.inst) : type_unresolved(s, Why::Incomplete, t);

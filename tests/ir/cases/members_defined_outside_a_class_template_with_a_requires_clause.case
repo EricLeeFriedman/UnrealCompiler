@@ -1,0 +1,11 @@
+template <class T> constexpr bool wide = sizeof(T) > 1;
+template <class T> concept Wide = sizeof(T) > 1;
+template <class T> requires wide<T> struct Box { T v; int get() const; static int count(); template <class U> requires Wide<U> int pick(U) const; template <class U> requires (!Wide<U>) int pick(U) const; template <class U> int add(U u) const; };
+template <class T> requires wide<T> int Box<T>::get() const { return v; }
+template <class T> requires wide<T> int Box<T>::count() { return 2; }
+template <class T> requires wide<T> template <class U> requires Wide<U> int Box<T>::pick(U) const { return 10; }
+template <class T> requires wide<T> template <class U> requires (!Wide<U>) int Box<T>::pick(U) const { return 20; }
+template <class T> requires wide<T> template <class U> int Box<T>::add(U u) const { return v + u; }
+template <class T> requires (sizeof(T) > 1) struct Cup { int get() const; };
+template <class T> requires (sizeof(T) > 1) int Cup<T>::get() const { return 100; }
+int run() { Box<int> b{3}; return b.get() + b.count() + b.pick(1) + b.pick('a') + b.add(4) + Cup<int>().get(); }

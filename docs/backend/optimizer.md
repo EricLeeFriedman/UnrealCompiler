@@ -307,6 +307,18 @@ is made of the loads that the product needs too, so what costs little waits for 
 Nothing between the first and the last of the loads or stores that become one may write or read the same memory. This is done when every function is
 finished, as in a function that is copied into another single members are easier to follow. A debugger is not told of a number that is in the middle of a vector.
 
+**Several elements at once** (`opt_loops.cpp`). A loop of one block that does the same to one element of an array after the other does it to 16
+bytes of them, and to 32 in a round when little is done and there are at most four in a vector: a copy, a fill, bytes made characters of 16 bits
+or the other way, a sum, `a[i] = a[i] * k + b[i]`. How often it goes around has to be known when it starts, from a counter or an address
+that goes to a limit which stays the same. Everything in it is then a number or address that grows by the same amount in each round, something worked out from elements that lie
+next to each other, or a sum of such (also with `&`, `|` or `^`; not of floating-point numbers, whose order matters). Anything else, a call or a second way out
+of the loop among it, and it stays as it is. Numbers that are narrower than the widest take the first part of a register.
+- *What is asked first*: whether there are enough rounds, and for two arrays that nothing is known of whether they are far enough apart: when both go
+  on by the same, by a subtraction and one compare. A "no" goes to the loop as it was, which also does the rounds that are left over.
+- *When none are left over*, the way goes on behind the loop. If something after it uses more than its sums and counters, at least one round is left for it.
+- It is done when every function is finished, before numbers are packed. LLVM does more: arrays read backwards or in steps, loops with an `if` around a store,
+  the smallest or largest, and more rounds in one. In the Unreal modules looked at nearly every loop that it does in vectors is one of those above.
+
 What a function writes its result to (`sret`) is taken to be none of the memory whose address it is passed, nor a variable, as clang has it with `noalias`: an
 assignment from a call that reads the variable goes through a temporary (`are_apart`, `opt_join.cpp`; all passes ask that).
 
@@ -357,6 +369,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `k` | what a comparison gave is kept for the branches of other blocks that need it |
 | `v` | half of a vector that is wanted twice over is taken from the register that has the vector |
 | `q` | what is done alike to numbers next to each other is done to one after the other |
+| `e` | a loop does one element after the other |
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays, and so does a branch on two tests joined by `and` or `or` |
 
 Changes the passes make count against `--opt-limit=N`. With a limit the optimizer stops changing things after
@@ -366,7 +379,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_sink.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_lanes.cpp`, `opt_pack.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_sink.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_lanes.cpp`, `opt_loops.cpp`, `opt_pack.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## Variables for the debugger

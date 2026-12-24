@@ -968,6 +968,11 @@ jobs:
         run: >
           python3 tests/backend/ir_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work wide-fuzz-work/ir
           --seconds 60 --seeds "$(( GITHUB_RUN_NUMBER * 100000 ))" "$(( GITHUB_RUN_NUMBER * 100000 + 1 ))"
+      - name: Random loops over arrays, with our optimizer
+        if: always()
+        run: >
+          python3 tests/backend/loop_fuzz.py build/bin/ucc-backend build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --work wide-fuzz-work/loops
+          --seconds 30 --seeds "$(( GITHUB_RUN_NUMBER * 100000 ))" "$(( GITHUB_RUN_NUMBER * 100000 + 1 ))"
       - name: Random programs with __try, __except and __finally, with our optimizer and without
         if: always()
         run: >

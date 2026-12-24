@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Random loops over arrays, which the optimizer does several elements at a time (src/backend/opt_loops.cpp): right or not?
+
+    loop_fuzz.py UCC_BACKEND UCC_OBJRUN [--seeds A B] [--seconds N] [-j N] [--clang clang] [--work DIR] [--keep]
+
+Each program has some functions of one loop: elements of 8 to 64 bits, loaded, worked out and stored, or added up, with a
+counter or an address that goes up or down to a limit. Each is called with arrays that are apart, the same, or overlap by a few
+bytes, and for every number of rounds from none to more than two of the vectors' loop. All memory is added up after
+each call. What LLVM makes of it without optimizing is what is right; ours is compared as it is, and with one pass less.
+"""
+import argparse
+import concurrent.futures
+import os
+import random
+import subprocess
+import sys
+import time
+
+TARGET = "--target=x86_64-pc-windows-msvc"
+PASSES = "ipfrlbudtjhwsacmkvqne"  # (docs/backend/optimizer.md)
+WHOLE = {"i8": 1, "u8": 1, "i16": 2, "u16": 2, "i32": 4, "u32": 4, "i64": 8, "u64": 8}
+SIZES = {**WHOLE, "f32": 4, "f64": 8}
+START = """typedef signed char i8; typedef unsigned char u8; typedef short i16; typedef unsigned short u16; typedef int i32;
+typedef unsigned u32; typedef long long i64; typedef unsigned long long u64; typedef float f32; typedef double f64;
+extern "C" int printf(const char*, ...);
+alignas(16) static u8 mem[1024]; alignas(16) static f32 mem32[256]; alignas(16) static f64 mem64[128];
+static u64 seed = 1, hash;
+static u32 next() { seed = seed * 6364136223846793005ull + 1442695040888963407ull; return (u32)(seed >> 33); }
+static void fill() {
+    for (int i = 0; i < 1024; i++) mem[i] = (u8)(next() >> 3);
+    for (int i = 0; i < 256; i++) mem32[i] = (f32)((i32)(next() % 2001) - 1000) / 8;
+    for (int i = 0; i < 128; i++) mem64[i] = (f64)((i32)(next() % 20001) - 10000) / 16;
+}
+static void mix(u64 v) { hash = (hash ^ v) * 1099511628211ull; }
+static void look() {
+    for (int i = 0; i < 1024; i++) mix(mem[i]);
+    for (int i = 0; i < 256; i++) { u32 b; __builtin_memcpy(&b, mem32 + i, 4); mix(mem32[i] != mem32[i] ? 1 : b); }
+    for (int i = 0; i < 128; i++) { u64 b; __builtin_memcpy(&b, mem64 + i, 8); mix(mem64[i] != mem64[i] ? 1 : b); }
+}
+"""
+
+
+class Program:
+    def __init__(self, seed):
+        self.r = random.Random(seed)
+
+    def number(self, type):
+        r = self.r
+        if type[0] == "f":
+            return f"({type}){r.choice([0, 1, -1, 0.5, 3, 2.25])}"
+        return f"({type}){r.choice([0, 1, 2, 3, 5, 7, 26, 97, 127, 128, 255, 256, 0xDFF, 65535, -1, -3, 1 << 31])}"
+
+    def value(self, type, deep):
+        """An expression of `type`."""
+        r = self.r
+        if deep <= 0 or r.random() < 0.2:
+            same = [k for k, t in enumerate(self.arrays) if t == type]
+            if same and r.random() < 0.8:
+                return self.element(r.choice(same))
+            if r.random() < 0.3 and type[0] != "f" and SIZES[type] >= 4 and self.index:
+                return f"({type}){self.index}"
+            return r.choice([self.number(type), f"({type})k"])
+        kind = r.random()
+        if kind < 0.35:
+            other = [k for k, t in enumerate(self.arrays) if (t[0] == "f") == (type[0] == "f")]
+            if type == "f32" and r.random() < 0.3:
+                return f"(f32){self.value('i32', deep - 1)}"
+            if other:
+                return f"({type}){self.element(r.choice(other))}"
+        if kind < 0.5:
+            of = type if r.random() < 0.7 else r.choice([t for t in SIZES if (t[0] == "f") == (type[0] == "f")])
+            test = f"{self.value(of, deep - 1)} {r.choice(['<', '>', '==', '!=', '<=', '>='])} {self.value(of, deep - 1)}"
+            if r.random() < 0.4 and type[0] != "f":
+                return f"({type})({test})"
+            return f"(({test}) ? {self.value(type, deep - 1)} : {self.value(type, deep - 1)})"
+        if type[0] == "f":
+            return f"({self.value(type, deep - 1)} {r.choice('+-*')} {self.value(type, deep - 1)})"
+        if kind < 0.65:
+            return f"({type})({self.value(type, deep - 1)} {r.choice(['<<', '>>'])} {r.randrange(SIZES[type] * 8)})"
+        return f"({type})({self.value(type, deep - 1)} {r.choice(['+', '-', '*', '&', '|', '^', '+', '-'])} {self.value(type, deep - 1)})"
+
+    def element(self, k):
+        near = self.near[k] if self.r.random() < 0.8 else self.r.randrange(0, 3)
+        if self.steps:
+            return f"p{k}[{near}]" if near else f"*p{k}"
+        return f"p{k}[i + {near}]" if near else f"p{k}[i]"
+
+    def function(self, n):
+        r = self.r
+        floats = r.random() < 0.3
+        family = [r.choice(["f32", "f64"])] if floats else r.sample(sorted(WHOLE), r.choice([1, 1, 2, 2, 3]))
+        self.arrays = [r.choice(family) for _ in range(r.randrange(1, 5))]
+        if floats and r.random() < 0.3:
+            self.arrays.append(r.choice(["i32", "u32"]))
+        self.near = [r.choice([0, 0, 0, 0, 1, 2, 5]) for _ in self.arrays]
+        self.steps = r.random() < 0.25
+        counter = r.choice(["i32", "i32", "u32", "u64", "i64"])
+        self.index = "" if self.steps else "i"
+        first = r.choice(["0", "0", "0", "1", "3", "s"])
+        sums = []
+        lines = []
+        for _ in range(r.choice([0, 1, 1, 1, 2, 2, 3])):
+            k = r.randrange(len(self.arrays))
+            lines.append(f"{self.element(k)} = {self.value(self.arrays[k], r.randrange(3))};")
+        if not lines or r.random() < 0.3:
+            for _ in range(r.choice([1, 1, 2])):
+                type = r.choice(["i32", "u32", "i64", "u64", "u16", "u8"])
+                name = f"t{len(sums)}"
+                sums.append((type, name))
+                lines.insert(r.randrange(len(lines) + 1), f"{name} = ({type})({name} {r.choice('++-|&^')} {self.value(type, r.randrange(3))});")
+        last = r.choice(self.arrays) if r.random() < 0.15 else ""
+        if last:  # (what the last round had is wanted after the loop)
+            sums.append((last, "last"))
+            lines.insert(r.randrange(len(lines) + 1), f"last = {self.value(last, r.randrange(2))};")
+        params = ", ".join(f"{t}* p{k}" for k, t in enumerate(self.arrays))
+        text = f"__declspec(noinline) static u64 f{n}({params}, {counter} n, {counter} s, i32 k) {{\n"
+        for type, name in sums:
+            text += f"    {type} {name} = ({type}){r.choice(['0', '-1', '5', 'k']) if name != 'last' else '0'};\n"
+        body = once = " ".join(lines)
+        if self.steps:
+            body += " " + " ".join(f"p{k}++;" for k in range(len(self.arrays)))
+            head = r.choice([f"{self.arrays[0]}* e = p0 + n; while (p0 != e)", "for (; n; n--)", f"for ({counter} i = 0; i < n; i++)"])
+        else:
+            test = r.choice(["<", "<", "!="]) if first == "0" else "<"
+            head = f"for ({counter} i = {first}; i {test} n; i++)"
+            if r.random() < 0.15:  # (which goes around once whatever the limit is)
+                head, body = f"{counter} i = {first}; do", f"{body} i++; }} while (i < n); {{"
+        if r.random() < 0.15:
+            text += f"    if (n > 0) {{ {counter} m = 0; {once.replace('[i', '[m').replace(')i', ')m')} }}\n" if not self.steps else ""
+        text += f"    {head} {{ {body} }}\n"
+        result = " + ".join(f"(u64){name}" if type[0] != "f" else f"(u64)({name} > 0)" for type, name in sums) or "0"
+        text += f"    return {result};\n}}\n"
+        calls = ""
+        for _ in range(3):
+            places = []
+            base = r.randrange(0, 200)
+            for t in self.arrays:
+                size = SIZES[t]
+                if t[0] == "f":
+                    places.append(f"mem{size * 8} + {r.choice([0, 1, 2, 4, 5, 8, 40, 44])}")
+                else:
+                    at = r.choice([base, base, base + r.randrange(-20, 60), r.randrange(0, 400)])
+                    places.append(f"({t}*)(mem + {max(at, 0) // size * size})")
+            most = r.choice([20, 40, 70])
+            calls += f"    for (int n = 0; n < {most}; n++) {{ fill(); mix(f{n}({', '.join(places)}, ({counter})n, ({counter}){r.choice([0, 1, 2, 9])}, {r.choice([0, 1, 3, -7, 1000])})); look(); }}\n"
+        return text, calls + f'    printf("{n} %llx\\n", hash);\n'
+
+    def text(self):
+        parts = [self.function(n) for n in range(12)]
+        return START + "".join(p[0] for p in parts) + "int main() {\n" + "".join(p[1] for p in parts) + "    return 0;\n}\n"
+
+
+def run(*command):
+    try:
+        r = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=120)
+        return r.returncode, r.stdout, r.stderr
+    except subprocess.TimeoutExpired:
+        return 124, "", "it does not end"
+
+
+def check(args, seed):
+    source, module, obj = (os.path.join(args.work, f"{seed}{e}") for e in (".cpp", ".ll", ".obj"))
+    with open(source, "w", encoding="utf-8") as f:
+        f.write(Program(seed).text())
+    clang = (args.clang, TARGET, "-w", "-msse4.2", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-exceptions")
+
+    def verdict():
+        for level, out in (("-O0", ("-c", "-o", obj)), ("-O1", ("-Xclang", "-disable-llvm-passes", "-S", "-emit-llvm", "-o", module))):
+            status, _, errors = run(*clang, level, source, *out)
+            if status:
+                return "not made", errors[:400]
+        expected = run(args.objrun, obj)
+        if expected[0]:
+            return "not made", expected[2][:400]
+        for options in (["--opt", "--opt-check"], ["--opt", f"--no-pass={random.Random(seed).choice(PASSES)}"]):
+            status, out, errors = run(args.backend, "compile", *options, module, "-o", obj)
+            if status:
+                return "refused", " ".join(options + [(out + errors)[:400]])
+            got = run(args.objrun, obj)
+            if got[:2] != expected[:2]:
+                wrong = next((a.split()[0] for a, b in zip(expected[1].splitlines(), got[1].splitlines()) if a != b), "?")
+                return "different", " ".join(options + [f"exit status {got[0]}, first in f{wrong}"])
+        return "same", ""
+
+    result = verdict()
+    for made in (obj, module, source):
+        if os.path.exists(made) and (made == obj or (result[0] == "same" and not args.keep)):
+            os.remove(made)
+    return result
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("backend")
+    p.add_argument("objrun")
+    p.add_argument("--seeds", type=int, nargs=2, default=(1, 301), metavar=("A", "B"))
+    p.add_argument("--seconds", type=float, default=0, help="go on past B for so long")
+    p.add_argument("-j", type=int, default=os.cpu_count())
+    p.add_argument("--clang", default="clang")
+    p.add_argument("--work", default="loop-fuzz-work")
+    p.add_argument("--keep", action="store_true", help="keep the programs that were the same too")
+    args = p.parse_args()
+    os.makedirs(args.work, exist_ok=True)
+    counts, seed, end, deadline = {}, args.seeds[0], args.seeds[1], time.monotonic() + args.seconds
+    with concurrent.futures.ThreadPoolExecutor(args.j) as pool:
+        while seed < end or time.monotonic() < deadline:
+            some = range(seed, seed + 8 * args.j if args.seconds else min(end, seed + 8 * args.j))
+            for s, (verdict, why) in zip(some, pool.map(lambda s: check(args, s), some)):
+                counts[verdict] = counts.get(verdict, 0) + 1
+                if verdict != "same":
+                    print(f"seed {s}: {verdict}: {why}".rstrip(), flush=True)
+            seed = some.stop
+    print(f"seeds {args.seeds[0]} to {seed - 1}: " + ", ".join(f"{n} {v}" for v, n in sorted(counts.items())))
+    return 1 if set(counts) - {"same"} else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

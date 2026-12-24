@@ -93,7 +93,8 @@ For each function:
 1. **Inline.** The function is copied with the bodies of the calls it takes in spliced into place. The
    callee must be defined in the module. `__forceinline` is always taken; otherwise the callee's size
    after its own optimization, less what the call itself costs, must be small: 45 instructions, 65 when the
-   programmer wrote `inline`, and half as many again when it is one block, as LLVM has it. A callee's fixed stack
+   programmer wrote `inline`, and half as many again when it is one block, as LLVM has it. The size is counted for this call (`size_here`): what
+   a constant that is passed decides, and loads and stores through a pointer to one of the caller's own slots, are likely to go. A callee's fixed stack
    slots move to the caller's entry, and one with more than 4 KB of them, or that brings the caller past 4 KB
    taken in, is not inlined: they would be there for as long as the caller runs. In a caller that handles exceptions, the callee's calls unwind to
    where the call did, and inside a funclet they are given that funclet. Not taken in: `noinline`,
@@ -118,17 +119,20 @@ For each function:
    - *reuse*: an instruction with the same operation and operands as one that dominates it is that
      one. A load is the last value stored or loaded there, when nothing between can have changed it, and two halves
      loaded from beside each other are one load (`load_whole`). What is written to a slot nothing reads is not written;
+   - *bits moved around*: shifts and masks that turn a number around, or its bytes, are one instruction
+     (`move_bits`): each byte of an `or` is followed to where it came from, so it does not matter in what order it was written;
    - *branches*: a branch on a known condition goes one way, and blocks no longer reached are never
      visited, so their code costs nothing.
 3. **Clean.** Backward: what nothing uses is dropped, blocks with one way in are joined to the block
    before, empty blocks disappear, and a small `if` that only chooses a value becomes a `select`.
 4. **Learn.** What callers can use is noted: that the function never unwinds (so an `invoke` of it is a
-   `call`, and the cleanup only it could reach goes away), that it only reads memory.
+   `call`, and the cleanup only it could reach goes away), and that all it does is to make its result: a small function
+   with no loads and stores, that calls only such functions and certainly returns.
 
 At the end, `linkonce_odr` and internal functions nothing refers to any more are dropped, which is
 where inlining pays back its cost: they are not generated, written or linked.
 
-Not there yet: "only reads memory" of 4, the list of functions inlined.
+Not there yet: the list of functions inlined, and "only reads memory".
 
 Later, and only if the measurements ask: strength reduction. Vectorizing plain
 loops is not planned; the target does not count them.
@@ -166,7 +170,9 @@ numbers (two instructions together, no load, division or call) for at most two p
 instruction (`minss`). What is made on
 a side that was not taken promises nothing, so it loses its `nsw` and `nuw`. Two tests for some
 bits of a number, the sign being one, are one too: `(f & 1) || (f & 4)`. A choice that is all that is left of a side is sought
-again, so `x < low ? low : x > high ? high : x` has no branch.
+again, so `x < low ? low : x > high ? high : x` has no branch. Two ranges in one condition (`is letter`, either case) are
+each one test (`join_tests`), and `a != 0 || b != 0` is one test of `a | b`. A load that both sides of a branch start with is made once, before it
+(`load_early`): both ways would have made it, so it cannot fault where neither did.
 
 **Bit-fields.** What a bit-field is compared with is moved to where the field is, rather than the field down (`compare_in_place`,
 `opt_rebuild.cpp`), and `(x | some) & others` masks first, so that the constants of fields written one after another come
@@ -191,11 +197,20 @@ memory is known to be there) and nothing in the loop may write what it reads; a 
 kept through a loop takes a register, so an address that a load adds up itself stays, and so does one cheap step that
 not every round takes. It took `hash` from 1.29 to 1.14 times `-O2`'s time and `bits.simd` from 1.41 to 1.28.
 
+What a round stores and the next one loads from the same place is handed on in a register (`Carried`), when nothing else in the loop
+may write there; the store stays. A test that a loop is only entered with is known inside it too. Either can show the rebuild
+something new, so it is run once more.
+
+**Two branches for two tests** (`opt_split` in `opt_flow.cpp`). The very last pass undoes what helped the others: a branch on the
+`and` or `or` of two compares becomes two branches, because the processor tests and branches in one step and would need three
+instructions to join the answers. A way out of a loop that carries values gets a block of its own, so their moves
+are not made in every round.
+
 **Addresses worked out once** (`opt_address.cpp`). An instruction can name a variable and a constant distance from it, but
 not with an index as well: that address takes an instruction of its own, and one kind of port. Such an address becomes a value, made
 before the outermost loop that uses it (for at most eight variables), or before the first of several uses one after the other
 with no call between them. So does the address of a `thread_local` variable, which takes three loads to find, with an index or not;
-one that is named for a single load or store stays where it is, because the instruction can add the variable's place itself. The value is a `freeze` of the variable, which nothing looks through, so this pass is the last. A
+one that is named for a single load or store stays where it is, because the instruction can add the variable's place itself. The value is a `freeze` of the variable, which nothing looks through, so only the splitting of branches comes after it. A
 transform multiplication over two arrays took half the time, and `hash` went from 1.14 to 1.01 times `-O2`'s.
 
 ## Switching passes off
@@ -217,8 +232,8 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `w` | short loops with a known number of rounds are not written out |
 | `s` | a counter that is widened with its sign keeps its 32 bits |
 | `a` | the address of a variable is worked out at each use with an index, and that of a `thread_local` one at each use |
-| `h` | what does not change in a loop is computed in every round |
-| `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays |
+| `h` | what does not change in a loop is computed in every round, and what a round stores is loaded in the next |
+| `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays, and so does a branch on two tests joined by `and` or `or` |
 
 Changes the passes make count against `--opt-limit=N`. With a limit the optimizer stops changing things after
 the Nth, so a fault is bisected to the change that causes it. `ucc-backend opt module.ll -o out.ll`

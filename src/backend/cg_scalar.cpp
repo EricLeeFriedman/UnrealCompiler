@@ -782,6 +782,10 @@ Flags gen_condition(FnCg* c, Operand o) {
             return made.op == OP_EXTRACTVALUE ? one(CC_E) : gen_compare(c, made);  // (what the cmpxchg before it left in the flags)
         }
     }
+    if (is_value(o) && c->asked == op_payload(o) && c->asked_at == asm_at(&c->a) && c->block_of[c->asked - 1] == c->block) {
+        consume(c, o);
+        return one(c->asked_if);
+    }
     Reg r = use_reg(c, o, T_I1);
     test_ri(&c->a, 1, r, 1);
     consume(c, o);
@@ -825,6 +829,10 @@ void gen_cmp(FnCg* c, u32 i, const Inst& inst) {
     Reg to = def_reg(c, i);
     flags_to_reg(c, fl, to);
     def_done(c, i, VF_ZX);
+    // (Neither that nor a store to the frame changes the flags.)
+    c->asked = fl.mode == FL_ONE ? i + 1 : 0;
+    c->asked_at = asm_at(&c->a);
+    c->asked_if = fl.a;
 }
 
 // ---- casts ----------------------------------------------------------------------------------------

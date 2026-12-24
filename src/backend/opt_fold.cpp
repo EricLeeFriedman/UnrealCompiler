@@ -869,6 +869,16 @@ Operand fold_icmp(Folder* f) {
         if (equality && t == T_PTR && never_null(f, inst->a)) return op_imm(inst->sub == P_NE);
     }
     if (inst->sub == P_ULT && b == 1) inst->sub = P_EQ, inst->b = op_imm(0), b = 0, equality = true;
+    if (equality && b != 0) {
+        // One bit of a number that is the same as the bit itself is not zero.
+        const Inst* x = made_by(f, inst->a);
+        i64 only = 0;
+        if (x && x->op == OP_AND && int_value(m, x->b, t, &only) && ((only ^ b) & static_cast<i64>(mask_of(bits))) == 0 && is_pow2(static_cast<u64>(b) & mask_of(bits))) {
+            inst->sub = inst->sub == P_EQ ? P_NE : P_EQ;
+            inst->b = op_imm(0);
+            b = 0;
+        }
+    }
     if (!equality && bits > 1) {
         // Nothing is beyond the least and the most, which leaves only the number itself.
         const bool is_signed = inst->sub >= P_SGT;

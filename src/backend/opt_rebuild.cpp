@@ -2105,6 +2105,9 @@ void arrive(Rebuild* r, u32 s) {
     Operand* edge = r->incoming + r->first_incoming[s] + u64{e} * width;
     edge[0] = r->here;
     u32 first = r->in.blocks[r->g.order.data[s]].first_inst, block = r->g.order.data[r->here], hint = 0;
+    // (What the branch asks is known on each of its two ways.)
+    const Inst& end = r->out->insts.last();
+    const Operand tested = end.op == OP_CONDBR && end.b != end.type && is_value(end.a) ? end.a : 0;
     for (u32 k = 0; k < r->in_phis[s]; k++) {
         const Inst& phi = r->in.insts[first + k];
         const u32* x = r->in.extra + phi.a;
@@ -2114,6 +2117,7 @@ void arrive(Rebuild* r, u32 s) {
         }
         UC_CHECK(hint < phi.b);
         edge[1 + k] = get(r, x[2 * hint]);
+        if (tested && edge[1 + k] == tested) edge[1 + k] = op_imm(end.b == r->g.order.data[s] ? 1 : 0);
     }
     for (u32 k = r->in_phis[s]; k < r->phi_count[s]; k++) edge[1 + k] = known_now(r, r->current[r->part_phis[r->first_part_phi[s] + k - r->in_phis[s]]]);
 }

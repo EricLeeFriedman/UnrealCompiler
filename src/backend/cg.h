@@ -316,6 +316,8 @@ struct FnCg {
 
     u32 flags_at, flags_size;  // where in the code the flags say if register flags_of, of that size, is zero
     Reg flags_of;
+    u32 asked_at, asked;  // where in the code the flags say `asked_if` when compare `asked` (instruction plus one) is true
+    Cond asked_if;
     bool flags_free;         // nobody reads the flags as they are now: zero is made by xor
     u32 epilogue;            // the label of the code that returns
     bool epilogue_used;

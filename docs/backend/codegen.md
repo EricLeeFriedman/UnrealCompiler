@@ -28,6 +28,8 @@ parts are, what is not generated yet, and how it is tested.
 
 ## Smaller and faster forms
 
+- **A compare that is jumped on right after** but wanted later too leaves its flags for the jump (`FnCg::asked`), which does not
+  test the 0 or 1 that was made of them.
 - **A `switch` whose cases go to few places** (`gen_cases_in_bits` in `codegen.cpp`) asks for one bit of a constant for each
   place, when the values are less than 64 apart: the characters that a string of JSON escapes are one `cmp` and one `bt`. Other
   switches are jump tables when their values are dense, and halves otherwise, which are cut where such a row begins or ends.

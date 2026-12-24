@@ -7497,6 +7497,37 @@ static bool names_referred_type(Emit* e, u32 node, QualType referred) {
     return typed.type != 0 && !is_unresolved(e->s, typed.type) && (canonical(e->s, typed.type) & ~kQualMask) == (canonical(e->s, referred) & ~kQualMask);
 }
 
+// Whether the name at `node` is what the object of Emit::place_of may be: it itself, or an operand that its value can come
+// from, "b ? M : N", "(f(), M)".
+static bool wants_place(const Emit* e, u32 node) {
+    const Parser* p = e->s->p;
+    if (node == e->place_of) return true;
+    u32 stack[16] = {e->place_of};
+    for (u32 count = e->place_of != 0 ? 1u : 0u; count != 0;) {
+        const u32 at = stack[--count];
+        const Node& n = p->nodes.data[at];
+        if (at == node) return true;
+        u32 from = 0;
+        if (n.kind == NodeKind::Paren) {
+            from = n.first;
+        } else if (n.kind == NodeKind::Conditional && n.first != 0) {
+            from = p->nodes.data[n.first].next;
+        } else if (n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::Comma && n.first != 0) {
+            from = p->nodes.data[n.first].next;
+        }
+        for (; from != 0 && count < 16; from = p->nodes.data[from].next) stack[count++] = from;
+    }
+    return false;
+}
+
+// `node` as a reference is bound to it, for Emit::place_of: a name, or a choice between such; 0 else.
+static u32 place_root(const Parser* p, u32 node) {
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    const bool comma = n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::Comma;
+    return n.kind == NodeKind::Name || n.kind == NodeKind::Conditional || comma ? node : 0;
+}
+
 // Whether an initializer is a lambda (in parentheses, or after "+"), whose closure converts to
 // the pointer to its function the variable holds.
 bool closure_init(Emit* e, u32 init) {
@@ -7551,6 +7582,39 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // (A member function, "template <T (R::*M)() const>" given "&R::Get": the pointer to it.)
             QualType wanted = typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::MemberPointer ? typed.type : given.type;
             return member_function_value(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), wanted);
+        }
+        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgSubobject) {
+            // An element or a member of a variable: so far into it; its address, for a pointer.
+            const u32 head = static_cast<u32>(given.value);
+            const u64 var = s->targs.data[head].value;
+            const u32 var_decl = static_cast<u32>(var);
+            const u32 var_inst = static_cast<u32>(var >> 32);
+            const u32 saved_member = e->forced_member;
+            const u32 saved_member_inst = e->forced_member_inst;
+            if (var_inst != 0) {
+                e->forced_member = var_decl;
+                e->forced_member_inst = var_inst;
+            }
+            const u32 outer_place = e->place_of;
+            e->place_of = node;
+            Val variable = declared_expr(e, node, var_decl);
+            e->place_of = outer_place;
+            e->forced_member = saved_member;
+            e->forced_member_inst = saved_member_inst;
+            if (e->why != nullptr) return variable;
+            if (!variable.is_lvalue) return fail(e, "a template's parameter that refers into a variable with no address");
+            const u64 offset = s->targs.data[head + 1].value;
+            if (offset != 0) {
+                ensure_block(e);
+                Str moved = temp_name(e);
+                putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %llu\n", S(moved), S(variable.text), static_cast<unsigned long long>(offset));
+                variable.text = moved;
+            }
+            const bool pointer = canonical_type(s, given.type).kind == TypeKind::Pointer;
+            variable.is_lvalue = !pointer;
+            variable.type = pointer ? canonical(s, given.type) & ~kQualMask : canonical(s, given.type);
+            variable.scalar = scalar_of(s, variable.type);
+            return variable;
         }
         if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgUuid) {
             // The address of a class's GUID, "&__uuidof(C)".
@@ -7685,7 +7749,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             }
             return field_of(e, Str{text, static_cast<u64>(len)}, whole, decl, typed.type, typed.bit_width);
         }
-        return field_of(e, Str{text, static_cast<u64>(len)}, type_record(s, tag_key(s, local), e->typer.body_inst), decl, typed.type, typed.bit_width);
+        return field_of(e, Str{text, static_cast<u64>(len)}, body_local_class(&e->typer, local), decl, typed.type, typed.bit_width);
     }
     if (d.kind == DeclKind::Field) {
         // A member named alone in a member function: this->m.
@@ -7793,7 +7857,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 return address;
             }
         }
-        if ((qt_quals(canonical(s, var_type)) & kQualConst) && (var_scalar.kind == kInt || var_scalar.kind == kBool) && node != e->place_of) {
+        if ((qt_quals(canonical(s, var_type)) & kQualConst) && (var_scalar.kind == kInt || var_scalar.kind == kBool) && !wants_place(e, node)) {
             // A constant whose value is known where it is named is that value ("TIsX_V<T>").
             Value known = {};
             Why known_why = Why::None;
@@ -7944,7 +8008,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     bool outer_local = local && d.kind == DeclKind::Var &&
                        ((e->typer.lambda_count != 0 && d.tok < p->nodes.data[e->typer.lambdas[e->typer.lambda_count - 1]].tok) ||
                         (e->typer.function != 0 && d.tok < p->decls.data[e->typer.function].tok));
-    if (outer_local && node != e->place_of && (has_specifier(s, decl, Kw::constexpr_) || (qt_quals(canonical(s, declared)) & kQualConst))) {
+    if (outer_local && !wants_place(e, node) && (has_specifier(s, decl, Kw::constexpr_) || (qt_quals(canonical(s, declared)) & kQualConst))) {
         // A constant number of the function a lambda or a local class is written in, which the
         // lambda does not capture: its value. ("throw magic;" in a member function of a class
         // in the function that declares "constexpr int magic".)
@@ -7979,7 +8043,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 Scalar known_as = scalar_of(s, typed.type);
                 bool is_const = (qt_quals(canonical(s, declared)) & kQualConst) != 0;
                 // (Not where its object is wanted: "return Buffer::sOn;" returning a reference.)
-                bool value_wanted = node != e->place_of;
+                bool value_wanted = !wants_place(e, node);
                 if (value_wanted && is_const && (known_as.kind == kInt || known_as.kind == kBool) && scalar_node(s, node, e->typer.env, &known, &known_why)) {
                     return constant_of(e, typed.type, known);
                 }
@@ -8053,7 +8117,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 // FWordMutex FreeListMutex;".)
                 bool made_object = d.init == 0 && canonical_type(s, declared).kind == TypeKind::Record && has_specifier(s, decl, Kw::inline_);
                 if (placed && (defined_here || made_object) && (d.init != 0 || made_object) && !is_reference(s, declared) &&
-                    (has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::constexpr_))) {
+                    (has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::constexpr_) || (is_const && (known_as.kind == kInt || known_as.kind == kBool)))) {
+                    // (A "static const int L = 2;" too, whose object is wanted: clang and cl.exe define it where it is used.)
                     if (!made_at_start(e, decl, member_inst, declared)) return fail(e, "a static inline member of a class template's instance that is not made when the program starts");
                     defined_here = false;
                 }
@@ -8135,9 +8200,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Scalar sc = scalar_of(s, declared);
             // (Not where its object is wanted, "&V" of "inline const int V = 16;": the variable
             // the program keeps one of.)
-            if (sc.kind != kNone && node != e->place_of && scalar_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant_of(e, typed.type, value);
+            if (sc.kind != kNone && !wants_place(e, node) && scalar_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant_of(e, typed.type, value);
         }
-        if (node == e->place_of && p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner &&
+        if (wants_place(e, node) && p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner &&
             (qt_quals(canonical(s, declared)) & kQualConst) &&
             !is_reference(s, declared) && !decl_is_dependent(s, decl)) {
             // The object of a number that is a static member with its value in its class, wanted
@@ -8237,7 +8302,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             v.scalar = Scalar{};
             return v;
         }
-        if (const_object && !variable_is_extern(s, decl) && !elsewhere && !kept && node == e->place_of && d.init != 0 && scalar_of(s, declared).kind != kNone &&
+        if (const_object && !variable_is_extern(s, decl) && !elsewhere && !kept && wants_place(e, node) && d.init != 0 && scalar_of(s, declared).kind != kNone &&
             p->scopes.data[d.scope].kind == ScopeKind::Namespace && !decl_is_dependent(s, decl)) {
             // "&M" of "const int M = 5;" or of "const char* const Name = "a";": the variable itself, defined with the first that wants it.
             Str global = constant_variable(e->m, decl, declared);
@@ -8252,7 +8317,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
-            if (node == e->place_of && in_class && d.init != 0 && sc.kind != kNone && has_specifier(s, decl, Kw::constexpr_) && !decl_is_dependent(s, decl)) {
+            if (wants_place(e, node) && in_class && d.init != 0 && sc.kind != kNone && has_specifier(s, decl, Kw::constexpr_) && !decl_is_dependent(s, decl)) {
                 // "&C::Max", or a reference bound to it, "Index(InvalidIndex)" for a "const int32&"
                 // member: the variable itself, not its value (a constexpr static member is
                 // inline: each object file that uses it defines it).
@@ -11588,13 +11653,18 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 u32 outer_place = e->place_of;
                 u32 named_arg = arg;
                 while (p->nodes.data[named_arg].kind == NodeKind::Paren && p->nodes.data[named_arg].first != 0) named_arg = p->nodes.data[named_arg].first;
-                // (Of a namespace: a static member's object is its class's, whose value this does not
-                // always make at the program's start.)
+                // (A variable of a namespace, or a static member given its value in its class: a member of another kind is one
+                // whose value this does not always make at the program's start.)
                 u32 named_decl = 0;
                 u32 named_inst = 0;
-                bool of_namespace = p->nodes.data[named_arg].kind == NodeKind::Name && body_name(&e->typer, named_arg, &named_decl, &named_inst) && named_decl != 0 &&
-                                    p->decls.data[named_decl].kind == DeclKind::Var && p->scopes.data[p->decls.data[named_decl].scope].kind == ScopeKind::Namespace;
-                e->place_of = given_here == nullptr && of_namespace && names_referred_type(e, named_arg, canonical_type(s, param).a) ? named_arg : 0;
+                named_arg = place_root(p, arg);
+                bool placed = named_arg != 0 && p->nodes.data[named_arg].kind != NodeKind::Name;
+                if (named_arg != 0 && !placed && body_name(&e->typer, named_arg, &named_decl, &named_inst) && named_decl != 0 && p->decls.data[named_decl].kind == DeclKind::Var) {
+                    const Decl& held = p->decls.data[named_decl];
+                    const ScopeKind where = p->scopes.data[held.scope].kind;
+                    placed = where == ScopeKind::Namespace || (where == ScopeKind::Class && held.init != 0);
+                }
+                e->place_of = given_here == nullptr && placed && names_referred_type(e, named_arg, canonical_type(s, param).a) ? named_arg : 0;
                 Val referred = with_address(e, given_here != nullptr ? given_here[at] : expr(e, arg));
                 e->place_of = outer_place;
                 if (e->why != nullptr) return Val{};
@@ -13525,7 +13595,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         u32 outer_place = e->place_of;
         u32 named_arg = args[0];
         while (p->nodes.data[named_arg].kind == NodeKind::Paren && p->nodes.data[named_arg].first != 0) named_arg = p->nodes.data[named_arg].first;
-        e->place_of = p->nodes.data[named_arg].kind == NodeKind::Name ? named_arg : 0;
+        e->place_of = place_root(p, named_arg);
         Val object = expr(e, args[0]);
         e->place_of = outer_place;
         if (e->why != nullptr) return Val{};
@@ -17415,7 +17485,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     u32 named = init;
     while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
     u32 outer_place = e->place_of;
-    e->place_of = p->nodes.data[named].kind == NodeKind::Name && names_referred_type(e, named, canonical_type(s, field_type).a) ? named : 0;
+    e->place_of = place_root(p, named) != 0 && names_referred_type(e, named, canonical_type(s, field_type).a) ? named : 0;
     u32 temps_before = e->temp_count;
     const u32 outer_node = e->extend_node;
     const Str outer_at = e->extended_at;
@@ -19895,7 +19965,7 @@ static Val expr_here(Emit* e, u32 node) {
             {
                 // (In a lambda with "auto" parameters or template parameters of its own, a type
                 // that names them is read with this call's types: "sizeof(V)".)
-                u32 pushed = (e->typer.auto_count != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0 ? bind_auto_subs(&e->typer) : 0;
+                u32 pushed = (e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0 ? bind_auto_subs(&e->typer) : 0;
                 bool evaluated = scalar_node(s, node, e->typer.env, &value, &why);
                 s->pack_subs.truncate(s->pack_subs.count - pushed);
                 if (evaluated) return constant_of(e, typed.type, value);
@@ -22715,7 +22785,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         u32 outer_place = e->place_of;
         u32 named_place = init;
         while (p->nodes.data[named_place].kind == NodeKind::Paren && p->nodes.data[named_place].first != 0) named_place = p->nodes.data[named_place].first;
-        e->place_of = p->nodes.data[named_place].kind == NodeKind::Name && names_referred_type(e, named_place, canonical_type(s, type).a) ? named_place : 0;
+        e->place_of = place_root(p, named_place) != 0 && names_referred_type(e, named_place, canonical_type(s, type).a) ? named_place : 0;
         const u32 operand = extended_operand(e, init);
         e->extend_node = operand;
         e->extended_at = Str{};
@@ -24507,7 +24577,7 @@ void statement_inner(Emit* e, u32 node) {
                 u32 outer_place = e->place_of;
                 u32 named_place = returned;
                 while (p->nodes.data[named_place].kind == NodeKind::Paren && p->nodes.data[named_place].first != 0) named_place = p->nodes.data[named_place].first;
-                e->place_of = p->nodes.data[named_place].kind == NodeKind::Name && names_referred_type(e, named_place, canonical_type(s, e->result).a) ? named_place : 0;
+                e->place_of = place_root(p, named_place) != 0 && names_referred_type(e, named_place, canonical_type(s, e->result).a) ? named_place : 0;
                 // (A list made a number or a pointer of another type: that value.)
                 const bool made_of_list = p->nodes.data[returned].kind == NodeKind::InitList && scalar_of(s, canonical_type(s, e->result).a).kind != kNone;
                 Val object = made_of_list ? rvalue_for(e, returned, canonical_type(s, e->result).a & ~kQualMask) : with_address(e, expr(e, returned));
@@ -24976,7 +25046,12 @@ void collect_cases(Emit* e, u32 node, Scalar sc, u32* default_label, CaseRanges*
             Value high = {};
             Why why = Why::None;
             u32 high_node = n.op != 0 && n.first != 0 ? p->nodes.data[n.first].next : 0;
-            if (!eval_number_node(e->s, n.first, e->typer.env, &value, &why) || (n.op != 0 && !eval_number_node(e->s, high_node, e->typer.env, &high, &why))) {
+            // (In a generic lambda, "case sizeof(x):": read with this call's types.)
+            const bool bind = (e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0;
+            const u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
+            const bool known = eval_number_node(e->s, n.first, e->typer.env, &value, &why) && (n.op == 0 || eval_number_node(e->s, high_node, e->typer.env, &high, &why));
+            e->s->pack_subs.truncate(e->s->pack_subs.count - pushed);
+            if (!known) {
                 fail(e, "a case whose value is not known here");
                 return;
             }
@@ -25264,10 +25339,12 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
             if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousLocal)) {
                 // "union { const void* as_void; T as_T; };" alone in a block: a local object of
                 // it, its members named alone. (Its slot is named by the union's declaration.)
+                // (One in the body of a lambda written here is that function's.)
+                if (d.parent != n.last) continue;
                 Why why = Why::None;
                 u64 size = 0;
                 u32 align = 0;
-                if (!sema_size_align(s, type_record(s, tag_key(s, decl), e->typer.body_inst), &size, &align, &why)) {
+                if (!sema_size_align(s, body_local_class(&e->typer, decl), &size, &align, &why)) {
                     fail(e, "an unnamed union in a block whose size is not known");
                     return;
                 }
@@ -25393,11 +25470,12 @@ static bool static_closure_walk(Sema* s, u32 inst, u32 depth) {
         const Inst& in = s->insts.data[i];
         for (u32 k = 0; k < in.arg_count + in.bind_count; ++k) {
             const TArg& arg = s->targs.data[k < in.arg_count ? in.first_arg + k : in.first_bind + (k - in.arg_count)];
-            if (arg.kind == ArgKind::Value && arg.reserved == kArgVariable) {
+            if (arg.kind == ArgKind::Value && (arg.reserved == kArgVariable || arg.reserved == kArgSubobject)) {
+                const u64 var = arg.reserved == kArgVariable ? arg.value : s->targs.data[static_cast<u32>(arg.value)].value;
                 // (A variable this object file has alone, "constexpr int perm4[][4]", or its
                 // address: another object file's of that name is another.)
                 bool comdat = false;
-                if (plain_linkage_of(s, static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32), false, &comdat)[0] == 'i') return true;
+                if (plain_linkage_of(s, static_cast<u32>(var), static_cast<u32>(var >> 32), false, &comdat)[0] == 'i') return true;
                 continue;
             }
             if (arg.kind != ArgKind::Type || arg.type == 0 || is_unresolved(s, arg.type)) continue;
@@ -26292,7 +26370,9 @@ void list_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++square;
         if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) --square;
         if (square != 0 || kind != Tok::Identifier || p->tok_ref.data[tok] == 0) continue;
-        bool starts = tok == n.tok + 1 || tok_is(s, tok - 1, Tok::Comma) || (tok_is(s, tok - 1, Tok::Amp) && (tok == n.tok + 2 || tok_is(s, tok - 2, Tok::Comma)));
+        // (An init-capture pack, "...xs = args" or "&...xs = args", begins before its "...".)
+        const u32 begins = tok_is(s, tok - 1, Tok::Ellipsis) ? tok - 1 : tok;
+        bool starts = begins == n.tok + 1 || tok_is(s, begins - 1, Tok::Comma) || (tok_is(s, begins - 1, Tok::Amp) && (begins == n.tok + 2 || tok_is(s, begins - 2, Tok::Comma)));
         if (starts) capture_decl(e, lambda, p->tok_ref.data[tok], first, depth);
     }
 }
@@ -26409,10 +26489,13 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             }
             return;
         }
-        if (!is_init && d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
+        if (!is_init && (d.kind == DeclKind::Param || d.kind == DeclKind::Var) && (d.flags & kDeclPack)) {
             // The enclosing function's parameter pack, "[&Args...]": each element, as a
             // variable of its own.
             // (Or, laid out away from that function, the pack as the call bound it.)
+            // (A lambda inside one whose capture pack is empty, "[&xs...]": nothing.)
+            u32 elements = 0;
+            if (d.kind == DeclKind::Var && param_pack_count(s, init_capture_source(p, decl), e->typer.env.inst, &elements) && elements == 0) return;
             bool bound = decl != e->pack_param && decl == e->typer.auto_pack;
             if (decl != e->pack_param && !bound) {
                 fail(e, "a lambda that captures a parameter pack whose elements are not known");
@@ -26941,7 +27024,12 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
         // parameters.)
         Typer around = e->typer;
         if (body_closure_site(e->s, &e->typer, type)) {
+            // (In a member function of a class that a lambda's body declares, "return [this] { ... };": of that class.)
+            const QualType this_before = e->this_class;
+            const Typer& there = e->typer;
+            if (there.function != around.function) e->this_class = there.cls != 0 && !there.free_function ? there.this_type : 0;
             i32 index = lambda_info(e, c.a);
+            e->this_class = this_before;
             e->typer = around;
             if (index < 0) return false;
             *size = e->m->lambdas.data[index].size;
@@ -27544,8 +27632,9 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     if (info == nullptr || !info->emitted) {
         // (Its function may be among those still to be generated: this one is tried again then.)
         // (Or a function template's instance, which was called and laid the closure out.)
+        // (Or a member function of a class that a generic lambda's body declares.)
         const bool in_other_instance = c.d != 0 && c.d != e->typer.body_inst && s->insts.data[c.d].tmpl != 0 &&
-                                       p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::FunctionTemplate;
+                                       (p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::FunctionTemplate || s->insts.data[c.d].call_params != 0);
         if (in_other_instance || closure_function_elsewhere(e, c) != 0) e->m->closure_elsewhere = true;
         return fail(e, "a call of a closure of a lambda written elsewhere");
     }

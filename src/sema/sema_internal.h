@@ -389,6 +389,7 @@ bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // The declaration and class instance a name node names, as a constant expression reads it.
 bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst);
+u32 init_capture_source(const Parser* p, u32 decl);
 // The same, of a variable or parameter of a class with one constexpr conversion function to a
 // number: what that function gives.
 bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why);
@@ -620,7 +621,7 @@ void body_typer_begin(Sema* s, Typer* t, u32 function);
 
 // The name an unnamed class or enum gets from what is declared with it, "<unnamed-type-Table>", on Sema::arena; empty if
 // nothing is. (An unnamed class's members in a class are numbered, "<unnamed-type-$S1>".)
-Str unnamed_type_name(Sema* s, u32 cls);
+Str unnamed_type_name(Sema* s, u32 cls, u32 inst);
 Str unnamed_enum_variable_name(Sema* s, u32 cls);
 
 enum class LiteralForm : u8;
@@ -774,8 +775,16 @@ QualType decl_type_fresh(Sema* s, u32 decl, u32 inst);
 // The type of local variable `decl` of a lambda with "auto" parameters, for the call the typer
 // is bound to, where its declaration names them ("decltype(Values)..."); 0 where it does not.
 QualType body_lambda_local_type(Typer* t, u32 decl);
+// The class `decl` that the body being typed declares, as this body has it.
+QualType body_local_class(Typer* t, u32 decl);
 // The template parameters of the lambda's own that its parameters' types name: how many (sema_expr.cpp).
 u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap);
+u32 lambda_template_params(Sema* s, u32 lambda, u32* out, u32 cap);
+// Gives `t` the "auto" parameters and template parameters of the generic lambdas around what it reads, as the instances of their
+// bodies among `inst` and those around it have them (Inst::call_params).
+void bind_call_inst(Typer* t, u32 inst);
+// The same into Sema::pack_subs, for what is read with no typer: how many it pushed.
+u32 bind_call_subs(Sema* s, u32 inst);
 // Notes where the lambda at `node` is written (Sema::lambda_functions), for one run at compile time
 // before the function it is in was typed, or in a declaration: a template parameter's default, a
 // constraint.

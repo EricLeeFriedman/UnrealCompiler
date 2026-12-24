@@ -70,7 +70,7 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function);
 // The name clang gives a class with no name that a declaration after it is declared with,
 // "struct { ... } ParallelSetup;" in a class: "<unnamed-type-ParallelSetup>". Empty if there
 // is none.
-Str unnamed_type_name(Sema* s, u32 cls) {
+Str unnamed_type_name(Sema* s, u32 cls, u32 inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[cls];
     if (d.name != 0 || d.kind != DeclKind::Class || (d.flags & (kDeclTemplated | kDeclTypedefName))) return Str{};
@@ -81,17 +81,17 @@ Str unnamed_type_name(Sema* s, u32 cls) {
     // (Or a namespace's, "static struct { ... } GCache;": internal, named alike.)
     bool in_namespace = p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class && !local && !in_namespace) return Str{};
-    QualType own = canonical(s, type_record(s, cls, 0)) & ~kQualMask;
+    const u32 own = tag_key(s, cls);
     for (u32 x = d.next, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].next, ++steps) {
         const Decl& xd = p->decls.data[x];
         if (xd.kind != DeclKind::Field && xd.kind != DeclKind::Var) continue;
         if (xd.name == 0 || xd.name >= kNameSpecial) continue;
-        QualType type = decl_type(s, x, 0);
+        QualType type = decl_type(s, x, local ? inst : 0);
         if (type == 0 || is_unresolved(s, type)) continue;
         // (Of it, or an array of it or a pointer to it: "struct { ... } Table[4];".)
         Type tc = canonical_type(s, type);
         while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);
-        if (tc.kind != TypeKind::Record || (canonical(s, type_record(s, tc.a, tc.d)) & ~kQualMask) != own) continue;
+        if (tc.kind != TypeKind::Record || tag_key(s, tc.a) != own) continue;
         Str var = ident_text(s, xd.name);
         u64 length = 14 + var.len + 1;
         char* text = static_cast<char*>(arena_push(&s->arena, length, 1));
@@ -338,21 +338,6 @@ bool declared_with(Sema* s, u32 decl, Kw word) {
     return false;
 }
 
-// Whether variable `var` is one of a namespace that has internal linkage: declared static, or const
-// and neither extern nor inline.
-bool own_namespace_variable(Sema* s, u32 var) {
-    const Parser* p = s->p;
-    if (p->decls.data[var].kind != DeclKind::Var || !shared_namespace(p, p->decls.data[var].scope)) return false;
-    if (declared_with(s, var, Kw::static_)) return true;
-    if (variable_is_extern(s, var) || declared_with(s, var, Kw::inline_)) return false;
-    if (has_specifier(s, var, Kw::constexpr_)) return true;
-    QualType type = decl_type(s, var, 0);
-    if (type == 0 || is_unresolved(s, type)) return false;
-    while (canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
-    u32 quals = qt_quals(canonical(s, type));
-    return (quals & kQualConst) && !(quals & kQualVolatile);
-}
-
 bool put_scopes(Mangler* m, u32 sc, u32 inst) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -372,7 +357,7 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
         const u32 own_name = by_typedef ? owner.target : owner.name;
         if (own_name == 0 && scope.kind == ScopeKind::Class) {
             // A class with no name, named by what is declared with it.
-            Str unnamed = unnamed_type_name(s, scope.owner);
+            Str unnamed = unnamed_type_name(s, scope.owner, inst);
             if (unnamed.len == 0) return false;
             put_name(m, unnamed);
             if ((owner.flags & kDeclLocal) && p->scopes.data[owner.scope].kind != ScopeKind::Class) {
@@ -806,6 +791,32 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
     }
 }
 
+bool mangle_in_names(Mangler* m, u32 decl, u32 inst);
+
+// A variable's whole name, as a template's argument that refers to it has it.
+static bool put_variable_name(Mangler* m, u32 var, u32 var_inst) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (p->decls.data[var].flags & kDeclLocal) {
+        // A function's static local: named as the function names it.
+        u32 fn = 0;
+        for (u32 at = p->decls.data[var].scope, steps = 0; at > 1 && steps < 64; at = p->scopes.data[at].parent, ++steps) {
+            if (p->scopes.data[at].kind == ScopeKind::Function && p->scopes.data[at].owner != 0) {
+                fn = p->scopes.data[at].owner;
+                break;
+            }
+        }
+        return fn != 0 && sema_mangle_static_local(s, var, fn, var_inst, 0, m->out);
+    }
+    // (Its names are among those of the whole name, "?d@N@@3UD@2@A" after "N" was written, and no
+    // mark says it is this file's alone, as clang has it.)
+    const bool before = s->names_constants;
+    s->names_constants = true;
+    const bool ok = mangle_in_names(m, var, var_inst);
+    s->names_constants = before;
+    return ok;
+}
+
 bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
     Sema* s = m->s;
     if (depth > 8) return false;
@@ -913,36 +924,37 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 } else {
                     put(m, str_lit("$1"));
                 }
-                u32 var = static_cast<u32>(arg.value);
-                const Parser* p = s->p;
-                if (p->decls.data[var].flags & kDeclLocal) {
-                    // A function's static local: named as the function names it.
-                    u32 fn = 0;
-                    for (u32 at = p->decls.data[var].scope, steps = 0; at > 1 && steps < 64; at = p->scopes.data[at].parent, ++steps) {
-                        if (p->scopes.data[at].kind == ScopeKind::Function && p->scopes.data[at].owner != 0) {
-                            fn = p->scopes.data[at].owner;
-                            break;
-                        }
-                    }
-                    return fn != 0 && sema_mangle_static_local(s, var, fn, static_cast<u32>(arg.value >> 32), 0, m->out);
+                return put_variable_name(m, static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32));
+            }
+            if (arg.reserved == kArgSubobject) {
+                // An element or a member of a variable, "$C1?arr@@3PAHA00@" and "$61?om@@3UM@@Ay@@": "C" or "6" for each step, the
+                // last first, "1" and the variable's name, then "0" and the index, or the member's name, of each.
+                const u32 head = static_cast<u32>(arg.value);
+                const u32 count = s->targs.data[head].reserved2;
+                const TArg* steps = s->targs.data + head + 3;
+                if (m->auto_value) {
+                    put(m, str_lit("$M"));
+                    // (A parameter declared "auto&": the reference's type.)
+                    const QualType written = vt.kind == TypeKind::Pointer ? canonical(s, arg.type) : type_reference(s, canonical(s, arg.type), false);
+                    if (!put_type(m, written, false)) return false;
+                } else {
+                    put(m, str_lit("$"));
                 }
-                u32 var_inst = static_cast<u32>(arg.value >> 32);
-                u64 at = m->out->pos;
-                if (!(var_inst == 0 ? sema_mangle_constant(s, var, m->out) : sema_mangle(s, var, var_inst, m->out))) return false;
-                if (var_inst == 0 && own_namespace_variable(s, var)) {
-                    // (One that is this object file's alone, "static int Count;": marked so after its name.)
-                    char* text = reinterpret_cast<char*>(m->out->base);
-                    u64 end = m->out->pos;
-                    u64 after = at;
-                    while (after < end && text[after] != '@') ++after;
-                    if (after == end) return true;  // (a name of C's)
-                    ++after;
-                    put_own_mark(m);
-                    char mark[16] = {};
-                    u64 length = m->out->pos - end;
-                    std::memcpy(mark, text + end, length);
-                    std::memmove(text + after + length, text + after, end - after);
-                    std::memcpy(text + after, mark, length);
+                const u64 var = s->targs.data[head].value;
+                for (u32 i = count; i-- > 0;) put(m, steps[i].reserved2 == 0 ? 'C' : '6');
+                put(m, '1');
+                if (!put_variable_name(m, static_cast<u32>(var), static_cast<u32>(var >> 32))) return false;
+                for (u32 i = 0; i < count; ++i) {
+                    if (steps[i].reserved2 == 0) {
+                        put(m, '0');
+                        put_number(m, static_cast<i64>(steps[i].value));
+                        put(m, '@');
+                    } else {
+                        // (A member, or a base, of no template: its name.)
+                        const Decl& field = s->p->decls.data[static_cast<u32>(steps[i].value)];
+                        put_name(m, strtab_get(&s->p->pp->session->idents, StrId{field.name}));
+                        put(m, '@');
+                    }
                 }
                 return true;
             }
@@ -979,7 +991,14 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                         return true;
                     }
                 }
-                return mangle_function_part(m, fn, fn_inst);
+                const u32 outer_inst = m->inst;
+                const u32 outer_part = m->part_home;
+                m->inst = fn_inst;
+                m->part_home = 0;
+                const bool named = mangle_function(m, fn);
+                m->inst = outer_inst;
+                m->part_home = outer_part;
+                return named;
             }
             if (m->auto_value && (vt.kind == TypeKind::Builtin || vt.kind == TypeKind::Enum || arg.type == 0) && arg.reserved != kArgFloating) {
                 // A number, or nullptr, for a parameter declared "auto": "$M", its type, "0" and the number.
@@ -1413,6 +1432,39 @@ static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow, bool* is_mutable)
     return false;
 }
 
+// Whether parameter `param` is declared with "auto".
+static bool names_auto(Sema* s, u32 param) {
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end; ++tok) {
+        if (kw_at(s, tok) == Kw::auto_) return true;
+    }
+    return false;
+}
+
+// What the "auto" of a lambda's parameter stands for where the parameter's type is `arg`: X for "auto", "auto&" and "const auto&" of
+// an X, and "auto&&" of an rvalue; X& for "auto&&" of an lvalue. Of a pack, each element's (added to Sema::targs).
+static TArg auto_argument(Sema* s, u32 param, TArg arg) {
+    if (arg.kind == ArgKind::Pack) {
+        TArg pack = arg;
+        pack.value = (u64{s->targs.count} << 32) | pack_count(arg);
+        for (u32 i = 0; i < pack_count(arg); ++i) {
+            const TArg element = s->targs.data[pack_first(arg) + i];
+            s->targs.push(auto_argument(s, param, element));
+        }
+        return pack;
+    }
+    if (arg.kind != ArgKind::Type) return arg;
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    bool is_const = false;
+    bool forwards = false;
+    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) is_const = is_const || kw_at(s, tok) == Kw::const_;
+    for (u32 tok = sx->decl_first; tok < sx->decl_end; ++tok) forwards = forwards || tok_is(s, tok, Tok::AmpAmp);
+    const Type t = canonical_type(s, arg.type);
+    if (t.kind == TypeKind::RValueRef || (t.kind == TypeKind::LValueRef && !forwards)) arg.type = canonical(s, t.a);
+    if (is_const) arg.type = canonical(s, arg.type) & ~u32{kQualConst};
+    return arg;
+}
+
 // The whole name of the call operator of the lambda at `lambda` (not generic), in `inst`:
 // "??R<lambda_1>@?1??f@@YAHXZ@" and its type, as cl.exe writes it: "QEBA@" (the result is not written, deduced or not; clang has "?A?<auto>@@"
 // for a deduced one; "QEAA" for a mutable one), its parameters, and "Z" ("XZ" for none).
@@ -1437,8 +1489,46 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
         u32 written_less = skip_group(s, ln.tok, p->toks.count);
         if (written_less < p->toks.count && tok_is(s, written_less, Tok::Less)) is_generic = true;
     }
-    if (is_generic && !generic) return false;
-    put(m, is_generic ? str_lit("??$?R<auto>@") : str_lit("??R"));
+    // (The instance of its body for one call's types, which a class declared there is in: "??$?RH@", as clang has it.)
+    const u32 params = inst != 0 && is_generic ? s->insts.data[inst].call_params : 0;
+    bool bound = false;
+    if (params != 0) {
+        const u32 first = s->call_params.data[params - 1];
+        u32 own[8] = {};
+        const u32 own_count = lambda_template_params(s, lambda, own, 8);
+        for (u32 param = p->nodes.data[lambda].ref, i = 0; param != 0 && i < p->nodes.data[lambda].op && !bound; param = p->decls.data[param].next, ++i) bound = param == first;
+        for (u32 i = 0; i < own_count && !bound; ++i) bound = own[i] == first;
+    }
+    if (is_generic && !generic && !bound) return false;
+    const u32 call = inst;
+    if (bound) {
+        put(m, str_lit("??$?R"));
+        const Inst in = s->insts.data[inst];
+        // (A template's arguments have names and types numbered of their own.)
+        const Mangler outer = *m;
+        m->name_count = 0;
+        m->type_count = 0;
+        for (u32 pass = 0; pass < 2; ++pass) {
+            // Those written, "[]<class T>", then what each "auto" is.
+            for (u32 k = 0; k < in.bind_count; ++k) {
+                const u32 param = s->call_params.data[params - 1 + k];
+                if ((p->decls.data[param].kind == DeclKind::Param) != (pass == 1)) continue;
+                TArg arg = s->targs.data[in.first_bind + k];
+                if (pass == 1 && names_auto(s, param)) arg = auto_argument(s, param, arg);
+                else if (pass == 1) continue;
+                if (!put_template_arg(m, arg, 0)) return false;
+            }
+        }
+        std::memcpy(static_cast<void*>(m->names), outer.names, sizeof(outer.names));
+        std::memcpy(static_cast<void*>(m->name_insts), outer.name_insts, sizeof(outer.name_insts));
+        std::memcpy(static_cast<void*>(m->types), outer.types, sizeof(outer.types));
+        m->name_count = outer.name_count;
+        m->type_count = outer.type_count;
+        put(m, '@');
+        inst = in.parent;
+    } else {
+        put(m, is_generic ? str_lit("??$?R<auto>@") : str_lit("??R"));
+    }
     // (Its names and types are numbered with those around it, as clang's are, and the ones it
     // adds count after it: "?Visit@V@?1???R<lambda_0>@?0??0P@@UEAA_NPEB_W_N@Z@QEBA?A?<auto>@@XZ@UEAA_N01@Z".)
     u64 at = m->out->pos;
@@ -1453,13 +1543,9 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
     put(m, '@');
     const Node& ln = p->nodes.data[lambda];
     u32 param = ln.ref;
-    for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {
-        QualType type = param != 0 ? decl_type(s, param, inst) : 0;
-        if (type == 0 || is_unresolved(s, type)) {
-            if (!is_generic) return false;
-            put(m, str_lit("<auto>@"));
-            continue;
-        }
+    u32 written = 0;
+    const auto put_parameter = [&](QualType type) {
+        ++written;
         // A type written before, of more than one character, is written by its place.
         QualType key = canonical(s, type);
         bool seen = false;
@@ -1469,12 +1555,35 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
                 seen = true;
             }
         }
-        if (seen) continue;
+        if (seen) return true;
         u64 before = m->out->pos;
         if (!put_type(m, key, true)) return false;
         if (m->out->pos - before > 1 && m->type_count < 10) m->types[m->type_count++] = key;
+        return true;
+    };
+    for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {
+        QualType type = param != 0 ? decl_type(s, param, call) : 0;
+        TArg given = {};
+        if (bound && (type == 0 || is_unresolved(s, type)) && find_whole_binding(s, call, param, &given)) {
+            if (given.kind == ArgKind::Pack) {
+                // (A pack: a parameter for each of its elements.)
+                for (u32 k = 0; k < pack_count(given); ++k) {
+                    const TArg element = s->targs.data[pack_first(given) + k];
+                    if (element.kind != ArgKind::Type || element.type == 0 || !put_parameter(element.type)) return false;
+                }
+                continue;
+            }
+            if (given.kind == ArgKind::Type) type = given.type;
+        }
+        if (type == 0 || is_unresolved(s, type)) {
+            if (!is_generic) return false;
+            put(m, str_lit("<auto>@"));
+            ++written;
+            continue;
+        }
+        if (!put_parameter(type)) return false;
     }
-    put(m, ln.op == 0 ? str_lit("XZ") : str_lit("@Z"));
+    put(m, written == 0 ? str_lit("XZ") : str_lit("@Z"));
     return true;
 }
 
@@ -1758,9 +1867,9 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 if (c.d == 0 && shared_namespace(p, d.scope)) put_own_mark(m);
                 return put_scope(m, c.a, c.d);
             }
-            if (own_name == 0 && c.kind == TypeKind::Record && c.d == 0) {
+            if (own_name == 0 && c.kind == TypeKind::Record && (c.d == 0 || ((d.flags & kDeclLocal) && p->scopes.data[d.scope].kind != ScopeKind::Class))) {
                 // A class with no name that a declaration after it is declared with.
-                Str named = unnamed_type_name(s, c.a);
+                Str named = unnamed_type_name(s, c.a, c.d);
                 if (named.len == 0) return false;
                 const char* key = sema_class_keyword(s, c.a);
                 put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');
@@ -3319,7 +3428,7 @@ static u32 specialization_member(Sema* s, u32 decl, u32 inst) {
 
 u32 sema_specialization_member(Sema* s, u32 decl, u32 inst) { return specialization_member(s, decl, inst); }
 
-static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
+static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out, Mangler* within) {
     const Parser* p = s->p;
     // (Named as the explicit specialization's member it defines.)
     if (u32 own = specialization_member(s, decl, inst); own != 0) return sema_mangle(s, own, inst, out) || sema_mangle(s, own, 0, out);
@@ -3376,6 +3485,13 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
     m.s = s;
     m.out = out;
     m.inst = inst;
+    if (within != nullptr) {
+        for (u32 i = 0; i < within->name_count; ++i) {
+            m.names[i] = within->names[i];
+            m.name_insts[i] = within->name_insts[i];
+        }
+        m.name_count = within->name_count;
+    }
     u64 start = out->pos;
     bool ok = false;
     // A function declared static is the translation unit's own, and is mangled whatever
@@ -3416,8 +3532,21 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
         ok = mangle_variable(&m, decl);
     }
     if (!ok) out->pos = start;
+    if (ok && within != nullptr) {
+        for (u32 i = 0; i < m.name_count; ++i) {
+            within->names[i] = m.names[i];
+            within->name_insts[i] = m.name_insts[i];
+        }
+        within->name_count = m.name_count;
+    }
     return ok;
 }
+
+namespace {
+
+bool mangle_in_names(Mangler* m, u32 decl, u32 inst) { return mangle_uncached(m->s, decl, inst, m->out, m); }
+
+}  // namespace
 
 // A name, once found, is kept: the generator asks for a function's again at every call of it.
 // (One not found is not: it may be once more of the program is known.)
@@ -3429,7 +3558,7 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
         return true;
     }
     u64 start = out->pos;
-    if (!mangle_uncached(s, decl, inst, out)) return false;
+    if (!mangle_uncached(s, decl, inst, out, nullptr)) return false;
     u32 len = static_cast<u32>(out->pos - start);
     u64 at = s->mangled_text.count;
     s->mangled_text.append(reinterpret_cast<const char*>(out->base) + start, len);

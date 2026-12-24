@@ -15,6 +15,8 @@ namespace {
 
 // Instructions of a callee, less what the call itself would take, up to which it is copied.
 constexpr i32 SIZE_PLAIN = 45, SIZE_HINT = 65, SIZE_ONLY_ONCE = 400, SIZE_COLD = 0;
+// For a call in a clean-up. It seldom runs, but an object whose destructor is copied in need not be in memory.
+constexpr i32 SIZE_CLEAN_UP = 25;
 // A function that has grown to this many takes in only what must be.
 constexpr u32 SIZE_CALLER = 20000;
 // Bytes of stack slots that a function takes in. A slot of a callee is there for as long as the caller runs, also when
@@ -169,6 +171,7 @@ u32 size_here(Opt* o, const View& v, const Inst& inst, const Function& f) {
                     if (values[i].kind == NUMBER) continue;
                 }
             }
+            if (is_slot_mark(x)) continue;
             size += inst_size(o, extra, x);
             if (x.op == OP_LOAD || x.op == OP_STORE) {
                 if (const Value to = of(x.op == OP_LOAD ? x.a : x.b, T_PTR); to.kind == SLOT) saved[to.number]++;
@@ -199,6 +202,13 @@ u32 size_here(Opt* o, const View& v, const Inst& inst, const Function& f) {
     return size;
 }
 
+// Whether a call is made in a clean-up and to what is `noexcept`. What a clean-up throws ends the program (the C++ runtime sees to it),
+// so its body needs no pads there.
+bool ends_anyway(const Opt* o, const View& v, const Inst& inst, u32 callee) {
+    const Operand funclet = call_words(v.extra, inst)->funclet;
+    return inst.op == OP_CALL && is_value(funclet) && v.insts[op_payload(funclet) - 1].op == OP_CLEANUPPAD && o->info[callee].only_ends;
+}
+
 // Whether a call is replaced by the body of what it calls. `cold`: where it is, the program seldom is.
 bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size, u32 taken_in, u32* callee) {
     Module* m = o->m;
@@ -222,7 +232,7 @@ bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size,
     u32 theirs = s.attrs ? m->fn_attrs.data[s.attrs].flags : 0, own_attrs = m->symbols.data[self.symbol].attrs;
     u32 ours = own_attrs ? m->fn_attrs.data[own_attrs].flags : 0;
     if ((theirs & (FA_AVX | FA_F16C)) & ~ours) return false;
-    if (to.has_pads && call->funclet && inst.op == OP_CALL) return false;       // (where would its own unwind to?)
+    if (to.has_pads && call->funclet && inst.op == OP_CALL && !ends_anyway(o, v, inst, s.body)) return false;       // (where would its own unwind to?)
     if (inst.op == OP_INVOKE && to.pad_calls && to.inner_unwind) return false;
     *callee = s.body;
     if (to.always) return true;
@@ -231,6 +241,7 @@ bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size,
     i32 size = static_cast<i32>(to.size) - call_size;
     i32 most = cold ? SIZE_COLD : to.only_once ? SIZE_ONLY_ONCE : to.hint ? SIZE_HINT : SIZE_PLAIN;
     if (to.straight) most += most / 2;
+    if (is_value(call->funclet) && v.insts[op_payload(call->funclet) - 1].op == OP_CLEANUPPAD) most = SIZE_CLEAN_UP;
     if (caller_size > SIZE_CALLER) most = SIZE_COLD;
     if (size > most && most && size <= most * static_cast<i32>(LOOKED_AT) && call->arg_count) {
         const u32 here = size_here(o, v, inst, body);
@@ -255,7 +266,8 @@ u32 first_note(Slice<const DebugNote> notes, const Block& block) {
 }
 
 // Copies instruction `i` of a frame. Its phis' pairs and the blocks it names wait for the end.
-u32 copy(Inliner* n, u32 frame, u32 i, u32 loc) {
+// `ends`: an exception is not to be handled, as ends_anyway says.
+u32 copy(Inliner* n, u32 frame, u32 i, u32 loc, bool ends) {
     Opt* o = n->o;
     Body* out = n->out;
     const Frame& f = n->frames.data[frame];
@@ -272,7 +284,14 @@ u32 copy(Inliner* n, u32 frame, u32 i, u32 loc) {
     for (Operand* slot : o->slots) {
         if (is_value(*slot)) *slot = f.map[op_payload(*slot) - 1];
     }
-    if (op_is_terminator(inst->op)) {
+    if (ends && inst->op == OP_INVOKE) {
+        CallWords* call = reinterpret_cast<CallWords*>(out->extra.data + inst->a);
+        inst->op = OP_CALL;
+        FnAttr attrs = n->m->fn_attrs.data[call->fn_attrs];
+        attrs.flags |= FA_NOUNWIND;
+        call->fn_attrs = n->m->fn_attrs.push(attrs);
+        put_br(n, &f.first_new[call->normal], loc);
+    } else if (op_is_terminator(inst->op)) {
         o->block_slots.clear();
         inst_successor_slots(out->extra.data, inst, &o->block_slots);
         for (u32* slot : o->block_slots) n->patches.push(BlockPatch{word_of(out, slot), &f.first_new[*slot]});
@@ -319,6 +338,23 @@ u32 line_here(Module* m, SiteLines* lines, u32 loc) {
     return here;
 }
 
+// Marks where the slots of a callee that is copied in are first in use, or no longer. (Not those with marks of their own: the
+// slots of what the callee had copied in.)
+void mark_slots(Inliner* n, const Site& site, u8 which, u32 loc) {
+    const Function& callee = n->m->functions.data[site.callee];
+    const Block& entry = n->m->blocks.data[callee.first_block];
+    u32 slot = site.first_slot;
+    for (u32 k = entry.first_inst; k < entry.first_inst + entry.inst_count; k++) {
+        const Inst& inst = n->m->insts.data[callee.first_inst + k];
+        if (inst.op != OP_ALLOCA) continue;
+        slot++;
+        if (inst.sub || inst.a) continue;
+        Inst mark = make_inst(OP_STORE, inst.type, op_const(C_UNDEF), op_value(slot));
+        mark.sub = which;
+        body_put(n->out, mark, loc);
+    }
+}
+
 // Writes the callee of a site where the call is; what the call returned is `*result`.
 void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand* result) {
     Opt* o = n->o;
@@ -349,6 +385,14 @@ void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand*
     Array<u32> order = {};
     order.init(o->scratch, v.block_count);
     order_blocks(o, v, &order);
+    const bool ends = ends_anyway(o, caller.v, call_inst, site->callee);
+    if (ends) {
+        u32 kept = 0;
+        for (u32 b : order) {
+            if (v.insts[v.blocks[b].first_inst].op != OP_CLEANUPPAD) order.data[kept++] = b;
+        }
+        order.count = kept;
+    }
     u32 returns = 0;
     for (u32 b : order) returns += block_end(v, b).op == OP_RET;
     // The one return at the very end just goes on into what follows.
@@ -360,6 +404,7 @@ void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand*
     TypeId type = T_VOID;
     const Slice<const DebugNote> notes = {m->debug_notes.data + callee.first_debug_note, lines.site ? callee.debug_note_count : 0};
     const u32 first_var = o->vars.count + n->vars.count;
+    mark_slots(n, *site, SLOT_STARTS, loc);
     for (u32 b : order) {
         if (b != 0) body_open(out);
         f.first_new[b] = cur_block(n);
@@ -379,7 +424,7 @@ void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand*
                 if (!falls_out) put_br(n, after, loc);
                 continue;
             }
-            u32 at = copy(n, frame, i, locs ? line_here(m, &lines, locs[i]) : 0);
+            u32 at = copy(n, frame, i, locs ? line_here(m, &lines, locs[i]) : 0, ends);
             f.map[i] = op_value(at + 1);
             Inst* put = &out->insts.data[at];
             u32* x = out->extra.data;
@@ -431,6 +476,7 @@ void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand*
     }
     if (falls_out) {
         *result = returned[0].value;
+        mark_slots(n, *site, SLOT_ENDS, loc);
         return;
     }
     // (With no return, what follows is a block nothing goes to.)
@@ -447,6 +493,7 @@ void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand*
         }
         *result = op_value(body_put(out, make_inst(OP_PHI, type, x, return_count), loc) + 1);
     }
+    mark_slots(n, *site, SLOT_ENDS, loc);
 }
 
 // The pairs of the phis that were copied, now that every value and block has its number.
@@ -539,7 +586,9 @@ bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality) {
         const Block& entry = m->blocks.data[f.first_block];
         for (u32 k = entry.first_inst; k < entry.first_inst + entry.inst_count; k++) {
             const Inst& inst = m->insts.data[f.first_inst + k];
-            if (inst.op == OP_ALLOCA) body_put(out, inst, 0);
+            if (inst.op != OP_ALLOCA) continue;
+            const u32 at = body_put(out, inst, 0);
+            if (!inst.a) out->insts.data[at].sub = SLOT_HAS_MARKS;
         }
     }
     for (u32 b : order) {
@@ -551,7 +600,7 @@ bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality) {
             u32 loc = in.locs ? in.locs[i] : 0;
             take_notes(n, 0, in.notes, &note, i, 0);
             if (!n->site_of[i]) {
-                caller.map[i] = op_value(copy(n, 0, i, loc) + 1);
+                caller.map[i] = op_value(copy(n, 0, i, loc, false) + 1);
                 continue;
             }
             splice(n, n->site_of[i] - 1, in.insts[i], loc, &caller.map[i]);

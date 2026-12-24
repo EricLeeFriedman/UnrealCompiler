@@ -60,7 +60,15 @@ Entity entity_of(const BasePlace& base) { return Entity{base.decl, base.inst}; }
 // ---- bases ----------------------------------------------------------------------------------
 
 // The direct bases of class definition `def` in `inst`, read from its base clause.
+static bool read_bases_bound(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, Why* why);
 bool read_bases(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, Why* why) {
+    // (Of a class of a generic lambda's body, "struct S : Tag<decltype(x)>... {}": with the types of its call.)
+    const u32 call_subs = bind_call_subs(s, inst);
+    const bool read = read_bases_bound(s, def, inst, out, cap, count, why);
+    s->pack_subs.truncate(s->pack_subs.count - call_subs);
+    return read;
+}
+static bool read_bases_bound(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, Why* why) {
     *count = 0;
     const DeclSyntax* sx = syntax_or_null(s, def);
     if (sx == nullptr || sx->spec_end == 0) return fail(why, Why::Syntax);

@@ -971,6 +971,8 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                     if (sub.arg.kind == ArgKind::Type && sub.arg.type != 0 && !is_unresolved(s, sub.arg.type)) return sub.arg.type;
                     break;
                 }
+                TArg bound = {};
+                if (find_binding(s, e->env.inst, n.ref, &bound) && bound.kind == ArgKind::Type) return bound.type;
                 return decl_type(s, n.ref, e->env.inst);
             }
             if (kind == DeclKind::TemplateValueParam) {
@@ -982,7 +984,8 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 if (arg.reserved == kArgObject || (arg.reserved == kArgParamObject && arg.reserved2 == 0)) return arg.type;
                 // (One declared "auto": the value's own type, which an element of a pack of them has apart from the others.)
                 if (arg.reserved == kArgFloating || (arg.reserved == 0 && arg.reserved2 == kArgAutoType)) return arg.type;
-                if (arg.reserved != kArgVariable) return 0;
+                if (arg.reserved != kArgVariable && arg.reserved != kArgSubobject) return 0;
+                if (canonical_type(s, arg.type).kind == TypeKind::LValueRef) return canonical_type(s, arg.type).a;
                 return canonical_type(s, arg.type).kind == TypeKind::Pointer ? 0 : arg.type;
             }
             if (kind != DeclKind::Var && kind != DeclKind::Field) return 0;
@@ -1620,6 +1623,16 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                 if (arg.kind == ArgKind::Dependent && static_cast<Why>(arg.value) != Why::None) return fail(e, static_cast<Why>(arg.value));
                 if (arg.kind != ArgKind::Value) return fail(e, Why::Dependent);
                 if (arg.reserved == kArgUuid) return fail(e, Why::Constant);  // (an address: not held)
+                if (arg.reserved == kArgSubobject) {
+                    // An element or a member it refers to: as it was written. (Its address: not held.)
+                    if (canonical_type(s, arg.type).kind == TypeKind::Pointer) return fail(e, Why::Constant);
+                    const u64 written = s->targs.data[static_cast<u32>(arg.value) + 2].value;
+                    const Env outer = e->env;
+                    e->env = Env{static_cast<u32>(written >> 32), 0};
+                    const bool read = eval(e, static_cast<u32>(written), out, depth + 1);
+                    e->env = outer;
+                    return read;
+                }
                 if (arg.reserved == kArgVariable) {
                     // A variable it refers to: that variable. (Its address: not held.)
                     if (canonical_type(s, arg.type).kind == TypeKind::Pointer) return fail(e, Why::Constant);
@@ -10817,6 +10830,8 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             // sizeof...(Ts): the parameter is the token inside the parentheses.
             u32 name_tok = n.tok + 3;
             u32 decl = name_tok < s->p->toks.count && tok_is(s, n.tok + 1, Tok::Ellipsis) ? s->p->tok_ref.data[name_tok] : 0;
+            // (Of a lambda's capture pack: as long as the pack it is made from.)
+            decl = init_capture_source(s->p, decl);
             if (decl != 0 && s->p->decls.data[decl].kind == DeclKind::Param && (s->p->decls.data[decl].flags & kDeclPack)) {
                 // (A lambda's "auto&&... Values", bound for one call: how many it is given.)
                 for (u32 i = s->pack_subs.count; i-- > 0;) {
@@ -11164,7 +11179,9 @@ bool enumerator_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 if (init != 0) {
                     Eval e = {s, Env{inst, one}, Why::None, nullptr, 0};
                     Value v = {};
+                    const u32 call_subs = bind_call_subs(s, inst);
                     ok = eval_operand(&e, init, Tok::None, &v, 1) && !is_record_value(s, v);
+                    s->pack_subs.truncate(s->pack_subs.count - call_subs);
                     reason = e.why;
                     if (ok) bits = v.is_unsigned || v.width == 64 ? v.bits : static_cast<u64>(value_signed(v));
                 } else if (have_previous) {
@@ -11558,7 +11575,11 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     Eval e = {s, env, Why::None, nullptr, 0};
     // (A floating value is the evaluator's own: what asks for a value here reads its bits as
     // an integer's.)
-    if (eval(&e, node, out, 0) && !own_kind(s, *out)) return true;
+    // (In a class of a generic lambda's body, "int c[sizeof...(x)];": with the types of its call.)
+    const u32 call_subs = bind_call_subs(s, env.inst);
+    const bool known = eval(&e, node, out, 0) && !own_kind(s, *out);
+    s->pack_subs.truncate(s->pack_subs.count - call_subs);
+    if (known) return true;
     *why = e.why == Why::None ? Why::Constant : e.why;
     return false;
 }

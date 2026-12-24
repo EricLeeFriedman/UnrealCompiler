@@ -465,6 +465,7 @@ void find_uses(Rebuild* r) {
                 }
                 case OP_LOAD: find_access(r, i, b, inst.a, AC_LOAD); break;
                 case OP_STORE:
+                    if (inst.sub) break;
                     escape(r, i, b, inst.a);
                     find_access(r, i, b, inst.b, AC_STORE);
                     break;
@@ -907,6 +908,26 @@ bool join_bits(Rebuild* r, u32 at) {
     return true;
 }
 
+// Some bits of a number that was cut off and is widened again, the last instruction: cut off where it is wanted, if at all. Then the mask
+// is seen by what follows, as the next one with a bit-field.
+bool widen_mask(Rebuild* r, u32 at) {
+    Body* out = r->out;
+    Module* m = r->m;
+    const Inst wide = out->insts.data[at];
+    const u32 bits = int_bits(m, wide.type), narrow = int_bits(m, wide.b);
+    i64 mask = 0;
+    if (!is_value(wide.a) || !bits || bits > 64 || !narrow) return false;
+    const Inst masked = out->insts.data[op_payload(wide.a) - 1];
+    if (masked.op != OP_AND || !is_value(masked.a) || !int_value(m, masked.b, wide.b, &mask)) return false;
+    const Inst cut = out->insts.data[op_payload(masked.a) - 1];
+    if (cut.op != OP_TRUNC || !int_bits(m, cut.b) || int_bits(m, cut.b) < bits || int_bits(m, cut.b) > 64 || !opt_may(r->o, OPT_FOLD)) return false;
+    body_truncate(out, at);
+    r->sides.truncate(at);
+    const Operand of = cut.b == wide.type ? cut.a : make(r, OP_TRUNC, wide.type, cut.a, cut.b);
+    put(r, make_inst(OP_AND, wide.type, of, int_operand(m, wide.type, static_cast<i64>(static_cast<u64>(mask) & mask_of(narrow)))));
+    return true;
+}
+
 // "(x | some) & others", the last instruction, as "(x & others) | (some & others)": constants that follow each other,
 // as where one bit-field after another is written, then come together.
 bool mask_first(Rebuild* r, u32 at) {
@@ -1126,7 +1147,22 @@ Operand answer(const Rebuild* r, const Inst& test) {
         if (truth == 0) continue;
         if (const u32 is = follows(r, test, r->out->insts.data[at], truth == 2)) return op_imm(is - 1);
     }
+    // (Of a number without a sign, what is known of it as one with a sign.)
+    i64 with = 0;
+    if ((test.sub == P_ULT || test.sub == P_UGE) && int_value(r->m, test.b, test.type, &with) && with > 0 && is_not_negative(r->o, r->out, test.a, test.type)) {
+        Inst again = test;
+        again.sub = test.sub == P_ULT ? P_SLT : P_SGE;
+        return answer(r, again);
+    }
     return 0;
+}
+
+// Whether a number has no sign, by how it was made or by the branches that led here.
+bool is_never_negative(const Rebuild* r, Operand value, TypeId type) {
+    if (is_not_negative(r->o, r->out, value, type)) return true;
+    Inst test = make_inst(OP_ICMP, type, value, op_imm(0));
+    test.sub = P_SGE;
+    return opt_on(r->o, OPT_BRANCH) && answer(r, test) == op_imm(1);
 }
 
 // The value of the instruction just written: folded, or one there is, or itself.
@@ -1135,7 +1171,7 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Operand value = 0;
     const u8 op = out->insts.data[at].op;
     if (opt_on(r->o, OPT_FOLD)) {
-        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && compare_in_place(r, at)) || (op == OP_AND && mask_first(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
+        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && compare_in_place(r, at)) || (op == OP_AND && mask_first(r, at)) || (op == OP_ZEXT && widen_mask(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
         for (u32 tries = 0; tries < 4 && !value; tries++) {
             Inst before = out->insts.data[at];
             value = fold_inst(r->o, out, &out->insts.data[at]);
@@ -1759,29 +1795,52 @@ Operand one_value(const Rebuild* r, u32 b, u32 k) {
     return any && !is_there(r, value, b) ? 0 : value;
 }
 
-// Whether phi `i` of `in`, at the head of a loop, starts at no less than zero on each way in and is only added to on each
-// way round.
-bool counts_up(Rebuild* r, u32 b, u32 i) {
+// The largest that `next`, of phi `i` of `in`, may be on the way round that comes from `from` to block `to`, by the test at its end:
+// "next < 4". All ones when it says nothing.
+u64 most_on_way(const Rebuild* r, Operand next, u64 at_first, i64 step, TypeId type, u32 from, u32 to) {
+    const Block& block = r->in.blocks[from];
+    const Inst& end = r->in.insts[block.first_inst + block.inst_count - 1];
+    if (end.op != OP_CONDBR || end.b == end.type || !is_value(end.a)) return ~u64{0};
+    const Inst& test = r->in.insts[op_payload(end.a) - 1];
+    i64 with = 0;
+    if (test.op != OP_ICMP || test.a != next || test.type != type || !int_value(r->m, test.b, type, &with) || with <= 0) return ~u64{0};
+    const u8 p = end.b == to ? test.sub : opposite(test.sub);
+    const u64 end_of_it = static_cast<u64>(with);
+    if (p == P_SLT || p == P_ULT) return end_of_it - 1;
+    if (p == P_SLE || p == P_ULE) return end_of_it;
+    return p == P_NE && step == 1 && at_first < end_of_it ? end_of_it - 1 : ~u64{0};
+}
+
+// What the flags of a phi say of the largest it is given.
+u16 most_flags(u64 most) { return most < PHI_MOST_MASK ? static_cast<u16>((most + 1) << PHI_MOST_SHIFT | PHI_NOT_NEGATIVE) : u16{0}; }
+
+// What is known of phi `i` of `in`, at the head of a loop, as flags of it: it has no sign when it starts at no less than zero on
+// each way in and is only added to on each way round.
+u16 counts_up(Rebuild* r, u32 b, u32 i) {
     const Inst& phi = r->in.insts[i];
     const u32 bits = int_bits(r->m, phi.type);
-    if (bits < 8 || bits > 64) return false;
+    if (bits < 8 || bits > 64 || phi.type == T_PTR) return 0;
     const u32* pairs = r->in.extra + phi.a;
+    u64 most = 0;  // (the ways in come first, below)
+    for (u32 k = 0; k < phi.b; k++) {
+        const Operand v = pairs[2 * k];
+        if (r->g.place[pairs[2 * k + 1]] >= b) continue;  // (or never runs)
+        if (is_value(v) && !r->map[op_payload(v) - 1]) return 0;
+        if (!is_not_negative(r->o, r->out, get(r, v), phi.type)) return 0;
+        most = max_of(most, most_of(r->o, r->out, get(r, v), phi.type));
+    }
+    const u64 at_first = most;
     for (u32 k = 0; k < phi.b; k++) {
         const Operand v = pairs[2 * k];
         const u32 from = r->g.place[pairs[2 * k + 1]];
-        if (from == OPT_NONE) continue;
-        if (from < b) {
-            if (is_value(v) && !r->map[op_payload(v) - 1]) return false;
-            if (!is_not_negative(r->o, r->out, get(r, v), phi.type)) return false;
-            continue;
-        }
-        if (v == op_value(i + 1)) continue;
+        if (from == OPT_NONE || from < b || v == op_value(i + 1)) continue;
         i64 more = 0;
-        if (!is_value(v)) return false;
+        if (!is_value(v)) return 0;
         const Inst& sum = r->in.insts[op_payload(v) - 1];
-        if (sum.op != OP_ADD || !(sum.flags & F_NSW) || sum.a != op_value(i + 1) || !int_value(r->m, sum.b, phi.type, &more) || more < 0) return false;
+        if (sum.op != OP_ADD || !(sum.flags & F_NSW) || sum.a != op_value(i + 1) || !int_value(r->m, sum.b, phi.type, &more) || more < 0) return 0;
+        most = max_of(most, most_on_way(r, v, at_first, more, phi.type, pairs[2 * k + 1], r->g.order.data[b]));
     }
-    return true;
+    return static_cast<u16>(PHI_NOT_NEGATIVE | most_flags(most));
 }
 
 // Whether phi `k` of a block all of whose edges are written is given the same computation on each, of what is there before:
@@ -1806,6 +1865,15 @@ Inst one_computation(const Rebuild* r, u32 b, u32 k) {
         made.flags &= other.flags;
     }
     return made;
+}
+
+// The flags of a phi with these ways in.
+u16 most_given(const Rebuild* r, const u32* words, u32 pairs, TypeId type) {
+    const u32 bits = int_bits(r->m, type);
+    if (bits < 8 || bits > 64 || type == T_PTR) return 0;
+    u64 most = 0;
+    for (u32 e = 0; e < pairs && most < PHI_MOST_MASK; e++) most = max_of(most, most_of(r->o, r->out, words[2 * e], type));
+    return most_flags(most);
 }
 
 void write_phis(Rebuild* r, u32 b, bool header) {
@@ -1833,13 +1901,14 @@ void write_phis(Rebuild* r, u32 b, bool header) {
             u32* words = x->push_n(pairs * 2);
             if (header) {
                 memset(words, 0, u64{pairs} * 8);
-                if (k < r->in_phis[b] && counts_up(r, b, first + k)) r->out->insts.data[at].flags = PHI_NOT_NEGATIVE;
+                if (k < r->in_phis[b]) r->out->insts.data[at].flags = counts_up(r, b, first + k);
                 r->headers.push(HeaderPhi{at, b, k});
             } else {
                 for (u32 e = 0; e < pairs; e++) {
                     words[2 * e] = edge[u64{e} * width + 1 + k];
                     words[2 * e + 1] = edge[u64{e} * width];
                 }
+                r->out->insts.data[at].flags = most_given(r, words, pairs, phi_type(r, b, k));
             }
             value = op_value(at + 1);
         }
@@ -1926,6 +1995,37 @@ bool is_never_read(const Rebuild* r, Operand address) {
     return !s.read && !s.escaped && !s.split && opt_may(r->o, OPT_PROMOTE);
 }
 
+// A copy of what is known is as many stores of it: read whole where it was just written in parts, the processor would wait until the parts
+// are in the cache. And what is stored that way can be known, and written over, by itself.
+bool write_known(Rebuild* r, const CallArg* args, u64 size) {
+    constexpr u32 MOST_KNOWN = 6;
+    constexpr u64 MOST_BYTES = 64;
+    if (args[1].type != T_PTR || size > MOST_BYTES) return false;
+    const Where from = where_is(r, get(r, args[1].value), size);
+    Known parts[MOST_KNOWN] = {};
+    u32 count = 0;
+    for (u64 at = 0; at < size;) {
+        const i64 offset = from.offset + static_cast<i64>(at);
+        const Known* part = nullptr;
+        for (u32 k = 0; k < r->known_count && !part; k++) {
+            const Known& known = r->known[k];
+            if (known.base == from.base && known.offset == offset && known.type != T_VOID && known.size && known.size <= size - at) part = &known;
+        }
+        if (!part || count == (size > 16 ? MOST_KNOWN : 2)) return false;
+        parts[count++] = *part;
+        at += part->size;
+    }
+    if (!opt_may(r->o, OPT_FORWARD)) return false;
+    const Operand to = get(r, args[0].value);
+    u64 at = 0;
+    for (u32 k = 0; k < count; k++) {
+        const Operand address = at ? make(r, OP_PTRADD, T_I64, to, int_operand(r->m, T_I64, static_cast<i64>(at))) : to;
+        store(r, parts[k].type, parts[k].value, address, align_flags(r->m, args[0].attrs, at));
+        at += parts[k].size;
+    }
+    return true;
+}
+
 // memcpy, memmove, memset. False when it stays a call.
 bool write_copy(Rebuild* r, u32 i) {
     Module* m = r->m;
@@ -1974,6 +2074,7 @@ bool write_copy(Rebuild* r, u32 i) {
     if (!opt_on(r->o, OPT_FORWARD) || call->arg_count != 4 || args[0].type != T_PTR || !int_value(m, get(r, args[2].value), args[2].type, &size) ||
         !int_value(m, args[3].value, T_I1, &is_volatile) || is_volatile) return false;
     if (size == 0) return true;
+    if (!is_set && size > 0 && write_known(r, args, static_cast<u64>(size))) return true;
     if (size > 16 || !is_pow2(static_cast<u64>(size))) return false;
     TypeId type = size == 1 ? T_I8 : size == 2 ? T_I16 : size == 4 ? T_I32 : size == 8 ? T_I64 : type_vector(m, T_I64, 2);
     Operand moved = 0;
@@ -2170,8 +2271,22 @@ void write_call(Rebuild* r, u32 i) {
         i64 size = 0;
         bool known = int_value(m, out_args[2].value, out_args[2].type, &size) && size >= 0;
         const Where to = where_is(r, out_args[0].value, known ? static_cast<u64>(size) : ~u64{0});
+        // (What was known where it is read is so where it is written.)
+        Known copied[8] = {};
+        u32 count = 0;
+        const Where from = where_is(r, intrinsic == I_MEMSET ? out_args[0].value : out_args[1].value, to.size);
+        for (u32 k = 0; k < r->known_count && count < 8 && known && intrinsic != I_MEMSET; k++) {
+            const Known& x = r->known[k];
+            if (x.base == from.base && x.type != T_VOID && x.offset >= from.offset && x.offset + static_cast<i64>(x.size) <= from.offset + size) copied[count++] = x;
+        }
         forget(r, to);
         if (zeroes) remember(r, to, T_VOID, 0);
+        for (u32 k = 0; k < count; k++) {
+            Where w = to;
+            w.offset += copied[k].offset - from.offset;
+            w.size = copied[k].size;
+            remember(r, w, copied[k].type, copied[k].value);
+        }
         return;
     }
     if (!(flags & SYM_READS)) forget_shared(r);
@@ -2179,9 +2294,7 @@ void write_call(Rebuild* r, u32 i) {
 
 void write_br(Rebuild* r, u32 block) { put(r, make_inst(OP_BR, T_VOID, block, 0)); }
 
-void write_condbr(Rebuild* r, const Inst& inst) {
-    Operand condition = get(r, inst.a);
-    u32 yes = inst.b, no = inst.type;
+void write_condbr(Rebuild* r, Operand condition, u32 yes, u32 no, u16 flags) {
     if (opt_on(r->o, OPT_BRANCH)) {
         for (u32 steps = 0; steps < 8 && is_value(condition); steps++) {
             const Inst& made = r->out->insts.data[op_payload(condition) - 1];
@@ -2217,7 +2330,7 @@ void write_condbr(Rebuild* r, const Inst& inst) {
         }
     }
     u32 at = put(r, make_inst(OP_CONDBR, no, tested, yes));
-    r->out->insts.data[at].flags = inst.flags;
+    r->out->insts.data[at].flags = flags;
     if (yes == no) return;
     if (u32 s = r->g.place[yes]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, tested, 2};
     if (u32 s = r->g.place[no]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, tested, 1};
@@ -2240,7 +2353,31 @@ void write_switch(Rebuild* r, u32 i) {
         write_br(r, to);
         return;
     }
-    copy(r, i);
+    const u32 at = copy(r, i);
+    if (!opt_on(r->o, OPT_BRANCH)) return;
+    // (A number that goes where all others do needs no mention, and with one left it is a compare.)
+    u32* y = r->out->extra.data + r->out->insts.data[at].b;
+    u32 left = 0;
+    for (u32 k = 0; k < y[1]; k++) {
+        if (y[3 + 2 * k] == y[0]) continue;
+        y[2 + 2 * left] = y[2 + 2 * k];
+        y[3 + 2 * left++] = y[3 + 2 * k];
+    }
+    if (left == y[1] && left != 1) return;
+    r->o->stats->changes++;
+    y[1] = left;
+    if (left > 1) return;
+    const u32 others = y[0], number = y[2], to = y[3];
+    body_truncate(r->out, at);
+    r->sides.truncate(at);
+    if (!left) {
+        write_br(r, others);
+        return;
+    }
+    const u32 before = r->out->extra.count;
+    Inst test = make_inst(OP_ICMP, inst.type, on, number);
+    test.sub = P_EQ;
+    write_condbr(r, known_now(r, settle(r, put(r, test), before)), to, others, 0);
 }
 
 // An index into structs of a size that is not 1, 2, 4 or 8 is multiplied by an instruction of its own, so that
@@ -2345,6 +2482,13 @@ void write_inst(Rebuild* r, u32 i) {
             r->map[i] = load(r, inst.type, get(r, inst.a), inst.flags);
             return;
         case OP_STORE:
+            if (inst.sub) {
+                if (split(inst.b) || is_never_read(r, inst.b)) return;
+                const Inst mark = {OP_STORE, inst.sub, 0, inst.type, inst.a, get(r, inst.b)};
+                put(r, mark);
+                forget(r, where_is(r, mark.b, type_store_size(r->m, inst.type)));
+                return;
+            }
             if (const Slot* s = split(inst.b)) {
                 const u64 at = static_cast<u64>(r->at[op_payload(inst.b) - 1]);
                 const Operand value = get(r, inst.a);
@@ -2380,7 +2524,7 @@ void write_inst(Rebuild* r, u32 i) {
             }
             return;
         }
-        case OP_CONDBR: write_condbr(r, inst); return;
+        case OP_CONDBR: write_condbr(r, get(r, inst.a), inst.b, inst.type, inst.flags); return;
         case OP_SWITCH: write_switch(r, i); return;
         case OP_ATOMICRMW: case OP_CMPXCHG: case OP_FENCE: case OP_VA_ARG: case OP_CATCHPAD: case OP_CLEANUPPAD:
             r->map[i] = op_value(copy(r, i) + 1);
@@ -2409,11 +2553,48 @@ void write_inst(Rebuild* r, u32 i) {
                     write_math(r, i, T_FLOAT, wide->a, true);
                     return;
                 }
+                if (wide && wide->op == OP_FPEXT && wide->b == T_FLOAT && op_kind(call->callee) == OPK_GLOBAL &&
+                    str_eq(symbol_name(r->m, op_payload(call->callee)), str_lit("llvm.fabs.f64")) && opt_may(r->o, OPT_FOLD)) {
+                    write_math(r, i, T_FLOAT, wide->a, false);
+                    return;
+                }
             }
             r->map[i] = copy_settled(r, i);
             return;
         }
-        case OP_UREM: case OP_SREM:
+        case OP_SDIV: case OP_SREM: {
+            // (What is known not to be negative is divided by a power of two without a sign: a shift, or some of its bits.)
+            i64 by = 0;
+            const Operand of = get(r, inst.a);
+            if (opt_on(r->o, OPT_FOLD) && is_value(of) && int_value(r->m, get(r, inst.b), inst.type, &by) && by > 1 && is_pow2(static_cast<u64>(by)) && is_never_negative(r, of, inst.type)) {
+                r->map[i] = make(r, inst.op == OP_SDIV ? OP_UDIV : OP_UREM, inst.type, of, int_operand(r->m, inst.type, by));
+                return;
+            }
+            // What leaves nothing, as the distance of two pointers does, is a product: an odd number has an inverse among numbers that go around.
+            const u32 bits = int_bits(r->m, inst.type);
+            if (inst.op == OP_SDIV && (inst.flags & F_EXACT) && opt_on(r->o, OPT_FOLD) && (bits == 32 || bits == 64) && int_value(r->m, get(r, inst.b), inst.type, &by) && by > 2 &&
+                !is_pow2(static_cast<u64>(by)) && opt_may(r->o, OPT_FOLD)) {
+                const u32 twos = static_cast<u32>(std::countr_zero(static_cast<u64>(by)));
+                const u64 odd = static_cast<u64>(by) >> twos;
+                u64 inverse = odd;  // (right for three bits, and each step doubles that)
+                for (u32 k = 0; k < 5; k++) inverse *= 2 - odd * inverse;
+                Operand whole = of;
+                if (twos) {
+                    Inst shift = make_inst(OP_ASHR, inst.type, of, op_imm(static_cast<i32>(twos)));
+                    shift.flags = F_EXACT;
+                    const u32 before = r->out->extra.count;
+                    whole = settle(r, put(r, shift), before);
+                }
+                r->map[i] = make(r, OP_MUL, inst.type, whole, int_operand(r->m, inst.type, static_cast<i64>(inverse)));
+                return;
+            }
+            [[fallthrough]];
+        }
+        case OP_UREM:
+            if (inst.op == OP_SDIV) {
+                r->map[i] = copy_settled(r, i);
+                return;
+            }
             r->map[i] = opt_on(r->o, OPT_FOLD) ? write_remainder(r, i) : 0;
             if (!r->map[i]) r->map[i] = copy_settled(r, i);
             return;
@@ -2532,11 +2713,53 @@ void finish(Rebuild* r) {
     }
 }
 
+// Whether something asks for the sign of a loop's counter that never has one. That is known of a phi as it is written, but this one was in
+// memory until now (`counts_up`).
+bool tests_a_counter(const Rebuild* r) {
+    const Inst* insts = r->out->insts.data;
+    u8* counts = nullptr;
+    for (const HeaderPhi& h : r->headers) {
+        const Inst& phi = insts[h.inst];
+        const u32 bits = int_bits(r->m, phi.type);
+        if (h.index < r->in_phis[h.place] || bits < 8 || bits > 64 || r->o->replaced[h.inst]) continue;
+        bool up = true;
+        for (u32 e = 0; e < phi.b && up; e++) {
+            const Operand v = r->out->extra.data[phi.a + 2 * e];
+            i64 more = 0;
+            const Inst* sum = is_value(v) ? &insts[op_payload(v) - 1] : nullptr;
+            up = v == op_value(h.inst + 1) || (sum && sum->op == OP_ADD && (sum->flags & F_NSW) && sum->a == op_value(h.inst + 1) && int_value(r->m, sum->b, phi.type, &more) && more >= 0) ||
+                 is_not_negative(r->o, r->out, v, phi.type);
+        }
+        if (!up) continue;
+        if (!counts) counts = push_array_zero<u8>(r->scratch, r->out->insts.count);
+        counts[h.inst] = 1;
+    }
+    for (u32 i = r->in.arg_count; counts && i < r->out->insts.count; i++) {
+        if (insts[i].op != OP_ICMP || !is_value(insts[i].a) || !counts[op_payload(insts[i].a) - 1]) continue;
+        if (insts[i].sub >= P_SGT && (insts[i].b == op_imm(0) || insts[i].b == op_imm(-1))) return true;
+        // (Both ends of a row, joined into one test.)
+        if ((insts[i].sub == P_ULT || insts[i].sub == P_UGE) && !is_value(insts[i].b)) return true;
+    }
+    return false;
+}
+
 // Whether a slot stayed in memory for an offset that turned out to be a number, or for what found_more
 // tells of: another time it can be made into values.
 bool found_offsets(const Rebuild* r) {
     if (!opt_may(r->o, OPT_PROMOTE)) return false;
-    if (r->found_more) return true;
+    if (r->found_more || tests_a_counter(r)) return true;
+    // (Or for what a block did with it that turned out never to run.)
+    for (u32 b = 0; b < r->g.n && r->slots.count; b++) {
+        if (r->out_block[b] != OPT_NONE) continue;
+        const Block& block = r->in.blocks[r->g.order.data[b]];
+        for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
+            r->o->slots.clear();
+            inst_operand_slots(r->m, const_cast<u32*>(r->in.extra), const_cast<Inst*>(&r->in.insts[i]), &r->o->slots);
+            for (const Operand* slot : r->o->slots) {
+                if (const u32 root = is_value(*slot) ? r->root[op_payload(*slot) - 1] : 0; root && !r->slots.data[root - 1].split) return true;
+            }
+        }
+    }
     bool any = false;
     for (const Slot& s : r->slots) any |= s.somewhere && !s.escaped && s.read;
     if (!any) return false;

@@ -987,12 +987,14 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->insts.push(no_inst);
     s->inst_hash.init(&s->arena, 1 << 12);
     s->targs.init(&s->targ_arena, 1 << 12);
+    s->subobject_places.init(&s->arena, 16);
     TArg no_arg = {};
     s->targs.push(no_arg);
     s->completed.init(&s->arena);
     s->pack_subs.init(&s->arena);
     s->closure_binds.init(&s->arena, 1 << 4);
     s->closure_bind_list.init(&s->arena);
+    s->call_params.init(&s->arena);
     s->const_cells.init(&s->arena);
     s->const_blocks.init(&s->arena, 1 << 8);
     s->const_block_list.init(&s->arena);

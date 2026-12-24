@@ -93,7 +93,7 @@ For each function:
 1. **Inline.** The function is copied with the bodies of the calls it takes in spliced into place. The
    callee must be defined in the module. `__forceinline` is always taken; otherwise the callee's size
    after its own optimization, less what the call itself costs, must be small: 45 instructions, 65 when the
-   programmer wrote `inline`, and half as many again when it is one block, and when half of it or more is about vectors, as LLVM has it. The size is counted for this call (`size_here`): what
+   programmer wrote `inline`, and half as many again when it is one block, and when more than a tenth of it is about vectors, or twice that when more than half is, as LLVM has it. The size is counted for this call (`size_here`): what
    a constant that is passed decides, and loads and stores through a pointer to one of the caller's own slots, are likely to go. A callee's fixed stack
    slots move to the caller's entry, and one with more than 4 KB of them, or that brings the caller past 4 KB
    taken in, is not inlined: they would be there for as long as the caller runs. In a caller that handles exceptions, the callee's calls unwind to
@@ -113,8 +113,8 @@ For each function:
      two addresses, when both are of slots or were just read, is one of the two values (`load_either`): "the smaller of
      two" takes and gives addresses, and would keep both on the stack;
    - *folding*: constants, identities (`x + 0`), casts of casts and of numbers known to be small (sums and products too), shifts and masks of numbers put together from others (`bits_of`, `only_for`), address arithmetic added up, compares
-     and selects with a known answer, distances and comparisons of two addresses made from one (`places_of`: the length of
-     a list written in the code is a constant), whether a compare-and-exchange did it (its own answer, `ask_exchange`), conversions and shuffles of constant vectors. A shuffle of shuffles is one, when one instruction can do it.
+     and selects with a known answer, the distance of a number from itself with a constant added (`Num - (Num - 1)`, so that taking the last element off an array moves nothing), distances and comparisons of two addresses made from one (`places_of`: the length of
+     a list written in the code is a constant), whether a compare-and-exchange did it (its own answer, `ask_exchange`), conversions and shuffles of constant vectors. A shuffle of shuffles is one, when one instruction can do it, which for two lanes is always so (`shuffle_two`).
      Lanes chosen with the mask of a comparison (`b ^ (mask & (a ^ b))`, or with `and`, `andnot` and `or`) are a select (`opt_vector.cpp`). A vector times numbers that are 1 or -1, by one bit of each, has its signs turned instead (`find_sign_choice`). An index into structs of a size that is
      no power of two is multiplied by an instruction of its own (`write_index`), so another use of it is not another
      multiplication. The remainder of a division by a constant is made from the quotient, which one of the two often

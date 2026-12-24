@@ -1044,6 +1044,16 @@ Operand fold_icmp(Folder* f) {
         }
         return 0;
     }
+    if (x->op == OP_OR && b == 0) {
+        // A number and what is nothing when the number is: `m | m << 2`, as the sign bits of a vector's two halves are joined.
+        const Operand sides[2] = {x->a, x->b};
+        for (u32 k = 0; k < 2; k++) {
+            const Inst* other = made_by(f, sides[1 - k]);
+            if (!other || !is_value(sides[k]) || other->a != sides[k] || (other->op != OP_SHL && other->op != OP_LSHR && other->op != OP_ASHR && other->op != OP_AND && other->op != OP_MUL)) continue;
+            inst->a = sides[k];
+            return fold_icmp(f);
+        }
+    }
     if (x->op == OP_SUB && b == 0) {
         inst->b = x->b;
         inst->a = x->a;
@@ -1578,44 +1588,54 @@ bool is_one_step(const u32* lanes) {
     return false;
 }
 
-// A shuffle of shuffles that takes its lanes from two vectors in all is one of those two, if that is one instruction.
+// A shuffle of shuffles that takes its lanes from two vectors in all is one of those two, if that is one instruction. (Of two lanes it always is.)
 void shuffle_two(Folder* f) {
     Module* m = f->m;
     Array<u32>* extra = &f->b->extra;
     const TypeId type = f->inst->type;
     const u32* x = extra->data + f->inst->a;
-    if (m->types.data[type].count != 4 || x[2] != type || type_size(m, type) != 16) return;
+    const u32 n = static_cast<u32>(m->types.data[type].count);
+    if ((n != 2 && n != 4) || x[2] != type || type_size(m, type) != 16) return;
     // (Through both; or one, when the other's are of too many.)
     for (u32 through = 3; through; through--) {
         const u32* y[2] = {};
+        Operand constant[2] = {};  // instead of one that has a number put into it, which is not asked for
         for (u32 s = 0; s < 2; s++) {
             const Inst* made = (through >> s & 1) && is_value(x[s]) ? made_by(f, x[s]) : nullptr;
-            if (made && made->op == OP_SHUFFLEVECTOR && extra->data[made->a + 2] == type) y[s] = extra->data + made->a;
+            if (!made) continue;
+            if (made->op == OP_SHUFFLEVECTOR && extra->data[made->a + 2] == type) y[s] = extra->data + made->a;
+            i64 at = 0;
+            if (made->op != OP_INSERTELEMENT) continue;
+            const u32* put = extra->data + made->a;
+            if (op_kind(put[0]) != OPK_CONST || is_undef(m, put[0]) || !int_value(m, put[2], put[3], &at)) continue;
+            constant[s] = put[0];
+            for (u32 k = 0; k < n; k++) if (x[3 + k] == n * s + static_cast<u64>(at)) constant[s] = 0;
         }
-        if (!y[0] && !y[1]) continue;
+        if (!y[0] && !y[1] && !constant[0] && !constant[1]) continue;
         Operand sources[2] = {};
         u32 count = 0, lanes[4] = {};
         bool fits = true;
-        for (u32 k = 0; k < 4 && fits; k++) {
+        for (u32 k = 0; k < n && fits; k++) {
             lanes[k] = ~0u;
             u32 lane = x[3 + k];
             if (lane == ~0u) continue;
-            Operand source = x[lane / 4];
-            if (const u32* inner = y[lane / 4]) {
-                lane = inner[3 + lane % 4];
+            const u32 of = lane / n;
+            Operand source = constant[of] ? constant[of] : x[of];
+            if (const u32* inner = y[of]) {
+                lane = inner[3 + lane % n];
                 if (lane == ~0u) continue;
-                source = inner[lane / 4];
+                source = inner[lane / n];
             }
             u32 s = 0;
             while (s < count && sources[s] != source) s++;
             fits = s < 2;
             if (fits && s == count) sources[count++] = source;
-            lanes[k] = 4 * s + lane % 4;
+            lanes[k] = n * s + lane % n;
         }
-        if (!fits || count == 0 || !is_one_step(lanes)) continue;
+        if (!fits || count == 0 || (n == 4 && !is_one_step(lanes))) continue;
         const u32 words[7] = {sources[0], count == 2 ? sources[1] : op_const(C_UNDEF), type, lanes[0], lanes[1], lanes[2], lanes[3]};
         const u32 first = extra->count;
-        extra->append(words, 7);
+        extra->append(words, 3 + n);
         f->inst->a = first;
         return;
     }

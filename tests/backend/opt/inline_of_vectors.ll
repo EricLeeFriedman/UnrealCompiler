@@ -1,4 +1,4 @@
-; A function that is mostly about vectors may be half as large again as another and is copied into its callers: what goes in and out of
+; A function that is mostly about vectors may be twice as large as another and is copied into its callers: what goes in and out of
 ; it by memory is in registers then. One of the same length on single numbers is not.
 ; gone: call <2 x double> @vectors\(
 ; count 2: call double @numbers\(

@@ -869,7 +869,7 @@ void learn(Driver* d, u32 index) {
     info->only_ends = info->has_pads && !info->inner_unwind && !edge_out && only_ends(m, f);
     info->size = size;
     info->straight = f.block_count == 1;
-    info->of_vectors = vectors * 2 >= size && vectors;
+    info->of_vectors = vectors * 2 > size ? 2 : vectors * 10 > size ? 1 : 0;
     info->slots = slots < 0xFFFFFFFF ? static_cast<u32>(slots) : 0xFFFFFFFF;
     const Symbol& s = m->symbols.data[f.symbol];
     if (!unwinds && !edge_out && opt_on(o, OPT_UNWIND) && body_is_known(s)) o->sym[f.symbol] |= SYM_NOUNWIND;

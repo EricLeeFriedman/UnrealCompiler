@@ -1,7 +1,7 @@
 ; `Num - (Num - 1)`, as the end of an array is worked out when its last element goes, is known. So is that nothing has to be moved.
 ; gone: @last.*sub
 ; gone: call void @move
-; count 1: sext
+; count 2: sext
 target triple = "x86_64-pc-windows-msvc"
 
 declare void @llvm.trap()

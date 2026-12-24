@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Debug information in our backend's objects: every case of tests/ir/cases, written by the frontend with
-and without it. The object of the first must be the object of the second plus .debug$S, .debug$T and .debug$H
+and without it, and compiled with our optimizer and without it. The object of the first must be the object of the second plus .debug$S, .debug$T and .debug$H
 sections, and what is in those must hold together and describe every function (docs/backend/codegen.md, "Debug information").
 
     debug_info_test.py <ucc-frontend> <ucc-backend> <work dir>
@@ -43,12 +43,13 @@ def without_debug_info(obj):
             [(y.name, y.value, place(y.section), y.type, y.cls, aux(y)) for y in symbols])
 
 
-def check(backend, base):
+def check(backend, base, optimize=False):
     """(whether it compiled, functions described, what is wrong or None) of one case"""
+    flags = ["--opt"] if optimize else []
     objects = []
     for kind in ("debug", "plain"):
         obj = pathlib.Path(f"{base}.{kind}.obj")
-        ran = subprocess.run([backend, "compile", f"{base}.{kind}.ll", "-o", str(obj)], capture_output=True, text=True, timeout=60)
+        ran = subprocess.run([backend, "compile", *flags, f"{base}.{kind}.ll", "-o", str(obj)], capture_output=True, text=True, timeout=60)
         objects.append((ran.returncode, obj.read_bytes() if ran.returncode == 0 else b"", ran.stderr.strip()))
     debug, plain = objects
     if debug[0] or plain[0]:
@@ -64,7 +65,8 @@ def check(backend, base):
         return True, 0, "debug information changes the rest of the object"
     wanted = len(DESCRIBED.findall(text))
     # (A coroutine is one function of the module, and more of the object.)
-    if len(info.functions) < wanted or (MARKED.search(text) and info.compiler is None):
+    # (The optimizer drops functions that nothing calls any more.)
+    if (len(info.functions) < wanted and not optimize) or (MARKED.search(text) and info.compiler is None):
         return True, 0, f"{len(info.functions)} functions are described, of {wanted}"
     for f in info.functions.values():
         if f.lines and f.lines[0][0] != 0:
@@ -88,22 +90,41 @@ def many_variables(frontend, backend, work):
     return None if alone == 500 else f"{alone} variables are described with their COMDAT, not 500"
 
 
+# In the function, then, in a list, in each block of it that has code; a handler and what is in it are code of a funclet's.
+BLOCKS_TREE = ["n", "total", "array", ["i", ["square"]], ["i", ["k", ["inner"], ["never"]]], ["after", ["deep"]], ["tried"],
+               ["q", ["one"]], ["x"], ["value"], ["p", ["seen"]]]
+
+
+def blocks(frontend, backend, work):
+    """What is wrong with the blocks of a function that has many (tests/ir/debug_info_test.py), or None."""
+    modules.module_of(frontend, work, "blocks", modules.BLOCKS)
+    subprocess.run([backend, "compile", str(work / "blocks.ll"), "-o", str(work / "blocks.obj")], timeout=60, check=True)
+    f, = compare_debug_info.DebugInfo((work / "blocks.obj").read_bytes(), True).functions.values()
+    inner = f.blocks
+    names = [name for name, _, _ in f.locals]
+    nested = str(inner)
+    found = [name for name in names if f"'{name}'" not in nested] + inner
+    return None if found == BLOCKS_TREE else f"{found}, not {BLOCKS_TREE}"
+
+
 def main():
     frontend, backend, work = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve()
     cases, failed = modules.write_modules(frontend, work, [])
     failures, compiled, described = int(failed), 0, 0
     with concurrent.futures.ProcessPoolExecutor(min(os.cpu_count() or 1, 60)) as pool:
         bases = [str(work / str(i)) for i in range(len(cases))]
-        for case, (ok, functions, wrong) in zip(cases, pool.map(check, [backend] * len(cases), bases, chunksize=16)):
-            compiled += ok
-            described += functions
-            if wrong:
-                failures += 1
-                print(f"case {case['name']}: {wrong}")
-    wrong = many_variables(frontend, backend, work)
-    if wrong:
-        failures += 1
-        print(f"many variables: {wrong}")
+        for optimize in (False, True):
+            results = pool.map(check, [backend] * len(cases), bases, [optimize] * len(cases), chunksize=16)
+            for case, (ok, functions, wrong) in zip(cases, results):
+                compiled += ok and not optimize
+                described += functions if not optimize else 0
+                if wrong:
+                    failures += 1
+                    print(f"case {case['name']}{', optimized' if optimize else ''}: {wrong}")
+    for what, wrong in (("many variables", many_variables(frontend, backend, work)), ("blocks", blocks(frontend, backend, work))):
+        if wrong:
+            failures += 1
+            print(f"{what}: {wrong}")
     print(f"{len(cases)} modules, {compiled} compiled, {described} functions described, {failures} failures")
     return 1 if failures or not compiled or not described else 0
 

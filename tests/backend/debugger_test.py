@@ -2,7 +2,7 @@
 """A session in the Windows debugger (cdb) with a program whose objects our backend made: a breakpoint by
 source line, steps, call stacks with function names and lines, a handler, a function of a COMDAT, and the
 values of variables, which are in registers or in the frame, in a function and in its handler, and of global, static
-and thread-local ones, and of a coroutine's.
+and thread-local ones, of a coroutine's, and of two variables with one name in two blocks.
 
     debugger_test.py --ucc UCC.exe --clang-cl CLANG_CL.exe --work DIR [--cdb CDB.exe] [--visual-studio]
 
@@ -104,6 +104,17 @@ static Numbers sums(int limit) {
     }
 }
 
+static int nested(int n) {
+    int sum = 0;
+    for (int i = 0; i < n; i++) sum += leaf(i);
+    for (int i = 10; i < 12; i++) {
+        int sum = leaf(i);
+        noted(sum);           // nested-inner
+        noted(sum + i);
+    }
+    return sum;
+}
+
 int main() {
     int result = twice<int>(5);     // main-twice
     result += guarded(200);   // main-guarded
@@ -111,6 +122,7 @@ int main() {
     while (!numbers.handle.done()) numbers.handle.resume();
     result += numbers.handle.promise().value - 21;
     numbers.handle.destroy();
+    result += nested(3) - 6;
     printf("result %d\\n", result);  // main-print
     return result == 121 ? 0 : 1;
 }
@@ -210,6 +222,7 @@ def session():
     s.step("globals", "?? Counter::made", "?? prog!world::origin.y", "dt prog!world::origin", "?? prog!world::title", "x prog!world::spare*", "?? prog!world::depth", "?? visits")
     # The third call, with 1 and 2 added already. (A coroutine's line is in several of its parts, and cdb takes no breakpoint on such a one.)
     s.step("coroutine", f"bp `prog!prog.cpp:{LINE['noted-return']}`", "g", "g", "g", "gu", "k 1", "?? limit", "?? i", "?? running.total", "dt running")
+    s.step("blocks", "bc *", f"bp `prog!prog.cpp:{LINE['nested-inner']}`", "g", "k 2", "dv", "?? i", "?? sum")
     s.step("names", "x prog!leaf", "x prog!Counter::add", "x prog!main")
     s.step("to-the-end", "bc *", "g")
     return s
@@ -241,6 +254,9 @@ def judge(out, parts, backend):
         wrong.append(f"leaf-of-handler: {called}")
     expect("after-handler", [("guarded", at("guarded-after")), ("main", at("main-guarded"))])
     expect("coroutine", [("sums", at("sums-add"))])
+    expect("blocks", [("nested", at("nested-inner"))])
+    if len(re.findall(r"^\s*i = ", parts.get("blocks", ""), re.M)) != 1:
+        wrong.append("blocks: the `i` of the other loop is shown, or none")
     # (LLVM does not say where they are: at -O0 the address of the coroutine's frame is in memory.)
     for value in (r"int 0n7\b", r"int 0n3\b", r"\+0x000 total\s+: 0n3\b") if backend != "llvm" else ():
         if not re.search(value, parts.get("coroutine", "")):
@@ -250,6 +266,7 @@ def judge(out, parts, backend):
             wrong.append(f"the debugger does not know {name}")
     for step, values in (("step-return", (r"x = 0n5\b", r"doubled = 0n10\b", r"int 0n11\b")), ("step-over", (r"int 0n10\b", r"int 0n5\b", r"\+0x000 total\s+: 0n10\b")),
                          ("in-handler", (r"\b0n200\b", r"int 0n0\b")), ("after-handler", (r"int 0n100\b", r"int 0n200\b")),
+                         ("blocks", (r"int 0n10\b", r"int 0n20\b")),
                          ("globals", (r"int 0n3\b", r"int 0n22\b", r"\+0x000 x\s+: 0n11\b", r'"planet"', r"prog!world::spare\S* = 0n77\b", r"int 0n82\b", r"int 0n41\b"))):
         for value in values:
             if not re.search(value, parts.get(step, "")):
@@ -268,6 +285,7 @@ STOPS = (
     ("coroutine", "sums-yield", {"limit": "7", "i": "1", "running.total": "0"}),
     ("resumed", "sums-add", {"limit": "7", "i": "1", "running.total": "0"}),
     ("resumed-again", "sums-add", {"limit": "7", "i": "2", "running.total": "1"}),
+    ("in-blocks", "nested-inner", {"i": "10", "sum": "20", "n": "3"}),
 )
 
 

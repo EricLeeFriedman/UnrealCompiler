@@ -19,7 +19,7 @@ namespace {
 enum : u32 { SUB_SYMBOLS = 0xF1, SUB_LINES = 0xF2, SUB_STRINGS = 0xF3, SUB_FILES = 0xF4 };
 enum : u16 {
     S_FRAMEPROC = 0x1012, S_OBJNAME = 0x1101, S_THUNK32 = 0x1102, S_COMPILE3 = 0x113C, S_LPROC32_ID = 0x1146, S_GPROC32_ID = 0x1147,
-    S_PROC_ID_END = 0x114F, S_UDT = 0x1108, S_LOCAL = 0x113E,
+    S_PROC_ID_END = 0x114F, S_UDT = 0x1108, S_LOCAL = 0x113E, S_BLOCK32 = 0x1103, S_END = 0x0006,
     S_LDATA32 = 0x110C, S_GDATA32 = 0x110D, S_LTHREAD32 = 0x1112, S_GTHREAD32 = 0x1113, S_DEFRANGE_REGISTER = 0x1141, S_DEFRANGE_FRAMEPOINTER_REL = 0x1142,
     S_DEFRANGE_REGISTER_REL = 0x1145, S_BUILDINFO = 0x114C,
 };
@@ -50,6 +50,34 @@ struct Global {
 };
 UC_ASSERT_PLAIN_DATA(Global);
 
+// A variable of the function being written, as its node describes it.
+struct Local {
+    Str name;
+    u32 type, argument;  // argument: which parameter it is, from 1
+    u32 next;            // of its scope, in Writer::locals plus one
+};
+UC_ASSERT_PLAIN_DATA(Local);
+
+// A block of the function being written, or, first, the function itself.
+struct ScopeInfo {
+    u32 node, parent;    // parent: in Writer::scopes
+    u32 first_local, last_local;    // in Writer::locals plus one
+    u32 first_static, last_static;  // in Writer::statics plus one
+    u32 stretch;         // the last of its stretches, plus one
+};
+UC_ASSERT_PLAIN_DATA(ScopeInfo);
+
+// The code of a block in one part of the function: from its first instruction to its last, with what is between.
+struct Stretch {
+    u32 scope;
+    u32 start, end;
+    u32 first_child, last_child, next;  // the blocks in it, in Writer::stretches plus one
+};
+UC_ASSERT_PLAIN_DATA(Stretch);
+
+struct StaticOf { u32 global, next; };  // of a scope: in Writer::globals; the next in Writer::statics plus one
+UC_ASSERT_PLAIN_DATA(StaticOf);
+
 struct Writer {
     const Module* m;
     const Codegen* cg;
@@ -62,6 +90,12 @@ struct Writer {
     TypeTable types;
     Array<Global> globals;  // those in functions first, by function; in each part in the order the module lists them
     u32 static_count;       // how many are in functions
+    // Of the function being written.
+    Array<Local> locals;    // beside its variables
+    Array<StaticOf> statics;
+    Array<ScopeInfo> scopes;
+    Array<Stretch> stretches;
+    u32* scope_at;          // by metadata node: its entry of `scopes`, when that is of this node
 };
 UC_ASSERT_PLAIN_DATA(Writer);
 
@@ -253,60 +287,77 @@ void put_range(Writer* w, u32 symbol, u16 kind, const void* header, u32 header_s
     }
 }
 
-void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlace& place) {
-    Str line = md_line(w->m, place.node & ~DEBUG_VAR_POINTER);
-    Str name = {};
-    u32 type = 0, argument = 0;
-    MdField field = {};
-    for (u64 at = 0; md_next(line, &at, &field);) {
-        if (str_eq(field.name, str_lit("name"))) name = md_string(w->arena, field.value);
-        else if (str_eq(field.name, str_lit("type"))) type = md_ref(field.value);
-        else if (str_eq(field.name, str_lit("arg"))) argument = md_u32(field.value);
+void clip(const Stretch* in, u32* start, u32* end) {
+    if (!in) return;
+    *start = max_of(*start, in->start);
+    *end = min_of(*end, in->end);
+}
+
+// A variable of the function, or, with `in`, of a block that has that code in part `part`.
+void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlace& place, const Local& local, u32 part, const Stretch* in) {
+    u32 type = place.node & DEBUG_VAR_POINTER ? types_reference_to(&w->types, local.type) : types_complete(&w->types, local.type);
+    bool in_frame = place.reg == VAR_IN_FRAME && !place.is_near;
+    // Where it is in the function's own code, and in the funclets, which find the function's frame by rbp once their prologue is done.
+    u32 start = place.start, end = place.end, first_funclet = 1, last_funclet = code.part_count;
+    clip(in, &start, &end);
+    if (in) {
+        first_funclet = max_of(part, 1u);
+        last_funclet = part ? part + 1 : 1;
     }
-    type = place.node & DEBUG_VAR_POINTER ? types_reference_to(&w->types, type) : types_complete(&w->types, type);
-    bool nowhere = place.reg == VAR_NOWHERE || place.start >= place.end;
+    bool nowhere = place.reg == VAR_NOWHERE || start >= end;
+    if (in_frame) {
+        for (u32 i = first_funclet; i < last_funclet && nowhere; i++) {
+            const CodePart& funclet = w->cg->parts.data[code.first_part + i];
+            u32 from = funclet.start + funclet.prologue_size, to = funclet.end;
+            clip(in, &from, &to);
+            nowhere = from >= to;
+        }
+    }
     enum : u16 { IS_PARAMETER = 1, IS_OPTIMIZED_OUT = 0x100 };
     u32 record = begin_record(w, S_LOCAL);
     put32(w, type);
-    put16(w, static_cast<u16>((argument ? IS_PARAMETER : 0) | (nowhere ? IS_OPTIMIZED_OUT : 0)));
-    put_name(w, name);
+    put16(w, static_cast<u16>((local.argument ? IS_PARAMETER : 0) | (nowhere ? IS_OPTIMIZED_OUT : 0)));
+    put_name(w, local.name);
     end_record(w, record);
     if (nowhere) return;
     if (place.is_near) {
         u16 header[4] = {register_name(place), 0, 0, 0};
         memcpy(header + 2, &place.offset, 4);
-        put_range(w, symbol, S_DEFRANGE_REGISTER_REL, header, 8, place.start, place.end);
+        put_range(w, symbol, S_DEFRANGE_REGISTER_REL, header, 8, start, end);
         return;
     }
-    if (place.reg != VAR_IN_FRAME) {
+    if (!in_frame) {
         u16 header[2] = {register_name(place), 0};
-        put_range(w, symbol, S_DEFRANGE_REGISTER, header, 4, place.start, place.end);
+        put_range(w, symbol, S_DEFRANGE_REGISTER, header, 4, start, end);
         return;
     }
-    put_range(w, symbol, S_DEFRANGE_FRAMEPOINTER_REL, &place.offset, 4, place.start, place.end);
-    // A funclet finds the function's frame by rbp, once its prologue is done.
-    for (u32 i = 1; i < code.part_count; i++) {
-        const CodePart& part = w->cg->parts.data[code.first_part + i];
+    put_range(w, symbol, S_DEFRANGE_FRAMEPOINTER_REL, &place.offset, 4, start, end);
+    for (u32 i = first_funclet; i < last_funclet; i++) {
+        const CodePart& funclet = w->cg->parts.data[code.first_part + i];
         constexpr u16 REGISTER_RBP = 334;
         u16 header[4] = {REGISTER_RBP, 0, 0, 0};
         memcpy(header + 2, &place.offset, 4);
-        put_range(w, symbol, S_DEFRANGE_REGISTER_REL, header, 8, part.start + part.prologue_size, part.end);
+        u32 from = funclet.start + funclet.prologue_size, to = funclet.end;
+        clip(in, &from, &to);
+        put_range(w, symbol, S_DEFRANGE_REGISTER_REL, header, 8, from, to);
     }
 }
 
-// The parameters in their order, then the variables in the order they are declared.
-void put_variables(Writer* w, const FunctionCode& code, u32 symbol) {
+// The variables of a scope: the parameters in their order, then the others in the order they are declared.
+void put_variables(Writer* w, const FunctionCode& code, u32 symbol, const ScopeInfo& scope, u32 part, const Stretch* in) {
     const VarPlace* vars = w->cg->vars.data + code.first_var;
     Array<u64> parameters = {};  // the number of each, and where it is in `vars`
     parameters.init(w->arena);
-    for (u32 i = 0; i < code.var_count; i++) {
-        u64 argument = md_u32(md_field(md_line(w->m, vars[i].node & ~DEBUG_VAR_POINTER), str_lit("arg")));
-        if (argument) parameters.push(argument << 32 | i);
+    for (u32 i = scope.first_local; i; i = w->locals.data[i - 1].next) {
+        if (u64 argument = w->locals.data[i - 1].argument) parameters.push(argument << 32 | (i - 1));
     }
     std::sort(parameters.begin(), parameters.end());
-    for (u64 parameter : parameters) put_variable(w, code, symbol, vars[static_cast<u32>(parameter)]);
-    for (u32 i = 0; i < code.var_count; i++) {
-        if (!md_field(md_line(w->m, vars[i].node & ~DEBUG_VAR_POINTER), str_lit("arg")).len) put_variable(w, code, symbol, vars[i]);
+    for (u64 parameter : parameters) {
+        u32 i = static_cast<u32>(parameter);
+        put_variable(w, code, symbol, vars[i], w->locals.data[i], part, in);
+    }
+    for (u32 i = scope.first_local; i; i = w->locals.data[i - 1].next) {
+        if (!w->locals.data[i - 1].argument) put_variable(w, code, symbol, vars[i - 1], w->locals.data[i - 1], part, in);
     }
 }
 
@@ -378,10 +429,145 @@ void put_global(Writer* w, const Global& g) {
     end_record(w, record);
 }
 
-void put_statics(Writer* w, u32 function) {
+void put_statics(Writer* w, const ScopeInfo& scope) {
+    for (u32 i = scope.first_static; i; i = w->statics.data[i - 1].next) put_global(w, w->globals.data[w->statics.data[i - 1].global]);
+}
+
+// ---- the blocks of a function ---------------------------------------------------------------------
+
+// The entry of `scopes` of a block, made when it is new, with those around it. What is in no block is the function's: 0.
+u32 scope_of(Writer* w, u32 node) {
+    u32 made = 0, inner = 0;  // the first one made here and the last, whose surrounding one is still to be found
+    for (u32 left = 1000; left; left--) {  // (Nothing has checked that scopes end.)
+        u32 found = 0;
+        if (node && node <= w->m->metadata.count) {
+            u32 at = w->scope_at[node - 1];
+            if (at < w->scopes.count && w->scopes.data[at].node == node) {
+                found = at + 1;
+            } else {
+                Str line = md_line(w->m, node), kind = md_kind(line);
+                bool block = str_eq(kind, str_lit("DILexicalBlock"));
+                if (block || str_eq(kind, str_lit("DILexicalBlockFile"))) {
+                    if (block) {
+                        ScopeInfo scope = {};
+                        scope.node = node;
+                        at = w->scopes.push(scope);
+                        w->scope_at[node - 1] = at;
+                        if (inner) w->scopes.data[inner].parent = at;
+                        if (!made) made = at;
+                        inner = at;
+                    }
+                    node = md_ref(md_field(line, str_lit("scope")));
+                    continue;
+                }
+            }
+        }
+        // (The function: also for one of another function, which only a broken module has.)
+        if (!made) return found ? found - 1 : 0;
+        w->scopes.data[inner].parent = found ? found - 1 : 0;
+        return made;
+    }
+    return 0;
+}
+
+// The code from `start` to `end`, in the part whose stretches start at `first`, is of a scope, and of those around it.
+void add_code(Writer* w, u32 first, u32 scope, u32 start, u32 end) {
+    u32 inner = 0;  // a stretch that is new, plus one
+    for (;; scope = w->scopes.data[scope].parent) {
+        u32 at = w->scopes.data[scope].stretch;
+        bool known = at > first;
+        if (!known) {
+            at = w->stretches.push(Stretch{scope, start, end, 0, 0, 0}) + 1;
+            w->scopes.data[scope].stretch = at;
+        }
+        Stretch* s = &w->stretches.data[at - 1];
+        s->end = max_of(s->end, end);
+        if (inner) {
+            if (s->last_child) w->stretches.data[s->last_child - 1].next = inner;
+            else s->first_child = inner;
+            s->last_child = inner;
+        }
+        inner = known ? 0 : at;
+        if (!scope) return;
+    }
+}
+
+// Reads which variables are in which block, and which code is.
+void read_scopes(Writer* w, const FunctionCode& code, u32 subprogram, Array<u32>* roots) {
+    const Module* m = w->m;
+    w->scopes.clear();
+    w->stretches.clear();
+    w->locals.clear();
+    w->statics.clear();
+    w->scopes.push(ScopeInfo{subprogram, 0, 0, 0, 0, 0, 0});
+    if (subprogram <= m->metadata.count) w->scope_at[subprogram - 1] = 0;
+    // Which stretch of code is in which part. (The lines are in order.)
+    const LineEntry* lines = w->cg->lines.data + code.first_line;
+    u32 line = 0, last = 0xFFFFFFFF, last_scope = 0;
+    for (u32 part = 0; part < max_of(code.part_count, 1u); part++) {
+        u32 part_end = code.part_count ? w->cg->parts.data[code.first_part + part].end : code.code_size;
+        u32 first = w->stretches.count;
+        for (; line < code.line_count && lines[line].offset < part_end; line++) {
+            u32 node = m->debug_locs.data[lines[line].loc].scope;
+            if (node != last) last_scope = scope_of(w, node);
+            last = node;
+            if (last_scope) add_code(w, first, last_scope, lines[line].offset, line + 1 < code.line_count ? min_of(lines[line + 1].offset, part_end) : part_end);
+        }
+        roots->push(first < w->stretches.count ? w->scopes.data[0].stretch : 0);
+    }
+    const VarPlace* vars = w->cg->vars.data + code.first_var;
+    for (u32 i = 0; i < code.var_count; i++) {
+        Local local = {};
+        u32 node = 0;
+        MdField field = {};
+        for (u64 at = 0; md_next(md_line(m, vars[i].node & ~DEBUG_VAR_POINTER), &at, &field);) {
+            if (str_eq(field.name, str_lit("name"))) local.name = md_string(w->arena, field.value);
+            else if (str_eq(field.name, str_lit("type"))) local.type = md_ref(field.value);
+            else if (str_eq(field.name, str_lit("arg"))) local.argument = md_u32(field.value);
+            else if (str_eq(field.name, str_lit("scope"))) node = md_ref(field.value);
+        }
+        w->locals.push(local);
+        // (Of a block that has no code there is nothing to show: no one stops in it.)
+        u32 home = scope_of(w, node);  // (may move the scopes)
+        ScopeInfo* scope = &w->scopes.data[home];
+        if (scope->last_local) w->locals.data[scope->last_local - 1].next = i + 1;
+        else scope->first_local = i + 1;
+        scope->last_local = i + 1;
+    }
     const Global *begin = w->globals.data, *end = begin + w->static_count;
-    const Global* g = std::lower_bound(begin, end, function, [](const Global& a, u32 wanted) { return a.function < wanted; });
-    for (; g < end && g->function == function; g++) put_global(w, *g);
+    const Global* g = std::lower_bound(begin, end, subprogram, [](const Global& a, u32 wanted) { return a.function < wanted; });
+    for (; g < end && g->function == subprogram; g++) {
+        u32 at = w->statics.push(StaticOf{static_cast<u32>(g - begin), 0}) + 1;
+        // (It is there also when the block's code is not: then it is one of the block around it.)
+        u32 home = scope_of(w, g->scope);
+        while (home && !w->scopes.data[home].stretch) home = w->scopes.data[home].parent;
+        ScopeInfo* scope = &w->scopes.data[home];
+        if (scope->last_static) w->statics.data[scope->last_static - 1].next = at;
+        else scope->first_static = at;
+        scope->last_static = at;
+    }
+}
+
+// The blocks in a stretch that have variables, each with its own and the blocks in it.
+void put_blocks(Writer* w, const FunctionCode& code, u32 symbol, u32 part, const Stretch& around) {
+    for (u32 i = around.first_child; i; i = w->stretches.data[i - 1].next) {
+        const Stretch& in = w->stretches.data[i - 1];
+        const ScopeInfo& scope = w->scopes.data[in.scope];
+        bool shown = scope.first_local || scope.first_static;
+        if (shown) {
+            u32 record = begin_record(w, S_BLOCK32);
+            put32(w, 0);  // (what it is in, and its end: the linker's to fill in)
+            put32(w, 0);
+            put32(w, in.end - in.start);
+            put_place(w, symbol, in.start);
+            put_name(w, Str{});
+            end_record(w, record);
+            put_variables(w, code, symbol, scope, part, &in);
+            put_statics(w, scope);
+        }
+        put_blocks(w, code, symbol, part, in);
+        if (shown) end_record(w, begin_record(w, S_END));
+    }
 }
 
 // The types of the variables outside functions; it is before the module's list of types that this makes them.
@@ -545,8 +731,14 @@ void put_function(Writer* w, const FunctionCode& code) {
     put16(w, 0);
     put32(w, frame_options(w, code, f, attrs));
     end_record(w, record);
-    put_variables(w, code, f.symbol);
-    put_statics(w, f.subprogram);
+    Array<u32> roots = {};  // by part of the function: the stretch that has its blocks, plus one
+    roots.init(w->arena, max_of(code.part_count, 1u));
+    read_scopes(w, code, f.subprogram, &roots);
+    put_variables(w, code, f.symbol, w->scopes.data[0], 0, nullptr);
+    put_statics(w, w->scopes.data[0]);
+    for (u32 part = 0; part < roots.count; part++) {
+        if (roots.data[part]) put_blocks(w, code, f.symbol, part, w->stretches.data[roots.data[part] - 1]);
+    }
     put_type_names(w, w->types.local_names);
     end_record(w, begin_record(w, S_PROC_ID_END));
     end_subsection(w, symbols);
@@ -618,6 +810,11 @@ void codeview_symbols(const Module* m, const Codegen* cg, Arena* arena, DebugSym
     w->files.init(arena, 16);
     w->file_index.init(arena, 16);
     w->file_of_scope = push_array_zero<u32>(arena, m->metadata.count);
+    w->scope_at = push_array_zero<u32>(arena, m->metadata.count);
+    w->locals.init(arena, 64);
+    w->statics.init(arena, 16);
+    w->scopes.init(arena, 64);
+    w->stretches.init(arena, 64);
     types_begin(&w->types, m, arena);
     read_globals(w);
     put_compiler(w);

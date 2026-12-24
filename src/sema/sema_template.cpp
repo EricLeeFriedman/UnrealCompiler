@@ -7671,6 +7671,10 @@ static u32 lookup_anonymous(const Parser* p, u32 def, u32 name, u32 depth) {
     return 0;
 }
 
+static void take_unhidden(Sema* s, Entity cls, u32 name, u32* decl, u32* member_inst);
+
+// Depth first, the first base that declares the name winning. Where a virtual base was gone through to reach it, another path's
+// class may hide it: s->through_virtual, looked at by the outermost call.
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth) {
     const Parser* p = s->p;
     if (depth > 1000) {
@@ -7710,7 +7714,13 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
     for (u32 i = 0; i < count; ++i) {
         BaseSpec base = bases[i];
         Found r = lookup_in_class(s, base.decl, base.inst, name, decl, member_inst, why, depth + 1);
-        if (r != Found::No) return r;
+        if (r == Found::No) continue;
+        if (r == Found::Yes && base.is_virtual) s->through_virtual = true;
+        if (depth == 0 && s->through_virtual) {
+            s->through_virtual = false;
+            if (r == Found::Yes && s->incomplete_count == 0) take_unhidden(s, Entity{class_decl, inst}, name, decl, member_inst);
+        }
+        return r;
     }
     return Found::No;
 }
@@ -7785,6 +7795,27 @@ bool member_places(Sema* s, Entity cls, u32 name, MemberPlaces* out, u32 depth) 
     return true;
 }
 
+// The places of `places` that no other hides: one in a virtual base that another's class has too is hidden by it,
+// [class.member.lookup]/6. False where that cannot be told.
+bool visible_places(Sema* s, const MemberPlaces& places, MemberPlace (&left)[8], u32* count) {
+    *count = 0;
+    for (u32 i = 0; i < places.count; ++i) {
+        const MemberPlace& a = places.list[i];
+        bool hidden = false;
+        for (u32 k = 0; k < places.count && !hidden; ++k) {
+            const Entity other = places.list[k].cls;
+            for (u32 v = 0; v < a.virtual_count && k != i && !hidden; ++v) {
+                const Entity base = places.virtuals[a.virtual_first + v];
+                if (base.decl == other.decl && base.inst == other.inst) continue;
+                Why why = Why::None;
+                if (!is_base_of(s, base, other, &hidden, &why, 0)) return false;
+            }
+        }
+        if (!hidden) left[(*count)++] = a;
+    }
+    return true;
+}
+
 // Whether every function (or the field) that `decl` is the latest declaration of in its class is not static; *kind_known
 // is false where it declares something else, or some are static and some not.
 bool member_not_static(Sema* s, u32 decl, bool* kind_known) {
@@ -7811,29 +7842,27 @@ bool member_not_static(Sema* s, u32 decl, bool* kind_known) {
 
 }  // namespace
 
+// A name of a virtual base is hidden by a class derived from it on another path, [class.member.lookup]/6: the first
+// declaration of `name` in `cls` that none hides, where that can be told.
+static void take_unhidden(Sema* s, Entity cls, u32 name, u32* decl, u32* member_inst) {
+    MemberPlaces places;  // plain-data-ok: the counts are set on the next line, and the lists read only below them
+    places.count = places.seen_count = places.virtual_count = places.path_count = 0;
+    MemberPlace left[8] = {};
+    u32 count = 0;
+    if (member_places(s, cls, name, &places, 0) && visible_places(s, places, left, &count) && count != 0) {
+        *decl = left[0].decl;
+        *member_inst = left[0].decl_inst;
+    }
+}
+
 bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
     const Parser* p = s->p;
     MemberPlaces places;  // plain-data-ok: the counts are set on the next line, and the lists read only below them
     places.count = places.seen_count = places.virtual_count = places.path_count = 0;
     if (!member_places(s, Entity{class_decl, inst}, name, &places, 0) || places.count < 2) return false;
-    // One in a virtual base that another's class has too is hidden by it, [class.member.lookup]/6.
     MemberPlace left[8] = {};
     u32 count = 0;
-    for (u32 i = 0; i < places.count; ++i) {
-        const MemberPlace& a = places.list[i];
-        bool hidden = false;
-        for (u32 k = 0; k < places.count && !hidden; ++k) {
-            const Entity other = places.list[k].cls;
-            for (u32 v = 0; v < a.virtual_count && k != i && !hidden; ++v) {
-                const Entity base = places.virtuals[a.virtual_first + v];
-                if (base.decl == other.decl && base.inst == other.inst) continue;
-                Why why = Why::None;
-                if (!is_base_of(s, base, other, &hidden, &why, 0)) return false;
-            }
-        }
-        if (!hidden) left[count++] = a;
-    }
-    if (count < 2) return false;
+    if (!visible_places(s, places, left, &count) || count < 2) return false;
     // What each place declares: a using-declaration, the base's function it names.
     for (u32 i = 0; i < count; ++i) {
         MemberPlace& a = left[i];
@@ -7909,8 +7938,11 @@ Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, 
         if (!class_bases(s, cls, cls_inst, &bases, &count, why)) return Found::Unknown;
         for (u32 i = 0; i < count; ++i) {
             BaseSpec base = bases[i];
-            Found r = lookup_in_class(s, base.decl, base.inst, name, decl, member_inst, why, 0);
-            if (r != Found::No) return r;
+            Found r = lookup_in_class(s, base.decl, base.inst, name, decl, member_inst, why, 1);
+            if (r == Found::No) continue;
+            if (r == Found::Yes && (base.is_virtual || s->through_virtual) && s->incomplete_count == 0) take_unhidden(s, Entity{cls, cls_inst}, name, decl, member_inst);
+            s->through_virtual = false;
+            return r;
         }
     }
     return Found::No;

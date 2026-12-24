@@ -664,14 +664,17 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
     struct Linked {
         u32 scope;
         bool dependent;
+        bool is_virtual;
     };
     Linked linked[32];  // plain-data-ok: the first `linked_count` are written
     u32 linked_count = 0;
     for (;;) {
+        bool is_virtual = false;
         for (;;) {
             if (skip_attributes(p)) continue;
             Kw k = kw(p);
             if (k != Kw::virtual_ && k != Kw::public_ && k != Kw::protected_ && k != Kw::private_) break;
+            is_virtual |= k == Kw::virtual_;
             bump(p);
         }
         bool known = false;
@@ -699,8 +702,8 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
                 u32 base_scope = qualifier_scope(p, n.decl, &dependent);
                 if (base_scope != 0) {
                     const bool depends = (n.flags & kNameHasTemplateArgs) && tokens_depend(p, name_first, p->pos);
-                    if (linked_count < 32) linked[linked_count++] = Linked{base_scope, depends};
-                    else scope_link(p, class_scope, base_scope, depends);
+                    if (linked_count < 32) linked[linked_count++] = Linked{base_scope, depends, is_virtual};
+                    else scope_link(p, class_scope, base_scope, depends, is_virtual);
                     // With template arguments, a specialization may be what is inherited.
                     known = !(n.flags & kNameHasTemplateArgs);
                 }
@@ -710,7 +713,7 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
         eat(p, Tok::Ellipsis);
         if (!eat(p, Tok::Comma)) break;
     }
-    for (u32 i = 0; i < linked_count; ++i) scope_link(p, class_scope, linked[i].scope, linked[i].dependent);
+    for (u32 i = 0; i < linked_count; ++i) scope_link(p, class_scope, linked[i].scope, linked[i].dependent, linked[i].is_virtual);
     return true;
 }
 

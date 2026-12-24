@@ -634,11 +634,8 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 unknown = true;
                 continue;
             }
-            if (ft.c == 0 && (ft.flags & kTypeVariadic) && base_self == 0 && !has_trailing_requires(s, x)) {
-                any = true;  // "Ignore(...)": by the ellipsis, which takes anything
-                continue;
-            }
-            if (ft.c == 0 || needed > 1) continue;
+            const bool ellipsis = ft.c == 0 && (ft.flags & kTypeVariadic) != 0;  // ("Any(...)" takes whatever there is)
+            if ((ft.c == 0 && !ellipsis) || needed > 1) continue;
             // (One whose requires-clause does not hold is none of the instance's: the iterator's
             // "It(It<!C>) requires C" of a non-const one. Asked only of one that takes one
             // argument: TTuple's "TTuple() requires (std::is_default_constructible_v<Types> && ...)"
@@ -650,6 +647,10 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                     unknown = true;
                     continue;
                 }
+            }
+            if (ellipsis) {
+                any = true;
+                continue;
             }
             QualType first = s->type_lists.data[ft.b];
             if (base_self != 0) {
@@ -786,6 +787,14 @@ static bool all_conversion_functions(Sema* s, Entity from, bool without_template
     }
     *count = kept;
     return true;
+}
+
+// Whether class `cls` is known whole and neither it nor a base has a conversion function.
+static bool never_converts(Sema* s, Entity cls) {
+    if (cls.inst != 0 && (s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) return false;
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    return all_conversion_functions(s, cls, false, found, &count) && count == 0;
 }
 
 // Whether an object with the qualifiers `quals` can be converted by it.
@@ -5985,6 +5994,22 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
         set.list.count = kept;
     }
+    if (argc == 1 && !args[0].is_list && !same_class_argument && args[0].type != 0) {
+        // "T(x)" by "T(...)": not the copy or move of the T that this constructor would make of x, though a conversion by a constructor
+        // ranks before an ellipsis.
+        bool ellipsis = false;
+        for (const Candidate& cand : set.list) ellipsis = ellipsis || (cand.conv_count == 1 && cand.conv[0].rank == Rank::Ellipsis);
+        const Type given = ellipsis ? canonical_type(s, args[0].type) : Type{};
+        if (ellipsis && (given.kind != TypeKind::Record || never_converts(s, Entity{given.a, given.d}))) {
+            u32 kept = 0;
+            for (u32 i = 0; i < set.list.count; ++i) {
+                const Candidate& cand = set.list.data[i];
+                if (cand.conv_count == 1 && cand.conv[0].rank == Rank::User && takes_the_class(s, cand, self)) continue;
+                set.list.data[kept++] = cand;
+            }
+            set.list.count = kept;
+        }
+    }
     out = choose(&set);
     if (out.kind == Overload::AllReturn) out.kind = Overload::Unknown;  // they all return nothing: which one is the question
     if (told && out.kind != Overload::Chosen && !out.surely_ambiguous) {
@@ -6066,10 +6091,13 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         out.value = expr_of_declared(s, nothing, false);
     }
     if (out.kind == Overload::None) {
-        // (Not where an argument is of a class: its conversion function to the class, or to what a constructor takes,
+        // (Not where an argument is of a class with conversion functions: one to the class, or to what a constructor takes,
         // is not a candidate here, "FBox(Element.Bounds)" of a Bounds that converts to an FBox.)
         bool class_argument = false;
-        for (u32 i = 0; i < argc; ++i) class_argument = class_argument || canonical_type(s, args[i].type).kind == TypeKind::Record;
+        for (u32 i = 0; i < argc && !class_argument; ++i) {
+            const Type given = canonical_type(s, args[i].type);
+            class_argument = given.kind == TypeKind::Record && !never_converts(s, Entity{given.a, given.d});
+        }
         out.surely_none = any_declared && !inherits && !copy_init && !class_argument && !(braces && (takes_list || template_lists || std_list_element(s, self) != 0));
     }
     if (out.kind == Overload::None && !sure) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see

@@ -1,0 +1,59 @@
+// A class made from an argument by its constructor "S(...)", in a call, a return and an initializer.
+namespace n0 {
+int log = 0;
+struct Any { int k; Any(...) : k(7) { log += 1; } };
+struct Y { int v; Y(int a) : v(a) {} Y(const Y& o) : v(o.v) {} };
+struct P { int a, b; };
+struct Two { int k; Two(int) : k(1) {} Two(...) : k(2) {} };
+int take(Any a) { return a.k; }
+int by_ref(const Any& a, int x) { return a.k + x; }
+int by_two(Two t) { return t.k; }
+int pick(Any) { return 1; }
+int pick(...) { return 2; }
+int pick2(Any) { return 1; }
+int pick2(Two) { return 2; }
+Any make(P p) { return p; }
+static int t1() { P p = {1, 2}; return take(p); }
+static int t2() { P p = {1, 2}; return by_ref(p, 3); }
+static int t3() { return take(5) + take("x") * 10; }
+static int t4() { P p = {1, 2}; return make(p).k; }
+static int t5() { P p = {1, 2}; return by_two(p) * 10 + by_two(4) + by_two('c') * 100; }
+static int t6() { P p = {1, 2}; return pick(p) * 10 + pick(3); }
+static int t7() { P p = {}; Any a = p; return a.k; }
+struct D : Any { using Any::Any; };
+static int t8() { return __is_convertible(P, Any) * 10 + __is_convertible(int, Any) + __is_convertible(P, Two) * 100; }
+struct Counted { int k; Counted(...) : k(7) {} Counted(const Counted& o) : k(o.k + 100) {} Counted(Counted&& o) : k(o.k + 1000) {} };
+struct Plain { int a; };
+int taken(Counted a) { return a.k; }
+static int t11() { Plain p = {1}; Counted a(p); return a.k; }
+static int t12() { Plain p = {1}; Counted a = p; return a.k; }
+static int t13() { Plain p = {1}; return taken(p); }
+static int t14() { Counted a(5); return a.k; }
+static int t15() { Counted a = 5; return a.k; }
+static int t16() { return taken(5); }
+static int t17() { Plain p = {1}; Counted a{p}; return a.k; }
+static int t18() { Plain p = {1}; return Counted(p).k; }
+static int t19() { Plain p = {1}; return static_cast<Counted>(p).k; }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t11());
+    h = add(h, n0::t12());
+    h = add(h, n0::t13());
+    h = add(h, n0::t14());
+    h = add(h, n0::t15());
+    h = add(h, n0::t16());
+    h = add(h, n0::t17());
+    h = add(h, n0::t18());
+    h = add(h, n0::t19());
+    return static_cast<int>(h & 0x7fffffffu);
+}

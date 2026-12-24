@@ -6083,8 +6083,8 @@ QualType context_type_named(Typer* t, u32 ident) {
 }
 
 // The conversion function "operator T" written at `op_tok` names, of class `cls` or of a base:
-// the one to the type written.
-static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* inst) {
+// the one to the type written. *none is set where the class and its bases certainly have none to it.
+static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* inst, bool* none = nullptr) {
     Sema* s = t->s;
     const Parser* p = s->p;
     u32 end = op_tok + 1;
@@ -6096,6 +6096,7 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
     }
     QualType target = end < limit ? read_type_id(s, op_tok + 1, end, t->env) : 0;
     if (target == 0 || is_unresolved(s, target)) return false;
+    bool all_told = true;
     Entity stack[32] = {};
     // (A function that is no template is the one named before a template that could be, and one of the class itself before a base's:
     // the class's functions, its templates, those of its bases in the same order, as clang looks.)
@@ -6122,10 +6123,15 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
                         *inst = made;
                         return true;
                     }
+                    all_told = false;
                     continue;
                 }
-                if (d.flags & kDeclTemplated) continue;
+                if (d.flags & kDeclTemplated) {
+                    all_told = false;
+                    continue;
+                }
                 QualType converts_to = conversion_target(s, x, env);
+                if (converts_to == 0 || is_unresolved(s, converts_to)) all_told = false;
                 if (converts_to == 0 || is_unresolved(s, converts_to) || canonical(s, converts_to) != canonical(s, target)) continue;
                 *decl = x;
                 *inst = env;
@@ -6135,9 +6141,11 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
             const BaseSpec* bases = nullptr;
             u32 base_count = 0;
             if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
+            if (count + base_count > 32) all_told = false;
             for (u32 i = 0; i < base_count && count < 32; ++i) stack[count++] = Entity{bases[i].decl, bases[i].inst};
         }
     }
+    if (none != nullptr) *none = all_told;
     return false;
 }
 
@@ -6789,7 +6797,14 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         // class or of a base.
         Entity cls = {};
         if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) return false;
-        return conversion_named(t, n.tok, cls, decl, inst);
+        bool none = false;
+        if (conversion_named(t, n.tok, cls, decl, inst, &none)) return true;
+        const bool instance_known = t->body_inst == 0 || !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw));
+        if (none && instance_known && !t->in_template && !t->judging && s->unevaluated == 0 && class_defined(s, cls.decl, cls.inst) &&
+            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) && !in_pack_expansion(s, n.tok)) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
+        }
+        return false;
     }
     if (ident != 0 && written_less != nullptr) {
         // "a.operator()<T>()": the arguments after the operator's own tokens.
@@ -8471,6 +8486,98 @@ static bool without_this(Typer* t) {
     return t->free_function || is_static_member(t->s, f);
 }
 
+static bool class_uses_base_assignment(Sema* s, QualType self);
+
+// Whether class `cls` declares an operator= that is const or names its object, "S& operator=(this S&, const S&)", or one that is not told.
+static bool assigns_const_object(Sema* s, Entity cls) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return true;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* found = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        const QualType type = d.kind == DeclKind::Function && !(d.flags & kDeclTemplated) ? decl_type(s, x, env) : 0;
+        if (type == 0 || is_unresolved(s, type) || (canonical_type(s, type).flags & kTypeConst) || has_explicit_object_param(p, x)) return true;
+    }
+    return false;
+}
+
+// Whether class `cls`, a base or a member of it has a const member that may be assigned all the same: one of a class with a const
+// operator=, or a const or reference member of an unnamed union or struct, where clang assigns the class, "struct S { union { const
+// int a; int b; }; };". (`inside` where cls is such a union or struct itself.)
+static bool may_assign_constant(Sema* s, Entity cls, bool inside, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 32 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return true;
+    // (An operator= that names its object may be the copy or move one, which is not looked at.)
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* assigns = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
+    for (u32 x = assigns != nullptr ? *assigns : 0; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope == scope && p->decls.data[x].kind == DeclKind::Function && has_explicit_object_param(p, x)) return true;
+    }
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& d = p->decls.data[c];
+        const bool unnamed = d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember);
+        if (!unnamed && d.kind != DeclKind::Field) continue;
+        QualType type = unnamed ? type_record(s, tag_key(s, c), env) : decl_type(s, c, env);
+        if (type == 0 || is_unresolved(s, type)) return true;
+        if (!unnamed && d.name == 0) return true;  // ("const int : 0;" is no member, but was looked at as one)
+        u32 quals = qt_quals(canonical(s, type));
+        while (canonical_type(s, type).kind == TypeKind::Array) {
+            type = canonical_type(s, type).a;
+            quals |= qt_quals(canonical(s, type));
+        }
+        const Type held = canonical_type(s, type);
+        if (inside && ((quals & kQualConst) || held.kind == TypeKind::LValueRef || held.kind == TypeKind::RValueRef)) return true;
+        // (A const member of a class that assigns const objects, "Ref& operator=(const Ref&) const;", or might.)
+        if (held.kind == TypeKind::Record && (quals & kQualConst) && assigns_const_object(s, Entity{held.a, held.d})) return true;
+        if (held.kind == TypeKind::Record && may_assign_constant(s, Entity{held.a, held.d}, unnamed, depth + 1)) return true;
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return true;
+    for (u32 i = 0; i < count; ++i) {
+        if (may_assign_constant(s, Entity{bases[i].decl, bases[i].inst}, false, depth + 1)) return true;
+    }
+    return false;
+}
+
+// "a = b" of a class that cannot be assigned an object of itself or of a class derived from it (what `to` and `from` are): the copy
+// and move assignments it is given are deleted, for a const or reference member or one that cannot be assigned. An error in code as
+// written and in the instances of templates known whole. (`list` where b is a list in braces, which makes an object of the class.)
+static void report_not_assignable(Typer* t, u32 tok, const Expr& to, const Expr& from, bool list) {
+    Sema* s = t->s;
+    if (s->p->lang_c || t->in_template || t->judging || s->unevaluated != 0 || (t->body_inst != 0 && (s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)))) return;
+    if (to.type == 0 || is_unresolved(s, to.type) || (!list && (from.type == 0 || is_unresolved(s, from.type)))) return;
+    const QualType whole = canonical(s, to.type);
+    const QualType self = whole & ~kQualMask;
+    const Type c = type_of(s, self);
+    if (c.kind != TypeKind::Record || !class_defined(s, c.a, c.d) || (qt_quals(whole) & kQualVolatile)) return;
+    if (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) return;
+    bool declares = false;
+    bool can_move = false;
+    bool templates = false;
+    if (!assignment_members(s, self, &declares, &can_move, &templates) || templates || class_uses_base_assignment(s, self) || (list && declares)) return;
+    const QualType given = list ? self : canonical(s, from.type);
+    const Type g = type_of(s, given & ~kQualMask);
+    bool derived = (given & ~kQualMask) == self;
+    Why why = Why::None;
+    if (!derived && (declares || g.kind != TypeKind::Record || !is_base_of(s, Entity{c.a, c.d}, Entity{g.a, g.d}, &derived, &why, 0) || !derived)) return;
+    if (qt_quals(given) & kQualVolatile) return;
+    // (What is private may be reachable here, by a friend: only what no code can assign is told.)
+    const QualType source = type_reference(s, self | (qt_quals(given) & kQualConst), list || from.category != kLvalue);
+    ++s->access_inside;
+    const int assignable = assignable_types(s, type_reference(s, self, false), source);
+    --s->access_inside;
+    if (assignable == 0 && !may_assign_constant(s, Entity{c.a, c.d}, false, 0)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+}
+
 // "FVector::operator=(InVec)", or "operator=(InVec)" in a member function: the copy assignment
 // the class is given, of an lvalue of it (or of a class derived from it); the object assigned to
 // is "*this". "View::operator=(View(...))": of anything else of the class, its move assignment if
@@ -8512,6 +8619,8 @@ static bool implicit_assignment_call(Typer* t, u32 node, const Node& callee, con
         moves = true;
     } else if (from.category == kPrvalue && !same) {
         return true;
+    } else {
+        report_not_assignable(t, callee.tok, lvalue(self), from, false);
     }
     s->callees.put(node_key(t, node), (u64{moves && can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self));
     *out = lvalue(self);
@@ -13464,6 +13573,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     if (op == Tok::Equal) {
         if (ca.kind == TypeKind::Record) {
             if (t->in_template && operands[1].type == 0) return unknown();
+            report_not_assignable(t, n.tok, operands[0], operands[1], right_node != 0 && s->p->nodes.data[right_node].kind == NodeKind::InitList);
             {
                 // A const object of a class whose only operator= are the ones it is given, which
                 // are not const: none takes it ("a = b" of a "const T& a" in std::assignable_from).
@@ -14512,6 +14622,13 @@ Expr cast_expr(Typer* t, const Node& n) {
             // (A number that the class converts to is made no enumeration.)
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
         }
+    }
+    if (word == Kw::static_cast_ && n.kind != NodeKind::Construct && !s->p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 && c.kind == TypeKind::Record &&
+        value_node != 0 && s->p->nodes.data[value_node].next == 0 && s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack &&
+        !is_unresolved(s, type)) {
+        // ("static_cast<S>(x)" and "(S)x" make an S as "S(x)" does.)
+        const Expr given = type_expr(t, value_node, 1);
+        if (given.type != 0 && !is_unresolved(s, given.type)) report_no_constructor(s, t, n.tok, resolve_constructor(s, canonical(s, type) & ~kQualMask, &given, 1, false, false));
     }
     if (c.kind == TypeKind::LValueRef) return lvalue(canonical(s, c.a));
     if (c.kind == TypeKind::RValueRef) {
@@ -24676,6 +24793,16 @@ static void check_parts_made(Sema* s, u32 decl) {
     Typer t = {};
     typer_begin_body(s, &t, decl);
     if (t.in_template) return;
+    // (Members and bases made from what no constructor of their class takes, "S(T t) : member(t) {}".)
+    for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& init = p->nodes.data[child];
+        if (init.kind != NodeKind::MemInit) continue;
+        QualType made = 0;
+        if (init.ref != 0 && p->decls.data[init.ref].kind == DeclKind::Field) made = decl_type(s, init.ref, 0);
+        else if (init.extra == init.tok + 1 && p->tok_ref.data[init.tok] != 0 && p->decls.data[p->tok_ref.data[init.tok]].kind == DeclKind::Class) made = type_record(s, tag_key(s, p->tok_ref.data[init.tok]), 0);
+        if (made == 0 || is_unresolved(s, made) || canonical_type(s, made).kind != TypeKind::Record) continue;
+        report_no_constructor(s, &t, init.tok, constructor_for(&t, canonical(s, made) & ~kQualMask, child, true, 0));
+    }
     const Entity self = {cls, 0};
     const AccessContext c = access_context(s, &t);
     const BaseSpec* bases = nullptr;

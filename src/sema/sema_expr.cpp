@@ -4892,6 +4892,30 @@ static QualType home_class_type(Typer* t, u32 owner) {
     return type_record(s, p->decls.data[in->tmpl].target, of);
 }
 
+// Whether the name at `n`, a Name or a Member, is "__super::x", with nothing between.
+static bool is_super_name(const Sema* s, const Node& n) {
+    const u32 after = n.tok > 1 && kw_at(s, n.tok - 1) == Kw::template_ ? n.tok - 1 : n.tok;
+    return after > 1 && tok_is(s, after - 1, Tok::ColonColon) && kw_at(s, after - 2) == Kw::super;
+}
+
+// "__super::x" by the name `ident`: the member, or the first of the functions that several bases have.
+static bool super_member(Typer* t, u32 ident, u32* decl, u32* inst) {
+    Sema* s = t->s;
+    Entity found[kMostSuperBases] = {};
+    u32 count = 0;
+    Why why = Why::None;
+    const Found any = lookup_super(s, t->env, ident, found, kMostSuperBases, &count, &why);
+    if (any == Found::No) t->invalid = true;
+    if (any != Found::Yes) return false;
+    for (u32 i = 0; i < count && count > 1; ++i) {
+        const DeclKind kind = s->p->decls.data[found[i].decl].kind;
+        if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate && kind != DeclKind::UsingDecl) return false;
+    }
+    *decl = found[0].decl;
+    *inst = found[0].inst;
+    return true;
+}
+
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     Sema* s = t->s;
     // A qualified name is looked up in what its qualifier names, whether or not the parser
@@ -4913,6 +4937,10 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
             QualType type = 0;
             bool is_namespace = false;
             Why why = Why::None;
+            if (is_super_name(s, n)) {
+                // "__super::f": what the class's own bases have of that name.
+                return super_member(t, ident, decl, inst);
+            }
             // (In a lambda with "auto" parameters or template parameters of its own, the
             // qualifier may name them, "TTransform<T>::AreScale3DsEqual": read with this call's types.)
             u32 pushed = (t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0) && t->pack_at == 0 ? bind_auto_subs(t) : 0;
@@ -6645,6 +6673,11 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
     Entity cls = {};
     // (After "template", "p->B::template f<T>()": the qualifier ends before it.)
     u32 after = n.tok >= 2 && kw_at(s, n.tok - 1) == Kw::template_ && tok_is(s, n.tok - 2, Tok::ColonColon) ? n.tok - 1 : n.tok;
+    if (is_super_name(s, n)) {
+        // "this->__super::x": what the bases of the class around this have of that name; of several, a call chooses.
+        if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) return false;
+        return super_member(t, ident, decl, inst);
+    }
     if (after > 0 && tok_is(s, after - 1, Tok::ColonColon)) {
         if (enumerator_through_object(t, n, after, ident, decl, inst, quals, category, depth)) return true;
         if (!qualified_member_class(t, n, after, &cls, quals, category, depth)) return false;
@@ -8833,29 +8866,32 @@ static void report_ambiguous_argument(Typer* t, u32 tok, u32 fn, u32 at, const E
     }
 }
 
+// Whether an object of these qualifiers and this category is one `function`, a member that is no template, may not be called on.
+static bool object_refused(Sema* s, u32 function, u32 quals, u8 category) {
+    const Parser* p = s->p;
+    if (function == 0 || function >= p->decls.count) return false;
+    const Decl& d = p->decls.data[function];
+    if (d.kind != DeclKind::Function || d.name == kNameConstructor || d.name == kNameDestructor || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend)) ||
+        p->scopes.data[d.scope].kind != ScopeKind::Class || is_static_member(s, function)) return false;
+    // ("void m(this const S& self)" says itself what it takes.)
+    const DeclSyntax* first = d.first_child != 0 ? syntax_or_null(s, d.first_child) : nullptr;
+    if (first != nullptr && kw_at(s, first->spec_first) == Kw::this_) return false;
+    const QualType type = decl_type(s, function, 0);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type f = canonical_type(s, type);
+    if (f.kind != TypeKind::Function || (f.flags & kTypeUnresolvedPart)) return false;
+    const bool lvalue_object = category == kLvalue;
+    return ((quals & kQualConst) && !(f.flags & kTypeConst)) || ((quals & kQualVolatile) && !(f.flags & kTypeVolatile)) || ((f.flags & kTypeRefRValue) && lvalue_object) ||
+           ((f.flags & kTypeRefLValue) && (!(f.flags & kTypeConst) || (f.flags & kTypeVolatile)) && !lvalue_object);
+}
+
 // "s.m()" where the object is not one "m" may be called on: const or volatile for a member
 // function that is not, an lvalue for "&&", an rvalue for "&". Only where the call is typed
 // as written. (The function chosen is the one for such an object where there is one.)
 static void report_object_call(Typer* t, u32 tok, u32 function, u32 quals, u8 category) {
     Sema* s = t->s;
-    const Parser* p = s->p;
-    if (p->lang_c || t->judging || t->in_template || t->body_inst != 0 || s->unevaluated != 0 || function == 0 || function >= p->decls.count) return;
-    const Decl& d = p->decls.data[function];
-    if (d.kind != DeclKind::Function || d.name == kNameConstructor || d.name == kNameDestructor || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend)) ||
-        p->scopes.data[d.scope].kind != ScopeKind::Class || is_static_member(s, function)) return;
-    // ("void m(this const S& self)" says itself what it takes.)
-    const DeclSyntax* first = d.first_child != 0 ? syntax_or_null(s, d.first_child) : nullptr;
-    if (first != nullptr && kw_at(s, first->spec_first) == Kw::this_) return;
-    const QualType type = decl_type(s, function, 0);
-    if (type == 0 || is_unresolved(s, type)) return;
-    const Type f = canonical_type(s, type);
-    if (f.kind != TypeKind::Function || (f.flags & kTypeUnresolvedPart)) return;
-    const bool lvalue_object = category == kLvalue;
-    if (((quals & kQualConst) && !(f.flags & kTypeConst)) || ((quals & kQualVolatile) && !(f.flags & kTypeVolatile)) ||
-        ((f.flags & kTypeRefRValue) && lvalue_object) ||
-        ((f.flags & kTypeRefLValue) && (!(f.flags & kTypeConst) || (f.flags & kTypeVolatile)) && !lvalue_object)) {
-        sema_report(s, tok, DiagSeverity::Error, DiagCode::ObjectNotAllowed);
-    }
+    if (s->p->lang_c || t->judging || t->in_template || t->body_inst != 0 || s->unevaluated != 0 || !object_refused(s, function, quals, category)) return;
+    sema_report(s, tok, DiagSeverity::Error, DiagCode::ObjectNotAllowed);
 }
 
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
@@ -9020,7 +9056,27 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             QualType qualifier = 0;
             bool is_namespace = false;
             Why why = Why::None;
-            if (named != 0 && read_qualifier(s, target->extra, target->tok - 1, t->env, &qualifier, &is_namespace, &why) && !is_namespace && qualifier != 0 &&
+            if (named != 0 && is_super_name(s, *target)) {
+                // "__super::operator=(o)": each of the class's own bases has one, which it may only be given.
+                own_operator = super_member(t, named, &found, &inst);
+                if (named == kNameOperatorTok + static_cast<u32>(Tok::Equal)) {
+                    const BaseSpec* bases = nullptr;
+                    u32 count = 0;
+                    if (!super_bases(s, t->env, &bases, &count, &why) || count == 0) return unknown();
+                    for (u32 i = 0; i < count && count > 1; ++i) {
+                        u32 declared = 0;
+                        u32 declared_inst = 0;
+                        const BaseSpec base = bases[i];
+                        // (Of several bases, one with no declared one: which is meant is not told here.)
+                        if (lookup_in_class(s, base.decl, base.inst, named, &declared, &declared_inst, &why, 1) != Found::Yes) return unknown();
+                    }
+                    Expr assigned = {};
+                    if (!own_operator && !t->in_template &&
+                        implicit_assignment_call(t, node, callee, canonical_type(s, type_record(s, tag_key(s, bases[0].decl), bases[0].inst)), depth, &assigned)) {
+                        return assigned;
+                    }
+                }
+            } else if (named != 0 && read_qualifier(s, target->extra, target->tok - 1, t->env, &qualifier, &is_namespace, &why) && !is_namespace && qualifier != 0 &&
                 !is_unresolved(s, qualifier) && canonical_type(s, qualifier).kind == TypeKind::Record) {
                 const Type qc = canonical_type(s, qualifier);
                 Found has = lookup_in_class(s, qc.a, qc.d, named, &found, &inst, &why, 0);
@@ -9422,7 +9478,14 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     // Decided by how many arguments there are? Not for an unqualified call, unless nothing but
     // the declarations lookup found can be meant: no argument has a namespace to look in, and
     // none of the declarations is a friend's, which lookup should not have found.
+    const bool super_call = is_super_name(s, *target);
     bool by_count_ok = written_less == 0 && p->decls.data[found].kind != DeclKind::UsingDecl;
+    if (super_call && by_count_ok) {
+        Entity bases[kMostSuperBases] = {};
+        u32 count = 0;
+        Why why = Why::None;
+        by_count_ok = lookup_super(s, t->env, p->decls.data[found].name, bases, kMostSuperBases, &count, &why) == Found::Yes && count == 1;
+    }
     if (with_adl && by_count_ok) {
         for (u32 i = 0; i < listed && by_count_ok; ++i) {
             Type c = canonical_type(s, arg_type(i).type);
@@ -9635,6 +9698,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     bool written_dependent = false;  // a template argument written names a parameter still unbound here
     auto resolve_now = [&]() -> OverloadResult {
         OverloadResult got = {};
+        s->lookup_super_inst = t->env.inst;
+        s->lookup_super_of = super_call ? t->env.of : 0;
         if (written_less != 0) {
             Temp temp = temp_begin(&s->scratch);
             Array<TArg> written = {};
@@ -14870,15 +14935,27 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // that differ in what they take. Then it is chosen below, for the generator.)
                 const u64* chosen_fn = s->callees.find(node_key(t, node));
                 bool chosen = chosen_fn != nullptr;
+                const u32 chosen_decl = chosen ? static_cast<u32>(*chosen_fn) : 0;
+                // (An object that function may not be called on, a const one, is what its conversion function to a pointer gives.)
+                Expr pointed = {};
+                if (quick.type != 0 && chosen && index.type != 0 && qt_quals(canonical(s, object.type)) != 0 &&
+                    object_refused(s, chosen_decl, qt_quals(canonical(s, object.type)), object.category) &&
+                    class_operand_conversion(s, object, false, &pointed, OperandWanted{0, true, false}) == 1) {
+                    s->callees.remove(node_key(t, node));
+                    quick = Expr{};
+                    chosen = false;
+                } else {
+                    pointed = Expr{};
+                }
                 if (quick.type != 0 && chosen) {
-                    judge_chosen(t, static_cast<u32>(*chosen_fn));
-                    report_object_call(t, n.tok, static_cast<u32>(*chosen_fn), qt_quals(canonical(s, object.type)), object.category);
+                    judge_chosen(t, chosen_decl);
+                    report_object_call(t, n.tok, chosen_decl, qt_quals(canonical(s, object.type)), object.category);
                 }
                 if ((quick.type != 0 && chosen) || index.type == 0) return quick;
                 u32 own = 0;
                 u32 own_inst = 0;
                 Why why = Why::None;
-                Found has_own = lookup_in_class(s, oc.a, oc.d, kNameOperatorSubscript, &own, &own_inst, &why, 0);
+                Found has_own = pointed.type != 0 ? Found::No : lookup_in_class(s, oc.a, oc.d, kNameOperatorSubscript, &own, &own_inst, &why, 0);
                 if (has_own != Found::No) {
                     Expr operands[2] = {object, index};
                     OverloadResult r = resolve_operator(s, t->function, kNameOperatorSubscript, operands, 2, false);

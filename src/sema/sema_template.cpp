@@ -8696,9 +8696,10 @@ bool in_other_specialization(const Sema* s, u32 decl, u32 of) {
     return false;
 }
 
-Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why) {
+// The scope from which the classes around `env` are looked for: 0 where it is of no declaration.
+static u32 scope_around(Sema* s, Env env) {
     const Parser* p = s->p;
-    if (env.of == 0) return Found::No;
+    if (env.of == 0) return 0;
     u32 start = p->decls.data[env.of].scope;
     // (A friend defined in a class is looked up as the class's members are, "friend It operator+(const iterator&, difference_type)":
     // its scope is the namespace, its parent the class.)
@@ -8707,27 +8708,35 @@ Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, 
         p->scopes.data[start].kind == ScopeKind::Namespace) {
         start = p->decls.data[of.parent].own_scope;
     }
-    for (u32 sc = start; sc > 1; sc = p->scopes.data[sc].parent) {
+    return start;
+}
+
+// The instance that class `cls` around `env` is in. False where that is not told: inside its template.
+static bool instance_around(Sema* s, Env env, u32 cls, u32* inst) {
+    const Parser* p = s->p;
+    *inst = 0;
+    if (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) {
+        for (u32 i = env.inst; i != 0 && *inst == 0; i = s->insts.data[i].parent) {
+            if (s->insts.data[i].pattern == cls) *inst = i;
+        }
+        if (*inst == 0 && is_explicit_specialization(s, cls)) *inst = specialization_inst(s, cls);
+        return *inst != 0;
+    }
+    bool outside = false;
+    *inst = owner_inst(s, cls, env.inst, &outside);
+    return !outside && (*inst != 0 || !decl_is_dependent(s, cls));
+}
+
+Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why) {
+    const Parser* p = s->p;
+    for (u32 sc = scope_around(s, env); sc > 1; sc = p->scopes.data[sc].parent) {
         const Scope& scope = p->scopes.data[sc];
         if (scope.kind != ScopeKind::Class || scope.owner == 0) continue;
         u32 cls = scope.owner;
         u32 cls_inst = 0;
-        if (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) {
-            for (u32 i = env.inst; i != 0 && cls_inst == 0; i = s->insts.data[i].parent) {
-                if (s->insts.data[i].pattern == cls) cls_inst = i;
-            }
-            if (cls_inst == 0 && is_explicit_specialization(s, cls)) cls_inst = specialization_inst(s, cls);
-            if (cls_inst == 0) {
-                *why = Why::Dependent;
-                return Found::Unknown;
-            }
-        } else {
-            bool outside = false;
-            cls_inst = owner_inst(s, cls, env.inst, &outside);
-            if (outside || (cls_inst == 0 && decl_is_dependent(s, cls))) {
-                *why = Why::Dependent;
-                return Found::Unknown;
-            }
+        if (!instance_around(s, env, cls, &cls_inst)) {
+            *why = Why::Dependent;
+            return Found::Unknown;
         }
         if (info_of(s, cls, cls_inst)->state & kInfoBasesBusy) continue;  // inside its own base clause
         const BaseSpec* bases = nullptr;
@@ -8743,6 +8752,40 @@ Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, 
         }
     }
     return Found::No;
+}
+
+bool super_bases(Sema* s, Env env, const BaseSpec** bases, u32* count, Why* why) {
+    const Parser* p = s->p;
+    *count = 0;
+    u32 sc = scope_around(s, env);
+    while (sc > 1 && (p->scopes.data[sc].kind != ScopeKind::Class || p->scopes.data[sc].owner == 0)) sc = p->scopes.data[sc].parent;
+    if (sc <= 1) return true;
+    const u32 cls = p->scopes.data[sc].owner;
+    u32 inst = 0;
+    *why = Why::Dependent;
+    return instance_around(s, env, cls, &inst) && class_bases(s, cls, inst, bases, count, why);
+}
+
+Found lookup_super(Sema* s, Env env, u32 name, Entity* found, u32 cap, u32* count, Why* why) {
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    *count = 0;
+    if (!super_bases(s, env, &bases, &base_count, why)) return Found::Unknown;
+    for (u32 i = 0; i < base_count; ++i) {
+        const BaseSpec base = bases[i];
+        Entity e = {};
+        const Found r = lookup_in_class(s, base.decl, base.inst, name, &e.decl, &e.inst, why, 1);
+        s->through_virtual = false;
+        if (r == Found::Unknown) return r;
+        if (r == Found::No) continue;
+        // (The same member by two of the bases, of a base of both.)
+        bool had = false;
+        for (u32 k = 0; k < *count; ++k) had = had || (found[k].decl == e.decl && found[k].inst == e.inst);
+        if (had) continue;
+        if (*count == cap) return Found::Unknown;
+        found[(*count)++] = e;
+    }
+    return *count != 0 ? Found::Yes : Found::No;
 }
 
 }  // namespace uc

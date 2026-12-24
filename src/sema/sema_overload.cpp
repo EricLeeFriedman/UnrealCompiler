@@ -4890,7 +4890,18 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         bool is_member = first != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Class;
         // (A literal operator, "std::operator\"\"s(p, n)": of those there, the ones with that suffix.)
         if (name == kNameLiteralOperator && s->lookup_name_tok != 0) set.suffix = named_suffix(s, s->lookup_name_tok);
+        const Env super_env = {s->lookup_super_inst, s->lookup_super_of};
+        s->lookup_super_of = 0;
         add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
+        if (super_env.of != 0) {
+            Entity others[kMostSuperBases] = {};
+            u32 count = 0;
+            Why why = Why::None;
+            if (lookup_super(s, super_env, name, others, kMostSuperBases, &count, &why) == Found::Unknown) count = 0;
+            for (u32 i = 0; i < count; ++i) {
+                if (others[i].decl != first || others[i].inst != inst) add_scope_candidates(&set, others[i].decl, others[i].inst, object, args, argc, false, is_member, nullptr, 0);
+            }
+        }
         u32 qualifier = s->lookup_name_tok != 0 ? qualifier_scope(s, s->lookup_name_tok) : 0;
         s->lookup_name_tok = 0;
         if (first != 0 && !is_member && qualifier != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {

@@ -1031,11 +1031,22 @@ Named read_name(Reader* r, bool* single_param) {
     u32 t = r->pos;
     *single_param = false;
     if (t < r->end && tok_is(s, t, Tok::ColonColon)) ++t;
+    Named super = {};
     if (t < r->end && kw_at(s, t) == Kw::super) {
-        // __super::name: a name from some base class.
+        // __super::name: a member of the class's own bases.
         ++t;
         if (t < r->end && tok_is(s, t, Tok::ColonColon)) ++t;
-        while (t < r->end) {
+        if (t < r->end && is_name_token(tok_at(s, t))) {
+            const u32 name_tok = t;
+            Entity found[kMostSuperBases] = {};
+            u32 count = 0;
+            Why why = Why::None;
+            const Found any = lookup_super(s, r->env, tok_at(s, t).ident, found, kMostSuperBases, &count, &why);
+            // (Of several bases, the first: a type two of them name is an error, unless it is one type.)
+            if (any == Found::Yes) super = resolve_decl(s, found[0].decl, found[0].inst, name_tok, t + 1 < r->end && tok_is(s, t + 1, Tok::Less));
+            if (super.late) super = Named{};
+        }
+        while (super.kind == NamedKind::None && t < r->end) {
             if (!is_name_at(s, t)) break;
             ++t;
             if (t < r->end && tok_is(s, t, Tok::Less)) {
@@ -1049,8 +1060,10 @@ Named read_name(Reader* r, bool* single_param) {
             }
             break;
         }
-        r->pos = t;
-        return named_none(s, Why::Dependent, first);
+        if (super.kind == NamedKind::None) {
+            r->pos = t;
+            return named_none(s, Why::Dependent, first);
+        }
     }
     Named cur = {};
     bool have = false;
@@ -1098,7 +1111,9 @@ Named read_name(Reader* r, bool* single_param) {
         }
         ++components;
         bool failed = false;
-        if (!have) {
+        if (super.kind != NamedKind::None && components == 1) {
+            cur = super;
+        } else if (!have) {
             u32 decl = s->p->tok_ref.data[name_tok];
             if (decl != 0) cur = resolve_decl(s, decl, r->env.inst, name_tok, less != 0);
             if (u32 partial = decl != 0 && is_name_token(tok_at(s, name_tok)) ? partial_instance_for(s, r->env, decl) : 0; partial != 0) {

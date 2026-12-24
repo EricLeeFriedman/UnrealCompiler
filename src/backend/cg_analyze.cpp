@@ -200,7 +200,16 @@ void drop_widening(FnCg* c) {
 bool is_whole_register(FnCg* c, Operand o) {
     if (!is_value(o)) return false;
     const Inst& inst = inst_at(c, op_payload(o) - 1);
-    return (inst.type == T_FLOAT || inst.type == T_DOUBLE) && inst.op >= OP_FADD && inst.op <= OP_FDIV;
+    if (inst.type != T_FLOAT && inst.type != T_DOUBLE) return false;
+    if (inst.op != OP_ARG) return inst.op >= OP_FADD && inst.op <= OP_FDIV;
+    // An argument is passed in one too, if it is among the first four, of which a result in memory may have one.
+    const u32 last = op_payload(o) - 1;
+    bool first = last < 3;
+    for (u32 k = 0; k < last && first; k++) {
+        const Type& t = c->m->types.data[inst_at(c, k).type];
+        first = t.kind == TY_PTR || t.kind == TY_FLOAT || t.kind == TY_DOUBLE || (t.kind == TY_INT && t.count <= 64);
+    }
+    return first;
 }
 
 // Whether vector constant `o` is zeroes, but for elements that may be anything.
@@ -254,7 +263,7 @@ Operand other_name_of(FnCg* c, const Inst& inst) {
 Operand part_taken(FnCg* c, Operand o, TypeId type, u32 lanes) {
     for (u32 steps = 0; steps < 16 && is_value(o); steps++) {
         const Inst& inst = inst_at(c, op_payload(o) - 1);
-        if (inst.op != OP_INSERTELEMENT || inst.type != type) break;
+        if (inst.op != OP_INSERTELEMENT || inst.type != type || (inst.flags & INSERT_ALONE)) break;
         const u32* x = c->extra + inst.a;
         i64 at = 0;
         if (!const_int(c, x[2], x[3], &at) || at < 0 || at > 31) break;
@@ -265,6 +274,22 @@ Operand part_taken(FnCg* c, Operand o, TypeId type, u32 lanes) {
         return lanes == 1 && is_whole_register(c, x[1]) ? x[1] : o;
     }
     return o;
+}
+
+// A number put beside one that has zeroes above it: one instruction does both, given that number alone.
+void insert_second(FnCg* c, Inst* second) {
+    u32* x = c->extra + second->a;
+    i64 at = 0;
+    if (second->flags & INSERT_ALONE) c->values[op_payload(x[0]) - 1].size = 16;  // (from when it was generated before)
+    if (!is_value(x[0]) || !has_feature(c, FA_SSE41) || (second->flags & INSERT_ALONE)) return;
+    if (c->m->types.data[second->type].elem != T_FLOAT || c->m->types.data[second->type].count != 4 || !const_int(c, x[2], x[3], &at) || at < 1 || at > 3) return;
+    const Inst& first = inst_at(c, op_payload(x[0]) - 1);
+    if (first.op != OP_INSERTELEMENT) return;
+    const u32* y = c->extra + first.a;
+    if (!const_int(c, y[2], y[3], &at) || at != 0 || op_kind(y[0]) != OPK_CONST || c->m->consts[op_payload(y[0])].kind != CK_ZERO || !is_whole_register(c, y[1])) return;
+    x[0] = y[1];
+    c->values[op_payload(y[1]) - 1].size = 16;
+    second->flags |= INSERT_ALONE;
 }
 
 // A store of the first element of a vector of integers stores it from the vector's register.
@@ -547,6 +572,7 @@ void drop_names(FnCg* c) {
         }
         if (inst.op != OP_BITCAST && inst.op != OP_EXTRACTELEMENT && inst.op != OP_INSERTELEMENT) continue;
         if (inst.op == OP_INSERTELEMENT && is_zero_or_any(c, c->extra[inst.a], static_cast<u32>(c->m->types.data[inst.type].count))) c->extra[inst.a] = op_const(C_ZERO);
+        if (inst.op == OP_INSERTELEMENT) insert_second(c, const_cast<Inst*>(&inst));
         const Operand of = other_name_of(c, inst);
         if (inst.op == OP_INSERTELEMENT && of) c->values[op_payload(of) - 1].size = 16;
         if (!of) continue;
@@ -980,7 +1006,7 @@ bool used_from_memory(const Analysis* an, u32 i, u32 written) {
     if (at > written || at - i > FAR || (load.flags & (MEM_VOLATILE | MEM_ORDER)) || (is_value(load.a) && inst_at(c, op_payload(load.a) - 1).op == OP_ALLOCA)) return false;
     const Inst& user = inst_at(c, by);
     const TyInfo& ti = type_info(c, load.type);
-    if (user.op == OP_SHUFFLEVECTOR && widens_half(c, user)) return c->extra[user.a] == op_value(i + 1);
+    if (user.op == OP_SHUFFLEVECTOR && takes_half(c, user)) return c->extra[user.a] == op_value(i + 1);
     if ((ti.cls != C_GPR && ti.cls != C_XMM) || is_mask(ti)) return false;
     if (c->values[i].size != ti.size) return false;  // (wanted wider than it is in memory)
     if (ti.kind == TY_VECTOR) return is_aligned_16(c, load) && reads_vector(c, user, op_value(i + 1));

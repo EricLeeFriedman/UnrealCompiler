@@ -345,6 +345,10 @@ throw, and compares what they print with LLVM's. Its first 3,000 programs found 
 suite had: each was a value chosen where an exception passes a list of handlers. The object runner's
 tests (`objrun_test.py --backend`) have a case for each, and run every other case through our backend too.
 
+`tests/backend/pack_fuzz.py` makes C++ programs of small vectors, of three or four doubles or floats, that are passed by reference, where two may be
+the same, returned, and changed member by member. Each prints its memory after every call, and prints the same when it is not optimized, when it is, and when
+the optimizer does all but pack numbers (`--no-pass=q`). 20,000 programs had no difference.
+
 `tests/backend/wide_fuzz.py` makes C++ programs of what the other generators leave out: SSE intrinsics, floats with NaNs
 and signed zeros, small structs by value, 8 and 16-bit numbers, switches of every shape, bytes of one variable written
 through another, virtual calls, lambdas, variadic calls, atomics, and exceptions through all of it. Every program is

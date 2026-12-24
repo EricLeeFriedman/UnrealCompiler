@@ -111,10 +111,10 @@ For each function:
      turns out to be a constant only while the function is rebuilt, it is rebuilt once more. What is loaded from one of
      two addresses, when both are of slots or were just read, is one of the two values (`load_either`): "the smaller of
      two" takes and gives addresses, and would keep both on the stack;
-   - *folding*: constants, identities (`x + 0`), casts of casts and of numbers known to be small, shifts and masks of numbers put together from others (`bits_of`, `only_for`), address arithmetic added up, compares
+   - *folding*: constants, identities (`x + 0`), casts of casts and of numbers known to be small (sums and products too), shifts and masks of numbers put together from others (`bits_of`, `only_for`), address arithmetic added up, compares
      and selects with a known answer, distances and comparisons of two addresses made from one (`places_of`: the length of
      a list written in the code is a constant), whether a compare-and-exchange did it (its own answer, `ask_exchange`), conversions and shuffles of constant vectors. A shuffle of shuffles is one, when one instruction can do it.
-     Lanes chosen with the mask of a comparison (`b ^ (mask & (a ^ b))`, or with `and`, `andnot` and `or`) are a select (`opt_vector.cpp`). An index into structs of a size that is
+     Lanes chosen with the mask of a comparison (`b ^ (mask & (a ^ b))`, or with `and`, `andnot` and `or`) are a select (`opt_vector.cpp`). A vector times numbers that are 1 or -1, by one bit of each, has its signs turned instead (`find_sign_choice`). An index into structs of a size that is
      no power of two is multiplied by an instruction of its own (`write_index`), so another use of it is not another
      multiplication. The remainder of a division by a constant is made from the quotient, which one of the two often
      wants next to it (`write_remainder`). Where only the bits of a remainder count, as in `1 << (index % 32)` or `index % 32 == 0`,
@@ -290,8 +290,25 @@ by the test that ends its loop (`PHI_MOST_SHIFT`). So `check(Index >= 0 && Index
 not with an index as well: that address takes an instruction of its own, and one kind of port. Such an address becomes a value, made
 before the outermost loop that uses it (for at most eight variables), or before the first of several uses one after the other
 with no call between them. So does the address of a `thread_local` variable, which takes three loads to find, with an index or not;
-one that is named for a single load or store stays where it is, because the instruction can add the variable's place itself. The value is a `freeze` of the variable, which nothing looks through, so only the splitting of branches comes after it. A
+one that is named for a single load or store stays where it is, because the instruction can add the variable's place itself. The value is a `freeze` of the variable, which nothing looks through, so only passes that never ask what an address is of come after it. A
 transform multiplication over two arrays took half the time, and `hash` went from 1.14 to 1.01 times `-O2`'s.
+
+**Halves wanted twice** (`opt_lanes.cpp`). `movddup` puts 8 bytes from memory in both halves of a register and is no more than a load.
+When a vector of doubles is loaded, and a shuffle takes one half of it twice while something else wants it whole, as the product of two
+quaternions does, it is loaded a second time for these shuffles, and each of them reads memory itself. Nothing may write memory in between.
+
+**Numbers packed** (`opt_pack.cpp`). What is done alike to two doubles or four floats that lie next to each other is done to all of them at
+once, as `-O2` does: X and Y of a vector of three doubles are loaded, scaled, added and stored in one register, and Z by itself. It starts from
+stores to neighbouring places, those that follow each other most closely first, and from sums of two products, and goes from there to what the
+values are made of, as long as that is the same operation, loads of neighbouring places, constants, or one value for all. Anything else is put
+together from single numbers. A number that something else wants as well is taken out again. The instructions are counted with and without this, copies of
+registers and loads that are part of an operation included, and it is done when there are fewer. The sum in `x - n * (x | n)` costs more by itself, but it
+is made of the loads that the product needs too, so what costs little waits for another start in the same block that pays for it.
+Nothing between the first and the last of the loads or stores that become one may write or read the same memory. This is done when every function is
+finished, as in a function that is copied into another single members are easier to follow. A debugger is not told of a number that is in the middle of a vector.
+
+What a function writes its result to (`sret`) is taken to be none of the memory whose address it is passed, nor a variable, as clang has it with `noalias`: an
+assignment from a call that reads the variable goes through a temporary (`are_apart`, `opt_join.cpp`; all passes ask that).
 
 **Stores joined** (`opt_join.cpp`). Constants written to neighbouring places are written by one store: of up to eight bytes, or sixteen
 when they are zeroes (an empty string or array is a pointer and two counts) or one half is a number that takes a register of its own. Those
@@ -338,6 +355,8 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `m` | stores next to each other stay apart |
 | `n` | what only some ways need is computed on all of them |
 | `k` | what a comparison gave is kept for the branches of other blocks that need it |
+| `v` | half of a vector that is wanted twice over is taken from the register that has the vector |
+| `q` | what is done alike to numbers next to each other is done to one after the other |
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays, and so does a branch on two tests joined by `and` or `or` |
 
 Changes the passes make count against `--opt-limit=N`. With a limit the optimizer stops changing things after
@@ -347,7 +366,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_sink.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_sink.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_lanes.cpp`, `opt_pack.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## Variables for the debugger

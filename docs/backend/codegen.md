@@ -56,7 +56,7 @@ parts are, what is not generated yet, and how it is tested.
   can read memory, and so can a widening with the sign), when nothing between the two writes memory (`used_from_memory` in `cg_analyze.cpp`). An `and` that is only
   compared with zero is a `test` (`only_tested`). A vector is read by the instruction too when its load says that the
   address is a multiple of 16. If all that use a loaded vector want single lanes or shuffles of it, each reads what it wants from
-  memory (`lanes_from_memory`): a lane twice is one `movddup`.
+  memory (`lanes_from_memory`): a lane twice is one `movddup`. So is a vector of 8 bytes that is wanted twice (`takes_half`).
 - **Numbers changed in memory.** `x += y`, `-=`, `&=`, `|=` and `^=` of an integer in memory are one instruction, which the store makes:
   when what is stored is only for it, one operand was loaded from the same address, only for this, and nothing in between
   writes memory (`only_changes_memory` in `cg_analyze.cpp`, `change_in_memory` in `cg_memory.cpp`).
@@ -87,8 +87,14 @@ the like). A mask becomes bits only where a program sees it as an integer or sto
 
 **Names.** The same register read as another type is the same value: a `bitcast` between vectors, the first element
 of one, and a number put into the first element of a vector that has nothing else in it make no code (`drop_names` in
-`cg_analyze.cpp`), and what uses them uses the vector. A shuffle that only brings elements to where a widening conversion
+`cg_analyze.cpp`), and what uses them uses the vector. A number put beside one that has only zeroes above it takes that
+number alone, and one `insertps` writes both the number and the zeroes (`insert_second`). A shuffle that only brings elements to where a widening conversion
 reads them is part of the conversion (`casts_part`).
+
+**Lanes in another order.** Those of floating-point numbers are moved with instructions for such numbers (`shufps`, `movshdup`,
+`movddup`), and only others with `pshufd` (`order_four`). `and`, `or` and `xor` of vectors that come from such
+instructions are `andps`, `orps` and `xorps` (`has_floats`): on many processors it takes a cycle more until the one kind can use what
+the other made.
 
 **A select** is one `blendvps`, `blendvpd` or `pblendvb` with SSE4.1, which reads its mask in `xmm0`. When every
 register is taken, a value that is in `xmm0` changes places with the mask, which is not needed again, rather than go to memory (`changes_places`). An instruction that

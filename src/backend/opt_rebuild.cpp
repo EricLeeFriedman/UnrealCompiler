@@ -802,6 +802,7 @@ Operand reuse(Rebuild* r, u32 at) {
 
 Operand load_whole(Rebuild* r, const Inst& inst);
 Operand choose_lanes(Rebuild* r, const Inst& inst);
+Operand turn_signs(Rebuild* r, const Inst& inst);
 
 Operand make(Rebuild* r, u8 op, TypeId type, Operand a, Operand b);
 
@@ -1285,6 +1286,9 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     if (!value && opt_on(r->o, OPT_FOLD) && (out->insts.data[at].op == OP_OR || out->insts.data[at].op == OP_XOR)) {
         if (Operand chosen = choose_lanes(r, out->insts.data[at])) return chosen;
     }
+    if (!value && opt_on(r->o, OPT_FOLD) && out->insts.data[at].op == OP_FMUL) {
+        if (Operand turned = turn_signs(r, out->insts.data[at])) return turned;
+    }
     if (!value && opt_on(r->o, OPT_REUSE) && can_reuse(r, out->insts.data[at])) {
         Inst* inst = &out->insts.data[at];
         const bool is_low = inst->op == OP_AND && inst->type == T_I64 && is_value(inst->a);
@@ -1354,6 +1358,15 @@ Operand choose_lanes(Rebuild* r, const Inst& inst) {
     return convert(r, settle(r, put(r, make_inst(OP_SELECT, of.type, of.condition, words)), words), of.type, type);
 }
 
+// A product with numbers that are 1 or -1: the other number with its sign turned or not, or 0.
+Operand turn_signs(Rebuild* r, const Inst& inst) {
+    SignChoice of = {};
+    const TypeId type = inst.type;
+    if (!find_sign_choice(r->m, r->out, inst, &of) || !opt_may(r->o, OPT_FOLD)) return 0;
+    const Operand signs = make(r, OP_XOR, of.type, of.signs, of.turned);
+    return convert(r, make(r, OP_XOR, of.type, convert(r, of.x, type, of.type), signs), of.type, type);
+}
+
 Operand zero_of(Module* m, TypeId t) {
     u8 kind = m->types.data[t].kind;
     if (kind == TY_INT || kind == TY_PTR) return op_imm(0);
@@ -1408,15 +1421,6 @@ void find_loop_ends(Rebuild* r) {
         if (end) b = end - 1;
     }
 }
-bool is_made_by(const Rebuild* r, Operand object, u8 op) { return is_value(object) && r->out->insts.data[op_payload(object) - 1].op == op; }
-// An object of its own: two of them are never the same memory.
-bool is_distinct(const Rebuild* r, Operand object) {
-    if (is_value(object)) return r->out->insts.data[op_payload(object) - 1].op == OP_ALLOCA;
-    if (op_kind(object) != OPK_GLOBAL) return false;
-    const Symbol& s = r->m->symbols.data[op_payload(object)];
-    return s.kind == SYM_VARIABLE && s.linkage != L_EXTERN_WEAK;
-}
-
 struct Where { Operand base, object; i64 offset; u64 size; };
 Where where_is(const Rebuild* r, Operand address, u64 size) {
     Where w = {};
@@ -1430,9 +1434,7 @@ bool may_overlap(const Rebuild* r, const Known& k, const Where& w) {
     if (k.base == w.base) return w.size > u64{1} << 40 || (k.offset < w.offset + static_cast<i64>(w.size) && w.offset < k.offset + static_cast<i64>(k.size));
     if (!k.object || !w.object || k.object == w.object) return true;
     if (is_local(r, k.object) || is_local(r, w.object)) return false;
-    // (What the function was given an address of was there before its own variables.)
-    if ((is_made_by(r, k.object, OP_ARG) && is_made_by(r, w.object, OP_ALLOCA)) || (is_made_by(r, k.object, OP_ALLOCA) && is_made_by(r, w.object, OP_ARG))) return false;
-    return !(is_distinct(r, k.object) && is_distinct(r, w.object));
+    return !are_apart(r->m, r->out->insts.data, k.object, w.object);
 }
 void forget(Rebuild* r, const Where& w) {
     u32 kept = 0;

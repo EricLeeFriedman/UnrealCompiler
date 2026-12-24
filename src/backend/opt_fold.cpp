@@ -167,6 +167,12 @@ u64 bits_of(const Folder* f, Operand o, TypeId t, u32 depth) {
         case OP_OR: case OP_XOR: return bits_of(f, x->a, t, depth + 1) | bits_of(f, x->b, t, depth + 1);
         case OP_SHL: return by_known() ? (bits_of(f, x->a, t, depth + 1) << v) & all : all;
         case OP_LSHR: return by_known() ? bits_of(f, x->a, t, depth + 1) >> v : all;
+        case OP_ADD: case OP_MUL: {
+            // As many as the largest result has, when no result is cut off.
+            const u64 a = bits_of(f, x->a, t, depth + 1), b = a == all ? all : bits_of(f, x->b, t, depth + 1);
+            if (x->op == OP_ADD) return b > all - a ? all : mask_of(static_cast<u32>(std::bit_width(a + b)));
+            return a && b > all / a ? all : mask_of(static_cast<u32>(std::bit_width(a * b)));
+        }
         case OP_CALL: {
             const CallWords* call = call_words(f->b->extra.data, *x);
             if (!(callee_flags(f->o, call) & SYM_COUNTS)) return all;
@@ -1271,6 +1277,19 @@ Operand fold_insertelement(Folder* f) {
     const Type type = m->types.data[f->inst->type];
     i64 at = 0;
     if (is_value(x[1]) && spread(f)) return 0;
+    if (u64 zero = 0; float_value(m, x[1], type.elem, &zero) && zero == 0 && int_value(m, x[2], x[3], &at) && at >= 0 && static_cast<u64>(at) < type.count) {
+        // Zero where there is zero already.
+        Operand vector = x[0];
+        for (u32 steps = 0; steps < 8 && is_value(vector); steps++) {
+            const Inst* made = made_by(f, vector);
+            const u32* y = f->b->extra.data + made->a;
+            i64 put = 0;
+            if (made->op != OP_INSERTELEMENT || !int_value(m, y[2], y[3], &put) || put == at) break;
+            vector = y[0];
+        }
+        u64 there = 0;
+        if (float_value(m, constant_element(m, vector, static_cast<u32>(at)), type.elem, &there) && there == 0) return x[0];
+    }
     if (is_value(x[0]) && (op_kind(x[1]) == OPK_CONST || op_kind(x[1]) == OPK_IMM) && type.count <= 16 && int_value(m, x[2], x[3], &at) && at >= 0 && static_cast<u64>(at) < type.count) {
         // A constant beside a number put into constants is one of those: { number, 0, 0, 0 } is made at once.
         const Inst* made = made_by(f, x[0]);

@@ -29,6 +29,23 @@ Measured on 2026-12-22, two runs of each row, interleaved, 24 processes at once:
 - **The command:** `headline.py --jobs 24 run all --repeat 2 --package <folder> --backend ours`. The package was made
   from commit 981e45c0 with debug information turned off in its `ucc.cfg`, as the other rows have none.
 
+### With debug information
+
+Measured on 2026-12-23 on the same machine, two runs of each row, 24 processes at once, full debug
+information and PDBs in every row (`run --debug-info`):
+
+| Row | Median | Run 1 | Run 2 |
+|---|---|---|---|
+| MSVC | 2,457.9 s | 2,482.2 | 2,433.5 |
+| clang-cl 20.1.8 | 2,534.9 s | 2,543.2 | 2,526.5 |
+| Ours: the package from commit 170de447, our backend with its optimizer | 209.5 s | 209.5 | 209.5 |
+
+- MSVC and clang-cl ran in turn, then our two runs. Ours had `UCC_BACKEND=ours` and `UCC_BACKEND_OPT=1`.
+- Our backend made all 1,798 files in both runs.
+- The editor our last run made starts and quits, and passes all 623 `System.Core` and 426 smoke tests.
+- Our code is still slower than clang-cl's, and our debug information has less in it
+  ([backend/codegen.md](backend/codegen.md#debug-information)).
+
 ## What is built
 
 The BlankCpp project's editor target, as the three rows build it:

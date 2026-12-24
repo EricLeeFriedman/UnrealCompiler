@@ -5499,7 +5499,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 break;
             }
             u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
-            if (copy_init && fn != 0 && has_keyword(s, fn, Kw::explicit_)) continue;
+            if (copy_init && fn != 0 && has_keyword(s, fn, Kw::explicit_) && !explicit_is_conditional(s, fn)) continue;
             bool again = false;
             if (d.kind == DeclKind::Function) {
                 QualType type = decl_type(s, x, base_env);

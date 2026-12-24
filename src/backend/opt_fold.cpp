@@ -170,7 +170,10 @@ u64 bits_of(const Folder* f, Operand o, TypeId t, u32 depth) {
         default: return all;
     }
 }
-u32 low_bits(const Folder* f, Operand o, TypeId t) { return static_cast<u32>(std::bit_width(bits_of(f, o, t, 0))); }
+u32 low_bits(const Folder* f, Operand o, TypeId t) {
+    const u32 bits = int_bits(f->m, t);
+    return bits > 64 ? bits : static_cast<u32>(std::bit_width(bits_of(f, o, t, 0)));
+}
 
 // A value whose bits under `wanted` are the same as those of `o`: without what was put beside them.
 Operand only_for(const Folder* f, Operand o, TypeId t, u64 wanted) {

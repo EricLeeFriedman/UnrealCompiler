@@ -1029,6 +1029,9 @@ Operand fold_cast(Folder* f) {
             } else if (x->op == OP_TRUNC && x->b == to && to_bits && to_bits <= 64) {
                 *inst = make_inst(OP_AND, to, x->a, int_operand(m, to, static_cast<i64>(mask_of(from_bits))));
                 return fold_int(f);
+            } else if (x->op == OP_TRUNC && to_bits && to_bits <= 64 && int_bits(m, x->b) <= 64 && (bits_of(f, x->a, x->b, 0) & ~mask_of(from_bits)) == 0) {
+                // (Nothing but zeroes was cut off.)
+                *inst = make_inst(int_bits(m, x->b) > to_bits ? OP_TRUNC : OP_ZEXT, to, x->a, x->b);
             }
             return 0;
         case OP_SEXT:

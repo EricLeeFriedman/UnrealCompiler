@@ -1130,6 +1130,14 @@ Operand answer(const Rebuild* r, const Inst& test) {
     return 0;
 }
 
+// Whether a number has no sign, by how it was made or by the branches that led here.
+bool is_never_negative(const Rebuild* r, Operand value, TypeId type) {
+    if (is_not_negative(r->o, r->out, value, type)) return true;
+    Inst test = make_inst(OP_ICMP, type, value, op_imm(0));
+    test.sub = P_SGE;
+    return opt_on(r->o, OPT_BRANCH) && answer(r, test) == op_imm(1);
+}
+
 // The value of the instruction just written: folded, or one there is, or itself.
 Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Body* out = r->out;
@@ -2180,9 +2188,7 @@ void write_call(Rebuild* r, u32 i) {
 
 void write_br(Rebuild* r, u32 block) { put(r, make_inst(OP_BR, T_VOID, block, 0)); }
 
-void write_condbr(Rebuild* r, const Inst& inst) {
-    Operand condition = get(r, inst.a);
-    u32 yes = inst.b, no = inst.type;
+void write_condbr(Rebuild* r, Operand condition, u32 yes, u32 no, u16 flags) {
     if (opt_on(r->o, OPT_BRANCH)) {
         for (u32 steps = 0; steps < 8 && is_value(condition); steps++) {
             const Inst& made = r->out->insts.data[op_payload(condition) - 1];
@@ -2218,7 +2224,7 @@ void write_condbr(Rebuild* r, const Inst& inst) {
         }
     }
     u32 at = put(r, make_inst(OP_CONDBR, no, tested, yes));
-    r->out->insts.data[at].flags = inst.flags;
+    r->out->insts.data[at].flags = flags;
     if (yes == no) return;
     if (u32 s = r->g.place[yes]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, tested, 2};
     if (u32 s = r->g.place[no]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, tested, 1};
@@ -2241,7 +2247,31 @@ void write_switch(Rebuild* r, u32 i) {
         write_br(r, to);
         return;
     }
-    copy(r, i);
+    const u32 at = copy(r, i);
+    if (!opt_on(r->o, OPT_BRANCH)) return;
+    // (A number that goes where all others do needs no mention, and with one left it is a compare.)
+    u32* y = r->out->extra.data + r->out->insts.data[at].b;
+    u32 left = 0;
+    for (u32 k = 0; k < y[1]; k++) {
+        if (y[3 + 2 * k] == y[0]) continue;
+        y[2 + 2 * left] = y[2 + 2 * k];
+        y[3 + 2 * left++] = y[3 + 2 * k];
+    }
+    if (left == y[1] && left != 1) return;
+    r->o->stats->changes++;
+    y[1] = left;
+    if (left > 1) return;
+    const u32 others = y[0], number = y[2], to = y[3];
+    body_truncate(r->out, at);
+    r->sides.truncate(at);
+    if (!left) {
+        write_br(r, others);
+        return;
+    }
+    const u32 before = r->out->extra.count;
+    Inst test = make_inst(OP_ICMP, inst.type, on, number);
+    test.sub = P_EQ;
+    write_condbr(r, known_now(r, settle(r, put(r, test), before)), to, others, 0);
 }
 
 // An index into structs of a size that is not 1, 2, 4 or 8 is multiplied by an instruction of its own, so that
@@ -2388,7 +2418,7 @@ void write_inst(Rebuild* r, u32 i) {
             }
             return;
         }
-        case OP_CONDBR: write_condbr(r, inst); return;
+        case OP_CONDBR: write_condbr(r, get(r, inst.a), inst.b, inst.type, inst.flags); return;
         case OP_SWITCH: write_switch(r, i); return;
         case OP_ATOMICRMW: case OP_CMPXCHG: case OP_FENCE: case OP_VA_ARG: case OP_CATCHPAD: case OP_CLEANUPPAD:
             r->map[i] = op_value(copy(r, i) + 1);
@@ -2417,11 +2447,30 @@ void write_inst(Rebuild* r, u32 i) {
                     write_math(r, i, T_FLOAT, wide->a, true);
                     return;
                 }
+                if (wide && wide->op == OP_FPEXT && wide->b == T_FLOAT && op_kind(call->callee) == OPK_GLOBAL &&
+                    str_eq(symbol_name(r->m, op_payload(call->callee)), str_lit("llvm.fabs.f64")) && opt_may(r->o, OPT_FOLD)) {
+                    write_math(r, i, T_FLOAT, wide->a, false);
+                    return;
+                }
             }
             r->map[i] = copy_settled(r, i);
             return;
         }
-        case OP_UREM: case OP_SREM:
+        case OP_SDIV: case OP_SREM: {
+            // (What is known not to be negative is divided by a power of two without a sign: a shift, or some of its bits.)
+            i64 by = 0;
+            const Operand of = get(r, inst.a);
+            if (opt_on(r->o, OPT_FOLD) && is_value(of) && int_value(r->m, get(r, inst.b), inst.type, &by) && by > 1 && is_pow2(static_cast<u64>(by)) && is_never_negative(r, of, inst.type)) {
+                r->map[i] = make(r, inst.op == OP_SDIV ? OP_UDIV : OP_UREM, inst.type, of, int_operand(r->m, inst.type, by));
+                return;
+            }
+            [[fallthrough]];
+        }
+        case OP_UREM:
+            if (inst.op == OP_SDIV) {
+                r->map[i] = copy_settled(r, i);
+                return;
+            }
             r->map[i] = opt_on(r->o, OPT_FOLD) ? write_remainder(r, i) : 0;
             if (!r->map[i]) r->map[i] = copy_settled(r, i);
             return;

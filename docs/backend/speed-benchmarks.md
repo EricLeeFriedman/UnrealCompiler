@@ -20,7 +20,7 @@ it wrote, and a different checksum fails the comparison before any time is looke
 
 ## Decision: the benchmarks are checked at `-O0` against `-O2`
 
-Decided 2026-12-18. The backend plan's stage 1 asked for a workload that separates LLVM `-O1`
+Decided 2026-12-18. The first plan asked for a workload that separates LLVM `-O1`
 from `-O2` by more than its noise. That check is dropped. The check that replaces it: every
 counted kernel separates LLVM `-O0` from the reference build by more than its noise. No further
 workload is written to split `-O1` from `-O2`.
@@ -264,8 +264,8 @@ What this says:
 - **MSVC is 1.05 times clang-cl on the counted kernels**, and its slowest counted kernel is
   `bits.simd` at 1.23 times. Like `ue-core` (1.03 times), the two production compilers sit well
   inside the 1.25 bar.
-- **Every kernel separates `-O0` from `-O2` by more than its noise**, the check that stage 1
-  asks for. `-O0` is 4.5 times slower overall and 7 to 17 times on the kernels written with
+- **Every kernel separates `-O0` from `-O2` by more than its noise**, the check
+  [decided on](#decision-the-benchmarks-are-checked-at--o0-against--o2). `-O0` is 4.5 times slower overall and 7 to 17 times on the kernels written with
   intrinsics.
 - **`-O1` is the same speed as `-O2` on the counted kernels**, as on Linux. The plain
   `transform` loop is 3.75 times slower at `-O1`, where it is not vectorized; MSVC vectorizes it
@@ -332,6 +332,8 @@ What this says:
 `tools/backend/data_bench_linux.py` runs `data` as each backend makes it under the object runner, on any
 Linux machine, in under a minute, and with `--program vector` the other. On 2026-12-23 our unoptimized code took 5.9 times as long as LLVM `-O2`'s
 on the counted kernels. [optimizer.md](optimizer.md#where-the-time-goes) has the table and what it says.
+With `--ucc-frontend` our backend gets the module that our own frontend writes. Use it before a change is called measured: the two
+modules differ, and what a build runs is ours.
 
 On `vector` our optimized code took 1.25 times as long as LLVM `-O2`'s on 2026-12-23, and 1.03 on 2026-12-24 once
 shuffles, blends, casts and the registers of vectors were gone over (a 4-core cloud machine; geometric mean).

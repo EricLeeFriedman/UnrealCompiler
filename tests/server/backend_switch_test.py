@@ -35,6 +35,12 @@ int needs_llvm() { __asm__ volatile("vzeroall"); return 2; }
 '''
 
 
+# (LLVM passes this in a register of 256 bits where the compile allows AVX, in memory where it does not. Our backend has only the second.)
+WIDE = '''typedef float Wide __attribute__((vector_size(32)));
+Wide half(Wide x) { return x; }
+'''
+
+
 class Test:
     def __init__(self, args, root):
         self.args, self.root, self.failures, self.checks = args, root, 0, 0
@@ -119,6 +125,11 @@ class Test:
             self.check(code == 0 and ours(obj) and (obj == first) == same, "%s: %d %s" % (what, code, err))
         code, err, obj, _ = self.compile("typo", GOOD, backend="ours", UCC_BACKEND_OPT="yes")
         self.check(code == FAILURE and obj is None and "UCC_BACKEND_OPT" in err, "a value that means nothing is an error: %d %r" % (code, err))
+
+        print("- /arch", flush=True)
+        for flags, want in ((["/O2"], ours), (["/arch:SSE4.2"], ours), (["/arch:AVX"], llvm), (["/arch:AVX2"], llvm), (["-mavx2"], llvm)):
+            code, err, obj, log = self.compile("wide", WIDE, *flags, backend="ours")
+            self.check(code == 0 and want(obj), "%s: %d %s %s" % (flags, code, err, log))
 
         print("- auto", flush=True)
         shipping = GOOD.replace("int main", "#ifndef UE_BUILD_SHIPPING\n#define UE_BUILD_SHIPPING 0\n#endif\nint main")

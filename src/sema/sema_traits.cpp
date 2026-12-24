@@ -4888,7 +4888,7 @@ int const_default_inits(Sema* s, QualType type, u32 depth) {
             if (is_union) return 1;
             continue;
         }
-        if (is_union) continue;
+        if (is_union || has_specifier(s, field, Kw::mutable_)) continue;  // (a mutable member may be given its value later)
         int one = const_default_inits(s, decl_type(s, field, layout->inst), depth + 1);
         if (one == 0) return 0;
         if (one < 0) all = -1;

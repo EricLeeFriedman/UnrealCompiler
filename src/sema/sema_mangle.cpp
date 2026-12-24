@@ -418,13 +418,8 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
 bool put_scope(Mangler* m, u32 decl, u32 inst) { return put_scopes(m, m->s->p->decls.data[decl].scope, inst); }
 
 // 1 to 10 are the digits 0 to 9; other numbers are hexadecimal in the letters A to P, then
-// "@". A negative one has "?" before it.
-void put_number(Mangler* m, i64 value) {
-    u64 n = static_cast<u64>(value);
-    if (value < 0) {
-        put(m, '?');
-        n = 0 - n;
-    }
+// "@". (This writes one with no sign: a floating number's bits.)
+static void put_bits(Mangler* m, u64 n) {
     if (n >= 1 && n <= 10) {
         put(m, static_cast<char>('0' + (n - 1)));
         return;
@@ -435,6 +430,31 @@ void put_number(Mangler* m, i64 value) {
     if (count == 0) digits[count++] = 'A';  // zero
     while (count != 0) put(m, digits[--count]);
     put(m, '@');
+}
+
+// A negative number has "?" before it.
+void put_number(Mangler* m, i64 value) {
+    u64 n = static_cast<u64>(value);
+    if (value < 0) {
+        put(m, '?');
+        n = 0 - n;
+    }
+    put_bits(m, n);
+}
+
+// A floating number, `bits` as the evaluator holds it, a double: "A" and a float's bits, "B" and a double's, each as a number
+// (-0.0 is not 0.0).
+static void put_floating(Mangler* m, Builtin b, u64 bits) {
+    if (b == Builtin::Float) {
+        double wide = 0;
+        std::memcpy(&wide, &bits, sizeof(wide));
+        const float narrow = static_cast<float>(wide);
+        u32 low = 0;
+        std::memcpy(&low, &narrow, sizeof(low));
+        bits = low;
+    }
+    put(m, b == Builtin::Float ? 'A' : 'B');
+    put_bits(m, bits);
 }
 
 const char* builtin_code(Builtin b) {
@@ -734,6 +754,11 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
             const Value v = slots[(*at)++];
             if (v.object != 0) return false;
             bool is_bool = c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool;
+            if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble)) {
+                if (with_type && !put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
+                put_floating(m, c.builtin, v.bits);
+                return true;
+            }
             if (c.kind == TypeKind::Builtin && !is_bool && !builtin_is_integer(c.builtin)) return false;
             if (with_type && !put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
             put(m, '0');
@@ -956,8 +981,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 }
                 return mangle_function_part(m, fn, fn_inst);
             }
-            if (m->auto_value && (vt.kind == TypeKind::Builtin || vt.kind == TypeKind::Enum || arg.type == 0) &&
-                !(vt.kind == TypeKind::Builtin && (vt.builtin == Builtin::Float || vt.builtin == Builtin::Double))) {
+            if (m->auto_value && (vt.kind == TypeKind::Builtin || vt.kind == TypeKind::Enum || arg.type == 0) && arg.reserved != kArgFloating) {
                 // A number, or nullptr, for a parameter declared "auto": "$M", its type, "0" and the number.
                 put(m, str_lit("$M"));
                 if (arg.type == 0) {
@@ -967,6 +991,13 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 }
                 put(m, '0');
                 put_number(m, static_cast<i64>(arg.value));
+                return true;
+            }
+            if (arg.reserved == kArgFloating) {
+                // A floating number: "$" and its bits, for a parameter declared "auto" "$M" and its type first.
+                put(m, m->auto_value ? str_lit("$M") : str_lit("$"));
+                if (m->auto_value && !put_type(m, canonical(s, arg.type) & ~kQualMask, false)) return false;
+                put_floating(m, vt.builtin, arg.value);
                 return true;
             }
             if (arg.reserved == kArgLambda) {

@@ -1,4 +1,4 @@
-# The optimizer (stage 7)
+# The optimizer
 
 What stands between our backend's code and LLVM `-O2`'s, and the plan for closing it to the target of
 [speed-benchmarks.md](speed-benchmarks.md): 1.25 times LLVM's time over the counted kernels, no kernel
@@ -196,6 +196,23 @@ clang-cl, which does not keep the `errno` of a negative number either; the root 
 `wcslen` of a string written in the program, or of one of two, are numbers (`length_of`). `sin`, `pow`, `floor` and the like only
 compute (`library_flags`): what is known of memory is known after them, and one that is not used is not called.
 
+**Answers known on the way** also hold for what a phi is given: a pointer that is one thing or null by where the program came from is not
+tested for null after that, when a branch before told that it is not.
+
+**Slots that share a place** (`cg_slots.cpp`). The slots of a function that is copied in are used in its copy alone. The inliner marks where
+that begins and ends (`SlotMark`): a store of an undefined value all over the slot, so every pass treats it as what it is, a write, and moves
+nothing across it that reads or writes the slot. The code generator makes nothing of a mark, follows which slots are in use at the same time,
+and gives those that never are one place in the frame. Three calls that make a string each need room for one. What is stored just before
+a slot's end is not stored.
+
+**Addresses in clean-ups** (`find_addresses`, `opt_clean.cpp`). The clean-ups of an object that is half made get each member's address from the
+object's, rather than from a place in the frame where it was stored as the member was made. Small destructors are copied into
+clean-ups too: an object whose address no call is given can be in registers. The body of one that is `noexcept` loses its pads there, as what a
+clean-up throws ends the program anyway (the C++ runtime sees to it).
+
+**Copies of what is known** (`write_known`). A copy of up to 64 bytes from where at most six known values are, and nothing else, is as many stores
+of those. The processor would wait for the parts of what it is to read whole right after they were stored one by one. What is known in part is known after the copy as well.
+
 **Zeroes.** What `memset` filled with zeroes is remembered (a `Known` of type `T_VOID`, any number of bytes; what is written into it leaves the
 parts before and after). A load there is a zero, and a zero is not stored there again (`zero_there`): `T x{}` fills an object, and its
 constructor and those of its members often do the same.
@@ -218,7 +235,9 @@ around at most 16 times, is written out: one copy of its body for each round, wh
 instructions that will still be there, counted without what folds in each copy). The test may be the first half of
 `a && b`, and the loop may be left early. Loops inside go first, three deep, so a product of 4x4 matrices has no
 loop left. The counter is a constant in each copy, so what was computed from it folds. It took `cull.simd` from 1.31 to
-1.03 times `-O2`'s time. A loop that calls a function that was not inlined stays one.
+1.03 times `-O2`'s time. A loop that calls a function that was not inlined stays one. A loop whose
+number of rounds is only known after the rebuild, as when it is an argument of a function that was copied in, is written out then (`opt_unroll_turned`): its variables
+are phis, so each copy gets those, given what the copy before leaves.
 
 **Counters that index** (`opt_widen.cpp`). `a[i]` with an `i` of 32 bits widens it with its sign in every round, because an
 address has 64 bits. A counter that may not overflow (`nsw`) is counted in 64 bits instead, with what is a constant or unchanging
@@ -229,7 +248,7 @@ where another phi is given it: a counter stays as it is when that would cost as 
 computed before the loop, from the innermost loop out. A load moves only when a round cannot end without it (or its
 memory is known to be there) and nothing in the loop may write what it reads; a division, only by a constant. A value
 kept through a loop takes a register, so an address that a load adds up itself stays (not one of two parts that an index is added to), and so does one cheap step that
-not every round takes. It took `hash` from 1.29 to 1.14 times `-O2`'s time and `bits.simd` from 1.41 to 1.28.
+not every round takes. Every round means those that go on to another (`Loop::turns`): each call of a loop may leave it by an exception. It took `hash` from 1.29 to 1.14 times `-O2`'s time and `bits.simd` from 1.41 to 1.28.
 
 **One number for an index and its 64 bits.** A loop that looks through a table with an index of 32 bits often keeps it with zeros
 above as well, for the addresses. `opt_clean` drops the wide phi when it is the narrow one with zeros above on every way (`find_halves`), and `opt_rebuild` makes the lower half of a number from
@@ -251,7 +270,9 @@ its counter is sure to reach its end (`comes_to_an_end`): that is what is left o
 
 **Index checks.** `i < 0 || i >= count` is two tests widened to an integer and joined; they are joined first (`join_bits`), so there is
 one number to branch on. A loop's counter that starts at no less than zero and is only added to is never negative (`counts_up`), which
-answers the first of them.
+answers the first of them. That is said of a phi when it is written, so where the counter was still in memory and something
+asks for its sign the function is rebuilt once more (`tests_a_counter`). A phi also says the largest it can be when that is a small number: of what it chooses between, or of a counter
+by the test that ends its loop (`PHI_MOST_SHIFT`). So `check(Index >= 0 && Index < 3)` in a vector's operator goes where the index is a choice of 0, 1 and 2. Some bits of a number that was cut off and widened again are taken from the number itself (`widen_mask`).
 
 **Addresses worked out once** (`opt_address.cpp`). An instruction can name a variable and a constant distance from it, but
 not with an index as well: that address takes an instruction of its own, and one kind of port. Such an address becomes a value, made
@@ -260,8 +281,9 @@ with no call between them. So does the address of a `thread_local` variable, whi
 one that is named for a single load or store stays where it is, because the instruction can add the variable's place itself. The value is a `freeze` of the variable, which nothing looks through, so only the splitting of branches comes after it. A
 transform multiplication over two arrays took half the time, and `hash` went from 1.14 to 1.01 times `-O2`'s.
 
-**Stores joined** (`opt_join.cpp`). Constants written to neighbouring places are written by one store of up to eight bytes, or sixteen
-when they are zeroes: an empty string or array is a pointer and two counts. What is only loaded to be stored next to each other,
+**Stores joined** (`opt_join.cpp`). Constants written to neighbouring places are written by one store: of up to eight bytes, or sixteen
+when they are zeroes (an empty string or array is a pointer and two counts) or one half is a number that takes a register of its own. Those
+sixteen are loaded from a constant. What is only loaded to be stored next to each other,
 as when such a thing is moved, is loaded and stored at once too. Nothing between the first and the last of them may read or write memory that
 could be the same. Like the calls at the end this is done when every function is finished: what a part of a wide store wrote would be harder
 to follow in a function that this one is copied into.
@@ -273,6 +295,12 @@ return the same way, and no other code may know the address of something in the 
 exceptions keeps its calls. Where several ways lead to one `return`, those that end in such a call return themselves. This is done when every
 function is finished, because it would only be in the way of copying one into another. As with clang, the function that jumped is
 not in a call stack.
+
+**Switches and divisions** (`write_switch`, `write_inst`). A switch whose other numbers all go one way is a compare, or none when a number
+of one bit is left. Cases that lead to the same place with the same answer are one block (`join_same`, `opt_flow.cpp`), so there is one move for all of
+them. A number that a branch showed not to be negative is divided as one without a sign. A division that leaves nothing (`exact`, the
+distance of two pointers) is a shift and a product with the inverse of the odd part. What a way that never ran did with a slot is forgotten: the function is rebuilt
+once more, and the slot can be values.
 
 ## Switching passes off
 
@@ -346,4 +374,4 @@ It stays one pass ([codegen.md](codegen.md)). What optimized code needs of it:
 2. An hour of fuzzing with the passes on finds no difference.
 3. `data` and `ue-core` are measured against the target. (Decided 2026-12-24: the merge into `main` does not wait for it.)
 4. Compiling stays at least ten times cheaper than LLVM `-O2` (`tools/backend/compare_cost.py`).
-5. The whole editor, built with the passes on, passes the tests it passes today.
+5. The whole editor, built with the passes on, passes the tests it passes without them.

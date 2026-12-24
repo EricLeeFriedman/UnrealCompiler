@@ -1,6 +1,7 @@
 // Types and record layouts written as clang writes them, for checking against
 // -fdump-record-layouts-complete.
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "sema/sema_internal.h"
@@ -405,6 +406,22 @@ void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief) {
             put_qualified(s, out, fn, static_cast<u32>(arg.value >> 32), false, false);
             return;
         }
+    }
+    if (arg.reserved == kArgFloating) {
+        // The fewest digits that say it, with a point or an exponent: "1.5F", "100.0".
+        double value = 0;
+        std::memcpy(&value, &arg.value, sizeof(value));
+        const bool single = c.builtin == Builtin::Float;
+        char digits[40] = {};
+        for (int precision = 1; precision <= 17; ++precision) {
+            std::snprintf(digits, sizeof(digits), "%.*g", precision, value);
+            const double read = std::strtod(digits, nullptr);
+            if (single ? static_cast<float>(read) == static_cast<float>(value) : read == value) break;
+        }
+        put(out, digits);
+        if (std::strpbrk(digits, ".en") == nullptr) put(out, ".0");
+        if (single) put(out, "F");
+        return;
     }
     if (c.kind == TypeKind::Enum) {
         // The enumerator with that value, by its qualified name.

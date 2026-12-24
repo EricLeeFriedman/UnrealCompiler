@@ -178,6 +178,10 @@ enum : u8 {
     kArgLambda = 10,   // TArg::reserved of a Value: the function a lambda that captures nothing converts to, "+[] { return 4; }":
                        // `value` the closure's type | where its object is in Sema::const_cells << 32, and `type` the pointer's
 };
+enum : u8 {
+    kArgFloating = 11,  // TArg::reserved of a Value: a floating number, "S<1.5f>": `value` the bits of the double it is, and
+                        // `type` its type, the parameter's
+};
 enum ArgumentLambda : u64 {
     kLambdaWrittenThere = 1,  // "B<[] { return 4; }>", or the default of a parameter
     kLambdaOfVariable = 2,    // "constexpr auto f = [] { return 4; };" and "B<f>"
@@ -553,6 +557,7 @@ enum class DiagCode : u16 {
     BaseNotAccessible,
     ValueReturnedFromVoid,
     NoValueReturned,
+    FieldWithoutObject,
     CaseRepeated,
     CaseNotConstant,
     CaseBypassesVariable,
@@ -617,6 +622,7 @@ enum class DiagCode : u16 {
     ClassRedefined,
     UnionMembersInitialized,
     NarrowingConversion,
+    TooManyInitializers,
     DeclaresNothing,
     TypedefConflicting,
     InlineInBlock,

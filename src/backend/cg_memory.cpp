@@ -591,6 +591,11 @@ void gen_load(FnCg* c, u32 i, const Inst& inst) {
     consume_address(c, inst.a);
     // (The address's own register will do for what is read through it, once nothing else needs it.)
     Reg to = def_reg(c, i, m.kind == MEM_BASE && m.index == NO_REG ? m.base : NO_REG);
+    if (inst.flags & LOAD_SIGNED) {
+        x_rm(&c->a, inst.type == T_I32 ? X_MOVSXD : x_size(inst.type == T_I8 ? X_MOVSX8 : X_MOVSX16, 8), to, m);
+        def_done(c, i);
+        return;
+    }
     load_scalar(c, to, m, inst.type);
     def_done(c, i, v->cls == C_GPR ? VF_ZX : u8{0});
 }
@@ -645,6 +650,7 @@ void store_part(FnCg* c, const Inst& store) {
 
 void gen_store(FnCg* c, u32 i, const Inst& inst) {
     (void)i;
+    if (inst.sub) return;
     Asm* a = &c->a;
     const TyInfo ti = type_info(c, inst.type);
     if (u32 n = promoted(c, inst.b)) {

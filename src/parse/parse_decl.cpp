@@ -2769,6 +2769,7 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 if (!ok) break;
                 u32 decl = declare(p, DeclKind::TemplateValueParam, d.has_name ? d.name : 0, d.has_name ? d.name_tok : ds.first_tok,
                                    head->scope, d.is_pack ? kDeclPack : 0);
+                for (u32 t = d.first_tok; t < d.end_tok; ++t) p->has_reference_parameters |= p->toks.data[t].kind == Tok::Amp;
                 adopt(p, &ds.orphans, decl);
                 adopt(p, &d.params, decl);
                 if (decl != 0) {
@@ -3049,6 +3050,17 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
     if (t.kind == Tok::Semi) {
         bump(p);
         return true;
+    }
+    // Microsoft's attributes, "[uuid("...")] class C;" and "[returnvalue:SA_Post(attr=1)]", which clang-cl
+    // takes and says nothing of: stepped over. (No declaration begins with one "[".)
+    if (t.kind == Tok::LSquare && peek(p).kind != Tok::LSquare && !p->lang_c && (ctx == DeclCtx::Namespace || ctx == DeclCtx::Class)) {
+        const u32 open = p->pos;
+        if (!skip_balanced(p)) return fail(p, "expected ']'");
+        // (Its words are no names of the program's: marked as looked up, for the check of names nothing declares.)
+        for (u32 i = open; i < p->pos; ++i) {
+            if (p->toks.data[i].kind == Tok::Identifier) p->tok_ref.data[i] = p->global_decl;
+        }
+        return at(p, Tok::Eof) || at(p, Tok::RBrace) || parse_declaration(p, ctx);
     }
     // "__attribute__((weak)) extern \"C\" void f();": the linkage specification is the declaration's, the
     // attributes are of what it declares. The two tokens "extern" and "C" are moved before the attributes.

@@ -190,6 +190,7 @@ struct Lending {
     u32 registers;
     u32 full_count;
     u32 full[MOST_FULL];
+    u32 made_once;  // (for Codegen::twice)
 };
 
 // Where a value was that some bytes of a variable of the program are.
@@ -279,7 +280,7 @@ struct FnCg {
     bool has_calls;
     bool sret_hidden;        // returns through a pointer the caller passes, which the IR does not show
     u32 arg_slots;           // that the function's named arguments take
-    i32 sret_slot;           // where the pointer to return in rax is kept, or NO_SLOT
+    i32 sret_slot;           // where that pointer is kept, which is returned in rax, or NO_SLOT
     i32 forward_slot;        // forwards_arguments: rcx, rdx, r8, r9, xmm0-3 as they came
     // Exceptions.
     EhKind eh;               // EH_NONE: nothing here handles any, and there is one part
@@ -433,6 +434,14 @@ void write_var_constants(FnCg* c, u32 first_var);
 // ---- frame ----------------------------------------------------------------------------------------
 
 i32 frame_alloc(FnCg* c, u32 size, u32 align);
+// A stack slot whose uses are between marks (SlotMark), so it may have a place that another one has too.
+struct SharedSlot {
+    u32 inst;
+    u32 size, align;
+    u32 place;  // which of the shared places it is given
+};
+UC_ASSERT_PLAIN_DATA(SharedSlot);
+void share_slots(FnCg* c, Slice<SharedSlot> slots);  // gives each its place in the frame
 // (A funclet has a frame of its own for its calls, and rbp points at the function's.)
 // A value with a register of its own is found there, whatever else holds a copy. (`var` of an
 // address that is not computed says where its parts are, not which variable it is.)
@@ -763,8 +772,9 @@ bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, 
 u32 find_x86_intrinsic(Str name);  // `name` is what comes after "llvm.x86."; ~0: not one we generate
 // True for a call of an intrinsic that turns into a call of a library function, or may.
 bool intrinsic_calls(FnCg* c, const CallWords* call, u32 which);
-// True for a copy or fill of a few bytes, whose number is known: it is done in place, with the scratch registers.
-bool copied_in_place(FnCg* c, const CallWords* call, u32 which);
+// For a copy or fill of a few bytes, whose number is known, how many of its arguments are addresses: it is done in place, with the
+// scratch registers. Otherwise 0.
+u32 copied_in_place(FnCg* c, const CallWords* call, u32 which);
 // True for one that gives a number of 32 bits in a register with zeroes above it.
 bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which);
 bool x86_gives_number(u32 entry);  // (one of the x86 ones that does)

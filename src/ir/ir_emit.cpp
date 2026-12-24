@@ -438,6 +438,8 @@ UC_ASSERT_PLAIN_DATA(EhRegion);
 // The bases and members of a constructor's class that have destructors, which an exception that
 // leaves the constructor destroys (an engine's scene class has about a hundred).
 constexpr u32 kMaxParts = 512;
+// The variables of one function that its "__except" filters and "__finally" blocks name.
+constexpr u32 kMaxSehEscaped = 32;
 
 // A class on the way from an object's class to the base a constructor it inherits is of: the base it goes on to
 // among its own, and where it is in the object.
@@ -610,6 +612,7 @@ struct Emit {
     bool seh_filter;             // a "__except (filter)"'s function: _exception_info() is its first parameter
     u32 seh_filters;             // how many filters the function's "__except"s have been given
     u32 seh_fins;                // how many functions its "__finally" blocks have been given
+    Str defined_as;              // a lambda's function: its name (else the function's mangled name)
     bool seh_finally;            // a "__finally" block's function: %abnormal says whether the block it follows was left early
     u32 seh_body_tok;            //   its block: what is declared in it is its own
     u32 seh_body_end;
@@ -620,7 +623,7 @@ struct Emit {
     bool seh_handling;           // in an "__except" block,
     Str seh_code;                //   the slot the exception's code is in, once the block asks
     u32 seh_leave;               // inside a "__try" block: the label "__leave" goes to (0 outside one)
-    u32 seh_escaped[32];          // the variables of the function its filters name, by their declarations,
+    u32 seh_escaped[kMaxSehEscaped];  // the variables of the function its filters name, by their declarations,
     u32 seh_escaped_count;       //   given to llvm.localescape in order (a filter's index into them),
     u64 features_at;             // where the function's "target-features" go (after its parameters), or 0
     u32 features;                // the instruction sets its own functions' calls need: kFeature*
@@ -4927,13 +4930,13 @@ QualType bounded_by_list(Emit* e, QualType type, u32 list) {
 // The value of "this".
 Str this_pointer(Emit* e) {
     if (e->this_at.len != 0) return e->this_at;
-    if (e->this_class == 0 || (e->seh_filter && !e->seh_finally)) {
+    if (e->this_class == 0) {
         fail(e, "this outside a member function");
         return Str{};
     }
     ensure_block(e);
     Str slot = str_lit("%this.addr");
-    if (e->seh_finally) {
+    if (e->seh_filter) {
         slot = seh_slot(e, 0);
         if (e->why != nullptr) return Str{};
     }
@@ -8600,25 +8603,31 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     return local_value(e, decl, declared);
 }
 
-// The local variable or parameter `decl`, of the declared type `declared`, in its slot.
-// A variable of the function a "__except" filter is in, named in the filter: its slot, recovered
-// from that function's frame (llvm.localrecover), as clang does. The function hands it over with
-// llvm.localescape.
+// Refuses the function, where a slot's name was to be given.
+static Str no_slot(Emit* e, const char* why) {
+    fail(e, why);
+    return Str{};
+}
+
 // The slot of the function the filter or "__finally" block `e` is in that is `decl`'s (0: the one
 // "this" is kept in), recovered from that function's frame.
 Str seh_slot(Emit* e, u32 decl) {
     Emit* parent = e->seh_parent;
-    if (parent == nullptr || parent->seh_parent != nullptr || parent->typer.lambda_count != 0 || parent->escape_at == 0) {
-        { fail(e, "a filter that names a variable of the function it is in"); return Str{}; }
+    // (A "__finally" block in another is given the frame that one was: the variables are the
+    // function's, and one of the blocks between is not followed.)
+    while (e->seh_finally && parent != nullptr && parent->seh_finally) {
+        const u32 at = decl != 0 ? e->s->p->decls.data[decl].tok : 0;
+        if (at > parent->seh_body_tok && at < parent->seh_body_end) return no_slot(e, "a __finally that names a variable of the one it is in");
+        parent = parent->seh_parent;
     }
-    for (u32 i = 0; i < parent->captured_count; ++i) {
-        if (parent->captured[i] == decl) { fail(e, "a filter that names a variable a lambda captures"); return Str{}; }
+    if (parent == nullptr || parent->seh_parent != nullptr || parent->escape_at == 0) {
+        return no_slot(e, "a filter that names a variable of the function it is in");
     }
-    if (decl == parent->pack_param && decl != 0) { fail(e, "a filter that names a parameter pack"); return Str{}; }
+    if (decl == parent->pack_param && decl != 0) return no_slot(e, "a filter that names a parameter pack");
     u32 index = 0;
     while (index < parent->seh_escaped_count && parent->seh_escaped[index] != decl) ++index;
     if (index == parent->seh_escaped_count) {
-        if (index == 32) { fail(e, "a filter that names this many variables of the function it is in"); return Str{}; }
+        if (index == kMaxSehEscaped) return no_slot(e, "a filter that names this many variables of the function it is in");
         parent->seh_escaped[parent->seh_escaped_count++] = decl;
     }
     ensure_block(e);
@@ -8634,6 +8643,9 @@ Str seh_slot(Emit* e, u32 decl) {
     return slot;
 }
 
+// A variable of the function a "__except" filter or a "__finally" block is in, named there: its
+// slot, recovered from that function's frame (llvm.localrecover), as clang does. The function
+// hands it over with llvm.localescape.
 Val seh_recovered(Emit* e, u32 decl, QualType declared) {
     Sema* s = e->s;
     Emit* parent = e->seh_parent;
@@ -8644,6 +8656,7 @@ Val seh_recovered(Emit* e, u32 decl, QualType declared) {
     v.text = slot;
     bool indirect = false;
     for (u32 i = 0; i < parent->indirect_count; ++i) indirect = indirect || parent->indirect[i] == decl;
+    for (u32 i = 0; i < parent->captured_count; ++i) indirect = indirect || parent->captured[i] == decl;  // (its slot holds the address)
     if (indirect || is_reference(s, declared)) {
         Str address = temp_name(e);
         putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(address), S(slot));
@@ -24347,6 +24360,19 @@ static void computed_goto(Emit* e, u32 target) {
     e->terminated = true;
 }
 
+// Whether the label named `name` is among the statements of `node`.
+static bool has_label(const Emit* e, u32 node, u32 name, u32 depth) {
+    if (node == 0 || depth > 400) return false;
+    const Parser* p = e->s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Label && p->toks.data[n.tok].ident == name) return true;
+    if (n.kind == NodeKind::Lambda) return false;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (has_label(e, child, name, depth + 1)) return true;
+    }
+    return false;
+}
+
 void statement_inner(Emit* e, u32 node) {
     if (e->why != nullptr || node == 0) return;
     Sema* s = e->s;
@@ -24558,7 +24584,16 @@ void statement_inner(Emit* e, u32 node) {
         }
         case NodeKind::Return: {
             if (e->seh_finally) {
-                fail(e, "a return out of a __finally block");
+                // Out of a "__finally" block: undefined, and nothing is left of it but what the
+                // value given does, as clang writes it.
+                if (n.first != 0) {
+                    expr(e, n.first);
+                    flush_temps(e);
+                }
+                if (e->why != nullptr) return;
+                ensure_block(e);
+                put(e->out, str_lit("  unreachable\n"));
+                e->terminated = true;
                 return;
             }
             Scalar sc = scalar_of(s, e->result);
@@ -24837,8 +24872,11 @@ void statement_inner(Emit* e, u32 node) {
         case NodeKind::Try: try_statement(e, node); return;
         case NodeKind::Label:
         case NodeKind::Goto: {
-            if (e->seh_finally) {
-                fail(e, "a goto in a __finally block");
+            if (e->seh_finally && n.kind == NodeKind::Goto && n.op == 0 && !has_label(e, e->body, p->toks.data[n.extra].ident, 0)) {
+                // (Out of the block: undefined, as a return is.)
+                ensure_block(e);
+                put(e->out, str_lit("  unreachable\n"));
+                e->terminated = true;
                 return;
             }
             // A goto leaves the statements it is in for one around them, or stays in its own:
@@ -27735,6 +27773,38 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
 // The function of the lambda Module::lambdas has at `index`, written before the function it
 // is in: that one's text so far is set aside, and put back after it. False, with *why set and
 // nothing written, if it cannot be generated.
+// The function the "__try" that `e` is in was written in: `e`'s, or where `e` writes a
+// "__finally" block the one around it. Its counts number the functions written for them.
+static Emit* seh_root(Emit* e) {
+    while (e->seh_parent != nullptr) e = e->seh_parent;
+    return e;
+}
+
+// The name the function the "__try" that `e` is in was written in is defined by.
+static Str defined_name(Emit* e) {
+    Emit* root = seh_root(e);
+    return root->defined_as.len != 0 ? root->defined_as : mangled(e, e->fn, e->inst);
+}
+
+// The variables a function's filters and "__finally" blocks name, handed to them: at the end of
+// the first block's slots, which the temporaries' go before.
+static void put_escapes(Emit* e) {
+    if (e->why != nullptr || e->seh_escaped_count == 0) return;
+    use_intrinsic(e, "void @llvm.localescape(...)");
+    u64 mark = arena_pos(e->scratch);
+    put(e->scratch, str_lit("  call void (...) @llvm.localescape("));
+    for (u32 i = 0; i < e->seh_escaped_count; ++i) {
+        if (e->seh_escaped[i] == 0) putf(e->scratch, "%sptr %%this.addr", i == 0 ? "" : ", ");
+        else putf(e->scratch, "%sptr %%v%u", i == 0 ? "" : ", ", e->seh_escaped[i]);
+    }
+    put(e->scratch, str_lit(")\n"));
+    u64 len = arena_pos(e->scratch) - mark;
+    u64 tail = arena_pos(e->out) - e->escape_at;
+    arena_push(e->out, len, 1);
+    std::memmove(e->out->base + e->escape_at + len, e->out->base + e->escape_at, tail);
+    std::memcpy(e->out->base + e->escape_at, e->scratch->base + mark, len);
+}
+
 bool emit_lambda(Emit* outer, u32 index, const char** why) {
     Module* m = outer->m;
     Sema* s = m->s;
@@ -27816,7 +27886,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         } else {
             put(e->out, str_from_cstr(result.how == kPassCoerced ? reg_type(result.scalar) : "void"));
         }
-        putf(e->out, " @\"lambda.%u\"(ptr %%closure", info.number);
+        e->defined_as = kept_text(e, "lambda.%u", info.number);
+        putf(e->out, " @\"%.*s\"(ptr %%closure", S(e->defined_as));
         if (result.how == kPassAddress) putf(e->out, ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
         u32 params[kMaxCallArgs] = {};
         Passing passed[kMaxCallArgs] = {};
@@ -27949,6 +28020,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         }
         find_named_returns(e, ln.last);
         put_local_slots(e, ln.last, 0);
+        e->escape_at = arena_pos(e->out);
         // What it captures: each slot is given the address of the variable, which the closure
         // holds or holds a copy at.
         for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
@@ -28005,6 +28077,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             put(e->out, scalar_of(s, ft.a).kind == kVoid ? str_lit("  ret void\n") : str_lit("  unreachable\n"));
             e->terminated = true;
         }
+        put_escapes(e);
         eh_end(e);
         if (e->why == nullptr && e->slot_count != 0) {
             u64 mark = arena_pos(e->scratch);
@@ -29010,23 +29083,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             }
             e->terminated = true;
         }
-        if (e->why == nullptr && e->seh_escaped_count != 0) {
-            // The variables its filters name, handed to them: at the end of the first block's
-            // slots, which the temporaries' go before.
-            use_intrinsic(e, "void @llvm.localescape(...)");
-            u64 mark = arena_pos(e->scratch);
-            put(e->scratch, str_lit("  call void (...) @llvm.localescape("));
-            for (u32 i = 0; i < e->seh_escaped_count; ++i) {
-                if (e->seh_escaped[i] == 0) putf(e->scratch, "%sptr %%this.addr", i == 0 ? "" : ", ");
-                else putf(e->scratch, "%sptr %%v%u", i == 0 ? "" : ", ", e->seh_escaped[i]);
-            }
-            put(e->scratch, str_lit(")\n"));
-            u64 len = arena_pos(e->scratch) - mark;
-            u64 tail = arena_pos(e->out) - e->escape_at;
-            arena_push(e->out, len, 1);
-            std::memmove(e->out->base + e->escape_at + len, e->out->base + e->escape_at, tail);
-            std::memcpy(e->out->base + e->escape_at, e->scratch->base + mark, len);
-        }
+        put_escapes(e);
         eh_end(e);
         if (e->why == nullptr && e->slot_count != 0) {
             // The temporaries' slots, put in before everything after the block's label.
@@ -34682,9 +34739,10 @@ static bool emit_seh_filter(Emit* outer, u32 filter, Str name) {
     e->fn_start = from;
     e->typer = outer->typer;
     e->initializers = outer->initializers;
+    e->this_class = outer->this_class;
     e->seh_filter = true;
     e->seh_parent = outer;
-    e->seh_parent_name = mangled(outer, outer->fn, outer->inst);
+    e->seh_parent_name = defined_name(outer);
     putf(e->out, "define internal noundef i32 @\"%.*s\"(ptr noundef %%seh.info, ptr noundef %%seh.frame) {\nL0:\n", S(name));
     e->labels = 1;
     e->slots_at = arena_pos(e->out);
@@ -34714,16 +34772,21 @@ static bool emit_seh_filter(Emit* outer, u32 filter, Str name) {
 // Calls the function of a "__finally" block, with whether the block it follows was left early.
 static void call_finally(Emit* e, Str fn, bool abnormal) {
     ensure_block(e);
-    use_intrinsic(e, "ptr @llvm.localaddress()");
-    Str frame = temp_name(e);
-    putf(e->out, "  %.*s = call ptr @llvm.localaddress()\n  call void @\"%.*s\"(i8 noundef zeroext %d, ptr noundef %.*s)\n", S(frame), S(fn), abnormal ? 1 : 0, S(frame));
+    // (In a "__finally" block the frame to give is the function's, which it was given.)
+    Str frame = str_lit("%seh.frame");
+    if (!e->seh_finally) {
+        use_intrinsic(e, "ptr @llvm.localaddress()");
+        frame = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @llvm.localaddress()\n", S(frame));
+    }
+    putf(e->out, "  call void @\"%.*s\"(i8 noundef zeroext %d, ptr noundef %.*s)\n", S(fn), abnormal ? 1 : 0, S(frame));
 }
 
 // "?fin$<n>@0@<name>", "?filt$<n>@0@<name>": the name of a function written for a "__try" of the
 // function `e` is writing.
 static Str seh_function_name(Emit* e, const char* kind, u32 number) {
     // "?run@@YAHH@Z": the function's name is what is between the "?" and the "@@" that ends it.
-    Str parent = mangled(e, e->fn, e->inst);
+    Str parent = defined_name(e);
     u64 end = 0;
     bool plain = parent.len > 2 && parent.data[0] == '?';
     for (u64 i = 1; plain && i + 1 < parent.len && end == 0; ++i) {
@@ -34763,7 +34826,7 @@ static bool emit_seh_finally(Emit* outer, u32 block, Str name) {
     e->seh_filter = true;
     e->seh_finally = true;
     e->seh_parent = outer;
-    e->seh_parent_name = mangled(outer, outer->fn, outer->inst);
+    e->seh_parent_name = defined_name(outer);
     const u32 tok = e->s->p->nodes.data[block].tok;
     e->seh_body_tok = tok;
     e->seh_body_end = skip_group(e->s, tok, e->s->p->toks.count);
@@ -34807,11 +34870,9 @@ static bool emit_seh_finally(Emit* outer, u32 block, Str name) {
 // "__try { ... } __finally { ... }": the block is a function, called where the "__try" block is
 // left, and from a cleanup pad where an exception passes it, as clang-cl writes it.
 static void seh_finally_statement(Emit* e, u32 body, u32 block) {
-    if (e->typer.lambda_count != 0) {
-        fail(e, "a __finally in a lambda");
-        return;
-    }
-    const Str name = seh_function_name(e, "fin", e->seh_fins++);
+    const Str name = seh_function_name(e, "fin", seh_root(e)->seh_fins);
+    ++seh_root(e)->seh_fins;
+    if (seh_root(e) != e) ++e->seh_fins;
     if (!emit_seh_finally(e, block, name)) return;
     if (!put_personality(e, true)) return;
     ensure_block(e);
@@ -34901,11 +34962,9 @@ void seh_try_statement(Emit* e, u32 node) {
     u64 filter_from = 0;  // where the filter's function was written, and how long it is
     u64 filter_len = 0;
     if (!catch_all) {
-        if (e->typer.lambda_count != 0) {
-            fail(e, "a __try with a filter in a lambda");
-            return;
-        }
-        filter_name = seh_function_name(e, "filt", e->seh_filters++);
+        filter_name = seh_function_name(e, "filt", seh_root(e)->seh_filters);
+        ++seh_root(e)->seh_filters;
+        if (seh_root(e) != e) ++e->seh_filters;
         filter_from = e->fn_start;
         if (!emit_seh_filter(e, filter, filter_name)) return;
         filter_len = e->fn_start - filter_from;

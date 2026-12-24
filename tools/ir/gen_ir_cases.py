@@ -75,6 +75,7 @@ HOST_DIFFERENCES = {
     "destructors_run_as_an_exception_passes": "catching needs the Windows runtime",
     "a_static_variable_made_beside_a_structured_try": "structured exceptions are Windows'",
     "finally_blocks_and_the_exception_code": "structured exceptions are Windows'",
+    "finally_blocks_in_lambdas_nests_and_templates": "structured exceptions are Windows'",
     "what_leaves_a_function_declared_not_to_throw_calls_terminate": "catching needs the Windows runtime",
     "an_exception_out_of_a_coroutines_body_goes_to_its_promise": "catching needs the Windows runtime",
     "an_exception_while_a_constructor_is_inherited_destroys_what_is_made": "catching needs the Windows runtime",

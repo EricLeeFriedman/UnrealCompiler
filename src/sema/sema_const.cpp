@@ -8216,6 +8216,11 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     // for T.)
     u32 candidates = 0;
     u32 substitution_failed = 0;
+    // Those that take the arguments. Of more than one, or where a number is converted from or to a floating type
+    // ("Rad(90)" of "Rad(float)"), overload resolution proper says which is called, below.
+    u32 takes[16];  // plain-data-ok: filled below up to `take_count`
+    u32 take_count = 0;
+    bool converts = false;
     // (Called by its address: that function alone, not others of its name.)
     for (u32 x = found; x != 0 && steps < 256; x = by_address ? 0 : p->decls.data[x].prev_named, ++steps) {
         const Decl d = p->decls.data[x];
@@ -8345,6 +8350,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         const Type ft = type != 0 ? canonical_type(s, type) : Type{};
         if (ft.kind != TypeKind::Function || ft.c != (pack ? argc : params) || (ft.c < argc && !(ft.flags & kTypeVariadic))) continue;
         bool viable = true;
+        bool by_conversion = false;
         u32 exact = 0;  // arguments of a floating type that are the parameter's own
         for (u32 i = 0; i < ft.c && i < argc && viable; ++i) {
             QualType pt = canonical(s, s->type_lists.data[ft.b + i]);
@@ -8456,7 +8462,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             // floating type: so that "f(int)" and "f(float)" are not both chosen.)
             bool floating = ct.kind == TypeKind::Builtin && (ct.builtin == Builtin::Float || ct.builtin == Builtin::Double || ct.builtin == Builtin::LongDouble);
             if (is_floating(s, args[i])) {
-                viable = floating || ct.kind == TypeKind::Param;
+                by_conversion = by_conversion || (ct.kind == TypeKind::Builtin && builtin_is_integer(ct.builtin));
+                viable = floating || by_conversion || ct.kind == TypeKind::Param;
                 // (One of the argument's own floating type is the better: "f(float)" over
                 // "f(double)" for a float.)
                 if (floating && ct.builtin == canonical_type(s, args[i].type).builtin) ++exact;
@@ -8467,7 +8474,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 viable = ct.kind == TypeKind::Param || (ct.kind == TypeKind::Builtin && ct.builtin == Builtin::NullPtr);
                 continue;
             }
-            viable = ct.kind == TypeKind::Param || ct.kind == TypeKind::Enum || (ct.kind == TypeKind::Builtin && builtin_is_integer(ct.builtin));
+            by_conversion = by_conversion || floating;
+            viable = floating || ct.kind == TypeKind::Param || ct.kind == TypeKind::Enum || (ct.kind == TypeKind::Builtin && builtin_is_integer(ct.builtin));
             // (A pointer, null here, converts to no integer or enumeration but a bool: "f(unsigned long long)" is not
             // a candidate for "static_cast<int*>(nullptr)".)
             if (viable && args[i].type != 0 && !is_unresolved(s, args[i].type) && canonical_type(s, args[i].type).kind == TypeKind::Pointer &&
@@ -8506,6 +8514,9 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             fn_type = type;
             continue;
         }
+        if (take_count < 16) takes[take_count] = fn;
+        ++take_count;
+        converts = converts || by_conversion;
         // (A match by "..." is worse than any other, [over.ics.rank]/2.)
         bool by_ellipsis = ft.c != argc;
         if (chosen != 0 && by_ellipsis && !chosen_by_ellipsis) continue;
@@ -8545,6 +8556,25 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         fn_type = type;
     }
     temp_end(args_temp);
+    if ((converts || take_count > 1) && !by_address) {
+        u32 fn = 0;
+        u32 fn_inst = 0;
+        if (take_count <= 16 && call_node != 0 && operator_function(s, call_node, e->env, &fn, &fn_inst, nullptr)) {
+            const u32 defined = definition_of(s, fn, fn_inst);
+            if (defined != 0) fn = defined;
+            bool taken = false;
+            for (u32 i = 0; i < take_count; ++i) taken = taken || takes[i] == fn;
+            if (!taken) return fail(e, Why::Call);
+            if (fn != chosen || ambiguous) {
+                chosen = fn;
+                body_inst = fn_inst;
+                fn_type = decl_type(s, fn, fn_inst);
+                ambiguous = fn_type == 0 || is_unresolved(s, fn_type) || canonical_type(s, fn_type).kind != TypeKind::Function;
+            }
+        } else if (converts && candidates != 1) {
+            return fail(e, Why::Call);
+        }
+    }
     if (chosen == 0 && candidates != 0 && substitution_failed == candidates) return fail(e, Why::Substitution);
     if (chosen != 0 && !ambiguous && !is_constexpr_function(s, chosen)) {
         const Decl& f = p->decls.data[chosen];

@@ -85,6 +85,7 @@ struct DeclaredSpecials {
     bool deleted[kSpecialDestructor + 1];
     bool any_constructor;
     bool callable_empty;  // a constructor that can be called with no arguments
+    bool defaults_given;  // one of those that is not the plain "D()": a template, or "D(int v = 7)"
 };
 UC_ASSERT_PLAIN_DATA(DeclaredSpecials);
 
@@ -18152,7 +18153,16 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         e->this_class = type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
         e->this_at = to;
     }
+    // (A default member initializer is a full-expression of its own, [intro.execution]: its temporaries end with it. Not a
+    // reference member's, which may keep one.)
+    const bool own_end = fd.init != 0 && kind != TypeKind::LValueRef && kind != TypeKind::RValueRef;
+    const u32 floor = e->temp_floor;
+    if (own_end) e->temp_floor = e->temp_count;
     default_member_from(e, layout, field, field_type, kind, bits, address);
+    if (own_end) {
+        flush_temps(e);
+        e->temp_floor = floor;
+    }
     e->typer = around;
     e->this_class = this_before;
     e->this_at = at_before;
@@ -23019,7 +23029,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     bool ended = canonical_type(s, type).kind == TypeKind::Array && needs_destruction(s, type, 0);
     char* ended_text = ended ? static_cast<char*>(arena_push(e->scratch, 16, 1)) : nullptr;
     int ended_len = ended ? std::snprintf(ended_text, 16, "%%v%u", decl) : 0;
-    if (ended && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::InitList && p->nodes.data[d.init].kind != NodeKind::ParenInit) {
+    if (ended && d.init != 0 && d.kind != DeclKind::Decomposition && p->nodes.data[d.init].kind != NodeKind::InitList && p->nodes.data[d.init].kind != NodeKind::ParenInit) {
         fail(e, "an array of objects with destructors made from this");
         return;
     }
@@ -23093,11 +23103,27 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
                                              canonical_type(s, canonical_type(s, type).a).kind == TypeKind::Record)) {
             QualType referred = is_reference(s, type) ? canonical(s, canonical_type(s, type).a) : 0;
             u32 referred_quals = qt_quals(referred);
+            Type made = referred != 0 ? canonical_type(s, referred) : Type{};
+            // ("const int (&r)[] = {1, 2}": an array of as many as are written.)
+            if (made.kind == TypeKind::Array && (made.flags & kTypeIncomplete) && canonical_type(s, made.a).kind != TypeKind::Array) {
+                u64 count = 0;
+                bool plain = true;
+                for (u32 item = in->first; item != 0; item = p->nodes.data[item].next, ++count) {
+                    plain = plain && p->nodes.data[item].kind != NodeKind::Designator && p->nodes.data[item].kind != NodeKind::Pack;
+                }
+                if (plain) {
+                    referred = type_array(s, made.a, count, false) | referred_quals;
+                    made = canonical_type(s, referred);
+                }
+            }
+            const bool made_array = made.kind == TypeKind::Array && !(made.flags & kTypeIncomplete);
+            // (An array's "const" is its elements'.)
+            for (Type at = made; at.kind == TypeKind::Array; at = canonical_type(s, at.a)) referred_quals |= qt_quals(canonical(s, at.a));
             bool takes_temporary = referred != 0 && (canonical_type(s, type).kind == TypeKind::RValueRef || ((referred_quals & kQualConst) && !(referred_quals & kQualVolatile)));
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
-            if (!takes_temporary || canonical_type(s, referred).kind != TypeKind::Record || !sema_size_align(s, referred, &size, &align, &why)) {
+            if (!takes_temporary || (made.kind != TypeKind::Record && !made_array) || !sema_size_align(s, referred, &size, &align, &why)) {
                 fail(e, "a variable with more than one initializer");
                 return;
             }
@@ -23109,7 +23135,12 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             Str held_at = lasting ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
             const bool members_were = e->variable_members;
             e->variable_members = true;
-            construct_into(e, referred & ~kQualMask, init, false, held_at);
+            if (made_array) {
+                // (A reference to an array, "const T (&r)[3] = {a, b};": the array made from the list.)
+                array_into(e, init, held_at, referred & ~kQualMask);
+            } else {
+                construct_into(e, referred & ~kQualMask, init, false, held_at);
+            }
             e->variable_members = members_were;
             if (e->why != nullptr) return;
             ensure_block(e);
@@ -23478,7 +23509,10 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
         const OverloadResult made = resolve_constructor(s, element, &given, 1, !direct, false);
         const bool chosen = made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone;
         const bool moved = made.kind == Overload::Chosen && made.implicit == kImplicitMove;
+        const u32 parts = e->temp_count;
         for (u64 i = 0; i < ac.b && e->why == nullptr; ++i) {
+            // (A copy that throws destroys the elements copied before it.)
+            if (i != 0) made_part(e, to, each * (i - 1), element, Str{}, kPartObject);
             Str into = offset_address(e, to, each * i);
             Str out_of = offset_address(e, from.text, each * i);
             if (moved) {
@@ -23496,6 +23530,7 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
                 copy_object(e, into, out_of, element, false, 0);
             }
         }
+        parts_done(e, parts);
     } else {
         fail(e, "a structured binding's copy of an array of this kind");
         return false;
@@ -33438,7 +33473,9 @@ static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && p->decls.data[d.target].name == kNameConstructor) {
             out.any_constructor = true;
-            if (needed_params(p, d.target) == 0) out.callable_empty = true;  // (one that must be given an argument cannot)
+            if (needed_params(p, d.target) == 0) {  // (one that must be given an argument cannot)
+                out.callable_empty = out.defaults_given = true;
+            }
             continue;
         }
         if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
@@ -33452,7 +33489,11 @@ static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout) {
             if (!constructor && has_explicit_object(p, child)) continue;
             if (constructor) {
                 out.any_constructor = true;
-                if (needed_params(p, child) == 0 && !(has_trailing_requires(s, child) && trailing_clause_holds(s, child, layout->inst) == 0)) out.callable_empty = true;
+                if (needed_params(p, child) == 0 && !(has_trailing_requires(s, child) && trailing_clause_holds(s, child, layout->inst) == 0)) {
+                    out.callable_empty = true;
+                    const QualType ct = decl_type(s, child, layout->inst);
+                    if (ct != 0 && !is_unresolved(s, ct) && canonical_type(s, ct).c != 0) out.defaults_given = true;
+                }
             }
             QualType type = decl_type(s, child, layout->inst);
             const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
@@ -33555,6 +33596,8 @@ static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 d
     if ((copy.flags & kLayoutPolymorphic) || copy.vbase_count != 0) return false;
     DeclaredSpecials d = declared_specials(s, &copy);
     if (d.decl[kind] != 0 && !d.defaulted[kind]) return false;
+    // (A constructor whose parameters all have defaults is the default constructor.)
+    if (kind == kSpecialDefault && d.decl[kind] == 0 && d.defaults_given) return false;
     // (A move that is the copy: the copy's.)
     if (d.decl[kind] == 0 && !implicitly_declared(d, kind) && (kind == kSpecialMove || kind == kSpecialMoveAssign)) {
         return special_trivial(s, &copy, kind == kSpecialMove ? kSpecialCopy : kSpecialCopyAssign, depth + 1);
@@ -33589,7 +33632,7 @@ static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth) {
     const RecordLayout copy = *layout;
     if ((copy.flags & kLayoutPolymorphic) || copy.vbase_count != 0) return false;
     DeclaredSpecials d = declared_specials(s, &copy);
-    if (d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) return false;
+    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && d.defaults_given)) return false;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         Why why = Why::None;
@@ -33638,7 +33681,7 @@ static bool default_leaves_indeterminate(Sema* s, const RecordLayout* layout, u3
     const RecordLayout copy = *layout;
     if (copy.flags & kLayoutUnion) return false;
     DeclaredSpecials d = declared_specials(s, &copy);
-    if (d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) return false;
+    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && d.defaults_given)) return false;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         Why why = Why::None;

@@ -1,0 +1,81 @@
+// A const number or pointer whose initializer is no constant is computed once, in order, and not again where it is read.
+namespace n0 {
+int n = 2; const double x = n * 2.5; int run() { n = 5; return (int)(x * 10); }
+}
+namespace n1 {
+double f() { return 2.5; } const double x = f(); static const float y = (float)f() * 2; int run() { return (int)(x * 10) + (int)y; }
+}
+namespace n2 {
+int g; int* f() { return &g; } int* const p = f(); const char* names[] = {"a", "b"}; const char* const q = names[1]; int run() { g = 3; names[1] = "zz"; return *p + q[0]; }
+}
+namespace n3 {
+int g = 4; int* const a = &g; int* const& q = a; int run() { return (&q == &a) + *q; }
+}
+namespace n4 {
+struct S { int a, b; }; S s{1, 2}; int* const p = &s.b; int* const e = p + 0; S* const sp = &s; int const* const* pp = &sp->a ? nullptr : nullptr; int run() { return *p + *e + sp->a + (pp == nullptr); }
+}
+namespace n5 {
+extern double ext(double); const double pi = 3.14159; const double rad = pi / 180; const double k = ext(2); double ext(double d) { return d * 2; } int run() { return (int)(k * 10) + (int)(rad * 10000); }
+}
+namespace n6 {
+enum E { A, B }; E g() { return B; } const E e = g(); const bool b = g() == B; const E* pe = &e; const bool* pb = &b; int run() { return e + b * 2 + *pe + *pb; }
+}
+namespace n7 {
+int calls; double now() { return ++calls; } const double x = now(); static const float y = (float)now(); int run() { return (int)(x + x + x) * 10 + (int)y + calls * 100; }
+}
+namespace n8 {
+int calls; double now() { return ++calls; } struct T { static const double s; }; const double T::s = now(); const double q[2] = {now(), 1}; namespace A { const float z = now(); } int run() { return (int)(T::s * 10 + q[0] * 100 + A::z * 1000 + A::z) + calls; }
+}
+namespace n9 {
+int c; int f() { return ++c; } double g() { return ++c; } const int a(f()); const int b{f()}; const double d(g()); const double e{g()}; const int* const p(&a); const float h = 1.5, k{2}, m{}; int run() { return a + b * 2 + (int)d * 3 + (int)e * 4 + *p + (int)(h + k + m) + a; }
+}
+namespace n10 {
+int c; double g() { return ++c; } int x1 = c * 100; const double d = g(); int x2 = c * 10; int run() { return x1 + x2 + (int)d; }
+}
+namespace n11 {
+int c; double g() { return ++c; } namespace N { static const double d = g(); namespace { const double e = g(); } } int run() { static const double s = g(); const double t = g(); return (int)(N::d + N::d + N::e * 10 + s * 100 + s + t + t); }
+}
+namespace n12 {
+double sq(double x) { return x * x; } const double a = sq(3.0); const double b = 1.0 / a; const float t[] = {(float)a, 2}; const double w = t[1] + a; constexpr double cc = 4; const double cd = cc * 2; int run() { return (int)(a + b * 90 + t[0] + w + cd); }
+}
+namespace n13 {
+int c; double g() { return ++c; } const double d = g(); template <class T> T f() { return (T)(d + d); } struct S { double m = d; static double n() { return d; } }; int run() { return f<int>() + (int)S().m + (int)S::n() + [] { return (int)d; }(); }
+}
+namespace n14 {
+struct T { int a; T* n; }; T t1{1, nullptr}, t2{2, &t1}; T* const head = &t2; T* const second = t2.n; const T* const third = head->n; int (*const cb)(int) = [](int x) { return x + 1; }; int arr[4] = {1, 2, 3, 4}; int* const mid = arr + 2; int* const beg = arr; const int* const last = &arr[3]; void* const vp = arr; int* const fromv = static_cast<int*>(vp); int run() { return head->a + second->a * 10 + third->a * 100 + cb(1) + *mid + *beg + *last + *fromv + (vp == beg); }
+}
+namespace n15 {
+int c; double g() { return ++c; } const double d = g(); const double k = 2; int run() { auto l = [] { return d + k; }; auto m = [=] { return d * 2 + k; }; return (int)(l() + m()); }
+}
+namespace n16 {
+const volatile int cv = 5; const volatile float cf = 2.5f; const volatile int& r = cv; int run() { return cv + (int)(cf * 2) + r + (&cv == &r); }
+}
+namespace n17 {
+struct Reg { static int n; int id; Reg() : id(++n) {} }; int Reg::n = 0; const Reg a; const int ida = a.id; const Reg b; const float idb = b.id; int* const pid = new int(ida + 5); int run() { return a.id + ida * 10 + b.id * 100 + (int)idb * 1000 + *pid; }
+}
+namespace n18 {
+static const float PI_F = 3.14159265f; const float TwoPi = PI_F * 2; const float Inv = 1.0f / TwoPi; const double Big = 1e300 * 10; const float Neg = -PI_F, Sum = PI_F + 1; const bool B = PI_F > 3; const int I = (int)(PI_F * 100); static const float Tab[] = {PI_F, TwoPi}; float f(const float& x) { return x; } int run() { return (int)(TwoPi * 10) + (int)(f(Inv) * 1000) + B + I + (int)Tab[1] + (int)f(Neg) + (int)Sum + (Big > 1); }
+}
+int run() {
+    unsigned r = 0;
+    r = r * 31 + static_cast<unsigned>(n0::run());
+    r = r * 31 + static_cast<unsigned>(n1::run());
+    r = r * 31 + static_cast<unsigned>(n2::run());
+    r = r * 31 + static_cast<unsigned>(n3::run());
+    r = r * 31 + static_cast<unsigned>(n4::run());
+    r = r * 31 + static_cast<unsigned>(n5::run());
+    r = r * 31 + static_cast<unsigned>(n6::run());
+    r = r * 31 + static_cast<unsigned>(n7::run());
+    r = r * 31 + static_cast<unsigned>(n8::run());
+    r = r * 31 + static_cast<unsigned>(n9::run());
+    r = r * 31 + static_cast<unsigned>(n10::run());
+    r = r * 31 + static_cast<unsigned>(n11::run());
+    r = r * 31 + static_cast<unsigned>(n12::run());
+    r = r * 31 + static_cast<unsigned>(n13::run());
+    r = r * 31 + static_cast<unsigned>(n14::run());
+    r = r * 31 + static_cast<unsigned>(n15::run());
+    r = r * 31 + static_cast<unsigned>(n16::run());
+    r = r * 31 + static_cast<unsigned>(n17::run());
+    r = r * 31 + static_cast<unsigned>(n18::run());
+    return static_cast<int>(r);
+}

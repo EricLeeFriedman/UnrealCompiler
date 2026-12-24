@@ -1,0 +1,21 @@
+// Names with nullptr given to an "auto" parameter, 128-bit integers, and the address of a constant.
+namespace n0 {
+template <auto V> int a() { return V == nullptr; } template <auto V> struct X { int k = 2; }; int f(X<nullptr> x) { return x.k; } template <class T, T v> int h() { return 3; } template <auto... v> int p() { return sizeof...(v); } template <int* q> int o() { return q == nullptr; } int run() { return a<nullptr>() + a<(int*)nullptr>() + h<decltype(nullptr), nullptr>() + p<nullptr, 1, nullptr>() + o<nullptr>() + f({}); }
+}
+namespace n1 {
+typedef __int128 I; int f6(__int128 a, unsigned __int128 b) { return (int)(a >> 65) + (int)b; } template <class T> int g() { return sizeof(T); } int v(__int128& r, unsigned __int128 (*p)[2]) { r += 1; return (int)(*p)[1]; } __int128 gi = 7; I h(I x) { return x * x; } int run() { I k = 5; unsigned __int128 q[2] = {1, 2}; int r = f6((I)3 << 65, 4) + g<__int128>() + g<unsigned __int128*>() + v(k, &q); return r + (int)k * 10 + (int)gi + (int)(h((I)1 << 33) >> 60); }
+}
+namespace n2 {
+template <class T, T v> int h() { return (int)v; } template <auto V> int a() { return (int)V; } int run() { return h<__int128, -1>() + h<unsigned __int128, 7>() + a<(__int128)5>(); }
+}
+namespace n3 {
+const char* const s = "abc"; template <const char* const* P> int f() { return (*P)[1]; } const int k = 9; template <const int* P> int g() { return *P; } int run() { return f<&s>() + g<&k>(); }
+}
+int run() {
+    unsigned r = 0;
+    r = r * 31 + static_cast<unsigned>(n0::run());
+    r = r * 31 + static_cast<unsigned>(n1::run());
+    r = r * 31 + static_cast<unsigned>(n2::run());
+    r = r * 31 + static_cast<unsigned>(n3::run());
+    return static_cast<int>(r);
+}

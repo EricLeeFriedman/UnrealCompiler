@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs `ucc-frontend --check` on each tests/sema/diag_cases/*.cpp, *.cxx or *.c (a case that declares a constructor is .cxx: the plain-data lint reads .cpp as our code) and compares the lines it reports
 with the lines the case marks `// error`: every marked line gets one error, no other line does.
-A case with no marked line is valid code (it must get none)."""
+A case with no marked line is valid code (it must get none). A first line "// flags: <options>" gives the frontend those too."""
 import os
 import re
 import subprocess
@@ -25,7 +25,8 @@ def main():
                 f.write(f"cwd {cases}\nmain {name}\npredefines {os.path.join(folder, 'pre.h')}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n")
             with open(os.path.join(folder, "jobs.txt"), "w") as f:
                 f.write(f"{job}\t{os.path.join(folder, 'out')}\n")
-            r = subprocess.run([frontend, "--jobs", os.path.join(folder, "jobs.txt"), "--check"], capture_output=True, text=True, timeout=120)
+            flags = lines[0][len("// flags:"):].split() if lines[0].startswith("// flags:") else []
+            r = subprocess.run([frontend, "--jobs", os.path.join(folder, "jobs.txt"), "--check", *flags], capture_output=True, text=True, timeout=120)
             got = {int(m.group(1)) for m in re.finditer(r"^\s*error .*?\((\d+)\):", r.stdout, re.M)}
             if r.returncode not in (0, 1) or got != expected:
                 failed += 1

@@ -1,3 +1,4 @@
+// flags: --strict
 struct S {
     typedef struct A {} A;
     typedef int N;

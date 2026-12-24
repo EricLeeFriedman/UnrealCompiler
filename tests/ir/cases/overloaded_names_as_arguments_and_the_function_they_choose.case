@@ -1,0 +1,91 @@
+// Overloaded functions' names, pointers to functions, converted objects, arrays, lists of one and lambdas as arguments: which function is called.
+namespace n0 {
+// Several functions by one name, as the argument: the parameter settles which.
+void one(int) {} void one(double) {} void two(double) {} void two(int) {} void two(char) {}
+typedef void (*Fn)(int);
+template <class T> int a(void (*)(T)) { return 1; }
+int a(Fn const&) { return 2; }
+template <class T> int c(void (*)(T), T) { return sizeof(T); }
+template <class T> int h(T&&) { return 1; }
+int h(void (&)(int)) { return 2; }
+int m(Fn&&) { return 1; }
+int m(Fn const&) { return 2; }
+void quiet(int) noexcept {} void quiet(double) {}
+int l(Fn) { return 1; }
+int l(void (*)(int) noexcept) { return 2; }
+struct C { void f(int) {} void f(double) const {} };
+template <class T, class R> int j(T*, void (T::*)(R)) { return sizeof(R); }
+static int t1() { return a(one) * 10 + a(&one); }
+static int t2() { return c(one, 1) * 100 + c(two, 'a') * 10 + c(&two, 1.5); }
+static int t3() { return h(one) * 10 + m(one); }
+static int t4() { C x; return l(quiet) * 10 + j(&x, &C::f); }
+// A pointer to a function points to nothing "const".
+template <class T> int k(const T*) { return 1; }
+int k(bool) { return 3; }
+static int t5() { return k(&t1); }
+// One conversion function, the reference it is bound to after it: int to int is before int to char.
+struct N { int v; operator int() const { return v; } };
+int g(const int&) { return 1; }
+int g(char&&) { return 2; }
+static int t6() { return g(N{3}); }
+}
+namespace n1 {
+// One initializer in braces, for references to numbers and pointers of other types.
+struct B { int q; }; struct D : B { int w; };
+enum F : unsigned char { f0 };
+struct FD { FD(double) {} };
+int p1(const char* const&) { return 1; } int p1(const unsigned char& v) { return v; }
+int p2(const float&) { return 1; } int p2(const D& d) { return d.w; }
+int p3(void* const&) { return 1; } int p3(unsigned char v) { return v; }
+int p4(const F&) { return 1; } int p4(const long long& v) { return static_cast<int>(v); }
+int p5(B* const& b) { return b != nullptr; } int p5(double, int = 0) { return 2; }
+int p6(const void* const& b) { return b != nullptr; } int p6(FD) { return 5; }
+static int t1() { return p1({7}) * 100 + p3({9}) * 10 + p4({3}); }
+static int t2() { D d; d.q = 1; d.w = 6; return p2({d}) * 100 + p5({&d}) * 10 + p6({&d}); }
+static int t3() { return p6({1.5}); }
+// A lambda for a "void*", and the empty list for parameters it says nothing of.
+int v1(void* p) { return p != nullptr; } int v1(const F&) { return 2; }
+template <class T> int v2(int T::*) { return 1; } int v2(float) { return 2; }
+template <class T> int v3(const T (&)[4]) { return 1; } int v3(const char* s) { return s == nullptr ? 3 : 4; }
+static int t4() { return v1([](int) {}) * 100 + v2({}) * 10 + v3({}); }
+// A class made from a pointer to something else takes no name of functions.
+void one(int) {} void one(double) {}
+struct FP { FP(const char*) {} };
+int w(FP) { return 1; } int w(void (*const&)(int)) { return 2; } template <class T> int w(void (*)(T)) { return 3; }
+static int t5() { return w(one); }
+}
+namespace n2 {
+int ia[3]; char ca[4];
+template<class T> int g(T&&){return 1;} int g(int* const&){return 2;}
+template<class T> int h(T&){return 1;} int h(decltype(nullptr)){return 2;} int h(char* const&){return 3;}
+template<class T> int k(T&&){return 1;} int k(const char* const&){return 2;}
+template<class T> int m(const T&){return 1;} int m(const char*){return 2;}
+int n(const int(&)[3]){return 1;} int n(int* const&){return 2;}
+int f0(int){return 0;} template<class T> int q(T&&){return 1;} int q(int(*const&)(int)){return 2;}
+static int t1(){return g(ia);}
+static int t2(){return h(ca);}
+static int t3(){return k("abc")*10+k(ca);}
+static int t4(){return m("abc")*10+m(ca);}
+static int t6(){return q(f0);}
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n1::t1());
+    h = add(h, n1::t2());
+    h = add(h, n1::t3());
+    h = add(h, n1::t4());
+    h = add(h, n1::t5());
+    h = add(h, n2::t1());
+    h = add(h, n2::t2());
+    h = add(h, n2::t3());
+    h = add(h, n2::t4());
+    h = add(h, n2::t6());
+    return static_cast<int>(h & 0x7fffffffu);
+}

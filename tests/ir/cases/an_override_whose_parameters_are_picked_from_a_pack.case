@@ -1,0 +1,15 @@
+// A function overrides a virtual one by parameter types picked from a pack by overload resolution.
+typedef unsigned long long size_t;
+template <size_t... Is> struct Seq { using type = Seq; };
+template <size_t> struct Ignore { Ignore(...); };
+template <typename> struct Impl;
+template <size_t... I> struct Impl<Seq<I...>> { template <typename R> static R Apply(Ignore<0 * I>..., R (*)(), ...); };
+template <int N, typename... T> struct Elem;
+template <typename... T> struct Elem<0, T...> { using type = decltype(Impl<Seq<>>::Apply(static_cast<T (*)()>(nullptr)...)); };
+template <typename... T> struct Elem<1, T...> { using type = decltype(Impl<typename Seq<0>::type>::Apply(static_cast<T (*)()>(nullptr)...)); };
+template <typename... T> struct Elem<2, T...> { using type = decltype(Impl<Seq<0, 1>>::Apply(static_cast<T (*)()>(nullptr)...)); };
+struct A { char a[3]; };
+struct Base { virtual int f(int a, A b) { return 1; } virtual int g(int a) { return 2; } };
+struct Over : Base { int f(Elem<0, int, A>::type a, Elem<1, int, A>::type b) { return 10; } int g(Elem<0, int>::type a) { return 20; } };
+int __declspec(noinline) call(Base& b) { return b.f(1, A()) + b.g(1); }
+int run() { Over o; return call(o); }

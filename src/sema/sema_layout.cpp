@@ -186,16 +186,18 @@ bool same_signature(Sema* s, Entity a, Entity b, bool* unknown) {
     }
     u16 mask = kTypeVariadic | kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue;
     if ((fa.flags & mask) != (fb.flags & mask) || fa.c != fb.c) return false;
+    bool unsure = false;
     for (u32 i = 0; i < fa.c; ++i) {
         QualType pa = s->type_lists.data[fa.b + i];
         QualType pb = s->type_lists.data[fb.b + i];
         if (pa == pb) continue;
-        if (!is_unresolved(s, pa) || !is_unresolved(s, pb)) return false;
-        if (!same_type_as_written(s, pa, pb, 0)) {
-            // Two spellings of types that are not known may still be the same type.
-            *unknown = true;
-            return false;
-        }
+        if (!is_unresolved(s, pa) && !is_unresolved(s, pb)) return false;
+        // (One that is not known, or two spelled otherwise, may still be the same type: not told, unless another parameter differs.)
+        if (!is_unresolved(s, pa) || !is_unresolved(s, pb) || !same_type_as_written(s, pa, pb, 0)) unsure = true;
+    }
+    if (unsure) {
+        *unknown = true;
+        return false;
     }
     // What a conversion function converts to is its name (which its type does not say).
     if (s->p->decls.data[a.decl].name == kNameConversion) {

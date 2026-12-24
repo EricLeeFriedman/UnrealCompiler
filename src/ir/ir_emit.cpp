@@ -23368,7 +23368,11 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
                 bool lasting = e->static_members.len != 0;
                 Str held_at = lasting ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
                 // (From a list, "const TArray<UObject*>& Assets = { SelectedAsset };": the list.)
+                // ("const std::initializer_list<T>& r = {a, b};": its elements last as long.)
+                QualType list_element = 0;
+                e->list_lives = !lasting && is_initializer_list(s, referred, &list_element);
                 construct_into(e, referred, p->nodes.data[d.init].kind == NodeKind::InitList ? d.init : init, false, held_at);
+                e->list_lives = false;
                 if (e->why != nullptr) return;
                 ensure_block(e);
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));

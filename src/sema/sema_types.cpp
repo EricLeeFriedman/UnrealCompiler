@@ -589,7 +589,8 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
     // where the tokens before it are.
     while (tok != 0 && tok < s->p->toks.count && s->p->toks.data[tok].loc >= kPpScratchBase) --tok;
     // A warning in a system header is not the project's to fix (clang does the same).
-    if (severity == DiagSeverity::Warning && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
+    // (Narrowing is a warning of clang's that is an error unless told otherwise.)
+    if ((severity == DiagSeverity::Warning || code == DiagCode::NarrowingConversion) && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
     if (s->diags.arena == nullptr) s->diags.init(&s->arena);
     if (s->diags.count >= kMaxDiags) return;
     for (u32 i = 0; i < s->diags.count; ++i) {
@@ -814,6 +815,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
         case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";
+        case DiagCode::FieldWithoutObject: return "a member that is not static is named where there is no object";
         case DiagCode::NoValueReturned: return "\"return;\" in a function that returns a value";
         case DiagCode::CaseRepeated: return "a case of this value is in the switch already";
         case DiagCode::CaseNotConstant: return "the value of a case is not a constant";
@@ -880,6 +882,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::OperatorNeedsClassParameter: return "an operator function needs a parameter of class or enumeration type";
         case DiagCode::DeclaresNothing: return "a declaration that declares nothing";
         case DiagCode::NarrowingConversion: return "non-constant-expression cannot be narrowed in initializer list";
+        case DiagCode::TooManyInitializers: return "more initializers than there is something to initialize";
         case DiagCode::UnionMembersInitialized: return "more than one member of a union has a default member initializer";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
         case DiagCode::AnonymousBitFieldInit: return "an unnamed bit-field cannot have a default member initializer";

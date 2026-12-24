@@ -783,7 +783,11 @@ int run_own_pragma(Pp* pp, const PpToken* tokens, u32 count, u32 tu_file, u32 lo
             return kPragmaDone;
         case kPpName_clang:
         case kPpName_GCC:
-            if (count >= 2 && tokens[1].kind == Tok::Identifier && tokens[1].ident == kPpName_system_header) return kPragmaDone;
+            if (count >= 2 && tokens[1].kind == Tok::Identifier && tokens[1].ident == kPpName_system_header) {
+                // (The file is one of the system's from here on: its warnings are not told. Not the main file.)
+                if (tu_file > 1) pp->tu_files.data[tu_file].system = 1;
+                return kPragmaDone;
+            }
             return kPragmaPassUnexpanded;
         default:
             return kPragmaPass;

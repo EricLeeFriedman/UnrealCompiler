@@ -114,6 +114,7 @@ struct Eval {
     // is not constant read, a function that is not constexpr called, a division by zero, a
     // signed overflow. A failure without it is only one this has no answer to.
     u8 never;
+    u8 followed;  // how many constants' initializers never_constant_node has followed to here
     const Value* arg_places;  // for a call: a frame's entry for the place each argument has, or nothing (Value{})
     const Value* made_from_places;  // the same for the constructor `construct` is about to run
     QualType closure;           // inside a lambda's call: the lambda's type
@@ -258,7 +259,8 @@ static bool not_constant(Eval* e, u8 kind = kNeverConstant) {
 // Whether `decl` is a variable that is neither const nor constexpr nor a reference: no constant
 // expression reads it. A variable of a namespace or a static member; and, where nothing is being
 // called (`outside`), a local or a parameter of the function the expression is written in.
-static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside) {
+// (`depth`: how many constants' initializers have been followed to here, "const int n = g(); const int m = n;".)
+static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside, u32 depth) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclPack))) return false;
@@ -267,12 +269,32 @@ static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside) {
     if (local && !outside) return false;
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr) return false;
-    for (u32 t = sx->spec_first; t < sx->spec_end; ++t) {
-        if (kw_at(s, t) == Kw::constexpr_ || kw_at(s, t) == Kw::constinit_) return false;
+    // ("constexpr float pi = 3.14; extern const float pi;": constexpr from the declaration before.)
+    for (u32 one = decl, steps = 0; one != 0 && steps < 64; one = p->decls.data[one].prev_named, ++steps) {
+        const DeclSyntax* ox = p->decls.data[one].scope == d.scope ? syntax_or_null(s, one) : nullptr;
+        for (u32 t = ox != nullptr ? ox->spec_first : 0; ox != nullptr && t < ox->spec_end; ++t) {
+            if (kw_at(s, t) == Kw::constexpr_ || kw_at(s, t) == Kw::constinit_) return false;
+        }
     }
     QualType type = decl_type(s, decl, inst);
-    if (type == 0 || is_unresolved(s, type) || (qt_quals(canonical(s, type)) & kQualConst)) return false;
+    if (type == 0 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);
+    const u32 quals = qt_quals(canonical(s, type));
+    // A constant is read where its initializer is one: not a volatile, nor a floating or a pointer one that is not constexpr.
+    if ((quals & kQualConst) && !(quals & kQualVolatile) && !(c.kind == TypeKind::Builtin && !builtin_is_integer(c.builtin))) {
+        if (c.kind != TypeKind::Enum && c.kind != TypeKind::Builtin) return false;
+        if (d.kind != DeclKind::Var) return false;
+        if (d.init != 0) return depth < 4 && never_constant_node(s, d.init, Env{inst, decl}, depth + 1) == kNeverConstant;
+        // ("extern const int m;" given no value anywhere.)
+        bool is_extern = false;
+        for (u32 t = sx->spec_first; t < sx->spec_end; ++t) is_extern = is_extern || kw_at(s, t) == Kw::extern_;
+        if (!is_extern || home != ScopeKind::Namespace) return false;
+        for (u32 other = 1; other < p->decls.count; ++other) {
+            const Decl& o = p->decls.data[other];
+            if (o.kind == DeclKind::Var && o.name == d.name && o.scope == d.scope && o.init != 0) return false;
+        }
+        return true;
+    }
     return c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void);
 }
 
@@ -399,7 +421,7 @@ double number_in(const Sema* s, const Value& v, QualType type) {
 bool floating_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
     QualType type = 0;
     if (is_floating(s, a)) type = a.type;
-    if (is_floating(s, b) && (type == 0 || canonical_type(s, b.type).builtin != Builtin::Float)) type = b.type;
+    if (is_floating(s, b) && (type == 0 || (canonical_type(s, b.type).builtin != Builtin::Float && canonical_type(s, type).builtin != Builtin::LongDouble))) type = b.type;
     if (a.object != 0 || b.object != 0 || type == 0) return false;
     double x = number_in(s, a, type);
     double y = number_in(s, b, type);
@@ -424,7 +446,7 @@ bool floating_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
 }
 
 // A floating literal: "1.5", "1.f", "2e3", "0x1p-2", with its type (float for an f suffix,
-// else double; long double is a double here).
+// long double, which holds what a double does, for an l; else double).
 static bool floating_of_text(Sema* s, Str text, Value* out);
 bool eval_floating(Sema* s, u32 tok, Value* out) {
     const PpToken& token = tok_at(s, tok);
@@ -457,7 +479,10 @@ static bool floating_of_text(Sema* s, Str text, Value* out) {
                 continue;
             }
         }
-        if ((c == 'l' || c == 'L') && i + 1 == text.len) continue;
+        if ((c == 'l' || c == 'L') && i + 1 == text.len) {
+            b = Builtin::LongDouble;
+            continue;
+        }
         if (count + 1 >= sizeof(digits)) {
             ok = false;
             break;
@@ -538,9 +563,10 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
         } else if (c == 'l' || c == 'L') {
             ++longs;
         } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '6' && text.data[i + 2] == '4') {
-            longs = 2;
+            microsoft = 64;
             i += 2;
         } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '3' && text.data[i + 2] == '2') {
+            microsoft = 32;
             i += 2;
         } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '1' && text.data[i + 2] == '6') {
             microsoft = 16;
@@ -556,6 +582,12 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
     }
     temp_end(temp);
     if (!ok) return false;
+    if (microsoft == 32 || microsoft == 64) {
+        // Exactly that type, signed however large.
+        if (microsoft == 32 && value > 0xFFFFFFFFull) return false;
+        *out = make_value(microsoft == 32 && !is_unsigned ? static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>(value)))) : value, static_cast<u8>(microsoft), is_unsigned);
+        return true;
+    }
     if (microsoft != 0) {
         // A char or a short, or the unsigned type of that width: one too large for it is left.
         if (value > (microsoft == 8 ? (is_unsigned ? 0xFFull : 0x7Full) : (is_unsigned ? 0xFFFFull : 0x7FFFull))) return false;
@@ -576,7 +608,8 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
             }
         }
     }
-    if (wide && !is_unsigned && value > 0x7FFFFFFFFFFFFFFFull) is_unsigned = true;
+    // ("LL" and "i64" are signed however large, as MSVC has them.)
+    if (wide && !is_unsigned && value > 0x7FFFFFFFFFFFFFFFull && (longs < 2 || s->options.strict)) is_unsigned = true;
     *out = make_value(value, wide ? 64 : 32, is_unsigned);
     if (longs == 1 && !wide) out->type = type_builtin(s, is_unsigned ? Builtin::ULong : Builtin::Long);  // (32 bits, but no int)
     return true;
@@ -842,6 +875,10 @@ Value value_of_arg(const Sema* s, const TArg& arg) {
     }
     Value v = make_value(arg.value, 64, false);
     if (arg.type == 0) return v;
+    if (arg.reserved == kArgFloating) {
+        v.type = arg.type;
+        return v;
+    }
     if (arg.reserved == kArgFunction && canonical_type(s, arg.type).kind == TypeKind::Pointer && canonical_type(s, canonical_type(s, arg.type).a).kind == TypeKind::Function) {
         // (A function's address: see function_address_value.)
         v.is_unsigned = true;
@@ -944,7 +981,7 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 if (!find_binding(s, e->env.inst, n.ref, &arg) || arg.kind != ArgKind::Value) return 0;
                 if (arg.reserved == kArgObject || (arg.reserved == kArgParamObject && arg.reserved2 == 0)) return arg.type;
                 // (One declared "auto": the value's own type, which an element of a pack of them has apart from the others.)
-                if (arg.reserved == 0 && arg.reserved2 == kArgAutoType) return arg.type;
+                if (arg.reserved == kArgFloating || (arg.reserved == 0 && arg.reserved2 == kArgAutoType)) return arg.type;
                 if (arg.reserved != kArgVariable) return 0;
                 return canonical_type(s, arg.type).kind == TypeKind::Pointer ? 0 : arg.type;
             }
@@ -7563,16 +7600,100 @@ bool quiet_nan_bits(Str quoted, bool f32, u64* bits) {
 
 namespace {
 
+// "__builtin_isnan(x)", "__builtin_signbit(x)", "__builtin_fpclassify(...)", "__builtin_isless(a, b)"
+// and "__builtin_abs(n)", which clang folds. 1, -1 and 0 as floating_builtin_call says.
+static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    enum Test : u32 { None, IsNan, IsInf, IsFinite, IsNormal, SignBit, Classify, Greater, GreaterEqual, Less, LessEqual, LessGreater, Unordered, Abs };
+    struct Named {
+        const char* name;
+        Test test;
+        u32 count;
+    };
+    static const Named kNamed[] = {
+        {"__builtin_isnan", IsNan, 1},          {"__builtin_isinf", IsInf, 1},                 {"__builtin_isfinite", IsFinite, 1},
+        {"__builtin_isnormal", IsNormal, 1},    {"__builtin_signbit", SignBit, 1},             {"__builtin_signbitf", SignBit, 1},
+        {"__builtin_signbitl", SignBit, 1},     {"__builtin_fpclassify", Classify, 6},         {"__builtin_isgreater", Greater, 2},
+        {"__builtin_isgreaterequal", GreaterEqual, 2}, {"__builtin_isless", Less, 2},          {"__builtin_islessequal", LessEqual, 2},
+        {"__builtin_islessgreater", LessGreater, 2},   {"__builtin_isunordered", Unordered, 2}, {"__builtin_abs", Abs, 1},
+        {"__builtin_labs", Abs, 1},             {"__builtin_llabs", Abs, 1},
+    };
+    Named named = {};
+    for (u32 i = 0; i < sizeof(kNamed) / sizeof(kNamed[0]) && named.test == None; ++i) {
+        if (str_eq(text, str_from_cstr(kNamed[i].name))) named = kNamed[i];
+    }
+    if (named.test == None) return 0;
+    Value given[6] = {};
+    u32 count = 0;
+    for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
+        if (count == named.count || !eval(e, arg, &given[count], depth + 1) || given[count].object != 0) return -1;
+        ++count;
+    }
+    if (count != named.count) return -1;
+    if (named.test == Abs) {
+        const u32 width = str_eq(text, str_lit("__builtin_llabs")) ? 64 : 32;
+        if (is_floating(s, given[0])) return -1;
+        i64 n = given[0].width == 64 ? static_cast<i64>(given[0].bits) : static_cast<i64>(value_signed(given[0]));
+        if (width == 32) n = static_cast<i32>(n);
+        // (The least of its type has no positive one: not a constant.)
+        if (static_cast<u64>(n) == (width == 32 ? 0xffffffff80000000ull : 0x8000000000000000ull)) return -1;
+        *out = make_value(static_cast<u64>(n < 0 ? -n : n), static_cast<u8>(width), false);
+        return 1;
+    }
+    const Value& v = given[named.test == Classify ? 5 : 0];
+    if (named.count != 2 && !is_floating(s, v)) return -1;
+    const double x = number_double(s, v);
+    const double y = named.count == 2 ? number_double(s, given[1]) : 0;
+    u64 bits = 0;
+    std::memcpy(&bits, &x, sizeof(bits));
+    const u64 size = bits & ~(u64{1} << 63);
+    constexpr u64 kInfinity = 0x7ff0000000000000ull;
+    // (The least normal number of its own type: 2^-126 of a float, 2^-1022 of a double.)
+    const bool small_type = named.count != 2 && canonical_type(s, v.type).builtin == Builtin::Float;
+    const bool normal = size < kInfinity && size >= (small_type ? 0x3810000000000000ull : 0x0010000000000000ull);
+    u64 result = 0;
+    switch (named.test) {
+        case IsNan: result = x != x; break;
+        case IsInf: result = size == kInfinity; break;
+        case IsFinite: result = size < kInfinity; break;
+        case IsNormal: result = normal; break;
+        case SignBit: result = bits >> 63; break;
+        // (The five it is given: of no number, infinity, a normal, a subnormal and zero.)
+        case Classify: {
+            const Value& chosen = given[x != x ? 0 : size == kInfinity ? 1 : size == 0 ? 4 : normal ? 2 : 3];
+            if (is_floating(s, chosen)) return -1;
+            result = chosen.bits;
+            break;
+        }
+        case Greater: result = x > y; break;
+        case GreaterEqual: result = x >= y; break;
+        case Less: result = x < y; break;
+        case LessEqual: result = x <= y; break;
+        case LessGreater: result = x < y || x > y; break;
+        case Unordered: result = x != x || y != y; break;
+        default: return -1;
+    }
+    *out = make_value(result & 0xffffffffu, 32, false);
+    return 1;
+}
+
 // "__builtin_huge_val()", "__builtin_inf()", "__builtin_nan("")" and their float forms
 // (std::numeric_limits<double>::infinity() and quiet_NaN() in MSVC's library): infinity and the
 // quiet NaN, as clang folds them. 1 if it is worked out, -1 if not, 0 for a call that is none of
 // them. (A NaN with a payload, "__builtin_nan("0x1")", has it in its low bits, as GCC has it.)
-static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Value* out) {
+// Also "__builtin_fabs(x)", "__builtin_copysign(x, y)", "__builtin_fmin(x, y)" and "__builtin_fmax(x, y)".
+static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
+    // (Some are declared as the C library's functions are, "fabs" for "__builtin_fabs": what is
+    // written says which it is.)
+    if (callee.kind != NodeKind::Name || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
     const PpToken& word = tok_at(s, callee.tok);
     Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
+    if (text.len <= 10 || std::memcmp(text.data, "__builtin_", 10) != 0) return 0;
+    const int tested = number_test_builtin_call(e, text, first_arg, out, depth);
+    if (tested != 0) return tested;
     // ("__builtin_inf" itself ends in 'f': a double's.)
     bool is_float = text.len != 0 && text.data[text.len - 1] == 'f' && !str_eq(text, str_lit("__builtin_inf"));
     // (A long double is a double here: "__builtin_infl()", "__builtin_huge_vall()". Not
@@ -7581,8 +7702,45 @@ static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Val
     Str stem = is_float || is_long ? Str{text.data, text.len - 1} : text;
     bool infinite = str_eq(stem, str_lit("__builtin_huge_val")) || str_eq(stem, str_lit("__builtin_inf"));
     bool nan = str_eq(stem, str_lit("__builtin_nan"));
-    if (!infinite && !nan) return 0;
+    // (The ones of <cmath> that clang folds. It does not fold "__builtin_floor", "__builtin_sqrt" and the like.)
+    const bool absolute = str_eq(stem, str_lit("__builtin_fabs"));
+    const bool sign_of = str_eq(stem, str_lit("__builtin_copysign"));
+    const bool lesser = str_eq(stem, str_lit("__builtin_fmin")) || str_eq(stem, str_lit("__builtin_fminimum_num"));
+    const bool greater = str_eq(stem, str_lit("__builtin_fmax")) || str_eq(stem, str_lit("__builtin_fmaximum_num"));
+    if (!infinite && !nan && !absolute && !sign_of && !lesser && !greater) return 0;
     QualType type = type_builtin(s, is_float ? Builtin::Float : is_long ? Builtin::LongDouble : Builtin::Double);
+    if (absolute || sign_of || lesser || greater) {
+        const u32 wanted = absolute ? 1 : 2;
+        double given[2] = {};
+        u32 count = 0;
+        for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
+            Value v = {};
+            if (count == wanted || !eval(e, arg, &v, depth + 1) || v.object != 0) return -1;
+            given[count++] = number_in(s, v, type);
+        }
+        if (count != wanted) return -1;
+        constexpr u64 kSign = u64{1} << 63;
+        u64 a = 0;
+        u64 b = 0;
+        std::memcpy(&a, &given[0], sizeof(a));
+        std::memcpy(&b, &given[1], sizeof(b));
+        u64 bits = a & ~kSign;
+        if (sign_of) bits |= b & kSign;
+        if (lesser || greater) {
+            // The other where one is no number; of two zeros, -0.0 is the lesser.
+            const double x = given[0];
+            const double y = given[1];
+            const bool zeros = x == 0 && y == 0;
+            const bool second = x != x || (lesser ? y < x || (zeros && (b & kSign) != 0) : y > x || (zeros && (a & kSign) != 0));
+            bits = second ? b : a;
+            // ("fminimum_num" of two that are no numbers gives a quiet one.)
+            if (x != x && y != y && stem.len > str_lit("__builtin_fmin").len) bits |= u64{1} << 51;
+        }
+        double made = 0;
+        std::memcpy(&made, &bits, sizeof(made));
+        *out = floating_value(s, made, type);
+        return 1;
+    }
     if (infinite) {
         if (first_arg != 0) return -1;
         u64 bits = 0x7FF0000000000000ull;
@@ -7987,7 +8145,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (placed != 0) return placed > 0;
     }
     if (!object_call) {
-        int folded = floating_builtin_call(e, callee, first_arg, out);
+        int folded = floating_builtin_call(e, callee, first_arg, out, depth);
         if (folded != 0) return folded > 0 || fail(e, Why::Constant);
         int counted = string_length_call(e, callee, first_arg, out, depth);
         if (counted != 0) return counted > 0 || fail(e, Why::Constant);
@@ -9605,7 +9763,7 @@ static void note_read(Eval* e, u32 node) {
     probe.why = Why::None;
     u32 decl = 0;
     u32 inst = 0;
-    if (resolve_name(&probe, p->nodes.data[node], &decl, &inst) && never_readable(s, value_decl(s, decl), inst, e->frame == nullptr && e->calls == 0)) e->never = kNeverConstant;
+    if (resolve_name(&probe, p->nodes.data[node], &decl, &inst) && never_readable(s, value_decl(s, decl), inst, e->frame == nullptr && e->calls == 0, e->followed)) e->never = kNeverConstant;
 }
 
 static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 depth) {
@@ -11393,8 +11551,45 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     return false;
 }
 
-u8 never_constant_node(Sema* s, u32 node, Env env) {
+bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     Eval e = {s, env, Why::None, nullptr, 0};
+    if (eval(&e, node, out, 0) && (is_floating(s, *out) || !own_kind(s, *out))) return true;
+    *why = e.why == Why::None ? Why::Constant : e.why;
+    return false;
+}
+
+TArg arg_of_value(Sema* s, const Value& v) {
+    TArg arg = {};
+    arg.kind = ArgKind::Value;
+    arg.type = v.type;
+    arg.value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+    if (is_floating(s, v)) {
+        arg.reserved = kArgFloating;
+        arg.type = canonical(s, v.type) & ~kQualMask;
+        return arg;
+    }
+    if (function_address_value(s, v)) arg.reserved = kArgFunction;  // (a function's address)
+    if (v.type == 0) {
+        arg.reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
+    } else if (!is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::MemberPointer &&
+               canonical_type(s, canonical_type(s, v.type).a).kind != TypeKind::Function) {
+        arg.reserved = kArgMember;  // (a pointer to a data member, "mptr" of "constexpr int X::* mptr = &X::y;")
+        arg.type = canonical(s, v.type);
+    }
+    return arg;
+}
+
+bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out) {
+    if (in.reserved != kArgFloating || !is_floating_type(s, type)) return false;
+    *out = in;
+    out->type = type_of(s, type).canonical & ~kQualMask;
+    out->value = floating_value(s, as_double(value_of_arg(s, in)), out->type).bits;
+    return true;
+}
+
+u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed) {
+    Eval e = {s, env, Why::None, nullptr, 0};
+    e.followed = static_cast<u8>(followed);
     Value out = {};
     if (!eval(&e, node, &out, 0)) note_read(&e, node);
     return e.never;
@@ -12211,7 +12406,7 @@ bool braced_object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
 
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
     // (An object, or a number the class's constructor takes: "B<42>" for "template <A a>".)
-    if ((in.reserved != kArgObject && in.reserved != 0) || in.kind != ArgKind::Value || record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
+    if ((in.reserved != kArgObject && in.reserved != 0 && in.reserved != kArgFloating) || in.kind != ArgKind::Value || record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     cells_make(&own, &s->scratch, 4096);
@@ -12600,5 +12795,7 @@ Value value_convert(const Sema* s, Value v, QualType to) {
 }
 
 bool is_function_address(const Sema* s, const Value& v) { return function_address_value(s, v); }
+
+bool floating_type(const Sema* s, QualType t) { return is_floating_type(s, t); }
 
 }  // namespace uc

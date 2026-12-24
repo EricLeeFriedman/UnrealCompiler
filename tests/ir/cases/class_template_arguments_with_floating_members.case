@@ -1,0 +1,12 @@
+// An argument of a class with float and double members: the name holds each member's bits, so
+// that -0.0 and 0.0 are two specializations.
+struct P { int a; float b; double c; };
+template<P p> struct S { static int tag() { return p.a + (int)(p.b * 4) + (int)(p.c * 8); } };
+template<P p> int twice() { return 2 * S<p>::tag(); }
+int run() {
+    int n = S<P{1, 2.5f, -3.0}>::tag();
+    n = n * 31 + S<P{1, -0.0f, 0.0}>::tag() + S<P{1, 0.0f, -0.0}>::tag();
+    n = n * 31 + twice<P{-7, -1.5f, 1e300 / 1e299}>();
+    n = n * 31 + twice<P{2, __builtin_nanf("") != 0 ? 1.0f : 0.0f, 0.25}>();
+    return n;
+}

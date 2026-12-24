@@ -53,4 +53,8 @@ inline int prefix_count = twice(21);
 static int prefix_static = twice(4);
 const int prefix_constant = 5;
 template struct __declspec(dllexport) Box<long>;
+// "__uptr" and "__sptr" as names, which the parser finds once in the prefix and once after it.
+union PrefixWords {
+    int* __uptr;
+};
 #pragma pack(pop)

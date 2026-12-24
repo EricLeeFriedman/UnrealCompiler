@@ -21,6 +21,7 @@
 #include "exec/text.h"
 #include "exec/uba.h"
 #include "server/client.h"
+#include "server/config.h"
 #include "server/os.h"
 
 #include <cstring>
@@ -52,7 +53,7 @@ static const char kUsage[] =
     "  --share-inline     compile each inline function once per DLL: our frontend's compiles of a\n"
     "                     link run in two halves with a share step between them (not with --uba)\n"
     "  --no-workers       start our compiler for every file; without, a large build that uses our\n"
-    "                     backend (UCC_BACKEND=ours) keeps one process per job for all of its compiles\n"
+    "                     backend (ucc.cfg, UCC_BACKEND) keeps one process per job for all of its compiles\n"
     "  --server <exe>     send compiles to the compile server, starting this one if none runs\n"
     "  --frontend <shim>  clang-cl compiles go to this ucc-shim, which compiles C++ files with our\n"
     "                     frontend and passes the rest to the build's clang-cl\n"
@@ -195,6 +196,14 @@ static const u32 kShareMinCompiles = 3;
 
 // The commands of the build's compiles that are our shim: the one --frontend routes to, and any
 // compiler with ucc.cfg beside it (the Compiler=Ucc toolchain's ucc.exe).
+static Str config_beside(Arena* arena, Str command) {
+    Text cfg = {};
+    text_init(&cfg, arena);
+    put(&cfg, Str{command.data, command.len - path_leaf(command).len});
+    put(&cfg, "ucc.cfg");
+    return text_str(&cfg);
+}
+
 static Slice<StrId> our_compilers(Arena* arena, Graph* graph, Str frontend_shim) {
     Array<StrId> found = {};
     found.init(arena, 4);
@@ -210,15 +219,24 @@ static Slice<StrId> our_compilers(Arena* arena, Graph* graph, Str frontend_shim)
         if (known) continue;
         others.push(a.command_path);
         Str command = graph_str(graph, a.command_path);
-        Text cfg = {};
-        text_init(&cfg, arena);
-        put(&cfg, Str{command.data, command.len - path_leaf(command).len});
-        put(&cfg, "ucc.cfg");
-        Str cfg_path = text_str(&cfg);
+        Str cfg_path = config_beside(arena, command);
         if (command.len != path_leaf(command).len && ucc::os_file_exists(ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(cfg_path.data), cfg_path.len})))
             found.push(a.command_path);
     }
     return {found.data, found.count};
+}
+
+// Whether our own backend makes objects in this build: UCC_BACKEND says so, else `backend` in the first compiler's ucc.cfg
+// (as the compiler itself reads them, cc_compile.h).
+static bool uses_our_backend(Arena* arena, const Graph* graph, Slice<StrId> compilers) {
+    const char* backend = ucc::os_to_utf8(arena, ucc::os_getenv(arena, "UCC_BACKEND"));
+    if (*backend == 0 && compilers.count != 0) {
+        const Str path = config_beside(arena, graph_str(graph, compilers.data[0]));
+        ucc::Bytes text = {};
+        if (!ucc::os_read_file(arena, ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(path.data), path.len}), &text)) return false;
+        backend = ucc::os_to_utf8(arena, ucc::os_from_utf8(arena, ucc::parse_config(text).backend));
+    }
+    return std::strcmp(backend, "auto") == 0 || std::strcmp(backend, "ours") == 0 || std::strcmp(backend, "ours-only") == 0;
 }
 
 // Loads, analyses and (unless only analysing) runs the actions in `path`. Returns the exit code.
@@ -380,10 +398,10 @@ static int build(Arena* arena, const Options& options, Str path) {
         }
         // Not with agents, which take compiles as processes. (With LLVM, a clang.exe runs for every file anyway.)
         CompileWorkers* workers = nullptr;
-        const char* backend = ucc::os_to_utf8(arena, ucc::os_getenv(arena, "UCC_BACKEND"));
-        if (!options.no_workers && options.uba.binaries_dir.len == 0 && (std::strcmp(backend, "ours") == 0 || std::strcmp(backend, "ours-only") == 0)) {
+        const Slice<StrId> compilers = our_compilers(arena, graph, options.frontend_shim);
+        if (!options.no_workers && options.uba.binaries_dir.len == 0 && uses_our_backend(arena, graph, compilers)) {
             StrId program = {};
-            u32 routed = graph_route_to_workers(graph, our_compilers(arena, graph, options.frontend_shim), kWorkerMinCompiles, &program);
+            u32 routed = graph_route_to_workers(graph, compilers, kWorkerMinCompiles, &program);
             if (routed != 0) {
                 workers = push_struct_zero<CompileWorkers>(arena);
                 lock_init(&workers->lock);

@@ -103,7 +103,8 @@ namespace UnrealBuildTool
 		/// part of the action's CommandVersion): `clangVersion`, the version ucc.exe's file reports, which is
 		/// clang's whatever the package, then the version of the package `compiler` (its bin/ucc.exe) is in.
 		/// UBT recompiles an object whose recorded version differs, so moving to another package recompiles
-		/// what the old one compiled, as moving to another MSVC does.
+		/// what the old one compiled, as moving to another MSVC does. So does choosing another backend
+		/// (`backend` in the package's ucc.cfg, or UCC_BACKEND and UCC_BACKEND_OPT for one build).
 		/// </summary>
 		public static string CompileVersion(string clangVersion, FileReference compiler)
 		{
@@ -114,7 +115,30 @@ namespace UnrealBuildTool
 				return clangVersion;
 			}
 			string version = PackageVersions.GetOrAdd(package, folder => { Check(folder, out string named); return named; });
-			return $"{clangVersion} ucc {version}";
+			string backend = Backends.GetOrAdd(compiler.Directory, ReadBackend);
+			return $"{clangVersion} ucc {version}{backend}";
+		}
+
+		static readonly ConcurrentDictionary<DirectoryReference, string> Backends = new ConcurrentDictionary<DirectoryReference, string>();
+
+		/// <summary>
+		/// Who makes the objects, as ucc.exe in `folder` decides it (src/server/cc_compile.h), or nothing
+		/// where that is LLVM: " backend auto".
+		/// </summary>
+		static string ReadBackend(DirectoryReference folder)
+		{
+			string? backend = Environment.GetEnvironmentVariable("UCC_BACKEND");
+			FileReference config = FileReference.Combine(folder, "ucc.cfg");
+			if (String.IsNullOrEmpty(backend) && FileReference.Exists(config))
+			{
+				backend = FileReference.ReadAllLines(config).Select(line => line.Split('=', 2)).LastOrDefault(pair => pair.Length == 2 && pair[0].Trim() == "backend")?[1].Trim();
+			}
+			if (String.IsNullOrEmpty(backend) || backend == "llvm" || backend == "0")
+			{
+				return "";
+			}
+			string? optimizer = Environment.GetEnvironmentVariable("UCC_BACKEND_OPT");
+			return String.IsNullOrEmpty(optimizer) ? $" backend {backend}" : $" backend {backend} {optimizer}";
 		}
 
 		/// <summary>

@@ -50,6 +50,7 @@ clang = ..\\llvm\\bin\\clang-cl.exe
 frontend = 1
 pch_debug_info = 1
 frontend_debug_info = 1
+backend = auto
 cache_dir = %LOCALAPPDATA%\\UnrealCompiler\\cache
 frontend_log = %LOCALAPPDATA%\\UnrealCompiler\\frontend.log
 """

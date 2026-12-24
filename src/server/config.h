@@ -14,6 +14,8 @@
 //   frontend_log = D:\...\frontend.log       (optional: a line per compile, ours or not and why)
 //   frontend_timeout_s = 600                (optional: then clang-cl compiles instead)
 //   frontend_debug_info = 1                 (optional: our objects with CodeView debug info)
+//   backend = auto                          (optional: who makes the object from our frontend's module, llvm (the default),
+//                                            ours, ours-only or auto; UCC_BACKEND wins over it. See cc_compile.h)
 //   pch_image = 0                           (optional: our precompiled headers are not images
 //                                            of the header, see cc_compile.h; default 1)
 //
@@ -39,6 +41,7 @@ struct Config {
     Bytes frontend_log;   // empty: no log
     u32 frontend_timeout_s;   // 0: kDefaultFrontendTimeoutS
     u32 frontend_debug_info;  // non-zero: our modules carry debug info (six times the text)
+    Bytes backend;        // empty: llvm
     u32 no_pch_image;     // non-zero (pch_image = 0): our .pch files are not images (cc_compile.h)
     u32 error_line;       // first malformed line (1-based), 0 if none
 };

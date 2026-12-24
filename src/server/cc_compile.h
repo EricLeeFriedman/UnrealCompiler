@@ -47,11 +47,12 @@
 // PCH a build uses before it starts, and says so.
 //
 // Our own backend (docs/self-host.md, "Through our own backend"). CcSettings::backend says who
-// makes the object from our module. It comes from the compile's own environment (UCC_BACKEND), which
-// this process inherits: the compile server is not on this route, so what it was started with does
-// not matter. Nothing kept between compiles depends on it: the predefined macros and a precompiled
+// makes the object from our module. It comes from ucc.cfg (`backend`), or from the compile's own environment
+// (UCC_BACKEND), which wins and which this process inherits: the compile server is not on this route, so what it was
+// started with does not matter. With kCcBackendAuto the frontend decides, by the macros the file was compiled
+// with (UE_BUILD_SHIPPING, UE_BUILD_TEST): nobody who runs the compile has to know the configuration. Nothing kept between compiles depends on it: the predefined macros and a precompiled
 // header's image are the same for both backends, and a split compile's module is too. The object is
-// the module's at -O0 whatever /O says, unless UCC_BACKEND_OPT turns our optimizer on for compiles
+// the module's at -O0 whatever /O says, unless UCC_BACKEND_OPT or kCcBackendAuto turns our optimizer on for compiles
 // without /Od, and has a zero time stamp, as LLVM's here. A module our backend does not compile goes to LLVM whole, as if the switch were off, and
 // the compile's line in the frontend log says so and why; with kCcBackendOursOnly it is an error.
 #pragma once
@@ -80,6 +81,7 @@ enum : u32 {
     kCcBackendLlvm = 0,
     kCcBackendOurs = 1,      // our backend, and LLVM for a module it does not compile
     kCcBackendOursOnly = 2,  // our backend, or an error
+    kCcBackendAuto = 3,      // as kCcBackendOurs, but LLVM for a Shipping or Test build of Unreal
 };
 
 // A compile split in two, so that the share step (cc_share.h) can run between its halves, over

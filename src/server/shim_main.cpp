@@ -27,7 +27,9 @@
 //   UCC_FRONTEND=0        no frontend route, whatever ucc.cfg says
 //   UCC_BACKEND=ours      the frontend route makes the object with our own backend instead of LLVM,
 //                         and with LLVM where ours does not compile the module (cc_compile.h);
-//                         ours-only: that is an error instead. Unset, 0 or llvm: LLVM
+//                         ours-only: that is an error instead. auto: ours, optimized, but LLVM for a
+//                         Shipping or Test build of Unreal. 0 or llvm: LLVM. Unset: as `backend`
+//                         in ucc.cfg says, and LLVM if that is not there either
 //   UCC_BACKEND_OPT=1     our own backend optimizes what is not compiled with /Od; or the optimizer's
 //                         flags, to find a pass that breaks something (docs/backend/optimizer.md)
 //   UCC_PROFILE=1         the frontend route appends each compile's phase times to
@@ -83,21 +85,25 @@ static bool env_off(Arena* arena, const char* name) {
     return value.len == 1 && value.ptr[0] == '0';
 }
 
-// UCC_BACKEND. False for a value that means nothing: a misspelt one must not quietly be LLVM.
-static bool backend_setting(Arena* arena, u32* out) {
+// UCC_BACKEND, else `backend` in ucc.cfg. False for a value that means nothing: a misspelt one must not quietly be LLVM.
+static bool backend_setting(Arena* arena, const Config& config, u32* out) {
     OsStr value = os_getenv(arena, "UCC_BACKEND");
     *out = kCcBackendLlvm;
+    if (value.empty()) value = os_from_utf8(arena, config.backend);
     if (value.empty()) return true;
     const char* text = os_to_utf8(arena, value);
     if (strcmp(text, "ours") == 0) *out = kCcBackendOurs;
     else if (strcmp(text, "ours-only") == 0) *out = kCcBackendOursOnly;
+    else if (strcmp(text, "auto") == 0) *out = kCcBackendAuto;
     else return strcmp(text, "llvm") == 0 || strcmp(text, "0") == 0;
     return true;
 }
 
 // UCC_BACKEND_OPT: 1, or the flags `ucc-backend compile` takes for its optimizer, a space between. False for anything else.
-static bool optimizer_setting(Arena* arena, be::OptSettings* out) {
+// Unset, only kCcBackendAuto optimizes.
+static bool optimizer_setting(Arena* arena, u32 backend, be::OptSettings* out) {
     OsStr value = os_getenv(arena, "UCC_BACKEND_OPT");
+    if (value.empty() && backend == kCcBackendAuto) out->optimize = 1;
     if (value.empty() || env_off(arena, "UCC_BACKEND_OPT")) return true;
     out->optimize = 1;
     if (value.len == 1 && value.ptr[0] == '1') return true;
@@ -128,7 +134,7 @@ struct Shim {
     bool profile;  // UCC_PROFILE: phase records beside the objects (docs/profiling.md)
     bool require_server;
     bool uba;  // under Unreal Build Accelerator (see above)
-    u32 backend;  // UCC_BACKEND: kCcBackend*
+    u32 backend;  // UCC_BACKEND, or ucc.cfg: kCcBackend*
     be::OptSettings optimizer;  // UCC_BACKEND_OPT
     u32 stage;  // 0, or the half of a split compile this is (kCcStageIr, kCcStageLlvm)
     Bytes args;  // the compile's command line (os_args), without the stage flag
@@ -621,15 +627,6 @@ static int shim_main(int argc, char** argv) {
     shim.verbose = env_flag(&arena, "UCC_VERBOSE");
     shim.profile = env_flag(&arena, "UCC_PROFILE");
     shim.require_server = env_flag(&arena, "UCC_REQUIRE_SERVER");
-    if (!backend_setting(&arena, &shim.backend)) {
-        errf("ucc: UCC_BACKEND is '%s': it can be llvm, ours or ours-only\n", os_to_utf8(&arena, os_getenv(&arena, "UCC_BACKEND")));
-        return kShimFailure;
-    }
-    if (!optimizer_setting(&arena, &shim.optimizer)) {
-        errf("ucc: UCC_BACKEND_OPT is '%s': it can be 0, 1 or the optimizer's flags (--opt --no-pass=<letters> --opt-limit=<n> --opt-check)\n",
-             os_to_utf8(&arena, os_getenv(&arena, "UCC_BACKEND_OPT")));
-        return kShimFailure;
-    }
     shim.uba = env_flag(&arena, "UCC_UBA") || (!env_off(&arena, "UCC_UBA") && os_uba_detours_loaded());
 
     OsStr dir = os_exe_dir(&arena);
@@ -642,6 +639,17 @@ static int shim_main(int argc, char** argv) {
     shim.config = parse_config(config_text);
     if (shim.config.error_line) {
         errf("ucc: %s line %u is not 'key = value'\n", os_to_utf8(&arena, config_path), shim.config.error_line);
+        return kShimFailure;
+    }
+    if (!backend_setting(&arena, shim.config, &shim.backend)) {
+        const OsStr value = os_getenv(&arena, "UCC_BACKEND");
+        errf("ucc: %s is '%s': it can be auto, llvm, ours or ours-only\n", value.empty() ? "backend in ucc.cfg" : "UCC_BACKEND",
+             os_to_utf8(&arena, value.empty() ? os_from_utf8(&arena, shim.config.backend) : value));
+        return kShimFailure;
+    }
+    if (!optimizer_setting(&arena, shim.backend, &shim.optimizer)) {
+        errf("ucc: UCC_BACKEND_OPT is '%s': it can be 0, 1 or the optimizer's flags (--opt --no-pass=<letters> --opt-limit=<n> --opt-check)\n",
+             os_to_utf8(&arena, os_getenv(&arena, "UCC_BACKEND_OPT")));
         return kShimFailure;
     }
     shim.compiler = os_getenv(&arena, "UCC_REAL_COMPILER");

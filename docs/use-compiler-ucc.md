@@ -106,9 +106,13 @@ Compiler=Ucc: using D:\Dev\MyGame\ThirdParty\UnrealCompiler (version 2026-12-14-
 distributes through Horde, one file per C++ file in `frontend-uba` beside it instead; see
 [distributed-builds.md](distributed-builds.md)):
 
-- `ours` means our frontend compiled the file.
+- `ours` means our frontend compiled the file. The line then says who made the machine code: `backend: ours`, or
+  `backend: LLVM:` and why. In a Shipping or Test build it is LLVM for every file.
 - Any other line means the package's own LLVM compiled it, and the line says why. A file our
   frontend can't handle yet still compiles, so the build completes either way.
+
+If you suspect our machine code of a fault, build once with `UCC_BACKEND=llvm` set in the environment, or set
+`backend = llvm` in the package's `Win64\toolchain\bin\ucc.cfg`: LLVM then makes all of it, and Unreal Build Tool recompiles.
 
 Ucc keeps its objects in folders of their own: `Intermediate\Build\Win64\x64\UnrealEditorUcc`
 next to `UnrealEditor` (as IWYU builds use `UnrealEditorIWYU`). So the first build with Ucc

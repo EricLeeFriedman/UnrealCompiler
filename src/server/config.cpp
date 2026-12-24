@@ -62,6 +62,7 @@ Config parse_config(Bytes text) {
         } else if (key_is(key, "frontend")) {
             if (!parse_u32(value, &cfg.frontend) && !cfg.error_line) cfg.error_line = line_no;
         } else if (key_is(key, "clang")) cfg.clang = value;
+        else if (key_is(key, "backend")) cfg.backend = value;
         else if (key_is(key, "cache_dir")) cfg.cache_dir = value;
         else if (key_is(key, "frontend_log")) cfg.frontend_log = value;
         else if (key_is(key, "frontend_timeout_s")) {

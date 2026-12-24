@@ -69,6 +69,11 @@ class Test:
         e.update(UCC_ENDPOINT=self.endpoint, UCC_TEST_PREDEFINES=str(PREDEFINES), UCC_DISABLE="1")
         if backend is not None:
             e["UCC_BACKEND"] = backend
+        # (The fake compiler lists the predefined macros of a file, which /D has to be added to.)
+        defined = "".join("#define %s\n" % f[2:].replace("=", " ") for f in flags if f.startswith("/D"))
+        if defined:
+            e["UCC_TEST_PREDEFINES"] = str(work / "predefines.h")
+            (work / "predefines.h").write_text(PREDEFINES.read_text(encoding="utf-8") + defined, encoding="utf-8")
         e.update(env)
         flags = list(flags) or ["/O2"]
         r = subprocess.run([str(self.shim), *(f for f in flags if f.startswith("--")), "/nologo", "/c", "/std:c++20", "unit.cpp", "/Founit.obj",
@@ -114,6 +119,43 @@ class Test:
             self.check(code == 0 and ours(obj) and (obj == first) == same, "%s: %d %s" % (what, code, err))
         code, err, obj, _ = self.compile("typo", GOOD, backend="ours", UCC_BACKEND_OPT="yes")
         self.check(code == FAILURE and obj is None and "UCC_BACKEND_OPT" in err, "a value that means nothing is an error: %d %r" % (code, err))
+
+        print("- auto", flush=True)
+        shipping = GOOD.replace("int main", "#ifndef UE_BUILD_SHIPPING\n#define UE_BUILD_SHIPPING 0\n#endif\nint main")
+        _, _, optimized, _ = self.compile("auto", shipping, backend="ours", UCC_BACKEND_OPT="1")
+        _, _, plain, _ = self.compile("auto", shipping, "/Od", backend="ours")
+        for config, env in ((None, "auto"), ("backend = auto", None)):
+            self.configure(*([config] if config else []))
+            for flags, want, what in (([], optimized, "optimized"), (["/DUE_BUILD_DEVELOPMENT=1"], optimized, "Development"), (["/Od", "/DUE_BUILD_DEBUG=1"], plain, "Debug"),
+                                      (["/DUE_BUILD_SHIPPING=0"], optimized, "a macro that is 0")):
+                code, err, obj, log = self.compile("auto", shipping, *flags, backend=env)
+                self.check(code == 0 and obj == want and log[0][3] == "backend: ours", "%s: ours: %d %s %s" % (what, code, err, log))
+            for flags in (["/DUE_BUILD_SHIPPING=1"], ["/DUE_BUILD_TEST=1"]):
+                code, err, obj, log = self.compile("auto", shipping, *flags, backend=env)
+                self.check(code == 0 and llvm(obj) and log[0][3] == "backend: LLVM: a Shipping or Test build", "%s: LLVM: %d %s %s" % (flags, code, err, log))
+                self.compile("auto", shipping, "--ucc-stage=ir", *flags, backend=env)
+                code, err, obj, log = self.compile("auto", shipping, "--ucc-stage=llvm", *flags, backend=env)
+                self.check(code == 0 and llvm(obj) and log[0][3] == "backend: LLVM: a Shipping or Test build", "%s, split: LLVM: %d %s %s" % (flags, code, err, log))
+            self.compile("auto", shipping, "--ucc-stage=ir", backend=env)
+            code, err, obj, log = self.compile("auto", shipping, "--ucc-stage=llvm", backend=env)
+            self.check(code == 0 and obj == optimized and log[0][3] == "backend: ours", "split: ours: %d %s %s" % (code, err, log))
+        # The macro comes from the precompiled header, as Unreal's does.
+        header = '#define UE_BUILD_SHIPPING 1\n#include "twice.h"\n'
+        (self.root / "autopch").mkdir()
+        (self.root / "autopch" / "all.h").write_text(header, encoding="utf-8")
+        code, err, obj, log = self.compile("autopch", '#include "all.h"\n', "/Ycall.h", "/Fpall.h.pch")
+        self.check(code == 0 and llvm(obj), "a Shipping build's precompiled header: LLVM: %d %s %s" % (code, err, log))
+        code, err, obj, log = self.compile("autopch", GOOD, "/FIall.h", "/Yuall.h", "/Fpall.h.pch")
+        self.check(code == 0 and llvm(obj) and log[0][3] == "backend: LLVM: a Shipping or Test build", "and what uses it: %d %s %s" % (code, err, log))
+        for env in ("llvm", "0"):
+            code, err, obj, log = self.compile("auto", shipping, backend=env)
+            self.check(code == 0 and llvm(obj), "UCC_BACKEND=%s wins over ucc.cfg: %d %s" % (env, code, err))
+        code, err, obj, log = self.compile("auto", shipping, UCC_BACKEND_OPT="0")
+        self.check(code == 0 and obj == plain, "UCC_BACKEND_OPT=0: not optimized: %d %s" % (code, err))
+        self.configure("backend = our")
+        code, err, obj, _ = self.compile("typo", GOOD)
+        self.check(code == FAILURE and obj is None and "ucc.cfg" in err, "a value in ucc.cfg that means nothing is an error: %d %r" % (code, err))
+        self.configure()
 
         print("- a server started without the switch", flush=True)
         # A compile that needs the server starts one with the environment it has: no UCC_BACKEND.

@@ -19,9 +19,10 @@ new engine version.
    (`IsClang()`): it writes clang-cl's arguments, makes clang PCHs, and links with `lld-link`.
    Its toolchain folder is the package's `Win64\toolchain`, found in ThirdParty, and the compiler
    UBT runs is `bin\ucc.exe` in it, by its own name (live coding knows that name too).
-3. **Our frontend** (`toolchain\bin\ucc.exe`, built from `src/server/shim_main.cpp`) compiles
-   each C++ and C file to its object, and LLVM's clang-cl (`toolchain\llvm\bin\clang-cl.exe`, run as
-   clang with `--driver-mode=gcc`) turns our module into machine code. Whatever ours cannot
+3. **Our compiler** (`toolchain\bin\ucc.exe`, built from `src/server/shim_main.cpp`) compiles
+   each C++ and C file to its object. Our own backend turns the module into machine code in Development and Debug builds. For
+   Shipping, and for a module ours does not compile, LLVM's clang-cl does (`toolchain\llvm\bin\clang-cl.exe`, run as
+   clang with `--driver-mode=gcc`). Whatever ours cannot
    finish (a file it does not handle yet) goes to that LLVM clang-cl, so a build
    always completes. Precompiled headers are ours too ([build-scheduler.md](build-scheduler.md#precompiled-headers-on-the-frontend-route)). Every compile adds a line to `frontend.log`.
 4. **The build scheduler** (optional): a small UBT executor, `UccBuildExecutor.cs`, hands the
@@ -82,6 +83,7 @@ clang = ..\llvm\bin\clang-cl.exe
 frontend = 1
 pch_debug_info = 1
 frontend_debug_info = 1
+backend = auto
 cache_dir = %LOCALAPPDATA%\UnrealCompiler\cache
 frontend_log = %LOCALAPPDATA%\UnrealCompiler\frontend.log
 ```
@@ -89,6 +91,10 @@ frontend_log = %LOCALAPPDATA%\UnrealCompiler\frontend.log
 `frontend_debug_info = 1` gives our objects CodeView debug information, as UBT's `/Z7` asks, so
 the editor can be debugged; each object declares the classes of its PCH, whose object describes
 them (`pch_debug_info`). Take the line out for builds without it.
+
+`backend = auto` has our own backend, which is part of `ucc.exe`, make and optimize the objects of Debug, DebugGame and
+Development builds, and LLVM those of Shipping and Test ([self-host.md](self-host.md#the-switch)). `backend = llvm` goes back to LLVM
+for everything; the next build then recompiles.
 
 The programs are built with the static C runtime, so they need no Visual C++ redistributable.
 
@@ -133,6 +139,7 @@ package's format does not change.
 | | Effect |
 |---|---|
 | `Compiler=Ucc` | our compiler |
+| `backend = llvm` in `ucc.cfg`, or `UCC_BACKEND=llvm` for one build | our frontend with LLVM's code for every configuration; `auto` is the package's default |
 | `UCC_FRONTEND=0` | the same toolchain, every compile by LLVM's clang-cl (for comparisons) |
 | `UCC_BUILD_DISABLE=1` | UBT's own executor for that build, not `ucc-build` |
 | `UCC_BUILD_ARGS=...` | more `ucc-build` options, e.g. `--jobs 20` |

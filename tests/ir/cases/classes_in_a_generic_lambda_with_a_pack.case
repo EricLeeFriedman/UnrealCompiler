@@ -1,0 +1,41 @@
+// Classes and enumerations that a generic lambda with a pack of parameters declares, and enumerators, array sizes and bases that name the call's types.
+namespace n0 {
+struct P { int a, b; };
+template<class T> struct Tag { static int w() { return sizeof(T); } };
+static int t1() { auto l=[](auto... x){ enum{ N=(0+...+(int)sizeof(x)) }; return (int)N; }; return l('a',1)*100+l(1.5); }
+static int t2() { auto l=[](auto... x){ struct S{ static int f(decltype(x)*... p){ return (0 + ... + (int)*p); } }; return S::f(&x...); }; return l((short)1,2.5f)*100+l(); }
+static int t3() { auto l=[](P p, auto... x){ struct S{ int q; int g(P o){ return q+o.b; } }; return S{p.a}.g(p); }; return l(P{1,2},P{3,4},5)*100+l(P{5,6}); }
+static int t4() { auto l=[](auto... x){ struct S:Tag<decltype(x)>...{ int q=3; int g(){ return (q + ... + Tag<decltype(x)>::w()); } }; S s; return s.g(); }; return l('a',1)*100+l(1.5); }
+static int t5() { auto l=[](auto... x){ enum E{ A=sizeof...(x), B=A+8 }; struct S{ int c[sizeof...(x)+B]; }; return (int)sizeof(S)+B; }; return l('a',1)*1000+l(1.5); }
+static int t6() { auto l=[](auto x){ enum class E:unsigned short{ A=sizeof(decltype(x)), B }; struct S { char c[(int)E::B]; }; return (int)E::B * 10 + (int)sizeof(S); }; return l(P{1,2})*1000+l(1.5); }
+
+template<class W> int u1(W n){ auto l=[](auto x){ enum class E:unsigned short{ A=sizeof(decltype(x)), B }; E e=E::B; return (int)e; }; return l(true)*100+l(n); }
+static int t11() { return u1(1); }
+template<class W> int u2(W n){ auto l=[](auto x){ enum E{ A=sizeof(decltype(x)), B }; return (int)B; }; return l(true)*100+l(n); }
+static int t12() { return u2(1); }
+template<class W> int u3(W n){ auto l=[](auto x){ enum E{ A=sizeof(x), B }; return (int)B; }; return l(true)*100+l(n); }
+static int t13() { return u3(1); }
+template<class W> int u4(W n){ auto l=[](auto x){ enum E{ A=sizeof(decltype(x)), B }; struct S { int c[B]; }; return (int)sizeof(S); }; return l(true)*100+l(n); }
+static int t14() { return u4(1); }
+template<class W> int u5(W n){ auto l=[](auto x){ enum E{ A=sizeof(decltype(x)), B=sizeof(W) }; return (int)B; }; return l(true)*100+l(n); }
+static int t15() { return u5(1); }
+template<class W> int u6(W n){ auto l=[](auto x){ struct S{ enum E{ A=sizeof(decltype(x)), B=A+sizeof(W) }; int f() { return B; } }; return S{}.f(); }; return l(true)*100+l(n); }
+static int t16() { return u6(1); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t11());
+    h = add(h, n0::t12());
+    h = add(h, n0::t13());
+    h = add(h, n0::t14());
+    h = add(h, n0::t15());
+    h = add(h, n0::t16());
+    return static_cast<int>(h & 0x7fffffffu);
+}

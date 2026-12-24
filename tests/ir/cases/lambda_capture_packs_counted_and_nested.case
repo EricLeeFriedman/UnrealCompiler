@@ -1,0 +1,10 @@
+// Lambdas' capture packs: not named in the body, by reference, counted, and made from another capture pack.
+template<class... A> int sz(A... args) { auto f = [...xs = args] {}; return sizeof(f); }
+template<class... A> int szr(A&&... args) { int a = 1; auto f = [a, &...xs = args] {}; return sizeof(f); }
+template<class... A> int by_ref(A... args) { auto f = [&...xs = args] { ((xs += 1), ...); }; f(); return (0 + ... + args); }
+template<class... A> int copies(A... args) { auto f = [...xs = args] { return (0 + ... + xs); }; ((args = 0), ...); return f(); }
+
+template<class... A> int n(A... args) { auto f = [...xs = args] { return (int)sizeof...(xs); }; return f(); }
+template<class... A> int nest(A... args) { auto f = [...xs = args] { auto g = [...ys = xs] { return (0 + ... + ys) + (int)sizeof...(ys); }; return g(); }; return f(); }
+template<class... A> int nest2(A... args) { auto f = [...xs = args] { auto g = [...ys = xs] { auto h = [&...zs = ys] { return (0 + ... + zs); }; return h(); }; return g(); }; return f(); }
+int run() { return n() + n(1,2) * 10 + nest(3,4) * 100 + nest2(1,2,3) * 10000 + sz(1,2,3) * 100000 + szr(1,2) * 1000000 + by_ref(1,2) * 3 + copies(3,4) * 7 + copies(); }

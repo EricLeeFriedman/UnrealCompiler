@@ -72,7 +72,7 @@ void put_written(Sema* s, Buf* out, u32 first, u32 end, u32 inst, u32 depth);
 void put_expression(Sema* s, Buf* out, u32 first, u32 end, u32 inst);
 void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief);
 const char* qualifier_keyword(Sema* s, u32 tok, u32 end);
-void put_debug_unnamed(Sema* s, Buf* out, u32 decl);
+void put_debug_unnamed(Sema* s, Buf* out, u32 decl, u32 inst);
 
 // put_type's `brief` for the names a debugger shows, as clang writes them into CodeView: every template
 // argument, a default's too, "," between them, and numbers for enumerators and "true".
@@ -158,7 +158,7 @@ void put_qualified(Sema* s, Buf* out, u32 decl, u32 inst, bool later, u8 brief) 
             put(out, ident_text(s, part.name));
             if (parts[i].inst != 0) put_args(s, out, parts[i].inst, brief >= 2 ? brief : 0, false);
         } else if (brief == kPrintDebug) {
-            put_debug_unnamed(s, out, parts[i].decl);
+            put_debug_unnamed(s, out, parts[i].decl, parts[i].inst);
         } else {
             put(out, "(unnamed at ");
             put_place(s, out, part.tok);
@@ -174,7 +174,7 @@ void put_qualified(Sema* s, Buf* out, u32 decl, u32 inst, bool later, u8 brief) 
         // "typedef struct { ... } X;": once the typedef is seen, the struct goes by its name.
         put(out, ident_text(s, d.target));
     } else if (brief == kPrintDebug) {
-        put_debug_unnamed(s, out, decl);
+        put_debug_unnamed(s, out, decl, inst);
     } else {
         bool anonymous = later && d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember);
         put(out, anonymous ? "(anonymous at " : "(unnamed at ");
@@ -300,16 +300,16 @@ void put_quals(Buf* out, u32 quals) {
 
 // What a debugger calls a class or enum without a name: by the typedef or the variable it is declared with. Empty if there is
 // none ("union { int a; float b; };" in a class).
-Str debug_unnamed(Sema* s, u32 decl) {
+Str debug_unnamed(Sema* s, u32 decl, u32 inst) {
     const Decl& d = s->p->decls.data[decl];
     if ((d.flags & kDeclTypedefName) && d.target != 0) return ident_text(s, d.target);
-    const Str name = d.kind == DeclKind::Enum ? unnamed_enum_variable_name(s, decl) : unnamed_type_name(s, decl);
+    const Str name = d.kind == DeclKind::Enum ? unnamed_enum_variable_name(s, decl) : unnamed_type_name(s, decl, inst);
     const bool numbered = name.len > 14 && name.data[14] == '$';  // (for a mangled name only)
     return numbered ? Str{} : name;
 }
 
-void put_debug_unnamed(Sema* s, Buf* out, u32 decl) {
-    const Str name = debug_unnamed(s, decl);
+void put_debug_unnamed(Sema* s, Buf* out, u32 decl, u32 inst) {
+    const Str name = debug_unnamed(s, decl, inst);
     put(out, name.len != 0 ? name : str_lit("<unnamed-tag>"));
 }
 
@@ -1674,7 +1674,7 @@ u32 sema_print_debug_name(Sema* s, QualType t, char* out, u32 cap) {
         put(&b, ident_text(s, name));
         if (args != 0) put_args(s, &b, args, kPrintDebug, false);
     } else {
-        put(&b, debug_unnamed(s, def != 0 ? def : ty.a));
+        put(&b, debug_unnamed(s, def != 0 ? def : ty.a, ty.d));
     }
     u32 len = min_of(b.len, cap);
     std::memcpy(out, b.data, len);

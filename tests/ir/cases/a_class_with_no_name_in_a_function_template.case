@@ -1,0 +1,13 @@
+// "struct { ... } s;" in the body of a function template or of a generic lambda: named by its variable, for each instance.
+namespace n0 {
+static int t14() { auto l = [](auto x) { struct { decltype(x) v; int g() { return (int)v; } } s{x}; return s.g(); }; return l(1); }
+template<class T> int q(T x) { struct { T v; int g() { return (int)v; } } s{x}; return s.g(); }
+static int t15() { return q(1) + q(2.5); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t14());
+    h = add(h, n0::t15());
+    return static_cast<int>(h & 0x7fffffffu);
+}

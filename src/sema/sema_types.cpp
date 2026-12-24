@@ -814,6 +814,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::OperatorAsParameterName: return "an operator used as the name of a parameter";
         case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
+        case DiagCode::NonConstOnConst: return "a member function that is not const is called on a const object";
         case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";
         case DiagCode::FieldWithoutObject: return "a member that is not static is named where there is no object";
         case DiagCode::NoValueReturned: return "\"return;\" in a function that returns a value";
@@ -861,6 +862,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnusedParameter: return "unused parameter";
         case DiagCode::UnusedButSetVariable: return "a local variable is given values that are never read";
         case DiagCode::UnusedComparison: return "the result of this comparison is thrown away";
+        case DiagCode::DeleteNonVirtualDtor: return "deleting a class that has virtual functions but no virtual destructor, which may be a class derived from it";
+        case DiagCode::DeleteAbstractNonVirtualDtor: return "deleting an abstract class that has no virtual destructor";
         case DiagCode::ShadowedLocal: return "this declaration hides a local variable or parameter";
         case DiagCode::ShadowedMember: return "this declaration hides a member of the class";
         case DiagCode::ShadowedGlobal: return "this declaration hides a variable of a namespace";
@@ -987,12 +990,14 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->insts.push(no_inst);
     s->inst_hash.init(&s->arena, 1 << 12);
     s->targs.init(&s->targ_arena, 1 << 12);
+    s->subobject_places.init(&s->arena, 16);
     TArg no_arg = {};
     s->targs.push(no_arg);
     s->completed.init(&s->arena);
     s->pack_subs.init(&s->arena);
     s->closure_binds.init(&s->arena, 1 << 4);
     s->closure_bind_list.init(&s->arena);
+    s->call_params.init(&s->arena);
     s->const_cells.init(&s->arena);
     s->const_blocks.init(&s->arena, 1 << 8);
     s->const_block_list.init(&s->arena);

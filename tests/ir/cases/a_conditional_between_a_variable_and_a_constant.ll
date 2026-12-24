@@ -68,7 +68,6 @@ $"?release@Det@@QEAAIXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?pick@Det@@QEAAH_N@Z"(ptr %this, i1 zeroext %a0) comdat {
 L0:
-  %m0 = alloca [4 x i8], align 4
   %this.addr = alloca ptr, align 8
   %v22 = alloca i8, align 1
   %v28 = alloca ptr, align 8
@@ -83,10 +82,9 @@ L1:
   %t4 = getelementptr inbounds i8, ptr %t3, i64 8
   br label %L3
 L2:
-  store i32 3, ptr %m0, align 4
   br label %L3
 L3:
-  %t5 = phi ptr [ %t4, %L1 ], [ %m0, %L2 ]
+  %t5 = phi ptr [ %t4, %L1 ], [ @"?Small@Det@@2HB", %L2 ]
   store ptr %t5, ptr %v28, align 8
   %t6 = load ptr, ptr %v28, align 8
   %t7 = load i32, ptr %t6, align 4
@@ -121,6 +119,10 @@ L3:
 }
 
 $"?pick2@Det@@QEAAH_N@Z" = comdat any
+
+$"?Small@Det@@2HB" = comdat any
+
+@"?Small@Det@@2HB" = linkonce_odr dso_local constant i32 3, comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

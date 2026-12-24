@@ -181,6 +181,13 @@ enum : u8 {
 enum : u8 {
     kArgFloating = 11,  // TArg::reserved of a Value: a floating number, "S<1.5f>": `value` the bits of the double it is, and
                         // `type` its type, the parameter's
+    kArgSubobject = 12,  // ... an element or a member of a variable of static storage, "U<arr[1]>", "P<&om.x>": `value` where its
+                         // place is in Sema::targs, and `type` the subobject's (a pointer to it, where its address was given).
+    // The place, which equal places share: the header, TArg::reserved2 the number of its steps, `value` the variable | its instance
+    // << 32 and `type` the subobject's; then where it is in the variable, in bytes; the expression written | its instance << 32; and
+    // its steps, from the variable in.
+    kArgPlace = 13,
+    kArgPlacePart = 14,  // (TArg::reserved2 of a step: 0 an element, `value` its index; 1 a member, `value` its field)
 };
 enum ArgumentLambda : u64 {
     kLambdaWrittenThere = 1,  // "B<[] { return 4; }>", or the default of a parameter
@@ -231,6 +238,8 @@ struct Inst {
     u8 written;      // how many arguments were written where it was first named, + 1
     Why why;         // why no definition could be chosen
     u16 shown;       // how many arguments its printed name has, + 1, once that is worked out
+    u32 call_params; // the instance of a generic lambda's body for one call's types (lambda_call_inst): where the parameters its
+                     //   arguments are for are in Sema::call_params, + 1; 0 for a template's
 };
 UC_ASSERT_PLAIN_DATA(Inst);
 
@@ -556,6 +565,7 @@ enum class DiagCode : u16 {
     MemberNotAccessible,
     BaseNotAccessible,
     ValueReturnedFromVoid,
+    NonConstOnConst,
     NoValueReturned,
     FieldWithoutObject,
     CaseRepeated,
@@ -592,6 +602,8 @@ enum class DiagCode : u16 {
     UnusedButSetVariable,
     UnusedButSetParameter,
     UnusedComparison,
+    DeleteNonVirtualDtor,
+    DeleteAbstractNonVirtualDtor,
     ShadowedLocal,
     ShadowedMember,
     ShadowedGlobal,
@@ -719,6 +731,7 @@ struct Sema {
     Array<Inst> insts;            // [0] unused
     HashMap<u64, u32> inst_hash;  // an instance's hash to the latest instance with it
     Array<TArg> targs;            // [0] unused
+    Array<u32> subobject_places;  // where in `targs` each kArgPlace header is
     Array<TemplateInfo> templates;      // [0] unused
     HashMap<u32, u32> template_index;   // a template's key declaration to its TemplateInfo
     Array<u32> key_of;            // by declaration: a template's key declaration, once asked for
@@ -875,6 +888,7 @@ struct Sema {
     HashMap<u32, u64> spec_args;  // a specialization at namespace scope to its own arguments: first << 32 | count
     Array<Entity> completed;      // classes in an instance whose definition was needed, in order
     Array<PackSub> pack_subs;
+    Array<u32> call_params;       // the parameters bound by each instance of a generic lambda's body (Inst::call_params)
     const struct Typer* emit_typer;     // while a statement or a local's type is worked out: an expression in that lambda is
                                         //   typed with its locals and "auto" parameters (unevaluated_typer)
     HashMap<u64, u32> closure_binds;     // a Lambda node written inside a lambda with "auto" parameters, the

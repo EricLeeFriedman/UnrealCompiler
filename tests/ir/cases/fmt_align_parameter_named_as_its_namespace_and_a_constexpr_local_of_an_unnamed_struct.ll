@@ -131,7 +131,7 @@ L0:
   %t0 = sub nsw i32 1, 1
   %t1 = sext i32 %t0 to i64
   %t2 = mul i64 %t1, 8
-  %t3 = getelementptr inbounds i8, ptr @"static.33.0", i64 %t2
+  %t3 = getelementptr inbounds i8, ptr @"?infos@?1???$divisible@$00@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$00@@YA_N0@Z@B", i64 %t2
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v34, ptr align 4 %t3, i64 8, i1 false)
   %t4 = load i32, ptr %v34, align 4
   %t5 = load ptr, ptr %v27, align 8
@@ -157,7 +157,7 @@ L0:
   %t0 = sub nsw i32 2, 1
   %t1 = sext i32 %t0 to i64
   %t2 = mul i64 %t1, 8
-  %t3 = getelementptr inbounds i8, ptr @"static.33.1", i64 %t2
+  %t3 = getelementptr inbounds i8, ptr @"?infos@?1???$divisible@$01@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$01@@YA_N0@Z@B", i64 %t2
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v34, ptr align 4 %t3, i64 8, i1 false)
   %t4 = load i32, ptr %v34, align 4
   %t5 = load ptr, ptr %v27, align 8
@@ -179,9 +179,13 @@ $"??$divisible@$01@@YA_NAEAI@Z" = comdat any
 
 @.str.1 = private unnamed_addr constant [5 x i8] c"\00\1F\00\01\00", align 1
 
-@"static.33.0" = internal constant [16 x i8] c"\CD\CC\00\00\10\00\00\00)\A4\00\00\08\00\00\00", align 4
+$"?infos@?1???$divisible@$00@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$00@@YA_N0@Z@B" = comdat any
 
-@"static.33.1" = internal constant [16 x i8] c"\CD\CC\00\00\10\00\00\00)\A4\00\00\08\00\00\00", align 4
+@"?infos@?1???$divisible@$00@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$00@@YA_N0@Z@B" = linkonce_odr dso_local constant [16 x i8] c"\CD\CC\00\00\10\00\00\00)\A4\00\00\08\00\00\00", comdat, align 4
+
+$"?infos@?1???$divisible@$01@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$01@@YA_N0@Z@B" = comdat any
+
+@"?infos@?1???$divisible@$01@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$01@@YA_N0@Z@B" = linkonce_odr dso_local constant [16 x i8] c"\CD\CC\00\00\10\00\00\00)\A4\00\00\08\00\00\00", comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

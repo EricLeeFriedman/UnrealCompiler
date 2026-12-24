@@ -253,6 +253,33 @@ static Str dependency_rule(Arena* arena, Str object, const FileTree* tree) {
     return {out, used};
 }
 
+// /showIncludes: a line for every file the compile read besides its source, as clang-cl and MSVC write them. Ninja and
+// CMake take a compile's dependencies from these lines. (The spaces after the colon are the include's depth there, which
+// neither looks at: here every file is at the first.)
+static Str included_files(Arena* arena, FileTree* tree, Str cwd, Str source) {
+    u32 main_node = file_tree_lookup(tree, file_tree_lookup(tree, FileTree::kRoot, cwd), source);
+    Str note = str_lit("Note: including file: ");
+    Array<Str> paths = {};
+    paths.init(arena);
+    u64 size = 0;
+    for (u32 node = FileTree::kRoot + 1; node < tree->nodes.count; ++node) {
+        const FsNode& n = tree->nodes.data[node];
+        if (n.file == 0 || node == main_node || (n.flags & (kFsVirtual | kFsDirectory))) continue;
+        Str path = file_tree_path(tree, arena, node);
+        paths.push(path);
+        size += note.len + path.len + 1;
+    }
+    char* out = push_array<char>(arena, size + 1);
+    u64 used = 0;
+    for (Str p : paths) {
+        memcpy(out + used, note.data, note.len);
+        memcpy(out + used + note.len, p.data, p.len);
+        used += note.len + p.len;
+        out[used++] = '\n';
+    }
+    return {out, used};
+}
+
 // The frontend's preprocessor and parser: their structs in `roots`, and with `place` every arena
 // they make at the fixed addresses of a precompiled header's image (src/parse/pch.h), so that
 // one can be written from it or read into it.
@@ -625,7 +652,8 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     Str unreadable = {};
     if (!cc_expand(arena, raw, &args, &unreadable)) return kCcSetupFailed;
     CcCompile cc = cc_read(arena, args);
-    if (cc.not_ours) return kCcNotOurs;
+    // (A worker's standard output is its replies'.)
+    if (cc.not_ours || (cc.show_includes && settings.worker)) return kCcNotOurs;
     prof->object = cc.object;
     if (settings.stage == kCcStageLlvm) {
         // The second half: the module the first half left beside the object, with the share
@@ -865,11 +893,13 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     }
     if ((!ours || settings.keep_ir) && !os_write_file(ll_path, bytes_of(module))) return kCcWriteFailed;
     Str depfile_text = cc.depfile.len ? dependency_rule(arena, cc.object, &session->tree) : Str{};
+    Str includes_text = cc.show_includes ? included_files(arena, &session->tree, options.cwd, cc.source) : Str{};
     if (share_index != nullptr) {
         // The first half ends here: the module and its index, for the share step and the second.
         Str index = {reinterpret_cast<const char*>(share_index->base), arena_pos(share_index)};
         bool written = os_write_file(os_of(arena, concat(arena, cc.object, str_lit(".ucc.share"))), bytes_of(index));
         if (!written || (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(depfile_text)))) return kCcWriteFailed;
+        os_write_stdout(bytes_of(includes_text));
         prof->write_ns = since(&mark);
         if (settings.verbose)
             errf("ucc: %s by our frontend, to its module: predefines %.1f ms, preprocess and parse%s %.1f ms, sema and IR %.1f ms\n", cc.source.data,
@@ -905,6 +935,8 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     u64 done = mark;
 
     if (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(depfile_text))) return kCcWriteFailed;
+    // (Only now: a compile that goes to clang-cl after all has clang-cl's list.)
+    os_write_stdout(bytes_of(includes_text));
     // The .pch last: it says the object describes the header's classes (cc_args.h).
     if (creates_pch) {
         Str text = concat(arena, concat(arena, str_from_cstr(kCcPchMagic), cc.source), str_lit("\n"));

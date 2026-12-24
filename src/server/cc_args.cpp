@@ -175,7 +175,7 @@ bool cc_expand(Arena* arena, Slice<Str> args, Slice<Str>* out, Str* unreadable) 
 // clang_args.preprocess_only: what belongs to code generation, outputs and precompiled headers.
 static bool dropped(Slice<Str> args, u64* i) {
     Str a = args[*i];
-    if (is(a, "/c") || is(a, "-c") || is(a, "/Brepro") || is(a, "/nologo")) return true;
+    if (is(a, "/c") || is(a, "-c") || is(a, "/Brepro") || is(a, "/nologo") || is(a, "/showIncludes") || is(a, "-showIncludes")) return true;
     static const char* const kPrefixes[] = {"/Fo", "-Fo", "/Fp", "-Fp", "/Yu", "-Yu", "/Yc", "-Yc", "/Yl", "-Yl", "/Fd", "-Fd", "/clang:-MF", "/clang:-MT"};
     for (const char* p : kPrefixes)
         if (starts_with(a, p)) return true;
@@ -220,6 +220,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
         else if (starts_with(a, "/Yc") || starts_with(a, "-Yc")) creates_pch = true;
         else if (starts_with(a, "/Fp") || starts_with(a, "-Fp")) pch = after(a, 3);
         else if (starts_with(a, "/clang:-MF")) cc.depfile = after(a, strlen("/clang:-MF"));
+        else if (is(a, "/showIncludes") || is(a, "-showIncludes")) cc.show_includes = true;
         else if (is(a, "/E") || is(a, "-E") || is(a, "/EP") || is(a, "-EP") || is(a, "/P") || is(a, "-P") || is(a, "/Zs") ||
                  is(a, "-fsyntax-only"))
             other = "preprocesses or checks only";
@@ -244,6 +245,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     for (u64 i = 0; i < args.count; ++i)
         if (!dropped(args, &i)) flat.push(args[i]);
     u32 sources = 0;
+    bool only_sources = false;  // after "--", which CMake puts before the source
     struct Prefix {
         const char* text;
         Array<Str>* target;
@@ -252,6 +254,11 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
                                {"/FI", &forced},     {"-FI", &forced},     {"/I", &includes},          {"-I", &includes}};
     for (u32 i = 0; i < flat.count; ++i) {
         Str a = flat[i];
+        if (only_sources || is(a, "--")) {
+            if (only_sources && sources++ == 0) cc.source = a;
+            only_sources = true;
+            continue;
+        }
         bool taken = false;
         for (const Prefix& p : prefixes) {
             if (!starts_with(a, p.text)) continue;

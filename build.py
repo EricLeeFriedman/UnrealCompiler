@@ -504,8 +504,9 @@ def tests(bin_dir, info, out):
                               ("arena_exhausted", "arena", "arena exhausted.*death-test-arena"),
                               ("check_failed", "check", "check failed: zero == 1")):
         t["base.abort." + name] = ([py, str(REPO / "build.py"), "expect-abort", b("uc_abort_test"), arg, expect], {})
-    base_objects = [info["objects"][s] for s in COMPONENTS["base"][0]]
-    t["base.no_heap_symbols"] = ([py, str(REPO / "tools/lint/check_no_heap_symbols.py"), *base_objects,
+    # (In base and all of a compile: a call that a template of the C++ library makes names nothing in our sources.)
+    heapless = [info["objects"][s] for c in ("base", "lex", "pp", "parse", "sema", "ir", "backend") for s in COMPONENTS[c][0]]
+    t["base.no_heap_symbols"] = ([py, str(REPO / "tools/lint/check_no_heap_symbols.py"), *heapless,
                                   "--nm=" + (info.get("nm") or "")], {"skip_code": 77})
     t["lex.unit"] = ([b("uc_lex_tests")], {})
     t["pp.unit"] = ([b("uc_pp_tests")], {})

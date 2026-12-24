@@ -256,6 +256,12 @@ Whatever two parts use is in the frame. If the function itself makes it, once, i
 (`doubled`): it is written to the frame when it is made, and only the funclets read it from there. So is a variable of the program that only a funclet uses, as it
 may hold something from the last time the funclet ran.
 
+**A value leaves its register to another.** Registers go to the variables with the most uses first, each for all of its life. When all
+have had their turn, `make_room` looks at those that got none. If one is live where a value sits in a register that is made once and
+hardly used there, or in what comes after (`away`), then that value is written to the frame when it is made, is read from there in
+those blocks, and its register goes to the other. A table that the first loops of a function use and the last ones only pass by is
+such a value.
+
 **Return addresses.** The unwinder looks up where a call returns to, which is the start of whatever
 comes next. In a function with handlers there is a `nop` where that would be another call or the
 epilogue.

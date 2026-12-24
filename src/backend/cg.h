@@ -88,6 +88,7 @@ struct Var {
     TypeId type;
     u32 part;          // the only part of the function it is used in, or SEVERAL_PARTS
     bool doubled;      // in its register for the function itself, and in its slot for the funclets
+    u32 away;          // (with `doubled`) or 0: where in FnCg::away the blocks start, a bit each by position, in which it is only in its slot
 };
 UC_ASSERT_PLAIN_DATA(Var);
 // Where a value that is a variable is used or made.
@@ -260,6 +261,7 @@ struct FnCg {
     u32 temps;           // registers temporaries may take: the caller-saved ones, and what was taken of spare_xmms
     u32 spare_xmms;      // callee-saved ones no variable was given: for temporaries, where there are too many
     u32 crowded;         // how often outside of loops there were, since the last of them was taken
+    Array<u32> away;     // see Var::away
     u32* arriving;       // by position: registers that variables have where the block starts; or null, when that is not known
     u32* lent;           // by position: those they may not, which variables have there; or null
     Lending lend;
@@ -472,6 +474,7 @@ void share_slots(FnCg* c, Slice<SharedSlot> slots);  // gives each its place in 
 inline Reg home_reg(const FnCg* c, const Value* v) {
     if (!v->var || (v->flags & (VF_LAZY | VF_FOLDED))) return NO_REG;
     const Var& var = c->vars[v->var];
+    if (var.away && (c->away.data[var.away + c->at / 32] >> (c->at % 32) & 1)) return NO_REG;
     return var.doubled && c->part ? NO_REG : var.reg;
 }
 inline Reg frame_base(const FnCg* c) { return c->dynamic_stack || c->part ? RBP : RSP; }

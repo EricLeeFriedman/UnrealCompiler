@@ -3444,7 +3444,7 @@ bool sema_mangle_special(Sema* s, QualType record, u32 kind, bool is_virtual, Ar
 static u32 partial_member_declaration(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
-    if (inst == 0 || d.kind != DeclKind::Function || d.name == 0) return fn;
+    if (inst == 0 || (d.kind != DeclKind::Function && d.kind != DeclKind::Var) || d.name == 0) return fn;
     u32 placed = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate ? d.parent : fn;
     const Decl& pd = p->decls.data[placed];
     const Scope& scope = p->scopes.data[pd.scope];
@@ -3462,6 +3462,7 @@ static u32 partial_member_declaration(Sema* s, u32 fn, u32 inst) {
         for (u32 y = members != nullptr ? *members : 0, count = 0; y != 0 && count < 64; y = p->decls.data[y].prev_named, ++count) {
             const Decl& yd = p->decls.data[y];
             if (yd.scope != own || yd.kind != pd.kind) continue;
+            if (d.kind == DeclKind::Var) return y;  // (the one variable of that name)
             u32 member = yd.kind == DeclKind::FunctionTemplate ? yd.target : y;
             if (member != 0 && member != fn && definition_of(s, member, inst) == fn) return member;
         }

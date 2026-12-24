@@ -3743,7 +3743,7 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
 // Whether `fn` is a destructor or a default constructor declared "= default" outside its class
 // ("X::~X() = default;"): a function the class would have had anyway, defined there, with
 // nothing for its body. It is generated as one with an empty body is.
-bool defaulted_outside(Sema* s, u32 fn) {
+bool defaulted_outside(Sema* s, u32 fn, bool copies = false) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
     if (d.kind != DeclKind::Function || d.init != 0 || (d.name != kNameDestructor && d.name != kNameConstructor)) return false;
@@ -3752,17 +3752,28 @@ bool defaulted_outside(Sema* s, u32 fn) {
     const DeclSyntax* fx = syntax_or_null(s, fn);
     if (fx == nullptr || !(fx->extra & kSyntaxDefaulted)) return false;
     if (d.name == kNameDestructor) return true;
-    QualType type = decl_type(s, fn, 0);
-    return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function && canonical_type(s, type).c == 0;
+    // (By its parameters, not its type: a class template's constructor has one only in an instance.)
+    for (u32 child = d.first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind == DeclKind::Param && p->scopes.data[p->decls.data[child].scope].owner == fn) return copies;
+    }
+    return !copies;
+}
+
+// Whether `fn` is a class template's copy or move constructor declared "= default" outside it, "template <class T>
+// A<T>::A(A&&) = default;": each instance's is generated as any member's of a template is, where it is used or by
+// an explicit instantiation.
+static bool template_copy_outside(Sema* s, u32 fn) {
+    if (!defaulted_outside(s, fn, true)) return false;
+    return (s->p->decls.data[s->p->scopes.data[s->p->decls.data[fn].scope].owner].flags & kDeclTemplated) != 0;
 }
 
 // Whether the reference `param` is to the class `owner`, by any of its declarations: "const
 // FTextBlockStyle&" may name the class by a declaration before its definition.
-static bool refers_to_class(Sema* s, QualType param, u32 owner) {
+static bool refers_to_class(Sema* s, QualType param, u32 owner, u32 inst = 0) {
     QualType referred = canonical(s, canonical_type(s, param).a) & ~kQualMask;
-    if (referred == (canonical(s, type_record(s, owner, 0)) & ~kQualMask)) return true;
+    if (referred == (canonical(s, type_record(s, owner, inst)) & ~kQualMask)) return true;
     const Type rt = type_of(s, referred);
-    if (rt.kind != TypeKind::Record || rt.d != 0) return false;
+    if (rt.kind != TypeKind::Record || rt.d != inst) return false;
     u32 a = tag_definition(s, rt.a);
     return a != 0 && a == tag_definition(s, owner);
 }
@@ -3770,7 +3781,7 @@ static bool refers_to_class(Sema* s, QualType param, u32 owner) {
 // The kind of special member `fn` is when it is a copy or move constructor declared "= default"
 // outside its class ("X::X(X&&) = default;"): kSpecialCopy or kSpecialMove, generated as the
 // class's own would be but defined here (it is no inline function); else 0.
-u32 defaulted_copy_outside(Sema* s, u32 fn) {
+u32 defaulted_copy_outside(Sema* s, u32 fn, u32 inst = 0) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
     if (d.kind != DeclKind::Function || d.init != 0 || d.name != kNameConstructor) return 0;
@@ -3778,12 +3789,12 @@ u32 defaulted_copy_outside(Sema* s, u32 fn) {
     if (scope.kind != ScopeKind::Class || d.parent == scope.owner || (d.flags & kDeclFriend)) return 0;
     const DeclSyntax* fx = syntax_or_null(s, fn);
     if (fx == nullptr || !(fx->extra & kSyntaxDefaulted) || (fx->extra & kSyntaxDeleted)) return 0;
-    QualType type = decl_type(s, fn, 0);
+    QualType type = decl_type(s, fn, inst);
     if (type == 0 || is_unresolved(s, type)) return 0;
     const Type ft = canonical_type(s, type);
     if (ft.kind != TypeKind::Function || ft.c != 1) return 0;
     const Type param = canonical_type(s, s->type_lists.data[ft.b]);
-    if (!is_reference(s, s->type_lists.data[ft.b]) || !refers_to_class(s, s->type_lists.data[ft.b], scope.owner)) return 0;
+    if (!is_reference(s, s->type_lists.data[ft.b]) || !refers_to_class(s, s->type_lists.data[ft.b], scope.owner, inst)) return 0;
     return param.kind == TypeKind::RValueRef ? u32{kSpecialMove} : u32{kSpecialCopy};
 }
 
@@ -3880,7 +3891,7 @@ static u32 inline_copy_outside(Sema* s, u32 fn, u32* outside = nullptr) {
 bool has_body(Sema* s, u32 fn) {
     const Decl& d = s->p->decls.data[fn];
     return (d.init != 0 && s->p->nodes.data[d.init].kind == NodeKind::Body) || defaulted_outside(s, fn) || defaulted_special(s, fn) != 0 ||
-           inline_copy_outside(s, fn) != 0;
+           inline_copy_outside(s, fn) != 0 || template_copy_outside(s, fn);
 }
 
 bool function_is_imported(Sema* s, u32 decl);
@@ -11586,6 +11597,15 @@ static bool reference_takes_value(Sema* s, Val v, QualType referred) {
     return held.kind != kNone && held.kind != kVoid;
 }
 
+// Whether `node` is a lambda that a reference to a pointer, `referred`, is bound to: not to the lambda, but to a
+// temporary with the pointer to its function.
+static bool lambda_for_pointer(Emit* e, u32 node, QualType referred) {
+    Sema* s = e->s;
+    if (is_unresolved(s, referred) || canonical_type(s, referred).kind != TypeKind::Pointer) return false;
+    const Expr given = body_expr(&e->typer, node);
+    return given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Closure;
+}
+
 // What a reference to a number or a pointer, `referred`, given `v` is bound to: `v` itself; its
 // value, of which a temporary is made, when it is of another type (reference_takes_value); or,
 // for an object of a class, what its conversion function gives: the object a reference it
@@ -11652,14 +11672,18 @@ static Val changed_place(Emit* e, u32 node) {
 Str converted_for_reference(Emit* e, u32 arg, QualType to) {
     Sema* s = e->s;
     if (canonical_type(s, to).kind != TypeKind::Record) {
-        // (A lambda for a "const bool&": a temporary that holds its truth.)
-        const Scalar truth = scalar_of(s, to);
-        if (truth.kind != kBool) return Str{};
-        Expr given = body_expr(&e->typer, arg);
-        if (given.type == 0 || canonical_type(s, given.type).kind != TypeKind::Closure) return Str{};
+        // (A lambda for a "const bool&": a temporary that holds its truth. For a "bool (*const&)(int)": one that
+        // holds the pointer to its function, as LLVM's hasNItems gives its lambdas on.)
+        const Scalar held = scalar_of(s, to);
+        if (held.kind == kBool) {
+            const Expr given = body_expr(&e->typer, arg);
+            if (given.type == 0 || canonical_type(s, given.type).kind != TypeKind::Closure) return Str{};
+        } else if (!lambda_for_pointer(e, arg, to)) {
+            return Str{};
+        }
         Val made = rvalue_for(e, arg, canonical(s, to) & ~kQualMask);
         if (e->why != nullptr) return Str{};
-        Str at = temp_slot(e, 1, 1);
+        Str at = temp_slot(e, held.bits / 8, held.bits / 8);
         store(e, made, at);
         return at;
     }
@@ -18297,8 +18321,9 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     const u32 operand = e->variable_members && e->static_members.len == 0 ? extended_operand(e, init) : 0;
     e->extend_node = operand;
     e->extended_at = Str{};
-    const bool names_function = canonical_type(s, canonical_type(s, field_type).a).kind == TypeKind::Function;
-    Val object = names_function ? function_bound(e, init, canonical_type(s, field_type).a) : expr(e, init);
+    const QualType bound_type = canonical(s, canonical_type(s, field_type).a) & ~kQualMask;
+    const bool names_function = canonical_type(s, bound_type).kind == TypeKind::Function;
+    Val object = names_function ? function_bound(e, init, bound_type) : lambda_for_pointer(e, init, bound_type) ? rvalue_for(e, init, bound_type) : expr(e, init);
     const Str extended_at = e->extended_at;
     e->extend_node = outer_node;
     e->extended_at = outer_at;
@@ -23757,7 +23782,8 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         // (A reference to a function is given its address, as a pointer to it would be: which of a
         // template's instances, and a noexcept one for a type that may throw.)
         const bool names_function = canonical_type(s, referred).kind == TypeKind::Function;
-        Val object = names_function ? function_bound(e, init, referred) : with_address(e, expr(e, init));
+        const bool by_pointer = !names_function && lambda_for_pointer(e, init, referred);
+        Val object = names_function ? function_bound(e, init, referred) : by_pointer ? rvalue_for(e, init, referred) : with_address(e, expr(e, init));
         e->extend_node = 0;
         e->place_of = outer_place;
         if (e->why != nullptr) return;
@@ -34443,7 +34469,11 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     // alone defines.)
     // (Exported where its class or its declaration says so, "class CORE_API FOutputDevice".)
     if (strong && decl != 0 && sema_declspec(s, decl, str_lit("dllexport"))) exported = true;
-    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) %s{\nL0:\n", strong ? (exported ? "dso_local dllexport" : "dso_local") : exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
+    // (Kept for other object files where an explicit instantiation asks for it.)
+    bool comdat = false;
+    const bool kept = decl != 0 && decl_inst != 0 && linkage_of(s, decl, decl_inst, true, &comdat)[0] == 'w';
+    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) %s{\nL0:\n",
+         strong ? (exported ? "dso_local dllexport" : "dso_local") : exported ? "weak_odr dso_local dllexport" : kept ? "weak_odr dso_local" : "linkonce_odr dso_local",
          destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "", strong ? "" : "comdat ");
     if (shift != 0) putf(m->out, "  %%this = getelementptr inbounds i8, ptr %%this.in, i64 -%llu\n", static_cast<unsigned long long>(shift));
     e->slots_at = arena_pos(e->out);
@@ -36779,6 +36809,10 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
             emit_special(m, type_record(s, s->p->scopes.data[d.scope].owner, 0), kind, decl, false, stats, false);
             m->used.data[index].defined = true;
             ++stats->generated;
+            return;
+        } else if (u32 of_template = inst != 0 && template_copy_outside(s, decl) ? defaulted_copy_outside(s, decl, inst) : 0; of_template != 0) {
+            emit_special(m, type_record(s, s->p->scopes.data[d.scope].owner, inst), of_template, decl, false, stats, false);
+            --stats->functions;  // (counted by emit_special too)
             return;
         } else if (emit_function(m, decl, inst, name, &why)) {
             m->used.data[index].defined = true;

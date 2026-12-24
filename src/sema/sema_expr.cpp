@@ -2560,13 +2560,20 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
         named = key;
     }
     // ("typename T::X x = t;": the class template that the instance's T has of the name.)
-    const bool through_member = named == 0 && t->body_inst != 0 && name_tok > sx->spec_first && tok_is(s, name_tok - 1, Tok::ColonColon);
+    // (And "O<long>::I j(3)": the template "I" that the class O<long> has.)
+    // (Of a member template of a class template, the qualifier says which instance's.)
+    const bool of_class_template = named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Class &&
+                                   (p->scopes.data[p->decls.data[named].scope].flags & kScopeTemplated);
+    bool through_member = (named == 0 || of_class_template) && name_tok > sx->spec_first && tok_is(s, name_tok - 1, Tok::ColonColon);
     if (through_member) {
         u32 first = sx->spec_first;
-        while (first < name_tok && kw_at(s, first) != Kw::typename_) ++first;
+        for (; first < name_tok; ++first) {
+            const Kw k = kw_at(s, first);
+            if (k != Kw::const_ && k != Kw::volatile_ && k != Kw::static_ && k != Kw::constexpr_ && k != Kw::inline_ && k != Kw::thread_local_ && k != Kw::constinit_) break;
+        }
         u32 key = 0;
-        if (first == name_tok || !read_class_template_name(s, first, name_tok + 1, t->env, &key, &given_owner)) return 0;
-        named = key;
+        if (first != name_tok && read_class_template_name(s, first, name_tok + 1, t->env, &key, &given_owner)) named = key;
+        else through_member = false;
     }
     if (named == 0 || (p->decls.data[named].kind != DeclKind::ClassTemplate && p->decls.data[named].kind != DeclKind::AliasTemplate)) return 0;
     Tok op = Tok::None;

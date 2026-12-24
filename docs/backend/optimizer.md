@@ -120,7 +120,8 @@ For each function:
      wants next to it (`write_remainder`). Where only the bits of a remainder count, as in `1 << (index % 32)` or `index % 32 == 0`,
      they are those of the index (`use_low_bits`): the sign that `%` gives a negative index would be no number to shift by;
    - *reuse*: an instruction with the same operation and operands as one that dominates it is that
-     one. A load is the last value stored or loaded there, when nothing between can have changed it, and two halves
+     one. A load is the last value stored or loaded there, when nothing between can have changed it, or the phi of what each
+     way to its block left there (`left_there`: the size of an array that had to grow first). Two halves
      loaded from beside each other are one load (`load_whole`). What is written to a slot nothing reads is not written;
    - *bits moved around*: shifts and masks that turn a number around, or its bytes, are one instruction
      (`move_bits`): each byte of an `or` is followed to where it came from, so it does not matter in what order it was written;

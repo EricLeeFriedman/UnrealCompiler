@@ -18,6 +18,8 @@ namespace {
 
 constexpr u32 MAX_PARTS = 64;             // of one slot; with more it stays in memory
 constexpr u64 MAX_COPY = 128;             // bytes a memcpy to or from a slot may have to be done piece by piece
+constexpr u32 MOST_LEFT_BY = 4;          // ways to a block that what they left in memory is looked at of
+constexpr u32 MOST_LEFT = 8;             // places in memory of which each way has left another value
 constexpr u32 MAX_KNOWN = 32;             // places in memory whose content is remembered
 constexpr i64 ANYWHERE = INT64_MIN;       // an offset that is not known
 constexpr u32 MAX_MEMBERS = 8;            // of a struct that is loaded or stored as one value and gets into parts
@@ -98,6 +100,7 @@ struct Rebuild {
     u32* arrived;       // by place: how many edges to it are written
     u64* first_incoming;  // by place: for each edge in the order they are written, the place it is from and the phis' values
     u32* phi_count;     // by place: phis of `in`, then parts
+    u32* phi_home;      // by instruction of `in` that is a phi: its block
     u32* in_phis;
     Operand* incoming;
     Array<HeaderPhi> headers;
@@ -1203,14 +1206,6 @@ Operand answer(const Rebuild* r, const Inst& test) {
     return 0;
 }
 
-// The place of the block that instruction `i` of `in` is in; the first, of an argument.
-u32 place_of_inst(const Rebuild* r, u32 i) {
-    if (i < r->in.arg_count) return 0;
-    const Block* blocks = r->in.blocks;
-    const Block* after = std::upper_bound(blocks, blocks + r->in.block_count, i, [](u32 at, const Block& b) { return at < b.first_inst; });
-    return r->g.place[after - blocks - 1];
-}
-
 // Whether a test of a phi of `in` with a constant has one answer on every way to it, by the constants and the branches there:
 // "is there one?" of an index that a loop went on with because it is not the one that stands for none. The answer, or 0.
 Operand answer_on_ways(const Rebuild* r, const Inst& test) {
@@ -1219,7 +1214,7 @@ Operand answer_on_ways(const Rebuild* r, const Inst& test) {
     const u32 i = op_payload(test.a) - 1;
     const Inst& phi = r->in.insts[i];
     if (phi.op != OP_PHI || phi.b > MOST) return 0;
-    const u32 home = place_of_inst(r, i);
+    const u32 home = r->phi_home[i];
     const u32* pairs = r->in.extra + phi.a;
     Operand is = 0;
     for (u32 k = 0; k < phi.b; k++) {
@@ -1229,17 +1224,16 @@ Operand answer_on_ways(const Rebuild* r, const Inst& test) {
         Operand here = 0;
         Inst of = test;
         of.a = v;
-        // (What was there before the phi is still the same here, with what is known of it.)
-        const bool older = is_value(v) && r->map[op_payload(v) - 1] && place_of_inst(r, op_payload(v) - 1) != home && dominates(&r->g, place_of_inst(r, op_payload(v) - 1), home);
-        if (older) {
-            Inst now = of;
-            now.a = get(r, v);
-            here = answer(r, now);
-        }
-        if (!is_value(v)) {
-            i64 a = 0, b = 0;
-            if (!int_value(r->m, v, test.type, &a) || !int_value(r->m, test.b, test.type, &b)) return 0;
+        const Operand made = is_value(v) ? r->map[op_payload(v) - 1] : v;
+        const u32 at = is_value(made) ? r->sides.data[op_payload(made) - 1].home : 0;
+        if (i64 a = 0, b = 0; made && int_value(r->m, made, test.type, &a)) {
+            if (!int_value(r->m, test.b, test.type, &b)) return 0;
             here = op_imm(compare_ints(test.sub, a, b));
+        } else if (is_value(made) && at != home && dominates(r, at, home)) {
+            // (What was there before the phi is still the same here, with what is known of it.)
+            Inst now = test;
+            now.a = made;
+            here = answer(r, now);
         }
         for (u32 b = from, to = home, far = 0; !here && far < FAR; far++) {
             const Block& block = r->in.blocks[r->g.order.data[b]];
@@ -2029,12 +2023,47 @@ void write_phis(Rebuild* r, u32 b, bool header) {
     }
 }
 
+// What is in memory at `known` where block `b` starts, when each way to it has left something of its own there: the phi of
+// those, or 0. (The value of a member that one of the ways gave it, as when an array had to grow first.)
+Operand left_there(Rebuild* r, u32 b, const Known& known) {
+    const u32 edges = r->arrived[b], width = 1 + r->phi_count[b], start = r->out->blocks.data[r->out_block[b]].first_inst;
+    const Operand* edge = r->incoming + r->first_incoming[b];
+    if (known.type == T_VOID || r->m->types.data[known.type].kind == TY_VECTOR) return 0;
+    if (r->out->insts.count > start && r->out->insts.last().op != OP_PHI) return 0;
+    Operand value[MOST_LEFT_BY] = {};
+    for (u32 e = 0; e < edges; e++) {
+        const Snapshot& other = r->snapshots[edge[u64{e} * width]];
+        for (u32 j = 0; j < other.count; j++) {
+            const Known& x = other.known[j];
+            if (x.base == known.base && x.offset == known.offset && x.type == known.type) value[e] = x.value;
+        }
+        if (!value[e] || is_undef(r->m, value[e])) return 0;
+    }
+    // (There may be one, of a variable that was written there.)
+    for (u32 at = start; at < r->out->insts.count; at++) {
+        const Inst& phi = r->out->insts.data[at];
+        bool same = phi.type == known.type && phi.b == edges;
+        for (u32 e = 0; e < edges && same; e++) same = r->out->extra.data[phi.a + 2 * e] == value[e] && r->out->extra.data[phi.a + 2 * e + 1] == edge[u64{e} * width];
+        if (same) return op_value(at + 1);
+    }
+    if (!opt_may(r->o, OPT_FORWARD)) return 0;
+    r->loc = 0;
+    const u32 at = put(r, make_inst(OP_PHI, known.type, r->out->extra.count, edges));
+    u32* words = r->out->extra.push_n(edges * 2);
+    for (u32 e = 0; e < edges; e++) {
+        words[2 * e] = value[e];
+        words[2 * e + 1] = edge[u64{e} * width];
+    }
+    r->out->insts.data[at].flags = most_given(r, words, edges, known.type);
+    return op_value(at + 1);
+}
+
 // What is known of memory where a block starts: what is known at the end of each block it is come to from.
 void enter_memory(Rebuild* r, u32 b, bool header) {
     r->known_count = 0;
     u32 edges = r->arrived[b];
-    if (header || edges == 0 || edges > 4) return;
-    u32 width = 1 + r->phi_count[b];
+    if (header || edges == 0 || edges > MOST_LEFT_BY) return;
+    u32 made = 0, width = 1 + r->phi_count[b];
     const Operand* edge = r->incoming + r->first_incoming[b];
     Snapshot first = r->snapshots[edge[0]];
     for (u32 k = 0; k < first.count; k++) {
@@ -2048,7 +2077,13 @@ void enter_memory(Rebuild* r, u32 b, bool header) {
                 everywhere = x.base == known.base && x.offset == known.offset && x.size == known.size && x.type == known.type && x.value == known.value;
             }
         }
-        if (everywhere) r->known[r->known_count++] = known;
+        if (everywhere) {
+            r->known[r->known_count++] = known;
+        } else if (const Operand value = edges > 1 && made < MOST_LEFT && opt_on(r->o, OPT_FORWARD) ? left_there(r, b, known) : 0) {
+            r->known[r->known_count] = known;
+            r->known[r->known_count++].value = value;
+            made++;
+        }
     }
 }
 
@@ -2928,12 +2963,13 @@ bool opt_rebuild(Opt* o, const View& in, Body* out) {
     place_phis(r);
 
     r->in_phis = push_array_zero<u32>(r->scratch, n);
+    r->phi_home = push_array<u32>(r->scratch, in.inst_count);
     r->phi_count = push_array<u32>(r->scratch, n);
     r->first_incoming = push_array<u64>(r->scratch, n);
     u64 incoming = 0;
     for (u32 b = 0; b < n; b++) {
         const Block& block = in.blocks[r->g.order.data[b]];
-        while (in.insts[block.first_inst + r->in_phis[b]].op == OP_PHI) r->in_phis[b]++;
+        while (in.insts[block.first_inst + r->in_phis[b]].op == OP_PHI) r->phi_home[block.first_inst + r->in_phis[b]++] = b;
         r->phi_count[b] = r->in_phis[b] + r->first_part_phi[b + 1] - r->first_part_phi[b];
         r->first_incoming[b] = incoming;
         incoming += u64{pred_count(r, b)} * (1 + r->phi_count[b]);

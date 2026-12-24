@@ -35,6 +35,7 @@ void backend_destroy(Backend* b) {
 
 bool backend_read(Backend* b, Str text, BackendError* error) {
     module_reset(&b->module);
+    b->module.more_features = b->more_features;
     codegen_reset(&b->codegen);
     ReadError read_error = {};
     if (!ir_read(&b->module, text, &b->scratch, &read_error)) {

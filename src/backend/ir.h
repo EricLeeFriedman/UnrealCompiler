@@ -293,6 +293,10 @@ enum : u32 {
     FA_F16C = 512, FA_AVX = 1024,  // the target features have +f16c, +avx or any later one
     FA_INLINEHINT = 2048, FA_SSP = 4096 /* ssp, sspstrong or sspreq */,
     FA_SSSE3 = 8192, FA_SSE41 = 16384, FA_SSE42 = 32768, FA_POPCNT = 65536,  // the same: +ssse3 or any later one, ...
+    FA_FEATURES = 131072,  // it has "target-features"
+    // What every build has (-msse4.2, which is what LLVM is given with our frontend's modules too). It holds for a function that
+    // says nothing of its features: our frontend writes them only where one has more than that.
+    FA_BUILD_FEATURES = FA_SSSE3 | FA_SSE41 | FA_SSE42 | FA_POPCNT,
 };
 struct FnAttr {
     StrId text;  // the keywords and "#n" as written (a group's text is Module::attr_groups[n])
@@ -485,6 +489,7 @@ struct Module {
 
     Array<ParamAttr> param_attrs;   // by StrId: found through attr_of_text
     Array<FnAttr> fn_attrs;
+    u32 more_features;  // FA_*: what this build has besides FA_BUILD_FEATURES (/arch:AVX2), set after module_reset and before reading
     Array<u32> attr_of_text;        // by StrId value: (the ParamAttr or FnAttr) or 0
     Array<Str> attr_groups;         // by group number: the text between the braces (data null: no such group)
     Array<Str> passthrough;         // module-level lines kept as they were and printed back: metadata, module asm

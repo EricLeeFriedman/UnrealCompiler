@@ -69,7 +69,9 @@ parts are, what is not generated yet, and how it is tested.
 
 A vector of 128 bits is in a register, and a longer or shorter one in the frame, where it is worked on
 16 bytes at a time. Which instructions may be used follows from the function's target features
-(SSSE3, SSE4.1, SSE4.2, POPCNT); with SSE2 alone the same results take a few instructions more.
+(SSSE3, SSE4.1, SSE4.2, POPCNT); with SSE2 alone the same results take a few instructions more. A function that
+does not state its features has all four (`FA_BUILD_FEATURES`): they are what every build is made for, and our frontend states a function's
+features only when it has more. What `/arch` allows beyond that comes from the command line (`Backend::more_features`).
 
 **Masks.** What a vector compare gives, `<N x i1>`, is in a register when N is 2, 4, 8 or 16: each
 i1 is all ones or all zeros in its share of the 16 bytes, which is what SSE compares make. So a

@@ -27,6 +27,7 @@ struct Backend {
     Arena scratch;  // the reader's, the verifier's and the object writer's; empty between them
     Arena object;   // the object's bytes
     OptSettings opt;
+    u32 more_features;  // see Module
 };
 UC_ASSERT_PLAIN_DATA(Backend);
 

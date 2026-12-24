@@ -542,6 +542,16 @@ static QualType type_to_specialize(Sema* s, u32 fn, u32 inst, bool void_result, 
     return type_function(s, type_builtin(s, Builtin::Void), params, count, static_cast<u16>(w.flags & ~kTypeUnresolvedPart));
 }
 
+// For partial specialization `cls`, the scope of its template's own class, where what is written for one instance of
+// it is filed, "template <> int S<char *>::f()". 0 for any other class.
+static u32 template_scope_of_partial(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[cls];
+    if (!(d.flags & kDeclSpecialization) || d.target == 0 || is_explicit_specialization(s, cls)) return 0;
+    const u32 primary = p->decls.data[d.target].target;
+    return primary != 0 ? p->decls.data[primary].own_scope : 0;
+}
+
 // The declaration of function `fn` that has its body, if `fn` itself has none: a member of a
 // class template, a member template or a function template that is declared first and defined
 // later. It is the one of that name in the same scope whose type in `inst` is `fn`'s. `fn`
@@ -599,13 +609,7 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // template's own.
         outside_definitions(s);
         // (In the class's scope; for a member of a partial specialization, in the template's too.)
-        const u32 owner_class = p->scopes.data[pd.scope].owner;
-        u32 primary_scope = 0;
-        if ((p->decls.data[owner_class].flags & kDeclSpecialization) && p->decls.data[owner_class].target != 0 && !is_explicit_specialization(s, owner_class)) {
-            const u32 primary = p->decls.data[p->decls.data[owner_class].target].target;
-            primary_scope = primary != 0 ? p->decls.data[primary].own_scope : 0;
-        }
-        const u32 scopes[2] = {pd.scope, primary_scope};
+        const u32 scopes[2] = {pd.scope, template_scope_of_partial(s, p->scopes.data[pd.scope].owner)};
         u32 declared = 0;
         for (u32 i = 0; i < 2; ++i) {
             const u32* head = scopes[i] != 0 ? s->outside_defs.find((u64{scopes[i]} << 32) | pd.name) : nullptr;
@@ -621,18 +625,22 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         if (declared != 0) return declared;
     }
     bool in_class_template_instance = is_template && inst != 0 && s->insts.data[inst].parent != 0 && p->scopes.data[pd.scope].kind == ScopeKind::Class &&
-                                      p->scopes.data[pd.scope].owner != 0 && (p->decls.data[p->scopes.data[pd.scope].owner].flags & kDeclTemplated) != 0;
+                                      p->scopes.data[pd.scope].owner != 0 &&
+                                      ((p->decls.data[p->scopes.data[pd.scope].owner].flags & kDeclTemplated) != 0 || template_scope_of_partial(s, p->scopes.data[pd.scope].owner) != 0);
     if (in_class_template_instance) {
         // A member template of a class template's instance that the program specializes for
         // that instance ("template <> template <int N> int TA<S>::init() { ... }"): that
         // definition, before the template's own.
         outside_definitions(s);
-        const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
         u32 class_inst = s->insts.data[inst].parent;
-        for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
-            const Decl& xd = p->decls.data[s->outside_list.data[at - 1].decl];
-            if (xd.kind != DeclKind::FunctionTemplate || xd.target == 0 || member_template_specialization_inst(s, xd.target) != class_inst) continue;
-            if (defines(s, fn, xd.target, inst, &type)) return xd.target;
+        const u32 scopes[2] = {pd.scope, template_scope_of_partial(s, p->scopes.data[pd.scope].owner)};
+        for (u32 i = 0; i < 2; ++i) {
+            const u32* head = scopes[i] != 0 ? s->outside_defs.find((u64{scopes[i]} << 32) | pd.name) : nullptr;
+            for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+                const Decl& xd = p->decls.data[s->outside_list.data[at - 1].decl];
+                if (xd.kind != DeclKind::FunctionTemplate || xd.target == 0 || member_template_specialization_inst(s, xd.target) != class_inst) continue;
+                if (defines(s, fn, xd.target, inst, &type)) return xd.target;
+            }
         }
     }
     if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body) return fn;

@@ -11312,6 +11312,25 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
         }
     }
     const Decl d = p->decls.data[decl];
+    if (inst != 0 && d.kind == DeclKind::Var && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner) {
+        // (One the program defines for this instance alone, "template <> const int S<char *>::k = 7;": that value, not
+        // the template's. For a member of a partial specialization it is filed with the template's own.)
+        const Decl& owner = p->decls.data[d.parent];
+        u32 scopes[2] = {d.scope, 0};
+        if ((owner.flags & kDeclSpecialization) && owner.target != 0 && !is_explicit_specialization(s, d.parent)) {
+            const u32 primary = p->decls.data[owner.target].target;
+            scopes[1] = primary != 0 ? p->decls.data[primary].own_scope : 0;
+        }
+        outside_definitions(s);
+        for (u32 i = 0; i < 2; ++i) {
+            const u32* head = scopes[i] != 0 ? s->outside_defs.find((u64{scopes[i]} << 32) | d.name) : nullptr;
+            for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+                const u32 x = s->outside_list.data[at - 1].decl;
+                const Decl& o = p->decls.data[x];
+                if (x != decl && o.kind == DeclKind::Var && o.init != 0 && specialized_member_inst(s, x) == inst) return variable_value(s, x, inst, out, why);
+            }
+        }
+    }
     if (d.init == 0 && d.kind == DeclKind::Var) {
         // A static data member declared in its class and defined with its value outside,
         // "static const SIZE_T N;" then "const SIZE_T C::N = 12;": the definition's value.
@@ -11323,7 +11342,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
             for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
                 u32 x = s->outside_list.data[at - 1].decl;
                 const Decl& o = p->decls.data[x];
-                if (o.kind == DeclKind::Var && o.init != 0 && !(o.flags & kDeclTemplated)) return variable_value(s, x, inst, out, why);
+                if (o.kind == DeclKind::Var && o.init != 0 && !(o.flags & kDeclTemplated) && specialized_member_inst(s, x) == 0) return variable_value(s, x, inst, out, why);
             }
         }
     }

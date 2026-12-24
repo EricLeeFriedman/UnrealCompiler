@@ -302,6 +302,9 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
             if (to != x && (op == ALU_ADD || (op == ALU_SUB && imm != INT32_MIN))) {
                 // (A three-operand add. In 32 bits, for the zeroes above the result.)
                 x_rm(a, ti.size == 8 ? X_LEA : 0x8D, to, mem_base(x, op == ALU_ADD ? imm : -imm));
+            } else if (op == ALU_AND && (imm == 0xFF || imm == 0xFFFF) && ti.size >= 4) {
+                x_rr(a, imm == 0xFF ? X_MOVZX8 : X_MOVZX16, to, x);
+                clean = VF_ZX;
             } else {
                 if (to != x) mov_rr(a, ti.size, to, x);
                 if (op == ALU_XOR && imm == -1) {
@@ -675,12 +678,14 @@ Flags gen_condition(FnCg* c, Operand o) {
 
 void flags_to_reg(FnCg* c, Flags fl, Reg to) {
     Asm* a = &c->a;
+    // (Zeroed first, which leaves the flags: the byte alone would wait for what was in the register, in a loop that of the
+    // round before.)
+    mov_ri(a, to, 0);
     setcc(a, fl.a, to);
     if (fl.mode != FL_ONE) {
         setcc(a, fl.b, SCRATCH);
         alu_rr(a, fl.mode == FL_AND ? ALU_AND : ALU_OR, 1, to, SCRATCH);
     }
-    x_rr(a, X_MOVZX8, to, to);
 }
 
 void jump_if(FnCg* c, Flags fl, bool when, u32 target) {

@@ -760,6 +760,74 @@ bool compare_in_place(Rebuild* r, u32 at) {
     return true;
 }
 
+// Two tests of one number of which both, or one, must hold, as in "c >= '0' && c <= '9'", where no branch is between them:
+// one test. The instruction that joins them is the last, and the test takes its place.
+bool join_tests(Rebuild* r, u32 at) {
+    Body* out = r->out;
+    Module* m = r->m;
+    const Inst joins = out->insts.data[at];
+    if (joins.type != T_I1 || !is_value(joins.a) || !is_value(joins.b)) return false;
+    const Inst tests[2] = {out->insts.data[op_payload(joins.a) - 1], out->insts.data[op_payload(joins.b) - 1]};
+    const TypeId t = tests[0].type;
+    if (tests[0].op != OP_ICMP || tests[1].op != OP_ICMP || t != tests[1].type || m->types.data[t].kind != TY_INT) return false;
+    const u32 bits = width_of(m, t);
+    if (bits < 8 || bits > 64) return false;
+    // Of "both" it is the numbers for which one of the two does not hold that are looked at.
+    const bool one = joins.op == OP_OR;
+    const u64 mask = mask_of(bits);
+    Operand x[2] = {};
+    u64 first[2] = {}, count[2] = {};
+    bool zero = true;
+    for (u32 k = 0; k < 2; k++) {
+        i64 with = 0, more = 0;
+        if (!is_value(tests[k].a) || !int_value(m, tests[k].b, t, &with)) return false;
+        zero &= with == 0 && tests[k].sub == (one ? P_NE : P_EQ);
+        numbers_of(tests[k].sub, static_cast<u64>(with) & mask, bits, one, &first[k], &count[k]);
+        x[k] = tests[k].a;
+        const Inst& sum = out->insts.data[op_payload(x[k]) - 1];
+        if (sum.op != OP_ADD || !int_value(m, sum.b, t, &more)) continue;
+        x[k] = sum.a;
+        first[k] = (first[k] - static_cast<u64>(more)) & mask;
+    }
+    u64 start = 0, together = 0, bit = 0;
+    if (zero && bits <= 64 && (x[0] != x[1] || tests[0].a != tests[1].a)) {
+        start = 1, together = mask;  // (any bit of either)
+    } else if (x[0] != x[1]) {
+        return false;
+    } else if (!one_row(first, count, mask, &start, &together)) {
+        // Two rows of the same length that one bit of the number tells apart, as capitals and small letters.
+        bit = first[0] ^ first[1];
+        start = first[0] & ~bit;
+        together = count[0];
+        if (count[0] != count[1] || !is_pow2(bit) || !together || together > bit || (start & bit) || ((start ^ (start + together - 1)) & ~(bit - 1))) return false;
+        if (bits == 64 && bit > INT32_MAX) return false;
+    }
+    if (!opt_may(r->o, OPT_FOLD)) return false;
+    out->insts.truncate(at);
+    if (out->locs.arena) out->locs.truncate(at);
+    r->sides.truncate(at);
+    auto number = [&](u64 n) { return int_operand(m, t, static_cast<i64>(n)); };
+    Inst test = make_inst(OP_ICMP, t, x[0], 0);
+    if (zero && start == 1 && together == mask) {
+        test.a = make(r, OP_OR, t, tests[0].a, tests[1].a);
+        test.sub = P_NE;
+        test.b = op_imm(0);
+    } else {
+        if (bit) test.a = make(r, OP_AND, t, test.a, number(~bit));
+        if (together == 1 || together == mask) {
+            test.sub = together == 1 ? P_EQ : P_NE;
+            test.b = number(together == 1 ? start : start - 1);
+        } else {
+            if (start) test.a = make(r, OP_ADD, t, test.a, number(0 - start));
+            test.sub = P_ULT;
+            test.b = number(together);
+        }
+    }
+    if (!one) test.sub = opposite(test.sub);
+    put(r, test);
+    return true;
+}
+
 // "(x | some) & others", the last instruction, as "(x & others) | (some & others)": constants that follow each other,
 // as where one bit-field after another is written, then come together.
 bool mask_first(Rebuild* r, u32 at) {
@@ -932,7 +1000,7 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Operand value = 0;
     const u8 op = out->insts.data[at].op;
     if (opt_on(r->o, OPT_FOLD)) {
-        if (((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && compare_in_place(r, at)) || (op == OP_AND && mask_first(r, at))) at = out->insts.count - 1;
+        if (((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && compare_in_place(r, at)) || (op == OP_AND && mask_first(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
         for (u32 tries = 0; tries < 4 && !value; tries++) {
             Inst before = out->insts.data[at];
             value = fold_inst(r->o, out, &out->insts.data[at]);

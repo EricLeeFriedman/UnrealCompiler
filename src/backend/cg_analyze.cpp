@@ -183,7 +183,58 @@ void drop_widening(FnCg* c) {
     temp_end(temp);
 }
 
-// Reverse postorder: every block after what leads to it, but for the edges that close loops.
+// By block: the head of the innermost loop it is in, and by head that of the loop around it; NO_BLOCK where there is none.
+struct LoopHeads { u32 *head, *outer; };
+
+// Once the blocks are in an order. False when there is no loop.
+bool find_heads(FnCg* c, LoopHeads* loops) {
+    const u32 n = c->f->block_count;
+    bool any = false;
+    for (u32 k = 0; k < c->order_count && !any; k++) {
+        visit_successors(c, terminator(c, c->order[k]), [&](u32 to) { any |= c->position[to] <= k; });
+    }
+    if (!any) return false;
+    *loops = {push_array<u32>(c->scratch, n), push_array<u32>(c->scratch, n)};
+    memset(loops->head, 0xFF, u64{n} * 4);
+    memset(loops->outer, 0xFF, u64{n} * 4);
+    u32* first_pred = push_array_zero<u32>(c->scratch, u64{n} + 2);
+    for (u32 b = 0; b < n; b++) first_pred[b + 2] = first_pred[b + 1] + c->pred_count[b];
+    u32* preds = push_array<u32>(c->scratch, u64{first_pred[n + 1]} + 1);
+    for (u32 k = 0; k < c->order_count; k++) {
+        visit_successors(c, terminator(c, c->order[k]), [&](u32 to) { preds[first_pred[to + 1]++] = c->order[k]; });
+    }
+    Array<u32> work = {};
+    work.init(c->scratch);
+    // (Inner loops first: a block that is in one stands for all of it.)
+    for (u32 k = c->order_count; k-- > 0;) {
+        const u32 head = c->order[k];
+        auto add_preds = [&](u32 of) {
+            for (u32 e = first_pred[of]; e < first_pred[of + 1]; e++) {
+                if (c->position[preds[e]] >= k) work.push(preds[e]);
+            }
+        };
+        add_preds(head);
+        if (!work.count) continue;
+        while (work.count) {
+            u32 b = work.pop();
+            if (loops->head[b] != NO_BLOCK) {
+                b = loops->head[b];
+                while (loops->outer[b] != NO_BLOCK) b = loops->outer[b];
+                if (b == head) continue;
+                loops->outer[b] = head;
+            } else {
+                loops->head[b] = head;
+                if (b == head) continue;
+            }
+            add_preds(b);
+        }
+        loops->head[head] = head;
+    }
+    return true;
+}
+
+// Reverse postorder: every block after what leads to it, but for the edges that close loops. Of two ways to go on, the one
+// that stays in a loop comes next, so that a loop is one piece of code, and one that ends the program comes last.
 void order_blocks(FnCg* c) {
     u32 n = c->f->block_count;
     c->order = push_array<u32>(c->scratch, n);
@@ -198,35 +249,56 @@ void order_blocks(FnCg* c) {
     Array<u32> successors = {};
     successors.init(c->scratch);
     u8* seen = push_array_zero<u8>(c->scratch, n);
+    LoopHeads loops = {};
+    // Whether `to` is better not written right after `block`.
+    auto leaves = [&](u32 block, u32 to) {
+        if (terminator(c, to).op == OP_UNREACHABLE) return true;
+        if (!loops.head || loops.head[block] == NO_BLOCK) return false;
+        u32 around = loops.head[to];
+        while (around != NO_BLOCK && around != loops.head[block]) around = loops.outer[around];
+        return around == NO_BLOCK;
+    };
     u32 depth = 0, done = n;
+    bool again = false;
     auto enter = [&](u32 block) {
         seen[block] = 1;
         u32 first = successors.count;
         const Inst& t = terminator(c, block);
         // (Visited last to first, so the first successor comes straight after its block when it can.)
         visit_successors(c, t, [&](u32 to) {
-            c->pred_count[to]++;
             successors.push(to);
+            if (again) return;
+            c->pred_count[to]++;
             // (A pad's phis are given their values before the call that may end there is made.)
             if (t.op == OP_INDIRECTBR || t.op == OP_CATCHSWITCH || t.op == OP_CLEANUPRET || (t.op == OP_INVOKE && successors.count > first + 1)) c->block_flags[to] |= BF_SHADOW;
         });
+        if (t.op == OP_CONDBR && leaves(block, successors[first]) && !leaves(block, successors[first + 1])) std::swap(successors[first], successors[first + 1]);
         stack[depth++] = Visit{block, successors.count - first, first, successors.count - first};
     };
-    enter(0);
-    while (depth) {
-        Visit* v = &stack[depth - 1];
-        if (v->next == 0) {
-            c->order[--done] = v->block;
-            successors.truncate(v->first);
-            depth--;
-            continue;
+    auto walk = [&]() {
+        done = n;
+        enter(0);
+        while (depth) {
+            Visit* v = &stack[depth - 1];
+            if (v->next == 0) {
+                c->order[--done] = v->block;
+                successors.truncate(v->first);
+                depth--;
+                continue;
+            }
+            u32 to = successors[v->first + --v->next];
+            if (!seen[to]) enter(to);
         }
-        u32 to = successors[v->first + --v->next];
-        if (!seen[to]) enter(to);
+        c->order_count = n - done;
+        memmove(c->order, c->order + done, u64{c->order_count} * 4);
+        for (u32 k = 0; k < c->order_count; k++) c->position[c->order[k]] = k;
+    };
+    walk();
+    if (find_heads(c, &loops)) {
+        again = true;
+        memset(seen, 0, n);
+        walk();
     }
-    c->order_count = n - done;
-    memmove(c->order, c->order + done, u64{c->order_count} * 4);
-    for (u32 k = 0; k < c->order_count; k++) c->position[c->order[k]] = k;
     temp_end(temp);
 }
 

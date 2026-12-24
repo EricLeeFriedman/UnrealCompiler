@@ -178,6 +178,12 @@ Operand int_operand(Module* m, TypeId t, i64 value);
 // The answer of an integer compare (P_*) of constants as int_value gives them.
 bool compare_ints(u8 predicate, i64 a, i64 b);
 u8 opposite(u8 predicate);  // of an integer or a float compare
+inline u32 width_of(const Module* m, TypeId t) { return static_cast<u32>(m->types.data[t].count); }
+// The numbers of `bits` bits for which "x predicate k" is `wanted`: `count` of them from `first` on, going around.
+// (Of 64 bits, all of them are a count of 0.)
+void numbers_of(u8 predicate, u64 k, u32 bits, bool wanted, u64* first, u64* count);
+// Whether two such rows of numbers are one together, and not all there are: that one.
+bool one_row(const u64* first, const u64* count, u64 mask, u64* start, u64* together);
 bool float_value(const Module* m, Operand o, TypeId t, u64* bits);
 Operand float_operand(Module* m, TypeId t, u64 bits);
 inline bool is_undef(const Module* m, Operand o) {

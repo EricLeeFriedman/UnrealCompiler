@@ -107,6 +107,35 @@ bool compare_ints(u8 predicate, i64 a, i64 b) {
     }
 }
 
+void numbers_of(u8 predicate, u64 k, u32 bits, bool wanted, u64* first, u64* count) {
+    const u64 mask = mask_of(bits), lowest = u64{1} << (bits - 1);  // (the lowest signed one)
+    const u64 below = (k - lowest) & mask;                          // how many signed ones are less than k
+    switch (predicate) {
+        case P_EQ: case P_NE: *first = k, *count = 1; break;
+        case P_ULT: case P_UGE: *first = 0, *count = k; break;
+        case P_ULE: case P_UGT: *first = 0, *count = k + 1; break;
+        case P_SLT: case P_SGE: *first = lowest, *count = below; break;
+        default: *first = lowest, *count = below + 1; break;  // P_SLE and P_SGT
+    }
+    const bool other = predicate == P_NE || predicate == P_UGE || predicate == P_UGT || predicate == P_SGE || predicate == P_SGT;
+    if (other != wanted) return;
+    *first = (*first + *count) & mask;
+    *count = mask - *count + 1;
+}
+
+bool one_row(const u64* first, const u64* count, u64 mask, u64* start, u64* together) {
+    if (!count[0] || !count[1] || count[0] > mask || count[1] > mask) return false;  // (none, or all)
+    for (u32 n = 0; n < 2; n++) {
+        // (Where the second starts in the first, or right after it.)
+        const u64 after = (first[1 - n] - first[n]) & mask;
+        if (after > count[n]) continue;
+        *start = first[n];
+        *together = max_of(count[n], after + count[1 - n]);
+        return count[1 - n] <= mask - after;  // (not all of them)
+    }
+    return false;
+}
+
 // ---- folding --------------------------------------------------------------------------------------
 
 namespace {
@@ -527,7 +556,16 @@ Operand fold_icmp(Folder* f) {
         u8 p = inst->sub;
         return op_imm(p == P_EQ || p == P_UGE || p == P_ULE || p == P_SGE || p == P_SLE);
     }
-    if (!has_b) return 0;
+    if (!has_b) {
+        // Two numbers that were widened alike compare as they did before.
+        const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
+        if (!x || !y || x->op != y->op || x->b != y->b || (x->op != OP_ZEXT && x->op != OP_SEXT) || int_bits(m, x->b) < 8) return 0;
+        if (x->op == OP_ZEXT && inst->sub >= P_SGT) inst->sub = static_cast<u8>(inst->sub - P_SGT + P_UGT);
+        inst->a = x->a;
+        inst->b = y->a;
+        inst->type = x->b;
+        return fold_icmp(f);
+    }
     bool equality = inst->sub == P_EQ || inst->sub == P_NE;
     if (b == 0) {
         if (inst->sub == P_ULT) return op_imm(0);

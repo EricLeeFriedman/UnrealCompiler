@@ -199,26 +199,6 @@ Operand get(const Clean* c, Operand o) {
     return c->map[op_payload(o) - 1];
 }
 
-u32 width_of(const Module* m, TypeId t) { return static_cast<u32>(m->types.data[t].count); }
-
-// The numbers of `bits` bits for which "x predicate k" is `wanted`: `count` of them from `first` on, going around.
-// (Of 64 bits, all of them are a count of 0.)
-void numbers_of(u8 predicate, u64 k, u32 bits, bool wanted, u64* first, u64* count) {
-    const u64 mask = mask_of(bits), lowest = u64{1} << (bits - 1);  // (the lowest signed one)
-    const u64 below = (k - lowest) & mask;                          // how many signed ones are less than k
-    switch (predicate) {
-        case P_EQ: case P_NE: *first = k, *count = 1; break;
-        case P_ULT: case P_UGE: *first = 0, *count = k; break;
-        case P_ULE: case P_UGT: *first = 0, *count = k + 1; break;
-        case P_SLT: case P_SGE: *first = lowest, *count = below; break;
-        default: *first = lowest, *count = below + 1; break;  // P_SLE and P_SGT
-    }
-    const bool other = predicate == P_NE || predicate == P_UGE || predicate == P_UGT || predicate == P_SGE || predicate == P_SGT;
-    if (other != wanted) return;
-    *first = (*first + *count) & mask;
-    *count = mask - *count + 1;
-}
-
 // Whether a comparison is the test for any of some bits of a number, or for none of them. The sign is one.
 bool tests_bits(const Clean* c, const Inst& cmp, Operand* number, u64* mask, bool* any) {
     const Module* m = c->o->m;
@@ -291,18 +271,12 @@ bool find_merged(Clean* c, u32 b, Merged* merged, u32* second) {
         u64 first[2] = {}, count[2] = {};
         numbers_of(x.sub, static_cast<u64>(k) & mask, bits, yes, &first[0], &count[0]);
         numbers_of(y.sub, static_cast<u64>(l) & mask, bits, next_end.b == to, &first[1], &count[1]);
-        if (!count[0] || !count[1] || count[0] > mask || count[1] > mask) continue;  // (none, or all)
-        for (u32 n = 0; n < 2; n++) {
-            // (Where the second starts in the first, or right after it, the two are one row of numbers.)
-            const u64 after = (first[1 - n] - first[n]) & mask;
-            if (after > count[n]) continue;
-            if (count[1 - n] > mask - after) return false;  // (all of them)
-            const u64 together = max_of(count[n], after + count[1 - n]);
-            if (!opt_may(o, OPT_JUMP)) return false;
-            *merged = Merged{x.a, x.type, first[n], together, 0, to, next_end.b == to ? next_end.type : next_end.b};
-            *second = next;
-            return true;
-        }
+        u64 start = 0, together = 0;
+        if (!one_row(first, count, mask, &start, &together)) continue;
+        if (!opt_may(o, OPT_JUMP)) return false;
+        *merged = Merged{x.a, x.type, start, together, 0, to, next_end.b == to ? next_end.type : next_end.b};
+        *second = next;
+        return true;
     }
     return false;
 }

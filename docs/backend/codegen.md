@@ -228,6 +228,9 @@ everything else in the object are the same with and without them.
   register between the first and the last block that use it (`write_var_places`). A funclet finds
   those in the frame through `rbp`. A coroutine's are at an offset from its own frame, whose
   address is in a callee-saved register.
+  In code that nobody optimized (a module compiled so, or an `optnone` function) a variable keeps its place to the function's end.
+  There a number of 32 bits or less is never in `rbx`, `r12` or `r13`, nor a floating-point one in a register: Visual Studio reads
+  another register for a breakpoint's condition on it ([debugger-checks.md](debugger-checks.md)).
 - **Variables of optimized code.** The optimizer makes most variables into values and notes which one a variable, or a
   member of it, is from which instruction on (`Module::debug_notes`, [optimizer.md](optimizer.md#variables-for-the-debugger)). `cg_debug.cpp`
   carries that from block to block: where a block starts, a variable is what it is by every way there, or the phi of

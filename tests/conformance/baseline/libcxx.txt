@@ -3499,7 +3499,6 @@ std/language.support/support.dynamic/alloc.errors/set.new.handler/get_new_handle
 std/language.support/support.dynamic/alloc.errors/set.new.handler/set_new_handler.pass.cpp
 std/language.support/support.dynamic/destroying_delete_t.pass.cpp
 std/language.support/support.dynamic/destroying_delete_t_declaration.pass.cpp
-std/language.support/support.dynamic/hardware_inference_size.compile.pass.cpp
 std/language.support/support.dynamic/new.delete/new.delete.array/delete_align_val_t_replace.pass.cpp
 std/language.support/support.dynamic/new.delete/new.delete.array/new.size.except.pass.cpp
 std/language.support/support.dynamic/new.delete/new.delete.array/new.size.pass.cpp

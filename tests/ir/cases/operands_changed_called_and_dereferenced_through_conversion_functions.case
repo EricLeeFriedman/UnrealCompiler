@@ -1,0 +1,75 @@
+// "m += 3", "++m" through a conversion function to a reference; "f(5)" through one to a pointer to a function, beside others; those declared "&" left out for a prvalue; none to void* for "*x".
+namespace changed {
+int inc(int a) { return a + 1; } int dbl(int a) { return a * 2; }
+typedef int (*FT)(int);
+struct Fc { operator FT() const { return inc; } operator int() const { return 40; } };
+struct Fo { operator FT() const { return dbl; } };
+struct MR { int v = 9; operator int&() { return v; } operator int() const { return 77; } };
+struct MO { int v = 9; operator int&() { return v; } };
+struct RI { int v = 8; operator const int&() const { return v; } operator double() const { return 1.5; } };
+struct RJ { int v = 8; operator const int&() const { return v; } };
+struct Y { int n; Y(int a) : n(a) {} explicit Y(Y& o) : n(o.n + 50) {} Y(const Y& o) : n(o.n + 1) {} };
+static int t0() { Fc f; return f(5); }
+static int t1() { Fc f; return f == inc; }
+static int t2() { Fc f; return (*f)(1); }
+static int t3() { Fo f; return f(5) + (f == dbl) * 100 + (f != inc) * 1000 + (*f)(3) * 10000; }
+static int t4() { MR m; m += 3; return m.v; }
+static int t5() { MO m; m += 3; m *= 2; return m.v; }
+static int t6() { MR m; ++m; m--; return m.v; }
+static int t8() { RI r; const int& d = r; return d; }
+static int t10() { RJ r; const double& d = r; return (int)(d * 10); }
+static int t11() { RJ r; const long& d = r; return (int)d; }
+static int t13() { MO m; int& r = m; r = 3; return m.v; }
+static int t14() { MO m; m <<= 2; m |= 1; return m.v; }
+static int t15() { MO m; int k = (m += 1) + (m -= 3); return k + m.v; }
+static int all() { return t0() * 1 + t1() * 2 + t2() * 3 + t3() * 4 + t4() * 5 + t5() * 6 + t6() * 7 + t8() * 8 + t10() * 9 + t11() * 10 + t13() * 11 + t14() * 12 + t15() * 13; }
+}
+namespace rvalues {
+int pool[4] = {1,2,3,4};
+int gl(int v) { return v; } int gl(double v) { return 2; } int gl(const void* v) { return 3; } int gl(bool v) { return 4; }
+int gs(int v) { return 1; } int gs(double v) { return 2; } int gp(const void*) { return 3; } int gp(double) { return 4; }
+struct K53 { operator unsigned char() & { return 146; } operator const void*() const { return pool; } };
+struct K42 { operator double() { return 105; } operator unsigned() const { return 106; } operator const int*() & { return pool; } operator double() const { return 108; } };
+struct K1 { operator char() & { return 146; } operator double() const { return 1; } };
+struct K2 { operator int() { return 146; } operator double() const { return 1; } };
+struct K3 { operator int() { return 146; } operator int() const { return 1; } };
+struct K5 { operator const void*() const { return pool; } };
+static int t1() { return gl(K42()); }
+static int t2() { return gs(K1()); }
+static int t3() { return gp(K53()); }
+static int t4() { return gs(K3()); }
+static int t5() { const K2 k; return gs(k); }
+static int t6() { const K53 k; return gl(k); }
+static int t7() { return gl(K5()); }
+static int all() { return t1() * 1 + t2() * 2 + t3() * 3 + t4() * 4 + t5() * 5 + t6() * 6 + t7() * 7; }
+}
+namespace pointers {
+int pool[4] = {1,2,3,4};
+struct K46 { operator unsigned() const { return 117; } operator const void*() { return pool; } operator const int*() const { return pool + 1; } operator const int&() const { return pool[2]; } };
+static int t0() { return *K46(); }
+static int t1() { return *&*(K46()); }
+static int t2() { K46 k; return *k; }
+static int t3() { K46 k; return *&*k; }
+static int t4() { K46 k; return k[0]; }
+static int t5() { return sizeof(*K46()); }
+static int all() { return t0() * 1 + t1() * 2 + t2() * 3 + t3() * 4 + t4() * 5 + t5() * 6; }
+}
+namespace not_to_void {
+int pool[4] = {1,2,3,4};
+struct A { operator unsigned() const { return 117; } operator const int*() const { return pool + 1; } };
+struct B { operator const void*() { return pool; } operator const int*() const { return pool + 1; } };
+struct C { operator const int*() const { return pool + 1; } operator const int&() const { return pool[2]; } };
+struct D { operator const int*() const { return pool + 1; } operator const void*() const { return pool; } };
+struct E { operator const int*() const { return pool + 1; } operator int*() { return pool; } };
+struct F { operator const int*() const { return pool + 1; } operator const int*() { return pool; } };
+struct G { operator const int*() const { return pool + 1; } explicit operator void*() { return pool; } };
+static int t0() { A a; return *a; }
+static int t1() { B a; return *a; }
+static int t2() { C a; return *a; }
+static int t3() { D a; return *a; }
+static int t5() { F a; return *a; }
+static int t6() { G a; return *a; }
+static int t7() { return *B(); }
+static int all() { return t0() * 1 + t1() * 2 + t2() * 3 + t3() * 4 + t5() * 5 + t6() * 6 + t7() * 7; }
+}
+int run() { return changed::all() + rvalues::all() + pointers::all() + not_to_void::all(); }

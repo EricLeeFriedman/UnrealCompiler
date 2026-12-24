@@ -14,6 +14,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <cstdio>
 
 namespace uc {
 
@@ -656,7 +657,14 @@ Value value_of_arg(const Sema* s, const TArg& arg) {
         // An object in Sema::const_cells; an array is a pointer to its first element.
         Value v = make_value(0, 64, true);
         v.object = static_cast<u32>(arg.value);
-        if (arg.type != 0 && canonical_type(s, arg.type).kind == TypeKind::Record) v.type = arg.type;
+        if (arg.type != 0 && (canonical_type(s, arg.type).kind == TypeKind::Record || canonical_type(s, arg.type).kind == TypeKind::Closure)) v.type = arg.type;
+        return v;
+    }
+    if (arg.reserved == kArgLambda) {
+        // (The closure, which is called as the function would be.)
+        Value v = make_value(0, 64, true);
+        v.object = static_cast<u32>(arg.value >> 32);
+        v.type = static_cast<QualType>(arg.value & 0xFFFFFFFFu);
         return v;
     }
     Value v = make_value(arg.value, 64, false);
@@ -10264,6 +10272,118 @@ bool object_value_arg(Sema* s, u32 node, Env env, TArg* out) {
     out->reserved = kArgObject;
     out->type = canonical(s, v.type) & ~kQualMask;
     out->value = v.object;
+    return true;
+}
+
+// Whether the lambda `lambda` names a parameter of a template it is written in (not one of its own, "[]<class T>").
+// *known: every one it names is bound in instance `inst`, to an argument that depends on nothing.
+static bool names_outer_template_param(Sema* s, u32 lambda, u32 inst, bool* known) {
+    *known = false;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[lambda];
+    u32 body = n.first;
+    while (body != 0 && p->nodes.data[body].next != 0) body = p->nodes.data[body].next;
+    if (body == 0) return true;
+    const u32 end = skip_group(s, p->nodes.data[body].tok, p->toks.count);
+    bool any = false;
+    for (u32 tok = n.tok; tok < end && tok < p->tok_ref.count; ++tok) {
+        const u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+        if (named == 0) continue;
+        const Decl& d = p->decls.data[named];
+        const bool param = d.kind == DeclKind::TemplateTypeParam || d.kind == DeclKind::TemplateValueParam || d.kind == DeclKind::TemplateTemplateParam;
+        if (!param || d.tok >= n.tok) continue;
+        any = true;
+        TArg given = {};
+        if (inst == 0 || !find_binding(s, inst, named, &given) || given.kind == ArgKind::Pack || arg_is_dependent(s, given)) return true;
+    }
+    *known = any;
+    return any;
+}
+
+// The closure `closure` (a kArgObject) as the pointer to a function it converts to, of type
+// `pointer` (0: its own function's, "+[] { return 4; }"): a kArgLambda. False if it does not.
+bool lambda_pointer_arg(Sema* s, const TArg& closure, QualType pointer, TArg* out) {
+    const QualType own = closure_function_type(s, closure.type);
+    if (pointer == 0) {
+        if (own == 0) return false;
+        pointer = type_pointer(s, own);
+    } else {
+        const Type to = canonical_type(s, pointer);
+        if (to.kind != TypeKind::Pointer || canonical_type(s, to.a).kind != TypeKind::Function) return false;
+        if (own == 0 ? lambda_generic(s, canonical_type(s, closure.type).a, canonical_type(s, closure.type).d) != 1
+                     : (canonical(s, own) & ~kQualMask) != (canonical(s, to.a) & ~kQualMask)) {
+            return false;
+        }
+    }
+    *out = {};
+    out->kind = ArgKind::Value;
+    out->reserved = kArgLambda;
+    out->type = canonical(s, pointer) & ~kQualMask;
+    out->value = u64{closure.type} | (closure.value << 32);
+    return true;
+}
+
+bool closure_value_arg(Sema* s, u32 node, Env env, TArg* out) {
+    const Parser* p = s->p;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    if (node == 0) return false;
+    if (p->nodes.data[node].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Plus) {
+        // ("+[] { return 4; }": the pointer it converts to.)
+        TArg closure = {};
+        return closure_value_arg(s, p->nodes.data[node].first, env, &closure) && closure.reserved == kArgObject && lambda_pointer_arg(s, closure, 0, out);
+    }
+    const Value nothing = make_value(0, 32, false);
+    if (const Node& name = p->nodes.data[node]; name.kind == NodeKind::Name && name.ref != 0) {
+        // (A parameter that is one, or a constexpr variable that holds one: that closure.)
+        const DeclKind kind = p->decls.data[name.ref].kind;
+        TArg given = {};
+        if (kind == DeclKind::TemplateValueParam && name.extra == name.tok && find_binding(s, env.inst, name.ref, &given) && given.kind == ArgKind::Value &&
+            (given.reserved == kArgLambda || (given.reserved == kArgObject && canonical_type(s, given.type).kind == TypeKind::Closure))) {
+            *out = given;
+            return true;
+        }
+        if (kind != DeclKind::Var || !(has_specifier(s, name.ref, Kw::constexpr_))) return false;
+        u32 decl = 0;
+        u32 inst = 0;
+        if (p->decls.data[name.ref].flags & kDeclLocal) {
+            decl = name.ref;
+            inst = env.inst;
+        } else if (!resolve_name_node(s, node, env, &decl, &inst)) {
+            return false;
+        }
+        QualType held = expr_decl_type(s, decl, inst);
+        if (held != 0 && is_unresolved(s, held) && (p->decls.data[decl].flags & kDeclLocal)) {
+            // (A local of a template's instance: the lambda it is initialized with, as callee_closure has it.)
+            u32 init = p->decls.data[decl].init;
+            while (init != 0 && p->nodes.data[init].kind == NodeKind::Paren) init = p->nodes.data[init].first;
+            if (init != 0 && p->nodes.data[init].kind == NodeKind::Lambda) held = type_closure(s, init, inst);
+        }
+        const Type c = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
+        if (c.kind != TypeKind::Closure || !lambda_captures_nothing(s, c.a)) return false;
+        *out = {};
+        out->kind = ArgKind::Value;
+        out->reserved = kArgObject;
+        out->type = canonical(s, held) & ~kQualMask;
+        out->value = persist_block(s, out->type, &nothing, 1);
+        if (s->argument_lambdas.find(c.a) == nullptr) s->argument_lambdas.put(c.a, kLambdaOfVariable);
+        return true;
+    }
+    if (p->nodes.data[node].kind != NodeKind::Lambda || env.of == 0 || !lambda_captures_nothing(s, node)) return false;
+    u32 fn = env.of;
+    while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
+    // (One that names a template's parameters is another lambda in each instance.)
+    bool known = false;
+    if (names_outer_template_param(s, node, env.inst, &known) && !known) return false;
+    const u32 inst = known ? env.inst : 0;
+    if (s->lambda_functions.find(node) == nullptr) s->lambda_functions.put(node, fn != 0 ? fn : env.of);
+    const QualType type = type_closure(s, node, inst);
+    type_argument_lambda(s, node, Env{inst, env.of});
+    *out = {};
+    out->kind = ArgKind::Value;
+    out->reserved = kArgObject;
+    out->type = type;
+    out->value = persist_block(s, type, &nothing, 1);
+    s->argument_lambdas.put(node, kLambdaWrittenThere);
     return true;
 }
 

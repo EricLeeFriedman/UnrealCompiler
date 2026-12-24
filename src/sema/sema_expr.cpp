@@ -7787,6 +7787,8 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     u32 row_size = 0;
     bool rows_told = true;
     QualType elems[8] = {};
+    u32 lengths[8] = {};
+    bool deep = false;  // one of them is a list that holds something
     u32 recorded = 0;
     u8 nulls = 0;
     // (The first initializer's type stands for the list's elements where an
@@ -7868,7 +7870,11 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
                 }
             }
             if (items == 0 || (list.list_lists != 0 && inner + 1 < list.list_lists)) list.list_lists = static_cast<u8>(inner + 1);
-            if (inner == 0 && recorded == items && recorded < 8) elems[recorded++] = 0;  // ("{}": recorded as 0)
+            if (recorded == items && recorded < 8) {
+                lengths[recorded] = inner;
+                deep = deep || inner != 0;
+                elems[recorded++] = 0;  // ("{}": recorded as 0)
+            }
             ++items;
             continue;
         }
@@ -7902,10 +7908,11 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         list.designated = tok_at(s, p->nodes.data[first].tok).ident;
     }
     list.list_uniform = uniform && items != 0 && canonical_type(s, list.type).builtin != Builtin::Void;
-    if (items >= 2 && items <= 8 && recorded == items) {
+    if (items >= 2 && items <= 8 && recorded == items && (!deep || list.list_lists == 0)) {
         // (Each initializer's type, for judging a constructor of a parameter's class.)
-        list.list_elems = s->type_lists.count + 1;
+        (deep ? list.list_deep_elems : list.list_elems) = s->type_lists.count + 1;
         for (u32 i = 0; i < recorded; ++i) s->type_lists.push(elems[i]);
+        for (u32 i = 0; deep && i < recorded; ++i) s->type_lists.push(lengths[i]);
         list.list_nulls = nulls;
     }
     if (row_count != 0 && list.list_lists != 0) {

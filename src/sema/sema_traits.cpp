@@ -1596,7 +1596,11 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
             u32 facts = 0;
             Expr given = expr_of_declared(s, from, false);
             bool known = given.type != 0 && class_facts(s, tt.a, tt.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedDtor));
-            OverloadResult made = known ? resolve_constructor(s, plain_to & ~kQualMask, &given, 1, true, false) : OverloadResult{};
+            // (What is no object of a class is given to the constructor by standard conversions only: a constructor that would need one of
+            // another class's first makes nothing of it, [over.best.ics]/4, "struct C { C(std::string); };" and a const char*.)
+            OverloadResult made = !known                          ? OverloadResult{}
+                                  : pf.kind == TypeKind::Record ? resolve_constructor(s, plain_to & ~kQualMask, &given, 1, true, false)
+                                                                : constructors_by_standard(s, plain_to & ~kQualMask, given);
             // (The copy it does not declare, chosen for an object of the class itself, is deleted
             // where it declares a move and no copy or a base or field cannot be copied.)
             if (made.kind == Overload::Chosen && made.implicit == kImplicitCopy && pf.kind == TypeKind::Record && pf.a == tt.a && pf.d == tt.d &&
@@ -1951,7 +1955,14 @@ static Answer members_assignable_walk(Sema* s, u32 def, u32 env, bool rvalue, bo
     const Parser* p = s->p;
     Why why = Why::None;
     Answer no = others ? Answer::Unknown : Answer::No;
-    if (p->decls.data[def].flags & kDeclUnion) return Answer::Unknown;
+    if (p->decls.data[def].flags & kDeclUnion) {
+        // A union is assigned bit for bit, where all it holds is.
+        u32 facts = 0;
+        if (!class_facts(s, def, env, &facts, &why, 0)) return Answer::Unknown;
+        const u32 against = kClassUnknown | kClassNonTrivialCopyAssign | kClassDeletedCopy | (rvalue ? kClassNonTrivialMoveAssign : 0u);
+        if (facts & against) return Answer::Unknown;
+        return facts & kClassReferenceOrConst ? no : Answer::Yes;
+    }
     Answer result = Answer::Yes;
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
@@ -2276,14 +2287,14 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
     OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
     if (r.kind == Overload::None && declares_copy_assignment_alone(s, cls, def, env)) return Answer::No;
     if (r.kind == Overload::None) {
-        // No operator= of its own, templates either: the copy and move assignments it is given
+        // No operator= of its own takes it: the copy and move assignments it is given
         // take an object made from the value, so it is assignable where it converts ("Val =
         // RRef&&" by "Val(const RRef&)"), and not where it does not.
         bool declares = false;
         bool can_move = false;
         bool templates = false;
         u32 facts = 0;
-        if (assignment_members(s, cls, &declares, &can_move, &templates) && !declares && !templates) {
+        if (assignment_members(s, cls, &declares, &can_move, &templates) && !declares) {
             if (expr_converts(s, operands[1], cls) == 1) return class_assignable(s, cls, 0, true, false, 0, false) == Answer::Yes ? Answer::Yes : Answer::Unknown;
             if (class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) &&
                 converts(s, source, cls, &why) == Answer::No) {
@@ -2299,7 +2310,8 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
     u8 access = d.reserved & kDeclAccessMask;
     if (access == kDeclPrivate || access == kDeclProtected) return Answer::Unknown;
     const DeclSyntax* fx = syntax_or_null(s, r.decl);
-    if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return Answer::Unknown;
+    // (A deleted one that takes the value as it is, before any the class is given, for which it would be converted.)
+    if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return r.worst == 1 ? Answer::No : Answer::Unknown;
     if (!(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return Answer::Yes;
     // ("= default": as the copy or the move it is, of an object converted to the class.)
     QualType type = decl_type(s, r.decl, r.inst);
@@ -2769,15 +2781,24 @@ static Answer own_assignment(Sema* s, Trait trait, QualType cls, bool rvalue) {
 
 static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, bool copy = false);
 
-// The same of an abstract base, which is made as a part of the class though no object of its own is: by the constructor it declares for
-// `from`, or by the one it is given.
-static Answer abstract_base_nothrow(Sema* s, const Type& base, QualType whole, QualType from, u32 depth, bool copy) {
+// The same of a base, which is made as a part of the class though no object of its own may be, abstract or with its constructors
+// protected: by the constructor it declares for `from`, or by the one it is given.
+static Answer base_nothrow(Sema* s, const Type& base, QualType whole, QualType from, u32 depth, bool copy) {
     MoveDeclared declared = {};
     if (!move_declared(s, base.a, base.d, &declared)) return Answer::Unknown;
     if (!declared.copy_or_move_ctor) return implicit_move_nothrow(s, base.a, base.d, depth + 1, copy || declared.anything);
     const Expr given = expr_of_declared(s, from, false);
     const OverloadResult r = given.type != 0 ? constructors_for(s, whole, &given, 1, false, false, true) : OverloadResult{};
-    return r.kind == Overload::Chosen && r.decl != 0 && function_never_throws(s, r.decl, r.inst) ? Answer::Yes : Answer::Unknown;
+    if (r.kind != Overload::Chosen || r.decl == 0) return Answer::Unknown;
+    if (function_never_throws(s, r.decl, r.inst)) return Answer::Yes;
+    // ("= default" on its first declaration throws nothing where the one it would be given does not.)
+    const DeclSyntax* sx = syntax_or_null(s, r.decl);
+    if (sx == nullptr || !(sx->extra & kSyntaxDefaulted) || (sx->extra & kSyntaxDeleted)) return Answer::Unknown;
+    const QualType type = decl_type(s, r.decl, r.inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c == 0) return Answer::Unknown;
+    const Type taken = canonical_type(s, s->type_lists.data[ft.b]);
+    return implicit_move_nothrow(s, base.a, base.d, depth + 1, taken.kind != TypeKind::RValueRef);
 }
 
 // Whether the move constructor a class is given (it declares none) throws nothing: where each
@@ -2813,14 +2834,20 @@ static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, bool
             QualType whole = type_record(s, t.a, t.d);
             QualType operands[2] = {whole, copy ? type_reference(s, whole | kQualConst, false) : type_reference(s, whole, true)};
             if (i < base_count && class_is_abstract(s, whole)) {
-                const Answer part = abstract_base_nothrow(s, t, whole, operands[1], depth, copy);
+                const Answer part = base_nothrow(s, t, whole, operands[1], depth, copy);
                 if (part == Answer::No) return part;
                 if (part == Answer::Unknown) result = part;
                 break;
             }
             Value v = {};
             Why inner = Why::None;
-            if (!trait_value(s, Trait::IsNothrowConstructible, operands, 2, &v, &inner)) {
+            const bool known = trait_value(s, Trait::IsNothrowConstructible, operands, 2, &v, &inner);
+            if (i < base_count && !(known && v.bits != 0)) {
+                // (No, or not told: its constructor may be one that only a class derived from it may call.)
+                const Answer part = base_nothrow(s, t, whole, operands[1], depth, copy);
+                if (part == Answer::Yes) break;
+            }
+            if (!known) {
                 result = Answer::Unknown;
             } else if (v.bits == 0) {
                 return Answer::No;
@@ -3992,12 +4019,12 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 result = Answer::No;
                 break;
             }
-            if (count >= 3 && count <= 9 && c0.kind == TypeKind::Record && !is_ref && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible)) {
+            if (count >= 3 && count <= 17 && c0.kind == TypeKind::Record && !is_ref && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible)) {
                 // A class from several arguments: yes if one of its constructors is chosen
                 // for values of those types, no if every constructor was seen and none takes them. Without
                 // throwing: where that constructor is declared noexcept, and its class's
                 // destructor does not throw.
-                Expr given[8] = {};
+                Expr given[16] = {};
                 bool typed = true;
                 for (u32 i = 1; i < count && typed; ++i) {
                     given[i - 1] = expr_of_declared(s, types[i], false);

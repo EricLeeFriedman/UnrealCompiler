@@ -90,6 +90,7 @@ struct DeclaredSpecials {
 UC_ASSERT_PLAIN_DATA(DeclaredSpecials);
 
 static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout);
+static bool implicitly_declared(const DeclaredSpecials& d, u32 kind);
 
 namespace {
 
@@ -418,11 +419,14 @@ enum : u32 {
 // The labels a function may have (C's, a goto to each, as SQLite's interpreter loop has them).
 const u32 kMaxGotoLabels = 128;
 
+// The case labels of the switches being generated, one in another.
+const u32 kMaxCases = 16384;
+
 // The stacks of a function being generated whose entries are read only below their counts (in
 // Emit) and written in full when pushed: most of Emit's size, which emit_clear leaves as it is.
 struct EmitStacks {
-    u32 case_nodes[4096];   // the Case and Default nodes of the switches being generated, innermost last
-    u32 case_labels[4096];  //   (Emit::case_count)
+    u32 case_nodes[kMaxCases];   // the Case and Default nodes of the switches being generated, innermost last
+    u32 case_labels[kMaxCases];  //   (Emit::case_count)
     u32 goto_chain[kMaxGotoLabels][16];        // for a label reached: the statements it is in, outermost first,
     u32 goto_chain_clean[kMaxGotoLabels][16];  //   with the objects alive where each began (Emit::goto_depth)
     Str temp_at[kMaxTemps];  // (Emit::temp_count) the temporaries of the expression being generated that have destructors to run
@@ -502,6 +506,14 @@ struct HeldPack {
     u32 type_at;     // their types in Sema::type_lists
 };
 UC_ASSERT_PLAIN_DATA(HeldPack);
+
+// The statement that case labels stand before: `node` itself, or what follows the last of "case 1: case 2: case 3:". Each label is the
+// statement of the one before it, and thousands are written in a row (Clang's switches over its builtins), deeper than the walks go. What a
+// walk looks for is not in their values, which are constants.
+inline u32 past_case_labels(const Parser* p, u32 node) {
+    while (p->nodes.data[node].last != 0 && (p->nodes.data[node].kind == NodeKind::Case || p->nodes.data[node].kind == NodeKind::Default)) node = p->nodes.data[node].last;
+    return node;
+}
 
 struct Emit {
     Module* m;
@@ -4619,6 +4631,19 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             return;
         }
     }
+    if (!body && e->moving) {
+        // A class that declares a copy or a destructor, even "= default", has no move: a move of it, and so of each of its parts, is a copy.
+        const DeclaredSpecials declared = declared_specials(s, &layout);
+        const u32 copy = assign ? kSpecialCopyAssign : kSpecialCopy;
+        const u32 move = assign ? kSpecialMoveAssign : kSpecialMove;
+        if (declared.decl[move] == 0 && !implicitly_declared(declared, move) && !declared.deleted[copy]) {
+            e->part = part;
+            e->moving = false;
+            copy_object(e, to, from, type, assign, depth);
+            e->moving = true;
+            return;
+        }
+    }
     if (layout.flags & kLayoutUnion) {
         // A union with no copy of its own: its bytes, as the implicit one that the language
         // gives one copyable at all copies them.
@@ -7909,6 +7934,13 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
         if (!body_callee(&e->typer, named, &decl, &inst)) return fail(e, "a pointer to a member function template's specialization not chosen");
     }
     if (p->decls.data[decl].kind != DeclKind::Function) return fail(e, "a pointer to a member function that is not named");
+    // (Given to a constructor's "const F&": the one of several functions of the name that was chosen for it.)
+    u32 chosen = 0;
+    u32 chosen_inst = 0;
+    if (body_callee(&e->typer, named, &chosen, &chosen_inst) && p->decls.data[chosen].kind == DeclKind::Function && p->decls.data[chosen].name == p->decls.data[decl].name) {
+        decl = chosen;
+        inst = chosen_inst;
+    }
     return member_function_value(e, decl, inst, type);
 }
 
@@ -18787,6 +18819,11 @@ void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualTyp
         bool direct = in != nullptr && (in->kind == NodeKind::ParenInit || in->kind == NodeKind::InitList);
         construct_into(e, field_type & ~kQualMask, fd.init, direct, address);
     } else if (kind == TypeKind::Array) {
+        // ("char Name[4] = "foo"": the literal without braces, as "{"foo"}".)
+        if (literal_for_array(e, fd.init, field_type) != 0) {
+            array_items_into(e, fd.init, address, field_type, true);
+            return;
+        }
         if (p->nodes.data[fd.init].kind != NodeKind::InitList) {
             fail(e, "an array member with an initializer that is not a list");
             return;
@@ -20467,6 +20504,7 @@ static Val expr_here(Emit* e, u32 node);
 // Whether the body at `node` has a co_await, co_yield or co_return of its own (not a lambda's).
 static bool has_coroutine_operator(const Parser* p, u32 node, u32 depth) {
     if (node == 0 || depth > kTreeDepth) return false;
+    node = past_case_labels(p, node);
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::CoAwait || n.kind == NodeKind::CoYield || n.kind == NodeKind::CoReturn) return true;
     if (n.kind == NodeKind::DeclStmt) {
@@ -23367,6 +23405,7 @@ bool variable_array_size(Emit* e, QualType type, Val* size) {
 // initializer names counts: the nodes of a DeclStmt's variables are looked into.)
 bool names_declaration(const Parser* p, u32 node, u32 decl, u32 depth) {
     if (node == 0 || depth > kTreeDepth) return node != 0;
+    node = past_case_labels(p, node);
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Name && n.ref == decl) return true;
     if (n.kind == NodeKind::DeclStmt) {
@@ -25046,16 +25085,22 @@ void range_for_statement(Emit* e, u32 node) {
     begin_block(e, top);
     Str more = {};
     if (rf.differ_fn == 0 && rf.it_bool_fn != 0) {
-        // Each a bool by its conversion function, the two compared.
-        QualType bool_type = type_builtin(s, Builtin::Bool);
-        Val a = call_given(e, node, rf.it_bool_fn, rf.it_bool_inst, bool_type, &it, 1, Str{});
+        // Each a number or a pointer by its conversion function, the two compared.
+        Val a = call_given(e, node, rf.it_bool_fn, rf.it_bool_inst, rf.compared, &it, 1, Str{});
         if (e->why != nullptr) return;
-        Str a_bit = to_scalar(e, a.is_lvalue ? load(e, a) : a, Scalar{kBool, 8, false}, false);
-        Val b = call_given(e, node, rf.end_bool_fn, rf.end_bool_inst, bool_type, &end, 1, Str{});
+        if (a.is_lvalue) a = load(e, a);
+        const bool is_bool = a.scalar.kind == kBool;
+        Str a_text = is_bool ? to_scalar(e, a, Scalar{kBool, 8, false}, false) : a.text;
+        Val b = call_given(e, node, rf.end_bool_fn, rf.end_bool_inst, rf.compared, &end, 1, Str{});
         if (e->why != nullptr) return;
-        Str b_bit = to_scalar(e, b.is_lvalue ? load(e, b) : b, Scalar{kBool, 8, false}, false);
+        if (b.is_lvalue) b = load(e, b);
+        Str b_text = is_bool ? to_scalar(e, b, Scalar{kBool, 8, false}, false) : b.text;
         more = temp_name(e);
-        putf(e->out, "  %.*s = xor i1 %.*s, %.*s\n", S(more), S(a_bit), S(b_bit));
+        if (is_bool) {
+            putf(e->out, "  %.*s = xor i1 %.*s, %.*s\n", S(more), S(a_text), S(b_text));
+        } else {
+            putf(e->out, "  %.*s = icmp ne %s %.*s, %.*s\n", S(more), a.scalar.kind == kPointer ? "ptr" : mem_type(a.scalar), S(a_text), S(b_text));
+        }
         flush_temps(e);
     } else if (rf.differ_fn == 0) {
         Val a = load(e, it);
@@ -25661,6 +25706,7 @@ static void find_addressed_labels(Emit* e, u32 node, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (node == 0 || depth > kTreeDepth || e->why != nullptr) return;
+    node = past_case_labels(p, node);
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Lambda) return;
     if (n.kind == NodeKind::Unary && tok_at(s, n.tok).kind == Tok::AmpAmp && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name) {
@@ -26190,15 +26236,25 @@ void statement_inner(Emit* e, u32 node) {
         case NodeKind::Default: {
             // Its label was given when the switch began.
             u32 label = kNoLabel;
+            u32 place = 0;
             for (u32 i = e->case_count; i-- > 0 && label == kNoLabel;) {
-                if (e->stacks.case_nodes[i] == node) label = e->stacks.case_labels[i];
+                if (e->stacks.case_nodes[i] != node) continue;
+                label = e->stacks.case_labels[i];
+                place = i;
             }
             if (label == kNoLabel) {
                 fail(e, "a case outside a switch");
                 return;
             }
             begin_block(e, label);
-            statement(e, n.last);
+            // (Those after it, "case 1: case 2: ...", were given theirs right after it.)
+            u32 inner = n.last;
+            for (; inner != 0 && (p->nodes.data[inner].kind == NodeKind::Case || p->nodes.data[inner].kind == NodeKind::Default); inner = p->nodes.data[inner].last) {
+                if (p->nodes.data[inner].tok != 0) e->at_tok = p->nodes.data[inner].tok;
+                debug_at(e, p->nodes.data[inner].tok);
+                begin_block(e, e->stacks.case_labels[++place]);
+            }
+            statement(e, inner);
             return;
         }
         case NodeKind::Try: try_statement(e, node); return;
@@ -26425,6 +26481,61 @@ struct CaseRanges {
 };
 UC_ASSERT_PLAIN_DATA(CaseRanges);
 
+// Gives the label of the Case or Default statement `node`, for the switch whose cases are being collected.
+static void collect_label(Emit* e, u32 node, Scalar sc, u32* default_label, CaseRanges* ranges) {
+    const Parser* p = e->s->p;
+    const Node& n = p->nodes.data[node];
+    if (e->case_count == kMaxCases) {
+        fail(e, "a switch with this many cases");
+        return;
+    }
+    u32 label = e->labels++;
+    e->stacks.case_nodes[e->case_count] = node;
+    e->stacks.case_labels[e->case_count++] = label;
+    if (n.kind == NodeKind::Default) {
+        *default_label = label;
+    } else {
+        Value value = {};
+        Value high = {};
+        Why why = Why::None;
+        u32 high_node = n.op != 0 && n.first != 0 ? p->nodes.data[n.first].next : 0;
+        // (In a generic lambda, "case sizeof(x):": read with this call's types.)
+        const bool bind = (e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0;
+        const u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
+        const bool known = eval_number_node(e->s, n.first, e->typer.env, &value, &why) && (n.op == 0 || eval_number_node(e->s, high_node, e->typer.env, &high, &why));
+        e->s->pack_subs.truncate(e->s->pack_subs.count - pushed);
+        if (!known) {
+            fail(e, "a case whose value is not known here");
+            return;
+        }
+        u64 bits = constant_bits(value, sc);
+        if (n.op == 0) {
+            putf(e->out, "    %s %llu, label %%L%u\n", reg_type(sc), static_cast<unsigned long long>(bits), label);
+        } else {
+            // GNU's "case low ... high": each value, or past a few the range tested apart.
+            u64 mask = sc.bits >= 64 ? ~0ull : (1ull << sc.bits) - 1;
+            u64 span = (constant_bits(high, sc) - bits) & mask;  // (as the switch's type has them)
+            u64 top = constant_bits(high, sc);
+            u32 shift = sc.bits >= 64 ? 0 : 64 - sc.bits;
+            bool empty = sc.is_signed ? static_cast<i64>(top << shift) < static_cast<i64>(bits << shift) : top < bits;
+            if (empty) {
+                // (An empty range matches nothing.)
+            } else if (span < 64) {
+                for (u64 k = 0; k <= span; ++k) {
+                    putf(e->out, "    %s %llu, label %%L%u\n", reg_type(sc), static_cast<unsigned long long>((bits + k) & mask), label);
+                }
+            } else if (ranges->count == 32) {
+                fail(e, "a switch with this many wide case ranges");
+                return;
+            } else {
+                ranges->low[ranges->count] = bits;
+                ranges->span[ranges->count] = span;
+                ranges->label[ranges->count++] = label;
+            }
+        }
+    }
+}
+
 // The Case and Default statements of a switch's body, not those of a switch inside it: each
 // gets a label, and a Case's value is written into the switch's list (a range's values, or for
 // a wide one an entry in `ranges`).
@@ -26438,56 +26549,13 @@ void collect_cases(Emit* e, u32 node, Scalar sc, u32* default_label, CaseRanges*
         return;
     }
     if (n.kind == NodeKind::Case || n.kind == NodeKind::Default) {
-        if (e->case_count == 4096) {
-            fail(e, "a switch with this many cases");
-            return;
+        collect_label(e, node, sc, default_label, ranges);
+        // ("case 1: case 2: ...", each in the one before it: as many as are written.)
+        u32 inner = n.last;
+        for (; e->why == nullptr && inner != 0 && (p->nodes.data[inner].kind == NodeKind::Case || p->nodes.data[inner].kind == NodeKind::Default); inner = p->nodes.data[inner].last) {
+            collect_label(e, inner, sc, default_label, ranges);
         }
-        u32 label = e->labels++;
-        e->stacks.case_nodes[e->case_count] = node;
-        e->stacks.case_labels[e->case_count++] = label;
-        if (n.kind == NodeKind::Default) {
-            *default_label = label;
-        } else {
-            Value value = {};
-            Value high = {};
-            Why why = Why::None;
-            u32 high_node = n.op != 0 && n.first != 0 ? p->nodes.data[n.first].next : 0;
-            // (In a generic lambda, "case sizeof(x):": read with this call's types.)
-            const bool bind = (e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0;
-            const u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
-            const bool known = eval_number_node(e->s, n.first, e->typer.env, &value, &why) && (n.op == 0 || eval_number_node(e->s, high_node, e->typer.env, &high, &why));
-            e->s->pack_subs.truncate(e->s->pack_subs.count - pushed);
-            if (!known) {
-                fail(e, "a case whose value is not known here");
-                return;
-            }
-            u64 bits = constant_bits(value, sc);
-            if (n.op == 0) {
-                putf(e->out, "    %s %llu, label %%L%u\n", reg_type(sc), static_cast<unsigned long long>(bits), label);
-            } else {
-                // GNU's "case low ... high": each value, or past a few the range tested apart.
-                u64 mask = sc.bits >= 64 ? ~0ull : (1ull << sc.bits) - 1;
-                u64 span = (constant_bits(high, sc) - bits) & mask;  // (as the switch's type has them)
-                u64 top = constant_bits(high, sc);
-                u32 shift = sc.bits >= 64 ? 0 : 64 - sc.bits;
-                bool empty = sc.is_signed ? static_cast<i64>(top << shift) < static_cast<i64>(bits << shift) : top < bits;
-                if (empty) {
-                    // (An empty range matches nothing.)
-                } else if (span < 64) {
-                    for (u64 k = 0; k <= span; ++k) {
-                        putf(e->out, "    %s %llu, label %%L%u\n", reg_type(sc), static_cast<unsigned long long>((bits + k) & mask), label);
-                    }
-                } else if (ranges->count == 32) {
-                    fail(e, "a switch with this many wide case ranges");
-                    return;
-                } else {
-                    ranges->low[ranges->count] = bits;
-                    ranges->span[ranges->count] = span;
-                    ranges->label[ranges->count++] = label;
-                }
-            }
-        }
-        collect_cases(e, n.last, sc, default_label, ranges, depth + 1);  // "case 1: case 2: ..."
+        collect_cases(e, inner, sc, default_label, ranges, depth + 1);
         return;
     }
     switch (n.kind) {
@@ -26643,6 +26711,7 @@ static void walk_returns(Emit* e, NamedReturns* w, u32 node, u32 depth) {
         w->too_many = true;
         return;
     }
+    node = past_case_labels(p, node);
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Lambda) return;  // (its return statements are its own function's)
     if (n.kind == NodeKind::DeclStmt) {
@@ -26722,6 +26791,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
     Sema* s = e->s;
     const Typer* outer = s->emit_typer;
     s->emit_typer = &e->typer;
+    node = past_case_labels(s->p, node);
     // (The function's body, at no depth, is no block of its own.)
     NodeKind kind = s->p->nodes.data[node].kind;
     bool is_block = depth != 0 ? has_own_scope(kind) : kind == NodeKind::Handler;
@@ -27182,6 +27252,7 @@ static bool member_of_explicit_specialization(Sema* s, u32 decl) {
     for (u32 scope = d.scope; p->scopes.data[scope].kind == ScopeKind::Class;) {
         const u32 owner = p->scopes.data[scope].owner;
         if (owner == 0) return false;
+        if (p->decls.data[owner].reserved & kClassForInstance) return true;  // "template <> class R<int>::In { ... };"
         if (p->decls.data[owner].flags & (kDeclSpecialization | kDeclTemplated)) {
             return !(p->decls.data[owner].flags & kDeclTemplated) && is_explicit_specialization(s, owner);
         }
@@ -27453,6 +27524,10 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
         const Node& in = p->nodes.data[init];
         if (kind == TypeKind::Array) {
             // ("Pad()": nothing in the parentheses, zeros.)
+            if (literal_for_array(e, init, field_type) != 0) {  // ("char Name[4] = "foo"", in the class)
+                array_items_into(e, init, address, field_type, true);
+                continue;
+            }
             bool empty = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first == 0;
             // ("Name("012")": an array of characters made from a string literal in parentheses, as "{"012"}".)
             u32 text = in.first;
@@ -27810,6 +27885,7 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         fail(e, "statements nested this deep");
         return;
     }
+    node = past_case_labels(p, node);
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Lambda) list_captures(e, lambda, node, first, depth);
     // (An operand that is not evaluated captures nothing, "sizeof(t)".)
@@ -28088,6 +28164,7 @@ bool names_this(Emit* e, u32 node, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (node == 0 || depth > kTreeDepth) return node != 0;
+    node = past_case_labels(p, node);
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::This) return true;
     // (An operand that is not evaluated captures nothing: that of "sizeof", "alignof", "noexcept",
@@ -28583,6 +28660,7 @@ bool closures_in_args(Emit* e, QualType type, u32 depth) {
 void prepare_lambdas(Emit* e, u32 node, u32 depth, bool functions) {
     const Parser* p = e->s->p;
     if (node == 0 || depth > kTreeDepth || e->why != nullptr) return;
+    node = past_case_labels(p, node);
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Lambda) {
         const i32 made = lambda_info(e, node);
@@ -37733,10 +37811,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // (Or of a class inside one: "template <> thread_local FMallocBinned3::FPerThreadFreeBlockLists*
         // FMallocBinned3::FPerThreadFreeBlockLists::ThreadSingleton = nullptr;".)
         // (Or a static member of a class template's explicit specialization, "const PMatrix<float,
-        // 3, 3> PMatrix<float, 3, 3>::Zero = ...;": a variable of that instance, defined here.)
+        // 3, 3> PMatrix<float, 3, 3>::Zero = ...;": a variable of that instance, defined here. Or one of a partial specialization's
+        // instance, "template <> int Info<A*>::Empty = 5;".)
         u32 data_owner = where == ScopeKind::Class ? p->scopes.data[d.scope].owner : 0;
         if (where == ScopeKind::Class && d.parent != data_owner && !(d.flags & kDeclTemplated) &&
-            ((p->decls.data[data_owner].flags & kDeclTemplated) || decl_is_dependent(s, data_owner) || member_of_explicit_specialization(s, decl))) {
+            ((p->decls.data[data_owner].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, data_owner))) {
             u32 member_inst = specialized_member_inst(s, decl);
             QualType type = member_inst != 0 ? decl_type(s, decl, member_inst) : 0;
             // (One with no initializer only declares the specialization, "template <> const

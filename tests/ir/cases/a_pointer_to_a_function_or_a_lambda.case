@@ -1,0 +1,11 @@
+// "c ? pointer : lambda", of a lambda that captures nothing: the pointer its conversion gives
+struct Dg { int v; };
+typedef void (*H)(const Dg&, void*);
+int seen;
+int take(int n, H h) { Dg d{n}; if (h) h(d, &seen); return seen; }
+template <class T> int twice(T f) { return f(2) + f(3); }
+int a1(H h) { auto drop = [](const Dg& d, void* p) { *static_cast<int*>(p) += d.v; }; return take(3, h ? h : drop); }
+int a2(H h) { auto drop = [](const Dg& d, void* p) { *static_cast<int*>(p) += d.v; }; auto go = [&](int n) { auto r = take(n, h ? h : drop); return r; }; return go(4); }
+int a3(H h) { auto drop = [](const Dg& d, void* p) { *static_cast<int*>(p) += d.v; }; auto go = [&](int n) { for (int i = 0; i < 2; ++i) { auto r = take(n, h ? h : drop); static_cast<void>(r); } }; go(4); return seen; }
+void other(const Dg& d, void* p) { *static_cast<int*>(p) += 100 * d.v; }
+int run() { return a1(nullptr) + a2(nullptr) * 10 + a3(other); }

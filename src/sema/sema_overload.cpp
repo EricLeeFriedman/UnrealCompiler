@@ -629,8 +629,13 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 // its elements each needed too, more than one argument in all.)
                 continue;
             }
-            if (ft.kind != TypeKind::Function || pack || count != ft.c) {
+            // (A pack that has one element here, or none: the parameters are those of the function's type.)
+            if (ft.kind != TypeKind::Function || (pack ? ft.c < count : count != ft.c)) {
                 unknown = true;
+                continue;
+            }
+            if (ft.c == 0 && (ft.flags & kTypeVariadic) && base_self == 0 && !has_trailing_requires(s, x)) {
+                any = true;  // "Ignore(...)": by the ellipsis, which takes anything
                 continue;
             }
             if (ft.c == 0 || needed > 1) continue;
@@ -1903,7 +1908,17 @@ static bool list_in_list_may_make(Sema* s, QualType target, u32 inner, QualType 
         u32 param = p->decls.data[fn].first_child;
         while (param != 0 && p->decls.data[param].kind != DeclKind::Param) param = p->decls.data[param].next;
         if (param == 0) return true;
-        QualType first = decl_type(s, param, env);
+        QualType first = 0;
+        if (d.kind == DeclKind::Function && (p->decls.data[param].flags & kDeclPack)) {
+            // ("P(const Params&... ps)" of a class template's own pack: as many parameters as this class has.)
+            const QualType whole = decl_type(s, fn, env);
+            const Type ft = whole != 0 && !is_unresolved(s, whole) ? canonical_type(s, whole) : Type{};
+            if (ft.kind != TypeKind::Function) return true;
+            if (ft.c != 1) continue;
+            first = s->type_lists.data[ft.b];
+        } else {
+            first = decl_type(s, param, env);
+        }
         if (first == 0) return true;
         first = canonical(s, first);
         const Type rt = type_of(s, first);
@@ -2154,7 +2169,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if ((canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) return conv_of(Rank::Exact);
                 // (A pointer makes no number but a bool: "uint64" given {StaticStruct()}.)
                 TypeKind from_kind = canonical_type(s, arg.type).kind;
-                if ((from_kind == TypeKind::Pointer || from_kind == TypeKind::MemberPointer) && type_of(s, target).builtin != Builtin::Bool) return conv_of(Rank::None);
+                if ((from_kind == TypeKind::Pointer || from_kind == TypeKind::MemberPointer || from_kind == TypeKind::Array) && type_of(s, target).builtin != Builtin::Bool) return conv_of(Rank::None);
                 // (An object of a class with no conversion function to a number or a pointer
                 // makes none, "bool" given {FName}.)
                 if (canonical_type(s, arg.type).kind == TypeKind::Record) {
@@ -2363,10 +2378,12 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             u32 fn = 0;
             u32 fn_inst = 0;
             if (ft.kind == TypeKind::Record && scalar_conversion(s, from, false, kConvertAny, &fn, &fn_inst) == 0) return conv_of(Rank::None);
-            if (ft.kind == TypeKind::Builtin || ft.kind == TypeKind::Enum || ft.kind == TypeKind::Pointer || ft.kind == TypeKind::MemberPointer) {
+            if (ft.kind == TypeKind::Builtin || ft.kind == TypeKind::Enum || ft.kind == TypeKind::Pointer || ft.kind == TypeKind::MemberPointer || ft.kind == TypeKind::Array) {
                 Expr element = list_element(s, arg);
                 element.is_null = arg.list_zero;
                 Conv c = convert(s, element, target & ~kQualMask, false, false, 0);
+                // (Not told here that it is a string literal, which converts to "char*" too.)
+                if (c.rank == Rank::None && ft.kind == TypeKind::Array && target_kind == TypeKind::Pointer) return conv_of(Rank::Unknown);
                 if (c.to_bool) return conv_of(Rank::Unknown);
                 c.is_ref = is_ref;
                 c.rref = tc.kind == TypeKind::RValueRef;
@@ -2418,8 +2435,16 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 }
                 known = !worst.list_not_judged;
             }
-            // (Up to eight elements are recorded, or all are alike.)
+            // (Up to kMaxListElems elements are recorded, or all are alike.)
             bool each = arg.list_elems != 0 && arg.list_count > 1;
+            // (Some of them lists and some not, "{{a, b}, 3}": those that are not may rule it out.)
+            for (u32 i = 0; known && arg.list_deep_elems != 0 && i < arg.list_count; ++i) {
+                const QualType held = s->type_lists.data[arg.list_deep_elems - 1 + i];
+                if (held == 0) continue;
+                Expr one = expr_of_declared(s, held, false);
+                one.is_null = ((arg.list_nulls >> i) & 1u) != 0;
+                if (convert(s, one, element_arg.type, true, false, 0).rank == Rank::None) return conv_of(Rank::None);
+            }
             for (u32 i = 0; known && arg.list_lists == 0 && i < (each ? arg.list_count : min_of<u32>(arg.list_count, 1)); ++i) {
                 QualType held = each ? s->type_lists.data[arg.list_elems - 1 + i] : arg.type;
                 if (held == 0 || is_unresolved(s, held) || canonical_type(s, held).builtin == Builtin::Void) {
@@ -4773,6 +4798,7 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     for (u32 i = 0; i < count; ++i) {
         if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) return out;
     }
+    if (s->p->before_cxx20) with_reversed = false;
     // Remembered: the same operator meets the same operand types over and over, and each time
     // every operator function of that name in sight is a candidate. The answer depends on the
     // operands and on the namespace the expression is in, which is where lookup starts.

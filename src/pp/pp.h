@@ -202,6 +202,10 @@ UC_ASSERT_PLAIN_DATA(PpOptions);
 // 202311 or more.
 bool pp_is_c23(const PpOptions& options);
 
+// Whether the translation unit is C++17 or earlier: C++, and the "#define _MSVC_LANG" of its predefines gives less than 202002. (Not
+// __cplusplus, which is 199711 in every C++ unless /Zc:__cplusplus is given. With neither it is C++20.)
+bool pp_before_cxx20(const PpOptions& options);
+
 struct PpDiag {
     u32 loc;
     Str message;

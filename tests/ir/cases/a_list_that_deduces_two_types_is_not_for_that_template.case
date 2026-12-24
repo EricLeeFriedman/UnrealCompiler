@@ -1,0 +1,9 @@
+// operator=(std::initializer_list<U>) given a pointer and a number: no U, so the class's constructor makes an object of the list.
+namespace std { template <class E> class initializer_list { const E* b; unsigned long long n; public: const E* begin() const { return b; } const E* end() const { return b + n; } unsigned long long size() const { return n; } }; }
+template <class A, class B> struct same { static constexpr bool value = false; }; template <class A> struct same<A, A> { static constexpr bool value = true; };
+template <bool B, class T> struct en {}; template <class T> struct en<true, T> { typedef T type; };
+template <class T> struct AR { const T* d; unsigned long long n; AR() : d(nullptr), n(0) {} AR(const T* p, unsigned long long k) : d(p), n(k) {} AR(const T* b, const T* e) : d(b), n(e - b) {}
+  AR(std::initializer_list<T> l) : d(l.begin()), n(l.size()) {}
+  template <class U> typename en<same<U, T>::value, AR<T>>::type& operator=(U&&) = delete;
+  template <class U> typename en<same<U, T>::value, AR<T>>::type& operator=(std::initializer_list<U>) = delete; };
+int run() { const char* p = "abcdefg"; unsigned long long n = 3; AR<char> a; a = {n ? p : nullptr, n}; int r = int(a.n) * 10 + a.d[2]; a = {p, p + 5}; return r * 10 + int(a.n); }

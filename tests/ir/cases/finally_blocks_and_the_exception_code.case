@@ -1,0 +1,43 @@
+extern "C" void RaiseException(unsigned long, unsigned long, unsigned long, const unsigned long long*);
+extern "C" int _abnormal_termination(void);
+extern "C" unsigned long __cdecl _exception_code(void);
+int log_;
+void note(int x) { log_ = log_ * 7 + x; }
+void boom() { RaiseException(0xE0000001, 0, 0, 0); }
+struct S {
+  int m;
+  int f(int a) {
+    int x = a;
+    __try { note(x); x++; } __finally { note(x + m + _abnormal_termination()); }
+    return x;
+  }
+};
+int ret(int a) { __try { if (a) return a + 1; note(a); } __finally { note(1 + _abnormal_termination()); } return 0; }
+void loop(int n) {
+  for (int i = 0; i < n; i++) {
+    __try {
+      if (i == 1) continue;
+      if (i == 2) __leave;
+      if (i == 3) break;
+      note(i);
+    } __finally { note(i + _abnormal_termination()); }
+  }
+}
+int through() {
+  int k = 0;
+  __try {
+    __try { __try { boom(); } __finally { k += _abnormal_termination(); } } __finally { int twice = k * 2; k += twice; }
+  } __except (_exception_code() == 0xE0000001 ? 1 : 0) {
+    k += (int)(_exception_code() & 0xff) * 10;
+    __try { note(k); } __finally { k++; }
+  }
+  return k;
+}
+template <class T> int in_template(T v) { int r = 0; __try { r = (int)v; } __finally { r += 3; } return r; }
+int run() {
+  S s{4};
+  int a = s.f(2) + ret(0) * 10 + ret(5) * 100;
+  loop(5);
+  a += through() * 1000 + in_template(2.5) + in_template('a');
+  return a + log_ * 3;
+}

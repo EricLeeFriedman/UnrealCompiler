@@ -1,0 +1,18 @@
+namespace std { struct destroying_delete_t { explicit destroying_delete_t() = default; }; enum class align_val_t : unsigned long long {}; }
+int ended = 0, got = 0;
+struct A { int v; ~A() { ++ended; } void operator delete(A* p, std::destroying_delete_t) { got += p->v; ::operator delete(p); } };
+struct Big { int v[5]; void operator delete(Big* p, std::destroying_delete_t, unsigned long long n) { got += (int)n; ::operator delete(p); } };
+struct B { int tag; virtual ~B() { ++ended; } void operator delete(B* p, std::destroying_delete_t) { got += p->tag; p->~B(); ::operator delete(p); } };
+struct D : B { int extra = 3; ~D() { ended += 10; } };
+struct First { long long pad = 1; };
+struct Tagged { int tag = 5; void operator delete(Tagged* p, std::destroying_delete_t); };
+struct Both : First, Tagged { int more = 2; };
+void Tagged::operator delete(Tagged* p, std::destroying_delete_t) { Both* whole = static_cast<Both*>(p); got += p->tag + (int)whole->pad * 10 + whole->more * 100; ::operator delete(whole); }
+int run() {
+    A* a = new A{5}; delete a;
+    A* none = nullptr; delete none;
+    delete new Big{{1}};
+    B* p = new D; p->tag = 40; delete p;
+    delete new Both;
+    return got * 100 + ended;
+}

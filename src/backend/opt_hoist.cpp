@@ -172,7 +172,7 @@ bool may_overlap(const Hoist* h, const Place& a, const Place& b) {
     // (The same base is the same address in every round only if it does not change, which that of a load that moves does not.)
     if (a.base == b.base) return b.size > u64{1} << 40 || (a.offset < b.offset + static_cast<i64>(b.size) && b.offset < a.offset + static_cast<i64>(a.size));
     if (!a.object || !b.object || a.object == b.object) return true;
-    return !(is_distinct(h, a.object) && is_distinct(h, b.object));
+    return !are_apart(h->o->m, h->in.insts, a.object, b.object);
 }
 
 void find_writes(Hoist* h, u32 loop) {

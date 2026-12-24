@@ -18,6 +18,8 @@ namespace {
 
 constexpr u32 MAX_PARTS = 64;             // of one slot; with more it stays in memory
 constexpr u64 MAX_COPY = 128;             // bytes a memcpy to or from a slot may have to be done piece by piece
+constexpr u32 MOST_LEFT_BY = 4;          // ways to a block that what they left in memory is looked at of
+constexpr u32 MOST_LEFT = 8;             // places in memory of which each way has left another value
 constexpr u32 MAX_KNOWN = 32;             // places in memory whose content is remembered
 constexpr i64 ANYWHERE = INT64_MIN;       // an offset that is not known
 constexpr u32 MAX_MEMBERS = 8;            // of a struct that is loaded or stored as one value and gets into parts
@@ -98,6 +100,7 @@ struct Rebuild {
     u32* arrived;       // by place: how many edges to it are written
     u64* first_incoming;  // by place: for each edge in the order they are written, the place it is from and the phis' values
     u32* phi_count;     // by place: phis of `in`, then parts
+    u32* phi_home;      // by instruction of `in` that is a phi: its block
     u32* in_phis;
     Operand* incoming;
     Array<HeaderPhi> headers;
@@ -799,6 +802,7 @@ Operand reuse(Rebuild* r, u32 at) {
 
 Operand load_whole(Rebuild* r, const Inst& inst);
 Operand choose_lanes(Rebuild* r, const Inst& inst);
+Operand turn_signs(Rebuild* r, const Inst& inst);
 
 Operand make(Rebuild* r, u8 op, TypeId type, Operand a, Operand b);
 
@@ -824,6 +828,52 @@ bool compare_in_place(Rebuild* r, u32 at) {
     again.a = in_place;
     again.b = int_operand(m, cmp.type, wanted << by);
     put(r, again);
+    return true;
+}
+
+// What `o` is the remainder of when divided by a power of two, `by`, with a sign: a division, or what one was written as
+// (`write_remainder`). 0 when it is not one.
+Operand remainder_of(const Rebuild* r, Operand o, TypeId t, i64* by) {
+    const Inst* insts = r->out->insts.data;
+    if (!is_value(o) || r->m->types.data[t].kind != TY_INT) return 0;
+    const Inst& x = insts[op_payload(o) - 1];
+    if (x.op == OP_SREM && int_value(r->m, x.b, t, by) && *by > 1 && is_pow2(static_cast<u64>(*by))) return x.a;
+    if (x.op != OP_SUB || !is_value(x.b)) return 0;
+    const Inst& whole = insts[op_payload(x.b) - 1];
+    i64 up = 0;
+    if (whole.op != OP_SHL || !is_value(whole.a) || !int_value(r->m, whole.b, t, &up)) return 0;
+    const Inst& quotient = insts[op_payload(whole.a) - 1];
+    return quotient.op == OP_SDIV && quotient.a == x.a && int_value(r->m, quotient.b, t, by) && *by > 1 && up == std::countr_zero(static_cast<u64>(*by)) && up < 63 ? x.a : 0;
+}
+
+// A remainder that is less than nothing where the number is, and that is only compared with zero or shifted by, is some of
+// the number's bits: as many as no shift is by fewer than none ("1 << (index % 32)"), or by "32 - index % 32". The last instruction, written again.
+bool use_low_bits(Rebuild* r, u32 at) {
+    Body* out = r->out;
+    Module* m = r->m;
+    Inst inst = out->insts.data[at];
+    const TypeId t = inst.type;
+    const bool compares = inst.op == OP_ICMP;
+    i64 by = 0, value = 0;
+    if (compares && ((inst.sub != P_EQ && inst.sub != P_NE) || !int_value(m, inst.b, t, &value) || value != 0)) return false;
+    Operand* where = compares ? &inst.a : &inst.b;
+    if (!is_value(*where) || m->types.data[t].kind != TY_INT) return false;
+    Operand of = remainder_of(r, *where, t, &by);
+    bool turned = false;
+    if (!of && !compares) {
+        const Inst& from = out->insts.data[op_payload(*where) - 1];
+        const u32 bits = int_bits(m, t);
+        if (from.op != OP_SUB || !int_value(m, from.a, t, &value) || value != static_cast<i64>(bits) || (bits != 32 && bits != 64)) return false;
+        of = remainder_of(r, from.b, t, &by);
+        if (by != value) return false;
+        turned = true;
+    }
+    if (!of || by > i64{1} << 30 || !opt_may(r->o, OPT_FOLD)) return false;
+    body_truncate(out, at);
+    r->sides.truncate(at);
+    if (turned) of = make(r, OP_SUB, t, op_imm(0), of);
+    *where = make(r, OP_AND, t, of, int_operand(m, t, by - 1));
+    put(r, inst);
     return true;
 }
 
@@ -1157,6 +1207,52 @@ Operand answer(const Rebuild* r, const Inst& test) {
     return 0;
 }
 
+// Whether a test of a phi of `in` with a constant has one answer on every way to it, by the constants and the branches there:
+// "is there one?" of an index that a loop went on with because it is not the one that stands for none. The answer, or 0.
+Operand answer_on_ways(const Rebuild* r, const Inst& test) {
+    constexpr u32 MOST = 8, FAR = 4;
+    if (test.op != OP_ICMP || !is_value(test.a) || !int_bits(r->m, test.type) || is_value(test.b)) return 0;
+    const u32 i = op_payload(test.a) - 1;
+    const Inst& phi = r->in.insts[i];
+    if (phi.op != OP_PHI || phi.b > MOST) return 0;
+    const u32 home = r->phi_home[i];
+    const u32* pairs = r->in.extra + phi.a;
+    Operand is = 0;
+    for (u32 k = 0; k < phi.b; k++) {
+        const Operand v = pairs[2 * k];
+        const u32 from = r->g.place[pairs[2 * k + 1]];
+        if (from == OPT_NONE || v == test.a) continue;  // (never runs, or changes nothing)
+        Operand here = 0;
+        Inst of = test;
+        of.a = v;
+        const Operand made = is_value(v) ? r->map[op_payload(v) - 1] : v;
+        const u32 at = is_value(made) ? r->sides.data[op_payload(made) - 1].home : 0;
+        if (i64 a = 0, b = 0; made && int_value(r->m, made, test.type, &a)) {
+            if (!int_value(r->m, test.b, test.type, &b)) return 0;
+            here = op_imm(compare_ints(test.sub, a, b));
+        } else if (is_value(made) && at != home && dominates(r, at, home)) {
+            // (What was there before the phi is still the same here, with what is known of it.)
+            Inst now = test;
+            now.a = made;
+            here = answer(r, now);
+        }
+        for (u32 b = from, to = home, far = 0; !here && far < FAR; far++) {
+            const Block& block = r->in.blocks[r->g.order.data[b]];
+            const Inst& end = r->in.insts[block.first_inst + block.inst_count - 1];
+            if (end.op == OP_CONDBR && end.b != end.type && is_value(end.a)) {
+                const u32 says = follows(r, of, r->in.insts[op_payload(end.a) - 1], end.b == r->g.order.data[to]);
+                if (says) here = op_imm(says - 1);
+            }
+            if (r->g.first_pred[b + 1] - r->g.first_pred[b] != 1) break;
+            to = b;
+            b = r->g.preds[r->g.first_pred[b]];
+        }
+        if (!here || (is && here != is)) return 0;
+        is = here;
+    }
+    return is;
+}
+
 // Whether a number has no sign, by how it was made or by the branches that led here.
 bool is_never_negative(const Rebuild* r, Operand value, TypeId type) {
     if (is_not_negative(r->o, r->out, value, type)) return true;
@@ -1171,7 +1267,7 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Operand value = 0;
     const u8 op = out->insts.data[at].op;
     if (opt_on(r->o, OPT_FOLD)) {
-        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && compare_in_place(r, at)) || (op == OP_AND && mask_first(r, at)) || (op == OP_ZEXT && widen_mask(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
+        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && (compare_in_place(r, at) || use_low_bits(r, at))) || (op >= OP_SHL && op <= OP_ASHR && use_low_bits(r, at)) || (op == OP_AND && mask_first(r, at)) || (op == OP_ZEXT && widen_mask(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
         for (u32 tries = 0; tries < 4 && !value; tries++) {
             Inst before = out->insts.data[at];
             value = fold_inst(r->o, out, &out->insts.data[at]);
@@ -1189,6 +1285,9 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     }
     if (!value && opt_on(r->o, OPT_FOLD) && (out->insts.data[at].op == OP_OR || out->insts.data[at].op == OP_XOR)) {
         if (Operand chosen = choose_lanes(r, out->insts.data[at])) return chosen;
+    }
+    if (!value && opt_on(r->o, OPT_FOLD) && out->insts.data[at].op == OP_FMUL) {
+        if (Operand turned = turn_signs(r, out->insts.data[at])) return turned;
     }
     if (!value && opt_on(r->o, OPT_REUSE) && can_reuse(r, out->insts.data[at])) {
         Inst* inst = &out->insts.data[at];
@@ -1259,6 +1358,15 @@ Operand choose_lanes(Rebuild* r, const Inst& inst) {
     return convert(r, settle(r, put(r, make_inst(OP_SELECT, of.type, of.condition, words)), words), of.type, type);
 }
 
+// A product with numbers that are 1 or -1: the other number with its sign turned or not, or 0.
+Operand turn_signs(Rebuild* r, const Inst& inst) {
+    SignChoice of = {};
+    const TypeId type = inst.type;
+    if (!find_sign_choice(r->m, r->out, inst, &of) || !opt_may(r->o, OPT_FOLD)) return 0;
+    const Operand signs = make(r, OP_XOR, of.type, of.signs, of.turned);
+    return convert(r, make(r, OP_XOR, of.type, convert(r, of.x, type, of.type), signs), of.type, type);
+}
+
 Operand zero_of(Module* m, TypeId t) {
     u8 kind = m->types.data[t].kind;
     if (kind == TY_INT || kind == TY_PTR) return op_imm(0);
@@ -1313,14 +1421,6 @@ void find_loop_ends(Rebuild* r) {
         if (end) b = end - 1;
     }
 }
-// An object of its own: two of them are never the same memory.
-bool is_distinct(const Rebuild* r, Operand object) {
-    if (is_value(object)) return r->out->insts.data[op_payload(object) - 1].op == OP_ALLOCA;
-    if (op_kind(object) != OPK_GLOBAL) return false;
-    const Symbol& s = r->m->symbols.data[op_payload(object)];
-    return s.kind == SYM_VARIABLE && s.linkage != L_EXTERN_WEAK;
-}
-
 struct Where { Operand base, object; i64 offset; u64 size; };
 Where where_is(const Rebuild* r, Operand address, u64 size) {
     Where w = {};
@@ -1334,7 +1434,7 @@ bool may_overlap(const Rebuild* r, const Known& k, const Where& w) {
     if (k.base == w.base) return w.size > u64{1} << 40 || (k.offset < w.offset + static_cast<i64>(w.size) && w.offset < k.offset + static_cast<i64>(k.size));
     if (!k.object || !w.object || k.object == w.object) return true;
     if (is_local(r, k.object) || is_local(r, w.object)) return false;
-    return !(is_distinct(r, k.object) && is_distinct(r, w.object));
+    return !are_apart(r->m, r->out->insts.data, k.object, w.object);
 }
 void forget(Rebuild* r, const Where& w) {
     u32 kept = 0;
@@ -1925,12 +2025,47 @@ void write_phis(Rebuild* r, u32 b, bool header) {
     }
 }
 
+// What is in memory at `known` where block `b` starts, when each way to it has left something of its own there: the phi of
+// those, or 0. (The value of a member that one of the ways gave it, as when an array had to grow first.)
+Operand left_there(Rebuild* r, u32 b, const Known& known) {
+    const u32 edges = r->arrived[b], width = 1 + r->phi_count[b], start = r->out->blocks.data[r->out_block[b]].first_inst;
+    const Operand* edge = r->incoming + r->first_incoming[b];
+    if (known.type == T_VOID || r->m->types.data[known.type].kind == TY_VECTOR) return 0;
+    if (r->out->insts.count > start && r->out->insts.last().op != OP_PHI) return 0;
+    Operand value[MOST_LEFT_BY] = {};
+    for (u32 e = 0; e < edges; e++) {
+        const Snapshot& other = r->snapshots[edge[u64{e} * width]];
+        for (u32 j = 0; j < other.count; j++) {
+            const Known& x = other.known[j];
+            if (x.base == known.base && x.offset == known.offset && x.type == known.type) value[e] = x.value;
+        }
+        if (!value[e] || is_undef(r->m, value[e])) return 0;
+    }
+    // (There may be one, of a variable that was written there.)
+    for (u32 at = start; at < r->out->insts.count; at++) {
+        const Inst& phi = r->out->insts.data[at];
+        bool same = phi.type == known.type && phi.b == edges;
+        for (u32 e = 0; e < edges && same; e++) same = r->out->extra.data[phi.a + 2 * e] == value[e] && r->out->extra.data[phi.a + 2 * e + 1] == edge[u64{e} * width];
+        if (same) return op_value(at + 1);
+    }
+    if (!opt_may(r->o, OPT_FORWARD)) return 0;
+    r->loc = 0;
+    const u32 at = put(r, make_inst(OP_PHI, known.type, r->out->extra.count, edges));
+    u32* words = r->out->extra.push_n(edges * 2);
+    for (u32 e = 0; e < edges; e++) {
+        words[2 * e] = value[e];
+        words[2 * e + 1] = edge[u64{e} * width];
+    }
+    r->out->insts.data[at].flags = most_given(r, words, edges, known.type);
+    return op_value(at + 1);
+}
+
 // What is known of memory where a block starts: what is known at the end of each block it is come to from.
 void enter_memory(Rebuild* r, u32 b, bool header) {
     r->known_count = 0;
     u32 edges = r->arrived[b];
-    if (header || edges == 0 || edges > 4) return;
-    u32 width = 1 + r->phi_count[b];
+    if (header || edges == 0 || edges > MOST_LEFT_BY) return;
+    u32 made = 0, width = 1 + r->phi_count[b];
     const Operand* edge = r->incoming + r->first_incoming[b];
     Snapshot first = r->snapshots[edge[0]];
     for (u32 k = 0; k < first.count; k++) {
@@ -1944,7 +2079,13 @@ void enter_memory(Rebuild* r, u32 b, bool header) {
                 everywhere = x.base == known.base && x.offset == known.offset && x.size == known.size && x.type == known.type && x.value == known.value;
             }
         }
-        if (everywhere) r->known[r->known_count++] = known;
+        if (everywhere) {
+            r->known[r->known_count++] = known;
+        } else if (const Operand value = edges > 1 && made < MOST_LEFT && opt_on(r->o, OPT_FORWARD) ? left_there(r, b, known) : 0) {
+            r->known[r->known_count] = known;
+            r->known[r->known_count++].value = value;
+            made++;
+        }
     }
 }
 
@@ -2435,14 +2576,14 @@ Operand copy_settled(Rebuild* r, u32 i) {
 }
 
 // The remainder of a division by a constant is made from the quotient, which is often wanted too. (The code generator
-// would do the same.) 0 when it stays one: a power of two has a shorter way.
+// would do the same.) 0 when it stays one.
 Operand write_remainder(Rebuild* r, u32 i) {
     const Inst inst = r->in.insts[i];
     const Operand x = get(r, inst.a), by = get(r, inst.b);
     i64 value = 0;
     if (!is_value(x) || !int_value(r->m, by, inst.type, &value) || type_size(r->m, inst.type) > 8) return 0;
     const u64 size = inst.op == OP_SREM && value < 0 ? 0 - static_cast<u64>(value) : static_cast<u64>(value);
-    if (size == 0 || is_pow2(size) || (inst.op == OP_UREM && value < 0)) return 0;
+    if (size <= 1 || (inst.op == OP_UREM && (value < 0 || is_pow2(size))) || (is_pow2(size) && (value < 0 || size > u64{1} << 30))) return 0;
     const Operand quotient = make(r, inst.op == OP_UREM ? OP_UDIV : OP_SDIV, inst.type, x, by);
     return make(r, OP_SUB, inst.type, x, make(r, OP_MUL, inst.type, quotient, by));
 }
@@ -2560,6 +2701,11 @@ void write_inst(Rebuild* r, u32 i) {
                 }
             }
             r->map[i] = copy_settled(r, i);
+            return;
+        }
+        case OP_ICMP: {
+            const Operand is = opt_on(r->o, OPT_BRANCH) ? answer_on_ways(r, inst) : 0;
+            r->map[i] = is && opt_may(r->o, OPT_BRANCH) ? is : copy_settled(r, i);
             return;
         }
         case OP_SDIV: case OP_SREM: {
@@ -2819,12 +2965,13 @@ bool opt_rebuild(Opt* o, const View& in, Body* out) {
     place_phis(r);
 
     r->in_phis = push_array_zero<u32>(r->scratch, n);
+    r->phi_home = push_array<u32>(r->scratch, in.inst_count);
     r->phi_count = push_array<u32>(r->scratch, n);
     r->first_incoming = push_array<u64>(r->scratch, n);
     u64 incoming = 0;
     for (u32 b = 0; b < n; b++) {
         const Block& block = in.blocks[r->g.order.data[b]];
-        while (in.insts[block.first_inst + r->in_phis[b]].op == OP_PHI) r->in_phis[b]++;
+        while (in.insts[block.first_inst + r->in_phis[b]].op == OP_PHI) r->phi_home[block.first_inst + r->in_phis[b]++] = b;
         r->phi_count[b] = r->in_phis[b] + r->first_part_phi[b + 1] - r->first_part_phi[b];
         r->first_incoming[b] = incoming;
         incoming += u64{pred_count(r, b)} * (1 + r->phi_count[b]);

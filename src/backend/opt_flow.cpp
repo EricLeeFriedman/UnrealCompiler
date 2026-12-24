@@ -306,29 +306,67 @@ u32 decides_on(Jumps* j, u32 block, u32 phis) {
     return known == total ? op_payload(condition) - 1 : OPT_NONE;
 }
 
-// The one block that still comes to `block`, if it does nothing else at its end, decides itself.
-void decide_before(Jumps* j, u32 block, u32 phis) {
+constexpr u32 MOST_DECIDING = 8;  // blocks that do so for one
+
+// The blocks that still come to `block` decide themselves, when none does anything else at its end and each has what it
+// decides on from a comparison, which a branch takes as it is.
+void decide_before(Jumps* j, u32 block, u32 phis, u32 decider) {
     Body* b = j->b;
     Opt* o = j->o;
     const u32 first = b->blocks.data[block].first_inst;
     const Inst end = *end_of(b, block);
-    if (end.op != OP_CONDBR || b->insts.data[first].b != 1) return;
-    const u32 from = b->extra.data[b->insts.data[first].a + 1];
-    if (from == block || end_of(b, from)->op != OP_BR) return;
-    for (u32 k = 0; k < phis; k++) {
-        const Operand given = resolved(o, b->extra.data[b->insts.data[first + k].a]);
-        if (given == op_value(first + k + 1)) return;
-        o->replaced[first + k] = given;
+    const Inst decides = b->insts.data[decider];
+    if (end.op != OP_CONDBR || decides.b == 0 || decides.b > MOST_DECIDING) return;
+    for (u32 e = 0; e < decides.b; e++) {
+        const Operand given = resolved(o, b->extra.data[decides.a + 2 * e]);
+        const u32 from = b->extra.data[decides.a + 2 * e + 1];
+        if (from == block || end_of(b, from)->op != OP_BR) return;
+        if (decides.b == 1) continue;
+        if (!is_value(given) || j->uses[op_payload(given) - 1] != 1) return;
+        const u8 op = b->insts.data[op_payload(given) - 1].op;
+        if (op != OP_ICMP && op != OP_FCMP) return;
     }
+    // What a phi of `block` is on way `e` from there.
+    auto on_way = [&](Operand v, u32 from) {
+        if (!is_value(v) || op_payload(v) - 1 < first || op_payload(v) - 1 >= first + phis) return v;
+        const Inst& phi = b->insts.data[op_payload(v) - 1];
+        return resolved(o, b->extra.data[phi.a + 2 * entry_from(b, phi, from)]);
+    };
+    for (u32 k = 0; k < phis; k++) {
+        for (u32 e = 0; e < decides.b; e++) {
+            const Operand v = resolved(o, b->extra.data[b->insts.data[first + k].a + 2 * e]);
+            if (is_value(v) && op_payload(v) - 1 >= first && op_payload(v) - 1 < first + phis) return;
+        }
+    }
+    if (decides.b > 1 && !opt_may(o, OPT_JUMP)) return;
     const u32 ways[] = {end.b, end.type};
     for (u32 to : ways) {
         forget_notes(o, b, block, to);
         for (u32 i = b->blocks.data[to].first_inst; b->insts.data[i].op == OP_PHI; i++) {
-            const Inst& phi = b->insts.data[i];
-            b->extra.data[phi.a + 2 * entry_from(b, phi, block) + 1] = from;
+            const Inst phi = b->insts.data[i];
+            const u32 through = entry_from(b, phi, block);
+            const Operand v = resolved(o, b->extra.data[phi.a + 2 * through]);
+            const u32 list = b->extra.count;
+            u32* words = b->extra.push_n(2 * (phi.b + decides.b - 1));
+            memcpy(words, b->extra.data + phi.a, u64{phi.b} * 8);
+            for (u32 e = 0; e < decides.b; e++) {
+                const u32 from = b->extra.data[decides.a + 2 * e + 1], at = e ? phi.b + e - 1 : through;
+                words[2 * at] = on_way(v, from);
+                words[2 * at + 1] = from;
+                if (is_value(words[2 * at])) j->uses[op_payload(words[2 * at]) - 1]++;
+            }
+            b->insts.data[i].a = list;
+            b->insts.data[i].b = phi.b + decides.b - 1;
         }
     }
-    *end_of(b, from) = end;
+    for (u32 e = 0; e < decides.b; e++) {
+        const u32 from = b->extra.data[decides.a + 2 * e + 1];
+        Inst branch = end;
+        branch.a = on_way(op_value(decider + 1), from);
+        if (is_value(branch.a)) j->uses[op_payload(branch.a) - 1]++;
+        *end_of(b, from) = branch;
+    }
+    for (u32 k = 0; k < phis && decides.b == 1; k++) o->replaced[first + k] = resolved(o, b->extra.data[b->insts.data[first + k].a]);
 }
 
 // A block that comes to `block` with what it decides on known goes where that leads at once.
@@ -676,7 +714,7 @@ void opt_jumps(Opt* o, Body* b) {
         const u32 decider = phis ? decides_on(j, k, phis) : OPT_NONE;
         if (decider == OPT_NONE) continue;
         go_past(j, k, phis, decider);
-        decide_before(j, k, phis);
+        decide_before(j, k, phis, decider);
     }
 }
 
@@ -686,6 +724,7 @@ namespace {
 
 constexpr u32 MOST_TESTS = 4;  // of one branch
 constexpr u32 IS_NEW = 1u << 31;
+constexpr u32 IS_SHARED = 1u << 30;  // the block before one of `in` that several ways to it share
 
 struct Loops {
     u32* head;   // by place: that of the innermost loop it is in, or OPT_NONE
@@ -746,7 +785,7 @@ u32 count_tests(const View& v, Operand condition, u32 depth) {
 }
 
 // The end of a block that goes to `yes` when a condition holds and to `no` when not. Either is a block of `in`, or one of
-// `out` that is about to be written, with IS_NEW.
+// `out` that is about to be written, with IS_NEW, or one that ways share, with IS_SHARED.
 void put_tests(Split* s, u32 from, Operand condition, u32 yes, u32 no, u32 loc) {
     Body* out = s->out;
     const Inst inst = s->in.insts[op_payload(condition) - 1];
@@ -767,8 +806,42 @@ void put_tests(Split* s, u32 from, Operand condition, u32 yes, u32 no, u32 loc) 
     s->ended = true;
     const u32 block = out->blocks.count - 1;
     body_close(out);
-    if (!(yes & IS_NEW)) s->edges.push(Split::Edge{from, yes, block});
-    if (!(no & IS_NEW)) s->edges.push(Split::Edge{from, no, block});
+    if (!(yes & (IS_NEW | IS_SHARED))) s->edges.push(Split::Edge{from, yes, block});
+    if (!(no & (IS_NEW | IS_SHARED))) s->edges.push(Split::Edge{from, no, block});
+}
+
+// Whether what the phis of block `to` are given by their entry `a` is what they are given by entry `b`.
+bool is_same_way(const View& v, u32 to, u32 a, u32 b) {
+    for (u32 i = v.blocks[to].first_inst; v.insts[i].op == OP_PHI; i++) {
+        if (v.extra[v.insts[i].a + 2 * a] != v.extra[v.insts[i].a + 2 * b]) return false;
+    }
+    return true;
+}
+
+// The entry of the phis of block `to` that is what most of the ways there from a branch are, when two are, or OPT_NONE.
+// All phis list the blocks in the same order then.
+u32 find_shared(const Graph& g, const View& v, u32 to) {
+    const Inst& phi = v.insts[v.blocks[to].first_inst];
+    if (phi.op != OP_PHI || phi.b < 3 || g.place[to] == OPT_NONE) return OPT_NONE;
+    const u32* list = v.extra + phi.a;
+    for (u32 i = v.blocks[to].first_inst + 1; v.insts[i].op == OP_PHI; i++) {
+        if (v.insts[i].b != phi.b) return OPT_NONE;
+        for (u32 e = 0; e < phi.b; e++) {
+            if (v.extra[v.insts[i].a + 2 * e + 1] != list[2 * e + 1]) return OPT_NONE;
+        }
+    }
+    auto may = [&](u32 e) {
+        const Inst& end = block_end(v, list[2 * e + 1]);
+        return end.op == OP_CONDBR && end.b != end.type && g.place[list[2 * e + 1]] != OPT_NONE;
+    };
+    u32 most = OPT_NONE, votes = 0, count = 0;
+    for (u32 e = 0; e < phi.b; e++) {
+        if (!may(e)) continue;
+        if (votes == 0) most = e;
+        votes = votes == 0 || is_same_way(v, to, most, e) ? votes + 1 : votes - 1;
+    }
+    for (u32 e = 0; e < phi.b && most != OPT_NONE; e++) count += may(e) && is_same_way(v, to, most, e);
+    return count > 1 ? most : OPT_NONE;
 }
 
 }  // namespace
@@ -776,21 +849,38 @@ void put_tests(Split* s, u32 from, Operand condition, u32 yes, u32 no, u32 loc) 
 bool opt_split(Opt* o, const View& in, Body* out) {
     if (!opt_on(o, OPT_JUMP)) return false;
     // What there is to do, by block.
-    enum : u8 { NOTHING, TESTS = 1, YES = 2, NO = 4 };
+    enum : u8 { NOTHING, TESTS = 1, YES = 2, NO = 4, SHARED_YES = 8, SHARED_NO = 16 };
     u8* todo = push_array_zero<u8>(o->scratch, in.block_count);
     bool any = false;
     Graph g = {};
     read_graph(o, in, &g);
     Loops loops = {};
     const bool has_loops = find_loops(o, g, &loops);
+    u32* shared = push_array<u32>(o->scratch, in.block_count);  // by block: an entry of its phis that others are like, or OPT_NONE
+    for (u32 b = 0; b < in.block_count; b++) {
+        shared[b] = find_shared(g, in, b);
+        if (shared[b] == OPT_NONE) continue;
+        if (!opt_may(o, OPT_JUMP)) {
+            shared[b] = OPT_NONE;
+            continue;
+        }
+        const Inst& phi = in.insts[in.blocks[b].first_inst];
+        for (u32 e = 0; e < phi.b; e++) {
+            const u32 from = in.extra[phi.a + 2 * e + 1];
+            const Inst& end = block_end(in, from);
+            if (end.op != OP_CONDBR || end.b == end.type || g.place[from] == OPT_NONE || !is_same_way(in, b, shared[b], e)) continue;
+            todo[from] |= end.b == b ? SHARED_YES : SHARED_NO;
+        }
+        any = true;
+    }
     for (u32 b = 0; b < in.block_count; b++) {
         const Inst& end = block_end(in, b);
         if (end.op != OP_CONDBR || end.b == end.type || g.place[b] == OPT_NONE) continue;
-        if (const u32 tests = count_tests(in, end.a, MOST_TESTS); tests > 1 && tests <= MOST_TESTS && opt_may(o, OPT_JUMP)) todo[b] = TESTS;
+        if (const u32 tests = count_tests(in, end.a, MOST_TESTS); tests > 1 && tests <= MOST_TESTS && opt_may(o, OPT_JUMP)) todo[b] |= TESTS;
         const u32 head = has_loops ? loops.head[g.place[b]] : OPT_NONE;
         for (u32 way = 0; way < 2 && head != OPT_NONE; way++) {
             const u32 to = way ? end.type : end.b;
-            if (in.insts[in.blocks[to].first_inst].op != OP_PHI) continue;
+            if (in.insts[in.blocks[to].first_inst].op != OP_PHI || (todo[b] & (way ? SHARED_NO : SHARED_YES))) continue;
             u32 around = loops.head[g.place[to]];
             while (around != OPT_NONE && around != head) around = loops.outer[around];
             if (around == OPT_NONE && opt_may(o, OPT_JUMP)) todo[b] |= way ? NO : YES;
@@ -811,10 +901,17 @@ bool opt_split(Opt* o, const View& in, Body* out) {
     Operand* map = push_array_zero<Operand>(o->scratch, in.inst_count);
     u32* first = push_array<u32>(o->scratch, in.block_count);
     u32* last = push_array<u32>(o->scratch, in.block_count);  // OPT_NONE: see `edges`
+    u32* before = push_array<u32>(o->scratch, in.block_count);  // the one for `shared`
     for (u32 i = 0; i < in.arg_count; i++) map[i] = op_value(body_put(out, in.insts[i], in.locs ? in.locs[i] : 0) + 1);
     // Operands and blocks are still those of `in` here, but where `conditions` tells and those with IS_NEW.
     for (u32 b = 0; b < in.block_count; b++) {
         const Block& block = in.blocks[b];
+        if (shared[b] != OPT_NONE) {
+            body_open(out);
+            body_put(out, make_inst(OP_BR, T_VOID, b, 0), in.locs ? in.locs[block.first_inst] : 0);
+            body_close(out);
+            before[b] = out->blocks.count - 1;
+        }
         body_open(out);
         first[b] = last[b] = out->blocks.count - 1;
         const u32 end = block.first_inst + block.inst_count - 1;
@@ -828,15 +925,16 @@ bool opt_split(Opt* o, const View& in, Body* out) {
         const u32 tests = todo[b] & TESTS ? count_tests(in, branch.a, MOST_TESTS) : 1;
         // (The blocks of the tests come first, then one for each way out.)
         const u32 behind = out->blocks.count - 1 + tests;
-        const u32 yes = todo[b] & YES ? IS_NEW | behind : branch.b, no = todo[b] & NO ? IS_NEW | (behind + (todo[b] & YES ? 1 : 0)) : branch.type;
+        const u32 yes = todo[b] & YES ? IS_NEW | behind : todo[b] & SHARED_YES ? IS_SHARED | branch.b : branch.b;
+        const u32 no = todo[b] & NO ? IS_NEW | (behind + (todo[b] & YES ? 1 : 0)) : todo[b] & SHARED_NO ? IS_SHARED | branch.type : branch.type;
         last[b] = OPT_NONE;
         if (todo[b] & TESTS) {
             s->ended = false;
             put_tests(s, b, branch.a, yes, no, loc);
         } else {
             body_put_for(out, make_inst(OP_CONDBR, static_cast<TypeId>(no), branch.a, yes), loc, end);
-            if (!(yes & IS_NEW)) s->edges.push(Split::Edge{b, yes, out->blocks.count - 1});
-            if (!(no & IS_NEW)) s->edges.push(Split::Edge{b, no, out->blocks.count - 1});
+            if (!(yes & (IS_NEW | IS_SHARED))) s->edges.push(Split::Edge{b, yes, out->blocks.count - 1});
+            if (!(no & (IS_NEW | IS_SHARED))) s->edges.push(Split::Edge{b, no, out->blocks.count - 1});
             body_close(out);
         }
         for (u32 way = YES; way <= NO; way *= 2) {
@@ -864,7 +962,7 @@ bool opt_split(Opt* o, const View& in, Body* out) {
             if (op_is_terminator(inst->op)) {
                 o->block_slots.clear();
                 inst_successor_slots(out->extra.data, inst, &o->block_slots);
-                for (u32* slot : o->block_slots) *slot = *slot & IS_NEW ? *slot & ~IS_NEW : first[*slot];
+                for (u32* slot : o->block_slots) *slot = *slot & IS_NEW ? *slot & ~IS_NEW : *slot & IS_SHARED ? before[*slot & ~IS_SHARED] : first[*slot];
             }
         }
     }
@@ -885,6 +983,11 @@ bool opt_split(Opt* o, const View& in, Body* out) {
                     out->extra.push(value);
                     out->extra.push(edge.block);
                 }
+            }
+            if (shared[b] != OPT_NONE) {
+                const Operand value = out->extra.data[old + 2 * shared[b]];
+                out->extra.push(value);
+                out->extra.push(before[b]);
             }
             phi->a = start;
             phi->b = (out->extra.count - start) / 2;

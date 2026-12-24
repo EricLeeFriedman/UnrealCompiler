@@ -199,7 +199,7 @@ needs to be:
 
 Tests for a target other than x86 are run as Windows x64 where they do not depend on the target,
 and stay uncounted where they do. `-std=` modes: the frontend has one language mode, so tests
-that expect an error only in an older standard need it to honour `-std` (a step of stage 3).
+that expect an error only in an older standard need it to honour `-std`.
 
 Each fix is claimed with an issue before it starts (labelled `conformance`), and lands on `main`
 as a pull request that updates the baseline it moves.

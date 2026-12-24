@@ -500,7 +500,34 @@ static bool own_field(const Sema* s, const RecordLayout* layout, u32 field) {
     return false;
 }
 
-// The object expression `node` names: a variable of static storage, or an element or member of one, "arr[1]", "om.y".
+// The pointer's operand and the number's of the "+" at `node`: "1 + arr" is "arr + 1".
+static void sum_operands(Sema* s, u32 node, Env env, u32* pointer, u32* number) {
+    const Parser* p = s->p;
+    *pointer = p->nodes.data[node].first;
+    *number = p->nodes.data[*pointer].next;
+    Value value = {};
+    Why why = Why::None;
+    if (eval_number_node(s, *pointer, env, &value, &why) && value.object == 0) {
+        *number = *pointer;
+        *pointer = p->nodes.data[*number].next;
+    }
+}
+
+// Steps `at`, an object that is no array, past its end, "&n + 1". Its offset is all that is kept of how it got there.
+static bool add_past_step(Sema* s, Subobject* at, i64 count) {
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (count != 1 || at->count == kMaxPlaceSteps || canonical_type(s, at->type).kind == TypeKind::Array || !sema_size_align(s, at->type, &size, &align, &why)) return false;
+    TArg& step = at->steps[at->count++];
+    step = {};
+    step.kind = ArgKind::Value;
+    step.reserved = kArgPlacePart;
+    step.reserved2 = 3;
+    at->offset += size;
+    return true;
+}
+
 // Steps `at`, a class, into the base of its that declares `field`: each base on the way is a step.
 static bool add_base_steps(Sema* s, Subobject* at, u32 field, u32 depth) {
     Why why = Why::None;
@@ -527,6 +554,7 @@ static bool add_base_steps(Sema* s, Subobject* at, u32 field, u32 depth) {
     return false;
 }
 
+// The object expression `node` names: a variable of static storage, or an element or member of one, "arr[1]", "om.y".
 static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth, bool past_end = false) {
     const Parser* p = s->p;
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
@@ -564,7 +592,10 @@ static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth, b
         if (sum.kind != NodeKind::Binary || static_cast<Tok>(sum.op) != Tok::Plus || sum.first == 0) {
             return subobject_of(s, operand, env, at, depth + 1) && add_element_step(s, at, 0, past_end);
         }
-        return subobject_of(s, sum.first, env, at, depth + 1) && eval_number_node(s, p->nodes.data[sum.first].next, env, &index, &why) && index.object == 0 &&
+        u32 pointer = 0;
+        u32 number = 0;
+        sum_operands(s, operand, env, &pointer, &number);
+        return subobject_of(s, pointer, env, at, depth + 1) && eval_number_node(s, number, env, &index, &why) && index.object == 0 &&
                add_element_step(s, at, static_cast<i64>(arg_of_value(s, index).value), past_end);
     }
     if (n.kind != NodeKind::Member || static_cast<Tok>(n.op) != Tok::Period || n.first == 0 || !subobject_of(s, n.first, env, at, depth + 1)) return false;
@@ -611,7 +642,34 @@ static bool subobject_arg(Sema* s, u32 node, Env env, bool references, TArg* out
     const Node& n = p->nodes.data[node];
     const bool address = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp && n.first != 0;
     const bool sum = n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::Plus && n.first != 0 && p->nodes.data[n.first].next != 0;
-    const u32 operand = address || sum ? n.first : node;
+    u32 operand = address ? n.first : node;
+    u32 number = 0;
+    if (sum) sum_operands(s, node, env, &operand, &number);
+    // ("&om.x + 1": the address of the object, and past it.)
+    bool object = false;
+    if (sum) {
+        while (p->nodes.data[operand].kind == NodeKind::Paren && p->nodes.data[operand].first != 0) operand = p->nodes.data[operand].first;
+        const Node& taken = p->nodes.data[operand];
+        object = taken.kind == NodeKind::Unary && static_cast<Tok>(taken.op) == Tok::Amp && taken.first != 0;
+        if (object) operand = taken.first;
+    }
+    // ("&arr[1] + 2" goes on in the array the element is of.)
+    i64 more = 0;
+    if (object && p->nodes.data[operand].kind == NodeKind::Subscript) {
+        u32 array = p->nodes.data[operand].first;
+        if (array == 0 || p->nodes.data[array].next == 0 || p->nodes.data[p->nodes.data[array].next].next != 0) return false;
+        u32 subscript = p->nodes.data[array].next;
+        if (p->nodes.data[array].kind == NodeKind::Number) {
+            array = subscript;
+            subscript = p->nodes.data[operand].first;
+        }
+        Value index = {};
+        Why why = Why::None;
+        if (!eval_number_node(s, subscript, env, &index, &why) || index.object != 0) return false;
+        more = static_cast<i64>(arg_of_value(s, index).value);
+        operand = array;
+        object = false;
+    }
     const NodeKind kind = p->nodes.data[operand].kind;
     const bool star = kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[operand].op) == Tok::Star;
     if (!sum && !star && kind != NodeKind::Subscript && kind != NodeKind::Member && kind != NodeKind::Paren) return false;
@@ -621,7 +679,17 @@ static bool subobject_arg(Sema* s, u32 node, Env env, bool references, TArg* out
     if (sum) {
         Value index = {};
         Why why = Why::None;
-        if (!eval_number_node(s, p->nodes.data[n.first].next, env, &index, &why) || index.object != 0 || !add_element_step(s, &at, static_cast<i64>(arg_of_value(s, index).value), true)) return false;
+        if (!eval_number_node(s, number, env, &index, &why) || index.object != 0) return false;
+        const i64 by = more + static_cast<i64>(arg_of_value(s, index).value);
+        if (object && by == 0 && at.count == 0) {
+            *out = {};
+            out->kind = ArgKind::Value;
+            out->reserved = kArgVariable;
+            out->type = type_pointer(s, at.type);
+            out->value = at.var;
+            return true;
+        }
+        if (object ? !add_past_step(s, &at, by) : !add_element_step(s, &at, by, true)) return false;
     }
     if (at.count == 0 || (!address && !sum && !references && canonical_type(s, at.type).kind != TypeKind::Array)) return false;
     // ("&arr[0]" and "arr + 0" are what "arr" is to a pointer: one argument.)
@@ -2745,7 +2813,7 @@ static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Exp
 // (`constructors_only`: the guides its constructors make, not those written for it; then
 // `chosen` is set to the function type, as written, of the constructor whose guide is chosen.)
 static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, const TArg* preset, u32 preset_count,
-                                  u32 guides_before, bool constructors_only = false, Type* chosen = nullptr) {
+                                  u32 guides_before, bool constructors_only = false, Type* chosen = nullptr, const u32* names = nullptr) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
     if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return 0;
@@ -2757,7 +2825,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     // The deduction guides written for it, in its scope ("TStringView(R&&) -> TStringView<...>"):
     // each a function template whose result is the class it makes. (Two that take the
     // arguments: which is better is not followed, unless they make the same class.)
-    if (parent == 0 && !constructors_only) {
+    if (parent == 0 && !constructors_only && names == nullptr) {
         const Decl& td = p->decls.data[tmpl];
         QualType guided = 0;
         Type guided_written = {};  // the guide's function type as written, where it is a template's
@@ -2889,6 +2957,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     QualType result = 0;
     Type result_type = {};
     u32 steps = 0;
+    if (names != nullptr && constructors != nullptr && *constructors != 0) return 0;
     for (u32 x = constructors != nullptr ? *constructors : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
@@ -3108,7 +3177,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         u32 i = 0;
         bool fits = true;
         bool packed = false;
-        if (const DeclSyntax* sx = syntax_or_null(s, aggregate); sx != nullptr && sx->spec_end != 0) {
+        if (const DeclSyntax* sx = syntax_or_null(s, aggregate); names == nullptr && sx != nullptr && sx->spec_end != 0) {
             // (The bases as written: up to the ":" that begins them, then each separated by ",".)
             u32 end = sx->spec_end;
             u32 t = sx->spec_first + 1;
@@ -3167,6 +3236,8 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             const Decl& fd = p->decls.data[c];
             if (fd.kind == DeclKind::Class && (fd.reserved & kClassAnonymousMember)) return 0;
             if (fd.kind != DeclKind::Field) continue;
+            // (A designated list names its fields, in their order; one not named deduces nothing.)
+            if (names != nullptr && fd.name != names[i]) continue;
             if ((fd.flags & kDeclPack) || args[i].type == 0 || args[i].is_list) return 0;
             QualType param = decl_type_written(s, c);
             if (param == 0) return 0;
@@ -3221,6 +3292,11 @@ bool class_arguments_not_deducible_from_nothing(Sema* s, u32 tmpl) {
         if (pd.kind != DeclKind::TemplateTypeParam && pd.kind != DeclKind::TemplateValueParam) return false;
     }
     return false;
+}
+
+QualType deduce_designated_class(Sema* s, u32 tmpl, u32 parent, const Expr* args, const u32* names, u32 argc, u32 tok) {
+    if (s->p->decls.data[tmpl].kind != DeclKind::ClassTemplate || argc == 0) return 0;
+    return deduce_class_with(s, tmpl, parent, args, argc, tok, nullptr, 0, 0, false, nullptr, names);
 }
 
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, u32 guides_before) {
@@ -6802,6 +6878,48 @@ static u32 instantiated_member(Sema* s, u32 decl, u32* inst) {
     return 0;
 }
 
+u32 sema_instantiated_static(Sema* s, u32 decl, u32* inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    *inst = 0;
+    if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || declared_extern(s, decl)) return 0;
+    const u32 cls_inst = specialized_member_inst(s, decl);
+    const u32 owner = p->scopes.data[d.scope].owner;
+    if (cls_inst == 0 || owner == 0) return 0;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.kind != DeclKind::Var || o.scope != d.scope || o.parent != owner || (o.flags & (kDeclTemplated | kDeclSpecialization))) continue;
+        *inst = cls_inst;
+        return x;
+    }
+    return 0;
+}
+
+u32 sema_instantiated_variable(Sema* s, u32 decl, u32* inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    *inst = 0;
+    if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || !tok_is(s, d.tok + 1, Tok::Less) || declared_extern(s, decl)) return 0;
+    u32 tmpl = 0;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256 && tmpl == 0; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].kind == DeclKind::VarTemplate) tmpl = x;
+    }
+    if (tmpl == 0) return 0;
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> written = {};
+    written.init(&s->scratch, 8);
+    Why why = Why::None;
+    u32 pattern = 0;
+    const bool made = read_template_args(s, d.tok + 1, Env{0, decl}, &written, &why) &&
+                      variable_template_instance(s, template_key(s, tmpl), 0, written.data, written.count, &pattern, inst, &why);
+    temp_end(temp);
+    // (One the program specializes, "template <> int vt<int>;", is defined by that.)
+    if (!made || ((p->decls.data[pattern].flags & kDeclSpecialization) && !(p->decls.data[pattern].flags & kDeclTemplated))) return 0;
+    return pattern;
+}
+
 u32 sema_instantiated_member(Sema* s, u32 decl, u32* inst) {
     *inst = 0;
     return declared_extern(s, decl) ? 0 : instantiated_member(s, decl, inst);
@@ -7222,7 +7340,18 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
     const Decl& d = p->decls.data[n.ref];
     u32 decl = n.ref;
     u32 inst = 0;
-    if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+    if (d.kind == DeclKind::VarTemplate) {
+        // A variable template's instance, "vt<int>": the declaration that defines it.
+        if (!tok_is(s, n.tok + 1, Tok::Less)) return false;
+        Temp temp = temp_begin(&s->scratch);
+        Array<TArg> written = {};
+        written.init(&s->scratch, 8);
+        Why why = Why::None;
+        const bool made = read_template_args(s, n.tok + 1, env, &written, &why) &&
+                          variable_template_instance(s, template_key(s, n.ref), 0, written.data, written.count, &decl, &inst, &why);
+        temp_end(temp);
+        if (!made) return false;
+    } else if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && p->scopes.data[d.scope].kind == ScopeKind::Class) {
         // A static data member, "S::c" or "D<int>::c": in the instance of its class the name says.
         if (!resolve_name_node(s, node, env, &decl, &inst)) return false;
     } else if (d.kind == DeclKind::Var && (d.flags & kDeclLocal) && !(d.flags & (kDeclTemplated | kDeclSpecialization)) && has_specifier(s, decl, Kw::static_) &&

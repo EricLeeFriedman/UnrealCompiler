@@ -1,0 +1,2 @@
+struct S { static int& r; static int s; static inline int& ir = s; static const int& cr; static int arr[2]; }; int S::s = 5; int& S::r = S::s; const int& S::cr = S::r; int S::arr[2] = {1,2}; int* p1 = &S::r; const int* p2 = &S::cr; int* p3 = &S::ir; S o; int* p4 = &o.r; int* p5 = o.arr; int* p6 = &o.arr[1]; int* p7 = &S::arr[1]; S* po = &o; int* p8 = &po->s;
+int run() { if (p1 != &S::s || p2 != p1 || p3 != p1 || p4 != p1 || p8 != p1) return 1; return p5 != S::arr || *p6 != 2 || p7 != p6; }

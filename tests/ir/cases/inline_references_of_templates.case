@@ -1,0 +1,2 @@
+template<class T> struct A { static inline T v = 3; static inline T& r = v; static inline T* p = &r; static constexpr const T& c = A<T>::v; }; inline int gi = 7; inline int& gr = gi; inline int* gp = &gr; int* z = A<int>::p; const int* y = &A<int>::c; template<class T> T vt[3] = {1,2,3}; template<class T> T& vr = vt<T>[1]; int* vp = &vr<int>; int* ve = &vt<int>[2]; int* va = vt<int>;
+int run() { return A<int>::p != &A<int>::v || *y != 3 || gp != &gi || *vp != 2 || *ve != 3 || *va != 1; }

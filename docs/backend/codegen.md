@@ -1,7 +1,8 @@
 # The baseline code generator
 
 `ucc-backend compile module.ll -o module.obj` turns a module of [our IR](ir.md) into a Windows x64
-object, with no LLVM in it. It is the fast, unoptimised half of our own backend: one pass over
+object, with no LLVM in it. It is the second half of our own backend, after [the optimizer](optimizer.md),
+and all of it when nothing is optimized (`/Od`): one pass over
 each function that chooses instructions, assigns registers and writes bytes together. The design
 is described where it is written, at the top of `src/backend/codegen.cpp`; this page says what the
 parts are, what is not generated yet, and how it is tested.
@@ -23,7 +24,7 @@ parts are, what is not generated yet, and how it is tested.
 | `coff.h`, `coff.cpp` | The object writer: sections, COMDATs, symbols, relocations, `.pdata` and `.xdata` |
 | `cg_debug.cpp`, `codeview.h`, `codeview.cpp`, `codeview_types.h`, `codeview_types.cpp`, `blake3.h`, `blake3.cpp`, `metadata.h`, `metadata.cpp` | [Debug information](#debug-information): the symbols, the types, the hash of a type, and reading the metadata nodes they come from |
 | `coro.h`, `coro.cpp` | Before all of it: coroutines made into ordinary functions ([coroutines.md](coroutines.md)) |
-| `compile.h`, `compile.cpp` | The steps in a row, as `ucc.exe` calls them with `UCC_BACKEND=ours` ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
+| `compile.h`, `compile.cpp` | The steps in a row, as `ucc.exe` calls them when our backend makes the object ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
 
 ## Smaller and faster forms
 
@@ -34,8 +35,11 @@ parts are, what is not generated yet, and how it is tested.
   (`shorten_jumps` in `codegen.cpp`). One to what comes next is left out. The no-ops that put a loop at a multiple of 16 are counted anew there, from the
   start of the prologue, so none are run on the way in. A function with inline assembly keeps the long ones.
   A jump to an epilogue of at most 10 bytes becomes that epilogue. A branch to a block with nothing in it goes to the block after (`pass_block`).
-  When the phis on one way out of a branch get no more than two constants or copies, they are written before the jump, unless the other way
+  When the phis on one way out of a branch get no more than two constants, addresses or copies, they are written before the jump, unless the other way
   still reads what is in their registers (`sets_before_jump`): that saves a jump around them.
+- **Going on to a virtual function** (`gen_steps` in `codegen.cpp`): what a pointer to a virtual member function points to loads the
+  function through its first argument and jumps there with everything as it came. That is three instructions with rax alone, and nothing is
+  stored; any other function that passes `...` on keeps its argument registers in memory meanwhile.
 - **Loops with a branch in them** (`turn_loops` in `cg_layout.cpp`): the last block, which goes back to the start, is moved before
   the first when something in the loop jumps to it. Each time around then takes one jump instead of two, and a processor
   gets past one taken jump in a cycle at most. What is done only on a way out of the loop, and is jumped over otherwise, goes to the end of the function. Only innermost
@@ -53,7 +57,7 @@ parts are, what is not generated yet, and how it is tested.
   can read memory, and so can a widening with the sign), when nothing between the two writes memory (`used_from_memory` in `cg_analyze.cpp`). An `and` that is only
   compared with zero is a `test` (`only_tested`). A vector is read by the instruction too when its load says that the
   address is a multiple of 16. If all that use a loaded vector want single lanes or shuffles of it, each reads what it wants from
-  memory (`lanes_from_memory`): a lane twice is one `movddup`.
+  memory (`lanes_from_memory`): a lane twice is one `movddup`. So is a vector of 8 bytes that is wanted twice (`takes_half`).
 - **Numbers changed in memory.** `x += y`, `-=`, `&=`, `|=` and `^=` of an integer in memory are one instruction, which the store makes:
   when what is stored is only for it, one operand was loaded from the same address, only for this, and nothing in between
   writes memory (`only_changes_memory` in `cg_analyze.cpp`, `change_in_memory` in `cg_memory.cpp`).
@@ -84,8 +88,14 @@ the like). A mask becomes bits only where a program sees it as an integer or sto
 
 **Names.** The same register read as another type is the same value: a `bitcast` between vectors, the first element
 of one, and a number put into the first element of a vector that has nothing else in it make no code (`drop_names` in
-`cg_analyze.cpp`), and what uses them uses the vector. A shuffle that only brings elements to where a widening conversion
+`cg_analyze.cpp`), and what uses them uses the vector. A number put beside one that has only zeroes above it takes that
+number alone, and one `insertps` writes both the number and the zeroes (`insert_second`). A shuffle that only brings elements to where a widening conversion
 reads them is part of the conversion (`casts_part`).
+
+**Lanes in another order.** Those of floating-point numbers are moved with instructions for such numbers (`shufps`, `movshdup`,
+`movddup`), and only others with `pshufd` (`order_four`). `and`, `or` and `xor` of vectors that come from such
+instructions are `andps`, `orps` and `xorps` (`has_floats`): on many processors it takes a cycle more until the one kind can use what
+the other made.
 
 **A select** is one `blendvps`, `blendvpd` or `pblendvb` with SSE4.1, which reads its mask in `xmm0`. When every
 register is taken, a value that is in `xmm0` changes places with the mask, which is not needed again, rather than go to memory (`changes_places`). An instruction that

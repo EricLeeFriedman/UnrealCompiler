@@ -665,6 +665,10 @@ u32 sema_friend_template_definition(Sema* s, u32 fn, u32 inst, u32* out);
 // X<int>::X(const int&);" (a Function with kFunctionInstantiation): the member, with the
 // instance in *inst; else 0.
 u32 sema_instantiated_member(Sema* s, u32 decl, u32* inst);
+// ... and of a static data member, "template int X<int>::m;": the member, with the instance in *inst; else 0.
+u32 sema_instantiated_static(Sema* s, u32 decl, u32* inst);
+// ... and of a variable template, "template int vt<int>;": the declaration that defines it, with the instance in *inst; else 0.
+u32 sema_instantiated_variable(Sema* s, u32 decl, u32* inst);
 // Whether the definition `definition` of a member function of class template instance `inst` is
 // imported by an explicit instantiation of it, extern or not, declared "__declspec(dllimport)":
 // "extern template CORE_API void TSizedHeapAllocator<32, FMemory>::ForAnyElementType::
@@ -839,6 +843,9 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
 // template it names, see deduce_alias_arguments.
 // (`guides_before`: only the deduction guides written before this token are there; 0 for all.)
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, u32 guides_before = 0);
+// "P p{.a = 1, .b = 'c'};": an aggregate's arguments deduced from the values given its fields, each named by `names`,
+// [over.match.class.deduct]. 0 for a class template with a constructor, which takes no designated list.
+QualType deduce_designated_class(Sema* s, u32 tmpl, u32 parent, const Expr* args, const u32* names, u32 argc, u32 tok);
 QualType copied_specialization(Sema* s, u32 tmpl, QualType type);
 // Whether class template `tmpl` has a parameter that is neither a pack nor given a default, and no deduction guide
 // written for it: "X x;" gives it no argument to deduce that parameter from.

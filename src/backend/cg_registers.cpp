@@ -320,6 +320,17 @@ bool loses_its_name(const Registers* r, u32 n) {
     return false;
 }
 
+// Whether a call makes what `inst` is, or a phi is on one of its ways.
+bool is_made_by_call(FnCg* c, u32 i) {
+    const Inst& inst = c->insts[i];
+    if (inst.op != OP_PHI) return is_plain_call(c, inst);
+    for (u32 k = 0; k < inst.b && k < 4; k++) {
+        const Operand v = c->extra[inst.a + 2 * k];
+        if (is_value(v) && c->insts[op_payload(v) - 1].op == OP_CALL && is_plain_call(c, c->insts[op_payload(v) - 1])) return true;
+    }
+    return false;
+}
+
 // The register in which the function returns variable `n`, if it does.
 u32 returned_registers(const Registers* r, u32 n) {
     const FnCg* c = r->c;
@@ -779,7 +790,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
             if (pieces) set = shared_registers(r, var, set, lendable);
             if (const u32 back = pieces ? returned_registers(r, var) & set : 0) set = back;
             if (const u32 there = pieces ? arriving_registers(r, var, set) : 0) set = there;
-            if (const u32 there = is_plain_call(c, c->insts[v->inst]) ? reg_bit(v->cls == C_XMM ? XMM0 : RAX) & set : 0) set = there;
+            if (const u32 there = is_made_by_call(c, v->inst) ? reg_bit(v->cls == C_XMM ? XMM0 : RAX) & set : 0) set = there;
             // (To save another register is a push and a pop, and an argument that has to go needs those and a move.)
             const u32 waiting = waiting_registers(r, var);
             if (const u32 passed = pieces ? passed_registers(r, var) & set & ~waiting : 0) set = passed;

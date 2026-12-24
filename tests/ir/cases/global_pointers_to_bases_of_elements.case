@@ -1,0 +1,26 @@
+// The address of an element for a pointer to a base of its class is the base's, and one of a virtual base is read from the object.
+struct First { int a = 1; };
+struct Second { int b = 2; };
+struct Both : First, Second { int c = 3; };
+struct Shared : virtual Second { int z = 9; };
+Both table[2];
+Both rows[2][2];
+Shared shared;
+Shared many[2];
+Second* element = &table[1];
+Second* whole = table;
+Second* summed = table + 1;
+Second* list[] = {&table[1], rows[1], &rows[1][1]};
+Second* of_virtual = &shared;
+Second* of_virtual_element = &many[1];
+template <class T> struct Holder { static int v; };
+template <class T> int Holder<T>::v = 6;
+int* const fixed = &Holder<int>::v;
+int run() {
+    static Both own[2];
+    static Second* first = own;
+    static Second* second = &own[1];
+    int sum = element->b + whole->b + summed->b + of_virtual->b + of_virtual_element->b + first->b + second->b;
+    for (Second* p : list) sum += p->b;
+    return sum * 10 + *fixed;
+}

@@ -2,9 +2,49 @@
 #include "backend/opt_body.h"
 
 namespace uc::be {
+
+Place place_of(Module* m, const Inst* insts, Operand address, TypeId t) {
+    Place p = {};
+    address_of(m, insts, address, &p.base, &p.from);
+    p.object = p.base;
+    while (is_value(p.object) && insts[op_payload(p.object) - 1].op == OP_PTRADD) p.object = insts[op_payload(p.object) - 1].a;
+    p.size = type_store_size(m, t);
+    return p;
+}
+
+bool may_overlap(const Module* m, const View& v, const Place& a, const Place& b) {
+    if (a.base == b.base) return a.from < b.from + static_cast<i64>(b.size) && b.from < a.from + static_cast<i64>(a.size);
+    if (a.object == b.object) return true;
+    return !are_apart(m, v.insts, a.object, b.object);
+}
+
+bool are_apart(const Module* m, const Inst* insts, Operand a, Operand b) {
+    enum : u8 { SOMEWHERE, SLOT, VARIABLE, PASSED, RESULT };
+    auto kind_of = [&](Operand object) -> u8 {
+        if (op_kind(object) == OPK_GLOBAL) {
+            const Symbol& s = m->symbols.data[op_payload(object)];
+            return s.kind == SYM_VARIABLE && s.linkage != L_EXTERN_WEAK ? VARIABLE : SOMEWHERE;
+        }
+        if (!is_value(object)) return SOMEWHERE;
+        const Inst& inst = insts[op_payload(object) - 1];
+        if (inst.op == OP_ALLOCA) return SLOT;
+        if (inst.op != OP_ARG) return SOMEWHERE;
+        return inst.a && (m->param_attrs.data[inst.a].flags & PA_SRET) ? RESULT : PASSED;
+    };
+    if (a == b) return false;
+    const u8 one = kind_of(a), other = kind_of(b);
+    // (What is passed to the function was there before its slots. Two addresses that are passed may be the same, but nothing
+    // else that is there is where the result goes, which is made by this function.)
+    const u8 low = min_of(one, other), high = max_of(one, other);
+    return low && !(high == PASSED && low != SLOT);
+}
+
+u32 align_of(Module* m, const Inst& inst) {
+    return (inst.flags & MEM_ALIGN) ? inst.flags & MEM_ALIGN : type_get(m, inst.type).align_log2 + 1u;
+}
+
 namespace {
 
-struct Place { Operand base, object; i64 from; u64 size; };
 // A store that a later one may be joined with. Either it writes a constant, or what `load` reads and nothing else uses.
 struct Piece {
     Place to, source;
@@ -27,32 +67,6 @@ struct Join {
     i64 low, high;
 };
 
-Place place_of(const Join* j, Operand address, TypeId t) {
-    Place p = {};
-    address_of(j->o->m, j->insts, address, &p.base, &p.from);
-    p.object = p.base;
-    while (is_value(p.object) && j->insts[op_payload(p.object) - 1].op == OP_PTRADD) p.object = j->insts[op_payload(p.object) - 1].a;
-    p.size = type_store_size(j->o->m, t);
-    return p;
-}
-
-bool is_slot(const Join* j, Operand object) { return is_value(object) && j->insts[op_payload(object) - 1].op == OP_ALLOCA; }
-bool is_variable(const Join* j, Operand object) {
-    if (op_kind(object) != OPK_GLOBAL) return false;
-    const Symbol& s = j->o->m->symbols.data[op_payload(object)];
-    return s.kind == SYM_VARIABLE && s.linkage != L_EXTERN_WEAK;
-}
-bool may_overlap(const Join* j, const Place& a, const Place& b) {
-    if (a.base == b.base) return a.from < b.from + static_cast<i64>(b.size) && b.from < a.from + static_cast<i64>(a.size);
-    if (a.object == b.object) return true;
-    const bool slot = is_slot(j, a.object), other = is_slot(j, b.object);
-    // (What is passed to the function was there before its slots.)
-    if (slot || other) return !((slot && other) || is_variable(j, a.object) || is_variable(j, b.object) || (slot ? b : a).object - op_value(1) < j->v.arg_count);
-    return !(is_variable(j, a.object) && is_variable(j, b.object));
-}
-
-bool is_plain(const Inst& inst) { return !(inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS)); }
-
 void count_uses(Join* j) {
     j->uses = push_array_zero<u32>(j->o->scratch, j->v.inst_count);
     for (u32 i = j->v.arg_count; i < j->v.inst_count; i++) {
@@ -69,7 +83,7 @@ bool read_piece(Join* j, u32 i, u32 first, Piece* p) {
     const Module* m = j->o->m;
     const Inst& inst = j->insts[i];
     const Type& type = m->types.data[inst.type];
-    p->to = place_of(j, inst.b, inst.type);
+    p->to = place_of(j->o->m, j->insts, inst.b, inst.type);
     p->store = i;
     const bool number = type.kind == TY_INT && type.count >= 8 && type.count <= 64 && !(type.count & (type.count - 1));
     if (!number && type.kind != TY_PTR && type.kind != TY_FLOAT && type.kind != TY_DOUBLE) return false;
@@ -84,12 +98,8 @@ bool read_piece(Join* j, u32 i, u32 first, Piece* p) {
     const Inst& load = j->insts[p->load];
     if (load.op != OP_LOAD || p->load < first || p->load > i || load.type != inst.type || !is_plain(load)) return false;
     p->copies = true;
-    p->source = place_of(j, load.a, load.type);
+    p->source = place_of(j->o->m, j->insts, load.a, load.type);
     return true;
-}
-
-u32 align_of(Module* m, const Inst& inst) {
-    return (inst.flags & MEM_ALIGN) ? inst.flags & MEM_ALIGN : type_get(m, inst.type).align_log2 + 1u;
 }
 
 // Whether the two loads can be one where the later of them is.
@@ -106,7 +116,7 @@ bool loads_meet(const Join* j, const Piece& low, const Piece& high) {
         if (inst.op == OP_LOAD && is_plain(inst)) continue;
         if (inst.op == OP_STORE && is_plain(inst)) {
             // (These two will be written after the load.)
-            if (i != low.store && i != high.store && may_overlap(j, both, place_of(j, inst.b, inst.type))) return false;
+            if (i != low.store && i != high.store && may_overlap(j->o->m, j->v, both, place_of(j->o->m, j->insts, inst.b, inst.type))) return false;
             continue;
         }
         if (is_call(inst) ? !(callee_flags(j->o, call_words(j->v.extra, inst)) & SYM_NOMEM) : !is_removable(j->o, j->v, inst)) return false;
@@ -195,7 +205,7 @@ bool join(Join* j, const Piece& q, Piece* p) {
 void forget(Join* j, const Place& place) {
     u32 kept = 0;
     for (const Piece& p : j->pieces) {
-        if (!may_overlap(j, p.to, place)) j->pieces.data[kept++] = p;
+        if (!may_overlap(j->o->m, j->v, p.to, place)) j->pieces.data[kept++] = p;
     }
     j->pieces.truncate(kept);
 }
@@ -232,11 +242,11 @@ void opt_join(Opt* o, const Function& f, const View& v) {
                 continue;
             }
             if (inst.op == OP_LOAD) {
-                if (j->pieces.count) forget(j, place_of(j, inst.a, inst.type));
+                if (j->pieces.count) forget(j, place_of(j->o->m, j->insts, inst.a, inst.type));
                 continue;
             }
             if (inst.sub) {
-                if (j->pieces.count) forget(j, place_of(j, inst.b, inst.type));
+                if (j->pieces.count) forget(j, place_of(j->o->m, j->insts, inst.b, inst.type));
                 continue;
             }
             Piece p = {};

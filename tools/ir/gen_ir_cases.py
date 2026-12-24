@@ -90,6 +90,8 @@ HOST_DIFFERENCES = {
     "a_conditional_with_a_bool_arm_that_throws_has_its_other_arm_s_value": "catching needs the Windows runtime",
     "structured_exceptions_caught_by_filters": "structured exceptions need the Windows runtime",
     "a_filter_that_names_variables_of_its_function": "structured exceptions need the Windows runtime",
+    "finally_blocks_run_on_every_way_out": "structured exceptions need the Windows runtime",
+    "try_blocks_in_members_templates_lambdas_and_overloads": "structured exceptions need the Windows runtime",
     "dynamic_cast_down_and_across_with_type_information": "dynamic_cast needs the Windows runtime",
     "typeid_of_expressions_with_type_information": "typeid needs the Windows runtime",
     "a_thrown_objects_base_with_a_protected_defaulted_copy": "throwing needs the Windows runtime",

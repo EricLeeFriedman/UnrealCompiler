@@ -21,9 +21,9 @@ L0:
   ret void
 }
 
-define internal void @"?fin$0@0@ret@@"(i8 noundef zeroext %abnormal, ptr noundef %seh.frame) {
+define internal void @"?fin$0@0@ret@@YAHH@Z"(i8 noundef %seh.abnormal, ptr noundef %seh.frame) {
 L0:
-  %t0 = zext i8 %abnormal to i32
+  %t0 = zext i8 %seh.abnormal to i32
   %t1 = add nsw i32 1, %t0
   call void @"?note@@YAXH@Z"(i32 %t1)
   ret void
@@ -40,7 +40,7 @@ L3:
   %t2 = load i32, ptr %v28, align 4
   %t3 = add nsw i32 %t2, 1
   %t4 = call ptr @llvm.localaddress()
-  call void @"?fin$0@0@ret@@"(i8 noundef zeroext 1, ptr noundef %t4)
+  call void @"?fin$0@0@ret@@YAHH@Z"(i8 noundef 1, ptr noundef %t4)
   ret i32 %t3
 L4:
   %t5 = load i32, ptr %v28, align 4
@@ -50,22 +50,22 @@ L5:
   br label %L1
 L1:
   %t6 = call ptr @llvm.localaddress()
-  call void @"?fin$0@0@ret@@"(i8 noundef zeroext 0, ptr noundef %t6)
+  call void @"?fin$0@0@ret@@YAHH@Z"(i8 noundef 0, ptr noundef %t6)
   ret i32 0
 L2:
   %cl2 = cleanuppad within none []
   %t7 = call ptr @llvm.localaddress()
-  call void @"?fin$0@0@ret@@"(i8 noundef zeroext 1, ptr noundef %t7) [ "funclet"(token %cl2) ]
+  call void @"?fin$0@0@ret@@YAHH@Z"(i8 noundef 1, ptr noundef %t7) [ "funclet"(token %cl2) ]
   cleanupret from %cl2 unwind to caller
 }
 
-define internal void @"?fin$0@0@loop@@"(i8 noundef zeroext %abnormal, ptr noundef %seh.frame) {
+define internal void @"?fin$0@0@loop@@YAXH@Z"(i8 noundef %seh.abnormal, ptr noundef %seh.frame) {
 L0:
-  %t0 = call ptr @llvm.localrecover(ptr @"?loop@@YAXH@Z", ptr %seh.frame, i32 0)
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = zext i8 %abnormal to i32
-  %t3 = add nsw i32 %t1, %t2
-  call void @"?note@@YAXH@Z"(i32 %t3)
+  %seh.v0 = call ptr @llvm.localrecover(ptr @"?loop@@YAXH@Z", ptr %seh.frame, i32 0)
+  %t0 = load i32, ptr %seh.v0, align 4
+  %t1 = zext i8 %seh.abnormal to i32
+  %t2 = add nsw i32 %t0, %t1
+  call void @"?note@@YAXH@Z"(i32 %t2)
   ret void
 }
 
@@ -88,7 +88,7 @@ L2:
   br i1 %t4, label %L7, label %L8
 L7:
   %t5 = call ptr @llvm.localaddress()
-  call void @"?fin$0@0@loop@@"(i8 noundef zeroext 1, ptr noundef %t5)
+  call void @"?fin$0@0@loop@@YAXH@Z"(i8 noundef 1, ptr noundef %t5)
   br label %L3
 L8:
   %t6 = load i32, ptr %v32, align 4
@@ -102,7 +102,7 @@ L10:
   br i1 %t9, label %L11, label %L12
 L11:
   %t10 = call ptr @llvm.localaddress()
-  call void @"?fin$0@0@loop@@"(i8 noundef zeroext 1, ptr noundef %t10)
+  call void @"?fin$0@0@loop@@YAXH@Z"(i8 noundef 1, ptr noundef %t10)
   br label %L4
 L12:
   %t11 = load i32, ptr %v32, align 4
@@ -112,7 +112,7 @@ L13:
   br label %L5
 L5:
   %t12 = call ptr @llvm.localaddress()
-  call void @"?fin$0@0@loop@@"(i8 noundef zeroext 0, ptr noundef %t12)
+  call void @"?fin$0@0@loop@@YAXH@Z"(i8 noundef 0, ptr noundef %t12)
   br label %L3
 L3:
   %t13 = load i32, ptr %v32, align 4
@@ -124,11 +124,35 @@ L4:
 L6:
   %cl6 = cleanuppad within none []
   %t15 = call ptr @llvm.localaddress()
-  call void @"?fin$0@0@loop@@"(i8 noundef zeroext 1, ptr noundef %t15) [ "funclet"(token %cl6) ]
+  call void @"?fin$0@0@loop@@YAXH@Z"(i8 noundef 1, ptr noundef %t15) [ "funclet"(token %cl6) ]
   cleanupret from %cl6 unwind to caller
 }
 
-define internal noundef i32 @"?filt$0@0@through@@"(ptr noundef %seh.info, ptr noundef %seh.frame) {
+define internal void @"?fin$1@0@through@@YAHXZ"(i8 noundef %seh.abnormal, ptr noundef %seh.frame) {
+L0:
+  %seh.v0 = call ptr @llvm.localrecover(ptr @"?through@@YAHXZ", ptr %seh.frame, i32 0)
+  %t0 = zext i8 %seh.abnormal to i32
+  %t1 = load i32, ptr %seh.v0, align 4
+  %t2 = add nsw i32 %t1, %t0
+  store i32 %t2, ptr %seh.v0, align 4
+  ret void
+}
+
+define internal void @"?fin$0@0@through@@YAHXZ"(i8 noundef %seh.abnormal, ptr noundef %seh.frame) {
+L0:
+  %seh.v0 = call ptr @llvm.localrecover(ptr @"?through@@YAHXZ", ptr %seh.frame, i32 0)
+  %v35 = alloca i32, align 4
+  %t0 = load i32, ptr %seh.v0, align 4
+  %t1 = mul nsw i32 %t0, 2
+  store i32 %t1, ptr %v35, align 4
+  %t2 = load i32, ptr %v35, align 4
+  %t3 = load i32, ptr %seh.v0, align 4
+  %t4 = add nsw i32 %t3, %t2
+  store i32 %t4, ptr %seh.v0, align 4
+  ret void
+}
+
+define internal noundef i32 @"?filt$0@0@through@@YAHXZ"(ptr noundef %seh.info, ptr noundef %seh.frame) {
 L0:
   %t0 = load ptr, ptr %seh.info, align 8
   %t1 = load i32, ptr %t0, align 4
@@ -143,37 +167,12 @@ L3:
   ret i32 %t3
 }
 
-define internal void @"?fin$0@0@through@@"(i8 noundef zeroext %abnormal, ptr noundef %seh.frame) {
+define internal void @"?fin$2@0@through@@YAHXZ"(i8 noundef %seh.abnormal, ptr noundef %seh.frame) {
 L0:
-  %v35 = alloca i32, align 4
-  %t0 = call ptr @llvm.localrecover(ptr @"?through@@YAHXZ", ptr %seh.frame, i32 0)
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = mul nsw i32 %t1, 2
-  store i32 %t2, ptr %v35, align 4
-  %t3 = load i32, ptr %v35, align 4
-  %t4 = call ptr @llvm.localrecover(ptr @"?through@@YAHXZ", ptr %seh.frame, i32 0)
-  %t5 = load i32, ptr %t4, align 4
-  %t6 = add nsw i32 %t5, %t3
-  store i32 %t6, ptr %t4, align 4
-  ret void
-}
-
-define internal void @"?fin$1@0@through@@"(i8 noundef zeroext %abnormal, ptr noundef %seh.frame) {
-L0:
-  %t0 = zext i8 %abnormal to i32
-  %t1 = call ptr @llvm.localrecover(ptr @"?through@@YAHXZ", ptr %seh.frame, i32 0)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = add nsw i32 %t2, %t0
-  store i32 %t3, ptr %t1, align 4
-  ret void
-}
-
-define internal void @"?fin$2@0@through@@"(i8 noundef zeroext %abnormal, ptr noundef %seh.frame) {
-L0:
-  %t0 = call ptr @llvm.localrecover(ptr @"?through@@YAHXZ", ptr %seh.frame, i32 0)
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = add nsw i32 %t1, 1
-  store i32 %t2, ptr %t0, align 4
+  %seh.v0 = call ptr @llvm.localrecover(ptr @"?through@@YAHXZ", ptr %seh.frame, i32 0)
+  %t0 = load i32, ptr %seh.v0, align 4
+  %t1 = add nsw i32 %t0, 1
+  store i32 %t1, ptr %seh.v0, align 4
   ret void
 }
 
@@ -181,47 +180,46 @@ define dso_local i32 @"?through@@YAHXZ"() personality ptr @__C_specific_handler 
 L0:
   %m0 = alloca [4 x i8], align 4
   %v34 = alloca i32, align 4
-  %v35 = alloca i32, align 4
   call void (...) @llvm.localescape(ptr %v34)
   store i32 0, ptr %v34, align 4
   invoke void @"?boom@@YAXXZ"()
-          to label %L7 unwind label %L6
-L7:
+          to label %L11 unwind label %L6
+L11:
   br label %L5
 L5:
   %t0 = call ptr @llvm.localaddress()
-  invoke void @"?fin$1@0@through@@"(i8 noundef zeroext 0, ptr noundef %t0)
-          to label %L8 unwind label %L4
-L8:
+  invoke void @"?fin$1@0@through@@YAHXZ"(i8 noundef 0, ptr noundef %t0)
+          to label %L12 unwind label %L4
+L12:
   br label %L3
 L3:
   %t1 = call ptr @llvm.localaddress()
-  invoke void @"?fin$0@0@through@@"(i8 noundef zeroext 0, ptr noundef %t1)
-          to label %L9 unwind label %L1
-L9:
+  invoke void @"?fin$0@0@through@@YAHXZ"(i8 noundef 0, ptr noundef %t1)
+          to label %L13 unwind label %L1
+L13:
   br label %L2
 L1:
-  %cs1 = catchswitch within none [label %L10] unwind to caller
-L10:
-  %cp10 = catchpad within %cs1 [ptr @"?filt$0@0@through@@"]
-  %t9 = call i32 @llvm.eh.exceptioncode(token %cp10)
-  store i32 %t9, ptr %m0, align 4
-  catchret from %cp10 to label %L11
-L11:
-  %t2 = load i32, ptr %m0, align 4
-  %t3 = and i32 %t2, 255
-  %t4 = mul nsw i32 %t3, 10
-  %t5 = load i32, ptr %v34, align 4
-  %t6 = add nsw i32 %t5, %t4
-  store i32 %t6, ptr %v34, align 4
-  %t7 = load i32, ptr %v34, align 4
-  invoke void @"?note@@YAXH@Z"(i32 %t7)
-          to label %L14 unwind label %L13
+  %cs1 = catchswitch within none [label %L7] unwind to caller
+L7:
+  %cp7 = catchpad within %cs1 [ptr @"?filt$0@0@through@@YAHXZ"]
+  catchret from %cp7 to label %L8
+L8:
+  %t2 = call i32 @llvm.eh.exceptioncode(token %cp7)
+  store i32 %t2, ptr %m0, align 4
+  %t3 = load i32, ptr %m0, align 4
+  %t4 = and i32 %t3, 255
+  %t5 = mul nsw i32 %t4, 10
+  %t6 = load i32, ptr %v34, align 4
+  %t7 = add nsw i32 %t6, %t5
+  store i32 %t7, ptr %v34, align 4
+  %t8 = load i32, ptr %v34, align 4
+  invoke void @"?note@@YAXH@Z"(i32 %t8)
+          to label %L14 unwind label %L10
 L14:
-  br label %L12
-L12:
-  %t8 = call ptr @llvm.localaddress()
-  call void @"?fin$2@0@through@@"(i8 noundef zeroext 0, ptr noundef %t8)
+  br label %L9
+L9:
+  %t9 = call ptr @llvm.localaddress()
+  call void @"?fin$2@0@through@@YAHXZ"(i8 noundef 0, ptr noundef %t9)
   br label %L2
 L2:
   %t10 = load i32, ptr %v34, align 4
@@ -229,18 +227,22 @@ L2:
 L4:
   %cl4 = cleanuppad within none []
   %t11 = call ptr @llvm.localaddress()
-  call void @"?fin$0@0@through@@"(i8 noundef zeroext 1, ptr noundef %t11) [ "funclet"(token %cl4) ]
+  invoke void @"?fin$0@0@through@@YAHXZ"(i8 noundef 1, ptr noundef %t11) [ "funclet"(token %cl4) ]
+          to label %L15 unwind label %L1
+L15:
   cleanupret from %cl4 unwind label %L1
 L6:
   %cl6 = cleanuppad within none []
   %t12 = call ptr @llvm.localaddress()
-  call void @"?fin$1@0@through@@"(i8 noundef zeroext 1, ptr noundef %t12) [ "funclet"(token %cl6) ]
+  invoke void @"?fin$1@0@through@@YAHXZ"(i8 noundef 1, ptr noundef %t12) [ "funclet"(token %cl6) ]
+          to label %L16 unwind label %L4
+L16:
   cleanupret from %cl6 unwind label %L4
-L13:
-  %cl13 = cleanuppad within none []
+L10:
+  %cl10 = cleanuppad within none []
   %t13 = call ptr @llvm.localaddress()
-  call void @"?fin$2@0@through@@"(i8 noundef zeroext 1, ptr noundef %t13) [ "funclet"(token %cl13) ]
-  cleanupret from %cl13 unwind to caller
+  call void @"?fin$2@0@through@@YAHXZ"(i8 noundef 1, ptr noundef %t13) [ "funclet"(token %cl10) ]
+  cleanupret from %cl10 unwind to caller
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -274,17 +276,17 @@ L0:
   ret i32 %t18
 }
 
-define internal void @"?fin$0@0@f@S@@"(i8 noundef zeroext %abnormal, ptr noundef %seh.frame) {
+define internal void @"?fin$0@0@f@S@@QEAAHH@Z"(i8 noundef %seh.abnormal, ptr noundef %seh.frame) {
 L0:
-  %t0 = call ptr @llvm.localrecover(ptr @"?f@S@@QEAAHH@Z", ptr %seh.frame, i32 0)
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = call ptr @llvm.localrecover(ptr @"?f@S@@QEAAHH@Z", ptr %seh.frame, i32 1)
-  %t3 = load ptr, ptr %t2, align 8
-  %t4 = load i32, ptr %t3, align 4
-  %t5 = add nsw i32 %t1, %t4
-  %t6 = zext i8 %abnormal to i32
-  %t7 = add nsw i32 %t5, %t6
-  call void @"?note@@YAXH@Z"(i32 %t7)
+  %seh.v0 = call ptr @llvm.localrecover(ptr @"?f@S@@QEAAHH@Z", ptr %seh.frame, i32 0)
+  %seh.v1 = call ptr @llvm.localrecover(ptr @"?f@S@@QEAAHH@Z", ptr %seh.frame, i32 1)
+  %t0 = load i32, ptr %seh.v0, align 4
+  %t1 = load ptr, ptr %seh.v1, align 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = add nsw i32 %t0, %t2
+  %t4 = zext i8 %seh.abnormal to i32
+  %t5 = add nsw i32 %t3, %t4
+  call void @"?note@@YAXH@Z"(i32 %t5)
   ret void
 }
 
@@ -308,24 +310,24 @@ L3:
   br label %L1
 L1:
   %t4 = call ptr @llvm.localaddress()
-  call void @"?fin$0@0@f@S@@"(i8 noundef zeroext 0, ptr noundef %t4)
+  call void @"?fin$0@0@f@S@@QEAAHH@Z"(i8 noundef 0, ptr noundef %t4)
   %t5 = load i32, ptr %v27, align 4
   ret i32 %t5
 L2:
   %cl2 = cleanuppad within none []
   %t6 = call ptr @llvm.localaddress()
-  call void @"?fin$0@0@f@S@@"(i8 noundef zeroext 1, ptr noundef %t6) [ "funclet"(token %cl2) ]
+  call void @"?fin$0@0@f@S@@QEAAHH@Z"(i8 noundef 1, ptr noundef %t6) [ "funclet"(token %cl2) ]
   cleanupret from %cl2 unwind to caller
 }
 
 $"?f@S@@QEAAHH@Z" = comdat any
 
-define internal void @"?fin$0@0@?$in_template@N@@YAHN@Z@@"(i8 noundef zeroext %abnormal, ptr noundef %seh.frame) {
+define internal void @"?fin$0@0@?$in_template@N@@YAHN@Z"(i8 noundef %seh.abnormal, ptr noundef %seh.frame) {
 L0:
-  %t0 = call ptr @llvm.localrecover(ptr @"??$in_template@N@@YAHN@Z", ptr %seh.frame, i32 0)
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = add nsw i32 %t1, 3
-  store i32 %t2, ptr %t0, align 4
+  %seh.v0 = call ptr @llvm.localrecover(ptr @"??$in_template@N@@YAHN@Z", ptr %seh.frame, i32 0)
+  %t0 = load i32, ptr %seh.v0, align 4
+  %t1 = add nsw i32 %t0, 3
+  store i32 %t1, ptr %seh.v0, align 4
   ret void
 }
 
@@ -342,19 +344,19 @@ L0:
   br label %L1
 L1:
   %t2 = call ptr @llvm.localaddress()
-  call void @"?fin$0@0@?$in_template@N@@YAHN@Z@@"(i8 noundef zeroext 0, ptr noundef %t2)
+  call void @"?fin$0@0@?$in_template@N@@YAHN@Z"(i8 noundef 0, ptr noundef %t2)
   %t3 = load i32, ptr %v40, align 4
   ret i32 %t3
 }
 
 $"??$in_template@N@@YAHN@Z" = comdat any
 
-define internal void @"?fin$0@0@?$in_template@D@@YAHD@Z@@"(i8 noundef zeroext %abnormal, ptr noundef %seh.frame) {
+define internal void @"?fin$0@0@?$in_template@D@@YAHD@Z"(i8 noundef %seh.abnormal, ptr noundef %seh.frame) {
 L0:
-  %t0 = call ptr @llvm.localrecover(ptr @"??$in_template@D@@YAHD@Z", ptr %seh.frame, i32 0)
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = add nsw i32 %t1, 3
-  store i32 %t2, ptr %t0, align 4
+  %seh.v0 = call ptr @llvm.localrecover(ptr @"??$in_template@D@@YAHD@Z", ptr %seh.frame, i32 0)
+  %t0 = load i32, ptr %seh.v0, align 4
+  %t1 = add nsw i32 %t0, 3
+  store i32 %t1, ptr %seh.v0, align 4
   ret void
 }
 
@@ -371,7 +373,7 @@ L0:
   br label %L1
 L1:
   %t2 = call ptr @llvm.localaddress()
-  call void @"?fin$0@0@?$in_template@D@@YAHD@Z@@"(i8 noundef zeroext 0, ptr noundef %t2)
+  call void @"?fin$0@0@?$in_template@D@@YAHD@Z"(i8 noundef 0, ptr noundef %t2)
   %t3 = load i32, ptr %v40, align 4
   ret i32 %t3
 }

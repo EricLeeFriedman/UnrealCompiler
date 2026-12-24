@@ -261,6 +261,90 @@ bool compute(u8 op, u32 bits, i64 a, i64 b, i64* out) {
 
 bool commutes(u8 op) { return op == OP_ADD || op == OP_MUL || op == OP_AND || op == OP_OR || op == OP_XOR || op == OP_FADD || op == OP_FMUL; }
 
+// How many of the high bits of `o` are the same as its sign, at least, the sign included.
+u32 sign_bits(const Folder* f, Operand o, TypeId t) {
+    const u32 bits = int_bits(f->m, t);
+    const Inst* x = made_by(f, o);
+    if (x && x->op == OP_SEXT && int_bits(f->m, x->b)) return bits - int_bits(f->m, x->b) + 1;
+    return max_of(bits - low_bits(f, o, t), 1u);
+}
+
+// The number that `x` is a multiple of `by` of, when it is 0 only if that number is, or 0: nothing was lost at the top.
+Operand times_what(const Folder* f, const Inst* x, i64* by) {
+    if (!x || (x->op != OP_SHL && x->op != OP_MUL) || !int_value(f->m, x->b, x->type, by) || *by <= 0) return 0;
+    const u32 bits = int_bits(f->m, x->type);
+    if (x->op == OP_SHL && *by >= static_cast<i64>(bits) - 1) return 0;
+    const u32 grows = x->op == OP_SHL ? static_cast<u32>(*by) : static_cast<u32>(std::bit_width(static_cast<u64>(*by)));
+    if (!(x->flags & (F_NUW | F_NSW)) && sign_bits(f, x->a, x->type) <= grows) return 0;
+    if (x->op == OP_SHL) *by = i64{1} << *by;
+    return x->a;
+}
+
+// An address as what it was made from, a number of `scale` bytes each and a distance; `index` is 0 when there is none.
+struct Place {
+    Operand base, index;
+    i64 scale, distance;
+    bool inside;  // the number times the scale did not go around
+};
+UC_ASSERT_PLAIN_DATA(Place);
+
+// (`numbers`: also takes one apart that a number was added to.)
+Place place_of(const Folder* f, Operand address, bool numbers) {
+    Module* m = f->m;
+    Place p = {};
+    address_of(m, f->b->insts.data, address, &p.base, &p.distance);
+    const Inst* x = made_by(f, p.base);
+    if (!x || !numbers) return p;
+    Operand from = 0;
+    if (x->op == OP_PTRADD && x->type == T_I64) {
+        from = x->a;
+        p.index = x->b;
+        p.scale = 1;
+        p.inside = true;
+    } else if (x->op == OP_GEP && x->b == 1) {
+        const u32* words = f->b->extra.data + x->a;
+        const u64 size = type_size(m, x->type);
+        if (words[1] != T_I64 || size == 0 || size > 1u << 30) return p;
+        from = words[0];
+        p.index = words[2];
+        p.scale = static_cast<i64>(size);
+        p.inside = (x->flags & (GEP_INBOUNDS | GEP_NUSW)) != 0;
+    } else {
+        return p;
+    }
+    i64 more = 0;
+    address_of(m, f->b->insts.data, from, &p.base, &more);
+    p.distance = static_cast<i64>(static_cast<u64>(p.distance) + static_cast<u64>(more));
+    return p;
+}
+
+// Two addresses made from one, with as little beside it as there can be. False when they are not.
+bool places_of(const Folder* f, Operand a, Operand b, Place* p, Place* q) {
+    for (u32 way = 0; way < 4; way++) {
+        *p = place_of(f, a, (way & 1) != 0);
+        *q = place_of(f, b, (way & 2) != 0);
+        if (p->base == q->base) return true;
+    }
+    return false;
+}
+
+// The distance between two of them: "end - begin".
+Operand fold_distance(Folder* f, const Inst* x, const Inst* y) {
+    Module* m = f->m;
+    Place p = {}, q = {};
+    if (!places_of(f, x->a, y->a, &p, &q)) return 0;
+    const i64 distance = static_cast<i64>(static_cast<u64>(p.distance) - static_cast<u64>(q.distance));
+    const bool alike = p.index == q.index && p.scale == q.scale;
+    if (alike) return int_operand(m, T_I64, distance);
+    if (q.index || distance != 0) return 0;
+    if (p.scale == 1) return p.index;
+    const bool shift = is_pow2(static_cast<u64>(p.scale));
+    Inst made = make_inst(shift ? OP_SHL : OP_MUL, T_I64, p.index, int_operand(m, T_I64, shift ? std::countr_zero(static_cast<u64>(p.scale)) : p.scale));
+    made.flags = p.inside ? F_NSW : 0;
+    *f->inst = made;
+    return 0;
+}
+
 Operand fold_int(Folder* f) {
     Module* m = f->m;
     Inst* inst = f->inst;
@@ -293,6 +377,16 @@ Operand fold_int(Folder* f) {
     if (!has_b) {
         // Two parts of one number put together again.
         const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
+        if (inst->op == OP_SUB) {
+            if (x && y && x->op == OP_PTRTOINT && y->op == OP_PTRTOINT && t == T_I64) return fold_distance(f, x, y);
+            if (x && x->op == OP_ADD && (x->a == inst->b || x->b == inst->b)) return x->a == inst->b ? x->b : x->a;
+            if (y && y->op == OP_SUB && y->a == inst->a) return y->b;
+            return 0;
+        }
+        if (inst->op == OP_ADD) {
+            if (x && x->op == OP_SUB && x->b == inst->b) return x->a;
+            return y && y->op == OP_SUB && y->b == inst->a ? y->a : 0;
+        }
         if (inst->op != OP_OR || !y || y->op != OP_AND || !int_value(m, y->b, t, &b)) return 0;
         if (y->a == inst->a) return inst->a;
         if (x && x->op == OP_AND && x->a == y->a && int_value(m, x->b, t, &a)) *inst = make_inst(OP_AND, t, x->a, int_operand(m, t, a | b));
@@ -373,6 +467,8 @@ Operand fold_int(Folder* f) {
         case OP_SHL: case OP_LSHR: case OP_ASHR:
             if (b == 0) return inst->a;
             if (!x || b < 0 || b >= static_cast<i64>(bits)) return 0;
+            // (What was multiplied and lost nothing is divided again.)
+            if (inst->op == OP_ASHR && x->op == OP_SHL && x->b == inst->b && ((x->flags & F_NSW) || sign_bits(f, x->a, t) > static_cast<u32>(b))) return x->a;
             if (inst->op != OP_ASHR && narrow(inst->op == OP_SHL ? mask_of(bits) >> b : (mask_of(bits) << b) & mask_of(bits))) return 0;
             // Out and back again: the low or the high bits alone.
             if (inst->op == OP_LSHR && x->op == OP_SHL && x->b == inst->b) {
@@ -559,6 +655,21 @@ Operand fold_icmp(Folder* f) {
         u8 p = inst->sub;
         return op_imm(p == P_EQ || p == P_UGE || p == P_ULE || p == P_SGE || p == P_SLE);
     }
+    if (!has_b && t == T_PTR && (inst->sub == P_EQ || inst->sub == P_NE)) {
+        // Two addresses made from one are the same when what was added is.
+        Place p = {}, q = {};
+        if (!places_of(f, inst->a, inst->b, &p, &q)) return 0;
+        if (p.index == q.index && p.scale == q.scale) return op_imm((p.distance == q.distance) == (inst->sub == P_EQ));
+        if (p.distance != q.distance) return 0;
+        const Place& more = p.index ? p : q;
+        const Operand other = p.index ? q.index : 0;  // (0: none)
+        if ((more.scale != 1 && !more.inside) || (other && (q.scale != p.scale || (p.scale != 1 && !q.inside)))) return 0;
+        inst->type = T_I64;
+        inst->a = more.index;
+        inst->b = other;
+        if (!other) inst->b = op_imm(0);
+        return fold_icmp(f);
+    }
     if (!has_b) {
         // Two numbers that were widened alike compare as they did before.
         const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
@@ -624,6 +735,11 @@ Operand fold_icmp(Folder* f) {
         inst->b = x->b;
         inst->a = x->a;
         return 0;
+    }
+    i64 by = 0;
+    if (const Operand of = b == 0 ? times_what(f, x, &by) : 0) {
+        inst->a = of;
+        return fold_icmp(f);
     }
     if (x->op == OP_XOR && int_value(m, x->b, t, &inner)) {
         inst->a = x->a;

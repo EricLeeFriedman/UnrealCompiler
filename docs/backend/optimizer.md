@@ -112,7 +112,8 @@ For each function:
      two addresses, when both are of slots or were just read, is one of the two values (`load_either`): "the smaller of
      two" takes and gives addresses, and would keep both on the stack;
    - *folding*: constants, identities (`x + 0`), casts of casts and of numbers known to be small, shifts and masks of numbers put together from others (`bits_of`, `only_for`), address arithmetic added up, compares
-     and selects with a known answer, conversions and shuffles of constant vectors. An index into structs of a size that is
+     and selects with a known answer, distances and comparisons of two addresses made from one (`places_of`: the length of
+     a list written in the code is a constant), conversions and shuffles of constant vectors. An index into structs of a size that is
      no power of two is multiplied by an instruction of its own (`write_index`), so another use of it is not another
      multiplication. The remainder of a division by a constant is made from the quotient, which one of the two often
      wants next to it (`write_remainder`);

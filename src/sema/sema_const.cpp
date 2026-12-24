@@ -6920,7 +6920,6 @@ bool quiet_nan_bits(Str quoted, bool f32, u64* bits) {
 
 namespace {
 
-// "__builtin_huge_val()", "__builtin_inf()", "__builtin_nan("")" and their float forms
 // "__builtin_isnan(x)", "__builtin_signbit(x)", "__builtin_fpclassify(...)", "__builtin_isless(a, b)"
 // and "__builtin_abs(n)", which clang folds. 1, -1 and 0 as floating_builtin_call says.
 static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 depth) {
@@ -6999,6 +6998,7 @@ static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out
     return 1;
 }
 
+// "__builtin_huge_val()", "__builtin_inf()", "__builtin_nan("")" and their float forms
 // (std::numeric_limits<double>::infinity() and quiet_NaN() in MSVC's library): infinity and the
 // quiet NaN, as clang folds them. 1 if it is worked out, -1 if not, 0 for a call that is none of
 // them. (A NaN with a payload, "__builtin_nan("0x1")", has it in its low bits, as GCC has it.)

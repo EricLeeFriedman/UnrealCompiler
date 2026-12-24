@@ -454,7 +454,8 @@ class Module:
             self.fields()
         self.region(r.randint(0, 3))
         total = "0"
-        for name, type in r.choices([v for v in self.values if v[1] not in MASKS], k=r.randint(1, 14)):
+        numbers = [v for v in self.values if v[1] not in MASKS]
+        for name, type in r.choices(numbers, k=r.randint(1, 14)) if numbers else []:  # (a function with no argument may have made none)
             x = name if type == "i64" else self.convert(name, type, "i64")
             total = self.add(f"mul i64 {total}, 31", "i64")
             total = self.add(f"add i64 {total}, {x}", "i64")

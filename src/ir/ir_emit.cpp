@@ -1133,7 +1133,6 @@ bool is_reference(Sema* s, QualType type) {
 constexpr u32 kClassDepth = 1000;
 bool plain_class(Sema* s, const RecordLayout* layout, u32 depth);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
-bool base_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset, u32 depth);
 bool virtual_base_at(Sema* s, const RecordLayout* layout, u64 offset, BasePlace* found);
 // How "this" is moved on its way from a table's slot to the function in it, as clang's ThisAdjustment has it: by the vtordisp
 // `vtordisp` bytes past it, if not 0; then, if `vbptr` is not 0, to the virtual base at byte `entry` of the vbtable whose pointer is
@@ -1785,21 +1784,6 @@ bool vbase_place(Sema* s, const RecordLayout* layout, u32 cls, const RecordLayou
 }
 
 // The same for the base that is laid out as `target`: that instance of its template.
-// Whether an object of `layout`'s class has a part of `target`'s class (itself or a base)
-// `offset` bytes in.
-bool base_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset, u32 depth) {
-    if (layout == target && offset == 0) return true;
-    if (depth > kClassDepth) return false;
-    for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
-        const BasePlace& base = s->bases.data[layout->first_base + i];
-        if (base.offset > offset) continue;
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
-        if (inner != nullptr && base_layout_at(s, inner, target, offset - base.offset, depth + 1)) return true;
-    }
-    return false;
-}
-
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth) {
     if (layout == target) {
         *offset = 0;

@@ -9067,7 +9067,10 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                                    (p->decls.data[parent].reserved & kClassAnonymousMember) != 0 && hops < 8; ++hops) {
                     parent = p->decls.data[parent].parent;
                 }
-                if (parent == 0 || p->decls.data[parent].kind != DeclKind::Class || is_explicit_specialization(s, parent)) return unknown();
+                if (parent == 0 || p->decls.data[parent].kind != DeclKind::Class) return unknown();
+                // (Of an explicit specialization, "&ms<char>::f": the instance its arguments name.)
+                u32 specialized = is_explicit_specialization(s, parent) ? specialization_inst(s, parent) : 0;
+                if (specialized == 0 && is_explicit_specialization(s, parent)) return unknown();
                 Expr member_type = from_template ? type_expr(t, n.first, depth + 1) : decl_expr(t, decl, inst, depth);
                 if (from_template && member_type.type == 0) {
                     // (Of several member function templates, the one the call it is given to
@@ -9089,7 +9092,7 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                 if (d.kind == DeclKind::Function && has_explicit_object_param(p, decl)) return prvalue(type_pointer(s, member_type.type));
                 // (The class written in a class template's own body, "&STableRow::GetBorder", is
                 // the instance being typed: the one "this" points to.)
-                u32 class_inst = inst;
+                u32 class_inst = specialized != 0 ? specialized : inst;
                 u32 class_key = tag_key(s, parent);
                 if (class_inst == 0 && (p->decls.data[parent].flags & kDeclTemplated)) {
                     if (t->cls_inst == 0 || t->cls != parent) return unknown();

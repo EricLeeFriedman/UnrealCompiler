@@ -12,8 +12,7 @@ On each benchmark program below, built by our backend at its fast level:
 2. no single counted kernel takes more than **2 times** as long, and
 3. a kernel that uses threads, which is kept out of the mean, is within 1.25 times by itself.
 
-Decided 2026-12-24: this is what we work towards, and nothing waits for it. The `backend` branch merges into `main`
-whether or not the figures are met. At its
+Decided 2026-12-24: this is what we work towards, and nothing waits for it. At its
 debug level our backend should be no slower than LLVM `-O0`.
 
 Every kernel must also compute the same answer in every build: a kernel prints a checksum of what

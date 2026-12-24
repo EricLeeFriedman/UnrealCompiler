@@ -455,7 +455,7 @@ class Module:
         self.region(r.randint(0, 3))
         total = "0"
         numbers = [v for v in self.values if v[1] not in MASKS]
-        for name, type in r.choices(numbers, k=r.randint(1, 14)) if numbers else []:
+        for name, type in r.choices(numbers, k=r.randint(1, 14)) if numbers else []:  # (a function with no argument may have made none)
             x = name if type == "i64" else self.convert(name, type, "i64")
             total = self.add(f"mul i64 {total}, 31", "i64")
             total = self.add(f"add i64 {total}, {x}", "i64")
@@ -513,6 +513,8 @@ def check(args, seed):
                 if run(args.clang, TARGET, "-S", "-emit-llvm", "-O2", "-msse4.2", "-w", "-x", "ir", module, "-o", source)[0]:
                     continue
             status, out, errors = run(args.backend, "compile", *(o for o in options if o[0] == "-"), source, "-o", obj)
+            if status and options[0:1] == ["on LLVM -O2's"] and "read as its bits" in out + errors:
+                continue  # (LLVM reads a number as a vector of i2, which no program of ours has)
             if status:
                 return "refused", " ".join(options + [(out + errors)[:400]])
             got = run(args.objrun, obj)

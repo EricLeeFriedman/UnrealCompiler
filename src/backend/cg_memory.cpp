@@ -546,6 +546,12 @@ bool is_bool_vector(FnCg* c, TypeId t) { return is_vector(c, t) && type_info(c, 
 
 }  // namespace
 
+void check_whole_bytes(FnCg* c, TypeId t) {
+    if (!is_vector(c, t)) return;
+    const VecInfo v = vec_info(c, t);
+    if (v.kind == TY_INT && v.bits % 8 && v.bits != 1) cg_fail(c, "a vector of i%u read as its bits, or in memory", v.bits);
+}
+
 void gen_load(FnCg* c, u32 i, const Inst& inst) {
     Value* v = &c->values[i];
     if (u32 n = promoted(c, inst.a)) {
@@ -567,6 +573,7 @@ void gen_load(FnCg* c, u32 i, const Inst& inst) {
         consume(c, inst.a);
         return;
     }
+    check_whole_bytes(c, inst.type);
     if (is_bool_vector(c, inst.type)) {
         gen_bool_vector_load(c, i, inst);
         return;
@@ -641,6 +648,7 @@ void gen_store(FnCg* c, u32 i, const Inst& inst) {
         return;
     }
     if (is_value(inst.a) && (value_of(c, inst.a)->flags & VF_DEFERRED)) return gen_update(c, inst, c->insts[op_payload(inst.a) - 1]);
+    check_whole_bytes(c, inst.type);
     if (is_bool_vector(c, inst.type)) {
         gen_bool_vector_store(c, inst);
         return;

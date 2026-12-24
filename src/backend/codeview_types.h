@@ -64,6 +64,8 @@ u32 types_function(TypeTable* t, u32 subprogram);
 // The type of a variable, whole when it is a class; of one that is reached by a pointer, a reference to it.
 u32 types_complete(TypeTable* t, u32 type);
 u32 types_reference_to(TypeTable* t, u32 type);
+// Whether a variable of the type is a class: in a register the debugger looks for its members, not for all of it.
+bool types_has_parts(TypeTable* t, u32 type);
 // The types the compile unit lists because nothing else names them.
 void types_retained(TypeTable* t);
 // Where the module was made and from what: the number its record among the symbols gives.

@@ -1,11 +1,11 @@
 # UnrealCompiler
 
 A Windows C++ compiler for Unreal Engine 5.8 Development Editor builds. Our own frontend
-(preprocessor, parser, semantic analysis and LLVM IR generation) compiles each C++ file, and
-LLVM 20 optimizes it and writes the object. The internals are data-oriented, with arenas and no
-heap allocation. Our own optimizer is meant to replace LLVM later. Any file our frontend can't
-compile yet goes to LLVM's own clang-cl, which ships in the same package, so a build always
-completes.
+(preprocessor, parser, semantic analysis and LLVM IR generation) compiles each C++ file, and our
+own backend optimizes it and writes the object. The internals are data-oriented, with arenas and no
+heap allocation. LLVM 20, which ships in the same package, still makes the code of Shipping and
+Test builds, and its clang-cl compiles any file ours can't yet, so a build always completes. One
+line in `ucc.cfg` gives every build back to LLVM ([docs/self-host.md](docs/self-host.md#the-switch)).
 
 It plugs into Unreal Build Tool (UBT) as a compiler of its own, `Compiler=Ucc`, with a small
 patch to nine UBT files. It also has a build scheduler, `ucc-build`, a standalone program that
@@ -86,7 +86,9 @@ forth with your usual compiler afterwards only relinks.
 | `src/parse/` | The parser: declarations, scopes, and the syntax tree of statements and expressions |
 | `tools/parse/` | Compares our parser's declarations and function bodies with clang's on the benchmark's compiles |
 | `src/sema/` | Semantic analysis: types, templates, constants, record layout, overload resolution |
-| `src/ir/` | Code generation: LLVM IR from what semantic analysis typed |
+| `src/ir/` | LLVM IR from what semantic analysis typed |
+| `src/backend/` | Our backend: optimizer ([docs/backend/optimizer.md](docs/backend/optimizer.md)), x64 code generator, object writer and debug information ([docs/backend/codegen.md](docs/backend/codegen.md)) |
+| `tools/backend/` | Compares our backend with LLVM's: cost, speed of the code, random programs, and a bisector that finds a miscompiled function ([docs/backend-bisect.md](docs/backend-bisect.md)) |
 | `tools/sema/`, `tools/ir/` | UE compile suite tools: compare our types, IR and objects with clang's ([docs/developing-on-linux.md](docs/developing-on-linux.md), [docs/full-build.md](docs/full-build.md)) |
 | `tests/` | Correctness checks against clang-cl |
 | `tools/bench/` | Benchmark runners: the headline build (`headline.py`), the incremental build matrix (`bench.py`), and the whole build with our frontend (`full_build.py`) |

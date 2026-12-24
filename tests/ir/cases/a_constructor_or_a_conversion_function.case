@@ -1,0 +1,82 @@
+// A class made of an object of another one: by a constructor of the first or a conversion function of the second, whichever is better.
+namespace n0 {
+// A constructor and a conversion function that both make the object: the better of them for the object given.
+struct From;
+struct Num { int n; Num(int x) : n(x) {} };
+struct ByConst : Num { using Num::Num; ByConst(const From&); };
+struct ByMove : Num { using Num::Num; ByMove(From&&); };
+struct From {
+    operator ByConst() { return ByConst(10); }
+    operator ByMove() & { return ByMove(11); }
+};
+ByConst::ByConst(const From&) : Num(1) {}
+ByMove::ByMove(From&&) : Num(2) {}
+static int t1() { From f; ByConst c = f; return c.n; }                      // the function: its object is not const
+static int t2() { const From f{}; ByConst c = f; return c.n; }              // the constructor
+static int t3() { From f; ByMove m(f); return m.n; }                        // the function
+static int t4() { ByMove m(From{}); ByMove k = From{}; return m.n; }
+static int t5() { const ByMove& r = From{}; return r.n; }                   // a temporary the constructor makes
+static int t6() { return static_cast<ByMove&&>(From{}).n; }
+
+// One that returns a reference is not weighed for "T x(f)", but is for "T x = f".
+struct Ref;
+struct Made : Num { using Num::Num; Made(const Ref&); };
+struct Ref { Made* held; operator Made&() { return *held; } };
+Made::Made(const Ref&) : Num(3) {}
+static int t7() { Made m(20); Ref f{&m}; Made a(f); return a.n; }
+static int t8() { Made m(20); Ref f{&m}; Made a = f; return a.n; }
+
+// An explicit one: for "T x(f)" and for a reference in parentheses alone.
+struct Expl;
+struct Got : Num { using Num::Num; Got(const Expl&); };
+struct Expl { Got* held; explicit operator Got() { return Got(30); } explicit operator const Got&() const { return *held; } };
+Got::Got(const Expl&) : Num(4) {}
+static int t9() { Expl f{nullptr}; Got a(f); Got b = f; return a.n * 100 + b.n; }
+static int t10() { Got g(31); const Expl f{&g}; const Got& r(f); return r.n; }
+
+// "return s;" of a local: as an rvalue first, and as it is where nothing takes that.
+struct Out;
+struct Src { operator const Out() &; };
+struct Out : Num { using Num::Num; };
+Src::operator const Out() & { return Out(40); }
+Out back(Src s) { return s; }
+static int t11() { return back(Src{}).n; }
+
+// What a function returns by an rvalue reference is moved from.
+struct Mv : Num { using Num::Num; Mv(Mv&& o) : Num(o.n + 100) { o.n = 0; } Mv(Mv& o) : Num(o.n) {} };
+struct Giver { Mv* held; operator Mv&&() const { return static_cast<Mv&&>(*held); } };
+static int t12() { Mv m(5); Giver g{&m}; Mv x = g; return x.n * 10 + m.n; }
+
+// The object is made in the call, "take(Dep(m))": what is converted is that one, not what it is made of.
+template <class T> struct V { T x; int how; V() : x(), how(0) {} V(T a, int h) : x(a), how(h) {} template <class U> explicit V(const V<U>& o) : x(T(o.x)), how(7) {} };
+struct Dep : V<float> { Dep() : V<float>(1.f, 1) {} explicit Dep(const V<float>& o) : V<float>(o) {} operator V<double>() const { return V<double>(2., 8); } };
+static int take(V<double> const loc) { return loc.how; }
+static int t13() { V<float> m; return take(Dep(m)); }
+static int t14() { const Dep d; return V<double>(d).how; }
+
+// Where neither is better for the object, a constructor is taken for "T x(s)" and "T{s}", the function that is no template for "T x = s".
+struct Any { int v; Any(int x, int) : v(x) {} template <class U> Any(U&&) { v = 3; } };
+struct Ex { explicit operator Any() { return Any(4, 0); } };
+struct Im { operator Any() { return Any(5, 0); } };
+static int t15() { Im f; Any a(f); Any b{f}; Any c = f; Any d(Ex{}); return a.v * 1000 + b.v * 100 + c.v * 10 + d.v; }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    h = add(h, n0::t10());
+    h = add(h, n0::t11());
+    h = add(h, n0::t12());
+    h = add(h, n0::t13());
+    h = add(h, n0::t14());
+    h = add(h, n0::t15());
+    return static_cast<int>(h & 0x7fffffffu);
+}

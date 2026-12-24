@@ -3301,6 +3301,11 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 continue;
             }
             if (args[i].type == 0) return 0;
+            const TypeKind member_kind = type_of(s, canonical(s, param)).kind;
+            if ((member_kind == TypeKind::Array || member_kind == TypeKind::DependentArray) && canonical_type(s, args[i].type).kind == TypeKind::Array) {
+                // (A string literal for an array member is deduced as for "const T (&)[N]".)
+                param = type_reference(s, canonical(s, param) | kQualConst, false);
+            }
             if (is_unresolved(s, param)) fits = deduce_from_argument(&deduction, param, args[i]);
             ++i;
         }
@@ -5373,8 +5378,9 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
 
 // Whether the class `given` (a reference to it taken as the class) certainly neither is nor
 // derives from a specialization of the template `wanted` is a specialization of, with
-// arguments that could be its.
-static bool class_certainly_unrelated(Sema* s, QualType wanted, QualType given_type) {
+// arguments that could be its. `not_deduced`: deduction found no template for a template template
+// parameter among the class and its bases, so none that is known is one.
+static bool class_certainly_unrelated(Sema* s, QualType wanted, QualType given_type, bool not_deduced = false) {
     const Type w = type_of(s, canonical(s, wanted));
     const Type g0 = canonical_type(s, given_type);
     const Type given = g0.kind == TypeKind::LValueRef || g0.kind == TypeKind::RValueRef ? canonical_type(s, g0.a) : g0;
@@ -5384,7 +5390,7 @@ static bool class_certainly_unrelated(Sema* s, QualType wanted, QualType given_t
     if (given.kind != TypeKind::Record) return false;
     u32 tmpl_wanted = s->insts.data[w.d].tmpl;
     // (A template template parameter's "T<N>": any template's instance is one it may be.)
-    if (s->p->decls.data[tmpl_wanted].kind == DeclKind::TemplateTemplateParam) return false;
+    if (!not_deduced && s->p->decls.data[tmpl_wanted].kind == DeclKind::TemplateTemplateParam) return false;
     Entity stack[32] = {};
     u32 count = 0;
     stack[count++] = Entity{given.a, given.d};
@@ -5398,6 +5404,8 @@ static bool class_certainly_unrelated(Sema* s, QualType wanted, QualType given_t
         Why why = Why::None;
         const BaseSpec* bases = nullptr;
         u32 base_count = 0;
+        // (A class only ever declared has no base that is known: "f(Redeclarable<T>*)" is not deduced from a pointer to it.)
+        if (stack[next].inst == 0 && never_defined_class(s, type_record(s, stack[next].decl, 0))) continue;
         if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return false;
         for (u32 b = 0; b < base_count; ++b) {
             if (count == 32) return false;
@@ -5817,6 +5825,13 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // pattern's template, "const vec<C, Us>&... vs" given a mat: not this template.)
         bool unrelated = false;
         for (u32 k = 0; k < rest - skip && !as_written && typed && !unrelated; ++k) unrelated = class_certainly_unrelated(s, pattern & ~kQualMask, list[k].type);
+        // (Nor does a pointer's pattern take what is none, "Cs*... cs" given an object of a class: no conversion is considered, [temp.deduct.call]/4.)
+        const bool points = (named.kind == TypeKind::Pointer || named.kind == TypeKind::MemberPointer) && !pack_written && names_undeduced(&d, pattern, 0);
+        for (u32 k = 0; k < rest - skip && !as_written && typed && !unrelated && points; ++k) {
+            const Type given = canonical_type(s, list[k].type);
+            const TypeKind kind = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical_type(s, given.a).kind : given.kind;
+            unrelated = kind == TypeKind::Record || kind == TypeKind::Closure || kind == TypeKind::Enum || kind == TypeKind::Builtin;
+        }
         if (unrelated) {
             temp_end(temp);
             return 0;
@@ -6213,35 +6228,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
             if (type_of(s, wanted_class).kind == TypeKind::Record && given.kind == TypeKind::Record && type_of(s, wanted_class).d != 0 &&
                 s->insts.data[type_of(s, wanted_class).d].tmpl != 0) {
-                u32 tmpl_wanted = s->insts.data[type_of(s, wanted_class).d].tmpl;
-                Entity stack[32] = {};
-                u32 count = 0;
-                stack[count++] = Entity{given.a, given.d};
-                bool certain = true;
-                bool related = false;
-                for (u32 next = 0; next < count && certain && !related; ++next) {
-                    // (A specialization of that template whose arguments certainly differ from the
-                    // parameter's, "Arr<Comp*, A>" for a base Arr<Scene*, Inline<8>>, is no match.)
-                    if (stack[next].inst != 0 && s->insts.data[stack[next].inst].tmpl == tmpl_wanted &&
-                        !certainly_differs(s, wanted_class & ~kQualMask, canonical(s, type_record(s, stack[next].decl, stack[next].inst)) & ~kQualMask, 0)) {
-                        related = true;
-                    }
-                    u32 def = 0;
-                    u32 env = 0;
-                    Why why = Why::None;
-                    const BaseSpec* bases = nullptr;
-                    u32 base_count = 0;
-                    certain = class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why) && class_bases(s, def, env, &bases, &base_count, &why);
-                    for (u32 b = 0; b < base_count && certain; ++b) {
-                        if (count == 32) {
-                            certain = false;
-                            break;
-                        }
-                        if (bases[b].decl == 0) continue;  // (a lambda's closure: no template's instance)
-                        stack[count++] = Entity{bases[b].decl, bases[b].inst};
-                    }
-                }
-                if (certain && !related) return 0;
+                if (class_certainly_unrelated(s, wanted_class & ~kQualMask, type_record(s, given.a, given.d), true)) return 0;
             }
             // (Nor, for an object of that very template, where an argument of the specialization
             // is written as what the object's certainly is not: "TArray<T*, A>&" given a

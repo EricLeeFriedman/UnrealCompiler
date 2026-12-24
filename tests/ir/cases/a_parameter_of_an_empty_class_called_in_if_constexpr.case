@@ -1,0 +1,18 @@
+// if constexpr (IsLoad()) of a parameter whose class's operator() reads none of it (LLVM's LoadStoreVectorizer).
+namespace std{ using size_t=decltype(sizeof(0)); template<class E> class initializer_list{ const E*b; const E*e; public: constexpr size_t size()const{return e-b;} constexpr const E*begin()const{return b;} constexpr const E*end()const{return e;} };
+template<class T> struct remove_reference{using type=T;}; template<class T> struct remove_reference<T&>{using type=T;}; template<class T> struct remove_reference<T&&>{using type=T;};
+template<class T> constexpr typename remove_reference<T>::type&& move(T&&t){return static_cast<typename remove_reference<T>::type&&>(t);}
+template<bool B,class T=void> struct enable_if{}; template<class T> struct enable_if<true,T>{using type=T;}; template<bool B,class T=void> using enable_if_t=typename enable_if<B,T>::type;
+template<class T,size_t N> struct array{ T e[N]; };
+template<class T> struct unique_ptr{ T*p; unique_ptr():p(0){} explicit unique_ptr(T*q):p(q){} unique_ptr(unique_ptr&&o):p(o.p){o.p=0;} unique_ptr(const unique_ptr&)=delete; unique_ptr& operator=(unique_ptr&&o){p=o.p;o.p=0;return *this;} ~unique_ptr(){} }; }
+template<class T> struct AR { const T*p; std::size_t n; AR():p(0),n(0){} AR(const T&x):p(&x),n(1){} AR(const T*q,std::size_t c):p(q),n(c){} AR(const T*b,const T*e):p(b),n(e-b){} template<std::size_t N> AR(const T(&a)[N]):p(a),n(N){} template<std::size_t N> constexpr AR(const std::array<T,N>&a):p(a.e),n(N){} AR(std::initializer_list<T> l):p(l.begin()==l.end()?nullptr:l.begin()),n(l.size()){}
+ template<typename U> std::enable_if_t<__is_same(U,T),AR<T>>& operator=(U&&)=delete; template<typename U> std::enable_if_t<__is_same(U,T),AR<T>>& operator=(std::initializer_list<U>)=delete; };
+struct SR { const char*d; std::size_t n; SR():d(0),n(0){} SR(decltype(nullptr))=delete; SR(const char*s):d(s),n(__builtin_strlen(s)){} SR(const char*s,std::size_t k):d(s),n(k){} };
+template<class T,T v> struct ic{ static constexpr T value=v; constexpr operator T()const{return v;} constexpr T operator()()const{return v;} };
+template<class A,class B> struct Pa{A first;B second;}; template<class A,class B> Pa<A,B> mp(A a,B b){return Pa<A,B>{a,b};}
+struct RI{ int*p; int&operator*()const{return p[-1];} RI&operator++(){--p;return *this;} bool operator!=(const RI&o)const{return p!=o.p;} };
+struct Ch{ int d[3]; int*begin(){return d;} int*end(){return d+3;} RI rbegin(){return RI{d+3};} RI rend(){return RI{d};} };
+template<bool L> int safe(int x){ return L? x:x*2; }
+int go(Ch&C,bool l){ auto Impl=[&](auto IsLoad){ auto [B,E]=[&](auto IsLoad){ if constexpr(IsLoad()) return mp(C.begin(),C.end()); else return mp(C.rbegin(),C.rend()); }(IsLoad); int r=0; for(auto I=B;I!=E;++I) if(safe<IsLoad>(*I)) r=r*10+safe<IsLoad>(*I); return r; };
+ if(l) return Impl(ic<bool,true>()); return Impl(ic<bool,false>()); }
+int run(){ Ch c{{1,2,3}}; return go(c,true)*1000+go(c,false); }

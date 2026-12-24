@@ -1,0 +1,6 @@
+// for (...) S s{1}; ends s each time round, and if (b) S s{4}; ends it only where it was made.
+int n;
+struct S { int k; S(int a) : k(a) {} ~S() { n = n * 3 + k; } };
+void picked(bool b) { if (b) S s{4}; else S s{5}; n = n * 3 + 7; }
+void rounds() { for (int i = 0; i < 2; i++) S s{1}; n = n * 3 + 2; int j = 0; while (j++ < 2) S s{3}; n = n * 3 + 2; j = 0; do S s{5}; while (++j < 2); n = n * 3 + 2; int a[2] = {0, 0}; for (int x : a) S s{x + 6}; n = n * 3 + 2; }
+int run() { rounds(); picked(true); picked(false); return n; }

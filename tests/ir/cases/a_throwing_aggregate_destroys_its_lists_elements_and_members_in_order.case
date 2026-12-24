@@ -1,0 +1,10 @@
+extern "C" int printf(const char*, ...);
+struct G { int v; G(int v) : v(v) { printf("G%d ", v); } ~G() { printf("~%d ", v); } };
+namespace std { template<class E> struct initializer_list { const E* b; const E* e; unsigned long long size() const { return e - b; } const E* begin() const { return b; } const E* end() const { return e; } }; }
+typedef std::initializer_list<G> IL;
+int bad;
+struct H { int v; H(int v) : v(v) { if (v == bad) throw v; printf("H%d ", v); } ~H() { printf("~H%d ", v); } };
+struct W { H a; std::initializer_list<H> m; H b; };
+struct X { std::initializer_list<H> m; std::initializer_list<H> n; H b; };
+struct Y { H a[2]; std::initializer_list<H> m[2]; H b; };
+int run() { for (bad = 1; bad <= 5; ++bad) { try { W w{1, {2, 3}, 4}; printf("ok "); } catch (int e) { printf("c%d ", e); } try { X x{{1, 2}, {3}, 4}; printf("ok "); } catch (int e) { printf("c%d ", e); } try { Y y{{1, 2}, {{3}, {4}}, 5}; printf("ok "); } catch (int e) { printf("c%d ", e); } printf("\n"); } return 0; }

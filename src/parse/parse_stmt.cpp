@@ -320,6 +320,19 @@ bool parse_compound_statement(Parser* p) {
     return ok;
 }
 
+// Whether `decl` is a member of a class that the class of the constructor being read is declared in: no member initializer names it,
+// and the name is a base's, "struct Data {...}* Data;" beside "struct More : Data { More() : Data(1) {} };".
+static bool field_of_class_around(const Parser* p, u32 decl) {
+    if (decl == 0 || p->decls.data[decl].kind != DeclKind::Field) return false;
+    u32 scope = p->scope;
+    while (scope > 1 && p->scopes.data[scope].kind != ScopeKind::Class) scope = p->scopes.data[scope].parent;
+    while (scope > 1) {
+        scope = p->scopes.data[scope].parent;
+        if (scope == p->decls.data[decl].scope) return true;
+    }
+    return false;
+}
+
 bool parse_function_body(Parser* p) {
     u32 made = node_new(p, NodeKind::Body, p->pos);
     bool is_try = eat_kw(p, Kw::try_);
@@ -336,7 +349,7 @@ bool parse_function_body(Parser* p) {
                 if (!parse_name(p, &n, kNameWantType)) return false;
             }
             if (init != 0) {
-                p->nodes.data[init].ref = n.decl;
+                p->nodes.data[init].ref = field_of_class_around(p, n.decl) ? 0 : n.decl;
                 p->nodes.data[init].extra = p->pos;
             }
             if (at(p, Tok::LParen)) {

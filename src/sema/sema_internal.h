@@ -1282,6 +1282,11 @@ struct OverloadResult {
     bool list_inner;  // with list_element, of "T{{a, b}}": the inner list fills it, not one element made
                       // of it ([over.match.list]: its elements make no E, so T's constructors are
                       // given {a, b} itself)
+    bool tied;        // ... the constructors alone, for one object of another class that a conversion function takes as well as they do
+    bool weighed;     // by resolve_constructor for one object of another class: the conversion functions of that class
+                      // that make this one were candidates too
+    u32 converter;    // ... and this one of them is the best, made or found in `converter_inst`; the rest is the
+    u32 converter_inst;  // constructor that would take what it makes, which is not called (Unknown if none can)
 };
 UC_ASSERT_PLAIN_DATA(OverloadResult);
 
@@ -1289,10 +1294,10 @@ UC_ASSERT_PLAIN_DATA(OverloadResult);
 // standard conversions only (as in the second step of a conversion, [over.best.ics]/4).
 OverloadResult constructors_by_standard(Sema* s, QualType cls, const Expr& arg);
 
-// The constructors a class has without declaring them. kImplicitAggregate is no constructor at
+// The constructors a class has without declaring them. kImplicitConversion: see OverloadResult::converter. kImplicitAggregate is no constructor at
 // all: "T(a, b)" of an aggregate makes its members from the arguments in order, as "T{a, b}"
 // would (C++20), where no constructor takes them.
-enum : u8 { kImplicitNone, kImplicitDefault, kImplicitCopy, kImplicitMove, kImplicitAggregate };
+enum : u8 { kImplicitNone, kImplicitDefault, kImplicitCopy, kImplicitMove, kImplicitAggregate, kImplicitConversion };
 
 // Why overload resolution chose no function.
 enum : u8 {
@@ -1500,6 +1505,15 @@ u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // `explicit_too`, as direct-initialization takes it) that gives an object of class `to`, with
 // the instance it is in; 0 if there is none.
 u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too);
+// What an object of a class is made for, by class_converter.
+enum class Bound : u8 {
+    Value,  // another object
+    LRef,   // a "const T&"
+    RRef,   // a "T&&"
+};
+// class_conversion_to for an object of an unrelated class `to` (`from`: a reference to it, or its class where it is an lvalue),
+// but 0 where a constructor of `to` is better than each conversion function.
+u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound);
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // Whether an object of a class is certainly converted to `to`, a number, an enumeration, a pointer or an lvalue reference to
 // one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.

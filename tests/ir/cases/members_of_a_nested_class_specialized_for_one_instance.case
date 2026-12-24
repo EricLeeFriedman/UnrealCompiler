@@ -1,0 +1,14 @@
+// Members of a class inside a class template, specialized for one instance of it: the other instances use the template's.
+struct MD { int a[3]; }; struct IN { int* ids; int n; int* begin()const{return ids;} int*end()const{return ids+n;} }; struct MI { IN Stack; };
+template <class N, class I> struct CS { const N* n; CS(const N*p):n(p){}
+ struct It { const N* n=nullptr; I it; It(const N*n,bool end); int operator*(); bool operator!=(const It&o){return it!=o.it;} void operator++(){++it;} };
+ It begin() const; It end() const { return It(n,true); } };
+template <class N,class I> CS<N,I>::It::It(const N*n,bool end):n(n){ if(!n){it=nullptr;return;} it = end? n->Stack.end():n->Stack.begin(); }
+template <class N,class I> int CS<N,I>::It::operator*(){ return *it; }
+template <class N,class I> typename CS<N,I>::It CS<N,I>::begin() const { return It(n,false); }
+template<> CS<MD,const int*>::It::It(const MD*n,bool end);
+template<> int CS<MD,const int*>::It::operator*();
+int sum(const MD*m){ CS<MD,const int*> c(m); int r=0; for (int v: c) r+=v; return r; }
+template<> CS<MD,const int*>::It::It(const MD*n,bool end):n(n),it(end?n->a+3:n->a){}
+template<> int CS<MD,const int*>::It::operator*(){ return *it*2; }
+int run(){ MD m{{1,2,3}}; int q[2]={5,6}; MI i{{q,2}}; CS<MI,int*> c(&i); int r=0; for(int v:c) r+=v; return sum(&m)+r*100; }

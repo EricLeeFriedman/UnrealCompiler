@@ -506,6 +506,7 @@ static bool floating_of_text(Sema* s, Str text, Value* out) {
 }
 
 // (A floating value is false at zero, -0.0 too.)
+bool is_closure_value(const Sema* s, const Value& v);
 bool is_record_value(const Sema* s, const Value& v);
 
 // A pointer to a data member: its `bits` are the member's offset, and all ones where it is null, whatever its class makes of
@@ -530,6 +531,8 @@ static bool null_constant(const Sema* s, const Value& v) {
 bool is_true(const Sema* s, Value v) {
     if (data_member_value(s, v)) return v.bits != kNullDataMember;
     if (v.object != 0 && !is_record_value(s, v)) return true;
+    // (A lambda's closure: true, as the pointer to its function it converts to is.)
+    if (is_closure_value(s, v)) return true;
     return is_floating(s, v) ? as_double(v) != 0 : v.bits != 0;
 }
 
@@ -797,6 +800,14 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         *ok = c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool;
         if (!*ok) return v;
         Value r = int_value(is_true(s, v) ? 1 : 0);
+        r.type = type_of(s, t).canonical;
+        return r;
+    }
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool && is_closure_value(s, v)) {
+        // A lambda's closure to bool, "bool b = [] {};": true, as the pointer to its function it
+        // converts to is.
+        *ok = true;
+        Value r = int_value(1);
         r.type = type_of(s, t).canonical;
         return r;
     }
@@ -8198,7 +8209,27 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
 static int object_operator_call(Eval* e, u32 callee_node, u32 first_arg, u32 name, u32* found, u32* inst, Value* this_value, Value** wanted, Value* out, u32 depth) {
     Sema* s = e->s;
     Value object = {};
-    if (!eval(e, callee_node, &object, depth + 1)) return 0;
+    Eval probe = *e;
+    if (!eval(&probe, callee_node, &object, depth + 1)) {
+        // (A variable whose contents are not known, "if constexpr (IsLoad())" of a parameter: an operator() that reads none of it, as a
+        // member function called on it by name.)
+        const QualType held = s->p->nodes.data[callee_node].kind == NodeKind::Name ? expression_type(e, callee_node, depth + 1) : 0;
+        Type hc = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
+        const QualType whole = hc.kind == TypeKind::LValueRef || hc.kind == TypeKind::RValueRef ? canonical(s, hc.a) : held;
+        if (whole != held) hc = canonical_type(s, whole);
+        Why why = Why::None;
+        if (hc.kind != TypeKind::Record || lookup_in_class(s, hc.a, hc.d, name, found, inst, &why, 0) != Found::Yes) {
+            *e = probe;
+            return 0;
+        }
+        Eval quiet = *e;
+        if (variable_address(&quiet, callee_node, &object)) {
+            *this_value = object;
+            this_value->type = canonical(s, type_record(s, hc.a, hc.d));
+        }
+        return -1;
+    }
+    *e = probe;
     if (is_closure_value(s, object) && name == kNameOperatorCall) {
         e->returned_place = wanted;
         return call_closure_value(e, object, first_arg, out, depth) ? 1 : 0;
@@ -8271,6 +8302,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         // (A variable of a class called, "ranges::size(a)" of the object std::ranges::size:
         // its operator().)
         QualType held = decl_type(s, callee_var, callee_var == callee.ref ? e->env.inst : 0);
+        // (A lambda's "auto" parameter: what this call of the lambda has it be.)
+        if (p->decls.data[callee_var].kind == DeclKind::Param && held != 0 && is_unresolved(s, held)) held = expression_type(e, callee_node, depth + 1);
         const Type hc = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
         const Type object_type = hc.kind == TypeKind::LValueRef || hc.kind == TypeKind::RValueRef ? canonical_type(s, hc.a) : hc;
         object_call = object_type.kind == TypeKind::Record;
@@ -10247,6 +10280,8 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
         *out = v;
         return true;
     }
+    // (A lambda converted to a pointer to its function: that function's address has no value here.)
+    if (canonical_type(s, to).kind == TypeKind::Pointer && is_closure_value(s, v)) return fail(e, Why::Constant);
     if (canonical_type(s, to).kind == TypeKind::Pointer && (v.object != 0 || v.bits == 0)) {
         // (A pointer into an array, or the null pointer, "T*(nullptr)": itself.)
         *out = v.object != 0 ? v : make_value(0, 64, true);
@@ -11477,6 +11512,25 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
         }
     }
     const Decl d = p->decls.data[decl];
+    if (inst != 0 && d.kind == DeclKind::Var && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner) {
+        // (One the program defines for this instance alone, "template <> const int S<char *>::k = 7;": that value, not
+        // the template's. For a member of a partial specialization it is filed with the template's own.)
+        const Decl& owner = p->decls.data[d.parent];
+        u32 scopes[2] = {d.scope, 0};
+        if ((owner.flags & kDeclSpecialization) && owner.target != 0 && !is_explicit_specialization(s, d.parent)) {
+            const u32 primary = p->decls.data[owner.target].target;
+            scopes[1] = primary != 0 ? p->decls.data[primary].own_scope : 0;
+        }
+        outside_definitions(s);
+        for (u32 i = 0; i < 2; ++i) {
+            const u32* head = scopes[i] != 0 ? s->outside_defs.find((u64{scopes[i]} << 32) | d.name) : nullptr;
+            for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+                const u32 x = s->outside_list.data[at - 1].decl;
+                const Decl& o = p->decls.data[x];
+                if (x != decl && o.kind == DeclKind::Var && o.init != 0 && specialized_member_inst(s, x) == inst) return variable_value(s, x, inst, out, why);
+            }
+        }
+    }
     if (d.init == 0 && d.kind == DeclKind::Var) {
         // A static data member declared in its class and defined with its value outside,
         // "static const SIZE_T N;" then "const SIZE_T C::N = 12;": the definition's value.
@@ -11488,7 +11542,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
             for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
                 u32 x = s->outside_list.data[at - 1].decl;
                 const Decl& o = p->decls.data[x];
-                if (o.kind == DeclKind::Var && o.init != 0 && !(o.flags & kDeclTemplated)) return variable_value(s, x, inst, out, why);
+                if (o.kind == DeclKind::Var && o.init != 0 && !(o.flags & kDeclTemplated) && specialized_member_inst(s, x) == 0) return variable_value(s, x, inst, out, why);
             }
         }
     }

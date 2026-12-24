@@ -15092,7 +15092,7 @@ static bool names_init_capture(Sema* s, u32 node, u32 depth) {
 }
 
 // The Lambda nodes whose bodies token `tok` is in, outermost first: how many. (Looked for
-// through every Lambda node, Sema::lambda_nodes: a lambda in a variable's initializer is not a
+// through every Lambda node, Sema::lambda_spans: a lambda in a variable's initializer is not a
 // child of the statement.)
 // Whether the expression names a local variable or parameter (not inside a lambda in it): inside a lambda, a
 // copy it captures is what "decltype(x)" and "decltype((x))" see (const where the lambda is not mutable).
@@ -15111,24 +15111,33 @@ static bool names_local_variable(Sema* s, u32 node, u32 depth) {
     return false;
 }
 
-static u32 lambdas_around(Sema* s, u32 tok, u32* out) {
+// The lambdas among the program's nodes, Sema::lambda_spans, up to date.
+void lambda_spans_fill(Sema* s) {
     const Parser* p = s->p;
-    u32 seen = s->lambda_nodes_seen == 0 ? 1 : s->lambda_nodes_seen;
+    u32 seen = s->lambda_nodes_seen;
+    if (seen == 0) {
+        // (The prefix's are listed in its image.)
+        if (p->look_lambdas.count != 0) s->lambda_spans.append(p->look_lambdas.data, p->look_lambdas.count);
+        seen = max_of(p->looked_nodes, 1u);
+    }
     for (; seen < p->nodes.count; ++seen) {
         const Node& n = p->nodes.data[seen];
         if (n.kind != NodeKind::Lambda) continue;
-        LambdaSpan span = {n.tok, 0, 0};
+        LambdaSpan span = {seen, n.tok, 0, 0};
         if (n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) {
             span.open = p->nodes.data[n.last].tok;
             if (tok_is(s, span.open, Tok::LBrace)) span.close = skip_group(s, span.open, p->toks.count);
         }
-        s->lambda_nodes.push(seen);
         s->lambda_spans.push(span);
     }
     s->lambda_nodes_seen = seen;
+}
+
+static u32 lambdas_around(Sema* s, u32 tok, u32* out) {
+    const Parser* p = s->p;
+    lambda_spans_fill(s);
     u32 count = 0;
-    for (u32 i = 0; i < s->lambda_nodes.count; ++i) {
-        const LambdaSpan span = s->lambda_spans.data[i];
+    for (const LambdaSpan& span : s->lambda_spans) {
         if (span.tok >= tok || tok <= span.open || tok >= span.close) continue;
         if (count == kMaxLambdaDepth) return 0;
         // (In order of where they start: the outer one first.)
@@ -15137,7 +15146,7 @@ static u32 lambdas_around(Sema* s, u32 tok, u32* out) {
             out[at] = out[at - 1];
             --at;
         }
-        out[at] = s->lambda_nodes.data[i];
+        out[at] = span.node;
     }
     return count;
 }
@@ -17034,12 +17043,9 @@ static void put_class_instance(Sema* s, u32 fn, u32 inst, Arena* out) {
 static void expression_tables_begin(Sema* s) {
     if (s->expr_types.count != 0) return;
     u32 count = s->p->nodes.count;
-    s->expr_types.init(&s->arena, count);
-    std::memset(static_cast<void*>(s->expr_types.push_n(count)), 0, u64{count} * sizeof(u32));
-    s->expr_info.init(&s->arena, count);
-    std::memset(static_cast<void*>(s->expr_info.push_n(count)), 0, count);
-    s->expr_bits.init(&s->arena, count);
-    std::memset(static_cast<void*>(s->expr_bits.push_n(count)), 0, count);
+    s->expr_types.init_zero(&s->arena, count);
+    s->expr_info.init_zero(&s->arena, count);
+    s->expr_bits.init_zero(&s->arena, count);
 }
 
 void body_begin(Sema* s, Typer* t, u32 function, u32 inst) {

@@ -27891,7 +27891,9 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
     // (Or one that is a template argument, or in a parameter's default, "class T = decltype([] { ... })".)
     const u64* argument = c.kind == TypeKind::Closure ? e->s->argument_lambdas.find(c.a) : nullptr;
     const bool in_argument = argument != nullptr && *argument == kLambdaWrittenThere;
-    if (c.kind == TypeKind::Closure && ((c.d == 0 && e->typer.body_inst != 0) || in_variable_template || in_alias_template || in_argument)) {
+    // (Or a global's generic lambda given to another, "l1(foo)": not one inside that one.)
+    const bool to_generic = e->typer.auto_count != 0 || e->typer.auto_pack != 0;
+    if (c.kind == TypeKind::Closure && ((c.d == 0 && (e->typer.body_inst != 0 || (to_generic && c.b == 0))) || in_variable_template || in_alias_template || in_argument)) {
         // (One of a variable of a namespace or a class, "auto Get = [](int32 I) {...};", given by
         // a template's default argument: empty, generated as where it is written.)
         i32 index = namespace_lambda(e, c);
@@ -28762,6 +28764,11 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             }
             for (u32 k = 0; k < elements && e->why == nullptr; ++k) {
                 params[count] = is_pack ? e->pack_first_slot + k : param;
+                // (A global's closure given, "l1(foo)": laid out, if nothing has come to its lambda yet.)
+                u32 closure_bytes = 0;
+                u32 closure_align = 0;
+                const QualType given = s->type_lists.data[ft.b + count];
+                if (given != 0 && !is_unresolved(s, given) && canonical_type(s, given).kind == TypeKind::Closure && !closure_size(e, given, &closure_bytes, &closure_align)) break;
                 passed[count] = param_passing(e->m, s, s->type_lists.data[ft.b + count]);
                 put(e->out, str_lit(", "));
                 if (passed[count].how == kPassBad) {

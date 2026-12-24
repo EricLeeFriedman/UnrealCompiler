@@ -1710,13 +1710,44 @@ bool counts_up(Rebuild* r, u32 b, u32 i) {
     return true;
 }
 
+// Whether phi `k` of a block all of whose edges are written is given the same computation on each, of what is there before:
+// the instruction that it is, as put on one of the edges, or 0. As where both sides of a branch take one object's address.
+u32 one_computation(const Rebuild* r, u32 b, u32 k) {
+    const u32 width = 1 + r->phi_count[b];
+    const Operand* edge = r->incoming + r->first_incoming[b];
+    const Inst* insts = r->out->insts.data;
+    if (r->arrived[b] < 2 || !is_value(edge[1 + k])) return 0;
+    const Inst made = insts[op_payload(edge[1 + k]) - 1];
+    if (!((made.op >= OP_ADD && made.op <= OP_BITCAST) || made.op == OP_PTRADD) || !is_there(r, made.a, b)) return 0;
+    const bool one = made.op >= OP_TRUNC && made.op <= OP_BITCAST;  // (`b` is a type)
+    if (!one && !is_there(r, made.b, b)) return 0;
+    for (u32 e = 1; e < r->arrived[b]; e++) {
+        const Operand v = edge[u64{e} * width + 1 + k];
+        if (!is_value(v)) return 0;
+        const Inst& other = insts[op_payload(v) - 1];
+        if (other.op != made.op || other.sub != made.sub || other.type != made.type || other.a != made.a || other.b != made.b) return 0;
+    }
+    return op_payload(edge[1 + k]);
+}
+
 void write_phis(Rebuild* r, u32 b, bool header) {
     u32 count = r->phi_count[b], width = 1 + count;
     const Operand* edge = r->incoming + r->first_incoming[b];
     u32 first = r->in.blocks[r->g.order.data[b]].first_inst;
+    const auto give = [&](u32 k, Operand value) {
+        if (k < r->in_phis[b]) r->map[first + k] = value;
+        else put_part(r, r->part_phis[r->first_part_phi[b] + k - r->in_phis[b]], value);
+    };
+    u32* computed = header || !count ? nullptr : push_array_zero<u32>(r->scratch, count);
+    bool any = false;
     for (u32 k = 0; k < count; k++) {
         r->loc = k < r->in_phis[b] && r->in.locs ? r->in.locs[first + k] : 0;
         Operand value = header ? 0 : one_value(r, b, k);
+        if (!value && !header && opt_on(r->o, OPT_REUSE)) computed[k] = one_computation(r, b, k);
+        if (!value && !header && computed[k] && opt_may(r->o, OPT_REUSE)) {
+            any = true;
+            continue;
+        }
         if (!value) {
             Array<u32>* x = &r->out->extra;
             u32 pairs = header ? pred_count(r, b) : r->arrived[b];
@@ -1734,8 +1765,15 @@ void write_phis(Rebuild* r, u32 b, bool header) {
             }
             value = op_value(at + 1);
         }
-        if (k < r->in_phis[b]) r->map[first + k] = value;
-        else put_part(r, r->part_phis[r->first_part_phi[b] + k - r->in_phis[b]], value);
+        if (computed) computed[k] = 0;
+        give(k, value);
+    }
+    for (u32 k = 0; k < count && any; k++) {
+        if (!computed[k]) continue;
+        const Inst made = r->out->insts.data[computed[k] - 1];
+        r->loc = k < r->in_phis[b] && r->in.locs ? r->in.locs[first + k] : 0;
+        r->found_more |= made.op == OP_PTRADD && is_value(made.a) && r->out->insts.data[op_payload(made.a) - 1].op == OP_ALLOCA;
+        give(k, make(r, made.op, made.type, made.a, made.b));
     }
 }
 

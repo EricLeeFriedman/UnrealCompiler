@@ -565,7 +565,7 @@ enum class DiagCode : u16 {
     MemberNotAccessible,
     BaseNotAccessible,
     ValueReturnedFromVoid,
-    NonConstOnConst,
+    ObjectNotAllowed,
     NoValueReturned,
     FieldWithoutObject,
     CaseRepeated,

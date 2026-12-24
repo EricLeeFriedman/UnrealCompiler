@@ -9,6 +9,8 @@
 //
 // Checked against the types clang's -ast-dump gives (tools/sema/compare_types.py).
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
 
 #include "sema/sema_internal.h"
 #include "sema/x86_builtins.h"
@@ -8355,9 +8357,10 @@ static void report_ambiguous_argument(Typer* t, u32 tok, u32 fn, u32 at, const E
     }
 }
 
-// "s.m()" where "s" is const and "m" is no const member function: an error, where the call is typed as written. (The function
-// chosen is the one for a const object where there is one.)
-static void report_call_on_const(Typer* t, u32 tok, u32 function) {
+// "s.m()" where the object is not one "m" may be called on: const or volatile for a member
+// function that is not, an lvalue for "&&", an rvalue for "&". Only where the call is typed
+// as written. (The function chosen is the one for such an object where there is one.)
+static void report_object_call(Typer* t, u32 tok, u32 function, u32 quals, u8 category) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (p->lang_c || t->judging || t->in_template || t->body_inst != 0 || s->unevaluated != 0 || function == 0 || function >= p->decls.count) return;
@@ -8370,8 +8373,13 @@ static void report_call_on_const(Typer* t, u32 tok, u32 function) {
     const QualType type = decl_type(s, function, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type f = canonical_type(s, type);
-    if (f.kind != TypeKind::Function || (f.flags & kTypeConst)) return;
-    sema_report(s, tok, DiagSeverity::Error, DiagCode::NonConstOnConst);
+    if (f.kind != TypeKind::Function || (f.flags & kTypeUnresolvedPart)) return;
+    const bool lvalue_object = category == kLvalue;
+    if (((quals & kQualConst) && !(f.flags & kTypeConst)) || ((quals & kQualVolatile) && !(f.flags & kTypeVolatile)) ||
+        ((f.flags & kTypeRefRValue) && lvalue_object) ||
+        ((f.flags & kTypeRefLValue) && (!(f.flags & kTypeConst) || (f.flags & kTypeVolatile)) && !lvalue_object)) {
+        sema_report(s, tok, DiagSeverity::Error, DiagCode::ObjectNotAllowed);
+    }
 }
 
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
@@ -8462,6 +8470,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 found = 0;
     u32 inst = 0;
     u32 object_quals = 0;
+    u8 object_category = kLvalue;  // of the object a member function is called on
     bool with_adl = false;
     Expr by_count = {};    // what the call returns, where the number of arguments alone says
     u32 written_less = 0;  // the "<" of template arguments written after the function's name
@@ -8902,6 +8911,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             }
         }
         if (!member_decl(t, *target, &found, &inst, &object_quals, &category, depth, &written_less)) return unknown();
+        object_category = category;
         DeclKind kind = p->decls.data[found].kind;
         if (kind == DeclKind::Function && p->decls.data[found].name == kNameConversion) {
             // "a.operator T()": that conversion function, which gives a T; of several, the one for the object.
@@ -9033,7 +9043,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             judge_chosen(t, fn);
             report_member_access(t, *target, fn, depth);
             report_deprecated_use(t, target->tok, fn);
-            if (object_or_null != nullptr && (object_quals & kQualConst) && inst == 0 && written_less == 0) report_call_on_const(t, target->tok, fn);
+            if (object_or_null != nullptr && inst == 0 && written_less == 0) report_object_call(t, target->tok, fn, object_quals, object_category);
             note_callee(s, node_key(t, node), fn, inst);
             return call_result(s, fn, inst);
         }
@@ -9464,7 +9474,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         report_member_access(t, *target, r.decl, depth);
         report_deprecated_use(t, target->tok, r.decl);
     }
-    if (r.kind == Overload::Chosen && object_or_null != nullptr && (object_quals & kQualConst)) report_call_on_const(t, target->tok, r.decl);
+    if (r.kind == Overload::Chosen && object_or_null != nullptr) report_object_call(t, target->tok, r.decl, object_quals, object_category);
     if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
     if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
     if (r.kind == Overload::Chosen && r.value.category == kPrvalue && r.value.type != 0 && !is_unresolved(s, r.value.type) && canonical_type(s, r.value.type).kind == TypeKind::Function) {
@@ -11231,6 +11241,11 @@ static bool report_constant_narrowing(Sema* s, Typer* t, QualType type, u32 node
     const Expr value = type_expr(t, node, 0);
     if (to.kind != TypeKind::Builtin || value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.is_null) return false;
     const Type from = canonical_type(s, value.type);
+    // (A pointer made a bool narrows.)
+    if (to.builtin == Builtin::Bool && (from.kind == TypeKind::Pointer || from.kind == TypeKind::MemberPointer)) {
+        sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
+        return true;
+    }
     if (from.kind != TypeKind::Builtin) return false;
     const bool from_floating = from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble;
     const bool to_floating = to.builtin == Builtin::Float || to.builtin == Builtin::Double || to.builtin == Builtin::LongDouble;
@@ -14214,7 +14229,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // that differ in what they take. Then it is chosen below, for the generator.)
                 const u64* chosen_fn = s->callees.find(node_key(t, node));
                 bool chosen = chosen_fn != nullptr;
-                if (quick.type != 0 && chosen) judge_chosen(t, static_cast<u32>(*chosen_fn));
+                if (quick.type != 0 && chosen) {
+                    judge_chosen(t, static_cast<u32>(*chosen_fn));
+                    report_object_call(t, n.tok, static_cast<u32>(*chosen_fn), qt_quals(canonical(s, object.type)), object.category);
+                }
                 if ((quick.type != 0 && chosen) || index.type == 0) return quick;
                 u32 own = 0;
                 u32 own_inst = 0;
@@ -18239,6 +18257,8 @@ static bool defined_with_nothing(Sema* s, u32 decl) {
 
 // A list in braces given to a parameter of type `param`, "f({1.5})" of "void f(int)": the parameter is made from it, and nothing may
 // narrow ([over.ics.list], [dcl.init.list]).
+static void report_narrowing_constructor(Typer* t, u32 init, const OverloadResult& r);
+
 static void report_narrowing_argument(Typer* t, u32 first, u32 arg, QualType param) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -18251,9 +18271,15 @@ static void report_narrowing_argument(Typer* t, u32 first, u32 arg, QualType par
     if (type.kind == TypeKind::LValueRef && !(canonical(s, type.a) & kQualConst)) return;
     if (type.kind == TypeKind::LValueRef || type.kind == TypeKind::RValueRef) param = type.a;
     report_invalid_list(s, t, param, arg, 0);
+    // "h({i})" where the list makes a class by a constructor it declares.
+    const Type made = canonical_type(s, param);
+    if (made.kind == TypeKind::Record && !plain_aggregate(s, param) && p->nodes.data[arg].kind == NodeKind::InitList && !t->in_template && !t->judging) {
+        report_narrowing_constructor(t, arg, constructor_for(t, canonical(s, param) & ~kQualMask, arg, false, 0));
+    }
 }
 
-// "T x({1.5});": the lists given to the constructor chosen, one the class declares.
+// The arguments the constructor chosen is given: a list among them, "T x({1.5});", and, where
+// braces hold the arguments themselves, "T x{i};", a value that narrows to its parameter.
 static void report_narrowing_constructor(Typer* t, u32 init, const OverloadResult& r) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -18262,9 +18288,22 @@ static void report_narrowing_constructor(Typer* t, u32 init, const OverloadResul
     if (type == 0 || is_unresolved(s, type)) return;
     const Type f = canonical_type(s, type);
     if (f.kind != TypeKind::Function) return;
+    bool values = p->nodes.data[init].kind == NodeKind::InitList;
     u32 i = 0;
     for (u32 arg = p->nodes.data[init].first; arg != 0 && i < f.c; arg = p->nodes.data[arg].next, ++i) {
-        if (p->nodes.data[arg].kind == NodeKind::InitList) report_narrowing_argument(t, p->nodes.data[init].first, arg, s->type_lists.data[f.b + i]);
+        const NodeKind kind = p->nodes.data[arg].kind;
+        if (kind == NodeKind::Pack) return;
+        QualType param = s->type_lists.data[f.b + i];
+        if (kind == NodeKind::InitList) {
+            report_narrowing_argument(t, p->nodes.data[init].first, arg, param);
+            continue;
+        }
+        if (!values || param == 0 || is_unresolved(s, param)) continue;
+        const Type pt = canonical_type(s, param);
+        if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) param = pt.a;
+        // (A first parameter of class type may be a std::initializer_list, which takes the whole list.)
+        if (i == 0 && canonical_type(s, param).kind == TypeKind::Record) values = false;
+        else if (!report_constant_narrowing(s, t, param, arg)) report_narrowing(s, t, param, arg);
     }
 }
 
@@ -18383,7 +18422,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
         }
         if (d.init == 0 || p->nodes.data[d.init].kind == NodeKind::ParenInit) report_private_constructor(s, t, d.tok, type, r);
         if (d.init == 0 && defined_with_nothing(s, decl)) report_made_by_deleted(s, t, d.tok, type, r);
-        if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::ParenInit) report_narrowing_constructor(t, d.init, r);
+        if (d.init != 0 && (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList)) report_narrowing_constructor(t, d.init, r);
         if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.implicit == kImplicitAggregate)) {
             put_text(scratch, str_lit("-"));
         } else if (r.kind == Overload::Chosen) {

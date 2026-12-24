@@ -225,6 +225,10 @@ enum : u16 {
     // A call (beside its fast-math flags): a musttail call that passes on its caller's variable arguments (...).
     CALL_FORWARDS_VARARGS = 0x8000,
 };
+// Inst::sub of an alloca whose uses are between marks, and of the stores that are these marks: nobody has used the slot before
+// SLOT_STARTS, or on the way from a SLOT_ENDS to the next one. What such a store stores is the undefined value of the slot's
+// type, so to anyone who does not know of marks it is what it says. (The inliner makes them; the text has nothing of them.)
+enum SlotMark : u8 { SLOT_HAS_MARKS = 1, SLOT_STARTS = 1, SLOT_ENDS = 2 };
 enum AtomicOrder : u8 { AO_NONE, AO_UNORDERED, AO_MONOTONIC, AO_ACQUIRE, AO_RELEASE, AO_ACQ_REL, AO_SEQ_CST };
 
 struct Inst {
@@ -237,6 +241,7 @@ struct Inst {
 };
 UC_ASSERT_PLAIN_DATA(Inst);
 static_assert(sizeof(Inst) == 16);
+inline bool is_slot_mark(const Inst& inst) { return inst.op == OP_STORE && inst.sub != 0; }
 
 // The header of a call's extra words; `arg_count` CallArg follow it.
 struct CallWords {

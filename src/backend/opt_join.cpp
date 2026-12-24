@@ -215,6 +215,10 @@ void opt_join(Opt* o, const Function& f, const View& v) {
                 if (j->pieces.count) forget(j, place_of(j, inst.a, inst.type));
                 continue;
             }
+            if (inst.sub) {
+                if (j->pieces.count) forget(j, place_of(j, inst.b, inst.type));
+                continue;
+            }
             Piece p = {};
             const bool fits = read_piece(j, i, block.first_inst, &p);
             forget(j, p.to);

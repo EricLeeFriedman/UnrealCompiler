@@ -112,9 +112,9 @@ void find_overwritten(Clean* c, const Block& block) {
         bool over = false;
         for (u32 k = 0; k < count; k++) over |= later[k].base == at.base && later[k].from <= at.from && at.to <= later[k].to;
         const u8 kind = o->m->types.data[inst.type].kind;
-        if (over && opt_may(o, OPT_FORWARD)) {
+        if (over && !inst.sub && opt_may(o, OPT_FORWARD)) {
             c->overwritten[i] = 1;
-        } else if (kind != TY_STRUCT && kind != TY_ARRAY) {  // (which may leave some bytes as they are)
+        } else if (inst.sub || (kind != TY_STRUCT && kind != TY_ARRAY)) {  // (which may leave some bytes as they are)
             if (count < MOST_LATER) later[count++] = at;
             else later[next++ % MOST_LATER] = at;
         }
@@ -547,6 +547,7 @@ void load_early(Clean* c, u32 b, u32 loc) {
         const u32 last = block.first_inst + min_of(block.inst_count - 1, MOST_BEFORE_EARLY);
         for (u32 i = block.first_inst; i < last && count[way] < 4; i++) {
             const Inst& inst = v.insts[i];
+            if (is_slot_mark(inst)) continue;
             if (inst.op == OP_STORE || inst.op == OP_CALL || inst.op == OP_ATOMICRMW || inst.op == OP_CMPXCHG || inst.op == OP_FENCE || inst.op == OP_VA_ARG) break;
             if (inst.op != OP_LOAD || !c->live[i] || (c->o->replaced && c->o->replaced[i])) continue;
             if (inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS)) break;

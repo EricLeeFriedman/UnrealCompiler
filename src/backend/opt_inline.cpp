@@ -169,6 +169,7 @@ u32 size_here(Opt* o, const View& v, const Inst& inst, const Function& f) {
                     if (values[i].kind == NUMBER) continue;
                 }
             }
+            if (is_slot_mark(x)) continue;
             size += inst_size(o, extra, x);
             if (x.op == OP_LOAD || x.op == OP_STORE) {
                 if (const Value to = of(x.op == OP_LOAD ? x.a : x.b, T_PTR); to.kind == SLOT) saved[to.number]++;
@@ -319,6 +320,23 @@ u32 line_here(Module* m, SiteLines* lines, u32 loc) {
     return here;
 }
 
+// Marks where the slots of a callee that is copied in are first in use, or no longer. (Not those with marks of their own: the
+// slots of what the callee had copied in.)
+void mark_slots(Inliner* n, const Site& site, u8 which, u32 loc) {
+    const Function& callee = n->m->functions.data[site.callee];
+    const Block& entry = n->m->blocks.data[callee.first_block];
+    u32 slot = site.first_slot;
+    for (u32 k = entry.first_inst; k < entry.first_inst + entry.inst_count; k++) {
+        const Inst& inst = n->m->insts.data[callee.first_inst + k];
+        if (inst.op != OP_ALLOCA) continue;
+        slot++;
+        if (inst.sub || inst.a) continue;
+        Inst mark = make_inst(OP_STORE, inst.type, op_const(C_UNDEF), op_value(slot));
+        mark.sub = which;
+        body_put(n->out, mark, loc);
+    }
+}
+
 // Writes the callee of a site where the call is; what the call returned is `*result`.
 void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand* result) {
     Opt* o = n->o;
@@ -360,6 +378,7 @@ void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand*
     TypeId type = T_VOID;
     const Slice<const DebugNote> notes = {m->debug_notes.data + callee.first_debug_note, lines.site ? callee.debug_note_count : 0};
     const u32 first_var = o->vars.count + n->vars.count;
+    mark_slots(n, *site, SLOT_STARTS, loc);
     for (u32 b : order) {
         if (b != 0) body_open(out);
         f.first_new[b] = cur_block(n);
@@ -431,6 +450,7 @@ void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand*
     }
     if (falls_out) {
         *result = returned[0].value;
+        mark_slots(n, *site, SLOT_ENDS, loc);
         return;
     }
     // (With no return, what follows is a block nothing goes to.)
@@ -447,6 +467,7 @@ void splice(Inliner* n, u32 site_index, const Inst& call_inst, u32 loc, Operand*
         }
         *result = op_value(body_put(out, make_inst(OP_PHI, type, x, return_count), loc) + 1);
     }
+    mark_slots(n, *site, SLOT_ENDS, loc);
 }
 
 // The pairs of the phis that were copied, now that every value and block has its number.
@@ -539,7 +560,9 @@ bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality) {
         const Block& entry = m->blocks.data[f.first_block];
         for (u32 k = entry.first_inst; k < entry.first_inst + entry.inst_count; k++) {
             const Inst& inst = m->insts.data[f.first_inst + k];
-            if (inst.op == OP_ALLOCA) body_put(out, inst, 0);
+            if (inst.op != OP_ALLOCA) continue;
+            const u32 at = body_put(out, inst, 0);
+            if (!inst.a) out->insts.data[at].sub = SLOT_HAS_MARKS;
         }
     }
     for (u32 b : order) {

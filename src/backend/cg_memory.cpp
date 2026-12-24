@@ -622,6 +622,7 @@ void gen_update(FnCg* c, const Inst& store, const Inst& made) {
 
 void gen_store(FnCg* c, u32 i, const Inst& inst) {
     (void)i;
+    if (inst.sub) return;
     Asm* a = &c->a;
     const TyInfo ti = type_info(c, inst.type);
     if (u32 n = promoted(c, inst.b)) {

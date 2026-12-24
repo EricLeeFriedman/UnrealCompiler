@@ -992,6 +992,7 @@ void drop_unused(Driver* d) {
 u32 inst_size(const Opt* o, const u32* extra, const Inst& inst) {
     switch (inst.op) {
         case OP_ALLOCA: case OP_BR: case OP_RET: case OP_UNREACHABLE: case OP_BITCAST: case OP_PTRTOINT: case OP_INTTOPTR: case OP_PHI: case OP_CLEANUPRET: return 0;
+        case OP_STORE: return !inst.sub;
         case OP_PTRADD: return op_kind(inst.b) != OPK_IMM;
         case OP_TRUNC: return inst.type == T_I1;              // (the same register)
         case OP_ZEXT: return inst.b != T_I32 && inst.b != T_I1;  // (32 bits have zeroes above them, and so has a flag)

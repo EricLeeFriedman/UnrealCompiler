@@ -465,6 +465,7 @@ void find_uses(Rebuild* r) {
                 }
                 case OP_LOAD: find_access(r, i, b, inst.a, AC_LOAD); break;
                 case OP_STORE:
+                    if (inst.sub) break;
                     escape(r, i, b, inst.a);
                     find_access(r, i, b, inst.b, AC_STORE);
                     break;
@@ -2345,6 +2346,13 @@ void write_inst(Rebuild* r, u32 i) {
             r->map[i] = load(r, inst.type, get(r, inst.a), inst.flags);
             return;
         case OP_STORE:
+            if (inst.sub) {
+                if (split(inst.b) || is_never_read(r, inst.b)) return;
+                const Inst mark = {OP_STORE, inst.sub, 0, inst.type, inst.a, get(r, inst.b)};
+                put(r, mark);
+                forget(r, where_is(r, mark.b, type_store_size(r->m, inst.type)));
+                return;
+            }
             if (const Slot* s = split(inst.b)) {
                 const u64 at = static_cast<u64>(r->at[op_payload(inst.b) - 1]);
                 const Operand value = get(r, inst.a);

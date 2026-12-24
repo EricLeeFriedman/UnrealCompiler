@@ -33,6 +33,7 @@ void visit_uses(FnCg* c, const Inst& inst, Visit visit) {
             visit(inst.a, USE_ADDRESS);
             break;
         case OP_STORE:
+            if (inst.sub) break;  // (a mark makes no code)
             visit(inst.a, USE_STORED);
             visit(inst.b, USE_ADDRESS);
             break;
@@ -972,6 +973,8 @@ void lazy_addresses(Analysis* an) {
 // Every alloca: a variable of its own, or a place in the frame.
 void place_allocas(Analysis* an) {
     FnCg* c = an->c;
+    Array<SharedSlot> shared = {};
+    shared.init(c->scratch);
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
         for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) {
@@ -1016,10 +1019,15 @@ void place_allocas(Analysis* an) {
                 c->overaligned.push(Overaligned{i, frame_alloc(c, static_cast<u32>(size) + align, 16), align});
             } else {
                 v->flags |= VF_LAZY;
+                if (inst.sub == SLOT_HAS_MARKS && !c->returns_twice && size) {
+                    shared.push(SharedSlot{i, static_cast<u32>(size), max_of<u32>(align, size >= 16 ? 16u : 1u), 0});
+                    continue;
+                }
                 v->slot = frame_alloc(c, max_of<u32>(static_cast<u32>(size), 1), max_of<u32>(align, size >= 16 ? 16u : 1u));
             }
         }
     }
+    share_slots(c, Slice<SharedSlot>{shared.data, shared.count});
 }
 
 // How many general registers the temporaries of each block want at once, and in the upper half how many xmm registers.

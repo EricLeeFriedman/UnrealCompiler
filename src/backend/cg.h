@@ -431,6 +431,14 @@ void write_var_ranges(FnCg* c, u32 shift, u32 first_var);
 // ---- frame ----------------------------------------------------------------------------------------
 
 i32 frame_alloc(FnCg* c, u32 size, u32 align);
+// A stack slot whose uses are between marks (SlotMark), so it may have a place that another one has too.
+struct SharedSlot {
+    u32 inst;
+    u32 size, align;
+    u32 place;  // which of the shared places it is given
+};
+UC_ASSERT_PLAIN_DATA(SharedSlot);
+void share_slots(FnCg* c, Slice<SharedSlot> slots);  // gives each its place in the frame
 // (A funclet has a frame of its own for its calls, and rbp points at the function's.)
 // A value with a register of its own is found there, whatever else holds a copy. (`var` of an
 // address that is not computed says where its parts are, not which variable it is.)

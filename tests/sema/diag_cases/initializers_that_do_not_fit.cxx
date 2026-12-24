@@ -94,6 +94,17 @@ Color returned_color() { return Red; }
 int& returned_value() { return 1; }  // error
 int&& returned_moved(int&& x) { return static_cast<int&&>(x); }
 
+// The largest value of a type is taken for a float, though it is rounded; the one below it is not.
+float largest[] = {2147483647, 4294967295u, 16777216};
+double largest_long{9223372036854775807LL};
+float below_largest{4294967294u};  // error
+int doubled{{1, 2}};
+// A bool is 0 or 1, which a char holds; a float it makes is not of the same kind.
+void from_bool(bool b) {
+  char held{b};
+  float number{b};  // error
+}
+
 template <class T> struct OfType { T t = {1, 2}; char c{T(300)}; };
 template <class T> void in_template() { T t{1, 2, 3}; T& r = 1; int n{T(1.5)}; }
 template <int N> void number_of_template() { char c{N}; }

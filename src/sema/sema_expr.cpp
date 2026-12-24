@@ -11051,7 +11051,7 @@ static void report_narrowing(Sema* s, Typer* t, QualType type, u32 node) {
     const Type from = canonical_type(s, value.type);
     if (from.kind != TypeKind::Builtin || from.builtin <= Builtin::Void || from.builtin == Builtin::NullPtr) return;
     bool wide = from.builtin == Builtin::BitInt || from.builtin == Builtin::UBitInt;
-    u32 from_bits = wide ? from.a : builtin_size(from.builtin) * 8;
+    u32 from_bits = wide ? from.a : from.builtin == Builtin::Bool ? 1 : builtin_size(from.builtin) * 8;
     if (value.bit_width != 0) from_bits = value.bit_width - 1u;
     if (from_bits == 0 || (builtin_size(to.builtin) == 0 && to.builtin != Builtin::BitInt && to.builtin != Builtin::UBitInt)) return;
     if (value.bit_width == 0 && from.builtin == to.builtin && (!wide || from.a == to.a)) return;
@@ -11091,6 +11091,8 @@ static int constant_fits(const Value& v, const Type& to) {
     const u32 held = to.builtin == Builtin::Float ? 24 : to.builtin == Builtin::Double || to.builtin == Builtin::LongDouble ? 53 : 0;
     if (held == 0) return -1;
     if (magnitude == 0) return 1;
+    // (The largest value of its type, "float x{UINT_MAX};", is one that clang takes: rounded up and made an integer again, it is itself.)
+    if (!negative && magnitude == (v.is_unsigned ? all : all >> 1)) return 1;
     u64 rest = magnitude;
     while ((rest & 1) == 0) rest >>= 1;
     return rest < (u64{1} << held);
@@ -11176,7 +11178,9 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
         if (part == 0 || is_unresolved(s, part)) return;
         const Type pc = canonical_type(s, part);
         if (kind == NodeKind::InitList) {
-            if (scalar && p->nodes.data[item].first != 0 && p->nodes.data[p->nodes.data[item].first].kind == NodeKind::InitList) return;
+            // ("int x{{1, 2}};": what is too many in braces of its own is only warned of.)
+            const u32 inner = p->nodes.data[item].first;
+            if (scalar && inner != 0 && (p->nodes.data[inner].kind == NodeKind::InitList || p->nodes.data[inner].next != 0)) return;
             report_invalid_list(s, t, part, item, depth + 1);
             continue;
         }

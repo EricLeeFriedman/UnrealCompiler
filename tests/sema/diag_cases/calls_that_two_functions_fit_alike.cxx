@@ -71,3 +71,15 @@ constexpr Flag operator|(Flag a, Flag b) { return static_cast<Flag>(static_cast<
 template <Flag F> void flagged();
 void flags() { flagged<kOne | kTwo>(); }
 void no_flag() { flagged<kOne + kTwo>(); }  // error
+// A generic lambda whose result names a call that nothing takes: not called with that argument, and no error by itself.
+template <class T, bool B> struct If {};
+template <class T> struct If<T, true> { using type = T; };
+template <class T> typename If<T, sizeof(T) == 4>::type four(T);
+template <class T> T&& made();
+template <class...> using Void = void;
+template <class, class L, class A> struct Calls { static constexpr bool value = false; };
+template <class L, class A> struct Calls<Void<decltype(made<L>()(made<A>()))>, L, A> { static constexpr bool value = true; };
+void lambdas() {
+    auto lambda = [](auto x) -> decltype(four(x)) { return x; };
+    static_assert(!Calls<void, decltype(lambda), char>::value);
+}

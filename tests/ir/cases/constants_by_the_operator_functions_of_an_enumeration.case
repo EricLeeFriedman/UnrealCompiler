@@ -34,6 +34,21 @@ static int t16(){ return Dv::h(); }
 namespace other { enum class Q{A=1,B=2}; constexpr bool operator<(Q,Q){return false;} }
 static int t17(){ return S<(other::Q::A<other::Q::B)>::h()+2; }
 }
+namespace n1 {
+enum E : int { V=0, U=5 };
+template <class T> struct W { T value; constexpr operator T() const { return value; } };
+constexpr W<E> operator~(E a) { return {E(~int(a))}; }
+constexpr W<E> operator+(E a, E b) { return {E(int(a)*10+int(b))}; }
+template<E X> struct R { static int f(){ return X; } };
+template<E X> struct S : R<~X> {};
+template<E X> struct Q : R<X+U> {};
+template<int N> struct I { static int f(){ return N; } };
+static int t1(){ return S<V>::f(); }
+static int t2(){ return Q<U>::f(); }
+static int t3(){ return I<~U>::f(); }
+static int t4(){ constexpr W<E> w = U+U; return w; }
+static int t5(){ int a[U+U]; return sizeof(a); }
+}
 static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
 int run() {
     unsigned h = 7;
@@ -54,5 +69,10 @@ int run() {
     h = add(h, n0::t15());
     h = add(h, n0::t16());
     h = add(h, n0::t17());
+    h = add(h, n1::t1());
+    h = add(h, n1::t2());
+    h = add(h, n1::t3());
+    h = add(h, n1::t4());
+    h = add(h, n1::t5());
     return static_cast<int>(h & 0x7fffffffu);
 }

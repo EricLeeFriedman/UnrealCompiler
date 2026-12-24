@@ -7847,6 +7847,26 @@ static bool class_increment(Eval* e, u32 node, const Node& n, Value* out, u32 de
     return run_function(e, fn, fn_inst, fn_type, args, ft.c, Value{}, out, depth);
 }
 
+// An operator function run for its result. An object it returns outside any call needs cells to be made in, and is
+// kept from them.
+static bool run_operator(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Value* args, u32 argc, const Value& this_value, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const QualType returned = canonical_type(s, fn_type).a;
+    if (e->cells != nullptr || is_unresolved(s, returned) || canonical_type(s, returned).kind != TypeKind::Record) {
+        return run_function(e, fn, fn_inst, fn_type, args, argc, this_value, out, depth);
+    }
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    own.cap = kEvalCells;
+    own.data = push_array<Value>(&s->scratch, own.cap);
+    e->cells = &own;
+    bool ok = run_function(e, fn, fn_inst, fn_type, args, argc, this_value, out, depth);
+    if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+    e->cells = nullptr;
+    temp_end(temp);
+    return ok;
+}
+
 // Operator function `fn` of one operand, run on `operand`.
 static bool unary_operator(Eval* e, u32 fn, u32 fn_inst, const Value& operand, Value* out, u32 depth) {
     Sema* s = e->s;
@@ -7857,8 +7877,8 @@ static bool unary_operator(Eval* e, u32 fn, u32 fn_inst, const Value& operand, V
     if (ft.kind != TypeKind::Function || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
     bool member = s->p->scopes.data[s->p->decls.data[fn].scope].kind == ScopeKind::Class && !(s->p->decls.data[fn].flags & kDeclFriend);
     Value arg = operand;
-    if (member) return run_function(e, fn, fn_inst, fn_type, nullptr, 0, operand, out, depth);
-    return run_function(e, fn, fn_inst, fn_type, &arg, 1, Value{}, out, depth);
+    if (member) return run_operator(e, fn, fn_inst, fn_type, nullptr, 0, operand, out, depth);
+    return run_operator(e, fn, fn_inst, fn_type, &arg, 1, Value{}, out, depth);
 }
 
 // "*it", "-x" or "~x" of object `object` of a class: its operator function, run on it.
@@ -8037,7 +8057,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
             converts = converts || (held.kind == TypeKind::Record && !is_record_value(s, args[i]));
         }
         if (!converts && !three_way) {
-            bool ran = ft.c == 1 ? run_function(e, fn, fn_inst, fn_type, args + 1, 1, args[0], out, depth) : run_function(e, fn, fn_inst, fn_type, args, 2, Value{}, out, depth);
+            bool ran = ft.c == 1 ? run_operator(e, fn, fn_inst, fn_type, args + 1, 1, args[0], out, depth) : run_operator(e, fn, fn_inst, fn_type, args, 2, Value{}, out, depth);
             if (ran && negated) *out = bool_value(s, !is_true(s, *out));
             return ran;
         }

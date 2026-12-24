@@ -30100,6 +30100,7 @@ struct ConstImage {
 };
 UC_ASSERT_PLAIN_DATA(ConstImage);
 
+static bool image_default(Emit* e, ConstImage* image, QualType type, u64 offset, u32 depth);
 static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth);
 
 // The name of variable `target` of a namespace, or static member, whose address is a constant
@@ -31437,7 +31438,8 @@ static bool image_union_item(Emit* e, ConstImage* image, const RecordLayout* uni
         if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
         Type fc = canonical_type(s, field_type);
         if (fc.kind == TypeKind::Record && kind == NodeKind::Construct) kind = is_value_init_construct(e, value_node, field_type) ? NodeKind::InitList : p->nodes.data[braced_list_of_construct(e, value_node, field_type)].kind;
-        if ((fc.kind == TypeKind::Record || fc.kind == TypeKind::Array) && kind != NodeKind::InitList) return false;
+        // (An array of characters from a string too, ".c = \"abc\"".)
+        if ((fc.kind == TypeKind::Record || fc.kind == TypeKind::Array) && kind != NodeKind::InitList && !(fc.kind == TypeKind::Array && kind == NodeKind::String)) return false;
         return image_value(e, image, field_type, value_node, offset + s->field_offsets.data[layout.first_field + i] / 8, depth + 1);
     }
     return false;
@@ -31909,6 +31911,7 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
         // (Elements the list leaves out are zero.)
         if (index == c.b || zero_object(s, c.a, 0)) return true;
         for (; index < c.b; ++index) {
+            if (image_default(e, image, c.a, offset + index * size, depth + 1)) continue;
             if (!image_zero(e, image, c.a, offset + index * size)) return false;
         }
         return true;
@@ -32025,6 +32028,34 @@ static Str image_text(Emit* e, ConstImage* image) {
     return Str{reinterpret_cast<const char*>(out->base) + text_at, arena_pos(out) - text_at};
 }
 
+// An object of `type` with no initializer as the implicit constructor makes it: one of a class with virtual functions, its
+// tables' addresses and the values its members' declarations give them; an array's, each element. False for any other.
+static bool image_default(Emit* e, ConstImage* image, QualType type, u64 offset, u32 depth) {
+    Sema* s = e->s;
+    const Type c = canonical_type(s, type);
+    if (depth > 8) return false;
+    if (c.kind == TypeKind::Array) {
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if ((c.flags & kTypeIncomplete) || c.b == 0 || c.b > (1u << 16) || !sema_size_align(s, c.a, &size, &align, &why)) return false;
+        for (u64 i = 0; i < c.b; ++i) {
+            if (!image_default(e, image, c.a, offset + i * size, depth + 1)) return false;
+        }
+        return true;
+    }
+    const RecordLayout* layout = c.kind == TypeKind::Record ? plain_layout(s, type) : nullptr;
+    if (layout == nullptr || !(layout->flags & kLayoutPolymorphic)) return false;
+    // (Not one whose implicit constructor leaves a member with no value, unless it only leaves
+    // zeros: clang makes that when the program starts.)
+    if (!default_is_zeros(s, layout, 0) && default_leaves_indeterminate(s, layout, 0)) return false;
+    const bool before = image->default_made;
+    image->default_made = true;
+    const bool made = image_record(e, image, type, 0, offset, depth);
+    image->default_made = before;
+    return made;
+}
+
 // The constant an object of `type` (`size` bytes) is that variable `var`'s initializer makes,
 // as LLVM's type and value in e->scratch: "[n x i8] c"..."", or "<{ [n x i8] c"...", ptr @x,
 // ... }>" where it holds addresses. False if a part of it is not a constant.
@@ -32045,17 +32076,11 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
     bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::String ||
                                 (held.kind != kNone && held.kind != kVoid && held.kind != kVector) ||
                                 (held.kind == kVector && p->nodes.data[init].kind == NodeKind::CompoundLiteral));
-    // (Or none, for an object of a class with virtual functions that its implicit constructor
-    // makes: its tables' addresses, and the values its members' declarations give them. So too
-    // of one with a destructor, "static FVHACDProfiler VHACDProfiler;" with "virtual
-    // ~FVHACDProfiler() {}": that constructor is constexpr, [class.default.ctor]/4.)
-    const RecordLayout* polymorphic = init == 0 && canonical_type(s, type).kind == TypeKind::Record ? plain_layout(s, type) : nullptr;
-    // (Not one whose implicit constructor leaves a member with no value, unless it only leaves
-    // zeros: clang makes that when the program starts.)
-    if (polymorphic != nullptr && !default_is_zeros(s, polymorphic, 0) && default_leaves_indeterminate(s, polymorphic, 0)) return false;
-    image.default_made = true;
-    bool made_by_default = polymorphic != nullptr && (polymorphic->flags & kLayoutPolymorphic) && image_record(e, &image, type, 0, 0, 0);
-    image.default_made = false;
+    // (Or none, for an object, or an array of them, of a class with virtual functions that its
+    // implicit constructor makes, image_default. So too of one with a destructor, "static
+    // FVHACDProfiler VHACDProfiler;" with "virtual ~FVHACDProfiler() {}": that constructor is
+    // constexpr, [class.default.ctor]/4.)
+    const bool made_by_default = init == 0 && image_default(e, &image, type, 0, 0);
     if (!made_by_default && (evaluated_only || !listed || !image_value(e, &image, type, init, 0, 0))) {
         // (The string literals it wrote stay, unused: LLVM drops them.)
         e->why = nullptr;

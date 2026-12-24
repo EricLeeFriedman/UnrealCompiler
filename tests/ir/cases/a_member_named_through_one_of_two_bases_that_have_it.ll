@@ -1,20 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"global.init.0"() {
-L0:
-  store ptr @"??_7X@@6B@", ptr @"?whole@@3UTwice@@A", align 8
-  store ptr @"??_7A@@6B@", ptr @"?whole@@3UTwice@@A", align 8
-  %t0 = getelementptr inbounds i8, ptr @"?whole@@3UTwice@@A", i64 24
-  store ptr @"??_7X@@6B@", ptr %t0, align 8
-  store ptr @"??_7B@@6B@", ptr %t0, align 8
-  store ptr @"??_7Twice@@6BA@@@", ptr @"?whole@@3UTwice@@A", align 8
-  %t1 = getelementptr inbounds i8, ptr @"?whole@@3UTwice@@A", i64 24
-  store ptr @"??_7Twice@@6BB@@@", ptr %t1, align 8
-  ret void
-}
-
-@"?whole@@3UTwice@@A" = internal global [56 x i8] zeroinitializer, align 8
+@"?whole@@3UTwice@@A" = internal global <{ ptr, [16 x i8], ptr, [24 x i8] }> <{ ptr @"??_7Twice@@6BA@@@", [16 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??_7Twice@@6BB@@@", [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
 
 @"?kSecond@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @"?whole@@3UTwice@@A", i64 32) }>, align 8
 
@@ -887,6 +874,14 @@ L0:
 
 $"??0?$H@D@@QEAA@D@Z" = comdat any
 
+@"??_7Twice@@6BA@@@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?g@X@@UEAAHXZ"], comdat, align 8
+
+$"??_7Twice@@6BA@@@" = comdat any
+
+@"??_7Twice@@6BB@@@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?g@X@@UEAAHXZ"], comdat, align 8
+
+$"??_7Twice@@6BB@@@" = comdat any
+
 @"??_7X@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?g@X@@UEAAHXZ"], comdat, align 8
 
 $"??_7X@@6B@" = comdat any
@@ -898,14 +893,6 @@ $"??_7A@@6B@" = comdat any
 @"??_7B@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?g@X@@UEAAHXZ"], comdat, align 8
 
 $"??_7B@@6B@" = comdat any
-
-@"??_7Twice@@6BA@@@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?g@X@@UEAAHXZ"], comdat, align 8
-
-$"??_7Twice@@6BA@@@" = comdat any
-
-@"??_7Twice@@6BB@@@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?g@X@@UEAAHXZ"], comdat, align 8
-
-$"??_7Twice@@6BB@@@" = comdat any
 
 @"??_7W@@6BB@@@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?g@X@@UEAAHXZ"], comdat, align 8
 
@@ -927,14 +914,6 @@ $"??_7W@@6BV@@@" = comdat any
 @"??_7V@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?g@X@@UEAAHXZ"], comdat, align 8
 
 $"??_7V@@6B@" = comdat any
-
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 $"??_8W@@7B@" = comdat any
 

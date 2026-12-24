@@ -1,0 +1,14 @@
+// "class X" of a class that a member function of its name hides, in a namespace reached by a using-directive.
+namespace lib {
+struct Error { int code; explicit operator bool() const { return code != 0; } };
+struct Parser { bool Error(int c) { return c > 5; } };
+inline struct Error make(int c) { return {c}; }
+}
+using namespace lib;
+struct Mine : Parser {
+    int parse(int c) {
+        if (struct Error e = make(c)) return Error(e.code) ? 100 + e.code : e.code;
+        return -1;
+    }
+};
+int run() { Mine m; return m.parse(0) + m.parse(3) * 10 + m.parse(7); }

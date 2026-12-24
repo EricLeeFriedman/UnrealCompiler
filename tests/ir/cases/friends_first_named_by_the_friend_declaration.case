@@ -1,0 +1,22 @@
+// A class that "friend class X;" is the first to name may use the private destructor and move of a base.
+class Twig;
+class Node {
+    friend class Leaf;
+    friend class ::Twig;
+    ~Node() {}
+    Node() = default;
+    Node(Node&& o) : k(o.k + 1) {}
+protected:
+    int k = 1;
+};
+class Leaf : public Node { public: Leaf() = default; Leaf(Leaf&&) = default; int get() { return k; } };
+class Twig : public Node { public: Twig() = default; Twig(Twig&&) = default; int get() { return k; } };
+class Other : public Node { };
+int run() {
+    Leaf a;
+    Leaf b(static_cast<Leaf&&>(a));
+    Twig c;
+    Twig d(static_cast<Twig&&>(c));
+    return __is_constructible(Leaf, Leaf) + __is_destructible(Leaf) * 2 + __is_constructible(Twig, Twig) * 4 + __is_destructible(Twig) * 8 +
+           __is_destructible(Other) * 16 + b.get() * 100 + d.get() * 1000;
+}

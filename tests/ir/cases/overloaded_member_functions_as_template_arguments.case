@@ -1,0 +1,19 @@
+// "&C::f" of overloads given to a parameter that is a pointer to a member: the one of its type.
+struct N { int z; };
+struct Mod {
+    N n{5};
+    N* items() { return &n; }
+    const N* items() const { return nullptr; }
+    int count() { return 1; }
+    int count(int k) { return k * 2; }
+    int count() const { return 3; }
+    static int count(char c) { return c; }
+};
+template <class V, V* (Mod::*It)()> struct Walk { int go(Mod& m) { return (m.*It)()->z; } };
+template <class V, V (Mod::*F)(V)> struct Call { V go(Mod& m, V v) { return (m.*F)(v); } };
+template <int (Mod::*F)() const> int of_const(const Mod& m) { return (m.*F)(); }
+template <int (Mod::*F)()> int of_plain(Mod& m) { return (m.*F)(); }
+int run() {
+    Mod m;
+    return Walk<N, &Mod::items>().go(m) + Call<int, &Mod::count>().go(m, 7) * 10 + of_const<&Mod::count>(m) * 1000 + of_plain<&Mod::count>(m) * 10000;
+}

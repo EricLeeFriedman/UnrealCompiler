@@ -30397,6 +30397,13 @@ static Str moved_address(Emit* e, u32 node, QualType pointer) {
         if (moves_to_a_base(s, canonical_type(s, from).a, canonical_type(s, pointer).a)) return Str{};
         return image_address(e, n.last, from);
     }
+    // ("*(grid + 1)", a row of an array of arrays: where the pointer points.)
+    if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star && n.first != 0 && !is_overloaded(e, node)) {
+        const Expr typed = body_expr(&e->typer, node);
+        const QualType from = pointer_of(n.first);
+        if (from == 0 || typed.type == 0 || canonical_type(s, typed.type).kind != TypeKind::Array) return Str{};
+        return image_address(e, n.first, from);
+    }
     if (n.kind != NodeKind::Binary || n.first == 0 || is_overloaded(e, node)) return Str{};
     const Tok op = static_cast<Tok>(n.op);
     if (op != Tok::Plus && op != Tok::Minus) return Str{};

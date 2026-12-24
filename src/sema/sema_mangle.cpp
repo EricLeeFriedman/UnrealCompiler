@@ -3402,12 +3402,12 @@ bool sema_mangle_special(Sema* s, QualType record, u32 kind, bool is_virtual, Ar
     const char* code = "0";
     switch (kind) {
         case kSpecialDefault: break;
-        case kSpecialCopy: params[count++] = type_reference(s, self | kQualConst, false); break;
+        case kSpecialCopy: params[count++] = type_reference(s, copied_from_nonconst(s, self, false) ? self : self | kQualConst, false); break;
         case kSpecialMove: params[count++] = type_reference(s, self, true); break;
         case kSpecialCopyAssign:
             code = "4";
             result = type_reference(s, self, false);
-            params[count++] = type_reference(s, self | kQualConst, false);
+            params[count++] = type_reference(s, copied_from_nonconst(s, self, true) ? self : self | kQualConst, false);
             break;
         case kSpecialMoveAssign:
             code = "4";

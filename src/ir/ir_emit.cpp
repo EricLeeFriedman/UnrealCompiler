@@ -270,6 +270,7 @@ struct EhNode {
     u32 label;
     u8 part;         // kPart...; kPartElements: `flag` is the slot that says how many of them are made
     u8 needed;       // something goes to it: it is written
+    bool framed;     // made after a coroutine's frame: it shares no pad with what is before it
 };
 UC_ASSERT_PLAIN_DATA(EhNode);
 
@@ -548,6 +549,7 @@ struct Emit {
     QualType co_ramp_type[16];  //   (the coroutine has copies of its own)
     u32 co_ramp_count;
     u32 co_dispatch;       // with exceptions: the catchswitch of the try the body is in (its label + 1)
+    bool co_framed;        // past llvm.coro.begin
     u32 scope_ids[256];   // the statements being generated that end what is declared in them, outermost
     u32 scope_clean[256];  //   first: a number each, counted up through the function, and how many
                            //   objects were alive where each began
@@ -20085,6 +20087,15 @@ static void co_return_object(Emit* e, Str returned, const Passing& result) {
     e->terminated = true;
 }
 
+// The coroutine's parameter `i` of type `type` with a destructor, given in a register as "%a.in":
+// put in memory as "%a", and from there on one passed by address, of which co_begin takes a copy.
+static void spill_parameter(Emit* e, u32 i, QualType type, Passing* passed) {
+    if (passed->how != kPassCoerced || !needs_destruction(e->s, type, 0)) return;
+    putf(e->out, "  %%a%u = alloca [%u x i8], align %u\n  store %s %%a%u.in, ptr %%a%u, align %u\n", i, passed->size, passed->align, reg_type(passed->scalar), i, i,
+         passed->align);
+    passed->how = kPassAddress;
+}
+
 // The coroutine's start, after its parameters are stored: the frame, the promise, the object
 // returned, made at `returned`, and initial_suspend awaited. The parameters (`count` of them, at
 // the slots `params`, of the types listed from `types`, passed as `passed`) passed by address
@@ -20190,6 +20201,10 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
     begin_block(e, begun);
     putf(e->out, "  %%coro.memory = phi ptr [ null, %%L%u ], [ %.*s, %%L%u ]\n", entry, S(memory), allocated_in);
     put(e->out, str_lit("  %coro.frame = call ptr @llvm.coro.begin(token %coro.id, ptr %coro.memory)\n"));
+    // (A pad that destroys a parameter is one before the frame and another after: a variable
+    // may not be used where the frame may or may not have been made.)
+    e->co_framed = true;
+    for (u32 k = 0; k < e->clean_count; ++k) e->clean_eh_in[k] = ~0u;
     for (u32 i = 0; i < count && e->why == nullptr; ++i) {
         if (passed[i].how != kPassAddress) continue;
         QualType type = s->type_lists.data[types + i] & ~kQualMask;
@@ -28390,7 +28405,10 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 } else {
                     put(e->out, str_from_cstr(passed[count].how == kPassAddress ? "ptr" : reg_type(passed[count].scalar)));
                 }
-                putf(e->out, " %%a%u", count);
+                // (A coroutine's parameter with a destructor, given in a register: as for a function's.)
+                const bool spilled = passed[count].how == kPassCoerced && needs_destruction(s, s->type_lists.data[ft.b + count], 0) &&
+                                     has_coroutine_operator(p, ln.last, 0);
+                putf(e->out, spilled ? " %%a%u.in" : " %%a%u", count);
                 ++count;
             }
         }
@@ -28451,6 +28469,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         }
         u32 params_from = e->clean_count;
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
+            if (e->coroutine) spill_parameter(e, i, s->type_lists.data[ft.b + i], &passed[i]);
             put(e->out, str_lit("  "));
             put_slot(e, params[i]);
             if (passed[i].how == kPassScalar) {
@@ -29371,7 +29390,11 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 put(e->out, str_from_cstr(passed[i].how == kPassAddress ? "ptr" : reg_type(passed[i].scalar)));
                 if (passed[i].how == kPassCoerced && passed[i].scalar.kind == kHva) put(e->out, str_lit(" inreg"));
             }
-            putf(e->out, " %%a%u", i);
+            // (A coroutine's parameter with a destructor, given in a register: it is put in memory
+            // as "%a", and is then as one passed by address, of which the coroutine takes a copy.)
+            const bool spilled = passed[i].how == kPassCoerced && needs_destruction(s, s->type_lists.data[ft.b + i], 0) &&
+                                 d.init != 0 && has_coroutine_operator(p, d.init, 0);
+            putf(e->out, spilled ? " %%a%u.in" : " %%a%u", i);
         }
         // (A constructor of a class with virtual bases is told last whether it makes the whole object.)
         if (is_constructor && constructor_takes_flag(s, fn, inst)) put(e->out, str_lit(", i32 %is_most_derived"));
@@ -29396,6 +29419,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         }
         u32 params_from = e->clean_count;
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
+            if (e->coroutine) spill_parameter(e, i, s->type_lists.data[ft.b + i], &passed[i]);
             put(e->out, str_lit("  "));
             put_slot(e, params[i]);
             QualType param_type = s->type_lists.data[ft.b + i];
@@ -34714,13 +34738,13 @@ static u32 eh_node(Emit* e, Str at, Str flag, Str held, QualType type, u32 pad, 
     Module* m = e->m;
     for (u32 i = e->eh_count, seen = 0; i-- > 0 && seen < 16; ++seen) {
         const EhNode& n = m->eh_pool.data[e->eh_first + i];
-        if (n.type == type && n.pad == pad && n.next == next && n.part == part && str_eq(n.at, at) && str_eq(n.flag, flag) && str_eq(n.held, held)) return i + 1;
+        if (n.type == type && n.pad == pad && n.next == next && n.part == part && n.framed == e->co_framed && str_eq(n.at, at) && str_eq(n.flag, flag) && str_eq(n.held, held)) return i + 1;
     }
     if (e->eh_first + e->eh_count >= m->eh_pool.capacity) {
         fail(e, "this many objects to destroy as an exception passes");
         return 0;
     }
-    m->eh_pool.data[e->eh_first + e->eh_count] = EhNode{at, flag, held, type, pad, next, e->labels++, part, 0};
+    m->eh_pool.data[e->eh_first + e->eh_count] = EhNode{at, flag, held, type, pad, next, e->labels++, part, 0, e->co_framed};
     m->eh_pool_used = e->eh_first + ++e->eh_count;
     return e->eh_count;
 }

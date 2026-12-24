@@ -971,6 +971,11 @@ Scalar scalar_of(Sema* s, QualType type) {
 // The type of a value in a register.
 enum : u32 { kHvaElements = 14 };
 
+// The null of `type`, a pointer to a data member that is held as its offset alone.
+u32 data_member_null(Sema* s, QualType type) { return null_data_member_is_zero(s, type) ? 0 : 0xFFFFFFFFu; }
+
+static Str data_member_null_text(Sema* s, QualType type) { return data_member_null(s, type) == 0 ? str_lit("0") : str_lit("-1"); }
+
 const char* reg_type(Scalar sc) {
     switch (sc.kind) {
         case kVoid: return "void";
@@ -1878,12 +1883,17 @@ static Str double_text(Arena* scratch, double value) {
     return Str{text, static_cast<u64>(length)};
 }
 
+Str zero_text(Sema* s, QualType type, Scalar sc);
 Val constant_of(Emit* e, QualType type, const Value& value);
 
 Val constant(Emit* e, QualType type, u64 bits) {
     Val v = {};
     v.type = type;
     v.scalar = scalar_of(e->s, type);
+    if (bits == kNullDataMember && canonical_type(e->s, type).kind == TypeKind::MemberPointer) {
+        v.text = zero_text(e->s, type, v.scalar);
+        return v;
+    }
     if (v.scalar.kind == kPointer) {
         if (bits != 0) return fail(e, "a pointer constant that is not null");
         v.text = str_lit("null");
@@ -2138,7 +2148,6 @@ Val complex_part_val(Emit* e, Scalar sc, Str value, u32 index) {
 
 // The value `v` as a value of the machine type `to`. `is_explicit` for a cast that is written,
 // which may turn a pointer into an integer or back.
-Str zero_text(Sema* s, QualType type, Scalar sc);
 
 Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
     if (e->why != nullptr) return Str{};
@@ -2247,9 +2256,9 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
         if (from.kind == kFloat) {
             putf(e->out, "  %.*s = fcmp une %s %.*s, 0.0\n", S(made), reg_type(from), S(v.text));
         } else {
-            // (A pointer to a data member is null when it is -1: 0 is a first member's offset.)
             bool member = from.kind == kInt && v.type != 0 && !is_unresolved(e->s, v.type) && canonical_type(e->s, v.type).kind == TypeKind::MemberPointer;
-            putf(e->out, "  %.*s = icmp ne %s %.*s, %s\n", S(made), reg_type(from), S(v.text), from.kind == kPointer ? "null" : member ? "-1" : "0");
+            const Str null = from.kind == kPointer ? str_lit("null") : member ? data_member_null_text(e->s, v.type) : str_lit("0");
+            putf(e->out, "  %.*s = icmp ne %s %.*s, %.*s\n", S(made), reg_type(from), S(v.text), S(null));
         }
         return made;
     }
@@ -2364,8 +2373,7 @@ bool literal_arithmetic(const Parser* p, u32 node, u32 depth) {
     }
 }
 
-// The value of a number or a pointer that is zero-initialized: for a pointer to a data member,
-// -1, its null (0 is a first member's offset).
+// The value of a number or a pointer that is zero-initialized: for a pointer to a data member, its null.
 Str zero_text(Sema* s, QualType type, Scalar sc) {
     if (sc.kind == kMember) {
         if (sc.lane_float) return sc.bits == 4 ? str_lit("{ ptr null, i32 0, i32 0, i32 -1 }") : str_lit("{ ptr null, i32 0, i32 -1 }");
@@ -2375,7 +2383,7 @@ Str zero_text(Sema* s, QualType type, Scalar sc) {
     if (sc.kind == kPointer) return str_lit("null");
     if (sc.kind == kFloat) return str_lit("0.0");
     if (sc.kind == kBool) return str_lit("false");
-    if (sc.kind == kInt && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::MemberPointer) return str_lit("-1");
+    if (sc.kind == kInt && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::MemberPointer) return data_member_null_text(s, type);
     return str_lit("0");
 }
 
@@ -2504,7 +2512,7 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
             putf(e->out, "  %.*s = insertvalue %s %.*s, i32 %.*s, 1\n", S(built), ty, S(head), S(moved));
             putf(e->out, "  %.*s = icmp eq ptr %.*s, null\n", S(is_null), S(function));
         } else {
-            putf(e->out, "  %.*s = icmp eq i32 %.*s, -1\n", S(is_null), S(v.text));
+            putf(e->out, "  %.*s = icmp eq i32 %.*s, %.*s\n", S(is_null), S(v.text), S(data_member_null_text(s, v.type)));
             putf(e->out, "  %.*s = add i32 %.*s, %lld\n", S(moved), S(v.text), delta);
             putf(e->out, "  %.*s = insertvalue %s zeroinitializer, i32 %.*s, 0\n", S(built), ty, S(moved));
         }
@@ -2515,9 +2523,8 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
     if (e->why == nullptr && v.type != 0 && canonical_type(s, to).kind == TypeKind::MemberPointer && made.scalar.kind == kInt) {
         const Type from = canonical_type(s, v.type);
         if (from.kind == TypeKind::Builtin && (from.builtin == Builtin::NullPtr || (v.scalar.kind == kInt && str_eq(v.text, str_lit("0"))))) {
-            // A null pointer to a data member is -1: 0 is the offset of a first member. (The
-            // integer is a null pointer constant, the only one that converts.)
-            made.text = str_lit("-1");
+            // (The integer is a null pointer constant, the only one that converts.)
+            made.text = data_member_null_text(s, to);
             return made;
         }
         if (from.kind == TypeKind::MemberPointer) {
@@ -2532,18 +2539,20 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
                 if (!class_offset(s, from_class, to_class, &offset, &down) || down) return fail(e, "a pointer to a data member of a class that is not a base");
                 down = true;
             }
-            if (from_class != to_class && offset != 0) {
+            const Str from_null = data_member_null_text(s, v.type);
+            const Str to_null = data_member_null_text(s, to);
+            if (from_class != to_class && (offset != 0 || !str_eq(from_null, to_null))) {
                 if (offset > 0x7FFFFFFF) return fail(e, "a pointer to a data member of a base this far in");
                 i64 delta = down ? -static_cast<i64>(offset) : static_cast<i64>(offset);
                 Str value = v.text;
-                // (Null stays null, -1.)
+                // (Null stays null, in its class's way.)
                 ensure_block(e);
                 Str is_null = temp_name(e);
                 Str moved = temp_name(e);
                 made.text = temp_name(e);
-                putf(e->out, "  %.*s = icmp eq i32 %.*s, -1\n", S(is_null), S(value));
+                putf(e->out, "  %.*s = icmp eq i32 %.*s, %.*s\n", S(is_null), S(value), S(from_null));
                 putf(e->out, "  %.*s = add i32 %.*s, %lld\n", S(moved), S(value), static_cast<long long>(delta));
-                putf(e->out, "  %.*s = select i1 %.*s, i32 -1, i32 %.*s\n", S(made.text), S(is_null), S(moved));
+                putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(made.text), S(is_null), S(to_null), S(moved));
                 return made;
             }
         }
@@ -3553,14 +3562,32 @@ const LambdaInfo* closure_with_objects(const Module* m, Sema* s, QualType type);
 
 bool member_null_offsets(Sema* s, QualType type, u64 offset, u64* out, u32* count, u32 cap, u32 depth);
 
+// Where the pointers to data members whose null is -1 are in an object of `type` at `offset`: *count places, on the scratch
+// arena. False where they are not known, as of a class whose base is a lambda's.
+static bool member_nulls(Sema* s, QualType type, u64 offset, u64** out, u32* count) {
+    *count = 0;
+    u32 cap = 256;
+    *out = push_array<u64>(&s->scratch, cap);
+    if (member_null_offsets(s, type, offset, *out, count, cap, 0)) return true;
+    if (*count < cap) return false;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, type, &size, &align, &why) || size / 4 <= cap || size / 4 > 0xFFFFFFFFu) return false;
+    cap = static_cast<u32>(size / 4);
+    *count = 0;
+    *out = push_array<u64>(&s->scratch, cap);
+    return member_null_offsets(s, type, offset, *out, count, cap, 0);
+}
+
 // After zeros are written to an object of `type` at `to`: its pointers to data members made
 // null, -1, as value-initialization makes them.
 void store_member_nulls(Emit* e, Str to, QualType type) {
     if (e->why != nullptr) return;
-    u64 offsets[256];
+    u64* offsets = nullptr;
     u32 count = 0;
-    // (Where they are not known, as of a class whose base is a lambda's: zeros alone.)
-    if (!member_null_offsets(e->s, type, 0, offsets, &count, 256, 0)) return;
+    // (Where they are not known: zeros alone.)
+    if (!member_nulls(e->s, type, 0, &offsets, &count)) count = 0;
     for (u32 i = 0; i < count; ++i) {
         Str at = offset_address(e, to, offsets[i]);
         putf(e->out, "  store i32 -1, ptr %.*s, align 4\n", S(at));
@@ -3572,13 +3599,14 @@ static void put_image_bytes(Arena* out, const u8* bytes, u64 from, u64 to);
 // "[n x i8] zeroinitializer" for an object of `type` (`size` bytes) in static storage, which
 // starts as zeros: or its bytes, where it holds pointers to data members, whose null is -1.
 void put_static_zero(Arena* out, Sema* s, QualType type, u64 size) {
-    u64 offsets[256];
+    Temp temp = temp_begin(&s->scratch);
+    u64* offsets = nullptr;
     u32 count = 0;
-    if (size == 0 || !member_null_offsets(s, type, 0, offsets, &count, 256, 0) || count == 0) {
+    if (size == 0 || !member_nulls(s, type, 0, &offsets, &count) || count == 0) {
+        temp_end(temp);
         putf(out, "[%llu x i8] zeroinitializer", static_cast<unsigned long long>(size));
         return;
     }
-    Temp temp = temp_begin(&s->scratch);
     u8* bytes = push_array_zero<u8>(&s->scratch, size);
     for (u32 i = 0; i < count; ++i) {
         for (u32 k = 0; k < 4 && offsets[i] + k < size; ++k) bytes[offsets[i] + k] = 0xFF;
@@ -6358,8 +6386,8 @@ bool zero_object(Sema* s, QualType type, u32 depth) {
         c = canonical_type(s, q);
     }
     if (c.kind != TypeKind::Record) {
-        // (A pointer to a data member is null as -1, MSVC's, not as zero.)
-        if (c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind != TypeKind::Function) return false;
+        // (A pointer to a data member is null as -1, not as zero, in most classes.)
+        if (c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind != TypeKind::Function && data_member_null(s, q) != 0) return false;
         Scalar sc = scalar_of(s, q);
         return sc.kind != kNone && sc.kind != kVoid && !is_reference(s, q);
     }
@@ -6398,12 +6426,12 @@ bool member_null_offsets(Sema* s, QualType type, u64 offset, u64* out, u32* coun
     QualType q = canonical(s, type) & ~kQualMask;
     Type c = canonical_type(s, q);
     if (c.kind == TypeKind::MemberPointer) {
-        if (canonical_type(s, c.a).kind == TypeKind::Function) return true;
+        if (canonical_type(s, c.a).kind == TypeKind::Function || data_member_null(s, q) == 0) return true;
         u64 size = 0;
         u32 align = 0;
         Why why = Why::None;
-        if (!sema_size_align(s, q, &size, &align, &why) || size != 4 || *count == cap) return false;
-        out[(*count)++] = offset;
+        if (!sema_size_align(s, q, &size, &align, &why) || size < 4 || *count == cap) return false;
+        out[(*count)++] = offset + size - 4;  // (of the virtual and the unspecified model, the place in the vbtable, its last part)
         return true;
     }
     if (c.kind == TypeKind::Array && !(c.flags & kTypeIncomplete)) {
@@ -6757,7 +6785,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         } else if (sc.kind == kPointer) {
             std::snprintf(value, 32, "null");
         } else if (sc.kind == kInt && c.kind == TypeKind::MemberPointer) {
-            std::snprintf(value, 32, "-1");  // (the null of a pointer to a data member)
+            std::snprintf(value, 32, "%s", data_member_null(s, type) == 0 ? "0" : "-1");
         } else {
             std::snprintf(value, 32, "0");
         }
@@ -29952,7 +29980,11 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         u64 size = 0;
         u32 align = 0;
         Why why = Why::None;
-        if (d.init == 0 && zero_object(s, type, 0) && sema_size_align(s, type, &size, &align, &why) && size != 0) {
+        QualType element = c.a;
+        while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+        // (Of pointers to members: each null.)
+        const bool nulls = canonical_type(s, element).kind == TypeKind::MemberPointer;
+        if (d.init == 0 && (nulls || zero_object(s, type, 0)) && sema_size_align(s, type, &size, &align, &why) && size != 0) {
             u64 at = arena_pos(m->scratch);
             if (!sema_mangle(s, var, 0, m->scratch)) return;
             Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
@@ -29961,8 +29993,9 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             bool comdat = false;
             const char* linkage = linkage_of(s, var, 0, false, &comdat);
             if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
-            putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), comdat ? ", comdat" : "",
-                 max_of(align, sema_decl_align(s, var, 0)));
+            putf(m->out, "@\"%.*s\" = %sglobal ", S(name), linkage);
+            put_static_zero(m->out, s, type, size);
+            putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", max_of(align, sema_decl_align(s, var, 0)));
             m->used.data[index].defined = true;
             return;
         }
@@ -29992,12 +30025,12 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         emit_global_made(m, var, type, 0);
         return;
     }
-    // (Pointers to data members: their null is -1, not 0.)
+    // (Pointers to data members: their null may be -1.)
     const bool member_pointers = sc.kind == kInt && canonical_type(s, c.a).kind == TypeKind::MemberPointer;
     if (d.init == 0 || (p->nodes.data[d.init].kind == NodeKind::InitList && p->nodes.data[d.init].first == 0)) {
         if (member_pointers) {
             put(m->out, str_lit("["));
-            for (u32 i = 0; i < c.b; ++i) putf(m->out, "%s%s -1", i != 0 ? ", " : "", mem_type(sc));
+            for (u32 i = 0; i < c.b; ++i) putf(m->out, "%s%s %.*s", i != 0 ? ", " : "", mem_type(sc), S(data_member_null_text(s, c.a)));
             put(m->out, str_lit("]"));
         } else {
             put(m->out, str_lit("zeroinitializer"));
@@ -30033,7 +30066,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             }
         }
         // (Elements the list leaves out are zero.)
-        for (u32 i = listed; ok && i < c.b; ++i) putf(m->out, "%s%s %s", i != 0 ? ", " : "", mem_type(sc), sc.kind == kPointer ? "null" : member_pointers ? "-1" : "0");
+        for (u32 i = listed; ok && i < c.b; ++i) putf(m->out, "%s%s %s", i != 0 ? ", " : "", mem_type(sc), sc.kind == kPointer ? "null" : "0");
         if (!ok) {
             // (Elements of other kinds, string literals among them: written as the object's
             // bytes where they are constants, else made when the program starts.)
@@ -30418,7 +30451,7 @@ static void emit_variable_here(Module* m, u32 var) {
     }
     const Type held_type = canonical_type(s, type);
     if (held_type.kind == TypeKind::MemberPointer && canonical_type(s, held_type.a).kind != TypeKind::Function && sc.kind == kInt) {
-        // A pointer to a data member: null (no initializer, "nullptr" or 0) is -1, MSVC's;
+        // A pointer to a data member: null (no initializer, "nullptr" or 0) is what data_member_null says;
         // "&C::m" is m's offset, which the evaluator does not give.
         u32 given = d.init;
         if (given != 0 && (p->nodes.data[given].kind == NodeKind::ParenInit || p->nodes.data[given].kind == NodeKind::InitList)) {
@@ -30426,7 +30459,7 @@ static void emit_variable_here(Module* m, u32 var) {
         }
         TArg member = {};
         if (given == 0 || (given != 0xFFFFFFFFu && p->nodes.data[given].kind == NodeKind::Nullptr)) {
-            bits = 0xFFFFFFFFu;
+            bits = data_member_null(s, type);
         } else if (given != 0xFFFFFFFFu && function_address_to(s, given, Env{0, var}, 0, &member, 0) && member.reserved == kArgMember &&
                    (canonical(s, member.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
             bits = member.value;
@@ -30434,7 +30467,7 @@ static void emit_variable_here(Module* m, u32 var) {
             emit_global_made(m, var, type);
             return;
         } else {
-            bits = 0xFFFFFFFFu;  // (the null pointer constant 0)
+            bits = data_member_null(s, type);  // (the null pointer constant 0)
         }
     }
     bool comdat = false;
@@ -30704,14 +30737,16 @@ static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth
 // it has, and -1 for each pointer to a data member in it.
 static bool image_zero(Emit* e, ConstImage* image, QualType type, u64 offset) {
     if (zero_object(e->s, type, 0)) return true;
-    u64 offsets[256];
+    Temp temp = temp_begin(&e->s->scratch);
+    u64* offsets = nullptr;
     u32 count = 0;
-    if (!member_null_offsets(e->s, type, offset, offsets, &count, 256, 0)) return false;
-    for (u32 i = 0; i < count; ++i) {
-        if (offsets[i] + 4 > image->size) return false;
-        for (u32 k = 0; k < 4; ++k) image->bytes[offsets[i] + k] = 0xFF;
+    bool ok = member_nulls(e->s, type, offset, &offsets, &count) && count != 0;
+    for (u32 i = 0; i < count && ok; ++i) {
+        ok = offsets[i] + 4 <= image->size;
+        if (ok) std::memset(image->bytes + offsets[i], 0xFF, 4);
     }
-    return count != 0;
+    temp_end(temp);
+    return ok;
 }
 
 // Where in an object of class `own` what a pointer of type `pointer` points to is: at *offset, its base, or itself at 0 where the
@@ -31239,7 +31274,7 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
     if (bytes == 0 || offset + bytes > image->size) return false;
     const Type tc = canonical_type(s, type);
     if (tc.kind == TypeKind::MemberPointer && canonical_type(s, tc.a).kind != TypeKind::Function) {
-        // A pointer to a data member: null is -1 (MSVC's); "&C::m" is m's offset in C.
+        // A pointer to a data member: null, or "&C::m", which is m's offset in C.
         u32 inner = node;
         for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
         if (bytes != 4) return false;
@@ -31248,10 +31283,10 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         Value zero = {};
         Why zero_why = Why::None;
         if (p->nodes.data[inner].kind == NodeKind::Nullptr) {
-            v = 0xFFFFFFFFu;
+            v = data_member_null(s, type);
         } else if (p->nodes.data[inner].kind == NodeKind::Number && scalar_of(s, body_expr(&e->typer, inner).type).kind == kInt &&
                    scalar_node(s, inner, e->typer.env, &zero, &zero_why) && zero.bits == 0) {
-            v = 0xFFFFFFFFu;  // (a null pointer constant, "{ 0 }")
+            v = data_member_null(s, type);  // (a null pointer constant, "{ 0 }")
         } else if (function_address_to(s, inner, e->typer.env, 0, &given, 0) && given.reserved == kArgMember &&
                    canonical_type(s, given.type).kind == TypeKind::MemberPointer &&
                    (canonical(s, canonical_type(s, given.type).a) & ~kQualMask) == (canonical(s, tc.a) & ~kQualMask)) {

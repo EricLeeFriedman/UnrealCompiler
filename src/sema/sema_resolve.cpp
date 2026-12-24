@@ -2825,8 +2825,10 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     QualType defined = outside != 0 && p->decls.data[outside].init != 0 ? decl_type(s, outside, inst) : 0;
                     if (defined != 0 && !is_unresolved(s, defined) && canonical_type(s, defined).kind == TypeKind::Array && !(canonical_type(s, defined).flags & kTypeIncomplete)) result = defined;
                 }
+                // ("decltype(auto) a = (n);" too, whose initializer gives the type.)
+                const bool decltype_auto = syntax->spec_end >= syntax->spec_first + 4 && kw_at(s, syntax->spec_end - 4) == Kw::decltype_ && kw_at(s, syntax->spec_end - 2) == Kw::auto_;
                 if (d.init != 0 && !as_written && result != 0 && is_unresolved(s, result) &&
-                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
+                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template || decltype_auto) &&
                     !(d.flags & (kDeclLocal | kDeclTemplated)) &&
                     (p->scopes.data[d.scope].kind == ScopeKind::Namespace ||
                      (p->scopes.data[d.scope].kind == ScopeKind::Class && inst == 0 && p->scopes.data[d.scope].owner != 0 &&
@@ -2838,7 +2840,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     // template's, "constexpr static auto ShouldChooseDefault = [](...) {...};".
                     Typer t = {};
                     body_begin_variable(s, &t, decl);
-                    QualType deduced = unresolved_why(s, result) == Why::Auto ? body_auto_type(&t, decl) : deduced_class_variable(&t, decl, 0);
+                    QualType deduced = unresolved_why(s, result) == Why::Auto || decltype_auto ? body_auto_type(&t, decl) : deduced_class_variable(&t, decl, 0);
                     if (deduced != 0 && !is_unresolved(s, deduced)) {
                         bool is_const = is_constexpr;
                         for (u32 tok = syntax->spec_first; tok < syntax->spec_end && !is_const; ++tok) is_const = kw_at(s, tok) == Kw::const_;

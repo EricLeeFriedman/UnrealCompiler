@@ -31980,6 +31980,23 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             u64 temporary_at = arena_pos(m->scratch);
             putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(name.len - 1), name.data + 1);
             temporary = Str{reinterpret_cast<const char*>(m->scratch->base) + temporary_at, arena_pos(m->scratch) - temporary_at};
+            // (One whose value is constant, "const int& r = 5;": the temporary is those bytes and
+            // the reference its address, nothing made when the program starts, as clang has them.)
+            Str value_text = {};
+            if (!per_thread && !own_copy && !needs_destruction(s, referred, 0) && constant_value_text(e, false, referred, var, inst, temporary_size, false, &value_text)) {
+                arena_reset_to(m->out, start);
+                bool comdat = is_inline;
+                const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
+                if (specialized_template && !has_specifier(s, var, Kw::static_) && !in_unnamed_namespace(s, var) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";
+                if (is_inline) putf(m->out, "$%.*s = comdat any\n\n", static_cast<int>(temporary.len - 1), temporary.data + 1);
+                putf(m->out, "%.*s = %sglobal %.*s%s, align %u\n\n", S(temporary), is_inline ? "linkonce_odr dso_local " : "internal ", S(value_text), is_inline ? ", comdat" : "", temporary_align);
+                if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+                putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s%s, align 8\n\n", S(name), linkage, S(temporary), comdat ? ", comdat" : "");
+                index = note_used(m, name, var, inst, false);
+                m->used.data[index].defined = true;
+                return;
+            }
+            e->why = nullptr;
             if (canonical_type(s, referred).kind == TypeKind::Record) {
                 // (What its own members keep lasts as long: "?$RT2@" and on.)
                 e->static_members = place;

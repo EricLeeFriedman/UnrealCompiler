@@ -1,0 +1,24 @@
+// A reference bound to a temporary whose value is constant is constant, and so is the temporary: an initializer before it in the
+// file reads it. And "decltype(auto)" variables whose initializer gives a reference are defined.
+struct P {
+    int x;
+    int y;
+};
+extern const int& r;
+extern int&& rr;
+extern const double& d;
+extern const P& p;
+int early = r + rr + static_cast<int>(d * 10) + p.y;
+const int& r = 5;
+int&& rr = 7;
+const double& d = 2.5;
+const P& p = P{3, 4};
+int n = 3;
+decltype(auto) a = (n);
+decltype(auto) b = "dd";
+
+int run() {
+    rr++;
+    n++;
+    return early * 10000 + r * 1000 + rr * 100 + a * 10 + b[1];
+}

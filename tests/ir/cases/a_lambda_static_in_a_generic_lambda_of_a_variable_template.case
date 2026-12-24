@@ -1,0 +1,5 @@
+template <class T> inline auto counter = [](auto x) { static T n; return n += x; };
+inline auto other = [](auto x) { static int m; return m += (int)x; };
+int run() {
+  return counter<int>(2) * 1000 + counter<int>(3) * 100 + (int)counter<long long>(4) * 10 + other(1) + other(2.0) + other(5);
+}

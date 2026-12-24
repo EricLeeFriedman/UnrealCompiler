@@ -6503,11 +6503,11 @@ static u64 hash_call_args(const Sema* s, const TArg* args, u32 count, u64 h) {
 // is generic too.) That of the lambda `decl` is
 // in where one among them has it. 0 if no such lambda is
 // around it, or its call is not known (`*unknown`).
-static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown) {
+static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown, bool make = false) {
     enum : u32 { kMaxBound = 16, kMaxAround = 8 };
     const Parser* p = s->p;
     const DeclKind kind = p->decls.data[decl].kind;
-    const bool type = kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Enumerator;
+    const bool type = make || kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Enumerator;
     if (!type && s->call_params.count == 0) return 0;
     u32 around[kMaxAround] = {};
     u32 around_count = 0;
@@ -6581,6 +6581,12 @@ static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown) {
         at = made;
     }
     return generic ? at : 0;
+}
+
+u32 lambda_call_instance(Sema* s, u32 decl, u32 inst) {
+    bool unknown = false;
+    const u32 call = lambda_call_inst(s, decl, inst, &unknown, true);
+    return unknown ? 0 : call;
 }
 
 u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside) {

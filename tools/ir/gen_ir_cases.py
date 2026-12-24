@@ -70,6 +70,7 @@ HOST_DIFFERENCES = {
     "inline_variables_made_when_the_program_starts": "start-up order differs on ELF",
     "throw_the_object_made_here_and_the_tables_that_say_what_may_catch_it": "throwing needs the Windows runtime",
     "handlers_of_pointers_to_functions_and_of_arrays": "catching needs the Windows runtime",
+    "handlers_of_references_to_arrays_take_no_const_pointer": "catching needs the Windows runtime",
     "try_and_catch_by_type_reference_value_and_anything": "catching needs the Windows runtime",
     "a_try_in_a_handler_and_a_try_in_a_try_block": "catching needs the Windows runtime",
     "thrown_class_pointers_virtual_bases_and_function_try_blocks": "catching needs the Windows runtime",

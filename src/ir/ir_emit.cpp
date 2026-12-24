@@ -6861,13 +6861,23 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     bool shared = (function_linkage[0] == 'l' || function_linkage[0] == 'w') && (e->typer.lambda_count == 0 || lambda != 0) && !p->lang_c;
     // (A lambda in a variable's initializer is in no function, though one that calls it may be
     // the one it is generated beside: "inline auto make = [] { static int n; ... };" is shared as
-    // the variable is.)
-    if (lambda != 0 && !p->lang_c) {
-        const u64* home = s->lambda_functions.find(canonical_type(s, type_closure(s, lambda, lambda_inst, 0)).a);
+    // the variable is. So is a generic one's, one for each call's types.)
+    if (e->typer.lambda_count != 0 && !p->lang_c) {
+        const u32 node = e->typer.lambdas[e->typer.lambda_count - 1];
+        const u32 inst = lambda != 0 ? lambda_inst : e->typer.body_inst;
+        const u64* home = s->lambda_functions.find(canonical_type(s, type_closure(s, node, inst, 0)).a);
         const u32 variable = home != nullptr ? static_cast<u32>(*home) : 0;
         if (variable != 0 && p->decls.data[variable].kind == DeclKind::Var) {
-            shared = lambda_inst != 0 || (p->decls.data[variable].flags & kDeclTemplated) || has_specifier(s, variable, Kw::inline_) ||
+            shared = (lambda != 0 && inst != 0) || (p->decls.data[variable].flags & kDeclTemplated) || has_specifier(s, variable, Kw::inline_) ||
                      (p->scopes.data[p->decls.data[variable].scope].kind == ScopeKind::Class && has_specifier(s, variable, Kw::constexpr_));
+            lambda = node;
+            lambda_inst = inst;
+            // (A generic one's body is of one call's types, "??$?RH@<lambda_1>": that instance.)
+            const u32 subs = s->pack_subs.count;
+            bind_auto_subs(&e->typer);
+            const u32 call = lambda_call_instance(s, decl, inst);
+            s->pack_subs.truncate(subs);
+            if (call != 0) lambda_inst = call;
         }
     }
     // (This module's own is numbered by the order the module makes them in, not by its instance:
@@ -35405,7 +35415,9 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
             }
             // (A reference to an array or a function is caught by the pointer's descriptor, as clang has it.)
             if (const Type held = canonical_type(s, caught); held.kind == TypeKind::Array) {
-                caught = type_pointer(s, held.a);
+                // (A reference to an array has no qualifiers of its elements in the flags:
+                // "catch (const char (&)[4])" takes a "char*" and no "const char*".)
+                caught = type_pointer(s, is_reference(s, type) ? canonical(s, held.a) & ~kQualMask : held.a);
             } else if (held.kind == TypeKind::Function) {
                 caught = type_pointer(s, caught & ~kQualMask);
             }

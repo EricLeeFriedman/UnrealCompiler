@@ -9487,7 +9487,7 @@ static bool is_arithmetic_scalar(Scalar sc) {
 static bool static_cast_makes_temporary(Emit* e, u32 node, QualType from, const Expr& typed) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
-    if (n.kind != NodeKind::NamedCast || kw_at(s, n.tok) != Kw::static_cast_) return false;
+    if (n.kind != NodeKind::CStyleCast && (n.kind != NodeKind::NamedCast || kw_at(s, n.tok) != Kw::static_cast_)) return false;
     QualType to = canonical(s, typed.type) & ~kQualMask;
     u32 quals = qt_quals(canonical(s, typed.type));
     bool takes = typed.category == kXvalue || (typed.category == kLvalue && (quals & kQualConst) != 0 && (quals & kQualVolatile) == 0);
@@ -9508,7 +9508,7 @@ static bool casts_to_temporary(Emit* e, u32 node) {
         }
     }
     const Node& n = p->nodes.data[node];
-    if (n.kind != NodeKind::NamedCast || n.last == 0) return false;
+    if ((n.kind != NodeKind::NamedCast && n.kind != NodeKind::CStyleCast) || n.last == 0) return false;
     Expr typed = body_expr(&e->typer, node);
     Expr operand = typed.type != 0 ? body_expr(&e->typer, n.last) : Expr{};
     return operand.type != 0 && static_cast_makes_temporary(e, node, canonical(e->s, operand.type) & ~kQualMask, typed);
@@ -19077,9 +19077,16 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     // the left one is evaluated first.)
     // (Also "T x((a, T(b)))" and a member's "t((a, T(b)))".)
     u32 comma = init;
-    if (comma != 0 && (p->nodes.data[comma].kind == NodeKind::ParenInit || p->nodes.data[comma].kind == NodeKind::MemInit) && p->nodes.data[comma].first != 0 &&
-        p->nodes.data[comma].first == p->nodes.data[comma].last) {
-        comma = p->nodes.data[comma].first;
+    if (comma != 0 && p->nodes.data[comma].kind == NodeKind::Construct && p->nodes.data[comma].first != 0) {
+        // ("T x = T{(a, T(b))};": the type, then the one thing it is made from.)
+        const u32 given = p->nodes.data[p->nodes.data[comma].first].next;
+        const Expr written = body_expr(&e->typer, comma);
+        if (given != 0 && p->nodes.data[given].next == 0 && written.type != 0 && canonical(s, written.type & ~kQualMask) == canonical(s, type & ~kQualMask)) comma = given;
+    }
+    if (comma != 0 && (p->nodes.data[comma].kind == NodeKind::ParenInit || p->nodes.data[comma].kind == NodeKind::MemInit || p->nodes.data[comma].kind == NodeKind::InitList) &&
+        p->nodes.data[comma].first != 0 && p->nodes.data[comma].first == p->nodes.data[comma].last) {
+        // ("T x{(a, T(b))}" too, unless a constructor of T's takes a list of them.)
+        if (p->nodes.data[comma].kind != NodeKind::InitList || body_constructor(&e->typer, type, comma, direct).list_element == 0) comma = p->nodes.data[comma].first;
     }
     while (comma != 0 && p->nodes.data[comma].kind == NodeKind::Paren && p->nodes.data[comma].first != 0) comma = p->nodes.data[comma].first;
     if (comma != 0 && p->nodes.data[comma].kind == NodeKind::Comma && is_builtin_comma(e, comma)) {
@@ -24304,6 +24311,35 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     store(e, value, address);
 }
 
+// The operand of `node` where it is a cast to a reference to a temporary, as it is or as its
+// base, "static_cast<const Base&>(Derived())", "(const int&)T(1).v": the cast makes no object,
+// so a reference bound to it is bound to the temporary. 0 if it is not that.
+static u32 reference_cast_of_temporary(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    u32 operand = 0;
+    if (n.kind == NodeKind::NamedCast && (kw_at(s, n.tok) == Kw::static_cast_ || kw_at(s, n.tok) == Kw::const_cast_)) {
+        operand = n.last;
+    } else if (n.kind == NodeKind::CStyleCast) {
+        operand = n.last;
+    } else if (n.kind == NodeKind::Construct && n.first != 0) {
+        const u32 given = p->nodes.data[n.first].next;
+        if (given != 0 && p->nodes.data[given].next == 0 && p->nodes.data[given].kind != NodeKind::InitList) operand = given;
+    }
+    if (operand == 0) return 0;
+    const Expr made = body_expr(&e->typer, node);
+    const Expr from = made.type != 0 ? body_expr(&e->typer, operand) : Expr{};
+    if (from.type == 0 || is_unresolved(s, from.type) || is_unresolved(s, made.type) || made.category == kPrvalue || from.category == kLvalue || from.bit_width != 0) return 0;
+    const QualType to = canonical(s, made.type) & ~kQualMask;
+    const QualType of = canonical(s, from.type) & ~kQualMask;
+    u64 offset = 0;
+    bool down = false;
+    const bool alike = to == of || (canonical_type(s, of).kind == TypeKind::Array && similar_types(s, of, to)) ||
+                       (canonical_type(s, of).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record && class_offset(s, of, to, &offset, &down) && !down);
+    return alike ? operand : 0;
+}
+
 // A reference of static storage bound to a part of an object made here, "static const T& R =
 // Pr{8, T{8}}.y;", "const int& r = IA{1, 2}[1];": the whole object is made a variable of the
 // module (static_member_temporary) that lives as long as the reference ([class.temporary]/6),
@@ -24319,10 +24355,14 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type) {
     u32 left[8] = {};
     u32 lefts = 0;
     u32 top = init;
+    bool cast = false;
     for (;;) {
         const Node& n = p->nodes.data[top];
         if (n.kind == NodeKind::Paren && n.first != 0) {
             top = n.first;
+        } else if (const u32 operand = reference_cast_of_temporary(e, top); operand != 0) {
+            top = operand;
+            cast = true;
         } else if (n.kind == NodeKind::Comma && is_builtin_comma(e, top) && lefts < 8) {
             left[lefts++] = n.first;
             top = n.last;
@@ -24362,7 +24402,7 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type) {
             return Str{};
         }
     }
-    if (base == 0 || (base == top && lefts == 0)) return Str{};  // (the whole object: made by the caller)
+    if (base == 0 || (base == top && lefts == 0 && !cast)) return Str{};  // (the whole object: made by the caller)
     if (nested) {
         const Expr inner = body_expr(&e->typer, base);
         if (inner.type == 0 || is_unresolved(s, inner.type)) return Str{};
@@ -34114,7 +34154,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         const bool names_function = canonical_type(s, referred).kind == TypeKind::Function && in.kind != NodeKind::InitList;
         if (names_function) {
             bound = function_bound(e, single, referred).text;
-        } else if (binds && typed.category == kXvalue) {
+        } else if (binds && typed.category != kPrvalue) {
             // (A part of an object made here, "const T& R = Pr{5, T{5}}.y;": that object lives
             // as long as the reference.)
             e->static_members = place;

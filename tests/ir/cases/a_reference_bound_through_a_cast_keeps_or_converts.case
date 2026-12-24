@@ -1,0 +1,34 @@
+// A cast to a reference of a temporary, or to its base, makes no object: a reference of static
+// storage keeps the temporary. A C cast of a number to a reference of another type converts, as
+// static_cast does, and does not read the bits.
+int ended = 0;
+struct Base { int q; Base() : q(3) {} virtual ~Base() { ended += 1; } };
+struct Two { int x; };
+struct Derived : Two, Base { int z; Derived() : z(4) {} ~Derived() { ended += 10; } };
+struct T { int v; T(int x) : v(x) {} ~T() { ended += 100; } };
+struct W { T a; int k; };
+using CR = const Base&;
+const Base& by_static = static_cast<const Base&>(Derived());
+const Base& by_c = (const Base&)Derived();
+const Base& by_name = CR(Derived());
+const int& member = (const int&)W{T(6), 7}.k;
+const int& number = static_cast<const int&>(5.5);
+int made_of_calls() {
+  int made = 0;
+  { T c{(made += 1, T(9))}; T d = T{(made += 2, T(8))}; made += c.v + d.v; }
+  return made;
+}
+int local_casts() {
+  float f = 5.5f;
+  const int& a = (const int&)f;
+  int&& b = (int&&)f;
+  static const Base& kept = static_cast<const Base&>(Derived());
+  static const int& k = (const int&)T(2).v;
+  return a * 100 + b * 10 + kept.q + k;
+}
+int run() {
+  int sum = by_static.q + by_c.q * 10 + by_name.q * 100 + member * 1000 + number * 10000;
+  sum += made_of_calls();
+  sum += local_casts() + local_casts();
+  return sum + ended * 7;
+}

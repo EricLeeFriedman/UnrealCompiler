@@ -53,9 +53,11 @@ void visit_uses(FnCg* c, const Inst& inst, Visit visit) {
         case OP_CALL: case OP_INVOKE: {
             const CallWords* call = reinterpret_cast<const CallWords*>(x + inst.a);
             const CallArg* args = reinterpret_cast<const CallArg*>(x + inst.a + CALL_WORDS);
-            if (intrinsic_ignores_arguments(called_intrinsic(c, call))) break;
+            const u32 which = called_intrinsic(c, call);
+            if (intrinsic_ignores_arguments(which)) break;
             visit(call->callee, USE_PLAIN);
-            for (u32 k = 0; k < call->arg_count; k++) visit(args[k].value, USE_PLAIN);
+            const u32 addresses = which ? copied_in_place(c, call, which) : 0;
+            for (u32 k = 0; k < call->arg_count; k++) visit(args[k].value, k < addresses ? USE_ADDRESS : USE_PLAIN);
             break;
         }
         case OP_INSERTVALUE: case OP_INSERTELEMENT:
@@ -879,6 +881,15 @@ void fold_addresses(Analysis* an) {
             } else if (inst.op == OP_LOAD && v->uses == 1 && an->only_user[i] != ~0u && !(v->flags & VF_CROSS) && used_from_memory(an, i, written)) {
                 v->flags |= VF_DEFERRED;
                 if (is_value(inst.a)) an->index_depth[op_payload(inst.a) - 1] = 1;  // (the instruction has another operand to keep in a register)
+            }
+            if (inst.op == OP_CALL) {
+                // (A copy keeps both of its addresses in registers.)
+                const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
+                const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
+                const u32 which = called_intrinsic(c, call), addresses = which ? copied_in_place(c, call, which) : 0;
+                for (u32 n = 0; n < addresses; n++) {
+                    if (is_value(args[n].value)) an->index_depth[op_payload(args[n].value) - 1] = 1;
+                }
             }
             if (v->uses == 0 && removable(inst)) {
                 v->flags |= VF_DEAD;

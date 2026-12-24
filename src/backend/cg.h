@@ -764,8 +764,9 @@ bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, 
 u32 find_x86_intrinsic(Str name);  // `name` is what comes after "llvm.x86."; ~0: not one we generate
 // True for a call of an intrinsic that turns into a call of a library function, or may.
 bool intrinsic_calls(FnCg* c, const CallWords* call, u32 which);
-// True for a copy or fill of a few bytes, whose number is known: it is done in place, with the scratch registers.
-bool copied_in_place(FnCg* c, const CallWords* call, u32 which);
+// For a copy or fill of a few bytes, whose number is known, how many of its arguments are addresses: it is done in place, with the
+// scratch registers. Otherwise 0.
+u32 copied_in_place(FnCg* c, const CallWords* call, u32 which);
 // True for one that gives a number of 32 bits in a register with zeroes above it.
 bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which);
 bool x86_gives_number(u32 entry);  // (one of the x86 ones that does)

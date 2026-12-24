@@ -14,7 +14,7 @@ parts are, what is not generated yet, and how it is tested.
 | `cg_scalar.cpp`, `cg_memory.cpp`, `cg_call.cpp` | Integers and floats; loads, stores, atomics and block copies; calls, returns and variable arguments |
 | `cg_vector.cpp`, `cg_vector_cast.cpp`, `cg_shuffle.cpp` | [Vectors](#vectors): arithmetic, compares and selects; conversions and masks; shuffles, inserts and extracts |
 | `cg_loop_const.cpp` | Which constants an innermost loop keeps in registers |
-| `cg_layout.cpp` | After the pass: the last block of a loop goes before its first |
+| `cg_layout.cpp` | After the pass: where the parts of a loop go |
 | `cg_wide.cpp`, `cg_lane.cpp` | Integers over 64 bits and aggregates; everything else, a lane at a time |
 | `cg_intrinsic.cpp`, `cg_x86.cpp` | `llvm.*` and `llvm.x86.*` |
 | `cg_eh.cpp` | Exceptions: funclets, the states of calls, and the tables Windows unwinds by ([below](#exceptions)) |
@@ -36,7 +36,8 @@ parts are, what is not generated yet, and how it is tested.
   A jump to an epilogue of at most 10 bytes becomes that epilogue. A branch to a block with nothing in it goes to the block after (`pass_block`).
 - **Loops with a branch in them** (`turn_loops` in `cg_layout.cpp`): the last block, which goes back to the start, is moved before
   the first when something in the loop jumps to it. Each time around then takes one jump instead of two, and a processor
-  gets past one taken jump in a cycle at most. Only innermost loops of up to 1024 bytes, in functions without exceptions.
+  gets past one taken jump in a cycle at most. What is done only on a way out of the loop, and is jumped over otherwise, goes to the end of the function. Only innermost
+  loops of up to 1024 bytes, in functions without exceptions.
 - **Names for registers**: the low bits of a value are its own register under another name. A value made only for such a name
   gets a register of its own only when the name has one too (`loses_its_name`), or it would be given away too early.
 - **Where arguments of a call are made** (`find_passed`): a value that is passed in a register is made in that register if it is

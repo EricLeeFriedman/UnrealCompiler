@@ -135,6 +135,70 @@ out:
   ret i32 %r
 }
 
+; What is done on a way out of the loop comes right before the last block, which is jumped to from elsewhere too, and a
+; second way out has something to do as well.
+define i32 @leaves(ptr %p, i32 %n, i32 %stop) noinline {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, %entry ], [ %more, %goes ]
+  %sum = phi i32 [ 1, %entry ], [ %next, %goes ]
+  %w = zext i32 %i to i64
+  %at = getelementptr i32, ptr %p, i64 %w
+  %v = load i32, ptr %at
+  %odd = and i32 %v, 1
+  %is = icmp ne i32 %odd, 0
+  br i1 %is, label %add, label %look
+add:
+  %x = mul i32 %v, 3
+  %y = add i32 %sum, %x
+  br label %last
+look:
+  %stops = icmp eq i32 %v, %stop
+  br i1 %stops, label %found, label %last
+found:
+  %had = phi i32 [ %sum, %look ], [ 9, %last ]
+  %f = mul i32 %had, 7
+  br label %out
+last:
+  %next = phi i32 [ %sum, %look ], [ %y, %add ]
+  %more = add i32 %i, 1
+  %large = icmp ugt i32 %next, 100
+  br i1 %large, label %found, label %goes
+goes:
+  %go = icmp ult i32 %more, %n
+  br i1 %go, label %head, label %end
+end:
+  %e = sub i32 0, %next
+  br label %out
+out:
+  %r = phi i32 [ %f, %found ], [ %e, %end ]
+  ret i32 %r
+}
+; The way out is only the values of a phi.
+define i32 @finds(ptr %p, i32 %n, i32 %want) noinline {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, %entry ], [ %more, %next ]
+  %twice = shl i32 %i, 1
+  %w = zext i32 %i to i64
+  %at = getelementptr i32, ptr %p, i64 %w
+  %v = load i32, ptr %at
+  %is = icmp eq i32 %v, %want
+  br i1 %is, label %out, label %next
+next:
+  %more = add i32 %i, 1
+  %go = icmp ne i32 %more, %n
+  br i1 %go, label %head, label %none
+none:
+  br label %out
+out:
+  %r = phi i32 [ %twice, %head ], [ -1, %none ]
+  %again = add i32 %r, %n
+  ret i32 %again
+}
+
 define i32 @main() {
   %a = call i32 @some(ptr @t, i32 8)
   %a.ok = icmp eq i32 %a, 116
@@ -152,7 +216,33 @@ three:
   %c.ok = icmp eq i32 %c, 259
   br i1 %c.ok, label %good, label %bad4
 good:
-  ret i32 0
+  %l0 = call i32 @leaves(ptr @t, i32 8, i32 100)
+  %x0 = xor i32 %l0, 63
+  %o0 = or i32 %x0, 0
+  %l1 = call i32 @leaves(ptr @t, i32 8, i32 2)
+  %x1 = xor i32 %l1, 301
+  %o1 = or i32 %o0, %x1
+  %l2 = call i32 @leaves(ptr @t, i32 8, i32 8)
+  %x2 = xor i32 %l2, 63
+  %o2 = or i32 %o1, %x2
+  %l3 = call i32 @leaves(ptr @t, i32 1, i32 2)
+  %x3 = xor i32 %l3, -16
+  %o3 = or i32 %o2, %x3
+  %l4 = call i32 @finds(ptr @t, i32 8, i32 5)
+  %x4 = xor i32 %l4, 8
+  %o4 = or i32 %o3, %x4
+  %l5 = call i32 @finds(ptr @t, i32 8, i32 8)
+  %x5 = xor i32 %l5, 20
+  %o5 = or i32 %o4, %x5
+  %l6 = call i32 @finds(ptr @t, i32 8, i32 77)
+  %x6 = xor i32 %l6, 7
+  %o6 = or i32 %o5, %x6
+  %l7 = call i32 @finds(ptr @t, i32 1, i32 9)
+  %x7 = xor i32 %l7, 0
+  %o7 = or i32 %o6, %x7
+  %bad = icmp ne i32 %o7, 0
+  %code = select i1 %bad, i32 5, i32 0
+  ret i32 %code
 bad1:
   ret i32 1
 bad2:

@@ -441,8 +441,8 @@ u32* find_lendable(Registers* r) {
         }
         // (One more than the temporaries want, for the result of the instruction at hand.)
         const u32 wanted = c->temporaries[k];
-        set = lend_fewer(set, r->full, LENT_GPRS, (wanted & 0xFFFF) + 1);
-        set = lend_fewer(set, r->full, LENT_XMMS, (wanted >> 16) + 1);
+        set = lend_fewer(set, r->full, LENT_GPRS, max_of(wanted & 0xFFFF, 1u));
+        set = lend_fewer(set, r->full, LENT_XMMS, max_of(wanted >> 16, 1u));
         lendable[k] = set;
     }
     r->first_call[c->order_count] = r->calls.count;

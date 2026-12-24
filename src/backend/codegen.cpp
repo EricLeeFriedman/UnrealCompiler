@@ -1295,6 +1295,16 @@ u32 store_unwind(Codegen* cg, const Unwind& u) {
 
 namespace {
 
+// Whether no other block starts between those from position `first` to `last`, wherever they went.
+bool are_together(const FnCg* c, u32 first, u32 last, u32 start, u32 end) {
+    if (!c->is_turned) return true;
+    for (u32 k = 0; k < c->order_count; k++) {
+        const u32 at = c->block_start[c->order[k]];
+        if ((k < first || k > last) && at >= start && at < end) return false;
+    }
+    return start < end;
+}
+
 void patch32(Asm* a, u32 offset, u32 value) { memcpy(a->start + offset, &value, 4); }
 
 // Where each variable of the program is, now that every block has its place. `shift`: the size of the prologue.
@@ -1311,20 +1321,22 @@ void write_var_places(FnCg* c, u32 shift) {
         }
         const Value& v = c->values[near ? op_payload(c->f->coro_frame) - 1 : vars[i].slot];
         place.start = shift;
-        place.end = shift + c->body_end;
+        place.end = shift + (c->is_turned ? asm_at(&c->a) : c->body_end);
         // (An alloca with neither a variable nor a fixed place is at an address found while the function runs.)
         i32 slot = (v.flags & (VF_LAZY | VF_DEAD)) == VF_LAZY ? v.slot : NO_SLOT;
         if (v.var && !(v.flags & (VF_LAZY | VF_DEAD))) {
             // In a register only between the blocks that use it: others may have the register elsewhere.
             const Var& var = c->vars[v.var];
             slot = var.slot;
-            if (var.reg != NO_REG && !var.gaps && var.first <= var.last) {
+            const bool in_register = var.reg != NO_REG && !var.gaps && var.first <= var.last;
+            const u32 next = var.last + 1, start = in_register ? c->block_start[c->order[var.first]] : 0;
+            const u32 end = in_register && next < (c->parts.count ? c->parts[0].last : c->order_count) ? c->block_start[c->order[next]] : c->body_end;
+            if (in_register && are_together(c, var.first, var.last, start, end)) {
                 place.reg = var.reg;
                 place.size = static_cast<u8>(type_info(c, var.type).store);
                 place.is_float = var.cls == C_XMM;
-                place.start = shift + c->block_start[c->order[var.first]];
-                u32 next = var.last + 1;
-                if (next < (c->parts.count ? c->parts[0].last : c->order_count)) place.end = shift + c->block_start[c->order[next]];
+                place.start = shift + start;
+                place.end = shift + end;
             }
         }
         if (near) {
@@ -1357,6 +1369,17 @@ struct Edit {
     i32 moved;         // how far what follows moves
 };
 
+// Whether a jump to `target` ends at `label`, there and then or after one more jump.
+bool goes_to(const FnCg* c, u32 target, u32 label) {
+    const Asm& a = c->a;
+    if ((target & ~JUMP_BIT) == label) return true;
+    const u32 at = fixup_place(c, target);
+    if (at + 5 > asm_at(&a) || a.start[at] != 0xE9) return false;
+    const Fixup *begin = a.fixups.data, *end = begin + a.fixups.count;
+    const Fixup* next = std::lower_bound(begin, end, at + 1, [](const Fixup& fix, u32 offset) { return fix.offset < offset; });
+    return next != end && next->offset == at + 1 && next->target == (label | JUMP_BIT);
+}
+
 // Jumps are written with a distance of four bytes, since most go to code that is not there yet. Now that
 // all of it is, those that go less than 128 bytes get the form with one, and everything after them moves up. The code
 // goes `after` a prologue of that many bytes, so where a loop starts at a multiple of LOOP_ALIGN is known only now.
@@ -1364,7 +1387,7 @@ struct Edit {
 void shorten_jumps(FnCg* c, u32 after) {
     Asm* a = &c->a;
     constexpr u32 SHORT_EPILOGUE = 10;  // (three registers restored and the frame given back)
-    const u32 epilogue = a->labels[c->epilogue & ~LABEL_BIT], epilogue_size = c->body_end == epilogue ? asm_at(a) - epilogue : ~0u;
+    const u32 epilogue = a->labels[c->epilogue & ~LABEL_BIT], epilogue_size = c->body_end == epilogue ? c->epilogue_end - epilogue : ~0u;
     const bool copied = epilogue_size <= SHORT_EPILOGUE && c->epilogue_used && !c->eh && !c->parts.count && !c->epilogue_fields.count;
     Edit* edits = push_array<Edit>(c->scratch, u64{a->fixups.count} + c->pads.count);
     u32 count = 0, pad = 0, may_grow = 0;
@@ -1380,7 +1403,7 @@ void shorten_jumps(FnCg* c, u32 after) {
         add_pads(fix.offset);
         u8 size = a->start[fix.offset - 1] == 0xE9 ? 5 : 6;
         // (Not the last of them, which is left out or a jump to the next bytes.)
-        const bool returns = copied && size == 5 && (fix.target & ~JUMP_BIT) == c->epilogue && fix.offset + 4 != epilogue;
+        const bool returns = copied && size == 5 && fix.offset + 4 != epilogue && goes_to(c, fix.target, c->epilogue);
         if (returns && epilogue_size > size) may_grow += epilogue_size - size;
         edits[count++] = Edit{fix.offset + 4, size, size, false, returns, may_grow, 0};
     }
@@ -1478,6 +1501,7 @@ void shorten_jumps(FnCg* c, u32 after) {
     }
     for (EscapedSlot& r : c->recovers) r.at = moved(r.at);
     c->body_end = moved(c->body_end);
+    c->epilogue_end = moved(c->epilogue_end);
     // (A line whose only code was a jump that was left out is gone too.)
     u32 lines = 0;
     for (const LineEntry& entry : c->lines) {
@@ -1661,6 +1685,7 @@ void end_function_part(FnCg* c) {
     } else {
         int3(&c->a);
     }
+    c->epilogue_end = asm_at(&c->a);
     if (c->parts.count) c->parts[0].end = asm_at(&c->a);
 }
 

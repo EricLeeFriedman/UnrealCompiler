@@ -269,6 +269,8 @@ struct FnCg {
     u32 ret_loc;             // the return's furthest down the source: the epilogue is on its line
     bool block_has_line;     // something in this block was
     u32 body_end;            // where the code that returns starts
+    u32 epilogue_end;        // where it ends: only what turn_loops puts there comes after it
+    bool is_turned;          // turn_loops changed something: blocks are not where their positions say
     bool has_asm;
 
     bool aligned;            // offsets in the body are aligned as they are in memory

@@ -34,7 +34,9 @@ parts are, what is not generated yet, and how it is tested.
   start of the prologue, so none are run on the way in. A function with inline assembly keeps the long ones.
 - **Loads and bit tests.** A load with one use is part of the instruction that uses it (`add`, `cmp`, `mulsd` and the like
   can read memory, and so can a widening with the sign), when nothing between the two writes memory (`used_from_memory` in `cg_analyze.cpp`). An `and` that is only
-  compared with zero is a `test` (`only_tested`).
+  compared with zero is a `test` (`only_tested`). A vector is read by the instruction too when its load says that the
+  address is a multiple of 16. If all that use a loaded vector want single lanes or shuffles of it, each reads what it wants from
+  memory (`lanes_from_memory`): a lane twice is one `movddup`.
 - **Division of 64 bits** by a number that is not a constant looks first whether both fit in 32, which takes many
   processors a fraction of the time.
 - **Compare-and-swap.** When all that is used of a `cmpxchg` is taken from it by the `extractvalue`s right after it, they

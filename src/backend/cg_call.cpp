@@ -238,7 +238,7 @@ const char* convention_not_done(u32 cconv) {
 // above its width already.
 bool is_extended(FnCg* c, Operand o, TypeId t, u32 extend, bool from_register) {
     i32 imm = 0;
-    if (const_i32(c, o, t, &imm)) return imm >= 0;
+    if (const_i32(c, o, t, &imm)) return imm >= 0 || (t == T_I1 && extend == PA_ZEROEXT);
     return from_register && is_value(o) && extend == PA_ZEROEXT && (value_of(c, o)->flags & VF_ZX);
 }
 

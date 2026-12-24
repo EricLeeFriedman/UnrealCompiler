@@ -164,7 +164,14 @@ times. It took `cull` from 1.37 to 1.05 times `-O2`'s time and `hash` from 1.23 
 that lead there are one row, going around: `c >= '0' && c <= '9'` is `c - '0' < 10`. An `if` whose sides only make
 numbers (two instructions together, no load, division or call) for at most two phis becomes selects. One that chooses the smaller or the larger of two floats does too, which is one
 instruction (`minss`). What is made on
-a side that was not taken promises nothing, so it loses its `nsw` and `nuw`.
+a side that was not taken promises nothing, so it loses its `nsw` and `nuw`. Two tests for some
+bits of a number, the sign being one, are one too: `(f & 1) || (f & 4)`. A choice that is all that is left of a side is sought
+again, so `x < low ? low : x > high ? high : x` has no branch.
+
+**Bit-fields.** What a bit-field is compared with is moved to where the field is, rather than the field down (`compare_in_place`,
+`opt_rebuild.cpp`), and `(x | some) & others` masks first, so that the constants of fields written one after another come
+together. A store that another one in its block writes over goes, when nothing between them can read what it wrote (`find_overwritten`,
+`opt_clean.cpp`; switched off with `l`).
 
 **Short loops** (`opt_unroll.cpp`). Before that, a `for` loop whose counter starts, ends and steps by constants, and goes
 around at most 16 times, is written out: one copy of its body for each round, when all copies together are small (160
@@ -184,6 +191,13 @@ memory is known to be there) and nothing in the loop may write what it reads; a 
 kept through a loop takes a register, so an address that a load adds up itself stays, and so does one cheap step that
 not every round takes. It took `hash` from 1.29 to 1.14 times `-O2`'s time and `bits.simd` from 1.41 to 1.28.
 
+**Addresses worked out once** (`opt_address.cpp`). An instruction can name a variable and a constant distance from it, but
+not with an index as well: that address takes an instruction of its own, and one kind of port. Such an address becomes a value, made
+before the outermost loop that uses it (for at most eight variables), or before the first of several uses one after the other
+with no call between them. So does the address of a `thread_local` variable, which takes three loads to find, with an index or not;
+one that is named for a single load or store stays where it is, because the instruction can add the variable's place itself. The value is a `freeze` of the variable, which nothing looks through, so this pass is the last. A
+transform multiplication over two arrays took half the time, and `hash` went from 1.14 to 1.01 times `-O2`'s.
+
 ## Switching passes off
 
 The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass has a letter, and
@@ -202,6 +216,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `t` | loops that test at their start keep doing so |
 | `w` | short loops with a known number of rounds are not written out |
 | `s` | a counter that is widened with its sign keeps its 32 bits |
+| `a` | the address of a variable is worked out at each use with an index, and that of a `thread_local` one at each use |
 | `h` | what does not change in a loop is computed in every round |
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays |
 
@@ -212,7 +227,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## Variables for the debugger

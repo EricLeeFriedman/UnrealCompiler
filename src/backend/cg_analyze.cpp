@@ -234,6 +234,7 @@ struct Analysis {
     FnCg* c;
     Array<Loop> loops;
     u32* address_uses;  // by instruction: how many of its uses are as the address of a load or store
+    u32* lane_uses;     // by instruction, a vector load: how many read some of its lanes from memory if they can
     u32* only_user;     // by instruction: the last instruction seen to use it (its only one when uses is 1)
     u8* index_depth;    // by instruction: how many registers the addresses it is folded into take for their indexes
     Array<VarUse> var_uses;
@@ -426,17 +427,39 @@ bool only_tested(const Analysis* an, u32 i) {
            (bits == 8 || bits == 16 || bits == 32 || bits == 64) && generated_at(an, i) == i && generated_at(an, an->only_user[i]) - i <= FAR;
 }
 
+// Whether an instruction on whole vectors is one of the processor's that takes `o` from memory, if that is aligned.
+bool reads_vector(FnCg* c, const Inst& user, Operand o) {
+    switch (user.op) {
+        case OP_ADD: case OP_AND: case OP_OR: case OP_XOR: case OP_FADD: case OP_FMUL: return true;
+        case OP_MUL: return vec_info(c, user.type).bits == 16;
+        case OP_SUB: case OP_FSUB: case OP_FDIV: return user.b == o;
+        default: return false;
+    }
+}
+
+constexpr u32 FAR_FOR_LANES = 48;
+
+// Whether all that use vector load `i` read their lanes from memory themselves.
+bool lanes_from_memory(const Analysis* an, u32 i, u32 written) {
+    FnCg* c = an->c;
+    const Inst& load = inst_at(c, i);
+    const u32 at = an->only_user[i];
+    return an->lane_uses[i] == c->values[i].uses && at <= written && at - i <= FAR_FOR_LANES && !(load.flags & (MEM_VOLATILE | MEM_ORDER)) &&
+           (is_value(load.a) ? inst_at(c, op_payload(load.a) - 1).op != OP_ALLOCA : op_kind(load.a) == OPK_GLOBAL && symbol_is_plain(c, op_payload(load.a)));
+}
+
 // Whether load `i` can be part of the instruction that uses its value: one with a form that reads memory,
 // not far, with nothing before it that writes any.
 bool used_from_memory(const Analysis* an, u32 i, u32 written) {
     FnCg* c = an->c;
     const Inst& load = inst_at(c, i);
     const u32 by = an->only_user[i], at = generated_at(an, by);
-    if (at > written || at - i > FAR || (load.flags & (MEM_VOLATILE | MEM_ORDER)) || !is_value(load.a) || inst_at(c, op_payload(load.a) - 1).op == OP_ALLOCA) return false;
+    if (at > written || at - i > FAR || (load.flags & (MEM_VOLATILE | MEM_ORDER)) || (is_value(load.a) && inst_at(c, op_payload(load.a) - 1).op == OP_ALLOCA)) return false;
     const Inst& user = inst_at(c, by);
     const TyInfo& ti = type_info(c, load.type);
-    if (ti.kind == TY_VECTOR || (ti.cls != C_GPR && ti.cls != C_XMM)) return false;
+    if ((ti.cls != C_GPR && ti.cls != C_XMM) || is_mask(ti)) return false;
     if (c->values[i].size != ti.size) return false;  // (wanted wider than it is in memory)
+    if (ti.kind == TY_VECTOR) return is_aligned_16(c, load) && reads_vector(c, user, op_value(i + 1));
     const Operand other = user.op != OP_SEXT && user.a == op_value(i + 1) ? user.b : user.a;
     i32 imm = 0;
     // (`test` takes a byte of memory and a constant.)
@@ -462,9 +485,12 @@ void fold_addresses(Analysis* an) {
             const Inst& inst = inst_at(c, i);
             Value* v = &c->values[i];
             if (may_write(inst)) written = i;
-            if (inst.op == OP_LOAD && v->uses == 1 && !(v->flags & VF_CROSS) && used_from_memory(an, i, written)) {
+            if (const Operand vector = v->uses ? lanes_read(c, inst) : 0; is_value(vector)) an->lane_uses[op_payload(vector) - 1]++;
+            if (inst.op == OP_LOAD && an->lane_uses[i] && !(v->flags & VF_CROSS) && lanes_from_memory(an, i, written)) {
                 v->flags |= VF_DEFERRED;
-                an->index_depth[op_payload(inst.a) - 1] = 1;  // (the instruction has another operand to keep in a register)
+            } else if (inst.op == OP_LOAD && v->uses == 1 && !(v->flags & VF_CROSS) && used_from_memory(an, i, written)) {
+                v->flags |= VF_DEFERRED;
+                if (is_value(inst.a)) an->index_depth[op_payload(inst.a) - 1] = 1;  // (the instruction has another operand to keep in a register)
             }
             if (v->uses == 0 && removable(inst)) {
                 v->flags |= VF_DEAD;
@@ -797,6 +823,42 @@ void place_vars(FnCg* c) {
     }
 }
 
+// Whether operand `o` of type i1 has zeroes above it however it gets to where it is used, if the phis marked so have.
+bool is_clean_flag(const FnCg* c, Operand o, u32 depth) {
+    if (!is_value(o)) return op_kind(o) == OPK_IMM;
+    const u32 at = op_payload(o) - 1;
+    const Inst& inst = c->insts[at];
+    switch (inst.op) {
+        case OP_ICMP: case OP_FCMP: return true;
+        case OP_AND: case OP_OR: case OP_XOR: return depth < 4 && is_clean_flag(c, inst.a, depth + 1) && is_clean_flag(c, inst.b, depth + 1);
+        case OP_PHI: return (c->values[at].flags & VF_ZX) != 0;
+        default: return false;
+    }
+}
+// Phis of comparisons and of true and false.
+void find_clean_flags(FnCg* c) {
+    Array<u32> phis = {};
+    phis.init(c->scratch);
+    for (u32 b = 0; b < c->f->block_count; b++) {
+        for (u32 i = c->blocks[b].first_inst; c->insts[i].op == OP_PHI; i++) {
+            if (c->insts[i].type != T_I1) continue;
+            phis.push(i);
+            c->values[i].flags |= VF_ZX;
+        }
+    }
+    for (bool changed = phis.count != 0; changed;) {
+        changed = false;
+        for (u32 i : phis) {
+            if (!(c->values[i].flags & VF_ZX)) continue;
+            bool clean = true;
+            for (u32 k = 0; k < c->insts[i].b && clean; k++) clean = is_clean_flag(c, c->extra[c->insts[i].a + 2 * k], 0);
+            if (clean) continue;
+            c->values[i].flags &= static_cast<u8>(~VF_ZX);
+            changed = true;
+        }
+    }
+}
+
 }  // namespace
 
 void analyze(FnCg* c) {
@@ -807,6 +869,7 @@ void analyze(FnCg* c) {
     c->block_of = push_array<u32>(c->scratch, n);
     an.address_uses = push_array_zero<u32>(c->scratch, n);
     an.only_user = push_array_zero<u32>(c->scratch, n);
+    an.lane_uses = push_array_zero<u32>(c->scratch, n);
     an.index_depth = push_array_zero<u8>(c->scratch, n);
     an.access_type = push_array_zero<u32>(c->scratch, n);
     c->folds.init(c->scratch);
@@ -827,6 +890,7 @@ void analyze(FnCg* c) {
         v->reg = NO_REG;
         v->slot = NO_SLOT;
     }
+    find_clean_flags(c);
     drop_widening(c);
     order_blocks(c);
     find_loops(&an);

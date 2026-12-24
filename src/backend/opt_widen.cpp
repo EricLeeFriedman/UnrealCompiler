@@ -32,12 +32,19 @@ struct Widen {
 
 bool is_step(const Inst& inst) { return (inst.op == OP_ADD || inst.op == OP_SUB) && inst.type == T_I32 && (inst.flags & F_NSW); }
 
-u32 place_of(const Widen* w, u32 inst) { return w->g.place[w->block_of[inst]]; }
+// Whether an operand is an instruction to come: the half, or the double, of a counter that was widened before.
+bool is_added(const Widen* w, Operand v) { return is_value(v) && op_payload(v) > w->b->insts.count; }
+
+u32 place_of(const Widen* w, u32 inst) {
+    UC_ASSERT(inst < w->b->insts.count);
+    return w->g.place[w->block_of[inst]];
+}
 
 // Whether `v` is the same in every round of the loop that starts at the block with this place: made before it, or by
 // arithmetic of what is, which opt_hoist has yet to move.
 bool is_outside(const Widen* w, Operand v, u32 header, u32 depth = 0) {
     if (!is_value(v)) return op_kind(v) != OPK_GLOBAL;
+    if (is_added(w, v)) return false;
     const u32 at = op_payload(v) - 1;
     if (at < w->b->arg_count) return true;
     const u32 place = place_of(w, at);
@@ -60,7 +67,7 @@ u32 find_counter(const Widen* w, Operand v) {
     return OPT_NONE;
 }
 
-bool is_member(const Widen* w, Operand v, u32 counter) { return is_value(v) && w->counter_of[op_payload(v) - 1] == counter + 1; }
+bool is_member(const Widen* w, Operand v, u32 counter) { return is_value(v) && !is_added(w, v) && w->counter_of[op_payload(v) - 1] == counter + 1; }
 
 void need(Widen* w, Operand v, u32 counter) {
     while (is_member(w, v, counter) && !w->needed[op_payload(v) - 1]) {

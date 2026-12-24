@@ -1,0 +1,1 @@
+struct R { const int& a; const int& b; }; struct O { const R& r; const R& s; const int& k; }; O o = {{1, 2}, {3, 4}, 5}; O os[2] = {{{6, 7}, {8, 9}, 10}, {{11, 12}, {13, 14}, 15}}; const O& ro = {{16, 17}, {18, 19}, 20}; inline O io = {{21, 22}, {23, 24}, 25}; int run(){return o.r.a + o.s.b * 10 + os[1].r.b * 100 + ro.r.a * 1000 + ro.k + io.s.b * 10000 + *&os[0].k;}

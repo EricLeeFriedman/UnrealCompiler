@@ -758,8 +758,10 @@ void gen_gep(FnCg* c, u32 i, const Inst& inst) {
             continue;
         }
         if (k > 0) {
-            if (c->m->types[t].kind == TY_VECTOR) cg_fail(c, "a getelementptr into a vector");
+            const bool vector = c->m->types[t].kind == TY_VECTOR;
             t = c->m->types[t].elem;
+            // (A vector's numbers are next to each other in memory, bit by bit.)
+            if (vector && type_info(c, t).bits % 8) cg_fail(c, "a getelementptr into a vector of numbers that are not whole bytes");
         }
         u64 step = type_size(c->m, t);
         if (constant) {

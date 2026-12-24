@@ -29231,6 +29231,9 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst, bool speciali
 // "extern "C" int x;", where the linkage named without braces declares only.
 static bool says_extern(Sema* s, u32 var) {
     if (has_specifier(s, var, Kw::extern_)) return true;
+    // ("__declspec(dllimport) int n;" declares too, as cl has it.)
+    const Decl& d = s->p->decls.data[var];
+    if (d.init == 0 && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace && is_imported(s, var)) return true;
     const DeclSyntax* sx = syntax_or_null(s, var);
     return sx != nullptr && sx->spec_first >= 2 && tok_is(s, sx->spec_first - 1, Tok::StringLiteral) && kw_at(s, sx->spec_first - 2) == Kw::extern_;
 }
@@ -29417,6 +29420,8 @@ static void emit_variable_here(Module* m, u32 var) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclHidden)) || decl_is_dependent(s, var)) return;
+    // (A static member of an imported class is the DLL's, one given its value in the class too.)
+    if (p->scopes.data[d.scope].kind == ScopeKind::Class && is_imported(s, var)) return;
     QualType type = decl_type(s, var, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     if (canonical_type(s, type).kind == TypeKind::Array && (canonical_type(s, type).flags & kTypeIncomplete) && p->scopes.data[d.scope].kind == ScopeKind::Class &&
@@ -31534,7 +31539,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     // (Not a static member of an instance that says "__declspec(dllimport)", "_CRTIMP2_PURE_IMPORT
     // static locale::id id;" of numpunct<char>, even where it is explicitly instantiated: the
     // DLL has the one object, and a copy here would give the facet another id than the DLL's.)
-    if (inst != 0 && !explicit_member && p->scopes.data[d.scope].kind == ScopeKind::Class && is_imported(s, var)) return;
+    // (Nor one given its value in a class that does, "static inline int N = 1;".)
+    if (!explicit_member && p->scopes.data[d.scope].kind == ScopeKind::Class && is_imported(s, var)) return;
     bool is_inline = (inst != 0 && !explicit_member) || has_specifier(s, var, Kw::inline_);
     const char* shared_linkage = !specialized ? "linkonce_odr dso_local " : sema_declspec(s, var, str_lit("dllexport")) ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
     // (And a static member of an instance this translation unit instantiates explicitly.)
@@ -36019,8 +36025,10 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // (One only declared, "template <class T> extern T pi;", is defined elsewhere.)
         if (var_template && used.decl != 0 && s->p->decls.data[used.decl].init == 0 && has_specifier(s, used.decl, Kw::extern_)) var_template = false;
         u64 member_bits = 0;
-        bool inline_member = used.decl != 0 && !var_template && inline_member_value(s, used.decl, used.inst, &member_bits);
-        inline_member = inline_member || (used.decl != 0 && !var_template && inline_zero_array_member(s, used.decl, used.inst));
+        // (Not one of an imported class: that is the DLL's.)
+        const bool own_member = used.decl != 0 && !var_template && !is_imported(s, used.decl);
+        bool inline_member = own_member && inline_member_value(s, used.decl, used.inst, &member_bits);
+        inline_member = inline_member || (own_member && inline_zero_array_member(s, used.decl, used.inst));
         // (One declared "thread_local" too, "inline static thread_local int R;" or "template <class T>
         // thread_local int V;": one for each thread.)
         bool per_thread = (inline_member || var_template) && has_specifier(s, used.decl, Kw::thread_local_);

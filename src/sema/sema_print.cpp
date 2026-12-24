@@ -175,7 +175,7 @@ void put_qualified(Sema* s, Buf* out, u32 decl, u32 inst, bool later, u8 brief) 
     } else if (brief == kPrintDebug) {
         put_debug_unnamed(s, out, decl);
     } else {
-        bool anonymous = later && d.kind == DeclKind::Class && d.reserved == kClassAnonymousMember;
+        bool anonymous = later && d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember);
         put(out, anonymous ? "(anonymous at " : "(unnamed at ");
         put_place(s, out, d.tok);
         put(out, ")");

@@ -612,6 +612,9 @@ struct Emit {
     bool seh_filter;             // a "__except (filter)"'s function: _exception_info() is its first parameter
     u32 seh_filters;             // how many filters the function's "__except"s have been given
     u32 seh_fins;                // how many functions its "__finally" blocks have been given
+                                 //   (both of the function and every block in it, whose names they number;
+                                 //   and of a "__finally" block's function its own too, which says that its
+                                 //   calls may unwind and need a personality)
     Str defined_as;              // a lambda's function: its name (else the function's mangled name)
     bool seh_finally;            // a "__finally" block's function: %abnormal says whether the block it follows was left early
     u32 seh_body_tok;            //   its block: what is declared in it is its own
@@ -27253,6 +27256,16 @@ bool closures_wanted(Emit* e, QualType type) {
 // Where the local variable or parameter `decl` is, in the function being generated.
 Str local_address(Emit* e, u32 decl) {
     Sema* s = e->s;
+    // (In a filter or a "__finally" block, one of the function around it is in that one's frame.)
+    const u32 declared_at = s->p->decls.data[decl].tok;
+    if (e->seh_filter && !(e->seh_finally && declared_at > e->seh_body_tok && declared_at < e->seh_body_end)) {
+        const QualType declared = declared_type(e, decl);
+        if (declared == 0 || is_unresolved(s, declared)) {
+            fail(e, "a lambda that captures a variable with no type");
+            return Str{};
+        }
+        return seh_recovered(e, decl, declared).text;
+    }
     char* slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
     int len = std::snprintf(slot, 16, "%%v%u", decl);
     bool held = false;  // the slot holds the variable's address
@@ -27770,9 +27783,6 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     return emit_call(e, node, 0, 0, 0, false, args, argc, false);
 }
 
-// The function of the lambda Module::lambdas has at `index`, written before the function it
-// is in: that one's text so far is set aside, and put back after it. False, with *why set and
-// nothing written, if it cannot be generated.
 // The function the "__try" that `e` is in was written in: `e`'s, or where `e` writes a
 // "__finally" block the one around it. Its counts number the functions written for them.
 static Emit* seh_root(Emit* e) {
@@ -27805,6 +27815,9 @@ static void put_escapes(Emit* e) {
     std::memcpy(e->out->base + e->escape_at, e->scratch->base + mark, len);
 }
 
+// The function of the lambda Module::lambdas has at `index`, written before the function it
+// is in: that one's text so far is set aside, and put back after it. False, with *why set and
+// nothing written, if it cannot be generated.
 bool emit_lambda(Emit* outer, u32 index, const char** why) {
     Module* m = outer->m;
     Sema* s = m->s;

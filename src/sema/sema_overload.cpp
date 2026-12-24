@@ -2122,7 +2122,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 }
             }
         }
-        if (target_kind == TypeKind::Array && arg.list_count != 0 && arg.list_count <= 8 && arg.designated == 0) {
+        if (target_kind == TypeKind::Array && arg.list_count != 0 && arg.list_count <= kMaxListElems && arg.designated == 0) {
             // An array of a known bound from initializers whose types are known, each converting to
             // its element, whatever its type: "make_shared<string[10][2]>({"Meow!", "Purr"})", the
             // worst of the conversions, [over.ics.list]/6; from none that converts, none.
@@ -2287,7 +2287,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             // (Initializers whose types are known, of a class none of whose constructors can take
             // them: "Add({Key, Value})" is not "Add(const FString&)", whose class has no
             // constructor from an FString and a pointer.)
-            Expr elems[8] = {};
+            Expr elems[kMaxListElems] = {};
             for (u32 i = 0; i < arg.list_count; ++i) {
                 QualType held = s->type_lists.data[told_elems - 1 + i];
                 if (held != 0) {
@@ -2407,10 +2407,10 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 }
             }
         }
-        if (arg.list_count > 1 && arg.list_count <= 8 && arg.list_uniform && !plain_aggregate(s, target)) {
+        if (arg.list_count > 1 && arg.list_count <= kMaxListElems && arg.list_uniform && !plain_aggregate(s, target)) {
             // (Several initializers of one type: not, where no constructor of the class takes
             // them in braces, an FName or a UEnum given two UScriptStruct pointers.)
-            Expr elements[8] = {};
+            Expr elements[kMaxListElems] = {};
             for (u32 i = 0; i < arg.list_count; ++i) elements[i] = expr_of_declared(s, arg.type, false);
             for (u32 i = 0; i < arg.list_count; ++i) elements[i].category = kLvalue;
             // (The literal 0 makes a null pointer, "{0, 0}" for a pair<const void*, nullptr_t>.)

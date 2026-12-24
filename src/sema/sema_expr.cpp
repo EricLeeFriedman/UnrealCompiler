@@ -7786,11 +7786,11 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     u32 row_count = 0;                          // (how many lists, and how many each holds)
     u32 row_size = 0;
     bool rows_told = true;
-    QualType elems[8] = {};
-    u32 lengths[8] = {};
+    QualType elems[kMaxListElems] = {};
+    u32 lengths[kMaxListElems] = {};
     bool deep = false;  // one of them is a list that holds something
     u32 recorded = 0;
-    u8 nulls = 0;
+    u16 nulls = 0;
     // (The first initializer's type stands for the list's elements where an
     // initializer_list constructor is judged: one element that cannot be its element type
     // is enough to rule it out.)
@@ -7800,15 +7800,15 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
             list.list_lists = 0;
             PackUse use = {};
             if (!body_pack_use(t, item, &use)) return Expr{};
-            for (u32 k = 0; k < use.count && (items + k == 0 || (uniform && k < 16) || (recorded == items + k && recorded < 8)); ++k) {
+            for (u32 k = 0; k < use.count && (items + k == 0 || (uniform && k < 16) || (recorded == items + k && recorded < kMaxListElems)); ++k) {
                 u32 before = body_pack_begin(t, use, k);
                 Expr one = type_expr(t, p->nodes.data[item].first, depth + 1);
                 body_pack_end(t, use, before);
                 QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
                 // (Each element's type, as for an initializer written out: the list's class is judged by them, "chk<T>({std::forward<A>(a)...})".)
-                if (recorded == items + k && recorded < 8 && type != 0 && !one.is_list && one.bit_width == 0 && canonical_type(s, type).builtin != Builtin::Void) {
+                if (recorded == items + k && recorded < kMaxListElems && type != 0 && !one.is_list && one.bit_width == 0 && canonical_type(s, type).builtin != Builtin::Void) {
                     QualType held = canonical(s, one.type);
-                    if (one.is_null) nulls = static_cast<u8>(nulls | (1u << recorded));
+                    if (one.is_null) nulls = static_cast<u16>(nulls | (1u << recorded));
                     elems[recorded++] = one.category != kPrvalue ? type_reference(s, held, one.category == kXvalue) : held;
                 }
                 if (items + k == 0) {
@@ -7870,7 +7870,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
                 }
             }
             if (items == 0 || (list.list_lists != 0 && inner + 1 < list.list_lists)) list.list_lists = static_cast<u8>(inner + 1);
-            if (recorded == items && recorded < 8) {
+            if (recorded == items && recorded < kMaxListElems) {
                 lengths[recorded] = inner;
                 deep = deep || inner != 0;
                 elems[recorded++] = 0;  // ("{}": recorded as 0)
@@ -7881,10 +7881,10 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         list.list_lists = 0;
         Expr one = type_expr(t, item, depth + 1);
         QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
-        if (recorded == items && recorded < 8 && type != 0 && !one.is_list && one.bit_width == 0 && p->nodes.data[item].kind != NodeKind::Designator &&
+        if (recorded == items && recorded < kMaxListElems && type != 0 && !one.is_list && one.bit_width == 0 && p->nodes.data[item].kind != NodeKind::Designator &&
             canonical_type(s, type).builtin != Builtin::Void) {
             QualType held = canonical(s, one.type);
-            if (one.is_null) nulls = static_cast<u8>(nulls | (1u << recorded));
+            if (one.is_null) nulls = static_cast<u16>(nulls | (1u << recorded));
             elems[recorded++] = one.category != kPrvalue ? type_reference(s, held, one.category == kXvalue) : held;
         }
         if (items++ == 0) {
@@ -7908,7 +7908,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         list.designated = tok_at(s, p->nodes.data[first].tok).ident;
     }
     list.list_uniform = uniform && items != 0 && canonical_type(s, list.type).builtin != Builtin::Void;
-    if (items >= 2 && items <= 8 && recorded == items && (!deep || list.list_lists == 0)) {
+    if (items >= 2 && items <= kMaxListElems && recorded == items && (!deep || list.list_lists == 0)) {
         // (Each initializer's type, for judging a constructor of a parameter's class.)
         (deep ? list.list_deep_elems : list.list_elems) = s->type_lists.count + 1;
         for (u32 i = 0; i < recorded; ++i) s->type_lists.push(elems[i]);
@@ -7949,7 +7949,8 @@ static bool without_this(Typer* t) {
     if (d.kind == DeclKind::Var) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     if (d.kind != DeclKind::Function) return false;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class || (d.flags & kDeclFriend)) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
-    return is_static_member(t->s, f);
+    // (Defined outside the class, where "static" is not repeated: typer_begin found it.)
+    return t->free_function || is_static_member(t->s, f);
 }
 
 // "FVector::operator=(InVec)", or "operator=(InVec)" in a member function: the copy assignment

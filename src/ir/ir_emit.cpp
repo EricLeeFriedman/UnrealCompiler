@@ -11841,6 +11841,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 if (!closure_size(e, param, &closure_bytes, &closure_align)) return Val{};
                 pass = param_passing(e->m, s, param);
             }
+            // (Or a class that holds one, "f(make_filter_range(Names, [&](int V) {...}))".)
+            if (pass.how == kPassBad && !is_unresolved(s, param) && canonical_type(s, param).kind == TypeKind::Record && closures_in_args(e, param, 0)) pass = param_passing(e->m, s, param);
             pass = vectorcall_param(s, ft, argc, takes_this, pass);
             passed[argc] = pass;
             if (pass.how == kPassBad) return fail(e, "an argument of this type");

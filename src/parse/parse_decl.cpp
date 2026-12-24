@@ -54,6 +54,22 @@ u32 find_tag(const Parser* p, u32 decl, bool want_enum) {
     return 0;
 }
 
+// The class or enum "struct X" names where ordinary lookup finds a function or a variable: in the scopes
+// around, and in the namespaces their using-directives name.
+static u32 tag_behind(Parser* p, u32 name, bool want_enum) {
+    const u32 from = p->scope;
+    u32 found = 0;
+    for (u32 sc = from; sc != 0 && found == 0; sc = sc > 1 ? p->scopes.data[sc].parent : 0) {
+        const u32* latest = p->names.find((u64{sc} << 32) | name);
+        if (latest != nullptr) found = find_tag(p, *latest, want_enum);
+        if (found != 0 || p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
+        p->scope = sc;
+        found = find_tag(p, lookup_unqualified(p, name), want_enum);
+    }
+    p->scope = from;
+    return found;
+}
+
 // Whether the tokens [a, a_end) and [b, b_end) are the same: the same kinds, names and spellings.
 static bool same_tokens(Parser* p, u32 a, u32 a_end, u32 b, u32 b_end) {
     if (a_end - a != b_end - b) return false;
@@ -839,10 +855,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             // A variable or function of the name hides the class from ordinary lookup but not
             // from "struct X", which looks only for classes ("struct x a = {x};" with a
             // parameter x): the scopes around are searched for one.
-            for (u32 sc = p->scope; sc != 0 && found == 0; sc = sc > 1 ? p->scopes.data[sc].parent : 0) {
-                const u32* latest = p->names.find((u64{sc} << 32) | n.name);
-                if (latest != nullptr) found = find_tag(p, *latest, false);
-            }
+            found = tag_behind(p, n.name, false);
         }
         ds->type_decl = found != 0 ? found : n.decl;
         if (model_bits != 0 && found != 0 && p->tentative == 0) syntax_of(p, found)->extra |= model_bits;
@@ -1127,10 +1140,7 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
         if (!named) return fail(p, "expected an enum name or '{'");
         if (found == 0 && n.kind == NameKind::Value && !qualified && n.name != 0) {
             // ("enum E E()": a function of the name hides the enum from ordinary lookup but not from "enum E".)
-            for (u32 sc = p->scope; sc != 0 && found == 0; sc = sc > 1 ? p->scopes.data[sc].parent : 0) {
-                const u32* latest = p->names.find((u64{sc} << 32) | n.name);
-                if (latest != nullptr) found = find_tag(p, *latest, true);
-            }
+            found = tag_behind(p, n.name, true);
         }
         ds->type_decl = found != 0 ? found : n.decl;
         bool declares = at(p, Tok::Semi) ? !qualified : (found == 0 && !qualified && n.kind == NameKind::Unknown);

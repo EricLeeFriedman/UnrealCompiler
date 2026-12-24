@@ -99,7 +99,8 @@ For each function:
    taken in, is not inlined: they would be there for as long as the caller runs. In a caller that handles exceptions, the callee's calls unwind to
    where the call did, and inside a funclet they are given that funclet. Not taken in: `noinline`,
    `optnone` and naked functions, variadic ones that ask for their arguments, those that call `setjmp`, those with another personality,
-   and recursion.
+   and recursion. Before that, an argument of a function that only this module can call (`static`, a lambda), and that every call of it passes the same constant
+   for, is that constant in the function (`note_given`, `use_given` in `opt.cpp`): what a flag that is always `false` guards is not generated.
 2. **Rebuild.** One forward pass over the blocks in reverse postorder writes the function anew. While
    it goes it does, on each instruction as it is written:
    - *stack slots to values*: a slot, or a part of one (a member of a struct), that is only read and

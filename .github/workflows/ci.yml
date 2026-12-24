@@ -931,6 +931,9 @@ jobs:
       - name: "The speed of the `data` benchmark's code (reported, not judged; the answers are checked)"
         if: always()
         run: UCC_BACKEND_EXE=build/bin/ucc-backend python3 tools/backend/data_bench_linux.py --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" llvm-O2 llvm-O0 ours ours-on-O2 ours-opt opt-O0
+      - name: "The speed of the `vector` benchmark's code (reported, not judged; the answers are checked)"
+        if: always()
+        run: UCC_BACKEND_EXE=build/bin/ucc-backend python3 tools/backend/data_bench_linux.py --program vector --rounds 4 --reps 2 --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" llvm-O2 ours-opt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

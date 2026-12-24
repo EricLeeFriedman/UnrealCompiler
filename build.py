@@ -78,7 +78,7 @@ COMPONENTS = {
     "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp", "coff.cpp", "codeview.cpp", "codeview_types.cpp", "blake3.cpp", "metadata.cpp", "coro.cpp",
                                               "compile.cpp", "x64.cpp", "codegen.cpp", "cg_analyze.cpp", "cg_registers.cpp", "cg_asm.cpp", "cg_call.cpp", "cg_eh.cpp", "cg_intrinsic.cpp",
                                               "asm_text.cpp", "cg_lane.cpp", "cg_memory.cpp", "cg_scalar.cpp", "cg_vector.cpp", "cg_vector_cast.cpp", "cg_loop_const.cpp", "cg_shuffle.cpp", "cg_wide.cpp", "cg_x86.cpp",
-                                              "opt.cpp", "opt_address.cpp", "opt_clean.cpp", "opt_flow.cpp", "opt_fold.cpp", "opt_hoist.cpp", "opt_inline.cpp", "opt_rebuild.cpp", "opt_thread.cpp", "opt_unroll.cpp", "opt_widen.cpp")], ["base"]),
+                                              "opt.cpp", "opt_address.cpp", "opt_clean.cpp", "opt_flow.cpp", "opt_fold.cpp", "opt_hoist.cpp", "opt_inline.cpp", "opt_rebuild.cpp", "opt_thread.cpp", "opt_unroll.cpp", "opt_vector.cpp", "opt_widen.cpp")], ["base"]),
     "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "pch_images.cpp",
                                              "report.cpp", "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
                   ["server_core", "base"]),
@@ -149,6 +149,7 @@ PROGRAMS = [
     Program("ucc_fake_compiler", ["tests/server/fake_compiler.cpp"], [], tool=True),
     # The `data` speed benchmark (docs/backend/speed-benchmarks.md). Built here to test its answers, not to time it.
     Program("data_bench", ["tests/bench/data_bench.cpp"], [], tool=True),
+    Program("vector_bench", ["tests/bench/vector_bench.cpp"], [], tool=True),
     # Loads Windows x64 objects on Linux x86-64 and runs them, for the backend's tests (elsewhere it only says so).
     # (At a fixed low address, so that the heap the loaded program allocates from is below 4 GB: objrun.cpp.)
     Program("ucc-objrun", ["tests/objrun/objrun.cpp", "tests/objrun/objrun_runtime.cpp",
@@ -517,7 +518,10 @@ def tests(bin_dir, info, out):
     t["exec.workers"] = ([py, str(REPO / "tests/exec/worker_test.py"), "--ucc-build", b("ucc-build"), "--shim", b("ucc-shim"),
                           "--compiler", b("ucc_fake_compiler")], {})
     t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("ucc-objrun"), "--backend", b("ucc-backend")], {"skip": "SKIPPED:"})
-    t["bench.data"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("data_bench"), "--objrun", b("ucc-objrun")], {"timeout": 600})
+    t["bench.data"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("data_bench"), "--objrun", b("ucc-objrun"), "--backend", b("ucc-backend")], {"timeout": 600})
+    t["bench.vector"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("vector_bench"), "--program", "vector", "--objrun", b("ucc-objrun"),
+                          "--backend", b("ucc-backend")],
+                         {"timeout": 600})
     t["ucc_protocol"] = ([b("ucc_protocol_test")], {})
     t["ucc_end_to_end"] = ([py, str(REPO / "tests/server/end_to_end_test.py"), "--server", b("ucc-server"),
                             "--shim", b("ucc-shim"), "--compiler", b("ucc_fake_compiler")], {})

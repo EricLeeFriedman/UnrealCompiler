@@ -829,6 +829,15 @@ void u64_to_fp(FnCg* c, Reg to, Reg from, u32 size, Reg more) {
     asm_bind(a, done);
 }
 
+// Whether a value in a register, which has zeroes above its own width, has them above the lowest `bits` as well.
+static bool fits(FnCg* c, Operand o, u32 bits) {
+    if (!is_value(o) || !(value_of(c, o)->flags & VF_ZX)) return false;
+    const Inst& made = c->insts[op_payload(o) - 1];
+    i64 by = 0;
+    if ((made.op != OP_AND && made.op != OP_LSHR) || !const_int(c, made.b, made.type, &by) || by < 0) return false;
+    return made.op == OP_AND ? by >> bits == 0 : type_info(c, made.type).bits <= bits + static_cast<u64>(by);
+}
+
 void gen_cast(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     const TyInfo to_type = type_info(c, inst.type), from_type = type_info(c, inst.b);
@@ -864,7 +873,7 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
                 consume(c, inst.a);
                 Reg to = def_reg(c, i, x);
                 if (to != x || cut) mov_rr(a, to_type.size, to, x);
-                if (cut) clean = VF_ZX;
+                if (cut || (inst.op == OP_TRUNC && fits(c, inst.a, to_type.bits))) clean = VF_ZX;
             } else {
                 bool sign = inst.op == OP_SEXT;
                 bool zx = is_value(inst.a) && (value_of(c, inst.a)->flags & VF_ZX);

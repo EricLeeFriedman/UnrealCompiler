@@ -33475,7 +33475,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         } else if (canonical_type(s, referred).kind == TypeKind::Closure && single == canonical_type(s, referred).a && tok_is(s, p->nodes.data[single].tok + 1, Tok::RSquare) && !per_thread) {
             // ("const auto& l = [](int x) { ... };": the closure holds nothing, a byte of the module's, and the reference
             // its address.)
-            arena_reset_to(m->out, start);
+            take_back(m, start, order);
             bool comdat = is_inline;
             const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
             const u64 byte_at = arena_pos(m->scratch);

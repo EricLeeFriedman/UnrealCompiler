@@ -33506,11 +33506,12 @@ static bool eh_base(Emit* e, QualType base_type, const RecordLayout* bl, EhPlace
     if (*count == 32) return false;
     Str ct = {};
     if (pointer) {
-        ct = eh_catchable(e, type_pointer(e->s, base_type), at, 1, Str{}, 8);
+        ct = eh_catchable(e, type_pointer(e->s, base_type), at, bl->vbase_count != 0 ? 5 : 1, Str{}, 8);
     } else {
         Str copy = eh_special(e, base_type, kSpecialCopy);
         if (e->why != nullptr) return false;
-        ct = eh_catchable(e, base_type, at, 0, copy, bl->size);
+        // (4: the copy constructor is told to make the virtual bases.)
+        ct = eh_catchable(e, base_type, at, bl->vbase_count != 0 ? 4 : 0, copy, bl->size);
     }
     if (e->why != nullptr) return false;
     for (u32 i = 0; i < *count; ++i) {
@@ -33645,8 +33646,8 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
             fail(e, "a thrown pointer to a class whose bases are not followed");
             return false;
         }
-        // (A pointer may be caught as void* too.)
-        if (e->why == nullptr && tc.kind == TypeKind::Pointer) list[count++] = eh_catchable(e, type_pointer(s, type_builtin(s, Builtin::Void)), whole, 1, Str{}, size);
+        // (A pointer, or nullptr, may be caught as void* too.)
+        if (e->why == nullptr && (tc.kind == TypeKind::Pointer || type == type_builtin(s, Builtin::NullPtr))) list[count++] = eh_catchable(e, type_pointer(s, type_builtin(s, Builtin::Void)), whole, 1, Str{}, size);
         if (e->why != nullptr) return false;
     }
     // The CatchableTypeArray and the ThrowInfo.

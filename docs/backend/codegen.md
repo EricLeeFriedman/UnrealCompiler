@@ -57,11 +57,12 @@ parts are, what is not generated yet, and how it is tested.
 - **Division of 64 bits** by a number that is not a constant looks first whether both fit in 32, which takes many
   processors a fraction of the time.
 - **Compare-and-swap.** When all that is used of a `cmpxchg` is taken from it by the `extractvalue`s right after it, they
-  are made with it (`takers_of` in `cg_memory.cpp`), and its result is never in memory. An `atomicrmw` whose old value
+  are made with it (`takers_of` in `cg_memory.cpp`), and its result is never in memory. When only the jump after it asks whether it was done, the processor's flag answers that (`asked_by_jump`). An `atomicrmw` whose old value
   nobody uses is one instruction with `lock`.
 - **The smaller and the larger of two floats**, a select by a compare of the same two, is `minss` or `maxss` where the
   answer for zeros and for what is not a number is the same (`gen_min_max` in `cg_scalar.cpp`).
 - **Multiplication by 3, 5 or 9** times a power of two is a `lea` and a shift.
+- **A constant that needs 64 bits** is made in the register of the result, or in the reserved one, and takes none from a variable.
 - **`getelementptr`** is one `lea` into the register the address is wanted in, when it has one index that changes.
 
 ## Vectors
@@ -145,10 +146,12 @@ in four steps, and a function in which nothing is caught or cleaned up skips the
 
 **Registers of variables.** A value used in several blocks has its register only where it is live, to the instruction,
 so a phi, its next value and what it started from are usually one register. Two may meet at an instruction that reads
-all its operands before it writes its result (`reads_first`), and where a phi is given that value. The first
+all its operands before it writes its result (`reads_first`), and where a phi is given that value. Those
+that are used most choose first: a use counts for as often as its block is thought to run (`guess_runs`), eight times as often
+in a loop, half as often on each of two ways, and hardly ever on one that unwinds or ends the program. The first
 of them to choose takes a register that is free for the others too, when there is one (`shared_registers`). Variables may also
 have the registers calls change, `rax`, `rcx`, `rdx`, `r8` to `r10` and `xmm0` to `xmm4`, in blocks where no instruction
-names them (`registers_named`: a division names `rax` and `rdx`, a shift by a variable `rcx`, a select of lanes `xmm0`, a copy of a few bytes nothing; a
+names them (`registers_named`: a division names `rax` and `rdx`, a shift by a variable `rcx`, a compare-and-swap `rax`, a select of lanes `xmm0`, a copy of a few bytes nothing; a
 call changes all, but takes what it passes from wherever that is, so a value may be in one of them up to the last call that
 uses it, and from the call that returns it) and the temporaries leave them free: `count_temporaries` finds how many each block has at once. Where an
 instruction has too few after all, the function is generated again with one fewer lent in that block, and if that fails with none. A phi that is written

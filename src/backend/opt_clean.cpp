@@ -495,6 +495,11 @@ void put_chosen(Clean* c, Choice* choice, u32 loc) {
             out->extra.push(y);
             out->extra.push(T_I1);
             made = make_inst(OP_SELECT, type, choice->condition, words);
+            if (const Operand known = opt_on(c->o, OPT_FOLD) ? fold_inst(c->o, out, &made) : 0) {
+                out->extra.truncate(words);
+                *given = known;
+                continue;
+            }
             c->again |= type == T_PTR && is_value(x) && is_value(y);
         }
         *given = op_value(body_put(out, made, loc) + 1);

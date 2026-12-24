@@ -712,7 +712,8 @@ Flags gen_condition(FnCg* c, Operand o) {
         Value* v = value_of(c, o);
         if (v->flags & VF_DEFERRED) {
             v->uses = 0;
-            return gen_compare(c, c->insts[op_payload(o) - 1]);
+            const Inst& made = c->insts[op_payload(o) - 1];
+            return made.op == OP_EXTRACTVALUE ? one(CC_E) : gen_compare(c, made);  // (what the cmpxchg before it left in the flags)
         }
     }
     Reg r = use_reg(c, o, T_I1);

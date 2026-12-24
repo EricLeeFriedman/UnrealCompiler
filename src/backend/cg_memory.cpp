@@ -1057,6 +1057,23 @@ u32 takers_of(const FnCg* c, u32 i) {
     return uses == v.uses ? count : 0;
 }
 
+// Which of the `after` instructions that take apart what cmpxchg `i` gives is whether it was done, if only the jump asks that
+// which comes next, with nothing between them that would change the flags; or 0.
+u32 asked_by_jump(const FnCg* c, u32 i, u32 after) {
+    const Block& b = c->blocks[c->block];
+    const u32 end = b.first_inst + b.inst_count - 1;
+    const Inst& jump = c->insts[end];
+    if (jump.op != OP_CONDBR || jump.b == jump.type || !is_value(jump.a)) return 0;
+    const u32 asked = op_payload(jump.a) - 1;
+    if (asked <= i || asked > i + after || c->extra[c->insts[asked].b + 2] != 1 || c->values[asked].uses != 1 || (c->values[asked].flags & VF_CROSS)) return 0;
+    for (u32 j = i + 1; j < end; j++) {
+        const bool takes = j <= i + after;
+        if (takes && j != asked && !(c->values[j].flags & VF_DEAD) && c->extra[c->insts[j].b + 2] == 1) return 0;
+        if (!takes && !(c->values[j].flags & (VF_DEAD | VF_LAZY | VF_FOLDED))) return 0;
+    }
+    return asked;
+}
+
 }  // namespace
 
 void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
@@ -1095,7 +1112,8 @@ void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
     Reg next = use_reg(c, x[2], inst.type);
     lock_cmpxchg(a, ti.store, m, next);
     if (const u32 after = takers_of(c, i)) {
-        setcc(a, CC_E, SCRATCH);
+        const u32 asked = asked_by_jump(c, i, after);
+        if (!asked) setcc(a, CC_E, SCRATCH);
         consume_address(c, x[0]);
         consume(c, x[1]);
         consume(c, x[2]);
@@ -1103,6 +1121,10 @@ void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
             if (c->values[j].flags & VF_DEAD) continue;
             if (c->extra[c->insts[j].b + 2] == 0) {
                 def_from(c, j, RAX);
+                continue;
+            }
+            if (j == asked) {
+                c->values[j].flags |= VF_DEFERRED;
                 continue;
             }
             const Reg to = def_reg(c, j);

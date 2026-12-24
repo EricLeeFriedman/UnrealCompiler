@@ -361,6 +361,13 @@ u32 registers_named(FnCg* c, const Inst& inst) {
             return 0;
         case OP_RET: return is_simple_return(c, inst) ? 0 : reg_bit(RAX) | reg_bit(XMM0);
         case OP_ALLOCA: return c->dynamic_stack ? LENT : 0;
+        case OP_FENCE: return 0;
+        case OP_CMPXCHG: return type_info(c, inst.type).cls == C_GPR ? reg_bit(RAX) : LENT;
+        case OP_ATOMICRMW: {
+            const TyInfo ti = type_info(c, inst.type);
+            if (ti.cls == C_MEM || ti.kind == TY_HALF || inst.sub == RMW_FMAX || inst.sub == RMW_FMIN) return LENT;
+            return inst.sub == RMW_XCHG || inst.sub == RMW_ADD || inst.sub == RMW_SUB ? 0 : reg_bit(RAX);
+        }
         case OP_CALL: {
             const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
             const u32 which = called_intrinsic(c, call);

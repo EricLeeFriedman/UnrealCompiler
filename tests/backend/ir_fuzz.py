@@ -344,6 +344,8 @@ class Module:
         op = r.choice(("add", "sub", "and", "or", "xor"))
         if r.random() < .3:
             by = self.value(type, .6)
+            if r.random() < .5:
+                return self.exchange(type, place, by)
             was = self.add(f"atomicrmw {op} ptr {place}, {type} {by} seq_cst, align {width(type) // 8}", type)
             if r.random() < .6:
                 self.add(f"icmp {r.choice(('eq', 'ne'))} {type} {was}, {r.choice((by, by, '1', '0'))}", "i1")
@@ -356,6 +358,32 @@ class Module:
         self.lines.append(f"  store {type} {now}, ptr {place}, align 1")
         if r.random() < .6:  # (nothing else uses them)
             self.values = [v for v in self.values if v[0] not in (was, now)]
+
+    def exchange(self, type, place, new):
+        """A compare-and-exchange that may find what it expects, both of what it gives used or not, and often a jump on it."""
+        r = self.r
+        expected = self.add(f"load {type}, ptr {place}, align 1", type) if r.random() < .5 else self.value(type, .5)
+        result = self.add(f"cmpxchg ptr {place}, {type} {expected}, {type} {new} seq_cst seq_cst, align {width(type) // 8}")
+        found = self.add(f"extractvalue {{ {type}, i1 }} {result}, 0", type) if r.random() < .7 else None
+        done = self.add(f"extractvalue {{ {type}, i1 }} {result}, 1", "i1")
+        if r.random() < .4:
+            return
+        if found and r.random() < .4:
+            self.add(f"select i1 {done}, {type} {expected}, {type} {found}", type)
+        if r.random() < .5:  # (nothing else asks)
+            self.values = [v for v in self.values if v[0] != done]
+        self.count += 1
+        at, other, way = f"x{self.count}", self.value(type, .3), self.block
+        self.lines.append(f"  br i1 {done}, label %{at}.done, label %{at}.end")
+        kept = len(self.values)
+        self.label(f"{at}.done")
+        if r.random() < .5:
+            self.lines.append(f"  store {type} {self.value(type)}, ptr {place}, align 1")
+        x, last = self.value(type, .3), self.block
+        self.lines.append(f"  br label %{at}.end")
+        del self.values[kept:]
+        self.label(f"{at}.end")
+        self.add(f"phi {type} [ {x}, %{last} ], [ {other}, %{way} ]", type)
 
     def instruction(self):
         r, type = self.r, self.type()

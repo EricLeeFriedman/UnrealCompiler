@@ -30505,7 +30505,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         m->used.data[index].defined = true;
         bool comdat = is_inline;
         const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, specialized_template ? 0 : inst, false, &comdat);
-        if (specialized_template && !has_specifier(s, var, Kw::static_) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";  // (const ones too)
+        if (specialized_template && !has_specifier(s, var, Kw::static_) && !in_unnamed_namespace(s, var) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";  // (const ones too)
         bool is_const = (qt_quals(canonical(s, type)) & kQualConst) != 0;
         putf(m->out, "@\"%.*s\" = %s%s [1 x i8] zeroinitializer%s, align 1\n\n", S(name), linkage, is_const ? "constant" : "global", comdat ? ", comdat" : "");
         if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
@@ -30563,7 +30563,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         bool is_constant = !destroyed && ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 && !has_mutable_member(s, held, 0);
         bool comdat = is_inline;
         const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
-        if (specialized_template && !has_specifier(s, var, Kw::static_) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";  // (const ones too)
+        if (specialized_template && !has_specifier(s, var, Kw::static_) && !in_unnamed_namespace(s, var) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";  // (const ones too)
         // (An array of such objects too, "inline FConfigLayer GConfigLayers[] = {...}" of a class
         // with a "const FString" member: its bytes, and each element ended when the program ends.)
         bool records = hc.kind == TypeKind::Array && canonical_type(s, element).kind == TypeKind::Record;
@@ -30746,7 +30746,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             arena_reset_to(m->out, start);
             bool comdat = is_inline;
             const char* linkage = own_copy ? "internal " : is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
-            if (specialized_template && !has_specifier(s, var, Kw::static_) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";  // (const ones too)
+            if (specialized_template && !has_specifier(s, var, Kw::static_) && !in_unnamed_namespace(s, var) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";  // (const ones too)
             if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
             putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s%s, align 8\n\n", S(name), linkage, S(bound), comdat ? ", comdat" : "");
             index = note_used(m, name, var, inst, false);
@@ -30871,8 +30871,9 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     if (temporary.len != 0) {
         // (Its own comdat, for an inline reference's.)
         if (is_inline) putf(m->out, "$%.*s = comdat any\n\n", static_cast<int>(temporary.len - 1), temporary.data + 1);
-        putf(m->out, "%.*s = %s global [%llu x i8] zeroinitializer%s, align %u\n\n", S(temporary), is_inline ? "linkonce_odr dso_local" : "internal",
-             static_cast<unsigned long long>(temporary_size), is_inline ? ", comdat" : "", temporary_align);
+        // (A thread_local reference's is each thread's own too.)
+        putf(m->out, "%.*s = %s %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(temporary), is_inline ? "linkonce_odr dso_local" : "internal",
+             per_thread ? "thread_local " : "", static_cast<unsigned long long>(temporary_size), is_inline ? ", comdat" : "", temporary_align);
     }
     if (constant_made) {
         if (is_inline) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(init_name));

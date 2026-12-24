@@ -9,46 +9,70 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v32 = alloca [40 x i8], align 8
   %v33 = alloca ptr, align 8
-  %v34 = alloca { ptr, i32 }, align 8
-  %v35 = alloca { ptr, i32 }, align 8
+  %v34 = alloca { ptr, i32, i32 }, align 8
+  %v35 = alloca { ptr, i32, i32 }, align 8
   %v36 = alloca [40 x i8], align 8
   %t0 = call ptr @"??0C3@@QEAA@XZ"(ptr %v32, i32 1)
   store ptr %v32, ptr %v33, align 8
-  store { ptr, i32 } { ptr @"??_9C2@@$BA@AA", i32 0 }, ptr %v34, align 8
-  store { ptr, i32 } { ptr @"??_9C2@@$BA@AA", i32 24 }, ptr %v35, align 8
+  store { ptr, i32, i32 } { ptr @"??_9C2@@$BA@AA", i32 0, i32 0 }, ptr %v34, align 8
+  store { ptr, i32, i32 } { ptr @"??_9C2@@$BA@AA", i32 0, i32 4 }, ptr %v35, align 8
   %t1 = load ptr, ptr %v33, align 8
-  %t2 = load { ptr, i32 }, ptr %v34, align 8
-  %t3 = extractvalue { ptr, i32 } %t2, 0
-  %t4 = extractvalue { ptr, i32 } %t2, 1
-  %t5 = sext i32 %t4 to i64
-  %t6 = getelementptr inbounds i8, ptr %t1, i64 %t5
-  %t7 = call i32 %t3(ptr %t6)
-  call void @"?put@@YAXH@Z"(i32 %t7)
-  %t8 = load ptr, ptr %v33, align 8
-  %t9 = load { ptr, i32 }, ptr %v35, align 8
-  %t10 = extractvalue { ptr, i32 } %t9, 0
-  %t11 = extractvalue { ptr, i32 } %t9, 1
-  %t12 = sext i32 %t11 to i64
-  %t13 = getelementptr inbounds i8, ptr %t8, i64 %t12
-  %t14 = call i32 %t10(ptr %t13)
-  call void @"?put@@YAXH@Z"(i32 %t14)
-  %t15 = call ptr @"??0C2@@QEAA@XZ"(ptr %v36, i32 1)
-  %t16 = load { ptr, i32 }, ptr %v34, align 8
-  %t17 = extractvalue { ptr, i32 } %t16, 0
-  %t18 = extractvalue { ptr, i32 } %t16, 1
-  %t19 = sext i32 %t18 to i64
-  %t20 = getelementptr inbounds i8, ptr %v36, i64 %t19
-  %t21 = call i32 %t17(ptr %t20)
-  call void @"?put@@YAXH@Z"(i32 %t21)
-  %t22 = load { ptr, i32 }, ptr %v35, align 8
-  %t23 = extractvalue { ptr, i32 } %t22, 0
-  %t24 = extractvalue { ptr, i32 } %t22, 1
-  %t25 = sext i32 %t24 to i64
-  %t26 = getelementptr inbounds i8, ptr %v36, i64 %t25
-  %t27 = call i32 %t23(ptr %t26)
-  call void @"?put@@YAXH@Z"(i32 %t27)
-  %t28 = call i32 @"?digest@@YAHXZ"()
-  ret i32 %t28
+  %t2 = load { ptr, i32, i32 }, ptr %v34, align 8
+  %t3 = extractvalue { ptr, i32, i32 } %t2, 0
+  %t4 = extractvalue { ptr, i32, i32 } %t2, 1
+  %t5 = extractvalue { ptr, i32, i32 } %t2, 2
+  %t6 = getelementptr inbounds i8, ptr %t1, i64 8
+  %t7 = load ptr, ptr %t6, align 8
+  %t8 = ashr exact i32 %t5, 2
+  %t9 = getelementptr inbounds i32, ptr %t7, i32 %t8
+  %t10 = load i32, ptr %t9, align 4
+  %t11 = getelementptr inbounds i8, ptr %t6, i32 %t10
+  %t12 = getelementptr inbounds i8, ptr %t11, i32 %t4
+  %t13 = call i32 %t3(ptr %t12)
+  call void @"?put@@YAXH@Z"(i32 %t13)
+  %t14 = load ptr, ptr %v33, align 8
+  %t15 = load { ptr, i32, i32 }, ptr %v35, align 8
+  %t16 = extractvalue { ptr, i32, i32 } %t15, 0
+  %t17 = extractvalue { ptr, i32, i32 } %t15, 1
+  %t18 = extractvalue { ptr, i32, i32 } %t15, 2
+  %t19 = getelementptr inbounds i8, ptr %t14, i64 8
+  %t20 = load ptr, ptr %t19, align 8
+  %t21 = ashr exact i32 %t18, 2
+  %t22 = getelementptr inbounds i32, ptr %t20, i32 %t21
+  %t23 = load i32, ptr %t22, align 4
+  %t24 = getelementptr inbounds i8, ptr %t19, i32 %t23
+  %t25 = getelementptr inbounds i8, ptr %t24, i32 %t17
+  %t26 = call i32 %t16(ptr %t25)
+  call void @"?put@@YAXH@Z"(i32 %t26)
+  %t27 = call ptr @"??0C2@@QEAA@XZ"(ptr %v36, i32 1)
+  %t28 = load { ptr, i32, i32 }, ptr %v34, align 8
+  %t29 = extractvalue { ptr, i32, i32 } %t28, 0
+  %t30 = extractvalue { ptr, i32, i32 } %t28, 1
+  %t31 = extractvalue { ptr, i32, i32 } %t28, 2
+  %t32 = getelementptr inbounds i8, ptr %v36, i64 8
+  %t33 = load ptr, ptr %t32, align 8
+  %t34 = ashr exact i32 %t31, 2
+  %t35 = getelementptr inbounds i32, ptr %t33, i32 %t34
+  %t36 = load i32, ptr %t35, align 4
+  %t37 = getelementptr inbounds i8, ptr %t32, i32 %t36
+  %t38 = getelementptr inbounds i8, ptr %t37, i32 %t30
+  %t39 = call i32 %t29(ptr %t38)
+  call void @"?put@@YAXH@Z"(i32 %t39)
+  %t40 = load { ptr, i32, i32 }, ptr %v35, align 8
+  %t41 = extractvalue { ptr, i32, i32 } %t40, 0
+  %t42 = extractvalue { ptr, i32, i32 } %t40, 1
+  %t43 = extractvalue { ptr, i32, i32 } %t40, 2
+  %t44 = getelementptr inbounds i8, ptr %v36, i64 8
+  %t45 = load ptr, ptr %t44, align 8
+  %t46 = ashr exact i32 %t43, 2
+  %t47 = getelementptr inbounds i32, ptr %t45, i32 %t46
+  %t48 = load i32, ptr %t47, align 4
+  %t49 = getelementptr inbounds i8, ptr %t44, i32 %t48
+  %t50 = getelementptr inbounds i8, ptr %t49, i32 %t42
+  %t51 = call i32 %t41(ptr %t50)
+  call void @"?put@@YAXH@Z"(i32 %t51)
+  %t52 = call i32 @"?digest@@YAHXZ"()
+  ret i32 %t52
 }
 
 define linkonce_odr dso_local ptr @"??0C3@@QEAA@XZ"(ptr %this, i32 %is_most_derived) comdat {

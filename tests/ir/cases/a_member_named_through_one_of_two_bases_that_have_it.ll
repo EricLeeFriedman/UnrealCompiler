@@ -938,7 +938,7 @@ L0:
 
 $"??_8W@@7B@" = comdat any
 
-@"??_8W@@7B@" = linkonce_odr dso_local unnamed_addr constant [2 x i32] [i32 -32, i32 16], comdat, align 4
+@"??_8W@@7B@" = linkonce_odr dso_local unnamed_addr constant [2 x i32] [i32 0, i32 16], comdat, align 4
 
 $"??_8V@@7B@" = comdat any
 

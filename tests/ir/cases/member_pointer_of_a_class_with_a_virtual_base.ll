@@ -4,29 +4,34 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v21 = alloca [24 x i8], align 8
-  %v23 = alloca { ptr, i32 }, align 8
+  %v23 = alloca { ptr, i32, i32 }, align 8
   %v24 = alloca { i32, i32 }, align 4
   %t0 = call ptr @"??0A@@QEAA@XZ"(ptr %v21, i32 1)
-  store { ptr, i32 } { ptr @"?f@A@@QEAAHH@Z", i32 0 }, ptr %v23, align 8
+  store { ptr, i32, i32 } { ptr @"?f@A@@QEAAHH@Z", i32 0, i32 0 }, ptr %v23, align 8
   store { i32, i32 } { i32 8, i32 0 }, ptr %v24, align 4
-  %t1 = load { ptr, i32 }, ptr %v23, align 8
-  %t2 = extractvalue { ptr, i32 } %t1, 0
-  %t3 = extractvalue { ptr, i32 } %t1, 1
-  %t4 = sext i32 %t3 to i64
-  %t5 = getelementptr inbounds i8, ptr %v21, i64 %t4
-  %t6 = call i32 %t2(ptr %t5, i32 3)
-  %t7 = load { i32, i32 }, ptr %v24, align 4
-  %t8 = extractvalue { i32, i32 } %t7, 1
-  %t9 = load ptr, ptr %v21, align 8
-  %t10 = ashr exact i32 %t8, 2
-  %t11 = getelementptr inbounds i32, ptr %t9, i32 %t10
-  %t12 = load i32, ptr %t11, align 4
-  %t13 = getelementptr inbounds i8, ptr %v21, i32 %t12
-  %t14 = extractvalue { i32, i32 } %t7, 0
-  %t15 = getelementptr inbounds i8, ptr %t13, i32 %t14
-  %t16 = load i32, ptr %t15, align 4
-  %t17 = add nsw i32 %t6, %t16
-  ret i32 %t17
+  %t1 = load { ptr, i32, i32 }, ptr %v23, align 8
+  %t2 = extractvalue { ptr, i32, i32 } %t1, 0
+  %t3 = extractvalue { ptr, i32, i32 } %t1, 1
+  %t4 = extractvalue { ptr, i32, i32 } %t1, 2
+  %t5 = load ptr, ptr %v21, align 8
+  %t6 = ashr exact i32 %t4, 2
+  %t7 = getelementptr inbounds i32, ptr %t5, i32 %t6
+  %t8 = load i32, ptr %t7, align 4
+  %t9 = getelementptr inbounds i8, ptr %v21, i32 %t8
+  %t10 = getelementptr inbounds i8, ptr %t9, i32 %t3
+  %t11 = call i32 %t2(ptr %t10, i32 3)
+  %t12 = load { i32, i32 }, ptr %v24, align 4
+  %t13 = extractvalue { i32, i32 } %t12, 1
+  %t14 = load ptr, ptr %v21, align 8
+  %t15 = ashr exact i32 %t13, 2
+  %t16 = getelementptr inbounds i32, ptr %t14, i32 %t15
+  %t17 = load i32, ptr %t16, align 4
+  %t18 = getelementptr inbounds i8, ptr %v21, i32 %t17
+  %t19 = extractvalue { i32, i32 } %t12, 0
+  %t20 = getelementptr inbounds i8, ptr %t18, i32 %t19
+  %t21 = load i32, ptr %t20, align 4
+  %t22 = add nsw i32 %t11, %t21
+  ret i32 %t22
 }
 
 define linkonce_odr dso_local ptr @"??0A@@QEAA@XZ"(ptr %this, i32 %is_most_derived) comdat {

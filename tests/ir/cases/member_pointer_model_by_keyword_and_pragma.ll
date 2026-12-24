@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?pe@@3P8E@@EAAXXZEQ1@" = dso_local global { ptr, i32 } zeroinitializer, align 8
 
-@"?ph@@3P8H@@EAAXXZEQ1@" = dso_local global { ptr, i32 } zeroinitializer, align 8
+@"?ph@@3P8H@@EAAXXZEQ1@" = dso_local global { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, align 8
 
 @"?pm@@3PEQM@@HEQ1@" = dso_local global i32 4294967295, align 4
 

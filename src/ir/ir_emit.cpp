@@ -842,14 +842,13 @@ Scalar scalar_of(Sema* s, QualType type) {
         case TypeKind::RValueRef: return Scalar{kPointer, 64, false};
         case TypeKind::MemberPointer: {
             // A pointer to a member function of a class with one line of bases is the
-            // function's address; a class with more keeps an adjustment of "this" beside it
-            // (kPair). One of a class with a virtual base, 24 bytes, is not generated yet.
+            // function's address; a class with more keeps an adjustment of "this" beside it (kPair).
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
             if (!sema_size_align(s, type, &size, &align, &why)) return none;
             bool function = canonical_type(s, c.a).kind == TypeKind::Function;
-            if (size > 16 || (!function && size == 8) || (!function && size == 12)) {
+            if (size >= 16 || (!function && size == 8) || (!function && size == 12)) {
                 // (One of the virtual or the unspecified inheritance model: its fields, more than one.)
                 Scalar member = {};
                 member.kind = kMember;
@@ -1554,6 +1553,29 @@ bool vbtable_index(Sema* s, const RecordLayout* layout, const RecordLayout* vbas
         ++next;
     }
     return false;
+}
+
+// The class the vbptr of an object of `layout`'s class was made for: the class itself, or the base it shares it with, whose own
+// place for it is what the vbtable's entry 0 says. Null if that base's layout is not known.
+const RecordLayout* vbptr_maker(Sema* s, const RecordLayout* layout) {
+    for (u32 steps = 0; layout != nullptr && layout->shared_vbptr_base.decl != 0; ++steps) {
+        Why why = Why::None;
+        layout = steps == kClassDepth ? nullptr : layout_of(s, layout->shared_vbptr_base.decl, layout->shared_vbptr_base.inst, &why);
+    }
+    return layout;
+}
+
+// How far into an object of class `cls`, of the virtual inheritance model, entry 0 of its vbtable leads: to the class its vbptr
+// was made for, not to the object's start. A pointer to a member that is in no virtual base is kept from there.
+bool vbptr_maker_place(Sema* s, QualType cls, u32* at) {
+    const Type c = canonical_type(s, cls);
+    Why why = Why::None;
+    const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
+    if (layout == nullptr || !(layout->flags & kLayoutVbptr)) return false;
+    const RecordLayout* maker = vbptr_maker(s, layout);
+    if (maker == nullptr || maker->vbptr_offset > layout->vbptr_offset) return false;
+    *at = static_cast<u32>(layout->vbptr_offset - maker->vbptr_offset);
+    return true;
 }
 
 // Where in an object of `layout`'s class the part of class `cls` (itself or a base, found the
@@ -2309,6 +2331,71 @@ Str zero_text(Sema* s, QualType type, Scalar sc) {
 
 Str temp_slot(Emit* e, u32 size, u32 align);
 
+// `v`, a pointer to a member of `from_class`, as one of `to_class`, which is derived from it, both of the virtual inheritance
+// model. One of a member that is in no virtual base (entry 0) moves by `delta` and by where the first class keeps such a pointer
+// from. One of a member of a virtual base names that base by its entry in the other class's vbtable. Null stays null.
+Str virtual_member_moved(Emit* e, Val v, Scalar held, QualType from_class, QualType to_class, i64 delta) {
+    Sema* s = e->s;
+    const Type fc = canonical_type(s, from_class);
+    const Type tc = canonical_type(s, to_class);
+    Why why = Why::None;
+    const RecordLayout* from = layout_of(s, fc.a, fc.d, &why);
+    const RecordLayout* to = layout_of(s, tc.a, tc.d, &why);
+    const RecordLayout* bases[32] = {};
+    u32 count = 0;
+    u32 start = 0;
+    if (from == nullptr || to == nullptr || !collect_vbases(s, from, bases, &count, 32, 0) || !vbptr_maker_place(s, from_class, &start)) {
+        fail(e, "a pointer to a member of a class whose layout is not known");
+        return v.text;
+    }
+    delta += start;
+    const char* ty = reg_type(held);
+    const u32 place = held.lane_float ? 1 : 0;
+    ensure_block(e);
+    Str adjust = temp_name(e);
+    Str entry = temp_name(e);
+    putf(e->out, "  %.*s = extractvalue %s %.*s, %u\n", S(adjust), ty, S(v.text), place);
+    putf(e->out, "  %.*s = extractvalue %s %.*s, %u\n", S(entry), ty, S(v.text), place + 1);
+    Str moved = adjust;
+    if (delta != 0) {
+        Str direct = temp_name(e);
+        Str by = temp_name(e);
+        moved = temp_name(e);
+        putf(e->out, "  %.*s = icmp eq i32 %.*s, 0\n", S(direct), S(entry));
+        putf(e->out, "  %.*s = select i1 %.*s, i32 %lld, i32 0\n", S(by), S(direct), static_cast<long long>(delta));
+        putf(e->out, "  %.*s = add i32 %.*s, %.*s\n", S(moved), S(adjust), S(by));
+    }
+    Str numbered = entry;
+    for (u32 i = 0; i < count; ++i) {
+        u32 before = 0;
+        u32 after = 0;
+        if (!vbtable_index(s, from, bases[i], &before, 0) || !vbtable_index(s, to, bases[i], &after, 0)) {
+            fail(e, "a virtual base whose place in the vbtable is not known");
+            return v.text;
+        }
+        if (before == after) continue;
+        Str same = temp_name(e);
+        Str next = temp_name(e);
+        putf(e->out, "  %.*s = icmp eq i32 %.*s, %u\n", S(same), S(entry), before * 4);
+        putf(e->out, "  %.*s = select i1 %.*s, i32 %u, i32 %.*s\n", S(next), S(same), after * 4, S(numbered));
+        numbered = next;
+    }
+    if (delta == 0 && numbered.data == entry.data) return v.text;
+    Str first = temp_name(e);
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = insertvalue %s %.*s, i32 %.*s, %u\n", S(first), ty, S(v.text), S(moved), place);
+    putf(e->out, "  %.*s = insertvalue %s %.*s, i32 %.*s, %u\n", S(made), ty, S(first), S(numbered), place + 1);
+    if (!held.lane_float) return made;
+    // (A null pointer to a function has entry 0 too: all its fields stay 0.)
+    Str function = temp_name(e);
+    Str is_null = temp_name(e);
+    Str kept = temp_name(e);
+    putf(e->out, "  %.*s = extractvalue %s %.*s, 0\n", S(function), ty, S(v.text));
+    putf(e->out, "  %.*s = icmp eq ptr %.*s, null\n", S(is_null), S(function));
+    putf(e->out, "  %.*s = select i1 %.*s, %s %.*s, %s %.*s\n", S(kept), S(is_null), ty, S(v.text), ty, S(made));
+    return kept;
+}
+
 Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
     Sema* s = e->s;
     Val made = {};
@@ -2327,11 +2414,16 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
         bool down = false;
         if (from_class != to_class && (!class_offset(s, to_class, from_class, &offset, &down) || down)) return fail(e, "a pointer to a member of a class that is not a base, as one of this kind");
         if (from_class == to_class) offset = 0;
-        if (v.scalar.kind == kMember && (v.scalar.bits != made.scalar.bits || offset != 0)) return fail(e, "a pointer to a member of this kind as one of another");
+        if (v.scalar.kind == kMember && (v.scalar.bits != made.scalar.bits || (offset != 0 && made.scalar.bits != (made.scalar.lane_float ? 3 : 2)))) return fail(e, "a pointer to a member of this kind as one of another");
+        // (Kept from where entry 0 of the vbtable leads, in the virtual model.)
+        u32 start = 0;
+        const bool of_virtual = made.scalar.bits == (made.scalar.lane_float ? 3 : 2);
+        if (of_virtual && !vbptr_maker_place(s, to_class, &start)) return fail(e, "a pointer to a member of a class whose layout is not known");
         if (v.scalar.kind == kMember) {
-            made.text = v.text;
+            made.text = of_virtual && from_class != to_class ? virtual_member_moved(e, v, made.scalar, from_class, to_class, static_cast<i64>(offset) - static_cast<i64>(start)) : v.text;
             return made;
         }
+        const long long delta = static_cast<long long>(offset) - static_cast<long long>(start);
         ensure_block(e);
         const char* ty = reg_type(made.scalar);
         Str built = temp_name(e);
@@ -2349,12 +2441,12 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
                 putf(e->out, "  %.*s = extractvalue { ptr, i32 } %.*s, 1\n", S(adjust), S(v.text));
             }
             putf(e->out, "  %.*s = insertvalue %s zeroinitializer, ptr %.*s, 0\n", S(head), ty, S(function));
-            putf(e->out, "  %.*s = add i32 %.*s, %llu\n", S(moved), S(adjust), static_cast<unsigned long long>(offset));
+            putf(e->out, "  %.*s = add i32 %.*s, %lld\n", S(moved), S(adjust), delta);
             putf(e->out, "  %.*s = insertvalue %s %.*s, i32 %.*s, 1\n", S(built), ty, S(head), S(moved));
             putf(e->out, "  %.*s = icmp eq ptr %.*s, null\n", S(is_null), S(function));
         } else {
             putf(e->out, "  %.*s = icmp eq i32 %.*s, -1\n", S(is_null), S(v.text));
-            putf(e->out, "  %.*s = add i32 %.*s, %llu\n", S(moved), S(v.text), static_cast<unsigned long long>(offset));
+            putf(e->out, "  %.*s = add i32 %.*s, %lld\n", S(moved), S(v.text), delta);
             putf(e->out, "  %.*s = insertvalue %s zeroinitializer, i32 %.*s, 0\n", S(built), ty, S(moved));
         }
         made.text = temp_name(e);
@@ -3175,7 +3267,6 @@ void store_table(Emit* e, Str to, const RecordLayout* layout) {
 // the class that tells the object's vbtables apart in their names.
 struct VbptrAt {
     u64 offset;
-    u64 owner_at;
     const RecordLayout* owner;
     Entity named;
 };
@@ -3192,7 +3283,7 @@ static bool collect_vbptrs(Sema* s, const RecordLayout* layout, u64 at, Entity n
             if (*count == 32) return false;
             // (Shared with a base: named as that base's is, by the first base on the way.)
             Entity name = named.decl != 0 ? named : layout->shared_vbptr_base.decl != 0 ? layout->shared_vbptr_base : self;
-            out[(*count)++] = VbptrAt{place, at, layout, name};
+            out[(*count)++] = VbptrAt{place, layout, name};
         }
     }
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
@@ -3329,7 +3420,14 @@ void store_vbptrs(Emit* e, Str to, const RecordLayout* layout) {
             return;
         }
         i64 entries[33] = {};
-        entries[0] = -static_cast<i64>(at.offset - at.owner_at);
+        // (Its place in the class it was made for: a class derived from that one shares it, with the same entry, which a pointer
+        // to a member of the first class reads as no way at all.)
+        const RecordLayout* maker = vbptr_maker(s, at.owner);
+        if (maker == nullptr) {
+            fail(e, "a base whose layout is not known");
+            return;
+        }
+        entries[0] = -static_cast<i64>(maker->vbptr_offset);
         for (u32 k = 0; k < vbases; ++k) {
             u32 index = 0;
             u64 where = 0;
@@ -6948,12 +7046,15 @@ Val member_pair(Emit* e, Val function, u64 adjust, QualType type) {
 }
 
 // The pointer to a member function made of `function` and the adjustment, in the form `held` has: a pair, a
-// virtual inheritance model's three fields ({ function, adjustment, vbtable index 0 }), or the address alone.
-Val member_wrap(Emit* e, Scalar held, Val function, u64 adjust, QualType type) {
+// virtual inheritance model's three fields ({ function, adjustment, 4 times the vbtable's entry }), or the address alone.
+// (`entry` is 0 for a function that is in no virtual base.)
+Val member_wrap(Emit* e, Scalar held, Val function, u64 adjust, u32 entry, QualType type) {
     if (held.kind == kPair) return member_pair(e, function, adjust, type);
     if (held.kind != kMember) return function;
+    u32 start = 0;
+    if (entry == 0 && !vbptr_maker_place(e->s, canonical_type(e->s, type).b, &start)) return fail(e, "a pointer to a member of a class whose layout is not known");
     char* text = static_cast<char*>(arena_push(e->scratch, function.text.len + 64, 1));
-    int len = std::snprintf(text, function.text.len + 64, "{ ptr %.*s, i32 %llu, i32 0 }", S(function.text), static_cast<unsigned long long>(adjust));
+    int len = std::snprintf(text, function.text.len + 64, "{ ptr %.*s, i32 %lld, i32 %u }", S(function.text), static_cast<long long>(adjust) - static_cast<long long>(start), entry * 4);
     Val made = {};
     made.text = Str{text, static_cast<u64>(len)};
     made.type = type;
@@ -7023,15 +7124,17 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
         made.scalar = Scalar{kInt, 32, true};
         if (data_held.kind == kMember) {
             // (The virtual inheritance model: { offset, vbtable index }, 0 for a member that is not in a virtual base.)
+            u32 start = 0;
+            if (!vbptr_maker_place(s, mc.b, &start)) return fail(e, "a pointer to a member of a class whose layout is not known");
             char* pair = static_cast<char*>(arena_push(e->scratch, 48, 1));
-            int pair_len = std::snprintf(pair, 48, "{ i32 %.*s, i32 0 }", len, text);
+            int pair_len = std::snprintf(pair, 48, "{ i32 %lld, i32 0 }", static_cast<long long>(field_offset + static_cast<i64>(base_offset)) - static_cast<long long>(start));
             made.text = Str{pair, static_cast<u64>(pair_len)};
             made.scalar = data_held;
         }
         return made;
     }
     Scalar held = scalar_of(s, type);
-    if (held.kind != kPointer && held.kind != kPair) return fail(e, "a pointer to a member function of a class with a virtual base");
+    if (held.kind != kPointer && held.kind != kPair && !(held.kind == kMember && held.bits == 3)) return fail(e, "a pointer to a member function of a class with a virtual base");
     const Type owner_class = canonical_type(s, mc.b);
     if (owner_class.kind == TypeKind::Closure) {
         // "&F::operator()" of a lambda's F: the lambda's function, which takes the closure's
@@ -7087,6 +7190,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     // (Of a class with more than one base: the function and where the class it is a member of
     // is in the one the pointer names, which "this" is moved by.)
     u64 adjust = 0;
+    u32 entry = 0;
     if (held.kind == kPair || held.kind == kMember) {
         bool down = false;
         QualType owner = type_record(s, tag_key(s, home_scope(p, declared).owner), class_instance(s, declared, inst));
@@ -7097,7 +7201,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     if (!is_virtual) {
         Val made = function_address(e, decl, inst, fn_type);
         made.type = type;
-        return member_wrap(e, held, made, adjust, type);
+        return member_wrap(e, held, made, adjust, entry, type);
     }
     // (The slot may be in a base's table further into the class, as an overrider of that base's
     // function is: "this" is moved to that table too.)
@@ -7105,6 +7209,24 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     u64 table = 0;
     if (!sema_vtable_place(s, declared, class_instance(s, declared, inst), &table, &slot)) return fail(e, "a pointer to a virtual function whose slot is not known");
     if (table != 0 && held.kind != kPair && held.kind != kMember) return fail(e, "a pointer to a virtual function in a base's table");
+    // (A table of a virtual base: found through the object's vbtable, by the base's entry in it.)
+    if (held.kind == kMember) {
+        const Type named = canonical_type(s, mc.b);
+        Why why = Why::None;
+        const RecordLayout* whole = named.kind == TypeKind::Record ? layout_of(s, named.a, named.d, &why) : nullptr;
+        const RecordLayout* own = layout_of(s, home_scope(p, declared).owner, class_instance(s, declared, inst), &why);
+        if (whole == nullptr || own == nullptr) return fail(e, "a pointer to a member of a class whose layout is not known");
+        for (u32 i = own->base_count - own->vbase_count; i < own->base_count; ++i) {
+            const BasePlace base = s->bases.data[own->first_base + i];
+            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+            if (bl == nullptr) return fail(e, "a base whose layout is not known");
+            if (table < base.offset || table - base.offset >= (bl->nv_size != 0 ? bl->nv_size : 1)) continue;
+            if (!vbtable_index(s, whole, bl, &entry, 0)) return fail(e, "a virtual base whose place in the vbtable is not known");
+            table -= base.offset;
+            adjust = 0;
+            break;
+        }
+    }
     adjust += table;
     u64 key = (u64{0x80000000u | class_instance(s, declared, inst)} << 32) | declared;
     Val made = {};
@@ -7113,7 +7235,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     for (u32 i = 0; i < m->static_keys.count; ++i) {
         if (m->static_keys.data[i] != key) continue;
         made.text = m->static_names.data[i];
-        return member_wrap(e, held, made, adjust, type);
+        return member_wrap(e, held, made, adjust, entry, type);
     }
     // The name: the class the function is declared in, and the slot's offset as names write numbers.
     u64 name_at = arena_pos(e->scratch);
@@ -7141,7 +7263,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     for (u32 i = 0; i < m->static_names.count; ++i) {
         if (!str_eq(m->static_names.data[i], name)) continue;
         made.text = m->static_names.data[i];
-        return member_wrap(e, held, made, adjust, type);
+        return member_wrap(e, held, made, adjust, entry, type);
     }
     u64 text_at = arena_pos(e->scratch);
     putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
@@ -7156,7 +7278,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     m->static_definitions.push(text);
     m->static_guards.push(Str{});
     made.text = name;
-    return member_wrap(e, held, made, adjust, type);
+    return member_wrap(e, held, made, adjust, entry, type);
 }
 
 // What declaration `decl`, named by the expression at `node`, means as an operand.
@@ -17161,6 +17283,17 @@ static bool union_from_member(Emit* e, QualType type, u32 init, Str to) {
     return true;
 }
 
+// Whether `given` is class `wanted` or a class derived from it.
+static bool class_or_derived(Sema* s, QualType given, QualType wanted) {
+    given = canonical(s, given & ~kQualMask) & ~kQualMask;
+    wanted = canonical(s, wanted & ~kQualMask) & ~kQualMask;
+    if (given == wanted) return true;
+    if (is_unresolved(s, given) || canonical_type(s, given).kind != TypeKind::Record || canonical_type(s, wanted).kind != TypeKind::Record) return false;
+    u64 offset = 0;
+    bool down = false;
+    return (class_offset(s, given, wanted, &offset, &down) && !down) || in_virtual_base(s, given, wanted);
+}
+
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -17529,10 +17662,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         if (braces.kind == NodeKind::InitList && braces.first != 0 && p->nodes.data[braces.first].next == 0 && p->nodes.data[braces.first].kind != NodeKind::InitList &&
             p->nodes.data[braces.first].kind != NodeKind::Designator) {
             Expr element = body_expr(&e->typer, braces.first);
-            if (element.type != 0 && !is_unresolved(s, element.type) && canonical_type(s, element.type).kind == TypeKind::Record &&
-                (canonical(s, element.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
-                from = braces.first;
-            }
+            if (element.type != 0 && class_or_derived(s, element.type, type)) from = braces.first;
         }
         // ("T x({a, b})", "m({a, b})": the T the list makes, by its own constructor, is the
         // one the copy or the move would be made from, [dcl.init]/17.6.1.)
@@ -17549,7 +17679,9 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             if (!source.is_lvalue) return (void)fail(e, "a copy of a class with virtual bases from a value");
             bool moving = e->moving;
             e->moving = r.implicit == kImplicitMove;
-            call_special(e, type, e->moving ? kSpecialMove : kSpecialCopy, to, source.text, part);
+            // (Of an object of a class derived from this one: its part that is of this class.)
+            const Str held = reference_to(e, source, type);
+            if (e->why == nullptr) call_special(e, type, e->moving ? kSpecialMove : kSpecialCopy, to, held, part);
             e->moving = moving;
             return;
         }
@@ -17883,9 +18015,14 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
     if (n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) {
         // "{}" is zeros, "{x}" with x of the class is x, anything else the fields.
         if (n.first != 0 && n.first == n.last) {
+            // (Or an object of a class derived from it: its part that is of the class, [dcl.init.list]/3.2.)
             Expr only = body_expr(&e->typer, n.first);
-            if (only.type != 0 && canonical(s, only.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
-                value_into(e, n.first, to, type);
+            if (only.type != 0 && class_or_derived(s, only.type, type)) {
+                if (layout->vbase_count != 0 && canonical(s, only.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
+                    construct_into(e, type, n.first, false, to);
+                } else {
+                    value_into(e, n.first, to, type);
+                }
                 return;
             }
         }

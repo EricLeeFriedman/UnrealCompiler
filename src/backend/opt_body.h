@@ -228,6 +228,10 @@ void opt_tail(Opt* o, const Function& f, const View& v);
 bool int_value(const Module* m, Operand o, TypeId t, i64* out);
 // Among the flags of a phi of integers: none of its values is below zero, as of what counts up from nothing.
 constexpr u16 PHI_NOT_NEGATIVE = 1 << 14;
+// And of one that chooses between small numbers, the largest, plus one, in these six bits. (0: not known.)
+constexpr u32 PHI_MOST_SHIFT = 8, PHI_MOST_MASK = 63;
+// The largest an integer may be, as an unsigned number, by how it was made.
+u64 most_of(Opt* o, Body* b, Operand value, TypeId t);
 bool is_not_negative(Opt* o, Body* b, Operand value, TypeId t);
 Operand int_operand(Module* m, TypeId t, i64 value);
 // The answer of an integer compare (P_*) of constants as int_value gives them.

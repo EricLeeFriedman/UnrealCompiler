@@ -1147,6 +1147,13 @@ Operand answer(const Rebuild* r, const Inst& test) {
         if (truth == 0) continue;
         if (const u32 is = follows(r, test, r->out->insts.data[at], truth == 2)) return op_imm(is - 1);
     }
+    // (Of a number without a sign, what is known of it as one with a sign.)
+    i64 with = 0;
+    if ((test.sub == P_ULT || test.sub == P_UGE) && int_value(r->m, test.b, test.type, &with) && with > 0 && is_not_negative(r->o, r->out, test.a, test.type)) {
+        Inst again = test;
+        again.sub = test.sub == P_ULT ? P_SLT : P_SGE;
+        return answer(r, again);
+    }
     return 0;
 }
 
@@ -1788,29 +1795,52 @@ Operand one_value(const Rebuild* r, u32 b, u32 k) {
     return any && !is_there(r, value, b) ? 0 : value;
 }
 
-// Whether phi `i` of `in`, at the head of a loop, starts at no less than zero on each way in and is only added to on each
-// way round.
-bool counts_up(Rebuild* r, u32 b, u32 i) {
+// The largest that `next`, of phi `i` of `in`, may be on the way round that comes from `from` to block `to`, by the test at its end:
+// "next < 4". All ones when it says nothing.
+u64 most_on_way(const Rebuild* r, Operand next, u64 at_first, i64 step, TypeId type, u32 from, u32 to) {
+    const Block& block = r->in.blocks[from];
+    const Inst& end = r->in.insts[block.first_inst + block.inst_count - 1];
+    if (end.op != OP_CONDBR || end.b == end.type || !is_value(end.a)) return ~u64{0};
+    const Inst& test = r->in.insts[op_payload(end.a) - 1];
+    i64 with = 0;
+    if (test.op != OP_ICMP || test.a != next || test.type != type || !int_value(r->m, test.b, type, &with) || with <= 0) return ~u64{0};
+    const u8 p = end.b == to ? test.sub : opposite(test.sub);
+    const u64 end_of_it = static_cast<u64>(with);
+    if (p == P_SLT || p == P_ULT) return end_of_it - 1;
+    if (p == P_SLE || p == P_ULE) return end_of_it;
+    return p == P_NE && step == 1 && at_first < end_of_it ? end_of_it - 1 : ~u64{0};
+}
+
+// What the flags of a phi say of the largest it is given.
+u16 most_flags(u64 most) { return most < PHI_MOST_MASK ? static_cast<u16>((most + 1) << PHI_MOST_SHIFT | PHI_NOT_NEGATIVE) : u16{0}; }
+
+// What is known of phi `i` of `in`, at the head of a loop, as flags of it: it has no sign when it starts at no less than zero on
+// each way in and is only added to on each way round.
+u16 counts_up(Rebuild* r, u32 b, u32 i) {
     const Inst& phi = r->in.insts[i];
     const u32 bits = int_bits(r->m, phi.type);
-    if (bits < 8 || bits > 64) return false;
+    if (bits < 8 || bits > 64 || phi.type == T_PTR) return 0;
     const u32* pairs = r->in.extra + phi.a;
+    u64 most = 0;  // (the ways in come first, below)
+    for (u32 k = 0; k < phi.b; k++) {
+        const Operand v = pairs[2 * k];
+        if (r->g.place[pairs[2 * k + 1]] >= b) continue;  // (or never runs)
+        if (is_value(v) && !r->map[op_payload(v) - 1]) return 0;
+        if (!is_not_negative(r->o, r->out, get(r, v), phi.type)) return 0;
+        most = max_of(most, most_of(r->o, r->out, get(r, v), phi.type));
+    }
+    const u64 at_first = most;
     for (u32 k = 0; k < phi.b; k++) {
         const Operand v = pairs[2 * k];
         const u32 from = r->g.place[pairs[2 * k + 1]];
-        if (from == OPT_NONE) continue;
-        if (from < b) {
-            if (is_value(v) && !r->map[op_payload(v) - 1]) return false;
-            if (!is_not_negative(r->o, r->out, get(r, v), phi.type)) return false;
-            continue;
-        }
-        if (v == op_value(i + 1)) continue;
+        if (from == OPT_NONE || from < b || v == op_value(i + 1)) continue;
         i64 more = 0;
-        if (!is_value(v)) return false;
+        if (!is_value(v)) return 0;
         const Inst& sum = r->in.insts[op_payload(v) - 1];
-        if (sum.op != OP_ADD || !(sum.flags & F_NSW) || sum.a != op_value(i + 1) || !int_value(r->m, sum.b, phi.type, &more) || more < 0) return false;
+        if (sum.op != OP_ADD || !(sum.flags & F_NSW) || sum.a != op_value(i + 1) || !int_value(r->m, sum.b, phi.type, &more) || more < 0) return 0;
+        most = max_of(most, most_on_way(r, v, at_first, more, phi.type, pairs[2 * k + 1], r->g.order.data[b]));
     }
-    return true;
+    return static_cast<u16>(PHI_NOT_NEGATIVE | most_flags(most));
 }
 
 // Whether phi `k` of a block all of whose edges are written is given the same computation on each, of what is there before:
@@ -1835,6 +1865,15 @@ Inst one_computation(const Rebuild* r, u32 b, u32 k) {
         made.flags &= other.flags;
     }
     return made;
+}
+
+// The flags of a phi with these ways in.
+u16 most_given(const Rebuild* r, const u32* words, u32 pairs, TypeId type) {
+    const u32 bits = int_bits(r->m, type);
+    if (bits < 8 || bits > 64 || type == T_PTR) return 0;
+    u64 most = 0;
+    for (u32 e = 0; e < pairs && most < PHI_MOST_MASK; e++) most = max_of(most, most_of(r->o, r->out, words[2 * e], type));
+    return most_flags(most);
 }
 
 void write_phis(Rebuild* r, u32 b, bool header) {
@@ -1862,13 +1901,14 @@ void write_phis(Rebuild* r, u32 b, bool header) {
             u32* words = x->push_n(pairs * 2);
             if (header) {
                 memset(words, 0, u64{pairs} * 8);
-                if (k < r->in_phis[b] && counts_up(r, b, first + k)) r->out->insts.data[at].flags = PHI_NOT_NEGATIVE;
+                if (k < r->in_phis[b]) r->out->insts.data[at].flags = counts_up(r, b, first + k);
                 r->headers.push(HeaderPhi{at, b, k});
             } else {
                 for (u32 e = 0; e < pairs; e++) {
                     words[2 * e] = edge[u64{e} * width + 1 + k];
                     words[2 * e + 1] = edge[u64{e} * width];
                 }
+                r->out->insts.data[at].flags = most_given(r, words, pairs, phi_type(r, b, k));
             }
             value = op_value(at + 1);
         }
@@ -2695,7 +2735,10 @@ bool tests_a_counter(const Rebuild* r) {
         counts[h.inst] = 1;
     }
     for (u32 i = r->in.arg_count; counts && i < r->out->insts.count; i++) {
-        if (insts[i].op == OP_ICMP && insts[i].sub >= P_SGT && is_value(insts[i].a) && counts[op_payload(insts[i].a) - 1] && (insts[i].b == op_imm(0) || insts[i].b == op_imm(-1))) return true;
+        if (insts[i].op != OP_ICMP || !is_value(insts[i].a) || !counts[op_payload(insts[i].a) - 1]) continue;
+        if (insts[i].sub >= P_SGT && (insts[i].b == op_imm(0) || insts[i].b == op_imm(-1))) return true;
+        // (Both ends of a row, joined into one test.)
+        if ((insts[i].sub == P_ULT || insts[i].sub == P_UGE) && !is_value(insts[i].b)) return true;
     }
     return false;
 }

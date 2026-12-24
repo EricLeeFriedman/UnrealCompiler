@@ -325,6 +325,10 @@ Operand put_merged(Clean* c, const Merged& t, u32 loc) {
         test.sub = P_ULT;
         test.b = number(t.count);
     }
+    if (const Operand known = opt_on(c->o, OPT_FOLD) ? fold_inst(c->o, c->out, &test) : 0) {
+        c->again |= !is_value(known);  // (the branch goes one way)
+        return known;
+    }
     return op_value(body_put(c->out, test, loc) + 1);
 }
 
@@ -710,6 +714,7 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                         continue;
                     }
                     u32 at = body_put_for(out, make_inst(OP_PHI, inst.type, 0, 0), loc, i);
+                    out->insts.data[at].flags = inst.flags & (PHI_NOT_NEGATIVE | PHI_MOST_MASK << PHI_MOST_SHIFT);
                     phis.push(PhiPatch{at, i, b});
                     c->map[i] = op_value(at + 1);
                     continue;

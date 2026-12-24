@@ -201,7 +201,8 @@ several loads or stores want it, that happens once (`under_index`).
 **Loaded with their sign.** A number that is loaded and used with its sign in more bits as well, as a count is that is compared and
 then indexes something, is loaded with `movsx` or `movsxd` and kept once (`widen_loads`).
 
-**Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. When none is,
+**Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. What the next call is passed is made in that argument's
+register, also where a variable has it in this block, if none has before the call (`is_free_to_call`). When none is,
 the value goes to memory that is not used for the longest time (`used_last`, up to 48 instructions ahead). For vectors
 and floating point there are only five such registers, so a block that puts values in memory again and again, or one
 in a loop, gets a callee-saved one more each time (`more_xmms`); and a value that is in memory is read from there by

@@ -2156,6 +2156,57 @@ bool simple_declarator(Sema* s, u32 decl, Tok* op) {
     return false;
 }
 
+static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool skip_templates = false);
+
+// "auto (*q)(int) = f;" where several functions are f: the type of the one whose parameters are those
+// written, [dcl.type.auto.deduct] with [over.over]. 0 type if it is not one such name, or not one function.
+static Expr function_by_parameters(Sema* s, u32 decl, u32 params_at) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    u32 named = p->decls.data[decl].init;
+    for (u32 steps = 0; named != 0 && steps < 8; ++steps) {
+        const Node& n = p->nodes.data[named];
+        const bool around = (n.kind == NodeKind::Paren || (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp) || n.kind == NodeKind::InitList) && n.first != 0;
+        if (!around) break;
+        named = n.first;
+    }
+    if (sx == nullptr || named == 0 || p->nodes.data[named].kind != NodeKind::Name || p->nodes.data[named].ref == 0) return Expr{};
+    QualType written[8] = {};
+    u32 written_count = 0;
+    const u32 close = skip_group(s, params_at, sx->decl_end) - 1;
+    for (u32 tok = params_at + 1, from = params_at + 1; tok <= close; ++tok) {
+        if (tok < close && (tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LSquare))) {
+            tok = skip_group(s, tok, close) - 1;
+        } else if (tok_is(s, tok, Tok::Less)) {
+            const u32 after = skip_template_args(s, tok);
+            if (after > tok && after <= close) tok = after - 1;
+        } else if (tok == close || tok_is(s, tok, Tok::Comma)) {
+            if (tok == from) break;  // ("()")
+            if (written_count == 8) return Expr{};
+            const QualType type = read_type_id(s, from, tok, Env{0, decl});
+            if (type == 0 || is_unresolved(s, type)) return Expr{};
+            written[written_count++] = canonical(s, type) & ~kQualMask;
+            from = tok + 1;
+        }
+    }
+    u32 fns[8] = {};
+    u32 count = 0;
+    if (!function_overloads(s, p->nodes.data[named].ref, fns, &count, true)) return Expr{};
+    Expr found = {};
+    u32 matched = 0;
+    for (u32 i = 0; i < count; ++i) {
+        const QualType type = decl_type(s, fns[i], 0);
+        if (type == 0 || is_unresolved(s, type)) return Expr{};
+        const Type f = canonical_type(s, type);
+        bool same = f.kind == TypeKind::Function && f.c == written_count;
+        for (u32 k = 0; same && k < written_count; ++k) same = (canonical(s, s->type_lists.data[f.b + k]) & ~kQualMask) == written[k];
+        if (!same) continue;
+        ++matched;
+        found = lvalue(canonical(s, type) & ~kQualMask);
+    }
+    return matched == 1 ? found : Expr{};
+}
+
 // "auto (*p)[3]", "auto (&r)[3]" and "auto (&&r)[3]": a pointer or a reference to an array of
 // auto, whose bound is written. `op` is the '*', '&' or '&&'.
 static bool paren_array_declarator(Sema* s, u32 decl, Tok* op) {
@@ -2629,6 +2680,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
         op = Tok::Star;
     }
     Expr e = auto_source(t, decl, depth);
+    if (e.type == 0 && (function_pointer || function_reference)) e = function_by_parameters(s, decl, s->p->decls.data[decl].tok + 2);
     if (e.type == 0) return unknown();
     const Type c = canonical_type(s, e.type);
     if (member_pointer) {
@@ -5213,7 +5265,6 @@ static void report_deprecated_use(Typer* t, u32 tok, u32 decl) {
     sema_report(s, tok, DiagSeverity::Warning, DiagCode::DeprecatedDeclaration);
 }
 
-static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool skip_templates = false);
 
 Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 decl = 0;
@@ -7706,6 +7757,31 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     return e;
 }
 
+// The one type of every innermost initializer of the lists in braces at `node`, and in *deep how many
+// braces are around each: 0 where the types or the depths differ, or a part is not followed.
+static QualType list_leaf_type(Typer* t, u32 node, u32 depth, u32* deep, u32* budget) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    QualType found = 0;
+    *deep = 0;
+    for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next) {
+        if (*budget == 0 || depth > 8 || p->nodes.data[item].kind == NodeKind::Pack || p->nodes.data[item].kind == NodeKind::Designator) return 0;
+        --*budget;
+        u32 below = 0;
+        QualType type = 0;
+        if (p->nodes.data[item].kind == NodeKind::InitList) {
+            type = list_leaf_type(t, item, depth + 1, &below, budget);
+        } else {
+            const Expr one = type_expr(t, item, depth + 1);
+            type = one.type != 0 && !is_unresolved(s, one.type) && !one.is_list && one.bit_width == 0 ? canonical(s, one.type) & ~kQualMask : 0;
+        }
+        if (type == 0 || (found != 0 && (type != found || below + 1 != *deep))) return 0;
+        found = type;
+        *deep = below + 1;
+    }
+    return found;
+}
+
 // An argument that is a list in braces, "f({a, b})": no type of its own (void), with the first
 // initializer's type and whether all are of it, which judge the conversions it may have. No
 // type at all where an initializer's pack is not followed.
@@ -7812,6 +7888,15 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         }
     }
     list.list_count = static_cast<u8>(items < 255 ? items : 255);
+    if (list.list_lists != 0 && list.list_rows == 0 && !uniform) {
+        u32 deep = 0;
+        u32 budget = 64;
+        const QualType leaf = list_leaf_type(t, node, depth, &deep, &budget);
+        if (leaf != 0 && deep >= 3) {
+            list.list_deep = leaf;
+            list.list_depth = static_cast<u8>(deep);
+        }
+    }
     if (items != 1) {
         list.list_zero = false;
         list.list_literal = false;
@@ -9421,7 +9506,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (ct.kind != TypeKind::Function || templates_at >= ct.c) return by_count;
         QualType param = canonical(s, s->type_lists.data[ct.b + templates_at]) & ~kQualMask;
         const Type pt = type_of(s, param);
-        QualType function = pt.kind == TypeKind::Pointer || pt.kind == TypeKind::MemberPointer ? canonical(s, pt.a) & ~kQualMask : 0;
+        // (Or a reference to a function, "int use(int (&f)(int)); use(id)".)
+        QualType function = pt.kind == TypeKind::Pointer || pt.kind == TypeKind::MemberPointer || pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef ? canonical(s, pt.a) & ~kQualMask : 0;
         u32 picked = 0;
         u32 picked_inst = 0;
         if (function == 0 || !template_function_for(s, args[templates_at].address_set, args[templates_at].address_inst, function, &picked, &picked_inst)) return by_count;

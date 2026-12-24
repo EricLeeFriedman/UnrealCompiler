@@ -5822,6 +5822,17 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     element.category = kLvalue;
                     if (deduce_from_argument(&d, inner, element)) continue;
                 }
+                // (Three deep and more: as many std::initializer_list as there are braces.)
+                if (actual.list_deep != 0) {
+                    QualType innermost = of;
+                    u32 braces = 1;
+                    for (QualType next = 0; braces < 8 && (next = initializer_list_element(s, innermost)) != 0; ++braces) innermost = next;
+                    if (braces == actual.list_depth) {
+                        Expr element = expr_of_declared(s, actual.list_deep, false);
+                        element.category = kLvalue;
+                        if (deduce_from_argument(&d, innermost, element)) continue;
+                    }
+                }
             }
             if (const int made = deduce_array_from_list(&d, param, actual); made != 0) {
                 if (made < 0) return 0;

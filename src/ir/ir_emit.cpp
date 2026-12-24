@@ -4925,6 +4925,7 @@ void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 co
 // The value of `node` as a variable, member or parameter of type `target` is given it. `direct`: in "x(a)" or "x{a}", where an
 // object's explicit conversion function is one to choose too.
 Val rvalue_for(Emit* e, u32 node, QualType target, bool direct = false);
+Val function_bound(Emit* e, u32 init, QualType referred);
 static Expr as_returned(Emit* e, u32 node, Expr source);
 
 // The type of the temporary that the list `list` makes for a reference to the array `type`: with
@@ -7080,6 +7081,20 @@ static bool anonymous_member_defaults(Sema* s, const RecordLayout* layout, u64 b
         for (u32 b = 0; b < width_bytes; ++b) bytes[bits / 8 + b] = static_cast<u8>(value.bits >> (8 * b));
     }
     return true;
+}
+
+// What a reference to a function is given, one way everywhere one is bound: the function's address, as a
+// pointer to that type would be given, which picks a template's instance and takes a noexcept function
+// for a type that may throw.
+Val function_bound(Emit* e, u32 init, QualType referred) {
+    const Parser* p = e->s->p;
+    while (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && p->nodes.data[p->nodes.data[init].first].next == 0) {
+        init = p->nodes.data[init].first;
+    }
+    // (An object of a class is converted by its own conversion function, "F& r = s;" with "operator F&()".)
+    const Expr given = body_expr(&e->typer, init);
+    if (given.type != 0 && !is_unresolved(e->s, given.type) && canonical_type(e->s, given.type).kind == TypeKind::Record) return with_address(e, expr(e, init));
+    return rvalue_for(e, init, type_pointer(e->s, canonical(e->s, referred) & ~kQualMask), false);
 }
 
 Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
@@ -11883,7 +11898,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             }
             if (e->why != nullptr) return Val{};
             if (to_function) {
-                Val function = with_address(e, given_here != nullptr ? given_here[at] : expr(e, arg));
+                Val function = given_here != nullptr ? with_address(e, given_here[at]) : function_bound(e, arg, canonical_type(s, param).a);
                 if (e->why != nullptr) return Val{};
                 if (!function.is_lvalue && function.scalar.kind != kPointer) return fail(e, "a reference to a function bound to something else");
                 Val referred = {};
@@ -17767,13 +17782,19 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     const u32 operand = e->variable_members && e->static_members.len == 0 ? extended_operand(e, init) : 0;
     e->extend_node = operand;
     e->extended_at = Str{};
-    Val object = expr(e, init);
+    const bool names_function = canonical_type(s, canonical_type(s, field_type).a).kind == TypeKind::Function;
+    Val object = names_function ? function_bound(e, init, canonical_type(s, field_type).a) : expr(e, init);
     const Str extended_at = e->extended_at;
     e->extend_node = outer_node;
     e->extended_at = outer_at;
     e->place_of = outer_place;
     if (e->why != nullptr) return;
     QualType referred = canonical(s, canonical_type(s, field_type).a);
+    if (names_function && object.scalar.kind == kPointer) {
+        ensure_block(e);
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(object.text), S(address));
+        return;
+    }
     // (A bit-field, or an object of another type than the one referred to, "{ Int32, Mask.Bit }"
     // for a "const int64&" and a "const int&": its value, which a temporary is made of below.
     // [dcl.init.ref]/5.4)
@@ -23084,7 +23105,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         // (A reference to a function is given its address, as a pointer to it would be: which of a
         // template's instances, and a noexcept one for a type that may throw.)
         const bool names_function = canonical_type(s, referred).kind == TypeKind::Function;
-        Val object = names_function ? rvalue_for(e, init, type_pointer(s, referred), false) : with_address(e, expr(e, init));
+        Val object = names_function ? function_bound(e, init, referred) : with_address(e, expr(e, init));
         e->extend_node = 0;
         e->place_of = outer_place;
         if (e->why != nullptr) return;
@@ -24888,7 +24909,10 @@ void statement_inner(Emit* e, u32 node) {
                 e->place_of = named_place != 0 && names_referred_type(e, named_place, canonical_type(s, e->result).a) ? named_place : 0;
                 // (A list made a number or a pointer of another type: that value.)
                 const bool made_of_list = p->nodes.data[returned].kind == NodeKind::InitList && scalar_of(s, canonical_type(s, e->result).a).kind != kNone;
-                Val object = made_of_list ? rvalue_for(e, returned, canonical_type(s, e->result).a & ~kQualMask) : with_address(e, expr(e, returned));
+                const bool names_function = canonical_type(s, canonical_type(s, e->result).a).kind == TypeKind::Function;
+                Val object = made_of_list ? rvalue_for(e, returned, canonical_type(s, e->result).a & ~kQualMask)
+                             : names_function ? function_bound(e, returned, canonical_type(s, e->result).a)
+                                              : with_address(e, expr(e, returned));
                 e->place_of = outer_place;
                 if (e->why != nullptr) return;
                 // (A function, "F& pick() { return c ? f : g; }": its address, the value its name is.)
@@ -27622,8 +27646,10 @@ Val lambda_expr(Emit* e, u32 node) {
             const Node& in = p->nodes.data[init];
             if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) init = in.first;
             if (c.by_ref) {
-                Val referred = with_address(e, expr(e, init));
+                const Type captured = cc.kind == TypeKind::LValueRef || cc.kind == TypeKind::RValueRef ? canonical_type(s, cc.a) : cc;
+                Val referred = captured.kind == TypeKind::Function ? function_bound(e, init, cc.kind == TypeKind::Function ? c.type : cc.a) : with_address(e, expr(e, init));
                 if (e->why != nullptr) return Val{};
+                if (captured.kind == TypeKind::Function && referred.scalar.kind == kPointer) referred.is_lvalue = true;
                 if (!referred.is_lvalue) return fail(e, "a lambda's capture by reference of a value");
                 ensure_block(e);
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(referred.text), S(field));
@@ -32189,7 +32215,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         // (A function, or a template's name for one of its instances: its address.)
         const bool names_function = canonical_type(s, referred).kind == TypeKind::Function && in.kind != NodeKind::InitList;
         if (names_function) {
-            bound = rvalue_for(e, single, type_pointer(s, referred), false).text;
+            bound = function_bound(e, single, referred).text;
         } else if (binds && !per_thread && typed.category == kXvalue) {
             // (A member of an object made here, "const T& R = Pr{5, T{5}}.y;": that object lives
             // as long as the reference.)

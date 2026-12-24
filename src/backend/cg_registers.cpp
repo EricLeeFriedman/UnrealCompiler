@@ -234,7 +234,11 @@ bool is_given(const FnCg* c, u32 phi, u32 value, u32 at) {
 // Whether variables n and m can have one register although both are live at `at`, where n starts to be and m ends.
 bool may_meet(FnCg* c, u32 n, u32 m, u32 at) {
     const u32 made = c->vars[n].inst, ends = c->vars[m].inst;
-    return made == at ? c->insts[at].op != OP_PHI && at >= c->f->arg_count && reads_first(c, at) : is_given(c, made, ends, at);
+    if (made != at) return is_given(c, made, ends, at);
+    const Inst& inst = c->insts[at];
+    if (inst.op == OP_PHI || at < c->f->arg_count) return false;
+    // (What writes over one of its operands may do so for good.)
+    return reads_first(c, at) || (made_in_place(c, inst) && is_vector(c, inst.type) && first_operand(c, inst) == op_value(ends + 1));
 }
 
 // The registers of `set` that something else is in where the variable at hand is live.
@@ -347,7 +351,8 @@ u32 registers_named(FnCg* c, const Inst& inst) {
         case OP_CALL: {
             const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
             const u32 which = called_intrinsic(c, call);
-            if (intrinsic_ignores_arguments(which)) return 0;
+            if (which && (intrinsic_ignores_arguments(which) || copied_in_place(c, call, which))) return 0;
+            if (const u32 named = intrinsic_x86_registers(which); named != ~0u) return named;
             const u32 kind = which && call->arg_count ? intrinsic_lane_kind(which) : u32{LN_NONE};
             if (kind == LN_NONE) return LENT;
             const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
@@ -357,6 +362,10 @@ u32 registers_named(FnCg* c, const Inst& inst) {
                 if (kind == LN_COPYSIGN) return reg_bit(XMM0) | reg_bit(XMM1);
                 return kind == LN_FMULADD ? reg_bit(XMM0) | reg_bit(XMM1) | reg_bit(XMM2) : LENT;
             }
+            if (ti.kind == TY_VECTOR && ti.cls == C_XMM && !is_mask(ti)) {
+                const VecInfo v = lanes_of(c, args->type);
+                return has_sse_lanes(v) && sse_lanes(c, kind, v, NO_REG, NO_REG, NO_REG, NO_REG) ? 0 : LENT;
+            }
             if (ti.kind != TY_INT || ti.cls != C_GPR) return LENT;
             if ((ti.bits == 32 || ti.bits == 64) && kind == LN_CTPOP && has_feature(c, FA_POPCNT)) return 0;
             i64 poison = 0, by = 0;
@@ -364,13 +373,14 @@ u32 registers_named(FnCg* c, const Inst& inst) {
             if ((ti.bits == 32 || ti.bits == 64) && (kind == LN_CTTZ || kind == LN_CTLZ) && const_int(c, args[1].value, args[1].type, &poison) && poison) return 0;
             return reg_bit(RAX) | reg_bit(RCX) | reg_bit(RDX) | reg_bit(R8);
         }
-        case OP_SELECT: return is_vector(c, inst.type) ? LENT : 0;
+        case OP_SELECT: return !is_vector(c, inst.type) ? 0 : vector_asks_first(c, inst) ? reg_bit(XMM0) : LENT;
+        case OP_EXTRACTELEMENT: case OP_INSERTELEMENT: case OP_SHUFFLEVECTOR: return vector_asks_first(c, inst) ? 0 : LENT;
         default: break;
     }
     if (inst.op < OP_ADD || inst.op > OP_BITCAST) return LENT;
     const TyInfo ti = type_info(c, inst.type);
     if (ti.cls == C_MEM || ti.kind == TY_HALF || inst.op == OP_FREM) return LENT;
-    if (ti.kind == TY_VECTOR) return inst.op < OP_FADD || inst.op > OP_FDIV ? LENT : 0;
+    if (ti.kind == TY_VECTOR) return vector_asks_first(c, inst) ? 0 : LENT;
     if (inst.op >= OP_UDIV && inst.op <= OP_SREM) return reg_bit(RAX) | reg_bit(RDX);
     if (inst.op == OP_SHL || inst.op == OP_LSHR || inst.op == OP_ASHR) {
         i64 by = 0;
@@ -378,7 +388,8 @@ u32 registers_named(FnCg* c, const Inst& inst) {
     }
     if (inst.op < OP_TRUNC) return 0;
     const TyInfo from = type_info(c, inst.b);
-    return from.cls == C_MEM || from.kind == TY_HALF || from.kind == TY_VECTOR ? LENT : 0;
+    if (from.kind == TY_VECTOR) return vector_asks_first(c, inst) ? 0 : LENT;
+    return from.cls == C_MEM || from.kind == TY_HALF ? LENT : 0;
 }
 
 // Those of `set` that are left when `wanted` of the registers `all` are kept back: first where no argument arrives.

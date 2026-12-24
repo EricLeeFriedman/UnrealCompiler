@@ -5,10 +5,10 @@
 
 Makes modules of functions that each do one operation (arithmetic, a compare, a select, a cast, a
 shuffle, an insert or extract, an intrinsic) on vectors of random elements and length, or many in a
-loop with more values than there are registers, for a
+loop with more values than there are registers, or in one another's results, for a
 processor with SSE2 alone, with SSSE3 and with SSE4.2, and a program that gives each of them numbers
 with the hard cases among them and prints what comes out. The interpreter says what is right; our code
-generator must print the same, and so must LLVM when there is a clang of version 20 or later
+generator must print the same, with our optimizer before it and without, and so must LLVM when there is a clang of version 20 or later
 ($UCC_LLVM_CLANG, ~/llvm20/bin/clang, or clang-20 or clang on PATH).
 """
 import os
@@ -204,6 +204,149 @@ class Maker:
         self.names.append("loop")
         body = "\n  ".join(text + stores)
         self.functions.append(f"define void @f{len(self.functions)}(ptr %out, ptr %a, ptr %b, ptr %c) #0 {{\n  {body}\n  ret void\n}}")
+
+    def add_tangle(self):
+        """Many operations on 16 bytes one after another, read as one type and then as another, as SSE code does it: shuffles
+        of shuffles, lanes chosen with masks, bits of constants, elements taken out and put in, halves made wider."""
+        rng, lines, made = self.rng, [], []
+        kinds = [(elem, 128 // BITS[elem]) for elem in INTS + FLOATS]
+        def new(elem, n, text):
+            name = f"%t{len(lines)}"
+            lines.append(f"{name} = {text}")
+            made.append((name, elem, n))
+            return name
+        def as_type(value, elem, n):
+            name, had, count = value
+            if had == elem:
+                return name
+            lines.append(f"%t{len(lines)} = bitcast {self.vector(had, count)} {name} to {self.vector(elem, n)}")
+            return f"%t{len(lines) - 1}"
+        def pick(elem, n, constant=0.0):
+            if rng.random() < constant:
+                return "zeroinitializer" if rng.random() < 0.3 else "<" + ", ".join([f"{elem} -1"] * n) + ">" if elem in INTS and rng.random() < 0.3 else self.constant(elem, n)
+            return as_type(made[max(rng.randrange(len(made)), rng.randrange(len(made)))], elem, n)
+        def scalar(elem, n):
+            """A number that is no NaN: which one arithmetic gives, nobody promises."""
+            whole = f"i{BITS[elem]}"
+            v = pick(whole, n)
+            k = len(lines)
+            lines.extend([f"%w{k} = extractelement {self.vector(whole, n)} {v}, i64 {rng.randrange(n)}", f"%m{k} = and {whole} %w{k}, 1023", f"%f{k} = uitofp {whole} %m{k} to {elem}",
+                          f"%s{k} = {rng.choice(('fadd', 'fmul', 'fsub'))} {elem} %f{k}, {rng.choice(('0.5', '-2.0', f'%f{k}'))}"])
+            return f"%s{k}"
+        for k in range(rng.randrange(2, 5)):
+            elem, n = rng.choice(kinds)
+            lines.append(f"%a{k} = getelementptr i8, ptr {rng.choice(('%a', '%b', '%c'))}, i64 {16 * rng.randrange(8)}")
+            new(elem, n, f"load {self.vector(elem, n)}, ptr %a{k}, align {rng.choice((1, 16))}")
+        # Some of it is only done at times, or three times over: values that live from block to block.
+        ways, block, flow = [], "entry", rng.random() < 0.5
+        def enter(k):
+            nonlocal block
+            name, elem, n = rng.choice(made)
+            if rng.random() < 0.4:
+                lines.extend([f"br label %l{k}", f"l{k}:", f"%i{k} = phi i32 [ 0, %{block} ], [ %i{k}.more, %e{k} ]",
+                              f"%p{k} = phi {self.vector(elem, n)} [ {name}, %{block} ], [ %p{k}.more, %e{k} ]"])
+                made.append((f"%p{k}", elem, n))
+                ways.append(("loop", k, None, block, elem, n))
+                block = f"l{k}"
+            else:
+                lines.extend([f"%b{k}.at = getelementptr i8, ptr %c, i64 {rng.randrange(100)}", f"%b{k}.n = load i8, ptr %b{k}.at", f"%b{k} = icmp slt i8 %b{k}.n, {rng.choice((1, 100))}",
+                              f"br i1 %b{k}, label %y{k}, label %j{k}", f"y{k}:"])
+                ways.append(("if", k, len(made), block, elem, n, name))
+                block = f"y{k}"
+        def leave():
+            nonlocal block
+            way = ways.pop()
+            _, k, before, came, elem, n = way[:6]
+            t, last = self.vector(elem, n), as_type(made[-1], elem, n)
+            if way[0] == "loop":
+                lines.extend([f"br label %e{k}", f"e{k}:", f"%p{k}.more = bitcast {t} {last} to {t}", f"%i{k}.more = add i32 %i{k}, 1", f"%i{k}.end = icmp eq i32 %i{k}.more, 3",
+                              f"br i1 %i{k}.end, label %j{k}, label %l{k}", f"j{k}:"])
+            else:
+                lines.extend([f"br label %j{k}", f"j{k}:", f"%p{k} = phi {t} [ {way[6]}, %{came} ], [ {last}, %{block} ]"])
+                del made[before:]
+                made.append((f"%p{k}", elem, n))
+            block = f"j{k}"
+        for step in range(rng.randrange(4, 20)):
+            if flow and len(ways) < 3 and rng.random() < 0.25:
+                enter(f".{step}")
+            elif ways and rng.random() < 0.3:
+                leave()
+            what = rng.randrange(12)
+            elem, n = rng.choice(kinds)
+            t = self.vector(elem, n)
+            if what <= 3:
+                if rng.random() < 0.6:
+                    elem, n = rng.choice((("float", 4), ("i32", 4)))
+                    t = self.vector(elem, n)
+                shape = rng.randrange(5)
+                lanes = [[rng.randrange(2 * n) for _ in range(n)], [k // 2 + n * (k & 1) for k in range(n)], [n // 2 + k // 2 + n * (k & 1) for k in range(n)],
+                         [k % (n // 2) + (n if k >= n // 2 else 0) for k in range(n)], [rng.randrange(n)] * n][shape]
+                new(elem, n, f"shufflevector {t} {pick(elem, n)}, {t} {pick(elem, n, 0.2)}, <{n} x i32> <{', '.join(f'i32 {k}' for k in lanes)}>")
+            elif what <= 5:
+                elem, n = rng.choice(kinds[:4])
+                t = self.vector(elem, n)
+                new(elem, n, f"{rng.choice(('and', 'or', 'xor'))} {t} {pick(elem, n, 0.1)}, {pick(elem, n, 0.5)}")
+            elif what <= 8:
+                # Lanes chosen: by the bits of a mask, whichever way it is written.
+                x, y = pick(elem, n), pick(elem, n, 0.2)
+                k = len(lines)
+                op = f"fcmp {rng.choice(('olt', 'ole', 'oeq', 'une', 'uge'))}" if elem in FLOATS else f"icmp {rng.choice(('eq', 'sgt', 'ult', 'sle'))}"
+                lines += [f"%c{k} = {op} {t} {x}, {y}", f"%m{k} = sext <{n} x i1> %c{k} to <{n} x i{BITS[elem]}>"]
+                kind, count = rng.choice(kinds[:4])
+                v = self.vector(kind, count)
+                m = as_type((f"%m{k}", f"i{BITS[elem]}", n), kind, count)
+                yes, no = pick(kind, count, 0.3), pick(kind, count, 0.3)
+                swap = lambda a, b: f"{a}, {b}" if rng.random() < 0.5 else f"{b}, {a}"
+                if rng.random() < 0.5:
+                    lines += [f"%x{k} = xor {v} {swap(yes, no)}", f"%y{k} = and {v} {swap(m, f'%x{k}')}"]
+                    new(kind, count, f"xor {v} {swap(no, f'%y{k}')}")
+                else:
+                    ones = "<" + ", ".join([f"{kind} -1"] * count) + ">"
+                    lines += [f"%x{k} = and {v} {swap(m, yes)}", f"%n{k} = xor {v} {swap(m, ones)}", f"%y{k} = and {v} {swap(f'%n{k}', no)}"]
+                    new(kind, count, f"or {v} {swap(f'%x{k}', f'%y{k}')}")
+            elif what == 9 and rng.random() < 0.4:
+                # Put together from numbers of two sizes.
+                k = len(lines)
+                wide, narrow = rng.choice((("i64", "i32"), ("i64", "i16"), ("i32", "i16"), ("i32", "i8")))
+                n, m = 128 // BITS[wide], 128 // BITS[narrow]
+                at, rest = rng.randrange(n), [j for j in range(m)]
+                lines += [f"%l{k} = load {wide}, ptr {rng.choice(('%a', '%b', '%c'))}, align 1", f"%z{k} = insertelement {self.vector(wide, n)} undef, {wide} %l{k}, i64 {at}",
+                          f"%y{k}.0 = bitcast {self.vector(wide, n)} %z{k} to {self.vector(narrow, m)}"]
+                rest = [j for j in range(m) if j // (m // n) != at]
+                for j, lane in enumerate(rest):
+                    lines += [f"%n{k}.{j} = trunc {wide} %l{k} to {narrow}" if rng.random() < 0.5 else f"%n{k}.{j} = load {narrow}, ptr %a, align 1",
+                              f"%y{k}.{j + 1} = insertelement {self.vector(narrow, m)} %y{k}.{j}, {narrow} %n{k}.{j}, i64 {lane}"]
+                made.append((f"%y{k}.{len(rest)}", narrow, m))
+            elif what == 9:
+                elem, n = rng.choice((("float", 4), ("double", 2)))
+                t = self.vector(elem, n)
+                s = scalar(elem, n)
+                base = "undef" if rng.random() < 0.4 else pick(elem, n, 0.2)
+                at = rng.randrange(n) if base != "undef" else 0
+                lines.append(f"%i{len(lines)} = insertelement {t} {base}, {elem} {s}, i64 {at}")
+                if base == "undef":
+                    new(elem, n, f"shufflevector {t} %i{len(lines) - 1}, {t} {pick(elem, n, 0.2)}, <{n} x i32> <{', '.join(f'i32 {rng.choice((0, 0, n, n + 1))}' for _ in range(n))}>")
+                else:
+                    made.append((f"%i{len(lines) - 1}", elem, n))
+            else:
+                source, to, op = rng.choice((("i8", "i16", "zext"), ("i8", "i32", "sext"), ("i16", "i32", "zext"), ("i16", "i32", "sext"), ("i32", "i64", "zext"), ("i32", "double", "sitofp"), ("float", "double", "fpext")))
+                n, m = 128 // BITS[source], 128 // BITS[to]
+                x = pick(source, n)
+                if op == "fpext":  # (no NaN, whose bits the conversion may change)
+                    lines += [f"%o{len(lines)} = fcmp ord <4 x float> {x}, {x}"]
+                    lines += [f"%q{len(lines)} = select <4 x i1> %o{len(lines) - 1}, <4 x float> {x}, <4 x float> zeroinitializer"]
+                    x = f"%q{len(lines) - 1}"
+                first = rng.choice((0, 0, n - m))
+                lines.append(f"%h{len(lines)} = shufflevector {self.vector(source, n)} {x}, {self.vector(source, n)} undef, <{m} x i32> <{', '.join(f'i32 {first + k}' for k in range(m))}>")
+                new(to, m, f"{op} {self.vector(source, m)} %h{len(lines) - 1} to {self.vector(to, m)}")
+        while ways:
+            leave()
+        stores = []
+        for k, value in enumerate([made[-1]] + [rng.choice(made) for _ in range(3)]):
+            stores += [f"%o{k}.at = getelementptr i8, ptr %out, i64 {16 * k}", f"store {self.vector(*value[1:])} {value[0]}, ptr %o{k}.at, align 1"]
+        self.names.append("tangle")
+        body = "\n  ".join(lines + stores)
+        self.functions.append(f"define void @f{len(self.functions)}(ptr %out, ptr %a, ptr %b, ptr %c) #0 {{\nentry:\n  {body}\n  ret void\n}}")
 
     # Each gives (the instruction, the type of its result, the element it is of).
 
@@ -493,7 +636,7 @@ def one_module(seed, level, backend, objrun, clang, work):
     """What went wrong, or None."""
     maker = Maker(random.Random(seed * 10 + level), FEATURES[level])
     for k in range(FUNCTIONS):
-        maker.add_loop() if k % 5 == 0 else maker.add()
+        maker.add_loop() if k % 5 == 0 else maker.add_tangle() if k % 5 == 1 else maker.add()
     base = os.path.join(work, f"vector-{seed}-{level}")
     with open(base + ".ll", "w", encoding="utf-8") as f:
         f.write(maker.module())
@@ -508,6 +651,8 @@ def one_module(seed, level, backend, objrun, clang, work):
         right = run(objrun, base + ".ll")
         run(backend, "compile", base + ".ll", "-o", base + ".ours.obj")
         results = {"our code generator": run(objrun, base + ".ours.obj")}
+        run(backend, "compile", "--opt", base + ".ll", "-o", base + ".opt.obj")
+        results["our optimizer"] = run(objrun, base + ".opt.obj")
         if clang:
             run(clang, "--target=x86_64-pc-windows-msvc", "-O1", "-w", "-c", "-x", "ir", base + ".ll", "-o", base + ".llvm.obj")
             results["LLVM"] = run(objrun, base + ".llvm.obj")

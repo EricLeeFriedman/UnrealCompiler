@@ -287,6 +287,7 @@ enum : u8 {
     BF_LOOP = 4,       // where a loop starts that has no other in it: its code is aligned
     BF_LOOP_CONSTS = 8,  // loads the constants of the loop that comes after it
     BF_SHIFTS = 16,    // shifts by a number that is not constant, which has to be in rcx
+    BF_PASSED = 32,    // has no code: the block before it goes to the one after it
 };
 
 // ---- failure --------------------------------------------------------------------------------------
@@ -319,6 +320,10 @@ inline bool is_vector(FnCg* c, TypeId t) { return c->m->types.data[t].kind == TY
 // ---- analysis (cg_analyze.cpp) --------------------------------------------------------------------
 
 void analyze(FnCg* c);
+// The operand whose register an instruction would like for its result.
+Operand first_operand(FnCg* c, const Inst& inst);
+// Whether the result is made in the register of the first operand: any other costs a move.
+bool made_in_place(FnCg* c, const Inst& inst);
 // (cg_registers.cpp) Gives registers to the variables that matter most. `exact`: a value has its own
 // only where `uses` say that it is live, and else in every block from its first to its last.
 void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const Loop> loops);
@@ -561,6 +566,28 @@ void bits_to_mask(FnCg* c, Reg to, Reg bits, u32 count);
 // (cg_shuffle.cpp) The bytes of `to`, each from x (0 to 15) or y (16 to 31), or any (0xFF). `to` may be x, not y.
 // False, and nothing done, when it would be no better than through memory. Changes XSCRATCH and SCRATCH.
 bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* bytes, bool y_is_zero);
+// What a shuffle of up to 8 bytes takes from one vector in a register: what makes the lanes wider can read them there.
+struct VectorPart {
+    Operand vector;
+    TypeId type;    // the vector's
+    bool low;       // they are its lowest, as they are there
+    u8 bytes[16];   // or these, as shuffle_bytes has them
+};
+UC_ASSERT_PLAIN_DATA(VectorPart);
+bool part_of_vector(FnCg* c, const Inst& shuffle, VectorPart* out);
+// (cg_vector_cast.cpp) Whether a cast of the part does that.
+bool casts_part(FnCg* c, const Inst& cast);
+// Whether one is made with vector instructions, not an element at a time.
+bool cast_asks_first(FnCg* c, const Inst& cast);
+// (cg_vector.cpp) Whether an instruction on vectors, which is not a call, takes only registers it asks for. Then the
+// others can be lent to variables; when it finds too few, the function is generated again without.
+bool vector_asks_first(FnCg* c, const Inst& inst);
+// (cg_x86.cpp) Which registers one of the intrinsics names; ~0: do not ask.
+u32 x86_registers(u32 entry);
+// (cg_intrinsic.cpp) The same of a value of Codegen::intrinsics; ~0 for all others.
+u32 intrinsic_x86_registers(u32 which);
+// Whether an insertelement can take its number from memory itself.
+bool inserts_from_memory(FnCg* c, const Inst& inst);
 
 void gen_vector_binary(FnCg* c, u32 i, const Inst& inst);
 void gen_vector_fneg(FnCg* c, u32 i, const Inst& inst);
@@ -618,8 +645,15 @@ inline u32 called_intrinsic(const FnCg* c, const CallWords* call) {
 void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 which);
 bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 entry);
 u32 find_x86_intrinsic(Str name);  // `name` is what comes after "llvm.x86."; ~0: not one we generate
-// True for an intrinsic that turns into a call of a library function, or may.
-bool intrinsic_calls(u32 which);
+// True for a call of an intrinsic that turns into a call of a library function, or may.
+bool intrinsic_calls(FnCg* c, const CallWords* call, u32 which);
+// True for a copy or fill of a few bytes, whose number is known: it is done in place, with the scratch registers.
+bool copied_in_place(FnCg* c, const CallWords* call, u32 which);
+// True for one that gives a number of 32 bits in a register with zeroes above it.
+bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which);
+bool x86_gives_number(u32 entry);  // (one of the x86 ones that does)
+bool intrinsic_blends(u32 which);  // one that writes over its first argument, with the third in xmm0
+bool x86_blends(u32 entry);
 // True for one that does nothing with its arguments, which are then not uses.
 bool intrinsic_ignores_arguments(u32 which);
 

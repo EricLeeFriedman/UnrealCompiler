@@ -111,7 +111,8 @@ For each function:
      two addresses, when both are of slots or were just read, is one of the two values (`load_either`): "the smaller of
      two" takes and gives addresses, and would keep both on the stack;
    - *folding*: constants, identities (`x + 0`), casts of casts and of numbers known to be small, shifts and masks of numbers put together from others (`bits_of`, `only_for`), address arithmetic added up, compares
-     and selects with a known answer, conversions and shuffles of constant vectors. An index into structs of a size that is
+     and selects with a known answer, conversions and shuffles of constant vectors. A shuffle of shuffles is one, when one instruction can do it.
+     Lanes chosen with the mask of a comparison (`b ^ (mask & (a ^ b))`, or with `and`, `andnot` and `or`) are a select (`opt_vector.cpp`). An index into structs of a size that is
      no power of two is multiplied by an instruction of its own (`write_index`), so another use of it is not another
      multiplication. The remainder of a division by a constant is made from the quotient, which one of the two often
      wants next to it (`write_remainder`);
@@ -227,7 +228,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_clean.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## The code generator

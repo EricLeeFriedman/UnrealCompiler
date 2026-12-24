@@ -108,6 +108,9 @@ void consume_args(FnCg* c, const CallWords* call, const CallArg* args) {
 
 constexpr i64 INLINE_COPY = 128;  // bytes: a longer copy is a call
 
+// Whether so many bytes are read by one instruction, before any is written.
+bool moves_at_once(i64 size) { return size == 0 || size == 1 || size == 2 || size == 4 || size == 8 || size == 16; }
+
 void gen_memcpy(FnCg* c, const CallArg* args) {
     i64 size = 0;
     if (const_int(c, args[2].value, args[2].type, &size) && size >= 0 && size <= INLINE_COPY) {
@@ -471,12 +474,37 @@ u8 intrinsic_lane_kind(u32 which) {
     return e.special == IN_LANE ? e.op : u8{LN_NONE};
 }
 
-bool intrinsic_calls(u32 which) {
+u32 intrinsic_x86_registers(u32 which) { return which >= X86_FIRST && which != NOT_KNOWN ? x86_registers(which - X86_FIRST) : ~0u; }
+
+bool copied_in_place(FnCg* c, const CallWords* call, u32 which) {
+    const u32 special = entry_of(which).special;
+    if (special != IN_MEMCPY && special != IN_MEMMOVE && special != IN_MEMSET) return false;
+    const CallArg* args = reinterpret_cast<const CallArg*>(reinterpret_cast<const u32*>(call) + CALL_WORDS);
+    i64 size = 0, value = 0;
+    if (!const_int(c, args[2].value, args[2].type, &size) || size < 0 || size > INLINE_COPY) return false;
+    if (special == IN_MEMMOVE) return moves_at_once(size);
+    return special == IN_MEMCPY || const_int(c, args[1].value, T_I8, &value);
+}
+
+bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which) {
+    if (which >= X86_FIRST) return which != NOT_KNOWN && x86_gives_number(which - X86_FIRST);
+    const u32 lane = intrinsic_lane_kind(which);
+    if (lane == LN_CTPOP) return has_feature(c, FA_POPCNT);
+    if (lane != LN_CTTZ && lane != LN_CTLZ) return false;
+    const CallArg* args = reinterpret_cast<const CallArg*>(reinterpret_cast<const u32*>(call) + CALL_WORDS);
+    i64 poison = 0;
+    return const_int(c, args[1].value, args[1].type, &poison) && poison;
+}
+
+bool intrinsic_blends(u32 which) { return which >= X86_FIRST && which != NOT_KNOWN && x86_blends(which - X86_FIRST); }
+
+bool intrinsic_calls(FnCg* c, const CallWords* call, u32 which) {
     const Entry e = entry_of(which);
     switch (e.special) {
         case IN_LANE: return e.op > LN_FABS;
         case IN_REDUCE: return e.op >= LN_FP || (e.op >= OP_FADD && e.op <= OP_FREM);
-        case IN_FREXP: case IN_MEMCPY: case IN_MEMMOVE: case IN_MEMSET: case IN_LROUND: case IN_LLROUND: case IN_LRINT: return true;
+        case IN_MEMCPY: case IN_MEMMOVE: case IN_MEMSET: return !copied_in_place(c, call, which);
+        case IN_FREXP: case IN_LROUND: case IN_LLROUND: case IN_LRINT: return true;
         default: return false;
     }
 }
@@ -517,7 +545,7 @@ void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, cons
         case IN_MEMCPY: gen_memcpy(c, args); break;
         case IN_MEMMOVE: {
             i64 size = 0;
-            if (const_int(c, args[2].value, args[2].type, &size) && (size == 0 || size == 1 || size == 2 || size == 4 || size == 8 || size == 16)) gen_memcpy(c, args);
+            if (const_int(c, args[2].value, args[2].type, &size) && moves_at_once(size)) gen_memcpy(c, args);
             else call_library(c, "memmove", args, 3);
             break;
         }

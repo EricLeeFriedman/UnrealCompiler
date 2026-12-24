@@ -67,7 +67,7 @@ void visit_constants(FnCg* c, const Inst& inst, Want want) {
             const CallWords* call = reinterpret_cast<const CallWords*>(x + inst.a);
             const CallArg* args = reinterpret_cast<const CallArg*>(x + inst.a + CALL_WORDS);
             const u32 which = called_intrinsic(c, call);
-            if (!which || intrinsic_calls(which) || intrinsic_ignores_arguments(which)) return;
+            if (!which || intrinsic_calls(c, call, which) || intrinsic_ignores_arguments(which)) return;
             for (u32 k = 0; k < call->arg_count; k++) operand(args[k].value, args[k].type);
             if (intrinsic_lane_kind(which) != LN_FABS) return;
             const TypeId t = args[0].type;

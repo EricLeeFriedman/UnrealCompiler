@@ -233,6 +233,7 @@ Operand fold_int(Folder* f) {
     Module* m = f->m;
     Inst* inst = f->inst;
     TypeId t = inst->type;
+    if (m->types.data[t].kind == TY_VECTOR) return fold_vector_int(m, f->b, inst);
     if (m->types.data[t].kind != TY_INT) return 0;
     u32 bits = int_bits(m, t);
     if (bits > 64) return 0;
@@ -591,6 +592,8 @@ Operand fold_icmp(Folder* f) {
     return 0;
 }
 
+}  // namespace
+
 // The bytes of a constant number, or of a vector of numbers, of up to 16. False when they are not known here.
 bool number_bytes(Module* m, Operand o, TypeId t, u8* bytes) {
     const Type type = m->types.data[t];
@@ -610,7 +613,20 @@ bool number_bytes(Module* m, Operand o, TypeId t, u8* bytes) {
     else return false;
     return true;
 }
+
+namespace {
+
 Operand constant_vector(Module* m, TypeId t, const Operand* elems) {
+    // (Zero has one form, which passes and the code generator look for.)
+    const u32 count = static_cast<u32>(m->types.data[t].count);
+    bool zero = true;
+    for (u32 k = 0; k < count && zero; k++) {
+        const TypeId elem = m->types.data[t].elem;
+        i64 v = 0;
+        u64 bits = 0;
+        zero = int_value(m, elems[k], elem, &v) ? v == 0 : float_value(m, elems[k], elem, &bits) && bits == 0;
+    }
+    if (zero && count) return op_const(C_ZERO);
     Const c = {};
     c.kind = CK_AGG;
     c.type = t;
@@ -618,6 +634,8 @@ Operand constant_vector(Module* m, TypeId t, const Operand* elems) {
     m->const_elems.append(elems, static_cast<u32>(m->types.data[t].count));
     return op_const(m->consts.push(c));
 }
+
+}  // namespace
 
 // And the number, or the vector, of bytes. 0 when it is of another kind.
 Operand number_of_bytes(Module* m, TypeId t, const u8* bytes) {
@@ -641,6 +659,8 @@ Operand number_of_bytes(Module* m, TypeId t, const u8* bytes) {
     memcpy(&bits, bytes, t == T_FLOAT ? 4 : 8);
     return float_operand(m, t, bits);
 }
+
+namespace {
 
 Operand fold_cast(Folder* f);
 
@@ -911,14 +931,28 @@ Operand fold_insertelement(Folder* f) {
     const Type type = m->types.data[f->inst->type];
     i64 at = 0;
     if (is_value(x[1]) && spread(f)) return 0;
+    if (is_value(x[0]) && (op_kind(x[1]) == OPK_CONST || op_kind(x[1]) == OPK_IMM) && type.count <= 16 && int_value(m, x[2], x[3], &at) && at >= 0 && static_cast<u64>(at) < type.count) {
+        // A constant beside a number put into constants is one of those: { number, 0, 0, 0 } is made at once.
+        const Inst* made = made_by(f, x[0]);
+        const u32* y = made && made->op == OP_INSERTELEMENT ? f->b->extra.data + made->a : nullptr;
+        i64 other = 0;
+        if (y && op_kind(y[0]) == OPK_CONST && is_value(y[1]) && constant_element(m, y[0], 0) && int_value(m, y[2], y[3], &other) && other != at) {
+            Operand elems[16] = {};
+            for (u32 k = 0; k < type.count; k++) elems[k] = k == static_cast<u32>(at) ? x[1] : constant_element(m, y[0], k);
+            // (The place of the number itself is as good as any constant there: zero, if the others are.)
+            if (other >= 0 && static_cast<u64>(other) < type.count) elems[other] = elems[other == 0 ? 1 : 0];
+            const u32 words[4] = {constant_vector(m, f->inst->type, elems), y[1], y[2], y[3]};
+            const u32 first = f->b->extra.count;
+            f->b->extra.append(words, 4);
+            f->inst->a = first;
+            return 0;
+        }
+    }
     if (op_kind(x[0]) != OPK_CONST || is_value(x[1]) || x[1] == 0 || !int_value(m, x[2], x[3], &at) || at < 0 || static_cast<u64>(at) >= type.count) return 0;
     if (type.count > 16 || !constant_element(m, x[0], 0)) return 0;
-    Const c = {};
-    c.kind = CK_AGG;
-    c.type = f->inst->type;
-    c.bits = m->const_elems.count;
-    for (u32 k = 0; k < type.count; k++) m->const_elems.push(k == static_cast<u32>(at) ? x[1] : constant_element(m, x[0], k));
-    return op_const(m->consts.push(c));
+    Operand elems[16] = {};
+    for (u32 k = 0; k < type.count; k++) elems[k] = k == static_cast<u32>(at) ? x[1] : constant_element(m, x[0], k);
+    return constant_vector(m, f->inst->type, elems);
 }
 
 // A shuffle whose lanes all come from one vector has that first and nothing second, and is of what that one is a
@@ -965,8 +999,69 @@ void shuffle_one(Folder* f) {
 }
 
 // A shuffle that leaves a vector as it is, or one of constants.
+// Whether a shuffle of two vectors of four lanes of 32 bits is one instruction.
+bool is_one_step(const u32* lanes) {
+    const auto of = [&](u32 k) { return lanes[k] == ~0u ? ~0u : lanes[k] / 4; };
+    const auto both = [&](u32 a, u32 b) { return of(a) == ~0u || of(b) == ~0u || of(a) == of(b); };
+    if (both(0, 1) && both(2, 3)) return true;
+    bool in_place = true;
+    for (u32 k = 0; k < 4; k++) in_place &= lanes[k] == ~0u || lanes[k] % 4 == k;
+    if (in_place) return true;
+    // Two neighbours of each, one from the one and one from the other in turn.
+    for (u32 high = 0; high < 2; high++) {
+        bool fits = both(0, 2) && both(1, 3);
+        for (u32 k = 0; k < 4; k++) fits &= lanes[k] == ~0u || lanes[k] % 4 == 2 * high + k / 2;
+        if (fits) return true;
+    }
+    return false;
+}
+
+// A shuffle of shuffles that takes its lanes from two vectors in all is one of those two, if that is one instruction.
+void shuffle_two(Folder* f) {
+    Module* m = f->m;
+    Array<u32>* extra = &f->b->extra;
+    const TypeId type = f->inst->type;
+    const u32* x = extra->data + f->inst->a;
+    if (m->types.data[type].count != 4 || x[2] != type || type_size(m, type) != 16) return;
+    // (Through both; or one, when the other's are of too many.)
+    for (u32 through = 3; through; through--) {
+        const u32* y[2] = {};
+        for (u32 s = 0; s < 2; s++) {
+            const Inst* made = (through >> s & 1) && is_value(x[s]) ? made_by(f, x[s]) : nullptr;
+            if (made && made->op == OP_SHUFFLEVECTOR && extra->data[made->a + 2] == type) y[s] = extra->data + made->a;
+        }
+        if (!y[0] && !y[1]) continue;
+        Operand sources[2] = {};
+        u32 count = 0, lanes[4] = {};
+        bool fits = true;
+        for (u32 k = 0; k < 4 && fits; k++) {
+            lanes[k] = ~0u;
+            u32 lane = x[3 + k];
+            if (lane == ~0u) continue;
+            Operand source = x[lane / 4];
+            if (const u32* inner = y[lane / 4]) {
+                lane = inner[3 + lane % 4];
+                if (lane == ~0u) continue;
+                source = inner[lane / 4];
+            }
+            u32 s = 0;
+            while (s < count && sources[s] != source) s++;
+            fits = s < 2;
+            if (fits && s == count) sources[count++] = source;
+            lanes[k] = 4 * s + lane % 4;
+        }
+        if (!fits || count == 0 || !is_one_step(lanes)) continue;
+        const u32 words[7] = {sources[0], count == 2 ? sources[1] : op_const(C_UNDEF), type, lanes[0], lanes[1], lanes[2], lanes[3]};
+        const u32 first = extra->count;
+        extra->append(words, 7);
+        f->inst->a = first;
+        return;
+    }
+}
+
 Operand fold_shuffle(Folder* f) {
     Module* m = f->m;
+    shuffle_two(f);
     shuffle_one(f);
     const u32* x = f->b->extra.data + f->inst->a;
     const TypeId type = f->inst->type;

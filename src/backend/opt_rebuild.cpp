@@ -724,6 +724,7 @@ Operand reuse(Rebuild* r, u32 at) {
 }
 
 Operand load_whole(Rebuild* r, const Inst& inst);
+Operand choose_lanes(Rebuild* r, const Inst& inst);
 
 Operand make(Rebuild* r, u8 op, TypeId type, Operand a, Operand b);
 
@@ -789,6 +790,9 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
         // (What was written is not used, and goes.)
         if (Operand whole = load_whole(r, out->insts.data[at])) return whole;
     }
+    if (!value && opt_on(r->o, OPT_FOLD) && (out->insts.data[at].op == OP_OR || out->insts.data[at].op == OP_XOR)) {
+        if (Operand chosen = choose_lanes(r, out->insts.data[at])) return chosen;
+    }
     if (!value && opt_on(r->o, OPT_REUSE) && can_reuse(r, out->insts.data[at])) value = reuse(r, at);
     if (!value) return op_value(at + 1);
     out->insts.truncate(at);
@@ -823,6 +827,28 @@ Operand convert(Rebuild* r, Operand v, TypeId from, TypeId to) {
     if (from == T_PTR) return convert(r, make(r, OP_PTRTOINT, T_I64, v, T_PTR), T_I64, to);
     if (to == T_PTR) return make(r, OP_INTTOPTR, T_PTR, convert(r, v, from, T_I64), T_I64);
     return make(r, OP_BITCAST, to, v, from);
+}
+
+// Lanes chosen with masks: the select that is, or 0.
+Operand choose_lanes(Rebuild* r, const Inst& inst) {
+    LaneChoice of = {};
+    const TypeId type = inst.type;
+    if (!find_lane_choice(r->m, r->out, inst, &of)) return 0;
+    r->o->stats->changes++;
+    alignas(8) u64 yes[2] = {}, no[2] = {};
+    if (!is_value(of.yes) && !is_value(of.no) && number_bytes(r->m, of.yes, of.yes_type, reinterpret_cast<u8*>(yes)) &&
+        number_bytes(r->m, of.no, of.no_type, reinterpret_cast<u8*>(no))) {
+        // (Of two constants: where they differ, and the one.)
+        for (u32 k = 0; k < 2; k++) yes[k] ^= no[k];
+        const Operand apart = make(r, OP_AND, of.type, of.mask, number_of_bytes(r->m, of.type, reinterpret_cast<const u8*>(yes)));
+        return convert(r, make(r, OP_XOR, of.type, apart, number_of_bytes(r->m, of.type, reinterpret_cast<const u8*>(no))), of.type, type);
+    }
+    const Operand a = convert(r, of.yes, of.yes_type, of.type), b = convert(r, of.no, of.no_type, of.type);
+    const u32 words = r->out->extra.count;
+    r->out->extra.push(a);
+    r->out->extra.push(b);
+    r->out->extra.push(of.condition_type);
+    return convert(r, settle(r, put(r, make_inst(OP_SELECT, of.type, of.condition, words)), words), of.type, type);
 }
 
 Operand zero_of(Module* m, TypeId t) {

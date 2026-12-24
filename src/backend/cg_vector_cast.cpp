@@ -360,7 +360,52 @@ void cast_chunk(FnCg* c, const Cast& k, u32 n, Reg* regs) {
     }
 }
 
+// A cast whose lanes are the low ones of one register, and which is one instruction, or two: the lanes made wider and
+// then converted. 0 in `convert`: they are only made wider.
+struct OneCast {
+    Enc widen, convert;
+};
+bool one_cast(FnCg* c, u32 shape, const VecInfo& from, const VecInfo& to, bool sign, bool positive, OneCast* out) {
+    static constexpr Enc zero[3][3] = {{X_PMOVZXBW, X_PMOVZXBD, X_PMOVZXBQ}, {X_PMOVZXWD, X_PMOVZXWQ, 0}, {X_PMOVZXDQ, 0, 0}};
+    static constexpr Enc top[3][3] = {{X_PMOVSXBW, X_PMOVSXBD, X_PMOVSXBQ}, {X_PMOVSXWD, X_PMOVSXWQ, 0}, {X_PMOVSXDQ, 0, 0}};
+    *out = {};
+    u32 wide = lane_bytes(to);
+    switch (shape) {
+        case CAST_FPEXT: out->convert = X_CVTPS2PD; return true;
+        case CAST_FROM_FLOAT: out->convert = X_CVTTPS2DQ; return sign && wide == 4;
+        case CAST_TO_FLOAT: out->convert = X_CVTDQ2PS; wide = 4; break;
+        case CAST_TO_DOUBLE: out->convert = X_CVTDQ2PD; wide = 4; break;
+        case CAST_WIDEN: break;
+        default: return false;
+    }
+    const u32 bytes = lane_bytes(from);
+    if (bytes == wide) return out->convert && (sign || positive);
+    if (bytes > wide || !has_feature(c, FA_SSE41)) return false;
+    const u32 k = static_cast<u32>(std::countr_zero(bytes)), more = static_cast<u32>(std::countr_zero(wide)) - k - 1;
+    out->widen = (sign ? top : zero)[k][more];
+    return true;
+}
+
+// The same of an instruction: where its operand is in a register, or a part of one.
+bool one_cast_of(FnCg* c, const Inst& inst, OneCast* out) {
+    if (type_info(c, inst.type).cls != C_XMM || type_info(c, inst.type).size != 16 || !is_vector(c, inst.type) || !is_vector(c, inst.b)) return false;
+    if (is_mask(type_info(c, inst.b)) || is_mask(type_info(c, inst.type)) || vec_info(c, inst.b).bits == 1) return false;
+    const VecInfo from = lanes_of(c, inst.b), to = lanes_of(c, inst.type);
+    const bool sign = inst.op == OP_SEXT || inst.op == OP_SITOFP || inst.op == OP_FPTOSI;
+    return one_cast(c, cast_shape(inst.op, from, to, false, false), from, to, sign, inst.op == OP_UITOFP && (inst.flags & F_NNEG), out);
+}
+
 }  // namespace
+
+bool casts_part(FnCg* c, const Inst& cast) {
+    OneCast one = {};
+    return cast.op >= OP_TRUNC && cast.op <= OP_BITCAST && one_cast_of(c, cast, &one);
+}
+
+bool cast_asks_first(FnCg* c, const Inst& cast) {
+    if (!is_vector(c, cast.type) || !is_vector(c, cast.b)) return false;
+    return cast_shape(cast.op, lanes_of(c, cast.b), lanes_of(c, cast.type), is_mask(type_info(c, cast.b)), is_mask(type_info(c, cast.type))) != CAST_NONE;
+}
 
 void gen_vector_cast(FnCg* c, u32 i, const Inst& inst) {
     if (inst.op == OP_FPEXT && type_info(c, inst.type).cls == C_XMM && has_f16c(c)) {
@@ -374,6 +419,28 @@ void gen_vector_cast(FnCg* c, u32 i, const Inst& inst) {
             def_done(c, i);
             return;
         }
+    }
+    const bool deferred = is_deferred(c, inst.a, OP_SHUFFLEVECTOR);
+    if (OneCast one = {}; (deferred || type_info(c, inst.b).cls == C_XMM) && one_cast_of(c, inst, &one)) {
+        Reg from = NO_REG;
+        if (deferred) {
+            VectorPart part = {};
+            part_of_vector(c, c->insts[op_payload(inst.a) - 1], &part);
+            from = use_reg(c, part.vector, part.type);
+            if (!part.low) {
+                const Reg own = take_x(c);
+                shuffle_bytes(c, own, from, from, part.bytes, false);
+                from = own;
+            }
+        } else {
+            from = use_reg(c, inst.a, inst.b);
+        }
+        consume(c, inst.a);
+        const Reg to = def_reg(c, i, from);
+        if (one.widen) x_rr(&c->a, one.widen, to, from);
+        if (one.convert) x_rr(&c->a, one.convert, to, one.widen ? to : from);
+        def_done(c, i);
+        return;
     }
     Cast k = {};
     k.o = inst.a;

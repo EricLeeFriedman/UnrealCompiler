@@ -96,12 +96,43 @@ constexpr X86Entry X86_ENTRIES[] = {
 
 }  // namespace
 
+namespace {
+
+// The VShift that does by a constant what this instruction does by a register, or 0.
+u32 shift_by_constant(Enc e) {
+    switch (e) {
+        case X_PSLLW: return VS_PSLLW;
+        case X_PSLLD: return VS_PSLLD;
+        case X_PSLLQ: return VS_PSLLQ;
+        case X_PSRLW: return VS_PSRLW;
+        case X_PSRLD: return VS_PSRLD;
+        case X_PSRLQ: return VS_PSRLQ;
+        case X_PSRAW: return VS_PSRAW;
+        case X_PSRAD: return VS_PSRAD;
+        default: return 0;
+    }
+}
+
+}  // namespace
+
 u32 find_x86_intrinsic(Str name) {
     for (u32 k = 0; k < sizeof(X86_ENTRIES) / sizeof(X86_ENTRIES[0]); k++) {
         if (name_is(name, X86_ENTRIES[k].name)) return k;
     }
     return ~0u;
 }
+
+u32 x86_registers(u32 entry) {
+    switch (X86_ENTRIES[entry].shape) {
+        case XI_TWO: case XI_ONE: case XI_ONE_BYTE: case XI_TWO_BYTE: case XI_TO_GENERAL: case XI_COMPARE_FLOAT: case XI_COMPARE_DOUBLE: case XI_PTEST: case XI_BYTES: return 0;
+        case XI_BLEND: return reg_bit(XMM0);
+        default: return ~0u;
+    }
+}
+
+bool x86_blends(u32 entry) { return X86_ENTRIES[entry].shape == XI_BLEND; }
+
+bool x86_gives_number(u32 entry) { return X86_ENTRIES[entry].shape == XI_TO_GENERAL; }
 
 bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 entry) {
     Asm* a = &c->a;
@@ -120,6 +151,17 @@ bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, 
     };
     switch (e->shape) {
         case XI_TWO: case XI_TWO_BYTE: {
+            i64 by = 0;
+            if (const u32 shift = shift_by_constant(e->code); shift && type_info(c, args[1].type).cls == C_GPR && const_int(c, args[1].value, args[1].type, &by)) {
+                Reg from = use_reg(c, args[0].value, args[0].type);
+                consume_all();
+                Reg to = def_reg(c, i, from);
+                move_x(c, to, from);
+                // (By more than there are bits is by all of them.)
+                x_vshift(a, static_cast<VShift>(shift), to, static_cast<u8>(min_of<u32>(static_cast<u32>(by), 255)));
+                def_done(c, i);
+                return true;
+            }
             Reg x = use_reg(c, args[0].value, args[0].type), y = XSCRATCH;
             if (e->shape == XI_TWO && type_info(c, args[1].type).cls == C_XMM && args[1].value != args[0].value) {
                 const XmmOrMem other = use_xmm_or_mem(c, args[1].value, args[1].type);
@@ -188,12 +230,14 @@ bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, 
         }
         case XI_BLEND: {
             load_fixed(c, XMM0, args[2].value, args[2].type);
-            Reg x = use_reg(c, args[0].value, args[0].type), y = use_reg(c, args[1].value, args[1].type);
-            x_rr(a, X_MOVAPS, XSCRATCH, x);
-            x_rr(a, e->code, XSCRATCH, y);
+            Reg x = use_reg(c, args[0].value, args[0].type);
+            const XmmOrMem y = args[1].value == args[0].value ? XmmOrMem{{}, x} : use_xmm_or_mem(c, args[1].value, args[1].type);
             consume_all();
-            Reg to = def_reg(c, i);
-            x_rr(a, X_MOVAPS, to, XSCRATCH);
+            Reg to = def_reg(c, i, x);
+            const Reg in = to == XMM0 || (to == y.reg && to != x) ? XSCRATCH : to;
+            move_x(c, in, x);
+            x_ro(c, e->code, in, y);
+            move_x(c, to, in);
             def_done(c, i);
             return true;
         }

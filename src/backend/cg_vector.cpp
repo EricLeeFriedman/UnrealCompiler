@@ -360,8 +360,16 @@ bool gen_sse_lanes(FnCg* c, u32 i, u32 op, const Operand* operands, TypeId t, u3
         // (x's register is written before the others are done with.)
         const bool again = count > 1 && (r[0] == r[1] || r[0] == r[2]);
         Reg to = again ? take_x(c) : def_reg(c, i, r[0]);
-        move_x(c, to, r[0]);
-        sse_lanes(c, op, v, to, r[1], r[2], spare);
+        // (Those that read one register and write another need no copy.)
+        const bool rounds = op >= LN_FP && sse_rounding(op) && has_feature(c, FA_SSE41);
+        if (op == LN_SQRT) {
+            x_rr(&c->a, X_SQRTPS | (v.kind == TY_DOUBLE ? E_66 : 0), to, r[0]);
+        } else if (rounds) {
+            x_rri(&c->a, v.bits == 64 ? X_ROUNDPD : X_ROUNDPS, to, r[0], sse_rounding(op));
+        } else {
+            move_x(c, to, r[0]);
+            sse_lanes(c, op, v, to, r[1], r[2], spare);
+        }
         if (again) def_from(c, i, to);
         else def_done(c, i);
         return true;
@@ -736,14 +744,30 @@ void gen_vector_select(FnCg* c, u32 i, const Inst& inst) {
                 consume(c, x[1]);
                 return;
             }
+            if (has_feature(c, FA_SSE41) && !is_zero(c, x[0]) && x[0] != x[1] && inst.a != x[0] && inst.a != x[1]) {
+                // One instruction, which reads the mask in xmm0 (its highest bits) and writes over `no`.
+                load_fixed(c, XMM0, inst.a, x[2]);
+                Reg no = use_reg(c, x[1], inst.type);
+                const XmmOrMem yes = use_xmm_or_mem(c, x[0], inst.type);
+                consume(c, inst.a);
+                consume(c, x[0]);
+                consume(c, x[1]);
+                const Reg to = def_reg(c, i, no);
+                const Reg in = to == XMM0 || (to == yes.reg && to != no) ? XSCRATCH : to;
+                move_x(c, in, no);
+                x_ro(c, share == 4 ? X_BLENDVPS : share == 8 ? X_BLENDVPD : X_PBLENDVB, in, yes);
+                move_x(c, to, in);
+                def_done(c, i);
+                return;
+            }
             Reg mask = use_reg(c, inst.a, x[2]);
             const bool only_no = is_zero(c, x[0]);
             const XmmOrMem yes = only_no ? XmmOrMem{} : use_xmm_or_mem(c, x[0], inst.type), no = use_xmm_or_mem(c, x[1], inst.type);
             consume(c, inst.a);
             consume(c, x[0]);
             consume(c, x[1]);
-            // (`to` may be a register of `yes` or `no` when the mask is one of them.)
-            const bool same = (yes.reg == mask && !only_no) || no.reg == mask;
+            // (`to` may be a register of `yes` or `no` when the mask is one of them, or be where `no` is for good.)
+            const bool same = (yes.reg == mask && !only_no) || no.reg == mask || (no.reg != NO_REG && no.reg == home_reg(c, &c->values[i]));
             Reg to = same ? take_x(c) : def_reg(c, i, mask);
             if (!only_no) {
                 move_x(c, XSCRATCH, mask);
@@ -800,6 +824,36 @@ void gen_vector_select(FnCg* c, u32 i, const Inst& inst) {
     Reg r = def_reg(c, i);
     x_load(a, 16, r, to);
     def_done(c, i);
+}
+
+// ---- registers ------------------------------------------------------------------------------------
+
+bool vector_asks_first(FnCg* c, const Inst& inst) {
+    const auto in_register = [&](TypeId t) { return type_info(c, t).cls == C_XMM; };
+    const u32* x = c->extra;
+    i64 at = 0;
+    switch (inst.op) {
+        case OP_SHUFFLEVECTOR:
+            return has_feature(c, FA_SSSE3) && in_register(x[inst.a + 2]) && !is_mask(type_info(c, x[inst.a + 2])) &&
+                   (in_register(inst.type) || (c->values[&inst - c->insts].flags & VF_DEFERRED));
+        case OP_EXTRACTELEMENT: return in_register(x[inst.b]) && const_int(c, x[inst.b + 1], x[inst.b + 2], &at) && at >= 0 && at < lanes_of(c, x[inst.b]).count;
+        case OP_INSERTELEMENT:
+            return in_register(inst.type) && !is_mask(type_info(c, inst.type)) && const_int(c, x[inst.a + 2], x[inst.a + 3], &at) && at >= 0 && at < vec_info(c, inst.type).count;
+        case OP_SELECT: return is_vector(c, x[inst.b + 2]) && in_register(x[inst.b + 2]) && in_register(inst.type) && has_sse_lanes(lanes_of(c, inst.type));
+        case OP_ICMP: case OP_FCMP: return in_register(inst.type) && has_sse_lanes(lanes_of(c, inst.type));
+        case OP_BITCAST: {
+            const TyInfo from = type_info(c, inst.b), to = type_info(c, inst.type);
+            return (from.cls == C_XMM && to.cls == C_XMM && is_mask(from) == is_mask(to)) || (is_mask(from) && to.cls == C_GPR);
+        }
+        case OP_SHL: case OP_LSHR: case OP_ASHR:
+            return in_register(inst.type) && !is_mask(type_info(c, inst.type)) && has_sse_lanes(lanes_of(c, inst.type)) &&
+                   same_constant(c, inst.b, lanes_of(c, inst.type).elem, lanes_of(c, inst.type).count, &at) && at >= 0 && at < static_cast<i64>(lanes_of(c, inst.type).bits);
+        default: break;
+    }
+    if (inst.op >= OP_TRUNC && inst.op < OP_BITCAST) return in_register(inst.type) && cast_asks_first(c, inst);
+    if (inst.op < OP_ADD || inst.op > OP_FNEG || !in_register(inst.type) || is_mask(type_info(c, inst.type))) return false;
+    const VecInfo v = lanes_of(c, inst.type);
+    return has_sse_lanes(v) && sse_lanes(c, inst.op, v, NO_REG, NO_REG, NO_REG, NO_REG);
 }
 
 }  // namespace uc::be

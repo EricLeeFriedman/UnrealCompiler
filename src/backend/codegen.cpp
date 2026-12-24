@@ -567,6 +567,12 @@ void consume(FnCg* c, Operand o) {
     if (v->uses == 0) return;  // (a phi's operands are not consumed, so a count can only be too high)
     if (--v->uses != 0 || (v->flags & VF_LAZY)) return;
     if (is_memory(c, o)) return consume_address(c, c->insts[op_payload(o) - 1].a);
+    if (is_deferred(c, o, OP_SHUFFLEVECTOR)) {
+        const u32* x = c->extra + c->insts[op_payload(o) - 1].a;
+        consume(c, x[0]);
+        consume(c, x[1]);
+        return;
+    }
     if (is_deferred(c, o, OP_AND)) {
         consume(c, c->insts[op_payload(o) - 1].a);
         consume(c, c->insts[op_payload(o) - 1].b);
@@ -788,8 +794,15 @@ void gen_edge(FnCg* c, u32 to, bool flags_wanted) {
     c->flags_free = false;
 }
 
+// The block whose code comes next, or ~0.
+u32 next_block(const FnCg* c) {
+    u32 at = c->at + 1;
+    while (at < c->order_count && (c->block_flags[c->order[at]] & BF_PASSED)) at++;
+    return at < c->order_count ? c->order[at] : ~0u;
+}
+
 void jump_to_block(FnCg* c, u32 to) {
-    if (c->at + 1 < c->order_count && c->order[c->at + 1] == to) return;
+    if (next_block(c) == to) return;
     jmp_to(&c->a, to);
 }
 
@@ -802,7 +815,9 @@ void enter_block(FnCg* c) {
     bool follows = c->at > 0 && c->pred_count[c->block] == 1;
     if (follows) {
         // (Its one predecessor must be the block just generated.)
-        u32 before = c->order[c->at - 1];
+        u32 at = c->at - 1;
+        while (at && (c->block_flags[c->order[at]] & BF_PASSED)) at--;
+        const u32 before = c->order[at];
         const Inst& t = c->insts[c->blocks[before].first_inst + c->blocks[before].inst_count - 1];
         follows = (t.op == OP_BR && t.a == c->block) || (t.op == OP_INVOKE && reinterpret_cast<const CallWords*>(c->extra + t.a)->normal == c->block);
         if (t.op == OP_CONDBR) visit_successors(c, t, [&](u32 to) { follows |= to == c->block; });
@@ -876,6 +891,24 @@ bool moves_before_jump(FnCg* c, u32 to, u32 other) {
     return true;
 }
 
+// Where the way to `to`, which only this block leads to, goes on to when there is nothing to do on it: the values the
+// next block wants of it are in the registers it wants them in. Then `to` has no code.
+u32 pass_block(FnCg* c, u32 to) {
+    const Block& b = c->blocks[to];
+    const Inst& last = terminator(c, to);
+    if (last.op != OP_BR || c->pred_count[to] != 1 || c->block_flags[to] || c->part_of || c->position[to] <= c->at || last.a == to) return to;
+    for (u32 i = b.first_inst; i + 1 < b.first_inst + b.inst_count; i++) {
+        if (!(c->values[i].flags & (VF_DEAD | VF_LAZY | VF_FOLDED))) return to;
+    }
+    const u32 from = c->block;
+    c->block = to;
+    const bool moves = (c->block_flags[last.a] & BF_SHADOW) || edge_has_moves(c, last.a);
+    c->block = from;
+    if (moves) return to;
+    c->block_flags[to] |= BF_PASSED;
+    return last.a;
+}
+
 void gen_condbr(FnCg* c, const Inst& inst) {
     u32 yes = inst.b, no = inst.type;
     if (yes == no) {
@@ -890,6 +923,11 @@ void gen_condbr(FnCg* c, const Inst& inst) {
         jump_to_block(c, to);
         return;
     }
+    // (One of the two at most: they may go on to the same block with different values.)
+    if (const u32 passed = pass_block(c, yes); passed != yes && passed != no) yes = passed;
+    else if (passed != yes) c->block_flags[yes] &= static_cast<u8>(~BF_PASSED);
+    else if (const u32 other = pass_block(c, no); other != no && other != yes) no = other;
+    else if (other != no) c->block_flags[no] &= static_cast<u8>(~BF_PASSED);
     bool yes_moves = edge_has_moves(c, yes), no_moves = edge_has_moves(c, no);
     // Back to the start of a loop: one jump, with the moves before it, and before the compare when that
     // does not mind (a processor takes a compare and the jump after it as one).
@@ -906,7 +944,7 @@ void gen_condbr(FnCg* c, const Inst& inst) {
         return;
     }
     Flags fl = gen_condition(c, inst.a);
-    u32 next = c->at + 1 < c->order_count ? c->order[c->at + 1] : ~0u;
+    const u32 next = next_block(c);
     if (!yes_moves && (no_moves || no == next || yes != next)) {
         jump_if(c, fl, true, yes);
         if (no_moves) gen_edge(c, no);
@@ -1307,29 +1345,37 @@ struct Edit {
     u32 end;           // of the bytes, as the body is
     u8 size, new_size;
     bool is_pad;
-    u32 may_grow;      // how much the paddings up to here can grow, all together
+    bool returns;      // a jump to the epilogue, which is copied to where the jump is
+    u32 may_grow;      // how much the paddings and copied epilogues up to here can grow, all together
     i32 moved;         // how far what follows moves
 };
 
 // Jumps are written with a distance of four bytes, since most go to code that is not there yet. Now that
 // all of it is, those that go less than 128 bytes get the form with one, and everything after them moves up. The code
 // goes `after` a prologue of that many bytes, so where a loop starts at a multiple of LOOP_ALIGN is known only now.
+// A jump to an epilogue of a few bytes becomes the epilogue.
 void shorten_jumps(FnCg* c, u32 after) {
     Asm* a = &c->a;
+    constexpr u32 SHORT_EPILOGUE = 10;  // (three registers restored and the frame given back)
+    const u32 epilogue = a->labels[c->epilogue & ~LABEL_BIT], epilogue_size = c->body_end == epilogue ? asm_at(a) - epilogue : ~0u;
+    const bool copied = epilogue_size <= SHORT_EPILOGUE && c->epilogue_used && !c->eh && !c->parts.count && !c->epilogue_fields.count;
     Edit* edits = push_array<Edit>(c->scratch, u64{a->fixups.count} + c->pads.count);
     u32 count = 0, pad = 0, may_grow = 0;
     auto add_pads = [&](u32 before) {
         for (; pad < c->pads.count && c->pads[pad].offset < before; pad++) {
             u32 size = c->pads[pad].size;
             may_grow += LOOP_ALIGN - 1 - size;
-            edits[count++] = Edit{c->pads[pad].offset + size, static_cast<u8>(size), static_cast<u8>(size), true, may_grow, 0};
+            edits[count++] = Edit{c->pads[pad].offset + size, static_cast<u8>(size), static_cast<u8>(size), true, false, may_grow, 0};
         }
     };
     for (const Fixup& fix : a->fixups) {
         if (!(fix.target & JUMP_BIT)) continue;
         add_pads(fix.offset);
         u8 size = a->start[fix.offset - 1] == 0xE9 ? 5 : 6;
-        edits[count++] = Edit{fix.offset + 4, size, size, false, may_grow, 0};
+        // (Not the last of them, which is left out or a jump to the next bytes.)
+        const bool returns = copied && size == 5 && (fix.target & ~JUMP_BIT) == c->epilogue && fix.offset + 4 != epilogue;
+        if (returns && epilogue_size > size) may_grow += epilogue_size - size;
+        edits[count++] = Edit{fix.offset + 4, size, size, false, returns, may_grow, 0};
     }
     if (count == pad) return;
     add_pads(~0u);
@@ -1348,6 +1394,12 @@ void shorten_jumps(FnCg* c, u32 after) {
         if (e->size == 5 && to == e->end && !c->eh) {
             fix.offset = NO_FIELD;
             e->new_size = 0;
+            any = true;
+            continue;
+        }
+        if (e->returns) {
+            fix.offset = NO_FIELD;
+            e->new_size = static_cast<u8>(epilogue_size);
             any = true;
             continue;
         }
@@ -1378,6 +1430,12 @@ void shorten_jumps(FnCg* c, u32 after) {
         if (e->is_pad) {
             copy_to(e->end - e->size);
             pad_nops(a, (0u - (after + asm_at(a))) & (LOOP_ALIGN - 1));
+            done = e->end;
+        } else if (e->returns) {
+            copy_to(e->end - e->size);
+            asm_room(a);
+            memcpy(a->p, old + epilogue, epilogue_size);
+            a->p += epilogue_size;
             done = e->end;
         } else if (e->new_size != e->size) {
             u32 from = e->end - e->size;
@@ -1680,6 +1738,10 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     c.part_end = c.parts.count ? c.parts[0].last : c.order_count;
     for (c.at = 0; c.at < c.order_count && !c.failed; c.at++) {
         c.block = c.order[c.at];
+        if (c.block_flags[c.block] & BF_PASSED) {
+            c.block_start[c.block] = asm_at(&c.a);
+            continue;
+        }
         c.line_from = asm_at(&c.a);
         c.block_has_line = false;
         if (c.at == c.part_end) {

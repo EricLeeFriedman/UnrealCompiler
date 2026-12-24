@@ -32,6 +32,7 @@ parts are, what is not generated yet, and how it is tested.
   of a function is, those that go less than 128 bytes are made two bytes long and the rest moves up
   (`shorten_jumps` in `codegen.cpp`). One to what comes next is left out. The no-ops that put a loop at a multiple of 16 are counted anew there, from the
   start of the prologue, so none are run on the way in. A function with inline assembly keeps the long ones.
+  A jump to an epilogue of at most 10 bytes becomes that epilogue. A branch to a block with nothing in it goes to the block after (`pass_block`).
 - **Loads and bit tests.** A load with one use is part of the instruction that uses it (`add`, `cmp`, `mulsd` and the like
   can read memory, and so can a widening with the sign), when nothing between the two writes memory (`used_from_memory` in `cg_analyze.cpp`). An `and` that is only
   compared with zero is a `test` (`only_tested`). A vector is read by the instruction too when its load says that the
@@ -58,6 +59,14 @@ i1 is all ones or all zeros in its share of the 16 bytes, which is what SSE comp
 compare and a select on it are the compare, `pand`, `pandn` and `por` (or less, when an arm is zero or
 the like). A mask becomes bits only where a program sees it as an integer or stores it: `movmskps`,
 `pmovmskb`. An i1 vector of another length has a byte for each element in the frame.
+
+**Names.** The same register read as another type is the same value: a `bitcast` between vectors, the first element
+of one, and a number put into the first element of a vector that has nothing else in it make no code (`drop_names` in
+`cg_analyze.cpp`), and what uses them uses the vector. A shuffle that only brings elements to where a widening conversion
+reads them is part of the conversion (`casts_part`).
+
+**A select** is one `blendvps`, `blendvpd` or `pblendvb` with SSE4.1, which reads its mask in `xmm0`. An instruction that
+writes over one of its operands makes its result there, also when what follows in another block wants it (`made_in_place`).
 
 **Shuffles** are matched to one instruction, then to two or three on each half or source, and with
 SSSE3 to `pshufb`. What nothing matches is made a lane at a time (`cg_lane.cpp`), as are operations
@@ -117,7 +126,7 @@ so a phi, its next value and what it started from are usually one register. Two 
 all its operands before it writes its result (`reads_first`), and where a phi is given that value. The first
 of them to choose takes a register that is free for the others too, when there is one (`shared_registers`). Variables may also
 have the registers calls change, `rax`, `rcx`, `rdx`, `r8` to `r10` and `xmm0` to `xmm4`, in blocks where no instruction
-names them (`registers_named`: a division names `rax` and `rdx`, a shift by a variable `rcx`; a
+names them (`registers_named`: a division names `rax` and `rdx`, a shift by a variable `rcx`, a select of lanes `xmm0`, a copy of a few bytes nothing; a
 call changes all, but takes what it passes from wherever that is, so a value may be in one of them up to the last call that
 uses it, and from the call that returns it) and the temporaries leave them free: `count_temporaries` finds how many each block has at once. Where an
 instruction has too few after all, the function is generated again with none lent in that block. A phi that is written
@@ -224,9 +233,9 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
   changes nothing else in the object. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too.
 - **`__vectorcall`.** `vectorcall_test.py` makes C functions with random parameters and results, and
   has our objects call LLVM's and LLVM's call ours.
-- **Vectors.** `vector_test.py` makes functions of one random vector operation each, and loops with more
-  vectors alive than there are registers, for a processor with SSE2, SSSE3 and SSE4.2. The
-  interpreter, our code and LLVM's must give the same.
+- **Vectors.** `vector_test.py` makes functions of one random vector operation each, loops with more
+  vectors alive than there are registers, and functions of many operations on one another's results in branches and loops, for a processor with SSE2, SSSE3 and SSE4.2. The
+  interpreter, our code, our optimizer's and LLVM's must give the same.
 - **Division.** `divide_test.py` divides numbers near every edge by some hundred constants, and by the same numbers
   from memory with the processor's own instruction.
 - **Tests of one number.** `range_test.py` asks 900 functions that test a number twice about the numbers near every edge.

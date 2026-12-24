@@ -280,7 +280,7 @@ u32 outgoing_size(FnCg* c) {
                     break;
                 }
                 if (u32 which = called_intrinsic(c, call)) {
-                    calls |= intrinsic_calls(which);
+                    calls |= intrinsic_calls(c, call, which);
                     break;
                 }
                 calls = true;

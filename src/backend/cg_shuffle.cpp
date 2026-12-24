@@ -80,6 +80,15 @@ void shuffle_four(FnCg* c, Reg to, Reg x, Reg y, const u8* lanes) {
         x_rri(a, X_SHUFPS, to, to, control(order));
         return;
     }
+    // One of the other among three that stay where they are.
+    const u32 single = count_y == 1 ? from_y : defined & ~from_y;
+    bool others_stay = has_feature(c, FA_SSE41);
+    for (u32 k = 0; k < 4; k++) others_stay &= lanes[k] == ANY || (single >> k & 1) || (lanes[k] & 3u) == k;
+    if (others_stay) {
+        const u32 place = static_cast<u32>(std::countr_zero(single));
+        sse_three(c, X_INSERTPS, to, count_y == 1 ? x : y, count_y == 1 ? y : x, (lanes[place] & 3) << 6 | static_cast<i32>(place << 4));
+        return;
+    }
     // Three of one and one of the other: that one and its neighbour first, then the half they are and the pure one.
     const u32 lone = count_y == 1 ? from_y : defined & ~from_y;
     const u32 at = static_cast<u32>(std::countr_zero(lone)), beside = at ^ 1;
@@ -141,6 +150,46 @@ void pack_lanes(FnCg* c, Reg to, Reg x, Reg y, u32 size, bool odd) {
     x_rr(a, size == 2 ? X_PACKSSDW : X_PACKUSWB, to, twice ? to : XSCRATCH);
 }
 
+// Lanes of x, and zero: made wider with zeroes, or the other lanes cleared. (With SSE4.1.) Only asks whether that can
+// be when `to` is NO_REG.
+bool shuffle_with_zero(FnCg* c, Reg to, Reg x, const u8* bytes) {
+    static constexpr Enc widen[3][3] = {{X_PMOVZXBW, X_PMOVZXBD, X_PMOVZXBQ}, {X_PMOVZXWD, X_PMOVZXWQ, 0}, {X_PMOVZXDQ, 0, 0}};
+    for (u32 from = 0; from < 3; from++) {
+        for (u32 more = 1; from + more <= 3; more++) {
+            const u32 size = 1u << from, wide = size << more;
+            // (Those of the lower half; or, once they are moved there, of the upper one.)
+            for (u32 first = 0; first < 16; first += 8) {
+                bool fits = true;
+                for (u32 k = 0; k < 16 && fits; k++) fits = bytes[k] == ANY || (k % wide < size ? bytes[k] == first + k / wide * size + k % wide : bytes[k] >= 16);
+                if (!fits) continue;
+                if (to == NO_REG) return true;
+                if (first) x_rri(&c->a, X_PSHUFD, to, x, 0xEE);
+                x_rr(&c->a, widen[from][more - 1], to, first ? to : x);
+                return true;
+            }
+        }
+    }
+    // The lower half and zero.
+    bool half = true;
+    for (u32 k = 0; k < 16; k++) half &= bytes[k] == ANY || (k < 8 ? bytes[k] == k : bytes[k] >= 16);
+    if (half) {
+        if (to != NO_REG) x_rr(&c->a, X_MOVQ, to, x);
+        return true;
+    }
+    u8 lanes[4] = {};
+    if (!as_lanes(bytes, 4, lanes)) return false;
+    u32 clear = 0, keep = 4;
+    for (u32 k = 0; k < 4; k++) {
+        if (lanes[k] == ANY) continue;
+        if (lanes[k] >= 4) clear |= 1u << k;
+        else if (lanes[k] != k) return false;
+        else keep = k;
+    }
+    if (keep == 4) return false;
+    if (to != NO_REG) sse_three(c, X_INSERTPS, to, x, x, static_cast<i32>(keep << 6 | keep << 4 | clear));
+    return true;
+}
+
 }  // namespace
 
 bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* wanted, bool y_is_zero) {
@@ -159,6 +208,29 @@ bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* wanted, bool y_is_ze
         any_y = false;
     }
     if (!any_y) y = x;
+
+    if (y_is_zero && any_y && has_feature(c, FA_SSE41) && shuffle_with_zero(c, to, x, bytes)) return true;
+    if (any_y && has_feature(c, FA_SSE41)) {
+        // Each 16 bits in their own place, from one or the other.
+        bool blends = as_lanes(bytes, 2, lanes);
+        u32 from_y = 0;
+        for (u32 k = 0; k < 8 && blends; k++) {
+            blends = lanes[k] == ANY || (lanes[k] & 7u) == k;
+            if (lanes[k] != ANY && lanes[k] >= 8) from_y |= 1u << k;
+        }
+        if (blends) {
+            // (Lanes of 32 bits when it can be: those of 16 may be floating point only where nobody would see it.)
+            u32 pairs = 0;
+            bool whole = true;
+            for (u32 k = 0; k < 4; k++) {
+                const u32 two = from_y >> (2 * k) & 3;
+                whole &= two == 0 || two == 3 || (two == 1 ? lanes[2 * k + 1] : lanes[2 * k]) == ANY;
+                if (two) pairs |= 1u << k;
+            }
+            sse_three(c, whole ? X_BLENDPS : X_PBLENDW, to, x, y, static_cast<i32>(whole ? pairs : from_y));
+            return true;
+        }
+    }
 
     static constexpr Enc unpack[2][4] = {{X_PUNPCKLBW, X_PUNPCKLWD, X_UNPCKLPS, X_UNPCKLPD}, {X_PUNPCKHBW, X_PUNPCKHWD, X_UNPCKHPS, X_UNPCKHPD}};
     for (u32 log = 4; log-- > 0;) {
@@ -202,7 +274,7 @@ bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* wanted, bool y_is_ze
                 const u32 other = !any_y ? 0 : count;
                 for (u32 k = 0; k < count && fits; k++) fits = lane_is(lanes[k], 2 * (k % (count / 2)) + odd + ((k >= count / 2) != (way == 1) ? other : 0));
                 if (!fits) continue;
-                if (way && to == x) return false;  // (y's come first, and x would be gone)
+                if (way && to == x) continue;  // (y's come first, and x would be gone)
                 pack_lanes(c, to, way ? y : x, way ? x : y, size, odd);
                 return true;
             }
@@ -215,6 +287,12 @@ bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* wanted, bool y_is_ze
         if (b == ANY) continue;
         same &= the == ANY || the == b;
         the = b;
+    }
+    if (same && the == 0 && has_feature(c, FA_SSSE3)) {
+        x_rr(a, X_PXOR, XSCRATCH, XSCRATCH);
+        move_x(c, to, x);
+        x_rr(a, X_PSHUFB, to, XSCRATCH);
+        return true;
     }
     if (same) {
         sse_three(c, the < 8 ? X_PUNPCKLBW : X_PUNPCKHBW, to, x, x);
@@ -300,6 +378,24 @@ bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* wanted, bool y_is_ze
 namespace {
 
 bool is_zero_vector(FnCg* c, Operand o) { return op_kind(o) == OPK_CONST && c->m->consts[op_payload(o)].kind == CK_ZERO; }
+
+bool is_zero_float(FnCg* c, Operand o) {
+    if (op_kind(o) != OPK_CONST) return false;
+    const Const& k = c->m->consts[op_payload(o)];
+    return k.kind == CK_ZERO || (k.kind == CK_FP && k.bits == 0);
+}
+
+// Of a shuffle of two registers, whether y should be the first: the one an instruction will write its result over.
+bool better_exchanged(const u8* bytes, bool x_ends, bool y_ends) {
+    bool in_place = true;
+    u8 first = ANY;
+    for (u32 k = 0; k < 16; k++) {
+        if (bytes[k] == ANY) continue;
+        in_place &= (bytes[k] & 15u) == k;
+        if (first == ANY) first = bytes[k];
+    }
+    return in_place ? y_ends && !x_ends : first != ANY && first >= 16;
+}
 
 // Every element copied through a general register, between vectors in memory (or stored for it).
 void shuffle_in_memory(FnCg* c, u32 i, const Inst& inst) {
@@ -404,6 +500,21 @@ bool one_shuffle(FnCg* c, const Inst& inst, OneShuffle* out) {
 
 }  // namespace
 
+bool part_of_vector(FnCg* c, const Inst& inst, VectorPart* out) {
+    const u32* x = c->extra + inst.a;
+    const TyInfo of = type_info(c, x[2]), ti = type_info(c, inst.type);
+    if (of.cls != C_XMM || is_mask(of) || ti.kind != TY_VECTOR || ti.store > 8) return false;
+    const VecInfo from = lanes_of(c, x[2]), to = lanes_of(c, inst.type);
+    ChunkSource s = {};
+    if (!has_sse_lanes(from) || !has_sse_lanes(to) || from.stride != to.stride || !chunk_source(x, from, to, 0, &s) || s.count != 1 || !is_value(s.o[0])) return false;
+    out->vector = s.o[0];
+    out->type = x[2];
+    out->low = true;
+    memcpy(out->bytes, s.bytes, 16);
+    for (u32 k = 0; k < 16; k++) out->low &= s.bytes[k] == ANY || s.bytes[k] == k;
+    return out->low || has_feature(c, FA_SSSE3);
+}
+
 bool is_aligned_16(FnCg* c, const Inst& load) {
     return ((load.flags & MEM_ALIGN) ? u64{1} << ((load.flags & MEM_ALIGN) - 1) : type_align(c->m, load.type)) >= 16;
 }
@@ -446,7 +557,20 @@ void gen_shuffle(FnCg* c, u32 i, const Inst& inst) {
         // (What the one chunk is made of is in `s`.)
         const bool in_reg = type_info(c, x[2]).cls == C_XMM;
         Reg r[2] = {NO_REG, NO_REG};
-        for (u32 k = 0; k < s.count; k++) {
+        // (With zero first the shuffle is the other way round.)
+        if (s.count == 2 && is_zero_vector(c, s.o[0])) {
+            const Operand zeroes = s.o[0];
+            const u32 at = s.at[0];
+            s.o[0] = s.o[1];
+            s.at[0] = s.at[1];
+            s.o[1] = zeroes;
+            s.at[1] = at;
+            for (u8& b : s.bytes) b = b == ANY ? ANY : static_cast<u8>(b ^ 16);
+        }
+        const bool second_zero = s.count == 2 && is_zero_vector(c, s.o[1]);
+        // (Nor is a register of zeroes needed for some.)
+        const bool alone = second_zero && has_feature(c, FA_SSE41) && shuffle_with_zero(c, NO_REG, NO_REG, s.bytes);
+        for (u32 k = 0; k < (alone ? 1 : s.count); k++) {
             if (in_reg) {
                 r[k] = use_reg(c, s.o[k], x[2]);
             } else {
@@ -458,15 +582,13 @@ void gen_shuffle(FnCg* c, u32 i, const Inst& inst) {
             r[0] = take_x(c);
             x_rr(&c->a, X_XORPS, r[0], r[0]);
         }
-        const bool zero = s.count == 2 && is_zero_vector(c, s.o[1]);
-        // (With zero first the shuffle is the other way round.)
-        if (s.count == 2 && is_zero_vector(c, s.o[0]) && !zero) {
-            Reg was = r[0];
+        const auto ends = [&](Operand o) { return !in_reg || (is_value(o) && value_of(c, o)->uses == 1 && home_reg(c, value_of(c, o)) == NO_REG); };
+        if (s.count == 2 && !second_zero && better_exchanged(s.bytes, ends(s.o[0]), ends(s.o[1]))) {
+            const Reg was = r[0];
             r[0] = r[1];
             r[1] = was;
             for (u8& b : s.bytes) b = b == ANY ? ANY : static_cast<u8>(b ^ 16);
         }
-        const bool second_zero = zero || (s.count == 2 && is_zero_vector(c, s.o[0]));
         const Reg spare = has_feature(c, FA_SSSE3) ? NO_REG : take_x(c);
         // (Only of bytes without SSSE3 can there be no way: that is asked with a register to spare.)
         if (spare != NO_REG) {
@@ -481,7 +603,7 @@ void gen_shuffle(FnCg* c, u32 i, const Inst& inst) {
         }
         consume(c, x[0]);
         consume(c, x[1]);
-        Reg to = def_reg(c, i, r[1] == NO_REG ? r[0] : NO_REG);
+        Reg to = def_reg(c, i, r[0]);
         shuffle_bytes(c, to, r[0], r[1], s.bytes, second_zero);
         def_done(c, i);
         return;
@@ -524,14 +646,14 @@ Mem indexed_lane(FnCg* c, const Mem& m, const VecInfo& v, Operand index, TypeId 
     return mem_index(base, n, 0, 0);
 }
 
-// The elements of `o` that may hold something: a bit for each of the first 32. Looks through a few inserts.
-u32 defined_lanes(FnCg* c, Operand o) {
+// The elements of `o`, a vector of `type`, that may hold something: a bit for each of the first 32. Looks through a few inserts.
+u32 defined_lanes(FnCg* c, Operand o, TypeId type) {
     u32 lanes = 0;
     for (u32 depth = 0; depth < 16; depth++) {
         if (is_undef(c, o)) return lanes;
         if (!is_value(o)) return ~0u;
         const Inst& inst = c->insts[op_payload(o) - 1];
-        if (inst.op != OP_INSERTELEMENT) return ~0u;
+        if (inst.op != OP_INSERTELEMENT || inst.type != type) return ~0u;
         const u32* x = c->extra + inst.a;
         i64 at = 0;
         if (!const_int(c, x[2], x[3], &at) || at < 0 || at > 31) return ~0u;
@@ -601,7 +723,34 @@ void insert_lane(FnCg* c, Reg to, Reg from, const VecInfo& v, u32 at, u32 define
     }
 }
 
+// Element 0 of a vector whose others are zero, from a register.
+void only_element(FnCg* c, Reg to, Reg from, const VecInfo& v) {
+    Asm* a = &c->a;
+    if (!is_xmm(from)) {
+        x_rr(a, X_MOVD_TO_XMM | (v.bits == 64 ? E_W : 0), to, from);
+    } else if (v.bits == 64) {
+        x_rr(a, X_MOVQ, to, from);
+    } else if (has_feature(c, FA_SSE41)) {
+        sse_three(c, X_INSERTPS, to, from, from, 0x0E);
+    } else {
+        x_rr(a, X_XORPS, XSCRATCH, XSCRATCH);
+        x_rr(a, X_MOVSS, XSCRATCH, from);
+        x_rr(a, X_MOVAPS, to, XSCRATCH);
+    }
+}
+
 }  // namespace
+
+bool inserts_from_memory(FnCg* c, const Inst& inst) {
+    const u32* x = c->extra + inst.a;
+    const TyInfo ti = type_info(c, inst.type);
+    const VecInfo v = vec_info(c, inst.type);
+    i64 at = 0;
+    if (ti.cls != C_XMM || is_mask(ti) || (v.bits != 32 && v.bits != 64) || !const_int(c, x[2], x[3], &at) || at < 0 || at >= v.count) return false;
+    if (at == 0 && (is_undef(c, x[0]) || is_zero_vector(c, x[0]))) return true;
+    if (v.bits == 64 && at == 1) return true;
+    return has_feature(c, FA_SSE41) && v.kind != TY_DOUBLE;
+}
 
 void gen_extractelement(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
@@ -664,7 +813,45 @@ void gen_insertelement(FnCg* c, u32 i, const Inst& inst) {
     const VecInfo v = vec_info(c, inst.type);
     i64 at = 0;
     if (ti.cls == C_XMM && !is_mask(ti) && const_int(c, x[2], x[3], &at) && at >= 0 && at < v.count) {
-        const u32 defined = defined_lanes(c, x[0]);
+        const bool alone = at == 0 && is_zero_vector(c, x[0]);
+        if (is_memory(c, x[1])) {
+            const Mem m = use_loaded(c, x[1]);
+            const bool fresh = at == 0 && (alone || is_undef(c, x[0]));
+            const Reg base = fresh ? NO_REG : use_reg(c, x[0], inst.type);
+            consume(c, x[0]);
+            consume(c, x[1]);
+            const Reg to = def_reg(c, i, base);
+            if (fresh) {
+                x_load(a, v.bits / 8, to, m);
+            } else {
+                move_x(c, to, base);
+                if (v.bits == 64 && at == 1) x_rm(a, X_MOVHPS, to, m);
+                else if (v.bits == 64) x_rmi(a, X_PINSRD | E_W, to, m, 0);
+                else x_rmi(a, v.kind == TY_FLOAT ? X_INSERTPS : X_PINSRD, to, m, static_cast<u8>(v.kind == TY_FLOAT ? at << 4 : at));
+            }
+            def_done(c, i);
+            return;
+        }
+        if (alone) {
+            const Reg part = v.bits < 32 ? use_zext(c, x[1], v.elem) : use_reg(c, x[1], v.elem);
+            consume(c, x[0]);
+            consume(c, x[1]);
+            const Reg to = def_reg(c, i, part);
+            only_element(c, to, part, v);
+            def_done(c, i);
+            return;
+        }
+        if (v.kind == TY_FLOAT && at != 0 && has_feature(c, FA_SSE41) && is_zero_float(c, x[1])) {
+            // Zero there, and the first element where it is.
+            const Reg base = use_reg(c, x[0], inst.type);
+            consume(c, x[0]);
+            consume(c, x[1]);
+            const Reg to = def_reg(c, i, base);
+            sse_three(c, X_INSERTPS, to, base, base, 1 << at);
+            def_done(c, i);
+            return;
+        }
+        const u32 defined = defined_lanes(c, x[0], inst.type);
         Reg part = use_reg(c, x[1], v.elem);
         if (at == 0 && is_xmm(part) && (defined & ~1u & ((1u << v.count) - 1)) == 0) {
             // The first of a new vector: the number's own register will do.
@@ -681,8 +868,9 @@ void gen_insertelement(FnCg* c, u32 i, const Inst& inst) {
         consume(c, x[0]);
         Reg to = again ? take_x(c) : def_reg(c, i, base);
         if (!fresh) move_x(c, to, base);
-        else if (v.bits < 32) x_rr(a, X_PXOR, to, to);  // (or it would wait for whatever was there)
-        insert_lane(c, to, part, v, static_cast<u32>(at), defined);
+        else if (v.bits < 32 && at != 0) x_rr(a, X_PXOR, to, to);  // (or it would wait for whatever was there)
+        if (fresh && v.bits < 32 && at == 0) x_rr(a, X_MOVD_TO_XMM, to, part);
+        else insert_lane(c, to, part, v, static_cast<u32>(at), defined);
         consume(c, x[1]);
         if (again) def_from(c, i, to);
         else def_done(c, i);

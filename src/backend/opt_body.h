@@ -181,6 +181,22 @@ inline bool is_undef(const Module* m, Operand o) {
 // What `inst` (the last of `b`, its operands in place) is known to be, or 0. It may be changed to a simpler one
 // that does the same; and it may only look at values, not use new instructions.
 Operand fold_inst(Opt* o, Body* b, Inst* inst);
+// The bytes a constant number or vector has in memory (false: it is not one, or not known), and the constant that has these
+// bytes (0: none can).
+bool number_bytes(Module* m, Operand o, TypeId t, u8* bytes);
+Operand number_of_bytes(Module* m, TypeId t, const u8* bytes);
+// (opt_vector.cpp) The same as fold_inst for an operation on the bits of a vector.
+Operand fold_vector_int(Module* m, Body* b, Inst* inst);
+// Lanes from one of two vectors, by a comparison: what an `or` or `xor` of masks is.
+struct LaneChoice {
+    Operand mask;  // of `type`
+    Operand condition;
+    TypeId condition_type;
+    TypeId type;  // the vector of integers with lanes as wide as the mask's
+    Operand yes, no;
+    TypeId yes_type, no_type;
+};
+bool find_lane_choice(Module* m, const Body* b, const Inst& inst, LaneChoice* out);
 // An address as a base and a constant distance from it.
 void address_of(const Module* m, const Inst* insts, Operand address, Operand* base, i64* offset);
 

@@ -1662,6 +1662,7 @@ LIBCXX_NOT_COUNTED = (
     ("pairs.pair/assign_pair_cxx03.pass.cpp", "tests the C++03 emulation mode, which the harness does not model"),
     ("charconv.msvc/test.pass.cpp", "bit_cast<double>(uint64_t) needs sizeof(uint64_t) == 8, but the machine's C library says unsigned long for uint64_t and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
     ("numerics/bit/bit.cast/bit_cast.pass.cpp", "bit_cast<double>(std::int64_t) needs sizeof(std::int64_t) == 8, but the machine's C library says long for it and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
+    ("localization/codecvt_unicode.pass.cpp", "the machine's headers give wchar_t 2 bytes and libc++, told it is not Windows, takes it for 4: 0x110000 in a list of wchar_t narrows, which clang rejects too"),
     ("time/time.duration/time.duration.cons/convert_overflow.pass.cpp", "std::exa needs an intmax_t of 8 bytes, but the machine's C library says long for it and the data model here is Windows's (long is 4 bytes): 10^18 is cut off, and both overloads fit"),
 )
 # What the harness makes of the machine: not Windows, as libc++'s own configuration reads it.
@@ -1806,7 +1807,15 @@ def program_tests(cache):
     return sorted(found)
 
 
+PROGRAMS_NOT_COUNTED = (
+    ("tools/lldb-server/register-reading/main.cpp", "64-bit values in a list of uint64_t, which the machine's C library says is unsigned long, 4 bytes in Windows's data model: they narrow, which clang for our target rejects too"),
+)
+
+
 def run_program_test(args, relative):
+    for tail, reason in PROGRAMS_NOT_COUNTED:
+        if relative.endswith(tail):
+            return "not-counted", reason
     path = os.path.join(args.cache, "llvm-project", relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     if PROGRAM_SKIP.search("/" + relative) or PROGRAM_SKIP.search(text) or OTHER_HOST.search(text):

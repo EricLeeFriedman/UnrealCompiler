@@ -3720,7 +3720,6 @@ std/language.support/support.types/size_t.pass.cpp
 std/library/description/conventions/customization.point.object/cpo.compile.pass.cpp
 std/library/description/conventions/expos.only.func/synth_three_way.pass.cpp
 std/localization/c.locales/clocale.pass.cpp
-std/localization/codecvt_unicode.pass.cpp
 std/localization/locale.categories/category.collate/locale.collate/ctor.pass.cpp
 std/localization/locale.categories/category.collate/locale.collate/locale.collate.members/compare.pass.cpp
 std/localization/locale.categories/category.collate/locale.collate/locale.collate.members/hash.pass.cpp

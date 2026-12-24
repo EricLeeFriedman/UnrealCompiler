@@ -439,6 +439,7 @@ UC_ASSERT_PLAIN_DATA(DebugNote);
 enum : u32 {
     NOTE_JOIN = 1,  // the variable has not changed: here ways meet by which it came to have different values
     NOTE_PART = 2,  // the variable has more bytes than these
+    NOTE_IN_SLOT = 4,  // the value is an alloca, and the variable what that has where the note's block starts (from opt_thread to opt_rebuild)
 };
 constexpr u32 DEBUG_VAR_POINTER = 0x80000000, DEBUG_VAR_IN_CORO = 0x80000000, DEBUG_VAR_NO_SLOT = 0xFFFFFFFF;
 

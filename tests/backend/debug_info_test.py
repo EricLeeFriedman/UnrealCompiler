@@ -198,6 +198,38 @@ def loops(frontend, backend, work):
     return None if sorted(line for line, _ in found) == [7, 8, 9, 10, 11, 13, 16] and aligned else f"their lines are at {found}"
 
 
+TURNED = """\
+void use(int);
+int g(int);
+int turned(int n) {
+    int result = 0;
+    for (int i = 0; i < n; i++) {
+        int twice = g(i);
+        result += twice;
+    }
+    use(result);
+    return result;
+}
+"""
+
+
+def turned(frontend, backend, work):
+    """What is wrong with the variables of a loop whose test the optimizer moved to its end, or None: they are to be known in all of it."""
+    modules.module_of(frontend, work, "turned", TURNED)
+    subprocess.run([backend, "compile", "--opt", str(work / "turned.ll"), "-o", str(work / "turned.obj")], timeout=60, check=True)
+    f, = compare_debug_info.DebugInfo((work / "turned.obj").read_bytes(), True).functions.values()
+    call = min(at for at, _, line in f.lines if line == 6)
+    after = min(at for at, _, line in f.lines if line == 9)
+    for (name, *_), places in zip(f.locals, f.places):
+        if name not in ("result", "i"):
+            continue
+        # (Between a new value and the instruction that is its last, a byte or two are of neither.)
+        known = sum(max(0, min(end, after) - max(start, call)) for _, _, start, end in places)
+        if known < (after - call) - 4:
+            return f"{name} is known in {known} of the {after - call} bytes of its loop"
+    return None
+
+
 INLINED = """\
 int g(int);
 struct Pair {
@@ -296,7 +328,7 @@ def main():
                     print(f"case {name}{', optimized' if optimize else ''}: {wrong}")
     for what, wrong in (("many variables", many_variables(frontend, backend, work)), ("blocks", blocks(frontend, backend, work)),
                         ("coroutine", coroutine(backend, next(base for name, base in tried if name == "a_generator_coroutine_yields_by_its_promise"))),
-                        ("constants", constants(frontend, backend, work)), ("loops", loops(frontend, backend, work)),
+                        ("constants", constants(frontend, backend, work)), ("loops", loops(frontend, backend, work)), ("a turned loop", turned(frontend, backend, work)),
                         ("a call at the end", last_call(frontend, backend, work)),
                         ("inlined calls", inlined(frontend, backend, work))):
         if wrong:

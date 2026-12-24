@@ -28,6 +28,11 @@ parts are, what is not generated yet, and how it is tested.
 
 ## Smaller and faster forms
 
+- **A compare that is jumped on right after** but wanted later too leaves its flags for the jump (`FnCg::asked`), which does not
+  test the 0 or 1 that was made of them.
+- **A `switch` whose cases go to few places** (`gen_cases_in_bits` in `codegen.cpp`) asks for one bit of a constant for each
+  place, when the values are less than 64 apart: the characters that a string of JSON escapes are one `cmp` and one `bt`. Other
+  switches are jump tables when their values are dense, and halves otherwise, which are cut where such a row begins or ends.
 - **Division by a constant** (`gen_divide_constant` in `cg_scalar.cpp`) multiplies by a number that takes the
   place of the reciprocal, or shifts, at every width, signed and unsigned, for the quotient and the remainder.
 - **Jumps** are written with a distance of four bytes, because the code they go to is mostly not there yet. When all
@@ -43,7 +48,8 @@ parts are, what is not generated yet, and how it is tested.
 - **Loops with a branch in them** (`turn_loops` in `cg_layout.cpp`): the last block, which goes back to the start, is moved before
   the first when something in the loop jumps to it. Each time around then takes one jump instead of two, and a processor
   gets past one taken jump in a cycle at most. What is done only on a way out of the loop, and is jumped over otherwise, goes to the end of the function. Only innermost
-  loops of up to 1024 bytes, in functions without exceptions.
+  loops of up to 1024 bytes, of the function itself and not of its funclets, and none in a function with structured exceptions.
+  The code of a check that fails, which has a breakpoint in it, goes to the end of the function too and jumps back from there.
   A block that returns from the middle of a loop comes last in the function (`returns_from` in `order_blocks`), so the loop goes on into what follows it.
 - **Two loops that start with the same block**, one in the other, are told apart by a phi that stays as it is on the inner one's
   way back (`inner_end` in `cg_analyze.cpp`), so what the inner one uses counts for more and it is the one that is turned.
@@ -187,6 +193,9 @@ widened with zeroes is read from the narrow one's register or slot, kept in 64 b
 or one move before a loop sees to that (`drop_widening`), so a loop's counter that also indexes something has one register.
 A value that one block makes and needs after a call competes for a callee-saved register like those of several blocks do
 (`past_a_call`): it would be written to the frame before the call and read again after it.
+A register that is not saved yet is saved for values that are read or written at least twice on a usual way through the function
+(`WORTH_SAVING`), as saving and restoring it are two accesses themselves. The code for a check that failed is not on the usual way
+(`find_failed_checks`): a block with a breakpoint, and one that only calls what reports the failure and says whether to stop.
 Only a function with an `indirectbr` keeps the older rule: a register from the first to the last block that uses the value.
 
 **Functions in several parts.** Where a value is live is followed through the funclets, but it takes its register only in the
@@ -211,7 +220,13 @@ cuts a shift's distance to 0 to 31, or to 63, is left out: the processor does th
 several loads or stores want it, that happens once (`under_index`).
 
 **Loaded with their sign.** A number that is loaded and used with its sign in more bits as well, as a count is that is compared and
-then indexes something, is loaded with `movsx` or `movsxd` and kept once (`widen_loads`).
+then indexes something, is loaded with `movsx` or `movsxd` and kept once (`widen_loads`). A byte or two are
+loaded with zeroes above them as it is, so what widens them so is dropped: a step of a lookup in a hash table with small indexes takes 5 instructions,
+and 6 in LLVM's code.
+
+**What a compare-exchange finds.** The instruction wants what it expects in `rax` and leaves there what it found. In a loop that tries until nobody
+else has changed the number in between, as each new owner of a shared pointer does, that is one variable, and it has `rax` (`is_exchanged`), also though
+the block has an instruction that names it.
 
 **Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. What the next call is passed is made in that argument's
 register, also where a variable has it in this block, if none has before the call (`is_free_to_call`). When none is,

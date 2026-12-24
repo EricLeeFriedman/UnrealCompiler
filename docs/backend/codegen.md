@@ -119,7 +119,8 @@ written.
 - **Calling conventions that are not Windows ones** (`swiftcall`, `preserve_none`, `sysv_abi`, `__regcall`).
 - **Rare forms:** `inalloca`, `preallocated` and `nest` arguments, `getelementptr` with a vector of
   pointers or indices, assembly at the top of a module, the difference of two blocks' addresses
-  outside a variable, more than 4 GB of initialized data. No module of our frontend or of clang's
+  outside a variable, more than 4 GB of initialized data, vectors of more than 64 bits made of `i2` or the like in memory
+  or as an integer (smaller ones are packed and unpacked: `pack_lanes`). No module of our frontend or of clang's
   tests for x64 Windows has the `getelementptr`.
 
 **Wider vectors.** The census of Unreal's modules ([ir-census.md](ir-census.md)) has no vector over

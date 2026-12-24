@@ -713,9 +713,10 @@ bool is_aligned_16(FnCg* c, const Inst& load);
 // The vector of which `inst` can read the lanes it wants from memory, if that is what a load is of; or 0.
 Operand lanes_read(FnCg* c, const Inst& inst);
 void gen_shuffle(FnCg* c, u32 i, const Inst& inst);
-void check_whole_bytes(FnCg* c, TypeId t);                   // (LLVM packs a vector of i2; ours has bytes, and is refused)
-void gen_bool_vector_load(FnCg* c, u32 i, const Inst& inst);   // (of those that are not masks)
-void gen_bool_vector_store(FnCg* c, const Inst& inst);
+bool is_packed_vector(FnCg* c, TypeId t);  // of i1, i2 or the like: in memory bits without gaps, in the frame whole bytes for each
+void check_whole_bytes(FnCg* c, TypeId t);  // (one of more than 64 bits, but for those of i1, is refused)
+void gen_packed_vector_load(FnCg* c, u32 i, const Inst& inst);   // (of those that are not masks)
+void gen_packed_vector_store(FnCg* c, const Inst& inst);
 void load_mask(FnCg* c, Reg to, const Mem& m, u32 count);        // between a mask and its bits in memory
 void store_mask(FnCg* c, const Mem& m, Reg from, u32 count);
 

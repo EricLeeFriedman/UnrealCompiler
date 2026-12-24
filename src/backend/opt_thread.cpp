@@ -135,6 +135,7 @@ bool number_on_way(const Thread* t, Operand v, TypeId type, u32 block, u32 from,
         case OP_ICMP:
             if (m->types.data[inst.type].kind != TY_INT || !number_on_way(t, inst.a, inst.type, block, from, depth + 1, &a) ||
                 !number_on_way(t, inst.b, inst.type, block, from, depth + 1, &b)) return false;
+            if (inst.type == T_I1 && inst.sub >= P_SGT) a = -a, b = -b;  // (one bit is its own sign)
             *out = compare_ints(inst.sub, a, b);
             return true;
         case OP_XOR:

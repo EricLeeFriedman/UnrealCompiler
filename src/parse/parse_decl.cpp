@@ -1077,6 +1077,10 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
             break;
         }
         if (!eat(p, Tok::Comma)) break;
+        if (at(p, Tok::RParen)) {
+            ok = fail(p, "expected a parameter after ','");
+            break;
+        }
     }
     p->orphans = saved_orphans;
     p->scope = outer_scope;
@@ -2019,8 +2023,23 @@ static void friend_storage(Parser* p, const DeclSpec* ds) {
     if (ds->is_friend) fail(p, "a storage class is invalid in a friend declaration");
 }
 
+// Whether the keyword only starts a declaration of its own, and never goes on after a type.
+static bool starts_another_declaration(Kw k) {
+    return k == Kw::class_ || k == Kw::struct_ || k == Kw::union_ || k == Kw::enum_ || k == Kw::namespace_ || k == Kw::template_ ||
+           k == Kw::using_ || k == Kw::auto_ || is_builtin_type(k);
+}
+
+static bool semicolon_missing_after(Parser* p, u32 body_close) {
+    u32 saved = p->pos;
+    p->pos = body_close;
+    fail(p, "expected ';' after the class or enum definition");
+    p->pos = saved;
+    return false;
+}
+
 bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
     ds->first_tok = p->pos;
+    u32 body_close = 0;  // the "}" of a class or enum defined here
     ParentSave outer = {p->parent, p->orphans};
     if (p->tentative == 0) p->orphans = &ds->orphans;
     bool ok = true;
@@ -2057,9 +2076,17 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         if (skip_attributes(p)) continue;
         const PpToken& t = cur(p);
         if (t.kind != Tok::ColonColon && t.kind != Tok::Identifier) break;
+        // "struct A { A(); } A::A() {}": the class's own constructor cannot be declared here.
+        if (body_close != 0 && p->tentative == 0 && ds->tag_decl != 0 && t.kind == Tok::Identifier && t.ident == p->decls.data[ds->tag_decl].name &&
+            peek(p).kind == Tok::ColonColon) {
+            return semicolon_missing_after(p, body_close);
+        }
         if (t.kind == Tok::Identifier && t.reserved != 0) {
             Kw k = kw_of(t);
             bool done = false;
+            // "struct A { } struct B { };": none of these can follow a class's or an enum's body in one
+            // declaration, so the ";" after it was forgotten. Said at the "}", as clang does.
+            if (body_close != 0 && p->tentative == 0 && starts_another_declaration(k)) return semicolon_missing_after(p, body_close);
             switch (k) {
                 case Kw::typedef_: ds->is_typedef = true; friend_storage(p, ds); bump(p); continue;
                 case Kw::friend_: ds->is_friend = true; if (ds->is_typedef || ds->is_static || ds->is_extern) fail(p, "a storage class is invalid in a friend declaration"); bump(p); continue;
@@ -2267,6 +2294,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         if (!ok) break;
                         p->tok_ref.data[key_tok] = ds->type_decl;
                         p->closers.put(key_tok, p->pos);
+                        if (ds->defines_tag && p->toks.data[p->pos - 1].kind == Tok::RBrace) body_close = p->pos - 1;
                     }
                     continue;
                 case Kw::enum_:
@@ -2280,6 +2308,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         if (!ok) break;
                         p->tok_ref.data[key_tok] = ds->type_decl;
                         p->closers.put(key_tok, p->pos);
+                        if (ds->defines_tag && p->toks.data[p->pos - 1].kind == Tok::RBrace) body_close = p->pos - 1;
                     }
                     continue;
                 case Kw::typename_: {
@@ -3082,6 +3111,11 @@ bool parse_translation_unit_tokens(Parser* p) {
     u32 top_scope = p->scope;
     u32 recoveries = 0;
     while (!at(p, Tok::Eof)) {
+        if (at(p, Tok::RBrace) && p->tentative == 0) {
+            fail(p, "this '}' closes nothing");
+            bump(p);
+            continue;
+        }
         if (parse_declaration(p, DeclCtx::Namespace)) continue;
         // Where a declaration failed: go on after the next ";" or the "}" that closes what it was in, so
         // that errors further down are found too.

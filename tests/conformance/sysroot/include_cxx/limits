@@ -1,0 +1,33 @@
+#pragma once
+#include <float.h>
+#include <limits.h>
+namespace std {
+template <class T> struct numeric_limits { static constexpr bool is_specialized = false; };
+#define UC_LIMITS(type, low, high, integer, sign, bits, quiet, inf, eps)                          \
+    template <> struct numeric_limits<type> {                                                     \
+        static constexpr bool is_specialized = true, is_integer = integer, is_signed = sign;      \
+        static constexpr int digits = bits;                                                       \
+        static constexpr type min() noexcept { return low; }                                      \
+        static constexpr type max() noexcept { return high; }                                     \
+        static constexpr type lowest() noexcept { return integer ? low : static_cast<type>(-high); } \
+        static constexpr type quiet_NaN() noexcept { return quiet; }                              \
+        static constexpr type infinity() noexcept { return inf; }                                 \
+        static constexpr type epsilon() noexcept { return eps; }                                  \
+        static constexpr type denorm_min() noexcept { return integer ? low : static_cast<type>(low * eps); } \
+    };
+UC_LIMITS(bool, false, true, true, false, 1, false, false, false)
+UC_LIMITS(char, CHAR_MIN, CHAR_MAX, true, true, 7, 0, 0, 0)
+UC_LIMITS(signed char, SCHAR_MIN, SCHAR_MAX, true, true, 7, 0, 0, 0)
+UC_LIMITS(unsigned char, 0, UCHAR_MAX, true, false, 8, 0, 0, 0)
+UC_LIMITS(short, SHRT_MIN, SHRT_MAX, true, true, 15, 0, 0, 0)
+UC_LIMITS(unsigned short, 0, USHRT_MAX, true, false, 16, 0, 0, 0)
+UC_LIMITS(int, INT_MIN, INT_MAX, true, true, 31, 0, 0, 0)
+UC_LIMITS(unsigned, 0, UINT_MAX, true, false, 32, 0, 0, 0)
+UC_LIMITS(long, LONG_MIN, LONG_MAX, true, true, 31, 0, 0, 0)
+UC_LIMITS(unsigned long, 0, ULONG_MAX, true, false, 32, 0, 0, 0)
+UC_LIMITS(long long, LLONG_MIN, LLONG_MAX, true, true, 63, 0, 0, 0)
+UC_LIMITS(unsigned long long, 0, ULLONG_MAX, true, false, 64, 0, 0, 0)
+UC_LIMITS(float, FLT_MIN, FLT_MAX, false, true, 24, __builtin_nanf(""), __builtin_inff(), FLT_EPSILON)
+UC_LIMITS(double, DBL_MIN, DBL_MAX, false, true, 53, __builtin_nan(""), __builtin_inf(), DBL_EPSILON)
+#undef UC_LIMITS
+}

@@ -29,7 +29,8 @@
 //
 //   --pch-types, with --ir: the first forced include (a precompiled header's) is parsed apart and
 //       its classes are only declared in the module, as the frontend route does when the PCH's
-//       object describes them (IrOptions::prefix_types). With --pch too: the image's prefix.
+//       object describes them (IrOptions::prefix_types). With --pch, the image's prefix is that
+//       header's; without, no image is involved.
 //
 //   --share-index, with --ir: each module's inline functions are made ready to be shared
 //       across its DLL (IrOptions::share_index), and <output file>.share gets their index,

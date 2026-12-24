@@ -1,0 +1,85 @@
+// A coroutine that goes on at once or is destroyed by what it awaits.
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> {
+  void* p = nullptr;
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  void* address() const noexcept { return p; }
+  void resume() const { __builtin_coro_resume(p); }
+  bool done() const { return __builtin_coro_done(p); }
+  void destroy() const { __builtin_coro_destroy(p); }
+};
+template <class P> struct coroutine_handle {
+  void* p = nullptr;
+  static coroutine_handle from_promise(P& pr) noexcept { coroutine_handle h; h.p = __builtin_coro_promise(&pr, alignof(P), true); return h; }
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  operator coroutine_handle<>() const noexcept { return coroutine_handle<>::from_address(p); }
+  void* address() const noexcept { return p; }
+  P& promise() const { return *static_cast<P*>(__builtin_coro_promise(p, alignof(P), false)); }
+  void resume() const { __builtin_coro_resume(p); }
+  bool done() const { return __builtin_coro_done(p); }
+  void destroy() const { __builtin_coro_destroy(p); }
+};
+struct suspend_always { bool await_ready() const noexcept { return false; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+struct suspend_never { bool await_ready() const noexcept { return true; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+}
+typedef unsigned long long u64;
+inline u64 trace_hash = 1469598103934665603ull;
+inline void note(u64 v) { trace_hash = (trace_hash ^ v) * 1099511628211ull; trace_hash ^= trace_hash >> 29; }
+inline int alive = 0;
+struct Noisy {
+  int id; Noisy* self;
+  Noisy(int i) : id(i), self(this) { ++alive; note(i); }
+  Noisy(const Noisy& o) : id(o.id + 100), self(this) { ++alive; note(id); }
+  Noisy(Noisy&& o) noexcept : id(o.id + 1000), self(this) { ++alive; o.id = -1; note(id); }
+  ~Noisy() { --alive; note(id * 7 + (self == this ? 1 : 99)); id = -5; }
+};
+struct Gen {
+  struct promise_type {
+    int value = 0;
+    Gen get_return_object() { return Gen{std::coroutine_handle<promise_type>::from_promise(*this)}; }
+    std::suspend_always initial_suspend() noexcept { return {}; }
+    std::suspend_always final_suspend() noexcept { return {}; }
+    std::suspend_always yield_value(int v) { value = v; return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+  std::coroutine_handle<promise_type> h;
+  explicit Gen(std::coroutine_handle<promise_type> x) : h(x) {}
+  Gen(Gen&& o) noexcept : h(o.h) { o.h.p = nullptr; }
+  Gen(const Gen&) = delete;
+  ~Gen() { if (h.p) h.destroy(); }
+  bool next() { h.resume(); return !h.done(); }
+  int get() { return h.promise().value; }
+};
+inline int finish() { note(alive); return static_cast<int>(trace_hash & 0x3fffffff); }
+// eager, never suspends; bool await_suspend; values given by awaiters; conversion; await in conditions
+struct Fire { struct promise_type { Fire get_return_object() { return {}; } std::suspend_never initial_suspend() noexcept { return {}; } std::suspend_never final_suspend() noexcept { return {}; } void return_void() {} void unhandled_exception() {} }; };
+std::coroutine_handle<> parked;
+struct Maybe { int v; bool sus; bool await_ready() { return v == 0; } bool await_suspend(std::coroutine_handle<> h) { note(v); if (sus) parked = h; return sus; } int await_resume() { return v * 2; } };
+struct SelfDestroy { bool await_ready() { return false; } void await_suspend(std::coroutine_handle<> h) { h.destroy(); } void await_resume() { note(12345); } };
+Fire quick(Noisy n) { note(n.id); co_return; }
+Fire some(Noisy n, int k) {
+  int sum = 0;
+  for (int i = 0; i < k; ++i) {
+    if (co_await Maybe{i, i % 3 == 0} > 4 && co_await Maybe{i, true} < 100) sum += i; else sum -= co_await Maybe{i + 1, false};
+    switch (co_await Maybe{i % 4, true}) { case 0: note(1); break; case 2: note(2); [[fallthrough]]; default: note(3); }
+    Noisy t = Noisy(i); sum += (co_await Maybe{3, true}, t.id);
+  }
+  note(sum);
+}
+Fire suicide(Noisy n) { Noisy x(3); co_await Maybe{1, true}; co_await SelfDestroy{}; note(999); }
+int run() {
+  quick(Noisy(1)); note(alive);
+  some(Noisy(2), 9);
+  while (parked.p) { auto h = parked; parked.p = nullptr; h.resume(); }
+  note(alive);
+  suicide(Noisy(8)); { auto h = parked; parked.p = nullptr; h.resume(); } note(alive);
+  int base = 3;
+  auto lam = [&](int k) -> Gen { for (int i = 0; i < k; ++i) co_yield base + i; };
+  Gen g = lam(5); while (g.next()) { note(g.get()); base++; }
+  struct M { int m; Gen each(int k) { while (k--) co_yield m += k; } } m{3};
+  Gen e = m.each(6); while (e.next()) note(e.get());
+  return finish();
+}

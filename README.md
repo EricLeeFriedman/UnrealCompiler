@@ -1,11 +1,11 @@
 # UnrealCompiler
 
 A Windows C++ compiler for Unreal Engine 5.8 Development Editor builds. Our own frontend
-(preprocessor, parser, semantic analysis and LLVM IR generation) compiles each C++ file, and
-LLVM 20 optimizes it and writes the object. The internals are data-oriented, with arenas and no
-heap allocation. Our own optimizer is meant to replace LLVM later. Any file our frontend can't
-compile yet goes to LLVM's own clang-cl, which ships in the same package, so a build always
-completes.
+(preprocessor, parser, semantic analysis and LLVM IR generation) compiles each C++ file, and our
+own backend optimizes it and writes the object. The internals are data-oriented, with arenas and no
+heap allocation. LLVM 20, which ships in the same package, still makes the code of Shipping and
+Test builds, and its clang-cl compiles any file ours can't yet, so a build always completes. One
+line in `ucc.cfg` gives every build back to LLVM ([docs/self-host.md](docs/self-host.md#the-switch)).
 
 It plugs into Unreal Build Tool (UBT) as a compiler of its own, `Compiler=Ucc`, with a small
 patch to nine UBT files. It also has a build scheduler, `ucc-build`, a standalone program that
@@ -16,7 +16,7 @@ runs a UBT build's whole action list with whatever compiler the build uses
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/build-flow-dark.svg">
-  <img src="docs/images/build-flow.svg" width="680" alt="Unreal Build Tool with Compiler=Ucc contains UccBuildExecutor, which hands every action to ucc-build.exe, the build scheduler. ucc-build runs each compile as ucc.exe in driver mode, which picks a route: C++ and C files and PCH creation go to ucc.exe in frontend mode (parse, analyze, emit LLVM IR) and then the LLVM backend at -O2; fallbacks go to the bundled clang-cl. Both produce .obj files, which lld-link links into DLLs and EXEs.">
+  <img src="docs/images/build-flow.svg" width="800" alt="Unreal Build Tool with Compiler=Ucc contains UccBuildExecutor, which hands every action to ucc-build.exe, the build scheduler. ucc-build runs each compile as ucc.exe in driver mode, which picks a route. C++ and C files go to ucc.exe in frontend mode (parse, analyze, emit IR) and then to our backend: an optimizer with a short, fixed list of passes, code generation that writes x64 machine code in one pass, and an object writer for COFF, unwind tables and CodeView. Two fallback routes remain: the LLVM backend at -O2 takes Shipping builds and any module our backend can't take, and the bundled clang-cl compiles files the frontend can't finish. All routes produce .obj files, which lld-link links into DLLs and EXEs.">
 </picture>
 
 - **Unreal Build Tool (UBT)** decides what has to run. `Compiler=Ucc` (a small patch to nine UBT
@@ -28,9 +28,13 @@ runs a UBT build's whole action list with whatever compiler the build uses
   actions with the most work waiting on them first. `ucc-build` can also send compiles to `ucc-server`,
   a compile server that stays up between builds.
 - **`ucc.exe`** is the compiler UBT runs. For a C++ or C file, precompiled headers included, it starts
-  itself again with `--ucc-frontend`, which runs our frontend and hands the LLVM IR to the bundled
-  clang-cl for LLVM's `-O2` code generation. Any file our frontend can't finish goes to
-  the bundled clang-cl, so a build always completes.
+  itself again with `--ucc-frontend`, which runs our frontend and hands the IR to **our backend**.
+  The backend optimizes with a short, fixed list of passes, generates x64 machine code in one pass,
+  and writes the COFF object with its unwind tables and CodeView debug info.
+- **Fallbacks** keep every build completing. LLVM's `-O2` backend, from the bundled clang-cl
+  package, still compiles Shipping builds and any module our backend can't take. Any file our
+  frontend can't finish goes to the bundled clang-cl for a full compile. Objects from all three
+  routes link together.
 - **Linking** is UBT's own link actions, run with LLVM's `lld-link.exe` from the same package.
 
 ## Status
@@ -82,7 +86,9 @@ forth with your usual compiler afterwards only relinks.
 | `src/parse/` | The parser: declarations, scopes, and the syntax tree of statements and expressions |
 | `tools/parse/` | Compares our parser's declarations and function bodies with clang's on the benchmark's compiles |
 | `src/sema/` | Semantic analysis: types, templates, constants, record layout, overload resolution |
-| `src/ir/` | Code generation: LLVM IR from what semantic analysis typed |
+| `src/ir/` | LLVM IR from what semantic analysis typed |
+| `src/backend/` | Our backend: optimizer ([docs/backend/optimizer.md](docs/backend/optimizer.md)), x64 code generator, object writer and debug information ([docs/backend/codegen.md](docs/backend/codegen.md)) |
+| `tools/backend/` | Compares our backend with LLVM's: cost, speed of the code, random programs, and a bisector that finds a miscompiled function ([docs/backend-bisect.md](docs/backend-bisect.md)) |
 | `tools/sema/`, `tools/ir/` | UE compile suite tools: compare our types, IR and objects with clang's ([docs/developing-on-linux.md](docs/developing-on-linux.md), [docs/full-build.md](docs/full-build.md)) |
 | `tests/` | Correctness checks against clang-cl |
 | `tools/bench/` | Benchmark runners: the headline build (`headline.py`), the incremental build matrix (`bench.py`), and the whole build with our frontend (`full_build.py`) |

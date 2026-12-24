@@ -1,0 +1,5 @@
+This folder is an Unreal program: it is compiled inside the engine tree, against Unreal's Core
+module, and follows Unreal's coding style and not this repository's. It measures the speed of
+Unreal's containers, strings, virtual calls and delegates, so it is written with them.
+
+tools/lint/check_plain_data.py skips a folder that holds this file.

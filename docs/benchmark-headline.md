@@ -9,8 +9,25 @@ row runs, and how to check that the build it made works.
 
 ## Results
 
-Benchmarks are being re-measured. The medians from the commands below will be published here
-once the new runs finish.
+Measured on 2026-12-22, two runs of each row, interleaved, 24 processes at once:
+
+| Row | Median | Run 1 | Run 2 |
+|---|---|---|---|
+| MSVC | 2,265.1 s | 2,268.0 | 2,262.2 |
+| clang-cl 20.1.8 | 2,260.6 s | 2,206.2 | 2,315.1 |
+| Ours: the package, with our own backend (`--package <folder> --backend ours`) | 281.2 s | 297.7 | 264.8 |
+
+- **What to know when comparing.** MSVC and clang-cl optimise and our backend does not yet: the code it makes takes
+  about 3 times as long in the engine's own core tests ([backend-testing.md](backend-testing.md#the-unreal-editor)).
+- **Who made the objects:** our backend, all 1,798 in both runs. Nothing went to LLVM or clang-cl.
+- **The editor it makes works:** `check` on our last run starts and quits it and passes 1,048 of the 1,049 tests. The
+  other one [needs line numbers](backend-testing.md#the-unreal-editor), which these builds do not have.
+- **What is timed:** every compile, precompiled headers included, and every link; for ours the export and the plan too. The
+  generated headers were up to date in all six runs, so Unreal's header tool is in none of them.
+- **Machine:** AMD Ryzen 9 5900X (12 cores, 24 threads), 64 GB, Windows. The power plan was Balanced and Defender was as
+  Windows sets it, not as [below](#the-machine): the same for every row, but not the fastest this machine can do.
+- **The command:** `headline.py --jobs 24 run all --repeat 2 --package <folder> --backend ours`. The package was made
+  from commit 981e45c0 with debug information turned off in its `ucc.cfg`, as the other rows have none.
 
 ## What is built
 
@@ -21,7 +38,7 @@ The BlankCpp project's editor target, as the three rows build it:
 | Target | `BlankCppEditor` with `-Project=<repo>\projects\BlankCpp\BlankCpp.uproject` | `bench.json`, project `blank` |
 | Platform, configuration | `Win64 Development` | `bench.json` |
 | Unity | on (UBT's default; no `-DisableUnity`) | `bench.json`, `unity.on` |
-| Debug info | none: `-NoDebugInfo` for UBT; our modules are planned without `--debug-info` | `headline.py` |
+| Debug info | none: `-NoDebugInfo` for UBT; our modules are planned without it. With `run --debug-info`, all rows make UBT's default (full, with PDBs) | `headline.py` |
 | Processes | 12 at once: `-MaxParallelActions=12` for UBT, `--jobs 12` for ucc-build | `headline.py --jobs` |
 | Executor flags | `-NoXGE -NoSNDBS -NoFASTBuild -UBADisableRemote -UBADisableHorde -nocache` (this machine only, no cache) | `bench.json`, `executor_args` |
 | Other UBT flags | `-WaitMutex -NoHotReloadFromIDE -Timestamps`; no `-Timing` or `/Bt+` captures | `bench.json`, `common_ubt_args` |
@@ -126,6 +143,21 @@ The headline number uses none of `plan`'s `--pch`, `--stub-pch` or `--share-inli
 measured separately ([full-build.md](full-build.md)). `<work>` is the repetition's
 `full-build` folder (below). `build.json` there has the build's own wall time, the frontend
 pass's, and how many compiles went back to clang-cl.
+
+**With a package.** `run ours --package <folder>` builds as the shipped package does
+([packaging.md](packaging.md)): each clang-cl compile, PCHs included, is one run of the package's
+`ucc.exe` with the same arguments, under the package's `ucc-build.exe`. That is our full setup: the
+frontend starts from shared PCH images and hands its module on in memory. `--backend ours` has our own
+backend make the objects (`UCC_BACKEND=ours`, [self-host.md](self-host.md#the-switch)); the default is
+LLVM. `results.json` then counts who made the objects under `compiled_by`, and each repetition has its
+own log and starts with an empty cache. Make the package with `tools\package\make_package.py`.
+
+**With debug information.** `run --debug-info` leaves `-NoDebugInfo` off every UBT command, so
+UBT's default applies (full debug info and PDBs), and plans our modules with `--debug-info`. A
+package takes the setting from its `ucc.cfg`: keep `frontend_debug_info = 1` (as packaged) for a
+run with debug info and take the line out for one without. A run whose package disagrees stops
+before it builds. Report such a run as "with debug information". Our debug information leaves out
+some of what LLVM writes ([backend/codegen.md](backend/codegen.md#debug-information)).
 
 **With history.** `run ours --history` passes `--history <results>\ucc-build-history.txt` to
 ucc-build (both of `build`'s passes). ucc-build then orders its actions by the times of earlier

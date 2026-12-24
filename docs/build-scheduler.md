@@ -100,7 +100,8 @@ or load error, or UBT's own exit code if planning failed.
 Options: `--jobs <n>` (default one per physical core, raised while the CPU has idle time; a number
 fixes it), `--max-jobs <n>` and `--cpu-target <percent>` ([adaptive job count](#adaptive-job-count)),
 `--stop-on-error`, `--report <file>`,
-`--history <file>`, `--profile`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--server <exe>`,
+`--history <file>`, `--profile`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--no-ispc-once`, `--no-workers`, `--parent <pid>`,
+`--server <exe>`,
 `--frontend <ucc-shim>` ([packaging.md](packaging.md#how-it-fits-together)), `--quiet`, and for
 `ubt` `--keep-actions` and `--actions <file>`.
 
@@ -453,6 +454,62 @@ one way and translation units built the other still compile and link, because on
 compile takes the argument. The next section checks the result in a debugger. Not checked yet:
 MSVC's `link.exe` (UBT links clang-cl objects with `lld-link`).
 
+## ISPC files compiled once
+
+UBT runs ISPC twice on every `.ispc` file. The first run (`-h`) writes the header the module's C++
+code includes; ISPC compiles the file for all of its targets to do that, and drops the code. The
+second (`-o`) compiles it again for the objects. In a clean editor build of 3,900 actions the 45
+header runs took 435 s of CPU time, a tenth of the build's.
+
+So in a build of at least 500 actions the header's action runs the object's command with `-h` and
+`-MMM` added, which writes everything at once. The object's action then starts nothing: it gives the
+objects the time of now. They need that because UBT has them depend on the dependency list, which
+ISPC writes last, and would otherwise build them again the next time.
+
+The module's C++ files then wait for the objects as well as the header. That costs nothing while
+there is other work for every job, but an edit of one `.ispc` file would wait longer. So in a smaller
+build, and when agents help (`--uba`), both commands run, and the header's gets `-O0`: the same 45
+headers then took 275 s in place of 376 s, and all 270 files they wrote were the same.
+
+Joining all 45 took a clean editor build from 223 s to 207 s ([backend/repeated-work.md](backend/repeated-work.md)).
+
+Two commands are only joined if the tool, the directory and the arguments agree and the object's
+action waits on nothing the header's does not. UBT gives most header commands one include folder more, the PCH
+module's; it does not count, as the object's command compiles the same file without it. `--no-ispc-once` runs both as UBT wrote them.
+
+## Workers
+
+A compile UBT starts is two processes: the driver, and a second one it runs our frontend in, so that a
+crash or a hang there ends in a fallback and not in a failed build. Starting processes is not free: on the
+machine of the measurements in [backend/repeated-work.md](backend/repeated-work.md), the virus scanner and
+Windows' management service (WMI) used about 800 s of CPU time during one clean build, a fifth of what the
+build itself used, and both go up with the number of processes started. With workers it was 380 s, and the build took
+223 s in place of 249 s.
+
+So with our own backend (`UCC_BACKEND=ours`), a build with at least 100 compiles of ours starts the compiler
+once for each job (`ucc.exe --ucc-worker`) and gives it one compile after another over a pipe
+(`src/server/worker.h`). A worker does what the two processes do, the log included, and gives back all of the
+memory of a compile that succeeded before the next one.
+
+**When a compile does not succeed,** for whatever reason, the worker ends, and `ucc-build` runs the command as UBT
+wrote it, which tries again, falls back and logs as ever. The same goes for a worker that crashes, or that is stopped because a compile took
+longer than `frontend_timeout_s`. The next compile starts a new one. So an error in a file costs one more try of that file;
+that is why a small build, such as an edit's, does not use workers.
+
+**When a build is cut short,** nothing it started stays. Everything `ucc-build` starts, workers included, and what those
+start in turn, is in a Windows job object that ends its processes when `ucc-build` ends, however it does: a crash and a kill from
+the Task Manager too. A worker also ends by itself when its pipe closes. `ucc-build` ends when UBT does (`--parent`).
+
+`--no-workers` turns them off. With `--uba` there are none, and none with LLVM, which is a process for every file
+in any case. The memory a compile peaked at is not known for one that ran in a worker, so the
+[adaptive job count](#adaptive-job-count) goes by the memory in use alone.
+
+Also for the number of processes: a program `ucc-build` starts shares its console, if it has one. With a console of its own,
+each would come with a `conhost.exe`.
+
+`exec.workers` builds the same 130 files with and without workers, some with errors, and compares all they leave. It also kills
+`ucc-build`, and the process it was told is its parent, in the middle of compiles.
+
 ## Same output as UBT's executor
 
 Three full clang unity builds of the editor from clean, run inside UBT (the installed UBT
@@ -546,8 +603,8 @@ output path, so it names the same action in every later export.
 
 ## Limits
 
-- `ucc-build` does not run our frontend itself: with `Compiler=Ucc` UBT's commands name our
-  frontend, which compiles one file per process. (`ucc-build --frontend <shim>` can also put it in
+- With `Compiler=Ucc` UBT's commands name our frontend, which compiles one file per process (but for
+  [workers](#workers)). (`ucc-build --frontend <shim>` can also put it in
   place of a clang-cl build's compiler by hand; `ucc-build` does not do that.) Through the compile server,
   compiles run the command UBT wrote.
 - Without `--history`, costs are a fixed one second per action and priority is chain length.

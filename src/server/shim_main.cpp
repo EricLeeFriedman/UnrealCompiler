@@ -25,6 +25,13 @@
 //   UCC_ENDPOINT=NAME     override the pipe name
 //   UCC_VERBOSE=1         print one line per compile on stderr
 //   UCC_FRONTEND=0        no frontend route, whatever ucc.cfg says
+//   UCC_BACKEND=ours      the frontend route makes the object with our own backend instead of LLVM,
+//                         and with LLVM where ours does not compile the module (cc_compile.h);
+//                         ours-only: that is an error instead. auto: ours, optimized, but LLVM for a
+//                         Shipping or Test build of Unreal. 0 or llvm: LLVM. Unset: as `backend`
+//                         in ucc.cfg says, and LLVM if that is not there either
+//   UCC_BACKEND_OPT=1     our own backend optimizes what is not compiled with /Od; or the optimizer's
+//                         flags, to find a pass that breaks something (docs/backend/optimizer.md)
 //   UCC_PROFILE=1         the frontend route appends each compile's phase times to
 //                         <object>.ucc.prof (docs/profiling.md; ucc-build --profile sets it)
 //   UCC_KEEP_IR=1         the frontend route leaves its module beside the object (<object>.ucc.ll)
@@ -50,6 +57,7 @@
 //     would send the whole log to and from every agent, and concurrent compiles would lose lines.
 #include "base/arena.h"
 #include "base/hash.h"
+#include "base/array.h"
 #include "base/heap_guard.h"
 #include "server/args.h"
 #include "server/cc_compile.h"
@@ -58,6 +66,7 @@
 #include "server/config.h"
 #include "server/os.h"
 #include "server/protocol.h"
+#include "server/worker.h"
 
 #include <cstring>
 
@@ -74,6 +83,36 @@ static bool env_flag(Arena* arena, const char* name) {
 static bool env_off(Arena* arena, const char* name) {
     OsStr value = os_getenv(arena, name);
     return value.len == 1 && value.ptr[0] == '0';
+}
+
+// UCC_BACKEND, else `backend` in ucc.cfg. False for a value that means nothing: a misspelt one must not quietly be LLVM.
+static bool backend_setting(Arena* arena, const Config& config, u32* out) {
+    OsStr value = os_getenv(arena, "UCC_BACKEND");
+    *out = kCcBackendLlvm;
+    if (value.empty()) value = os_from_utf8(arena, config.backend);
+    if (value.empty()) return true;
+    const char* text = os_to_utf8(arena, value);
+    if (strcmp(text, "ours") == 0) *out = kCcBackendOurs;
+    else if (strcmp(text, "ours-only") == 0) *out = kCcBackendOursOnly;
+    else if (strcmp(text, "auto") == 0) *out = kCcBackendAuto;
+    else return strcmp(text, "llvm") == 0 || strcmp(text, "0") == 0;
+    return true;
+}
+
+// UCC_BACKEND_OPT: 1, or the flags `ucc-backend compile` takes for its optimizer, a space between. False for anything else.
+// Unset, only kCcBackendAuto optimizes.
+static bool optimizer_setting(Arena* arena, u32 backend, be::OptSettings* out) {
+    OsStr value = os_getenv(arena, "UCC_BACKEND_OPT");
+    if (value.empty() && backend == kCcBackendAuto) out->optimize = 1;
+    if (value.empty() || env_off(arena, "UCC_BACKEND_OPT")) return true;
+    out->optimize = 1;
+    if (value.len == 1 && value.ptr[0] == '1') return true;
+    for (Str flag : cc_split(arena, str_from_cstr(os_to_utf8(arena, value)))) {
+        char* text = push_array_zero<char>(arena, flag.len + 1);
+        memcpy(text, flag.data, flag.len);
+        if (!be::backend_opt_argument(out, text)) return false;
+    }
+    return true;
 }
 
 static const char kFrontendFlag[] = "--ucc-frontend";
@@ -95,6 +134,8 @@ struct Shim {
     bool profile;  // UCC_PROFILE: phase records beside the objects (docs/profiling.md)
     bool require_server;
     bool uba;  // under Unreal Build Accelerator (see above)
+    u32 backend;  // UCC_BACKEND, or ucc.cfg: kCcBackend*
+    be::OptSettings optimizer;  // UCC_BACKEND_OPT
     u32 stage;  // 0, or the half of a split compile this is (kCcStageIr, kCcStageLlvm)
     Bytes args;  // the compile's command line (os_args), without the stage flag
     u64 started_ns;
@@ -202,11 +243,14 @@ static CcSettings frontend_settings(Shim* shim) {
     s.verbose = shim->verbose;
     s.profile = shim->profile;
     s.stage = shim->stage;
+    s.backend = shim->backend;
+    s.optimizer = shim->optimizer;
     return s;
 }
 
-// One line in the frontend log: who compiled it, how long our try took, the source, and why
-// clang-cl compiled it when it did. The writes of concurrent compiles do not interleave.
+// One line in the frontend log: who compiled it ("ours", "clang-cl", or "error" when nobody did:
+// UCC_BACKEND=ours-only), how long our try took, the source, and why clang-cl compiled it when it
+// did. With UCC_BACKEND set, `why` says who made the object of a compile of ours (log_backend). The writes of concurrent compiles do not interleave.
 static void frontend_log(Shim* shim, const char* who, u64 ns, Str source, Str object, const char* why) {
     if (shim->frontend_log.empty()) return;
     char line[4096];
@@ -299,6 +343,22 @@ static u32 stage_flag(int argc, char** argv, int at) {
     return 0;
 }
 
+// The log line of a compile of ours with UCC_BACKEND set, written by the frontend's process, which
+// knows who made the object: "backend: ours", or "backend: LLVM: <reason>" and, after a tab, the
+// function it is about. Nothing in a split compile's first half, which makes none. The tools that read it are build.py and tests/conformance/conformance.py.
+static void log_backend(Shim* shim, Slice<Str> args, const CcBackendReport& report, i32 code, u64 ns) {
+    Slice<Str> expanded = {};
+    Str unreadable = {};
+    if (!cc_expand(shim->arena, args, &expanded, &unreadable)) return;
+    CcCompile cc = cc_read(shim->arena, expanded);
+    Str why = report.asked ? str_lit("backend: ours") : str_lit("");
+    if (report.asked && !report.ours) {
+        why = concat_cstr(shim->arena, code == 0 ? str_lit("backend: LLVM: ") : str_lit("backend: "), report.why);
+        why = concat_cstr(shim->arena, concat_cstr(shim->arena, why, "\t"), report.function);
+    }
+    frontend_log(shim, code == 0 ? "ours" : "error", ns, cc.source, cc.object, why.data);
+}
+
 // The process started with kFrontendFlag (and the stage flag of a split compile, if any):
 // compiles in this process and exits with 0 or a reason.
 static int frontend_child(Shim* shim, int argc, char** argv) {
@@ -310,11 +370,74 @@ static int frontend_child(Shim* shim, int argc, char** argv) {
     // The preprocessor lists directories with opendir there, and the C library allocates the DIR.
     heap_allow_begin("opendir in the frontend's directory listing (POSIX)");
 #endif
-    i32 code = cc_compile(shim->arena, frontend_settings(shim), {args.data + skip, args.count - skip});
+    args = {args.data + skip, args.count - skip};
+    CcBackendReport* report = push_struct_zero<CcBackendReport>(shim->arena);
+    i32 code = cc_compile(shim->arena, frontend_settings(shim), args, report);
+    if (shim->backend != kCcBackendLlvm && (code == 0 || code == kCcBackendRefused)) log_backend(shim, args, *report, code, os_now_ns() - shim->started_ns);
 #ifndef _WIN32
     heap_allow_end();
 #endif
     return code;
+}
+
+// One compile in a worker, with the log and profile lines the two processes of a compile write.
+static i32 worker_compile(Shim* shim, const CcSettings& settings, Slice<Str> args) {
+    u64 started = os_now_ns();
+    CcBackendReport* report = push_struct_zero<CcBackendReport>(shim->arena);
+    i32 code = cc_compile(shim->arena, settings, args, report);
+    if (code != 0) return code;  // (the command, run as UBT wrote it, logs)
+    u64 took = os_now_ns() - started;
+    Slice<Str> expanded = {};
+    Str unreadable = {};
+    if (!cc_expand(shim->arena, args, &expanded, &unreadable)) return code;
+    CcCompile cc = cc_read(shim->arena, expanded);
+    if (shim->backend == kCcBackendLlvm) frontend_log(shim, "ours", took, cc.source, cc.object, "");
+    else log_backend(shim, args, *report, code, took);
+    profile_route(shim, cc.object, true, "", took, 0);
+    return code;
+}
+
+static void worker_reply(i32 code, u64 cpu_ns) {
+    WorkerReply reply = {};
+    reply.magic = kWorkerReplyMagic;
+    reply.code = code;
+    reply.cpu_ns = cpu_ns;
+    os_write_stdout({reinterpret_cast<const u8*>(&reply), sizeof(reply)});
+}
+
+// `ucc.exe --ucc-worker` (server/worker.h).
+static int worker_main(Shim* shim) {
+    Arena* arena = shim->arena;
+    if (!shim->config.frontend || env_off(arena, "UCC_FRONTEND") || shim->uba) return kShimFailure;
+    CcSettings settings = frontend_settings(shim);
+    settings.worker = true;
+#ifndef _WIN32
+    heap_allow_begin("opendir in the frontend's directory listing (POSIX)");
+#endif
+    worker_reply(static_cast<i32>(shim->config.frontend_timeout_s ? shim->config.frontend_timeout_s : kDefaultFrontendTimeoutS), 0);
+    for (;;) {
+        WorkerRequest request = {};
+        if (!os_read_stdin(&request, sizeof(request))) return 0;
+        if (request.magic != kWorkerRequestMagic) return kShimFailure;
+        Temp temp = temp_begin(arena);
+        u8* text = push_array<u8>(arena, u64{request.cwd_size} + request.args_size + 1);
+        if (!os_read_stdin(text, u64{request.cwd_size} + request.args_size)) return kShimFailure;
+        u64 cpu = os_cpu_ns();
+        const char* at = reinterpret_cast<const char*>(text) + request.cwd_size;
+        const char* end = at + request.args_size;
+        Array<Str> args = {};
+        args.init(arena);
+        while (at < end) {
+            u64 n = strlen(at);
+            args.push({at, n});
+            at += n + 1;
+        }
+        i32 code = os_set_cwd(os_from_utf8(arena, {text, request.cwd_size})) ? worker_compile(shim, settings, {args.data, args.count}) : kCcSetupFailed;
+        worker_reply(code, os_cpu_ns() - cpu);
+        static_assert(kCcNotOurs == kWorkerNotOurs);
+        if (code != 0 && code != kCcNotOurs) return 0;
+        temp_end(temp);
+    }
 }
 
 // `a` and then `b`, NUL-terminated.
@@ -415,7 +538,8 @@ static void try_frontend(Shim* shim) {
     RunResult r = os_run(arena, os_exe_path(arena), os_args_prepend(arena, child, kFrontendFlag), run);
     u64 took = os_now_ns() - started;
     if (r.spawned && !r.timed_out && r.exit_code == 0) {
-        frontend_log(shim, "ours", took, source, object, "");
+        // (With UCC_BACKEND set, the frontend's process wrote the line: log_backend.)
+        if (shim->backend == kCcBackendLlvm) frontend_log(shim, "ours", took, source, object, "");
         profile_route(shim, object, true, "", took, 0);
         if (shim->verbose) errf("ucc: %s compiled by our frontend in %.1f ms\n", source.data, took / 1e6);
         os_exit(0);
@@ -423,6 +547,14 @@ static void try_frontend(Shim* shim) {
     // (clang-cl makes the object now, in the first half of a split compile too: the second must
     // not find a module of an earlier build to compile over it.)
     if (shim->stage == kCcStageIr) forget_module(arena, object);
+    if (shim->backend == kCcBackendOursOnly && r.spawned && (r.timed_out || r.exit_code == kCcBackendRefused || cc_exit_crashed(r.exit_code))) {
+        if (r.timed_out || r.exit_code != kCcBackendRefused) {
+            why = r.timed_out ? "the frontend ran out of time" : cc_exit_reason(r.exit_code);
+            frontend_log(shim, "error", took, source, object, why);
+            errf("ucc: %s: %s (exit code %d), and UCC_BACKEND=ours-only does not let clang-cl compile it\n", source.data, why, r.exit_code);
+        }
+        os_exit(1);
+    }
     why = !r.spawned ? "the frontend could not be started" : r.timed_out ? "the frontend ran out of time" : cc_exit_reason(r.exit_code);
     frontend_log(shim, "clang-cl", took, source, object, why);
     profile_route(shim, object, false, why, took, r.exit_code);
@@ -509,6 +641,17 @@ static int shim_main(int argc, char** argv) {
         errf("ucc: %s line %u is not 'key = value'\n", os_to_utf8(&arena, config_path), shim.config.error_line);
         return kShimFailure;
     }
+    if (!backend_setting(&arena, shim.config, &shim.backend)) {
+        const OsStr value = os_getenv(&arena, "UCC_BACKEND");
+        errf("ucc: %s is '%s': it can be auto, llvm, ours or ours-only\n", value.empty() ? "backend in ucc.cfg" : "UCC_BACKEND",
+             os_to_utf8(&arena, value.empty() ? os_from_utf8(&arena, shim.config.backend) : value));
+        return kShimFailure;
+    }
+    if (!optimizer_setting(&arena, shim.backend, &shim.optimizer)) {
+        errf("ucc: UCC_BACKEND_OPT is '%s': it can be 0, 1 or the optimizer's flags (--opt --no-pass=<letters> --opt-limit=<n> --opt-check)\n",
+             os_to_utf8(&arena, os_getenv(&arena, "UCC_BACKEND_OPT")));
+        return kShimFailure;
+    }
     shim.compiler = os_getenv(&arena, "UCC_REAL_COMPILER");
     if (shim.compiler.empty()) {
         if (shim.config.real_compiler.size == 0) {
@@ -522,6 +665,7 @@ static int shim_main(int argc, char** argv) {
     if (!shim.frontend_log.empty()) make_dirs(&arena, shim.frontend_log, true);
 
     if (argc > 1 && strcmp(argv[1], kFrontendFlag) == 0) return frontend_child(&shim, argc, argv);
+    if (argc > 1 && strcmp(argv[1], kWorkerFlag) == 0) return worker_main(&shim);
     if (argc > 1 && strcmp(argv[1], kShareFlag) == 0) return share_main(&shim, argc, argv);
     if (argc > 1 && strcmp(argv[1], kPchImageFlag) == 0) return pch_image_main(&shim, argc, argv);
     // A half of a split compile: the rest is the compile's own command line.

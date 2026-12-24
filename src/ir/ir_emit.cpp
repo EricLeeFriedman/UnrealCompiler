@@ -29434,6 +29434,29 @@ void emit_variable(Module* m, u32 var) {
     definition_per_thread(m, from, name);
 }
 
+// A static member declared inline in its class (of no template) whose initializer, or destructor, is run when the program
+// starts and ends: every object file that defines the class makes it, named or not, as clang-cl does.
+static bool made_though_unused(Sema* s, u32 decl, u32 owner) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (owner == 0 || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || (d.flags & kDeclTemplated) || decl_is_dependent(s, owner) ||
+        !(has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::constexpr_)) || has_specifier(s, decl, Kw::thread_local_) || is_imported(s, decl)) {
+        return false;
+    }
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return false;
+    if (needs_destruction(s, type, 0)) return true;
+    if (has_specifier(s, decl, Kw::constexpr_)) return false;
+    if (scalar_of(s, type).kind == kNone) {
+        QualType element = type;
+        while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+        return canonical_type(s, element).kind == TypeKind::Record;
+    }
+    Value value = {};
+    Why why = Why::None;
+    return d.init != 0 && !scalar_node(s, d.init, Env{0, decl}, &value, &why);
+}
+
 static void emit_variable_here(Module* m, u32 var) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -29773,7 +29796,12 @@ static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth
                 if (!body_variable_instance(&e->typer, node, &pattern, &var_inst) || pattern == 0 || is_imported(s, pattern)) return false;
                 QualType var_type = decl_type(s, pattern, var_inst);
                 if (var_type == 0 || is_unresolved(s, var_type) || is_reference(s, var_type)) return false;
-                if (p->decls.data[pattern].init != 0 && !made_at_start(e, pattern, var_inst, var_type)) return false;
+                // (One of a class with no initializer, "template <class T> inline D vt;", is constructed all the same.)
+                QualType element = var_type;
+                while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+                const bool constructed = canonical_type(s, element).kind == TypeKind::Record && !has_specifier(s, pattern, Kw::extern_) &&
+                                         (!default_does_nothing(e, var_type, 0) || needs_destruction(s, var_type, 0));
+                if ((p->decls.data[pattern].init != 0 || constructed) && !made_at_start(e, pattern, var_inst, var_type)) return false;
                 Str name = mangled(e, pattern, var_inst);
                 if (name.len == 0) return false;
                 note_used(e->m, name, pattern, var_inst, false);
@@ -35728,6 +35756,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             !(d.flags & kDeclTemplated) && !decl_is_dependent(s, data_owner) && (class_is_exported(s, data_owner) || sema_declspec_own(s, decl, str_lit("dllexport"))) &&
             !class_has_declspec(s, data_owner, str_lit("dllimport")) && !in_unnamed_namespace(s, decl)) {
             emit_variable(m, decl);
+        } else if (made_though_unused(s, decl, data_owner)) {
+            made_at_start(m, decl, 0, decl_type(s, decl, 0));
         }
     }
     if (m->look_over != nullptr && variables.count != 0) look_note(m, stats, walk_decl(variables, variables.count - 1), &mark, &m->look_over->look_variables);

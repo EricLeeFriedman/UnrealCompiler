@@ -96,13 +96,13 @@ L0:
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
-$"?sp@S@@2UP@@B" = comdat any
-
-@"?sp@S@@2UP@@B" = linkonce_odr dso_local constant [8 x i8] c"\07\00\00\00\08\00\00\00", comdat, align 4
-
 $"?si@S@@2UP@@A" = comdat any
 
 @"?si@S@@2UP@@A" = linkonce_odr dso_local global [8 x i8] c"\09\00\00\00\0A\00\00\00", comdat, align 4
+
+$"?sp@S@@2UP@@B" = comdat any
+
+@"?sp@S@@2UP@@B" = linkonce_odr dso_local constant [8 x i8] c"\07\00\00\00\08\00\00\00", comdat, align 4
 
 $"?st@S@@2UTable@@B" = comdat any
 

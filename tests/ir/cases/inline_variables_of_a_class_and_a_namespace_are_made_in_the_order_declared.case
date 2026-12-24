@@ -1,0 +1,5 @@
+int count = 0;
+struct T { int v; T() : v(++count) {} };
+struct S { static inline T first; static inline T second; };
+inline T third;
+int run() { return third.v * 100 + S::second.v * 10 + S::first.v; }

@@ -365,6 +365,7 @@ struct Module {
     Array<Str> global_init_names;  //   each one's name ("global.init.<n>", or for an inline variable "??__E" and its name),
     Array<Str> global_init_keys;   //   and for an inline variable that variable's name, the comdat that keeps it; else empty
     Array<u32> global_init_priorities;  //   and the priority its variable's "__attribute__((init_priority(n)))" gives, 65535 if none
+    Array<u32> global_init_orders;      //   and its variable's declaration, ~0u for a template's instance and the like
     Array<Str> attribute_ctors;    // C functions declared "__attribute__((constructor))", which run when the program starts too
     Array<u32> attribute_ctor_priorities;  // ... and the priority each gives, 65535 if none
     Array<Str> attribute_dtors;    // C functions declared "__attribute__((destructor))", which run when it ends
@@ -29980,6 +29981,7 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
     m->global_init_names.push(init_name);
     m->global_init_keys.push(Str{});
     m->global_init_priorities.push(65535);
+    m->global_init_orders.push(~0u);
 }
 
 void emit_variable(Module* m, u32 var) {
@@ -32610,6 +32612,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         m->global_init_keys.push(is_inline || comdat ? name : Str{});
         u32 priority_tok = gnu_attribute_at(s, var, str_lit("init_priority"));
         m->global_init_priorities.push(priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535);
+        m->global_init_orders.push(inst == 0 && !specialized ? var : ~0u);
     }
     if (temporary.len != 0) {
         // (Its own comdat, for an inline reference's.)
@@ -33931,7 +33934,8 @@ static Str rtti_type_descriptor(Module* m, QualType type) {
     Arena* a = m->scratch;
     // (A lambda's closure is a class too: ".?AV<lambda_1>@...".)
     TypeKind kind = canonical_type(s, type).kind;
-    bool record = kind == TypeKind::Record || kind == TypeKind::Closure;
+    // (An enum is named as a class is: ".?AW4En@@".)
+    bool record = kind == TypeKind::Record || kind == TypeKind::Closure || kind == TypeKind::Enum;
     u64 code_at = arena_pos(a);
     if (!sema_mangle_type(s, canonical(s, type) & ~kQualMask, a)) return Str{};
     Str code = Str{reinterpret_cast<const char*>(a->base) + code_at, arena_pos(a) - code_at};
@@ -34375,7 +34379,7 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
     // The CatchableTypeArray and the ThrowInfo.
     Arena* a = m->scratch;
     u64 code_at = arena_pos(a);
-    if (tc.kind == TypeKind::Record) put(a, str_lit("?A"));
+    if (tc.kind == TypeKind::Record || tc.kind == TypeKind::Enum) put(a, str_lit("?A"));
     if (!sema_mangle_type(s, type, a)) {
         fail(e, "a thrown object of a type with no mangled name yet");
         return false;
@@ -36435,6 +36439,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->making_globals.init(scratch, 8);
     m->global_init_names.init(scratch, 16);
     m->global_init_priorities.init(scratch, 16);
+    m->global_init_orders.init(scratch, 16);
     m->attribute_ctors.init(scratch, 4);
     m->attribute_ctor_priorities.init(scratch, 4);
     m->attribute_dtors.init(scratch, 4);
@@ -36794,9 +36799,19 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         for (u32 i = 0; i < m->attribute_ctors.count; ++i) {
             putf(out, "%s{ i32, ptr, ptr } { i32 %u, ptr @\"%.*s\", ptr null }", written++ != 0 ? ", " : "", m->attribute_ctor_priorities.data[i], S(m->attribute_ctors.data[i]));
         }
+        // (The inline variables in the order they are declared, [basic.start.dynamic]: a class's member, made
+        // here once a use of it is seen, goes before an inline variable declared after it.)
+        u32* by_order = push_array<u32>(m->scratch, keyed + 1);
+        u32 sorted = 0;
         for (u32 i = 0; i < m->global_inits; ++i) {
+            if (m->global_init_keys.data[i].len == 0) continue;
+            u32 at = sorted++;
+            for (; at != 0 && m->global_init_orders.data[by_order[at - 1]] > m->global_init_orders.data[i]; --at) by_order[at] = by_order[at - 1];
+            by_order[at] = i;
+        }
+        for (u32 k = 0; k < sorted; ++k) {
+            const u32 i = by_order[k];
             Str key = m->global_init_keys.data[i];
-            if (key.len == 0) continue;
             putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ptr @\"%.*s\" }", written++ != 0 ? ", " : "", S(m->global_init_names.data[i]), S(key));
         }
         for (u32 i = 0; i < m->global_inits; ++i) {

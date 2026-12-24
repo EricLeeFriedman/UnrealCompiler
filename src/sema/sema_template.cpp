@@ -1991,6 +1991,26 @@ static bool specs_surely_tied(Sema* s, const Match& a, const Match& b) {
     return spec_is_plain(s, a) && spec_is_plain(s, b) && !at_least_as_specialized(s, a, b) && !at_least_as_specialized(s, b, a);
 }
 
+// The instance the qualifier of `member`, "template <> struct A<int>::N", names; 0 if it names none.
+static u32 member_class_qualifier(Sema* s, u32 member) {
+    // The qualifier is written between the "struct" and the name: "A<int>::".
+    const u32 name = s->p->decls.data[member].tok;
+    if (name < 3 || !tok_is(s, name - 1, Tok::ColonColon)) return 0;
+    u32 head = name - 1;
+    for (u32 back = 0; head > 0 && back < 64; ++back) {
+        const Kw k = kw_at(s, head - 1);
+        if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_ || k == Kw::enum_) break;
+        --head;
+    }
+    if (head == 0 || head >= name - 1) return 0;
+    QualType type = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, head, name - 1, Env{0, member}, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) return 0;
+    const Type c = canonical_type(s, type);
+    return c.kind == TypeKind::Record ? c.d : 0;
+}
+
 // choose_spec, with no pack element bound.
 static Found choose_spec_here(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, bool* ambiguous, Why* why) {
     const Parser* p = s->p;
@@ -2016,6 +2036,13 @@ static Found choose_spec_here(Sema* s, const TemplateInfo* ti, u32 parent, const
             bool outside = false;
             u32 owner = owner_inst(s, spec, parent, &outside);
             if (outside || owner != parent) continue;
+            // (One written outside the class for one instance, "template <> template <> int S<long>::v<int>", is
+            // that instance's alone.)
+            const Decl& sd = p->decls.data[spec];
+            if (parent != 0 && p->scopes.data[sd.scope].kind == ScopeKind::Class && sd.parent != p->scopes.data[sd.scope].owner) {
+                const u32 named = kind == DeclKind::Class ? member_class_qualifier(s, spec) : specialized_member_inst(s, spec);
+                if (named != 0 && named != parent) continue;
+            }
             Match m = {};
             Why w = Why::None;
             switch (match_spec(s, ti->key, parent, args, count, spec, &m, &w)) {
@@ -8122,30 +8149,28 @@ static u32 member_class_specialization(Sema* s, u32 cls, u32 inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[cls];
     if (d.name == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || d.parent != p->scopes.data[d.scope].owner) return 0;
-    for (u32 x : noted_decls(s)) {
-        const Decl& xd = p->decls.data[x];
-        if (x == cls || xd.name != d.name || xd.kind != DeclKind::Class || !(xd.flags & kDeclDefinition) || p->scopes.data[xd.scope].kind != ScopeKind::Class ||
-            xd.parent == p->scopes.data[xd.scope].owner || (xd.flags & (kDeclHidden | kDeclFriend))) {
-            continue;
+    if (!s->member_classes_built) {
+        // (Gathered once, by name: they are asked for with every member class of every instance.)
+        s->member_classes_built = true;
+        for (u32 x : noted_decls(s)) {
+            const Decl& xd = p->decls.data[x];
+            if (xd.kind != DeclKind::Class || xd.name == 0 || !(xd.flags & kDeclDefinition) || (xd.flags & (kDeclHidden | kDeclFriend))) continue;
+            if (p->scopes.data[xd.scope].kind != ScopeKind::Class || xd.parent == p->scopes.data[xd.scope].owner) continue;
+            u32* head = s->member_class_next.find_or_add(xd.name, 0);
+            s->outside_list.push(Entity{x, *head});
+            *head = static_cast<u32>(s->outside_list.count);
         }
-        // The qualifier is written between the "struct" and the name: "A<int>::".
-        u32 name = xd.tok;
-        if (name < 3 || !tok_is(s, name - 1, Tok::ColonColon)) continue;
-        u32 head = name - 1;
-        for (u32 back = 0; head > 0 && back < 64; ++back) {
-            const Kw k = kw_at(s, head - 1);
-            if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) break;
-            --head;
-        }
-        if (head == 0 || head >= name - 1) continue;
-        QualType type = 0;
-        bool is_namespace = false;
-        Why why = Why::None;
-        if (!read_qualifier(s, head, name - 1, Env{0, x}, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) continue;
-        const Type c = canonical_type(s, type);
-        if (c.kind == TypeKind::Record && c.d == inst) return x;
     }
-    return 0;
+    const u64 key = (u64{inst} << 32) | d.name;
+    for (;;) {
+        if (const u32* known = s->member_class_insts.find(key)) return *known != cls ? *known : 0;
+        const u32* next = s->member_class_next.find(d.name);
+        if (next == nullptr || *next == 0) return 0;
+        const Entity one = s->outside_list.data[*next - 1];
+        // (Passed before its qualifier is read, which may ask here again.)
+        s->member_class_next.put(d.name, one.inst);
+        if (const u32 named = member_class_qualifier(s, one.decl); named != 0) s->member_class_insts.put((u64{named} << 32) | d.name, one.decl);
+    }
 }
 
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why) {
@@ -8495,6 +8520,28 @@ static void take_unhidden(Sema* s, Entity cls, u32 name, u32* decl, u32* member_
 
 // Depth first, the first base that declares the name winning. Where a virtual base was gone through to reach it, another path's
 // class may hide it: s->through_virtual, looked at by the outermost call.
+// The enumerator `found`, of a member enumeration of instance `inst`, as that instance has it: an enumeration defined
+// for one instance, "template <> enum A<char>::E : int { a };", gives that instance its enumerators and no other.
+static u32 enumerator_for_instance(Sema* s, u32 found, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[found];
+    if (inst == 0 || d.kind != DeclKind::Enumerator || d.name == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return found;
+    const u32 owner = p->scopes.data[d.scope].owner;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    u32 general = 0;
+    bool several = false;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != DeclKind::Enumerator || xd.scope != d.scope || xd.parent == 0) continue;
+        const bool outside = p->decls.data[xd.parent].parent != owner;
+        const u32 named = outside ? member_class_qualifier(s, xd.parent) : 0;
+        if (named == inst) return x;
+        if (named == 0) general = x;
+        several = several || named != 0;
+    }
+    return several && general != 0 ? general : found;
+}
+
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth) {
     const Parser* p = s->p;
     if (depth > 1000) {
@@ -8519,7 +8566,7 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
         if (member != 0 && (p->decls.data[member].scope != scope || p->decls.data[member].tok >= open.before)) member = 0;
     }
     if (member != 0) {
-        *decl = member;
+        *decl = enumerator_for_instance(s, member, env);
         *member_inst = env;
         return Found::Yes;
     }

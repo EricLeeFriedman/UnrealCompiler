@@ -1039,6 +1039,8 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->using_directives.init(&s->arena);
     s->outside_defs.init(&s->arena, 1 << 8);
     s->outside_list.init(&s->arena, 64);
+    s->member_class_next.init(&s->arena, 1 << 4);
+    s->member_class_insts.init(&s->arena, 1 << 4);
     s->exported_bases.init(&s->arena, 16);
     s->instantiated_here.init(&s->arena, 16);
     s->imported_members.init(&s->arena, 4);

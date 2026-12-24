@@ -3637,7 +3637,7 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
     }
 }
 
-static bool member_of_explicit_specialization(Sema* s, u32 decl);
+static bool member_of_explicit_specialization(Sema* s, u32 decl, u32 inst = 0);
 static bool gnu_attribute(Sema* s, u32 decl, Str word);
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
 // Whether the function `definition`, in `inst`, is generated only where it is used: one that
@@ -16606,17 +16606,14 @@ Val call_expr(Emit* e, u32 node) {
                 u32 member = 0;
                 u32 member_inst = 0;
                 Why member_why = Why::None;
-                convert = lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No
-                              ? class_pointer_function(s, type_reference(s, canonical(s, pointed.type), pointed.category != kLvalue), &convert_inst)
-                              : 0;
-                if (convert == 0) {
-                    // (Several: by the arguments.)
+                convert = 0;
+                if (lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No) {
+                    // (Of several surrogate call functions, the one for these arguments.)
                     Expr given[kMaxCallArgs] = {};
                     u32 count = 0;
                     for (u32 arg = p->nodes.data[n.first].next; arg != 0 && count < kMaxCallArgs; arg = p->nodes.data[arg].next) given[count++] = body_expr(&e->typer, arg);
-                    if (lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No) {
-                        convert = surrogate_function(s, pointed.type, given, count, &convert_inst);
-                    }
+                    convert = surrogate_function(s, pointed, given, count, &convert_inst);
+                    if (convert == 0) convert = class_pointer_function(s, type_reference(s, canonical(s, pointed.type), pointed.category != kLvalue), &convert_inst);
                 }
                 QualType gives = convert != 0 ? conversion_target(s, convert, convert_inst) : 0;
                 const Type gc = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives) : Type{};
@@ -26328,7 +26325,7 @@ static u32 value_in_class(Sema* s, u32 decl) {
     }
     return 0;
 }
-static bool member_of_explicit_specialization(Sema* s, u32 decl);
+static bool member_of_explicit_specialization(Sema* s, u32 decl, u32 inst);
 
 // Whether `decl` is declared in an unnamed namespace, "namespace { T Instance; }", or in a class
 // inside one: nothing outside this translation unit can name it, so it is this object file's
@@ -26372,7 +26369,7 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
     }
     // (So is a static data member of a class template's explicit specialization defined
     // outside it, "const TCHAR* ::Metasound::TDataReferenceTypeInfo<bool>::TypeName = ...;".)
-    if (inst != 0 && !is_function && !in_class && !declared_inline(s, decl) && !has_specifier(s, decl, Kw::constexpr_) && member_of_explicit_specialization(s, decl)) {
+    if (inst != 0 && !is_function && !in_class && !declared_inline(s, decl) && !has_specifier(s, decl, Kw::constexpr_) && member_of_explicit_specialization(s, decl, inst)) {
         return "dso_local ";
     }
     if (inst != 0) {
@@ -26452,13 +26449,21 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
 // defines and the program keeps once.
 // Whether `decl` is a member of a class template's explicit specialization, "template <> struct
 // M<float, 3> { static const M Zero; };", declared in it or defined outside it.
-static bool member_of_explicit_specialization(Sema* s, u32 decl) {
+static bool member_of_explicit_specialization(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
     u32 owner = p->scopes.data[d.scope].owner;
-    return owner != 0 && (p->decls.data[owner].flags & kDeclSpecialization) && !(p->decls.data[owner].flags & kDeclTemplated) &&
-           is_explicit_specialization(s, owner);
+    if (owner == 0) return false;
+    // (Or of a member class defined for one instance, "template <> struct A<char>::N": `owner` as instance `inst` has it.)
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (inst != 0 && class_pattern(s, owner, inst, &def, &env, &why) && def != 0) owner = def;
+    const Decl& od = p->decls.data[owner];
+    if (od.flags & kDeclTemplated) return false;
+    if (od.kind == DeclKind::Class && p->scopes.data[od.scope].kind == ScopeKind::Class && od.parent != p->scopes.data[od.scope].owner) return true;
+    return (od.flags & kDeclSpecialization) && is_explicit_specialization(s, owner);
 }
 
 // Where a declaration of `decl` says "__attribute__((word))" (or "__word__"), among its
@@ -32333,7 +32338,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     // clang has it, but "weak_odr": kept though no object file here uses it.)
     // (A static member of a class template's explicit specialization is a variable of a class
     // like any other: defined once, where the program defines it.)
-    bool explicit_member = inst != 0 && member_of_explicit_specialization(s, var);
+    bool explicit_member = inst != 0 && member_of_explicit_specialization(s, var, inst);
     // (So is a variable template's, "template <> int sp<char> = 2;": defined where the program
     // defines it, and strong.)
     const bool specialized_template = inst != 0 && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && p->scopes.data[d.scope].kind == ScopeKind::Namespace &&

@@ -4205,8 +4205,9 @@ OverloadResult choose(Set* set) {
             if (other.decl == c.decl && other.inst == c.inst && other.reversed == c.reversed && other.implicit == c.implicit) continue;
             // A function declared twice (found once by its name and once among the arguments'
             // namespaces, where a later declaration is seen too): one function.
+            // (Two conversion functions, surrogate call functions, are two whatever their types say.)
             if (c.decl != 0 && other.decl != 0 && c.tmpl == 0 && other.tmpl == 0 && c.inst == other.inst && c.reversed == other.reversed &&
-                s->p->decls.data[c.decl].scope == s->p->decls.data[other.decl].scope && s->p->decls.data[c.decl].name == s->p->decls.data[other.decl].name) {
+                s->p->decls.data[c.decl].name != kNameConversion && s->p->decls.data[c.decl].scope == s->p->decls.data[other.decl].scope && s->p->decls.data[c.decl].name == s->p->decls.data[other.decl].name) {
                 QualType mine = decl_type(s, c.decl, c.inst);
                 QualType theirs = decl_type(s, other.decl, other.inst);
                 // (Not two members that differ in their requires-clauses only: overloads.)
@@ -4501,6 +4502,90 @@ void keep_enum_operators(Set* set, const Expr* operands, u32 count) {
 }
 
 }  // namespace
+
+// The conversion functions of class `cls` and its bases that give a function `object` can be called as, each a
+// candidate taking the object and then the function's parameters. False where one of them cannot be told.
+static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr* args, u32 argc, u32 base_depth) {
+    Sema* s = set->s;
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (base_depth > 8 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    const u32 oq = qt_quals(canonical(s, object.type)) & (kQualConst | kQualVolatile);
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+    for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;  // (a template names no surrogate)
+        const QualType gives = conversion_target(s, x, env);
+        if (gives == 0 || is_unresolved(s, gives)) return false;
+        Type g = canonical_type(s, gives);
+        if (g.kind == TypeKind::Pointer || g.kind == TypeKind::LValueRef || g.kind == TypeKind::RValueRef) g = canonical_type(s, g.a);
+        if (g.kind != TypeKind::Function || argc < g.c || (argc > g.c && !(g.flags & (kTypeVariadic | kTypeNoProto)))) continue;
+        const QualType own = decl_type(s, x, env);
+        if (own == 0 || is_unresolved(s, own)) return false;
+        const Type ot = canonical_type(s, own);
+        const u32 fq = ((ot.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((ot.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u);
+        if ((oq | fq) != fq) continue;
+        if (set->list.count >= kMaxCandidates) return false;
+        Candidate c;  // plain-data-ok: all but `conv` is zeroed on the next line, and conv is read only below conv_count
+        std::memset(static_cast<void*>(&c), 0, offsetof(Candidate, conv));
+        c.decl = x;
+        c.inst = env;
+        c.has_object = true;
+        c.result = g.a;
+        Conv oc = conv_of(base_depth != 0 ? Rank::Conversion : Rank::Exact);
+        oc.is_ref = true;
+        oc.implicit_object = true;
+        oc.ref_quals = static_cast<u8>(fq);
+        oc.depth = static_cast<u8>(base_depth);
+        oc.perfect = base_depth == 0 && oq == fq;
+        c.conv[c.conv_count++] = oc;
+        bool viable = true;
+        bool maybe = false;
+        for (u32 i = 0; i < argc && viable; ++i) {
+            const Conv conv = i < g.c ? convert_argument(s, args[i], s->type_lists.data[g.b + i]) : conv_of(Rank::Ellipsis);
+            viable = conv.rank != Rank::None;
+            maybe = maybe || conv.rank == Rank::Unknown;
+            c.conv[c.conv_count++] = conv;
+        }
+        if (!viable) continue;
+        c.state = maybe ? kMaybe : kViable;
+        set->list.push(c);
+    }
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
+    for (u32 i = 0; i < base_count; ++i) {
+        if (bases[i].decl != 0 && !add_surrogates(set, Entity{bases[i].decl, bases[i].inst}, object, args, argc, base_depth + 1)) return false;
+    }
+    return true;
+}
+
+u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst) {
+    if (object.type == 0 || argc >= kMaxArgs) return 0;
+    const Type c = canonical_type(s, object.type);
+    if (c.kind != TypeKind::Record) return 0;
+    for (u32 i = 0; i < argc; ++i) {
+        if (args[i].type == 0 || is_unresolved(s, args[i].type)) return 0;
+    }
+    Temp temp = temp_begin(&s->scratch);
+    Set set = {};
+    set.s = s;
+    set.list.init(&s->scratch, 8);
+    u32 found = 0;
+    if (add_surrogates(&set, Entity{c.a, c.d}, object, args, argc, 0) && set.list.count != 0) {
+        const OverloadResult r = choose(&set);
+        if (r.kind == Overload::Chosen) {
+            found = r.decl;
+            *inst = r.inst;
+        }
+    }
+    temp_end(temp);
+    return found;
+}
 
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
     u32 operator_at = s->operator_tok;

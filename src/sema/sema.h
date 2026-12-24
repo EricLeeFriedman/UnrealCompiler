@@ -786,6 +786,10 @@ struct Sema {
     Array<Entity> outside_list;         // those definitions: `decl`, and in `inst` the one before it of the
                                         //   same name, + 1
     bool outside_built;
+    HashMap<u32, u32> member_class_next;   // by name: those member classes, defined for one instance of a class template,
+                                           //   not yet asked whose instance that is, as outside_list's index + 1
+    HashMap<u64, u32> member_class_insts;  // the instance << 32 | the name to the definition, of those asked
+    bool member_classes_built;
     HashMap<u64, u32> special_defs;     // a scope << 32 | a name to the latest explicit specialization of a
                                         //   function template declared there with that name: its place + 1
     Array<Entity> special_list;         //   in special_list, as outside_defs. Filled the first time one is

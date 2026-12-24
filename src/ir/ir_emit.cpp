@@ -8640,6 +8640,17 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             if (defined_here && failed) return fail(e, "an object of a namespace that is not made when the program starts");
         }
         Str name = mangled(e, decl, 0);
+        if (name.len == 0 && (qt_quals(canonical(s, declared)) & kQualConst) != 0 && d.init != 0 && scalar_of(s, declared).kind != kNone &&
+            p->scopes.data[d.scope].kind == ScopeKind::Namespace && !decl_is_dependent(s, decl) && !variable_is_extern(s, decl)) {
+            // A const pointer that is this module's own and whose value is not known here, "int* const P = &A<int>::v;": the variable.
+            name = constant_variable(e->m, decl, declared);
+            if (name.len != 0) {
+                v.text = quoted_global(e, name);
+                v.type = declared;
+                v.scalar = scalar_of(s, declared);
+                return v;
+            }
+        }
         if (name.len == 0) return fail(e, "a variable with no mangled name yet");
         note_used(e->m, name, decl, 0, false);
         if (has_specifier(s, decl, Kw::thread_local_) && thread_made_by_code(e, decl)) {
@@ -29405,7 +29416,7 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
     u64 offset = 0;
     bool down = false;
     if (canonical_type(s, of).kind == TypeKind::Record && canonical_type(s, pc.a).kind == TypeKind::Record &&
-        class_offset(s, of & ~kQualMask, pc.a & ~kQualMask, &offset, &down) && offset != 0) {
+        ((class_offset(s, of & ~kQualMask, pc.a & ~kQualMask, &offset, &down) && offset != 0) || in_virtual_base(s, of & ~kQualMask, pc.a & ~kQualMask))) {
         return Str{};
     }
     // (A static member declared constexpr in its class, with its value there: inline, defined
@@ -30225,6 +30236,21 @@ static bool image_zero(Emit* e, ConstImage* image, QualType type, u64 offset) {
     return count != 0;
 }
 
+// Where in an object of class `own` what a pointer of type `pointer` points to is: at *offset, its base, or itself at 0 where the
+// two are not two classes. False for a virtual base, which the object says where it is.
+static bool pointed_base(Sema* s, QualType own, QualType pointer, u64* offset) {
+    *offset = 0;
+    const Type pc = canonical_type(s, pointer);
+    if (pc.kind != TypeKind::Pointer || canonical_type(s, own).kind != TypeKind::Record || canonical_type(s, pc.a).kind != TypeKind::Record) return true;
+    const QualType from = canonical(s, own) & ~kQualMask;
+    const QualType to = canonical(s, pc.a) & ~kQualMask;
+    if (from == to) return true;
+    if (in_virtual_base(s, from, to)) return false;
+    bool down = false;
+    if (!class_offset(s, from, to, offset, &down) || down) *offset = 0;
+    return true;
+}
+
 // The address `node` writes, for a pointer of type `pointer`: a string literal's, a function's or
 // a variable's ("&X", or an array "X" that becomes the address of its first element). Empty if
 // it is not one of those.
@@ -30300,9 +30326,11 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
             const Type oc = of != 0 && !is_unresolved(s, of) ? canonical_type(s, of) : Type{};
             // (Not a reference, which holds the address of what it is bound to.)
             if ((address_of && oc.kind != TypeKind::LValueRef && oc.kind != TypeKind::RValueRef) || oc.kind == TypeKind::Array) {
+                u64 base_at = 0;
+                if (!pointed_base(s, address_of ? of : oc.a, pointer, &base_at)) return Str{};
                 Str name = static_local(e, target);
                 if (e->why != nullptr) return Str{};
-                return name;
+                return constant_address(e, name, base_at);
             }
         }
     }
@@ -30419,12 +30447,12 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
                 scalar_node(s, index_node, e->typer.env, &index, &why) && index.object == 0) {
                 i64 k = index.is_unsigned || index.width == 64 ? static_cast<i64>(index.bits) : value_signed(index);
                 if (k >= 0 && static_cast<u64>(k) <= ac.b) {
-                    Str base = image_address(e, array_name, pointer);
+                    // (Or of a base of the element, "B2* p = &table[1]", which is at its place in it.)
+                    u64 base_at = 0;
+                    if (!pointed_base(s, ac.a, pointer, &base_at)) return Str{};
+                    Str base = image_address(e, array_name, type_pointer(s, canonical(s, ac.a)));
                     if (base.len == 0) return Str{};
-                    if (k == 0) return base;
-                    u64 at = arena_pos(e->scratch);
-                    putf(e->scratch, "getelementptr (i8, ptr %.*s, i64 %llu)", S(base), static_cast<unsigned long long>(k) * element_size);
-                    return Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+                    return constant_address(e, base, static_cast<u64>(k) * element_size + base_at);
                 }
             }
         }
@@ -30485,8 +30513,9 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
         if (array.type == 0 || is_unresolved(s, array.type) || canonical_type(s, array.type).kind != TypeKind::Array) return Str{};
         Str base = {};
         u64 at = 0;
-        if (!constant_lvalue(e, inner, &base, &at, 0)) return Str{};
-        return constant_address(e, base, at);
+        u64 base_at = 0;
+        if (!pointed_base(s, canonical_type(s, array.type).a, pointer, &base_at) || !constant_lvalue(e, inner, &base, &at, 0)) return Str{};
+        return constant_address(e, base, at + base_at);
     }
     if (named.len == 0) {
         // "&GObject.Member", "&Table[1].Name", "TEXT("abc") + 1": a member or an element of a

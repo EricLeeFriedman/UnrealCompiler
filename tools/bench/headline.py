@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 r"""The headline benchmark: one clean build of the BlankCpp editor target (Win64 Development,
-unity on, no debug info in our modules) in three ways, each timed from its first command to the
+unity on, debug info off unless --debug-info) in three ways, each timed from its first command to the
 build's exit. docs/benchmark-headline.md says how to prepare the machine and read the numbers.
 
   msvc      stock UBT, MSVC
@@ -13,6 +13,7 @@ build's exit. docs/benchmark-headline.md says how to prepare the machine and rea
     tools\bench\headline.bat run msvc --repeat 3
     tools\bench\headline.bat run ours --repeat 3 [--history] [--package DIR [--backend ours]]
     tools\bench\headline.bat run all --repeat 3
+    tools\bench\headline.bat run all --repeat 2 --debug-info
     tools\bench\headline.bat check
 
 Every run starts with UBT -Clean of the target (not timed), then the row's commands (timed).
@@ -55,19 +56,34 @@ def setup(args: argparse.Namespace) -> Tuple[Dict[str, Any], "bench.Vars", Dict[
     return cfg, v, proj
 
 
-def ubt(cfg: Dict[str, Any], v: "bench.Vars", proj: Dict[str, Any], row: str, extra: List[str], jobs: int) -> List[str]:
-    """UBT on the target with the row's toolchain, unity on, no debug info, without timing
-    captures, on this machine only (bench.json's executor_args), and at most `jobs` actions at
-    once. (Our modules have no debug info either: full_build.py plan without --debug-info.)"""
+def ubt(cfg: Dict[str, Any], v: "bench.Vars", proj: Dict[str, Any], row: str, extra: List[str], jobs: int,
+        debug_info: bool = False) -> List[str]:
+    """UBT on the target with the row's toolchain, unity on, without timing captures, on this
+    machine only (bench.json's executor_args), and at most `jobs` actions at once. Debug info is
+    off, or with `debug_info` as UBT makes it by default (full, with PDBs). Our modules follow:
+    full_build.py plan's --debug-info, or the package's ucc.cfg (package_debug_info)."""
     return bench.ubt_command(cfg, v, proj, TOOLCHAIN[row], "on", timing=False,
-                             extra=["-NoDebugInfo", f"-MaxParallelActions={jobs}", *extra])
+                             extra=[*([] if debug_info else ["-NoDebugInfo"]), f"-MaxParallelActions={jobs}", *extra])
+
+
+def package_debug_info(package: Path) -> Optional[bool]:
+    """Whether the package's ucc.exe makes debug info (frontend_debug_info in its ucc.cfg), or
+    None when the package has no ucc.cfg to read."""
+    found = sorted(package.rglob("ucc.cfg")) if package.is_dir() else []
+    if not found:
+        return None
+    on = []
+    for cfg in found:
+        pairs = (line.split("=", 1) for line in cfg.read_text(encoding="utf-8", errors="replace").splitlines() if "=" in line)
+        on.append({k.strip(): x.strip() for k, x in pairs}.get("frontend_debug_info") == "1")
+    return all(on)
 
 
 def row_commands(args: argparse.Namespace, row: str, cfg: Dict[str, Any], v: "bench.Vars", proj: Dict[str, Any],
                  work: Path) -> List[Tuple[str, List[str]]]:
     """The timed commands of one repetition of a row, in order, each with a name for its log."""
     if row != "ours":
-        return [("build", ubt(cfg, v, proj, row, [], args.jobs))]
+        return [("build", ubt(cfg, v, proj, row, [], args.jobs, args.debug_info))]
     py = sys.executable or "python"
     full_build = [py, str(HERE / "full_build.py"), "--work", str(work)]
     actions = work / "actions.json"
@@ -76,13 +92,14 @@ def row_commands(args: argparse.Namespace, row: str, cfg: Dict[str, Any], v: "be
         plan = ["--package", args.package]
         build = [*full_build, "build", "--jobs", str(args.jobs), "--ucc-build", ucc_build]
     else:
-        plan = ["--ucc-frontend", args.ucc_frontend, "--clang", args.clang, "--clang-cl", args.clang_cl]
+        plan = ["--ucc-frontend", args.ucc_frontend, "--clang", args.clang, "--clang-cl", args.clang_cl,
+                *(["--debug-info"] if args.debug_info else [])]
         build = [*full_build, "build", "--jobs", str(args.jobs), "--fallback", "--ucc-build", args.ucc_build]
     if args.history:
         build += ["--history", str(Path(args.results) / "ucc-build-history.txt")]
     return [
         # UBT writes its action graph and runs UHT, building nothing.
-        ("export", ubt(cfg, v, proj, "ours", [f"-WriteOutdatedActions={actions}", f"-Log={work / 'ubt-export.log'}"], args.jobs)),
+        ("export", ubt(cfg, v, proj, "ours", [f"-WriteOutdatedActions={actions}", f"-Log={work / 'ubt-export.log'}"], args.jobs, args.debug_info)),
         ("plan", [*full_build, "plan", "--actions", str(actions), *plan]),
         ("build", build),
     ]
@@ -113,7 +130,7 @@ def run_once(args: argparse.Namespace, row: str, rep: int, cfg: Dict[str, Any], 
     runner.say(f"{row}, repetition {rep} of {args.repeat}: clean (not timed)")
     # UBT reuses its makefile while the command line is unchanged: start every run from a fresh one.
     bench.forget_makefiles(cfg, proj, v, runner)
-    code, _ = runner.run(ubt(cfg, v, proj, row, ["-Clean"], args.jobs), folder / "clean.log", env=env)
+    code, _ = runner.run(ubt(cfg, v, proj, row, ["-Clean"], args.jobs, args.debug_info), folder / "clean.log", env=env)
     if code != 0:
         runner.say(f"{row}: clean failed with exit code {code} ({folder / 'clean.log'})")
         return {"rep": rep, "ok": False, "wall_s": 0.0, "steps": [], "clean_exit_code": code}
@@ -148,6 +165,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     cfg, v, proj = setup(args)
     runner = bench.Runner(args.dry_run, args.quiet)
     rows = ROWS if "all" in args.rows else list(dict.fromkeys(args.rows))
+    # The package's debug info is set in its ucc.cfg: it must say what the stock rows are told.
+    if "ours" in rows and args.package:
+        packaged = package_debug_info(Path(args.package))
+        if packaged is not None and packaged != args.debug_info:
+            print(f"ours: the package's ucc.cfg has debug info {'on' if packaged else 'off'} and this run has it "
+                  f"{'on' if args.debug_info else 'off'}: set frontend_debug_info in ucc.cfg, or "
+                  f"{'add' if packaged else 'drop'} --debug-info")
+            return 2
     stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     outs = {row: Path(args.results) / f"{stamp}-{row}" for row in rows}
     reps: Dict[str, List[Dict[str, Any]]] = {row: [] for row in rows}
@@ -161,7 +186,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     for row in rows:
         good = [r["wall_s"] for r in reps[row] if r["ok"]]
         result = {"row": row, "project": proj["target"], "jobs": args.jobs, "history": bool(args.history and row == "ours"),
-                  "repeat": args.repeat, "median_s": round(statistics.median(good), 1) if good else None, "reps": reps[row],
+                  "repeat": args.repeat, "debug_info": args.debug_info, "median_s": round(statistics.median(good), 1) if good else None, "reps": reps[row],
                   "machine": machine, "dry_run": args.dry_run}
         if row == "ours" and args.package:
             result.update({"package": args.package, "backend": args.backend})
@@ -251,6 +276,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help=f"one or more of {', '.join(ROWS)}, or all; with several, each repetition runs them in turn")
     r.add_argument("--repeat", type=int, default=1)
     r.add_argument("--quiet", action="store_true", help="logs only, no build output on screen")
+    r.add_argument("--debug-info", action="store_true", help="every row makes full debug info and PDBs, as UBT does by default")
     r.add_argument("--history", action="store_true",
                    help="ours: ucc-build schedules by the times of earlier runs (results/ucc-build-history.txt) and adds this run's")
     r.add_argument("--ucc-frontend", "--sema-dump", default=str(REPO / "build" / "release" / "bin" / ("ucc-frontend.exe" if os.name == "nt" else "ucc-frontend")))

@@ -182,6 +182,12 @@ what is live on either way out of it, or given to a phi after it, is in a regist
 **The address of a result.** A function that makes its result where its caller says returns that address in `rax`. The IR does not show it, so
 each `ret` is given the address before anything else is asked (`return_address_of_result`), and it is a value like another.
 
+**One bit.** Whether a bit is set whose number is known only at run time (`x & 1 << n`, `x >> n & 1`) is a `bt` (`only_picks_bit`). What
+cuts a shift's distance to 0 to 31, or to 63, is left out: the processor does that itself (`drop_shift_masks`).
+
+**Addresses with two indexes.** `a + i + k + 8` has one index more than an instruction takes, so `a + i` is worked out in a register. Where
+several loads or stores want it, that happens once (`under_index`).
+
 **Loaded with their sign.** A number that is loaded and used with its sign in more bits as well, as a count is that is compared and
 then indexes something, is loaded with `movsx` or `movsxd` and kept once (`widen_loads`).
 

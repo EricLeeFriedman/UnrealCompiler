@@ -627,6 +627,7 @@ struct Analysis {
     u32* only_user;     // by instruction: the last instruction seen to use it (its only one when uses is 1), or ~0 when that one
                         // was dropped: another is left, and which is not known
     u8* index_depth;    // by instruction: how many registers the addresses it is folded into take for their indexes
+    u8* under_index;    // by instruction: whether an address with an index of its own is folded over it
     Array<VarUse> var_uses;
     bool exact;         // where values are live is found to the instruction
     u32* access_type;   // by alloca: the type it is loaded and stored as; ~0: not only loaded and stored whole
@@ -1036,6 +1037,10 @@ void fold_addresses(Analysis* an) {
             constexpr u32 MOST_INDEXES = 2;
             u32 indexes = an->index_depth[i] + (index != 0);
             if (indexes > MOST_INDEXES) continue;
+            // (With one index of its own beside another it is worked out in a register at each use: once is enough.)
+            if (index && an->under_index[i] && v->uses > 1) continue;
+            if (index && is_value(base)) an->under_index[op_payload(base) - 1] = 1;
+            if (!index && an->under_index[i] && is_value(base)) an->under_index[op_payload(base) - 1] = 1;
             if (in_use && is_value(base)) an->index_depth[op_payload(base) - 1] = max_of(an->index_depth[op_payload(base) - 1], static_cast<u8>(indexes));
             v->flags |= in_use ? VF_FOLDED : VF_LAZY;
             u8 log2 = scale == 8 ? 3 : scale == 4 ? 2 : scale == 2 ? 1 : 0;
@@ -1451,6 +1456,7 @@ void analyze(FnCg* c) {
     an.only_user = push_array_zero<u32>(c->scratch, n);
     an.lane_uses = push_array_zero<u32>(c->scratch, n);
     an.index_depth = push_array_zero<u8>(c->scratch, n);
+    an.under_index = push_array_zero<u8>(c->scratch, n);
     an.access_type = push_array_zero<u32>(c->scratch, n);
     c->folds.init(c->scratch);
     c->folds.push(Fold{});

@@ -6902,12 +6902,15 @@ Expr builtin_call(Sema* s, u32 tok) {
     if (text.len > 15 && std::memcmp(text.data, "__builtin_ia32_", 15) == 0) {
         if (const X86Builtin* row = x86_builtin(Str{text.data + 15, text.len - 15})) return prvalue(x86_type(s, row->result, row->result_unsigned));
     }
+    if (str_eq(text, str_lit("_exception_info")) || str_eq(text, str_lit("__exception_info"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     struct Known {
         const char* name;
         Builtin result;
     };
     static const Known known[] = {
         {"__debugbreak", Builtin::Void},          {"__builtin_trap", Builtin::Void},
+        {"_exception_code", Builtin::ULong},      {"__exception_code", Builtin::ULong},
+        {"_abnormal_termination", Builtin::Int},  {"__abnormal_termination", Builtin::Int},
         {"__builtin_verbose_trap", Builtin::Void},
         {"__va_start", Builtin::Void},            {"__builtin_va_start", Builtin::Void},
         {"__builtin_va_end", Builtin::Void},      {"__builtin_va_copy", Builtin::Void},

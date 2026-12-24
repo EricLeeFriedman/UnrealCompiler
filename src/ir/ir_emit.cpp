@@ -396,6 +396,7 @@ enum : u32 {
     kCallDeleteArrayAligned = 4,
     kCallGuardAbort = 5,
     kCallClearBit = 6,      // none: this thread's bit for a thread_local variable is cleared, `temp_at` the instruction
+    kCallFinally = 7,       // a __finally block's function, as an exception passes: `temp_at` its name
     kCallFirstDelete = 16,  // and on: Module::given_back_by's, `temp_at` its arguments in their parentheses
 };
 
@@ -608,8 +609,18 @@ struct Emit {
     bool seh_personality;        //   or __C_specific_handler, for "__try"
     bool seh_filter;             // a "__except (filter)"'s function: _exception_info() is its first parameter
     u32 seh_filters;             // how many filters the function's "__except"s have been given
+    u32 seh_fins;                // how many functions its "__finally" blocks have been given
+    bool seh_finally;            // a "__finally" block's function: %abnormal says whether the block it follows was left early
+    u32 seh_body_tok;            //   its block: what is declared in it is its own
+    u32 seh_body_end;
+    u32 seh_leave_clean;         // inside a "__try" block: how many objects were alive where it began
+    bool seh_left;               //   and whether a "__leave" has left it
+    u32 seh_depth;               // how many "__try" blocks this is inside
+    u32 finally_count;           // how many "__finally" blocks are waiting, among the clean_count
+    Str seh_code;                // in an "__except" block: the slot the exception's code is in
+    bool seh_code_used;
     u32 seh_leave;               // inside a "__try" block: the label "__leave" goes to (0 outside one)
-    u32 seh_escaped[8];          // the variables of the function its filters name, by their declarations,
+    u32 seh_escaped[32];          // the variables of the function its filters name, by their declarations,
     u32 seh_escaped_count;       //   given to llvm.localescape in order (a filter's index into them),
     u64 features_at;             // where the function's "target-features" go (after its parameters), or 0
     u32 features;                // the instruction sets its own functions' calls need: kFeature*
@@ -659,6 +670,7 @@ static void eh_end(Emit* e);
 static bool put_personality(Emit* e, bool seh);
 static void eh_funclet(Emit* e, u64 from, u32 pad);
 static bool eh_push(Emit* e, u32 pad, u32 next);
+static void call_finally(Emit* e, Str fn, bool abnormal);
 static void eh_pop(Emit* e);
 
 // The TypeDescriptor of a type, defined: its name (with the exception tables, below).
@@ -4808,6 +4820,20 @@ void params_destroyed_first_to_last(Emit* e, u32 from) {
 void destroy_down_to(Emit* e, u32 down_to) {
     for (u32 i = e->clean_count; i-- > down_to && e->why == nullptr;) {
         if (e->kept.len != 0 && str_eq(e->clean_at[i], e->kept)) continue;  // (it is the result)
+        if (e->clean_type[i] == 0 && e->clean_fn[i].len != 0 && e->clean_held[i].len != 0) {
+            // (An exception out of the block's function does not run it again.)
+            const u32 alive = e->clean_count;
+            const u32 waiting = e->finally_count;
+            const Str fn = e->clean_fn[i];
+            e->clean_count = i;
+            e->finally_count -= e->finally_count != 0 ? 1 : 0;
+            eh_mark(e);
+            call_finally(e, fn, true);
+            e->clean_count = alive;
+            e->finally_count = waiting;
+            eh_mark(e);
+            continue;
+        }
         if (e->clean_type[i] == 0 && e->clean_fn[i].len != 0) {
             ensure_block(e);
             putf(e->out, "  call void @\"%.*s\"(ptr %.*s)\n", S(e->clean_fn[i]), S(e->clean_at[i]));
@@ -4854,6 +4880,7 @@ void object_into(Emit* e, u32 node, Str to, QualType type);
 Val declared_expr(Emit* e, u32 node, u32 decl);
 Val local_value(Emit* e, u32 decl, QualType declared);
 Val seh_recovered(Emit* e, u32 decl, QualType declared);
+Str seh_slot(Emit* e, u32 decl);
 void value_into(Emit* e, u32 node, Str to, QualType type);
 Val call_given(Emit* e, u32 node, u32 fn, u32 inst, QualType type, const Val* operands, u32 count, Str into);
 static Str binding_address(Emit* e, const BindingOf& b, const Val& object, u32 node);
@@ -4900,13 +4927,18 @@ QualType bounded_by_list(Emit* e, QualType type, u32 list) {
 // The value of "this".
 Str this_pointer(Emit* e) {
     if (e->this_at.len != 0) return e->this_at;
-    if (e->this_class == 0 || e->seh_filter) {
+    if (e->this_class == 0 || (e->seh_filter && !e->seh_finally)) {
         fail(e, "this outside a member function");
         return Str{};
     }
     ensure_block(e);
+    Str slot = str_lit("%this.addr");
+    if (e->seh_finally) {
+        slot = seh_slot(e, 0);
+        if (e->why != nullptr) return Str{};
+    }
     Str made = temp_name(e);
-    putf(e->out, "  %.*s = load ptr, ptr %%this.addr, align 8\n", S(made));
+    putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(made), S(slot));
     return made;
 }
 
@@ -8004,7 +8036,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     Val v = {};
     v.is_lvalue = true;
     bool local = d.kind == DeclKind::Param || (d.flags & kDeclLocal) != 0;
-    if (local && e->seh_filter) return seh_recovered(e, decl, declared);
+    const u32 at_tok = e->s->p->decls.data[decl].tok;
+    if (local && e->seh_filter && !(e->seh_finally && at_tok > e->seh_body_tok && at_tok < e->seh_body_end)) return seh_recovered(e, decl, declared);
     bool outer_local = local && d.kind == DeclKind::Var &&
                        ((e->typer.lambda_count != 0 && d.tok < p->nodes.data[e->typer.lambdas[e->typer.lambda_count - 1]].tok) ||
                         (e->typer.function != 0 && d.tok < p->decls.data[e->typer.function].tok));
@@ -8571,23 +8604,25 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
 // A variable of the function a "__except" filter is in, named in the filter: its slot, recovered
 // from that function's frame (llvm.localrecover), as clang does. The function hands it over with
 // llvm.localescape.
-Val seh_recovered(Emit* e, u32 decl, QualType declared) {
-    Sema* s = e->s;
+// The slot of the function the filter or "__finally" block `e` is in that is `decl`'s (0: the one
+// "this" is kept in), recovered from that function's frame.
+Str seh_slot(Emit* e, u32 decl) {
     Emit* parent = e->seh_parent;
     if (parent == nullptr || parent->seh_parent != nullptr || parent->typer.lambda_count != 0 || parent->escape_at == 0) {
-        return fail(e, "a filter that names a variable of the function it is in");
+        { fail(e, "a filter that names a variable of the function it is in"); return Str{}; }
     }
     for (u32 i = 0; i < parent->captured_count; ++i) {
-        if (parent->captured[i] == decl) return fail(e, "a filter that names a variable a lambda captures");
+        if (parent->captured[i] == decl) { fail(e, "a filter that names a variable a lambda captures"); return Str{}; }
     }
-    if (decl == parent->pack_param && decl != 0) return fail(e, "a filter that names a parameter pack");
+    if (decl == parent->pack_param && decl != 0) { fail(e, "a filter that names a parameter pack"); return Str{}; }
     u32 index = 0;
     while (index < parent->seh_escaped_count && parent->seh_escaped[index] != decl) ++index;
     if (index == parent->seh_escaped_count) {
-        if (index == 8) return fail(e, "a filter that names this many variables of the function it is in");
+        if (index == 32) { fail(e, "a filter that names this many variables of the function it is in"); return Str{}; }
         parent->seh_escaped[parent->seh_escaped_count++] = decl;
     }
     ensure_block(e);
+    if (e->seh_frame.len == 0 && e->seh_finally) e->seh_frame = str_lit("%seh.frame");  // (llvm.localaddress's)
     if (e->seh_frame.len == 0) {
         use_intrinsic(e, "ptr @llvm.eh.recoverfp(ptr, ptr)");
         e->seh_frame = temp_name(e);
@@ -8596,6 +8631,14 @@ Val seh_recovered(Emit* e, u32 decl, QualType declared) {
     use_intrinsic(e, "ptr @llvm.localrecover(ptr, ptr, i32 immarg)");
     Str slot = temp_name(e);
     putf(e->out, "  %.*s = call ptr @llvm.localrecover(ptr @\"%.*s\", ptr %.*s, i32 %u)\n", S(slot), S(e->seh_parent_name), S(e->seh_frame), index);
+    return slot;
+}
+
+Val seh_recovered(Emit* e, u32 decl, QualType declared) {
+    Sema* s = e->s;
+    Emit* parent = e->seh_parent;
+    Str slot = seh_slot(e, decl);
+    if (e->why != nullptr) return Val{};
     Val v = {};
     v.is_lvalue = true;
     v.text = slot;
@@ -14161,12 +14204,28 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         }
         return v;
     }
-    if ((str_eq(name, str_lit("_exception_info")) || str_eq(name, str_lit("_exception_code"))) && argc == 0) {
+    if ((str_eq(name, str_lit("_abnormal_termination")) || str_eq(name, str_lit("__abnormal_termination"))) && argc == 0) {
+        if (!e->seh_finally) return fail(e, "_abnormal_termination outside a __finally block");
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = zext i8 %%abnormal to i32\n", S(v.text));
+        return v;
+    }
+    const bool code_asked = str_eq(name, str_lit("_exception_code")) || str_eq(name, str_lit("__exception_code"));
+    const bool info_asked = str_eq(name, str_lit("_exception_info")) || str_eq(name, str_lit("__exception_info"));
+    if ((code_asked || info_asked) && argc == 0) {
         // GetExceptionInformation() and GetExceptionCode() in a filter: the EXCEPTION_POINTERS
         // the filter is given, and the code in the EXCEPTION_RECORD it points to first.
-        if (!e->seh_filter) return fail(e, "an exception's information outside a filter");
+        if (e->seh_code.len != 0 && !e->seh_filter && code_asked) {
+            ensure_block(e);
+            e->seh_code_used = true;
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(v.text), S(e->seh_code));
+            return v;
+        }
+        if (!e->seh_filter || e->seh_finally) return fail(e, "an exception's information outside a filter");
         ensure_block(e);
-        if (str_eq(name, str_lit("_exception_info"))) {
+        if (info_asked) {
             v.text = str_lit("%seh.info");
             return v;
         }
@@ -16235,7 +16294,7 @@ Val call_expr(Emit* e, u32 node) {
             static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
                                                    "_mm_mfence", "_mm_pause", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
                                                    "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh", "_setjmp", "_setjmpex",
-                                                   "_exception_info", "_exception_code", "__rdtsc", "__cpuid", "__cpuidex",
+                                                   "_exception_info", "_exception_code", "_abnormal_termination", "__exception_info", "__exception_code", "__abnormal_termination", "__rdtsc", "__cpuid", "__cpuidex",
                                                    "_xgetbv", "__readgsqword", "__readgsdword", "__readgsword", "__readgsbyte",
                                                    "__shiftright128", "__shiftleft128", "_mm_getcsr", "_mm_setcsr", "_mm_prefetch",
                                                    // (clang-cl's too, for most of which the runtime has no function.)
@@ -24483,6 +24542,10 @@ void statement_inner(Emit* e, u32 node) {
             return;
         }
         case NodeKind::Return: {
+            if (e->seh_finally) {
+                fail(e, "a return out of a __finally block");
+                return;
+            }
             Scalar sc = scalar_of(s, e->result);
             if (e->is_constructor) {
                 if (n.first != 0) {
@@ -24759,6 +24822,10 @@ void statement_inner(Emit* e, u32 node) {
         case NodeKind::Try: try_statement(e, node); return;
         case NodeKind::Label:
         case NodeKind::Goto: {
+            if (e->seh_finally) {
+                fail(e, "a goto in a __finally block");
+                return;
+            }
             // A goto leaves the statements it is in for one around them, or stays in its own:
             // what was declared since the label's place ends, as at a break. One that would
             // enter a statement, or pass a declaration of an object with a destructor going
@@ -24852,6 +24919,9 @@ void statement_inner(Emit* e, u32 node) {
                 fail(e, "a __leave outside a __try");
                 return;
             }
+            destroy_down_to(e, e->seh_leave_clean);
+            ensure_block(e);
+            e->seh_left = true;
             branch(e, e->seh_leave);
             return;
         case NodeKind::SehExcept:
@@ -27159,7 +27229,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why);
 // each is generated again where it is next wanted.
 static void drop_function(Emit* e, u64 start, u32 mark) {
     Module* m = e->m;
-    if (e->seh_filters == 0) {
+    if (e->seh_filters == 0 && e->seh_fins == 0) {
         arena_reset_to(m->out, e->fn_start);
         return;
     }
@@ -28931,7 +29001,10 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             use_intrinsic(e, "void @llvm.localescape(...)");
             u64 mark = arena_pos(e->scratch);
             put(e->scratch, str_lit("  call void (...) @llvm.localescape("));
-            for (u32 i = 0; i < e->seh_escaped_count; ++i) putf(e->scratch, "%sptr %%v%u", i == 0 ? "" : ", ", e->seh_escaped[i]);
+            for (u32 i = 0; i < e->seh_escaped_count; ++i) {
+                if (e->seh_escaped[i] == 0) putf(e->scratch, "%sptr %%this.addr", i == 0 ? "" : ", ");
+                else putf(e->scratch, "%sptr %%v%u", i == 0 ? "" : ", ", e->seh_escaped[i]);
+            }
             put(e->scratch, str_lit(")\n"));
             u64 len = arena_pos(e->scratch) - mark;
             u64 tail = arena_pos(e->out) - e->escape_at;
@@ -34006,8 +34079,10 @@ static u32 eh_target_now(Emit* e) {
     if (e->eh_region_count == 0) return 0;
     const EhRegion r = e->eh_regions[e->eh_region_count - 1];
     u32 code = r.next;
-    if (!e->m->unwind) return code;
-    if (code == 0 && e->eh_nothrow) {
+    // (Without /EH only "__finally" blocks are run as an exception passes.)
+    const bool all = e->m->unwind;
+    if (!all && e->finally_count == 0) return code;
+    if (code == 0 && e->eh_nothrow && all) {
         // (Out of a function declared not to throw: to a pad that calls std::terminate, as
         // clang-cl has it, where the runtime still holds the exception for current_exception.)
         if (e->eh_terminate == 0) e->eh_terminate = eh_node(e, Str{}, Str{}, Str{}, 0, 0, 0);
@@ -34018,6 +34093,7 @@ static u32 eh_target_now(Emit* e) {
     // (A constructor's parts are newer than its parameters and older than its body's variables.)
     for (u32 i = r.base_clean, part = 0; e->why == nullptr;) {
         while (part < e->part_count && e->part_region[part] != e->eh_region_count - 1) ++part;
+        if (!all) part = e->part_count;
         if (part < e->part_count && (e->part_clean[part] <= i || i >= e->clean_count)) {
             if (e->part_eh_out[part] == 0 || e->part_eh_in[part] != code) {
                 e->part_eh_in[part] = code;
@@ -34028,6 +34104,17 @@ static u32 eh_target_now(Emit* e) {
         }
         if (i >= e->clean_count) break;
         const u32 at = i++;
+        const bool finally = e->clean_type[at] == 0 && e->clean_fn[at].len != 0 && e->clean_held[at].len != 0;
+        if (finally) {
+            if (e->clean_eh_key[at] != e->clean_made_as[at] || e->clean_eh_in[at] != code) {
+                e->clean_eh_key[at] = e->clean_made_as[at];
+                e->clean_eh_in[at] = code;
+                e->clean_eh_out[at] = eh_node(e, e->clean_fn[at], Str{}, Str{}, kCallFinally, r.pad, code, kPartCall);
+            }
+            code = e->clean_eh_out[at];
+            continue;
+        }
+        if (!all) continue;
         if (e->clean_type[at] == 0) continue;  // (a stack to restore: nothing to destroy)
         if (e->kept.len != 0 && str_eq(e->clean_at[at], e->kept)) continue;  // (the result, made where the caller says)
         if (e->clean_eh_key[at] != e->clean_made_as[at] || e->clean_eh_in[at] != code) {
@@ -34037,7 +34124,7 @@ static u32 eh_target_now(Emit* e) {
         }
         code = e->clean_eh_out[at];
     }
-    for (u32 i = r.base_temp; i < e->temp_count && e->why == nullptr; ++i) {
+    for (u32 i = r.base_temp; all && i < e->temp_count && e->why == nullptr; ++i) {
         if (e->stacks.temp_eh_key[i] != e->stacks.temp_at[i].data || e->stacks.temp_eh_in[i] != code) {
             e->stacks.temp_eh_key[i] = e->stacks.temp_at[i].data;
             e->stacks.temp_eh_in[i] = code;
@@ -34077,6 +34164,10 @@ void eh_part(Emit* e, Str at, QualType type, u8 kind, u64 offset) {
 // The call of a cleanup that is a call (kPartCall).
 static void call_undoing(Emit* e, u32 which, Str call) {
     Module* m = e->m;
+    if (which == kCallFinally) {
+        call_finally(e, call, true);
+        return;
+    }
     if (which >= kCallFirstDelete) {
         const Entity fn = m->given_back_by.data[which - kCallFirstDelete];
         Str name = called_function(e, fn.decl, fn.inst);
@@ -34125,6 +34216,8 @@ static void eh_begin(Emit* e) {
 
 // Whether the call on `line` may throw: not a destructor's, nor under /EHsc a C function's.
 static bool eh_may_throw(const Emit* e, const char* line, u64 len, u64 call_at) {
+    // (Any call may raise a structured exception, which a "__finally" block is to see.)
+    if (e->seh_fins != 0) return true;
     // (The callee is what stands just before the arguments' "(": "call i32 (ptr, ...) @printf(".)
     const char* limit = line + len;
     const char* open = line + call_at;
@@ -34566,17 +34659,180 @@ static bool emit_seh_filter(Emit* outer, u32 filter, Str name) {
     return ok;
 }
 
+// Calls the function of a "__finally" block, with whether the block it follows was left early.
+static void call_finally(Emit* e, Str fn, bool abnormal) {
+    ensure_block(e);
+    use_intrinsic(e, "ptr @llvm.localaddress()");
+    Str frame = temp_name(e);
+    putf(e->out, "  %.*s = call ptr @llvm.localaddress()\n  call void @\"%.*s\"(i8 noundef zeroext %d, ptr noundef %.*s)\n", S(frame), S(fn), abnormal ? 1 : 0, S(frame));
+}
+
+// "?fin$<n>@0@<name>", "?filt$<n>@0@<name>": the name of a function written for a "__try" of the
+// function `e` is writing.
+static Str seh_function_name(Emit* e, const char* kind, u32 number) {
+    // "?run@@YAHH@Z": the function's name is what is between the "?" and the "@@" that ends it.
+    Str parent = mangled(e, e->fn, e->inst);
+    u64 end = 0;
+    bool plain = parent.len > 2 && parent.data[0] == '?';
+    for (u64 i = 1; plain && i + 1 < parent.len && end == 0; ++i) {
+        if (parent.data[i] == '?' || parent.data[i] == '$') plain = false;
+        if (parent.data[i] == '@' && parent.data[i + 1] == '@') end = i + 2;
+    }
+    if (plain && end != 0) return kept_text(e, "?%s$%u@0@%.*s", kind, number, static_cast<int>(end - 1), parent.data + 1);
+    // (A function with C's name, "f": "?filt$0@0@f@@", as clang names it. An operator, a template:
+    // all of its mangled name, which no other function has.)
+    const bool mangled_name = parent.len != 0 && parent.data[0] == '?';
+    return kept_text(e, "?%s$%u@0@%.*s@@", kind, number, static_cast<int>(parent.len - (mangled_name ? 1 : 0)), parent.data + (mangled_name ? 1 : 0));
+}
+
+// The function of the "__finally" block `block`, written before the function it is in, as a
+// filter's is. It is given whether the block it follows was left early, and that function's frame,
+// whose variables it names (llvm.localrecover). False, with nothing written, if it cannot be generated.
+static bool emit_seh_finally(Emit* outer, u32 block, Str name) {
+    Module* m = outer->m;
+    u64 from = outer->fn_start;
+    u64 kept = arena_pos(m->out) - from;
+    char* saved = static_cast<char*>(arena_push(m->scratch, kept != 0 ? kept : 1, 1));
+    std::memcpy(saved, m->out->base + from, kept);
+    arena_reset_to(m->out, from);
+    Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
+    emit_clear(&emit);
+    Emit* e = &emit;
+    e->m = m;
+    e->s = outer->s;
+    e->out = m->out;
+    e->scratch = m->scratch;
+    e->fn = outer->fn;
+    e->inst = outer->inst;
+    e->fn_start = from;
+    e->typer = outer->typer;
+    e->initializers = outer->initializers;
+    e->this_class = outer->this_class;
+    e->seh_filter = true;
+    e->seh_finally = true;
+    e->seh_parent = outer;
+    e->seh_parent_name = mangled(outer, outer->fn, outer->inst);
+    const u32 tok = e->s->p->nodes.data[block].tok;
+    e->seh_body_tok = tok;
+    e->seh_body_end = skip_group(e->s, tok, e->s->p->toks.count);
+    e->result = type_builtin(e->s, Builtin::Void);
+    putf(e->out, "define internal void @\"%.*s\"(i8 noundef zeroext %%abnormal, ptr noundef %%seh.frame) {\nL0:\n", S(name));
+    e->labels = 1;
+    e->slots_at = arena_pos(e->out);
+    eh_begin(e);
+    e->body = block;
+    put_local_slots(e, block, 1);
+    if (e->why == nullptr) statement(e, block);
+    if (e->why == nullptr) {
+        labels_placed(e);
+        if (!e->terminated) {
+            ensure_block(e);
+            put(e->out, str_lit("  ret void\n"));
+            e->terminated = true;
+        }
+        eh_end(e);
+    }
+    if (e->why == nullptr) {
+        put(e->out, str_lit("}\n\n"));
+        put_temp_slots(e);
+    }
+    if (e->eh_begun) m->eh_pool_used = e->eh_first;
+    bool ok = e->why == nullptr;
+    if (!ok) {
+        outer->why = e->why;
+        arena_reset_to(m->out, from);
+    }
+    // The function the __try is in goes on after it.
+    u64 added = arena_pos(m->out) - from;
+    std::memcpy(arena_push(m->out, kept, 1), saved, kept);
+    outer->fn_start += added;
+    outer->slots_at += added;
+    outer->escape_at += added;
+    if (outer->features_at != 0) outer->features_at += added;
+    return ok;
+}
+
+// "__try { ... } __finally { ... }": the block is a function, called where the "__try" block is
+// left, and from a cleanup pad where an exception passes it, as clang-cl writes it.
+static void seh_finally_statement(Emit* e, u32 body, u32 block) {
+    if (e->typer.lambda_count != 0) {
+        fail(e, "a __finally in a lambda");
+        return;
+    }
+    const Str name = seh_function_name(e, "fin", e->seh_fins++);
+    if (!emit_seh_finally(e, block, name)) return;
+    if (!put_personality(e, true)) return;
+    ensure_block(e);
+    if (e->clean_count == 128) {
+        fail(e, "this many objects with destructors alive at once");
+        return;
+    }
+    const u32 at = e->clean_count;
+    e->clean_at[at] = Str{};
+    e->clean_made_as[at] = ++e->clean_made;
+    e->clean_fn[at] = name;
+    e->clean_flag[at] = Str{};
+    e->clean_held[at] = str_lit("finally");
+    e->clean_type[e->clean_count++] = 0;
+    ++e->finally_count;
+    const u32 after = e->labels++;
+    const u32 outer_leave = e->seh_leave;
+    const u32 outer_leave_clean = e->seh_leave_clean;
+    const bool outer_left = e->seh_left;
+    e->seh_leave = after;
+    e->seh_leave_clean = e->clean_count;
+    e->seh_left = false;
+    ++e->try_depth;
+    ++e->seh_depth;
+    eh_mark(e);
+    statement(e, body);
+    --e->seh_depth;
+    --e->try_depth;
+    const bool left = e->seh_left;
+    e->seh_leave = outer_leave;
+    e->seh_leave_clean = outer_leave_clean;
+    e->seh_left = outer_left;
+    e->clean_count = at;
+    --e->finally_count;
+    if (e->why != nullptr) return;
+    eh_mark(e);
+    if (e->terminated && !left) return;
+    if (!e->terminated) branch(e, after);
+    begin_block(e, after);
+    call_finally(e, name, false);
+}
+
+// Whether a "__finally" block is among the statements of `node`.
+static bool has_finally(const Emit* e, u32 node, u32 depth) {
+    if (node == 0 || depth > 400) return false;
+    const Node& n = e->s->p->nodes.data[node];
+    if (n.kind == NodeKind::SehFinally) return true;
+    if (n.kind == NodeKind::Lambda) return false;
+    for (u32 child = n.first; child != 0; child = e->s->p->nodes.data[child].next) {
+        if (has_finally(e, child, depth + 1)) return true;
+    }
+    return false;
+}
+
 void seh_try_statement(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
     u32 body = n.first;
     u32 handler = body != 0 ? p->nodes.data[body].next : 0;
-    if (handler == 0 || p->nodes.data[handler].kind != NodeKind::SehExcept) {
-        fail(e, "a __try with a __finally");
+    if (handler != 0 && p->nodes.data[handler].kind == NodeKind::SehFinally && p->nodes.data[handler].first != 0) {
+        if (e->try_depth != e->seh_depth) {
+            fail(e, "a __try in a try or in a handler");
+            return;
+        }
+        seh_finally_statement(e, body, p->nodes.data[handler].first);
         return;
     }
-    if (e->try_depth != 0) {
+    if (handler == 0 || p->nodes.data[handler].kind != NodeKind::SehExcept) {
+        fail(e, "a __try of this kind");
+        return;
+    }
+    if (e->try_depth != e->seh_depth) {
         fail(e, "a __try in a try or in a handler");
         return;
     }
@@ -34597,25 +34853,7 @@ void seh_try_statement(Emit* e, u32 node) {
             fail(e, "a __try with a filter in a lambda");
             return;
         }
-        // "?run@@YAHH@Z": the function's name is what is between the "?" and the "@@" that ends it.
-        Str parent = mangled(e, e->fn, e->inst);
-        u64 end = 0;
-        bool plain = parent.len > 2 && parent.data[0] == '?';
-        for (u64 i = 1; plain && i + 1 < parent.len && end == 0; ++i) {
-            if (parent.data[i] == '?' || parent.data[i] == '$') plain = false;
-            if (parent.data[i] == '@' && parent.data[i + 1] == '@') end = i + 2;
-        }
-        // (A function with C's name, "f": "?filt$0@0@f@@", as clang names it.)
-        bool c_name = parent.len != 0 && parent.data[0] != '?' && parent.data[0] != '"';
-        if (!c_name && (!plain || end == 0)) {
-            fail(e, "a __try with a filter in a function of this name");
-            return;
-        }
-        u64 room = (c_name ? parent.len + 2 : end) + 32;
-        char* text = static_cast<char*>(arena_push(e->scratch, room, 1));
-        int len = c_name ? std::snprintf(text, room, "?filt$%u@0@%.*s@@", e->seh_filters++, static_cast<int>(parent.len), parent.data)
-                         : std::snprintf(text, room, "?filt$%u@0@%.*s", e->seh_filters++, static_cast<int>(end - 1), parent.data + 1);
-        filter_name = Str{text, static_cast<u64>(len)};
+        filter_name = seh_function_name(e, "filt", e->seh_filters++);
         filter_from = e->fn_start;
         if (!emit_seh_filter(e, filter, filter_name)) return;
         filter_len = e->fn_start - filter_from;
@@ -34626,18 +34864,23 @@ void seh_try_statement(Emit* e, u32 node) {
     u32 after = e->labels++;
     u32 start_block = e->block;
     // (Where an exception that the filter does not take goes on to.)
-    const bool undoes = e->m->unwind && e->eh_region_count != 0;
+    const bool undoes = (e->m->unwind || e->finally_count != 0 || has_finally(e, body, 0)) && e->eh_region_count != 0;
     u32 outer = undoes ? eh_target_now(e) : 0;
     if (outer == e->eh_terminate) outer = 0;
     u64 body_from = arena_pos(e->out) - e->fn_start;
     u32 outer_leave = e->seh_leave;
+    const u32 outer_leave_clean = e->seh_leave_clean;
     e->seh_leave = after;
+    e->seh_leave_clean = e->clean_count;
     ++e->try_depth;
+    ++e->seh_depth;
     if (undoes && !eh_push(e, 0, kEhDispatch | dispatch)) return;
     statement(e, body);
     if (undoes) eh_pop(e);
     --e->try_depth;
+    --e->seh_depth;
     e->seh_leave = outer_leave;
+    e->seh_leave_clean = outer_leave_clean;
     if (e->why != nullptr) return;
     if (!e->terminated) branch(e, after);
     u32 labels_before = e->labels;
@@ -34665,11 +34908,34 @@ void seh_try_statement(Emit* e, u32 node) {
     } else {
         putf(e->out, "@\"%.*s\"", S(filter_name));
     }
-    putf(e->out, "]\n  catchret from %%cp%u to label %%L%u\n", pad, handler_block);
+    put(e->out, str_lit("]\n"));
+    const u64 leaves_at = arena_pos(e->out) - e->fn_start;
+    putf(e->out, "  catchret from %%cp%u to label %%L%u\n", pad, handler_block);
     e->terminated = true;
     begin_block(e, handler_block);
+    const Str outer_code = e->seh_code;
+    const bool outer_used = e->seh_code_used;
+    e->seh_code = temp_slot(e, 4, 4);
+    e->seh_code_used = false;
     statement(e, block);
+    const Str code_slot = e->seh_code;
+    const bool code_used = e->seh_code_used;
+    e->seh_code = outer_code;
+    e->seh_code_used = outer_used;
     if (e->why != nullptr) return;
+    if (code_used) {
+        // (The code is the pad's to give: kept before it is left.)
+        use_intrinsic(e, "i32 @llvm.eh.exceptioncode(token)");
+        const Str code = temp_name(e);
+        const u64 mark = arena_pos(e->scratch);
+        putf(e->scratch, "  %.*s = call i32 @llvm.eh.exceptioncode(token %%cp%u)\n  store i32 %.*s, ptr %.*s, align 4\n", S(code), pad, S(code), S(code_slot));
+        const u64 len = arena_pos(e->scratch) - mark;
+        const u64 at = e->fn_start + leaves_at;
+        const u64 tail = arena_pos(e->out) - at;
+        arena_push(e->out, len, 1);
+        std::memmove(e->out->base + at + len, e->out->base + at, tail);
+        std::memcpy(e->out->base + at, e->scratch->base + mark, len);
+    }
     if (!e->terminated) branch(e, after);
     e->terminated = true;
     begin_block(e, after);

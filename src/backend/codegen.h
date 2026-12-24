@@ -162,6 +162,7 @@ struct EscapedSlot {
 UC_ASSERT_PLAIN_DATA(EscapedSlot);
 
 struct Codegen {
+    u8 twice;          // generate every function a second time, as one is that had too few registers, for tests
     Arena arenas[15];  // one for each table, so each grows in place
     Array<u8> code;
     Array<CodeReloc> relocs;

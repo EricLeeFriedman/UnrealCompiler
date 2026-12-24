@@ -191,6 +191,10 @@ and floating point there are only five such registers, so a block that puts valu
 in a loop, gets a callee-saved one more each time (`more_xmms`); and a value that is in memory is read from there by
 the instruction that uses it when no register is free.
 
+**Generated twice.** A function in which registers that were lent to values turn out to be missing is generated again, with fewer
+lent, from instructions the first time has changed already. So what the analysis changes has to give the same code when it is run on
+its own result. `ucc-backend compile --twice` generates every function twice, and the tests compare the two objects.
+
 **What may be in a register.** A value or variable that only the function itself uses keeps its
 callee-saved register: the unwinder brings those back to what they were at the call before it goes on.
 Whatever two parts use is in the frame. If the function itself makes it, once, it may have a register there as well

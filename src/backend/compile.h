@@ -15,6 +15,7 @@ struct OptSettings {
     OptOptions options;
     u8 optimize;
     u8 check;  // verify what it made, for tests
+    u8 twice;  // generate every function twice and keep the second, for tests: the code is the same
 };
 UC_ASSERT_PLAIN_DATA(OptSettings);
 
@@ -51,7 +52,7 @@ bool backend_generate(Backend* b, BackendError* error);
 // The object file's bytes, valid until the next module. Data null if it could not be written.
 Str backend_object(Backend* b, BackendError* error);
 
-// Reads one argument that says how to optimize: --opt, --no-pass=<letters>, --opt-limit=<n>, --opt-check. False when
+// Reads one argument that says how to optimize: --opt, --no-pass=<letters>, --opt-limit=<n>, --opt-check, --twice. False when
 // it is not one of them.
 bool backend_opt_argument(OptSettings* opt, const char* argument);
 // Makes the module's coroutines ordinary functions and, if asked for, optimizes it: what backend_generate does

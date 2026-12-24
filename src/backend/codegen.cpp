@@ -1926,6 +1926,13 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             finish_frame(&c);
             end_function_part(&c);
         }
+        if (!c.failed && cg->twice && !lend->made_once) {
+            keep->types = c.types;
+            keep->type_capacity = c.type_capacity;
+            lend->made_once = 1;
+            *again = true;
+            return false;
+        }
         if (!c.failed) write_function(&c, tables, cases);
     }
     keep->types = c.types;

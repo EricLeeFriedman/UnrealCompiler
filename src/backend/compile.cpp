@@ -55,6 +55,7 @@ bool backend_opt_argument(OptSettings* opt, const char* argument) {
     static const char passes[] = "--no-pass=", limit[] = "--opt-limit=";
     if (strcmp(argument, "--opt") == 0) opt->optimize = 1;
     else if (strcmp(argument, "--opt-check") == 0) opt->check = 1;
+    else if (strcmp(argument, "--twice") == 0) opt->twice = 1;
     else if (strncmp(argument, passes, strlen(passes)) == 0) return opt_passes(argument + strlen(passes), &opt->options.off);
     else if (strncmp(argument, limit, strlen(limit)) == 0) opt->options.limit = static_cast<u32>(strtoul(argument + strlen(limit), nullptr, 10));
     else return false;
@@ -83,6 +84,7 @@ bool backend_generate(Backend* b, BackendError* error) {
     if (!backend_prepare(b, error)) return false;
     CodegenError codegen_error = {};
     b->codegen.keep_variables = !b->opt.optimize;
+    b->codegen.twice = b->opt.twice;
     if (codegen_module(&b->codegen, &b->module, &codegen_error)) return true;
     snprintf(error->message, sizeof(error->message), "%s%s", kNotGenerated, codegen_error.message);
     error->function = symbol_name(&b->module, b->module.functions[codegen_error.function].symbol);

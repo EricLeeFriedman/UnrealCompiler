@@ -44,10 +44,17 @@ def main():
         return r.returncode == 0
 
     def compiled(module, flags):
+        nonlocal failed
         obj = os.path.join(work, os.path.basename(module)[:-3] + ".obj")
         what = " ".join(flags)
         if run(module, "compiling with " + what, [backend, "compile", "--opt", "--opt-check", *flags, module, "-o", obj]):
             run(module, "the object made with --opt " + what, [objrun, obj])
+            # (A function that had too few registers is generated a second time, from what the first time left. It has to come out the same.)
+            if run(module, "generating twice with " + what, [backend, "compile", "--opt", "--twice", *flags, module, "-o", obj + ".twice"]):
+                with open(obj, "rb") as once, open(obj + ".twice", "rb") as twice:
+                    if once.read() != twice.read():
+                        print(f"{os.path.basename(module)}: generated twice (--opt --twice {what}), its object is another one")
+                        failed += 1
 
     modules = sorted(glob.glob(os.path.join(HERE, "opt", "*.ll")))
     for module in modules:

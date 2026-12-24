@@ -48,6 +48,13 @@ def main():
         else:
             with open(module, encoding="utf-8") as f, open(obj, "rb") as made:
                 wanted, code = re.findall(r"^; bytes (\d+): ([0-9a-f]+)$", f.read(), re.M), made.read()
+            # (A function that had too few registers is generated a second time, from what the first time left. It has to come out the same.)
+            r = subprocess.run([backend, "compile", "--twice", module, "-o", obj], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+            with open(obj, "rb") as made:
+                same = r.returncode == 0 and made.read() == code
+            if not same:
+                print(f"{name}: generated twice (--twice), its object is another one: exit status {r.returncode}\n{r.stderr}")
+                failed += 1
             wrong = [(n, b, code.count(bytes.fromhex(b))) for n, b in wanted if code.count(bytes.fromhex(b)) != int(n)]
             for n, b, found in wrong:
                 print(f"{name}: {b} is {found} times in the object, not {n}")

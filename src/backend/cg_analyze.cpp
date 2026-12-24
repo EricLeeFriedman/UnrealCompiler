@@ -116,7 +116,7 @@ bool leaves_zeroes(FnCg* c, const Inst& inst) {
     switch (inst.op) {
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_AND: case OP_OR: case OP_XOR: case OP_SHL: case OP_LSHR: case OP_ASHR: return true;
         case OP_ZEXT: return type_info(c, inst.b).cls == C_GPR;
-        case OP_LOAD: return true;
+        case OP_LOAD: return !(inst.flags & LOAD_SIGNED);  // (as one is when the function is generated again)
         case OP_CALL: {
             const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
             const u32 which = called_intrinsic(c, call);
@@ -275,7 +275,7 @@ void widen_loads(FnCg* c) {
         const u32 at = is_value(inst.a) ? op_payload(inst.a) - 1 : 0;
         if (at < c->f->arg_count || (inst.b != T_I8 && inst.b != T_I16 && inst.b != T_I32)) return 0;
         const Inst& load = c->insts[at];
-        if (load.op != OP_LOAD || (load.flags & MEM_ORDER) || (is_value(load.a) && c->insts[op_payload(load.a) - 1].op == OP_ALLOCA)) return 0;
+        if (load.op != OP_LOAD || load.type != inst.b || (load.flags & MEM_ORDER) || (is_value(load.a) && c->insts[op_payload(load.a) - 1].op == OP_ALLOCA)) return 0;
         return at;
     };
     u32 widened = 0;
@@ -310,7 +310,8 @@ void widen_loads(FnCg* c) {
             const Inst& inst = c->insts[made];
             if (inst.op != OP_SEXT || (inst.type != T_I32 && inst.type != T_I64)) continue;
             const u32 at = loaded(inst);
-            if (!at || !(c->insts[at].flags & LOAD_SIGNED) || !in_one_part(c, at, made)) continue;
+            // (One of 32 bits that is kept in 64 has zeroes above it, not its sign.)
+            if (!at || !(c->insts[at].flags & LOAD_SIGNED) || !in_one_part(c, at, made) || (inst.type == T_I32 && c->values[made].size == 8)) continue;
             *slot = inst.a;
         }
     }

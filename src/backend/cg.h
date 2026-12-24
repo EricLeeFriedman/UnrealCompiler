@@ -190,6 +190,7 @@ struct Lending {
     u32 registers;
     u32 full_count;
     u32 full[MOST_FULL];
+    u32 made_once;  // (for Codegen::twice)
 };
 
 // Where a value was that some bytes of a variable of the program are.

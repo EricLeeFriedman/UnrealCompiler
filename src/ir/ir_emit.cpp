@@ -5183,7 +5183,8 @@ Val arrow_star_object(Emit* e, u32 node);
 i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, u32 given_count, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
 i32 namespace_lambda(Emit* e, const Type& c);
 Val constant_expr(Emit* e, u32 node, QualType type);
-bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text);
+struct Temporaries;
+bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text, Temporaries* temporaries);
 static void type_lambdas_in(Emit* e, u32 node, u32 depth);
 void object_into(Emit* e, u32 node, Str to, QualType type);
 Val declared_expr(Emit* e, u32 node, u32 decl);
@@ -6690,7 +6691,8 @@ bool function_is_imported(Sema* s, u32 decl) {
 void use_intrinsic(Emit* e, const char* declaration);
 
 // A thread_local variable's address for this thread: LLVM's intrinsic gives it, each time.
-bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text);
+struct Temporaries;
+bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text, Temporaries* temporaries);
 
 // Whether each thread makes the thread_local variable `var` by code of its own (its
 // initializer is not a constant, or its class has a destructor), as clang decides where it
@@ -6751,7 +6753,7 @@ bool thread_made_by_code(Emit* e, u32 var) {
     // (Its initializer typed as the variable's, not as the function's that names it.)
     Typer around = e->typer;
     body_begin_variable(s, &e->typer, def);
-    bool constant = constant_value_text(e, false, canonical(s, type) & ~kQualMask, def, 0, size, false, &text);
+    bool constant = constant_value_text(e, false, canonical(s, type) & ~kQualMask, def, 0, size, false, &text, nullptr);
     e->typer = around;
     temp_end(temp);
     e->why = was;
@@ -7129,7 +7131,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         making.lambda_count = e->typer.lambda_count;
         making.depth = making.outer != nullptr ? making.outer->depth + 1 : 0;
         e->static_making = &making;
-        const bool constant_made = constant_value_text(e, is_constant, type, decl, e->inst, size, false, &constant_text);
+        const bool constant_made = constant_value_text(e, is_constant, type, decl, e->inst, size, false, &constant_text, nullptr);
         e->static_making = making.outer;
         if (constant_made) {
             ok = true;
@@ -18372,12 +18374,15 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     if (init != 0) {
         const Node& in = p->nodes.data[init];
         if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) {
-            if (in.first != in.last) {
+            // (A list of several for an array or a class is the list of the temporary referred to, "const D (&a)[2]" from
+            // "{{1}, {2}}".)
+            const TypeKind referred_kind = canonical_type(s, canonical_type(s, field_type).a).kind;
+            if (in.first != in.last && !(in.kind == NodeKind::InitList && (referred_kind == TypeKind::Array || referred_kind == TypeKind::Record))) {
                 fail(e, "a reference with more than one initializer");
                 return;
             }
             if (in.kind == NodeKind::InitList) init_list = init;
-            init = in.first;
+            init = in.first != in.last ? 0 : in.first;
         }
     }
     if (init == 0 && init_list != 0) {
@@ -18387,6 +18392,10 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
         const Type rt = canonical_type(s, field_type);
         QualType referred = canonical(s, rt.a);
         u32 quals = qt_quals(referred);
+        for (QualType element = referred; canonical_type(s, element).kind == TypeKind::Array;) {
+            element = canonical(s, canonical_type(s, element).a);
+            quals |= qt_quals(element);  // (an array's are its element's)
+        }
         u64 size = 0;
         u32 align = 0;
         Why why = Why::None;
@@ -18403,6 +18412,8 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
             ensure_block(e);
             e->m->uses_memset = true;
             putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %llu, i1 false)\n", align, S(held_at), static_cast<unsigned long long>(size));
+        } else if (held == TypeKind::Array) {
+            array_into(e, init_list, held_at, referred & ~kQualMask);
         } else {
             construct_into(e, referred & ~kQualMask, init_list, true, held_at);
         }
@@ -18468,7 +18479,9 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
                 converted_into(e, init, written, from, target, converter, converter_inst, held_at);
             } else {
                 e->by_constructor = from_other;
-                construct_into(e, target, init, false, held_at);
+                // ("{4}" for a "const D&": D's own list, not a D made from the number.)
+                const bool list = init_list != 0 && written.type != 0 && !is_unresolved(s, written.type) && (canonical(s, written.type) & ~kQualMask) != target;
+                construct_into(e, target, list ? init_list : init, list, held_at);
             }
             if (e->why != nullptr) return;
             if (e->static_members.len != 0) {
@@ -31130,7 +31143,18 @@ static void emit_variable_here(Module* m, u32 var) {
 // its bytes, as clang writes it, and not made by a function when the program starts: its bytes,
 // and the addresses in them, which the linker fills in.
 
+// The temporaries a variable's reference members are bound to where all of it is constant: variables of their own,
+// "?$RT<n>@" and the variable's name without its "?", that live as long as it does.
+struct Temporaries {
+    Str variable;            // the variable's mangled name
+    u32 count;               // how many are named so far
+    bool shared;             // an inline variable's: each object file defines them, one kept
+    Array<Str> definitions;  // written only if the whole variable proves constant
+};
+UC_ASSERT_PLAIN_DATA(Temporaries);
+
 struct ConstImage {
+    Temporaries* temporaries;  // none where 0: what needs one is then not a constant
     u8* bytes;
     u64 size;
     Array<u64> address_at;  // where an address goes, in bytes from the start
@@ -31144,6 +31168,7 @@ UC_ASSERT_PLAIN_DATA(ConstImage);
 
 static bool image_default(Emit* e, ConstImage* image, QualType type, u64 offset, u32 depth);
 static bool casts_to_a_virtual_base(Emit* e, u32 node, u32 depth);
+static bool image_initializer_list(Emit* e, ConstImage* image, QualType list, QualType element, u32 node, u64 offset);
 static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth);
 
 // The name of variable `target` of a namespace, or static member, whose address is a constant
@@ -32946,12 +32971,91 @@ static u64 size_with_flexible_member(Emit* e, QualType held, u32 init, u64 size)
 
 // A reference member of an object with static storage bound to one, or to a part of one, "Q q{ga[2]};": that address, a
 // constant. False where what `node` names is not at a constant place.
+// The reference at `offset` in `image` bound to a temporary made from `node`: a variable of its own with those constant
+// bytes, and its address. False where it is not a constant, or is ended when the program ends.
+static bool image_temporary(Emit* e, ConstImage* image, QualType referred, u32 node, u64 offset) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const QualType type = canonical(s, referred) & ~kQualMask;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (needs_destruction(s, type, 0) || !sema_size_align(s, type, &size, &align, &why) || size == 0 || size > (1u << 22)) return false;
+    if (p->nodes.data[node].kind != NodeKind::InitList) {
+        // (Of a class derived from the one referred to, the temporary is the whole object: not made here.)
+        const QualType from = canonical(s, body_expr(&e->typer, node).type) & ~kQualMask;
+        if (canonical_type(s, from).kind == TypeKind::Record && from != type) return false;
+    }
+    // (Numbered before what it holds is, as where it is made when the program starts.)
+    Temporaries* temporaries = image->temporaries;
+    const u32 number = ++temporaries->count;
+    const u64 name_at = arena_pos(e->scratch);
+    putf(e->scratch, "@\"?$RT%u@%.*s\"", number, static_cast<int>(temporaries->variable.len - 1), temporaries->variable.data + 1);
+    const Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
+    ConstImage made = {};
+    for (u32 attempt = 0; attempt < 2; ++attempt) {
+        made = {};
+        made.temporaries = temporaries;
+        made.size = size;
+        made.bytes = push_array_zero<u8>(e->scratch, size);
+        made.address_at.init(e->scratch, 4);
+        made.address_of.init(e->scratch, 4);
+        // (By its list, else as the evaluator works it out: a constexpr constructor's object.)
+        if (attempt == 0 ? image_value(e, &made, type, node, 0, 0) : image_evaluated(e, &made, type, node, 0)) break;
+        e->why = nullptr;
+        if (attempt == 1) return false;
+    }
+    const Str value = image_text(e, &made);
+    const u64 text_at = arena_pos(e->scratch);
+    if (temporaries->shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
+    putf(e->scratch, "%.*s = %sglobal %.*s%s, align %u\n\n", S(name), temporaries->shared ? "linkonce_odr dso_local " : "internal ", S(value), temporaries->shared ? ", comdat" : "", align);
+    temporaries->definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at});
+    image->address_at.push(offset);
+    image->address_of.push(name);
+    return true;
+}
+
+// The std::initializer_list at `offset` in `image` that list `node` makes: its elements a temporary of their own, and
+// where that begins and ends (or how many it has, if the class is written so).
+static bool image_initializer_list(Emit* e, ConstImage* image, QualType list, QualType element, u32 node, u64 offset) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const RecordLayout* layout = plain_layout(s, list);
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (layout == nullptr || layout->size != 16 || layout->field_count != 2 || layout->base_count != 0 || offset + 16 > image->size ||
+        !sema_size_align(s, element, &size, &align, &why) || size == 0) {
+        return false;
+    }
+    const QualType second = decl_type(s, s->field_decls.data[layout->first_field + 1], layout->inst);
+    const bool ends = second != 0 && !is_unresolved(s, second) && canonical_type(s, second).kind == TypeKind::Pointer;
+    u32 count = 0;
+    for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next, ++count) {
+        if (p->nodes.data[item].kind == NodeKind::Pack || p->nodes.data[item].kind == NodeKind::Designator) return false;
+    }
+    if (count == 0) return true;  // (empty: points at nothing)
+    if (count > 4096 || !image_temporary(e, image, type_array(s, element, count, false), node, offset)) return false;
+    const Str array = image->address_of.data[image->address_of.count - 1];
+    if (ends) {
+        image->address_at.push(offset + 8);
+        image->address_of.push(constant_address(e, array, size * count));
+    } else {
+        for (u32 i = 0; i < 8; ++i) image->bytes[offset + 8 + i] = static_cast<u8>(u64{count} >> (8 * i));
+    }
+    return true;
+}
+
 static bool image_reference(Emit* e, ConstImage* image, QualType referred, u32 node, u64 offset) {
     Sema* s = e->s;
     const Parser* p = s->p;
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
     const Expr typed = body_expr(&e->typer, node);
-    if (typed.type == 0 || is_unresolved(s, typed.type) || typed.category == kPrvalue) return false;
+    const bool typed_known = typed.type != 0 && !is_unresolved(s, typed.type);
+    if (image->temporaries != nullptr && (p->nodes.data[node].kind == NodeKind::InitList || (typed_known && typed.category == kPrvalue))) {
+        return image_temporary(e, image, referred, node, offset);
+    }
+    if (!typed_known || typed.category == kPrvalue) return false;
     Str base = {};
     u64 into = 0;
     if (!constant_lvalue(e, node, &base, &into, 0)) return false;
@@ -32975,6 +33079,9 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
     if (depth > 16 || node == 0) return false;
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return image_reference(e, image, c.a, node, offset);
+    if (QualType element = 0; image->temporaries != nullptr && p->nodes.data[node].kind == NodeKind::InitList && is_initializer_list(s, type, &element)) {
+        return image_initializer_list(e, image, type, element, node, offset);
+    }
     if (c.kind == TypeKind::Record) return image_record(e, image, type, node, offset, depth);
     if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete) && p->lang_c) {
         // (C's flexible array member given elements, size_with_flexible_member: as an array of
@@ -33103,7 +33210,14 @@ static void type_lambdas_in(Emit* e, u32 node, u32 depth) {
 // one with a destructor, which a list does not make without its constructor.)
 static bool constant_definition(Emit* e, Str name, const char* linkage, bool comdat, bool is_constant, QualType type, u32 var, u32 inst, u64 size, u32 align, bool evaluated_only) {
     Str value = {};
-    if (!constant_value_text(e, is_constant, type, var, inst, size, evaluated_only, &value)) return false;
+    Temporaries temporaries = {};
+    temporaries.variable = name;
+    temporaries.shared = comdat;
+    temporaries.definitions.init(e->scratch, 4);
+    // (A namespace's variable or a static member; a thread's own is left to be made by the thread.)
+    const bool named = name.len > 1 && name.data[0] == '?' && !has_specifier(e->s, var, Kw::thread_local_);
+    if (!constant_value_text(e, is_constant, type, var, inst, size, evaluated_only, &value, named ? &temporaries : nullptr)) return false;
+    for (u32 i = 0; i < temporaries.definitions.count; ++i) e->m->static_definitions.push(temporaries.definitions.data[i]);
     Arena* out = e->m->out;
     if (comdat) putf(out, "$\"%.*s\" = comdat any\n\n", S(name));
     align = max_of(align, sema_decl_align(e->s, var, inst));  // (as declared, "alignas(16) static const float T[4]")
@@ -33198,7 +33312,7 @@ static bool image_default(Emit* e, ConstImage* image, QualType type, u64 offset,
 // The constant an object of `type` (`size` bytes) is that variable `var`'s initializer makes,
 // as LLVM's type and value in e->scratch: "[n x i8] c"..."", or "<{ [n x i8] c"...", ptr @x,
 // ... }>" where it holds addresses. False if a part of it is not a constant.
-bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text) {
+bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text, Temporaries* temporaries) {
     (void)is_constant;
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -33206,7 +33320,9 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
     if (size == 0 || size > (1u << 22)) return false;
     // (Where a virtual base is, the object says: made when the program starts. The evaluator would write the whole object's address.)
     if (casts_to_a_virtual_base(e, init, 0)) return false;
+    const u32 first_temporaries = temporaries != nullptr ? temporaries->count : 0;
     ConstImage image = {};
+    image.temporaries = temporaries;
     image.size = size;
     image.bytes = push_array_zero<u8>(e->scratch, size);
     image.address_at.init(e->scratch, 16);
@@ -33227,6 +33343,10 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
         e->why = nullptr;
         image.address_at.count = 0;
         image.address_of.count = 0;
+        if (temporaries != nullptr) {
+            temporaries->count = first_temporaries;
+            temporaries->definitions.truncate(0);
+        }
         // An object a constexpr constructor makes, which the evaluator works out: its bytes,
         // const or not. (Constant initialization is not optional, [basic.start.static]/2: an
         // initializer run when the program starts, of another variable, may read it first.)
@@ -33675,7 +33795,14 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             // (One whose value is constant, "const int& r = 5;": the temporary is those bytes and
             // the reference its address, nothing made when the program starts, as clang has them.)
             Str value_text = {};
-            if (!per_thread && !own_copy && !needs_destruction(s, referred, 0) && constant_value_text(e, false, referred, var, inst, temporary_size, false, &value_text)) {
+            // (What its own reference members are bound to are temporaries too, numbered after it.)
+            Temporaries temporaries = {};
+            temporaries.variable = name;
+            temporaries.count = 1;
+            temporaries.shared = is_inline;
+            temporaries.definitions.init(e->scratch, 4);
+            if (!per_thread && !own_copy && !needs_destruction(s, referred, 0) && constant_value_text(e, false, referred, var, inst, temporary_size, false, &value_text, &temporaries)) {
+                for (u32 i = 0; i < temporaries.definitions.count; ++i) m->static_definitions.push(temporaries.definitions.data[i]);
                 // (The function begun for it is not wanted. What the value needed, a lambda's function, was written before it:
                 // kept, ahead of the two variables.)
                 u64 cut = start;

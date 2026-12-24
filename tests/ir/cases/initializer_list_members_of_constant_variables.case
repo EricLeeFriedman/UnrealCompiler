@@ -1,0 +1,3 @@
+namespace std { template <class E> class initializer_list { const E* _First; const E* _Last; public: constexpr initializer_list() : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const E* f, const E* l) : _First(f), _Last(l) {} constexpr const E* begin() const { return _First; } constexpr const E* end() const { return _Last; } constexpr decltype(sizeof(0)) size() const { return static_cast<decltype(sizeof(0))>(_Last - _First); } }; }
+struct L { std::initializer_list<int> il; int n; }; extern L l; extern L ls[2]; int early = *l.il.begin() + (int)ls[1].il.size(); L l = {{4, 5, 6}, 1}; L ls[2] = {{{1}, 2}, {{3, 7}, 4}};
+int run(){ int t = early; for (int v : l.il) t = t * 10 + v; for (int v : ls[1].il) t = t * 10 + v; return t; }

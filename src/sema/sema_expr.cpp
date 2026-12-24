@@ -11146,6 +11146,9 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
     } else if (c.kind == TypeKind::Record) {
         Why why = Why::None;
         if (!plain_aggregate(s, type)) return;
+        // (The language fills a std::initializer_list from braces itself, whatever members the library gives it.)
+        const u32 of = c.d != 0 ? s->insts.data[c.d].tmpl : 0;
+        if (of != 0 && p->decls.data[of].name != 0 && p->decls.data[of].name < kNameSpecial && str_eq(ident_text(s, p->decls.data[of].name), str_lit("initializer_list"))) return;
         layout = layout_of(s, c.a, c.d, &why);
         if (layout == nullptr || (layout->flags & kLayoutUnion)) return;
         count = layout->field_count;
